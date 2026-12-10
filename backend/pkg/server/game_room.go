@@ -141,7 +141,7 @@ type lockedRand struct {
 }
 
 func newLockedRand(seed int64) *lockedRand {
-	return &lockedRand{rand: rand.New(rand.NewSource(seed))}
+	return &lockedRand{rand: rand.New(rand.NewSource(seed))} //nolint:gosec // G404: gameplay randomness, not security-sensitive
 }
 
 // Intn returns a pseudo-random int in [0, n). n must be positive.
@@ -225,7 +225,7 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 		return nil, errors.New("room clock must not be nil")
 	}
 	if !config.hasSeed {
-		config.seed = rand.Int63()
+		config.seed = rand.Int63() //nolint:gosec // G404: gameplay randomness, not security-sensitive
 	}
 
 	// Apply training tick multiplier only if no explicit tickConfig is provided

@@ -1,4 +1,14 @@
 #!/bin/bash
+# Generates manifests from templates/ into generated/ and, with --apply, applies them.
+#
+# Settings (environment variables or k8s/.env):
+#   IMAGE_REGISTRY  Image name prefix (default: towerfall)
+#   IMAGE_TAG       Image tag (default: latest)
+#   K8S_CONTEXT     kubectl context to apply to (default: kubectl's current context)
+#   K8S_TUNNEL      "true" to deploy the Cloudflare tunnel (default: true). Requires
+#                   CF_TUNNEL_ID, CF_ACCOUNT_TAG, CF_TUNNEL_SECRET, API_DOMAIN and
+#                   FRONTEND_DOMAIN. With "false", the frontend reaches the backend
+#                   through its own origin (nginx proxies /api/ and /ws).
 set -euo pipefail
 
 # Validate envsubst is available
@@ -7,46 +17,72 @@ command -v envsubst >/dev/null 2>&1 || {
   exit 1
 }
 
-# Load .env file if present
+# Load .env file if present. Settings already in the environment (e.g. passed by
+# the k8s:* tasks) win over .env, matching install.ps1.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SETTINGS=(IMAGE_REGISTRY IMAGE_TAG K8S_CONTEXT K8S_TUNNEL
+  CF_TUNNEL_ID CF_ACCOUNT_TAG CF_TUNNEL_SECRET API_DOMAIN FRONTEND_DOMAIN)
 if [[ -f "$SCRIPT_DIR/.env" ]]; then
+  preset=()
+  for var in "${SETTINGS[@]}"; do
+    if [[ -n "${!var:-}" ]]; then preset+=("$var=${!var}"); fi
+  done
   set -a
   source "$SCRIPT_DIR/.env"
   set +a
+  for kv in "${preset[@]+"${preset[@]}"}"; do export "$kv"; done
 fi
 
-# Required environment variables
-REQUIRED_VARS=(
-  CF_TUNNEL_ID
-  CF_ACCOUNT_TAG
-  CF_TUNNEL_SECRET
-  API_DOMAIN
-  FRONTEND_DOMAIN
-  IMAGE_REGISTRY
-)
+export IMAGE_REGISTRY="${IMAGE_REGISTRY:-towerfall}"
+export IMAGE_TAG="${IMAGE_TAG:-latest}"
+K8S_TUNNEL="${K8S_TUNNEL:-true}"
 
-# Validate all required variables are set
-for var in "${REQUIRED_VARS[@]}"; do
-  if [[ -z "${!var:-}" ]]; then
-    echo "ERROR: Required variable $var is not set"
-    echo "Copy .env.example to .env and fill in the values"
-    exit 1
-  fi
-done
+KUBECTL=(kubectl)
+if [[ -n "${K8S_CONTEXT:-}" ]]; then
+  KUBECTL+=(--context "$K8S_CONTEXT")
+fi
 
-# Create generated directory
+SUBST_VARS=(IMAGE_REGISTRY IMAGE_TAG BACKEND_WS_URL_JS BACKEND_API_URL_JS BACKEND_PROXY_LOCATIONS)
+
+if [[ "$K8S_TUNNEL" == "true" ]]; then
+  TUNNEL_VARS=(CF_TUNNEL_ID CF_ACCOUNT_TAG CF_TUNNEL_SECRET API_DOMAIN FRONTEND_DOMAIN)
+  for var in "${TUNNEL_VARS[@]}"; do
+    if [[ -z "${!var:-}" ]]; then
+      echo "ERROR: Required variable $var is not set (needed for the Cloudflare tunnel)"
+      echo "Copy .env.example to .env and fill in the values, or set K8S_TUNNEL=false"
+      exit 1
+    fi
+  done
+  SUBST_VARS+=("${TUNNEL_VARS[@]}")
+  export BACKEND_WS_URL_JS="\"wss://${API_DOMAIN}\""
+  export BACKEND_API_URL_JS="\"https://${API_DOMAIN}\""
+  # The backend is public on API_DOMAIN; don't also expose it via FRONTEND_DOMAIN
+  export BACKEND_PROXY_LOCATIONS='# (disabled: tunnel mode)'
+else
+  export BACKEND_WS_URL_JS='(location.protocol === "https:" ? "wss://" : "ws://") + location.host'
+  export BACKEND_API_URL_JS='location.origin'
+  # One line so it substitutes cleanly into the indented nginx.conf block
+  export BACKEND_PROXY_LOCATIONS='location ^~ /api/ { proxy_pass http://backend-service:4000; proxy_set_header Host $host; } location = /ws { proxy_pass http://backend-service:4000; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection "upgrade"; proxy_set_header Host $host; proxy_read_timeout 3600s; }'
+fi
+
+# Regenerate from scratch so no stale manifests are applied
+rm -rf "$SCRIPT_DIR/generated"
 mkdir -p "$SCRIPT_DIR/generated"
 
-# Process all templates with envsubst
-export_vars=$(printf '${%s} ' "${REQUIRED_VARS[@]}")
+# Process templates with envsubst, substituting only our variables (nginx's
+# $uri, $host, etc. must pass through untouched)
+export_vars=$(printf '${%s} ' "${SUBST_VARS[@]}")
 files_processed=0
 while IFS= read -r -d '' template; do
   relative_path="${template#$SCRIPT_DIR/templates/}"
+  if [[ "$relative_path" == tunnel/* && "$K8S_TUNNEL" != "true" ]]; then
+    continue
+  fi
   output_file="$SCRIPT_DIR/generated/$relative_path"
   mkdir -p "$(dirname "$output_file")"
   envsubst "$export_vars" < "$template" > "$output_file"
   echo "Generated: $output_file"
-  ((files_processed++))
+  files_processed=$((files_processed + 1))
 done < <(find "$SCRIPT_DIR/templates" -name "*.yaml" -print0)
 
 # Validate at least one file was processed
@@ -58,11 +94,20 @@ echo "Processed $files_processed template files"
 
 # Apply if --apply flag provided
 if [[ "${1:-}" == "--apply" ]]; then
-  echo "Applying manifests to cluster..."
-  kubectl apply -f "$SCRIPT_DIR/generated/namespace.yaml"
-  kubectl apply -f "$SCRIPT_DIR/generated/secrets/"
-  kubectl apply -f "$SCRIPT_DIR/generated/configmaps/"
-  kubectl apply -f "$SCRIPT_DIR/generated/services/"
-  kubectl apply -f "$SCRIPT_DIR/generated/deployments/"
+  echo "Applying manifests to cluster ${K8S_CONTEXT:-(current context)}..."
+  "${KUBECTL[@]}" apply -f "$SCRIPT_DIR/generated/namespace.yaml"
+  "${KUBECTL[@]}" apply -f "$SCRIPT_DIR/generated/configmaps/"
+  "${KUBECTL[@]}" apply -f "$SCRIPT_DIR/generated/services/"
+  "${KUBECTL[@]}" apply -f "$SCRIPT_DIR/generated/deployments/"
+  if [[ "$K8S_TUNNEL" == "true" ]]; then
+    "${KUBECTL[@]}" apply -f "$SCRIPT_DIR/generated/tunnel/"
+  else
+    # Remove a tunnel left over from an earlier tunnel deployment
+    "${KUBECTL[@]}" delete -n towerfall --ignore-not-found \
+      deployment/cloudflared configmap/cloudflared-config secret/cloudflare-tunnel-credentials
+  fi
+  # config.js and nginx.conf are mounted with subPath, which never picks up
+  # ConfigMap changes, so restart the frontend to load the applied config
+  "${KUBECTL[@]}" rollout restart -n towerfall deployment/frontend
   echo "Deployment complete!"
 fi

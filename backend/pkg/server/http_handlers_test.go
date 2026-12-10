@@ -6,7 +6,6 @@ import (
 	"go-ws-server/pkg/server/types"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 )
@@ -1761,8 +1760,7 @@ func TestHandleAddBot(t *testing.T) {
 	defer mockBotService.Close()
 
 	// Set BOT_SERVICE_URL to mock server
-	os.Setenv("BOT_SERVICE_URL", mockBotService.URL)
-	defer os.Unsetenv("BOT_SERVICE_URL")
+	t.Setenv("BOT_SERVICE_URL", mockBotService.URL)
 
 	server := NewServer()
 
@@ -1990,8 +1988,7 @@ func TestHandleAddBot_DefaultPlayerName(t *testing.T) {
 	}))
 	defer mockBotService.Close()
 
-	os.Setenv("BOT_SERVICE_URL", mockBotService.URL)
-	defer os.Unsetenv("BOT_SERVICE_URL")
+	t.Setenv("BOT_SERVICE_URL", mockBotService.URL)
 
 	server := NewServer()
 
@@ -2037,8 +2034,7 @@ func TestHandleAddBot_DefaultPlayerName(t *testing.T) {
 
 func TestHandleAddBot_BotServiceUnavailable(t *testing.T) {
 	// Set BOT_SERVICE_URL to an unreachable address
-	os.Setenv("BOT_SERVICE_URL", "http://localhost:59999")
-	defer os.Unsetenv("BOT_SERVICE_URL")
+	t.Setenv("BOT_SERVICE_URL", "http://localhost:59999")
 
 	server := NewServer()
 
@@ -2105,8 +2101,7 @@ func TestHandleRemoveBot(t *testing.T) {
 	defer mockBotService.Close()
 
 	// Set BOT_SERVICE_URL to mock server
-	os.Setenv("BOT_SERVICE_URL", mockBotService.URL)
-	defer os.Unsetenv("BOT_SERVICE_URL")
+	t.Setenv("BOT_SERVICE_URL", mockBotService.URL)
 
 	server := NewServer()
 
@@ -2279,8 +2274,7 @@ func TestHandleRemoveBot_CORSPreflight(t *testing.T) {
 
 func TestHandleRemoveBot_BotServiceUnavailable(t *testing.T) {
 	// Set BOT_SERVICE_URL to an unreachable address
-	os.Setenv("BOT_SERVICE_URL", "http://localhost:59999")
-	defer os.Unsetenv("BOT_SERVICE_URL")
+	t.Setenv("BOT_SERVICE_URL", "http://localhost:59999")
 
 	server := NewServer()
 

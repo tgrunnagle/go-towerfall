@@ -192,7 +192,7 @@ All game entities implement this interface.
 |------|----------|
 | `BlockGameObject` | [block_game_object.go](../../backend/pkg/server/game_objects/block_game_object.go) |
 
-Static polygon geometry from map layout. Grid-based: 20px = 1 meter.
+Static geometry from the map layout: each block is one axis-aligned rectangle merged from adjacent `B` cells, given as four corner points (top-left, top-right, bottom-right, bottom-left). Grid-based: 20px = 1 meter.
 
 ### Bullet
 
@@ -345,6 +345,8 @@ Response:
 
 Supported shapes: Circle, Line, Polygon
 
+The player's collision response averages the angles of all its collision points with one object and stops movement on an axis only when that average lies near the axis, so a solid object must not have a concave corner: where a floor meets a wall, the two must be separate objects for both responses to fire.
+
 ### Extrapolation
 
 Physics utilities: [game_objects/util.go](../../backend/pkg/server/game_objects/util.go)
@@ -427,6 +429,8 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 | Map definition files | [game_maps/meta/](../../backend/pkg/server/game_maps/meta/) |
 
 Maps are defined as JSON metadata + ASCII layout files. Layout format: 'B' = block, '.' or space = empty.
+
+`CreateMapFromFile` merges `B` cells into rectangles with a greedy row-major scan (extend right, then down) and creates one block per rectangle, in scan order. Rectangles rather than outline polygons keep every concave corner between two objects (see Collision Detection) and match bot2's `MapEncoder`, which reads each block as its bounding box.
 
 ## Extension Points
 

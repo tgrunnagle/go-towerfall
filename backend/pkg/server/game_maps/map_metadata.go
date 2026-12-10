@@ -53,7 +53,7 @@ func GetAllMapsMetadata() ([]*MapMetadata, error) {
 	for _, file := range files {
 		if !file.IsDir() && filepath.Ext(file.Name()) == ".json" {
 			// Read and parse the metadata file
-			data, err := os.ReadFile(filepath.Join(metaDir, file.Name()))
+			data, err := os.ReadFile(filepath.Join(metaDir, file.Name())) //nolint:gosec // G304: path is a file listed from this package's own meta directory
 			if err != nil {
 				return nil, fmt.Errorf("failed to read metadata file %s: %v", file.Name(), err)
 			}

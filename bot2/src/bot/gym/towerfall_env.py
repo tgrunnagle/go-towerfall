@@ -309,8 +309,10 @@ class TowerfallEnv(gym.Env[NDArray[np.float32], int]):
 
         Raises:
             TimeoutError: If player count doesn't reach expected within timeout.
+            RuntimeError: If no client is connected.
         """
-        assert self._client is not None
+        if self._client is None:
+            raise RuntimeError("Environment not connected. Call reset() first.")
 
         elapsed = 0.0
         game_state: GameState | None = None
@@ -336,8 +338,12 @@ class TowerfallEnv(gym.Env[NDArray[np.float32], int]):
 
         Returns:
             Tuple of (game_state, stats_dict).
+
+        Raises:
+            RuntimeError: If no client is connected.
         """
-        assert self._client is not None
+        if self._client is None:
+            raise RuntimeError("Environment not connected. Call reset() first.")
 
         # Execute the action
         action_enum = Action(action)

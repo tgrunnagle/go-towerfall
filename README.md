@@ -26,14 +26,38 @@ A Go-based WebSocket server with a React frontend designed for multiplayer onlin
 
 ### Using Docker Compose (Recommended)
 
-This will start both the backend server and frontend application:
+Requires Docker with Docker Compose 2.23.1 or later (`docker compose version`), whose
+inline `configs` the compose file uses, and [go-task](https://taskfile.dev/installation/).
+
+`task compose` starts the backend server and frontend application. By default each
+checkout (e.g. each git worktree) gets its own deployment, named after its directory
+plus a short hash of its path, and published on free host ports, so several can run
+side by side. The task prints the URLs when it finishes. The ports stay fixed across
+container restarts.
 
 ```bash
-docker compose up --build -d
+task compose                                   # parallel deployment on free ports
+task compose DEPLOY_NAME=demo                  # choose the deployment name
+task compose BACKEND_PORT=4100 FRONTEND_PORT=4101  # pin the host ports
+task compose FIXED=true                        # the shared "fixed" slot on 4000/4001
+task compose:ls                                # list towerfall deployments on this machine
+task compose:down                              # tear down whatever this checkout deployed
+task compose:down DEPLOY_NAME=demo             # or tear down a specific deployment
 ```
 
-The backend server will be available at `ws://localhost:4000/ws`
-The frontend application will be available at `http://localhost:4001`
+Each checkout records its deployment in `.compose-deployment.env` (gitignored).
+Running `task compose` again replaces that deployment, and `task compose:down` removes it.
+Neither touches a deployment started from another checkout: `task compose` refuses to
+replace one, and a bare `task compose:down` skips it. `FIXED=true` always uses the project
+name `towerfall-fixed`, so only one checkout can hold 4000/4001 at a time.
+
+With the fixed ports (or a plain `docker compose up --build -d`), the backend server is
+available at `ws://localhost:4000/ws` and the frontend at `http://localhost:4001`.
+
+**Upgrading:** the old `task compose` started a project named after the checkout
+directory (e.g. `go-towerfall`) on 4000/4001 with `restart: always`. The new tasks never
+remove it, and it keeps holding those ports, which blocks `FIXED=true`. Run
+`docker compose down` once in each checkout that used the old task.
 
 ### Running Locally
 

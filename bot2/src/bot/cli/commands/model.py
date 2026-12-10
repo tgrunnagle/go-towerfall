@@ -16,6 +16,7 @@ from bot.cli.utils.output import (
     print_error,
     print_success,
 )
+from bot.client.http_client import DEFAULT_HTTP_URL
 from bot.training.registry import ModelNotFoundError, ModelRegistry
 
 app = typer.Typer(no_args_is_help=True)
@@ -227,7 +228,7 @@ def evaluate_model(
     server_url: Annotated[
         str,
         typer.Option("--server", "-s", help="Game server URL"),
-    ] = "http://localhost:4000",
+    ] = DEFAULT_HTTP_URL,
     registry_path: Annotated[
         str,
         typer.Option("--registry", "-r", help="Path to model registry"),
