@@ -23,6 +23,11 @@ OIDC_HOST=token.actions.githubusercontent.com
 
 CR=$(printf '\r')
 
+# The AWS CLI on Windows encodes redirected output in the console's code page
+# and fails on characters outside it (k3s logs hold some). Make it UTF-8.
+export PYTHONUTF8=1
+export PYTHONIOENCODING=utf-8
+
 # aws_text ARGS...: run the AWS CLI with text output and print the result
 # without a trailing newline. Strips the carriage returns the CLI writes on
 # Windows, and prints nothing for a null result ("None").
