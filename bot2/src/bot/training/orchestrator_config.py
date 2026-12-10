@@ -12,6 +12,7 @@ from typing import Any, Literal
 import yaml
 
 from bot.agent.ppo_trainer import PPOConfig
+from bot.client.http_client import DEFAULT_HTTP_URL
 from bot.training.server_manager import TrainingGameConfig
 
 
@@ -87,7 +88,7 @@ class OrchestratorConfig:
 
     # Environment settings
     num_envs: int = 4
-    game_server_url: str = "http://localhost:4000"
+    game_server_url: str = DEFAULT_HTTP_URL
     game_config: TrainingGameConfig = field(
         default_factory=lambda: TrainingGameConfig(room_name="Training")
     )
