@@ -8,7 +8,7 @@ The backend is a multiplayer game server that:
 - Manages game rooms with independent tick loops (default 50 Hz)
 - Processes player inputs via WebSocket and HTTP (for bots)
 - Runs physics simulation with gravity, collision detection, and screen wrapping
-- Supports training mode with accelerated tick rates (up to 20x) for ML bot training
+- Supports training mode with higher tick frequencies (up to 20x) for ML bot training
 - Tracks player statistics (kills/deaths) per session
 
 ## Tech Stack
@@ -106,7 +106,7 @@ Each room runs an independent tick loop with its own game state.
 
 **Tick configuration:**
 - Default: 20ms (50 Hz)
-- Min: 1ms (1000 Hz) - for 20x training acceleration
+- Min: 1ms (1000 Hz) - the highest tick frequency, used by `TickMultiplier` 20x
 - Max: 1000ms (1 Hz)
 
 **Construction options:** `NewGameRoom`, `NewGameRoomWithTickConfig` and `NewGameRoomWithTrainingConfig` build wall-clock rooms. `WithClock(clock)` runs the room on a different sim clock (see [Extrapolation](#extrapolation)). `WithSeed(seed)` seeds the room's random source, which picks spawn locations; without it the room seeds itself from real entropy. Within a tick, objects are visited in insertion order, so two rooms with the same seed, map and manual clock, fed the same inputs at the same ticks, play out the same game.
