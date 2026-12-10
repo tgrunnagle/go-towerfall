@@ -68,3 +68,17 @@ Prefer using `task` commands for building, testing, and validation (see `Taskfil
 1. Wrap errors with context using `fmt.Errorf("context: %w", err)`.
 2. Check errors immediately after the call that may return them.
 3. Use sentinel errors (e.g., `var ErrNotFound = errors.New("not found")`) for expected error conditions.
+
+---
+
+## Papercuts
+
+If a papercuts MCP server is connected (tools named `papercuts_*`), use it:
+
+- Before non-trivial work, call `papercuts_search` with this repository's context
+  (`repo_name: tgrunnagle/go-towerfall`) to learn known gotchas and workarounds.
+- When something costs you time (a flaky tool, a misleading error, a setup snag),
+  search first, then call `papercuts_record_occurrence` on a match or `papercuts_report`
+  for a new one, and carry on with your task. Never include secrets.
+
+If no such tools are available, ignore this section.
