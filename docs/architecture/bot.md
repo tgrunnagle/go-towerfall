@@ -275,11 +275,11 @@ High-level training coordination and multi-generation self-play.
 
 | Reference | Description |
 |-----------|-------------|
-| [model_registry.py:34-250](../../bot2/src/bot/training/registry/model_registry.py#L34-L250) | `ModelRegistry` - Versioned model storage |
-| [model_metadata.py](../../bot2/src/bot/training/registry/model_metadata.py) | `ModelMetadata`, `NetworkArchitecture`, `TrainingMetrics` |
+| [model_registry.py:79-598](../../bot2/src/bot/training/registry/model_registry.py#L79-L598) | `ModelRegistry` - Versioned model storage |
+| [model_metadata.py](../../bot2/src/bot/training/registry/model_metadata.py) | `ModelMetadata`, `ModelFormat`, `NetworkArchitecture`, `TrainingMetrics` |
 | [storage_backend.py](../../bot2/src/bot/training/registry/storage_backend.py) | `StorageBackend` - File-based persistence |
 
-**Key methods:** `register_model()`, `get_model()`, `register_sb3_model()`, `get_sb3_model()`, `get_best_model()`, `list_models()`, `get_next_generation()`
+**Key methods:** `register_model()`, `get_model()`, `register_sb3_model()`, `get_sb3_model()`, `get_best_model()`, `get_best_metadata()`, `get_latest_metadata()`, `list_models()`, `get_next_generation()`
 
 **Model ID format:** `ppo_gen_XXX`
 
@@ -293,7 +293,7 @@ High-level training coordination and multi-generation self-play.
 | `native` | `register_model(model: ActorCriticNetwork, ...)` | `get_model(model_id)` | `(ActorCriticNetwork, ModelMetadata)` |
 | `sb3` | `register_sb3_model(model: PPO, ...)` | `get_sb3_model(model_id, env=None)` | `(PPO, ModelMetadata)` |
 
-Loading an entry with the other format's loader raises a `ValueError` naming the model ID and its format; nothing is converted. `get_latest_model()`, `get_best_model()` and `get_model_by_generation()` load through `get_model()`, so they return native models only. Pass a vector env (or a gymnasium env) to `get_sb3_model` to continue training the loaded model. Both formats share generation numbering, model IDs and `ModelAlreadyExistsError`.
+Loading an entry with the other format's loader raises a `ValueError` naming the model ID and its format; nothing is converted. `get_latest_model()` and `get_best_model()` choose among native entries only and return `None` when there is none; `get_latest_metadata()` and `get_best_metadata()` apply the same rules to every format (or to one, given `model_format`) without loading weights, and `bot model list --latest/--best` uses them. `get_model_by_generation()` returns `None` for an empty generation and raises the format `ValueError` when the generation holds an SB3 model. Pass a vector env (or a gymnasium env) to `get_sb3_model` to continue training the loaded model. Both formats share generation numbering, model IDs and `ModelAlreadyExistsError`.
 
 `NetworkArchitecture.action_dims` (optional, SB3 entries only) lists the choices per action component, read from the model's `MultiDiscrete` (or `Discrete`) action space. `action_size` is always the total number of logits: the sum of `action_dims` for an SB3 model. For an SB3 model `observation_size` is read from its observation space, and `hidden_size`, `actor_hidden` and `critic_hidden` keep their defaults and do not describe its network.
 
