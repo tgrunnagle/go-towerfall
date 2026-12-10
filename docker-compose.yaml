@@ -2,6 +2,10 @@ services:
   game-server:
     build:
       context: ./backend
+    # A stable name for the built image, so CI can scan it. `task compose` sets
+    # GAME_SERVER_IMAGE_TAG to its deployment name, so parallel checkouts don't
+    # retag each other's images.
+    image: go-towerfall/game-server:${GAME_SERVER_IMAGE_TAG:-ci}
     ports:
       # Host port 0 lets Docker pick a free port (used by parallel deployments).
       - "${BACKEND_HOST_PORT:-4000}:4000"

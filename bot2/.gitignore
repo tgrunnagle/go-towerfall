@@ -104,3 +104,6 @@ logs/
 # OS
 .DS_Store
 Thumbs.db
+
+# Temporary requirements file written by task bot2:audit
+.pip-audit-requirements.*

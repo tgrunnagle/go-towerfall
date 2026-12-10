@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go-ws-server/pkg/server/constants"
+	"go-ws-server/pkg/server/geo"
 	"go-ws-server/pkg/server/simclock"
 )
 
@@ -142,5 +143,95 @@ func TestPlayerClick_ManualClockChargeOneSecond_HalfPower(t *testing.T) {
 	cappedDx, _ := arrow.GetStateValue(constants.StateDx)
 	if maxV := constants.MaxVelocityMetersPerSec * constants.PxPerMeter; cappedDx.(float64) != maxV {
 		t.Errorf("arrow dx after first tick = %v, want %v", cappedDx, maxV)
+	}
+}
+
+func rectPoints(x0, y0, x1, y1 float64) []*geo.Point {
+	return []*geo.Point{geo.NewPoint(x0, y0), geo.NewPoint(x1, y0), geo.NewPoint(x1, y1), geo.NewPoint(x0, y1)}
+}
+
+func TestPlayerTick_WalkIntoWall_StopsAtWall(t *testing.T) {
+	t.Parallel()
+
+	const playerY = 200.0
+	tests := []struct {
+		name   string
+		wall   []*geo.Point
+		startX float64
+		dx     float64
+	}{
+		{name: "right, tall wall", wall: rectPoints(500, 0, 520, 400), startX: 450, dx: 300},
+		{name: "left, tall wall", wall: rectPoints(280, 0, 300, 400), startX: 350, dx: -300},
+		{name: "right, wide merged wall", wall: rectPoints(500, 0, 580, 400), startX: 450, dx: 300},
+		{name: "left, wide merged wall", wall: rectPoints(220, 0, 300, 400), startX: 350, dx: -300},
+		{name: "left, block touching upper half", wall: rectPoints(280, 170, 300, 195), startX: 350, dx: -300},
+		{name: "left, block touching lower half", wall: rectPoints(280, 205, 300, 230), startX: 350, dx: -300},
+		{name: "right, block touching upper half", wall: rectPoints(500, 170, 520, 195), startX: 450, dx: 300},
+		{name: "right, block touching lower half", wall: rectPoints(500, 205, 520, 230), startX: 450, dx: 300},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			clock := simclock.NewManualClock()
+			player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, tt.startX, playerY)
+			wall := NewBlockGameObject("wall", tt.wall)
+			wallLeft, wallRight := tt.wall[0].X, tt.wall[1].X
+
+			const tick = 20 * time.Millisecond
+			for range 50 {
+				player.SetState(constants.StateDx, tt.dx)
+				player.SetState(constants.StateDy, 0.0)
+				clock.Advance(tick)
+				player.Handle(tickEvent(), []GameObject{player, wall})
+			}
+
+			// The player stops within one tick of travel short of touching the
+			// wall: it has moved, and it has not sunk into the wall.
+			step := math.Abs(tt.dx) * tick.Seconds()
+			gotX, _ := player.GetStateValue(constants.StateX)
+			x := gotX.(float64)
+			if tt.dx > 0 {
+				touching := wallLeft - constants.PlayerRadius
+				if x < touching-step || x > touching {
+					t.Errorf("x = %v, want in [%v, %v] (stopped against the wall's left side)", x, touching-step, touching)
+				}
+			} else {
+				touching := wallRight + constants.PlayerRadius
+				if x < touching || x > touching+step {
+					t.Errorf("x = %v, want in [%v, %v] (stopped against the wall's right side)", x, touching, touching+step)
+				}
+			}
+		})
+	}
+}
+
+func TestPlayerTick_JumpIntoCeiling_StopsBelowCeiling(t *testing.T) {
+	t.Parallel()
+
+	// A wide block above the player; its bottom is y=150.
+	const startX, startY, dy = 300.0, 200.0, -300.0
+	const ceilingBottom = 150.0
+	clock := simclock.NewManualClock()
+	player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, startX, startY)
+	ceiling := NewBlockGameObject("ceiling", rectPoints(200, 100, 400, ceilingBottom))
+
+	const tick = 20 * time.Millisecond
+	for range 50 {
+		player.SetState(constants.StateDx, 0.0)
+		player.SetState(constants.StateDy, dy)
+		clock.Advance(tick)
+		player.Handle(tickEvent(), []GameObject{player, ceiling})
+	}
+
+	step := math.Abs(dy) * tick.Seconds()
+	touching := ceilingBottom + constants.PlayerRadius
+	gotY, _ := player.GetStateValue(constants.StateY)
+	if y := gotY.(float64); y < touching || y > touching+step {
+		t.Errorf("y = %v, want in [%v, %v] (stopped below the ceiling)", y, touching, touching+step)
+	}
+	gotDy, _ := player.GetStateValue(constants.StateDy)
+	if gotDy.(float64) != 0 {
+		t.Errorf("dy = %v, want 0 (stopped by the ceiling)", gotDy)
 	}
 }

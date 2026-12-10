@@ -22,6 +22,7 @@ Prefer using `task` commands for linting, typechecking, and testing (see `Taskfi
 - `task bot2:test:integration` - Run integration tests (requires server)
 - `task bot2:test:all` - Run all tests including slow
 - `task bot2:check` - Run all checks (lint, format, typecheck, test)
+- `task bot2:audit` - Audit locked dependencies for known vulnerabilities with pip-audit
 
 ## Testing guidelines
 
@@ -56,6 +57,7 @@ Prefer using `task` commands for building, testing, and validation (see `Taskfil
 - `task be:vet` - Run `go vet` for static analysis
 - `task be:tidy` - Tidy Go module dependencies
 - `task be:check` - Run all checks (build, vet, test)
+- `task be:vuln` - Check for known vulnerabilities in code the backend calls with govulncheck
 - `task be:run` - Run the backend application
 
 ## Testing guidelines
@@ -107,14 +109,18 @@ The `k8s:*` tasks follow the same rule. By default they use a kind cluster named
 
 ## CI
 
-GitHub Actions runs three workflows from `.github/workflows/`, each through the same `task` commands listed above:
+GitHub Actions runs four workflows from `.github/workflows/`, the first three through the same `task` commands listed above:
 
 - `backend.yml` and `bot2.yml` run only when their component's paths change (`backend/**` or `bot2/**`, plus `Taskfile.yml` and the workflow file itself).
 - `integration.yml` runs the non-slow integration tests against the game server, only when `backend/`, `bot2/`, `docker-compose.yaml`, `Taskfile.yml`, or the workflow file changes.
-- Draft PRs run static checks only (lint, format check, type check, `go vet`, build).
+- Draft PRs run static checks only (lint, format check, type check, `go vet`, build, dependency audits).
 - Ready PRs add unit tests and integration tests. Marking a draft ready for review starts that run with no new push.
 - Pushes to `main` run the component workflows, which keeps the Go and uv dependency caches warm for new PRs.
 - A new push to a PR cancels that workflow's in-progress run for the same PR.
+- The dependency audits (`task be:vuln`, `task bot2:audit`) run in the component jobs, on drafts too, and a finding fails the job. Go findings are fixed by upgrading. Accepted Python advisories are `--ignore-vuln` entries in `Taskfile.yml`, each with a reason.
+- Ready PRs that run `integration.yml` scan the game-server image with Grype and fail on fixable High or Critical findings. Accepted findings go in `backend/.grype.yaml`, each with a reason.
+- `image-scan.yml` builds and scans the backend and frontend images weekly (and on manual dispatch), reports to Security -> Code scanning, and never fails on findings.
+- CodeQL default setup (a repository setting) runs on every PR, regardless of paths.
 
 ---
 

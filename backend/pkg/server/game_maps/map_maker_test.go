@@ -206,7 +206,7 @@ func TestMergeCells_CoverageMatchesGrid(t *testing.T) {
 		t.Fatal("found no shipped layouts under meta/")
 	}
 	for _, path := range shipped {
-		data, err := os.ReadFile(path) //nolint:gosec // G304: path is a layout globbed from this package's own meta directory
+		data, err := os.ReadFile(path) //nolint:gosec // G304: path is a layout file globbed from this package's own meta directory
 		if err != nil {
 			t.Fatalf("read %s: %v", path, err)
 		}
@@ -281,7 +281,7 @@ func blockPoints(t *testing.T, m *BaseMap) [][]*geo.Point {
 // parseLayout: one row per non-blank line, 'B' is a block, anything else is empty.
 func readLayoutGrid(t *testing.T, path string) [][]bool {
 	t.Helper()
-	data, err := os.ReadFile(path) //nolint:gosec // G304: test helper; callers pass layout paths from this package's meta directory
+	data, err := os.ReadFile(path) //nolint:gosec // G304: test helper; callers pass layout files from this package's meta directory
 	if err != nil {
 		t.Fatalf("read layout %s: %v", path, err)
 	}
@@ -375,55 +375,79 @@ func TestCreateMapFromFile_ShippedMaps_SolidAreaUnchanged(t *testing.T) {
 func TestCreateMapFromFile_ConcaveCorner_PlayerStopsAtWallAndFloor(t *testing.T) {
 	t.Parallel()
 
-	// A floor (row 2, columns 0-3) meets a wall (column 4) in a concave corner.
-	m := loadMap(t, writeMap(t, layout(
-		"....B",
-		"....B",
-		"BBBBB",
-	)))
-	if got := len(blockPoints(t, m)); got != 2 {
-		t.Fatalf("got %d blocks, want 2 (wall and floor)", got)
+	// A floor (row 2) meets a wall (column 4 or 0) in a concave corner. The
+	// floor's top is y=40. The player (radius 20) rests on the floor and touches
+	// the wall, falling at the speed one 20 ms tick of gravity gives it, and
+	// moves into the wall.
+	tests := []struct {
+		name   string
+		rows   []string
+		startX float64
+		dir    float64
+	}{
+		{
+			// The wall's left side is x=80.
+			name:   "wall on the right",
+			rows:   []string{"....B", "....B", "BBBBB"},
+			startX: 61.0,
+			dir:    1,
+		},
+		{
+			// The wall's right side is x=20.
+			name:   "wall on the left",
+			rows:   []string{"B....", "B....", "BBBBB"},
+			startX: 39.0,
+			dir:    -1,
+		},
 	}
 
-	// The floor's top is y=40 and the wall's left side is x=80. The player
-	// (radius 20) rests on the floor and touches the wall, falling at the speed
-	// one 20 ms tick of gravity gives it, and moves right into the wall.
-	const startX, startY = 61.0, 21.0
-	clock := simclock.NewManualClock()
-	player := game_objects.NewPlayerGameObject(
-		"player-1",
-		"Player 1",
-		"token-1",
-		func() (float64, float64) { return startX, startY },
-		func(x, y float64) (float64, float64) { return x, y },
-		clock,
-	)
-	tick := 20 * time.Millisecond
-	player.SetState(constants.StateDx, constants.PlayerSpeedXMetersPerSec*constants.PxPerMeter)
-	player.SetState(constants.StateDy, tick.Seconds()*constants.AccelerationDueToGravityMetersPerSec2*constants.PxPerMeter)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 
-	clock.Advance(tick)
-	roomObjects := append(append([]game_objects.GameObject(nil), m.GetOrderedObjects()...), player)
-	player.Handle(game_objects.NewGameEvent("room-1", game_objects.EventGameTick, nil, 1, nil), roomObjects)
+			m := loadMap(t, writeMap(t, layout(tt.rows...)))
+			if got := len(blockPoints(t, m)); got != 2 {
+				t.Fatalf("got %d blocks, want 2 (wall and floor)", got)
+			}
 
-	stateFloat := func(key string) float64 {
-		t.Helper()
-		value, ok := player.GetStateValue(key)
-		if !ok {
-			t.Fatalf("player has no %q state", key)
-		}
-		return value.(float64)
-	}
-	if x := stateFloat(constants.StateX); x != startX {
-		t.Errorf("x = %v, want %v (stopped at the wall)", x, startX)
-	}
-	if dx := stateFloat(constants.StateDx); dx != 0 {
-		t.Errorf("dx = %v, want 0 (stopped at the wall)", dx)
-	}
-	if dy := stateFloat(constants.StateDy); dy != 0 {
-		t.Errorf("dy = %v, want 0 (landed on the floor)", dy)
-	}
-	if y := stateFloat(constants.StateY); y != startY {
-		t.Errorf("y = %v, want %v (held on the floor)", y, startY)
+			const startY = 21.0
+			clock := simclock.NewManualClock()
+			player := game_objects.NewPlayerGameObject(
+				"player-1",
+				"Player 1",
+				"token-1",
+				func() (float64, float64) { return tt.startX, startY },
+				func(x, y float64) (float64, float64) { return x, y },
+				clock,
+			)
+			tick := 20 * time.Millisecond
+			player.SetState(constants.StateDx, tt.dir*constants.PlayerSpeedXMetersPerSec*constants.PxPerMeter)
+			player.SetState(constants.StateDy, tick.Seconds()*constants.AccelerationDueToGravityMetersPerSec2*constants.PxPerMeter)
+
+			clock.Advance(tick)
+			roomObjects := append(append([]game_objects.GameObject(nil), m.GetOrderedObjects()...), player)
+			player.Handle(game_objects.NewGameEvent("room-1", game_objects.EventGameTick, nil, 1, nil), roomObjects)
+
+			stateFloat := func(key string) float64 {
+				t.Helper()
+				value, ok := player.GetStateValue(key)
+				if !ok {
+					t.Fatalf("player has no %q state", key)
+				}
+				return value.(float64)
+			}
+			if x := stateFloat(constants.StateX); x != tt.startX {
+				t.Errorf("x = %v, want %v (stopped at the wall)", x, tt.startX)
+			}
+			if dx := stateFloat(constants.StateDx); dx != 0 {
+				t.Errorf("dx = %v, want 0 (stopped at the wall)", dx)
+			}
+			if dy := stateFloat(constants.StateDy); dy != 0 {
+				t.Errorf("dy = %v, want 0 (landed on the floor)", dy)
+			}
+			if y := stateFloat(constants.StateY); y != startY {
+				t.Errorf("y = %v, want %v (held on the floor)", y, startY)
+			}
+		})
 	}
 }
