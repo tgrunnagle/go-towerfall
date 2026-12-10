@@ -206,7 +206,7 @@ func TestMergeCells_CoverageMatchesGrid(t *testing.T) {
 		t.Fatal("found no shipped layouts under meta/")
 	}
 	for _, path := range shipped {
-		data, err := os.ReadFile(path)
+		data, err := os.ReadFile(path) //nolint:gosec // G304: path is a layout globbed from this package's own meta directory
 		if err != nil {
 			t.Fatalf("read %s: %v", path, err)
 		}
@@ -281,7 +281,7 @@ func blockPoints(t *testing.T, m *BaseMap) [][]*geo.Point {
 // parseLayout: one row per non-blank line, 'B' is a block, anything else is empty.
 func readLayoutGrid(t *testing.T, path string) [][]bool {
 	t.Helper()
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // G304: test helper; callers pass layout paths from this package's meta directory
 	if err != nil {
 		t.Fatalf("read layout %s: %v", path, err)
 	}
