@@ -17,7 +17,7 @@ This module provides infrastructure for training neural network agents to play T
 
 ```
 bot2/src/bot/
-├── actions.py              # Old discrete action space (27 actions), old environment only
+├── actions.py              # Old discrete action space (27 actions), old training stack only
 ├── controls.py             # Controls and the control mapping (training and live bots)
 ├── agent/                  # Neural network and PPO training
 ├── bots/                   # Bot implementations (rule-based, trained)
@@ -58,7 +58,7 @@ The **control mapping** is the function from the previous controls, the wanted c
 | [controls.py:210-220](../../bot2/src/bot/controls.py#L210-L220) | `controls_in_effect()` - Previous controls for the next step |
 | [controls.py:236-290](../../bot2/src/bot/controls.py#L236-L290) | `map_controls()` - The control mapping |
 
-**Old action space.** `actions.py` defines 27 discrete actions (single key edges, one per step). Only the old environment (`gym/towerfall_env.py`) uses it; nothing new imports it, and it is removed with that environment.
+**Old action space.** `actions.py` defines 27 discrete actions (single key edges, one per step). Only the old training stack (`gym/towerfall_env.py`, `gym/vectorized_env.py`, `gym/model_opponent.py`, `agent/network.py`) uses it; nothing new imports it, and it is removed with that stack.
 
 | Reference | Description |
 |-----------|-------------|
@@ -233,15 +233,15 @@ Manages N parallel game instances using asyncio for concurrent execution.
 
 ### Observation Builder (`observation/`)
 
-Converts `GameState` to normalized observation vector. Two builders coexist: the egocentric builder, which training and the live `NeuralNetBot` share, and the old builder, which only the old environment uses.
+Converts `GameState` to normalized observation vector. Two builders coexist: the egocentric builder, which training and the live `NeuralNetBot` share, and the old builder, which only the old training stack (`gym/towerfall_env.py`, `gym/vectorized_env.py`, `gym/model_opponent.py`, `agent/network.py`) uses.
 
 #### Egocentric observation (`observation/egocentric.py`)
 
 | Reference | Description |
 |-----------|-------------|
-| [egocentric.py:34-85](../../bot2/src/bot/observation/egocentric.py#L34-L85) | `OWN_FEATURES`, `PLAYER_FEATURES`, `ARROW_FEATURES` - Section layouts |
-| [egocentric.py:91-143](../../bot2/src/bot/observation/egocentric.py#L91-L143) | `EgocentricObservationConfig` - Slots and patch size; `total_size` |
-| [egocentric.py:159-391](../../bot2/src/bot/observation/egocentric.py#L159-L391) | `EgocentricObservationBuilder` - `build(state, player_id, now_ms, previous_controls)` |
+| [egocentric.py:38-89](../../bot2/src/bot/observation/egocentric.py#L38-L89) | `OWN_FEATURES`, `PLAYER_FEATURES`, `ARROW_FEATURES` - Section layouts |
+| [egocentric.py:95-147](../../bot2/src/bot/observation/egocentric.py#L95-L147) | `EgocentricObservationConfig` - Slots and patch size; `total_size` |
+| [egocentric.py:163-395](../../bot2/src/bot/observation/egocentric.py#L163-L395) | `EgocentricObservationBuilder` - `build(state, player_id, now_ms, previous_controls)` |
 
 Built from any player's point of view, given its ID. The layout, in order:
 
@@ -266,7 +266,7 @@ Flags and presence are 0 or 1, and an empty slot is all zeros. Every value lies 
 | [map_encoder.py:51-130](../../bot2/src/bot/observation/map_encoder.py#L51-L130) | `MapEncoder` - Block→occupancy grid |
 | [normalizer.py](../../bot2/src/bot/observation/normalizer.py) | Normalization utilities (position, velocity, angle) |
 
-**Old observation structure (414 dims, old environment only):**
+**Old observation structure (414 dims, old training stack only):**
 - Own player: 14 dims (position, velocity, direction, health, state flags)
 - Other players: 3 × 12 = 36 dims
 - Arrows: 8 × 8 = 64 dims
@@ -466,8 +466,8 @@ Gen N: Train against Gen-(N-1) model
 | Parameter | Value | Location |
 |-----------|-------|----------|
 | Tick rate | 50 Hz | [constants.py:12](../../bot2/src/bot/models/constants.py#L12) |
-| Observation size | 248 dims, derived from `EgocentricObservationConfig` (old builder: 414) | [egocentric.py:91](../../bot2/src/bot/observation/egocentric.py#L91) |
-| Action space | `MultiDiscrete([3, 2, 2, 2, 16])` (old environment: 27 discrete) | [controls.py:67](../../bot2/src/bot/controls.py#L67) |
+| Observation size | 248 dims, derived from `EgocentricObservationConfig` (old builder: 414) | [egocentric.py:95](../../bot2/src/bot/observation/egocentric.py#L95) |
+| Action space | `MultiDiscrete([3, 2, 2, 2, 16])` (old training stack: 27 discrete) | [controls.py:67](../../bot2/src/bot/controls.py#L67) |
 | Room size | 800×800 px | [constants.py](../../bot2/src/bot/models/constants.py) |
 | PPO steps/rollout | 2048 | [ppo_trainer.py:72](../../bot2/src/bot/agent/ppo_trainer.py#L72) |
 | PPO epochs | 10 | [ppo_trainer.py:79](../../bot2/src/bot/agent/ppo_trainer.py#L79) |

@@ -166,6 +166,11 @@ class TestEgocentricObservationConfig:
         with pytest.raises(ValueError, match="odd"):
             EgocentricObservationConfig(patch_cells=10)
 
+    @pytest.mark.parametrize("cell_size_px", [0.0, -40.0])
+    def test_cell_size_must_be_positive(self, cell_size_px: float) -> None:
+        with pytest.raises(ValueError, match="cell_size_px must be positive"):
+            EgocentricObservationConfig(cell_size_px=cell_size_px)
+
 
 class TestEgocentricObservation:
     """The observation describes one player's surroundings."""

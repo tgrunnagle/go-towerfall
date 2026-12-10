@@ -22,6 +22,7 @@ all zeros. Patch cells are 1 for solid, -1 for empty and 0 outside the room.
 
 import math
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
 from numpy.typing import NDArray
@@ -30,6 +31,9 @@ from bot.controls import Controls, Move
 from bot.models import ArrowState, GameState, PlayerState
 from bot.observation.map_encoder import MapEncoder, MapEncodingConfig
 from bot.observation.normalizer import NORMALIZATION_CONSTANTS, NormalizationConstants
+
+if TYPE_CHECKING:
+    from gymnasium import spaces
 
 OWN_FEATURES: tuple[str, ...] = (
     "x",
@@ -179,7 +183,7 @@ class EgocentricObservationBuilder:
         """Size of the observation vector."""
         return self.config.total_size
 
-    def observation_space(self):
+    def observation_space(self) -> "spaces.Box":
         """The gymnasium Box space of the observation, bounds [-1, 1]."""
         import gymnasium as gym
 
