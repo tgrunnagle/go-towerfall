@@ -22,7 +22,7 @@ retry() {
   until "$@"; do
     _tries=$((_tries + 1))
     if [ $_tries -ge 18 ]; then return 1; fi
-    echo "  waiting 10s for dependencies to clear, then retrying: $*"
+    echo "  waiting 10s for dependencies to clear, then retrying: $*" >&2
     pause 10
   done
 }
@@ -105,37 +105,37 @@ fi
 for alloc in $addresses; do
   assoc=$(aws_text ec2 describe-addresses --allocation-ids "$alloc" --query 'Addresses[0].AssociationId')
   if [ -n "$assoc" ]; then aws ec2 disassociate-address --association-id "$assoc"; fi
-  aws ec2 release-address --allocation-id "$alloc"
+  aws ec2 release-address --allocation-id "$alloc" >/dev/null
   echo "  released Elastic IP $alloc"
 done
 
 # 3. The network.
 for sg in $sgs; do
-  retry aws ec2 delete-security-group --group-id "$sg"
+  retry aws ec2 delete-security-group --group-id "$sg" >/dev/null
   echo "  deleted  security group $sg"
 done
 for subnet in $subnets; do
-  retry aws ec2 delete-subnet --subnet-id "$subnet"
+  retry aws ec2 delete-subnet --subnet-id "$subnet" >/dev/null
   echo "  deleted  subnet $subnet"
 done
 for rt in $rts; do
   for assoc in $(aws_text ec2 describe-route-tables --route-table-ids "$rt" \
     --query 'RouteTables[0].Associations[?!Main].RouteTableAssociationId'); do
-    aws ec2 disassociate-route-table --association-id "$assoc"
+    aws ec2 disassociate-route-table --association-id "$assoc" >/dev/null
   done
-  aws ec2 delete-route-table --route-table-id "$rt"
+  aws ec2 delete-route-table --route-table-id "$rt" >/dev/null
   echo "  deleted  route table $rt"
 done
 for igw in $igws; do
   for vpc in $(aws_text ec2 describe-internet-gateways --internet-gateway-ids "$igw" \
     --query 'InternetGateways[0].Attachments[].VpcId'); do
-    retry aws ec2 detach-internet-gateway --internet-gateway-id "$igw" --vpc-id "$vpc"
+    retry aws ec2 detach-internet-gateway --internet-gateway-id "$igw" --vpc-id "$vpc" >/dev/null
   done
-  aws ec2 delete-internet-gateway --internet-gateway-id "$igw"
+  aws ec2 delete-internet-gateway --internet-gateway-id "$igw" >/dev/null
   echo "  deleted  internet gateway $igw"
 done
 for vpc in $vpcs; do
-  retry aws ec2 delete-vpc --vpc-id "$vpc"
+  retry aws ec2 delete-vpc --vpc-id "$vpc" >/dev/null
   echo "  deleted  VPC $vpc"
 done
 
@@ -143,31 +143,31 @@ done
 if [ -n "$profile" ]; then
   for role in $(aws_text iam get-instance-profile --instance-profile-name "$profile" \
     --query 'InstanceProfile.Roles[].RoleName'); do
-    aws iam remove-role-from-instance-profile --instance-profile-name "$profile" --role-name "$role"
+    aws iam remove-role-from-instance-profile --instance-profile-name "$profile" --role-name "$role" >/dev/null
   done
-  aws iam delete-instance-profile --instance-profile-name "$profile"
+  aws iam delete-instance-profile --instance-profile-name "$profile" >/dev/null
   echo "  deleted  instance profile $profile"
 fi
 for role in $roles; do
   for arn in $(aws_text iam list-attached-role-policies --role-name "$role" --query 'AttachedPolicies[].PolicyArn'); do
-    aws iam detach-role-policy --role-name "$role" --policy-arn "$arn"
+    aws iam detach-role-policy --role-name "$role" --policy-arn "$arn" >/dev/null
   done
   for name in $(aws_text iam list-role-policies --role-name "$role" --query 'PolicyNames'); do
-    aws iam delete-role-policy --role-name "$role" --policy-name "$name"
+    aws iam delete-role-policy --role-name "$role" --policy-name "$name" >/dev/null
   done
   for other in $(aws_text iam list-instance-profiles-for-role --role-name "$role" \
     --query 'InstanceProfiles[].InstanceProfileName'); do
-    aws iam remove-role-from-instance-profile --instance-profile-name "$other" --role-name "$role"
+    aws iam remove-role-from-instance-profile --instance-profile-name "$other" --role-name "$role" >/dev/null
   done
-  aws iam delete-role --role-name "$role"
+  aws iam delete-role --role-name "$role" >/dev/null
   echo "  deleted  role $role"
 done
 if [ -n "$param" ]; then
-  aws ssm delete-parameter --name "$param"
+  aws ssm delete-parameter --name "$param" >/dev/null
   echo "  deleted  parameter $param"
 fi
 if [ -n "$budget" ]; then
-  aws budgets delete-budget --account-id "$ACCOUNT_ID" --budget-name "$budget"
+  aws budgets delete-budget --account-id "$ACCOUNT_ID" --budget-name "$budget" >/dev/null
   echo "  deleted  budget $budget"
 fi
 

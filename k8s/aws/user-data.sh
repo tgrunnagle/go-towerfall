@@ -44,7 +44,8 @@ spec:
     additionalArguments:
       - --certificatesresolvers.le.acme.storage=/data/acme.json
       - --certificatesresolvers.le.acme.httpchallenge.entrypoint=web
-      - --entrypoints.web.http.redirections.entrypoint.to=websecure
+      # The public port, not the entrypoint name: websecure listens on 8443 in the pod.
+      - --entrypoints.web.http.redirections.entrypoint.to=:443
       - --entrypoints.web.http.redirections.entrypoint.scheme=https
       - --entrypoints.web.http.redirections.entrypoint.permanent=true
 EOF
