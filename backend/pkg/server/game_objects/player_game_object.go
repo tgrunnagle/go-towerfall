@@ -24,6 +24,7 @@ type PlayerGameObject struct {
 	getRespawnLocation func() (float64, float64)
 	wrapPosition       func(float64, float64) (float64, float64)
 	respawnTimeSec     float64
+	clock              Clock
 }
 
 // NewPlayerGameObject creates a new PlayerGameObject with default respawn time
@@ -33,11 +34,13 @@ func NewPlayerGameObject(
 	token string,
 	getRespawnLocation func() (float64, float64),
 	wrapPosition func(float64, float64) (float64, float64),
+	clock Clock,
 ) *PlayerGameObject {
-	return NewPlayerGameObjectWithRespawnTime(id, name, token, getRespawnLocation, wrapPosition, constants.PlayerRespawnTimeSec)
+	return NewPlayerGameObjectWithRespawnTime(id, name, token, getRespawnLocation, wrapPosition, constants.PlayerRespawnTimeSec, clock)
 }
 
-// NewPlayerGameObjectWithRespawnTime creates a new PlayerGameObject with configurable respawn time
+// NewPlayerGameObjectWithRespawnTime creates a new PlayerGameObject with configurable respawn time.
+// The player reads simulation time from clock, the sim clock of the room it belongs to.
 func NewPlayerGameObjectWithRespawnTime(
 	id string,
 	name string,
@@ -45,6 +48,7 @@ func NewPlayerGameObjectWithRespawnTime(
 	getRespawnLocation func() (float64, float64),
 	wrapPosition func(float64, float64) (float64, float64),
 	respawnTimeSec float64,
+	clock Clock,
 ) *PlayerGameObject {
 	base := NewBaseGameObject(id, constants.ObjectTypePlayer)
 	player := &PlayerGameObject{
@@ -55,6 +59,7 @@ func NewPlayerGameObjectWithRespawnTime(
 		getRespawnLocation: getRespawnLocation,
 		wrapPosition:       wrapPosition,
 		respawnTimeSec:     respawnTimeSec,
+		clock:              clock,
 	}
 	player.SetState(constants.StateID, id)
 	player.SetState(constants.StateName, name)
@@ -270,7 +275,7 @@ func (p *PlayerGameObject) handlePlayerClickInput(event *GameEvent) (bool, []*Ga
 			powerRatio := math.Min(elapsedSec/constants.ArrowMaxPowerTimeSec, 1.0)
 			xClick := event.Data["x"].(float64)
 			yClick := event.Data["y"].(float64)
-			arrow := NewArrowGameObject(uuid.New().String(), p, xClick, yClick, powerRatio, p.wrapPosition)
+			arrow := NewArrowGameObject(uuid.New().String(), p, xClick, yClick, powerRatio, p.wrapPosition, p.clock)
 			return true, []*GameEvent{NewGameEvent(
 				"",
 				EventObjectCreated,
@@ -455,7 +460,7 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects map[stri
 
 					// Create a grounded arrow if the player has any
 					if arrowCount, exists := p.GetStateValue(constants.StateArrowCount); exists && arrowCount.(int) > 0 {
-						arrow := NewArrowGameObject(uuid.New().String(), p, playerShape.GetCenter().X, playerShape.GetCenter().Y+(playerShape.(*geo.Circle).R), 0.0, p.wrapPosition)
+						arrow := NewArrowGameObject(uuid.New().String(), p, playerShape.GetCenter().X, playerShape.GetCenter().Y+(playerShape.(*geo.Circle).R), 0.0, p.wrapPosition, p.clock)
 						arrow.SetState(constants.StateArrowGrounded, true)
 						raisedEvents = append(raisedEvents, NewGameEvent(
 							event.RoomID,

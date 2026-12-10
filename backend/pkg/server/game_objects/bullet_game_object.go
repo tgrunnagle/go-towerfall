@@ -14,10 +14,11 @@ type BulletGameObject struct {
 	*BaseGameObject
 	SourcePlayer GameObject
 	CreatedAt    time.Time
+	clock        Clock
 }
 
 // NewBulletGameObject creates a new BulletGameObject
-func NewBulletGameObject(id string, source GameObject, targetX float64, targetY float64) *BulletGameObject {
+func NewBulletGameObject(id string, source GameObject, targetX float64, targetY float64, clock Clock) *BulletGameObject {
 	base := NewBaseGameObject(id, constants.ObjectTypeBullet)
 	x, exists := source.GetStateValue(constants.StateX)
 	if !exists {
@@ -48,6 +49,7 @@ func NewBulletGameObject(id string, source GameObject, targetX float64, targetY 
 		BaseGameObject: base,
 		SourcePlayer:   source,
 		CreatedAt:      time.Now(),
+		clock:          clock,
 	}
 }
 

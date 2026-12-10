@@ -6,6 +6,7 @@ import (
 	"go-ws-server/pkg/server/constants"
 	"go-ws-server/pkg/server/game_maps"
 	"go-ws-server/pkg/server/game_objects"
+	"go-ws-server/pkg/server/simclock"
 	"go-ws-server/pkg/util"
 	"strings"
 
@@ -115,16 +116,35 @@ type GameRoom struct {
 	tickStopChan chan struct{}
 	tickWg       sync.WaitGroup
 	tickCallback func(*GameRoom, *game_objects.GameEvent)
+
+	// clock is the room's sim clock. Every game object the room creates reads
+	// simulation time from it. It is set once during construction.
+	clock game_objects.Clock
 }
 
-// NewGameRoom creates a new game room with default tick configuration
-func NewGameRoom(id string, name string, password string, roomCode string, mapType game_maps.MapType) (*GameRoom, error) {
-	return NewGameRoomWithTickConfig(id, name, password, roomCode, mapType, nil)
+// roomConfig collects the values RoomOptions can set.
+type roomConfig struct {
+	clock game_objects.Clock
 }
 
-// NewGameRoomWithTickConfig creates a new game room with custom tick configuration
-func NewGameRoomWithTickConfig(id string, name string, password string, roomCode string, mapType game_maps.MapType, tickConfig *TickConfig) (*GameRoom, error) {
-	return NewGameRoomWithTrainingConfig(id, name, password, roomCode, mapType, tickConfig, nil)
+// RoomOption customizes a GameRoom at construction.
+type RoomOption func(*roomConfig)
+
+// WithClock makes the room run its simulation on clock instead of a wall clock.
+func WithClock(clock game_objects.Clock) RoomOption {
+	return func(c *roomConfig) {
+		c.clock = clock
+	}
+}
+
+// NewGameRoom creates a new wall-clock game room with default tick configuration
+func NewGameRoom(id string, name string, password string, roomCode string, mapType game_maps.MapType, opts ...RoomOption) (*GameRoom, error) {
+	return NewGameRoomWithTickConfig(id, name, password, roomCode, mapType, nil, opts...)
+}
+
+// NewGameRoomWithTickConfig creates a new wall-clock game room with custom tick configuration
+func NewGameRoomWithTickConfig(id string, name string, password string, roomCode string, mapType game_maps.MapType, tickConfig *TickConfig, opts ...RoomOption) (*GameRoom, error) {
+	return NewGameRoomWithTrainingConfig(id, name, password, roomCode, mapType, tickConfig, nil, opts...)
 }
 
 // NewGameRoomWithTrainingConfig creates a new game room with training configuration.
@@ -134,7 +154,17 @@ func NewGameRoomWithTickConfig(id string, name string, password string, roomCode
 //  2. tickConfig.TickMultiplier (explicit multiplier)
 //  3. trainingOptions.TickMultiplier (training mode multiplier, only if no tickConfig set)
 //  4. DefaultTickInterval (20ms, 1x speed)
-func NewGameRoomWithTrainingConfig(id string, name string, password string, roomCode string, mapType game_maps.MapType, tickConfig *TickConfig, trainingOptions *TrainingOptions) (*GameRoom, error) {
+//
+// The room runs on a wall clock unless an option such as WithClock supplies another sim clock.
+func NewGameRoomWithTrainingConfig(id string, name string, password string, roomCode string, mapType game_maps.MapType, tickConfig *TickConfig, trainingOptions *TrainingOptions, opts ...RoomOption) (*GameRoom, error) {
+	config := roomConfig{clock: simclock.NewWallClock()}
+	for _, opt := range opts {
+		opt(&config)
+	}
+	if config.clock == nil {
+		return nil, errors.New("room clock must not be nil")
+	}
+
 	// Apply training tick multiplier only if no explicit tickConfig is provided
 	effectiveTickConfig := tickConfig
 	if trainingOptions != nil && trainingOptions.Enabled && trainingOptions.TickMultiplier > 0 {
@@ -190,6 +220,7 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 		trainingKillCount:  0,
 		trainingEpisode:    1,
 		spectatorThrottler: spectatorThrottler,
+		clock:              config.clock,
 	}
 
 	// Initialize map objects
@@ -221,7 +252,7 @@ func (r *GameRoom) AddPlayer(playerID string, player *ConnectedPlayer) bool {
 	if !player.IsSpectator {
 		// Use room's configured respawn time (which may be 0 for training mode instant respawn)
 		respawnTime := r.GetRespawnTimeSec()
-		gameObject := game_objects.NewPlayerGameObjectWithRespawnTime(player.ID, player.Name, player.Token, r.Map.GetRespawnLocation, r.Map.WrapPosition, respawnTime)
+		gameObject := game_objects.NewPlayerGameObjectWithRespawnTime(player.ID, player.Name, player.Token, r.Map.GetRespawnLocation, r.Map.WrapPosition, respawnTime, r.clock)
 
 		// Add player's GameObject to the object manager if it exists
 		r.addObject(gameObject)
@@ -692,6 +723,11 @@ func (r *GameRoom) GetPlayerCount() int {
 		}
 	}
 	return count
+}
+
+// Clock returns the room's sim clock.
+func (r *GameRoom) Clock() game_objects.Clock {
+	return r.clock
 }
 
 // GetRoomDuration returns how long the room has been active since creation.

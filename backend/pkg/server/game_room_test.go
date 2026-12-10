@@ -681,7 +681,7 @@ func TestGameRoomResetClearsNonPlayerObjects(t *testing.T) {
 	// Manually add an arrow object to simulate gameplay
 	// Get the player object for the arrow's source
 	playerObj, _ := room.ObjectManager.GetObject(player.ID)
-	arrow := game_objects.NewArrowGameObject("test-arrow", playerObj.(*game_objects.PlayerGameObject), 400, 400, 0.5, room.Map.WrapPosition)
+	arrow := game_objects.NewArrowGameObject("test-arrow", playerObj.(*game_objects.PlayerGameObject), 400, 400, 0.5, room.Map.WrapPosition, room.Clock())
 	room.ObjectManager.AddObject(arrow)
 
 	// Verify arrow exists

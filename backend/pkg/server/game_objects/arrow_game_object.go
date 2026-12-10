@@ -15,6 +15,7 @@ type ArrowGameObject struct {
 	SourcePlayer GameObject
 	CreatedAt    time.Time
 	wrapPosition func(float64, float64) (float64, float64)
+	clock        Clock
 }
 
 func NewArrowGameObject(
@@ -24,6 +25,7 @@ func NewArrowGameObject(
 	toY float64,
 	powerRatio float64,
 	wrapPosition func(float64, float64) (float64, float64),
+	clock Clock,
 ) *ArrowGameObject {
 	base := NewBaseGameObject(id, constants.ObjectTypeArrow)
 	x, exists := source.GetStateValue(constants.StateX)
@@ -59,6 +61,7 @@ func NewArrowGameObject(
 		SourcePlayer:   source,
 		CreatedAt:      time.Now(),
 		wrapPosition:   wrapPosition,
+		clock:          clock,
 	}
 }
 
