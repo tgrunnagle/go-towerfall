@@ -500,6 +500,7 @@ tasks:
       - kubectl version --client
     cmds:
       - cmd: |
+          set -e
           winget_install() {
             winget install --id "$1" -e --silent --accept-package-agreements --accept-source-agreements
           }
@@ -509,6 +510,7 @@ tasks:
           kubectl version --client >/dev/null 2>&1 || winget_install Kubernetes.kubectl
         platforms: [windows]
       - cmd: |
+          set -e
           aws --version >/dev/null 2>&1 || brew install awscli
           session-manager-plugin --version >/dev/null 2>&1 || brew install --cask session-manager-plugin
           gh --version >/dev/null 2>&1 || brew install gh
