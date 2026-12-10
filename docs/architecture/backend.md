@@ -73,11 +73,11 @@ Central coordinator managing WebSocket connections and game state broadcasting.
 
 | Item | Location |
 |------|----------|
-| `Server` struct | [server.go:55-74](../../backend/pkg/server/server.go#L55-L74) |
-| `NewServer()` | [server.go:77-101](../../backend/pkg/server/server.go#L77-L101) |
-| `HandleWebSocket()` | [server.go:104-121](../../backend/pkg/server/server.go#L104-L121) |
-| WebSocket message routing | [server.go:148-191](../../backend/pkg/server/server.go#L148-L191) |
-| `sendGameUpdate()` | [server.go:226-292](../../backend/pkg/server/server.go#L226-L292) |
+| `Server` struct | [server.go:55-77](../../backend/pkg/server/server.go#L55-L77) |
+| `NewServer()` | [server.go:98-125](../../backend/pkg/server/server.go#L98-L125) |
+| `HandleWebSocket()` | [server.go:128-145](../../backend/pkg/server/server.go#L128-L145) |
+| WebSocket message routing | [server.go:172-215](../../backend/pkg/server/server.go#L172-L215) |
+| `sendGameUpdate()` | [server.go:252-316](../../backend/pkg/server/server.go#L252-L316) |
 
 **Background goroutines** (started on `NewServer()`):
 - `runProcessGameUpdateQueue()` - Broadcasts game state to room connections
@@ -97,12 +97,12 @@ Each room runs an independent tick loop with its own game state, except a steppe
 
 | Item | Location |
 |------|----------|
-| `GameRoom` struct | [game_room.go:78-127](../../backend/pkg/server/game_room.go#L78-L127) |
-| `NewGameRoomWithTrainingConfig()` | [game_room.go:193-270](../../backend/pkg/server/game_room.go#L193-L270) |
-| `WithClock()` / `WithSeed()` room options | [game_room.go:158-173](../../backend/pkg/server/game_room.go#L158-L173) |
-| `StartTickLoop()` | [game_room.go:475-504](../../backend/pkg/server/game_room.go#L475-L504) |
-| `Handle()` (event processing) | [game_room.go:346-377](../../backend/pkg/server/game_room.go#L346-L377) |
-| `Reset()` (training episode reset) | [game_room.go:652-696](../../backend/pkg/server/game_room.go#L652-L696) |
+| `GameRoom` struct | [game_room.go:78-134](../../backend/pkg/server/game_room.go#L78-L134) |
+| `NewGameRoomWithTrainingConfig()` | [game_room.go:216-297](../../backend/pkg/server/game_room.go#L216-L297) |
+| `WithClock()` / `AsStepped()` / `WithSeed()` room options | [game_room.go:173-195](../../backend/pkg/server/game_room.go#L173-L195) |
+| `StartTickLoop()` | [game_room.go:502-531](../../backend/pkg/server/game_room.go#L502-L531) |
+| `Handle()` (event processing) | [game_room.go:373-404](../../backend/pkg/server/game_room.go#L373-L404) |
+| `Reset()` (training episode reset) | [game_room.go:679-736](../../backend/pkg/server/game_room.go#L679-L736) |
 | `TrainingOptions` struct | [game_room.go:56-67](../../backend/pkg/server/game_room.go#L56-L67) |
 
 **Tick configuration:**
@@ -119,7 +119,7 @@ Subscription-based event model with priority queue processing.
 | Item | Location |
 |------|----------|
 | `GameEventManager` struct | [event_manager.go:24-28](../../backend/pkg/server/event_manager.go#L24-L28) |
-| `Handle()` (event dispatch) | [event_manager.go:111-184](../../backend/pkg/server/event_manager.go#L111-L184) |
+| `Handle()` (event dispatch) | [event_manager.go:123-196](../../backend/pkg/server/event_manager.go#L123-L196) |
 | `Subscribe()` | [event_manager.go:47-64](../../backend/pkg/server/event_manager.go#L47-L64) |
 | Event types | [game_event.go:7-20](../../backend/pkg/server/game_objects/game_event.go#L7-L20) |
 | `GameEvent` struct | [game_event.go:23-29](../../backend/pkg/server/game_objects/game_event.go#L23-L29) |
@@ -140,8 +140,8 @@ Subscription-based event model with priority queue processing.
 | Item | Location |
 |------|----------|
 | `GameObjectManager` struct | [object_manager.go:19-26](../../backend/pkg/server/object_manager.go#L19-L26) |
-| `HandleEvent()` (create/destroy) | [object_manager.go:159-203](../../backend/pkg/server/object_manager.go#L159-L203) |
-| `ClearNonPlayerObjects()` | [object_manager.go:147-157](../../backend/pkg/server/object_manager.go#L147-L157) |
+| `HandleEvent()` (create/destroy) | [object_manager.go:206-250](../../backend/pkg/server/object_manager.go#L206-L250) |
+| `ClearNonPlayerObjects()` | [object_manager.go:151-169](../../backend/pkg/server/object_manager.go#L151-L169) |
 
 ## Game Objects
 
@@ -226,7 +226,7 @@ Handlers: [http_handlers.go](../../backend/pkg/server/http_handlers.go)
 
 **Stepped rooms:** `POST /api/createGame` accepts `stepped` (bool) and `seed` (optional int64). `seed` seeds the room's random source (spawn locations); without it the room seeds itself from real entropy. `stepped: true` requires `trainingMode: true` and a server started with `TRAINING_STEP_API_ENABLED=true` (400 otherwise), and at most 256 stepped rooms may exist at once (429 beyond that). A stepped room accepts simulation input only through `/api/training/step`: `/api/rooms/{id}/players/{pid}/action` and `/api/rooms/{id}/reset` return 409 for it, and WebSocket `Key`, `Click` and `ClientState` messages for it are dropped. `/api/joinGame`, `/state` and `/stats` work as for any room.
 
-**Request/Response types:** [http_handlers.go:75-150](../../backend/pkg/server/http_handlers.go#L75-L150)
+**Request/Response types:** [http_handlers.go:88-171](../../backend/pkg/server/http_handlers.go#L88-L171)
 
 ## WebSocket Protocol
 
@@ -249,7 +249,7 @@ Message handlers: [message_handlers.go](../../backend/pkg/server/message_handler
 | `RejoinGameResponse` | Reconnection confirmation |
 | `ErrorMessage` | Error notification |
 
-**Event processing flow:** [message_handlers.go:205-255](../../backend/pkg/server/message_handlers.go#L205-L255)
+**Event processing flow:** [message_handlers.go:219-276](../../backend/pkg/server/message_handlers.go#L219-L276)
 
 ## Bot Action API
 
@@ -369,8 +369,8 @@ Each tick:
 | Item | Location |
 |------|----------|
 | `TrainingOptions` struct | [game_room.go:56-67](../../backend/pkg/server/game_room.go#L56-L67) |
-| `IsTrainingComplete()` | [game_room.go:542-566](../../backend/pkg/server/game_room.go#L542-L566) |
-| Spectator throttling | [game_room.go:711-722](../../backend/pkg/server/game_room.go#L711-L722) |
+| `IsTrainingComplete()` | [game_room.go:569-593](../../backend/pkg/server/game_room.go#L569-L593) |
+| Spectator throttling | [game_room.go:751-762](../../backend/pkg/server/game_room.go#L751-L762) |
 
 **Options:**
 - `TickMultiplier` (1.0-20.0x) - Raises tick frequency (a 20ms tick becomes 20ms / multiplier). It does not change game speed: objects still move by velocity times sim-clock time elapsed, so in a wall-clock room a game runs at real-time speed whatever the multiplier; more ticks only sample it more often.
@@ -399,7 +399,7 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 | Item | Location |
 |------|----------|
 | `SpectatorThrottler` struct | [game_room.go:71-75](../../backend/pkg/server/game_room.go#L71-L75) |
-| `ShouldThrottleSpectatorUpdate()` | [game_room.go:711-722](../../backend/pkg/server/game_room.go#L711-L722) |
+| `ShouldThrottleSpectatorUpdate()` | [game_room.go:751-762](../../backend/pkg/server/game_room.go#L751-L762) |
 
 ## Concurrency Model
 
@@ -408,7 +408,7 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 | Server | `serverLock` | [server.go:70](../../backend/pkg/server/server.go#L70) | Connection maps, activity tracking |
 | Room | `LockObject` | [game_room.go:84](../../backend/pkg/server/game_room.go#L84) | Room state modifications, training start time |
 | Stepped room | `stepLock` | [game_room.go](../../backend/pkg/server/game_room.go) | One step at a time per stepped room |
-| Room spawn random | `lockedRand.mu` | [game_room.go:132](../../backend/pkg/server/game_room.go#L132) | Per-room random source (`*rand.Rand` is not concurrency-safe) |
+| Room spawn random | `lockedRand.mu` | [game_room.go:139](../../backend/pkg/server/game_room.go#L139) | Per-room random source (`*rand.Rand` is not concurrency-safe) |
 | Connection | `WriteMutex` | [server.go:51](../../backend/pkg/server/server.go#L51) | Concurrent WebSocket writes |
 | GameObject | `Mutex` | [base_game_object.go:68](../../backend/pkg/server/game_objects/base_game_object.go#L68) | State read/write |
 | Player | `respawnMutex` | [player_game_object.go](../../backend/pkg/server/game_objects/player_game_object.go) | Respawn deadline |
