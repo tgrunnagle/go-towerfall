@@ -25,6 +25,7 @@ def make_player(
     *,
     shooting: bool = False,
     dead: bool = False,
+    direction: float = 0.0,
 ) -> PlayerState:
     """A player in an 800 x 800 room."""
     return PlayerState(
@@ -35,7 +36,7 @@ def make_player(
         y=y,
         dx=0.0,
         dy=0.0,
-        dir=0.0,
+        dir=direction,
         rad=20.0,
         h=100,
         dead=dead,
@@ -105,7 +106,7 @@ class TestControlMapping:
     def test_held_controls_resend_move_only(self) -> None:
         """AC1.2: holding move right and shoot while shooting re-sends key-down D."""
         held = Controls(move=Move.RIGHT, shoot=True, aim=3)
-        player = make_player(shooting=True)
+        player = make_player(shooting=True, direction=aim_bucket_to_radians(3))
         for _ in range(3):
             assert mapped(held, held, player) == [("d", True)]
 
@@ -163,7 +164,21 @@ class TestControlMapping:
         tag, radians = events[0]
         assert tag == "direction"
         assert radians == pytest.approx(math.pi / 2)
-        assert mapped(Controls(aim=4), Controls(aim=4), player) == []
+        aimed = make_player(direction=math.pi / 2)
+        assert mapped(Controls(aim=4), Controls(aim=4), aimed) == []
+
+    def test_aim_reconciles_with_observed_direction(self) -> None:
+        """An unchanged bucket is re-sent while the observed direction differs."""
+        spawned = make_player(direction=3 * math.pi / 2)  # the server's spawn aim
+        # First step at bucket 0, the neutral previous aim.
+        assert mapped(Controls(), Controls(), spawned) == [("direction", 0.0)]
+        # After a respawn resets the direction, the same bucket is re-sent.
+        events = mapped(Controls(aim=2), Controls(aim=2), spawned)
+        assert len(events) == 1
+        assert events[0][0] == "direction"
+        assert events[0][1] == pytest.approx(math.pi / 4)
+        # Angles a full turn apart are the same direction.
+        assert mapped(Controls(), Controls(), make_player(direction=2 * math.pi)) == []
 
     def test_direction_precedes_click(self) -> None:
         events = mapped(Controls(aim=0), Controls(shoot=True, aim=8), make_player())

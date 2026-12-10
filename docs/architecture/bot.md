@@ -44,7 +44,7 @@ The **control mapping** is the function from the previous controls, the wanted c
 - Move: key-down for the held direction every step while held; key-up on release or flip.
 - Jump and dive: key-down when the control goes from up to down, key-up when it goes back.
 - Shoot: click-down when shoot is wanted and the player is not shooting; click-up when it is not wanted and the player is shooting. A dropped click is retried next step.
-- Aim: a `("direction", radians)` event when the bucket changes.
+- Aim: a `("direction", radians)` event when the bucket changes, or when the observed direction differs from the bucket's angle (the server resets it on spawn and respawn).
 - Click target: the player's position plus up to 100 px along the aim, shortened to stay inside the room; with no such point the click is skipped and tried again next step.
 - Nothing is sent for a dead player.
 

@@ -17,7 +17,9 @@ what it last sent:
   key-up on the step it goes back.
 - Shoot: click-down when shoot is wanted and the player is not shooting;
   click-up when shoot is not wanted and the player is shooting.
-- Aim: a direction event when the bucket changes.
+- Aim: a direction event when the bucket changes, or when the observed
+  direction differs from the bucket's angle (the server resets it on spawn
+  and respawn).
 - Nothing is sent for a dead player.
 
 Usage:
@@ -63,6 +65,9 @@ The policy's action space is `MultiDiscrete(CONTROL_DIMS)`.
 
 CLICK_DISTANCE_PX: float = 100.0
 """Farthest distance from the player, along the aim, that a click lands."""
+
+_ANGLE_TOLERANCE = 1e-3
+"""Observed and wanted aim angles closer than this (radians) count as equal."""
 
 _AXIS_EPSILON = 1e-12
 """Direction components smaller than this are treated as zero (cos(pi/2) != 0)."""
@@ -186,6 +191,11 @@ def click_target(
     )
 
 
+def _same_angle(a: float, b: float) -> bool:
+    """Whether two angles in radians point the same way, within a tolerance."""
+    return abs(math.remainder(a - b, 2 * math.pi)) <= _ANGLE_TOLERANCE
+
+
 def _key_edge(previous: bool, wanted: bool, key: KeyboardKey) -> list[KeyboardAction]:
     if wanted and not previous:
         return [(key, True)]
@@ -230,7 +240,11 @@ def map_controls(
     events.extend(_key_edge(previous.jump, wanted.jump, "w"))
     events.extend(_key_edge(previous.dive, wanted.dive, "s"))
 
-    if wanted.aim != previous.aim:
+    # Aim reconciles with the observed direction too: the server resets it on
+    # spawn and respawn, and a change chosen while dead is never sent.
+    if wanted.aim != previous.aim or not _same_angle(
+        player.direction, wanted.aim_radians
+    ):
         events.append(("direction", wanted.aim_radians))
 
     # Shoot reconciles with the observed shooting state, so a dropped click
