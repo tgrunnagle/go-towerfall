@@ -490,23 +490,36 @@ tasks:
   #
   aws:install-tools:
     desc: >-
-      Install the AWS CLI v2 and the Session Manager plugin, which the aws:* tasks need
-      (winget on Windows, Homebrew on macOS, the official packages on Linux, which uses sudo)
+      Install what the aws:* tasks need and is missing: the AWS CLI v2, the Session Manager
+      plugin, the GitHub CLI (gh), and kubectl (winget on Windows, Homebrew on macOS, the
+      official packages and binaries on Linux, which uses sudo)
     status:
       - aws --version
       - session-manager-plugin --version
+      - gh --version
+      - kubectl version --client
     cmds:
-      - cmd: winget install --id Amazon.AWSCLI -e --silent --accept-package-agreements --accept-source-agreements
+      - cmd: |
+          winget_install() {
+            winget install --id "$1" -e --silent --accept-package-agreements --accept-source-agreements
+          }
+          aws --version >/dev/null 2>&1 || winget_install Amazon.AWSCLI
+          session-manager-plugin --version >/dev/null 2>&1 || winget_install Amazon.SessionManagerPlugin
+          gh --version >/dev/null 2>&1 || winget_install GitHub.cli
+          kubectl version --client >/dev/null 2>&1 || winget_install Kubernetes.kubectl
         platforms: [windows]
-      - cmd: winget install --id Amazon.SessionManagerPlugin -e --silent --accept-package-agreements --accept-source-agreements
-        platforms: [windows]
-      - cmd: brew install awscli && brew install --cask session-manager-plugin
+      - cmd: |
+          aws --version >/dev/null 2>&1 || brew install awscli
+          session-manager-plugin --version >/dev/null 2>&1 || brew install --cask session-manager-plugin
+          gh --version >/dev/null 2>&1 || brew install gh
+          kubectl version --client >/dev/null 2>&1 || brew install kubernetes-cli
         platforms: [darwin]
       - cmd: |
           set -e
           tmp=$(mktemp -d)
           trap 'rm -rf "$tmp"' EXIT
           arch=$(uname -m)
+          if command -v dpkg >/dev/null 2>&1; then pkg=deb; else pkg=rpm; fi
           if ! aws --version >/dev/null 2>&1; then
             curl -sSfL "https://awscli.amazonaws.com/awscli-exe-linux-$arch.zip" -o "$tmp/awscliv2.zip"
             unzip -q "$tmp/awscliv2.zip" -d "$tmp"
@@ -515,7 +528,7 @@ tasks:
           if ! session-manager-plugin --version >/dev/null 2>&1; then
             case "$arch" in aarch64) dir=arm64 ;; *) dir=64bit ;; esac
             base=https://s3.amazonaws.com/session-manager-downloads/plugin/latest
-            if command -v dpkg >/dev/null 2>&1; then
+            if [ "$pkg" = deb ]; then
               curl -sSfL "$base/ubuntu_$dir/session-manager-plugin.deb" -o "$tmp/smp.deb"
               sudo dpkg -i "$tmp/smp.deb"
             else
@@ -523,8 +536,37 @@ tasks:
               sudo rpm -U --replacepkgs "$tmp/smp.rpm"
             fi
           fi
+          if ! gh --version >/dev/null 2>&1; then
+            # GitHub's package repository, as https://github.com/cli/cli/blob/trunk/docs/install_linux.md sets it up.
+            if [ "$pkg" = deb ]; then
+              sudo mkdir -p -m 755 /etc/apt/keyrings
+              curl -sSfL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o "$tmp/gh.gpg"
+              sudo install -m 644 "$tmp/gh.gpg" /etc/apt/keyrings/githubcli-archive-keyring.gpg
+              echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+                | sudo tee /etc/apt/sources.list.d/github-cli.list >/dev/null
+              sudo apt-get update -qq
+              sudo apt-get install -y -qq gh
+            else
+              sudo dnf install -y 'dnf-command(config-manager)'
+              sudo dnf config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo \
+                || sudo dnf config-manager addrepo --from-repofile=https://cli.github.com/packages/rpm/gh-cli.repo
+              sudo dnf install -y gh --repo gh-cli
+            fi
+          fi
+          if ! kubectl version --client >/dev/null 2>&1; then
+            case "$arch" in aarch64) karch=arm64 ;; *) karch=amd64 ;; esac
+            version=$(curl -sSfL https://dl.k8s.io/release/stable.txt)
+            curl -sSfL "https://dl.k8s.io/release/$version/bin/linux/$karch/kubectl" -o "$tmp/kubectl"
+            curl -sSfL "https://dl.k8s.io/release/$version/bin/linux/$karch/kubectl.sha256" -o "$tmp/kubectl.sha256"
+            echo "$(cat "$tmp/kubectl.sha256")  $tmp/kubectl" | sha256sum --check --quiet
+            sudo install -m 755 "$tmp/kubectl" /usr/local/bin/kubectl
+          fi
         platforms: [linux]
-      - cmd: echo "Installed. Open a new terminal if 'aws' or 'session-manager-plugin' is not found yet (PATH changes apply to new shells)."
+      - cmd: |
+          echo "Installed. Open a new terminal if a tool is not found yet (PATH changes apply to new shells)."
+          if ! gh auth status >/dev/null 2>&1; then
+            echo "Then run 'gh auth login': the aws:* tasks manage the repository's prod environment with gh."
+          fi
         silent: true
 
   aws:cluster-setup:
