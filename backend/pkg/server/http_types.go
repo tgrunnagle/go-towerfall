@@ -1,5 +1,7 @@
 package server
 
+import "go-ws-server/pkg/server/types"
+
 type MapInfo struct {
 	Type        string `json:"type"`
 	Name        string `json:"name"`
@@ -70,6 +72,52 @@ type TrainingSessionInfo struct {
 // GetTrainingSessionsResponse represents the response to a training sessions request
 type GetTrainingSessionsResponse struct {
 	Sessions []TrainingSessionInfo `json:"sessions"`
+}
+
+// TrainingStepRequest is the body of POST /api/training/step. The training step API
+// is training-only and unversioned: its shape may still change.
+type TrainingStepRequest struct {
+	// TicksPerStep is how many 20 ms ticks each non-reset room advances
+	TicksPerStep int `json:"ticksPerStep"`
+	// Rooms lists the rooms to step, each at most once
+	Rooms []TrainingStepRoomRequest `json:"rooms"`
+}
+
+// TrainingStepRoomRequest is one room's entry in a training step request.
+type TrainingStepRoomRequest struct {
+	RoomID string `json:"roomId"`
+	// PlayerToken must belong to a non-spectator player of the room
+	PlayerToken string `json:"playerToken"`
+	// Reset resets the room for a new episode instead of advancing it
+	Reset bool `json:"reset,omitempty"`
+	// Seed reseeds the room's random source on a reset; it is allowed only with Reset
+	Seed *int64 `json:"seed,omitempty"`
+	// Actions maps a player ID to the actions to apply for that player before the ticks
+	Actions map[string][]types.BotAction `json:"actions,omitempty"`
+}
+
+// TrainingStepResponse is the response of POST /api/training/step. On success
+// Rooms holds one entry per requested room, in request order.
+type TrainingStepResponse struct {
+	Success bool                     `json:"success"`
+	Rooms   []TrainingStepRoomResult `json:"rooms,omitempty"`
+	Error   string                   `json:"error,omitempty"`
+}
+
+// TrainingStepRoomResult is one room's entry in a training step response. A room
+// that was stepped carries SimTimeMs, ObjectStates and PlayerStats; a room that
+// failed validation carries ErrorCode and Error and was not changed.
+type TrainingStepRoomResult struct {
+	RoomID string `json:"roomId"`
+	// SimTimeMs is the room's manual clock in milliseconds. It only increases; a
+	// reset does not rewind it.
+	SimTimeMs *int64 `json:"simTimeMs,omitempty"`
+	// ObjectStates holds players and arrows, plus the blocks on a reset step
+	ObjectStates map[string]map[string]interface{} `json:"objectStates,omitempty"`
+	PlayerStats  map[string]*PlayerStats           `json:"playerStats,omitempty"`
+	// ErrorCode is one of not_found, forbidden or invalid
+	ErrorCode string `json:"errorCode,omitempty"`
+	Error     string `json:"error,omitempty"`
 }
 
 // HealthCheckResponse represents the response to a health check request

@@ -124,6 +124,10 @@ func (s *Server) handleKeyStatus(conn *Connection, req types.KeyStatusRequest) {
 		log.Printf("handleKeyStatus: Failed for find room %s or player %s", conn.RoomID, conn.PlayerID)
 		return
 	}
+	// A stepped room takes input only through the training step endpoint
+	if room.IsStepped() {
+		return
+	}
 
 	s.updateConnectionActivity(conn)
 
@@ -150,6 +154,10 @@ func (s *Server) handleClientState(conn *Connection, req types.ClientStateReques
 
 	if !exists {
 		log.Printf("handleClientState: Failed for find room %s or player %s", conn.RoomID, conn.PlayerID)
+		return
+	}
+	// A stepped room takes input only through the training step endpoint
+	if room.IsStepped() {
 		return
 	}
 
@@ -179,6 +187,10 @@ func (s *Server) handlePlayerClick(conn *Connection, req types.PlayerClickReques
 		log.Printf("handlePlayerClick: Failed for find room %s or player %s", conn.RoomID, conn.PlayerID)
 		return
 	}
+	// A stepped room takes input only through the training step endpoint
+	if room.IsStepped() {
+		return
+	}
 
 	s.updateConnectionActivity(conn)
 
@@ -202,9 +214,10 @@ func (s *Server) handlePlayerClick(conn *Connection, req types.PlayerClickReques
 	s.processEvent(room, event)
 }
 
+// processEvent applies an event to a room and queues the resulting update for the
+// room's WebSocket connections.
 func (s *Server) processEvent(room *GameRoom, event *game_objects.GameEvent) {
-	// Process the event through the event manager
-	roomHandleResult := room.Handle([]*game_objects.GameEvent{event})
+	roomHandleResult := applyEvent(room, event)
 	if len(roomHandleResult.UpdatedObjects) == 0 && len(roomHandleResult.Events) == 0 {
 		return
 	}
@@ -226,24 +239,6 @@ func (s *Server) processEvent(room *GameRoom, event *game_objects.GameEvent) {
 			Type: event.EventType,
 			Data: event.Data,
 		})
-
-		// Track kills and deaths when a player dies
-		if event.EventType == game_objects.EventPlayerDied {
-			// Record death for the player who died
-			if victimID, ok := event.Data["objectID"].(string); ok && victimID != "" {
-				room.RecordDeath(victimID)
-			}
-
-			// Record kill for the player who killed (if any)
-			if killerID, ok := event.Data["killerID"].(string); ok && killerID != "" {
-				room.RecordKill(killerID)
-			}
-
-			// Track kills for training mode completion
-			if room.IsTrainingMode() {
-				room.IncrementKillCount()
-			}
-		}
 	}
 
 	// Include training completion status in updates for training mode games
@@ -252,6 +247,32 @@ func (s *Server) processEvent(room *GameRoom, event *game_objects.GameEvent) {
 	}
 
 	s.gameStateUpdateQueue <- GameUpdateQueueItem{RoomID: room.ID, Update: updates}
+}
+
+// applyEvent runs an event through the room and records the kills and deaths it
+// caused. Every path that advances a room's simulation goes through it.
+func applyEvent(room *GameRoom, event *game_objects.GameEvent) *HandleEventResult {
+	result := room.Handle([]*game_objects.GameEvent{event})
+	for _, raised := range result.Events {
+		if raised.EventType != game_objects.EventPlayerDied {
+			continue
+		}
+		// Record death for the player who died
+		if victimID, ok := raised.Data["objectID"].(string); ok && victimID != "" {
+			room.RecordDeath(victimID)
+		}
+
+		// Record kill for the player who killed (if any)
+		if killerID, ok := raised.Data["killerID"].(string); ok && killerID != "" {
+			room.RecordKill(killerID)
+		}
+
+		// Track kills for training mode completion
+		if room.IsTrainingMode() {
+			room.IncrementKillCount()
+		}
+	}
+	return result
 }
 
 // handleExitGame handles a player exiting a game

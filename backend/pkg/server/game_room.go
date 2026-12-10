@@ -122,8 +122,15 @@ type GameRoom struct {
 	// clock is the room's sim clock. Every game object the room creates reads
 	// simulation time from it. It is set once during construction.
 	clock game_objects.Clock
-	// spawnRand chooses spawn locations. It is seeded once during construction.
+	// spawnRand chooses spawn locations. It is seeded during construction and
+	// may be reseeded by a seeded reset.
 	spawnRand *lockedRand
+
+	// stepClock is the manual clock of a stepped room, and nil for every other
+	// room. A stepped room has no tick goroutine; it advances only when stepped.
+	stepClock *simclock.ManualClock
+	// stepLock serialises the steps of a stepped room.
+	stepLock sync.Mutex
 }
 
 // lockedRand is a random source guarded by a mutex: *rand.Rand is not safe for the
@@ -144,11 +151,19 @@ func (l *lockedRand) Intn(n int) int {
 	return l.rand.Intn(n)
 }
 
+// Seed reseeds the random source.
+func (l *lockedRand) Seed(seed int64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.rand.Seed(seed)
+}
+
 // roomConfig collects the values RoomOptions can set.
 type roomConfig struct {
-	clock   game_objects.Clock
-	seed    int64
-	hasSeed bool
+	clock     game_objects.Clock
+	stepClock *simclock.ManualClock
+	seed      int64
+	hasSeed   bool
 }
 
 // RoomOption customizes a GameRoom at construction.
@@ -158,6 +173,14 @@ type RoomOption func(*roomConfig)
 func WithClock(clock game_objects.Clock) RoomOption {
 	return func(c *roomConfig) {
 		c.clock = clock
+	}
+}
+
+// AsStepped makes the room a stepped room: it runs on a new manual clock and
+// advances only when stepped through the training step API. It overrides WithClock.
+func AsStepped() RoomOption {
+	return func(c *roomConfig) {
+		c.stepClock = simclock.NewManualClock()
 	}
 }
 
@@ -194,6 +217,9 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 	config := roomConfig{clock: simclock.NewWallClock()}
 	for _, opt := range opts {
 		opt(&config)
+	}
+	if config.stepClock != nil {
+		config.clock = config.stepClock
 	}
 	if config.clock == nil {
 		return nil, errors.New("room clock must not be nil")
@@ -259,6 +285,7 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 		spectatorThrottler: spectatorThrottler,
 		clock:              config.clock,
 		spawnRand:          newLockedRand(config.seed),
+		stepClock:          config.stepClock,
 	}
 
 	// Initialize map objects
@@ -400,7 +427,7 @@ func NewGameWithPlayerAndTickConfig(roomName string, playerName string, mapType 
 	return NewGameWithPlayerAndTrainingConfig(roomName, playerName, mapType, tickConfig, nil)
 }
 
-func NewGameWithPlayerAndTrainingConfig(roomName string, playerName string, mapType game_maps.MapType, tickConfig *TickConfig, trainingOptions *TrainingOptions) (*GameRoom, *ConnectedPlayer, error) {
+func NewGameWithPlayerAndTrainingConfig(roomName string, playerName string, mapType game_maps.MapType, tickConfig *TickConfig, trainingOptions *TrainingOptions, opts ...RoomOption) (*GameRoom, *ConnectedPlayer, error) {
 	// Generate room ID, password, and room code
 	roomID := uuid.New().String()
 	password := util.GeneratePassword()
@@ -411,7 +438,7 @@ func NewGameWithPlayerAndTrainingConfig(roomName string, playerName string, mapT
 	playerToken := uuid.New().String()
 
 	// Create room with training config
-	room, err := NewGameRoomWithTrainingConfig(roomID, roomName, password, roomCode, mapType, tickConfig, trainingOptions)
+	room, err := NewGameRoomWithTrainingConfig(roomID, roomName, password, roomCode, mapType, tickConfig, trainingOptions, opts...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to create room: %v", err)
 	}
@@ -471,10 +498,10 @@ func (r *GameRoom) GetSpectators() []string {
 }
 
 // StartTickLoop starts the per-room tick goroutine.
-// If the tick loop is already running, this method does nothing.
+// If the tick loop is already running, or the room is a stepped room, this method does nothing.
 func (r *GameRoom) StartTickLoop(callback func(*GameRoom, *game_objects.GameEvent)) {
-	if r.tickStopChan != nil {
-		return // Already running
+	if r.tickStopChan != nil || r.IsStepped() {
+		return // Already running, or advanced only by steps
 	}
 	r.tickCallback = callback
 	r.tickStopChan = make(chan struct{})
@@ -650,16 +677,31 @@ func (r *GameRoom) GetAllPlayerStatsWithNames() map[string]*PlayerStatsWithName 
 // This resets all players to initial positions and clears all non-player objects (arrows, etc.).
 // Connected players and spectators remain in the room.
 func (r *GameRoom) Reset() {
+	r.reset(nil)
+	log.Printf("Game room %s has been reset", r.ID)
+}
+
+// reset resets the room for a new episode without logging. When seed is not nil
+// the spawn random source is reseeded first, so the episode's spawn locations
+// depend only on the seed.
+func (r *GameRoom) reset(seed *int64) {
 	r.LockObject.Lock()
 	defer r.LockObject.Unlock()
 
-	// Clear all non-player objects (arrows, bullets, etc.)
-	r.ObjectManager.ClearNonPlayerObjects()
+	if seed != nil {
+		r.spawnRand.Seed(*seed)
+	}
 
-	// Reset all player states
-	for playerID := range r.Players {
-		player := r.Players[playerID]
-		if player.IsSpectator {
+	// Clear all non-player objects (arrows, bullets, etc.) and drop their subscriptions
+	for _, id := range r.ObjectManager.ClearNonPlayerObjects() {
+		r.EventManager.UnsubscribeAll(id)
+	}
+
+	// Reset all player states, in the order the players joined so that a seeded
+	// reset hands out the same spawn locations every time
+	for _, playerID := range r.ObjectManager.GetPlayerIDs() {
+		player, exists := r.Players[playerID]
+		if !exists || player.IsSpectator {
 			continue
 		}
 
@@ -691,8 +733,6 @@ func (r *GameRoom) Reset() {
 	for playerID := range r.PlayerStats {
 		r.PlayerStats[playerID] = &PlayerStats{Kills: 0, Deaths: 0}
 	}
-
-	log.Printf("Game room %s has been reset", r.ID)
 }
 
 // GetRespawnTimeSec returns the respawn time for this room.
@@ -771,6 +811,49 @@ func (r *GameRoom) getRespawnLocation() (float64, float64) {
 	locations := r.Map.GetRespawnLocations()
 	location := locations[r.spawnRand.Intn(len(locations))]
 	return location.X, location.Y
+}
+
+// IsStepped reports whether the room is a stepped room, one that advances only
+// through the training step API.
+func (r *GameRoom) IsStepped() bool {
+	return r.stepClock != nil
+}
+
+// SimTimeMs returns the room's sim clock reading in milliseconds since the Unix
+// epoch. For a stepped room that is the sim time it has been stepped through.
+func (r *GameRoom) SimTimeMs() int64 {
+	return r.clock.Now().UnixMilli()
+}
+
+// GetDynamicObjectStates returns the states of the room's players, arrows and other
+// dynamic objects, leaving out the map's blocks, which never change.
+func (r *GameRoom) GetDynamicObjectStates() map[string]map[string]interface{} {
+	r.LockObject.Lock()
+	defer r.LockObject.Unlock()
+
+	return r.ObjectManager.GetDynamicStates()
+}
+
+// isActivePlayer reports whether playerID is a non-spectator player of the room.
+func (r *GameRoom) isActivePlayer(playerID string) bool {
+	r.LockObject.Lock()
+	defer r.LockObject.Unlock()
+
+	player, exists := r.Players[playerID]
+	return exists && !player.IsSpectator
+}
+
+// isActivePlayerToken reports whether token belongs to a non-spectator player of the room.
+func (r *GameRoom) isActivePlayerToken(token string) bool {
+	r.LockObject.Lock()
+	defer r.LockObject.Unlock()
+
+	for _, player := range r.Players {
+		if player.Token == token && !player.IsSpectator {
+			return true
+		}
+	}
+	return false
 }
 
 // Clock returns the room's sim clock.

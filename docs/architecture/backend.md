@@ -22,7 +22,7 @@ The backend is a multiplayer game server that:
 
 ```
 backend/
-├── main.go                           # Entry point, HTTP route registration
+├── main.go                           # Entry point: reads the flags, builds the server, serves the routes
 ├── go.mod / go.sum                   # Go module (go-ws-server)
 ├── Dockerfile                        # Container configuration
 └── pkg/
@@ -31,6 +31,7 @@ backend/
     │   ├── game_room.go              # Room lifecycle, tick loop, training mode
     │   ├── http_handlers.go          # REST API endpoint implementations
     │   ├── http_types.go             # HTTP request/response DTOs
+    │   ├── routes.go                 # HTTP route registration (RegisterRoutes)
     │   ├── message_handlers.go       # WebSocket message routing & event processing
     │   ├── room_manager.go           # Room registry and lookup
     │   ├── object_manager.go         # Game object lifecycle management
@@ -72,11 +73,11 @@ Central coordinator managing WebSocket connections and game state broadcasting.
 
 | Item | Location |
 |------|----------|
-| `Server` struct | [server.go:55-74](../../backend/pkg/server/server.go#L55-L74) |
-| `NewServer()` | [server.go:77-101](../../backend/pkg/server/server.go#L77-L101) |
-| `HandleWebSocket()` | [server.go:104-121](../../backend/pkg/server/server.go#L104-L121) |
-| WebSocket message routing | [server.go:148-191](../../backend/pkg/server/server.go#L148-L191) |
-| `sendGameUpdate()` | [server.go:226-292](../../backend/pkg/server/server.go#L226-L292) |
+| `Server` struct | [server.go:55-77](../../backend/pkg/server/server.go#L55-L77) |
+| `NewServer()` | [server.go:98-125](../../backend/pkg/server/server.go#L98-L125) |
+| `HandleWebSocket()` | [server.go:128-145](../../backend/pkg/server/server.go#L128-L145) |
+| WebSocket message routing | [server.go:172-215](../../backend/pkg/server/server.go#L172-L215) |
+| `sendGameUpdate()` | [server.go:252-316](../../backend/pkg/server/server.go#L252-L316) |
 
 **Background goroutines** (started on `NewServer()`):
 - `runProcessGameUpdateQueue()` - Broadcasts game state to room connections
@@ -92,16 +93,16 @@ Central coordinator managing WebSocket connections and game state broadcasting.
 
 ### GameRoom
 
-Each room runs an independent tick loop with its own game state.
+Each room runs an independent tick loop with its own game state, except a stepped room, which has no tick loop and advances only when stepped (see [Stepped Rooms](#stepped-rooms)).
 
 | Item | Location |
 |------|----------|
-| `GameRoom` struct | [game_room.go:78-127](../../backend/pkg/server/game_room.go#L78-L127) |
-| `NewGameRoomWithTrainingConfig()` | [game_room.go:193-270](../../backend/pkg/server/game_room.go#L193-L270) |
-| `WithClock()` / `WithSeed()` room options | [game_room.go:158-173](../../backend/pkg/server/game_room.go#L158-L173) |
-| `StartTickLoop()` | [game_room.go:475-504](../../backend/pkg/server/game_room.go#L475-L504) |
-| `Handle()` (event processing) | [game_room.go:346-377](../../backend/pkg/server/game_room.go#L346-L377) |
-| `Reset()` (training episode reset) | [game_room.go:652-696](../../backend/pkg/server/game_room.go#L652-L696) |
+| `GameRoom` struct | [game_room.go:78-134](../../backend/pkg/server/game_room.go#L78-L134) |
+| `NewGameRoomWithTrainingConfig()` | [game_room.go:216-297](../../backend/pkg/server/game_room.go#L216-L297) |
+| `WithClock()` / `AsStepped()` / `WithSeed()` room options | [game_room.go:173-195](../../backend/pkg/server/game_room.go#L173-L195) |
+| `StartTickLoop()` | [game_room.go:502-531](../../backend/pkg/server/game_room.go#L502-L531) |
+| `Handle()` (event processing) | [game_room.go:373-404](../../backend/pkg/server/game_room.go#L373-L404) |
+| `Reset()` (training episode reset) | [game_room.go:679-736](../../backend/pkg/server/game_room.go#L679-L736) |
 | `TrainingOptions` struct | [game_room.go:56-67](../../backend/pkg/server/game_room.go#L56-L67) |
 
 **Tick configuration:**
@@ -109,7 +110,7 @@ Each room runs an independent tick loop with its own game state.
 - Min: 1ms (1000 Hz) - the highest tick frequency, used by `TickMultiplier` 20x
 - Max: 1000ms (1 Hz)
 
-**Construction options:** `NewGameRoom`, `NewGameRoomWithTickConfig` and `NewGameRoomWithTrainingConfig` build wall-clock rooms. `WithClock(clock)` runs the room on a different sim clock (see [Extrapolation](#extrapolation)). `WithSeed(seed)` seeds the room's random source, which picks spawn locations; without it the room seeds itself from real entropy. Within a tick, objects are visited in insertion order, so two rooms with the same seed, map and manual clock, fed the same inputs at the same ticks, play out the same game.
+**Construction options:** `NewGameRoom`, `NewGameRoomWithTickConfig` and `NewGameRoomWithTrainingConfig` build wall-clock rooms. `WithClock(clock)` runs the room on a different sim clock (see [Extrapolation](#extrapolation)). `WithSeed(seed)` seeds the room's random source, which picks spawn locations; without it the room seeds itself from real entropy. `AsStepped()` makes a stepped room on a new manual clock. Within a tick, objects are visited in insertion order, so two rooms with the same seed, map and manual clock, fed the same inputs at the same ticks, play out the same game.
 
 ### Event System
 
@@ -118,7 +119,7 @@ Subscription-based event model with priority queue processing.
 | Item | Location |
 |------|----------|
 | `GameEventManager` struct | [event_manager.go:24-28](../../backend/pkg/server/event_manager.go#L24-L28) |
-| `Handle()` (event dispatch) | [event_manager.go:111-184](../../backend/pkg/server/event_manager.go#L111-L184) |
+| `Handle()` (event dispatch) | [event_manager.go:123-196](../../backend/pkg/server/event_manager.go#L123-L196) |
 | `Subscribe()` | [event_manager.go:47-64](../../backend/pkg/server/event_manager.go#L47-L64) |
 | Event types | [game_event.go:7-20](../../backend/pkg/server/game_objects/game_event.go#L7-L20) |
 | `GameEvent` struct | [game_event.go:23-29](../../backend/pkg/server/game_objects/game_event.go#L23-L29) |
@@ -139,8 +140,8 @@ Subscription-based event model with priority queue processing.
 | Item | Location |
 |------|----------|
 | `GameObjectManager` struct | [object_manager.go:19-26](../../backend/pkg/server/object_manager.go#L19-L26) |
-| `HandleEvent()` (create/destroy) | [object_manager.go:159-203](../../backend/pkg/server/object_manager.go#L159-L203) |
-| `ClearNonPlayerObjects()` | [object_manager.go:147-157](../../backend/pkg/server/object_manager.go#L147-L157) |
+| `HandleEvent()` (create/destroy) | [object_manager.go:206-250](../../backend/pkg/server/object_manager.go#L206-L250) |
+| `ClearNonPlayerObjects()` | [object_manager.go:151-169](../../backend/pkg/server/object_manager.go#L151-L169) |
 
 ## Game Objects
 
@@ -204,7 +205,7 @@ Fast projectile with short lifetime (0.1s, 1024px range).
 
 ## HTTP API
 
-Entry point: [main.go:11-48](../../backend/main.go#L11-L48)
+Entry point: [main.go](../../backend/main.go) builds the server and calls `RegisterRoutes()` in [routes.go](../../backend/pkg/server/routes.go), which registers every route on a `ServeMux`.
 
 Handlers: [http_handlers.go](../../backend/pkg/server/http_handlers.go)
 
@@ -219,10 +220,13 @@ Handlers: [http_handlers.go](../../backend/pkg/server/http_handlers.go)
 | `/api/rooms/{id}/stats` | GET | `HandleGetRoomStats` | Get kill/death stats |
 | `/api/rooms/{id}/players/{pid}/action` | POST | `HandleBotAction` | Submit bot actions |
 | `/api/training/sessions` | GET | `HandleGetTrainingSessions` | List training sessions |
+| `/api/training/step` | POST | `HandleTrainingStep` | Step many stepped rooms in one request (only with `TRAINING_STEP_API_ENABLED=true`; see [Training Step API](#training-step-api)) |
 
-**Authentication:** Player token via `X-Player-Token` header, query param `playerToken`, or Bearer token.
+**Authentication:** Player token via `X-Player-Token` header, query param `playerToken`, or Bearer token. `/api/training/step` takes a player token per room in its body instead.
 
-**Request/Response types:** [http_handlers.go:75-150](../../backend/pkg/server/http_handlers.go#L75-L150)
+**Stepped rooms:** `POST /api/createGame` accepts `stepped` (bool) and `seed` (optional int64). `seed` seeds the room's random source (spawn locations); without it the room seeds itself from real entropy. `stepped: true` requires `trainingMode: true` and a server started with `TRAINING_STEP_API_ENABLED=true` (400 otherwise), and at most 256 stepped rooms may exist at once (429 beyond that). A stepped room accepts simulation input only through `/api/training/step`: `/api/rooms/{id}/players/{pid}/action` and `/api/rooms/{id}/reset` return 409 for it, and WebSocket `Key`, `Click` and `ClientState` messages for it are dropped. `/api/joinGame`, `/state` and `/stats` work as for any room.
+
+**Request/Response types:** [http_handlers.go:88-171](../../backend/pkg/server/http_handlers.go#L88-L171)
 
 ## WebSocket Protocol
 
@@ -245,7 +249,7 @@ Message handlers: [message_handlers.go](../../backend/pkg/server/message_handler
 | `RejoinGameResponse` | Reconnection confirmation |
 | `ErrorMessage` | Error notification |
 
-**Event processing flow:** [message_handlers.go:205-255](../../backend/pkg/server/message_handlers.go#L205-L255)
+**Event processing flow:** [message_handlers.go:219-276](../../backend/pkg/server/message_handlers.go#L219-L276)
 
 ## Bot Action API
 
@@ -262,6 +266,59 @@ For ML bot integration via HTTP POST to `/api/rooms/{id}/players/{pid}/action`:
 ```
 
 Handler: [http_handlers.go](../../backend/pkg/server/http_handlers.go) (search for `HandleBotAction`)
+
+## Training Step API
+
+`POST /api/training/step` advances many stepped rooms in one request, for RL training. It is registered only when the server runs with `TRAINING_STEP_API_ENABLED=true` (404 otherwise). It is a training-only, unversioned API: the shapes below may still change. It sends no CORS headers; it is not a browser API.
+
+Handler: `HandleTrainingStep` in [http_handlers.go](../../backend/pkg/server/http_handlers.go); request and response types in [http_types.go](../../backend/pkg/server/http_types.go).
+
+Request:
+
+```json
+{
+  "ticksPerStep": 4,
+  "rooms": [
+    {
+      "roomId": "…",
+      "playerToken": "…",
+      "reset": false,
+      "seed": 7,
+      "actions": { "<playerId>": [ { "type": "key", "key": "D", "isDown": true } ] }
+    }
+  ]
+}
+```
+
+Response:
+
+```json
+{
+  "success": true,
+  "rooms": [
+    {
+      "roomId": "…",
+      "simTimeMs": 1280,
+      "objectStates": { "<objectId>": { } },
+      "playerStats": { "<playerId>": { "kills": 0, "deaths": 0 } }
+    },
+    { "roomId": "…", "errorCode": "not_found", "error": "room not found" }
+  ]
+}
+```
+
+**Per room**, in request order and one after another:
+1. Validate everything before changing anything. The room must exist (`not_found`). `playerToken` must belong to a non-spectator player of the room (`forbidden`). The room must be a stepped room; every key of `actions` must be a non-spectator player of the room; every action must be a valid `key`, `click` or `direction` action (the [Bot Action API](#bot-action-api) shapes); each player may send at most 16 actions; `actions` is not allowed with `reset`, and `seed` only with `reset` (all `invalid`). A room that fails gets an entry with `errorCode` and `error` and is not changed.
+2. With `reset: true`, reset the room for a new episode (reseeding its random source with `seed` when given) and advance no ticks.
+3. Otherwise apply each player's actions through the same event path as `HandleBotAction`, players in the order they joined, then `ticksPerStep` times advance the room's manual clock 20 ms and handle one game tick. Kills and deaths are recorded by the same code as for wall-clock rooms (`applyEvent` in [message_handlers.go](../../backend/pkg/server/message_handlers.go)), so `playerStats` covers everything that happened in the step.
+
+**Response entries:** `simTimeMs` is the room's manual clock in milliseconds. It only increases, and a reset does not rewind it, so it shares a time base with the `shts` value in player state. `objectStates` carries players and arrows on every step, and the map's blocks only on a reset step, since blocks never change. `error` and `errorCode` are omitted on success; `errorCode` is one of `not_found`, `forbidden`, `invalid`. A room entry error still returns HTTP 200 with `success: true`.
+
+**Request limits** (400 with `{"success": false, "error": "…"}`, and no room is stepped): `ticksPerStep` 1 to 50, 1 to 256 rooms, no room listed twice, body at most 1 MiB, malformed JSON. Methods other than POST get 405. If the response cannot be encoded as JSON (a room's state holds a NaN), the handler returns 500 with `{"success": false, "error": "…"}` naming the rooms whose state could not be encoded and the rooms whose entries failed validation; every other room in the request was stepped all the same.
+
+**Concurrency:** a per-room step lock serialises two requests that name the same room. A step is room activity: a stepped room that receives no step for the room inactivity timeout (10 minutes) is removed by the usual cleanup.
+
+**No per-step work besides the simulation:** the step path writes no log line per step or per room, and queues no WebSocket update (spectators of stepped rooms see only the 10-second periodic full update).
 
 ## Physics System
 
@@ -314,14 +371,28 @@ Each tick:
 | Item | Location |
 |------|----------|
 | `TrainingOptions` struct | [game_room.go:56-67](../../backend/pkg/server/game_room.go#L56-L67) |
-| `IsTrainingComplete()` | [game_room.go:542-566](../../backend/pkg/server/game_room.go#L542-L566) |
-| Spectator throttling | [game_room.go:711-722](../../backend/pkg/server/game_room.go#L711-L722) |
+| `IsTrainingComplete()` | [game_room.go:569-593](../../backend/pkg/server/game_room.go#L569-L593) |
+| Spectator throttling | [game_room.go:751-762](../../backend/pkg/server/game_room.go#L751-L762) |
 
 **Options:**
 - `TickMultiplier` (1.0-20.0x) - Raises tick frequency (a 20ms tick becomes 20ms / multiplier). It does not change game speed: objects still move by velocity times sim-clock time elapsed, so in a wall-clock room a game runs at real-time speed whatever the multiplier; more ticks only sample it more often.
 - `MaxGameDurationSec` - Auto-terminate after N seconds of sim time
 - `DisableRespawnTimer` - Instant respawn (0s instead of 5s)
 - `MaxKills` - End episode after N total kills
+
+### Stepped Rooms
+
+- **Stepped room**: a training room with a manual clock and no tick goroutine. It advances only through the [Training Step API](#training-step-api). Created with `stepped: true` on `POST /api/createGame` (requires `trainingMode` and `TRAINING_STEP_API_ENABLED=true`; at most 256 at once).
+- **Step**: one request's advance of one stepped room: apply its inputs, then run N ticks of 20 ms sim time each. A reset step resets the room instead and runs no ticks.
+- **Ticks per step**: N above, 1 to 50 per request. It sets how often an agent decides: 4 ticks is 80 ms of sim time, 12.5 decisions per sim second.
+
+Stepped rooms run as fast as they are stepped, independent of real time. `TickMultiplier` has no effect on them, and `MaxGameDurationSec` is measured on their manual clock.
+
+| Item | Location |
+|------|----------|
+| `AsStepped()` room option, `IsStepped()` | [game_room.go](../../backend/pkg/server/game_room.go) |
+| `HandleTrainingStep()`, `stepRoom()` | [http_handlers.go](../../backend/pkg/server/http_handlers.go) |
+| `RoomManager.AddSteppedGameRoom()` (the 256 cap) | [room_manager.go](../../backend/pkg/server/room_manager.go) |
 
 ### Spectator Throttling
 
@@ -330,7 +401,7 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 | Item | Location |
 |------|----------|
 | `SpectatorThrottler` struct | [game_room.go:71-75](../../backend/pkg/server/game_room.go#L71-L75) |
-| `ShouldThrottleSpectatorUpdate()` | [game_room.go:711-722](../../backend/pkg/server/game_room.go#L711-L722) |
+| `ShouldThrottleSpectatorUpdate()` | [game_room.go:751-762](../../backend/pkg/server/game_room.go#L751-L762) |
 
 ## Concurrency Model
 
@@ -338,14 +409,15 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 |-------|------|----------|----------|
 | Server | `serverLock` | [server.go:70](../../backend/pkg/server/server.go#L70) | Connection maps, activity tracking |
 | Room | `LockObject` | [game_room.go:84](../../backend/pkg/server/game_room.go#L84) | Room state modifications, training start time |
-| Room spawn random | `lockedRand.mu` | [game_room.go:132](../../backend/pkg/server/game_room.go#L132) | Per-room random source (`*rand.Rand` is not concurrency-safe) |
+| Stepped room | `stepLock` | [game_room.go](../../backend/pkg/server/game_room.go) | One step at a time per stepped room |
+| Room spawn random | `lockedRand.mu` | [game_room.go:139](../../backend/pkg/server/game_room.go#L139) | Per-room random source (`*rand.Rand` is not concurrency-safe) |
 | Connection | `WriteMutex` | [server.go:51](../../backend/pkg/server/server.go#L51) | Concurrent WebSocket writes |
 | GameObject | `Mutex` | [base_game_object.go:68](../../backend/pkg/server/game_objects/base_game_object.go#L68) | State read/write |
 | Player | `respawnMutex` | [player_game_object.go](../../backend/pkg/server/game_objects/player_game_object.go) | Respawn deadline |
 | ObjectManager | `Mutex` | [object_manager.go:24](../../backend/pkg/server/object_manager.go#L24) | Object collection and its insertion order |
 | EventManager | `mutex` | [event_manager.go:27](../../backend/pkg/server/event_manager.go#L27) | Subscription lists |
 
-**Pattern:** Per-room tick goroutine + per-connection read goroutine + worker goroutines for update queues.
+**Pattern:** Per-room tick goroutine (none for stepped rooms, which advance on the request goroutine of `/api/training/step`) + per-connection read goroutine + worker goroutines for update queues.
 
 ## Maps
 

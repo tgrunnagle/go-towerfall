@@ -71,16 +71,40 @@ type Server struct {
 
 	// Track game rooms
 	roomManager *RoomManager
+
+	// trainingStepAPIEnabled allows stepped rooms and the training step endpoint
+	trainingStepAPIEnabled bool
+}
+
+// TrainingStepAPIEnvVar is the environment variable that enables stepped rooms and
+// the training step endpoint when set to "true".
+const TrainingStepAPIEnvVar = "TRAINING_STEP_API_ENABLED"
+
+// MaxSteppedRooms is the most stepped rooms that may exist at once.
+const MaxSteppedRooms = 256
+
+// ServerOption customizes a Server at construction.
+type ServerOption func(*Server)
+
+// WithTrainingStepAPI enables or disables stepped rooms and the training step
+// endpoint. They are disabled by default.
+func WithTrainingStepAPI(enabled bool) ServerOption {
+	return func(s *Server) {
+		s.trainingStepAPIEnabled = enabled
+	}
 }
 
 // NewServer creates a new game server
-func NewServer() *Server {
+func NewServer(opts ...ServerOption) *Server {
 	server := &Server{
 		gameStateUpdateQueue: make(chan GameUpdateQueueItem, 100), // Buffer size of 100
 		spectatorUpdateQueue: make(chan SpectatorUpdateQueueItem, 100),
 		connectionsByRoom:    make(map[string]map[string]*Connection),
 		lastActivity:         make(map[string]time.Time),
 		roomManager:          NewRoomManager(),
+	}
+	for _, opt := range opts {
+		opt(server)
 	}
 
 	// Start the update worker

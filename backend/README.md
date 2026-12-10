@@ -77,3 +77,11 @@ task be:vet         # Static analysis with go vet
 | `/api/rooms/{id}/stats` | GET | Get kill/death stats |
 | `/api/rooms/{id}/players/{pid}/action` | POST | Submit bot actions |
 | `/api/training/sessions` | GET | List training sessions |
+| `/api/training/step` | POST | Step many stepped rooms in one request (only with `TRAINING_STEP_API_ENABLED=true`) |
+
+## Environment Variables
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `TRAINING_STEP_API_ENABLED` | unset (off) | Set to `true` to allow stepped rooms (`stepped: true` on `/api/createGame`) and register `POST /api/training/step`. `createGame` is unauthenticated, so with the flag on anyone who can reach the port can create and step rooms; never set it on a publicly routed backend. See [docs/architecture/backend.md](../docs/architecture/backend.md#training-step-api). |
+| `BOT_SERVICE_URL` | `http://localhost:8080` | Bot Service the add/remove bot endpoints forward to |

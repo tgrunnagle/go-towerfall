@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"go-ws-server/pkg/server/constants"
 	"go-ws-server/pkg/server/game_maps"
@@ -24,6 +25,9 @@ func writeJSON(w http.ResponseWriter, v interface{}) {
 		log.Printf("Failed to encode JSON response: %v", err)
 	}
 }
+
+// errSteppedRoomInput is the error the legacy input endpoints return for a stepped room.
+const errSteppedRoomInput = "room is a stepped room; send its input through POST /api/training/step"
 
 // HandleGetMaps handles HTTP requests to get available maps
 func (s *Server) HandleGetMaps(w http.ResponseWriter, r *http.Request) {
@@ -93,6 +97,11 @@ type CreateGameHTTPRequest struct {
 	MaxGameDurationSec  int     `json:"maxGameDurationSec,omitempty"`  // Auto-terminate after N seconds
 	DisableRespawnTimer bool    `json:"disableRespawnTimer,omitempty"` // Instant respawn for faster episodes
 	MaxKills            int     `json:"maxKills,omitempty"`            // End game after N total kills
+	// Stepped makes a stepped room, which advances only through POST /api/training/step.
+	// It requires trainingMode and a server started with TRAINING_STEP_API_ENABLED=true.
+	Stepped bool `json:"stepped,omitempty"`
+	// Seed seeds the room's random source; without it the room seeds itself from real entropy.
+	Seed *int64 `json:"seed,omitempty"`
 }
 
 // CreateGameResponse represents the response to a create game request
@@ -113,6 +122,7 @@ type CreateGameHTTPResponse struct {
 	MaxGameDurationSec  int     `json:"maxGameDurationSec,omitempty"`
 	DisableRespawnTimer bool    `json:"disableRespawnTimer,omitempty"`
 	MaxKills            int     `json:"maxKills,omitempty"`
+	Stepped             bool    `json:"stepped,omitempty"`
 }
 
 // JoinGameRequest represents the request to join an existing game
@@ -294,6 +304,24 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// A stepped room is a training room, and exists only when the server allows it
+	if req.Stepped && !req.TrainingMode {
+		w.WriteHeader(http.StatusBadRequest)
+		writeJSON(w, CreateGameHTTPResponse{
+			Success: false,
+			Error:   "stepped requires trainingMode",
+		})
+		return
+	}
+	if req.Stepped && !s.trainingStepAPIEnabled {
+		w.WriteHeader(http.StatusBadRequest)
+		writeJSON(w, CreateGameHTTPResponse{
+			Success: false,
+			Error:   fmt.Sprintf("stepped rooms are disabled on this server; start it with %s=true to enable them", TrainingStepAPIEnvVar),
+		})
+		return
+	}
+
 	// Validate map type before creating the game
 	if !game_maps.IsValidMapType(req.MapType) {
 		validTypes, _ := game_maps.GetValidMapTypes()
@@ -307,7 +335,14 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 
 	// Create game with specified map type and training options
 	mapType := game_maps.MapType("meta/" + req.MapType + ".json")
-	room, player, err := NewGameWithPlayerAndTrainingConfig(req.RoomName, req.PlayerName, mapType, nil, trainingOptions)
+	var roomOptions []RoomOption
+	if req.Stepped {
+		roomOptions = append(roomOptions, AsStepped())
+	}
+	if req.Seed != nil {
+		roomOptions = append(roomOptions, WithSeed(*req.Seed))
+	}
+	room, player, err := NewGameWithPlayerAndTrainingConfig(req.RoomName, req.PlayerName, mapType, nil, trainingOptions, roomOptions...)
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		writeJSON(w, CreateGameHTTPResponse{
@@ -316,7 +351,19 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	s.AddGameRoomAndStartTick(room)
+	if room.IsStepped() {
+		// A stepped room has no tick loop; it advances only when stepped
+		if !s.roomManager.AddSteppedGameRoom(room, MaxSteppedRooms) {
+			w.WriteHeader(http.StatusTooManyRequests)
+			writeJSON(w, CreateGameHTTPResponse{
+				Success: false,
+				Error:   fmt.Sprintf("at most %d stepped rooms may exist at once", MaxSteppedRooms),
+			})
+			return
+		}
+	} else {
+		s.AddGameRoomAndStartTick(room)
+	}
 
 	s.serverLock.Lock()
 	s.lastActivity[room.ID] = time.Now()
@@ -345,6 +392,7 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 		response.MaxGameDurationSec = room.TrainingOptions.MaxGameDurationSec
 		response.DisableRespawnTimer = room.TrainingOptions.DisableRespawnTimer
 		response.MaxKills = room.TrainingOptions.MaxKills
+		response.Stepped = room.IsStepped()
 	}
 
 	// Return success response
@@ -644,6 +692,16 @@ func (s *Server) HandleResetGame(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A stepped room is reset only through the training step endpoint
+	if room.IsStepped() {
+		w.WriteHeader(http.StatusConflict)
+		writeJSON(w, ResetGameHTTPResponse{
+			Success: false,
+			Error:   errSteppedRoomInput,
+		})
+		return
+	}
+
 	// Parse optional request body for room password validation
 	var req ResetGameHTTPRequest
 	if r.Body != nil && r.ContentLength > 0 {
@@ -918,6 +976,16 @@ func (s *Server) HandleBotAction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A stepped room takes input only through the training step endpoint
+	if room.IsStepped() {
+		w.WriteHeader(http.StatusConflict)
+		writeJSON(w, types.BotActionResponse{
+			Success: false,
+			Error:   errSteppedRoomInput,
+		})
+		return
+	}
+
 	// Parse request body (limit to 1MB to prevent abuse)
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	var req types.BotActionRequest
@@ -933,67 +1001,12 @@ func (s *Server) HandleBotAction(w http.ResponseWriter, r *http.Request) {
 	// Process each action
 	actionsProcessed := 0
 	for _, action := range req.Actions {
-		var event *game_objects.GameEvent
-
-		switch action.Type {
-		case "key":
-			// Validate key value
-			key := strings.ToUpper(action.Key)
-			if key != "W" && key != "A" && key != "S" && key != "D" {
-				w.WriteHeader(http.StatusBadRequest)
-				writeJSON(w, types.BotActionResponse{
-					Success: false,
-					Error:   "Invalid key value. Must be W, A, S, or D",
-				})
-				return
-			}
-			eventData := map[string]interface{}{
-				"playerId": playerID,
-				"key":      key,
-				"isDown":   action.IsDown,
-			}
-			event = game_objects.NewGameEvent(
-				roomID,
-				game_objects.EventPlayerKeyInput,
-				eventData,
-				1,
-				nil,
-			)
-
-		case "click":
-			eventData := map[string]interface{}{
-				"playerId": playerID,
-				"x":        action.X,
-				"y":        action.Y,
-				"isDown":   action.IsDown,
-				"button":   action.Button,
-			}
-			event = game_objects.NewGameEvent(
-				roomID,
-				game_objects.EventPlayerClickInput,
-				eventData,
-				1,
-				nil,
-			)
-
-		case "direction":
-			eventData := map[string]interface{}{
-				"playerId":  playerID,
-				"direction": action.Direction,
-			}
-			event = game_objects.NewGameEvent(
-				roomID,
-				game_objects.EventPlayerDirection,
-				eventData,
-				1,
-				nil,
-			)
-
-		default:
+		event, err := botActionEvent(roomID, playerID, action)
+		if err != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			writeJSON(w, types.BotActionResponse{
 				Success: false,
-				Error:   fmt.Sprintf("Invalid action type: %s. Must be key, click, or direction", action.Type),
+				Error:   err.Error(),
 			})
 			return
 		}
@@ -1017,6 +1030,244 @@ func (s *Server) HandleBotAction(w http.ResponseWriter, r *http.Request) {
 	})
 
 	log.Printf("Bot action submitted for player %s in room %s: %d actions processed", playerID, roomID, actionsProcessed) //nolint:gosec // G706: roomID and playerID matched an existing room and player above
+}
+
+// botActionEvent builds the input event for one bot action of a player, or returns
+// an error that describes why the action is invalid.
+func botActionEvent(roomID string, playerID string, action types.BotAction) (*game_objects.GameEvent, error) {
+	switch action.Type {
+	case "key":
+		// Validate key value
+		key := strings.ToUpper(action.Key)
+		if key != "W" && key != "A" && key != "S" && key != "D" {
+			return nil, errors.New("Invalid key value. Must be W, A, S, or D") //nolint:staticcheck // ST1005: the text is the bot action API's error message, unchanged
+		}
+		eventData := map[string]interface{}{
+			"playerId": playerID,
+			"key":      key,
+			"isDown":   action.IsDown,
+		}
+		return game_objects.NewGameEvent(roomID, game_objects.EventPlayerKeyInput, eventData, 1, nil), nil
+
+	case "click":
+		eventData := map[string]interface{}{
+			"playerId": playerID,
+			"x":        action.X,
+			"y":        action.Y,
+			"isDown":   action.IsDown,
+			"button":   action.Button,
+		}
+		return game_objects.NewGameEvent(roomID, game_objects.EventPlayerClickInput, eventData, 1, nil), nil
+
+	case "direction":
+		eventData := map[string]interface{}{
+			"playerId":  playerID,
+			"direction": action.Direction,
+		}
+		return game_objects.NewGameEvent(roomID, game_objects.EventPlayerDirection, eventData, 1, nil), nil
+
+	default:
+		return nil, fmt.Errorf("Invalid action type: %s. Must be key, click, or direction", action.Type) //nolint:staticcheck // ST1005: the text is the bot action API's error message, unchanged
+	}
+}
+
+// Limits of the training step endpoint
+const (
+	// MinTicksPerStep and MaxTicksPerStep bound a request's ticksPerStep
+	MinTicksPerStep = 1
+	MaxTicksPerStep = 50
+	// MaxTrainingStepRooms is the most rooms one request may step
+	MaxTrainingStepRooms = 256
+	// MaxTrainingStepActionsPerPlayer is the most actions one player may send in one step
+	MaxTrainingStepActionsPerPlayer = 16
+	// maxTrainingStepBodyBytes caps the request body, as HandleBotAction caps its own
+	maxTrainingStepBodyBytes = 1 << 20
+)
+
+// Error codes of a room entry in a training step response
+const (
+	TrainingStepErrorNotFound  = "not_found"
+	TrainingStepErrorForbidden = "forbidden"
+	TrainingStepErrorInvalid   = "invalid"
+)
+
+// HandleTrainingStep handles POST /api/training/step: for each listed stepped room it
+// applies the given inputs, advances the room ticksPerStep ticks of sim time (or
+// resets it), and returns its state and stats. Rooms are stepped one after another,
+// in request order. It is a training-only API: it sends no CORS headers and is
+// registered only when the training step API is enabled.
+func (s *Server) HandleTrainingStep(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		writeJSON(w, TrainingStepResponse{Success: false, Error: "Method not allowed"})
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, maxTrainingStepBodyBytes)
+	var req TrainingStepRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		message := "Invalid request format"
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			message = fmt.Sprintf("request body exceeds %d bytes", tooLarge.Limit)
+		}
+		w.WriteHeader(http.StatusBadRequest)
+		writeJSON(w, TrainingStepResponse{Success: false, Error: message})
+		return
+	}
+	if err := validateTrainingStepRequest(&req); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		writeJSON(w, TrainingStepResponse{Success: false, Error: err.Error()})
+		return
+	}
+
+	results := make([]TrainingStepRoomResult, len(req.Rooms))
+	steppedRoomIDs := make([]string, 0, len(req.Rooms))
+	for i, entry := range req.Rooms {
+		results[i] = s.stepRoom(entry, req.TicksPerStep)
+		if results[i].ErrorCode == "" {
+			steppedRoomIDs = append(steppedRoomIDs, entry.RoomID)
+		}
+	}
+
+	// A step is room activity: it keeps the room from being cleaned up as inactive
+	if len(steppedRoomIDs) > 0 {
+		now := time.Now()
+		s.serverLock.Lock()
+		for _, roomID := range steppedRoomIDs {
+			s.lastActivity[roomID] = now
+		}
+		s.serverLock.Unlock()
+	}
+
+	// Encode before writing the status, so that a state that cannot be encoded
+	// yields an error response rather than a 200 with an empty body
+	body, err := json.Marshal(TrainingStepResponse{Success: true, Rooms: results})
+	if err != nil {
+		// The per-room results are lost, so name the rooms at fault, which the
+		// client can reset or drop, and the rooms that were not advanced
+		var unencodable, notAdvanced []string
+		for _, result := range results {
+			if result.ErrorCode != "" {
+				notAdvanced = append(notAdvanced, result.RoomID)
+			} else if _, roomErr := json.Marshal(result); roomErr != nil {
+				unencodable = append(unencodable, result.RoomID)
+			}
+		}
+		log.Printf("HandleTrainingStep: failed to encode the state of rooms %v: %v", unencodable, err)
+		message := fmt.Sprintf("failed to encode the state of rooms [%s]; the other rooms were stepped", strings.Join(unencodable, ", "))
+		if len(notAdvanced) > 0 {
+			message += fmt.Sprintf(", except rooms [%s], whose entries failed validation and were not advanced", strings.Join(notAdvanced, ", "))
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+		writeJSON(w, TrainingStepResponse{Success: false, Error: message})
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+	if _, err := w.Write(body); err != nil {
+		log.Printf("HandleTrainingStep: failed to write response: %v", err)
+	}
+}
+
+// validateTrainingStepRequest checks the request-level limits of a training step.
+func validateTrainingStepRequest(req *TrainingStepRequest) error {
+	if req.TicksPerStep < MinTicksPerStep || req.TicksPerStep > MaxTicksPerStep {
+		return fmt.Errorf("ticksPerStep must be between %d and %d", MinTicksPerStep, MaxTicksPerStep)
+	}
+	if len(req.Rooms) == 0 {
+		return errors.New("rooms must list at least one room")
+	}
+	if len(req.Rooms) > MaxTrainingStepRooms {
+		return fmt.Errorf("rooms must list at most %d rooms", MaxTrainingStepRooms)
+	}
+	seen := make(map[string]bool, len(req.Rooms))
+	for _, entry := range req.Rooms {
+		if seen[entry.RoomID] {
+			return fmt.Errorf("room %q is listed more than once", entry.RoomID)
+		}
+		seen[entry.RoomID] = true
+	}
+	return nil
+}
+
+// stepRoom validates one room entry and, when it is valid, applies it to the room:
+// a reset, or the entry's actions followed by ticks ticks of sim time. A room that
+// fails validation is left untouched.
+func (s *Server) stepRoom(entry TrainingStepRoomRequest, ticks int) TrainingStepRoomResult {
+	fail := func(code string, message string) TrainingStepRoomResult {
+		return TrainingStepRoomResult{RoomID: entry.RoomID, ErrorCode: code, Error: message}
+	}
+
+	room, exists := s.roomManager.GetGameRoom(entry.RoomID)
+	if !exists {
+		return fail(TrainingStepErrorNotFound, "room not found")
+	}
+
+	// Hold the room's step lock from validation to the response, so that two
+	// requests naming the same room take turns
+	room.stepLock.Lock()
+	defer room.stepLock.Unlock()
+
+	if !room.isActivePlayerToken(entry.PlayerToken) {
+		return fail(TrainingStepErrorForbidden, "player token does not belong to a player of this room")
+	}
+	if !room.IsStepped() {
+		return fail(TrainingStepErrorInvalid, "room is not a stepped room")
+	}
+	if entry.Reset && len(entry.Actions) > 0 {
+		return fail(TrainingStepErrorInvalid, "a reset entry must not carry actions")
+	}
+	if !entry.Reset && entry.Seed != nil {
+		return fail(TrainingStepErrorInvalid, "seed is allowed only with reset")
+	}
+
+	if entry.Reset {
+		room.reset(entry.Seed)
+		return steppedRoomResult(room, room.GetAllGameObjectStates())
+	}
+
+	// Build every event before applying any, so that an invalid action leaves the
+	// room untouched. Players' actions are applied in the order the players joined.
+	for playerID, actions := range entry.Actions {
+		if !room.isActivePlayer(playerID) {
+			return fail(TrainingStepErrorInvalid, fmt.Sprintf("actions name %q, which is not a player of this room", playerID))
+		}
+		if len(actions) > MaxTrainingStepActionsPerPlayer {
+			return fail(TrainingStepErrorInvalid, fmt.Sprintf("player %q has %d actions; at most %d are allowed per step", playerID, len(actions), MaxTrainingStepActionsPerPlayer))
+		}
+	}
+	var events []*game_objects.GameEvent
+	for _, playerID := range room.ObjectManager.GetPlayerIDs() {
+		for _, action := range entry.Actions[playerID] {
+			event, err := botActionEvent(room.ID, playerID, action)
+			if err != nil {
+				return fail(TrainingStepErrorInvalid, fmt.Sprintf("player %q: %v", playerID, err))
+			}
+			events = append(events, event)
+		}
+	}
+
+	for _, event := range events {
+		applyEvent(room, event)
+	}
+	for range ticks {
+		room.stepClock.Advance(DefaultTickInterval)
+		applyEvent(room, game_objects.NewGameEvent(room.ID, game_objects.EventGameTick, nil, 1, nil))
+	}
+	return steppedRoomResult(room, room.GetDynamicObjectStates())
+}
+
+// steppedRoomResult builds the response entry of a room that was stepped.
+func steppedRoomResult(room *GameRoom, objectStates map[string]map[string]interface{}) TrainingStepRoomResult {
+	simTimeMs := room.SimTimeMs()
+	return TrainingStepRoomResult{
+		RoomID:       room.ID,
+		SimTimeMs:    &simTimeMs,
+		ObjectStates: objectStates,
+		PlayerStats:  room.GetAllPlayerStats(),
+	}
 }
 
 // HandleGetTrainingSessions handles HTTP requests to list active training sessions
