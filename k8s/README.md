@@ -395,6 +395,10 @@ docker exec -it towerfall-control-plane kubectl get nodes
     +-------------------------------------------+
 ```
 
+## Training Step API Must Stay Off
+
+Leave `TRAINING_STEP_API_ENABLED` unset on the backend Deployment. It enables stepped rooms and `POST /api/training/step`, which have no authentication beyond the player token that the unauthenticated `POST /api/createGame` hands out: anyone who can reach the backend could create up to 256 stepped rooms and keep the server busy stepping them. The public API hostname routes every path to the backend (`templates/configmaps/cloudflared-config.yaml`), so enabling it here would expose it to the internet. In-cluster training needs a backend that is not publicly routed first.
+
 ## Key Design Decisions
 
 | Decision | Rationale |

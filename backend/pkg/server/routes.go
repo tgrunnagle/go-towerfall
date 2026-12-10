@@ -1,0 +1,63 @@
+package server
+
+import (
+	"net/http"
+	"strings"
+)
+
+// RegisterRoutes registers the server's HTTP and WebSocket endpoints on mux.
+// POST /api/training/step is registered only when the training step API is enabled.
+func (s *Server) RegisterRoutes(mux *http.ServeMux) {
+	// Health check endpoint
+	mux.HandleFunc("/health", s.HandleHealth)
+
+	// WebSocket endpoint
+	mux.HandleFunc("/ws", s.HandleWebSocket)
+
+	// HTTP API endpoints
+	mux.HandleFunc("/api/maps", s.HandleGetMaps)
+	mux.HandleFunc("/api/createGame", s.HandleCreateGame)
+	mux.HandleFunc("/api/joinGame", s.HandleJoinGame)
+	mux.HandleFunc("/api/training/sessions", s.HandleGetTrainingSessions)
+	if s.trainingStepAPIEnabled {
+		mux.HandleFunc("/api/training/step", s.HandleTrainingStep)
+	}
+
+	// Route /api/rooms/ requests based on path pattern
+	mux.HandleFunc("/api/rooms/", s.routeRoomRequest)
+}
+
+// routeRoomRequest dispatches a request under /api/rooms/ by its path.
+func (s *Server) routeRoomRequest(w http.ResponseWriter, r *http.Request) {
+	// Check if this is a bot action endpoint: /api/rooms/{roomId}/players/{playerId}/action
+	if strings.Contains(r.URL.Path, "/players/") && strings.HasSuffix(r.URL.Path, "/action") {
+		s.HandleBotAction(w, r)
+		return
+	}
+	// Check if this is a bot management endpoint: /api/rooms/{roomId}/bots or /api/rooms/{roomId}/bots/{botId}
+	if strings.Contains(r.URL.Path, "/bots") {
+		// DELETE /api/rooms/{roomId}/bots/{botId} - count path segments to distinguish
+		// Path format: /api/rooms/{roomId}/bots/{botId} = 6 segments
+		// Path format: /api/rooms/{roomId}/bots = 5 segments
+		pathSegments := strings.Split(r.URL.Path, "/")
+		if len(pathSegments) == 6 || (r.Method == http.MethodOptions && len(pathSegments) == 6) {
+			s.HandleRemoveBot(w, r)
+			return
+		}
+		// POST /api/rooms/{roomId}/bots
+		s.HandleAddBot(w, r)
+		return
+	}
+	// Check if this is a reset endpoint: /api/rooms/{roomId}/reset
+	if strings.HasSuffix(r.URL.Path, "/reset") {
+		s.HandleResetGame(w, r)
+		return
+	}
+	// Check if this is a stats endpoint: /api/rooms/{roomId}/stats
+	if strings.HasSuffix(r.URL.Path, "/stats") {
+		s.HandleGetRoomStats(w, r)
+		return
+	}
+	// Otherwise, handle as room state endpoint: /api/rooms/{roomId}/state
+	s.HandleGetRoomState(w, r)
+}

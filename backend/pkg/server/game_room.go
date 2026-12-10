@@ -129,6 +129,8 @@ type GameRoom struct {
 	// stepClock is the manual clock of a stepped room, and nil for every other
 	// room. A stepped room has no tick goroutine; it advances only when stepped.
 	stepClock *simclock.ManualClock
+	// stepLock serialises the steps of a stepped room.
+	stepLock sync.Mutex
 }
 
 // lockedRand is a random source guarded by a mutex: *rand.Rand is not safe for the
@@ -815,6 +817,43 @@ func (r *GameRoom) getRespawnLocation() (float64, float64) {
 // through the training step API.
 func (r *GameRoom) IsStepped() bool {
 	return r.stepClock != nil
+}
+
+// SimTimeMs returns the room's sim clock reading in milliseconds since the Unix
+// epoch. For a stepped room that is the sim time it has been stepped through.
+func (r *GameRoom) SimTimeMs() int64 {
+	return r.clock.Now().UnixMilli()
+}
+
+// GetDynamicObjectStates returns the states of the room's players, arrows and other
+// dynamic objects, leaving out the map's blocks, which never change.
+func (r *GameRoom) GetDynamicObjectStates() map[string]map[string]interface{} {
+	r.LockObject.Lock()
+	defer r.LockObject.Unlock()
+
+	return r.ObjectManager.GetDynamicStates()
+}
+
+// isActivePlayer reports whether playerID is a non-spectator player of the room.
+func (r *GameRoom) isActivePlayer(playerID string) bool {
+	r.LockObject.Lock()
+	defer r.LockObject.Unlock()
+
+	player, exists := r.Players[playerID]
+	return exists && !player.IsSpectator
+}
+
+// isActivePlayerToken reports whether token belongs to a non-spectator player of the room.
+func (r *GameRoom) isActivePlayerToken(token string) bool {
+	r.LockObject.Lock()
+	defer r.LockObject.Unlock()
+
+	for _, player := range r.Players {
+		if player.Token == token && !player.IsSpectator {
+			return true
+		}
+	}
+	return false
 }
 
 // Clock returns the room's sim clock.

@@ -6,6 +6,10 @@ services:
       context: ./backend
     ports:
       - "4000:4000"
+    environment:
+      # Stepped rooms and POST /api/training/step, for local training and the
+      # integration tests. Never set this on a publicly routed backend.
+      TRAINING_STEP_API_ENABLED: "true"
     restart: always
 
   frontend:
