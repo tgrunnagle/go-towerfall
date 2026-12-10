@@ -10,5 +10,6 @@
       "Bash(uv run ruff:*)",
       "Bash(tree:*)"
     ]
-  }
+  },
+  "enabledMcpjsonServers": ["papercuts"]
 }
