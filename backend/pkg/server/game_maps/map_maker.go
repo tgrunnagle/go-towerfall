@@ -33,6 +33,98 @@ func CreateMap(mapType MapType) (*BaseMap, error) {
 	return CreateMapFromFile(mapPath)
 }
 
+// parseLayout turns layout text into a grid of cells, true where the cell is
+// a block ('B'). Blank lines are skipped, and rows may differ in length.
+func parseLayout(layout string) [][]bool {
+	rows := strings.Split(strings.TrimSpace(layout), "\n")
+	grid := make([][]bool, 0, len(rows))
+	for _, row := range rows {
+		row = strings.TrimSpace(row)
+		if len(row) == 0 {
+			continue
+		}
+		gridRow := make([]bool, len(row))
+		for x, char := range row {
+			gridRow[x] = char == 'B'
+		}
+		grid = append(grid, gridRow)
+	}
+	return grid
+}
+
+// mergedRect is an axis-aligned rectangle of block cells, in cell coordinates.
+// X and Y are the column and row of its top-left cell.
+type mergedRect struct {
+	X      int
+	Y      int
+	Width  int
+	Height int
+}
+
+// mergeCells partitions the block cells of grid into merged rectangles with a
+// greedy row-major scan. At the first block cell not yet covered, the scan
+// extends right while cells are blocks and uncovered, then extends that run
+// down while every cell of the next row's span is a block and uncovered.
+// Rectangles are returned in scan order. A position past the end of a row is
+// empty.
+func mergeCells(grid [][]bool) []mergedRect {
+	covered := make([][]bool, len(grid))
+	for y := range grid {
+		covered[y] = make([]bool, len(grid[y]))
+	}
+	open := func(x, y int) bool {
+		return y < len(grid) && x < len(grid[y]) && grid[y][x] && !covered[y][x]
+	}
+	spanOpen := func(x, y, width int) bool {
+		for dx := 0; dx < width; dx++ {
+			if !open(x+dx, y) {
+				return false
+			}
+		}
+		return true
+	}
+
+	rects := make([]mergedRect, 0)
+	for y := range grid {
+		for x := range grid[y] {
+			if !open(x, y) {
+				continue
+			}
+			width := 1
+			for open(x+width, y) {
+				width++
+			}
+			height := 1
+			for spanOpen(x, y+height, width) {
+				height++
+			}
+			for cy := y; cy < y+height; cy++ {
+				for cx := x; cx < x+width; cx++ {
+					covered[cy][cx] = true
+				}
+			}
+			rects = append(rects, mergedRect{X: x, Y: y, Width: width, Height: height})
+		}
+	}
+	return rects
+}
+
+// rectCorners returns the pixel corner points of a merged rectangle:
+// top-left, top-right, bottom-right, bottom-left.
+func rectCorners(r mergedRect) []*geo.Point {
+	blockSize := constants.BlockSizeUnitPixels
+	left := float64(r.X) * blockSize
+	top := float64(r.Y) * blockSize
+	right := float64(r.X+r.Width) * blockSize
+	bottom := float64(r.Y+r.Height) * blockSize
+	return []*geo.Point{
+		{X: left, Y: top},
+		{X: right, Y: top},
+		{X: right, Y: bottom},
+		{X: left, Y: bottom},
+	}
+}
+
 // gets the corner points for a block at layout index (x, y)
 func findBlockCorners(xIndex int, yIndex int) []*geo.Point {
 	// Convert grid coordinates to pixel coordinates
@@ -70,22 +162,7 @@ func CreateMapFromFile(filePath string) (*BaseMap, error) {
 		return nil, fmt.Errorf("failed to read layout file: %v", err)
 	}
 
-	// Split the layout string into rows
-	rows := strings.Split(strings.TrimSpace(string(layoutData)), "\n")
-
-	// Split the layout into a 2D grid
-	grid := make([][]bool, 0)
-	for _, row := range rows {
-		row = strings.TrimSpace(row)
-		if len(row) == 0 {
-			continue
-		}
-		gridRow := make([]bool, len(row))
-		for x, char := range row {
-			gridRow[x] = char == 'B'
-		}
-		grid = append(grid, gridRow)
-	}
+	grid := parseLayout(string(layoutData))
 
 	// Create blocks for each 'B' in the layout
 	for y := range grid {
