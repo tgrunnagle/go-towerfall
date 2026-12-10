@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"go-ws-server/pkg/server/constants"
 	"go-ws-server/pkg/server/game_objects"
 )
 
@@ -693,9 +694,8 @@ func TestGameRoomResetClearsNonPlayerObjects(t *testing.T) {
 	// Reset the game
 	room.Reset()
 
-	// Verify arrow is removed (nil in the Objects map)
-	arrowObj, _ := room.ObjectManager.GetObject("test-arrow")
-	if arrowObj != nil {
+	// Verify arrow is removed, entry and all
+	if arrowObj, exists := room.ObjectManager.GetObject("test-arrow"); exists || arrowObj != nil {
 		t.Error("Arrow should be removed after reset")
 	}
 
@@ -1259,5 +1259,56 @@ func TestGetRoomDuration(t *testing.T) {
 	duration = room.GetRoomDuration()
 	if duration < 40*time.Millisecond {
 		t.Errorf("Duration should be at least 40ms after waiting, got %v", duration)
+	}
+}
+
+func TestGameRoomReset_RepeatedEpisodes_NoObjectOrSubscriberGrowth(t *testing.T) {
+	t.Parallel()
+
+	room, clock := newManualClockRoom(t, nil, WithSeed(3))
+	countArrows := func() int {
+		arrows := 0
+		for _, obj := range room.ObjectManager.GetAllObjects() {
+			if obj.GetObjectType() == constants.ObjectTypeArrow {
+				arrows++
+			}
+		}
+		return arrows
+	}
+	click := func(isDown bool) *game_objects.GameEvent {
+		return game_objects.NewGameEvent(room.ID, game_objects.EventPlayerClickInput, map[string]interface{}{
+			"playerId": "killer", "isDown": isDown, "button": 0, "x": 600.0, "y": 200.0,
+		}, 1, nil)
+	}
+	// shoot draws and releases a shot, reports how many arrows are in flight, and
+	// lets the arrow fly for a few ticks.
+	shoot := func() int {
+		room.Handle([]*game_objects.GameEvent{click(true)})
+		clock.Advance(200 * time.Millisecond)
+		room.Handle([]*game_objects.GameEvent{click(false)})
+		arrows := countArrows()
+		for range 5 {
+			clock.Advance(testTickInterval)
+			room.Handle([]*game_objects.GameEvent{roomTick(room)})
+		}
+		return arrows
+	}
+
+	room.Reset()
+	wantObjects := room.ObjectManager.Len()
+	wantSubscriptions := room.EventManager.SubscriptionCount()
+
+	for cycle := 1; cycle <= 1000; cycle++ {
+		if arrows := shoot(); cycle == 1 && arrows == 0 {
+			t.Fatal("shooting created no arrow, so the test would not exercise Reset's cleanup")
+		}
+		room.Reset()
+	}
+
+	if got := room.ObjectManager.Len(); got != wantObjects {
+		t.Errorf("object manager entries after 1000 reset-and-shoot cycles = %d, want %d as after the first reset", got, wantObjects)
+	}
+	if got := room.EventManager.SubscriptionCount(); got != wantSubscriptions {
+		t.Errorf("event subscriptions after 1000 reset-and-shoot cycles = %d, want %d as after the first reset", got, wantSubscriptions)
 	}
 }

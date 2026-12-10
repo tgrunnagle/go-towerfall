@@ -144,6 +144,13 @@ func (l *lockedRand) Intn(n int) int {
 	return l.rand.Intn(n)
 }
 
+// Seed reseeds the random source.
+func (l *lockedRand) Seed(seed int64) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.rand.Seed(seed)
+}
+
 // roomConfig collects the values RoomOptions can set.
 type roomConfig struct {
 	clock   game_objects.Clock
@@ -650,16 +657,31 @@ func (r *GameRoom) GetAllPlayerStatsWithNames() map[string]*PlayerStatsWithName 
 // This resets all players to initial positions and clears all non-player objects (arrows, etc.).
 // Connected players and spectators remain in the room.
 func (r *GameRoom) Reset() {
+	r.reset(nil)
+	log.Printf("Game room %s has been reset", r.ID)
+}
+
+// reset resets the room for a new episode without logging. When seed is not nil
+// the spawn random source is reseeded first, so the episode's spawn locations
+// depend only on the seed.
+func (r *GameRoom) reset(seed *int64) {
 	r.LockObject.Lock()
 	defer r.LockObject.Unlock()
 
-	// Clear all non-player objects (arrows, bullets, etc.)
-	r.ObjectManager.ClearNonPlayerObjects()
+	if seed != nil {
+		r.spawnRand.Seed(*seed)
+	}
 
-	// Reset all player states
-	for playerID := range r.Players {
-		player := r.Players[playerID]
-		if player.IsSpectator {
+	// Clear all non-player objects (arrows, bullets, etc.) and drop their subscriptions
+	for _, id := range r.ObjectManager.ClearNonPlayerObjects() {
+		r.EventManager.UnsubscribeAll(id)
+	}
+
+	// Reset all player states, in the order the players joined so that a seeded
+	// reset hands out the same spawn locations every time
+	for _, playerID := range r.ObjectManager.GetPlayerIDs() {
+		player, exists := r.Players[playerID]
+		if !exists || player.IsSpectator {
 			continue
 		}
 
@@ -691,8 +713,6 @@ func (r *GameRoom) Reset() {
 	for playerID := range r.PlayerStats {
 		r.PlayerStats[playerID] = &PlayerStats{Kills: 0, Deaths: 0}
 	}
-
-	log.Printf("Game room %s has been reset", r.ID)
 }
 
 // GetRespawnTimeSec returns the respawn time for this room.

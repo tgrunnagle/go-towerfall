@@ -107,6 +107,18 @@ func (m *GameEventManager) UnsubscribeAll(gameObjectID string) {
 	}
 }
 
+// SubscriptionCount returns the number of (event type, object) subscriptions.
+func (m *GameEventManager) SubscriptionCount() int {
+	m.mutex.RLock()
+	defer m.mutex.RUnlock()
+
+	count := 0
+	for _, subscribers := range m.subscribedObjects {
+		count += len(subscribers.ids)
+	}
+	return count
+}
+
 // Handle processes an event and returns the updated game objects
 func (m *GameEventManager) Handle(
 	events []*game_objects.GameEvent,

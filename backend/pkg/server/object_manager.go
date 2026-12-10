@@ -143,17 +143,64 @@ func (m *GameObjectManager) GetAllStates() map[string]map[string]interface{} {
 }
 
 // ClearNonPlayerObjects removes all non-player objects (arrows, bullets, etc.) from the manager
-// This is used during game reset to clear the arena while keeping players
-func (m *GameObjectManager) ClearNonPlayerObjects() {
+// and returns their IDs, so the caller can drop their event subscriptions.
+// This is used during game reset to clear the arena while keeping players. Unlike
+// RemoveObject it deletes the entries outright, and it also deletes the nil entries
+// that objects destroyed during play leave behind, so the manager does not grow
+// from one episode to the next.
+func (m *GameObjectManager) ClearNonPlayerObjects() []string {
 	m.Mutex.Lock()
 	defer m.Mutex.Unlock()
 
+	var removed []string
 	for _, id := range slices.Clone(m.order) {
 		// Keep player objects, remove everything else (arrows, bullets, etc.)
 		if m.Objects[id].GetObjectType() != constants.ObjectTypePlayer {
 			m.removeLocked(id)
+			removed = append(removed, id)
 		}
 	}
+	for id, obj := range m.Objects {
+		if obj == nil {
+			delete(m.Objects, id)
+		}
+	}
+	return removed
+}
+
+// Len returns the number of entries in Objects, including the nil entries that
+// removed objects leave behind.
+func (m *GameObjectManager) Len() int {
+	m.Mutex.RLock()
+	defer m.Mutex.RUnlock()
+	return len(m.Objects)
+}
+
+// GetDynamicStates returns the states of the dynamic objects (players, arrows and
+// the like), leaving out the map's objects.
+func (m *GameObjectManager) GetDynamicStates() map[string]map[string]interface{} {
+	m.Mutex.RLock()
+	defer m.Mutex.RUnlock()
+
+	states := make(map[string]map[string]interface{}, len(m.order))
+	for _, id := range m.order {
+		states[id] = m.Objects[id].GetState()
+	}
+	return states
+}
+
+// GetPlayerIDs returns the IDs of the player objects in insertion order.
+func (m *GameObjectManager) GetPlayerIDs() []string {
+	m.Mutex.RLock()
+	defer m.Mutex.RUnlock()
+
+	var ids []string
+	for _, id := range m.order {
+		if m.Objects[id].GetObjectType() == constants.ObjectTypePlayer {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 func (m *GameObjectManager) HandleEvent(e *game_objects.GameEvent) (*GameObjectManagerHandleEventResult, error) {
