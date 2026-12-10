@@ -42,6 +42,11 @@ func NewArrowGameObject(
 	base.SetState(constants.StateX, x)
 	base.SetState(constants.StateY, y)
 
+	// Clamp the power ratio to [0, 1]. The shooter measures it from wall-clock
+	// timestamps, and a clock stepped backward between press and release (e.g. a
+	// VM time sync) gives a negative ratio, whose square root below is NaN.
+	powerRatio = math.Max(0, math.Min(powerRatio, 1))
+
 	// calculate initial velocity based on power ratio, E = 0.5*m*v^2
 	initialVelocityPxPerSec := math.Sqrt(2*powerRatio*constants.ArrowMaxPowerNewton/constants.ArrowMassKg) * constants.PxPerMeter
 	distanceX := toX - x.(float64)
@@ -245,8 +250,14 @@ func (a *ArrowGameObject) getBoundingShapeFor(x float64, y float64, dX float64, 
 		return geo.NewCircle(geo.NewPoint(x, y), constants.ArrowGroundedRadiusPx)
 	}
 
-	dXNorm := dX / math.Sqrt(dX*dX+dY*dY)
-	dYNorm := dY / math.Sqrt(dX*dX+dY*dY)
+	speed := math.Sqrt(dX*dX + dY*dY)
+	if speed == 0 {
+		// An arrow at rest has no direction to orient a line along (normalizing
+		// would give NaN), so treat it like a grounded arrow
+		return geo.NewCircle(geo.NewPoint(x, y), constants.ArrowGroundedRadiusPx)
+	}
+	dXNorm := dX / speed
+	dYNorm := dY / speed
 	p0 := geo.NewPoint(x, y)
 	p1 := geo.NewPoint(
 		x+dXNorm*constants.ArrowLengthPx,

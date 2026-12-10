@@ -9,11 +9,14 @@ Tests cover:
 - State consistency across multiple steps
 """
 
+import time
+
 import pytest
 
 from bot.actions import Action
 from bot.client import ClientMode, GameClient
 from bot.gym import TowerfallEnv
+from bot.models import GAME_CONSTANTS
 from tests.conftest import requires_server, unique_room_name
 
 # Default map type for integration tests
@@ -294,15 +297,18 @@ class TestPlayerDeathAndRespawn:
 
             # We may not observe death in every run, so just verify the loop ran
             # and if death was observed, respawn should also be observed
-            if death_observed:
-                # Give more time for respawn
-                for _ in range(50):
-                    env.step(Action.NO_OP)
+            if death_observed and not respawn_observed:
+                # The room keeps its respawn timer, which runs on the room's wall
+                # clock, so wait on real time rather than a step count: a fixed
+                # number of fast steps can end before the timer fires.
+                deadline = time.monotonic() + GAME_CONSTANTS.PLAYER_RESPAWN_TIME_SEC + 5
+                while time.monotonic() < deadline:
                     state = loop.run_until_complete(env._client.get_game_state())
                     player = state.players.get(player_id)
                     if player and not player.dead:
                         respawn_observed = True
                         break
+                    time.sleep(0.1)
 
                 assert respawn_observed, (
                     "Player should respawn after death in training mode"

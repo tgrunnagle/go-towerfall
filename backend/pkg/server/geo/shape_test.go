@@ -1,6 +1,7 @@
 package geo
 
 import (
+	"math"
 	"testing"
 )
 
@@ -77,6 +78,27 @@ func TestCircleCircleCollision(t *testing.T) {
 			want:      true,
 			numPoints: 2,
 		},
+		{
+			name:      "Small circle inside large circle",
+			circle1:   Circle{C: &Point{X: 0, Y: 0}, R: 20},
+			circle2:   Circle{C: &Point{X: 3, Y: 4}, R: 10},
+			want:      true,
+			numPoints: 1,
+		},
+		{
+			name:      "Large circle around small circle",
+			circle1:   Circle{C: &Point{X: 3, Y: 4}, R: 10},
+			circle2:   Circle{C: &Point{X: 0, Y: 0}, R: 20},
+			want:      true,
+			numPoints: 1,
+		},
+		{
+			name:      "Concentric circles",
+			circle1:   Circle{C: &Point{X: 5, Y: 5}, R: 20},
+			circle2:   Circle{C: &Point{X: 5, Y: 5}, R: 20},
+			want:      true,
+			numPoints: 1,
+		},
 	}
 
 	for _, tt := range tests {
@@ -87,6 +109,11 @@ func TestCircleCircleCollision(t *testing.T) {
 			}
 			if len(points) != tt.numPoints {
 				t.Errorf("Circle.CollidesWith() got %v intersection points, want %v", len(points), tt.numPoints)
+			}
+			for _, point := range points {
+				if math.IsNaN(point.X) || math.IsNaN(point.Y) {
+					t.Errorf("Circle.CollidesWith() got NaN point %+v", *point)
+				}
 			}
 		})
 	}
