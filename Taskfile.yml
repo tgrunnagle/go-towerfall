@@ -230,6 +230,25 @@ tasks:
     deps:
       - bot2:install
 
+  bot2:audit:
+    dir: bot2
+    desc: Audit bot2's locked dependencies for known vulnerabilities with pip-audit
+    cmds:
+      - |
+        set -e
+        # A temp file in bot2/ (gitignored) rather than mktemp, whose /tmp path the
+        # native uv on Windows cannot open.
+        req=".pip-audit-requirements.$$.txt"
+        trap 'rm -f "$req"' EXIT
+        uv export --frozen --no-hashes --no-emit-project --quiet -o "$req"
+        # Accepted advisories, one `--ignore-vuln <ID>` per line, each with a comment
+        # giving the reason it is accepted.
+        ignores=(
+        )
+        # torch resolves from the pytorch-cuda index with a +cu128 local version, which
+        # pip-audit cannot look up on PyPI: it is reported as skipped, not audited.
+        uvx pip-audit@2.10.1 --disable-pip --no-deps -r "$req" "${ignores[@]}"
+
   bot2:check:
     dir: bot2
     desc: Run all bot2 checks (lint, format, typecheck, tests)
@@ -310,6 +329,12 @@ tasks:
     desc: Tidy backend Go modules
     cmds:
       - go mod tidy
+
+  be:vuln:
+    dir: backend
+    desc: Check backend modules and the Go standard library for known vulnerabilities in code the backend calls (govulncheck)
+    cmds:
+      - go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
   be:check:
     dir: backend

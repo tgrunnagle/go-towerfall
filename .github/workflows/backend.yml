@@ -49,6 +49,9 @@ jobs:
       - name: Run build
         run: task be:build
 
+      - name: Audit dependencies for known vulnerabilities
+        run: task be:vuln
+
       - name: Run backend tests
         if: github.event.pull_request.draft != true
         run: task be:test
