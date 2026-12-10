@@ -1,8 +1,8 @@
 module go-ws-server
 
-go 1.24
+go 1.27
 
-toolchain go1.24.1
+toolchain go1.27.5
 
 require (
 	github.com/google/uuid v1.6.0

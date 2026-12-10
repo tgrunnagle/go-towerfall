@@ -8,7 +8,7 @@ For detailed architecture information, see [docs/architecture/backend.md](../doc
 
 ### Prerequisites
 
-- Go 1.24+
+- Go 1.27+
 - Task (task runner)
 - golangci-lint (for linting)
 

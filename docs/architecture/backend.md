@@ -13,7 +13,7 @@ The backend is a multiplayer game server that:
 
 ## Tech Stack
 
-- **Go 1.24+** with standard library HTTP server
+- **Go 1.27+** with standard library HTTP server
 - **gorilla/websocket** - WebSocket support
 - **google/uuid** - Unique identifiers
 - **gonum** - Numerical/geometry computations
