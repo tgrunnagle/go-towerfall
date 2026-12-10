@@ -90,72 +90,86 @@ func assertCoverage(t *testing.T, grid [][]bool, rects []mergedRect) {
 	}
 }
 
+// mergeCellsCases are the layouts both merge tests run: the table test checks
+// the exact rectangles, and the coverage test checks the partition property.
+var mergeCellsCases = []struct {
+	name      string
+	layout    string
+	wantRects []mergedRect
+	// wantCorners, when set, are the pixel corners of each rectangle in order
+	wantCorners [][]*geo.Point
+}{
+	{
+		name:      "2x2 square",
+		layout:    layout("BB", "BB"),
+		wantRects: []mergedRect{{X: 0, Y: 0, Width: 2, Height: 2}},
+		wantCorners: [][]*geo.Point{
+			{{X: 0, Y: 0}, {X: 40, Y: 0}, {X: 40, Y: 40}, {X: 0, Y: 40}},
+		},
+	},
+	{
+		name:      "row of 5",
+		layout:    layout("BBBBB"),
+		wantRects: []mergedRect{{X: 0, Y: 0, Width: 5, Height: 1}},
+	},
+	{
+		name:   "L of 3",
+		layout: layout("B.", "BB"),
+		wantRects: []mergedRect{
+			{X: 0, Y: 0, Width: 1, Height: 2},
+			{X: 1, Y: 1, Width: 1, Height: 1},
+		},
+	},
+	{
+		name:   "diagonal pair",
+		layout: layout("B.", ".B"),
+		wantRects: []mergedRect{
+			{X: 0, Y: 0, Width: 1, Height: 1},
+			{X: 1, Y: 1, Width: 1, Height: 1},
+		},
+	},
+	{
+		name:   "3x3 ring",
+		layout: layout("BBB", "B.B", "BBB"),
+		wantRects: []mergedRect{
+			{X: 0, Y: 0, Width: 3, Height: 1},
+			{X: 0, Y: 1, Width: 1, Height: 2},
+			{X: 2, Y: 1, Width: 1, Height: 2},
+			{X: 1, Y: 2, Width: 1, Height: 1},
+		},
+	},
+	{
+		name:      "empty layout",
+		layout:    layout("...", "..."),
+		wantRects: []mergedRect{},
+	},
+	{
+		name:   "rows of unequal length",
+		layout: layout("BBB", "B", "BB", "....B", "BB.BB"),
+		wantRects: []mergedRect{
+			{X: 0, Y: 0, Width: 3, Height: 1},
+			{X: 0, Y: 1, Width: 1, Height: 2},
+			{X: 1, Y: 2, Width: 1, Height: 1},
+			{X: 4, Y: 3, Width: 1, Height: 2},
+			{X: 0, Y: 4, Width: 2, Height: 1},
+			{X: 3, Y: 4, Width: 1, Height: 1},
+		},
+	},
+	{
+		name:   "spaces are empty",
+		layout: layout("B B", "BBB"),
+		wantRects: []mergedRect{
+			{X: 0, Y: 0, Width: 1, Height: 2},
+			{X: 2, Y: 0, Width: 1, Height: 2},
+			{X: 1, Y: 1, Width: 1, Height: 1},
+		},
+	},
+}
+
 func TestMergeCells_TableDriven(t *testing.T) {
 	t.Parallel()
 
-	tests := []struct {
-		name      string
-		layout    string
-		wantRects []mergedRect
-		// wantCorners, when set, are the pixel corners of each rectangle in order
-		wantCorners [][]*geo.Point
-	}{
-		{
-			name:      "2x2 square",
-			layout:    layout("BB", "BB"),
-			wantRects: []mergedRect{{X: 0, Y: 0, Width: 2, Height: 2}},
-			wantCorners: [][]*geo.Point{
-				{{X: 0, Y: 0}, {X: 40, Y: 0}, {X: 40, Y: 40}, {X: 0, Y: 40}},
-			},
-		},
-		{
-			name:      "row of 5",
-			layout:    layout("BBBBB"),
-			wantRects: []mergedRect{{X: 0, Y: 0, Width: 5, Height: 1}},
-		},
-		{
-			name:   "L of 3",
-			layout: layout("B.", "BB"),
-			wantRects: []mergedRect{
-				{X: 0, Y: 0, Width: 1, Height: 2},
-				{X: 1, Y: 1, Width: 1, Height: 1},
-			},
-		},
-		{
-			name:   "diagonal pair",
-			layout: layout("B.", ".B"),
-			wantRects: []mergedRect{
-				{X: 0, Y: 0, Width: 1, Height: 1},
-				{X: 1, Y: 1, Width: 1, Height: 1},
-			},
-		},
-		{
-			name:   "3x3 ring",
-			layout: layout("BBB", "B.B", "BBB"),
-			wantRects: []mergedRect{
-				{X: 0, Y: 0, Width: 3, Height: 1},
-				{X: 0, Y: 1, Width: 1, Height: 2},
-				{X: 2, Y: 1, Width: 1, Height: 2},
-				{X: 1, Y: 2, Width: 1, Height: 1},
-			},
-		},
-		{
-			name:      "empty layout",
-			layout:    layout("...", "..."),
-			wantRects: []mergedRect{},
-		},
-		{
-			name:   "rows of unequal length",
-			layout: layout("BBB", "B", "BB"),
-			wantRects: []mergedRect{
-				{X: 0, Y: 0, Width: 3, Height: 1},
-				{X: 0, Y: 1, Width: 1, Height: 2},
-				{X: 1, Y: 2, Width: 1, Height: 1},
-			},
-		},
-	}
-
-	for _, tt := range tests {
+	for _, tt := range mergeCellsCases {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			got := mergeCells(parseLayout(tt.layout))
@@ -180,15 +194,9 @@ func TestMergeCells_TableDriven(t *testing.T) {
 func TestMergeCells_CoverageMatchesGrid(t *testing.T) {
 	t.Parallel()
 
-	layouts := map[string]string{
-		"2x2 square":             layout("BB", "BB"),
-		"row of 5":               layout("BBBBB"),
-		"L of 3":                 layout("B.", "BB"),
-		"diagonal pair":          layout("B.", ".B"),
-		"3x3 ring":               layout("BBB", "B.B", "BBB"),
-		"empty layout":           layout("...", "..."),
-		"rows of unequal length": layout("BBB", "B", "BB", "....B", "BB.BB"),
-		"spaces are empty":       layout("B B", "BBB"),
+	layouts := make(map[string]string, len(mergeCellsCases))
+	for _, tc := range mergeCellsCases {
+		layouts[tc.name] = tc.layout
 	}
 	shipped, err := filepath.Glob(filepath.Join("meta", "*_layout.txt"))
 	if err != nil {
@@ -412,7 +420,10 @@ func TestCreateMapFromFile_ConcaveCorner_PlayerStopsAtWallAndFloor(t *testing.T)
 	if dx := stateFloat(constants.StateDx); dx != 0 {
 		t.Errorf("dx = %v, want 0 (stopped at the wall)", dx)
 	}
-	if dy := stateFloat(constants.StateDy); dy > 0 {
-		t.Errorf("dy = %v, want not positive (landed on the floor)", dy)
+	if dy := stateFloat(constants.StateDy); dy != 0 {
+		t.Errorf("dy = %v, want 0 (landed on the floor)", dy)
+	}
+	if y := stateFloat(constants.StateY); y != startY {
+		t.Errorf("y = %v, want %v (held on the floor)", y, startY)
 	}
 }
