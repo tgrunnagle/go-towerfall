@@ -84,8 +84,6 @@ Don't create resources that another agent could also claim. That includes a fixe
 - If a port or name is already taken, don't stop, remove, or replace the resource holding it unless this session created it. Report what holds it and ask the user.
 - Clean up what you start (containers, servers, background processes) when you are done, and only what you started.
 
-The `k8s:*` tasks use fixed names (the `towerfall` kind cluster and the `towerfall/*:latest` image tags), so only run them when the user asks.
-
 ### Docker compose
 
 Always deploy with a dynamic name and ports:
@@ -94,6 +92,14 @@ Always deploy with a dynamic name and ports:
 - Don't use `task compose FIXED=true` (ports 4000/4001), bare `docker compose up`, or `task be:run` (which also binds 4000) unless the user asks for the fixed ports. Only one checkout can hold them, and taking them can collide with or replace another session's deployment.
 - Point clients at the dynamic backend port: bot2 integration tests read `TOWERFALL_SERVER_URL=http://localhost:<port>`; the bot service and game clients read `GAME_SERVER_HTTP_URL=http://localhost:<port>` and `GAME_SERVER_WS_URL=ws://localhost:<port>/ws`.
 - Tear down with `task compose:down`, which removes whatever this checkout last deployed. Use `task compose:ls` to see all deployments, and don't tear down ones this checkout didn't create.
+
+### Kubernetes (kind)
+
+The `k8s:*` tasks follow the same rule. By default they use a kind cluster named after this checkout (`towerfall-<dir>`, or `towerfall-<NAME>` with `NAME=...`), tag images with the cluster name, pass `--context` instead of switching kubectl's current context, and skip the Cloudflare tunnel.
+
+- Use `task k8s:cluster-setup`, reach the game with `task k8s:port-forward` (it prints a free local port), and tear down with `task k8s:cluster-destroy`. Later tasks target the cluster recorded in `.k8s-deployment.env`.
+- Don't use `FIXED=true` (the shared `towerfall` cluster, `:latest` images, and a context switch) or `TUNNEL=true` unless the user asks. Two clusters on the same tunnel would split its public traffic.
+- Pass `--context kind-<cluster>` to any `kubectl` command you run by hand. Don't run `kubectl config use-context`.
 
 ---
 

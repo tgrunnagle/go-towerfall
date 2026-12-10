@@ -1,4 +1,14 @@
 #Requires -Version 5.1
+# Generates manifests from templates\ into generated\ and, with -Apply, applies them.
+#
+# Settings (environment variables or k8s\.env):
+#   IMAGE_REGISTRY  Image name prefix (default: towerfall)
+#   IMAGE_TAG       Image tag (default: latest)
+#   K8S_CONTEXT     kubectl context to apply to (default: kubectl's current context)
+#   K8S_TUNNEL      "true" to deploy the Cloudflare tunnel (default: true). Requires
+#                   CF_TUNNEL_ID, CF_ACCOUNT_TAG, CF_TUNNEL_SECRET, API_DOMAIN and
+#                   FRONTEND_DOMAIN. With "false", the frontend reaches the backend
+#                   through its own origin (nginx proxies /api/ and /ws).
 param(
     [switch]$Apply
 )
@@ -6,66 +16,101 @@ param(
 $ErrorActionPreference = "Stop"
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 
-# Validate envsubst is available
-if (-not (Get-Command envsubst -ErrorAction SilentlyContinue)) {
-    Write-Error "ERROR: envsubst not found. Run: task k8s:install-envsubst"
-    exit 1
-}
-
-# Load .env file if present
+# Load .env file if present (values already set in the environment win)
 $EnvFile = Join-Path $ScriptDir ".env"
 if (Test-Path $EnvFile) {
     Get-Content $EnvFile | ForEach-Object {
         if ($_ -match "^\s*([^#][^=]+)=(.*)$") {
-            [Environment]::SetEnvironmentVariable($matches[1].Trim(), $matches[2].Trim(), "Process")
+            $name = $matches[1].Trim()
+            if ([string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable($name, "Process"))) {
+                [Environment]::SetEnvironmentVariable($name, $matches[2].Trim(), "Process")
+            }
         }
     }
 }
 
-# Required environment variables
-$RequiredVars = @(
-    "CF_TUNNEL_ID",
-    "CF_ACCOUNT_TAG",
-    "CF_TUNNEL_SECRET",
-    "API_DOMAIN",
-    "FRONTEND_DOMAIN",
-    "IMAGE_REGISTRY"
-)
-
-# Validate all required variables are set
-foreach ($var in $RequiredVars) {
-    $value = [Environment]::GetEnvironmentVariable($var, "Process")
-    if ([string]::IsNullOrEmpty($value)) {
-        Write-Error "ERROR: Required variable $var is not set. Copy .env.example to .env and fill in the values"
-        exit 1
-    }
+function Get-Setting([string]$Name, [string]$Default = "") {
+    $value = [Environment]::GetEnvironmentVariable($Name, "Process")
+    if ([string]::IsNullOrEmpty($value)) { return $Default }
+    return $value
 }
 
-# Create generated directory
+$Tunnel = (Get-Setting "K8S_TUNNEL" "true") -eq "true"
+$Context = Get-Setting "K8S_CONTEXT"
+
+$Values = [ordered]@{
+    IMAGE_REGISTRY = Get-Setting "IMAGE_REGISTRY" "towerfall"
+    IMAGE_TAG      = Get-Setting "IMAGE_TAG" "latest"
+}
+
+if ($Tunnel) {
+    foreach ($var in @("CF_TUNNEL_ID", "CF_ACCOUNT_TAG", "CF_TUNNEL_SECRET", "API_DOMAIN", "FRONTEND_DOMAIN")) {
+        $value = Get-Setting $var
+        if ([string]::IsNullOrEmpty($value)) {
+            Write-Error "ERROR: Required variable $var is not set (needed for the Cloudflare tunnel). Copy .env.example to .env and fill in the values, or set K8S_TUNNEL=false"
+            exit 1
+        }
+        $Values[$var] = $value
+    }
+    $Values["BACKEND_WS_URL_JS"] = "`"wss://$($Values['API_DOMAIN'])`""
+    $Values["BACKEND_API_URL_JS"] = "`"https://$($Values['API_DOMAIN'])`""
+} else {
+    $Values["BACKEND_WS_URL_JS"] = '(location.protocol === "https:" ? "wss://" : "ws://") + location.host'
+    $Values["BACKEND_API_URL_JS"] = 'location.origin'
+}
+
+# Regenerate from scratch so no stale manifests are applied
 $GeneratedDir = Join-Path $ScriptDir "generated"
+if (Test-Path $GeneratedDir) { Remove-Item -Recurse -Force $GeneratedDir }
 New-Item -ItemType Directory -Force -Path $GeneratedDir | Out-Null
 
-# Process all templates with envsubst (requires: task k8s:install-envsubst)
+# Substitute only our ${VAR} placeholders (nginx's $uri, $host, etc. must pass
+# through untouched, which a general-purpose envsubst would not do)
 $TemplatesDir = Join-Path $ScriptDir "templates"
+$TunnelDir = Join-Path $TemplatesDir "tunnel"
+$Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+$filesProcessed = 0
 Get-ChildItem -Path $TemplatesDir -Filter "*.yaml" -Recurse | ForEach-Object {
+    if (-not $Tunnel -and $_.FullName.StartsWith($TunnelDir + [IO.Path]::DirectorySeparatorChar)) { return }
     $relativePath = $_.FullName.Substring($TemplatesDir.Length + 1)
     $outputFile = Join-Path $GeneratedDir $relativePath
-    $outputDir = Split-Path -Parent $outputFile
-    New-Item -ItemType Directory -Force -Path $outputDir | Out-Null
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $outputFile) | Out-Null
 
-    # Use envsubst to replace placeholders (pipe raw content through envsubst)
-    $content = Get-Content $_.FullName -Raw
-    $content | & envsubst | Set-Content $outputFile -NoNewline
+    $content = [IO.File]::ReadAllText($_.FullName)
+    foreach ($key in $Values.Keys) {
+        $content = $content.Replace('${' + $key + '}', $Values[$key])
+    }
+    [IO.File]::WriteAllText($outputFile, $content, $Utf8NoBom)
     Write-Host "Generated: $outputFile"
+    $filesProcessed++
+}
+
+if ($filesProcessed -eq 0) {
+    Write-Error "ERROR: No YAML templates found in $TemplatesDir"
+    exit 1
+}
+Write-Host "Processed $filesProcessed template files"
+
+function Invoke-Kubectl {
+    $kubectlArgs = @()
+    if ($Context) { $kubectlArgs += @("--context", $Context) }
+    & kubectl @kubectlArgs @args
+    if ($LASTEXITCODE -ne 0) { throw "kubectl $($args -join ' ') failed with exit code $LASTEXITCODE" }
 }
 
 # Apply if -Apply flag provided
 if ($Apply) {
-    Write-Host "Applying manifests to cluster..."
-    kubectl apply -f (Join-Path $GeneratedDir "namespace.yaml")
-    kubectl apply -f (Join-Path $GeneratedDir "secrets")
-    kubectl apply -f (Join-Path $GeneratedDir "configmaps")
-    kubectl apply -f (Join-Path $GeneratedDir "services")
-    kubectl apply -f (Join-Path $GeneratedDir "deployments")
+    $target = if ($Context) { $Context } else { "(current context)" }
+    Write-Host "Applying manifests to cluster $target..."
+    Invoke-Kubectl apply -f (Join-Path $GeneratedDir "namespace.yaml")
+    Invoke-Kubectl apply -f (Join-Path $GeneratedDir "configmaps")
+    Invoke-Kubectl apply -f (Join-Path $GeneratedDir "services")
+    Invoke-Kubectl apply -f (Join-Path $GeneratedDir "deployments")
+    if ($Tunnel) {
+        Invoke-Kubectl apply -f (Join-Path $GeneratedDir "tunnel")
+    } else {
+        # Remove a tunnel left over from an earlier tunnel deployment
+        Invoke-Kubectl delete -n towerfall --ignore-not-found deployment/cloudflared configmap/cloudflared-config secret/cloudflare-tunnel-credentials
+    }
     Write-Host "Deployment complete!"
 }

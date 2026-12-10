@@ -9,41 +9,58 @@ This directory contains Kubernetes manifests for deploying the go-towerfall appl
 - Docker Desktop with WSL2 backend (Windows) or Docker (Linux/Mac)
 - kubectl
 - kind (Kubernetes in Docker) - install via `task k8s:install-kind`
-- Cloudflare account with a configured tunnel (for external access)
-- envsubst (run `task k8s:install-envsubst` on Windows)
+- Cloudflare account with a configured tunnel (only for external access)
+- envsubst, only to run `install.sh` (Linux/Mac; on Windows `install.ps1` substitutes variables itself)
 
 ### Environment Variables
 
 | Variable | Description | Example |
 |----------|-------------|---------|
-| `CF_TUNNEL_ID` | Cloudflare tunnel ID | `abc123-...` |
-| `CF_ACCOUNT_TAG` | Cloudflare account tag | `abc123...` |
-| `CF_TUNNEL_SECRET` | Tunnel secret (base64) | `secret...` |
-| `API_DOMAIN` | Domain for backend API | `api.example.com` |
-| `FRONTEND_DOMAIN` | Domain for frontend | `game.example.com` |
-| `IMAGE_REGISTRY` | Container registry prefix | `ghcr.io/user` or `towerfall` |
+| `CF_TUNNEL_ID` | Cloudflare tunnel ID (tunnel only) | `abc123-...` |
+| `CF_ACCOUNT_TAG` | Cloudflare account tag (tunnel only) | `abc123...` |
+| `CF_TUNNEL_SECRET` | Tunnel secret, base64 (tunnel only) | `secret...` |
+| `API_DOMAIN` | Domain for backend API (tunnel only) | `api.example.com` |
+| `FRONTEND_DOMAIN` | Domain for frontend (tunnel only) | `game.example.com` |
+| `IMAGE_REGISTRY` | Container registry prefix (default `towerfall`) | `ghcr.io/user` or `towerfall` |
+| `IMAGE_TAG` | Image tag (default `latest`; set by the tasks) | `towerfall-my-worktree` |
+| `K8S_CONTEXT` | kubectl context to apply to (default: current; set by the tasks) | `kind-towerfall-my-worktree` |
+| `K8S_TUNNEL` | `true` to deploy the Cloudflare tunnel (default `true`; set by the tasks) | `false` |
 
 ## Quick Start Using Task Commands
 
-The fastest way to get started is using the automated Task commands:
+The Task commands manage a local kind cluster. Several checkouts (git worktrees, coding agents) can each run their own cluster side by side:
+
+| Mode | Cluster | Image tags | kubectl current context | Cloudflare tunnel |
+|------|---------|------------|-------------------------|-------------------|
+| Default | `towerfall-<checkout dir>`, or `towerfall-<NAME>` with `NAME=...` | `:<cluster name>` | left unchanged (tasks pass `--context`) | off |
+| `FIXED=true` | `towerfall` (shared) | `:latest` | switched to `kind-towerfall` | on (needs `k8s/.env`) |
+
+Pass `TUNNEL=true` or `TUNNEL=false` to override the tunnel choice. Only one cluster should run a given tunnel: Cloudflare spreads traffic across every connector, so two clusters on the same tunnel would split it.
 
 ```bash
-# 1. Configure environment (copy and edit with your values)
-cd k8s
-cp .env.example .env
-# Edit .env with your Cloudflare tunnel credentials
-
-# 2. One command to create cluster, build images, and deploy everything
+# Create this checkout's cluster, build and load images, and deploy (no tunnel, no .env needed)
 task k8s:cluster-setup
 
-# 3. Check status
-task k8s:status
+# Reach the game: forwards a free local port (or PORT=...) to the frontend, which
+# also proxies the backend's /api/ and /ws. Open the printed localhost address.
+task k8s:port-forward
 
-# 4. View logs
+task k8s:status
 task k8s:logs
+task k8s:build-load        # rebuild and redeploy after code changes
+task k8s:cluster-destroy   # delete the cluster and its image tags
 ```
 
-That's it! The cluster is now running. Use `task k8s:build-load` to rebuild and redeploy after code changes.
+The checkout records the cluster it created in `.k8s-deployment.env` (gitignored), so later tasks target that cluster without repeating `NAME`. Pass `NAME=...` or `FIXED=true` to target a different one.
+
+For the shared cluster with the Cloudflare tunnel:
+
+```bash
+cd k8s && cp .env.example .env   # then fill in your Cloudflare tunnel credentials
+task k8s:cluster-setup FIXED=true
+```
+
+The manual steps below use the fixed `towerfall` cluster and `:latest` tags.
 
 ---
 
@@ -138,8 +155,11 @@ cp .env.example .env
 # Generate manifests and apply to cluster
 ./install.sh --apply
 
-# Or on Windows PowerShell (after running: task k8s:install-envsubst)
+# Or on Windows PowerShell
 .\install.ps1 -Apply
+
+# Without a Cloudflare tunnel (no .env needed)
+K8S_TUNNEL=false ./install.sh --apply
 ```
 
 ### 6. Verify Deployment
@@ -157,19 +177,14 @@ kubectl get pods -n towerfall -w
 
 ### 7. Access Services Locally
 
-For local development without Cloudflare, use port-forwarding:
+For local development without Cloudflare (`K8S_TUNNEL=false`), forward the frontend. Its nginx proxies `/api/` and `/ws` to the backend, so one port is enough:
 
 ```bash
-# Forward backend API (port 4000)
-kubectl port-forward -n towerfall svc/backend-service 4000:4000
-
-# In another terminal, forward frontend (port 4001)
-kubectl port-forward -n towerfall svc/frontend-service 4001:4001
+# ":4001" lets kubectl pick a free local port; it prints the one it chose
+kubectl port-forward -n towerfall svc/frontend-service :4001
 ```
 
-Then access:
-- Frontend: http://localhost:4001
-- Backend API: http://localhost:4000/api/maps
+Then open the printed `http://localhost:<port>`. The backend API is at `http://localhost:<port>/api/maps`.
 
 ## Kind Cluster Management
 
@@ -404,6 +419,7 @@ docker exec -it towerfall-control-plane kubectl get nodes
 | Separate hostnames (api/game) | Clean routing; WebSocket support on api hostname |
 | GPU optional for bot2 | Works on CPU, GPU accelerates training when available |
 | 2 cloudflared replicas | High availability for tunnel |
-| envsubst for templating | Simple, standard tool for environment variable substitution in manifests |
+| envsubst for templating | Simple, standard tool for environment variable substitution in manifests (restricted to our variables so nginx's `$uri` etc. survive; `install.ps1` does the same substitution natively) |
+| Per-checkout clusters by default | Parallel worktrees and coding agents don't collide on cluster names, image tags, kubectl context, or the tunnel |
 | .env.example + .env pattern | Provides documentation while keeping secrets out of git |
 | kind for local dev | Lightweight, Docker-based Kubernetes for fast iteration |

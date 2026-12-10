@@ -4,6 +4,8 @@ vars:
   # Records the docker compose deployment made from this checkout so that
   # compose:down knows what to remove. Gitignored.
   COMPOSE_STATE_FILE: '{{.ROOT_DIR | toSlash}}/.compose-deployment.env'
+  # Records the kind cluster created from this checkout (k8s:* tasks). Gitignored.
+  K8S_STATE_FILE: '{{.ROOT_DIR | toSlash}}/.k8s-deployment.env'
 
 tasks:
   #
@@ -278,10 +280,19 @@ tasks:
       - go run main.go
 
   #
-  # kubernetes tasks
+  # kubernetes (kind) tasks
+  #
+  # By default these target a kind cluster named after this checkout
+  # (towerfall-<dir>, or towerfall-<NAME> with NAME=...), use images tagged with the
+  # cluster name, leave kubectl's current context alone, and skip the Cloudflare
+  # tunnel. FIXED=true targets the shared "towerfall" cluster with :latest images
+  # and the tunnel. TUNNEL=true/false overrides the tunnel choice.
+  #
+  # Without NAME or FIXED, a task targets the cluster this checkout last created
+  # (recorded in .k8s-deployment.env), falling back to towerfall-<dir>.
   #
   k8s:install-envsubst:
-    desc: Install envsubst for Windows (required for k8s manifest templating)
+    desc: Install envsubst for Windows (only needed to run k8s/install.sh by hand)
     platforms: [windows]
     cmds:
       - go install github.com/a8m/envsubst/cmd/envsubst@latest
@@ -296,29 +307,73 @@ tasks:
       - which kind
 
   k8s:cluster-create:
-    desc: Create an empty kind cluster (use k8s:cluster-setup for full setup)
+    desc: Create this checkout's kind cluster (FIXED=true for the shared "towerfall" cluster; use k8s:cluster-setup for full setup)
     deps:
       - k8s:install-kind
+    vars: &k8s_vars
+      K8S_CLUSTER:
+        sh: |
+          if [ "{{.FIXED}}" = "true" ]; then
+            echo towerfall
+          elif [ -n "{{.NAME}}" ]; then
+            echo "towerfall-{{regexReplaceAll "[^a-z0-9-]+" (.NAME | default "" | lower) "-"}}"
+          elif [ -f "{{.K8S_STATE_FILE}}" ]; then
+            . "{{.K8S_STATE_FILE}}"
+            echo "$K8S_CLUSTER"
+          else
+            echo "towerfall-{{regexReplaceAll "[^a-z0-9-]+" (.ROOT_DIR | toSlash | base | lower) "-"}}"
+          fi
+      K8S_FIXED: '{{if eq .K8S_CLUSTER "towerfall"}}true{{else}}false{{end}}'
+      K8S_CONTEXT: 'kind-{{.K8S_CLUSTER}}'
+      K8S_IMAGE_TAG: '{{if eq .K8S_FIXED "true"}}latest{{else}}{{.K8S_CLUSTER}}{{end}}'
+      K8S_TUNNEL: '{{.TUNNEL | default .K8S_FIXED}}'
+    silent: true
     cmds:
-      - kind create cluster --name towerfall
-      - kubectl config use-context kind-towerfall
-      - echo "Cluster created! Run 'task k8s:build-load' then 'task k8s:deploy'"
-    status:
-      - kind get clusters | grep -q "^towerfall$"
+      - |
+        set -e
+        if kind get kubeconfig --name {{.K8S_CLUSTER}} >/dev/null 2>&1; then
+          echo "Cluster {{.K8S_CLUSTER}} already exists"
+        else
+          prev=$(kubectl config current-context 2>/dev/null || true)
+          kind create cluster --name {{.K8S_CLUSTER}}
+        {{- if eq .K8S_FIXED "true"}}
+          kubectl config use-context {{.K8S_CONTEXT}}
+        {{- else}}
+          # kind switches kubectl's current context; restore it so other sessions are unaffected
+          if [ -n "$prev" ]; then kubectl config use-context "$prev"; else kubectl config unset current-context; fi
+        {{- end}}
+        fi
+        echo "K8S_CLUSTER={{.K8S_CLUSTER}}" > "{{.K8S_STATE_FILE}}"
+        echo "Cluster {{.K8S_CLUSTER}} ready (kubectl --context {{.K8S_CONTEXT}}). Run 'task k8s:build-load' then 'task k8s:deploy'"
 
   k8s:cluster-destroy:
-    desc: Delete the kind cluster and all resources
+    desc: Delete this checkout's kind cluster (or NAME=... / FIXED=true) and its image tags
+    vars: *k8s_vars
+    silent: true
     cmds:
-      - kind delete cluster --name towerfall
-    status:
-      - '! kind get clusters | grep -q "^towerfall$"'
+      - |
+        set -e
+        echo "Deleting cluster {{.K8S_CLUSTER}}"
+        kind delete cluster --name {{.K8S_CLUSTER}}
+        {{- if ne .K8S_FIXED "true"}}
+        docker image rm towerfall/backend:{{.K8S_IMAGE_TAG}} towerfall/frontend:{{.K8S_IMAGE_TAG}} towerfall/bot2:{{.K8S_IMAGE_TAG}} >/dev/null 2>&1 || true
+        {{- end}}
+        if [ -f "{{.K8S_STATE_FILE}}" ]; then
+          . "{{.K8S_STATE_FILE}}"
+          if [ "$K8S_CLUSTER" = "{{.K8S_CLUSTER}}" ]; then rm -f "{{.K8S_STATE_FILE}}"; fi
+        fi
 
   k8s:deploy:
     dir: k8s
-    desc: Generate manifests and deploy to current cluster
+    desc: Generate manifests and deploy to this checkout's kind cluster (TUNNEL=true needs k8s/.env)
+    vars: *k8s_vars
+    env:
+      K8S_CONTEXT: '{{.K8S_CONTEXT}}'
+      K8S_TUNNEL: '{{.K8S_TUNNEL}}'
+      IMAGE_TAG: '{{.K8S_IMAGE_TAG}}'
     preconditions:
-      - sh: test -f .env
-        msg: "k8s/.env file not found. Copy .env.example to .env and configure it."
+      - sh: '[ "{{.K8S_TUNNEL}}" != "true" ] || [ -f .env ]'
+        msg: "k8s/.env file not found. The Cloudflare tunnel needs it: copy .env.example to .env and configure it, or pass TUNNEL=false."
     cmds:
       - cmd: bash install.sh --apply
         platforms: [linux, darwin]
@@ -326,34 +381,43 @@ tasks:
         platforms: [windows]
 
   k8s:build-load:
-    desc: Rebuild all Docker images and load into kind cluster
+    desc: Rebuild all Docker images and load them into this checkout's kind cluster
+    vars: *k8s_vars
     cmds:
-      - docker build -t towerfall/backend:latest ./backend
-      - docker build -t towerfall/frontend:latest ./frontend
-      - docker build -t towerfall/bot2:latest ./bot2
-      - kind load docker-image towerfall/backend:latest --name towerfall
-      - kind load docker-image towerfall/frontend:latest --name towerfall
-      - kind load docker-image towerfall/bot2:latest --name towerfall
-      - cmd: kubectl rollout restart -n towerfall deployment/backend deployment/frontend deployment/bot2 2>/dev/null || echo "Note - Deployments not yet created, skipping restart"
+      - docker build -t towerfall/backend:{{.K8S_IMAGE_TAG}} ./backend
+      - docker build -t towerfall/frontend:{{.K8S_IMAGE_TAG}} ./frontend
+      - docker build -t towerfall/bot2:{{.K8S_IMAGE_TAG}} ./bot2
+      - kind load docker-image towerfall/backend:{{.K8S_IMAGE_TAG}} --name {{.K8S_CLUSTER}}
+      - kind load docker-image towerfall/frontend:{{.K8S_IMAGE_TAG}} --name {{.K8S_CLUSTER}}
+      - kind load docker-image towerfall/bot2:{{.K8S_IMAGE_TAG}} --name {{.K8S_CLUSTER}}
+      - cmd: kubectl --context {{.K8S_CONTEXT}} rollout restart -n towerfall deployment/backend deployment/frontend deployment/bot2 2>/dev/null || echo "Note - Deployments not yet created, skipping restart"
         ignore_error: true
 
   k8s:cluster-setup:
-    desc: Create a kind cluster, build images, and deploy all services
+    desc: Create this checkout's kind cluster, build images, and deploy all services (FIXED=true for the shared cluster)
     cmds:
       - task: k8s:cluster-create
       - task: k8s:build-load
       - task: k8s:deploy
-      - echo "Cluster ready! Use 'kubectl get pods -n towerfall' to check status"
+      - task: k8s:status
+
+  k8s:port-forward:
+    desc: Forward a local port (free one, or PORT=...) to the frontend, which also proxies the backend's /api/ and /ws
+    vars: *k8s_vars
+    cmds:
+      - kubectl --context {{.K8S_CONTEXT}} -n towerfall port-forward svc/frontend-service {{.PORT}}:4001
 
   k8s:logs:
-    desc: View logs from all towerfall pods
+    desc: View logs from all towerfall pods in this checkout's cluster
+    vars: *k8s_vars
     cmds:
-      - kubectl logs -n towerfall -l app=backend --tail=50
-      - kubectl logs -n towerfall -l app=frontend --tail=50
-      - kubectl logs -n towerfall -l app=bot2 --tail=50
-      - kubectl logs -n towerfall -l app=cloudflared --tail=50
+      - kubectl --context {{.K8S_CONTEXT}} logs -n towerfall -l app=backend --tail=50
+      - kubectl --context {{.K8S_CONTEXT}} logs -n towerfall -l app=frontend --tail=50
+      - kubectl --context {{.K8S_CONTEXT}} logs -n towerfall -l app=bot2 --tail=50
+      - kubectl --context {{.K8S_CONTEXT}} logs -n towerfall -l app=cloudflared --tail=50
 
   k8s:status:
-    desc: Show status of all towerfall resources
+    desc: Show status of all towerfall resources in this checkout's cluster
+    vars: *k8s_vars
     cmds:
-      - kubectl get pods,svc,deployments,configmaps -n towerfall
+      - kubectl --context {{.K8S_CONTEXT}} get pods,svc,deployments,configmaps -n towerfall
