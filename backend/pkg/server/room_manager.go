@@ -7,7 +7,9 @@ import (
 
 type RoomManager struct {
 	gameRooms map[string]*GameRoom
-	roomLock  sync.Mutex
+	// steppedRooms counts the stepped rooms in gameRooms
+	steppedRooms int
+	roomLock     sync.Mutex
 }
 
 func NewRoomManager() *RoomManager {
@@ -18,8 +20,31 @@ func NewRoomManager() *RoomManager {
 
 func (s *RoomManager) AddGameRoom(room *GameRoom) {
 	s.roomLock.Lock()
-	s.gameRooms[room.ID] = room
+	s.addLocked(room)
 	s.roomLock.Unlock()
+}
+
+// AddSteppedGameRoom adds a stepped room unless maxStepped stepped rooms already
+// exist, and reports whether it was added.
+func (s *RoomManager) AddSteppedGameRoom(room *GameRoom, maxStepped int) bool {
+	s.roomLock.Lock()
+	defer s.roomLock.Unlock()
+	if s.steppedRooms >= maxStepped {
+		return false
+	}
+	s.addLocked(room)
+	return true
+}
+
+// addLocked adds a room; the caller must hold roomLock.
+func (s *RoomManager) addLocked(room *GameRoom) {
+	if old, exists := s.gameRooms[room.ID]; exists && old.IsStepped() {
+		s.steppedRooms--
+	}
+	s.gameRooms[room.ID] = room
+	if room.IsStepped() {
+		s.steppedRooms++
+	}
 }
 
 func (s *RoomManager) RemoveGameRoom(roomID string) {
@@ -29,6 +54,9 @@ func (s *RoomManager) RemoveGameRoom(roomID string) {
 		// Stop the room's tick loop before removing
 		room.StopTickLoop()
 		delete(s.gameRooms, roomID)
+		if room.IsStepped() {
+			s.steppedRooms--
+		}
 	}
 	s.roomLock.Unlock()
 }

@@ -122,8 +122,13 @@ type GameRoom struct {
 	// clock is the room's sim clock. Every game object the room creates reads
 	// simulation time from it. It is set once during construction.
 	clock game_objects.Clock
-	// spawnRand chooses spawn locations. It is seeded once during construction.
+	// spawnRand chooses spawn locations. It is seeded during construction and
+	// may be reseeded by a seeded reset.
 	spawnRand *lockedRand
+
+	// stepClock is the manual clock of a stepped room, and nil for every other
+	// room. A stepped room has no tick goroutine; it advances only when stepped.
+	stepClock *simclock.ManualClock
 }
 
 // lockedRand is a random source guarded by a mutex: *rand.Rand is not safe for the
@@ -153,9 +158,10 @@ func (l *lockedRand) Seed(seed int64) {
 
 // roomConfig collects the values RoomOptions can set.
 type roomConfig struct {
-	clock   game_objects.Clock
-	seed    int64
-	hasSeed bool
+	clock     game_objects.Clock
+	stepClock *simclock.ManualClock
+	seed      int64
+	hasSeed   bool
 }
 
 // RoomOption customizes a GameRoom at construction.
@@ -165,6 +171,14 @@ type RoomOption func(*roomConfig)
 func WithClock(clock game_objects.Clock) RoomOption {
 	return func(c *roomConfig) {
 		c.clock = clock
+	}
+}
+
+// AsStepped makes the room a stepped room: it runs on a new manual clock and
+// advances only when stepped through the training step API. It overrides WithClock.
+func AsStepped() RoomOption {
+	return func(c *roomConfig) {
+		c.stepClock = simclock.NewManualClock()
 	}
 }
 
@@ -201,6 +215,9 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 	config := roomConfig{clock: simclock.NewWallClock()}
 	for _, opt := range opts {
 		opt(&config)
+	}
+	if config.stepClock != nil {
+		config.clock = config.stepClock
 	}
 	if config.clock == nil {
 		return nil, errors.New("room clock must not be nil")
@@ -266,6 +283,7 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 		spectatorThrottler: spectatorThrottler,
 		clock:              config.clock,
 		spawnRand:          newLockedRand(config.seed),
+		stepClock:          config.stepClock,
 	}
 
 	// Initialize map objects
@@ -407,7 +425,7 @@ func NewGameWithPlayerAndTickConfig(roomName string, playerName string, mapType 
 	return NewGameWithPlayerAndTrainingConfig(roomName, playerName, mapType, tickConfig, nil)
 }
 
-func NewGameWithPlayerAndTrainingConfig(roomName string, playerName string, mapType game_maps.MapType, tickConfig *TickConfig, trainingOptions *TrainingOptions) (*GameRoom, *ConnectedPlayer, error) {
+func NewGameWithPlayerAndTrainingConfig(roomName string, playerName string, mapType game_maps.MapType, tickConfig *TickConfig, trainingOptions *TrainingOptions, opts ...RoomOption) (*GameRoom, *ConnectedPlayer, error) {
 	// Generate room ID, password, and room code
 	roomID := uuid.New().String()
 	password := util.GeneratePassword()
@@ -418,7 +436,7 @@ func NewGameWithPlayerAndTrainingConfig(roomName string, playerName string, mapT
 	playerToken := uuid.New().String()
 
 	// Create room with training config
-	room, err := NewGameRoomWithTrainingConfig(roomID, roomName, password, roomCode, mapType, tickConfig, trainingOptions)
+	room, err := NewGameRoomWithTrainingConfig(roomID, roomName, password, roomCode, mapType, tickConfig, trainingOptions, opts...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to create room: %v", err)
 	}
@@ -478,10 +496,10 @@ func (r *GameRoom) GetSpectators() []string {
 }
 
 // StartTickLoop starts the per-room tick goroutine.
-// If the tick loop is already running, this method does nothing.
+// If the tick loop is already running, or the room is a stepped room, this method does nothing.
 func (r *GameRoom) StartTickLoop(callback func(*GameRoom, *game_objects.GameEvent)) {
-	if r.tickStopChan != nil {
-		return // Already running
+	if r.tickStopChan != nil || r.IsStepped() {
+		return // Already running, or advanced only by steps
 	}
 	r.tickCallback = callback
 	r.tickStopChan = make(chan struct{})
@@ -791,6 +809,12 @@ func (r *GameRoom) getRespawnLocation() (float64, float64) {
 	locations := r.Map.GetRespawnLocations()
 	location := locations[r.spawnRand.Intn(len(locations))]
 	return location.X, location.Y
+}
+
+// IsStepped reports whether the room is a stepped room, one that advances only
+// through the training step API.
+func (r *GameRoom) IsStepped() bool {
+	return r.stepClock != nil
 }
 
 // Clock returns the room's sim clock.

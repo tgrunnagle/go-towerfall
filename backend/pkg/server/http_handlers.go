@@ -24,6 +24,9 @@ func writeJSON(w http.ResponseWriter, v interface{}) {
 	}
 }
 
+// errSteppedRoomInput is the error the legacy input endpoints return for a stepped room.
+const errSteppedRoomInput = "room is a stepped room; send its input through POST /api/training/step"
+
 // HandleGetMaps handles HTTP requests to get available maps
 func (s *Server) HandleGetMaps(w http.ResponseWriter, r *http.Request) {
 	// Set response headers
@@ -92,6 +95,11 @@ type CreateGameHTTPRequest struct {
 	MaxGameDurationSec  int     `json:"maxGameDurationSec,omitempty"`  // Auto-terminate after N seconds
 	DisableRespawnTimer bool    `json:"disableRespawnTimer,omitempty"` // Instant respawn for faster episodes
 	MaxKills            int     `json:"maxKills,omitempty"`            // End game after N total kills
+	// Stepped makes a stepped room, which advances only through POST /api/training/step.
+	// It requires trainingMode and a server started with TRAINING_STEP_API_ENABLED=true.
+	Stepped bool `json:"stepped,omitempty"`
+	// Seed seeds the room's random source; without it the room seeds itself from real entropy.
+	Seed *int64 `json:"seed,omitempty"`
 }
 
 // CreateGameResponse represents the response to a create game request
@@ -112,6 +120,7 @@ type CreateGameHTTPResponse struct {
 	MaxGameDurationSec  int     `json:"maxGameDurationSec,omitempty"`
 	DisableRespawnTimer bool    `json:"disableRespawnTimer,omitempty"`
 	MaxKills            int     `json:"maxKills,omitempty"`
+	Stepped             bool    `json:"stepped,omitempty"`
 }
 
 // JoinGameRequest represents the request to join an existing game
@@ -293,6 +302,24 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// A stepped room is a training room, and exists only when the server allows it
+	if req.Stepped && !req.TrainingMode {
+		w.WriteHeader(http.StatusBadRequest)
+		writeJSON(w, CreateGameHTTPResponse{
+			Success: false,
+			Error:   "stepped requires trainingMode",
+		})
+		return
+	}
+	if req.Stepped && !s.trainingStepAPIEnabled {
+		w.WriteHeader(http.StatusBadRequest)
+		writeJSON(w, CreateGameHTTPResponse{
+			Success: false,
+			Error:   fmt.Sprintf("stepped rooms are disabled on this server; start it with %s=true to enable them", TrainingStepAPIEnvVar),
+		})
+		return
+	}
+
 	// Validate map type before creating the game
 	if !game_maps.IsValidMapType(req.MapType) {
 		validTypes, _ := game_maps.GetValidMapTypes()
@@ -306,7 +333,14 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 
 	// Create game with specified map type and training options
 	mapType := game_maps.MapType("meta/" + req.MapType + ".json")
-	room, player, err := NewGameWithPlayerAndTrainingConfig(req.RoomName, req.PlayerName, mapType, nil, trainingOptions)
+	var roomOptions []RoomOption
+	if req.Stepped {
+		roomOptions = append(roomOptions, AsStepped())
+	}
+	if req.Seed != nil {
+		roomOptions = append(roomOptions, WithSeed(*req.Seed))
+	}
+	room, player, err := NewGameWithPlayerAndTrainingConfig(req.RoomName, req.PlayerName, mapType, nil, trainingOptions, roomOptions...)
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		writeJSON(w, CreateGameHTTPResponse{
@@ -315,7 +349,19 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	s.AddGameRoomAndStartTick(room)
+	if room.IsStepped() {
+		// A stepped room has no tick loop; it advances only when stepped
+		if !s.roomManager.AddSteppedGameRoom(room, MaxSteppedRooms) {
+			w.WriteHeader(http.StatusTooManyRequests)
+			writeJSON(w, CreateGameHTTPResponse{
+				Success: false,
+				Error:   fmt.Sprintf("at most %d stepped rooms may exist at once", MaxSteppedRooms),
+			})
+			return
+		}
+	} else {
+		s.AddGameRoomAndStartTick(room)
+	}
 
 	s.serverLock.Lock()
 	s.lastActivity[room.ID] = time.Now()
@@ -344,6 +390,7 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 		response.MaxGameDurationSec = room.TrainingOptions.MaxGameDurationSec
 		response.DisableRespawnTimer = room.TrainingOptions.DisableRespawnTimer
 		response.MaxKills = room.TrainingOptions.MaxKills
+		response.Stepped = room.IsStepped()
 	}
 
 	// Return success response
@@ -643,6 +690,16 @@ func (s *Server) HandleResetGame(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A stepped room is reset only through the training step endpoint
+	if room.IsStepped() {
+		w.WriteHeader(http.StatusConflict)
+		writeJSON(w, ResetGameHTTPResponse{
+			Success: false,
+			Error:   errSteppedRoomInput,
+		})
+		return
+	}
+
 	// Parse optional request body for room password validation
 	var req ResetGameHTTPRequest
 	if r.Body != nil && r.ContentLength > 0 {
@@ -913,6 +970,16 @@ func (s *Server) HandleBotAction(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, types.BotActionResponse{
 			Success: false,
 			Error:   "Invalid player token",
+		})
+		return
+	}
+
+	// A stepped room takes input only through the training step endpoint
+	if room.IsStepped() {
+		w.WriteHeader(http.StatusConflict)
+		writeJSON(w, types.BotActionResponse{
+			Success: false,
+			Error:   errSteppedRoomInput,
 		})
 		return
 	}

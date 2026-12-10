@@ -124,6 +124,10 @@ func (s *Server) handleKeyStatus(conn *Connection, req types.KeyStatusRequest) {
 		log.Printf("handleKeyStatus: Failed for find room %s or player %s", conn.RoomID, conn.PlayerID)
 		return
 	}
+	// A stepped room takes input only through the training step endpoint
+	if room.IsStepped() {
+		return
+	}
 
 	s.updateConnectionActivity(conn)
 
@@ -152,6 +156,10 @@ func (s *Server) handleClientState(conn *Connection, req types.ClientStateReques
 		log.Printf("handleClientState: Failed for find room %s or player %s", conn.RoomID, conn.PlayerID)
 		return
 	}
+	// A stepped room takes input only through the training step endpoint
+	if room.IsStepped() {
+		return
+	}
 
 	s.updateConnectionActivity(conn)
 
@@ -177,6 +185,10 @@ func (s *Server) handlePlayerClick(conn *Connection, req types.PlayerClickReques
 
 	if !exists {
 		log.Printf("handlePlayerClick: Failed for find room %s or player %s", conn.RoomID, conn.PlayerID)
+		return
+	}
+	// A stepped room takes input only through the training step endpoint
+	if room.IsStepped() {
 		return
 	}
 
