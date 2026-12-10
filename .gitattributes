@@ -3,3 +3,7 @@
 
 # gofmt requires LF line endings; keep Go sources LF even where core.autocrlf=true
 *.go text eol=lf
+
+# go mod tidy -diff (task be:tidy:check) compares byte for byte, so keep go.mod and go.sum LF too
+go.mod text eol=lf
+go.sum text eol=lf

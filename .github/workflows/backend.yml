@@ -42,6 +42,9 @@ jobs:
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Check go.mod and go.sum are tidy
+        run: task be:tidy:check
+
       - name: Check backend formatting
         run: task be:format:check
 

@@ -40,6 +40,10 @@ jobs:
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 
+      # Before any task that runs `uv sync`, which would rewrite a stale lockfile
+      - name: Check uv.lock is up to date
+        run: task bot2:lock:check
+
       - name: Run bot2 linting
         run: task bot2:lint
 

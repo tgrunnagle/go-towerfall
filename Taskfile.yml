@@ -152,6 +152,12 @@ tasks:
     cmds:
       - uv sync --dev
 
+  bot2:lock:check:
+    dir: bot2
+    desc: Check that bot2/uv.lock matches pyproject.toml (every other bot2 task runs uv sync, which would rewrite it)
+    cmds:
+      - uv lock --check
+
   bot2:lint:
     dir: bot2
     desc: Run bot2 linting with ruff
@@ -302,9 +308,9 @@ tasks:
 
   be:test:race:
     dir: backend
-    desc: Run backend server unit tests with the race detector (requires cgo and a C compiler)
+    desc: Run all backend unit tests with the race detector (requires cgo and a C compiler)
     cmds:
-      - go test -race ./pkg/server/...
+      - go test -race ./...
 
   be:test:short:
     dir: backend
@@ -329,6 +335,12 @@ tasks:
     desc: Check backend Go code formatting (no fix)
     cmds:
       - test -z "$(gofmt -l .)"
+
+  be:tidy:check:
+    dir: backend
+    desc: Check that backend go.mod and go.sum are tidy (no fix)
+    cmds:
+      - go mod tidy -diff
 
   be:vet:
     dir: backend
@@ -360,6 +372,36 @@ tasks:
     desc: Run backend application
     cmds:
       - go run main.go
+
+  #
+  # frontend tasks
+  #
+  fe:build:
+    dir: frontend
+    desc: Install frontend dependencies (npm ci), syntax-check the game client in public/, and build as CI does (lint warnings fail)
+    cmds:
+      - npm ci
+      - |
+        set -e
+        # The game client in public/ is copied into the build without being parsed.
+        # Its files are ES modules; config.js is a plain script and parses as one too.
+        for f in $(find public -name '*.js'); do
+          node --input-type=module --check < "$f" || { echo "Syntax error in $f"; exit 1; }
+        done
+      - CI=true npm run build
+
+  fe:image:
+    desc: Build the frontend Docker image without keeping it (checks that frontend/Dockerfile builds)
+    cmds:
+      - docker buildx build --output type=cacheonly ./frontend
+
+  #
+  # CI configuration tasks
+  #
+  workflows:lint:
+    desc: Lint the GitHub Actions workflows with actionlint
+    cmds:
+      - go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 
   #
   # kubernetes (kind) tasks
@@ -452,6 +494,21 @@ tasks:
           . "{{.K8S_STATE_FILE}}"
           if [ "$K8S_CLUSTER" = "{{.K8S_CLUSTER}}" ]; then rm -f "{{.K8S_STATE_FILE}}"; fi
         fi
+
+  k8s:validate:
+    dir: k8s
+    desc: Render the manifests in both tunnel modes (dummy tunnel values, nothing applied) and validate them with kubeconform -strict
+    cmds:
+      - |
+        set -e
+        for tunnel in false true; do
+          echo "Rendering with K8S_TUNNEL=$tunnel"
+          K8S_TUNNEL=$tunnel IMAGE_REGISTRY=towerfall IMAGE_TAG=validate \
+            CF_TUNNEL_ID=00000000-0000-0000-0000-000000000000 CF_ACCOUNT_TAG=dummy-account \
+            CF_TUNNEL_SECRET=ZHVtbXk= API_DOMAIN=api.example.com FRONTEND_DOMAIN=game.example.com \
+            bash install.sh
+          go run github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0 -strict -summary generated
+        done
 
   k8s:deploy:
     dir: k8s
