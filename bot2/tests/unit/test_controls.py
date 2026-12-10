@@ -12,6 +12,7 @@ from bot.controls import (
     Move,
     aim_bucket_to_radians,
     click_target,
+    controls_in_effect,
     map_controls,
 )
 from bot.models import PlayerState
@@ -193,6 +194,24 @@ class TestControlMapping:
         inside = make_player(780, 400)
         events = mapped(Controls(shoot=True), Controls(shoot=True), inside)
         assert len(clicks(events)) == 1
+
+    def test_release_without_in_room_target_fires_along_aim(self) -> None:
+        """A release on the edge aiming out still goes, to the unshortened point."""
+        edge = make_player(800, 400, shooting=True)
+        events = mapped(Controls(shoot=True), Controls(shoot=False), edge)
+        assert clicks(events) == [("mouse_left", False, 900.0, 400.0)]
+
+    def test_jump_held_through_death_is_pressed_on_respawn(self) -> None:
+        """Jump and dive count as released while dead, so respawn re-presses them."""
+        held = Controls(jump=True, dive=True, aim=0)
+        dead = make_player(dead=True)
+        assert mapped(held, held, dead) == []
+        previous = controls_in_effect(held, dead)
+        assert previous == Controls(aim=0)
+        alive = make_player()
+        assert mapped(previous, held, alive) == [("w", True), ("s", True)]
+        # While alive, the wanted controls are the ones in effect.
+        assert controls_in_effect(held, alive) == held
 
 
 class TestClickTarget:

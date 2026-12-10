@@ -45,16 +45,18 @@ The **control mapping** is the function from the previous controls, the wanted c
 - Jump and dive: key-down when the control goes from up to down, key-up when it goes back.
 - Shoot: click-down when shoot is wanted and the player is not shooting; click-up when it is not wanted and the player is shooting. A dropped click is retried next step.
 - Aim: a `("direction", radians)` event when the bucket changes, or when the observed direction differs from the bucket's angle (the server resets it on spawn and respawn).
-- Click target: the player's position plus up to 100 px along the aim, shortened to stay inside the room; with no such point the click is skipped and tried again next step.
+- Click target: the player's position plus up to 100 px along the aim, shortened to stay inside the room. With no such point a click-down is skipped and tried again next step; a click-up, which the server accepts anywhere, goes to the unshortened point so the arrow still flies along the aim.
 - Nothing is sent for a dead player.
+- Previous controls: after each step the caller keeps `controls_in_effect(wanted, player)` as the next step's previous controls. It is `wanted`, except that jump and dive count as released while the player is dead, so a jump or dive held through death is pressed again on respawn.
 
 | Reference | Description |
 |-----------|-------------|
-| [controls.py:46-51](../../bot2/src/bot/controls.py#L46-L51) | `Move` - Horizontal movement control |
-| [controls.py:60](../../bot2/src/bot/controls.py#L60) | `CONTROL_DIMS = (3, 2, 2, 2, 16)` |
-| [controls.py:83-144](../../bot2/src/bot/controls.py#L83-L144) | `Controls` - Held controls, `from_action()` / `to_action()` |
-| [controls.py:160-191](../../bot2/src/bot/controls.py#L160-L191) | `click_target()` - Click point along the aim, inside the room |
-| [controls.py:207-257](../../bot2/src/bot/controls.py#L207-L257) | `map_controls()` - The control mapping |
+| [controls.py:53-58](../../bot2/src/bot/controls.py#L53-L58) | `Move` - Horizontal movement control |
+| [controls.py:67](../../bot2/src/bot/controls.py#L67) | `CONTROL_DIMS = (3, 2, 2, 2, 16)` |
+| [controls.py:90-151](../../bot2/src/bot/controls.py#L90-L151) | `Controls` - Held controls, `from_action()` / `to_action()` |
+| [controls.py:167-198](../../bot2/src/bot/controls.py#L167-L198) | `click_target()` - Click point along the aim, inside the room |
+| [controls.py:210-220](../../bot2/src/bot/controls.py#L210-L220) | `controls_in_effect()` - Previous controls for the next step |
+| [controls.py:236-290](../../bot2/src/bot/controls.py#L236-L290) | `map_controls()` - The control mapping |
 
 **Old action space.** `actions.py` defines 27 discrete actions (single key edges, one per step). Only the old environment (`gym/towerfall_env.py`) uses it; nothing new imports it, and it is removed with that environment.
 
@@ -366,7 +368,7 @@ Loading an entry with the other format's loader raises a `ValueError` naming the
 
 **Bot actions:** `decide_actions()` returns `(key, pressed)`, `("mouse_left", pressed, x, y)` and `("direction", radians)` tuples.
 
-**NeuralNetBot** takes an SB3 model (anything with `predict(observation, deterministic=...)`, the `ControlsModel` protocol). Each step it builds the egocentric observation with wall-clock milliseconds and its previous controls, takes controls from the model (deterministically by default), and returns the control mapping's events; `NeuralNetBotRunner` sends every one of them. The bot service (`service/bot_manager.py`) loads neural network bots with `ModelRegistry.get_sb3_model()`. Before loading weights it checks the registry entry: a native model is refused with an error naming the model ID and saying its format predates the controls format, and an SB3 model whose observation size or `action_dims` differ from `EgocentricObservationConfig().total_size` and `CONTROL_DIMS` is refused with both shapes in the message. Rule-based bots are unaffected.
+**NeuralNetBot** takes an SB3 model (anything with `predict(observation, deterministic=...)`, the `ControlsModel` protocol). Each step it builds the egocentric observation with wall-clock milliseconds and its previous controls, takes controls from the model (deterministically by default), returns the control mapping's events, and keeps `controls_in_effect()` as the next previous controls; `NeuralNetBotRunner` sends every one of them. The bot service (`service/bot_manager.py`) loads neural network bots with `ModelRegistry.get_sb3_model()`. Before loading weights it checks the registry entry: a native model is refused with an error naming the model ID and saying its format predates the controls format, and an SB3 model whose observation size or `action_dims` differ from `EgocentricObservationConfig().total_size` and `CONTROL_DIMS` is refused with both shapes in the message. Rule-based bots are unaffected.
 
 ---
 
@@ -465,7 +467,7 @@ Gen N: Train against Gen-(N-1) model
 |-----------|-------|----------|
 | Tick rate | 50 Hz | [constants.py:12](../../bot2/src/bot/models/constants.py#L12) |
 | Observation size | 248 dims, derived from `EgocentricObservationConfig` (old builder: 414) | [egocentric.py:91](../../bot2/src/bot/observation/egocentric.py#L91) |
-| Action space | `MultiDiscrete([3, 2, 2, 2, 16])` (old environment: 27 discrete) | [controls.py:60](../../bot2/src/bot/controls.py#L60) |
+| Action space | `MultiDiscrete([3, 2, 2, 2, 16])` (old environment: 27 discrete) | [controls.py:67](../../bot2/src/bot/controls.py#L67) |
 | Room size | 800×800 px | [constants.py](../../bot2/src/bot/models/constants.py) |
 | PPO steps/rollout | 2048 | [ppo_trainer.py:72](../../bot2/src/bot/agent/ppo_trainer.py#L72) |
 | PPO epochs | 10 | [ppo_trainer.py:79](../../bot2/src/bot/agent/ppo_trainer.py#L79) |

@@ -20,7 +20,7 @@ from bot.bots.base_bot import (
     MouseAction,
 )
 from bot.client import GameClient
-from bot.controls import Controls, map_controls
+from bot.controls import Controls, controls_in_effect, map_controls
 from bot.models import GameState
 from bot.observation.egocentric import (
     EgocentricObservationBuilder,
@@ -114,7 +114,7 @@ class NeuralNetBot(BaseBot):
             state.canvas_size_x,
             state.canvas_size_y,
         )
-        self._previous_controls = wanted
+        self._previous_controls = controls_in_effect(wanted, own_player)
         return events
 
     def reset(self) -> None:

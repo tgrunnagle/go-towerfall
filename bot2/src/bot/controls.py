@@ -16,11 +16,17 @@ what it last sent:
 - Jump and dive: key-down on the step the control goes from up to down,
   key-up on the step it goes back.
 - Shoot: click-down when shoot is wanted and the player is not shooting;
-  click-up when shoot is not wanted and the player is shooting.
+  click-up when shoot is not wanted and the player is shooting. A click-down
+  with no in-room target is skipped; a click-up, which the server accepts
+  anywhere, then goes to the full-length point along the aim.
 - Aim: a direction event when the bucket changes, or when the observed
   direction differs from the bucket's angle (the server resets it on spawn
   and respawn).
 - Nothing is sent for a dead player.
+
+After each step the caller keeps `controls_in_effect(wanted, player)` as the
+next step's previous controls, so a jump or dive held through death is
+pressed again on respawn.
 
 Usage:
     from bot.controls import CONTROL_DIMS, Controls, map_controls
@@ -28,13 +34,14 @@ Usage:
     action_space = gym.spaces.MultiDiscrete(CONTROL_DIMS)
     wanted = Controls.from_action(policy_output)
     events = map_controls(previous, wanted, player, room_width, room_height)
+    previous = controls_in_effect(wanted, player)
 """
 
 from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import IntEnum
 from typing import TYPE_CHECKING
 
@@ -191,6 +198,28 @@ def click_target(
     )
 
 
+def _aim_point(x: float, y: float, aim: int) -> tuple[float, float]:
+    """The point `CLICK_DISTANCE_PX` from (x, y) along an aim bucket."""
+    angle = aim_bucket_to_radians(aim)
+    return (
+        x + CLICK_DISTANCE_PX * math.cos(angle),
+        y + CLICK_DISTANCE_PX * math.sin(angle),
+    )
+
+
+def controls_in_effect(wanted: Controls, player: PlayerState) -> Controls:
+    """The controls the game holds after this step's events.
+
+    Use it as the next step's previous controls. The server drops a dead
+    player's input, so jump and dive count as released while dead and are
+    pressed again on the first live step that still wants them. Move, shoot
+    and aim need no adjustment: they reconcile against the observed player.
+    """
+    if player.dead:
+        return replace(wanted, jump=False, dive=False)
+    return wanted
+
+
 def _same_angle(a: float, b: float) -> bool:
     """Whether two angles in radians point the same way, within a tolerance."""
     return abs(math.remainder(a - b, 2 * math.pi)) <= _ANGLE_TOLERANCE
@@ -251,6 +280,10 @@ def map_controls(
     # is retried on the next step.
     if wanted.shoot != player.shooting:
         target = click_target(player.x, player.y, wanted.aim, room_width, room_height)
+        if target is None and not wanted.shoot:
+            # The server bounds-checks only the press; a release fires toward
+            # the click, so the unshortened point keeps the aim's direction.
+            target = _aim_point(player.x, player.y, wanted.aim)
         if target is not None:
             events.append(("mouse_left", wanted.shoot, target[0], target[1]))
 

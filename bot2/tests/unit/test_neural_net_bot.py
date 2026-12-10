@@ -121,6 +121,15 @@ class TestNeuralNetBot:
         bot.update_state(make_state(make_player(dead=True)))
         assert await bot.decide_actions() == []
 
+    async def test_jump_held_through_death_pressed_on_respawn(self) -> None:
+        bot = NeuralNetBot("player-1", StubModel(Controls(jump=True)))
+        bot.update_state(make_state(make_player()))
+        assert await bot.decide_actions() == [("w", True)]
+        bot.update_state(make_state(make_player(dead=True)))
+        assert await bot.decide_actions() == []
+        bot.update_state(make_state(make_player()))
+        assert await bot.decide_actions() == [("w", True)]
+
     async def test_no_state_or_missing_player_sends_nothing(self) -> None:
         model = StubModel(Controls(move=Move.RIGHT))
         bot = NeuralNetBot("player-1", model)
