@@ -96,17 +96,20 @@ Each room runs an independent tick loop with its own game state.
 
 | Item | Location |
 |------|----------|
-| `GameRoom` struct | [game_room.go:76-118](../../backend/pkg/server/game_room.go#L76-L118) |
-| `NewGameRoomWithTrainingConfig()` | [game_room.go:137-201](../../backend/pkg/server/game_room.go#L137-L201) |
-| `StartTickLoop()` | [game_room.go:406-435](../../backend/pkg/server/game_room.go#L406-L435) |
-| `Handle()` (event processing) | [game_room.go:277-308](../../backend/pkg/server/game_room.go#L277-L308) |
-| `Reset()` (training episode reset) | [game_room.go:580-624](../../backend/pkg/server/game_room.go#L580-L624) |
-| `TrainingOptions` struct | [game_room.go:54-65](../../backend/pkg/server/game_room.go#L54-L65) |
+| `GameRoom` struct | [game_room.go:78-127](../../backend/pkg/server/game_room.go#L78-L127) |
+| `NewGameRoomWithTrainingConfig()` | [game_room.go:193-270](../../backend/pkg/server/game_room.go#L193-L270) |
+| `WithClock()` / `WithSeed()` room options | [game_room.go:158-173](../../backend/pkg/server/game_room.go#L158-L173) |
+| `StartTickLoop()` | [game_room.go:475-504](../../backend/pkg/server/game_room.go#L475-L504) |
+| `Handle()` (event processing) | [game_room.go:346-377](../../backend/pkg/server/game_room.go#L346-L377) |
+| `Reset()` (training episode reset) | [game_room.go:652-696](../../backend/pkg/server/game_room.go#L652-L696) |
+| `TrainingOptions` struct | [game_room.go:56-67](../../backend/pkg/server/game_room.go#L56-L67) |
 
 **Tick configuration:**
 - Default: 20ms (50 Hz)
 - Min: 1ms (1000 Hz) - for 20x training acceleration
 - Max: 1000ms (1 Hz)
+
+**Construction options:** `NewGameRoom`, `NewGameRoomWithTickConfig` and `NewGameRoomWithTrainingConfig` build wall-clock rooms. `WithClock(clock)` runs the room on a different sim clock (see [Extrapolation](#extrapolation)). `WithSeed(seed)` seeds the room's random source, which picks spawn locations; without it the room seeds itself from real entropy. Within a tick, objects are visited in insertion order, so two rooms with the same seed, map and manual clock, fed the same inputs at the same ticks, play out the same game.
 
 ### Event System
 
@@ -114,9 +117,9 @@ Subscription-based event model with priority queue processing.
 
 | Item | Location |
 |------|----------|
-| `GameEventManager` struct | [event_manager.go:17-21](../../backend/pkg/server/event_manager.go#L17-L21) |
-| `Handle()` (event dispatch) | [event_manager.go:88-158](../../backend/pkg/server/event_manager.go#L88-L158) |
-| `Subscribe()` | [event_manager.go:31-42](../../backend/pkg/server/event_manager.go#L31-L42) |
+| `GameEventManager` struct | [event_manager.go:24-28](../../backend/pkg/server/event_manager.go#L24-L28) |
+| `Handle()` (event dispatch) | [event_manager.go:111-184](../../backend/pkg/server/event_manager.go#L111-L184) |
+| `Subscribe()` | [event_manager.go:47-64](../../backend/pkg/server/event_manager.go#L47-L64) |
 | Event types | [game_event.go:7-20](../../backend/pkg/server/game_objects/game_event.go#L7-L20) |
 | `GameEvent` struct | [game_event.go:23-29](../../backend/pkg/server/game_objects/game_event.go#L23-L29) |
 
@@ -135,9 +138,9 @@ Subscription-based event model with priority queue processing.
 
 | Item | Location |
 |------|----------|
-| `GameObjectManager` struct | [object_manager.go:19-23](../../backend/pkg/server/object_manager.go#L19-L23) |
-| `HandleEvent()` (create/destroy) | [object_manager.go:150-194](../../backend/pkg/server/object_manager.go#L150-L194) |
-| `ClearNonPlayerObjects()` | [object_manager.go:135-148](../../backend/pkg/server/object_manager.go#L135-L148) |
+| `GameObjectManager` struct | [object_manager.go:19-26](../../backend/pkg/server/object_manager.go#L19-L26) |
+| `HandleEvent()` (create/destroy) | [object_manager.go:159-203](../../backend/pkg/server/object_manager.go#L159-L203) |
+| `ClearNonPlayerObjects()` | [object_manager.go:147-157](../../backend/pkg/server/object_manager.go#L147-L157) |
 
 ## Game Objects
 
@@ -147,8 +150,8 @@ All game entities implement this interface.
 
 | Item | Location |
 |------|----------|
-| `GameObject` interface | [base_game_object.go:32-59](../../backend/pkg/server/game_objects/base_game_object.go#L32-L59) |
-| `BaseGameObject` struct | [base_game_object.go:62-67](../../backend/pkg/server/game_objects/base_game_object.go#L62-L67) |
+| `GameObject` interface | [base_game_object.go:32-61](../../backend/pkg/server/game_objects/base_game_object.go#L32-L61) |
+| `BaseGameObject` struct | [base_game_object.go:64-69](../../backend/pkg/server/game_objects/base_game_object.go#L64-L69) |
 | `GameObjectHandleEventResult` | [base_game_object.go:9-12](../../backend/pkg/server/game_objects/base_game_object.go#L9-L12) |
 
 ### Player
@@ -163,6 +166,7 @@ All game entities implement this interface.
 - Max jumps: 2 (double jump)
 - Starting arrows: 4 (max 4)
 - Respawn time: 5s (0 in training with instant respawn)
+- Respawn: death records a respawn deadline on the room's sim clock (death time + respawn time); the player respawns on the first game tick at or after it. There is no timer: a dead player stays dead until a tick sees the deadline. A respawn time of 0 respawns the player within the tick that killed them. `Reset()` clears a pending deadline. The deadline is guarded by a mutex so overlapping ticks in a wall-clock room respawn the player once.
 - Bounding shape: Circle (radius 20px)
 
 **State keys:** `x`, `y`, `dx`, `dy`, `dir`, `h` (health), `dead`, `sht` (shooting), `ac` (arrow count), `jc` (jump count)
@@ -288,6 +292,12 @@ Supported shapes: Circle, Line, Polygon
 
 Physics utilities: [game_objects/util.go](../../backend/pkg/server/game_objects/util.go)
 
+Position and velocity are extrapolated from the time since an object's last location update. That `deltaTime` comes from the room's **sim clock**, never from `time.Now` directly:
+
+- **Sim clock**: the per-room source of "now" for the simulation ([`Clock`](../../backend/pkg/server/game_objects/clock.go), `Now() time.Time`). Every game object in a room reads the same one, for movement, gravity, arrow charge, respawn deadlines and training episode duration. Room bookkeeping that is not simulation (activity tracking, spectator throttling, room age, response timestamps) keeps using real time.
+- **Wall-clock room**: a room whose sim clock follows real time ([`simclock.WallClock`](../../backend/pkg/server/simclock/simclock.go)). Every room the server creates today is one.
+- **Manual clock**: a sim clock that only moves when it is told to advance by a duration ([`simclock.ManualClock`](../../backend/pkg/server/simclock/simclock.go), `Advance(d)`). It starts at the Unix epoch, so its `UnixMilli()` is milliseconds of sim time since the room was built; a player's shooting start time (`shts`) is reported in that unit in a manually clocked room.
+
 Each tick:
 1. Update position: `pos += velocity * deltaTime`
 2. Apply gravity: `dy += gravity * deltaTime`
@@ -301,13 +311,13 @@ Each tick:
 
 | Item | Location |
 |------|----------|
-| `TrainingOptions` struct | [game_room.go:54-65](../../backend/pkg/server/game_room.go#L54-L65) |
-| `IsTrainingComplete()` | [game_room.go:470-494](../../backend/pkg/server/game_room.go#L470-L494) |
-| Spectator throttling | [game_room.go:639-650](../../backend/pkg/server/game_room.go#L639-L650) |
+| `TrainingOptions` struct | [game_room.go:56-67](../../backend/pkg/server/game_room.go#L56-L67) |
+| `IsTrainingComplete()` | [game_room.go:542-566](../../backend/pkg/server/game_room.go#L542-L566) |
+| Spectator throttling | [game_room.go:711-722](../../backend/pkg/server/game_room.go#L711-L722) |
 
 **Options:**
-- `TickMultiplier` (1.0-20.0x) - Game speed acceleration
-- `MaxGameDurationSec` - Auto-terminate after N seconds
+- `TickMultiplier` (1.0-20.0x) - Raises tick frequency (a 20ms tick becomes 20ms / multiplier). It does not change game speed: objects still move by velocity times sim-clock time elapsed, so in a wall-clock room a game runs at real-time speed whatever the multiplier; more ticks only sample it more often.
+- `MaxGameDurationSec` - Auto-terminate after N seconds of sim time
 - `DisableRespawnTimer` - Instant respawn (0s instead of 5s)
 - `MaxKills` - End episode after N total kills
 
@@ -317,19 +327,21 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 
 | Item | Location |
 |------|----------|
-| `SpectatorThrottler` struct | [game_room.go:68-73](../../backend/pkg/server/game_room.go#L68-L73) |
-| `ShouldThrottleSpectatorUpdate()` | [game_room.go:639-650](../../backend/pkg/server/game_room.go#L639-L650) |
+| `SpectatorThrottler` struct | [game_room.go:71-75](../../backend/pkg/server/game_room.go#L71-L75) |
+| `ShouldThrottleSpectatorUpdate()` | [game_room.go:711-722](../../backend/pkg/server/game_room.go#L711-L722) |
 
 ## Concurrency Model
 
 | Scope | Lock | Location | Protects |
 |-------|------|----------|----------|
 | Server | `serverLock` | [server.go:70](../../backend/pkg/server/server.go#L70) | Connection maps, activity tracking |
-| Room | `LockObject` | [game_room.go:82](../../backend/pkg/server/game_room.go#L82) | Room state modifications |
+| Room | `LockObject` | [game_room.go:84](../../backend/pkg/server/game_room.go#L84) | Room state modifications, training start time |
+| Room spawn random | `lockedRand.mu` | [game_room.go:132](../../backend/pkg/server/game_room.go#L132) | Per-room random source (`*rand.Rand` is not concurrency-safe) |
 | Connection | `WriteMutex` | [server.go:51](../../backend/pkg/server/server.go#L51) | Concurrent WebSocket writes |
-| GameObject | `Mutex` | [base_game_object.go:66](../../backend/pkg/server/game_objects/base_game_object.go#L66) | State read/write |
-| ObjectManager | `Mutex` | [object_manager.go:21](../../backend/pkg/server/object_manager.go#L21) | Object collection |
-| EventManager | `mutex` | [event_manager.go:20](../../backend/pkg/server/event_manager.go#L20) | Subscription maps |
+| GameObject | `Mutex` | [base_game_object.go:68](../../backend/pkg/server/game_objects/base_game_object.go#L68) | State read/write |
+| Player | `respawnMutex` | [player_game_object.go](../../backend/pkg/server/game_objects/player_game_object.go) | Respawn deadline |
+| ObjectManager | `Mutex` | [object_manager.go:24](../../backend/pkg/server/object_manager.go#L24) | Object collection and its insertion order |
+| EventManager | `mutex` | [event_manager.go:27](../../backend/pkg/server/event_manager.go#L27) | Subscription lists |
 
 **Pattern:** Per-room tick goroutine + per-connection read goroutine + worker goroutines for update queues.
 

@@ -29,3 +29,6 @@ jobs:
 
       - name: Run backend tests
         run: task be:test
+
+      - name: Run backend tests with the race detector
+        run: task be:test:race
