@@ -54,9 +54,13 @@ if ($Tunnel) {
     }
     $Values["BACKEND_WS_URL_JS"] = "`"wss://$($Values['API_DOMAIN'])`""
     $Values["BACKEND_API_URL_JS"] = "`"https://$($Values['API_DOMAIN'])`""
+    # The backend is public on API_DOMAIN; don't also expose it via FRONTEND_DOMAIN
+    $Values["BACKEND_PROXY_LOCATIONS"] = '# (disabled: tunnel mode)'
 } else {
     $Values["BACKEND_WS_URL_JS"] = '(location.protocol === "https:" ? "wss://" : "ws://") + location.host'
     $Values["BACKEND_API_URL_JS"] = 'location.origin'
+    # One line so it substitutes cleanly into the indented nginx.conf block
+    $Values["BACKEND_PROXY_LOCATIONS"] = 'location ^~ /api/ { proxy_pass http://backend-service:4000; proxy_set_header Host $host; } location = /ws { proxy_pass http://backend-service:4000; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection "upgrade"; proxy_set_header Host $host; proxy_read_timeout 3600s; }'
 }
 
 # Regenerate from scratch so no stale manifests are applied
@@ -112,5 +116,8 @@ if ($Apply) {
         # Remove a tunnel left over from an earlier tunnel deployment
         Invoke-Kubectl delete -n towerfall --ignore-not-found deployment/cloudflared configmap/cloudflared-config secret/cloudflare-tunnel-credentials
     }
+    # config.js and nginx.conf are mounted with subPath, which never picks up
+    # ConfigMap changes, so restart the frontend to load the applied config
+    Invoke-Kubectl rollout restart -n towerfall deployment/frontend
     Write-Host "Deployment complete!"
 }

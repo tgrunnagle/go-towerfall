@@ -379,7 +379,13 @@ tasks:
         if kind get kubeconfig --name {{.K8S_CLUSTER}} >/dev/null 2>&1; then
           # Only a cluster this checkout created is recorded, so a bare
           # k8s:cluster-destroy never deletes someone else's.
-          echo "Cluster {{.K8S_CLUSTER}} already exists; not recording it as created by this checkout"
+          recorded=""
+          if [ -f "{{.K8S_STATE_FILE}}" ]; then . "{{.K8S_STATE_FILE}}"; recorded=$K8S_CLUSTER; fi
+          if [ "$recorded" = "{{.K8S_CLUSTER}}" ]; then
+            echo "Cluster {{.K8S_CLUSTER}} already exists (created by this checkout)"
+          else
+            echo "Cluster {{.K8S_CLUSTER}} already exists; not recording it as created by this checkout"
+          fi
         else
           prev=$(kubectl config current-context 2>/dev/null || true)
           kind create cluster --name {{.K8S_CLUSTER}}

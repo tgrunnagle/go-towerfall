@@ -31,21 +31,9 @@ data:
             add_header Cache-Control "no-store";
         }
 
-        # Same-origin backend access, used when there is no tunnel (e.g. via
-        # kubectl port-forward to frontend-service).
-        location ^~ /api/ {
-            proxy_pass http://backend-service:4000;
-            proxy_set_header Host $host;
-        }
-
-        location = /ws {
-            proxy_pass http://backend-service:4000;
-            proxy_http_version 1.1;
-            proxy_set_header Upgrade $http_upgrade;
-            proxy_set_header Connection "upgrade";
-            proxy_set_header Host $host;
-            proxy_read_timeout 3600s;
-        }
+        # Same-origin backend access (/api/ and /ws proxied to backend-service),
+        # rendered only without the tunnel, e.g. for kubectl port-forward.
+        ${BACKEND_PROXY_LOCATIONS}
 
         # SPA routing - serve index.html for all routes
         location / {

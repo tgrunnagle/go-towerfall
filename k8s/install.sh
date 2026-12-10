@@ -17,12 +17,20 @@ command -v envsubst >/dev/null 2>&1 || {
   exit 1
 }
 
-# Load .env file if present
+# Load .env file if present. Settings already in the environment (e.g. passed by
+# the k8s:* tasks) win over .env, matching install.ps1.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SETTINGS=(IMAGE_REGISTRY IMAGE_TAG K8S_CONTEXT K8S_TUNNEL
+  CF_TUNNEL_ID CF_ACCOUNT_TAG CF_TUNNEL_SECRET API_DOMAIN FRONTEND_DOMAIN)
 if [[ -f "$SCRIPT_DIR/.env" ]]; then
+  preset=()
+  for var in "${SETTINGS[@]}"; do
+    if [[ -n "${!var:-}" ]]; then preset+=("$var=${!var}"); fi
+  done
   set -a
   source "$SCRIPT_DIR/.env"
   set +a
+  for kv in "${preset[@]+"${preset[@]}"}"; do export "$kv"; done
 fi
 
 export IMAGE_REGISTRY="${IMAGE_REGISTRY:-towerfall}"
@@ -34,7 +42,7 @@ if [[ -n "${K8S_CONTEXT:-}" ]]; then
   KUBECTL+=(--context "$K8S_CONTEXT")
 fi
 
-SUBST_VARS=(IMAGE_REGISTRY IMAGE_TAG BACKEND_WS_URL_JS BACKEND_API_URL_JS)
+SUBST_VARS=(IMAGE_REGISTRY IMAGE_TAG BACKEND_WS_URL_JS BACKEND_API_URL_JS BACKEND_PROXY_LOCATIONS)
 
 if [[ "$K8S_TUNNEL" == "true" ]]; then
   TUNNEL_VARS=(CF_TUNNEL_ID CF_ACCOUNT_TAG CF_TUNNEL_SECRET API_DOMAIN FRONTEND_DOMAIN)
@@ -48,9 +56,13 @@ if [[ "$K8S_TUNNEL" == "true" ]]; then
   SUBST_VARS+=("${TUNNEL_VARS[@]}")
   export BACKEND_WS_URL_JS="\"wss://${API_DOMAIN}\""
   export BACKEND_API_URL_JS="\"https://${API_DOMAIN}\""
+  # The backend is public on API_DOMAIN; don't also expose it via FRONTEND_DOMAIN
+  export BACKEND_PROXY_LOCATIONS='# (disabled: tunnel mode)'
 else
   export BACKEND_WS_URL_JS='(location.protocol === "https:" ? "wss://" : "ws://") + location.host'
   export BACKEND_API_URL_JS='location.origin'
+  # One line so it substitutes cleanly into the indented nginx.conf block
+  export BACKEND_PROXY_LOCATIONS='location ^~ /api/ { proxy_pass http://backend-service:4000; proxy_set_header Host $host; } location = /ws { proxy_pass http://backend-service:4000; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection "upgrade"; proxy_set_header Host $host; proxy_read_timeout 3600s; }'
 fi
 
 # Regenerate from scratch so no stale manifests are applied
@@ -94,5 +106,8 @@ if [[ "${1:-}" == "--apply" ]]; then
     "${KUBECTL[@]}" delete -n towerfall --ignore-not-found \
       deployment/cloudflared configmap/cloudflared-config secret/cloudflare-tunnel-credentials
   fi
+  # config.js and nginx.conf are mounted with subPath, which never picks up
+  # ConfigMap changes, so restart the frontend to load the applied config
+  "${KUBECTL[@]}" rollout restart -n towerfall deployment/frontend
   echo "Deployment complete!"
 fi
