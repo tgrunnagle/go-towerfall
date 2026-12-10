@@ -243,29 +243,39 @@ deploy_role_arn=$(aws_text iam get-role --role-name "$DEPLOY_ROLE" --query Role.
 #
 node=$(node_instance)
 if [ -z "$node" ]; then
-  # A new instance profile takes a few seconds to become usable by EC2.
+  # A new instance profile takes a few seconds to become usable by EC2, so
+  # launch retries while EC2 rejects the profile, and fails on anything else.
   tries=0
   while :; do
-    node=$(aws_text ec2 run-instances \
+    if launch_out=$(aws_text ec2 run-instances \
       --image-id "resolve:ssm:$ami_param" \
       --instance-type "$INSTANCE_TYPE" \
       --iam-instance-profile "Name=$NODE_PROFILE" \
       --network-interfaces "DeviceIndex=0,SubnetId=$subnet,Groups=$sg,AssociatePublicIpAddress=true" \
       --metadata-options HttpTokens=required,HttpPutResponseHopLimit=1,HttpEndpoint=enabled \
       --block-device-mappings 'DeviceName=/dev/xvda,Ebs={VolumeSize=20,VolumeType=gp3,Encrypted=true,DeleteOnTermination=true}' \
-      --no-disable-api-termination \
+      --enable-api-termination \
       --user-data "file://$USER_DATA_FILE" \
       --tag-specifications \
         "ResourceType=instance,Tags=[$STACK_TAGS,{Key=Name,Value=$NAME_PREFIX-node}]" \
         "ResourceType=volume,Tags=[$STACK_TAGS,{Key=Name,Value=$NAME_PREFIX-node}]" \
-      --query 'Instances[0].InstanceId') && break
-    tries=$((tries + 1))
-    if [ $tries -ge 6 ]; then
-      echo "Could not launch the node." >&2
-      exit 1
+      --query 'Instances[0].InstanceId' 2>&1); then
+      # The ID is the last word; anything before it is a CLI warning.
+      node=${launch_out##*[[:space:]]}
+      break
     fi
-    echo "  launch failed (a new instance profile can take a minute to propagate); retrying in 10s"
-    pause 10
+    tries=$((tries + 1))
+    case "$launch_out" in
+      *[Ii]nstance[\ ][Pp]rofile* | *iamInstanceProfile*)
+        if [ $tries -lt 12 ]; then
+          echo "  EC2 does not see the new instance profile yet; retrying in 10s"
+          pause 10
+          continue
+        fi ;;
+    esac
+    echo "$launch_out" >&2
+    echo "Could not launch the node." >&2
+    exit 1
   done
   say_created "node $node ($INSTANCE_TYPE)"
 else
