@@ -50,11 +50,11 @@ The **control mapping** is the function from the previous controls, the wanted c
 
 | Reference | Description |
 |-----------|-------------|
-| [controls.py:44-49](../../bot2/src/bot/controls.py#L44-L49) | `Move` - Horizontal movement control |
-| [controls.py:58](../../bot2/src/bot/controls.py#L58) | `CONTROL_DIMS = (3, 2, 2, 2, 16)` |
-| [controls.py:79-139](../../bot2/src/bot/controls.py#L79-L139) | `Controls` - Held controls, `from_action()` / `to_action()` |
-| [controls.py:155-186](../../bot2/src/bot/controls.py#L155-L186) | `click_target()` - Click point along the aim, inside the room |
-| [controls.py:197-243](../../bot2/src/bot/controls.py#L197-L243) | `map_controls()` - The control mapping |
+| [controls.py:46-51](../../bot2/src/bot/controls.py#L46-L51) | `Move` - Horizontal movement control |
+| [controls.py:60](../../bot2/src/bot/controls.py#L60) | `CONTROL_DIMS = (3, 2, 2, 2, 16)` |
+| [controls.py:83-144](../../bot2/src/bot/controls.py#L83-L144) | `Controls` - Held controls, `from_action()` / `to_action()` |
+| [controls.py:160-191](../../bot2/src/bot/controls.py#L160-L191) | `click_target()` - Click point along the aim, inside the room |
+| [controls.py:207-257](../../bot2/src/bot/controls.py#L207-L257) | `map_controls()` - The control mapping |
 
 **Old action space.** `actions.py` defines 27 discrete actions (single key edges, one per step). Only the old environment (`gym/towerfall_env.py`) uses it; nothing new imports it, and it is removed with that environment.
 
@@ -465,7 +465,7 @@ Gen N: Train against Gen-(N-1) model
 |-----------|-------|----------|
 | Tick rate | 50 Hz | [constants.py:12](../../bot2/src/bot/models/constants.py#L12) |
 | Observation size | 248 dims, derived from `EgocentricObservationConfig` (old builder: 414) | [egocentric.py:91](../../bot2/src/bot/observation/egocentric.py#L91) |
-| Action space | `MultiDiscrete([3, 2, 2, 2, 16])` (old environment: 27 discrete) | [controls.py:58](../../bot2/src/bot/controls.py#L58) |
+| Action space | `MultiDiscrete([3, 2, 2, 2, 16])` (old environment: 27 discrete) | [controls.py:60](../../bot2/src/bot/controls.py#L60) |
 | Room size | 800×800 px | [constants.py](../../bot2/src/bot/models/constants.py) |
 | PPO steps/rollout | 2048 | [ppo_trainer.py:72](../../bot2/src/bot/agent/ppo_trainer.py#L72) |
 | PPO epochs | 10 | [ppo_trainer.py:79](../../bot2/src/bot/agent/ppo_trainer.py#L79) |
