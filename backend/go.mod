@@ -6,6 +6,8 @@ toolchain go1.27.5
 
 require (
 	github.com/google/uuid v1.6.0
-	github.com/gorilla/websocket v1.5.3
+	github.com/gorilla/websocket v1.5.1
 	gonum.org/v1/gonum v0.16.0
 )
+
+require golang.org/x/net v0.65.0 // indirect
