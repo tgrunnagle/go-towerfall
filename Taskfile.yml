@@ -208,6 +208,16 @@ tasks:
     deps:
       - bot2:install
 
+  bot2:test:unit:cover:
+    dir: bot2
+    desc: Run bot2 unit tests (excluding slow) with coverage; writes a per-package table to bot2/coverage.md (no threshold)
+    cmds:
+      - uv run pytest tests/unit/ -v -m "not slow" --cov=bot --cov-report=term --cov-report=json:coverage.json
+      - uv run python scripts/coverage_table.py coverage.json > coverage.md
+      - cat coverage.md
+    deps:
+      - bot2:install
+
   bot2:test:unit:slow:
     dir: bot2
     desc: Run only the slow bot2 unit tests (SB3 learning tests, not run in CI)
@@ -305,6 +315,28 @@ tasks:
     desc: Run backend unit tests
     cmds:
       - go test ./... -v
+
+  be:test:cover:
+    dir: backend
+    desc: Run backend unit tests with coverage; writes a per-package table to backend/coverage.md (no threshold)
+    cmds:
+      - |
+        set -eo pipefail
+        go test ./... -v -coverprofile=coverage.out | tee coverage.txt
+        {
+          echo "### Backend coverage"
+          echo
+          echo "| Package | Coverage |"
+          echo "|---|---:|"
+          # go test prints one tab-separated summary line per package
+          awk -F'\t' '
+            $3 == "[no test files]" { print "| " $2 " | no test files |"; next }
+            $2 != "" && $NF ~ /^coverage: / {
+              c = $NF; sub(/^coverage: /, "", c); sub(/ of statements.*/, "", c)
+              print "| " $2 " | " c " |"
+            }' coverage.txt
+        } > coverage.md
+        cat coverage.md
 
   be:test:race:
     dir: backend

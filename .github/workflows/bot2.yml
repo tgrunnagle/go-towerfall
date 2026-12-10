@@ -56,6 +56,11 @@ jobs:
       - name: Audit dependencies for known vulnerabilities
         run: task bot2:audit
 
-      - name: Run bot2 unit tests
+      - name: Run bot2 unit tests with coverage
         if: github.event.pull_request.draft != true
-        run: task bot2:test:unit
+        run: task bot2:test:unit:cover
+
+      # Informational only: no threshold, so coverage never changes the result
+      - name: Write coverage to the job summary
+        if: github.event.pull_request.draft != true
+        run: cat bot2/coverage.md >> "$GITHUB_STEP_SUMMARY"

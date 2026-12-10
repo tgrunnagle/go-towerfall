@@ -57,9 +57,14 @@ jobs:
       - name: Audit dependencies for known vulnerabilities
         run: task be:vuln
 
-      - name: Run backend tests
+      - name: Run backend tests with coverage
         if: github.event.pull_request.draft != true
-        run: task be:test
+        run: task be:test:cover
+
+      # Informational only: no threshold, so coverage never changes the result
+      - name: Write coverage to the job summary
+        if: github.event.pull_request.draft != true
+        run: cat backend/coverage.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Run backend tests with the race detector
         if: github.event.pull_request.draft != true
