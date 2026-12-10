@@ -3,14 +3,15 @@
 Tests cover:
 - Player position changes on movement actions
 - Arrow appears in state after shooting
-- Player respawns after death
+- Player respawns after death (forced in a stepped room)
 - Kill count increments when enemy is eliminated
 - Arrow count decrements on shoot
 - State consistency across multiple steps
 """
 
-import time
+from typing import Any
 
+import httpx
 import pytest
 
 from bot.actions import Action
@@ -21,6 +22,93 @@ from tests.conftest import requires_server, unique_room_name
 
 # Default map type for integration tests
 DEFAULT_MAP_TYPE = "default"
+
+# Seeds tried when looking for a reset that puts both players on one spawn point
+MAX_SPAWN_SEEDS = 100
+
+
+class _SteppedRoom:
+    """A two-player stepped room, driven through POST /api/training/step.
+
+    A stepped room advances only on request, so a test decides how much sim
+    time passes. The server needs TRAINING_STEP_API_ENABLED=true, as the
+    docker compose game server has.
+    """
+
+    def __init__(
+        self, http: httpx.Client, room_id: str, token: str, player_ids: list[str]
+    ) -> None:
+        self._http = http
+        self._room_id = room_id
+        self._token = token
+        self.player_ids = player_ids
+
+    @classmethod
+    def create(cls, http: httpx.Client, room_name: str) -> "_SteppedRoom":
+        """Create a stepped training room with a second player joined."""
+        created = http.post(
+            "/api/createGame",
+            json={
+                "playerName": "Victim",
+                "roomName": room_name,
+                "mapType": DEFAULT_MAP_TYPE,
+                "trainingMode": True,
+                "stepped": True,
+            },
+        ).json()
+        assert created["success"], f"createGame failed: {created}"
+        joined = http.post(
+            "/api/joinGame",
+            json={
+                "playerName": "Killer",
+                "roomCode": created["roomCode"],
+                "roomPassword": created.get("roomPassword", ""),
+            },
+        ).json()
+        assert joined["success"], f"joinGame failed: {joined}"
+        return cls(
+            http,
+            created["roomId"],
+            created["playerToken"],
+            [created["playerId"], joined["playerId"]],
+        )
+
+    def _send(self, entry: dict[str, Any], ticks: int) -> dict[str, Any]:
+        body = self._http.post(
+            "/api/training/step",
+            json={
+                "ticksPerStep": ticks,
+                "rooms": [
+                    {"roomId": self._room_id, "playerToken": self._token, **entry}
+                ],
+            },
+        ).json()
+        assert body["success"], f"training step failed: {body}"
+        result = body["rooms"][0]
+        assert not result.get("errorCode"), f"training step failed: {result}"
+        return result
+
+    def step(
+        self, actions: dict[str, list[dict[str, Any]]] | None = None, ticks: int = 1
+    ) -> dict[str, Any]:
+        """Apply the players' actions, then advance the room by ticks ticks."""
+        return self._send({"actions": actions} if actions else {}, ticks)
+
+    def reset_to_shared_spawn(self) -> dict[str, Any]:
+        """Reset with the first seed that spawns both players on one point.
+
+        The seed fixes the spawn points, so the same seed is found every run.
+        """
+        for seed in range(MAX_SPAWN_SEEDS):
+            state = self._send({"reset": True, "seed": seed}, ticks=1)
+            players = [state["objectStates"][pid] for pid in self.player_ids]
+            if all(
+                (p["x"], p["y"]) == (players[0]["x"], players[0]["y"]) for p in players
+            ):
+                return state
+        raise AssertionError(
+            f"no seed below {MAX_SPAWN_SEEDS} spawned both players on one point"
+        )
 
 
 @pytest.mark.integration
@@ -246,75 +334,48 @@ class TestPlayerDeathAndRespawn:
 
     @requires_server
     def test_player_respawns_after_death(self, server_url: str) -> None:
-        """Verify player respawns and stats update after death."""
-        room_name = unique_room_name("Respawn")
-        env = TowerfallEnv(
-            http_url=server_url,
-            room_name=room_name,
-            map_type=DEFAULT_MAP_TYPE,
-            opponent_type="rule_based",  # Need opponent to potentially cause death
-            tick_rate_multiplier=10.0,
-            max_episode_steps=500,  # Allow more steps for death to occur
-        )
+        """Verify a killed player respawns once the respawn time has passed.
 
-        try:
-            env.reset()
+        Runs in a stepped room, which advances only on request, so the test
+        controls sim time. A second player shoots the first point-blank, which
+        always kills, and the test then steps past the respawn time.
+        """
+        with httpx.Client(base_url=server_url, timeout=10.0) as http:
+            room = _SteppedRoom.create(http, unique_room_name("Respawn"))
+            victim_id, killer_id = room.player_ids
 
-            import asyncio
+            state = room.reset_to_shared_spawn()
+            victim = state["objectStates"][victim_id]
+            assert not victim["dead"], "victim should start alive"
 
-            loop = asyncio.get_event_loop()
-            assert env._client is not None, "Client should be initialized after reset"
-            assert env._client.player_id is not None, "Player ID should be set"
-            player_id = env._client.player_id
+            # Draw for half a second, then release at the victim: the arrow is
+            # created inside the victim, so it hits on the release step.
+            aim = {"type": "click", "x": victim["x"] + 1.0, "y": victim["y"]}
+            room.step({killer_id: [{**aim, "isDown": True, "button": 0}]}, ticks=25)
+            state = room.step({killer_id: [{**aim, "isDown": False, "button": 0}]})
+            assert state["objectStates"][victim_id]["dead"], (
+                "a point-blank arrow should kill the victim"
+            )
+            assert state["playerStats"][victim_id]["deaths"] == 1
 
-            death_observed = False
-            respawn_observed = False
-            was_dead = False
-
-            # Run for many steps to observe death/respawn cycle
-            for step in range(500):
-                # Take random actions
-                action = env.action_space.sample()
-                obs, reward, terminated, truncated, info = env.step(action)
-
-                if terminated or truncated:
+            # Step twice the respawn time and record when the victim comes back.
+            tick_sec = GAME_CONSTANTS.BASE_TICK_DURATION_SEC
+            respawn_ticks = round(GAME_CONSTANTS.PLAYER_RESPAWN_TIME_SEC / tick_sec)
+            ticks_until_respawn = None
+            for tick in range(1, 2 * respawn_ticks + 1):
+                state = room.step()
+                if not state["objectStates"][victim_id]["dead"]:
+                    ticks_until_respawn = tick
                     break
 
-                # Check player state
-                state = loop.run_until_complete(env._client.get_game_state())
-                player = state.players.get(player_id)
-
-                if player is None:
-                    continue
-
-                if player.dead and not was_dead:
-                    death_observed = True
-                    was_dead = True
-
-                if was_dead and not player.dead:
-                    respawn_observed = True
-                    break
-
-            # We may not observe death in every run, so just verify the loop ran
-            # and if death was observed, respawn should also be observed
-            if death_observed and not respawn_observed:
-                # The room keeps its respawn timer, which runs on the room's wall
-                # clock, so wait on real time rather than a step count: a fixed
-                # number of fast steps can end before the timer fires.
-                deadline = time.monotonic() + GAME_CONSTANTS.PLAYER_RESPAWN_TIME_SEC + 5
-                while time.monotonic() < deadline:
-                    state = loop.run_until_complete(env._client.get_game_state())
-                    player = state.players.get(player_id)
-                    if player and not player.dead:
-                        respawn_observed = True
-                        break
-                    time.sleep(0.1)
-
-                assert respawn_observed, (
-                    "Player should respawn after death in training mode"
-                )
-        finally:
-            env.close()
+            assert ticks_until_respawn is not None, (
+                f"victim still dead {2 * respawn_ticks} ticks after death; "
+                f"respawn time is {respawn_ticks} ticks"
+            )
+            assert ticks_until_respawn >= respawn_ticks - 1, (
+                f"victim respawned after {ticks_until_respawn} ticks, "
+                f"before the respawn time of {respawn_ticks} ticks"
+            )
 
     @requires_server
     @pytest.mark.asyncio
