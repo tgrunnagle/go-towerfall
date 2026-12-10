@@ -93,6 +93,15 @@ class TestModelCli:
         assert "Format: sb3" in result.stdout
         assert "Action Dims: [3, 2, 4]" in result.stdout
 
+    @pytest.mark.parametrize("flag", ["--best", "--latest"])
+    def test_list_single_entry_empty_registry(self, flag: str) -> None:
+        """`--best` and `--latest` report an empty registry instead of failing."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            result = runner.invoke(app, ["model", "list", flag, "--registry", tmpdir])
+
+        assert result.exit_code == 0, result.stdout
+        assert "No models in registry" in result.stdout
+
     def test_show_native_entry(self, mixed_registry: Path) -> None:
         """`model show` on a native entry prints its format and hidden sizes."""
         result = runner.invoke(
