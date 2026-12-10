@@ -112,6 +112,7 @@ Prod is the deliberate exception to the rules above: one fixed stack on AWS (k3s
 
 #### Task commands
 
+- `task aws:install-tools` - Install the AWS CLI v2 and the Session Manager plugin
 - `task aws:cluster-setup PROD_HOST=<host>` - Create or resume the prod stack and the GitHub `prod` environment (optional `INSTANCE_TYPE`, `BUDGET_EMAIL`, `BUDGET_USD`)
 - `task aws:status` - Show the node's state, Elastic IP, and SSM ping status
 - `task aws:connect` - Fetch the kubeconfig into `.aws-kubeconfig` and hold an SSM tunnel to the Kubernetes API open (Ctrl-C to close)

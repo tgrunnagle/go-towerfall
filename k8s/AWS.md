@@ -21,6 +21,8 @@ Deploying the game onto the cluster is #141. This page covers the cluster itself
 - [Task](https://taskfile.dev).
 - [GitHub CLI](https://cli.github.com) (`gh`), logged in with admin rights on the repository. Setup creates the `prod` environment and its variables.
 
+`task aws:install-tools` installs the AWS CLI and the Session Manager plugin (winget on Windows, Homebrew on macOS, and the official packages with `sudo` on Linux). Open a new terminal afterwards so the new `PATH` applies.
+
 The tasks run in Task's built-in shell, so they work the same from Windows PowerShell and from a Linux or macOS shell.
 
 ## Setup
