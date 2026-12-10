@@ -51,7 +51,7 @@ func findBlockCorners(xIndex int, yIndex int) []*geo.Point {
 
 // CreateMapFromFile loads a map from a JSON metadata file and returns a BaseMap
 func CreateMapFromFile(filePath string) (*BaseMap, error) {
-	data, err := os.ReadFile(filePath)
+	data, err := os.ReadFile(filePath) //nolint:gosec // G304: path comes from CreateMap, whose MapType callers check with IsValidMapType
 	if err != nil {
 		return nil, fmt.Errorf("failed to read map file: %v", err)
 	}

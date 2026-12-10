@@ -11,6 +11,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -686,7 +687,7 @@ func (s *Server) HandleResetGame(w http.ResponseWriter, r *http.Request) {
 		Success: true,
 	})
 
-	log.Printf("Game room %s reset via HTTP API", roomID)
+	log.Printf("Game room %s reset via HTTP API", roomID) //nolint:gosec // G706: roomID matched an existing room above
 }
 
 // HandleGetRoomStats handles HTTP requests to get player statistics for a room
@@ -875,7 +876,7 @@ func (s *Server) HandleBotAction(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if playerToken == "" {
-		log.Printf("HandleBotAction: Missing player token for room %s, player %s", roomID, playerID)
+		log.Printf("HandleBotAction: Missing player token for room %q, player %q", roomID, playerID) //nolint:gosec // G706: %q escapes control characters in the path values
 		w.WriteHeader(http.StatusUnauthorized)
 		writeJSON(w, types.BotActionResponse{
 			Success: false,
@@ -908,7 +909,7 @@ func (s *Server) HandleBotAction(w http.ResponseWriter, r *http.Request) {
 
 	// Validate player token
 	if player.Token != playerToken {
-		log.Printf("HandleBotAction: Invalid player token for room %s, player %s", roomID, playerID)
+		log.Printf("HandleBotAction: Invalid player token for room %s, player %s", roomID, playerID) //nolint:gosec // G706: roomID and playerID matched an existing room and player above
 		w.WriteHeader(http.StatusUnauthorized)
 		writeJSON(w, types.BotActionResponse{
 			Success: false,
@@ -1015,7 +1016,7 @@ func (s *Server) HandleBotAction(w http.ResponseWriter, r *http.Request) {
 		Timestamp:        time.Now().UnixMilli(),
 	})
 
-	log.Printf("Bot action submitted for player %s in room %s: %d actions processed", playerID, roomID, actionsProcessed)
+	log.Printf("Bot action submitted for player %s in room %s: %d actions processed", playerID, roomID, actionsProcessed) //nolint:gosec // G706: roomID and playerID matched an existing room and player above
 }
 
 // HandleGetTrainingSessions handles HTTP requests to list active training sessions
@@ -1323,7 +1324,7 @@ func (s *Server) HandleAddBot(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, AddBotResponse(botServiceResp))
 
 	if botServiceResp.Success {
-		log.Printf("Bot %s added to room %s via HTTP API", botServiceResp.BotID, roomID)
+		log.Printf("Bot %q added to room %s via HTTP API", botServiceResp.BotID, roomID) //nolint:gosec // G706: roomID matched an existing room above; %q escapes the Bot Service's bot ID
 	}
 }
 
@@ -1420,7 +1421,7 @@ func (s *Server) HandleRemoveBot(w http.ResponseWriter, r *http.Request) {
 
 	// Forward DELETE request to Bot Service (using request context for cancellation propagation)
 	botServiceURL := getBotServiceURL()
-	proxyReq, err := http.NewRequestWithContext(r.Context(), http.MethodDelete, botServiceURL+"/bots/"+botID, nil)
+	proxyReq, err := http.NewRequestWithContext(r.Context(), http.MethodDelete, botServiceURL+"/bots/"+url.PathEscape(botID), nil) //nolint:gosec // G704: host is fixed by BOT_SERVICE_URL; botID is path-escaped
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		writeJSON(w, RemoveBotResponse{
@@ -1430,7 +1431,7 @@ func (s *Server) HandleRemoveBot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp, err := botServiceClient.Do(proxyReq)
+	resp, err := botServiceClient.Do(proxyReq) //nolint:gosec // G704: request built above against the fixed BOT_SERVICE_URL host
 	if err != nil {
 		log.Printf("HandleRemoveBot: Failed to connect to Bot Service: %v", err)
 		w.WriteHeader(http.StatusServiceUnavailable)
@@ -1495,6 +1496,6 @@ func (s *Server) HandleRemoveBot(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, RemoveBotResponse(botServiceResp))
 
 	if botServiceResp.Success {
-		log.Printf("Bot %s removed from room %s via HTTP API", botID, roomID)
+		log.Printf("Bot %q removed from room %s via HTTP API", botID, roomID) //nolint:gosec // G706: roomID matched an existing room above; %q escapes botID
 	}
 }
