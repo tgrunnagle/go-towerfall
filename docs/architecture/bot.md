@@ -17,7 +17,8 @@ This module provides infrastructure for training neural network agents to play T
 
 ```
 bot2/src/bot/
-├── actions.py              # Discrete action space (27 actions)
+├── actions.py              # Old discrete action space (27 actions), old environment only
+├── controls.py             # Controls and the control mapping (training and live bots)
 ├── agent/                  # Neural network and PPO training
 ├── bots/                   # Bot implementations (rule-based, trained)
 ├── cli/                    # Typer CLI commands
@@ -34,9 +35,28 @@ bot2/src/bot/
 
 ## Core Components
 
-### Actions (`actions.py`)
+### Actions (`controls.py`, `actions.py`)
 
-Defines the 27 discrete actions available to agents.
+**Controls** are what a player is holding this step: move (none, left, right), jump (up, down), dive (up, down), shoot (released, held), and an aim bucket (0 to 15, each 22.5 degrees, bucket 0 pointing along +x and bucket 4 along +y). A policy chooses controls; its action space is `MultiDiscrete(CONTROL_DIMS)` = `MultiDiscrete([3, 2, 2, 2, 16])`, in that order.
+
+The **control mapping** is the function from the previous controls, the wanted controls and the player's observed state to the key, click and direction events that make the game match what is wanted. It is pure (no I/O), and training and the live `NeuralNetBot` both use it. The server keeps no held-key state (a wall, a death or a respawn zeroes velocity, and input for a dead player, a click outside the room, or a shot with no arrows is dropped), so the mapping reconciles against the observed player:
+
+- Move: key-down for the held direction every step while held; key-up on release or flip.
+- Jump and dive: key-down when the control goes from up to down, key-up when it goes back.
+- Shoot: click-down when shoot is wanted and the player is not shooting; click-up when it is not wanted and the player is shooting. A dropped click is retried next step.
+- Aim: a `("direction", radians)` event when the bucket changes.
+- Click target: the player's position plus up to 100 px along the aim, shortened to stay inside the room; with no such point the click is skipped and tried again next step.
+- Nothing is sent for a dead player.
+
+| Reference | Description |
+|-----------|-------------|
+| [controls.py:44-49](../../bot2/src/bot/controls.py#L44-L49) | `Move` - Horizontal movement control |
+| [controls.py:58](../../bot2/src/bot/controls.py#L58) | `CONTROL_DIMS = (3, 2, 2, 2, 16)` |
+| [controls.py:79-139](../../bot2/src/bot/controls.py#L79-L139) | `Controls` - Held controls, `from_action()` / `to_action()` |
+| [controls.py:155-186](../../bot2/src/bot/controls.py#L155-L186) | `click_target()` - Click point along the aim, inside the room |
+| [controls.py:197-243](../../bot2/src/bot/controls.py#L197-L243) | `map_controls()` - The control mapping |
+
+**Old action space.** `actions.py` defines 27 discrete actions (single key edges, one per step). Only the old environment (`gym/towerfall_env.py`) uses it; nothing new imports it, and it is removed with that environment.
 
 | Reference | Description |
 |-----------|-------------|
@@ -113,7 +133,7 @@ Pydantic v2 models for type-safe game state serialization. All models use `model
 | [constants.py:74-80](../../bot2/src/bot/models/constants.py#L74-L80) | `ObjectTypes` - Type constants |
 | [constants.py:83-108](../../bot2/src/bot/models/constants.py#L83-L108) | `StateKeys` - Short names from server |
 
-**Key constants:** Tick rate 50 Hz, gravity 20 m/s², player speed 15 m/s, max 4 arrows, room 800×600 px
+**Key constants:** Tick rate 50 Hz, gravity 20 m/s², player speed 15 m/s, max 4 arrows, room 800×800 px
 
 #### Game Objects (`models/game_objects.py`)
 
@@ -211,7 +231,30 @@ Manages N parallel game instances using asyncio for concurrent execution.
 
 ### Observation Builder (`observation/`)
 
-Converts `GameState` to normalized observation vector.
+Converts `GameState` to normalized observation vector. Two builders coexist: the egocentric builder, which training and the live `NeuralNetBot` share, and the old builder, which only the old environment uses.
+
+#### Egocentric observation (`observation/egocentric.py`)
+
+| Reference | Description |
+|-----------|-------------|
+| [egocentric.py:34-85](../../bot2/src/bot/observation/egocentric.py#L34-L85) | `OWN_FEATURES`, `PLAYER_FEATURES`, `ARROW_FEATURES` - Section layouts |
+| [egocentric.py:91-143](../../bot2/src/bot/observation/egocentric.py#L91-L143) | `EgocentricObservationConfig` - Slots and patch size; `total_size` |
+| [egocentric.py:159-391](../../bot2/src/bot/observation/egocentric.py#L159-L391) | `EgocentricObservationBuilder` - `build(state, player_id, now_ms, previous_controls)` |
+
+Built from any player's point of view, given its ID. The layout, in order:
+
+- Own state (`OWN_FEATURES`, 17): position (room mapped to [-1, 1]), velocity, aim as sine and cosine, dead, shooting, charge fraction, jump count, arrow count, and the five controls chosen on the previous step (move as -1/0/1, jump, dive, shoot, aim as sine and cosine)
+- Other players (`max_other_players` slots of `PLAYER_FEATURES`, 10 each, nearest first): presence, position relative to the player (x over room width, y over room height), velocity, aim as sine and cosine, dead, shooting, distance over the room diagonal
+- Arrows (`max_tracked_arrows` slots of `ARROW_FEATURES`, 10 each, nearest first): presence, relative position, velocity, direction as sine and cosine, grounded, own, distance
+- Map: an 11 × 11 occupancy patch of 40 px cells centred on the player's cell, from the `MapEncoder` rasteriser at the room's real size (1 solid, -1 empty, 0 outside the room)
+
+Flags and presence are 0 or 1, and an empty slot is all zeros. Every value lies in [-1, 1].
+
+**Size:** derived from the config, never written as a constant: `EgocentricObservationConfig().total_size` (248 with the defaults: 17 + 3 × 10 + 8 × 10 + 121).
+
+**Supplied time:** the builder never reads a clock. The caller passes the current time in milliseconds on the same time base as the `shts` (shooting start time) the server reports, and the charge fraction is `(now_ms - shts) / 2000`, clamped to [0, 1]. Training passes the simulated clock; the live bot passes the wall clock.
+
+#### Old observation (`observation/observation_space.py`)
 
 | Reference | Description |
 |-----------|-------------|
@@ -221,7 +264,7 @@ Converts `GameState` to normalized observation vector.
 | [map_encoder.py:51-130](../../bot2/src/bot/observation/map_encoder.py#L51-L130) | `MapEncoder` - Block→occupancy grid |
 | [normalizer.py](../../bot2/src/bot/observation/normalizer.py) | Normalization utilities (position, velocity, angle) |
 
-**Observation structure (414 dims):**
+**Old observation structure (414 dims, old environment only):**
 - Own player: 14 dims (position, velocity, direction, health, state flags)
 - Other players: 3 × 12 = 36 dims
 - Arrows: 8 × 8 = 64 dims
@@ -316,9 +359,14 @@ Loading an entry with the other format's loader raises a `ValueError` naming the
 |-----------|-------------|
 | [base_bot.py:20-80](../../bot2/src/bot/bots/base_bot.py#L20-L80) | `BaseBot` ABC - Abstract base class |
 | [rule_based_bot.py](../../bot2/src/bot/bots/rule_based_bot.py) | `RuleBasedBot` - Heuristic opponent for initial training |
+| [neural_net_bot.py](../../bot2/src/bot/bots/neural_net_bot.py) | `NeuralNetBot`, `NeuralNetBotRunner` - Plays an SB3 model trained on controls |
 | [shooting_utils.py](../../bot2/src/bot/bots/shooting_utils.py) | Arrow trajectory prediction utilities |
 
 **BaseBot methods:** `update_state()`, `decide_actions()` (abstract), `get_own_player()`, `get_enemies()`
+
+**Bot actions:** `decide_actions()` returns `(key, pressed)`, `("mouse_left", pressed, x, y)` and `("direction", radians)` tuples.
+
+**NeuralNetBot** takes an SB3 model (anything with `predict(observation, deterministic=...)`, the `ControlsModel` protocol). Each step it builds the egocentric observation with wall-clock milliseconds and its previous controls, takes controls from the model (deterministically by default), and returns the control mapping's events; `NeuralNetBotRunner` sends every one of them. The bot service (`service/bot_manager.py`) loads neural network bots with `ModelRegistry.get_sb3_model()`. Before loading weights it checks the registry entry: a native model is refused with an error naming the model ID and saying its format predates the controls format, and an SB3 model whose observation size or `action_dims` differ from `EgocentricObservationConfig().total_size` and `CONTROL_DIMS` is refused with both shapes in the message. Rule-based bots are unaffected.
 
 ---
 
@@ -416,8 +464,9 @@ Gen N: Train against Gen-(N-1) model
 | Parameter | Value | Location |
 |-----------|-------|----------|
 | Tick rate | 50 Hz | [constants.py:12](../../bot2/src/bot/models/constants.py#L12) |
-| Observation size | 414 dims | [observation_space.py:35](../../bot2/src/bot/observation/observation_space.py#L35) |
-| Action space | 27 | [actions.py:82](../../bot2/src/bot/actions.py#L82) |
+| Observation size | 248 dims, derived from `EgocentricObservationConfig` (old builder: 414) | [egocentric.py:91](../../bot2/src/bot/observation/egocentric.py#L91) |
+| Action space | `MultiDiscrete([3, 2, 2, 2, 16])` (old environment: 27 discrete) | [controls.py:58](../../bot2/src/bot/controls.py#L58) |
+| Room size | 800×800 px | [constants.py](../../bot2/src/bot/models/constants.py) |
 | PPO steps/rollout | 2048 | [ppo_trainer.py:72](../../bot2/src/bot/agent/ppo_trainer.py#L72) |
 | PPO epochs | 10 | [ppo_trainer.py:79](../../bot2/src/bot/agent/ppo_trainer.py#L79) |
 | Learning rate | 3e-4 | [ppo_config.py](../../bot2/src/bot/config/ppo_config.py) |
@@ -458,7 +507,7 @@ Gen N: Train against Gen-(N-1) model
 |-----------|------------------|
 | New reward function | Implement `RewardFunction` Protocol in [gym/reward.py](../../bot2/src/bot/gym/reward.py) |
 | New opponent type | Implement `OpponentProtocol` in [gym/opponent_manager.py](../../bot2/src/bot/gym/opponent_manager.py) |
-| New observation features | Modify `ObservationBuilder` in [observation/observation_space.py](../../bot2/src/bot/observation/observation_space.py) |
+| New observation features | Add a name to a feature list and its value in `EgocentricObservationBuilder` in [observation/egocentric.py](../../bot2/src/bot/observation/egocentric.py) |
 | New termination condition | Modify `TerminationTracker` in [gym/termination.py](../../bot2/src/bot/gym/termination.py) |
 | New metrics writer | Implement `MetricsWriter` Protocol in [training/metrics/writers/](../../bot2/src/bot/training/metrics/writers/) |
 | New CLI command | Add to appropriate module in [cli/commands/](../../bot2/src/bot/cli/commands/) |
