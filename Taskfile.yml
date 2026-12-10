@@ -17,6 +17,9 @@ vars:
   # Usage: owner=$({{.COMPOSE_OWNER_CMD}}<project>)
   COMPOSE_OWNER_CMD: >-
     docker ps -a --last 1 --format '{{`{{.Label "com.docker.compose.project.working_dir"}}`}}' --filter label=com.docker.compose.project=
+  # Scripts behind the aws:* tasks, and the repository whose prod environment they manage.
+  AWS_SCRIPTS: '{{.ROOT_DIR | toSlash}}/k8s/aws'
+  AWS_GH_REPO: tgrunnagle/go-towerfall
 
 tasks:
   #
@@ -471,3 +474,122 @@ tasks:
     vars: *k8s_vars
     cmds:
       - kubectl --context {{.K8S_CONTEXT}} get pods,svc,deployments,configmaps -n towerfall
+
+  #
+  # AWS prod cluster tasks (see k8s/AWS.md)
+  #
+  # The prod stack is one fixed, shared stack: the deliberate exception to the
+  # per-checkout naming above. It is every AWS resource tagged towerfall:stack=prod,
+  # found by that tag rather than a local state file, so any checkout can inspect
+  # or destroy it. These tasks cost money or destroy things; agents run them only
+  # when the user asks. They use the AWS CLI's own AWS_PROFILE and AWS_REGION,
+  # and never touch ~/.kube/config.
+  #
+  aws:cluster-setup:
+    desc: >-
+      Create or resume the AWS prod stack (k3s on EC2, reachable through SSM) and the
+      GitHub prod environment. PROD_HOST=<subdomain> is required; INSTANCE_TYPE
+      (default t4g.small), BUDGET_EMAIL and BUDGET_USD (default 25) are optional.
+    requires:
+      vars: [PROD_HOST]
+    vars:
+      INSTANCE_TYPE: '{{.INSTANCE_TYPE | default "t4g.small"}}'
+      BUDGET_EMAIL: '{{.BUDGET_EMAIL | default ""}}'
+      BUDGET_USD: '{{.BUDGET_USD | default "25"}}'
+    silent: true
+    cmds:
+      - |
+        PROD_HOST={{shellQuote .PROD_HOST}}
+        INSTANCE_TYPE={{shellQuote .INSTANCE_TYPE}}
+        BUDGET_EMAIL={{shellQuote .BUDGET_EMAIL}}
+        BUDGET_USD={{shellQuote .BUDGET_USD}}
+        GH_REPO={{.AWS_GH_REPO}}
+        USER_DATA_FILE="{{.AWS_SCRIPTS}}/user-data.sh"
+        . "{{.AWS_SCRIPTS}}/lib.sh"
+        . "{{.AWS_SCRIPTS}}/setup.sh"
+
+  aws:cluster-destroy:
+    desc: >-
+      Delete the AWS prod stack and the GitHub prod environment. Needs CONFIRM=prod;
+      without it, lists what it would delete and fails.
+    vars:
+      CONFIRM: '{{.CONFIRM | default ""}}'
+    silent: true
+    cmds:
+      - |
+        CONFIRM={{shellQuote .CONFIRM}}
+        GH_REPO={{.AWS_GH_REPO}}
+        . "{{.AWS_SCRIPTS}}/lib.sh"
+        . "{{.AWS_SCRIPTS}}/destroy.sh"
+
+  aws:status:
+    desc: Show the AWS prod node's state, Elastic IP, and SSM ping status
+    silent: true
+    cmds:
+      - |
+        set -e
+        . "{{.AWS_SCRIPTS}}/lib.sh"
+        aws_init
+        node=$(node_instance)
+        if [ -z "$node" ]; then
+          echo "No prod node in $AWS_REGION."
+        else
+          state=$(aws_text ec2 describe-instances --instance-ids "$node" \
+            --query 'Reservations[0].Instances[0].State.Name')
+          ping=$(aws_text ssm describe-instance-information --filters "Key=InstanceIds,Values=$node" \
+            --query 'InstanceInformationList[0].PingStatus')
+          echo "Node:        $node ($state)"
+          echo "SSM ping:    ${ping:-not registered}"
+        fi
+        eip=$(aws_text ec2 describe-addresses --filters "$STACK_FILTER" --query 'Addresses[].PublicIp')
+        echo "Elastic IP:  ${eip:-none}"
+        echo "Region:      $AWS_REGION"
+
+  aws:connect:
+    desc: >-
+      Fetch the prod kubeconfig into .aws-kubeconfig and hold an SSM tunnel to the
+      Kubernetes API open on a free local port (Ctrl-C to close)
+    silent: true
+    cmds:
+      - |
+        KUBECONFIG_FILE="{{.ROOT_DIR | toSlash}}/.aws-kubeconfig"
+        . "{{.AWS_SCRIPTS}}/lib.sh"
+        . "{{.AWS_SCRIPTS}}/connect.sh"
+
+  aws:shell:
+    desc: Open an interactive SSM shell on the AWS prod node (uses your own AWS credentials)
+    interactive: true
+    silent: true
+    cmds:
+      - |
+        set -e
+        . "{{.AWS_SCRIPTS}}/lib.sh"
+        aws_init
+        require_node
+        aws ssm start-session --target "$NODE_ID"
+
+  aws:logs:
+    desc: Show the last TAIL (default 100) lines of the prod node's k3s journal and cloud-init log, via SSM
+    vars:
+      TAIL: '{{.TAIL | default "100"}}'
+    silent: true
+    cmds:
+      - |
+        set -e
+        . "{{.AWS_SCRIPTS}}/lib.sh"
+        aws_init
+        require_node
+        lines={{shellQuote .TAIL}}
+        case "$lines" in "" | *[!0-9]*) echo "TAIL must be a number." >&2; exit 1 ;; esac
+        command_id=$(aws_text ssm send-command --instance-ids "$NODE_ID" --document-name AWS-RunShellScript \
+          --comment "towerfall aws:logs" \
+          --parameters '{"commands":["echo \"== journalctl -u k3s (last '"$lines"' lines) ==\"","journalctl -u k3s -n '"$lines"' --no-pager","echo","echo \"== /var/log/cloud-init-output.log (last '"$lines"' lines) ==\"","tail -n '"$lines"' /var/log/cloud-init-output.log"]}' \
+          --query Command.CommandId)
+        aws ssm wait command-executed --command-id "$command_id" --instance-id "$NODE_ID" || true
+        aws_text ssm get-command-invocation --command-id "$command_id" --instance-id "$NODE_ID" \
+          --query StandardOutputContent
+        echo ""
+        err=$(aws_text ssm get-command-invocation --command-id "$command_id" --instance-id "$NODE_ID" \
+          --query StandardErrorContent)
+        if [ -n "$err" ]; then echo "stderr:"; echo "$err"; fi
+        echo "(SSM keeps at most 24,000 characters of output; lower TAIL if it is cut off.)"
