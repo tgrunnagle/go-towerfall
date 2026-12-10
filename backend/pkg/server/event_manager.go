@@ -2,6 +2,7 @@ package server
 
 import (
 	"go-ws-server/pkg/server/game_objects"
+	"slices"
 	"sort"
 	"sync"
 )
@@ -12,19 +13,34 @@ type HandleEventResult struct {
 	Events         []*game_objects.GameEvent
 }
 
+// subscriberList holds the objects subscribed to one event type in subscription order.
+type subscriberList struct {
+	byID map[string]game_objects.GameObject
+	ids  []string
+}
+
 // GameEventManager manages game events and subscriptions within a game room
 // It is used to handle events and notify subscribed game objects
 type GameEventManager struct {
-	// Map of EventType -> Map of GameObject ID -> GameObject pointer
-	subscribedObjects map[game_objects.EventType]map[string]game_objects.GameObject
+	// Map of EventType -> subscribed objects, visited in subscription order
+	subscribedObjects map[game_objects.EventType]*subscriberList
 	mutex             sync.RWMutex
 }
 
 // NewGameEventManager creates a new GameEventManager
 func NewGameEventManager() *GameEventManager {
 	return &GameEventManager{
-		subscribedObjects: make(map[game_objects.EventType]map[string]game_objects.GameObject),
+		subscribedObjects: make(map[game_objects.EventType]*subscriberList),
 	}
+}
+
+// remove drops a subscriber, keeping the order of the rest.
+func (l *subscriberList) remove(gameObjectID string) {
+	if _, exists := l.byID[gameObjectID]; !exists {
+		return
+	}
+	delete(l.byID, gameObjectID)
+	l.ids = slices.DeleteFunc(l.ids, func(id string) bool { return id == gameObjectID })
 }
 
 // Subscribe adds a GameObject to the subscription list for a specific event type
@@ -32,13 +48,19 @@ func (m *GameEventManager) Subscribe(gameObject game_objects.GameObject, eventTy
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
 
-	// Initialize map if it doesn't exist
-	if _, exists := m.subscribedObjects[eventType]; !exists {
-		m.subscribedObjects[eventType] = make(map[string]game_objects.GameObject)
+	// Initialize the list if it doesn't exist
+	subscribers, exists := m.subscribedObjects[eventType]
+	if !exists {
+		subscribers = &subscriberList{byID: make(map[string]game_objects.GameObject)}
+		m.subscribedObjects[eventType] = subscribers
 	}
 
-	// Add the GameObject to the subscription list
-	m.subscribedObjects[eventType][gameObject.GetID()] = gameObject
+	// Add the GameObject to the subscription list, keeping its place if already subscribed
+	id := gameObject.GetID()
+	if _, subscribed := subscribers.byID[id]; !subscribed {
+		subscribers.ids = append(subscribers.ids, id)
+	}
+	subscribers.byID[id] = gameObject
 }
 
 // SubscribeToAll subscribes a GameObject to all event types it's interested in
@@ -54,16 +76,17 @@ func (m *GameEventManager) Unsubscribe(gameObject game_objects.GameObject, event
 	m.mutex.Lock()
 	defer m.mutex.Unlock()
 
-	// Check if the map exists
-	if _, exists := m.subscribedObjects[eventType]; !exists {
+	// Check if the list exists
+	subscribers, exists := m.subscribedObjects[eventType]
+	if !exists {
 		return
 	}
 
 	// Remove the GameObject from the subscription list
-	delete(m.subscribedObjects[eventType], gameObject.GetID())
+	subscribers.remove(gameObject.GetID())
 
-	// Clean up empty map
-	if len(m.subscribedObjects[eventType]) == 0 {
+	// Clean up empty list
+	if len(subscribers.ids) == 0 {
 		delete(m.subscribedObjects, eventType)
 	}
 }
@@ -74,11 +97,11 @@ func (m *GameEventManager) UnsubscribeAll(gameObjectID string) {
 	defer m.mutex.Unlock()
 
 	// Remove the GameObject from all event types
-	for eventType, objects := range m.subscribedObjects {
-		delete(objects, gameObjectID)
+	for eventType, subscribers := range m.subscribedObjects {
+		subscribers.remove(gameObjectID)
 
-		// Clean up empty maps
-		if len(objects) == 0 {
+		// Clean up empty lists
+		if len(subscribers.ids) == 0 {
 			delete(m.subscribedObjects, eventType)
 		}
 	}
@@ -87,7 +110,7 @@ func (m *GameEventManager) UnsubscribeAll(gameObjectID string) {
 // Handle processes an event and returns the updated game objects
 func (m *GameEventManager) Handle(
 	events []*game_objects.GameEvent,
-	roomObjects map[string]game_objects.GameObject,
+	roomObjects []game_objects.GameObject,
 ) *HandleEventResult {
 
 	// Map to track updated and created game objects: ObjectID -> GameObject
@@ -97,10 +120,11 @@ func (m *GameEventManager) Handle(
 	}
 
 	// Current queue of events to process
+	// Stable sorts keep events of equal priority in the order they were raised
 	eventQueue := events
 	if len(eventQueue) > 1 {
-		sort.Slice(eventQueue, func(i, j int) bool {
-			return eventQueue[i].Priority >= eventQueue[j].Priority
+		sort.SliceStable(eventQueue, func(i, j int) bool {
+			return eventQueue[i].Priority > eventQueue[j].Priority
 		})
 	}
 
@@ -113,14 +137,16 @@ func (m *GameEventManager) Handle(
 		currentEvent := eventQueue[0]
 		eventQueue = eventQueue[1:]
 
-		// Get the subscribed objects for this event
+		// Get the subscribed objects for this event, in subscription order
 		m.mutex.RLock()
-		subscribedObjects, eventExists := m.subscribedObjects[currentEvent.EventType]
-		m.mutex.RUnlock()
-
-		if !eventExists {
-			continue
+		var subscribedObjects []game_objects.GameObject
+		if subscribers, exists := m.subscribedObjects[currentEvent.EventType]; exists {
+			subscribedObjects = make([]game_objects.GameObject, 0, len(subscribers.ids))
+			for _, id := range subscribers.ids {
+				subscribedObjects = append(subscribedObjects, subscribers.byID[id])
+			}
 		}
+		m.mutex.RUnlock()
 
 		// Process the event for each subscribed object
 		for _, gameObject := range subscribedObjects {
@@ -146,8 +172,8 @@ func (m *GameEventManager) Handle(
 		// If the current event queue is empty, process the next queue
 		if len(eventQueue) == 0 {
 			// Sort nextEventQueue by priority in descending order
-			sort.Slice(nextEventQueue, func(i, j int) bool {
-				return nextEventQueue[i].Priority >= nextEventQueue[j].Priority
+			sort.SliceStable(nextEventQueue, func(i, j int) bool {
+				return nextEventQueue[i].Priority > nextEventQueue[j].Priority
 			})
 			eventQueue = nextEventQueue
 			nextEventQueue = []*game_objects.GameEvent{}

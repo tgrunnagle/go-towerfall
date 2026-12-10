@@ -16,14 +16,19 @@ import (
 // PlayerGameObject represents a player in the game
 type PlayerGameObject struct {
 	*BaseGameObject
-	Name               string
-	Token              string
-	respawnTimer       *time.Timer
-	respawning         bool
-	respawnMutex       sync.Mutex // Protects respawnTimer and respawning fields
+	Name  string
+	Token string
+	// respawnDeadline is the sim time at or after which a dead player respawns,
+	// on the first game tick that sees it. respawnPending says whether it is set.
+	// Wall-clock rooms handle ticks on overlapping goroutines, so both are guarded
+	// by respawnMutex to keep two ticks from both respawning the player.
+	respawnDeadline    time.Time
+	respawnPending     bool
+	respawnMutex       sync.Mutex
 	getRespawnLocation func() (float64, float64)
 	wrapPosition       func(float64, float64) (float64, float64)
 	respawnTimeSec     float64
+	clock              Clock
 }
 
 // NewPlayerGameObject creates a new PlayerGameObject with default respawn time
@@ -33,11 +38,13 @@ func NewPlayerGameObject(
 	token string,
 	getRespawnLocation func() (float64, float64),
 	wrapPosition func(float64, float64) (float64, float64),
+	clock Clock,
 ) *PlayerGameObject {
-	return NewPlayerGameObjectWithRespawnTime(id, name, token, getRespawnLocation, wrapPosition, constants.PlayerRespawnTimeSec)
+	return NewPlayerGameObjectWithRespawnTime(id, name, token, getRespawnLocation, wrapPosition, constants.PlayerRespawnTimeSec, clock)
 }
 
-// NewPlayerGameObjectWithRespawnTime creates a new PlayerGameObject with configurable respawn time
+// NewPlayerGameObjectWithRespawnTime creates a new PlayerGameObject with configurable respawn time.
+// The player reads simulation time from clock, the sim clock of the room it belongs to.
 func NewPlayerGameObjectWithRespawnTime(
 	id string,
 	name string,
@@ -45,16 +52,17 @@ func NewPlayerGameObjectWithRespawnTime(
 	getRespawnLocation func() (float64, float64),
 	wrapPosition func(float64, float64) (float64, float64),
 	respawnTimeSec float64,
+	clock Clock,
 ) *PlayerGameObject {
 	base := NewBaseGameObject(id, constants.ObjectTypePlayer)
 	player := &PlayerGameObject{
 		BaseGameObject:     base,
 		Name:               name,
 		Token:              token,
-		respawnTimer:       nil,
 		getRespawnLocation: getRespawnLocation,
 		wrapPosition:       wrapPosition,
 		respawnTimeSec:     respawnTimeSec,
+		clock:              clock,
 	}
 	player.SetState(constants.StateID, id)
 	player.SetState(constants.StateName, name)
@@ -64,7 +72,7 @@ func NewPlayerGameObjectWithRespawnTime(
 	player.SetState(constants.StateDx, 0.0)          // X velocity
 	player.SetState(constants.StateDy, 0.0)          // Y velocity
 	player.SetState(constants.StateDir, math.Pi*3/2) // Point downward
-	player.SetState(constants.StateLastLocUpdateTime, time.Now())
+	player.SetState(constants.StateLastLocUpdateTime, clock.Now())
 	player.SetState(constants.StateRadius, constants.PlayerRadius)         // Player radius
 	player.SetState(constants.StateHealth, constants.PlayerStartingHealth) // Player health
 	player.SetState(constants.StateDead, false)                            // Player is not dead
@@ -72,22 +80,15 @@ func NewPlayerGameObjectWithRespawnTime(
 	player.SetState(constants.StateJumpCount, 0)
 	player.SetState(constants.StateArrowCount, constants.PlayerStartingArrows) // Starting arrows
 
-	player.respawning = false
 	return player
 }
 
 // Handle processes events for the player
-func (p *PlayerGameObject) Handle(event *GameEvent, roomObjects map[string]GameObject) *GameObjectHandleEventResult {
-	// Check if player is respawning (protected by mutex since doRespawn runs in timer goroutine)
-	p.respawnMutex.Lock()
-	isRespawning := p.respawning
-	if isRespawning {
-		p.respawning = false
-	}
-	p.respawnMutex.Unlock()
-
-	if isRespawning {
-		// If the player is respawning, send an update to the client
+func (p *PlayerGameObject) Handle(event *GameEvent, roomObjects []GameObject) *GameObjectHandleEventResult {
+	// A dead player respawns on the first game tick at or after its respawn deadline.
+	// This check comes before the dead-player early return below.
+	if event.EventType == EventGameTick && p.respawnIfDue() {
+		// The respawn is this tick's state change; send it to the client
 		return NewGameObjectHandleEventResult(true, nil)
 	}
 
@@ -116,7 +117,7 @@ func (p *PlayerGameObject) Handle(event *GameEvent, roomObjects map[string]GameO
 // GetState returns the current state of the game object
 func (p *PlayerGameObject) GetState() map[string]interface{} {
 	result := p.BaseGameObject.GetState() // Extrapolate position without updating state
-	nextX, nextY, nextDx, nextDy, err := GetExtrapolatedPosition(p)
+	nextX, nextY, nextDx, nextDy, err := GetExtrapolatedPosition(p, p.clock.Now())
 	if err != nil {
 		log.Printf("Failed to extrapolate player position: %v", err)
 		return result
@@ -149,7 +150,8 @@ func (p *PlayerGameObject) handlePlayerKeyInput(event *GameEvent) (bool, []*Game
 	}
 
 	// extrapolate position from last update
-	nextX, nextY, nextDx, nextDy, err := GetExtrapolatedPosition(p)
+	now := p.clock.Now()
+	nextX, nextY, nextDx, nextDy, err := GetExtrapolatedPosition(p, now)
 	if err != nil {
 		log.Printf("Failed to extrapolate player position: %v", err)
 		return false, nil
@@ -207,7 +209,7 @@ func (p *PlayerGameObject) handlePlayerKeyInput(event *GameEvent) (bool, []*Game
 	p.SetState(constants.StateY, nextY)
 	p.SetState(constants.StateDx, dx)
 	p.SetState(constants.StateDy, dy)
-	p.SetState(constants.StateLastLocUpdateTime, time.Now())
+	p.SetState(constants.StateLastLocUpdateTime, now)
 
 	return true, nil
 }
@@ -242,7 +244,7 @@ func (p *PlayerGameObject) handlePlayerClickInput(event *GameEvent) (bool, []*Ga
 
 		// Start shooting
 		p.SetState(constants.StateShooting, true)
-		p.SetState(constants.StateShootingStartTime, float64(time.Now().UnixMilli()))
+		p.SetState(constants.StateShootingStartTime, float64(p.clock.Now().UnixMilli()))
 		return true, nil
 	}
 
@@ -266,11 +268,11 @@ func (p *PlayerGameObject) handlePlayerClickInput(event *GameEvent) (bool, []*Ga
 
 			// create an arrow
 			startTimeMs, _ := p.GetStateValue(constants.StateShootingStartTime)
-			elapsedSec := float64(time.Now().UnixMilli()-int64(startTimeMs.(float64))) / 1000.0
+			elapsedSec := float64(p.clock.Now().UnixMilli()-int64(startTimeMs.(float64))) / 1000.0
 			powerRatio := math.Min(elapsedSec/constants.ArrowMaxPowerTimeSec, 1.0)
 			xClick := event.Data["x"].(float64)
 			yClick := event.Data["y"].(float64)
-			arrow := NewArrowGameObject(uuid.New().String(), p, xClick, yClick, powerRatio, p.wrapPosition)
+			arrow := NewArrowGameObject(uuid.New().String(), p, xClick, yClick, powerRatio, p.wrapPosition, p.clock)
 			return true, []*GameEvent{NewGameEvent(
 				"",
 				EventObjectCreated,
@@ -314,11 +316,12 @@ func (p *PlayerGameObject) handlePlayerDirection(event *GameEvent) (bool, []*Gam
 	return true, nil
 }
 
-func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects map[string]GameObject) (bool, []*GameEvent) {
+func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameObject) (bool, []*GameEvent) {
 	stateChanged := false
 	var raisedEvents []*GameEvent
 
-	nextX, nextY, nextDx, nextDy, err := GetExtrapolatedPosition(p)
+	now := p.clock.Now()
+	nextX, nextY, nextDx, nextDy, err := GetExtrapolatedPosition(p, now)
 	if err != nil {
 		log.Printf("Failed to extrapolate player position: %v", err)
 		return false, nil
@@ -455,7 +458,7 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects map[stri
 
 					// Create a grounded arrow if the player has any
 					if arrowCount, exists := p.GetStateValue(constants.StateArrowCount); exists && arrowCount.(int) > 0 {
-						arrow := NewArrowGameObject(uuid.New().String(), p, playerShape.GetCenter().X, playerShape.GetCenter().Y+(playerShape.(*geo.Circle).R), 0.0, p.wrapPosition)
+						arrow := NewArrowGameObject(uuid.New().String(), p, playerShape.GetCenter().X, playerShape.GetCenter().Y+(playerShape.(*geo.Circle).R), 0.0, p.wrapPosition, p.clock)
 						arrow.SetState(constants.StateArrowGrounded, true)
 						raisedEvents = append(raisedEvents, NewGameEvent(
 							event.RoomID,
@@ -518,7 +521,7 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects map[stri
 		p.SetState(constants.StateY, nextY)
 		p.SetState(constants.StateDx, nextDx)
 		p.SetState(constants.StateDy, nextDy)
-		p.SetState(constants.StateLastLocUpdateTime, time.Now())
+		p.SetState(constants.StateLastLocUpdateTime, now)
 	}
 
 	return stateChanged, raisedEvents
@@ -528,22 +531,38 @@ func (p *PlayerGameObject) handleDeath() {
 	p.SetState(constants.StateDead, true)
 	p.SetState(constants.StateDx, 0.0)
 	p.SetState(constants.StateDy, 0.0)
-	p.SetState(constants.StateLastLocUpdateTime, time.Now())
+	p.SetState(constants.StateLastLocUpdateTime, p.clock.Now())
 
-	// Use configured respawn time (0 = instant respawn)
+	// Use configured respawn time (0 = instant respawn within this tick)
 	respawnTime := p.respawnTimeSec
 	if respawnTime <= 0 {
-		// Instant respawn
 		p.doRespawn()
-	} else {
-		p.respawnMutex.Lock()
-		p.respawnTimer = time.AfterFunc(time.Duration(respawnTime*float64(time.Second)), func() {
-			p.doRespawn()
-		})
-		p.respawnMutex.Unlock()
+		return
 	}
+
+	// Record a respawn deadline on the sim clock; a later tick respawns the player
+	p.respawnMutex.Lock()
+	p.respawnDeadline = p.clock.Now().Add(time.Duration(respawnTime * float64(time.Second)))
+	p.respawnPending = true
+	p.respawnMutex.Unlock()
 }
 
+// respawnIfDue respawns the player if a respawn is pending and the sim clock has
+// reached its deadline. It reports whether the player respawned. The check and the
+// respawn happen under respawnMutex, so concurrent ticks respawn the player once.
+func (p *PlayerGameObject) respawnIfDue() bool {
+	p.respawnMutex.Lock()
+	defer p.respawnMutex.Unlock()
+
+	if !p.respawnPending || p.clock.Now().Before(p.respawnDeadline) {
+		return false
+	}
+	p.respawnPending = false
+	p.doRespawn()
+	return true
+}
+
+// doRespawn revives the player at a respawn location with full health.
 func (p *PlayerGameObject) doRespawn() {
 	p.SetState(constants.StateDead, false)
 	p.SetState(constants.StateHealth, constants.PlayerStartingHealth)
@@ -553,29 +572,28 @@ func (p *PlayerGameObject) doRespawn() {
 	p.SetState(constants.StateDx, 0.0)
 	p.SetState(constants.StateDy, 0.0)
 	p.SetState(constants.StateDir, math.Pi*3/2)
-	p.SetState(constants.StateLastLocUpdateTime, time.Now())
-
-	p.respawnMutex.Lock()
-	p.respawnTimer = nil
-	p.respawning = true
-	p.respawnMutex.Unlock()
+	p.SetState(constants.StateLastLocUpdateTime, p.clock.Now())
 }
 
-// CancelRespawnTimer cancels any pending respawn timer
+// CancelRespawnTimer clears any pending respawn deadline
 func (p *PlayerGameObject) CancelRespawnTimer() {
 	p.respawnMutex.Lock()
 	defer p.respawnMutex.Unlock()
-	if p.respawnTimer != nil {
-		p.respawnTimer.Stop()
-		p.respawnTimer = nil
-	}
-	p.respawning = false
+	p.respawnPending = false
+	p.respawnDeadline = time.Time{}
+}
+
+// RespawnPending reports whether the player is dead and waiting for its respawn deadline.
+func (p *PlayerGameObject) RespawnPending() bool {
+	p.respawnMutex.Lock()
+	defer p.respawnMutex.Unlock()
+	return p.respawnPending
 }
 
 // Reset resets the player to initial state at a random respawn location
-// This cancels any pending respawn timer and resets all player state
+// This clears any pending respawn and resets all player state
 func (p *PlayerGameObject) Reset() {
-	// Cancel any pending respawn timer
+	// Clear any pending respawn
 	p.CancelRespawnTimer()
 
 	// Reset position to respawn location
@@ -606,7 +624,7 @@ func (p *PlayerGameObject) Reset() {
 	p.SetState(constants.StateArrowCount, constants.PlayerStartingArrows)
 
 	// Update last location update time
-	p.SetState(constants.StateLastLocUpdateTime, time.Now())
+	p.SetState(constants.StateLastLocUpdateTime, p.clock.Now())
 }
 
 // GetProperty returns the game object's properties

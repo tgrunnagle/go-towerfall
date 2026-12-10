@@ -137,6 +137,12 @@ tasks:
     cmds:
       - go test ./... -v
 
+  be:test:race:
+    dir: backend
+    desc: Run backend server unit tests with the race detector (requires cgo and a C compiler)
+    cmds:
+      - go test -race ./pkg/server/...
+
   be:test:short:
     dir: backend
     desc: Run backend unit tests (short mode)

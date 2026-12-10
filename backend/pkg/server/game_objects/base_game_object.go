@@ -36,8 +36,10 @@ type GameObject interface {
 	// GetObjectType returns the type of the game object
 	GetObjectType() string
 
-	// Handle processes an event and returns the result
-	Handle(event *GameEvent, roomObjects map[string]GameObject) *GameObjectHandleEventResult
+	// Handle processes an event and returns the result. roomObjects holds every
+	// object in the room in a stable order (insertion order), so that iterating
+	// it gives the same result in two rooms fed the same inputs.
+	Handle(event *GameEvent, roomObjects []GameObject) *GameObjectHandleEventResult
 
 	// GetState returns the current state of the game object
 	GetState() map[string]interface{}
@@ -87,7 +89,7 @@ func (g *BaseGameObject) GetObjectType() string {
 
 // Handle processes an event and returns the result
 // This is a base implementation that should be overridden by specific game objects
-func (g *BaseGameObject) Handle(event *GameEvent, roomObjects map[string]GameObject) *GameObjectHandleEventResult {
+func (g *BaseGameObject) Handle(event *GameEvent, roomObjects []GameObject) *GameObjectHandleEventResult {
 	// Base implementation does nothing
 	return NewGameObjectHandleEventResult(false, nil)
 }

@@ -15,6 +15,7 @@ type ArrowGameObject struct {
 	SourcePlayer GameObject
 	CreatedAt    time.Time
 	wrapPosition func(float64, float64) (float64, float64)
+	clock        Clock
 }
 
 func NewArrowGameObject(
@@ -24,6 +25,7 @@ func NewArrowGameObject(
 	toY float64,
 	powerRatio float64,
 	wrapPosition func(float64, float64) (float64, float64),
+	clock Clock,
 ) *ArrowGameObject {
 	base := NewBaseGameObject(id, constants.ObjectTypeArrow)
 	x, exists := source.GetStateValue(constants.StateX)
@@ -51,14 +53,16 @@ func NewArrowGameObject(
 
 	base.SetState(constants.StateDx, dx)
 	base.SetState(constants.StateDy, dy)
-	base.SetState(constants.StateLastLocUpdateTime, time.Now())
+	now := clock.Now()
+	base.SetState(constants.StateLastLocUpdateTime, now)
 	base.SetState(constants.StateArrowGrounded, false)
 
 	return &ArrowGameObject{
 		BaseGameObject: base,
 		SourcePlayer:   source,
-		CreatedAt:      time.Now(),
+		CreatedAt:      now,
 		wrapPosition:   wrapPosition,
+		clock:          clock,
 	}
 }
 
@@ -84,7 +88,7 @@ func (a *ArrowGameObject) GetState() map[string]interface{} {
 	return state
 }
 
-func (a *ArrowGameObject) Handle(event *GameEvent, roomObjects map[string]GameObject) *GameObjectHandleEventResult {
+func (a *ArrowGameObject) Handle(event *GameEvent, roomObjects []GameObject) *GameObjectHandleEventResult {
 	switch event.EventType {
 	case EventGameTick:
 		return a.handleGameTick(event, roomObjects)
@@ -94,7 +98,7 @@ func (a *ArrowGameObject) Handle(event *GameEvent, roomObjects map[string]GameOb
 	return NewGameObjectHandleEventResult(false, nil)
 }
 
-func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects map[string]GameObject) *GameObjectHandleEventResult {
+func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects []GameObject) *GameObjectHandleEventResult {
 
 	// Check if arrow is destroyed (e.g. from hitting a player)
 	if destroyed, exists := a.GetStateValue(constants.StateDestroyed); exists && destroyed.(bool) {
@@ -126,7 +130,8 @@ func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects map[strin
 	}
 
 	// Calculate the next location
-	nextX, nextY, nextDx, nextDy, err := GetExtrapolatedPosition(a)
+	now := a.clock.Now()
+	nextX, nextY, nextDx, nextDy, err := GetExtrapolatedPosition(a, now)
 	if err != nil {
 		log.Printf("Failed to extrapolate arrow position: %v", err)
 		return NewGameObjectHandleEventResult(false, nil)
@@ -192,7 +197,7 @@ func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects map[strin
 	a.SetState(constants.StateDy, nextDy)
 	a.SetState(constants.StateX, nextX)
 	a.SetState(constants.StateY, nextY)
-	a.SetState(constants.StateLastLocUpdateTime, time.Now())
+	a.SetState(constants.StateLastLocUpdateTime, now)
 
 	return NewGameObjectHandleEventResult(true, nil)
 }
