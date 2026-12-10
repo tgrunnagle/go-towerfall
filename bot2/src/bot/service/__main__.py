@@ -39,7 +39,7 @@ def main() -> None:
             f"Invalid BOT_SERVICE_PORT value: '{port_str}'. Must be an integer."
         )
         raise
-    host = os.environ.get("BOT_SERVICE_HOST", "0.0.0.0")
+    host = os.environ.get("BOT_SERVICE_HOST", "0.0.0.0")  # noqa: S104  container needs an external bind
     http_url = os.environ.get("GAME_SERVER_HTTP_URL", "http://localhost:4000")
     ws_url = os.environ.get("GAME_SERVER_WS_URL", "ws://localhost:4000/ws")
     registry_path = os.environ.get("MODEL_REGISTRY_PATH")
