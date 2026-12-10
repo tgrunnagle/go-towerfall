@@ -178,21 +178,60 @@ func TestPlayerTick_WalkIntoWall_StopsAtWall(t *testing.T) {
 			wall := NewBlockGameObject("wall", tt.wall)
 			wallLeft, wallRight := tt.wall[0].X, tt.wall[1].X
 
+			const tick = 20 * time.Millisecond
 			for range 50 {
 				player.SetState(constants.StateDx, tt.dx)
 				player.SetState(constants.StateDy, 0.0)
-				clock.Advance(20 * time.Millisecond)
+				clock.Advance(tick)
 				player.Handle(tickEvent(), []GameObject{player, wall})
 			}
 
+			// The player stops within one tick of travel short of touching the
+			// wall: it has moved, and it has not sunk into the wall.
+			step := math.Abs(tt.dx) * tick.Seconds()
 			gotX, _ := player.GetStateValue(constants.StateX)
 			x := gotX.(float64)
-			if tt.dx > 0 && x > wallLeft {
-				t.Errorf("player walked right into the wall: x=%v, wall starts at x=%v", x, wallLeft)
-			}
-			if tt.dx < 0 && x < wallRight {
-				t.Errorf("player walked left into the wall: x=%v, wall ends at x=%v", x, wallRight)
+			if tt.dx > 0 {
+				touching := wallLeft - constants.PlayerRadius
+				if x < touching-step || x > touching {
+					t.Errorf("x = %v, want in [%v, %v] (stopped against the wall's left side)", x, touching-step, touching)
+				}
+			} else {
+				touching := wallRight + constants.PlayerRadius
+				if x < touching || x > touching+step {
+					t.Errorf("x = %v, want in [%v, %v] (stopped against the wall's right side)", x, touching, touching+step)
+				}
 			}
 		})
+	}
+}
+
+func TestPlayerTick_JumpIntoCeiling_StopsBelowCeiling(t *testing.T) {
+	t.Parallel()
+
+	// A wide block above the player; its bottom is y=150.
+	const startX, startY, dy = 300.0, 200.0, -300.0
+	const ceilingBottom = 150.0
+	clock := simclock.NewManualClock()
+	player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, startX, startY)
+	ceiling := NewBlockGameObject("ceiling", rectPoints(200, 100, 400, ceilingBottom))
+
+	const tick = 20 * time.Millisecond
+	for range 50 {
+		player.SetState(constants.StateDx, 0.0)
+		player.SetState(constants.StateDy, dy)
+		clock.Advance(tick)
+		player.Handle(tickEvent(), []GameObject{player, ceiling})
+	}
+
+	step := math.Abs(dy) * tick.Seconds()
+	touching := ceilingBottom + constants.PlayerRadius
+	gotY, _ := player.GetStateValue(constants.StateY)
+	if y := gotY.(float64); y < touching || y > touching+step {
+		t.Errorf("y = %v, want in [%v, %v] (stopped below the ceiling)", y, touching, touching+step)
+	}
+	gotDy, _ := player.GetStateValue(constants.StateDy)
+	if gotDy.(float64) != 0 {
+		t.Errorf("dy = %v, want 0 (stopped by the ceiling)", gotDy)
 	}
 }
