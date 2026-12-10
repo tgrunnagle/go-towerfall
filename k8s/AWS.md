@@ -15,7 +15,7 @@ Deploying the game onto the cluster is #141. This page covers the cluster itself
 
 ## Prerequisites
 
-- [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html), logged in to the account (`aws sts get-caller-identity` works). The tasks use the CLI's own `AWS_PROFILE` and `AWS_REGION` (or the profile's region).
+- [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html), logged in to the account (`aws sso login --profile <profile>`, then `aws sts get-caller-identity --profile <profile>` works).
 - The [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html) for the AWS CLI, for `aws:connect` and `aws:shell`.
 - [kubectl](https://kubernetes.io/docs/tasks/tools/).
 - [Task](https://taskfile.dev).
@@ -25,19 +25,29 @@ Deploying the game onto the cluster is #141. This page covers the cluster itself
 
 The tasks run in Task's built-in shell, so they work the same from Windows PowerShell and from a Linux or macOS shell.
 
-## Setup
+## Configuration
+
+Account-specific settings live in `k8s/.env`, which is gitignored, next to the Cloudflare tunnel settings. The repository is public: keep real hostnames, profiles, and email addresses out of committed files. Copy `k8s/.env.example` to `k8s/.env` (or, if you already have one, add its AWS section) and fill in your values:
 
 ```bash
-task aws:cluster-setup PROD_HOST=game.example.com
+cp k8s/.env.example k8s/.env
 ```
 
-| Input | Default | Meaning |
+The `aws:*` tasks read it; a variable already set in the environment, or given on the task command line (`task aws:cluster-setup PROD_HOST=...`), overrides it.
+
+| Variable | Default | Meaning |
 |-------|---------|---------|
 | `PROD_HOST` | required | The hostname the game will be served on |
 | `INSTANCE_TYPE` | `t4g.small` | EC2 instance type; the AMI follows its architecture |
 | `BUDGET_EMAIL` | none | When set, creates a monthly AWS Budget that emails this address at 80% of actual spend and 100% of forecast spend |
 | `BUDGET_USD` | `25` | The budget's monthly limit, in US dollars |
-| `AWS_PROFILE`, `AWS_REGION` | the AWS CLI's | Which account and region to use |
+| `AWS_PROFILE`, `AWS_REGION` | the AWS CLI's | Which AWS CLI profile (account) and region to use |
+
+## Setup
+
+```bash
+task aws:cluster-setup
+```
 
 Setup is idempotent. Each step looks its resource up and creates it only if it is missing, and prints `created` or `exists` for each one. A run that fails or is interrupted with Ctrl-C resumes where it stopped when run again. A run on a complete stack creates nothing, and brings the deploy role's policies and the GitHub environment back to what setup defines.
 

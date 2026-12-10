@@ -50,12 +50,12 @@ aws_init() {
     AWS_REGION=$(aws_text configure get region) || AWS_REGION=""
   fi
   if [ -z "$AWS_REGION" ]; then
-    echo "No AWS region: set AWS_REGION, or a region in the AWS_PROFILE's config." >&2
+    echo "No AWS region: set AWS_REGION in k8s/.env, or a region in the AWS_PROFILE's config." >&2
     return 1
   fi
   export AWS_REGION
   ACCOUNT_ID=$(aws_text sts get-caller-identity --query Account) || {
-    echo "AWS credentials are not usable (aws sts get-caller-identity failed). Log in, or set AWS_PROFILE." >&2
+    echo "AWS credentials are not usable (aws sts get-caller-identity failed). Log in (aws sso login), or set AWS_PROFILE in k8s/.env." >&2
     return 1
   }
 }

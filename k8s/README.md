@@ -2,7 +2,7 @@
 
 This directory contains Kubernetes manifests for deploying the go-towerfall application (frontend, backend, and bot2) to a Kubernetes cluster with Cloudflare Tunnel for internet exposure.
 
-The production cluster on AWS (k3s on EC2, reached through SSM, with the `aws:*` tasks) is described in [AWS.md](AWS.md).
+The production cluster on AWS (k3s on EC2, reached through SSM, with the `aws:*` tasks) is described in [AWS.md](AWS.md). Its account-specific settings go in the same gitignored `k8s/.env`; see the AWS section of `.env.example`.
 
 ## Prerequisites
 

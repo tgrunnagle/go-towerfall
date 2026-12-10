@@ -482,8 +482,11 @@ tasks:
   # per-checkout naming above. It is every AWS resource tagged towerfall:stack=prod,
   # found by that tag rather than a local state file, so any checkout can inspect
   # or destroy it. These tasks cost money or destroy things; agents run them only
-  # when the user asks. They use the AWS CLI's own AWS_PROFILE and AWS_REGION,
-  # and never touch ~/.kube/config.
+  # when the user asks. They never touch ~/.kube/config.
+  #
+  # Account-specific settings (PROD_HOST, AWS_PROFILE, AWS_REGION, BUDGET_EMAIL,
+  # BUDGET_USD) come from k8s/.env, which is gitignored: copy k8s/.env.example.
+  # The environment, and variables given on the command line, override it.
   #
   aws:install-tools:
     desc: >-
@@ -527,21 +530,18 @@ tasks:
   aws:cluster-setup:
     desc: >-
       Create or resume the AWS prod stack (k3s on EC2, reachable through SSM) and the
-      GitHub prod environment. PROD_HOST=<subdomain> is required; INSTANCE_TYPE
-      (default t4g.small), BUDGET_EMAIL and BUDGET_USD (default 25) are optional.
-    requires:
-      vars: [PROD_HOST]
-    vars:
-      INSTANCE_TYPE: '{{.INSTANCE_TYPE | default "t4g.small"}}'
-      BUDGET_EMAIL: '{{.BUDGET_EMAIL | default ""}}'
-      BUDGET_USD: '{{.BUDGET_USD | default "25"}}'
+      GitHub prod environment (copy k8s/.env.example to k8s/.env first). Reads PROD_HOST (required), INSTANCE_TYPE (default
+      t4g.small), BUDGET_EMAIL and BUDGET_USD (default 25) from k8s/.env or the command line.
+    dotenv: &aws_dotenv ['k8s/.env']
     silent: true
     cmds:
       - |
-        PROD_HOST={{shellQuote .PROD_HOST}}
-        INSTANCE_TYPE={{shellQuote .INSTANCE_TYPE}}
-        BUDGET_EMAIL={{shellQuote .BUDGET_EMAIL}}
-        BUDGET_USD={{shellQuote .BUDGET_USD}}
+        {{if .AWS_PROFILE}}export AWS_PROFILE={{shellQuote .AWS_PROFILE}}{{end}}
+        {{if .AWS_REGION}}export AWS_REGION={{shellQuote .AWS_REGION}}{{end}}
+        {{if .PROD_HOST}}PROD_HOST={{shellQuote .PROD_HOST}}{{end}}
+        {{if .INSTANCE_TYPE}}INSTANCE_TYPE={{shellQuote .INSTANCE_TYPE}}{{end}}
+        {{if .BUDGET_EMAIL}}BUDGET_EMAIL={{shellQuote .BUDGET_EMAIL}}{{end}}
+        {{if .BUDGET_USD}}BUDGET_USD={{shellQuote .BUDGET_USD}}{{end}}
         GH_REPO={{.AWS_GH_REPO}}
         USER_DATA_FILE="{{.AWS_SCRIPTS}}/user-data.sh"
         . "{{.AWS_SCRIPTS}}/lib.sh"
@@ -553,9 +553,12 @@ tasks:
       without it, lists what it would delete and fails.
     vars:
       CONFIRM: '{{.CONFIRM | default ""}}'
+    dotenv: *aws_dotenv
     silent: true
     cmds:
       - |
+        {{if .AWS_PROFILE}}export AWS_PROFILE={{shellQuote .AWS_PROFILE}}{{end}}
+        {{if .AWS_REGION}}export AWS_REGION={{shellQuote .AWS_REGION}}{{end}}
         CONFIRM={{shellQuote .CONFIRM}}
         GH_REPO={{.AWS_GH_REPO}}
         . "{{.AWS_SCRIPTS}}/lib.sh"
@@ -563,10 +566,13 @@ tasks:
 
   aws:status:
     desc: Show the AWS prod node's state, Elastic IP, and SSM ping status
+    dotenv: *aws_dotenv
     silent: true
     cmds:
       - |
         set -e
+        {{if .AWS_PROFILE}}export AWS_PROFILE={{shellQuote .AWS_PROFILE}}{{end}}
+        {{if .AWS_REGION}}export AWS_REGION={{shellQuote .AWS_REGION}}{{end}}
         . "{{.AWS_SCRIPTS}}/lib.sh"
         aws_init
         node=$(node_instance)
@@ -588,20 +594,26 @@ tasks:
     desc: >-
       Fetch the prod kubeconfig into .aws-kubeconfig and hold an SSM tunnel to the
       Kubernetes API open on a free local port (Ctrl-C to close)
+    dotenv: *aws_dotenv
     silent: true
     cmds:
       - |
+        {{if .AWS_PROFILE}}export AWS_PROFILE={{shellQuote .AWS_PROFILE}}{{end}}
+        {{if .AWS_REGION}}export AWS_REGION={{shellQuote .AWS_REGION}}{{end}}
         KUBECONFIG_FILE="{{.ROOT_DIR | toSlash}}/.aws-kubeconfig"
         . "{{.AWS_SCRIPTS}}/lib.sh"
         . "{{.AWS_SCRIPTS}}/connect.sh"
 
   aws:shell:
     desc: Open an interactive SSM shell on the AWS prod node (uses your own AWS credentials)
+    dotenv: *aws_dotenv
     interactive: true
     silent: true
     cmds:
       - |
         set -e
+        {{if .AWS_PROFILE}}export AWS_PROFILE={{shellQuote .AWS_PROFILE}}{{end}}
+        {{if .AWS_REGION}}export AWS_REGION={{shellQuote .AWS_REGION}}{{end}}
         . "{{.AWS_SCRIPTS}}/lib.sh"
         aws_init
         require_node
@@ -611,10 +623,13 @@ tasks:
     desc: Show the last TAIL (default 100) lines of the prod node's k3s journal and cloud-init log, via SSM
     vars:
       TAIL: '{{.TAIL | default "100"}}'
+    dotenv: *aws_dotenv
     silent: true
     cmds:
       - |
         set -e
+        {{if .AWS_PROFILE}}export AWS_PROFILE={{shellQuote .AWS_PROFILE}}{{end}}
+        {{if .AWS_REGION}}export AWS_REGION={{shellQuote .AWS_REGION}}{{end}}
         . "{{.AWS_SCRIPTS}}/lib.sh"
         aws_init
         require_node

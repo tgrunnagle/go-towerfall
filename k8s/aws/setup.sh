@@ -1,12 +1,21 @@
 # Creates the prod stack, or resumes a partial one. Sourced by
-# `task aws:cluster-setup` after lib.sh, with PROD_HOST, INSTANCE_TYPE,
-# BUDGET_EMAIL, BUDGET_USD, GH_REPO, and USER_DATA_FILE set.
+# `task aws:cluster-setup` after lib.sh, with GH_REPO and USER_DATA_FILE set,
+# and PROD_HOST, INSTANCE_TYPE, BUDGET_EMAIL, and BUDGET_USD from k8s/.env,
+# the environment, or the command line.
 #
 # Each step looks its resource up (by the stack tag, or by its fixed name for
 # IAM, SSM, and the budget) and creates it only if it is missing, so a re-run
 # after a failure or Ctrl-C picks up where the last one stopped.
 set -e
 
+PROD_HOST=${PROD_HOST:-}
+INSTANCE_TYPE=${INSTANCE_TYPE:-t4g.small}
+BUDGET_EMAIL=${BUDGET_EMAIL:-}
+BUDGET_USD=${BUDGET_USD:-25}
+if [ -z "$PROD_HOST" ]; then
+  echo "PROD_HOST is not set. Set it in k8s/.env (copy k8s/.env.example), or pass PROD_HOST=<host>." >&2
+  exit 1
+fi
 case "$PROD_HOST" in
   *.*) ;;
   *) echo "PROD_HOST must be a DNS name such as game.example.com, got '$PROD_HOST'." >&2; exit 1 ;;
