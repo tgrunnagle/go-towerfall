@@ -71,6 +71,19 @@ Prefer using `task` commands for building, testing, and validation (see `Taskfil
 
 ---
 
+## CI
+
+GitHub Actions runs three workflows from `.github/workflows/`, each through the same `task` commands listed above:
+
+- `backend.yml` and `bot2.yml` run only when their component's paths change (`backend/**` or `bot2/**`, plus `Taskfile.yml` and the workflow file itself).
+- `integration.yml` runs the non-slow integration tests against the game server, only when `backend/`, `bot2/`, `docker-compose.yaml`, `Taskfile.yml`, or the workflow file changes.
+- Draft PRs run static checks only (lint, format check, type check, `go vet`, build).
+- Ready PRs add unit tests and integration tests. Marking a draft ready for review starts that run with no new push.
+- Pushes to `main` run the component workflows, which keeps the Go and uv dependency caches warm for new PRs.
+- A new push to a PR cancels that workflow's in-progress run for the same PR.
+
+---
+
 ## Papercuts
 
 If a papercuts MCP server is connected (tools named `papercuts_*`), use it:
