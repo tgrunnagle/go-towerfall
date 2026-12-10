@@ -89,7 +89,11 @@ class TrainingOrchestrator:
         self.num_updates = 0
         self.current_generation = 0
         self.is_running = False
+        # Wall-clock start, recorded in checkpoints. Durations use the monotonic
+        # start instead, so a wall-clock step (e.g. a VM time sync) cannot make
+        # them negative.
         self._training_start_time: float = 0.0
+        self._training_start_monotonic: float = 0.0
 
         # Callbacks for training events
         self._callbacks: list[Callable[[dict[str, Any]], None]] = []
@@ -219,6 +223,7 @@ class TrainingOrchestrator:
 
         self.is_running = True
         self._training_start_time = time.time()
+        self._training_start_monotonic = time.monotonic()
         logger.info(
             "Starting training for %d timesteps...", self.config.total_timesteps
         )
@@ -343,7 +348,7 @@ class TrainingOrchestrator:
         avg_kills = float(np.mean(episode_kills)) if episode_kills else 0.0
         avg_deaths = float(np.mean(episode_deaths)) if episode_deaths else 0.0
 
-        elapsed = time.time() - self._training_start_time
+        elapsed = time.monotonic() - self._training_start_monotonic
         fps = self.total_timesteps / elapsed if elapsed > 0 else 0.0
 
         metrics = {
@@ -569,7 +574,7 @@ class TrainingOrchestrator:
         # Run final evaluation to get metrics
         eval_metrics = await self._run_evaluation()
 
-        training_duration = time.time() - self._training_start_time
+        training_duration = time.monotonic() - self._training_start_monotonic
 
         # Create training metrics
         training_metrics = TrainingMetrics(

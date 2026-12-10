@@ -9,6 +9,7 @@ Tests cover:
 All tests require a running go-towerfall server.
 """
 
+import dataclasses
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,7 @@ from bot.training import (
     SuccessiveTrainingConfig,
     TrainingGameConfig,
 )
+from bot.training.evaluation import ComparisonResult, EvaluationManager
 from tests.conftest import requires_server
 
 # ============================================================================
@@ -65,8 +67,30 @@ def successive_config_smoke(tmp_path: Path) -> SuccessiveTrainingConfig:
 
 
 @pytest.fixture
-def successive_config_short(tmp_path: Path) -> SuccessiveTrainingConfig:
-    """Config for short training runs with actual evaluation."""
+def always_promote(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Promote every evaluated generation, whatever its evaluation shows.
+
+    Promotion needs a statistically significant K/D improvement, which a few
+    hundred timesteps of training cannot produce, and PromotionCriteria rejects
+    values that would waive it. These tests cover the generation pipeline
+    (opponents, lineage, registry, output), so they decide promotion here while
+    the real comparison still runs.
+    """
+    compare = EvaluationManager.compare_to_baseline
+
+    def compare_and_promote(
+        self: EvaluationManager, *args: Any, **kwargs: Any
+    ) -> ComparisonResult:
+        return dataclasses.replace(compare(self, *args, **kwargs), meets_criteria=True)
+
+    monkeypatch.setattr(EvaluationManager, "compare_to_baseline", compare_and_promote)
+
+
+@pytest.fixture
+def successive_config_short(
+    tmp_path: Path, always_promote: None
+) -> SuccessiveTrainingConfig:
+    """Config for short training runs with actual evaluation; every generation is promoted."""
     return SuccessiveTrainingConfig(
         base_config=OrchestratorConfig(
             num_envs=1,
@@ -87,11 +111,11 @@ def successive_config_short(tmp_path: Path) -> SuccessiveTrainingConfig:
         evaluation_interval=128,
         evaluation_episodes=2,
         promotion_criteria=PromotionCriteria(
-            min_kd_ratio=0.0,  # Permissive for testing
-            kd_improvement=-2.0,  # Always pass: agent KD 0 vs opponent KD 1 = -1.0 improvement
+            min_kd_ratio=0.0,  # Permissive; always_promote decides promotion
+            kd_improvement=0.0,
             min_eval_episodes=1,
             consecutive_passes=1,
-            confidence_threshold=0.0,  # No statistical significance required
+            confidence_threshold=0.5,
         ),
         max_stagnant_evaluations=3,
         output_dir=str(tmp_path / "successive"),

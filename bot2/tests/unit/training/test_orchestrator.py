@@ -9,6 +9,7 @@ Tests cover:
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -341,6 +342,24 @@ class TestLoggingProgress:
         assert metrics["timesteps"] == 10000
         assert metrics["updates"] == 20
         assert metrics["policy_loss"] == 0.5
+
+    def test_log_progress_fps_ignores_wall_clock_steps(
+        self,
+        orchestrator_for_logging: TrainingOrchestrator,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Test fps comes from the monotonic clock when the wall clock steps back."""
+        orchestrator = orchestrator_for_logging
+        orchestrator._training_start_time = 2_000_000.0
+        orchestrator._training_start_monotonic = 100.0
+        monkeypatch.setattr(time, "time", lambda: 1_000_000.0)
+        monkeypatch.setattr(time, "monotonic", lambda: 110.0)
+        received_events: list[dict[str, Any]] = []
+        orchestrator.register_callback(received_events.append)
+
+        orchestrator._log_progress({}, [], [], [], [])
+
+        assert received_events[0]["metrics"]["fps"] == pytest.approx(10000 / 10.0)
 
     def test_log_progress_computes_averages(
         self, orchestrator_for_logging: TrainingOrchestrator
