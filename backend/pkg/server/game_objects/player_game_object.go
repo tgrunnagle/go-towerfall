@@ -18,9 +18,13 @@ type PlayerGameObject struct {
 	*BaseGameObject
 	Name               string
 	Token              string
-	respawnTimer       *time.Timer
-	respawning         bool
-	respawnMutex       sync.Mutex // Protects respawnTimer and respawning fields
+	// respawnDeadline is the sim time at or after which a dead player respawns,
+	// on the first game tick that sees it. respawnPending says whether it is set.
+	// Wall-clock rooms handle ticks on overlapping goroutines, so both are guarded
+	// by respawnMutex to keep two ticks from both respawning the player.
+	respawnDeadline    time.Time
+	respawnPending     bool
+	respawnMutex       sync.Mutex
 	getRespawnLocation func() (float64, float64)
 	wrapPosition       func(float64, float64) (float64, float64)
 	respawnTimeSec     float64
@@ -55,7 +59,6 @@ func NewPlayerGameObjectWithRespawnTime(
 		BaseGameObject:     base,
 		Name:               name,
 		Token:              token,
-		respawnTimer:       nil,
 		getRespawnLocation: getRespawnLocation,
 		wrapPosition:       wrapPosition,
 		respawnTimeSec:     respawnTimeSec,
@@ -77,22 +80,15 @@ func NewPlayerGameObjectWithRespawnTime(
 	player.SetState(constants.StateJumpCount, 0)
 	player.SetState(constants.StateArrowCount, constants.PlayerStartingArrows) // Starting arrows
 
-	player.respawning = false
 	return player
 }
 
 // Handle processes events for the player
 func (p *PlayerGameObject) Handle(event *GameEvent, roomObjects map[string]GameObject) *GameObjectHandleEventResult {
-	// Check if player is respawning (protected by mutex since doRespawn runs in timer goroutine)
-	p.respawnMutex.Lock()
-	isRespawning := p.respawning
-	if isRespawning {
-		p.respawning = false
-	}
-	p.respawnMutex.Unlock()
-
-	if isRespawning {
-		// If the player is respawning, send an update to the client
+	// A dead player respawns on the first game tick at or after its respawn deadline.
+	// This check comes before the dead-player early return below.
+	if event.EventType == EventGameTick && p.respawnIfDue() {
+		// The respawn is this tick's state change; send it to the client
 		return NewGameObjectHandleEventResult(true, nil)
 	}
 
@@ -537,20 +533,36 @@ func (p *PlayerGameObject) handleDeath() {
 	p.SetState(constants.StateDy, 0.0)
 	p.SetState(constants.StateLastLocUpdateTime, p.clock.Now())
 
-	// Use configured respawn time (0 = instant respawn)
+	// Use configured respawn time (0 = instant respawn within this tick)
 	respawnTime := p.respawnTimeSec
 	if respawnTime <= 0 {
-		// Instant respawn
 		p.doRespawn()
-	} else {
-		p.respawnMutex.Lock()
-		p.respawnTimer = time.AfterFunc(time.Duration(respawnTime*float64(time.Second)), func() {
-			p.doRespawn()
-		})
-		p.respawnMutex.Unlock()
+		return
 	}
+
+	// Record a respawn deadline on the sim clock; a later tick respawns the player
+	p.respawnMutex.Lock()
+	p.respawnDeadline = p.clock.Now().Add(time.Duration(respawnTime * float64(time.Second)))
+	p.respawnPending = true
+	p.respawnMutex.Unlock()
 }
 
+// respawnIfDue respawns the player if a respawn is pending and the sim clock has
+// reached its deadline. It reports whether the player respawned. The check and the
+// respawn happen under respawnMutex, so concurrent ticks respawn the player once.
+func (p *PlayerGameObject) respawnIfDue() bool {
+	p.respawnMutex.Lock()
+	defer p.respawnMutex.Unlock()
+
+	if !p.respawnPending || p.clock.Now().Before(p.respawnDeadline) {
+		return false
+	}
+	p.respawnPending = false
+	p.doRespawn()
+	return true
+}
+
+// doRespawn revives the player at a respawn location with full health.
 func (p *PlayerGameObject) doRespawn() {
 	p.SetState(constants.StateDead, false)
 	p.SetState(constants.StateHealth, constants.PlayerStartingHealth)
@@ -561,28 +573,27 @@ func (p *PlayerGameObject) doRespawn() {
 	p.SetState(constants.StateDy, 0.0)
 	p.SetState(constants.StateDir, math.Pi*3/2)
 	p.SetState(constants.StateLastLocUpdateTime, p.clock.Now())
-
-	p.respawnMutex.Lock()
-	p.respawnTimer = nil
-	p.respawning = true
-	p.respawnMutex.Unlock()
 }
 
-// CancelRespawnTimer cancels any pending respawn timer
+// CancelRespawnTimer clears any pending respawn deadline
 func (p *PlayerGameObject) CancelRespawnTimer() {
 	p.respawnMutex.Lock()
 	defer p.respawnMutex.Unlock()
-	if p.respawnTimer != nil {
-		p.respawnTimer.Stop()
-		p.respawnTimer = nil
-	}
-	p.respawning = false
+	p.respawnPending = false
+	p.respawnDeadline = time.Time{}
+}
+
+// RespawnPending reports whether the player is dead and waiting for its respawn deadline.
+func (p *PlayerGameObject) RespawnPending() bool {
+	p.respawnMutex.Lock()
+	defer p.respawnMutex.Unlock()
+	return p.respawnPending
 }
 
 // Reset resets the player to initial state at a random respawn location
-// This cancels any pending respawn timer and resets all player state
+// This clears any pending respawn and resets all player state
 func (p *PlayerGameObject) Reset() {
-	// Cancel any pending respawn timer
+	// Clear any pending respawn
 	p.CancelRespawnTimer()
 
 	// Reset position to respawn location
