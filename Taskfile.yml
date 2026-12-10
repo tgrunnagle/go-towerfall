@@ -501,7 +501,13 @@ tasks:
     cmds:
       - cmd: |
           set -e
+          # A package winget already has (installed by an earlier run, PATH not yet
+          # refreshed in this shell) is not reinstalled: winget would exit non-zero.
           winget_install() {
+            if winget list --id "$1" -e >/dev/null 2>&1; then
+              echo "$1 is installed but not on PATH in this shell; open a new terminal."
+              return 0
+            fi
             winget install --id "$1" -e --silent --accept-package-agreements --accept-source-agreements
           }
           aws --version >/dev/null 2>&1 || winget_install Amazon.AWSCLI
