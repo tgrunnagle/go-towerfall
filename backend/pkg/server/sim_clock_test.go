@@ -119,16 +119,24 @@ func TestIsTrainingComplete_ManualClock_UsesSimTime(t *testing.T) {
 func TestGameRoomReset_PendingRespawn_Cleared(t *testing.T) {
 	t.Parallel()
 
-	room, clock := newManualClockRoom(t, nil)
+	// Two rooms with the same seed: in one the victim dies before Reset, in the
+	// control room nobody does. Reset draws the same spawn locations in both, so
+	// from then on the rooms must stay identical. A stale respawn in the first
+	// room would draw another spawn location and move the victim, and they would
+	// diverge at the old deadline.
+	room, clock := newManualClockRoom(t, nil, WithSeed(7))
+	control, controlClock := newManualClockRoom(t, nil, WithSeed(7))
 	killer, victim := roomPlayer(t, room, "killer"), roomPlayer(t, room, "victim")
 
 	placeArrowOnVictim(t, room, killer, victim)
 	room.Handle([]*game_objects.GameEvent{roomTick(room)})
+	control.Handle([]*game_objects.GameEvent{roomTick(control)})
 	if !playerDead(t, victim) || !victim.RespawnPending() {
 		t.Fatalf("victim dead=%v respawnPending=%v after the arrow hit, want a dead player waiting to respawn", playerDead(t, victim), victim.RespawnPending())
 	}
 
 	room.Reset()
+	control.Reset()
 	if playerDead(t, victim) {
 		t.Fatal("victim still dead after Reset")
 	}
@@ -136,20 +144,17 @@ func TestGameRoomReset_PendingRespawn_Cleared(t *testing.T) {
 		t.Fatal("respawn still pending after Reset")
 	}
 
-	// Tick 20 ms at a time to 6 s, past the old 5 s deadline. The player falls to
-	// the floor and rests there; a second respawn would teleport them back up.
-	prevX, prevY := playerXY(t, victim)
+	// Tick 20 ms at a time to 6 s, past the old 5 s deadline.
 	for elapsed := testTickInterval; elapsed <= 6*time.Second; elapsed += testTickInterval {
 		clock.Advance(testTickInterval)
+		controlClock.Advance(testTickInterval)
 		room.Handle([]*game_objects.GameEvent{roomTick(room)})
-		if playerDead(t, victim) {
-			t.Fatalf("victim died at %v after Reset", elapsed)
+		control.Handle([]*game_objects.GameEvent{roomTick(control)})
+		for _, id := range []string{"killer", "victim"} {
+			if got, want := snapshotPlayer(t, room, id), snapshotPlayer(t, control, id); got != want {
+				t.Fatalf("%v after Reset: player %s = %+v, want %+v as in the room where nobody died", elapsed, id, got, want)
+			}
 		}
-		x, y := playerXY(t, victim)
-		if elapsed >= 4*time.Second && (math.Abs(x-prevX) > 5 || math.Abs(y-prevY) > 5) {
-			t.Fatalf("victim moved from (%v, %v) to (%v, %v) at %v after Reset, want them resting on the floor", prevX, prevY, x, y, elapsed)
-		}
-		prevX, prevY = x, y
 	}
 	if victim.RespawnPending() {
 		t.Error("respawn pending after ticking past the old deadline")
@@ -334,5 +339,96 @@ func TestGameRoom_DifferentSeeds_VarySpawn(t *testing.T) {
 	}
 	if differing == 0 {
 		t.Error("ten pairs of different seeds all spawned the first player at the same location")
+	}
+}
+
+func TestNewGameRoom_DefaultConstructors_UseWallClock(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name  string
+		build func() (*GameRoom, error)
+	}{
+		{name: "NewGameRoom", build: func() (*GameRoom, error) {
+			return NewGameRoom("id", "room", "PASSWORD", "ABCD", "meta/default.json")
+		}},
+		{name: "NewGameRoomWithTickConfig", build: func() (*GameRoom, error) {
+			return NewGameRoomWithTickConfig("id", "room", "PASSWORD", "ABCD", "meta/default.json", &TickConfig{TickMultiplier: 2})
+		}},
+		{name: "NewGameRoomWithTrainingConfig", build: func() (*GameRoom, error) {
+			return NewGameRoomWithTrainingConfig("id", "room", "PASSWORD", "ABCD", "meta/default.json", nil, &TrainingOptions{Enabled: true})
+		}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			room, err := tt.build()
+			if err != nil {
+				t.Fatalf("Failed to create room: %v", err)
+			}
+			if _, ok := room.Clock().(simclock.WallClock); !ok {
+				t.Errorf("room clock is %T, want simclock.WallClock", room.Clock())
+			}
+		})
+	}
+}
+
+func TestNewGameRoom_NilClock_ReturnsError(t *testing.T) {
+	t.Parallel()
+
+	if _, err := NewGameRoom("id", "room", "PASSWORD", "ABCD", "meta/default.json", WithClock(nil)); err == nil {
+		t.Error("NewGameRoom with a nil clock returned no error")
+	}
+}
+
+func TestGameRoomHandle_ManualClock_ShotArrowUsesRoomClock(t *testing.T) {
+	t.Parallel()
+
+	clock := simclock.NewManualClock()
+	room, err := NewGameRoom("room-id", "room", "PASSWORD", "ABCD", "meta/default.json", WithClock(clock))
+	if err != nil {
+		t.Fatalf("Failed to create room: %v", err)
+	}
+	room.AddPlayer("shooter", &ConnectedPlayer{ID: "shooter", Name: "shooter", Token: "shooter-token"})
+	shooter := roomPlayer(t, room, "shooter")
+	shooter.SetState(constants.StateX, 400.0)
+	shooter.SetState(constants.StateY, 200.0)
+
+	click := func(isDown bool) *game_objects.GameEvent {
+		return game_objects.NewGameEvent(room.ID, game_objects.EventPlayerClickInput, map[string]interface{}{
+			"playerId": "shooter", "isDown": isDown, "button": 0, "x": 600.0, "y": 200.0,
+		}, 1, nil)
+	}
+	room.Handle([]*game_objects.GameEvent{click(true)})
+	clock.Advance(time.Second)
+	room.Handle([]*game_objects.GameEvent{click(false)})
+
+	var arrow game_objects.GameObject
+	for _, obj := range room.ObjectManager.GetAllObjects() {
+		if obj.GetObjectType() == constants.ObjectTypeArrow {
+			arrow = obj
+		}
+	}
+	if arrow == nil {
+		t.Fatal("releasing the shot through room.Handle created no arrow")
+	}
+	arrowX := func() float64 {
+		x, _ := arrow.GetStateValue(constants.StateX)
+		return x.(float64)
+	}
+
+	// With the room clock still, a tick does not move the arrow (it caps dx at 600 px/s).
+	startX := arrowX()
+	room.Handle([]*game_objects.GameEvent{roomTick(room)})
+	if got := arrowX(); got != startX {
+		t.Fatalf("arrow moved from x=%v to x=%v on a tick with the room clock still", startX, got)
+	}
+
+	// After 20 ms of room clock, it moves 600 px/s * 0.02 s = 12 px.
+	clock.Advance(testTickInterval)
+	room.Handle([]*game_objects.GameEvent{roomTick(room)})
+	if moved := arrowX() - startX; math.Abs(moved-12) > 1e-9 {
+		t.Errorf("arrow moved %v px over 20 ms of room clock, want 12", moved)
 	}
 }
