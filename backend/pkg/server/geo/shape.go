@@ -168,12 +168,12 @@ func checkCircleCircleCollision(c1 *Circle, c2 *Circle) (bool, []*Point) {
 	r2 := c2.R
 
 	// https://math.stackexchange.com/a/1033561
-	d := math.Sqrt(math.Pow(x1-x2, 2) + math.Pow(y1-y2, 2))
+	d := math.Sqrt(sq(x1-x2) + sq(y1-y2))
 	if d > r1+r2 {
 		return false, nil
 	}
-	l := (math.Pow(r1, 2) - math.Pow(r2, 2) + math.Pow(d, 2)) / (2 * d)
-	h := math.Sqrt(math.Pow(r1, 2) - math.Pow(l, 2))
+	l := (sq(r1) - sq(r2) + sq(d)) / (2 * d)
+	h := math.Sqrt(sq(r1) - sq(l))
 
 	xIntersect1 := l/d*(x2-x1) + h/d*(y2-y1) + x1
 	yIntersect1 := l/d*(y2-y1) - h/d*(x2-x1) + y1
@@ -237,12 +237,12 @@ func checkLineCircleCollision(line *Line, circle *Circle) (bool, []*Point) {
 	// where x = ax + t*dx and y = ay + t*dy
 	aa := dx*dx + dy*dy
 	bb := 2 * (dx*(a.X-circle.C.X) + dy*(a.Y-circle.C.Y))
-	cc := math.Pow(a.X-circle.C.X, 2) + math.Pow(a.Y-circle.C.Y, 2) - circle.R*circle.R
+	cc := sq(a.X-circle.C.X) + sq(a.Y-circle.C.Y) - circle.R*circle.R
 
 	// Handle special case where line is a point
 	if math.Abs(aa) < 1e-10 {
 		// Check if the point is on the circle
-		dist := math.Sqrt(math.Pow(a.X-circle.C.X, 2) + math.Pow(a.Y-circle.C.Y, 2))
+		dist := math.Sqrt(sq(a.X-circle.C.X) + sq(a.Y-circle.C.Y))
 		if math.Abs(dist-circle.R) < 1e-10 {
 			return true, []*Point{{X: a.X, Y: a.Y}}
 		}
@@ -290,11 +290,11 @@ func checkLineCircleCollision(line *Line, circle *Circle) (bool, []*Point) {
 	// Handle case where line is tangent to circle at an endpoint
 	if len(points) == 0 {
 		// Check if either endpoint is on the circle
-		dist1 := math.Sqrt(math.Pow(a.X-circle.C.X, 2) + math.Pow(a.Y-circle.C.Y, 2))
+		dist1 := math.Sqrt(sq(a.X-circle.C.X) + sq(a.Y-circle.C.Y))
 		if math.Abs(dist1-circle.R) < 1e-10 {
 			points = append(points, &Point{X: a.X, Y: a.Y})
 		}
-		dist2 := math.Sqrt(math.Pow(b.X-circle.C.X, 2) + math.Pow(b.Y-circle.C.Y, 2))
+		dist2 := math.Sqrt(sq(b.X-circle.C.X) + sq(b.Y-circle.C.Y))
 		if math.Abs(dist2-circle.R) < 1e-10 {
 			points = append(points, &Point{X: b.X, Y: b.Y})
 		}
@@ -346,7 +346,7 @@ func checkCirclePolygonCollision(circle *Circle, polygon *Polygon) (bool, []*Poi
 
 	// Check if any polygon vertex is inside the circle
 	for _, vertex := range polygon.Points {
-		dist := math.Sqrt(math.Pow(vertex.X-circle.C.X, 2) + math.Pow(vertex.Y-circle.C.Y, 2))
+		dist := math.Sqrt(sq(vertex.X-circle.C.X) + sq(vertex.Y-circle.C.Y))
 		if dist <= circle.R+1e-10 {
 			collisionPoints = append(collisionPoints, vertex)
 		}
@@ -417,9 +417,9 @@ func deduplicatePoints(points []*Point) []*Point {
 func pointOnLineSegment(point *Point, line *Line) bool {
 	const epsilon = 1e-10
 	// Calculate the distance from the point to both endpoints of the line
-	d1 := math.Sqrt(math.Pow(point.X-line.A.X, 2) + math.Pow(point.Y-line.A.Y, 2))
-	d2 := math.Sqrt(math.Pow(point.X-line.B.X, 2) + math.Pow(point.Y-line.B.Y, 2))
-	lineLength := math.Sqrt(math.Pow(line.B.X-line.A.X, 2) + math.Pow(line.B.Y-line.A.Y, 2))
+	d1 := math.Sqrt(sq(point.X-line.A.X) + sq(point.Y-line.A.Y))
+	d2 := math.Sqrt(sq(point.X-line.B.X) + sq(point.Y-line.B.Y))
+	lineLength := math.Sqrt(sq(line.B.X-line.A.X) + sq(line.B.Y-line.A.Y))
 
 	// If the sum of distances from the point to both endpoints is approximately equal to the line length,
 	// then the point lies on the line segment
@@ -462,5 +462,10 @@ func (s *BaseShape) CollidesWith(other Shape) (bool, []*Point) {
 func (s *BaseShape) DistanceTo(other Shape) float64 {
 	center := s.GetCenter()
 	otherCenter := other.GetCenter()
-	return math.Sqrt(math.Pow(otherCenter.X-center.X, 2) + math.Pow(otherCenter.Y-center.Y, 2))
+	return math.Sqrt(sq(otherCenter.X-center.X) + sq(otherCenter.Y-center.Y))
+}
+
+// sq returns v squared.
+func sq(v float64) float64 {
+	return v * v
 }

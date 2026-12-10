@@ -6,6 +6,7 @@
 2. Python module imports should use the `bot` package name, e.g. `from bot.models import GameState`.
 3. Use Pydantic v2 patterns: `model_config = ConfigDict(...)`, `Field(alias="...")`, and `model_validate()`.
 4. When not using a `task`, always use `uv` to execute python operations, e.g. `uv run python`, `uv run pytest`, `uv add httpx`.
+5. Security lint is on: ruff runs the `S` (flake8-bandit) rules (see `pyproject.toml`). A suppression names one rule and gives a reason, e.g. `# noqa: S603  argv is fixed, no shell`.
 
 ## Task commands
 
@@ -41,6 +42,7 @@ Prefer using `task` commands for linting, typechecking, and testing (see `Taskfi
 4. Keep packages small and focused; avoid circular dependencies.
 5. Use interfaces for abstraction, define them where they are used (not where implemented).
 6. Prefer composition over inheritance; embed structs and interfaces appropriately.
+7. Security lint is on: golangci-lint v2 runs `gosec` (see `.golangci.yml`). A suppression names one rule and gives a reason, e.g. `//nolint:gosec // G404: gameplay randomness, not security-sensitive`.
 
 ## Task commands
 

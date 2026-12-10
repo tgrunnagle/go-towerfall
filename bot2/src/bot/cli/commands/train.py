@@ -67,7 +67,7 @@ def _spawn_background_training(run_id: str) -> int:
         creationflags = (
             subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
         )
-        process = subprocess.Popen(
+        process = subprocess.Popen(  # noqa: S603  argv is sys.executable plus our CLI args, no shell
             cmd,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
@@ -76,7 +76,7 @@ def _spawn_background_training(run_id: str) -> int:
         )
     else:
         # Unix: use start_new_session to detach
-        process = subprocess.Popen(
+        process = subprocess.Popen(  # noqa: S603  argv is sys.executable plus our CLI args, no shell
             cmd,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,

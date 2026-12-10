@@ -460,6 +460,26 @@ class TestTowerfallEnvStep:
             assert info["episode_step"] == 11
 
 
+class TestTowerfallEnvClientGuard:
+    """Tests that async helpers raise when no client is connected."""
+
+    async def test_wait_for_player_count_without_client_raises(self) -> None:
+        """_wait_for_player_count raises RuntimeError with no client."""
+        env = TowerfallEnv()
+        env._client = None
+
+        with pytest.raises(RuntimeError, match="not connected"):
+            await env._wait_for_player_count(expected_count=1)
+
+    async def test_async_step_without_client_raises(self) -> None:
+        """_async_step raises RuntimeError with no client."""
+        env = TowerfallEnv()
+        env._client = None
+
+        with pytest.raises(RuntimeError, match="not connected"):
+            await env._async_step(0)
+
+
 class TestTowerfallEnvReward:
     """Tests for reward calculation."""
 

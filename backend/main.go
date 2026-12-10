@@ -4,6 +4,7 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"time"
 
 	"go-ws-server/pkg/server"
 )
@@ -59,7 +60,24 @@ func main() {
 		srv.HandleGetRoomState(w, r)
 	})
 
-	if err := http.ListenAndServe(":4000", nil); err != nil {
+	if err := newHTTPServer(":4000", http.DefaultServeMux).ListenAndServe(); err != nil {
 		log.Fatal("ListenAndServe: ", err)
+	}
+}
+
+// readHeaderTimeout bounds how long a client may take to send its request headers.
+const readHeaderTimeout = 10 * time.Second
+
+// newHTTPServer returns the server main runs, listening on addr and serving h.
+//
+// Only ReadHeaderTimeout is set, so a client that sends its headers slowly cannot hold a
+// connection open. ReadTimeout, WriteTimeout and IdleTimeout stay at zero: with ReadTimeout
+// at zero net/http clears the read deadline once the headers are read, and the WebSocket
+// upgrade clears deadlines after the hijack, so long-lived /ws connections are not cut.
+func newHTTPServer(addr string, h http.Handler) *http.Server {
+	return &http.Server{
+		Addr:              addr,
+		Handler:           h,
+		ReadHeaderTimeout: readHeaderTimeout,
 	}
 }
