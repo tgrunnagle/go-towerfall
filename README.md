@@ -26,14 +26,28 @@ A Go-based WebSocket server with a React frontend designed for multiplayer onlin
 
 ### Using Docker Compose (Recommended)
 
-This will start both the backend server and frontend application:
+`task compose` starts the backend server and frontend application. By default each
+checkout (e.g. each git worktree) gets its own deployment, named after its directory
+and published on free host ports, so several can run side by side. The task prints
+the URLs when it finishes.
 
 ```bash
-docker compose up --build -d
+task compose                                   # parallel deployment on free ports
+task compose NAME=demo                         # choose the deployment name
+task compose BACKEND_PORT=4100 FRONTEND_PORT=4101  # pin the host ports
+task compose FIXED=true                        # the shared "fixed" slot on 4000/4001
+task compose:ls                                # list towerfall deployments on this machine
+task compose:down                              # tear down whatever this checkout deployed
+task compose:down NAME=demo                    # or tear down a specific deployment
 ```
 
-The backend server will be available at `ws://localhost:4000/ws`
-The frontend application will be available at `http://localhost:4001`
+Each checkout records its deployment in `.compose-deployment.env` (gitignored).
+Running `task compose` again replaces that deployment, and `task compose:down` removes it.
+`FIXED=true` always uses the project name `towerfall-fixed`, so only one checkout can hold
+4000/4001 at a time.
+
+With the fixed ports (or a plain `docker compose up --build -d`), the backend server is
+available at `ws://localhost:4000/ws` and the frontend at `http://localhost:4001`.
 
 ### Running Locally
 

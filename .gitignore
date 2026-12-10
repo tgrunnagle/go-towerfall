@@ -25,3 +25,6 @@ __pycache__/
 .coverage
 htmlcov/
 *.egg-info/
+
+# Local docker compose deployment record (task compose)
+.compose-deployment.env

@@ -1,11 +1,96 @@
 version: '3'
 
+vars:
+  # Records the docker compose deployment made from this checkout so that
+  # compose:down knows what to remove. Gitignored.
+  COMPOSE_STATE_FILE: '{{.ROOT_DIR | toSlash}}/.compose-deployment.env'
+
 tasks:
+  #
+  # docker compose (local deployment) tasks
+  #
   compose:
-    desc: Docker compose backend and frontend services
+    desc: >-
+      Deploy backend and frontend with docker compose. Default is a parallel-safe
+      deployment named after this checkout's directory on free ports (NAME=... to
+      rename, BACKEND_PORT=/FRONTEND_PORT= to pin ports). FIXED=true deploys on 4000/4001.
+      Replaces any deployment previously made from this checkout.
+    vars:
+      FIXED: '{{.FIXED | default "false"}}'
+      NAME: '{{.NAME | default (.ROOT_DIR | toSlash | base)}}'
+      PROJECT: '{{if eq .FIXED "true"}}towerfall-fixed{{else}}towerfall-{{regexReplaceAll "[^a-z0-9_-]+" (lower .NAME) "-"}}{{end}}'
+      BACKEND_PORT: '{{.BACKEND_PORT | default (eq .FIXED "true" | ternary "4000" "0")}}'
+      FRONTEND_PORT: '{{.FRONTEND_PORT | default (eq .FIXED "true" | ternary "4001" "0")}}'
+    silent: true
     cmds:
-      - docker compose down
-      - docker compose up --build -d
+      # Remove whatever this checkout deployed last (which may have had another name).
+      - task: compose:teardown
+        vars:
+          TARGET: ""
+      - |
+        set -e
+        # Record the deployment before starting it, so a failed start can still be torn down.
+        echo "DEPLOY_PROJECT={{.PROJECT}}" > "{{.COMPOSE_STATE_FILE}}"
+
+        BACKEND_HOST_PORT={{.BACKEND_PORT}} docker compose -p {{.PROJECT}} up --build -d game-server
+        be=$(docker compose -p {{.PROJECT}} port game-server 4000)
+        be=${be##*:}
+
+        # --no-deps leaves the running game-server untouched.
+        BACKEND_PUBLIC_PORT=$be FRONTEND_HOST_PORT={{.FRONTEND_PORT}} \
+          docker compose -p {{.PROJECT}} up --build -d --no-deps frontend
+        fe=$(docker compose -p {{.PROJECT}} port frontend 4001)
+        fe=${fe##*:}
+
+        printf 'DEPLOY_PROJECT=%s\nDEPLOY_BACKEND_PORT=%s\nDEPLOY_FRONTEND_PORT=%s\n' \
+          {{.PROJECT}} "$be" "$fe" > "{{.COMPOSE_STATE_FILE}}"
+        echo ""
+        echo "Deployed {{.PROJECT}}"
+        echo "  Frontend: http://localhost:$fe"
+        echo "  Backend:  http://localhost:$be  (ws://localhost:$be/ws)"
+
+  compose:down:
+    desc: >-
+      Tear down the docker compose deployment made from this checkout. Pass NAME=...
+      or FIXED=true to tear down a specific deployment instead.
+    cmds:
+      - task: compose:teardown
+        vars:
+          TARGET: '{{if eq (.FIXED | default "false") "true"}}towerfall-fixed{{else if .NAME}}towerfall-{{regexReplaceAll "[^a-z0-9_-]+" (lower .NAME) "-"}}{{end}}'
+
+  compose:teardown:
+    internal: true
+    silent: true
+    cmds:
+      - |
+        set -e
+        state="{{.COMPOSE_STATE_FILE}}"
+        recorded=""
+        if [ -f "$state" ]; then
+          . "$state"
+          recorded=$DEPLOY_PROJECT
+        fi
+        target="{{.TARGET}}"
+        if [ -z "$target" ]; then target=$recorded; fi
+        if [ -z "$target" ]; then
+          echo "No compose deployment recorded for this checkout."
+          exit 0
+        fi
+        echo "Tearing down $target"
+        docker compose -p "$target" down --remove-orphans
+        if [ "$target" = "$recorded" ]; then rm -f "$state"; fi
+
+  compose:ls:
+    desc: List all towerfall docker compose deployments on this machine
+    cmds:
+      - docker compose ls -a --filter name=towerfall
+      - cmd: |
+          if [ -f "{{.COMPOSE_STATE_FILE}}" ]; then
+            echo ""
+            echo "Recorded for this checkout:"
+            cat "{{.COMPOSE_STATE_FILE}}"
+          fi
+        silent: true
 
   #
   # bot2 (python) tasks
