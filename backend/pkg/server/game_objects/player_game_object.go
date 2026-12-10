@@ -375,10 +375,16 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 
 		// Handle collisions with solid objects
 		if isSolid, exists := obj.GetProperty(GameObjectPropertyIsSolid); exists && isSolid.(bool) {
-			// Adjust movement based on average angle of collision points
-			var avgAngle float64
+			// Adjust movement based on the mean direction from the player to the
+			// collision points. Sum unit vectors rather than averaging raw angles:
+			// a wall on the left yields angles just below +π and just above -π,
+			// whose arithmetic mean is ~0 (a "right" collision).
+			var sumX, sumY float64
 			for _, point := range collisionPoints {
-				avgAngle += math.Atan2(point.Y-nextY, point.X-nextX)
+				if d := math.Hypot(point.X-nextX, point.Y-nextY); d > 0 {
+					sumX += (point.X - nextX) / d
+					sumY += (point.Y - nextY) / d
+				}
 				raisedEvents = append(raisedEvents, NewGameEvent(
 					event.RoomID,
 					EventObjectCollision,
@@ -390,10 +396,12 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 					p,
 				))
 			}
-			avgAngle /= float64(len(collisionPoints))
-
-			// Normalize angle to be between -π and π
-			normalizedAngle := math.Mod(avgAngle+math.Pi, 2*math.Pi) - math.Pi
+			// In [-π, π]. With no direction (no collision points, or points that
+			// cancel out), NaN matches no axis below, so no response fires.
+			normalizedAngle := math.NaN()
+			if math.Hypot(sumX, sumY) > 1e-9 {
+				normalizedAngle = math.Atan2(sumY, sumX)
+			}
 
 			// Check for horizontal collisions (left/right)
 			// Right collision (angle close to 0)
@@ -405,7 +413,7 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 				}
 			}
 			// Left collision (angle close to π or -π)
-			if math.Abs(normalizedAngle-math.Pi) < constants.CollisionAngleThreshold {
+			if math.Pi-math.Abs(normalizedAngle) < constants.CollisionAngleThreshold {
 				if dx.(float64) < 0 { // Only stop if moving left
 					stateChanged = true
 					nextX = x.(float64)

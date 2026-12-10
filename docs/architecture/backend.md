@@ -288,7 +288,7 @@ Handler: [http_handlers.go](../../backend/pkg/server/http_handlers.go) (search f
 
 Supported shapes: Circle, Line, Polygon
 
-The player's collision response averages the angles of all its collision points with one object and stops movement on an axis only when that average lies near the axis, so a solid object must not have a concave corner: where a floor meets a wall, the two must be separate objects for both responses to fire.
+The player's collision response takes the mean direction from the player's center to all its collision points with one object (the sum of unit vectors, so contacts either side of ±180° average to a left-side hit rather than 0°) and stops movement on an axis only when that direction lies near the axis, so a solid object must not have a concave corner: where a floor meets a wall, the two must be separate objects for both responses to fire.
 
 ### Extrapolation
 

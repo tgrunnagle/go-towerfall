@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go-ws-server/pkg/server/constants"
+	"go-ws-server/pkg/server/geo"
 	"go-ws-server/pkg/server/simclock"
 )
 
@@ -142,5 +143,56 @@ func TestPlayerClick_ManualClockChargeOneSecond_HalfPower(t *testing.T) {
 	cappedDx, _ := arrow.GetStateValue(constants.StateDx)
 	if maxV := constants.MaxVelocityMetersPerSec * constants.PxPerMeter; cappedDx.(float64) != maxV {
 		t.Errorf("arrow dx after first tick = %v, want %v", cappedDx, maxV)
+	}
+}
+
+func rectPoints(x0, y0, x1, y1 float64) []*geo.Point {
+	return []*geo.Point{geo.NewPoint(x0, y0), geo.NewPoint(x1, y0), geo.NewPoint(x1, y1), geo.NewPoint(x0, y1)}
+}
+
+func TestPlayerTick_WalkIntoWall_StopsAtWall(t *testing.T) {
+	t.Parallel()
+
+	const playerY = 200.0
+	tests := []struct {
+		name   string
+		wall   []*geo.Point
+		startX float64
+		dx     float64
+	}{
+		{name: "right, tall wall", wall: rectPoints(500, 0, 520, 400), startX: 450, dx: 300},
+		{name: "left, tall wall", wall: rectPoints(280, 0, 300, 400), startX: 350, dx: -300},
+		{name: "right, wide merged wall", wall: rectPoints(500, 0, 580, 400), startX: 450, dx: 300},
+		{name: "left, wide merged wall", wall: rectPoints(220, 0, 300, 400), startX: 350, dx: -300},
+		{name: "left, block touching upper half", wall: rectPoints(280, 170, 300, 195), startX: 350, dx: -300},
+		{name: "left, block touching lower half", wall: rectPoints(280, 205, 300, 230), startX: 350, dx: -300},
+		{name: "right, block touching upper half", wall: rectPoints(500, 170, 520, 195), startX: 450, dx: 300},
+		{name: "right, block touching lower half", wall: rectPoints(500, 205, 520, 230), startX: 450, dx: 300},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			clock := simclock.NewManualClock()
+			player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, tt.startX, playerY)
+			wall := NewBlockGameObject("wall", tt.wall)
+			wallLeft, wallRight := tt.wall[0].X, tt.wall[1].X
+
+			for range 50 {
+				player.SetState(constants.StateDx, tt.dx)
+				player.SetState(constants.StateDy, 0.0)
+				clock.Advance(20 * time.Millisecond)
+				player.Handle(tickEvent(), []GameObject{player, wall})
+			}
+
+			gotX, _ := player.GetStateValue(constants.StateX)
+			x := gotX.(float64)
+			if tt.dx > 0 && x > wallLeft {
+				t.Errorf("player walked right into the wall: x=%v, wall starts at x=%v", x, wallLeft)
+			}
+			if tt.dx < 0 && x < wallRight {
+				t.Errorf("player walked left into the wall: x=%v, wall ends at x=%v", x, wallRight)
+			}
+		})
 	}
 }
