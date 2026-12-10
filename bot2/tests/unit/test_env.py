@@ -461,10 +461,7 @@ class TestTowerfallEnvStep:
 
 
 class TestTowerfallEnvClientGuard:
-    """Tests that async helpers raise when no client is connected.
-
-    These guards replace asserts, which ``python -O`` strips.
-    """
+    """Tests that async helpers raise when no client is connected."""
 
     async def test_wait_for_player_count_without_client_raises(self) -> None:
         """_wait_for_player_count raises RuntimeError with no client."""

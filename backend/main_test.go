@@ -41,6 +41,9 @@ func TestNewHTTPServer_ReadHeaderTimeout(t *testing.T) {
 	if srv.Addr != addr {
 		t.Errorf("Addr = %q, want %q", srv.Addr, addr)
 	}
+	if testing.Short() {
+		t.Skip("waits out the 10s header timeout on a live connection")
+	}
 
 	conn, err := net.Dial("tcp", addr)
 	if err != nil {
