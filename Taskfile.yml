@@ -56,6 +56,10 @@ tasks:
         # Record the deployment before starting it, so a failed start can still be torn down.
         echo "DEPLOY_PROJECT={{.PROJECT}}" > "{{.COMPOSE_STATE_FILE}}"
 
+        # Tag the game-server image with this deployment's name (docker-compose.yaml
+        # defaults to :ci), so another checkout's build never retags it.
+        export GAME_SERVER_IMAGE_TAG={{.PROJECT}}
+
         # Port 0 lets Docker pick a free host port. Docker picks again on every
         # restart, so once a port is known the container is recreated with it pinned.
         be_req={{.BACKEND_PORT | default (eq .FIXED "true" | ternary "4000" "0")}}

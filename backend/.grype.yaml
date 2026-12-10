@@ -1,0 +1,11 @@
+# Grype configuration for the game-server image scan in integration.yml.
+#
+# Accepted findings: one entry per vulnerability the gate should let through,
+# each with a comment giving the reason it is accepted. For example:
+#
+#   ignore:
+#     # <reason, e.g. the affected code path is not reachable in this image>
+#     - vulnerability: CVE-YYYY-NNNNN
+#       package:
+#         name: <package>
+ignore: []
