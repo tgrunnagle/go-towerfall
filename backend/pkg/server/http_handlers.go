@@ -1268,7 +1268,7 @@ func (s *Server) HandleAddBot(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	// Read response body (limit to 1MB to prevent memory exhaustion)
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -1440,7 +1440,7 @@ func (s *Server) HandleRemoveBot(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	// Read response body (limit to 1MB to prevent memory exhaustion)
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
