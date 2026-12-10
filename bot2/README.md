@@ -20,6 +20,17 @@ First, start the game server:
 task be:run
 ```
 
+`task be:run` listens on port 4000, which bot2 uses by default. If you deploy with
+`task compose` instead (see the root README), the backend gets a free port. Point bot2
+at the backend URL the task prints, or at `DEPLOY_BACKEND_PORT` in
+`.compose-deployment.env`:
+
+```bash
+export GAME_SERVER_HTTP_URL=http://localhost:<port>
+export GAME_SERVER_WS_URL=ws://localhost:<port>/ws
+export TOWERFALL_SERVER_URL=http://localhost:<port>   # read by the integration tests
+```
+
 Then start training using the CLI:
 
 ```bash

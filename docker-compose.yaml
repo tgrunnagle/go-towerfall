@@ -1,17 +1,29 @@
-version: '3'
-
 services:
   game-server:
     build:
       context: ./backend
     ports:
-      - "4000:4000"
+      # Host port 0 lets Docker pick a free port (used by parallel deployments).
+      - "${BACKEND_HOST_PORT:-4000}:4000"
     restart: always
 
   frontend:
     build:
       context: ./frontend
     ports:
-      - "4001:4001"
+      - "${FRONTEND_HOST_PORT:-4001}:4001"
     depends_on:
       - game-server
+    configs:
+      # Overrides the config.js baked into the image so the browser connects
+      # to this deployment's backend host port.
+      - source: frontend_config
+        target: /usr/share/nginx/html/config.js
+
+configs:
+  frontend_config:
+    content: |
+      window.APP_CONFIG = {
+        "BACKEND_WS_URL": "ws://localhost:${BACKEND_PUBLIC_PORT:-4000}",
+        "BACKEND_API_URL": "http://localhost:${BACKEND_PUBLIC_PORT:-4000}"
+      };

@@ -9,7 +9,7 @@
 
 # Environment settings
 num_envs: 4                           # Number of parallel environments
-game_server_url: "http://localhost:4000"  # Game server HTTP API URL
+# game_server_url: "http://localhost:4000"  # Game server HTTP API URL (default: GAME_SERVER_HTTP_URL env var, else http://localhost:4000)
 
 # Game instance configuration
 game_config:

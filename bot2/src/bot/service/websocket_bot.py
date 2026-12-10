@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from bot.client import ClientMode, GameClient
+from bot.client.game_client import DEFAULT_HTTP_URL, DEFAULT_WS_URL
 from bot.models import GameState
 
 
@@ -50,8 +51,8 @@ class WebSocketBotClientConfig:
         timeout: Connection timeout in seconds.
     """
 
-    http_url: str = "http://localhost:4000"
-    ws_url: str = "ws://localhost:4000/ws"
+    http_url: str = DEFAULT_HTTP_URL
+    ws_url: str = DEFAULT_WS_URL
     player_name: str = "Bot"
     timeout: float = 30.0
 

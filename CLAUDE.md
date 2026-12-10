@@ -71,6 +71,38 @@ Prefer using `task` commands for building, testing, and validation (see `Taskfil
 
 ---
 
+## Local resources and deployment
+
+Several coding agents (git worktrees, other Claude sessions) often run on this machine at once and share its Docker daemon, ports, kind clusters, and temp space.
+
+### Avoid conflicting with other agents
+
+Don't create resources that another agent could also claim. That includes a fixed host port, a fixed container, compose project, network, volume, or image tag, or a fixed kind cluster name.
+
+- Prefer resources named after this checkout and host ports picked dynamically (port 0, or let Docker choose), and read the actual port back rather than assuming it.
+- If a fixed name or port is unavoidable, check that it is free first, and ask the user before taking one another agent may be using.
+- If a port or name is already taken, don't stop, remove, or replace the resource holding it unless this session created it. Report what holds it and ask the user.
+- Clean up what you start (containers, servers, background processes) when you are done, and only what you started.
+
+### Docker compose
+
+Always deploy with a dynamic name and ports:
+
+- Use `task compose` (or `task compose DEPLOY_NAME=<name>`). It names the deployment `towerfall-<checkout dir>-<path hash>` (or `towerfall-<name>`), lets Docker pick free host ports, and prints the frontend and backend URLs. Read the ports from that output or from `.compose-deployment.env`; don't assume 4000/4001.
+- Don't use `task compose FIXED=true` (ports 4000/4001), bare `docker compose up`, or `task be:run` (which also binds 4000) unless the user asks for the fixed ports. Only one checkout can hold them, and taking them can collide with or replace another session's deployment.
+- Point clients at the dynamic backend port: bot2 integration tests read `TOWERFALL_SERVER_URL=http://localhost:<port>`; the bot service and game clients read `GAME_SERVER_HTTP_URL=http://localhost:<port>` and `GAME_SERVER_WS_URL=ws://localhost:<port>/ws`.
+- Tear down with `task compose:down`, which removes whatever this checkout last deployed. Use `task compose:ls` to see all deployments, and don't tear down ones this checkout didn't create.
+
+### Kubernetes (kind)
+
+The `k8s:*` tasks follow the same rule. By default they use a kind cluster named after this checkout (`towerfall-<dir>-<path hash>`, or `towerfall-<name>` with `DEPLOY_NAME=...`), tag images with the cluster name, pass `--context` instead of switching kubectl's current context, and skip the Cloudflare tunnel.
+
+- Use `task k8s:cluster-setup`, reach the game with `task k8s:port-forward` (it prints a free local port), and tear down with `task k8s:cluster-destroy`. Later tasks target the cluster recorded in `.k8s-deployment.env`.
+- Don't use `FIXED=true` (the shared `towerfall` cluster, `:latest` images, and a context switch) or `TUNNEL=true` unless the user asks. Two clusters on the same tunnel would split its public traffic.
+- Pass `--context kind-<cluster>` to any `kubectl` command you run by hand. Don't run `kubectl config use-context`.
+
+---
+
 ## CI
 
 GitHub Actions runs three workflows from `.github/workflows/`, each through the same `task` commands listed above:

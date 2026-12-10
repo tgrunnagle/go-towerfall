@@ -6,8 +6,8 @@ metadata:
 data:
   config.js: |
     window.APP_CONFIG = {
-      "BACKEND_WS_URL": "wss://${API_DOMAIN}",
-      "BACKEND_API_URL": "https://${API_DOMAIN}"
+      "BACKEND_WS_URL": ${BACKEND_WS_URL_JS},
+      "BACKEND_API_URL": ${BACKEND_API_URL_JS}
     };
   nginx.conf: |
     server {
@@ -23,11 +23,17 @@ data:
             add_header Content-Type text/plain;
         }
 
-        # Serve config.js from ConfigMap
-        location /config.js {
+        # Serve config.js from ConfigMap. Exact match ("=") so it takes precedence
+        # over the static-asset regex location below; uncached so changes apply.
+        location = /config.js {
             alias /etc/nginx/conf.d/config.js;
-            add_header Content-Type application/javascript;
+            default_type application/javascript;
+            add_header Cache-Control "no-store";
         }
+
+        # Same-origin backend access (/api/ and /ws proxied to backend-service),
+        # rendered only without the tunnel, e.g. for kubectl port-forward.
+        ${BACKEND_PROXY_LOCATIONS}
 
         # SPA routing - serve index.html for all routes
         location / {

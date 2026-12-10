@@ -17,7 +17,7 @@ spec:
     spec:
       containers:
         - name: backend
-          image: ${IMAGE_REGISTRY}/backend:latest
+          image: ${IMAGE_REGISTRY}/backend:${IMAGE_TAG}
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 4000
