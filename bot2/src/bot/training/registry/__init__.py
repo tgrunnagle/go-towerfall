@@ -33,9 +33,14 @@ Usage:
 
     # Retrieve a model
     network, metadata = registry.get_model(model_id)
+
+    # Stable-Baselines3 models are stored in their own format
+    sb3_id = registry.register_sb3_model(model=ppo, generation=1, ...)
+    ppo, metadata = registry.get_sb3_model(sb3_id, env=vec_env)
 """
 
 from bot.training.registry.model_metadata import (
+    ModelFormat,
     ModelMetadata,
     NetworkArchitecture,
     TrainingMetrics,
@@ -52,6 +57,7 @@ __all__ = [
     "ModelRegistry",
     "TrainingMetrics",
     "ModelMetadata",
+    "ModelFormat",
     "NetworkArchitecture",
     # Storage
     "StorageBackend",

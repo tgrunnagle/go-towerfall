@@ -196,9 +196,17 @@ tasks:
 
   bot2:test:unit:
     dir: bot2
-    desc: Run bot2 unit tests only (no server required)
+    desc: Run bot2 unit tests only (excluding slow tests, no server required)
     cmds:
-      - uv run pytest tests/unit/ -v
+      - uv run pytest tests/unit/ -v -m "not slow"
+    deps:
+      - bot2:install
+
+  bot2:test:unit:slow:
+    dir: bot2
+    desc: Run only the slow bot2 unit tests (SB3 learning tests, not run in CI)
+    cmds:
+      - uv run pytest tests/unit/ -v -m "slow"
     deps:
       - bot2:install
 

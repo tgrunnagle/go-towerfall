@@ -5,8 +5,22 @@ and metadata in the model registry system.
 """
 
 from datetime import datetime
+from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
+
+
+class ModelFormat(StrEnum):
+    """How a registry entry's weights are stored.
+
+    Attributes:
+        NATIVE: An `ActorCriticNetwork` checkpoint written by
+            `bot.agent.serialization.save_model`
+        SB3: The archive written by Stable-Baselines3's `PPO.save`
+    """
+
+    NATIVE = "native"
+    SB3 = "sb3"
 
 
 class TrainingMetrics(BaseModel):
@@ -50,16 +64,21 @@ class NetworkArchitecture(BaseModel):
 
     Attributes:
         observation_size: Dimension of the observation vector
-        action_size: Number of discrete actions
-        hidden_size: Size of shared feature extractor layers
-        actor_hidden: Size of actor head hidden layer
-        critic_hidden: Size of critic head hidden layer
+        action_size: Total number of action logits: the number of discrete
+            actions for a native model, the sum of `action_dims` for an SB3 model
+        action_dims: Choices per action component (SB3 models only)
+        hidden_size: Size of shared feature extractor layers (native models)
+        actor_hidden: Size of actor head hidden layer (native models)
+        critic_hidden: Size of critic head hidden layer (native models)
     """
 
     model_config = ConfigDict(frozen=True)
 
     observation_size: int = Field(gt=0, description="Observation vector dimension")
-    action_size: int = Field(gt=0, description="Number of discrete actions")
+    action_size: int = Field(gt=0, description="Total number of action logits")
+    action_dims: list[int] | None = Field(
+        default=None, description="Choices per action component (SB3 models only)"
+    )
     hidden_size: int = Field(gt=0, default=256, description="Shared hidden layer size")
     actor_hidden: int = Field(gt=0, default=128, description="Actor hidden layer size")
     critic_hidden: int = Field(
@@ -83,6 +102,8 @@ class ModelMetadata(BaseModel):
         hyperparameters: PPO hyperparameters used during training
         architecture: Neural network architecture parameters
         checkpoint_path: Relative path to the serialized model file
+        format: How the weights at checkpoint_path are stored; entries
+            written before this field existed parse as native
         notes: Optional human-readable notes about this model
     """
 
@@ -105,4 +126,7 @@ class ModelMetadata(BaseModel):
     )
     architecture: NetworkArchitecture = Field(description="Neural network architecture")
     checkpoint_path: str = Field(description="Relative path to serialized model file")
+    format: ModelFormat = Field(
+        default=ModelFormat.NATIVE, description="How the model weights are stored"
+    )
     notes: str | None = Field(default=None, description="Optional notes about model")

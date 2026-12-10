@@ -6,13 +6,15 @@ with associated metadata as part of the successive training pipeline.
 
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
+import numpy as np
 import torch
 
 from bot.agent.network import ActorCriticNetwork
 from bot.agent.serialization import load_model, save_model
 from bot.training.registry.model_metadata import (
+    ModelFormat,
     ModelMetadata,
     NetworkArchitecture,
     TrainingMetrics,
@@ -20,6 +22,10 @@ from bot.training.registry.model_metadata import (
 from bot.training.registry.storage_backend import StorageBackend
 
 if TYPE_CHECKING:
+    from gymnasium import spaces
+    from stable_baselines3 import PPO
+    from stable_baselines3.common.type_aliases import GymEnv
+
     from bot.agent.serialization import ModelCheckpoint
 
 
@@ -29,6 +35,45 @@ class ModelNotFoundError(Exception):
 
 class ModelAlreadyExistsError(Exception):
     """Raised when attempting to register a model with an existing ID."""
+
+
+def _sb3_action_dims(action_space: "spaces.Space") -> list[int]:
+    """Read the choices per action component from an SB3 model's action space.
+
+    Raises:
+        ValueError: If the space is neither MultiDiscrete nor Discrete
+    """
+    from gymnasium import spaces
+
+    if isinstance(action_space, spaces.MultiDiscrete):
+        if action_space.nvec.ndim != 1:
+            raise ValueError(
+                "SB3 models with a multi-dimensional MultiDiscrete action space "
+                f"are not supported (nvec shape {action_space.nvec.shape})"
+            )
+        return [int(n) for n in action_space.nvec]
+    if isinstance(action_space, spaces.Discrete):
+        return [int(cast(np.integer, action_space.n))]
+    raise ValueError(
+        "SB3 models must have a MultiDiscrete or Discrete action space, "
+        f"got {type(action_space).__name__}"
+    )
+
+
+def _sb3_observation_size(observation_space: "spaces.Space") -> int:
+    """Read the flat observation size from an SB3 model's observation space.
+
+    Raises:
+        ValueError: If the space is not a Box
+    """
+    from gymnasium import spaces
+
+    if not isinstance(observation_space, spaces.Box):
+        raise ValueError(
+            "SB3 models must have a Box observation space, "
+            f"got {type(observation_space).__name__}"
+        )
+    return int(np.prod(observation_space.shape))
 
 
 class ModelRegistry:
@@ -55,6 +100,10 @@ class ModelRegistry:
 
         # Retrieve a model
         network, metadata = registry.get_model(model_id)
+
+        # Register and retrieve a Stable-Baselines3 PPO model
+        sb3_id = registry.register_sb3_model(model=ppo, generation=1, ...)
+        ppo, metadata = registry.get_sb3_model(sb3_id, env=vec_env)
 
         # Get the best model for comparison
         best_network, best_meta = registry.get_best_model()
@@ -87,6 +136,26 @@ class ModelRegistry:
         """
         return self.MODEL_ID_FORMAT.format(generation=generation)
 
+    def _load_metadata_as(self, model_id: str, expected: ModelFormat) -> ModelMetadata:
+        """Load metadata, requiring the entry to be stored in a given format.
+
+        Raises:
+            ModelNotFoundError: If model is not found
+            ValueError: If the entry is stored in another format
+        """
+        metadata = self._backend.load_metadata(model_id)
+        if metadata is None:
+            raise ModelNotFoundError(f"Model '{model_id}' not found in registry")
+        if metadata.format != expected:
+            loader = (
+                "get_sb3_model" if metadata.format == ModelFormat.SB3 else "get_model"
+            )
+            raise ValueError(
+                f"Model '{model_id}' has format '{metadata.format}', "
+                f"not '{expected}'; load it with {loader}()"
+            )
+        return metadata
+
     def register_model(
         self,
         model: ActorCriticNetwork,
@@ -103,6 +172,8 @@ class ModelRegistry:
 
         Saves the model weights to disk and stores associated metadata
         in the registry index.
+
+        Use `register_sb3_model` for a Stable-Baselines3 model.
 
         Args:
             model: Trained ActorCriticNetwork to register
@@ -192,34 +263,187 @@ class ModelRegistry:
 
         Raises:
             ModelNotFoundError: If model is not found
+            ValueError: If the model is not a native model
         """
-        metadata = self._backend.load_metadata(model_id)
-        if metadata is None:
-            raise ModelNotFoundError(f"Model '{model_id}' not found in registry")
+        metadata = self._load_metadata_as(model_id, ModelFormat.NATIVE)
 
         checkpoint_path = self._backend.get_checkpoint_path(model_id)
         network, _ = load_model(checkpoint_path, device=device)
 
         return network, metadata
 
+    def register_sb3_model(
+        self,
+        model: "PPO",
+        generation: int,
+        opponent_model_id: str | None,
+        training_metrics: TrainingMetrics,
+        hyperparameters: dict,
+        training_duration_seconds: float,
+        notes: str | None = None,
+    ) -> str:
+        """Register a Stable-Baselines3 PPO model in the registry.
+
+        Writes the `PPO.save` archive under the model's directory and records
+        `format: sb3`, the observation size and the action dims read from the
+        model's spaces. Generation numbering, model IDs and the already-exists
+        error are shared with native models.
+
+        Args:
+            model: Trained SB3 PPO model to register
+            generation: Generation number (0 for first model)
+            opponent_model_id: ID of model trained against (None for gen 0)
+            training_metrics: Performance metrics from training
+            hyperparameters: Hyperparameters used during training
+            training_duration_seconds: Total training time in seconds
+            notes: Optional human-readable notes
+
+        Returns:
+            The assigned model_id
+
+        Raises:
+            ModelAlreadyExistsError: If model for this generation already exists
+            ValueError: If the model's action space is not MultiDiscrete or
+                Discrete, or its observation space is not a Box
+        """
+        model_id = self._generate_model_id(generation)
+
+        if self._backend.model_exists(model_id):
+            raise ModelAlreadyExistsError(
+                f"Model with ID '{model_id}' already exists in registry"
+            )
+
+        action_dims = _sb3_action_dims(model.action_space)
+        architecture = NetworkArchitecture(
+            observation_size=_sb3_observation_size(model.observation_space),
+            action_size=sum(action_dims),
+            action_dims=action_dims,
+        )
+
+        metadata = ModelMetadata(
+            model_id=model_id,
+            generation=generation,
+            created_at=datetime.now(timezone.utc),
+            training_duration_seconds=training_duration_seconds,
+            opponent_model_id=opponent_model_id,
+            training_metrics=training_metrics,
+            hyperparameters=hyperparameters,
+            architecture=architecture,
+            checkpoint_path=(
+                f"{StorageBackend.MODELS_DIR}/{model_id}/"
+                f"{StorageBackend.SB3_MODEL_FILENAME}"
+            ),
+            notes=notes,
+            format=ModelFormat.SB3,
+        )
+
+        # Metadata is validated above, before anything is written. If writing
+        # the archive or the metadata fails, remove the model directory so a
+        # half-written entry does not hold the generation's ID.
+        checkpoint_path = self._backend.get_sb3_checkpoint_path(model_id)
+        checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            model.save(checkpoint_path)
+            self._backend.save_metadata(metadata)
+        except BaseException:
+            self._backend.delete_model(model_id)
+            raise
+
+        return model_id
+
+    def get_sb3_model(
+        self,
+        model_id: str,
+        env: "GymEnv | None" = None,
+        device: torch.device | str = "auto",
+    ) -> tuple["PPO", ModelMetadata]:
+        """Load a Stable-Baselines3 PPO model and its metadata by ID.
+
+        Args:
+            model_id: Unique model identifier
+            env: Optional environment (a VecEnv or a gymnasium env) to attach,
+                so the loaded model can continue training with `learn()`
+            device: Device to load the model onto ("auto" picks CUDA if present)
+
+        Returns:
+            Tuple of (PPO, ModelMetadata)
+
+        Raises:
+            ModelNotFoundError: If model is not found
+            ValueError: If the model is not an SB3 model
+        """
+        from stable_baselines3 import PPO
+
+        metadata = self._load_metadata_as(model_id, ModelFormat.SB3)
+
+        checkpoint_path = self._backend.get_sb3_checkpoint_path(model_id)
+        model = PPO.load(checkpoint_path, env=env, device=device)
+
+        return model, metadata
+
+    def _list_metadata(self, model_format: ModelFormat | None) -> list[ModelMetadata]:
+        """List index metadata, optionally only entries of one format."""
+        all_metadata = self._backend.list_all_metadata()
+        if model_format is None:
+            return all_metadata
+        return [m for m in all_metadata if m.format == model_format]
+
+    def get_latest_metadata(
+        self, model_format: ModelFormat | None = None
+    ) -> ModelMetadata | None:
+        """Get the metadata of the most recently registered model.
+
+        Reads only the index; no weights are loaded.
+
+        Args:
+            model_format: Only consider entries of this format (all if None)
+
+        Returns:
+            ModelMetadata of the entry with the latest created_at, or None if
+            there is no matching entry
+        """
+        candidates = self._list_metadata(model_format)
+        if not candidates:
+            return None
+        return max(candidates, key=lambda m: m.created_at)
+
+    def get_best_metadata(
+        self, model_format: ModelFormat | None = None
+    ) -> ModelMetadata | None:
+        """Get the metadata of the model with the highest kills/deaths ratio.
+
+        Reads only the index; no weights are loaded.
+
+        Args:
+            model_format: Only consider entries of this format (all if None)
+
+        Returns:
+            ModelMetadata of the entry with the highest K/D ratio, or None if
+            there is no matching entry
+        """
+        candidates = self._list_metadata(model_format)
+        if not candidates:
+            return None
+        return max(candidates, key=lambda m: m.training_metrics.kills_deaths_ratio)
+
     def get_latest_model(
         self,
         device: torch.device | str = "cpu",
     ) -> tuple[ActorCriticNetwork, ModelMetadata] | None:
-        """Get the most recently registered model.
+        """Get the most recently registered native model.
+
+        SB3 entries are skipped; use `get_latest_metadata` to see every format.
 
         Args:
             device: Device to load the model onto
 
         Returns:
-            Tuple of (ActorCriticNetwork, ModelMetadata) or None if empty
+            Tuple of (ActorCriticNetwork, ModelMetadata) or None if the
+            registry holds no native model
         """
-        all_metadata = self._backend.list_all_metadata()
-        if not all_metadata:
+        latest = self.get_latest_metadata(ModelFormat.NATIVE)
+        if latest is None:
             return None
-
-        # Sort by created_at and get the latest
-        latest = max(all_metadata, key=lambda m: m.created_at)
         return self.get_model(latest.model_id, device=device)
 
     def get_model_by_generation(
@@ -227,7 +451,7 @@ class ModelRegistry:
         generation: int,
         device: torch.device | str = "cpu",
     ) -> tuple[ActorCriticNetwork, ModelMetadata] | None:
-        """Get model for a specific generation.
+        """Get the native model for a specific generation.
 
         Args:
             generation: Generation number to retrieve
@@ -235,6 +459,10 @@ class ModelRegistry:
 
         Returns:
             Tuple of (ActorCriticNetwork, ModelMetadata) or None if not found
+
+        Raises:
+            ValueError: If the generation holds an SB3 model; it is not
+                silently skipped, since the caller asked for that generation
         """
         model_id = self._generate_model_id(generation)
         try:
@@ -256,25 +484,22 @@ class ModelRegistry:
         self,
         device: torch.device | str = "cpu",
     ) -> tuple[ActorCriticNetwork, ModelMetadata] | None:
-        """Get the model with the highest kills/deaths ratio.
+        """Get the native model with the highest kills/deaths ratio.
 
         This is the primary comparison metric for the successive
-        training pipeline.
+        training pipeline. SB3 entries are skipped; use `get_best_metadata`
+        to see every format.
 
         Args:
             device: Device to load the model onto
 
         Returns:
-            Tuple of (ActorCriticNetwork, ModelMetadata) or None if empty
+            Tuple of (ActorCriticNetwork, ModelMetadata) or None if the
+            registry holds no native model
         """
-        all_metadata = self._backend.list_all_metadata()
-        if not all_metadata:
+        best = self.get_best_metadata(ModelFormat.NATIVE)
+        if best is None:
             return None
-
-        best = max(
-            all_metadata,
-            key=lambda m: m.training_metrics.kills_deaths_ratio,
-        )
         return self.get_model(best.model_id, device=device)
 
     def is_better_than(self, model_id_a: str, model_id_b: str) -> bool:
@@ -343,10 +568,9 @@ class ModelRegistry:
 
         Raises:
             ModelNotFoundError: If model is not found
+            ValueError: If the model is not a native model
         """
-        metadata = self._backend.load_metadata(model_id)
-        if metadata is None:
-            raise ModelNotFoundError(f"Model '{model_id}' not found in registry")
+        self._load_metadata_as(model_id, ModelFormat.NATIVE)
 
         checkpoint_path = self._backend.get_checkpoint_path(model_id)
         _, checkpoint = load_model(checkpoint_path, device=device)

@@ -71,6 +71,8 @@ PPO implementation with actor-critic architecture.
 
 #### PPO Trainer (`agent/ppo_trainer.py`)
 
+> **Being replaced by Stable-Baselines3.** SB3's `PPO` (with `MlpPolicy`) is the replacement learner: it supports `MultiDiscrete` action spaces and bootstraps time-limited episodes. Two slow-marked tests in [test_sb3_learning.py](../../bot2/tests/unit/test_sb3_learning.py) fail unless it learns (`task bot2:test:unit:slow`). The stepped environment issue (#124) switches the orchestrator to SB3 and removes this trainer, the experience buffer, the network and its serialization. Until then, results from this trainer should not be trusted: `compute_advantages` masks step `t` with `dones[t + 1]` while the trainer stores `dones[t]` as the result of step `t`, and truncation is treated as termination.
+
 | Reference | Description |
 |-----------|-------------|
 | [ppo_trainer.py:52-93](../../bot2/src/bot/agent/ppo_trainer.py#L52-L93) | `PPOConfig` dataclass - Hyperparameters |
@@ -273,13 +275,27 @@ High-level training coordination and multi-generation self-play.
 
 | Reference | Description |
 |-----------|-------------|
-| [model_registry.py:34-250](../../bot2/src/bot/training/registry/model_registry.py#L34-L250) | `ModelRegistry` - Versioned model storage |
-| [model_metadata.py](../../bot2/src/bot/training/registry/model_metadata.py) | `ModelMetadata`, `NetworkArchitecture`, `TrainingMetrics` |
+| [model_registry.py:79-598](../../bot2/src/bot/training/registry/model_registry.py#L79-L598) | `ModelRegistry` - Versioned model storage |
+| [model_metadata.py](../../bot2/src/bot/training/registry/model_metadata.py) | `ModelMetadata`, `ModelFormat`, `NetworkArchitecture`, `TrainingMetrics` |
 | [storage_backend.py](../../bot2/src/bot/training/registry/storage_backend.py) | `StorageBackend` - File-based persistence |
 
-**Key methods:** `register_model()`, `get_model()`, `get_best_model()`, `list_models()`, `get_generation()`
+**Key methods:** `register_model()`, `get_model()`, `register_sb3_model()`, `get_sb3_model()`, `get_best_model()`, `get_best_metadata()`, `get_latest_metadata()`, `list_models()`, `get_next_generation()`
 
 **Model ID format:** `ppo_gen_XXX`
+
+**Model formats.** Each entry's `ModelMetadata.format` says how its weights are stored:
+
+- **Native model** (`format: native`): the weights are an `ActorCriticNetwork` checkpoint written by [serialization.py](../../bot2/src/bot/agent/serialization.py), stored as `models/<id>/model.pt`. Every entry written before the field existed has no `format` and parses as native.
+- **SB3 model** (`format: sb3`): the weights are the archive written by Stable-Baselines3's `PPO.save`, stored as `models/<id>/model.zip`.
+
+| Format | Register with | Load with | Returns |
+|--------|---------------|-----------|---------|
+| `native` | `register_model(model: ActorCriticNetwork, ...)` | `get_model(model_id)` | `(ActorCriticNetwork, ModelMetadata)` |
+| `sb3` | `register_sb3_model(model: PPO, ...)` | `get_sb3_model(model_id, env=None)` | `(PPO, ModelMetadata)` |
+
+Loading an entry with the other format's loader raises a `ValueError` naming the model ID and its format; nothing is converted. `get_latest_model()` and `get_best_model()` choose among native entries only and return `None` when there is none; `get_latest_metadata()` and `get_best_metadata()` apply the same rules to every format (or to one, given `model_format`) without loading weights, and `bot model list --latest/--best` uses them. `get_model_by_generation()` returns `None` for an empty generation and raises the format `ValueError` when the generation holds an SB3 model. Pass a vector env (or a gymnasium env) to `get_sb3_model` to continue training the loaded model. Both formats share generation numbering, model IDs and `ModelAlreadyExistsError`.
+
+`NetworkArchitecture.action_dims` (optional, SB3 entries only) lists the choices per action component, read from the model's `MultiDiscrete` (or `Discrete`) action space. `action_size` is always the total number of logits: the sum of `action_dims` for an SB3 model. For an SB3 model `observation_size` is read from its observation space, and `hidden_size`, `actor_hidden` and `critic_hidden` keep their defaults and do not describe its network.
 
 #### Metrics Logging (`training/metrics/`)
 
@@ -427,6 +443,7 @@ Gen N: Train against Gen-(N-1) model
 
 - **torch**: Neural networks, GPU training
 - **gymnasium**: RL environment interface
+- **stable-baselines3**: PPO learner replacing the in-repo trainer (installed without the Atari/OpenCV extras)
 - **httpx**: Async HTTP client
 - **pydantic**: Data validation
 - **typer/rich**: CLI framework
