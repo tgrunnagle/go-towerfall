@@ -1,0 +1,43 @@
+name: Image scan
+
+# Weekly vulnerability report for the backend and frontend images. Findings go
+# to Security -> Code scanning and never fail the run; only a build, scan, or
+# upload error does.
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        component: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t go-towerfall/${{ matrix.component }}:scan ./${{ matrix.component }}
+
+      - name: Scan image
+        id: scan
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: go-towerfall/${{ matrix.component }}:scan
+          fail-build: false
+          output-format: sarif
+
+      - name: Upload results to code scanning
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: ${{ steps.scan.outputs.sarif }}
+          category: grype-${{ matrix.component }}
