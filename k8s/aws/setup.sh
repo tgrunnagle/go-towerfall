@@ -326,6 +326,28 @@ if [ -n "$BUDGET_EMAIL" ]; then
   if aws budgets describe-budget --account-id "$ACCOUNT_ID" --budget-name "$BUDGET_NAME" >/dev/null 2>&1; then
     aws budgets update-budget --account-id "$ACCOUNT_ID" --new-budget "$budget"
     say_exists "budget $BUDGET_NAME (limit set to $BUDGET_USD USD)"
+    # Point both alerts at BUDGET_EMAIL, replacing any other address.
+    for notification in \
+      NotificationType=ACTUAL,ComparisonOperator=GREATER_THAN,Threshold=80,ThresholdType=PERCENTAGE \
+      NotificationType=FORECASTED,ComparisonOperator=GREATER_THAN,Threshold=100,ThresholdType=PERCENTAGE; do
+      has_email=""
+      for address in $(aws_text budgets describe-subscribers-for-notification --account-id "$ACCOUNT_ID" \
+        --budget-name "$BUDGET_NAME" --notification "$notification" \
+        --query "Subscribers[?SubscriptionType=='EMAIL'].Address"); do
+        if [ "$address" = "$BUDGET_EMAIL" ]; then
+          has_email=1
+        else
+          aws budgets delete-subscriber --account-id "$ACCOUNT_ID" --budget-name "$BUDGET_NAME" \
+            --notification "$notification" --subscriber "SubscriptionType=EMAIL,Address=$address"
+          echo "  removed  budget alert to $address (${notification%%,*})"
+        fi
+      done
+      if [ -z "$has_email" ]; then
+        aws budgets create-subscriber --account-id "$ACCOUNT_ID" --budget-name "$BUDGET_NAME" \
+          --notification "$notification" --subscriber "SubscriptionType=EMAIL,Address=$BUDGET_EMAIL"
+        say_created "budget alert to $BUDGET_EMAIL (${notification%%,*})"
+      fi
+    done
   else
     subscriber='[{"SubscriptionType":"EMAIL","Address":"'"$BUDGET_EMAIL"'"}]'
     aws budgets create-budget --account-id "$ACCOUNT_ID" --budget "$budget" \

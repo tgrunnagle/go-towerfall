@@ -5,6 +5,10 @@
 # Every step tolerates a resource that is already gone, so destroy works on a
 # half-created stack and can be run again.
 set -e
+if ! gh auth status >/dev/null 2>&1; then
+  echo "The GitHub CLI is not logged in. Run 'gh auth login' first; destroy deletes the '$GH_ENVIRONMENT' environment on $GH_REPO." >&2
+  exit 1
+fi
 aws_init
 
 # ids_of DESCRIBE_COMMAND QUERY: IDs of one EC2 resource type with the stack tag.
@@ -42,7 +46,15 @@ if aws ssm get-parameter --name "$KUBECONFIG_PARAM" >/dev/null 2>&1; then param=
 budget=""
 if aws budgets describe-budget --account-id "$ACCOUNT_ID" --budget-name "$BUDGET_NAME" >/dev/null 2>&1; then budget=$BUDGET_NAME; fi
 gh_env=""
-if gh api "repos/$GH_REPO/environments/$GH_ENVIRONMENT" >/dev/null 2>&1; then gh_env=$GH_ENVIRONMENT; fi
+# Only "not found" means there is no environment; any other failure stops destroy.
+if gh_out=$(gh api "repos/$GH_REPO/environments/$GH_ENVIRONMENT" 2>&1); then
+  gh_env=$GH_ENVIRONMENT
+else
+  case "$gh_out" in
+    *"HTTP 404"*) ;;
+    *) echo "Could not check the '$GH_ENVIRONMENT' environment on $GH_REPO: $gh_out" >&2; exit 1 ;;
+  esac
+fi
 
 # has_words TEXT: true when TEXT holds anything besides whitespace.
 has_words() {

@@ -93,10 +93,23 @@ systemctl enable towerfall-publish-kubeconfig.service
 # k3s, from the install script at the same pinned tag. The SELinux RPM is
 # skipped: Amazon Linux 2023 runs SELinux permissive and k3s's RPM repo has no
 # build for it.
-curl -sSfL "https://raw.githubusercontent.com/k3s-io/k3s/${K3S_VERSION/+/%2B}/install.sh" -o /tmp/k3s-install.sh
-INSTALL_K3S_VERSION="$K3S_VERSION" \
-  INSTALL_K3S_SKIP_SELINUX_RPM=true \
-  INSTALL_K3S_SELINUX_WARN=true \
-  sh /tmp/k3s-install.sh server --write-kubeconfig-mode 600
+# User data runs only once, so both downloads retry: the node's public IP
+# changes when setup associates the Elastic IP, which can drop a download.
+curl -sSfL --retry 10 --retry-all-errors --retry-delay 5 \
+  "https://raw.githubusercontent.com/k3s-io/k3s/${K3S_VERSION/+/%2B}/install.sh" -o /tmp/k3s-install.sh
+for attempt in 1 2 3 4 5; do
+  if INSTALL_K3S_VERSION="$K3S_VERSION" \
+    INSTALL_K3S_SKIP_SELINUX_RPM=true \
+    INSTALL_K3S_SELINUX_WARN=true \
+    sh /tmp/k3s-install.sh server --write-kubeconfig-mode 600; then
+    break
+  fi
+  if [ "$attempt" -eq 5 ]; then
+    echo "k3s install failed 5 times; giving up" >&2
+    exit 1
+  fi
+  echo "k3s install failed (attempt $attempt); retrying in 15s" >&2
+  sleep 15
+done
 rm -f /tmp/k3s-install.sh
 echo "towerfall prod node: k3s $K3S_VERSION installed"
