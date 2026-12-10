@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"go-ws-server/pkg/server/constants"
-	"go-ws-server/pkg/server/game_maps"
 	"go-ws-server/pkg/server/game_objects"
 	"go-ws-server/pkg/server/simclock"
 )
@@ -71,7 +70,7 @@ func placeArrowOnVictim(t *testing.T, room *GameRoom, killer, victim *game_objec
 }
 
 func isRespawnLocation(room *GameRoom, x, y float64) bool {
-	for _, loc := range room.Map.(*game_maps.BaseMap).RespawnLocations {
+	for _, loc := range room.Map.GetRespawnLocations() {
 		if loc.X == x && loc.Y == y {
 			return true
 		}
@@ -185,5 +184,155 @@ func TestPlayerRespawn_ZeroRespawnTime_AliveSameTick(t *testing.T) {
 	killerStats, _ := room.GetPlayerStats("killer")
 	if victimStats.Deaths != 1 || killerStats.Kills != 1 {
 		t.Errorf("victim deaths = %d, killer kills = %d, want exactly one of each", victimStats.Deaths, killerStats.Kills)
+	}
+}
+
+// scriptedInputs returns the input events for tick, for player IDs "killer" and
+// "victim". The killer first takes a point-blank shot (with seed 42 both players
+// spawn at the same location, so it kills the victim, who respawns 5 s later);
+// then both run, jump and shoot at each other on a 150-tick cycle.
+func scriptedInputs(roomID string, tick int) []*game_objects.GameEvent {
+	key := func(playerID, key string, isDown bool) *game_objects.GameEvent {
+		return game_objects.NewGameEvent(roomID, game_objects.EventPlayerKeyInput, map[string]interface{}{
+			"playerId": playerID, "key": key, "isDown": isDown,
+		}, 1, nil)
+	}
+	click := func(playerID string, isDown bool, x, y float64) *game_objects.GameEvent {
+		return game_objects.NewGameEvent(roomID, game_objects.EventPlayerClickInput, map[string]interface{}{
+			"playerId": playerID, "isDown": isDown, "button": 0, "x": x, "y": y,
+		}, 1, nil)
+	}
+
+	switch tick {
+	case 20:
+		return []*game_objects.GameEvent{click("killer", true, 400, 300)}
+	case 40:
+		return []*game_objects.GameEvent{click("killer", false, 400, 300)}
+	}
+	if tick < 60 {
+		return nil
+	}
+
+	switch (tick - 60) % 150 {
+	case 0:
+		return []*game_objects.GameEvent{key("killer", "D", true), key("victim", "A", true)}
+	case 10:
+		return []*game_objects.GameEvent{key("killer", "W", true)}
+	case 25:
+		return []*game_objects.GameEvent{click("killer", true, 700, 300)}
+	case 50:
+		return []*game_objects.GameEvent{click("killer", false, 700, 500)}
+	case 60:
+		return []*game_objects.GameEvent{click("victim", true, 100, 300), key("victim", "W", true)}
+	case 90:
+		return []*game_objects.GameEvent{click("victim", false, 100, 500)}
+	case 100:
+		return []*game_objects.GameEvent{key("killer", "D", false), key("killer", "A", true)}
+	case 120:
+		return []*game_objects.GameEvent{key("victim", "A", false), key("victim", "D", true), key("killer", "A", false)}
+	case 140:
+		return []*game_objects.GameEvent{key("victim", "D", false)}
+	}
+	return nil
+}
+
+// playerSnapshot is the per-player state two rooms are compared on.
+type playerSnapshot struct {
+	X, Y, Dx, Dy  float64
+	ArrowCount    int
+	Dead          bool
+	Kills, Deaths int
+}
+
+func snapshotPlayer(t *testing.T, room *GameRoom, id string) playerSnapshot {
+	t.Helper()
+	state := roomPlayer(t, room, id).GetState()
+	stats, _ := room.GetPlayerStats(id)
+	return playerSnapshot{
+		X:          state[constants.StateX].(float64),
+		Y:          state[constants.StateY].(float64),
+		Dx:         state[constants.StateDx].(float64),
+		Dy:         state[constants.StateDy].(float64),
+		ArrowCount: state[constants.StateArrowCount].(int),
+		Dead:       state[constants.StateDead].(bool),
+		Kills:      stats.Kills,
+		Deaths:     stats.Deaths,
+	}
+}
+
+func TestGameRoom_SameSeedSameInputs_IdenticalTrajectories(t *testing.T) {
+	t.Parallel()
+
+	const ticks = 500
+	server := NewServer()
+	roomA, clockA := newManualClockRoom(t, nil, WithSeed(42))
+	roomB, clockB := newManualClockRoom(t, nil, WithSeed(42))
+
+	arrowsFired, victimRespawned := false, false
+	for tick := range ticks {
+		for _, run := range []struct {
+			room  *GameRoom
+			clock *simclock.ManualClock
+		}{{roomA, clockA}, {roomB, clockB}} {
+			run.clock.Advance(testTickInterval)
+			for _, input := range scriptedInputs(run.room.ID, tick) {
+				server.processEvent(run.room, input)
+			}
+			server.processEvent(run.room, roomTick(run.room))
+		}
+
+		for _, id := range []string{"killer", "victim"} {
+			a, b := snapshotPlayer(t, roomA, id), snapshotPlayer(t, roomB, id)
+			if a != b {
+				t.Fatalf("tick %d: player %s diverged:\nroom A: %+v\nroom B: %+v", tick, id, a, b)
+			}
+			if a.ArrowCount < constants.PlayerStartingArrows {
+				arrowsFired = true
+			}
+			if id == "victim" && a.Deaths > 0 && !a.Dead {
+				victimRespawned = true
+			}
+		}
+	}
+
+	// The scripted game must exercise shooting, a kill and a respawn, or the
+	// comparison above proves little.
+	killer, victim := snapshotPlayer(t, roomA, "killer"), snapshotPlayer(t, roomA, "victim")
+	if !arrowsFired || killer.Kills == 0 || victim.Deaths == 0 || !victimRespawned {
+		t.Errorf("scripted game too quiet: arrows fired %v, killer kills %d, victim deaths %d, victim respawned %v",
+			arrowsFired, killer.Kills, victim.Deaths, victimRespawned)
+	}
+}
+
+func TestGameRoom_DifferentSeeds_VarySpawn(t *testing.T) {
+	t.Parallel()
+
+	firstSpawn := func(seed int64) (float64, float64) {
+		t.Helper()
+		room, err := NewGameRoom("room-id", "room", "PASSWORD", "ABCD", "meta/default.json", WithSeed(seed))
+		if err != nil {
+			t.Fatalf("Failed to create room: %v", err)
+		}
+		if len(room.Map.GetRespawnLocations()) < 2 {
+			t.Fatalf("map has %d respawn locations, want more than one", len(room.Map.GetRespawnLocations()))
+		}
+		room.AddPlayer("player", &ConnectedPlayer{ID: "player", Name: "player", Token: "token"})
+		return playerXY(t, roomPlayer(t, room, "player"))
+	}
+
+	differing := 0
+	for i := range int64(10) {
+		ax, ay := firstSpawn(i)
+		bx, by := firstSpawn(i + 1000)
+		if ax != bx || ay != by {
+			differing++
+		}
+		// The same seed always gives the same spawn.
+		if cx, cy := firstSpawn(i); cx != ax || cy != ay {
+			t.Errorf("seed %d spawned the first player at (%v, %v) and then (%v, %v)", i, ax, ay, cx, cy)
+		}
+	}
+	if differing == 0 {
+		t.Error("ten pairs of different seeds all spawned the first player at the same location")
 	}
 }

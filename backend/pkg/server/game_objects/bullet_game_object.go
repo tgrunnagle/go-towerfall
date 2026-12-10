@@ -55,7 +55,7 @@ func NewBulletGameObject(id string, source GameObject, targetX float64, targetY 
 }
 
 // Handle processes events for the bullet
-func (b *BulletGameObject) Handle(event *GameEvent, roomObjects map[string]GameObject) *GameObjectHandleEventResult {
+func (b *BulletGameObject) Handle(event *GameEvent, roomObjects []GameObject) *GameObjectHandleEventResult {
 	switch event.EventType {
 	case EventGameTick:
 		return b.handleGameTick(event)

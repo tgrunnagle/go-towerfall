@@ -56,7 +56,7 @@ func TestPlayerRespawn_ManualClock_RespawnsOnFirstTickAtDeadline(t *testing.T) {
 
 	clock := simclock.NewManualClock()
 	player := newTestPlayer(t, clock, 5.0, testSpawnX, testSpawnY)
-	roomObjects := map[string]GameObject{player.GetID(): player}
+	roomObjects := []GameObject{player}
 
 	killTestPlayer(t, player)
 	if !player.RespawnPending() {
@@ -91,7 +91,7 @@ func TestPlayerRespawn_NoTick_StaysDead(t *testing.T) {
 		t.Fatal("player respawned without a game tick")
 	}
 
-	player.Handle(tickEvent(), map[string]GameObject{player.GetID(): player})
+	player.Handle(tickEvent(), []GameObject{player})
 	assertRespawned(t, player)
 }
 
@@ -100,7 +100,7 @@ func TestPlayerRespawn_NonTickEvents_DoNotRespawn(t *testing.T) {
 
 	clock := simclock.NewManualClock()
 	player := newTestPlayer(t, clock, 5.0, testSpawnX, testSpawnY)
-	roomObjects := map[string]GameObject{player.GetID(): player}
+	roomObjects := []GameObject{player}
 
 	killTestPlayer(t, player)
 	clock.Advance(10 * time.Second)
@@ -142,7 +142,7 @@ func TestPlayerRespawn_ConcurrentTicks_RespawnsOnce(t *testing.T) {
 		5.0,
 		clock,
 	)
-	roomObjects := map[string]GameObject{player.GetID(): player}
+	roomObjects := []GameObject{player}
 
 	killTestPlayer(t, player)
 	clock.Advance(5*time.Second + time.Millisecond)

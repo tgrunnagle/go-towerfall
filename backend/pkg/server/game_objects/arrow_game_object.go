@@ -88,7 +88,7 @@ func (a *ArrowGameObject) GetState() map[string]interface{} {
 	return state
 }
 
-func (a *ArrowGameObject) Handle(event *GameEvent, roomObjects map[string]GameObject) *GameObjectHandleEventResult {
+func (a *ArrowGameObject) Handle(event *GameEvent, roomObjects []GameObject) *GameObjectHandleEventResult {
 	switch event.EventType {
 	case EventGameTick:
 		return a.handleGameTick(event, roomObjects)
@@ -98,7 +98,7 @@ func (a *ArrowGameObject) Handle(event *GameEvent, roomObjects map[string]GameOb
 	return NewGameObjectHandleEventResult(false, nil)
 }
 
-func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects map[string]GameObject) *GameObjectHandleEventResult {
+func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects []GameObject) *GameObjectHandleEventResult {
 
 	// Check if arrow is destroyed (e.g. from hitting a player)
 	if destroyed, exists := a.GetStateValue(constants.StateDestroyed); exists && destroyed.(bool) {

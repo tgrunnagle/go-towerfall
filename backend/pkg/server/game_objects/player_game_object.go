@@ -16,8 +16,8 @@ import (
 // PlayerGameObject represents a player in the game
 type PlayerGameObject struct {
 	*BaseGameObject
-	Name               string
-	Token              string
+	Name  string
+	Token string
 	// respawnDeadline is the sim time at or after which a dead player respawns,
 	// on the first game tick that sees it. respawnPending says whether it is set.
 	// Wall-clock rooms handle ticks on overlapping goroutines, so both are guarded
@@ -84,7 +84,7 @@ func NewPlayerGameObjectWithRespawnTime(
 }
 
 // Handle processes events for the player
-func (p *PlayerGameObject) Handle(event *GameEvent, roomObjects map[string]GameObject) *GameObjectHandleEventResult {
+func (p *PlayerGameObject) Handle(event *GameEvent, roomObjects []GameObject) *GameObjectHandleEventResult {
 	// A dead player respawns on the first game tick at or after its respawn deadline.
 	// This check comes before the dead-player early return below.
 	if event.EventType == EventGameTick && p.respawnIfDue() {
@@ -316,7 +316,7 @@ func (p *PlayerGameObject) handlePlayerDirection(event *GameEvent) (bool, []*Gam
 	return true, nil
 }
 
-func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects map[string]GameObject) (bool, []*GameEvent) {
+func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameObject) (bool, []*GameEvent) {
 	stateChanged := false
 	var raisedEvents []*GameEvent
 

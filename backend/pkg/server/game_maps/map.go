@@ -3,7 +3,6 @@ package game_maps
 import (
 	"go-ws-server/pkg/server/constants"
 	"go-ws-server/pkg/server/game_objects"
-	"math/rand"
 )
 
 type Coords struct {
@@ -16,8 +15,10 @@ type Map interface {
 	GetName() string
 	// Returns a map of game objects that should be placed on the map, keyed by object ID
 	GetObjects() map[string]game_objects.GameObject
-	// Returns a random respawn location for a player
-	GetRespawnLocation() (float64, float64)
+	// Returns the map's game objects in a fixed order (the order the map was built in)
+	GetOrderedObjects() []game_objects.GameObject
+	// Returns the locations a player can spawn at; the room chooses among them
+	GetRespawnLocations() []*Coords
 	// Returns the size of the canvas in pixels
 	GetCanvasSize() (int, int)
 	// Returns the origin coordinates of the map in pixels
@@ -29,6 +30,7 @@ type Map interface {
 type BaseMap struct {
 	Name              string
 	Objects           map[string]game_objects.GameObject
+	orderedObjects    []game_objects.GameObject
 	RespawnLocations  []*Coords
 	CanvasSizeX       int32
 	CanvasSizeY       int32
@@ -45,6 +47,7 @@ func NewBaseMap(name string, objects []game_objects.GameObject, respawnLocations
 	return &BaseMap{
 		Name:              name,
 		Objects:           objectMap,
+		orderedObjects:    append([]game_objects.GameObject(nil), objects...),
 		RespawnLocations:  respawnLocations,
 		CanvasSizeX:       canvasSizeX,
 		CanvasSizeY:       canvasSizeY,
@@ -60,9 +63,12 @@ func (m *BaseMap) GetObjects() map[string]game_objects.GameObject {
 	return m.Objects
 }
 
-func (m *BaseMap) GetRespawnLocation() (float64, float64) {
-	index := rand.Intn(len(m.RespawnLocations))
-	return m.RespawnLocations[index].X, m.RespawnLocations[index].Y
+func (m *BaseMap) GetOrderedObjects() []game_objects.GameObject {
+	return m.orderedObjects
+}
+
+func (m *BaseMap) GetRespawnLocations() []*Coords {
+	return m.RespawnLocations
 }
 
 func (m *BaseMap) GetCanvasSize() (int, int) {

@@ -90,7 +90,7 @@ func TestPlayerTick_ManualClockAdvanced_MovesByVelocityTimesElapsed(t *testing.T
 			startX := stateFloat(t, player.GetState(), constants.StateX)
 
 			clock.Advance(tt.advance)
-			player.Handle(tickEvent(), map[string]GameObject{player.GetID(): player})
+			player.Handle(tickEvent(), []GameObject{player})
 
 			gotX, _ := player.GetStateValue(constants.StateX)
 			if moved := gotX.(float64) - startX; math.Abs(moved-tt.wantDx) > 1e-9 {
@@ -105,7 +105,7 @@ func TestPlayerClick_ManualClockChargeOneSecond_HalfPower(t *testing.T) {
 
 	clock := simclock.NewManualClock()
 	player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 400, 400)
-	roomObjects := map[string]GameObject{player.GetID(): player}
+	roomObjects := []GameObject{player}
 
 	// Press, hold for 1 s of sim time, release, aiming horizontally to the right.
 	player.Handle(clickEvent(player.GetID(), true, 600, 400), roomObjects)
@@ -138,7 +138,7 @@ func TestPlayerClick_ManualClockChargeOneSecond_HalfPower(t *testing.T) {
 
 	// The first tick caps each axis at the maximum velocity, as before.
 	clock.Advance(20 * time.Millisecond)
-	arrow.Handle(tickEvent(), map[string]GameObject{arrow.GetID(): arrow})
+	arrow.Handle(tickEvent(), []GameObject{arrow})
 	cappedDx, _ := arrow.GetStateValue(constants.StateDx)
 	if maxV := constants.MaxVelocityMetersPerSec * constants.PxPerMeter; cappedDx.(float64) != maxV {
 		t.Errorf("arrow dx after first tick = %v, want %v", cappedDx, maxV)

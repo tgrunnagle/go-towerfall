@@ -12,6 +12,7 @@ import (
 
 	"log"
 	"maps"
+	"math/rand"
 	"sync"
 	"time"
 
@@ -121,11 +122,33 @@ type GameRoom struct {
 	// clock is the room's sim clock. Every game object the room creates reads
 	// simulation time from it. It is set once during construction.
 	clock game_objects.Clock
+	// spawnRand chooses spawn locations. It is seeded once during construction.
+	spawnRand *lockedRand
+}
+
+// lockedRand is a random source guarded by a mutex: *rand.Rand is not safe for the
+// concurrent ticks a wall-clock room runs.
+type lockedRand struct {
+	mu   sync.Mutex
+	rand *rand.Rand
+}
+
+func newLockedRand(seed int64) *lockedRand {
+	return &lockedRand{rand: rand.New(rand.NewSource(seed))}
+}
+
+// Intn returns a pseudo-random int in [0, n). n must be positive.
+func (l *lockedRand) Intn(n int) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.rand.Intn(n)
 }
 
 // roomConfig collects the values RoomOptions can set.
 type roomConfig struct {
-	clock game_objects.Clock
+	clock   game_objects.Clock
+	seed    int64
+	hasSeed bool
 }
 
 // RoomOption customizes a GameRoom at construction.
@@ -135,6 +158,16 @@ type RoomOption func(*roomConfig)
 func WithClock(clock game_objects.Clock) RoomOption {
 	return func(c *roomConfig) {
 		c.clock = clock
+	}
+}
+
+// WithSeed seeds the room's random source, so that rooms built with the same seed,
+// map and clock and fed the same inputs play out the same game. Without it a room
+// seeds itself from real entropy.
+func WithSeed(seed int64) RoomOption {
+	return func(c *roomConfig) {
+		c.seed = seed
+		c.hasSeed = true
 	}
 }
 
@@ -164,6 +197,9 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 	}
 	if config.clock == nil {
 		return nil, errors.New("room clock must not be nil")
+	}
+	if !config.hasSeed {
+		config.seed = rand.Int63()
 	}
 
 	// Apply training tick multiplier only if no explicit tickConfig is provided
@@ -222,10 +258,11 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 		trainingEpisode:    1,
 		spectatorThrottler: spectatorThrottler,
 		clock:              config.clock,
+		spawnRand:          newLockedRand(config.seed),
 	}
 
 	// Initialize map objects
-	for _, object := range baseMap.GetObjects() {
+	for _, object := range baseMap.GetOrderedObjects() {
 		room.EventManager.SubscribeToAll(object)
 	}
 
@@ -253,7 +290,7 @@ func (r *GameRoom) AddPlayer(playerID string, player *ConnectedPlayer) bool {
 	if !player.IsSpectator {
 		// Use room's configured respawn time (which may be 0 for training mode instant respawn)
 		respawnTime := r.GetRespawnTimeSec()
-		gameObject := game_objects.NewPlayerGameObjectWithRespawnTime(player.ID, player.Name, player.Token, r.Map.GetRespawnLocation, r.Map.WrapPosition, respawnTime, r.clock)
+		gameObject := game_objects.NewPlayerGameObjectWithRespawnTime(player.ID, player.Name, player.Token, r.getRespawnLocation, r.Map.WrapPosition, respawnTime, r.clock)
 
 		// Add player's GameObject to the object manager if it exists
 		r.addObject(gameObject)
@@ -727,6 +764,13 @@ func (r *GameRoom) GetPlayerCount() int {
 		}
 	}
 	return count
+}
+
+// getRespawnLocation picks one of the map's respawn locations with the room's random source.
+func (r *GameRoom) getRespawnLocation() (float64, float64) {
+	locations := r.Map.GetRespawnLocations()
+	location := locations[r.spawnRand.Intn(len(locations))]
+	return location.X, location.Y
 }
 
 // Clock returns the room's sim clock.
