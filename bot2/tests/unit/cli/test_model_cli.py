@@ -18,7 +18,7 @@ runner = CliRunner()
 
 @pytest.fixture
 def mixed_registry() -> Iterator[Path]:
-    """A registry with a native model at generation 0 and an SB3 one at 1."""
+    """A native model at generation 0 (best K/D) and an SB3 one at 1 (latest)."""
     metrics = TrainingMetrics(
         total_episodes=10,
         total_timesteps=2048,
@@ -36,7 +36,7 @@ def mixed_registry() -> Iterator[Path]:
             model=ActorCriticNetwork(observation_size=8, action_size=4, hidden_size=16),
             generation=0,
             opponent_model_id=None,
-            training_metrics=metrics,
+            training_metrics=metrics.model_copy(update={"kills_deaths_ratio": 2.0}),
             hyperparameters={},
             training_duration_seconds=1.0,
         )
@@ -44,7 +44,7 @@ def mixed_registry() -> Iterator[Path]:
             model=PPO("MlpPolicy", MultiChoiceTargetEnv(), device="cpu"),
             generation=1,
             opponent_model_id="ppo_gen_000",
-            training_metrics=metrics.model_copy(update={"kills_deaths_ratio": 2.0}),
+            training_metrics=metrics,
             hyperparameters={},
             training_duration_seconds=1.0,
         )
@@ -71,15 +71,25 @@ class TestModelCli:
         assert "native" in _row(result.stdout, "ppo_gen_000")
         assert "sb3" in _row(result.stdout, "ppo_gen_001")
 
-    @pytest.mark.parametrize("flag", ["--best", "--latest"])
-    def test_list_single_sb3_entry(self, mixed_registry: Path, flag: str) -> None:
-        """`--best` and `--latest` show an SB3 entry's details without loading it."""
+    def test_list_best_selects_by_kd_ratio(self, mixed_registry: Path) -> None:
+        """`--best` shows the entry with the highest K/D ratio (here native)."""
         result = runner.invoke(
-            app, ["model", "list", flag, "--registry", str(mixed_registry)]
+            app, ["model", "list", "--best", "--registry", str(mixed_registry)]
         )
 
         assert result.exit_code == 0, result.stdout
-        assert "ppo_gen_001" in result.stdout
+        assert "Model ID: ppo_gen_000" in result.stdout
+        assert "ppo_gen_001" not in result.stdout
+        assert "Format: native" in result.stdout
+
+    def test_list_latest_shows_sb3_entry(self, mixed_registry: Path) -> None:
+        """`--latest` shows the newest entry, an SB3 one, without loading it."""
+        result = runner.invoke(
+            app, ["model", "list", "--latest", "--registry", str(mixed_registry)]
+        )
+
+        assert result.exit_code == 0, result.stdout
+        assert "Model ID: ppo_gen_001" in result.stdout
         assert "Format: sb3" in result.stdout
         assert "Action Dims: [3, 2, 4]" in result.stdout
 

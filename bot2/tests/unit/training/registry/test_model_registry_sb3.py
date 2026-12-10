@@ -4,6 +4,8 @@ import shutil
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
 
 import gymnasium as gym
 import numpy as np
@@ -16,6 +18,7 @@ from bot.agent.serialization import save_model
 from bot.training.registry import (
     ModelAlreadyExistsError,
     ModelFormat,
+    ModelNotFoundError,
     ModelRegistry,
     TrainingMetrics,
 )
@@ -42,11 +45,15 @@ class _FixedSpacesEnv(gym.Env[np.ndarray, np.ndarray]):
         )
         self.action_space = spaces.MultiDiscrete(GAME_ACTION_DIMS)
 
-    def reset(self, *, seed=None, options=None):
+    def reset(
+        self, *, seed: int | None = None, options: dict[str, Any] | None = None
+    ) -> tuple[np.ndarray, dict[str, Any]]:
         super().reset(seed=seed)
         return np.zeros(GAME_OBSERVATION_SIZE, dtype=np.float32), {}
 
-    def step(self, action):
+    def step(
+        self, action: np.ndarray
+    ) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
         return np.zeros(GAME_OBSERVATION_SIZE, dtype=np.float32), 0.0, True, False, {}
 
 
@@ -119,7 +126,6 @@ class TestModelRegistrySb3:
         np.testing.assert_array_equal(actual, expected)
         assert metadata.model_id == model_id
         assert metadata.format == ModelFormat.SB3
-        assert metadata.format == "sb3"
         assert metadata.architecture.action_dims == GAME_ACTION_DIMS
         assert metadata.architecture.action_size == 25
         assert metadata.architecture.observation_size == GAME_OBSERVATION_SIZE
@@ -243,3 +249,124 @@ class TestModelRegistrySb3:
             _register_sb3(registry, model, 0, metrics)
         assert registry.list_models() == []
         assert registry.get_next_generation() == 0
+
+    @pytest.mark.parametrize(
+        ("observation_space", "action_space", "message"),
+        [
+            pytest.param(
+                spaces.Dict({"x": spaces.Box(0.0, 1.0, shape=(4,))}),
+                spaces.MultiDiscrete([3, 2]),
+                "observation space",
+                id="dict-observation",
+            ),
+            pytest.param(
+                spaces.Box(0.0, 1.0, shape=(4,)),
+                spaces.MultiDiscrete(np.array([[3, 2], [2, 2]])),
+                "multi-dimensional MultiDiscrete",
+                id="2d-multi-discrete",
+            ),
+        ],
+    )
+    def test_unsupported_spaces_raise(
+        self,
+        registry: ModelRegistry,
+        metrics: TrainingMetrics,
+        observation_space: spaces.Space,
+        action_space: spaces.Space,
+        message: str,
+    ) -> None:
+        """Spaces the metadata cannot describe are refused before any write."""
+        saved: list[Path] = []
+        model = SimpleNamespace(
+            observation_space=observation_space,
+            action_space=action_space,
+            n_steps=2048,
+            save=saved.append,
+        )
+
+        with pytest.raises(ValueError, match=message):
+            _register_sb3(registry, cast(PPO, model), 0, metrics)
+        assert saved == []
+        assert registry.list_models() == []
+        assert not registry._backend.get_model_dir("ppo_gen_000").exists()
+
+    def test_failed_write_leaves_generation_free(
+        self,
+        registry: ModelRegistry,
+        metrics: TrainingMetrics,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A registration that fails after the archive is written cleans up."""
+        model = PPO("MlpPolicy", MultiChoiceTargetEnv(), device="cpu")
+        archive = registry._backend.get_sb3_checkpoint_path("ppo_gen_000")
+
+        def fail_after_archive(_metadata: object) -> None:
+            assert archive.is_file()
+            raise OSError("disk full")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(registry._backend, "save_metadata", fail_after_archive)
+            with pytest.raises(OSError, match="disk full"):
+                _register_sb3(registry, model, 0, metrics)
+
+        assert not archive.parent.exists()
+        assert registry.list_models() == []
+
+        model_id = _register_sb3(registry, model, 0, metrics)
+        assert registry.get_metadata(model_id).format == ModelFormat.SB3
+
+    def test_native_only_loaders_skip_sb3_entries(
+        self, registry: ModelRegistry, metrics: TrainingMetrics
+    ) -> None:
+        """Best/latest loaders pick among native entries; metadata sees all."""
+        native_id = _register_native(registry, 0, metrics)
+        sb3_id = _register_sb3(
+            registry,
+            PPO("MlpPolicy", MultiChoiceTargetEnv(), device="cpu"),
+            1,
+            metrics.model_copy(update={"kills_deaths_ratio": 5.0}),
+        )
+
+        best = registry.get_best_model()
+        latest = registry.get_latest_model()
+        assert best is not None and latest is not None
+        assert isinstance(best[0], ActorCriticNetwork)
+        assert best[1].model_id == native_id
+        assert latest[1].model_id == native_id
+
+        best_any = registry.get_best_metadata()
+        latest_any = registry.get_latest_metadata()
+        assert best_any is not None and best_any.model_id == sb3_id
+        assert latest_any is not None and latest_any.model_id == sb3_id
+        best_sb3 = registry.get_best_metadata(ModelFormat.SB3)
+        assert best_sb3 is not None and best_sb3.model_id == sb3_id
+
+    def test_native_only_loaders_empty_without_native(
+        self, registry: ModelRegistry, metrics: TrainingMetrics
+    ) -> None:
+        """With only SB3 entries the native loaders find nothing."""
+        _register_sb3(
+            registry, PPO("MlpPolicy", MultiChoiceTargetEnv(), device="cpu"), 0, metrics
+        )
+
+        assert registry.get_best_model() is None
+        assert registry.get_latest_model() is None
+        assert registry.get_best_metadata(ModelFormat.NATIVE) is None
+
+    def test_native_loaders_refuse_sb3_by_id(
+        self, registry: ModelRegistry, metrics: TrainingMetrics
+    ) -> None:
+        """Loading an SB3 entry by ID or generation as native names it."""
+        sb3_id = _register_sb3(
+            registry, PPO("MlpPolicy", MultiChoiceTargetEnv(), device="cpu"), 0, metrics
+        )
+
+        with pytest.raises(ValueError, match=f"{sb3_id}.*sb3"):
+            registry.get_checkpoint_data(sb3_id)
+        with pytest.raises(ValueError, match=f"{sb3_id}.*sb3"):
+            registry.get_model_by_generation(0)
+
+    def test_get_sb3_model_unknown_id(self, registry: ModelRegistry) -> None:
+        """An unknown ID raises ModelNotFoundError, not a format error."""
+        with pytest.raises(ModelNotFoundError, match="ppo_gen_042"):
+            registry.get_sb3_model("ppo_gen_042")

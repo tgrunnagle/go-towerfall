@@ -320,10 +320,6 @@ class ModelRegistry:
             action_dims=action_dims,
         )
 
-        checkpoint_path = self._backend.get_sb3_checkpoint_path(model_id)
-        checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
-        model.save(checkpoint_path)
-
         metadata = ModelMetadata(
             model_id=model_id,
             generation=generation,
@@ -341,7 +337,17 @@ class ModelRegistry:
             format=ModelFormat.SB3,
         )
 
-        self._backend.save_metadata(metadata)
+        # Metadata is validated above, before anything is written. If writing
+        # the archive or the metadata fails, remove the model directory so a
+        # half-written entry does not hold the generation's ID.
+        checkpoint_path = self._backend.get_sb3_checkpoint_path(model_id)
+        checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            model.save(checkpoint_path)
+            self._backend.save_metadata(metadata)
+        except BaseException:
+            self._backend.delete_model(model_id)
+            raise
 
         return model_id
 
@@ -375,24 +381,69 @@ class ModelRegistry:
 
         return model, metadata
 
+    def _list_metadata(self, model_format: ModelFormat | None) -> list[ModelMetadata]:
+        """List index metadata, optionally only entries of one format."""
+        all_metadata = self._backend.list_all_metadata()
+        if model_format is None:
+            return all_metadata
+        return [m for m in all_metadata if m.format == model_format]
+
+    def get_latest_metadata(
+        self, model_format: ModelFormat | None = None
+    ) -> ModelMetadata | None:
+        """Get the metadata of the most recently registered model.
+
+        Reads only the index; no weights are loaded.
+
+        Args:
+            model_format: Only consider entries of this format (all if None)
+
+        Returns:
+            ModelMetadata of the entry with the latest created_at, or None if
+            there is no matching entry
+        """
+        candidates = self._list_metadata(model_format)
+        if not candidates:
+            return None
+        return max(candidates, key=lambda m: m.created_at)
+
+    def get_best_metadata(
+        self, model_format: ModelFormat | None = None
+    ) -> ModelMetadata | None:
+        """Get the metadata of the model with the highest kills/deaths ratio.
+
+        Reads only the index; no weights are loaded.
+
+        Args:
+            model_format: Only consider entries of this format (all if None)
+
+        Returns:
+            ModelMetadata of the entry with the highest K/D ratio, or None if
+            there is no matching entry
+        """
+        candidates = self._list_metadata(model_format)
+        if not candidates:
+            return None
+        return max(candidates, key=lambda m: m.training_metrics.kills_deaths_ratio)
+
     def get_latest_model(
         self,
         device: torch.device | str = "cpu",
     ) -> tuple[ActorCriticNetwork, ModelMetadata] | None:
-        """Get the most recently registered model.
+        """Get the most recently registered native model.
+
+        SB3 entries are skipped; use `get_latest_metadata` to see every format.
 
         Args:
             device: Device to load the model onto
 
         Returns:
-            Tuple of (ActorCriticNetwork, ModelMetadata) or None if empty
+            Tuple of (ActorCriticNetwork, ModelMetadata) or None if the
+            registry holds no native model
         """
-        all_metadata = self._backend.list_all_metadata()
-        if not all_metadata:
+        latest = self.get_latest_metadata(ModelFormat.NATIVE)
+        if latest is None:
             return None
-
-        # Sort by created_at and get the latest
-        latest = max(all_metadata, key=lambda m: m.created_at)
         return self.get_model(latest.model_id, device=device)
 
     def get_model_by_generation(
@@ -400,7 +451,7 @@ class ModelRegistry:
         generation: int,
         device: torch.device | str = "cpu",
     ) -> tuple[ActorCriticNetwork, ModelMetadata] | None:
-        """Get model for a specific generation.
+        """Get the native model for a specific generation.
 
         Args:
             generation: Generation number to retrieve
@@ -408,6 +459,10 @@ class ModelRegistry:
 
         Returns:
             Tuple of (ActorCriticNetwork, ModelMetadata) or None if not found
+
+        Raises:
+            ValueError: If the generation holds an SB3 model; it is not
+                silently skipped, since the caller asked for that generation
         """
         model_id = self._generate_model_id(generation)
         try:
@@ -429,25 +484,22 @@ class ModelRegistry:
         self,
         device: torch.device | str = "cpu",
     ) -> tuple[ActorCriticNetwork, ModelMetadata] | None:
-        """Get the model with the highest kills/deaths ratio.
+        """Get the native model with the highest kills/deaths ratio.
 
         This is the primary comparison metric for the successive
-        training pipeline.
+        training pipeline. SB3 entries are skipped; use `get_best_metadata`
+        to see every format.
 
         Args:
             device: Device to load the model onto
 
         Returns:
-            Tuple of (ActorCriticNetwork, ModelMetadata) or None if empty
+            Tuple of (ActorCriticNetwork, ModelMetadata) or None if the
+            registry holds no native model
         """
-        all_metadata = self._backend.list_all_metadata()
-        if not all_metadata:
+        best = self.get_best_metadata(ModelFormat.NATIVE)
+        if best is None:
             return None
-
-        best = max(
-            all_metadata,
-            key=lambda m: m.training_metrics.kills_deaths_ratio,
-        )
         return self.get_model(best.model_id, device=device)
 
     def is_better_than(self, model_id_a: str, model_id_b: str) -> bool:

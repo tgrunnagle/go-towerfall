@@ -184,11 +184,11 @@ class StorageBackend:
     def model_exists(self, model_id: str) -> bool:
         """Check if a model exists in the registry.
 
-        Args:
-            model_id: Unique model identifier
-
         A model exists when its directory holds a checkpoint in either
         format, so native and SB3 models share one ID space.
+
+        Args:
+            model_id: Unique model identifier
 
         Returns:
             True if model exists, False otherwise

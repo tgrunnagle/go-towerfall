@@ -66,20 +66,19 @@ def list_models(
         print_error(f"Failed to open registry: {e}")
         raise typer.Exit(1)
 
-    models = registry.list_models()
-
     # --best and --latest select from metadata alone, so they show entries of
     # every format without loading weights.
     if best or latest:
-        if not models:
+        metadata = (
+            registry.get_best_metadata() if best else registry.get_latest_metadata()
+        )
+        if metadata is None:
             console.print("No models in registry")
             return
-        if best:
-            metadata = max(models, key=lambda m: m.training_metrics.kills_deaths_ratio)
-        else:
-            metadata = max(models, key=lambda m: m.created_at)
         console.print(create_model_detail_panel(metadata))
         return
+
+    models = registry.list_models()
 
     if not models:
         console.print("No models in registry")

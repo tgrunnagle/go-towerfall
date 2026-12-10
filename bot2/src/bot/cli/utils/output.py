@@ -7,6 +7,8 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
+from bot.training.registry.model_metadata import ModelFormat
+
 console = Console()
 
 
@@ -115,7 +117,7 @@ def create_model_detail_panel(model: Any) -> Panel:
 
     if arch.action_dims is not None:
         content += f"\n  Action Dims: {arch.action_dims}"
-    if model.format == "native":
+    if model.format == ModelFormat.NATIVE:
         content += f"""
   Hidden Size: {arch.hidden_size}
   Actor Hidden: {arch.actor_hidden}
