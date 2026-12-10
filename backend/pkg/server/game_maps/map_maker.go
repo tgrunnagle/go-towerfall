@@ -125,22 +125,6 @@ func rectCorners(r mergedRect) []*geo.Point {
 	}
 }
 
-// gets the corner points for a block at layout index (x, y)
-func findBlockCorners(xIndex int, yIndex int) []*geo.Point {
-	// Convert grid coordinates to pixel coordinates
-	blockSize := constants.BlockSizeUnitPixels
-	x := float64(xIndex) * blockSize
-	y := float64(yIndex) * blockSize
-
-	// Create a rectangle for this single block
-	return []*geo.Point{
-		{X: x, Y: y},                         // Top-left
-		{X: x + blockSize, Y: y},             // Top-right
-		{X: x + blockSize, Y: y + blockSize}, // Bottom-right
-		{X: x, Y: y + blockSize},             // Bottom-left
-	}
-}
-
 // CreateMapFromFile loads a map from a JSON metadata file and returns a BaseMap
 func CreateMapFromFile(filePath string) (*BaseMap, error) {
 	data, err := os.ReadFile(filePath)
@@ -164,23 +148,13 @@ func CreateMapFromFile(filePath string) (*BaseMap, error) {
 
 	grid := parseLayout(string(layoutData))
 
-	// Create blocks for each 'B' in the layout
-	for y := range grid {
-		for x := range grid[y] {
-			if !grid[y][x] {
-				continue
-			}
-
-			// Get the corner points for this block
-			points := findBlockCorners(x, y)
-
-			// Create a block object
-			block := game_objects.NewBlockGameObject(
-				uuid.New().String(),
-				points,
-			)
-			objects = append(objects, block)
-		}
+	// Create one block per merged rectangle of 'B' cells, in scan order
+	for _, rect := range mergeCells(grid) {
+		block := game_objects.NewBlockGameObject(
+			uuid.New().String(),
+			rectCorners(rect),
+		)
+		objects = append(objects, block)
 	}
 
 	// Convert spawn locations to pixel coordinates

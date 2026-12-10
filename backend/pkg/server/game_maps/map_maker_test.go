@@ -8,9 +8,12 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"go-ws-server/pkg/server/constants"
+	"go-ws-server/pkg/server/game_objects"
 	"go-ws-server/pkg/server/geo"
+	"go-ws-server/pkg/server/simclock"
 )
 
 // layout joins rows into layout text, one row per line.
@@ -214,5 +217,202 @@ func TestMergeCells_CoverageMatchesGrid(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// writeMap writes a map metadata file and its layout into a temp directory and
+// returns the metadata file's path.
+func writeMap(t *testing.T, layoutText string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "layout.txt"), []byte(layoutText), 0o600); err != nil {
+		t.Fatalf("write layout: %v", err)
+	}
+	metadata := `{
+  "map_name": "test",
+  "layout_file": "layout.txt",
+  "origin_index": {"x": 0, "y": 0},
+  "spawn_indices": [{"x": 0, "y": 0}],
+  "view_size": {"x": 10, "y": 10}
+}`
+	path := filepath.Join(dir, "map.json")
+	if err := os.WriteFile(path, []byte(metadata), 0o600); err != nil {
+		t.Fatalf("write metadata: %v", err)
+	}
+	return path
+}
+
+// loadMap loads a map with CreateMapFromFile, failing the test on error.
+func loadMap(t *testing.T, path string) *BaseMap {
+	t.Helper()
+	m, err := CreateMapFromFile(path)
+	if err != nil {
+		t.Fatalf("CreateMapFromFile(%s): %v", path, err)
+	}
+	return m
+}
+
+// blockPoints returns the points of every block in the map, in build order.
+func blockPoints(t *testing.T, m *BaseMap) [][]*geo.Point {
+	t.Helper()
+	var blocks [][]*geo.Point
+	for _, obj := range m.GetOrderedObjects() {
+		if obj.GetObjectType() != constants.ObjectTypeBlock {
+			continue
+		}
+		points, ok := obj.GetStateValue(constants.StatePoints)
+		if !ok {
+			t.Fatalf("block %s has no points", obj.GetID())
+		}
+		blocks = append(blocks, points.([]*geo.Point))
+	}
+	return blocks
+}
+
+// readLayoutGrid reads a layout file into a block grid, independently of
+// parseLayout: one row per non-blank line, 'B' is a block, anything else is empty.
+func readLayoutGrid(t *testing.T, path string) [][]bool {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read layout %s: %v", path, err)
+	}
+	var grid [][]bool
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimRight(line, "\r")
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		row := make([]bool, len(line))
+		for i := range line {
+			row[i] = line[i] == 'B'
+		}
+		grid = append(grid, row)
+	}
+	return grid
+}
+
+func TestCreateMapFromFile_SingleCell_OneBlockMatchesCellCorners(t *testing.T) {
+	t.Parallel()
+
+	m := loadMap(t, writeMap(t, layout("....", "....", "....", "..B.")))
+
+	blocks := blockPoints(t, m)
+	if len(blocks) != 1 {
+		t.Fatalf("got %d blocks, want 1", len(blocks))
+	}
+	want := []*geo.Point{{X: 40, Y: 60}, {X: 60, Y: 60}, {X: 60, Y: 80}, {X: 40, Y: 80}}
+	if !reflect.DeepEqual(blocks[0], want) {
+		t.Errorf("block points = %s, want %s", formatPoints(blocks[0]), formatPoints(want))
+	}
+}
+
+func TestCreateMapFromFile_SameLayout_DeterministicBlockOrder(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join("meta", "gauntlet.json")
+	first := blockPoints(t, loadMap(t, path))
+	second := blockPoints(t, loadMap(t, path))
+
+	if len(first) < 2 {
+		t.Fatalf("got %d blocks, want several to compare order", len(first))
+	}
+	if !reflect.DeepEqual(first, second) {
+		t.Errorf("block points differ between loads of %s", path)
+	}
+}
+
+var shippedMaps = []struct {
+	file       string
+	wantBlocks int
+}{
+	{file: "default.json", wantBlocks: 1},
+	{file: "gauntlet.json", wantBlocks: 11},
+	{file: "tower_1.json", wantBlocks: 10},
+}
+
+func TestCreateMapFromFile_ShippedMaps_MergedBlockCounts(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range shippedMaps {
+		t.Run(tt.file, func(t *testing.T) {
+			t.Parallel()
+			m := loadMap(t, filepath.Join("meta", tt.file))
+			if got := len(blockPoints(t, m)); got != tt.wantBlocks {
+				t.Errorf("got %d blocks, want %d", got, tt.wantBlocks)
+			}
+		})
+	}
+}
+
+func TestCreateMapFromFile_ShippedMaps_SolidAreaUnchanged(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range shippedMaps {
+		t.Run(tt.file, func(t *testing.T) {
+			t.Parallel()
+			m := loadMap(t, filepath.Join("meta", tt.file))
+			layoutName := strings.TrimSuffix(tt.file, ".json") + "_layout.txt"
+			grid := readLayoutGrid(t, filepath.Join("meta", layoutName))
+
+			var rects []mergedRect
+			for _, points := range blockPoints(t, m) {
+				rects = append(rects, rectFromPoints(t, points))
+			}
+			assertCoverage(t, grid, rects)
+		})
+	}
+}
+
+func TestCreateMapFromFile_ConcaveCorner_PlayerStopsAtWallAndFloor(t *testing.T) {
+	t.Parallel()
+
+	// A floor (row 2, columns 0-3) meets a wall (column 4) in a concave corner.
+	m := loadMap(t, writeMap(t, layout(
+		"....B",
+		"....B",
+		"BBBBB",
+	)))
+	if got := len(blockPoints(t, m)); got != 2 {
+		t.Fatalf("got %d blocks, want 2 (wall and floor)", got)
+	}
+
+	// The floor's top is y=40 and the wall's left side is x=80. The player
+	// (radius 20) rests on the floor and touches the wall, falling at the speed
+	// one 20 ms tick of gravity gives it, and moves right into the wall.
+	const startX, startY = 61.0, 21.0
+	clock := simclock.NewManualClock()
+	player := game_objects.NewPlayerGameObject(
+		"player-1",
+		"Player 1",
+		"token-1",
+		func() (float64, float64) { return startX, startY },
+		func(x, y float64) (float64, float64) { return x, y },
+		clock,
+	)
+	tick := 20 * time.Millisecond
+	player.SetState(constants.StateDx, constants.PlayerSpeedXMetersPerSec*constants.PxPerMeter)
+	player.SetState(constants.StateDy, tick.Seconds()*constants.AccelerationDueToGravityMetersPerSec2*constants.PxPerMeter)
+
+	clock.Advance(tick)
+	roomObjects := append(append([]game_objects.GameObject(nil), m.GetOrderedObjects()...), player)
+	player.Handle(game_objects.NewGameEvent("room-1", game_objects.EventGameTick, nil, 1, nil), roomObjects)
+
+	stateFloat := func(key string) float64 {
+		t.Helper()
+		value, ok := player.GetStateValue(key)
+		if !ok {
+			t.Fatalf("player has no %q state", key)
+		}
+		return value.(float64)
+	}
+	if x := stateFloat(constants.StateX); x != startX {
+		t.Errorf("x = %v, want %v (stopped at the wall)", x, startX)
+	}
+	if dx := stateFloat(constants.StateDx); dx != 0 {
+		t.Errorf("dx = %v, want 0 (stopped at the wall)", dx)
+	}
+	if dy := stateFloat(constants.StateDy); dy > 0 {
+		t.Errorf("dy = %v, want not positive (landed on the floor)", dy)
 	}
 }
