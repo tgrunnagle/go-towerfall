@@ -225,16 +225,16 @@ func TestHandleTrainingStep_UnencodableState_ErrorNotEmptyBody(t *testing.T) {
 	t.Parallel()
 
 	s := newSteppedServer(t)
-	pair := newSteppedPair(t, s, nil)
+	healthy, broken := newSteppedPair(t, s, nil), newSteppedPair(t, s, nil)
 	// A NaN cannot be encoded as JSON.
-	roomPlayer(t, pair.room, pair.firstID).SetState(constants.StateX, math.NaN())
+	roomPlayer(t, broken.room, broken.firstID).SetState(constants.StateX, math.NaN())
 
-	rr, resp := postStep(t, s, TrainingStepRequest{TicksPerStep: 1, Rooms: []TrainingStepRoomRequest{pair.entry(nil)}})
+	rr, resp := postStep(t, s, TrainingStepRequest{TicksPerStep: 1, Rooms: []TrainingStepRoomRequest{healthy.entry(nil), broken.entry(nil)}})
 	if rr.Code != http.StatusInternalServerError {
 		t.Errorf("status = %d, want 500", rr.Code)
 	}
-	if resp.Success || resp.Error == "" {
-		t.Errorf("response = %+v, want success false with an error", resp)
+	if resp.Success || !strings.Contains(resp.Error, broken.room.ID) || strings.Contains(resp.Error, healthy.room.ID) {
+		t.Errorf("response = %+v, want success false with an error naming only room %s", resp, broken.room.ID)
 	}
 }
 

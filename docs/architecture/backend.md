@@ -314,7 +314,7 @@ Response:
 
 **Response entries:** `simTimeMs` is the room's manual clock in milliseconds. It only increases, and a reset does not rewind it, so it shares a time base with the `shts` value in player state. `objectStates` carries players and arrows on every step, and the map's blocks only on a reset step, since blocks never change. `error` and `errorCode` are omitted on success; `errorCode` is one of `not_found`, `forbidden`, `invalid`. A room entry error still returns HTTP 200 with `success: true`.
 
-**Request limits** (400 with `{"success": false, "error": "…"}`, and no room is stepped): `ticksPerStep` 1 to 50, 1 to 256 rooms, no room listed twice, body at most 1 MiB, malformed JSON. Methods other than POST get 405. If the response cannot be encoded as JSON, the handler returns 500 with `{"success": false, "error": "…"}`; the rooms were stepped all the same.
+**Request limits** (400 with `{"success": false, "error": "…"}`, and no room is stepped): `ticksPerStep` 1 to 50, 1 to 256 rooms, no room listed twice, body at most 1 MiB, malformed JSON. Methods other than POST get 405. If the response cannot be encoded as JSON (a room's state holds a NaN), the handler returns 500 with `{"success": false, "error": "…"}` naming the rooms whose state could not be encoded; every room in the request was stepped all the same.
 
 **Concurrency:** a per-room step lock serialises two requests that name the same room. A step is room activity: a stepped room that receives no step for the room inactivity timeout (10 minutes) is removed by the usual cleanup.
 

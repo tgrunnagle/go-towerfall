@@ -1145,9 +1145,19 @@ func (s *Server) HandleTrainingStep(w http.ResponseWriter, r *http.Request) {
 	// yields an error response rather than a 200 with an empty body
 	body, err := json.Marshal(TrainingStepResponse{Success: true, Rooms: results})
 	if err != nil {
-		log.Printf("HandleTrainingStep: failed to encode response: %v", err)
+		// Name the rooms at fault, so the client can reset or drop them
+		var unencodable []string
+		for _, result := range results {
+			if _, roomErr := json.Marshal(result); roomErr != nil {
+				unencodable = append(unencodable, result.RoomID)
+			}
+		}
+		log.Printf("HandleTrainingStep: failed to encode the state of rooms %v: %v", unencodable, err)
 		w.WriteHeader(http.StatusInternalServerError)
-		writeJSON(w, TrainingStepResponse{Success: false, Error: "failed to encode response; the rooms were stepped"})
+		writeJSON(w, TrainingStepResponse{
+			Success: false,
+			Error:   fmt.Sprintf("failed to encode the state of rooms %s; every room in the request was stepped", strings.Join(unencodable, ", ")),
+		})
 		return
 	}
 	w.WriteHeader(http.StatusOK)
