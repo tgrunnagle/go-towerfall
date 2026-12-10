@@ -2,7 +2,7 @@ name: Bot2
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "bot2/**"
       - "Taskfile.yml"
@@ -44,4 +44,5 @@ jobs:
         run: task bot2:typecheck
 
       - name: Run bot2 unit tests
+        if: github.event.pull_request.draft != true
         run: task bot2:test:unit

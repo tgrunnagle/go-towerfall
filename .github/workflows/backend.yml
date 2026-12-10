@@ -2,7 +2,7 @@ name: Backend
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "backend/**"
       - "Taskfile.yml"
@@ -49,4 +49,5 @@ jobs:
         run: task be:build
 
       - name: Run backend tests
+        if: github.event.pull_request.draft != true
         run: task be:test
