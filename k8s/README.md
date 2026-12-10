@@ -60,7 +60,11 @@ cd k8s && cp .env.example .env   # then fill in your Cloudflare tunnel credentia
 task k8s:cluster-setup FIXED=true
 ```
 
-The manual steps below use the fixed `towerfall` cluster and `:latest` tags.
+### Upgrading from the old tasks
+
+The `k8s:*` tasks used to always target the `towerfall` cluster with `:latest` images and the tunnel, and they switched kubectl's current context. They now default to a per-checkout cluster without the tunnel. To keep working with an existing `towerfall` cluster, pass `FIXED=true` to every task (for example `task k8s:build-load FIXED=true`). Otherwise, destroy the old cluster once with `task k8s:cluster-destroy FIXED=true` and start fresh.
+
+The manual steps, Kind Cluster Management, and Troubleshooting sections below use the fixed `towerfall` cluster and `:latest` tags. For this checkout's cluster, use the task commands above, or substitute its name (`K8S_CLUSTER` in `.k8s-deployment.env`) for `towerfall`. Use `--context kind-<cluster>` on `kubectl`, and use the cluster name as the image tag.
 
 ---
 
@@ -137,7 +141,9 @@ for svc in backend frontend bot2; do
 done
 ```
 
-### 4. Configure Environment
+### 4. Configure Environment (tunnel only)
+
+Only needed for the Cloudflare tunnel. For local testing, skip this step and deploy with `K8S_TUNNEL=false` in step 5. Placeholder values would deploy cloudflared with fake credentials and point the frontend at a placeholder domain.
 
 ```bash
 cd k8s
@@ -145,21 +151,27 @@ cd k8s
 # Copy example environment file
 cp .env.example .env
 
-# Edit .env with your values
-# For local testing without Cloudflare, you can use placeholder values
+# Edit .env with your Cloudflare tunnel values
 ```
 
 ### 5. Deploy to Cluster
 
 ```bash
-# Generate manifests and apply to cluster
-./install.sh --apply
-
-# Or on Windows PowerShell
-.\install.ps1 -Apply
-
-# Without a Cloudflare tunnel (no .env needed)
+# Local testing, without the Cloudflare tunnel (no .env needed)
 K8S_TUNNEL=false ./install.sh --apply
+
+# With the tunnel (requires .env from step 4)
+./install.sh --apply
+```
+
+On Windows PowerShell:
+
+```powershell
+# Local testing, without the Cloudflare tunnel
+$env:K8S_TUNNEL = "false"; .\install.ps1 -Apply
+
+# With the tunnel (requires .env from step 4)
+$env:K8S_TUNNEL = "true"; .\install.ps1 -Apply
 ```
 
 ### 6. Verify Deployment
@@ -187,6 +199,8 @@ kubectl port-forward -n towerfall svc/frontend-service :4001
 Then open the printed `http://localhost:<port>`. The backend API is at `http://localhost:<port>/api/maps`.
 
 ## Kind Cluster Management
+
+These commands assume the fixed `towerfall` cluster. For this checkout's cluster, prefer `task k8s:build-load`, `task k8s:status`, `task k8s:logs`, and `task k8s:cluster-destroy`, or substitute the cluster name and `--context kind-<cluster>` as described under Upgrading from the old tasks.
 
 ### Common Commands
 
@@ -301,6 +315,8 @@ IMAGE_REGISTRY=towerfall
 The cloudflared pods will connect to Cloudflare and route traffic to your services.
 
 ## Troubleshooting
+
+These commands assume the fixed `towerfall` cluster. For this checkout's cluster, add `--context kind-<cluster>` to `kubectl`, and use `--name <cluster>` and the `:<cluster>` image tag with `kind`. `task k8s:status` and `task k8s:logs` already do this.
 
 ### Pods in ImagePullBackOff
 
