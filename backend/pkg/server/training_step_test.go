@@ -229,12 +229,23 @@ func TestHandleTrainingStep_UnencodableState_ErrorNotEmptyBody(t *testing.T) {
 	// A NaN cannot be encoded as JSON.
 	roomPlayer(t, broken.room, broken.firstID).SetState(constants.StateX, math.NaN())
 
-	rr, resp := postStep(t, s, TrainingStepRequest{TicksPerStep: 1, Rooms: []TrainingStepRoomRequest{healthy.entry(nil), broken.entry(nil)}})
+	rr, resp := postStep(t, s, TrainingStepRequest{TicksPerStep: 1, Rooms: []TrainingStepRoomRequest{
+		healthy.entry(nil),
+		broken.entry(nil),
+		{RoomID: "no-such-room", PlayerToken: healthy.firstToken},
+	}})
 	if rr.Code != http.StatusInternalServerError {
 		t.Errorf("status = %d, want 500", rr.Code)
 	}
-	if resp.Success || !strings.Contains(resp.Error, broken.room.ID) || strings.Contains(resp.Error, healthy.room.ID) {
-		t.Errorf("response = %+v, want success false with an error naming only room %s", resp, broken.room.ID)
+	if resp.Success {
+		t.Errorf("response = %+v, want success false", resp)
+	}
+	wantMessage := fmt.Sprintf("failed to encode the state of rooms [%s]; the other rooms were stepped, except rooms [no-such-room], whose entries failed validation and were not advanced", broken.room.ID)
+	if resp.Error != wantMessage {
+		t.Errorf("error = %q, want %q", resp.Error, wantMessage)
+	}
+	if got := healthy.room.SimTimeMs(); got != 20 {
+		t.Errorf("healthy room sim time = %d, want 20: it was stepped", got)
 	}
 }
 

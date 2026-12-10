@@ -1145,19 +1145,23 @@ func (s *Server) HandleTrainingStep(w http.ResponseWriter, r *http.Request) {
 	// yields an error response rather than a 200 with an empty body
 	body, err := json.Marshal(TrainingStepResponse{Success: true, Rooms: results})
 	if err != nil {
-		// Name the rooms at fault, so the client can reset or drop them
-		var unencodable []string
+		// The per-room results are lost, so name the rooms at fault, which the
+		// client can reset or drop, and the rooms that were not advanced
+		var unencodable, notAdvanced []string
 		for _, result := range results {
-			if _, roomErr := json.Marshal(result); roomErr != nil {
+			if result.ErrorCode != "" {
+				notAdvanced = append(notAdvanced, result.RoomID)
+			} else if _, roomErr := json.Marshal(result); roomErr != nil {
 				unencodable = append(unencodable, result.RoomID)
 			}
 		}
 		log.Printf("HandleTrainingStep: failed to encode the state of rooms %v: %v", unencodable, err)
+		message := fmt.Sprintf("failed to encode the state of rooms [%s]; the other rooms were stepped", strings.Join(unencodable, ", "))
+		if len(notAdvanced) > 0 {
+			message += fmt.Sprintf(", except rooms [%s], whose entries failed validation and were not advanced", strings.Join(notAdvanced, ", "))
+		}
 		w.WriteHeader(http.StatusInternalServerError)
-		writeJSON(w, TrainingStepResponse{
-			Success: false,
-			Error:   fmt.Sprintf("failed to encode the state of rooms %s; every room in the request was stepped", strings.Join(unencodable, ", ")),
-		})
+		writeJSON(w, TrainingStepResponse{Success: false, Error: message})
 		return
 	}
 	w.WriteHeader(http.StatusOK)
