@@ -1,0 +1,48 @@
+name: Bot2
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - "bot2/**"
+      - "Taskfile.yml"
+      - ".github/workflows/bot2.yml"
+  push:
+    branches: [main]
+    paths:
+      - "bot2/**"
+      - "Taskfile.yml"
+      - ".github/workflows/bot2.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  bot2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v4
+        with:
+          enable-cache: true
+
+      - uses: arduino/setup-task@v2
+
+      - name: Run bot2 linting
+        run: task bot2:lint
+
+      - name: Check bot2 formatting
+        run: task bot2:format:check
+
+      - name: Run bot2 type checking
+        run: task bot2:typecheck
+
+      - name: Run bot2 unit tests
+        if: github.event.pull_request.draft != true
+        run: task bot2:test:unit
