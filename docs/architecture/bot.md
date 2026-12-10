@@ -427,6 +427,7 @@ Gen N: Train against Gen-(N-1) model
 
 - **torch**: Neural networks, GPU training
 - **gymnasium**: RL environment interface
+- **stable-baselines3**: PPO learner replacing the in-repo trainer (installed without the Atari/OpenCV extras)
 - **httpx**: Async HTTP client
 - **pydantic**: Data validation
 - **typer/rich**: CLI framework

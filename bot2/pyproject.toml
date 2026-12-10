@@ -19,6 +19,7 @@ dependencies = [
     "matplotlib>=3.8.0",
     "fastapi>=0.115.0",
     "uvicorn>=0.34.0",
+    "stable-baselines3>=2.9.2",
 ]
 
 [build-system]
@@ -41,6 +42,7 @@ testpaths = ["tests"]
 pythonpath = ["src"]
 markers = [
     "integration: marks tests as integration tests (deselect with '-m \"not integration\"')",
+    "slow: marks tests as slow (deselect with '-m \"not slow\"')",
 ]
 asyncio_mode = "auto"
 

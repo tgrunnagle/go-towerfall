@@ -17,7 +17,8 @@ Prefer using `task` commands for linting, typechecking, and testing (see `Taskfi
 - `task bot2:format` - Format code with ruff
 - `task bot2:typecheck` - Run type checking with ty
 - `task bot2:test` - Run tests (excluding slow)
-- `task bot2:test:unit` - Run unit tests only
+- `task bot2:test:unit` - Run unit tests only (excluding slow)
+- `task bot2:test:unit:slow` - Run only the slow unit tests (SB3 learning tests; not run in CI, run on demand)
 - `task bot2:test:integration` - Run integration tests (requires server)
 - `task bot2:test:all` - Run all tests including slow
 - `task bot2:check` - Run all checks (lint, format, typecheck, test)
