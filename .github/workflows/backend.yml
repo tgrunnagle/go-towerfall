@@ -39,6 +39,8 @@ jobs:
           working-directory: backend
 
       - uses: arduino/setup-task@v2
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Check backend formatting
         run: task be:format:check

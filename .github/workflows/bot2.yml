@@ -33,6 +33,8 @@ jobs:
           enable-cache: true
 
       - uses: arduino/setup-task@v2
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Run bot2 linting
         run: task bot2:lint
