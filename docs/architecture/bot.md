@@ -71,6 +71,8 @@ PPO implementation with actor-critic architecture.
 
 #### PPO Trainer (`agent/ppo_trainer.py`)
 
+> **Being replaced by Stable-Baselines3.** SB3's `PPO` (with `MlpPolicy`) is the replacement learner: it supports `MultiDiscrete` action spaces and bootstraps time-limited episodes. Two slow-marked tests in [test_sb3_learning.py](../../bot2/tests/unit/test_sb3_learning.py) fail unless it learns (`task bot2:test:unit:slow`). The stepped environment issue (#124) switches the orchestrator to SB3 and removes this trainer, the experience buffer, the network and its serialization. Until then, results from this trainer should not be trusted: `compute_advantages` masks step `t` with `dones[t + 1]` while the trainer stores `dones[t]` as the result of step `t`, and truncation is treated as termination.
+
 | Reference | Description |
 |-----------|-------------|
 | [ppo_trainer.py:52-93](../../bot2/src/bot/agent/ppo_trainer.py#L52-L93) | `PPOConfig` dataclass - Hyperparameters |
