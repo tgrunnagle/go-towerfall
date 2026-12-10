@@ -7,12 +7,14 @@ import (
 	"time"
 )
 
-func GetExtrapolatedPosition(p GameObject) (float64, float64, float64, float64, error) {
-	lastUpdateTIme, exists := p.GetStateValue(constants.StateLastLocUpdateTime)
+// GetExtrapolatedPosition returns the position and velocity of p at now, a reading of
+// the room's sim clock, extrapolated from p's last location update.
+func GetExtrapolatedPosition(p GameObject, now time.Time) (float64, float64, float64, float64, error) {
+	lastUpdateTime, exists := p.GetStateValue(constants.StateLastLocUpdateTime)
 	if !exists {
 		return 0.0, 0.0, 0.0, 0.0, errors.New("missing lastLocUpdateTime state")
 	}
-	deltaTime := time.Since(lastUpdateTIme.(time.Time)).Seconds()
+	deltaTime := now.Sub(lastUpdateTime.(time.Time)).Seconds()
 
 	dx, exists := p.GetStateValue(constants.StateDx)
 	if !exists {

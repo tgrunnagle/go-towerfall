@@ -69,7 +69,7 @@ func NewPlayerGameObjectWithRespawnTime(
 	player.SetState(constants.StateDx, 0.0)          // X velocity
 	player.SetState(constants.StateDy, 0.0)          // Y velocity
 	player.SetState(constants.StateDir, math.Pi*3/2) // Point downward
-	player.SetState(constants.StateLastLocUpdateTime, time.Now())
+	player.SetState(constants.StateLastLocUpdateTime, clock.Now())
 	player.SetState(constants.StateRadius, constants.PlayerRadius)         // Player radius
 	player.SetState(constants.StateHealth, constants.PlayerStartingHealth) // Player health
 	player.SetState(constants.StateDead, false)                            // Player is not dead
@@ -121,7 +121,7 @@ func (p *PlayerGameObject) Handle(event *GameEvent, roomObjects map[string]GameO
 // GetState returns the current state of the game object
 func (p *PlayerGameObject) GetState() map[string]interface{} {
 	result := p.BaseGameObject.GetState() // Extrapolate position without updating state
-	nextX, nextY, nextDx, nextDy, err := GetExtrapolatedPosition(p)
+	nextX, nextY, nextDx, nextDy, err := GetExtrapolatedPosition(p, p.clock.Now())
 	if err != nil {
 		log.Printf("Failed to extrapolate player position: %v", err)
 		return result
@@ -154,7 +154,8 @@ func (p *PlayerGameObject) handlePlayerKeyInput(event *GameEvent) (bool, []*Game
 	}
 
 	// extrapolate position from last update
-	nextX, nextY, nextDx, nextDy, err := GetExtrapolatedPosition(p)
+	now := p.clock.Now()
+	nextX, nextY, nextDx, nextDy, err := GetExtrapolatedPosition(p, now)
 	if err != nil {
 		log.Printf("Failed to extrapolate player position: %v", err)
 		return false, nil
@@ -212,7 +213,7 @@ func (p *PlayerGameObject) handlePlayerKeyInput(event *GameEvent) (bool, []*Game
 	p.SetState(constants.StateY, nextY)
 	p.SetState(constants.StateDx, dx)
 	p.SetState(constants.StateDy, dy)
-	p.SetState(constants.StateLastLocUpdateTime, time.Now())
+	p.SetState(constants.StateLastLocUpdateTime, now)
 
 	return true, nil
 }
@@ -247,7 +248,7 @@ func (p *PlayerGameObject) handlePlayerClickInput(event *GameEvent) (bool, []*Ga
 
 		// Start shooting
 		p.SetState(constants.StateShooting, true)
-		p.SetState(constants.StateShootingStartTime, float64(time.Now().UnixMilli()))
+		p.SetState(constants.StateShootingStartTime, float64(p.clock.Now().UnixMilli()))
 		return true, nil
 	}
 
@@ -271,7 +272,7 @@ func (p *PlayerGameObject) handlePlayerClickInput(event *GameEvent) (bool, []*Ga
 
 			// create an arrow
 			startTimeMs, _ := p.GetStateValue(constants.StateShootingStartTime)
-			elapsedSec := float64(time.Now().UnixMilli()-int64(startTimeMs.(float64))) / 1000.0
+			elapsedSec := float64(p.clock.Now().UnixMilli()-int64(startTimeMs.(float64))) / 1000.0
 			powerRatio := math.Min(elapsedSec/constants.ArrowMaxPowerTimeSec, 1.0)
 			xClick := event.Data["x"].(float64)
 			yClick := event.Data["y"].(float64)
@@ -323,7 +324,8 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects map[stri
 	stateChanged := false
 	var raisedEvents []*GameEvent
 
-	nextX, nextY, nextDx, nextDy, err := GetExtrapolatedPosition(p)
+	now := p.clock.Now()
+	nextX, nextY, nextDx, nextDy, err := GetExtrapolatedPosition(p, now)
 	if err != nil {
 		log.Printf("Failed to extrapolate player position: %v", err)
 		return false, nil
@@ -523,7 +525,7 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects map[stri
 		p.SetState(constants.StateY, nextY)
 		p.SetState(constants.StateDx, nextDx)
 		p.SetState(constants.StateDy, nextDy)
-		p.SetState(constants.StateLastLocUpdateTime, time.Now())
+		p.SetState(constants.StateLastLocUpdateTime, now)
 	}
 
 	return stateChanged, raisedEvents
@@ -533,7 +535,7 @@ func (p *PlayerGameObject) handleDeath() {
 	p.SetState(constants.StateDead, true)
 	p.SetState(constants.StateDx, 0.0)
 	p.SetState(constants.StateDy, 0.0)
-	p.SetState(constants.StateLastLocUpdateTime, time.Now())
+	p.SetState(constants.StateLastLocUpdateTime, p.clock.Now())
 
 	// Use configured respawn time (0 = instant respawn)
 	respawnTime := p.respawnTimeSec
@@ -558,7 +560,7 @@ func (p *PlayerGameObject) doRespawn() {
 	p.SetState(constants.StateDx, 0.0)
 	p.SetState(constants.StateDy, 0.0)
 	p.SetState(constants.StateDir, math.Pi*3/2)
-	p.SetState(constants.StateLastLocUpdateTime, time.Now())
+	p.SetState(constants.StateLastLocUpdateTime, p.clock.Now())
 
 	p.respawnMutex.Lock()
 	p.respawnTimer = nil
@@ -611,7 +613,7 @@ func (p *PlayerGameObject) Reset() {
 	p.SetState(constants.StateArrowCount, constants.PlayerStartingArrows)
 
 	// Update last location update time
-	p.SetState(constants.StateLastLocUpdateTime, time.Now())
+	p.SetState(constants.StateLastLocUpdateTime, p.clock.Now())
 }
 
 // GetProperty returns the game object's properties

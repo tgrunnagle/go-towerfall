@@ -53,13 +53,14 @@ func NewArrowGameObject(
 
 	base.SetState(constants.StateDx, dx)
 	base.SetState(constants.StateDy, dy)
-	base.SetState(constants.StateLastLocUpdateTime, time.Now())
+	now := clock.Now()
+	base.SetState(constants.StateLastLocUpdateTime, now)
 	base.SetState(constants.StateArrowGrounded, false)
 
 	return &ArrowGameObject{
 		BaseGameObject: base,
 		SourcePlayer:   source,
-		CreatedAt:      time.Now(),
+		CreatedAt:      now,
 		wrapPosition:   wrapPosition,
 		clock:          clock,
 	}
@@ -129,7 +130,8 @@ func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects map[strin
 	}
 
 	// Calculate the next location
-	nextX, nextY, nextDx, nextDy, err := GetExtrapolatedPosition(a)
+	now := a.clock.Now()
+	nextX, nextY, nextDx, nextDy, err := GetExtrapolatedPosition(a, now)
 	if err != nil {
 		log.Printf("Failed to extrapolate arrow position: %v", err)
 		return NewGameObjectHandleEventResult(false, nil)
@@ -195,7 +197,7 @@ func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects map[strin
 	a.SetState(constants.StateDy, nextDy)
 	a.SetState(constants.StateX, nextX)
 	a.SetState(constants.StateY, nextY)
-	a.SetState(constants.StateLastLocUpdateTime, time.Now())
+	a.SetState(constants.StateLastLocUpdateTime, now)
 
 	return NewGameObjectHandleEventResult(true, nil)
 }

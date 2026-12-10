@@ -33,7 +33,8 @@ func NewBulletGameObject(id string, source GameObject, targetX float64, targetY 
 
 	base.SetState(constants.StateX, x)
 	base.SetState(constants.StateY, y)
-	base.SetState(constants.StateLastLocUpdateTime, time.Now())
+	now := clock.Now()
+	base.SetState(constants.StateLastLocUpdateTime, now)
 
 	dx := targetX - x.(float64)
 	dy := targetY - y.(float64)
@@ -48,7 +49,7 @@ func NewBulletGameObject(id string, source GameObject, targetX float64, targetY 
 	return &BulletGameObject{
 		BaseGameObject: base,
 		SourcePlayer:   source,
-		CreatedAt:      time.Now(),
+		CreatedAt:      now,
 		clock:          clock,
 	}
 }
@@ -67,7 +68,7 @@ func (b *BulletGameObject) Handle(event *GameEvent, roomObjects map[string]GameO
 func (b *BulletGameObject) GetState() map[string]interface{} {
 	result := b.BaseGameObject.GetState()
 	// Extrapolate position without updating state
-	nextX, nextY, nextDx, nextDy, err := GetExtrapolatedPosition(b)
+	nextX, nextY, nextDx, nextDy, err := GetExtrapolatedPosition(b, b.clock.Now())
 	if err != nil {
 		log.Printf("Failed to extrapolate bullet position: %v", err)
 		return result

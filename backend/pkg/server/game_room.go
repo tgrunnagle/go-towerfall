@@ -102,7 +102,8 @@ type GameRoom struct {
 	// Training state tracking
 	// roomCreatedTime is set once during construction and never modified
 	roomCreatedTime time.Time
-	// trainingStartTime tracks the start of the current episode (reset on each Reset() call)
+	// trainingStartTime is the sim clock reading at the start of the current episode
+	// (reset on each Reset() call). It must be accessed with LockObject held.
 	trainingStartTime time.Time
 	// trainingKillCount is modified during gameplay and must be accessed with LockObject held
 	trainingKillCount int
@@ -216,7 +217,7 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 		TickMultiplier:     tickMultiplier,
 		TrainingOptions:    trainingOptions,
 		roomCreatedTime:    now,
-		trainingStartTime:  now,
+		trainingStartTime:  config.clock.Now(),
 		trainingKillCount:  0,
 		trainingEpisode:    1,
 		spectatorThrottler: spectatorThrottler,
@@ -491,9 +492,12 @@ func (r *GameRoom) GetKillCount() int {
 	return r.trainingKillCount
 }
 
-// GetTrainingElapsedSeconds returns the elapsed time since training started in seconds.
+// GetTrainingElapsedSeconds returns the sim time elapsed since the current episode started, in seconds.
 func (r *GameRoom) GetTrainingElapsedSeconds() float64 {
-	return time.Since(r.trainingStartTime).Seconds()
+	r.LockObject.Lock()
+	start := r.trainingStartTime
+	r.LockObject.Unlock()
+	return r.clock.Now().Sub(start).Seconds()
 }
 
 // IsTrainingComplete checks if training completion conditions have been met.
@@ -513,9 +517,9 @@ func (r *GameRoom) IsTrainingComplete() bool {
 		}
 	}
 
-	// Check max duration - no lock needed: trainingStartTime is immutable after construction
+	// Check max duration, measured in sim time
 	if r.TrainingOptions.MaxGameDurationSec > 0 {
-		elapsed := time.Since(r.trainingStartTime).Seconds()
+		elapsed := r.GetTrainingElapsedSeconds()
 		if int(elapsed) >= r.TrainingOptions.MaxGameDurationSec {
 			return true
 		}
@@ -644,7 +648,7 @@ func (r *GameRoom) Reset() {
 	r.trainingEpisode++
 
 	// Reset training start time for a new episode
-	r.trainingStartTime = time.Now()
+	r.trainingStartTime = r.clock.Now()
 
 	// Reset player stats
 	for playerID := range r.PlayerStats {
