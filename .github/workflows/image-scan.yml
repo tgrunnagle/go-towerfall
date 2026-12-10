@@ -23,7 +23,7 @@ jobs:
       matrix:
         component: [backend, frontend]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Build image
         run: docker build -t go-towerfall/${{ matrix.component }}:scan ./${{ matrix.component }}
