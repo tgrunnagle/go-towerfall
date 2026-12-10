@@ -1,0 +1,8 @@
+version: 2
+updates:
+  # Version updates for the actions the workflows use. Security updates for the
+  # Go, uv, and npm manifests are a repository setting, not configured here.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
