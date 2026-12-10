@@ -1,0 +1,219 @@
+"""Unit tests for controls and the control mapping."""
+
+import math
+
+import pytest
+
+from bot.controls import (
+    CLICK_DISTANCE_PX,
+    CONTROL_DIMS,
+    NUM_AIM_BUCKETS,
+    Controls,
+    Move,
+    aim_bucket_to_radians,
+    click_target,
+    map_controls,
+)
+from bot.models import PlayerState
+
+ROOM = 800.0
+
+
+def make_player(
+    x: float = 400.0,
+    y: float = 400.0,
+    *,
+    shooting: bool = False,
+    dead: bool = False,
+) -> PlayerState:
+    """A player in an 800 x 800 room."""
+    return PlayerState(
+        id="p1",
+        objectType="player",
+        name="P1",
+        x=x,
+        y=y,
+        dx=0.0,
+        dy=0.0,
+        dir=0.0,
+        rad=20.0,
+        h=100,
+        dead=dead,
+        sht=shooting,
+        jc=0,
+        ac=4,
+    )
+
+
+def mapped(previous: Controls, wanted: Controls, player: PlayerState) -> list:
+    return map_controls(previous, wanted, player, ROOM, ROOM)
+
+
+def clicks(events: list) -> list:
+    return [e for e in events if e[0] == "mouse_left"]
+
+
+class TestControls:
+    """Controls and the policy's action space."""
+
+    def test_control_dims_order(self) -> None:
+        """The action space is MultiDiscrete([3, 2, 2, 2, 16]) in field order."""
+        assert CONTROL_DIMS == (3, 2, 2, 2, 16)
+
+    def test_round_trip_through_action(self) -> None:
+        controls = Controls(move=Move.RIGHT, jump=True, dive=False, shoot=True, aim=9)
+        assert controls.to_action() == (2, 1, 0, 1, 9)
+        assert Controls.from_action([2, 1, 0, 1, 9]) == controls
+
+    def test_from_action_rejects_bad_values(self) -> None:
+        with pytest.raises(ValueError, match="Expected 5"):
+            Controls.from_action([0, 0, 0, 0])
+        with pytest.raises(ValueError, match="out of range"):
+            Controls.from_action([3, 0, 0, 0, 0])
+        with pytest.raises(ValueError, match="out of range"):
+            Controls.from_action([0, 0, 0, 0, 16])
+
+    def test_aim_buckets(self) -> None:
+        """Bucket 0 points along +x and bucket 4 along +y, 22.5 degrees each."""
+        assert aim_bucket_to_radians(0) == 0.0
+        assert aim_bucket_to_radians(4) == pytest.approx(math.pi / 2)
+        assert aim_bucket_to_radians(8) == pytest.approx(math.pi)
+        assert aim_bucket_to_radians(1) == pytest.approx(math.radians(22.5))
+        assert NUM_AIM_BUCKETS == 16
+
+    def test_neutral_defaults(self) -> None:
+        assert Controls().to_action() == (0, 0, 0, 0, 0)
+
+
+class TestControlMapping:
+    """The control mapping turns wanted controls into game events."""
+
+    def test_shoot_edges_click_along_aim(self) -> None:
+        """AC1.1: shoot edges click 100 px along the aim from the player."""
+        held = Controls(shoot=True, aim=0)
+        events = mapped(Controls(), held, make_player(400, 400))
+        assert events == [("mouse_left", True, 500.0, 400.0)]
+
+        released = Controls(shoot=False, aim=4)
+        events = mapped(held, released, make_player(400, 400, shooting=True))
+        shot = clicks(events)
+        assert len(shot) == 1
+        _, pressed, x, y = shot[0]
+        assert pressed is False
+        assert (x, y) == pytest.approx((400.0, 500.0))
+
+    def test_held_controls_resend_move_only(self) -> None:
+        """AC1.2: holding move right and shoot while shooting re-sends key-down D."""
+        held = Controls(move=Move.RIGHT, shoot=True, aim=3)
+        player = make_player(shooting=True)
+        for _ in range(3):
+            assert mapped(held, held, player) == [("d", True)]
+
+    def test_direction_flip_releases_then_presses(self) -> None:
+        """AC1.3: move left to move right is key-up A then key-down D."""
+        events = mapped(
+            Controls(move=Move.LEFT), Controls(move=Move.RIGHT), make_player()
+        )
+        assert events == [("a", False), ("d", True)]
+
+    def test_move_release_sends_key_up(self) -> None:
+        events = mapped(Controls(move=Move.RIGHT), Controls(), make_player())
+        assert events == [("d", False)]
+
+    def test_shoot_reconciles_with_observed_state(self) -> None:
+        """AC1.4: a dropped click-down is sent again on the next step."""
+        held = Controls(shoot=True)
+        first = mapped(Controls(), held, make_player())
+        assert len(clicks(first)) == 1
+        # The server dropped the click: the player is still not shooting.
+        again = mapped(held, held, make_player(shooting=False))
+        assert again == first
+
+    def test_shoot_release_reconciles_with_observed_state(self) -> None:
+        """A player observed shooting with shoot not wanted gets a click-up."""
+        events = mapped(Controls(), Controls(), make_player(shooting=True))
+        assert clicks(events) == [("mouse_left", False, 500.0, 400.0)]
+
+    def test_click_target_stays_in_room_and_dead_player_silent(self) -> None:
+        """AC1.5: the click is shortened to the room edge; dead players are silent."""
+        events = mapped(Controls(), Controls(shoot=True), make_player(790, 400))
+        shot = clicks(events)
+        assert len(shot) == 1
+        _, pressed, x, y = shot[0]
+        assert pressed is True
+        assert x == pytest.approx(800.0)
+        assert y == pytest.approx(400.0)
+
+        wanted = Controls(move=Move.LEFT, jump=True, dive=True, shoot=True, aim=5)
+        dead = make_player(dead=True)
+        assert mapped(Controls(), wanted, dead) == []
+        assert mapped(wanted, Controls(), dead) == []
+
+    def test_jump_and_dive_send_edges_only(self) -> None:
+        player = make_player()
+        down = Controls(jump=True, dive=True)
+        assert mapped(Controls(), down, player) == [("w", True), ("s", True)]
+        assert mapped(down, down, player) == []
+        assert mapped(down, Controls(), player) == [("w", False), ("s", False)]
+
+    def test_aim_change_sends_direction(self) -> None:
+        player = make_player()
+        events = mapped(Controls(aim=0), Controls(aim=4), player)
+        assert len(events) == 1
+        tag, radians = events[0]
+        assert tag == "direction"
+        assert radians == pytest.approx(math.pi / 2)
+        assert mapped(Controls(aim=4), Controls(aim=4), player) == []
+
+    def test_direction_precedes_click(self) -> None:
+        events = mapped(Controls(aim=0), Controls(shoot=True, aim=8), make_player())
+        assert [e[0] for e in events] == ["direction", "mouse_left"]
+        assert events[1][2:] == pytest.approx((300.0, 400.0))
+
+    def test_click_skipped_when_no_point_in_room(self) -> None:
+        """A player on the edge aiming out has no click; it is retried later."""
+        edge = make_player(800, 400)
+        assert mapped(Controls(), Controls(shoot=True, aim=0), edge) == []
+        # Next step, having moved inward, the click goes out.
+        inside = make_player(780, 400)
+        events = mapped(Controls(shoot=True), Controls(shoot=True), inside)
+        assert len(clicks(events)) == 1
+
+
+class TestClickTarget:
+    """Click targets lie along the aim and inside the room."""
+
+    @pytest.mark.parametrize("aim", range(NUM_AIM_BUCKETS))
+    def test_full_distance_in_open_room(self, aim: int) -> None:
+        target = click_target(400, 400, aim, ROOM, ROOM)
+        assert target is not None
+        tx, ty = target
+        assert math.hypot(tx - 400, ty - 400) == pytest.approx(CLICK_DISTANCE_PX)
+        angle = math.atan2(ty - 400, tx - 400) % (2 * math.pi)
+        assert angle == pytest.approx(aim_bucket_to_radians(aim), abs=1e-9)
+
+    @pytest.mark.parametrize(
+        ("x", "y", "aim"),
+        [(10, 10, 10), (790, 790, 2), (5, 400, 8), (400, 3, 12), (795, 5, 14)],
+    )
+    def test_near_edges_stays_on_ray_inside_room(
+        self, x: float, y: float, aim: int
+    ) -> None:
+        target = click_target(x, y, aim, ROOM, ROOM)
+        assert target is not None
+        tx, ty = target
+        assert 0.0 <= tx <= ROOM
+        assert 0.0 <= ty <= ROOM
+        angle = math.atan2(ty - y, tx - x) % (2 * math.pi)
+        assert angle == pytest.approx(aim_bucket_to_radians(aim), abs=1e-9)
+
+    def test_player_outside_room(self) -> None:
+        """Outside the room, aiming away has no target; aiming in has one."""
+        assert click_target(-5, 400, 8, ROOM, ROOM) is None
+        assert click_target(-5, 400, 0, ROOM, ROOM) == pytest.approx((95.0, 400.0))
+        assert click_target(-5, 400, 4, ROOM, ROOM) is None
+
+    def test_on_edge_aiming_along_it(self) -> None:
+        """A player on the right edge aiming straight down still clicks."""
+        target = click_target(800, 400, 4, ROOM, ROOM)
+        assert target == pytest.approx((800.0, 500.0))

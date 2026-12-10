@@ -11,10 +11,15 @@ KeyboardKey = Literal["w", "a", "s", "d"]
 # Valid mouse buttons for bot actions
 MouseButton = Literal["mouse_left"]
 
+# Discriminator for an aim direction update
+DirectionTag = Literal["direction"]
+
 # Type aliases for bot actions with typed discriminators
 KeyboardAction: TypeAlias = tuple[KeyboardKey, bool]
 MouseAction: TypeAlias = tuple[MouseButton, bool, float, float]
-BotAction: TypeAlias = KeyboardAction | MouseAction
+# ("direction", radians): set the player's aim direction without clicking
+DirectionAction: TypeAlias = tuple[DirectionTag, float]
+BotAction: TypeAlias = KeyboardAction | MouseAction | DirectionAction
 
 
 class BaseBot(ABC):
@@ -50,6 +55,7 @@ class BaseBot(ABC):
             List of actions, each is either:
             - KeyboardAction: (key, is_pressed) for keyboard inputs
             - MouseAction: (button, is_pressed, aim_x, aim_y) for mouse inputs
+            - DirectionAction: ("direction", radians) for aim direction updates
             Valid keyboard keys are: "w" (jump), "a" (left), "s" (dive), "d" (right).
             Valid mouse buttons are: "mouse_left".
         """

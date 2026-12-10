@@ -7,7 +7,12 @@ import torch
 
 from bot.actions import Action, aim_action_to_radians, is_aim_action
 from bot.agent.network import ActorCriticNetwork
-from bot.bots.base_bot import BaseBot, BotAction
+from bot.bots.base_bot import (
+    BaseBot,
+    BotAction,
+    DirectionAction,
+    KeyboardAction,
+)
 from bot.client import GameClient
 from bot.models import GameState
 from bot.observation.observation_space import (
@@ -333,7 +338,10 @@ class NeuralNetBotRunner:
         actions = await self.bot.decide_actions()
 
         for action in actions:
-            if len(action) == 4:
+            if action[0] == "direction":
+                direction_action: DirectionAction = action  # type: ignore[assignment]
+                await self.client.send_direction(direction_action[1])
+            elif len(action) == 4:
                 # Mouse action: ("mouse_left", pressed, aim_x, aim_y)
                 _, pressed, aim_x, aim_y = action  # type: ignore[misc]
                 aim_pos = (aim_x, aim_y)
@@ -347,7 +355,8 @@ class NeuralNetBotRunner:
                     self._previous_aim_pos = aim_pos
             else:
                 # Keyboard action: (key, pressed)
-                key, pressed = action  # type: ignore[misc]
+                keyboard_action: KeyboardAction = action  # type: ignore[assignment]
+                key, pressed = keyboard_action
                 if self._previous_keyboard_actions.get(key) != pressed:
                     await self.client.send_keyboard_input(key, pressed)
                     self._previous_keyboard_actions[key] = pressed
