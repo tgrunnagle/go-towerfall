@@ -221,6 +221,23 @@ func TestHandleTrainingStep_Reset_ReturnsFullInitialState(t *testing.T) {
 	}
 }
 
+func TestHandleTrainingStep_UnencodableState_ErrorNotEmptyBody(t *testing.T) {
+	t.Parallel()
+
+	s := newSteppedServer(t)
+	pair := newSteppedPair(t, s, nil)
+	// A NaN cannot be encoded as JSON.
+	roomPlayer(t, pair.room, pair.firstID).SetState(constants.StateX, math.NaN())
+
+	rr, resp := postStep(t, s, TrainingStepRequest{TicksPerStep: 1, Rooms: []TrainingStepRoomRequest{pair.entry(nil)}})
+	if rr.Code != http.StatusInternalServerError {
+		t.Errorf("status = %d, want 500", rr.Code)
+	}
+	if resp.Success || resp.Error == "" {
+		t.Errorf("response = %+v, want success false with an error", resp)
+	}
+}
+
 func TestHandleTrainingStep_OneBadRoom_OthersStillStep(t *testing.T) {
 	t.Parallel()
 

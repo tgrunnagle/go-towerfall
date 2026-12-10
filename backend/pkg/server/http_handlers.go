@@ -1141,8 +1141,19 @@ func (s *Server) HandleTrainingStep(w http.ResponseWriter, r *http.Request) {
 		s.serverLock.Unlock()
 	}
 
+	// Encode before writing the status, so that a state that cannot be encoded
+	// yields an error response rather than a 200 with an empty body
+	body, err := json.Marshal(TrainingStepResponse{Success: true, Rooms: results})
+	if err != nil {
+		log.Printf("HandleTrainingStep: failed to encode response: %v", err)
+		w.WriteHeader(http.StatusInternalServerError)
+		writeJSON(w, TrainingStepResponse{Success: false, Error: "failed to encode response; the rooms were stepped"})
+		return
+	}
 	w.WriteHeader(http.StatusOK)
-	writeJSON(w, TrainingStepResponse{Success: true, Rooms: results})
+	if _, err := w.Write(body); err != nil {
+		log.Printf("HandleTrainingStep: failed to write response: %v", err)
+	}
 }
 
 // validateTrainingStepRequest checks the request-level limits of a training step.

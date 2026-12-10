@@ -46,10 +46,13 @@ func NewArrowGameObject(
 	initialVelocityPxPerSec := math.Sqrt(2*powerRatio*constants.ArrowMaxPowerNewton/constants.ArrowMassKg) * constants.PxPerMeter
 	distanceX := toX - x.(float64)
 	distanceY := toY - y.(float64)
-	dxNorm := distanceX / math.Sqrt(distanceX*distanceX+distanceY*distanceY)
-	dyNorm := distanceY / math.Sqrt(distanceX*distanceX+distanceY*distanceY)
-	dx := dxNorm * initialVelocityPxPerSec
-	dy := dyNorm * initialVelocityPxPerSec
+	dx, dy := 0.0, 0.0
+	// An arrow aimed at the shooter's own position has no direction; it starts at
+	// rest rather than with a NaN velocity
+	if distance := math.Sqrt(distanceX*distanceX + distanceY*distanceY); distance > 0 {
+		dx = distanceX / distance * initialVelocityPxPerSec
+		dy = distanceY / distance * initialVelocityPxPerSec
+	}
 
 	base.SetState(constants.StateDx, dx)
 	base.SetState(constants.StateDy, dy)
@@ -78,13 +81,14 @@ func (a *ArrowGameObject) GetState() map[string]interface{} {
 		return state
 	}
 
-	// supplement with 'dir' based on dx, dy
+	// supplement with 'dir' based on dx, dy; an arrow at rest (shot with no power,
+	// before its first tick) has no direction, and a NaN would make the state
+	// impossible to encode as JSON
 	dx := state[constants.StateDx].(float64)
 	dy := state[constants.StateDy].(float64)
-	normDx := dx / math.Sqrt(dx*dx+dy*dy)
-	normDy := dy / math.Sqrt(dx*dx+dy*dy)
-	dir := math.Atan2(normDy, normDx)
-	state[constants.StateDir] = dir
+	if dx != 0 || dy != 0 {
+		state[constants.StateDir] = math.Atan2(dy, dx)
+	}
 	return state
 }
 
