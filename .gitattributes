@@ -1,2 +1,5 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# gofmt requires LF line endings; keep Go sources LF even where core.autocrlf=true
+*.go text eol=lf
