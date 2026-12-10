@@ -32,7 +32,7 @@ The Task commands manage a local kind cluster. Several checkouts (git worktrees,
 
 | Mode | Cluster | Image tags | kubectl current context | Cloudflare tunnel |
 |------|---------|------------|-------------------------|-------------------|
-| Default | `towerfall-<checkout dir>`, or `towerfall-<NAME>` with `NAME=...` | `:<cluster name>` | left unchanged (tasks pass `--context`) | off |
+| Default | `towerfall-<checkout dir>-<path hash>`, or `towerfall-<name>` with `DEPLOY_NAME=...` | `:<cluster name>` | left unchanged (tasks pass `--context`) | off |
 | `FIXED=true` | `towerfall` (shared) | `:latest` | switched to `kind-towerfall` | on (needs `k8s/.env`) |
 
 Pass `TUNNEL=true` or `TUNNEL=false` to override the tunnel choice. Only one cluster should run a given tunnel: Cloudflare spreads traffic across every connector, so two clusters on the same tunnel would split it.
@@ -41,7 +41,7 @@ Pass `TUNNEL=true` or `TUNNEL=false` to override the tunnel choice. Only one clu
 # Create this checkout's cluster, build and load images, and deploy (no tunnel, no .env needed)
 task k8s:cluster-setup
 
-# Reach the game: forwards a free local port (or PORT=...) to the frontend, which
+# Reach the game: forwards a free local port (or FORWARD_PORT=...) to the frontend, which
 # also proxies the backend's /api/ and /ws. Open the printed localhost address.
 task k8s:port-forward
 
@@ -51,7 +51,7 @@ task k8s:build-load        # rebuild and redeploy after code changes
 task k8s:cluster-destroy   # delete the cluster and its image tags
 ```
 
-The checkout records the cluster it created in `.k8s-deployment.env` (gitignored), so later tasks target that cluster without repeating `NAME`. Pass `NAME=...` or `FIXED=true` to target a different one.
+The checkout records the cluster it created in `.k8s-deployment.env` (gitignored), so later tasks target that cluster without repeating `DEPLOY_NAME`. Pass `DEPLOY_NAME=...` or `FIXED=true` to target a different one.
 
 For the shared cluster with the Cloudflare tunnel:
 

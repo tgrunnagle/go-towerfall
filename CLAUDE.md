@@ -88,14 +88,14 @@ Don't create resources that another agent could also claim. That includes a fixe
 
 Always deploy with a dynamic name and ports:
 
-- Use `task compose` (or `task compose NAME=<name>`). It names the deployment `towerfall-<checkout dir>` (or `towerfall-<name>`), lets Docker pick free host ports, and prints the frontend and backend URLs. Read the ports from that output or from `.compose-deployment.env`; don't assume 4000/4001.
+- Use `task compose` (or `task compose DEPLOY_NAME=<name>`). It names the deployment `towerfall-<checkout dir>-<path hash>` (or `towerfall-<name>`), lets Docker pick free host ports, and prints the frontend and backend URLs. Read the ports from that output or from `.compose-deployment.env`; don't assume 4000/4001.
 - Don't use `task compose FIXED=true` (ports 4000/4001), bare `docker compose up`, or `task be:run` (which also binds 4000) unless the user asks for the fixed ports. Only one checkout can hold them, and taking them can collide with or replace another session's deployment.
 - Point clients at the dynamic backend port: bot2 integration tests read `TOWERFALL_SERVER_URL=http://localhost:<port>`; the bot service and game clients read `GAME_SERVER_HTTP_URL=http://localhost:<port>` and `GAME_SERVER_WS_URL=ws://localhost:<port>/ws`.
 - Tear down with `task compose:down`, which removes whatever this checkout last deployed. Use `task compose:ls` to see all deployments, and don't tear down ones this checkout didn't create.
 
 ### Kubernetes (kind)
 
-The `k8s:*` tasks follow the same rule. By default they use a kind cluster named after this checkout (`towerfall-<dir>`, or `towerfall-<NAME>` with `NAME=...`), tag images with the cluster name, pass `--context` instead of switching kubectl's current context, and skip the Cloudflare tunnel.
+The `k8s:*` tasks follow the same rule. By default they use a kind cluster named after this checkout (`towerfall-<dir>-<path hash>`, or `towerfall-<name>` with `DEPLOY_NAME=...`), tag images with the cluster name, pass `--context` instead of switching kubectl's current context, and skip the Cloudflare tunnel.
 
 - Use `task k8s:cluster-setup`, reach the game with `task k8s:port-forward` (it prints a free local port), and tear down with `task k8s:cluster-destroy`. Later tasks target the cluster recorded in `.k8s-deployment.env`.
 - Don't use `FIXED=true` (the shared `towerfall` cluster, `:latest` images, and a context switch) or `TUNNEL=true` unless the user asks. Two clusters on the same tunnel would split its public traffic.

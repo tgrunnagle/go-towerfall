@@ -1,30 +1,52 @@
 version: '3'
 
 vars:
+  # Default deployment name for this checkout: its directory name plus a short hash
+  # of its full path, so checkouts that share a directory name don't collide.
+  DEFAULT_DEPLOY_NAME: 'towerfall-{{regexReplaceAll "[^a-z0-9-]+" (.ROOT_DIR | toSlash | base | lower | trunc 30) "-"}}-{{.ROOT_DIR | toSlash | sha256sum | trunc 6}}'
+  # Characters replaced with "-" in a DEPLOY_NAME=... given on the command line.
+  DEPLOY_NAME_INVALID: '[^a-z0-9-]+'
+  COMPOSE_FIXED_PROJECT: towerfall-fixed
+  K8S_FIXED_CLUSTER: towerfall
   # Records the docker compose deployment made from this checkout so that
   # compose:down knows what to remove. Gitignored.
   COMPOSE_STATE_FILE: '{{.ROOT_DIR | toSlash}}/.compose-deployment.env'
-  # Records the kind cluster created from this checkout (k8s:* tasks). Gitignored.
+  # Records the kind cluster created by this checkout (k8s:* tasks). Gitignored.
   K8S_STATE_FILE: '{{.ROOT_DIR | toSlash}}/.k8s-deployment.env'
+  # Prints the checkout directory a compose project was started from ("" if it has no containers).
+  # Usage: owner=$({{.COMPOSE_OWNER_CMD}}<project>)
+  COMPOSE_OWNER_CMD: >-
+    docker ps -a --last 1 --format '{{`{{.Label "com.docker.compose.project.working_dir"}}`}}' --filter label=com.docker.compose.project=
 
 tasks:
   #
   # docker compose (local deployment) tasks
   #
+  # Parameters: DEPLOY_NAME=... names the deployment (default: towerfall-<dir>-<hash>),
+  # FIXED=true uses the shared towerfall-fixed project on 4000/4001, and
+  # BACKEND_PORT=/FRONTEND_PORT= pin host ports.
+  #
   compose:
     desc: >-
       Deploy backend and frontend with docker compose. Default is a parallel-safe
-      deployment named after this checkout's directory on free ports (NAME=... to
-      rename, BACKEND_PORT=/FRONTEND_PORT= to pin ports). FIXED=true deploys on 4000/4001.
+      deployment named after this checkout on free ports (DEPLOY_NAME=... to rename,
+      BACKEND_PORT=/FRONTEND_PORT= to pin ports). FIXED=true deploys on 4000/4001.
       Replaces any deployment previously made from this checkout.
-    vars:
+    vars: &compose_vars
       FIXED: '{{.FIXED | default "false"}}'
-      NAME: '{{.NAME | default (.ROOT_DIR | toSlash | base)}}'
-      PROJECT: '{{if eq .FIXED "true"}}towerfall-fixed{{else}}towerfall-{{regexReplaceAll "[^a-z0-9_-]+" (lower .NAME) "-"}}{{end}}'
-      BACKEND_PORT: '{{.BACKEND_PORT | default (eq .FIXED "true" | ternary "4000" "0")}}'
-      FRONTEND_PORT: '{{.FRONTEND_PORT | default (eq .FIXED "true" | ternary "4001" "0")}}'
+      PROJECT: '{{if eq .FIXED "true"}}{{.COMPOSE_FIXED_PROJECT}}{{else if .DEPLOY_NAME}}towerfall-{{regexReplaceAll .DEPLOY_NAME_INVALID (lower .DEPLOY_NAME) "-"}}{{else}}{{.DEFAULT_DEPLOY_NAME}}{{end}}'
     silent: true
     cmds:
+      # Refuse to replace a deployment another checkout made.
+      - |
+        here="{{.ROOT_DIR}}"; here=${here//\\//}
+        owner=$({{.COMPOSE_OWNER_CMD}}{{.PROJECT}})
+        owner=${owner//\\//}
+        if [ -n "$owner" ] && [ "$owner" != "$here" ]; then
+          echo "{{.PROJECT}} is already deployed from $owner."
+          echo "Tear it down from there, or run 'task compose:down {{if eq .FIXED "true"}}FIXED=true{{else}}DEPLOY_NAME=...{{end}}' to remove it explicitly."
+          exit 1
+        fi
       # Remove whatever this checkout deployed last (which may have had another name).
       - task: compose:teardown
         vars:
@@ -34,15 +56,26 @@ tasks:
         # Record the deployment before starting it, so a failed start can still be torn down.
         echo "DEPLOY_PROJECT={{.PROJECT}}" > "{{.COMPOSE_STATE_FILE}}"
 
-        BACKEND_HOST_PORT={{.BACKEND_PORT}} docker compose -p {{.PROJECT}} up --build -d game-server
+        # Port 0 lets Docker pick a free host port. Docker picks again on every
+        # restart, so once a port is known the container is recreated with it pinned.
+        be_req={{.BACKEND_PORT | default (eq .FIXED "true" | ternary "4000" "0")}}
+        BACKEND_HOST_PORT=$be_req docker compose -p {{.PROJECT}} up --build -d game-server
         be=$(docker compose -p {{.PROJECT}} port game-server 4000)
         be=${be##*:}
+        if [ "$be_req" = "0" ]; then
+          BACKEND_HOST_PORT=$be docker compose -p {{.PROJECT}} up -d game-server
+        fi
 
         # --no-deps leaves the running game-server untouched.
-        BACKEND_PUBLIC_PORT=$be FRONTEND_HOST_PORT={{.FRONTEND_PORT}} \
+        fe_req={{.FRONTEND_PORT | default (eq .FIXED "true" | ternary "4001" "0")}}
+        BACKEND_PUBLIC_PORT=$be FRONTEND_HOST_PORT=$fe_req \
           docker compose -p {{.PROJECT}} up --build -d --no-deps frontend
         fe=$(docker compose -p {{.PROJECT}} port frontend 4001)
         fe=${fe##*:}
+        if [ "$fe_req" = "0" ]; then
+          BACKEND_PUBLIC_PORT=$be FRONTEND_HOST_PORT=$fe \
+            docker compose -p {{.PROJECT}} up -d --no-deps frontend
+        fi
 
         printf 'DEPLOY_PROJECT=%s\nDEPLOY_BACKEND_PORT=%s\nDEPLOY_FRONTEND_PORT=%s\n' \
           {{.PROJECT}} "$be" "$fe" > "{{.COMPOSE_STATE_FILE}}"
@@ -53,12 +86,13 @@ tasks:
 
   compose:down:
     desc: >-
-      Tear down the docker compose deployment made from this checkout. Pass NAME=...
+      Tear down the docker compose deployment made from this checkout. Pass DEPLOY_NAME=...
       or FIXED=true to tear down a specific deployment instead.
+    vars: *compose_vars
     cmds:
       - task: compose:teardown
         vars:
-          TARGET: '{{if eq (.FIXED | default "false") "true"}}towerfall-fixed{{else if .NAME}}towerfall-{{regexReplaceAll "[^a-z0-9_-]+" (lower .NAME) "-"}}{{end}}'
+          TARGET: '{{if or (eq .FIXED "true") .DEPLOY_NAME}}{{.PROJECT}}{{end}}'
 
   compose:teardown:
     internal: true
@@ -73,10 +107,21 @@ tasks:
           recorded=$DEPLOY_PROJECT
         fi
         target="{{.TARGET}}"
-        if [ -z "$target" ]; then target=$recorded; fi
         if [ -z "$target" ]; then
-          echo "No compose deployment recorded for this checkout."
-          exit 0
+          if [ -z "$recorded" ]; then
+            echo "No compose deployment recorded for this checkout."
+            exit 0
+          fi
+          # Implicit teardown: only remove the recorded project if this checkout still owns it.
+          here="{{.ROOT_DIR}}"; here=${here//\\//}
+          owner=$({{.COMPOSE_OWNER_CMD}}$recorded)
+          owner=${owner//\\//}
+          if [ -n "$owner" ] && [ "$owner" != "$here" ]; then
+            echo "Not tearing down $recorded: it is now deployed from $owner."
+            rm -f "$state"
+            exit 0
+          fi
+          target=$recorded
         fi
         echo "Tearing down $target"
         docker compose -p "$target" down --remove-orphans
@@ -283,13 +328,13 @@ tasks:
   # kubernetes (kind) tasks
   #
   # By default these target a kind cluster named after this checkout
-  # (towerfall-<dir>, or towerfall-<NAME> with NAME=...), use images tagged with the
-  # cluster name, leave kubectl's current context alone, and skip the Cloudflare
-  # tunnel. FIXED=true targets the shared "towerfall" cluster with :latest images
-  # and the tunnel. TUNNEL=true/false overrides the tunnel choice.
+  # (towerfall-<dir>-<hash>, or towerfall-<name> with DEPLOY_NAME=...), use images
+  # tagged with the cluster name, leave kubectl's current context alone, and skip
+  # the Cloudflare tunnel. FIXED=true targets the shared "towerfall" cluster with
+  # :latest images and the tunnel. TUNNEL=true/false overrides the tunnel choice.
   #
-  # Without NAME or FIXED, a task targets the cluster this checkout last created
-  # (recorded in .k8s-deployment.env), falling back to towerfall-<dir>.
+  # Without DEPLOY_NAME or FIXED, a task targets the cluster this checkout created
+  # (recorded in .k8s-deployment.env), falling back to the default name.
   #
   k8s:install-envsubst:
     desc: Install envsubst for Windows (only needed to run k8s/install.sh by hand)
@@ -314,16 +359,16 @@ tasks:
       K8S_CLUSTER:
         sh: |
           if [ "{{.FIXED}}" = "true" ]; then
-            echo towerfall
-          elif [ -n "{{.NAME}}" ]; then
-            echo "towerfall-{{regexReplaceAll "[^a-z0-9-]+" (.NAME | default "" | lower) "-"}}"
+            echo "{{.K8S_FIXED_CLUSTER}}"
+          elif [ -n "{{.DEPLOY_NAME}}" ]; then
+            echo "towerfall-{{regexReplaceAll .DEPLOY_NAME_INVALID (.DEPLOY_NAME | default "" | lower) "-"}}"
           elif [ -f "{{.K8S_STATE_FILE}}" ]; then
             . "{{.K8S_STATE_FILE}}"
             echo "$K8S_CLUSTER"
           else
-            echo "towerfall-{{regexReplaceAll "[^a-z0-9-]+" (.ROOT_DIR | toSlash | base | lower) "-"}}"
+            echo "{{.DEFAULT_DEPLOY_NAME}}"
           fi
-      K8S_FIXED: '{{if eq .K8S_CLUSTER "towerfall"}}true{{else}}false{{end}}'
+      K8S_FIXED: '{{if eq .K8S_CLUSTER .K8S_FIXED_CLUSTER}}true{{else}}false{{end}}'
       K8S_CONTEXT: 'kind-{{.K8S_CLUSTER}}'
       K8S_IMAGE_TAG: '{{if eq .K8S_FIXED "true"}}latest{{else}}{{.K8S_CLUSTER}}{{end}}'
       K8S_TUNNEL: '{{.TUNNEL | default .K8S_FIXED}}'
@@ -332,7 +377,9 @@ tasks:
       - |
         set -e
         if kind get kubeconfig --name {{.K8S_CLUSTER}} >/dev/null 2>&1; then
-          echo "Cluster {{.K8S_CLUSTER}} already exists"
+          # Only a cluster this checkout created is recorded, so a bare
+          # k8s:cluster-destroy never deletes someone else's.
+          echo "Cluster {{.K8S_CLUSTER}} already exists; not recording it as created by this checkout"
         else
           prev=$(kubectl config current-context 2>/dev/null || true)
           kind create cluster --name {{.K8S_CLUSTER}}
@@ -342,12 +389,12 @@ tasks:
           # kind switches kubectl's current context; restore it so other sessions are unaffected
           if [ -n "$prev" ]; then kubectl config use-context "$prev"; else kubectl config unset current-context; fi
         {{- end}}
+          echo "K8S_CLUSTER={{.K8S_CLUSTER}}" > "{{.K8S_STATE_FILE}}"
         fi
-        echo "K8S_CLUSTER={{.K8S_CLUSTER}}" > "{{.K8S_STATE_FILE}}"
         echo "Cluster {{.K8S_CLUSTER}} ready (kubectl --context {{.K8S_CONTEXT}}). Run 'task k8s:build-load' then 'task k8s:deploy'"
 
   k8s:cluster-destroy:
-    desc: Delete this checkout's kind cluster (or NAME=... / FIXED=true) and its image tags
+    desc: Delete this checkout's kind cluster (or DEPLOY_NAME=... / FIXED=true) and its image tags
     vars: *k8s_vars
     silent: true
     cmds:
@@ -367,17 +414,14 @@ tasks:
     dir: k8s
     desc: Generate manifests and deploy to this checkout's kind cluster (TUNNEL=true needs k8s/.env)
     vars: *k8s_vars
-    env:
-      K8S_CONTEXT: '{{.K8S_CONTEXT}}'
-      K8S_TUNNEL: '{{.K8S_TUNNEL}}'
-      IMAGE_TAG: '{{.K8S_IMAGE_TAG}}'
     preconditions:
       - sh: '[ "{{.K8S_TUNNEL}}" != "true" ] || [ -f .env ]'
         msg: "k8s/.env file not found. The Cloudflare tunnel needs it: copy .env.example to .env and configure it, or pass TUNNEL=false."
     cmds:
-      - cmd: bash install.sh --apply
+      # Settings go inline rather than through env:, which an exported variable would override.
+      - cmd: K8S_CONTEXT={{.K8S_CONTEXT}} K8S_TUNNEL={{.K8S_TUNNEL}} IMAGE_TAG={{.K8S_IMAGE_TAG}} bash install.sh --apply
         platforms: [linux, darwin]
-      - cmd: powershell -ExecutionPolicy Bypass -File install.ps1 -Apply
+      - cmd: K8S_CONTEXT={{.K8S_CONTEXT}} K8S_TUNNEL={{.K8S_TUNNEL}} IMAGE_TAG={{.K8S_IMAGE_TAG}} powershell -ExecutionPolicy Bypass -File install.ps1 -Apply
         platforms: [windows]
 
   k8s:build-load:
@@ -402,10 +446,10 @@ tasks:
       - task: k8s:status
 
   k8s:port-forward:
-    desc: Forward a local port (free one, or PORT=...) to the frontend, which also proxies the backend's /api/ and /ws
+    desc: Forward a local port (a free one, or FORWARD_PORT=...) to the frontend, which also proxies the backend's /api/ and /ws
     vars: *k8s_vars
     cmds:
-      - kubectl --context {{.K8S_CONTEXT}} -n towerfall port-forward svc/frontend-service {{.PORT}}:4001
+      - kubectl --context {{.K8S_CONTEXT}} -n towerfall port-forward svc/frontend-service {{.FORWARD_PORT}}:4001
 
   k8s:logs:
     desc: View logs from all towerfall pods in this checkout's cluster
