@@ -129,12 +129,12 @@ One environment, built on the server's stepped rooms. The server must run with `
 
 | Reference | Description |
 |-----------|-------------|
-| [stepped_env.py:283](../../bot2/src/bot/gym/stepped_env.py#L283) | `SteppedVecEnv` - SB3 `VecEnv` over stepped rooms |
-| [stepped_env.py:408](../../bot2/src/bot/gym/stepped_env.py#L408) | `reset()` - Create rooms on first use, then one reset step |
-| [stepped_env.py:428](../../bot2/src/bot/gym/stepped_env.py#L428) | `step_wait()` - One step request, then one reset request for ended envs |
-| [stepped_env.py:124](../../bot2/src/bot/gym/stepped_env.py#L124) | `Opponent` Protocol and `stationary_opponent` |
-| [stepped_env.py:86](../../bot2/src/bot/gym/stepped_env.py#L86) | `SteppedEnvError` and its subclasses `TrainingStepAPIDisabledError`, `RoomStepError`, `SimTimeMismatchError` |
-| [stepped_env.py:215](../../bot2/src/bot/gym/stepped_env.py#L215) | `CoalescingTransport` - Sends each request in one write |
+| [stepped_env.py:301](../../bot2/src/bot/gym/stepped_env.py#L301) | `SteppedVecEnv` - SB3 `VecEnv` over stepped rooms |
+| [stepped_env.py:428](../../bot2/src/bot/gym/stepped_env.py#L428) | `reset()` - Create rooms on first use, then one reset step |
+| [stepped_env.py:448](../../bot2/src/bot/gym/stepped_env.py#L448) | `step_wait()` - One step request, then one reset request for ended envs |
+| [stepped_env.py:133](../../bot2/src/bot/gym/stepped_env.py#L133) | `Opponent` Protocol and `stationary_opponent` |
+| [stepped_env.py:95](../../bot2/src/bot/gym/stepped_env.py#L95) | `SteppedEnvError` and its subclasses `TrainingStepAPIDisabledError`, `RoomStepError`, `SimTimeMismatchError` |
+| [stepped_env.py:224](../../bot2/src/bot/gym/stepped_env.py#L224) | `CoalescingTransport` - Sends each request in one write |
 
 **Spaces:** `action_space = MultiDiscrete(CONTROL_DIMS)` = `MultiDiscrete([3, 2, 2, 2, 16])`; `observation_space = Box([-1, 1], shape=(EgocentricObservationConfig().total_size,))`, 248 with the defaults.
 
@@ -215,10 +215,10 @@ High-level training coordination and multi-generation self-play.
 
 | Reference | Description |
 |-----------|-------------|
-| [orchestrator.py:126](../../bot2/src/bot/training/orchestrator.py#L126) | `TrainingOrchestrator` - Builds and trains the SB3 model |
+| [orchestrator.py:127](../../bot2/src/bot/training/orchestrator.py#L127) | `TrainingOrchestrator` - Builds and trains the SB3 model |
 | [orchestrator.py:92](../../bot2/src/bot/training/orchestrator.py#L92) | `_TrainingCallback` - SB3 callback feeding the orchestrator |
 | [orchestrator.py:40](../../bot2/src/bot/training/orchestrator.py#L40) | `EnvSpec`, `EnvFactory`, `stepped_env_factory` - How the environments are built |
-| [orchestrator.py:257](../../bot2/src/bot/training/orchestrator.py#L257) | `load_checkpoint()` - Resume from an SB3 archive |
+| [orchestrator.py:260](../../bot2/src/bot/training/orchestrator.py#L260) | `load_checkpoint()` - Resume from an SB3 archive |
 | [policy_rollout.py:79](../../bot2/src/bot/training/policy_rollout.py#L79) | `run_policy_episodes()` - Play whole episodes with a policy |
 
 **Key methods:** `setup()`, `train()`, `load_checkpoint()`, `register_callback()`, `stop()`, `cleanup()`
@@ -237,8 +237,8 @@ High-level training coordination and multi-generation self-play.
 
 | Reference | Description |
 |-----------|-------------|
-| [orchestrator_config.py:29](../../bot2/src/bot/training/orchestrator_config.py#L29) | `MetricsLoggerConfig` |
-| [orchestrator_config.py:66](../../bot2/src/bot/training/orchestrator_config.py#L66) | `OrchestratorConfig` - Full training config |
+| [orchestrator_config.py:36](../../bot2/src/bot/training/orchestrator_config.py#L36) | `MetricsLoggerConfig` |
+| [orchestrator_config.py:73](../../bot2/src/bot/training/orchestrator_config.py#L73) | `OrchestratorConfig` - Full training config |
 
 `ticks_per_step` (default 4) sets the environment's step length. The episode's time limit is `game_config.max_game_duration_sec` of sim time (`max_episode_steps`, 750 steps with the defaults); the stepped environment also reads `game_config.map_type` and `disable_respawn_timer`, and a config that sets `tick_multiplier` or `max_kills` (fields `GameServerManager` still uses) is rejected. A config with `opponent_model_id` set fails at startup: model opponents are not supported until self-play.
 
@@ -323,11 +323,11 @@ Until self-play arrives (#126), step 4 fails: generation 1's config sets `oppone
 
 | Reference | Description |
 |-----------|-------------|
-| [ppo_config.py:15](../../bot2/src/bot/config/ppo_config.py#L15) | `PPOCoreConfig` - Algorithm parameters |
-| [ppo_config.py:84](../../bot2/src/bot/config/ppo_config.py#L84) | `NetworkConfig` - `MlpPolicy` hidden sizes, activation, orthogonal init |
-| [ppo_config.py:109](../../bot2/src/bot/config/ppo_config.py#L109) | `TrainingConfig` - Device, advantage normalization, target KL |
-| [ppo_config.py:134](../../bot2/src/bot/config/ppo_config.py#L134) | `PPOConfig` - Complete config with YAML support |
-| [ppo_config.py:183](../../bot2/src/bot/config/ppo_config.py#L183) | `to_sb3_kwargs()` - SB3 `PPO` arguments, one per field |
+| [ppo_config.py:23](../../bot2/src/bot/config/ppo_config.py#L23) | `PPOCoreConfig` - Algorithm parameters |
+| [ppo_config.py:92](../../bot2/src/bot/config/ppo_config.py#L92) | `NetworkConfig` - `MlpPolicy` hidden sizes, activation, orthogonal init |
+| [ppo_config.py:117](../../bot2/src/bot/config/ppo_config.py#L117) | `TrainingConfig` - Device, advantage normalization, target KL |
+| [ppo_config.py:142](../../bot2/src/bot/config/ppo_config.py#L142) | `PPOConfig` - Complete config with YAML support |
+| [ppo_config.py:191](../../bot2/src/bot/config/ppo_config.py#L191) | `to_sb3_kwargs()` - SB3 `PPO` arguments, one per field |
 
 Every `PPOConfig` field maps to an argument of SB3's `PPO`; unknown keys are rejected, so a config in an older shape fails instead of being ignored. Total timesteps, the seed, logging and checkpoint intervals live on `OrchestratorConfig`.
 
@@ -422,13 +422,13 @@ Generations past 0 need model opponents, which arrive with self-play (#126).
 | Action space | `MultiDiscrete([3, 2, 2, 2, 16])` | [controls.py:67](../../bot2/src/bot/controls.py#L67) |
 | Room size | 800×800 px | [constants.py](../../bot2/src/bot/models/constants.py) |
 | Ticks per step | 4 (80 ms of sim time) | [orchestrator_config.py](../../bot2/src/bot/training/orchestrator_config.py) |
-| Episode limit | `max_game_duration_sec` 60 s of sim time: 750 steps | [orchestrator_config.py:173](../../bot2/src/bot/training/orchestrator_config.py#L173) |
-| PPO steps/rollout (per env) | 2048 | [ppo_config.py:15](../../bot2/src/bot/config/ppo_config.py#L15) |
-| PPO epochs | 10 | [ppo_config.py:15](../../bot2/src/bot/config/ppo_config.py#L15) |
-| Learning rate | 3e-4 | [ppo_config.py:15](../../bot2/src/bot/config/ppo_config.py#L15) |
-| Discount (γ) | 0.99 | [ppo_config.py:15](../../bot2/src/bot/config/ppo_config.py#L15) |
-| GAE lambda | 0.95 | [ppo_config.py:15](../../bot2/src/bot/config/ppo_config.py#L15) |
-| Clip range (ε) | 0.2 | [ppo_config.py:15](../../bot2/src/bot/config/ppo_config.py#L15) |
+| Episode limit | `max_game_duration_sec` 60 s of sim time: 750 steps | [orchestrator_config.py:181](../../bot2/src/bot/training/orchestrator_config.py#L181) |
+| PPO steps/rollout (per env) | 2048 | [ppo_config.py:23](../../bot2/src/bot/config/ppo_config.py#L23) |
+| PPO epochs | 10 | [ppo_config.py:23](../../bot2/src/bot/config/ppo_config.py#L23) |
+| Learning rate | 3e-4 | [ppo_config.py:23](../../bot2/src/bot/config/ppo_config.py#L23) |
+| Discount (γ) | 0.99 | [ppo_config.py:23](../../bot2/src/bot/config/ppo_config.py#L23) |
+| GAE lambda | 0.95 | [ppo_config.py:23](../../bot2/src/bot/config/ppo_config.py#L23) |
+| Clip range (ε) | 0.2 | [ppo_config.py:23](../../bot2/src/bot/config/ppo_config.py#L23) |
 | Num environments | 4 | [orchestrator_config.py](../../bot2/src/bot/training/orchestrator_config.py) |
 | Max deaths/episode | 5 | [termination.py](../../bot2/src/bot/gym/termination.py) |
 
