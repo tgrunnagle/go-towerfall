@@ -155,6 +155,7 @@ class TrainingOrchestrator:
         num_updates: Number of PPO updates performed in this process
         current_generation: Generation the final model is registered as
         is_running: Whether training is in progress
+        error_logged: Whether train() stopped on an error it has logged
     """
 
     def __init__(
@@ -181,6 +182,7 @@ class TrainingOrchestrator:
         self.num_updates = 0
         self.current_generation = 0
         self.is_running = False
+        self.error_logged = False
         self._training_start_time: float = 0.0
         self._last_checkpoint_step = 0
         self._last_log_step = 0
@@ -292,8 +294,9 @@ class TrainingOrchestrator:
         """Train until the configured total timesteps, then register the model.
 
         Runs SB3's `learn` synchronously; it blocks the event loop until
-        training ends. If training stops on an error (an environment error
-        included), a checkpoint is saved, the error is logged once and
+        training ends. If training or the final evaluation and registration
+        stop on an error (an environment error included), a checkpoint is
+        saved, the error is logged once (and `error_logged` set) and
         re-raised, and no model is registered.
 
         Returns:
@@ -324,13 +327,22 @@ class TrainingOrchestrator:
         except KeyboardInterrupt:
             logger.info("Training interrupted by user")
         except Exception as e:
-            logger.error("Training stopped on an error: %s", e)
-            self._save_checkpoint()
+            self._stop_on_error(e)
             raise
         finally:
             self.is_running = False
 
-        return await self._register_final_model()
+        try:
+            return await self._register_final_model()
+        except Exception as e:
+            self._stop_on_error(e)
+            raise
+
+    def _stop_on_error(self, error: Exception) -> None:
+        """Log an error that stops training, once, and save a checkpoint."""
+        logger.error("Training stopped on an error: %s", error)
+        self.error_logged = True
+        self._save_checkpoint()
 
     # ------------------------------------------------------------------
     # Callback hooks

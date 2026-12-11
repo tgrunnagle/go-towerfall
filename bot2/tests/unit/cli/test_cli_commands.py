@@ -227,6 +227,60 @@ class TestTrainStartupErrors:
         output = " ".join(strip_ansi(result.stdout).split())
         assert "predates the SB3 format" in output
 
+    def test_training_error_reported_once(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """AC2.5: an env error exits non-zero and its text shows once.
+
+        The orchestrator logs it; without a logging setup Python prints that
+        record to stderr, so the CLI's own line does not repeat the text.
+        Here pytest captures the log, so output and log are counted together.
+        """
+        from functools import partial
+
+        from stable_baselines3.common.vec_env import DummyVecEnv, VecEnv, VecEnvWrapper
+        from stable_baselines3.common.vec_env.base_vec_env import (
+            VecEnvObs,
+            VecEnvStepReturn,
+        )
+
+        from bot.gym.stepped_env import SteppedEnvError
+        from bot.training.orchestrator import TrainingOrchestrator
+        from tests.unit.fake_game_env import FakeGameEnv
+
+        error_text = "Room room-3 failed to step with error code 'not_found'"
+
+        class FailingEnv(VecEnvWrapper):
+            def reset(self) -> VecEnvObs:
+                return self.venv.reset()
+
+            def step_wait(self) -> VecEnvStepReturn:
+                raise SteppedEnvError(error_text)
+
+        def failing_factory(config: object, spec: object) -> VecEnv:
+            return FailingEnv(DummyVecEnv([FakeGameEnv for _ in range(2)]))
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", str(tmp_path))
+        monkeypatch.setattr(
+            "bot.cli.commands.train.TrainingOrchestrator",
+            partial(TrainingOrchestrator, env_factory=failing_factory),
+        )
+
+        result = runner.invoke(
+            app, ["train", "start", "--num-envs", "2", "--timesteps", "64"]
+        )
+
+        assert result.exit_code == 1
+        output = strip_ansi(result.output)
+        logged = [r.getMessage() for r in caplog.records]
+        assert output.count(error_text) + sum(error_text in m for m in logged) == 1
+        assert "Training failed" in output
+        assert list((tmp_path / "checkpoints").glob("checkpoint_*.zip"))
+
     @staticmethod
     def _stopped_run(runs_dir: Path, checkpoint: Path, snapshot: dict) -> str:
         from bot.cli.run_tracker import RunTracker

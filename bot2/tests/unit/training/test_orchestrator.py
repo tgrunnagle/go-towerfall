@@ -168,10 +168,36 @@ class TestOrchestrator:
         await orchestrator.cleanup()
 
         assert str(excinfo.value) == ERROR_TEXT
+        assert orchestrator.error_logged
         checkpoints = list(Path(config.checkpoint_dir).glob("checkpoint_*.zip"))
         assert [p.name for p in checkpoints] == [f"checkpoint_{300 * NUM_ENVS}.zip"]
         assert is_sb3_checkpoint(checkpoints[0])
         assert sum(ERROR_TEXT in record.getMessage() for record in caplog.records) == 1
+        assert ModelRegistry(config.registry_path).list_models() == []
+
+    async def test_final_evaluation_error_checkpoints_and_raises(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A failure after learn() still leaves a checkpoint at the final step."""
+        inner = fake_env_factory()
+
+        def failing_eval_factory(config: OrchestratorConfig, spec: EnvSpec) -> VecEnv:
+            env = inner(config, spec)
+            if spec.role == "eval":
+                return ClosingVecEnv(env, fail_on_reset=True)
+            return env
+
+        config = make_config(tmp_path, total_timesteps=ROLLOUT)
+        orchestrator = TrainingOrchestrator(config, failing_eval_factory)
+        await orchestrator.setup()
+        with caplog.at_level(logging.DEBUG), pytest.raises(SteppedEnvError):
+            await orchestrator.train()
+        await orchestrator.cleanup()
+
+        checkpoints = list(Path(config.checkpoint_dir).glob("checkpoint_*.zip"))
+        assert [p.name for p in checkpoints] == [f"checkpoint_{ROLLOUT}.zip"]
+        assert orchestrator.error_logged
+        assert sum("room-9" in record.getMessage() for record in caplog.records) == 1
         assert ModelRegistry(config.registry_path).list_models() == []
 
     async def test_resume_preserves_step_count(self, tmp_path: Path) -> None:

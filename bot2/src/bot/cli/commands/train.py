@@ -223,6 +223,16 @@ def start(
         raise typer.Exit(0)
 
 
+def _print_training_failure(
+    error: Exception, orchestrator: TrainingOrchestrator | None
+) -> None:
+    """Report a failed run once: the orchestrator may have logged it already."""
+    if orchestrator is not None and orchestrator.error_logged:
+        print_error("Training failed; the error is logged above")
+    else:
+        print_error(f"Training failed: {error}")
+
+
 async def _run_training(
     config: OrchestratorConfig,
     run: TrainingRun,
@@ -309,7 +319,7 @@ async def _run_training(
     except Exception as e:
         run.fail(str(e))
         tracker.save_run(run)
-        print_error(f"Training failed: {e}")
+        _print_training_failure(e, orchestrator)
         raise typer.Exit(1)
 
     finally:
@@ -423,6 +433,7 @@ async def _resume_training(
     """Resume training from a checkpoint."""
     run.resume()
     tracker.save_run(run)
+    orchestrator: TrainingOrchestrator | None = None
 
     try:
         display = TrainingProgressDisplay(config.total_timesteps, console)
@@ -437,7 +448,8 @@ async def _resume_training(
                 run.update_progress(timesteps=timesteps)
                 tracker.save_run(run)
 
-        async with TrainingOrchestrator(config) as orchestrator:
+        async with TrainingOrchestrator(config) as orch:
+            orchestrator = orch
             orchestrator.register_callback(progress_callback)
             orchestrator.load_checkpoint(str(checkpoint_path))
 
@@ -458,7 +470,7 @@ async def _resume_training(
     except Exception as e:
         run.fail(str(e))
         tracker.save_run(run)
-        print_error(f"Training failed: {e}")
+        _print_training_failure(e, orchestrator)
         raise typer.Exit(1)
 
 
