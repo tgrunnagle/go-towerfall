@@ -31,8 +31,9 @@ on:
 
 permissions: {}
 
-# Deploys run one at a time; one started while another runs waits for it, and
-# neither is cancelled.
+# Deploys run one at a time, and a running deploy is never cancelled. One started
+# while another runs waits for it. GitHub keeps at most one waiting run per group,
+# so a newer dispatch replaces (cancels) an older one that is still waiting.
 concurrency:
   group: deploy-prod
   cancel-in-progress: false

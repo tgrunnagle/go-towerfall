@@ -19,7 +19,7 @@ This page covers the cluster and deploying the game onto it (see Deploying).
 - The [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html) for the AWS CLI, for `aws:connect` and `aws:shell`.
 - [kubectl](https://kubernetes.io/docs/tasks/tools/), within one minor version of the cluster's k3s (v1.33, so v1.32 to v1.34).
 - [Task](https://taskfile.dev).
-- [GitHub CLI](https://cli.github.com) (`gh`), logged in with admin rights on the repository. Setup creates the `prod` environment and its variables.
+- [GitHub CLI](https://cli.github.com) (`gh`), logged in with admin rights on the repository. Setup creates the `prod` environment, its secrets, and its variable.
 
 `task aws:install-tools` installs whichever of the AWS CLI, the Session Manager plugin, `gh`, and `kubectl` are missing (winget on Windows, Homebrew on macOS, and the official packages and binaries with `sudo` on Linux), and reminds you to run `gh auth login` if `gh` is not logged in. Open a new terminal afterwards so the new `PATH` applies. Task itself has to be installed first.
 
@@ -130,7 +130,7 @@ The run:
 
 Prod then runs the Deployments `backend` and `frontend` and the Ingress `towerfall` for `PROD_HOST`, in the namespace `towerfall`. The bot service is not deployed: its only image is the CUDA training image, too large for the node, so adding a bot to a prod game returns the backend's bot-service error.
 
-Deploys run one at a time. A deploy started while another runs waits for it, and neither is cancelled. Every deploy restarts the backend, which ends the games in progress.
+Deploys run one at a time, and a running deploy is never cancelled. A deploy started while another runs waits for it. GitHub keeps at most one waiting deploy, so a third dispatch replaces (cancels) the second if that one is still waiting; the latest dispatch is the one that runs. A deploy that changes the backend image restarts the backend, which ends the games in progress. Redeploying the running version leaves the backend alone and restarts only the frontend.
 
 The run's log is public, like the repository. GitHub masks the `AWS_ROLE_ARN` and `PROD_HOST` secrets in it, the workflow masks the node's instance ID, and the AWS credentials action masks the account ID. A `prod` environment made by an earlier setup, which stored those two as variables, fails the first step until `task aws:cluster-setup` runs again.
 
@@ -154,13 +154,15 @@ task aws:deploy VERSION=1.2.2
 
 It verifies and deploys that release's digests the same way.
 
+Only the images roll back. The workflow runs on `main`, so it renders and applies the manifests in `k8s/` as they are on `main`, with the older release's images. When a release changed the manifests together with the images (the nginx config, environment variables, probe paths), rolling back past it pairs the older images with the newer manifests. Check `git log v1.2.2..main -- k8s/` before rolling back across such a change.
+
 ### When a deploy fails
 
 Open the run (the task prints its URL; `gh run list --workflow deploy.yml` lists them) and find the first failed step:
 
 - **Download digests.json**: the version is malformed, or has no release or no `digests.json`. Nothing was changed.
 - **Verify signatures and attestations**: a digest does not carry a signature or attestation from `release.yml` on `main`. Nothing was changed and no AWS call was made. `task release:verify VERSION=...` shows the same checks locally.
-- **configure-aws-credentials**: the role could not be assumed. Run `task aws:cluster-setup` again to restore the role and the environment's variables, and make sure the run is on `main`; the `prod` environment refuses other branches.
+- **configure-aws-credentials**: the role could not be assumed. Run `task aws:cluster-setup` again to restore the role and the environment's secrets and variable, and make sure the run is on `main`; the `prod` environment refuses other branches.
 - **Open the SSM tunnel**: the node is not running, or its SSM agent is not online. `task aws:status` shows which.
 - **Apply the manifests**: `kubectl apply` failed; its error is in the log.
 - **Wait for the rollouts**: new pods did not become Ready within 5 minutes. Neither Deployment removes an old pod before a new one is Ready, so the previous version keeps serving. The step lists the pods.

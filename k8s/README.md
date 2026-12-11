@@ -31,7 +31,7 @@ The production cluster on AWS (k3s on EC2, reached through SSM, with the `aws:*`
 | `K8S_CONTEXT` | kubectl context to apply to (default: current; set by the tasks) | `kind-towerfall-my-worktree` |
 | `K8S_TUNNEL` | `true` to deploy the Cloudflare tunnel (default `true`; set by the tasks) | `false` |
 | `K8S_INGRESS_HOST` | Ingress mode: renders `templates/ingress/ingress.yaml`, an Ingress for this host with TLS from Traefik's Let's Encrypt resolver `le` (the AWS prod cluster). Needs `K8S_TUNNEL=false`; with `K8S_TUNNEL=true` the scripts fail. Unset (default), `--apply` deletes any existing `ingress/towerfall` | `game.example.com` |
-| `K8S_BOT2` | `true` to deploy bot2 (default `true`). With `false`, bot2 is not rendered and `--apply` deletes any existing bot2 Deployment | `false` |
+| `K8S_BOT2` | `true` (default) or `false`; any other value is an error. With `false`, bot2 is not rendered and `--apply` deletes any existing bot2 Deployment | `false` |
 
 ## Quick Start Using Task Commands
 

@@ -17,7 +17,7 @@
 #                   with a certificate from its Let's Encrypt resolver "le" (the AWS
 #                   prod cluster). Needs K8S_TUNNEL=false. When unset, -Apply
 #                   deletes any existing ingress/towerfall.
-#   K8S_BOT2        "true" to deploy bot2 (default: true). With "false", bot2 is not
+#   K8S_BOT2        "true" (default) or "false"; other values are an error. With "false", bot2 is not
 #                   rendered, and -Apply deletes any existing bot2 Deployment.
 param(
     [switch]$Apply
