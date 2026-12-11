@@ -144,7 +144,7 @@ Prod is the deliberate exception to the rules above: one fixed stack on AWS (k3s
 
 ## CI
 
-GitHub Actions runs these workflows from `.github/workflows/`, each through the same `task` commands listed above:
+GitHub Actions runs these workflows from `.github/workflows/`. Except for `pr-title.yml` and `release.yml`, each runs through the same `task` commands listed above:
 
 - `backend.yml` and `bot2.yml` run only when their component's paths change (`backend/**` or `bot2/**`, plus `Taskfile.yml` and the workflow file itself). They check that `go.mod`/`go.sum` are tidy and that `uv.lock` is current, the latter before any task that runs `uv sync`.
 - `frontend.yml` runs `task fe:build` on Node 20 when `frontend/**` changes, on drafts and pushes to `main` too. Ready PRs also build the frontend image (`task fe:image`).
@@ -163,7 +163,7 @@ GitHub Actions runs these workflows from `.github/workflows/`, each through the 
 - `image-scan.yml` builds and scans the backend and frontend images weekly (and on manual dispatch), reports to Security -> Code scanning, and never fails on findings.
 - CodeQL default setup (a repository setting) runs on every PR, regardless of paths.
 - PR titles must be Conventional Commits (`feat`, `fix`, `perf`, `docs`, `chore`, `ci`, `test`, `refactor`, `build`, `revert`, with `!` for a breaking change). `pr-title.yml` checks every PR's title, on drafts too, and reruns when the title is edited, with no new push. Squash merges take the PR title as the commit subject, and that subject is what releases are computed from.
-- `release.yml` runs on every push to `main` (and on manual dispatch). semantic-release (`.releaserc.json`, pinned in `.github/release/`) reads the squash commit subjects since the last `vX.Y.Z` tag: `feat` cuts a minor release, `fix` and `perf` a patch, and a breaking change a major; the other types never release. A release builds `backend` and `frontend` for `linux/arm64` only, pushes them to GHCR, signs each digest with cosign (keyless), attests its build provenance and SPDX SBOM, then tags `vX.Y.Z`, creates the GitHub Release with the SBOMs and `digests.json`, and tags each image `X.Y.Z`. `bot2` is not released. Releasing never deploys.
+- `release.yml` runs on every push to `main` (and on manual dispatch). semantic-release (`.releaserc.json`, pinned in `.github/release/`) reads the squash commit subjects since the last `vX.Y.Z` tag: `feat` cuts a minor release, `fix` and `perf` a patch, and a breaking change a major; the other types never release. A release builds `backend` and `frontend` for `linux/arm64` only, pushes them to GHCR, signs each digest with cosign (keyless), attests its build provenance and SPDX SBOM, then tags `vX.Y.Z`, creates the GitHub Release with the SBOMs and `digests.json`, and tags each image `X.Y.Z`. `bot2` is not released. Releasing never deploys. A release whose `publish` job failed is recovered with "Re-run failed jobs" within 7 days (the retention of the image digests and SBOMs); "Re-run all jobs" plans from the new tag and releases nothing.
 
 ---
 

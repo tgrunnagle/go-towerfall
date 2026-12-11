@@ -11,6 +11,12 @@ name: Release
 #            the release assets, then :X.Y.Z on each digest built by `images`
 #
 # Releasing never deploys. `task release:verify VERSION=X.Y.Z` checks a release.
+#
+# A run that fails in `publish` after semantic-release pushed the tag is
+# recovered with "Re-run failed jobs", within the 7-day retention of the
+# `images` artifacts: that re-run reuses `plan`'s outputs and finishes the
+# release. "Re-run all jobs" or a new dispatch plans from the new tag, plans
+# nothing, and leaves the images without their version tag.
 on:
   push:
     branches: [main]

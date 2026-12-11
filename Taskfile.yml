@@ -485,7 +485,9 @@ tasks:
         }
         for component in backend frontend; do
           digest=$(echo "$digests" | jq -er --arg c "$component" '.[$c]')
-          ref="ghcr.io/$repo/$component@$digest"
+          # Image paths are lowercase (release.yml pushes to ghcr.io/${GITHUB_REPOSITORY,,});
+          # the certificate identity and --repo keep the repository name as given.
+          ref="ghcr.io/${repo,,}/$component@$digest"
           echo "$ref"
           check "cosign signature" cosign verify "$ref" \
             --certificate-identity "https://github.com/$repo/$workflow@refs/heads/main" \
