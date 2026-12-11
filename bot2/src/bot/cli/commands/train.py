@@ -113,7 +113,11 @@ def start(
     ] = None,
     opponent: Annotated[
         str | None,
-        typer.Option("--opponent", "-o", help="Opponent model ID (or 'rule-based')"),
+        typer.Option(
+            "--opponent",
+            "-o",
+            help="Opponent model ID; not supported until self-play (#126)",
+        ),
     ] = None,
     checkpoint_dir: Annotated[
         str,
@@ -170,7 +174,11 @@ def start(
     config_dict["checkpoint_dir"] = checkpoint_dir
     config_dict["registry_path"] = registry_path
 
-    orch_config = OrchestratorConfig.from_dict(config_dict)
+    try:
+        orch_config = OrchestratorConfig.from_dict(config_dict)
+    except ValueError as e:
+        print_error(f"Invalid configuration: {e}")
+        raise typer.Exit(1)
 
     # Create run tracking
     tracker = get_tracker()
@@ -335,7 +343,7 @@ def resume(
 
     Examples:
         uv run python -m bot.cli train resume --run-id abc123
-        uv run python -m bot.cli train resume --checkpoint checkpoints/checkpoint_50000.pt
+        uv run python -m bot.cli train resume --checkpoint checkpoints/checkpoint_50000.zip
     """
     tracker = get_tracker()
 

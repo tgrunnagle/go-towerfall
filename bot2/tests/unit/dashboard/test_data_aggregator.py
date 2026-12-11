@@ -5,12 +5,13 @@ import tempfile
 from pathlib import Path
 
 import pytest
+from stable_baselines3 import PPO
 
-from bot.agent.network import ActorCriticNetwork
 from bot.dashboard.data_aggregator import DataAggregator, _format_duration
 from bot.dashboard.models import DashboardConfig
 from bot.training.registry import ModelRegistry
 from bot.training.registry.model_metadata import TrainingMetrics
+from tests.unit.multi_choice_env import MultiChoiceTargetEnv
 
 
 @pytest.fixture
@@ -39,10 +40,10 @@ def sample_hyperparams() -> dict:
     }
 
 
-@pytest.fixture
-def sample_network() -> ActorCriticNetwork:
-    """Create a sample network for testing."""
-    return ActorCriticNetwork(observation_size=114, action_size=27, hidden_size=256)
+@pytest.fixture(scope="module")
+def sample_model() -> PPO:
+    """Create a small untrained SB3 model for testing."""
+    return PPO("MlpPolicy", MultiChoiceTargetEnv(), device="cpu")
 
 
 @pytest.fixture
@@ -61,7 +62,7 @@ def registry(temp_registry_path: Path) -> ModelRegistry:
 @pytest.fixture
 def populated_registry(
     registry: ModelRegistry,
-    sample_network: ActorCriticNetwork,
+    sample_model: PPO,
     sample_hyperparams: dict,
 ) -> ModelRegistry:
     """Create a registry with multiple model generations."""
@@ -76,8 +77,8 @@ def populated_registry(
         average_deaths=2.0,
         kills_deaths_ratio=0.75,
     )
-    registry.register_model(
-        model=sample_network,
+    registry.register_sb3_model(
+        model=sample_model,
         generation=0,
         opponent_model_id=None,
         training_metrics=metrics_gen0,
@@ -96,8 +97,8 @@ def populated_registry(
         average_deaths=1.5,
         kills_deaths_ratio=1.67,
     )
-    registry.register_model(
-        model=sample_network,
+    registry.register_sb3_model(
+        model=sample_model,
         generation=1,
         opponent_model_id="ppo_gen_000",
         training_metrics=metrics_gen1,
@@ -116,8 +117,8 @@ def populated_registry(
         average_deaths=1.0,
         kills_deaths_ratio=3.5,
     )
-    registry.register_model(
-        model=sample_network,
+    registry.register_sb3_model(
+        model=sample_model,
         generation=2,
         opponent_model_id="ppo_gen_001",
         training_metrics=metrics_gen2,

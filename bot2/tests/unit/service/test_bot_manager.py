@@ -29,7 +29,6 @@ import pytest
 from gymnasium import spaces
 from stable_baselines3 import PPO
 
-from bot.agent.network import ActorCriticNetwork
 from bot.bots.neural_net_bot import NeuralNetBotRunner
 from bot.controls import CONTROL_DIMS
 from bot.observation.egocentric import EgocentricObservationConfig
@@ -48,6 +47,7 @@ from bot.training.registry import (
     NetworkArchitecture,
     TrainingMetrics,
 )
+from tests.unit.native_registry_entry import add_native_entry
 
 CONTROLS_OBSERVATION_SIZE = EgocentricObservationConfig().total_size
 
@@ -1156,16 +1156,7 @@ class TestBotManager:
         self, registry: ModelRegistry, manager: BotManager
     ) -> None:
         """AC3.2: a native model is refused, naming the model and its format."""
-        model_id = registry.register_model(
-            model=ActorCriticNetwork(
-                observation_size=8, action_size=4, hidden_size=16, actor_hidden=8
-            ),
-            generation=0,
-            opponent_model_id=None,
-            training_metrics=_METRICS,
-            hyperparameters={},
-            training_duration_seconds=1.0,
-        )
+        model_id = add_native_entry(registry, 0, _METRICS)
 
         for request in (
             _spawn_request(model_id=model_id),

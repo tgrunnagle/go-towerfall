@@ -1,457 +1,363 @@
-"""Unit tests for TrainingOrchestrator.
+"""Unit tests for the SB3 training orchestrator, on a fake in-process env.
 
-Tests cover:
-- Initialization
-- Callback registration and invocation
-- Stop signal handling
-- Checkpoint save/load
+The fake env has the stepped environment's spaces (the egocentric
+observation and `MultiDiscrete(CONTROL_DIMS)`) and reports each episode's
+return, length, kills and deaths in `infos[i]["episode"]` as the stepped
+environment does, so the orchestrator runs unchanged without a server.
 """
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock
 
 import pytest
 import torch
+from stable_baselines3 import PPO
+from stable_baselines3.common.vec_env import DummyVecEnv, VecEnv, VecEnvWrapper
+from stable_baselines3.common.vec_env.base_vec_env import VecEnvStepReturn
 
-from bot.agent.network import ActorCriticNetwork
-from bot.agent.ppo_trainer import PPOTrainer
-from bot.training.orchestrator import TrainingOrchestrator
-from bot.training.orchestrator_config import OrchestratorConfig
+from bot.config import NetworkConfig, PPOConfig, PPOCoreConfig, TrainingConfig
+from bot.controls import CONTROL_DIMS
+from bot.gym.stepped_env import SteppedEnvError
+from bot.training.metrics import EpisodeMetrics, TrainingStepMetrics
+from bot.training.orchestrator import (
+    EnvSpec,
+    LegacyCheckpointError,
+    TrainingOrchestrator,
+    is_sb3_checkpoint,
+)
+from bot.training.orchestrator_config import MetricsLoggerConfig, OrchestratorConfig
+from bot.training.registry import ModelFormat, ModelRegistry
+from tests.unit.fake_game_env import EPISODE_LENGTH, FakeGameEnv
 
+NUM_ENVS = 4
+N_STEPS = 256
+ROLLOUT = NUM_ENVS * N_STEPS
+"""Env steps per PPO update in these tests."""
 
-class TestTrainingOrchestratorInit:
-    """Tests for TrainingOrchestrator initialization."""
-
-    def test_default_initialization(self) -> None:
-        """Test orchestrator initializes with default config."""
-        config = OrchestratorConfig()
-        orchestrator = TrainingOrchestrator(config)
-
-        assert orchestrator.config is config
-        assert orchestrator.total_timesteps == 0
-        assert orchestrator.num_updates == 0
-        assert orchestrator.current_generation == 0
-        assert orchestrator.is_running is False
-
-    def test_components_uninitialized(self) -> None:
-        """Test components are None before setup."""
-        config = OrchestratorConfig()
-        orchestrator = TrainingOrchestrator(config)
-
-        assert orchestrator.env is None
-        assert orchestrator.network is None
-        assert orchestrator.trainer is None
-        assert orchestrator.registry is None
-
-    def test_callbacks_list_empty(self) -> None:
-        """Test callbacks list is initially empty."""
-        config = OrchestratorConfig()
-        orchestrator = TrainingOrchestrator(config)
-
-        assert len(orchestrator._callbacks) == 0
-
-    def test_device_auto_detected(self) -> None:
-        """Test device is auto-detected."""
-        config = OrchestratorConfig()
-        orchestrator = TrainingOrchestrator(config)
-
-        # Should be either cuda or cpu depending on environment
-        assert orchestrator.device.type in ["cuda", "cpu"]
+ERROR_TEXT = "Room room-3 failed to step with error code 'not_found': room not found"
 
 
-class TestCallbackRegistration:
-    """Tests for callback registration and invocation."""
+class FailingVecEnv(VecEnvWrapper):
+    """Raises an environment error once it has taken `fail_after` steps."""
 
-    def test_register_callback(self) -> None:
-        """Test registering a callback."""
-        config = OrchestratorConfig()
-        orchestrator = TrainingOrchestrator(config)
+    def __init__(self, venv: VecEnv, fail_after: int) -> None:
+        super().__init__(venv)
+        self.fail_after = fail_after
+        self.steps = 0
 
-        callback = MagicMock()
-        orchestrator.register_callback(callback)
+    def reset(self) -> Any:
+        return self.venv.reset()
 
-        assert len(orchestrator._callbacks) == 1
-        assert orchestrator._callbacks[0] is callback
-
-    def test_register_multiple_callbacks(self) -> None:
-        """Test registering multiple callbacks."""
-        config = OrchestratorConfig()
-        orchestrator = TrainingOrchestrator(config)
-
-        callback1 = MagicMock()
-        callback2 = MagicMock()
-        callback3 = MagicMock()
-
-        orchestrator.register_callback(callback1)
-        orchestrator.register_callback(callback2)
-        orchestrator.register_callback(callback3)
-
-        assert len(orchestrator._callbacks) == 3
-
-    def test_invoke_callbacks(self) -> None:
-        """Test callbacks are invoked with correct event."""
-        config = OrchestratorConfig()
-        orchestrator = TrainingOrchestrator(config)
-
-        callback = MagicMock()
-        orchestrator.register_callback(callback)
-
-        event = {"type": "progress", "metrics": {"timesteps": 1000}}
-        orchestrator._invoke_callbacks(event)
-
-        callback.assert_called_once_with(event)
-
-    def test_invoke_multiple_callbacks(self) -> None:
-        """Test all callbacks are invoked."""
-        config = OrchestratorConfig()
-        orchestrator = TrainingOrchestrator(config)
-
-        callback1 = MagicMock()
-        callback2 = MagicMock()
-
-        orchestrator.register_callback(callback1)
-        orchestrator.register_callback(callback2)
-
-        event = {"type": "evaluation", "metrics": {"avg_reward": 10.0}}
-        orchestrator._invoke_callbacks(event)
-
-        callback1.assert_called_once_with(event)
-        callback2.assert_called_once_with(event)
-
-    def test_callback_exception_handled(self) -> None:
-        """Test callback exceptions don't crash orchestrator."""
-        config = OrchestratorConfig()
-        orchestrator = TrainingOrchestrator(config)
-
-        failing_callback = MagicMock(side_effect=Exception("Test error"))
-        good_callback = MagicMock()
-
-        orchestrator.register_callback(failing_callback)
-        orchestrator.register_callback(good_callback)
-
-        event = {"type": "progress", "metrics": {}}
-
-        # Should not raise
-        orchestrator._invoke_callbacks(event)
-
-        # Good callback should still be called
-        good_callback.assert_called_once_with(event)
+    def step_wait(self) -> VecEnvStepReturn:
+        self.steps += 1
+        if self.steps > self.fail_after:
+            raise SteppedEnvError(ERROR_TEXT)
+        return self.venv.step_wait()
 
 
-class TestStopSignal:
-    """Tests for stop signal handling."""
+class CapturingMetricsLogger:
+    """Stands in for MetricsLogger and keeps what it was given."""
 
-    def test_stop_sets_flag(self) -> None:
-        """Test stop() sets is_running to False."""
-        config = OrchestratorConfig()
-        orchestrator = TrainingOrchestrator(config)
+    def __init__(self) -> None:
+        self.training_steps: list[TrainingStepMetrics] = []
+        self.episodes: list[EpisodeMetrics] = []
+        self.scalars: list[tuple[str, float, int]] = []
 
-        orchestrator.is_running = True
-        orchestrator.stop()
+    @property
+    def episode_count(self) -> int:
+        return len(self.episodes)
 
-        assert orchestrator.is_running is False
+    def log_training_step(self, step_data: TrainingStepMetrics) -> None:
+        self.training_steps.append(step_data)
 
-    def test_stop_when_not_running(self) -> None:
-        """Test stop() works when not running."""
-        config = OrchestratorConfig()
-        orchestrator = TrainingOrchestrator(config)
+    def log_episode(self, episode_data: EpisodeMetrics) -> None:
+        self.episodes.append(episode_data)
 
-        assert orchestrator.is_running is False
-        orchestrator.stop()  # Should not raise
-        assert orchestrator.is_running is False
+    def log_scalar(self, tag: str, value: float, step: int) -> None:
+        self.scalars.append((tag, value, step))
+
+    def close(self) -> None:
+        pass
 
 
-class TestCheckpointSaveLoad:
-    """Tests for checkpoint save and load functionality."""
+def fake_env_factory(fail_after: int | None = None):
+    def factory(config: OrchestratorConfig, spec: EnvSpec) -> VecEnv:
+        env: VecEnv = DummyVecEnv([FakeGameEnv for _ in range(spec.num_envs)])
+        if spec.role == "train" and fail_after is not None:
+            env = FailingVecEnv(env, fail_after)
+        return env
 
-    @pytest.fixture
-    def orchestrator_with_network(self, tmp_path: Path) -> TrainingOrchestrator:
-        """Create orchestrator with initialized network for testing."""
-        config = OrchestratorConfig(
-            checkpoint_dir=str(tmp_path / "checkpoints"),
-            registry_path=str(tmp_path / "registry"),
-        )
-        orchestrator = TrainingOrchestrator(config)
+    return factory
 
-        # Manually initialize network and trainer for testing
-        orchestrator.network = ActorCriticNetwork(
-            observation_size=114,
-            action_size=27,
-        ).to(orchestrator.device)
 
-        orchestrator.trainer = PPOTrainer(
-            network=orchestrator.network,
-            config=config.ppo_config,
-            device=orchestrator.device,
-        )
+def make_config(tmp_path: Path, **overrides: Any) -> OrchestratorConfig:
+    values: dict[str, Any] = {
+        "num_envs": NUM_ENVS,
+        "total_timesteps": ROLLOUT,
+        "checkpoint_dir": str(tmp_path / "checkpoints"),
+        "registry_path": str(tmp_path / "registry"),
+        "ppo_config": PPOConfig(
+            core=PPOCoreConfig(n_steps=N_STEPS, batch_size=256, n_epochs=2),
+            network=NetworkConfig(hidden_sizes=[16]),
+            training=TrainingConfig(device="cpu"),
+        ),
+        "metrics_config": MetricsLoggerConfig(enabled=False),
+        "checkpoint_interval": 10**9,
+        "log_interval": 10**9,
+        "eval_interval": 10**9,
+        "eval_episodes": 2,
+        "max_eval_episode_steps": EPISODE_LENGTH,
+        "seed": 0,
+    }
+    values.update(overrides)
+    return OrchestratorConfig(**values)
 
-        # Set some state
-        orchestrator.total_timesteps = 5000
-        orchestrator.num_updates = 10
-        orchestrator.current_generation = 2
-        orchestrator._training_start_time = 1000.0
 
-        return orchestrator
+class TestOrchestrator:
+    """Training, checkpoints, resume and errors."""
 
-    def test_save_checkpoint_creates_file(
-        self, orchestrator_with_network: TrainingOrchestrator, tmp_path: Path
+    async def test_train_registers_sb3_model(self, tmp_path: Path) -> None:
+        config = make_config(tmp_path, total_timesteps=2 * ROLLOUT)
+        async with TrainingOrchestrator(config, fake_env_factory()) as orchestrator:
+            assert isinstance(orchestrator.model, PPO)
+            metadata = await orchestrator.train()
+            assert orchestrator.total_timesteps == 2 * ROLLOUT
+
+        assert metadata.format == ModelFormat.SB3
+        assert metadata.architecture.action_dims == list(CONTROL_DIMS)
+        assert metadata.training_metrics.total_timesteps == 2 * ROLLOUT
+        assert metadata.training_metrics.total_episodes == 2
+        assert metadata.training_metrics.average_kills == 2.0
+        assert metadata.hyperparameters == config.ppo_config.model_dump()
+
+    async def test_env_error_checkpoints_and_raises(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
     ) -> None:
-        """Test _save_checkpoint creates a file."""
-        orchestrator = orchestrator_with_network
-        Path(orchestrator.config.checkpoint_dir).mkdir(parents=True, exist_ok=True)
-
-        orchestrator._save_checkpoint()
-
-        checkpoint_path = (
-            Path(orchestrator.config.checkpoint_dir) / "checkpoint_5000.pt"
-        )
-        assert checkpoint_path.exists()
-
-    def test_save_checkpoint_contains_state(
-        self, orchestrator_with_network: TrainingOrchestrator, tmp_path: Path
-    ) -> None:
-        """Test checkpoint contains expected state."""
-        orchestrator = orchestrator_with_network
-        Path(orchestrator.config.checkpoint_dir).mkdir(parents=True, exist_ok=True)
-
-        orchestrator._save_checkpoint()
-
-        checkpoint_path = (
-            Path(orchestrator.config.checkpoint_dir) / "checkpoint_5000.pt"
-        )
-        checkpoint = torch.load(checkpoint_path, weights_only=False)
-
-        assert "network_state_dict" in checkpoint
-        assert "optimizer_state_dict" in checkpoint
-        assert checkpoint["total_timesteps"] == 5000
-        assert checkpoint["num_updates"] == 10
-        assert checkpoint["generation"] == 2
-
-    def test_load_checkpoint_restores_state(
-        self, orchestrator_with_network: TrainingOrchestrator, tmp_path: Path
-    ) -> None:
-        """Test load_checkpoint restores training state.
-
-        Note: current_generation is intentionally NOT restored from the checkpoint.
-        When training resumes and completes, we register a NEW model with the next
-        available generation from the registry, not the generation from when the
-        checkpoint was saved.
-        """
-        orchestrator = orchestrator_with_network
-        Path(orchestrator.config.checkpoint_dir).mkdir(parents=True, exist_ok=True)
-
-        orchestrator._save_checkpoint()
-
-        # Reset state
-        orchestrator.total_timesteps = 0
-        orchestrator.num_updates = 0
-        original_generation = orchestrator.current_generation
-
-        checkpoint_path = str(
-            Path(orchestrator.config.checkpoint_dir) / "checkpoint_5000.pt"
-        )
-        orchestrator.load_checkpoint(checkpoint_path)
-
-        assert orchestrator.total_timesteps == 5000
-        assert orchestrator.num_updates == 10
-        # Generation should NOT be restored - it stays at whatever setup() determined
-        assert orchestrator.current_generation == original_generation
-
-    def test_load_checkpoint_updates_trainer(
-        self, orchestrator_with_network: TrainingOrchestrator, tmp_path: Path
-    ) -> None:
-        """Test load_checkpoint updates trainer counters."""
-        orchestrator = orchestrator_with_network
-        Path(orchestrator.config.checkpoint_dir).mkdir(parents=True, exist_ok=True)
-
-        orchestrator._save_checkpoint()
-
-        # Reset trainer state
-        assert orchestrator.trainer is not None
-        orchestrator.trainer.total_timesteps = 0
-        orchestrator.trainer.num_updates = 0
-
-        checkpoint_path = str(
-            Path(orchestrator.config.checkpoint_dir) / "checkpoint_5000.pt"
-        )
-        orchestrator.load_checkpoint(checkpoint_path)
-
-        assert orchestrator.trainer.total_timesteps == 5000
-        assert orchestrator.trainer.num_updates == 10
-
-    def test_load_checkpoint_without_setup_raises(self, tmp_path: Path) -> None:
-        """Test load_checkpoint raises if setup not called."""
-        config = OrchestratorConfig(checkpoint_dir=str(tmp_path))
-        orchestrator = TrainingOrchestrator(config)
-
-        with pytest.raises(RuntimeError, match="Must call setup"):
-            orchestrator.load_checkpoint("nonexistent.pt")
-
-
-class TestLoggingProgress:
-    """Tests for logging and progress tracking."""
-
-    @pytest.fixture
-    def orchestrator_for_logging(self) -> TrainingOrchestrator:
-        """Create orchestrator for logging tests."""
-        config = OrchestratorConfig()
-        orchestrator = TrainingOrchestrator(config)
-        orchestrator.total_timesteps = 10000
-        orchestrator.num_updates = 20
-        orchestrator._training_start_time = 0.0
-        return orchestrator
-
-    def test_log_progress_invokes_callback(
-        self, orchestrator_for_logging: TrainingOrchestrator
-    ) -> None:
-        """Test _log_progress invokes callbacks with progress event."""
-        orchestrator = orchestrator_for_logging
-        callback = MagicMock()
-        orchestrator.register_callback(callback)
-
-        update_metrics = {"policy_loss": 0.5, "value_loss": 0.2, "entropy": 0.1}
-        orchestrator._log_progress(update_metrics, [], [], [], [])
-
-        # Check callback was called with progress event
-        assert callback.called
-        call_args = callback.call_args[0][0]
-        assert call_args["type"] == "progress"
-        assert "metrics" in call_args
-
-    def test_log_progress_includes_metrics(
-        self, orchestrator_for_logging: TrainingOrchestrator
-    ) -> None:
-        """Test _log_progress includes update metrics in callback."""
-        orchestrator = orchestrator_for_logging
-        received_events: list[dict[str, Any]] = []
-
-        def capture_callback(event: dict[str, Any]) -> None:
-            received_events.append(event)
-
-        orchestrator.register_callback(capture_callback)
-
-        update_metrics = {"policy_loss": 0.5, "value_loss": 0.2, "entropy": 0.1}
-        orchestrator._log_progress(update_metrics, [], [], [], [])
-
-        assert len(received_events) == 1
-        metrics = received_events[0]["metrics"]
-        assert metrics["timesteps"] == 10000
-        assert metrics["updates"] == 20
-        assert metrics["policy_loss"] == 0.5
-
-    def test_log_progress_computes_averages(
-        self, orchestrator_for_logging: TrainingOrchestrator
-    ) -> None:
-        """Test _log_progress computes average statistics."""
-        orchestrator = orchestrator_for_logging
-        received_events: list[dict[str, Any]] = []
-
-        def capture_callback(event: dict[str, Any]) -> None:
-            received_events.append(event)
-
-        orchestrator.register_callback(capture_callback)
-
-        update_metrics = {"policy_loss": 0.5}
-        episode_rewards = [10.0, 20.0, 30.0]
-        episode_lengths = [100, 200, 300]
-        episode_kills = [1.0, 2.0, 3.0]
-        episode_deaths = [0.5, 1.0, 1.5]
-
-        orchestrator._log_progress(
-            update_metrics,
-            episode_rewards,
-            episode_lengths,
-            episode_kills,
-            episode_deaths,
-        )
-
-        metrics = received_events[0]["metrics"]
-        assert metrics["avg_episode_reward"] == pytest.approx(20.0)
-        assert metrics["avg_episode_length"] == pytest.approx(200.0)
-        assert metrics["num_episodes"] == 3
-
-
-class TestTrainErrorHandling:
-    """Tests for error handling in train method."""
-
-    def test_train_without_setup_raises(self) -> None:
-        """Test train raises if setup not called."""
-        config = OrchestratorConfig()
-        orchestrator = TrainingOrchestrator(config)
-
-        with pytest.raises(RuntimeError, match="Must call setup"):
-            import asyncio
-
-            asyncio.run(orchestrator.train())
-
-
-class TestContextManager:
-    """Tests for async context manager protocol."""
-
-    @pytest.mark.asyncio
-    async def test_cleanup_with_no_env(self) -> None:
-        """Test cleanup works when env is None."""
-        config = OrchestratorConfig()
-        orchestrator = TrainingOrchestrator(config)
-
-        # Should not raise even with no env
+        """AC2.5: an env error saves a checkpoint, raises, and is logged once."""
+        config = make_config(tmp_path, total_timesteps=4 * ROLLOUT)
+        orchestrator = TrainingOrchestrator(config, fake_env_factory(fail_after=300))
+        await orchestrator.setup()
+        with caplog.at_level(logging.DEBUG), pytest.raises(SteppedEnvError) as excinfo:
+            await orchestrator.train()
         await orchestrator.cleanup()
 
-        assert orchestrator.env is None
+        assert str(excinfo.value) == ERROR_TEXT
+        checkpoints = list(Path(config.checkpoint_dir).glob("checkpoint_*.zip"))
+        assert [p.name for p in checkpoints] == [f"checkpoint_{300 * NUM_ENVS}.zip"]
+        assert is_sb3_checkpoint(checkpoints[0])
+        assert sum(ERROR_TEXT in record.getMessage() for record in caplog.records) == 1
+        assert ModelRegistry(config.registry_path).list_models() == []
 
-    @pytest.mark.asyncio
-    async def test_cleanup_closes_env(self) -> None:
-        """Test cleanup closes environment."""
-        config = OrchestratorConfig()
-        orchestrator = TrainingOrchestrator(config)
+    async def test_resume_preserves_step_count(self, tmp_path: Path) -> None:
+        """AC3.3: checkpointed at 4,096 and resumed to 8,192, one model registered."""
+        config = make_config(tmp_path, total_timesteps=8192, checkpoint_interval=4096)
+        # The first run stops on an env error after its 4,096-step checkpoint.
+        first = TrainingOrchestrator(
+            config, fake_env_factory(fail_after=4096 // 4 + 10)
+        )
+        await first.setup()
+        with pytest.raises(SteppedEnvError):
+            await first.train()
+        await first.cleanup()
+        checkpoint = Path(config.checkpoint_dir) / "checkpoint_4096.zip"
+        assert checkpoint.exists()
 
-        # Create mock env
-        mock_env = MagicMock()
-        orchestrator.env = mock_env
+        async with TrainingOrchestrator(config, fake_env_factory()) as second:
+            second.load_checkpoint(str(checkpoint))
+            assert second.total_timesteps == 4096
+            metadata = await second.train()
+            assert second.model is not None
+            assert second.model.num_timesteps == 8192
 
+        models = ModelRegistry(config.registry_path).list_models()
+        assert [m.model_id for m in models] == [metadata.model_id]
+        assert metadata.training_metrics.total_timesteps == 8192
+
+    async def test_legacy_checkpoint_rejected(self, tmp_path: Path) -> None:
+        """AC3.6: a checkpoint from the in-repo PPO predates the SB3 format."""
+        legacy = tmp_path / "checkpoint_50000.pt"
+        torch.save(
+            {"network_state_dict": {}, "total_timesteps": 50_000, "num_updates": 3},
+            legacy,
+        )
+        not_an_archive = tmp_path / "notes.txt"
+        not_an_archive.write_text("hello")
+
+        async with TrainingOrchestrator(
+            make_config(tmp_path), fake_env_factory()
+        ) as orchestrator:
+            for path in (legacy, not_an_archive):
+                with pytest.raises(
+                    LegacyCheckpointError, match="predates the SB3 format"
+                ):
+                    orchestrator.load_checkpoint(str(path))
+
+    async def test_periodic_checkpoints_are_sb3_archives(self, tmp_path: Path) -> None:
+        config = make_config(
+            tmp_path, total_timesteps=2 * ROLLOUT, checkpoint_interval=ROLLOUT
+        )
+        events: list[dict[str, Any]] = []
+        async with TrainingOrchestrator(config, fake_env_factory()) as orchestrator:
+            orchestrator.register_callback(events.append)
+            await orchestrator.train()
+
+        paths = [e["path"] for e in events if e["type"] == "checkpoint"]
+        assert [Path(p).name for p in paths] == [
+            f"checkpoint_{ROLLOUT}.zip",
+            f"checkpoint_{2 * ROLLOUT}.zip",
+        ]
+        assert all(is_sb3_checkpoint(p) for p in paths)
+        loaded = PPO.load(paths[0], device="cpu")
+        assert loaded.num_timesteps == ROLLOUT
+
+    async def test_periodic_evaluation_and_progress(self, tmp_path: Path) -> None:
+        config = make_config(
+            tmp_path,
+            total_timesteps=2 * ROLLOUT,
+            eval_interval=ROLLOUT,
+            log_interval=ROLLOUT,
+        )
+        events: list[dict[str, Any]] = []
+        async with TrainingOrchestrator(config, fake_env_factory()) as orchestrator:
+            orchestrator.register_callback(events.append)
+            await orchestrator.train()
+
+        evaluations = [e["metrics"] for e in events if e["type"] == "evaluation"]
+        assert len(evaluations) == 2
+        assert evaluations[0]["eval_episodes"] == 2
+        assert evaluations[0]["eval_avg_kills"] == 2.0
+        assert evaluations[0]["eval_kd_ratio"] == 2.0
+        progress = [e["metrics"] for e in events if e["type"] == "progress"]
+        assert [p["timesteps"] for p in progress] == [ROLLOUT, 2 * ROLLOUT]
+        assert progress[0]["num_episodes"] == ROLLOUT // EPISODE_LENGTH
+        assert progress[0]["avg_kills"] == 2.0
+
+    async def test_stop_ends_training_and_registers(self, tmp_path: Path) -> None:
+        config = make_config(tmp_path, total_timesteps=10 * ROLLOUT)
+        async with TrainingOrchestrator(config, fake_env_factory()) as orchestrator:
+            orchestrator.register_callback(
+                lambda event: orchestrator.stop()
+                if event["type"] == "progress"
+                else None
+            )
+            orchestrator.config.log_interval = ROLLOUT
+            metadata = await orchestrator.train()
+            assert orchestrator.total_timesteps == ROLLOUT
+        assert metadata.training_metrics.total_timesteps == ROLLOUT
+
+    @pytest.mark.parametrize(("eval_cap", "expected"), [(10_000, 750), (20, 20)])
+    async def test_env_specs(
+        self, tmp_path: Path, eval_cap: int, expected: int
+    ) -> None:
+        """Evaluation episodes end like training ones, capped by the eval limit."""
+        specs: list[EnvSpec] = []
+        inner = fake_env_factory()
+
+        def recording_factory(config: OrchestratorConfig, spec: EnvSpec) -> VecEnv:
+            specs.append(spec)
+            return inner(config, spec)
+
+        config = make_config(tmp_path, max_eval_episode_steps=eval_cap, seed=5)
+        async with TrainingOrchestrator(config, recording_factory) as orchestrator:
+            orchestrator._run_evaluation()
+
+        assert specs == [
+            EnvSpec(role="train", num_envs=NUM_ENVS, seed=5, max_episode_steps=750),
+            EnvSpec(role="eval", num_envs=1, seed=6, max_episode_steps=expected),
+        ]
+
+    async def test_train_without_setup_raises(self, tmp_path: Path) -> None:
+        orchestrator = TrainingOrchestrator(make_config(tmp_path), fake_env_factory())
+        with pytest.raises(RuntimeError, match="setup"):
+            await orchestrator.train()
+
+    async def test_load_checkpoint_without_setup_raises(self, tmp_path: Path) -> None:
+        orchestrator = TrainingOrchestrator(make_config(tmp_path), fake_env_factory())
+        with pytest.raises(RuntimeError, match="setup"):
+            orchestrator.load_checkpoint(str(tmp_path / "missing.zip"))
+
+    async def test_cleanup_closes_envs(self, tmp_path: Path) -> None:
+        config = make_config(tmp_path)
+        orchestrator = TrainingOrchestrator(config, fake_env_factory())
+        await orchestrator.setup()
+        orchestrator._run_evaluation()
+        assert orchestrator.env is not None
+        assert orchestrator._eval_env is not None
         await orchestrator.cleanup()
-
-        mock_env.close.assert_called_once()
-        assert orchestrator.env is None
-
-    @pytest.mark.asyncio
-    async def test_cleanup_closes_eval_env(self) -> None:
-        """Test cleanup closes evaluation environment."""
-        config = OrchestratorConfig()
-        orchestrator = TrainingOrchestrator(config)
-
-        # Create mock envs
-        mock_env = MagicMock()
-        mock_eval_env = MagicMock()
-        orchestrator.env = mock_env
-        orchestrator._eval_env = mock_eval_env
-
-        await orchestrator.cleanup()
-
-        mock_env.close.assert_called_once()
-        mock_eval_env.close.assert_called_once()
         assert orchestrator.env is None
         assert orchestrator._eval_env is None
 
+    def test_callback_exception_is_contained(self, tmp_path: Path) -> None:
+        orchestrator = TrainingOrchestrator(make_config(tmp_path), fake_env_factory())
+        seen: list[dict[str, Any]] = []
 
-class TestExtractEpisodeStats:
-    """Tests for episode statistics extraction."""
+        def failing(event: dict[str, Any]) -> None:
+            raise ValueError("callback failed")
 
-    def test_extract_episode_stats_empty_lists(self) -> None:
-        """Test _extract_episode_stats handles empty lists."""
-        config = OrchestratorConfig()
-        orchestrator = TrainingOrchestrator(config)
+        orchestrator.register_callback(failing)
+        orchestrator.register_callback(seen.append)
+        orchestrator._invoke_callbacks({"type": "progress"})
+        assert seen == [{"type": "progress"}]
 
-        rewards: list[float] = []
-        lengths: list[int] = []
-        kills: list[float] = []
-        deaths: list[float] = []
 
-        # Should not raise
-        orchestrator._extract_episode_stats(rewards, lengths, kills, deaths)
+class TestOrchestratorLogging:
+    """Update metrics come from SB3, once per update."""
 
-        # Lists should remain empty (placeholder implementation)
-        assert len(rewards) == 0
+    async def test_logs_update_metrics_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """AC3.2: the logged approximate KL is SB3's value for each update."""
+        recorded: list[dict[str, float]] = []
+        original_train = PPO.train
+
+        def recording_train(self: PPO) -> None:
+            original_train(self)
+            values = self.logger.name_to_value
+            recorded.append(
+                {
+                    "approx_kl": float(values["train/approx_kl"]),
+                    "policy_loss": float(values["train/policy_gradient_loss"]),
+                    "value_loss": float(values["train/value_loss"]),
+                    "entropy": -float(values["train/entropy_loss"]),
+                }
+            )
+
+        monkeypatch.setattr(PPO, "train", recording_train)
+
+        for updates in (1, 3):
+            config = make_config(
+                tmp_path / str(updates), total_timesteps=updates * ROLLOUT
+            )
+            capture = CapturingMetricsLogger()
+            recorded.clear()
+            async with TrainingOrchestrator(config, fake_env_factory()) as orchestrator:
+                orchestrator.metrics_logger = capture  # type: ignore[assignment]
+                await orchestrator.train()
+
+            assert len(recorded) == updates
+            assert len(capture.training_steps) == updates
+            for logged, sb3 in zip(capture.training_steps, recorded, strict=True):
+                assert logged.kl_divergence == sb3["approx_kl"]
+                assert logged.kl_divergence != 0.0
+                assert logged.policy_loss == sb3["policy_loss"]
+                assert logged.value_loss == sb3["value_loss"]
+                assert logged.entropy == pytest.approx(sb3["entropy"])
+            assert [s.step for s in capture.training_steps] == list(
+                range(1, updates + 1)
+            )
+            assert [s.total_timesteps for s in capture.training_steps] == [
+                ROLLOUT * (i + 1) for i in range(updates)
+            ]
+
+    async def test_logs_each_episode(self, tmp_path: Path) -> None:
+        config = make_config(tmp_path)
+        capture = CapturingMetricsLogger()
+        async with TrainingOrchestrator(config, fake_env_factory()) as orchestrator:
+            orchestrator.metrics_logger = capture  # type: ignore[assignment]
+            await orchestrator.train()
+        assert len(capture.episodes) == ROLLOUT // EPISODE_LENGTH
+        assert all(e.kills == 2 and e.deaths == 1 for e in capture.episodes)
+        assert all(e.length == EPISODE_LENGTH for e in capture.episodes)

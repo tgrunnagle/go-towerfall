@@ -9,11 +9,12 @@ import tempfile
 from pathlib import Path
 
 import pytest
+from stable_baselines3 import PPO
 
-from bot.agent.network import ActorCriticNetwork
 from bot.dashboard.data_aggregator import DataAggregator
 from bot.dashboard.visualizer import DashboardVisualizer
 from bot.training.registry import ModelRegistry, TrainingMetrics
+from tests.unit.multi_choice_env import MultiChoiceTargetEnv
 
 
 @pytest.fixture
@@ -41,7 +42,7 @@ def temp_metrics_path():
 def populated_registry(temp_registry_path: Path) -> ModelRegistry:
     """Create a registry populated with multiple model generations."""
     registry = ModelRegistry(temp_registry_path)
-    network = ActorCriticNetwork(observation_size=114, action_size=27)
+    network = PPO("MlpPolicy", MultiChoiceTargetEnv(), device="cpu")
     hyperparams = {"learning_rate": 3e-4, "gamma": 0.99}
 
     # Generation 0 - trained against baseline
@@ -55,7 +56,7 @@ def populated_registry(temp_registry_path: Path) -> ModelRegistry:
         average_deaths=1.8,
         kills_deaths_ratio=0.67,
     )
-    registry.register_model(
+    registry.register_sb3_model(
         model=network,
         generation=0,
         opponent_model_id=None,
@@ -75,7 +76,7 @@ def populated_registry(temp_registry_path: Path) -> ModelRegistry:
         average_deaths=1.5,
         kills_deaths_ratio=1.33,
     )
-    registry.register_model(
+    registry.register_sb3_model(
         model=network,
         generation=1,
         opponent_model_id="ppo_gen_000",
@@ -95,7 +96,7 @@ def populated_registry(temp_registry_path: Path) -> ModelRegistry:
         average_deaths=1.2,
         kills_deaths_ratio=2.67,
     )
-    registry.register_model(
+    registry.register_sb3_model(
         model=network,
         generation=2,
         opponent_model_id="ppo_gen_001",

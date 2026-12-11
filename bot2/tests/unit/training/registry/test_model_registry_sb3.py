@@ -16,6 +16,7 @@ from stable_baselines3 import PPO
 from bot.agent.network import ActorCriticNetwork
 from bot.agent.serialization import save_model
 from bot.training.registry import (
+    LegacyModelError,
     ModelAlreadyExistsError,
     ModelFormat,
     ModelNotFoundError,
@@ -23,6 +24,7 @@ from bot.training.registry import (
     TrainingMetrics,
 )
 from tests.unit.multi_choice_env import MultiChoiceTargetEnv
+from tests.unit.native_registry_entry import add_native_entry
 
 LEGACY_REGISTRY = Path(__file__).parent / "fixtures" / "legacy_registry"
 """Registry metadata written by the registry before the `format` field existed.
@@ -167,11 +169,10 @@ class TestModelRegistrySb3:
             assert network.action_size == 4
             assert metadata.format == ModelFormat.NATIVE
 
-    def test_format_mismatch_raises(
+    def test_native_loader_refuses_sb3(
         self, registry: ModelRegistry, metrics: TrainingMetrics
     ) -> None:
-        """Each loader refuses the other format, naming the ID and the format."""
-        native_id = _register_native(registry, 0, metrics)
+        """The native loader refuses an SB3 entry, naming the ID and the format."""
         sb3_id = _register_sb3(
             registry, PPO("MlpPolicy", MultiChoiceTargetEnv(), device="cpu"), 1, metrics
         )
@@ -181,16 +182,22 @@ class TestModelRegistrySb3:
         assert sb3_id in str(sb3_as_native.value)
         assert "sb3" in str(sb3_as_native.value)
 
-        with pytest.raises(ValueError) as native_as_sb3:
+    def test_sb3_loader_refuses_native(
+        self, registry: ModelRegistry, metrics: TrainingMetrics
+    ) -> None:
+        """Loading a native entry says it predates the SB3 format."""
+        native_id = add_native_entry(registry, 0, metrics)
+
+        with pytest.raises(LegacyModelError) as native_as_sb3:
             registry.get_sb3_model(native_id)
         assert native_id in str(native_as_sb3.value)
-        assert "native" in str(native_as_sb3.value)
+        assert "predates the SB3 format" in str(native_as_sb3.value)
 
     def test_generations_shared_across_formats(
         self, registry: ModelRegistry, metrics: TrainingMetrics
     ) -> None:
         """Native and SB3 models share generation numbering and ID collisions."""
-        native_id = _register_native(registry, registry.get_next_generation(), metrics)
+        native_id = add_native_entry(registry, registry.get_next_generation(), metrics)
         sb3_model = PPO("MlpPolicy", MultiChoiceTargetEnv(), device="cpu")
         sb3_id = _register_sb3(
             registry, sb3_model, registry.get_next_generation(), metrics
@@ -203,8 +210,6 @@ class TestModelRegistrySb3:
         ]
         assert registry.get_next_generation() == 2
 
-        with pytest.raises(ModelAlreadyExistsError):
-            _register_native(registry, 1, metrics)
         with pytest.raises(ModelAlreadyExistsError):
             _register_sb3(registry, sb3_model, 0, metrics)
         with pytest.raises(ModelAlreadyExistsError):

@@ -37,6 +37,17 @@ class ModelAlreadyExistsError(Exception):
     """Raised when attempting to register a model with an existing ID."""
 
 
+class LegacyModelError(ValueError):
+    """Raised when loading a native entry, which predates the SB3 format."""
+
+    def __init__(self, model_id: str) -> None:
+        super().__init__(
+            f"Model '{model_id}' predates the SB3 format and cannot be loaded; "
+            "train a new model with `bot train start`"
+        )
+        self.model_id = model_id
+
+
 def _sb3_action_dims(action_space: "spaces.Space") -> list[int]:
     """Read the choices per action component from an SB3 model's action space.
 
@@ -88,25 +99,12 @@ class ModelRegistry:
     Example usage:
         registry = ModelRegistry("/path/to/registry")
 
-        # Register a new model
-        model_id = registry.register_model(
-            model=trained_network,
-            generation=0,
-            opponent_model_id=None,
-            training_metrics=metrics,
-            hyperparameters=config.model_dump(),
-            training_duration_seconds=3600.0,
-        )
-
-        # Retrieve a model
-        network, metadata = registry.get_model(model_id)
-
         # Register and retrieve a Stable-Baselines3 PPO model
-        sb3_id = registry.register_sb3_model(model=ppo, generation=1, ...)
-        ppo, metadata = registry.get_sb3_model(sb3_id, env=vec_env)
+        model_id = registry.register_sb3_model(model=ppo, generation=0, ...)
+        ppo, metadata = registry.get_sb3_model(model_id, env=vec_env)
 
-        # Get the best model for comparison
-        best_network, best_meta = registry.get_best_model()
+        # Get the best model's metadata for comparison
+        best_meta = registry.get_best_metadata()
 
     Attributes:
         registry_path: Path to the registry storage directory
@@ -146,6 +144,8 @@ class ModelRegistry:
         metadata = self._backend.load_metadata(model_id)
         if metadata is None:
             raise ModelNotFoundError(f"Model '{model_id}' not found in registry")
+        if expected == ModelFormat.SB3 and metadata.format == ModelFormat.NATIVE:
+            raise LegacyModelError(model_id)
         if metadata.format != expected:
             loader = (
                 "get_sb3_model" if metadata.format == ModelFormat.SB3 else "get_model"
@@ -370,7 +370,8 @@ class ModelRegistry:
 
         Raises:
             ModelNotFoundError: If model is not found
-            ValueError: If the model is not an SB3 model
+            LegacyModelError: If the entry is a native model, which predates
+                the SB3 format
         """
         from stable_baselines3 import PPO
 

@@ -8,42 +8,43 @@
 #   uv run python -m bot.cli train start --config config/training.yaml
 
 # Environment settings
-num_envs: 4                           # Number of parallel environments
+# Training runs on stepped rooms, which advance only when stepped. The game
+# server must be started with TRAINING_STEP_API_ENABLED=true (`task compose`
+# sets it); without it training fails at reset with a message naming the flag.
+num_envs: 4                           # Stepped rooms trained on together
+ticks_per_step: 4                     # 20 ms ticks per step (4 = 80 ms of sim time per decision)
 # game_server_url: "http://localhost:4000"  # Game server HTTP API URL (default: GAME_SERVER_HTTP_URL env var, else http://localhost:4000)
 
 # Game instance configuration
 game_config:
   room_name: "Training"               # Room name prefix
   map_type: "default"                 # Map type to use
-  tick_multiplier: 10.0               # Speed up factor for training
-  max_game_duration_sec: 60           # Maximum game duration in seconds
+  max_game_duration_sec: 60           # Episode limit in sim time (750 steps at 4 ticks per step)
   disable_respawn_timer: true         # Instant respawn for training
-  max_kills: 20                       # Kills needed to end match
 
-# PPO hyperparameters
+# Stable-Baselines3 PPO hyperparameters (every field maps to a PPO argument;
+# unknown keys are rejected)
 ppo_config:
-  # Rollout collection
-  num_steps: 2048                     # Steps per environment per rollout
-
-  # Generalized Advantage Estimation
-  gamma: 0.99                         # Discount factor
-  gae_lambda: 0.95                    # GAE lambda
-
-  # PPO optimization
-  num_epochs: 10                      # Training epochs per update
-  minibatch_size: 64                  # Samples per minibatch
-  clip_range: 0.2                     # Policy clipping epsilon
-
-  # Loss coefficients
-  value_coef: 0.5                     # Value loss coefficient
-  entropy_coef: 0.01                  # Entropy bonus coefficient
-
-  # Optimizer settings
-  learning_rate: 0.0003               # Adam learning rate
-  max_grad_norm: 0.5                  # Gradient clipping norm
-
-  # Normalization
-  normalize_advantages: true          # Normalize advantages in minibatch
+  core:
+    n_steps: 2048                     # Steps per environment per rollout
+    batch_size: 64                    # Minibatch size
+    n_epochs: 10                      # Training epochs per update
+    learning_rate: 0.0003             # Adam learning rate
+    gamma: 0.99                       # Discount factor
+    gae_lambda: 0.95                  # GAE lambda
+    clip_range: 0.2                   # Policy clipping epsilon
+    clip_range_vf: null               # Value clipping (null = off)
+    ent_coef: 0.01                    # Entropy bonus coefficient
+    vf_coef: 0.5                      # Value loss coefficient
+    max_grad_norm: 0.5                # Gradient clipping norm
+  network:
+    hidden_sizes: [64, 64]            # Hidden layers of the policy and value networks
+    activation: tanh                  # tanh, relu or elu
+    ortho_init: true                  # Orthogonal weight initialization
+  training:
+    device: auto                      # auto, cpu or cuda
+    normalize_advantage: true         # Normalize advantages per minibatch
+    target_kl: null                   # Early-stop an update past this KL (null = off)
 
 # Training settings
 total_timesteps: 1000000              # Total environment steps to train
@@ -56,7 +57,7 @@ checkpoint_dir: "./checkpoints"       # Where to save checkpoints
 registry_path: "./model_registry"     # Where to store trained models
 
 # Opponent settings
-opponent_model_id: null               # null = rule-based bot, or model ID
+opponent_model_id: null               # Must be null: model opponents arrive with self-play (#126); training runs against a stationary opponent
 
 # Logging
 log_interval: 2048                    # Steps between log outputs

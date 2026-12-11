@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from bot.agent.ppo_trainer import PPOConfig
+from bot.config import PPOConfig, PPOCoreConfig
 from bot.training.orchestrator_config import OrchestratorConfig
 from bot.training.server_manager import TrainingGameConfig
 from bot.training.successive_config import PromotionCriteria, SuccessiveTrainingConfig
@@ -260,14 +260,15 @@ class TestSuccessiveTrainingConfigGenerationConfig:
         assert Path(gen_config.registry_path) == Path("/test/output/model_registry")
 
     def test_generation_config_with_opponent(self) -> None:
-        """Test generation config with opponent model."""
+        """A model opponent fails until self-play, stopping after generation 0."""
         config = SuccessiveTrainingConfig(output_dir="/test/output")
 
-        gen_config = config.create_generation_config(
-            generation=1, opponent_model_id="ppo_gen_000"
-        )
-
-        assert gen_config.opponent_model_id == "ppo_gen_000"
+        with pytest.raises(
+            ValueError, match="model opponents are not supported until self-play"
+        ):
+            config.create_generation_config(
+                generation=1, opponent_model_id="ppo_gen_000"
+            )
 
     def test_generation_config_with_seed(self) -> None:
         """Test generation config with base seed."""
@@ -295,7 +296,7 @@ class TestSuccessiveTrainingConfigGenerationConfig:
 
     def test_generation_config_preserves_ppo_config(self) -> None:
         """Test that PPO config is preserved in generation config."""
-        ppo = PPOConfig(num_steps=1024, learning_rate=1e-4)
+        ppo = PPOConfig(core=PPOCoreConfig(n_steps=1024, learning_rate=1e-4))
         config = SuccessiveTrainingConfig(
             base_config=OrchestratorConfig(ppo_config=ppo)
         )
@@ -304,8 +305,8 @@ class TestSuccessiveTrainingConfigGenerationConfig:
             generation=0, opponent_model_id=None
         )
 
-        assert gen_config.ppo_config.num_steps == 1024
-        assert gen_config.ppo_config.learning_rate == 1e-4
+        assert gen_config.ppo_config.core.n_steps == 1024
+        assert gen_config.ppo_config.core.learning_rate == 1e-4
 
     def test_generation_config_preserves_game_config(self) -> None:
         """Test that game config is preserved in generation config."""

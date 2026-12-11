@@ -1,11 +1,12 @@
 """PPO hyperparameter configuration with Pydantic validation.
 
-This module provides type-safe configuration classes for PPO training,
-with support for YAML file loading and sensible defaults based on
-PPO best practices.
+This module provides type-safe configuration classes for Stable-Baselines3's
+PPO, with support for YAML file loading and sensible defaults based on PPO
+best practices. Every field maps to an SB3 argument (see `to_sb3_kwargs`);
+unknown keys are rejected rather than ignored.
 """
 
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
@@ -18,7 +19,7 @@ class PPOCoreConfig(BaseModel):
     including clipping, learning rate, and loss coefficients.
     """
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     learning_rate: float = Field(
         3e-4,
@@ -83,11 +84,12 @@ class PPOCoreConfig(BaseModel):
 class NetworkConfig(BaseModel):
     """Neural network architecture configuration.
 
-    These parameters define the structure of the actor-critic network,
-    including hidden layer sizes and activation functions.
+    These parameters define the structure of SB3's MlpPolicy: the hidden
+    layer sizes of its separate policy and value networks and their
+    activation function.
     """
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     hidden_sizes: list[int] = Field(
         default=[64, 64],
@@ -98,10 +100,6 @@ class NetworkConfig(BaseModel):
         "tanh",
         description="Activation function for hidden layers",
     )
-    share_features: bool = Field(
-        True,
-        description="Whether actor and critic share feature layers",
-    )
     ortho_init: bool = Field(
         True,
         description="Use orthogonal weight initialization",
@@ -111,21 +109,13 @@ class NetworkConfig(BaseModel):
 class TrainingConfig(BaseModel):
     """Training loop configuration.
 
-    These parameters control the overall training process,
-    including total timesteps, device selection, and early stopping.
+    These parameters control device selection, advantage normalization and
+    early stopping. Total timesteps and the seed belong to the orchestrator
+    configuration.
     """
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
-    total_timesteps: int = Field(
-        1_000_000,
-        ge=1,
-        description="Total training timesteps",
-    )
-    seed: int | None = Field(
-        None,
-        description="Random seed for reproducibility",
-    )
     device: Literal["cpu", "cuda", "auto"] = Field(
         "auto",
         description="Device for computation (auto selects cuda if available)",
@@ -141,40 +131,13 @@ class TrainingConfig(BaseModel):
     )
 
 
-class LoggingConfig(BaseModel):
-    """Logging and checkpointing configuration.
-
-    These parameters control how training progress is logged
-    and when model checkpoints are saved.
-    """
-
-    model_config = ConfigDict(frozen=True)
-
-    log_interval: int = Field(
-        10,
-        ge=1,
-        description="Frequency of logging (in updates)",
-    )
-    save_interval: int = Field(
-        50,
-        ge=1,
-        description="Frequency of model checkpoints (in updates)",
-    )
-    tensorboard: bool = Field(
-        True,
-        description="Enable TensorBoard logging",
-    )
-    log_dir: str = Field(
-        "logs/",
-        description="Directory for logs and checkpoints",
-    )
-
-
 class PPOConfig(BaseModel):
     """Complete PPO configuration.
 
     This is the main configuration class that combines all PPO-related
-    settings into a single, validated configuration object.
+    settings into a single, validated configuration object. Logging,
+    checkpointing, total timesteps and the seed are set on the
+    orchestrator configuration.
 
     The configuration can be:
     - Instantiated with defaults: `PPOConfig()`
@@ -184,7 +147,7 @@ class PPOConfig(BaseModel):
     All nested configurations are frozen (immutable) for thread safety.
     """
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     core: PPOCoreConfig = Field(
         default_factory=PPOCoreConfig,
@@ -197,10 +160,6 @@ class PPOConfig(BaseModel):
     training: TrainingConfig = Field(
         default_factory=TrainingConfig,
         description="Training loop configuration",
-    )
-    logging: LoggingConfig = Field(
-        default_factory=LoggingConfig,
-        description="Logging and checkpointing configuration",
     )
 
     @classmethod
@@ -220,6 +179,38 @@ class PPOConfig(BaseModel):
         with open(path) as f:
             data = yaml.safe_load(f)
         return cls.model_validate(data or {})
+
+    def to_sb3_kwargs(self) -> dict[str, Any]:
+        """Keyword arguments for `stable_baselines3.PPO`, one per field."""
+        import torch.nn as nn
+
+        activations: dict[str, type[nn.Module]] = {
+            "tanh": nn.Tanh,
+            "relu": nn.ReLU,
+            "elu": nn.ELU,
+        }
+        core = self.core
+        return {
+            "learning_rate": core.learning_rate,
+            "n_steps": core.n_steps,
+            "batch_size": core.batch_size,
+            "n_epochs": core.n_epochs,
+            "gamma": core.gamma,
+            "gae_lambda": core.gae_lambda,
+            "clip_range": core.clip_range,
+            "clip_range_vf": core.clip_range_vf,
+            "normalize_advantage": self.training.normalize_advantage,
+            "ent_coef": core.ent_coef,
+            "vf_coef": core.vf_coef,
+            "max_grad_norm": core.max_grad_norm,
+            "target_kl": self.training.target_kl,
+            "device": self.training.device,
+            "policy_kwargs": {
+                "net_arch": list(self.network.hidden_sizes),
+                "activation_fn": activations[self.network.activation],
+                "ortho_init": self.network.ortho_init,
+            },
+        }
 
     def to_yaml(self, path: str) -> None:
         """Save configuration to a YAML file.

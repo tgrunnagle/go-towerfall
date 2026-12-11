@@ -96,7 +96,7 @@ def validate(
         )
 
     # Check PPO config reasonableness
-    ppo = config.ppo_config
+    ppo = config.ppo_config.core
     if ppo.learning_rate > 0.01:
         warnings.append(
             f"learning_rate ({ppo.learning_rate}) is high - "
@@ -124,6 +124,7 @@ def validate(
         console.print("[bold]Configuration Summary:[/bold]")
         console.print(f"  Total Timesteps: {config.total_timesteps:,}")
         console.print(f"  Parallel Environments: {config.num_envs}")
+        console.print(f"  Ticks Per Step: {config.ticks_per_step}")
         console.print(f"  Game Server: {config.game_server_url}")
         console.print(f"  Checkpoint Interval: {config.checkpoint_interval:,}")
         console.print(f"  Evaluation Interval: {config.eval_interval:,}")
@@ -134,21 +135,21 @@ def validate(
         console.print("[bold]PPO Hyperparameters:[/bold]")
         console.print(f"  Learning Rate: {ppo.learning_rate}")
         console.print(f"  Clip Range: {ppo.clip_range}")
-        console.print(f"  Num Steps: {ppo.num_steps}")
-        console.print(f"  Num Epochs: {ppo.num_epochs}")
-        console.print(f"  Minibatch Size: {ppo.minibatch_size}")
+        console.print(f"  Num Steps: {ppo.n_steps}")
+        console.print(f"  Num Epochs: {ppo.n_epochs}")
+        console.print(f"  Batch Size: {ppo.batch_size}")
         console.print(f"  Gamma: {ppo.gamma}")
         console.print(f"  GAE Lambda: {ppo.gae_lambda}")
-        console.print(f"  Value Coef: {ppo.value_coef}")
-        console.print(f"  Entropy Coef: {ppo.entropy_coef}")
+        console.print(f"  Value Coef: {ppo.vf_coef}")
+        console.print(f"  Entropy Coef: {ppo.ent_coef}")
 
         console.print()
         console.print("[bold]Game Config:[/bold]")
         game = config.game_config
         console.print(f"  Room Name: {game.room_name}")
         console.print(f"  Map Type: {game.map_type}")
-        console.print(f"  Tick Multiplier: {game.tick_multiplier}")
         console.print(f"  Max Game Duration: {game.max_game_duration_sec}s")
+        console.print(f"  Max Episode Steps: {config.max_episode_steps}")
 
 
 @app.command("generate")

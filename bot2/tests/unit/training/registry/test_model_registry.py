@@ -1,15 +1,19 @@
 """Unit tests for the model registry."""
 
+import shutil
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
 import torch
+from stable_baselines3 import PPO
 
 from bot.agent.network import ActorCriticNetwork
 from bot.training.registry import (
+    LegacyModelError,
     ModelAlreadyExistsError,
+    ModelFormat,
     ModelMetadata,
     ModelNotFoundError,
     ModelRegistry,
@@ -18,6 +22,10 @@ from bot.training.registry import (
     StorageBackend,
     TrainingMetrics,
 )
+from tests.unit.multi_choice_env import MultiChoiceTargetEnv
+
+LEGACY_REGISTRY = Path(__file__).parent / "fixtures" / "legacy_registry"
+"""A registry written before the SB3 format: two native entries, no weights."""
 
 # Fixtures
 
@@ -52,6 +60,12 @@ def sample_hyperparams() -> dict:
 def sample_network() -> ActorCriticNetwork:
     """Create a sample network for testing."""
     return ActorCriticNetwork(observation_size=114, action_size=27, hidden_size=256)
+
+
+@pytest.fixture(scope="module")
+def sb3_model() -> PPO:
+    """A small untrained SB3 PPO model."""
+    return PPO("MlpPolicy", MultiChoiceTargetEnv(), device="cpu")
 
 
 @pytest.fixture
@@ -293,13 +307,13 @@ class TestModelRegistry:
     def test_register_model_duplicate_raises_error(
         self,
         registry: ModelRegistry,
-        sample_network: ActorCriticNetwork,
+        sb3_model: PPO,
         sample_metrics: TrainingMetrics,
         sample_hyperparams: dict,
     ):
         """Test registering duplicate model raises error."""
-        registry.register_model(
-            model=sample_network,
+        registry.register_sb3_model(
+            model=sb3_model,
             generation=0,
             opponent_model_id=None,
             training_metrics=sample_metrics,
@@ -308,8 +322,8 @@ class TestModelRegistry:
         )
 
         with pytest.raises(ModelAlreadyExistsError):
-            registry.register_model(
-                model=sample_network,
+            registry.register_sb3_model(
+                model=sb3_model,
                 generation=0,  # Same generation
                 opponent_model_id=None,
                 training_metrics=sample_metrics,
@@ -420,22 +434,22 @@ class TestModelRegistry:
     def test_list_models(
         self,
         registry: ModelRegistry,
-        sample_network: ActorCriticNetwork,
+        sb3_model: PPO,
         sample_metrics: TrainingMetrics,
         sample_hyperparams: dict,
     ):
         """Test listing all models."""
         # Register two models
-        registry.register_model(
-            model=sample_network,
+        registry.register_sb3_model(
+            model=sb3_model,
             generation=0,
             opponent_model_id=None,
             training_metrics=sample_metrics,
             hyperparameters=sample_hyperparams,
             training_duration_seconds=3600.0,
         )
-        registry.register_model(
-            model=sample_network,
+        registry.register_sb3_model(
+            model=sb3_model,
             generation=1,
             opponent_model_id="ppo_gen_000",
             training_metrics=sample_metrics,
@@ -502,7 +516,7 @@ class TestModelRegistry:
     def test_is_better_than(
         self,
         registry: ModelRegistry,
-        sample_network: ActorCriticNetwork,
+        sb3_model: PPO,
         sample_hyperparams: dict,
     ):
         """Test comparing two models."""
@@ -516,8 +530,8 @@ class TestModelRegistry:
             average_deaths=2.0,
             kills_deaths_ratio=0.5,
         )
-        registry.register_model(
-            model=sample_network,
+        registry.register_sb3_model(
+            model=sb3_model,
             generation=0,
             opponent_model_id=None,
             training_metrics=weak_metrics,
@@ -535,8 +549,8 @@ class TestModelRegistry:
             average_deaths=1.0,
             kills_deaths_ratio=4.0,
         )
-        registry.register_model(
-            model=sample_network,
+        registry.register_sb3_model(
+            model=sb3_model,
             generation=1,
             opponent_model_id="ppo_gen_000",
             training_metrics=strong_metrics,
@@ -550,13 +564,13 @@ class TestModelRegistry:
     def test_is_better_than_model_not_found(
         self,
         registry: ModelRegistry,
-        sample_network: ActorCriticNetwork,
+        sb3_model: PPO,
         sample_metrics: TrainingMetrics,
         sample_hyperparams: dict,
     ):
         """Test is_better_than raises error for non-existent model."""
-        registry.register_model(
-            model=sample_network,
+        registry.register_sb3_model(
+            model=sb3_model,
             generation=0,
             opponent_model_id=None,
             training_metrics=sample_metrics,
@@ -570,13 +584,13 @@ class TestModelRegistry:
     def test_delete_model(
         self,
         registry: ModelRegistry,
-        sample_network: ActorCriticNetwork,
+        sb3_model: PPO,
         sample_metrics: TrainingMetrics,
         sample_hyperparams: dict,
     ):
         """Test deleting a model."""
-        model_id = registry.register_model(
-            model=sample_network,
+        model_id = registry.register_sb3_model(
+            model=sb3_model,
             generation=0,
             opponent_model_id=None,
             training_metrics=sample_metrics,
@@ -588,7 +602,7 @@ class TestModelRegistry:
 
         # Verify model is gone
         with pytest.raises(ModelNotFoundError):
-            registry.get_model(model_id)
+            registry.get_metadata(model_id)
 
         # Delete non-existent model returns False
         assert registry.delete_model("nonexistent") is False
@@ -596,15 +610,15 @@ class TestModelRegistry:
     def test_get_next_generation(
         self,
         registry: ModelRegistry,
-        sample_network: ActorCriticNetwork,
+        sb3_model: PPO,
         sample_metrics: TrainingMetrics,
         sample_hyperparams: dict,
     ):
         """Test getting the next generation number."""
         assert registry.get_next_generation() == 0
 
-        registry.register_model(
-            model=sample_network,
+        registry.register_sb3_model(
+            model=sb3_model,
             generation=0,
             opponent_model_id=None,
             training_metrics=sample_metrics,
@@ -614,8 +628,8 @@ class TestModelRegistry:
 
         assert registry.get_next_generation() == 1
 
-        registry.register_model(
-            model=sample_network,
+        registry.register_sb3_model(
+            model=sb3_model,
             generation=1,
             opponent_model_id="ppo_gen_000",
             training_metrics=sample_metrics,
@@ -628,13 +642,13 @@ class TestModelRegistry:
     def test_get_metadata_without_loading_weights(
         self,
         registry: ModelRegistry,
-        sample_network: ActorCriticNetwork,
+        sb3_model: PPO,
         sample_metrics: TrainingMetrics,
         sample_hyperparams: dict,
     ):
         """Test getting metadata without loading full model."""
-        registry.register_model(
-            model=sample_network,
+        registry.register_sb3_model(
+            model=sb3_model,
             generation=0,
             opponent_model_id=None,
             training_metrics=sample_metrics,
@@ -674,6 +688,32 @@ class TestModelRegistry:
 
         assert torch.allclose(original_logits, loaded_logits)
         assert torch.allclose(original_value, loaded_value)
+
+    def test_native_entry_lists_but_does_not_load(self, tmp_path: Path) -> None:
+        """AC4.2: a native entry lists through `bot model list` and refuses to load."""
+        from typer.testing import CliRunner
+
+        from bot.cli.main import app
+
+        registry_path = tmp_path / "registry"
+        shutil.copytree(LEGACY_REGISTRY, registry_path)
+        registry = ModelRegistry(registry_path)
+
+        listed = registry.list_models()
+        assert [m.model_id for m in listed] == ["ppo_gen_000", "ppo_gen_001"]
+        assert all(m.format == ModelFormat.NATIVE for m in listed)
+
+        result = CliRunner().invoke(
+            app, ["model", "list", "--registry", str(registry_path)]
+        )
+        assert result.exit_code == 0, result.stdout
+        assert "ppo_gen_000" in result.stdout
+        assert "native" in result.stdout
+
+        with pytest.raises(LegacyModelError) as excinfo:
+            registry.get_sb3_model("ppo_gen_000")
+        assert "ppo_gen_000" in str(excinfo.value)
+        assert "predates the SB3 format" in str(excinfo.value)
 
 
 class TestModelIdGeneration:

@@ -5,6 +5,7 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 from typer.testing import CliRunner
 
 from bot.cli.main import app
@@ -194,6 +195,37 @@ class TestTrainCommands:
                     assert run.run_id in result.stdout
                     assert "5,000" in result.stdout  # timesteps
                     assert "12345" in result.stdout  # PID
+
+
+class TestTrainStartupErrors:
+    """`train start` and `train resume` fail with clear messages."""
+
+    def test_train_start_with_model_opponent_fails(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """AC3.5: --opponent fails at startup, pointing at self-play."""
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", str(tmp_path))
+        result = runner.invoke(app, ["train", "start", "--opponent", "ppo_gen_000"])
+        assert result.exit_code == 1
+        output = " ".join(strip_ansi(result.stdout).split())
+        assert "model opponents are not supported until self-play" in output
+
+    def test_train_resume_legacy_checkpoint_fails(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """AC3.6: resuming a pre-SB3 checkpoint exits non-zero with the reason."""
+        import torch
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", str(tmp_path))
+        legacy = tmp_path / "checkpoint_50000.pt"
+        torch.save({"network_state_dict": {}, "total_timesteps": 50_000}, legacy)
+
+        result = runner.invoke(app, ["train", "resume", "--checkpoint", str(legacy)])
+        assert result.exit_code == 1
+        output = " ".join(strip_ansi(result.stdout).split())
+        assert "predates the SB3 format" in output
 
 
 class TestModelCommands:

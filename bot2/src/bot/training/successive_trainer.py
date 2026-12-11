@@ -59,6 +59,10 @@ class SuccessiveTrainer:
     generations of trained models, evaluating each generation and
     promoting models that surpass their opponents.
 
+    Until self-play arrives (#126), training runs only against the
+    stationary opponent and `OrchestratorConfig` rejects a model opponent,
+    so a run stops with that error once generation 0 is promoted.
+
     The training progression:
     1. Generation 0: Train PPO agent against rule-based bot
     2. Evaluation: Periodically evaluate agent performance (K/D ratio)
@@ -361,7 +365,7 @@ class SuccessiveTrainer:
             return None
 
         # Get opponent metadata from registry
-        _, metadata = self.registry.get_model(self.current_opponent_id)
+        metadata = self.registry.get_metadata(self.current_opponent_id)
 
         # Build evaluation result from training metrics
         return EvaluationResult(

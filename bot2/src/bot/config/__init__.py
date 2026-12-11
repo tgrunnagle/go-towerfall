@@ -5,7 +5,6 @@ with support for YAML file loading and validation.
 """
 
 from bot.config.ppo_config import (
-    LoggingConfig,
     NetworkConfig,
     PPOConfig,
     PPOCoreConfig,
@@ -17,5 +16,4 @@ __all__ = [
     "PPOCoreConfig",
     "NetworkConfig",
     "TrainingConfig",
-    "LoggingConfig",
 ]
