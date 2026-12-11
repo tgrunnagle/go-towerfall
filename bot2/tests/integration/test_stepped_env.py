@@ -86,6 +86,64 @@ class JumpOnce:
         return batch
 
 
+FLOOR_LEFT_PX = 20.0
+"""x of the default map floor's left face (the floor spans tiles 1 to 38)."""
+
+FLOOR_TOP_PX = 560.0
+"""y of the default map floor's top surface."""
+
+
+def _at_floor_left_face(player: PlayerState) -> bool:
+    """Whether the player is pressed against the floor's left face."""
+    return (
+        player.x + player.radius <= FLOOR_LEFT_PX + 1.0
+        and player.y + player.radius > FLOOR_TOP_PX
+    )
+
+
+def _wall_stop_recoveries(server_url: str, seed: int) -> list[list[float]]:
+    """Hold move right for 300 steps on one seed against an aimed shooter.
+
+    Returns, for each kill that follows a stop at the floor's left face, the
+    agent's x velocity on the two steps after the respawn.
+    """
+    env = SteppedVecEnv(
+        num_envs=1,
+        http_url=server_url,
+        seed=seed,
+        opponent=AimedShooter(),
+        termination_config=TerminationConfig(max_timesteps=None, max_deaths=None),
+    )
+    recoveries: list[list[float]] = []
+    try:
+        env.reset()
+        previous = _agent(env)
+        deaths = 0
+        stopped_by_wall = False
+        for _ in range(300):
+            env.step(HOLD_RIGHT)
+            agent = _agent(env)
+            total = _agent_deaths(env)
+            died, deaths = total > deaths, total
+            if not died:
+                if previous.dx > 0 and agent.dx == 0 and _at_floor_left_face(agent):
+                    stopped_by_wall = True
+                previous = agent
+                continue
+            if stopped_by_wall:
+                # The respawn zeroed velocity; the held control restores it.
+                later = []
+                for _ in range(2):
+                    env.step(HOLD_RIGHT)
+                    later.append(_agent(env).dx)
+                recoveries.append(later)
+                stopped_by_wall = False
+            previous = _agent(env)
+    finally:
+        env.close()
+    return recoveries
+
+
 def _agent(env: SteppedVecEnv, index: int = 0) -> PlayerState:
     return env.game_state(index).players[env.agent_id(index)]
 
@@ -109,47 +167,11 @@ class TestSteppedEnvBehaviour:
         where the two players spawn, so several seeds are driven and every
         such kill is checked.
         """
-        recoveries: list[list[float]] = []
-        for seed in range(10):
-            env = SteppedVecEnv(
-                num_envs=1,
-                http_url=server_url,
-                seed=seed,
-                opponent=AimedShooter(),
-                termination_config=TerminationConfig(
-                    max_timesteps=None, max_deaths=None
-                ),
-            )
-            try:
-                env.reset()
-                previous = _agent(env)
-                deaths = 0
-                stopped_by_wall = False
-                for _ in range(300):
-                    env.step(HOLD_RIGHT)
-                    agent = _agent(env)
-                    died = _agent_deaths(env) > deaths
-                    deaths = _agent_deaths(env)
-                    if died and stopped_by_wall:
-                        # The respawn zeroed velocity; the held control restores it.
-                        later = []
-                        for _ in range(2):
-                            env.step(HOLD_RIGHT)
-                            later.append(_agent(env).dx)
-                        recoveries.append(later)
-                        stopped_by_wall = False
-                        agent = _agent(env)
-                    elif (
-                        not died
-                        and not agent.dead
-                        and previous.dx > 0
-                        and agent.dx == 0
-                    ):
-                        stopped_by_wall = True
-                    previous = agent
-            finally:
-                env.close()
-
+        recoveries = [
+            later
+            for seed in range(10)
+            for later in _wall_stop_recoveries(server_url, seed)
+        ]
         assert recoveries, "no seed brought a kill after a wall stop"
         assert all(any(dx > 0 for dx in later) for later in recoveries), recoveries
 

@@ -11,6 +11,12 @@ Tests cover:
 - Kill and death stats are tracked
 - State consistency across many polls, and an egocentric observation built
   from a live state stays in range
+
+Kills, deaths and respawns are not driven here: a live room ticks in real
+time, so one player shooting another is not reproducible, and the old
+respawn test passed without any death happening. They are covered
+deterministically in stepped rooms (tests/integration/test_stepped_env.py),
+which run the same game code on a manual clock.
 """
 
 import asyncio
@@ -121,17 +127,24 @@ class TestArrowMechanics:
             player = state.players[player_id]
             await client.send_mouse_input("left", False, player.x + 50.0, player.y)
 
+            # Poll for the arrow in flight: once it lands it is grounded with no
+            # velocity, which a slow poll could see first.
             state, player = await _poll_player(
                 client,
                 player_id,
-                lambda s, p: p.arrow_count < initial_arrows
-                and any(a.owner_id == player_id for a in s.arrows.values()),
+                lambda s, p: any(
+                    a.owner_id == player_id and not a.grounded and a.dx > 0
+                    for a in s.arrows.values()
+                ),
             )
-            own_arrows = [a for a in state.arrows.values() if a.owner_id == player_id]
+            in_flight = [
+                a
+                for a in state.arrows.values()
+                if a.owner_id == player_id and not a.grounded and a.dx > 0
+            ]
 
+            assert in_flight, f"No own arrow flying along +x: {state.arrows}"
             assert player.arrow_count == initial_arrows - 1
-            assert own_arrows, f"No arrow owned by the player: {state.arrows}"
-            assert own_arrows[0].dx > 0, f"Arrow DX: {own_arrows[0].dx}"
 
 
 @pytest.mark.integration
