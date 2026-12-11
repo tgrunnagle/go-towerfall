@@ -137,6 +137,7 @@ uv run python -m bot.cli model show <model-id>          # Show model details
 uv run python -m bot.cli model compare <id1> <id2>      # Compare models
 uv run python -m bot.cli model evaluate <id>            # Win rate (95% CI) over 100 one-life episodes vs stationary
 uv run python -m bot.cli model evaluate <id> --opponent rule_based --episodes 200  # vs the rule-based stage
+uv run python -m bot.cli model evaluate checkpoints/checkpoint_2000000.zip --episodes 200  # Evaluate a checkpoint
 uv run python -m bot.cli model export <id> --output model.zip  # Export model
 ```
 

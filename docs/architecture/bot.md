@@ -289,7 +289,7 @@ Until self-play arrives (#126), step 4 fails: generation 1's config sets `oppone
 | [evaluation.py](../../bot2/src/bot/training/evaluation.py) | `EvaluationManager` - Promotion decisions from evaluation results |
 | [policy_rollout.py](../../bot2/src/bot/training/policy_rollout.py) | `run_policy_episodes()`, `PolicyEvaluation` - Play and summarise episodes: outcomes, win rate, Wilson interval |
 
-`bot model evaluate <id>` loads the SB3 model, plays `--episodes` (default 100) one-life episodes on `--num-envs` (default 4) stepped rooms against the `--opponent` stage (default `stationary`), sampling actions from the policy, and prints the wins, losses, draws, win rate and its 95% Wilson interval, then kills, deaths, K/D ratio and rewards.
+`bot model evaluate <id>` loads the SB3 model (a registry model ID, or the path of an SB3 checkpoint such as `checkpoint_2000000.zip`, so a model can be evaluated at a chosen step count), plays `--episodes` (default 100) one-life episodes on `--num-envs` (default 4) stepped rooms against the `--opponent` stage (default `stationary`), sampling actions from the policy, and prints the wins, losses, draws, win rate and its 95% Wilson interval, then kills, deaths, K/D ratio and rewards.
 
 #### Model Registry (`training/registry/`)
 

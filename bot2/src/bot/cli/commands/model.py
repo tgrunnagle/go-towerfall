@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Annotated, cast
 
 import typer
+from stable_baselines3 import PPO
 
 from bot.cli.utils.output import (
     console,
@@ -18,6 +19,7 @@ from bot.client.http_client import DEFAULT_HTTP_URL
 from bot.gym.opponents import OPPONENT_STAGES, OpponentStage, make_opponent
 from bot.gym.stepped_env import DEFAULT_TICKS_PER_STEP, SteppedVecEnv
 from bot.gym.termination import TerminationConfig
+from bot.training.orchestrator import is_sb3_checkpoint
 from bot.training.orchestrator_config import unknown_opponent_message
 from bot.training.policy_rollout import run_policy_episodes
 from bot.training.registry import ModelNotFoundError, ModelRegistry
@@ -212,7 +214,9 @@ def compare_models(
 def evaluate_model(
     model_id: Annotated[
         str,
-        typer.Argument(help="Model ID to evaluate"),
+        typer.Argument(
+            help="Model ID to evaluate, or the path of an SB3 checkpoint (.zip)"
+        ),
     ],
     episodes: Annotated[
         int,
@@ -273,14 +277,27 @@ def evaluate_model(
     Examples:
         uv run python -m bot.cli model evaluate ppo_gen_003 --episodes 100
         uv run python -m bot.cli model evaluate ppo_gen_003 --opponent rule_based
+        uv run python -m bot.cli model evaluate checkpoints/checkpoint_2000000.zip
     """
     if opponent not in OPPONENT_STAGES:
         print_error(unknown_opponent_message(opponent))
         raise typer.Exit(1)
 
+    checkpoint = Path(model_id)
     try:
-        registry = get_registry(registry_path)
-        model, _ = registry.get_sb3_model(model_id, device="cpu")
+        if checkpoint.is_file():
+            if not is_sb3_checkpoint(checkpoint):
+                print_error(
+                    f"Checkpoint {checkpoint} predates the SB3 format and cannot "
+                    "be evaluated"
+                )
+                raise typer.Exit(1)
+            model = PPO.load(checkpoint, device="cpu")
+        else:
+            registry = get_registry(registry_path)
+            model, _ = registry.get_sb3_model(model_id, device="cpu")
+    except typer.Exit:
+        raise
     except ModelNotFoundError:
         print_error(f"Model '{model_id}' not found in registry")
         raise typer.Exit(1)
@@ -289,6 +306,7 @@ def evaluate_model(
         raise typer.Exit(1)
 
     console.print(f"[bold]Evaluating:[/bold] {model_id}")
+    console.print(f"[bold]Steps trained:[/bold] {model.num_timesteps:,}")
     console.print(f"[bold]Opponent:[/bold] {opponent}")
     console.print(f"[bold]Episodes:[/bold] {episodes}")
     console.print()

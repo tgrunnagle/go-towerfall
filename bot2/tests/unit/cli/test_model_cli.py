@@ -174,6 +174,49 @@ class TestModelEvaluate:
         # Three 5-step episodes, one per room: one reset, five steps, one reset.
         assert len(server.step_requests()) == 1 + 5 + 1
 
+    def test_evaluate_checkpoint_file(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A checkpoint path is evaluated directly, with its step count shown."""
+        model = PPO("MlpPolicy", DummyVecEnv([FakeGameEnv]), device="cpu")
+        model.num_timesteps = 2_000_000
+        checkpoint = tmp_path / "checkpoint_2000000.zip"
+        model.save(checkpoint)
+        server = FakeTrainingServer()
+        real_env = model_cli.SteppedVecEnv
+
+        def env_on_fake_server(*args: object, **kwargs: object) -> object:
+            return real_env(*args, transport=server.transport, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(model_cli, "SteppedVecEnv", env_on_fake_server)
+
+        result = runner.invoke(
+            app,
+            [
+                "model",
+                "evaluate",
+                str(checkpoint),
+                "--registry",
+                str(tmp_path / "registry"),
+                "--episodes",
+                "2",
+                "--max-steps",
+                "3",
+            ],
+        )
+
+        assert result.exit_code == 0, result.stdout
+        assert "Steps trained: 2,000,000" in result.stdout
+        table = result.stdout.split("Evaluation Results")[1]
+        assert _row(table, "Episodes").split()[-2] == "2"
+
+    def test_evaluate_non_sb3_file_fails(self, tmp_path: Path) -> None:
+        legacy = tmp_path / "checkpoint_50000.pt"
+        legacy.write_bytes(b"not an archive")
+        result = runner.invoke(app, ["model", "evaluate", str(legacy)])
+        assert result.exit_code == 1
+        assert "predates the SB3 format" in " ".join(result.stdout.split())
+
     def test_evaluate_unknown_opponent_fails(self, mixed_registry: Path) -> None:
         result = runner.invoke(
             app,
