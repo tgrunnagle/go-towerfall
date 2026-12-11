@@ -17,7 +17,7 @@ Usage:
     from bot.training import ModelRegistry, TrainingMetrics
 
     registry = ModelRegistry("/path/to/registry")
-    model_id = registry.register_model(...)
+    model_id = registry.register_sb3_model(...)
 
     from bot.training import TrainingOrchestrator, OrchestratorConfig
 

@@ -21,9 +21,9 @@ Usage:
         kills_deaths_ratio=1.67,
     )
 
-    # Register a trained model
-    model_id = registry.register_model(
-        model=trained_network,
+    # Register a trained Stable-Baselines3 PPO model
+    model_id = registry.register_sb3_model(
+        model=ppo,
         generation=0,
         opponent_model_id=None,
         training_metrics=metrics,
@@ -31,12 +31,11 @@ Usage:
         training_duration_seconds=3600.0,
     )
 
-    # Retrieve a model
-    network, metadata = registry.get_model(model_id)
+    # Retrieve it, optionally attached to an env to continue training
+    ppo, metadata = registry.get_sb3_model(model_id, env=vec_env)
 
-    # Stable-Baselines3 models are stored in their own format
-    sb3_id = registry.register_sb3_model(model=ppo, generation=1, ...)
-    ppo, metadata = registry.get_sb3_model(sb3_id, env=vec_env)
+SB3 is the only loadable format. Native entries, written by the in-repo PPO
+before it, still list; loading one raises LegacyModelError.
 """
 
 from bot.training.registry.model_metadata import (
@@ -46,6 +45,7 @@ from bot.training.registry.model_metadata import (
     TrainingMetrics,
 )
 from bot.training.registry.model_registry import (
+    LegacyModelError,
     ModelAlreadyExistsError,
     ModelNotFoundError,
     ModelRegistry,
@@ -64,5 +64,6 @@ __all__ = [
     "RegistryIndex",
     # Exceptions
     "ModelNotFoundError",
+    "LegacyModelError",
     "ModelAlreadyExistsError",
 ]

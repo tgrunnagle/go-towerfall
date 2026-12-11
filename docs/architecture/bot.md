@@ -4,12 +4,12 @@ Python-based reinforcement learning framework for training TowerFall bots using 
 
 ## Project Summary
 
-This module provides infrastructure for training neural network agents to play TowerFall via the game server API. It implements the PPO algorithm with a vectorized Gymnasium environment, supports multi-generation self-play training, and includes comprehensive metrics logging and model versioning.
+This module provides infrastructure for training neural network agents to play TowerFall via the game server API. It trains Stable-Baselines3's PPO on a stepped vector environment, in which the server's training rooms advance only when stepped, and includes metrics logging and model versioning.
 
 **Key capabilities:**
-- PPO-based RL training with configurable hyperparameters
-- Parallel environment execution for efficient data collection
-- Multi-generation successive training with automatic opponent promotion
+- PPO training with Stable-Baselines3, configured from `PPOConfig`
+- A stepped vector environment: one HTTP request steps every room
+- Multi-generation successive training (generation 0 only until self-play arrives)
 - Model registry with versioning and metadata tracking
 - TensorBoard integration and dashboard visualization
 
@@ -17,15 +17,13 @@ This module provides infrastructure for training neural network agents to play T
 
 ```
 bot2/src/bot/
-├── actions.py              # Old discrete action space (27 actions), old training stack only
 ├── controls.py             # Controls and the control mapping (training and live bots)
-├── agent/                  # Neural network and PPO training
 ├── bots/                   # Bot implementations (rule-based, trained)
 ├── cli/                    # Typer CLI commands
 ├── client/                 # Game server communication (HTTP/WebSocket)
 ├── config/                 # Configuration models (Pydantic/YAML)
 ├── dashboard/              # Training metrics visualization
-├── gym/                    # Gymnasium RL environments
+├── gym/                    # Stepped vector environment, reward, termination
 ├── models/                 # Pydantic data models for game state
 ├── observation/            # State-to-observation conversion
 └── training/               # Orchestration, metrics, model registry
@@ -35,7 +33,7 @@ bot2/src/bot/
 
 ## Core Components
 
-### Actions (`controls.py`, `actions.py`)
+### Actions (`controls.py`)
 
 **Controls** are what a player is holding this step: move (none, left, right), jump (up, down), dive (up, down), shoot (released, held), and an aim bucket (0 to 15, each 22.5 degrees, bucket 0 pointing along +x and bucket 4 along +y). A policy chooses controls; its action space is `MultiDiscrete(CONTROL_DIMS)` = `MultiDiscrete([3, 2, 2, 2, 16])`, in that order.
 
@@ -58,67 +56,11 @@ The **control mapping** is the function from the previous controls, the wanted c
 | [controls.py:210-220](../../bot2/src/bot/controls.py#L210-L220) | `controls_in_effect()` - Previous controls for the next step |
 | [controls.py:236-290](../../bot2/src/bot/controls.py#L236-L290) | `map_controls()` - The control mapping |
 
-**Old action space.** `actions.py` defines 27 discrete actions (single key edges, one per step). Only the old training stack (`gym/towerfall_env.py`, `gym/vectorized_env.py`, `gym/model_opponent.py`, `agent/network.py`) uses it; nothing new imports it, and it is removed with that stack.
-
-| Reference | Description |
-|-----------|-------------|
-| [actions.py:31-78](../../bot2/src/bot/actions.py#L31-L78) | `Action` enum: 27 discrete actions |
-| [actions.py:82](../../bot2/src/bot/actions.py#L82) | `ACTION_SPACE_SIZE = 27` |
-| [actions.py:91-120](../../bot2/src/bot/actions.py#L91-L120) | `aim_action_to_radians()` - Convert aim action to radians |
-| [actions.py:123-146](../../bot2/src/bot/actions.py#L123-L146) | `radians_to_aim_action()` - Convert radians to nearest action |
-| [actions.py:201-247](../../bot2/src/bot/actions.py#L201-L247) | `execute_action()` - Execute action via GameClient |
-
-**Action categories:**
-- Movement (0-7): MOVE_LEFT/RIGHT, JUMP, DIVE (press/release pairs)
-- Aim (8-23): 16 directional buckets (π/8 radians each)
-- Shooting (24-25): SHOOT_START, SHOOT_RELEASE
-- No-op (26): NO_OP
-
 ---
 
-### Neural Network (`agent/`)
+### Learner (Stable-Baselines3)
 
-PPO implementation with actor-critic architecture.
-
-#### Network Architecture (`agent/network.py`)
-
-| Reference | Description |
-|-----------|-------------|
-| [network.py:17-210](../../bot2/src/bot/agent/network.py#L17-L210) | `ActorCriticNetwork` - Main neural network class |
-| [network.py:45-102](../../bot2/src/bot/agent/network.py#L45-L102) | `__init__()` - Initialize shared + separate heads |
-| [network.py:127-141](../../bot2/src/bot/agent/network.py#L127-L141) | `forward()` - Returns action logits and value |
-| [network.py:143-178](../../bot2/src/bot/agent/network.py#L143-L178) | `get_action_and_value()` - Sample actions with entropy |
-
-**Default architecture:** Input(414) → FC(256) → FC(256) → [Actor(128→27), Critic(128→1)]
-
-#### PPO Trainer (`agent/ppo_trainer.py`)
-
-> **Being replaced by Stable-Baselines3.** SB3's `PPO` (with `MlpPolicy`) is the replacement learner: it supports `MultiDiscrete` action spaces and bootstraps time-limited episodes. Two slow-marked tests in [test_sb3_learning.py](../../bot2/tests/unit/test_sb3_learning.py) fail unless it learns (`task bot2:test:unit:slow`). The stepped environment issue (#124) switches the orchestrator to SB3 and removes this trainer, the experience buffer, the network and its serialization. Until then, results from this trainer should not be trusted: `compute_advantages` masks step `t` with `dones[t + 1]` while the trainer stores `dones[t]` as the result of step `t`, and truncation is treated as termination.
-
-| Reference | Description |
-|-----------|-------------|
-| [ppo_trainer.py:52-93](../../bot2/src/bot/agent/ppo_trainer.py#L52-L93) | `PPOConfig` dataclass - Hyperparameters |
-| [ppo_trainer.py:96-378](../../bot2/src/bot/agent/ppo_trainer.py#L96-L378) | `PPOTrainer` - Main training class |
-| [ppo_trainer.py:140-209](../../bot2/src/bot/agent/ppo_trainer.py#L140-L209) | `collect_rollout()` - Collect experience from environment |
-| [ppo_trainer.py:211-323](../../bot2/src/bot/agent/ppo_trainer.py#L211-L323) | `update()` - PPO update step (multiple epochs) |
-| [ppo_trainer.py:19-49](../../bot2/src/bot/agent/ppo_trainer.py#L19-L49) | `VectorizedEnvironment` Protocol - Environment interface |
-
-#### Experience Buffer (`agent/rollout_buffer.py`)
-
-| Reference | Description |
-|-----------|-------------|
-| [rollout_buffer.py:13-198](../../bot2/src/bot/agent/rollout_buffer.py#L13-L198) | `RolloutBuffer` - Trajectory storage |
-| [rollout_buffer.py:41-69](../../bot2/src/bot/agent/rollout_buffer.py#L41-L69) | `create()` - Pre-allocate tensors |
-| [rollout_buffer.py:71-116](../../bot2/src/bot/agent/rollout_buffer.py#L71-L116) | `compute_advantages()` - GAE advantage calculation |
-| [rollout_buffer.py:148-193](../../bot2/src/bot/agent/rollout_buffer.py#L148-L193) | `get_minibatches()` - Shuffle and batch |
-
-#### Serialization (`agent/serialization.py`)
-
-| Reference | Description |
-|-----------|-------------|
-| [serialization.py:19-47](../../bot2/src/bot/agent/serialization.py#L19-L47) | `CheckpointMetadata` - Training metadata |
-| [serialization.py:50-68](../../bot2/src/bot/agent/serialization.py#L50-L68) | `ModelCheckpoint` - Complete checkpoint structure |
-| [serialization.py:71-95](../../bot2/src/bot/agent/serialization.py#L71-L95) | `save_model()` - Save network to disk |
+Training uses Stable-Baselines3's `PPO` with `MlpPolicy`: separate policy and value MLPs over the egocentric observation, a `MultiDiscrete` action distribution over the controls, GAE with time-limit bootstrapping (from `infos[i]["TimeLimit.truncated"]` and `terminal_observation`), and clipped policy updates. `PPOConfig` (see Configuration) supplies every hyperparameter. Two slow-marked tests in [test_sb3_learning.py](../../bot2/tests/unit/test_sb3_learning.py) fail unless it learns (`task bot2:test:unit:slow`). There is no in-repo network or trainer.
 
 ---
 
@@ -130,10 +72,10 @@ Pydantic v2 models for type-safe game state serialization. All models use `model
 
 | Reference | Description |
 |-----------|-------------|
-| [constants.py:10-67](../../bot2/src/bot/models/constants.py#L10-L67) | `GameConstants` - Physics and game parameters |
+| [constants.py:10-66](../../bot2/src/bot/models/constants.py#L10-L66) | `GameConstants` - Physics and game parameters |
 | [constants.py:70](../../bot2/src/bot/models/constants.py#L70) | `GAME_CONSTANTS` - Module-level instance |
 | [constants.py:74-80](../../bot2/src/bot/models/constants.py#L74-L80) | `ObjectTypes` - Type constants |
-| [constants.py:83-108](../../bot2/src/bot/models/constants.py#L83-L108) | `StateKeys` - Short names from server |
+| [constants.py:84-108](../../bot2/src/bot/models/constants.py#L84-L108) | `StateKeys` - Short names from server |
 
 **Key constants:** Tick rate 50 Hz, gravity 20 m/s², player speed 15 m/s, max 4 arrows, room 800×800 px
 
@@ -150,8 +92,8 @@ Pydantic v2 models for type-safe game state serialization. All models use `model
 | Reference | Description |
 |-----------|-------------|
 | [game_state.py:22-39](../../bot2/src/bot/models/game_state.py#L22-L39) | `GameUpdate` - WebSocket update message |
-| [game_state.py:42-130](../../bot2/src/bot/models/game_state.py#L42-L130) | `GameState` - High-level state container |
-| [game_state.py:65-83](../../bot2/src/bot/models/game_state.py#L65-L83) | `GameState.from_update()` - Parse GameUpdate |
+| [game_state.py:42-141](../../bot2/src/bot/models/game_state.py#L42-L141) | `GameState` - High-level state container |
+| [game_state.py:65-126](../../bot2/src/bot/models/game_state.py#L65-L126) | `GameState.from_update()` - Parse GameUpdate |
 
 #### API Models (`models/api.py`)
 
@@ -169,36 +111,42 @@ Async communication with the Go backend.
 
 | Reference | Description |
 |-----------|-------------|
-| [game_client.py:34-38](../../bot2/src/bot/client/game_client.py#L34-L38) | `ClientMode` enum - WEBSOCKET or REST mode |
-| [game_client.py:47-201](../../bot2/src/bot/client/game_client.py#L47-L201) | `GameClient` - Unified HTTP/WebSocket client |
+| [game_client.py:35-39](../../bot2/src/bot/client/game_client.py#L35-L39) | `ClientMode` enum - WEBSOCKET or REST mode |
+| [game_client.py:55-663](../../bot2/src/bot/client/game_client.py#L55-L663) | `GameClient` - Unified HTTP/WebSocket client |
 | [http_client.py](../../bot2/src/bot/client/http_client.py) | `GameHTTPClient` - Low-level REST wrapper |
 
 **Key methods:** `create_game()`, `join_game()`, `get_game_state()`, `step()`, `send_keyboard_input()`, `send_direction()`
 
-**Key endpoints:** `/api/createGame`, `/api/joinGame`, `/api/rooms/{id}/state`, `/api/rooms/{id}/players/{pid}/actions`
+**Key endpoints:** `/api/createGame`, `/api/joinGame`, `/api/rooms/{id}/state`, `/api/rooms/{id}/players/{pid}/actions`. The stepped environment calls `/api/createGame`, `/api/joinGame` and `/api/training/step` itself, with one synchronous `httpx.Client`.
 
 ---
 
 ### Gymnasium Environments (`gym/`)
 
-Standard RL environment interface with parallel execution support.
+One environment, built on the server's stepped rooms. The server must run with `TRAINING_STEP_API_ENABLED=true`.
 
-#### Single Environment (`gym/towerfall_env.py`)
-
-| Reference | Description |
-|-----------|-------------|
-| [towerfall_env.py:27-280](../../bot2/src/bot/gym/towerfall_env.py#L27-L280) | `TowerfallEnv` - Single-agent Gymnasium env |
-| [towerfall_env.py:46-141](../../bot2/src/bot/gym/towerfall_env.py#L46-L141) | `__init__()` - Configure environment |
-
-**Spaces:** `action_space = Discrete(27)`, `observation_space = Box([-1,1], shape=(414,))`
-
-#### Vectorized Environment (`gym/vectorized_env.py`)
+#### Stepped vector environment (`gym/stepped_env.py`)
 
 | Reference | Description |
 |-----------|-------------|
-| [vectorized_env.py:33-350](../../bot2/src/bot/gym/vectorized_env.py#L33-L350) | `VectorizedTowerfallEnv` - Parallel environments |
+| [stepped_env.py:301](../../bot2/src/bot/gym/stepped_env.py#L301) | `SteppedVecEnv` - SB3 `VecEnv` over stepped rooms |
+| [stepped_env.py:428](../../bot2/src/bot/gym/stepped_env.py#L428) | `reset()` - Create rooms on first use, then one reset step |
+| [stepped_env.py:448](../../bot2/src/bot/gym/stepped_env.py#L448) | `step_wait()` - One step request, then one reset request for ended envs |
+| [stepped_env.py:133](../../bot2/src/bot/gym/stepped_env.py#L133) | `Opponent` Protocol and `stationary_opponent` |
+| [stepped_env.py:95](../../bot2/src/bot/gym/stepped_env.py#L95) | `SteppedEnvError` and its subclasses `TrainingStepAPIDisabledError`, `RoomStepError`, `SimTimeMismatchError` |
+| [stepped_env.py:224](../../bot2/src/bot/gym/stepped_env.py#L224) | `CoalescingTransport` - Sends each request in one write |
 
-Manages N parallel game instances using asyncio for concurrent execution.
+**Spaces:** `action_space = MultiDiscrete(CONTROL_DIMS)` = `MultiDiscrete([3, 2, 2, 2, 16])`; `observation_space = Box([-1, 1], shape=(EgocentricObservationConfig().total_size,))`, 248 with the defaults.
+
+**Rooms.** Each env is one stepped room created through `POST /api/createGame` with `trainingMode`, `stepped`, `disableRespawnTimer` and a `seed`, with an opponent player joined through `POST /api/joinGame`. Rooms are created on the first `reset()` and reused afterwards. Every room seed derives from the run seed, the env index and the episode number (`derive_seed`), so two environments with the same run seed and the same actions see the same games. Creation and joining are safe to repeat and retry on transport errors.
+
+**Steps.** `ticks_per_step` (default 4, 80 ms of sim time) sets how far each step advances every room. Each vector step is one `POST /api/training/step` covering every room: the agent's controls go through the control mapping, and the opponent (a callable from the batch of game states and opponent player IDs to a batch of event lists) adds its events. The response's object states (players and arrows; the blocks come with the reset step and are kept) become each room's `GameState`, the observation is built with the room's `simTimeMs` as the current time, and reward and termination come from `StandardRewardFunction` and `TerminationTracker`, fed from the response's player stats. Each episode starts with every control released. The shipped opponent is `stationary_opponent`, which sends nothing.
+
+**Auto-reset.** An env whose episode ended is reset within the same step, in SB3's convention: one more request resets only the ended rooms; the returned observation is the new episode's first; `infos[i]["terminal_observation"]` holds the ended episode's last; `infos[i]["TimeLimit.truncated"]` is true when the time limit cut it off rather than a termination rule; and `infos[i]["episode"]` holds its return (`r`), length (`l`), kills and deaths.
+
+**Errors stop the run.** A step is not idempotent (replaying one advances the room twice), so it is sent exactly once. A transport failure, a non-200 response, a room entry with an `errorCode`, or a `simTimeMs` that did not rise by exactly 20 ms × `ticks_per_step` raises a `SteppedEnvError` naming the room and the values; no observation is returned. A server without the step API fails at reset with `TrainingStepAPIDisabledError`, whose message names `TRAINING_STEP_API_ENABLED`.
+
+**Throughput.** Against a local server, 8 envs with random actions run at well over the 1,000 env-steps per second floor (`tests/integration/test_stepped_env.py::TestThroughput`, slow). httpx writes a request's headers and body separately; behind Docker Desktop's port proxy the second write waited for a delayed ACK, about 40 ms per request, so `CoalescingTransport` buffers a request's writes and sends them together.
 
 #### Reward Function (`gym/reward.py`)
 
@@ -206,7 +154,7 @@ Manages N parallel game instances using asyncio for concurrent execution.
 |-----------|-------------|
 | [reward.py:35-47](../../bot2/src/bot/gym/reward.py#L35-L47) | `RewardConfig` - Reward parameters |
 | [reward.py:50-74](../../bot2/src/bot/gym/reward.py#L50-L74) | `RewardFunction` Protocol |
-| [reward.py:77-130](../../bot2/src/bot/gym/reward.py#L77-L130) | `StandardRewardFunction` - Default implementation |
+| [reward.py:77-178](../../bot2/src/bot/gym/reward.py#L77-L178) | `StandardRewardFunction` - Default implementation |
 
 **Defaults:** kill_reward=1.0, death_penalty=-1.0, timestep_penalty=-0.001
 
@@ -215,25 +163,19 @@ Manages N parallel game instances using asyncio for concurrent execution.
 | Reference | Description |
 |-----------|-------------|
 | [termination.py:36-86](../../bot2/src/bot/gym/termination.py#L36-L86) | `TerminationConfig` - Episode end conditions |
-| [termination.py:89-200](../../bot2/src/bot/gym/termination.py#L89-L200) | `TerminationTracker` - Track and check conditions |
+| [termination.py:89-273](../../bot2/src/bot/gym/termination.py#L89-L273) | `TerminationTracker` - Track and check conditions |
 
 **Defaults:** max_timesteps=10000, max_deaths=5, use_game_over_signal=True
 
-#### Opponents (`gym/opponent_manager.py`, `gym/model_opponent.py`)
+#### Opponents
 
-| Reference | Description |
-|-----------|-------------|
-| [opponent_manager.py:27-57](../../bot2/src/bot/gym/opponent_manager.py#L27-L57) | `OpponentProtocol` - Interface for opponents |
-| [opponent_manager.py:60-200](../../bot2/src/bot/gym/opponent_manager.py#L60-L200) | `RuleBasedOpponent` - Heuristic opponent |
-| [model_opponent.py](../../bot2/src/bot/gym/model_opponent.py) | `ModelOpponent` - Trained model as opponent |
-
-**Factory:** `create_opponent()` instantiates appropriate opponent type
+The opponent is a callable passed to `SteppedVecEnv` (the `Opponent` Protocol). `stationary_opponent` sends nothing. A rule-based opponent arrives with the curriculum issue (#125) and model opponents with self-play (#126).
 
 ---
 
 ### Observation Builder (`observation/`)
 
-Converts `GameState` to normalized observation vector. Two builders coexist: the egocentric builder, which training and the live `NeuralNetBot` share, and the old builder, which only the old training stack (`gym/towerfall_env.py`, `gym/vectorized_env.py`, `gym/model_opponent.py`, `agent/network.py`) uses.
+Converts `GameState` to a normalized observation vector. The egocentric builder is the only one; training and the live `NeuralNetBot` share it.
 
 #### Egocentric observation (`observation/egocentric.py`)
 
@@ -256,23 +198,12 @@ Flags and presence are 0 or 1, and an empty slot is all zeros. Every value lies 
 
 **Supplied time:** the builder never reads a clock. The caller passes the current time in milliseconds on the same time base as the `shts` (shooting start time) the server reports, and the charge fraction is `(now_ms - shts) / 2000`, clamped to [0, 1]. Training passes the simulated clock; the live bot passes the wall clock.
 
-#### Old observation (`observation/observation_space.py`)
+#### Map encoding and normalization
 
 | Reference | Description |
 |-----------|-------------|
-| [observation_space.py:35-95](../../bot2/src/bot/observation/observation_space.py#L35-L95) | `ObservationConfig` - Builder configuration |
-| [observation_space.py:98-250](../../bot2/src/bot/observation/observation_space.py#L98-L250) | `ObservationBuilder` - State→observation conversion |
-| [map_encoder.py:15-44](../../bot2/src/bot/observation/map_encoder.py#L15-L44) | `MapEncodingConfig` - Grid encoding config |
-| [map_encoder.py:51-130](../../bot2/src/bot/observation/map_encoder.py#L51-L130) | `MapEncoder` - Block→occupancy grid |
-| [normalizer.py](../../bot2/src/bot/observation/normalizer.py) | Normalization utilities (position, velocity, angle) |
-
-**Old observation structure (414 dims, old training stack only):**
-- Own player: 14 dims (position, velocity, direction, health, state flags)
-- Other players: 3 × 12 = 36 dims
-- Arrows: 8 × 8 = 64 dims
-- Map grid: 20 × 15 = 300 dims (optional occupancy grid)
-
-All values normalized to [-1, 1].
+| [map_encoder.py](../../bot2/src/bot/observation/map_encoder.py) | `MapEncodingConfig`, `MapEncoder` - Block→occupancy grid, used for the patch |
+| [normalizer.py](../../bot2/src/bot/observation/normalizer.py) | `NormalizationConstants` and normalization utilities |
 
 ---
 
@@ -284,69 +215,85 @@ High-level training coordination and multi-generation self-play.
 
 | Reference | Description |
 |-----------|-------------|
-| [orchestrator.py:32-400](../../bot2/src/bot/training/orchestrator.py#L32-L400) | `TrainingOrchestrator` - Main training loop |
+| [orchestrator.py:127](../../bot2/src/bot/training/orchestrator.py#L127) | `TrainingOrchestrator` - Builds and trains the SB3 model |
+| [orchestrator.py:92](../../bot2/src/bot/training/orchestrator.py#L92) | `_TrainingCallback` - SB3 callback feeding the orchestrator |
+| [orchestrator.py:40](../../bot2/src/bot/training/orchestrator.py#L40) | `EnvSpec`, `EnvFactory`, `stepped_env_factory` - How the environments are built |
+| [orchestrator.py:262](../../bot2/src/bot/training/orchestrator.py#L262) | `load_checkpoint()` - Resume from an SB3 archive |
+| [policy_rollout.py:79](../../bot2/src/bot/training/policy_rollout.py#L79) | `run_policy_episodes()` - Play whole episodes with a policy |
 
-**Key methods:** `setup()`, `train()`, `evaluate()`, `add_callback()`
+**Key methods:** `setup()`, `train()`, `load_checkpoint()`, `register_callback()`, `stop()`, `cleanup()`
+
+`setup()` builds the training environment through the env factory (the stepped environment by default), an SB3 `PPO("MlpPolicy", env, seed=config.seed, **config.ppo_config.to_sb3_kwargs())`, the metrics logger and the registry. `train()` is a coroutine, so its CLI callers await it, but it runs `PPO.learn` synchronously: training blocks the event loop until it ends, and nothing else runs on that loop. Logging, checkpoints and evaluation run as an SB3 callback:
+
+- **Episodes**: each `infos[i]["episode"]` is logged to `MetricsLogger` as `EpisodeMetrics`.
+- **Updates**: PPO's update metrics (policy loss, value loss, entropy, approximate KL, clip fraction, learning rate) are read from SB3's logger once per update and logged as `TrainingStepMetrics`.
+- **Progress**: every `log_interval` steps, a log line and a `progress` callback event.
+- **Checkpoints**: every `checkpoint_interval` steps, `PPO.save` writes `checkpoint_<steps>.zip`.
+- **Evaluation**: every `eval_interval` steps, `eval_episodes` sampled episodes on a separate one-env evaluation environment.
+
+`bot train resume` loads a checkpoint with `PPO.load` and continues to `total_timesteps` with the step count preserved; a file that is not an SB3 archive (such as a checkpoint written by the in-repo PPO this replaced) is refused with an error saying it predates the SB3 format. When training stops on an error, an environment error included, the orchestrator saves a checkpoint, logs the error once and re-raises it, and the CLI exits non-zero. At the end of training the model is evaluated and registered as an SB3 model.
 
 #### Configuration (`training/orchestrator_config.py`)
 
 | Reference | Description |
 |-----------|-------------|
-| [orchestrator_config.py:18-52](../../bot2/src/bot/training/orchestrator_config.py#L18-L52) | `MetricsLoggerConfig` |
-| [orchestrator_config.py:55-130](../../bot2/src/bot/training/orchestrator_config.py#L55-L130) | `OrchestratorConfig` - Full training config |
+| [orchestrator_config.py:36](../../bot2/src/bot/training/orchestrator_config.py#L36) | `MetricsLoggerConfig` |
+| [orchestrator_config.py:73](../../bot2/src/bot/training/orchestrator_config.py#L73) | `OrchestratorConfig` - Full training config |
+
+`ticks_per_step` (default 4) sets the environment's step length. The episode's time limit is `game_config.max_game_duration_sec` of sim time (`max_episode_steps`, 750 steps with the defaults); the stepped environment also reads `game_config.map_type` and `disable_respawn_timer`, and a config that sets `tick_multiplier` or `max_kills` (fields `GameServerManager` still uses) is rejected. A config with `opponent_model_id` set fails at startup: model opponents are not supported until self-play.
 
 #### Successive Training (`training/successive_trainer.py`)
 
 | Reference | Description |
 |-----------|-------------|
-| [successive_trainer.py:27-52](../../bot2/src/bot/training/successive_trainer.py#L27-L52) | `GenerationResult` - Generation outcome |
-| [successive_trainer.py:55-250](../../bot2/src/bot/training/successive_trainer.py#L55-L250) | `SuccessiveTrainer` - Multi-generation coordinator |
+| [successive_trainer.py:28](../../bot2/src/bot/training/successive_trainer.py#L28) | `GenerationResult` - Generation outcome |
+| [successive_trainer.py:55-525](../../bot2/src/bot/training/successive_trainer.py#L55-L525) | `SuccessiveTrainer` - Multi-generation coordinator |
 | [successive_config.py](../../bot2/src/bot/training/successive_config.py) | `SuccessiveTrainingConfig`, `PromotionCriteria` |
 
 **Training progression:**
-1. Gen 0: Train vs RuleBasedBot
+1. Gen 0: Train vs the stationary opponent
 2. Evaluate K/D ratio
 3. If meets criteria, promote model as new opponent
 4. Gen N: Train vs Gen N-1 model
+
+Until self-play arrives (#126), step 4 fails: generation 1's config sets `opponent_model_id`, which `OrchestratorConfig` rejects, so a run stops with that error after a promoted generation 0.
 
 #### Evaluation (`training/evaluation.py`)
 
 | Reference | Description |
 |-----------|-------------|
-| [evaluation.py:16-130](../../bot2/src/bot/training/evaluation.py#L16-L130) | `EvaluationResult` - Performance metrics |
-| [evaluation.py](../../bot2/src/bot/training/evaluation.py) | `EvaluationManager` - Run evaluation episodes |
+| [evaluation.py:16-146](../../bot2/src/bot/training/evaluation.py#L16-L146) | `EvaluationResult` - Performance metrics |
+| [evaluation.py](../../bot2/src/bot/training/evaluation.py) | `EvaluationManager` - Promotion decisions from evaluation results |
+| [policy_rollout.py](../../bot2/src/bot/training/policy_rollout.py) | `run_policy_episodes()`, `PolicyEvaluation` - Play and summarise episodes |
+
+`bot model evaluate <id>` loads the SB3 model, plays `--episodes` episodes on a one-env stepped environment against the stationary opponent, sampling actions from the policy, and prints the episode count, kills, deaths, K/D ratio and rewards.
 
 #### Model Registry (`training/registry/`)
 
 | Reference | Description |
 |-----------|-------------|
-| [model_registry.py:79-598](../../bot2/src/bot/training/registry/model_registry.py#L79-L598) | `ModelRegistry` - Versioned model storage |
+| [model_registry.py](../../bot2/src/bot/training/registry/model_registry.py) | `ModelRegistry` - Versioned model storage; `LegacyModelError` |
 | [model_metadata.py](../../bot2/src/bot/training/registry/model_metadata.py) | `ModelMetadata`, `ModelFormat`, `NetworkArchitecture`, `TrainingMetrics` |
 | [storage_backend.py](../../bot2/src/bot/training/registry/storage_backend.py) | `StorageBackend` - File-based persistence |
 
-**Key methods:** `register_model()`, `get_model()`, `register_sb3_model()`, `get_sb3_model()`, `get_best_model()`, `get_best_metadata()`, `get_latest_metadata()`, `list_models()`, `get_next_generation()`
+**Key methods:** `register_sb3_model()`, `get_sb3_model()`, `get_metadata()`, `get_best_metadata()`, `get_latest_metadata()`, `list_models()`, `get_next_generation()`, `delete_model()`
 
 **Model ID format:** `ppo_gen_XXX`
 
 **Model formats.** Each entry's `ModelMetadata.format` says how its weights are stored:
 
-- **Native model** (`format: native`): the weights are an `ActorCriticNetwork` checkpoint written by [serialization.py](../../bot2/src/bot/agent/serialization.py), stored as `models/<id>/model.pt`. Every entry written before the field existed has no `format` and parses as native.
-- **SB3 model** (`format: sb3`): the weights are the archive written by Stable-Baselines3's `PPO.save`, stored as `models/<id>/model.zip`.
+- **SB3 model** (`format: sb3`): the archive written by Stable-Baselines3's `PPO.save`, stored as `models/<id>/model.zip`. It is the only format that can be registered or loaded: `register_sb3_model(model: PPO, ...)` and `get_sb3_model(model_id, env=None)`, which returns `(PPO, ModelMetadata)`. Pass a vector env (or a gymnasium env) to `get_sb3_model` to continue training the loaded model.
+- **Native model** (`format: native`): a checkpoint of the in-repo network this project used before SB3, stored as `models/<id>/model.pt`. Every entry written before the `format` field existed parses as native. Native entries still parse and list (`bot model list`, `show`, `compare`); loading one raises `LegacyModelError`, naming the model ID and saying it predates the SB3 format.
 
-| Format | Register with | Load with | Returns |
-|--------|---------------|-----------|---------|
-| `native` | `register_model(model: ActorCriticNetwork, ...)` | `get_model(model_id)` | `(ActorCriticNetwork, ModelMetadata)` |
-| `sb3` | `register_sb3_model(model: PPO, ...)` | `get_sb3_model(model_id, env=None)` | `(PPO, ModelMetadata)` |
+`get_latest_metadata()` and `get_best_metadata()` read only the index (optionally filtered to one `model_format`), and `bot model list --latest/--best` uses them. Both formats share generation numbering, model IDs and `ModelAlreadyExistsError`.
 
-Loading an entry with the other format's loader raises a `ValueError` naming the model ID and its format; nothing is converted. `get_latest_model()` and `get_best_model()` choose among native entries only and return `None` when there is none; `get_latest_metadata()` and `get_best_metadata()` apply the same rules to every format (or to one, given `model_format`) without loading weights, and `bot model list --latest/--best` uses them. `get_model_by_generation()` returns `None` for an empty generation and raises the format `ValueError` when the generation holds an SB3 model. Pass a vector env (or a gymnasium env) to `get_sb3_model` to continue training the loaded model. Both formats share generation numbering, model IDs and `ModelAlreadyExistsError`.
-
-`NetworkArchitecture.action_dims` (optional, SB3 entries only) lists the choices per action component, read from the model's `MultiDiscrete` (or `Discrete`) action space. `action_size` is always the total number of logits: the sum of `action_dims` for an SB3 model. For an SB3 model `observation_size` is read from its observation space, and `hidden_size`, `actor_hidden` and `critic_hidden` keep their defaults and do not describe its network.
+`NetworkArchitecture.action_dims` (SB3 entries) lists the choices per action component, read from the model's `MultiDiscrete` (or `Discrete`) action space. `action_size` is the total number of logits, the sum of `action_dims`. For an SB3 model `observation_size` is read from its observation space, and `hidden_size`, `actor_hidden` and `critic_hidden` keep their defaults and do not describe its network.
 
 #### Metrics Logging (`training/metrics/`)
 
 | Reference | Description |
 |-----------|-------------|
-| [logger.py:23-250](../../bot2/src/bot/training/metrics/logger.py#L23-L250) | `MetricsLogger` - Main logging class |
+| [logger.py:23-305](../../bot2/src/bot/training/metrics/logger.py#L23-L305) | `MetricsLogger` - Main logging class |
 | [models.py](../../bot2/src/bot/training/metrics/models.py) | `EpisodeMetrics`, `TrainingStepMetrics`, `AggregateMetrics` |
 | [aggregators.py](../../bot2/src/bot/training/metrics/aggregators.py) | `RollingAggregator` - Rolling statistics |
 | [writers/base.py](../../bot2/src/bot/training/metrics/writers/base.py) | `MetricsWriter` Protocol |
@@ -359,7 +306,7 @@ Loading an entry with the other format's loader raises a `ValueError` naming the
 
 | Reference | Description |
 |-----------|-------------|
-| [base_bot.py:20-80](../../bot2/src/bot/bots/base_bot.py#L20-L80) | `BaseBot` ABC - Abstract base class |
+| [base_bot.py:25-86](../../bot2/src/bot/bots/base_bot.py#L25-L86) | `BaseBot` ABC - Abstract base class |
 | [rule_based_bot.py](../../bot2/src/bot/bots/rule_based_bot.py) | `RuleBasedBot` - Heuristic opponent for initial training |
 | [neural_net_bot.py](../../bot2/src/bot/bots/neural_net_bot.py) | `NeuralNetBot`, `NeuralNetBotRunner` - Plays an SB3 model trained on controls |
 | [shooting_utils.py](../../bot2/src/bot/bots/shooting_utils.py) | Arrow trajectory prediction utilities |
@@ -376,16 +323,19 @@ Loading an entry with the other format's loader raises a `ValueError` naming the
 
 | Reference | Description |
 |-----------|-------------|
-| [ppo_config.py:14-80](../../bot2/src/bot/config/ppo_config.py#L14-L80) | `PPOCoreConfig` - Algorithm parameters |
-| [ppo_config.py:83-108](../../bot2/src/bot/config/ppo_config.py#L83-L108) | `NetworkConfig` - Architecture config |
-| [ppo_config.py:111-142](../../bot2/src/bot/config/ppo_config.py#L111-L142) | `TrainingConfig` - Training parameters |
-| [ppo_config.py:173-236](../../bot2/src/bot/config/ppo_config.py#L173-L236) | `PPOConfig` - Complete config with YAML support |
+| [ppo_config.py:23](../../bot2/src/bot/config/ppo_config.py#L23) | `PPOCoreConfig` - Algorithm parameters |
+| [ppo_config.py:92](../../bot2/src/bot/config/ppo_config.py#L92) | `NetworkConfig` - `MlpPolicy` hidden sizes, activation, orthogonal init |
+| [ppo_config.py:117](../../bot2/src/bot/config/ppo_config.py#L117) | `TrainingConfig` - Device, advantage normalization, target KL |
+| [ppo_config.py:142](../../bot2/src/bot/config/ppo_config.py#L142) | `PPOConfig` - Complete config with YAML support |
+| [ppo_config.py:191](../../bot2/src/bot/config/ppo_config.py#L191) | `to_sb3_kwargs()` - SB3 `PPO` arguments, one per field |
+
+Every `PPOConfig` field maps to an argument of SB3's `PPO`; unknown keys are rejected, so a config in an older shape fails instead of being ignored. Total timesteps, the seed, logging and checkpoint intervals live on `OrchestratorConfig`.
 
 **Configuration hierarchy:**
 ```
 SuccessiveTrainingConfig
 └── OrchestratorConfig
-    ├── PPOConfig (lr, clip_range, epochs, etc.)
+    ├── PPOConfig (core, network, training: SB3 PPO arguments)
     ├── MetricsLoggerConfig
     └── TrainingGameConfig
 ```
@@ -396,7 +346,7 @@ SuccessiveTrainingConfig
 
 | Reference | Description |
 |-----------|-------------|
-| [main.py:14-35](../../bot2/src/bot/cli/main.py#L14-L35) | Main Typer application entry point |
+| [main.py:14-37](../../bot2/src/bot/cli/main.py#L14-L37) | Main Typer application entry point |
 | [commands/train.py](../../bot2/src/bot/cli/commands/train.py) | Training commands (start, resume, status, stop) |
 | [commands/model.py](../../bot2/src/bot/cli/commands/model.py) | Model registry commands (list, info, export) |
 | [commands/config.py](../../bot2/src/bot/cli/commands/config.py) | Config commands (validate, generate, show) |
@@ -424,40 +374,42 @@ SuccessiveTrainingConfig
 OrchestratorConfig
     ↓
 TrainingOrchestrator.setup()
-    ├── VectorizedTowerfallEnv (N parallel games)
-    ├── ActorCriticNetwork
-    ├── PPOTrainer
+    ├── SteppedVecEnv (num_envs stepped rooms)
+    ├── PPO("MlpPolicy", env, **PPOConfig.to_sb3_kwargs())
     └── MetricsLogger
     ↓
-For each iteration:
-    1. PPOTrainer.collect_rollout() → RolloutBuffer
-    2. RolloutBuffer.compute_advantages() (GAE)
-    3. PPOTrainer.update() → gradient updates
-    4. MetricsLogger.log_*() → TensorBoard/files
+PPO.learn(callback=_TrainingCallback)
+    each step:   episodes → MetricsLogger; checkpoints (.zip); evaluation
+    each update: policy/value loss, entropy, approx KL → MetricsLogger
     ↓
-ModelRegistry.register_model()
+ModelRegistry.register_sb3_model()
 ```
 
 ### Environment Step
 ```
-VectorizedTowerfallEnv.step(actions)
-    ├── execute_action(client, action)  # Send to game server
-    ├── client.get_game_state()         # Poll new state
-    ├── ObservationBuilder.build()      # State → observation
-    ├── RewardFunction.calculate()      # Compute reward
-    └── TerminationTracker.check()      # Check if done
+SteppedVecEnv.step(actions)
+    ├── map_controls(previous, wanted, player)   # agent's events, per room
+    ├── opponent(states, opponent_ids)           # opponent's events, per room
+    ├── POST /api/training/step                  # one request, every room, sent once
+    ├── check each room: errorCode, simTimeMs    # any failure raises
+    ├── EgocentricObservationBuilder.build(now_ms=simTimeMs)
+    ├── StandardRewardFunction.calculate()       # from player stats
+    ├── TerminationTracker.check_termination()
+    └── POST /api/training/step (reset)          # only if episodes ended
     ↓
-Returns: (obs, rewards, terminated, truncated, info)
+Returns: (obs, rewards, dones, infos)  # SB3 auto-reset convention
 ```
 
 ### Successive Self-Play
 ```
-Gen 0: Train against RuleBasedBot
+Gen 0: Train against the stationary opponent
     ↓ (evaluate K/D ratio)
 Gen 1: Train against Gen-0 model
     ↓ (evaluate improvement)
 Gen N: Train against Gen-(N-1) model
 ```
+
+Generations past 0 need model opponents, which arrive with self-play (#126).
 
 ---
 
@@ -465,28 +417,30 @@ Gen N: Train against Gen-(N-1) model
 
 | Parameter | Value | Location |
 |-----------|-------|----------|
-| Tick rate | 50 Hz | [constants.py:12](../../bot2/src/bot/models/constants.py#L12) |
-| Observation size | 248 dims, derived from `EgocentricObservationConfig` (old builder: 414) | [egocentric.py:95](../../bot2/src/bot/observation/egocentric.py#L95) |
-| Action space | `MultiDiscrete([3, 2, 2, 2, 16])` (old training stack: 27 discrete) | [controls.py:67](../../bot2/src/bot/controls.py#L67) |
+| Tick rate | 50 Hz | [constants.py:18](../../bot2/src/bot/models/constants.py#L18) |
+| Observation size | 248 dims, derived from `EgocentricObservationConfig` | [egocentric.py:95](../../bot2/src/bot/observation/egocentric.py#L95) |
+| Action space | `MultiDiscrete([3, 2, 2, 2, 16])` | [controls.py:67](../../bot2/src/bot/controls.py#L67) |
 | Room size | 800×800 px | [constants.py](../../bot2/src/bot/models/constants.py) |
-| PPO steps/rollout | 2048 | [ppo_trainer.py:72](../../bot2/src/bot/agent/ppo_trainer.py#L72) |
-| PPO epochs | 10 | [ppo_trainer.py:79](../../bot2/src/bot/agent/ppo_trainer.py#L79) |
-| Learning rate | 3e-4 | [ppo_config.py](../../bot2/src/bot/config/ppo_config.py) |
-| Discount (γ) | 0.99 | [ppo_trainer.py:75](../../bot2/src/bot/agent/ppo_trainer.py#L75) |
-| GAE lambda | 0.95 | [ppo_trainer.py:76](../../bot2/src/bot/agent/ppo_trainer.py#L76) |
-| Clip range (ε) | 0.2 | [ppo_trainer.py:82](../../bot2/src/bot/agent/ppo_trainer.py#L82) |
+| Ticks per step | 4 (80 ms of sim time) | [orchestrator_config.py](../../bot2/src/bot/training/orchestrator_config.py) |
+| Episode limit | `max_game_duration_sec` 60 s of sim time: 750 steps | [orchestrator_config.py:181](../../bot2/src/bot/training/orchestrator_config.py#L181) |
+| PPO steps/rollout (per env) | 2048 | [ppo_config.py:23](../../bot2/src/bot/config/ppo_config.py#L23) |
+| PPO epochs | 10 | [ppo_config.py:23](../../bot2/src/bot/config/ppo_config.py#L23) |
+| Learning rate | 3e-4 | [ppo_config.py:23](../../bot2/src/bot/config/ppo_config.py#L23) |
+| Discount (γ) | 0.99 | [ppo_config.py:23](../../bot2/src/bot/config/ppo_config.py#L23) |
+| GAE lambda | 0.95 | [ppo_config.py:23](../../bot2/src/bot/config/ppo_config.py#L23) |
+| Clip range (ε) | 0.2 | [ppo_config.py:23](../../bot2/src/bot/config/ppo_config.py#L23) |
 | Num environments | 4 | [orchestrator_config.py](../../bot2/src/bot/training/orchestrator_config.py) |
-| Max timesteps/episode | 10000 | [termination.py:36](../../bot2/src/bot/gym/termination.py#L36) |
+| Max deaths/episode | 5 | [termination.py](../../bot2/src/bot/gym/termination.py) |
 
 ---
 
 ## Key Patterns
 
 1. **Pydantic v2**: `model_config = ConfigDict(...)`, `Field(alias="...")`, `model_validate()`
-2. **Async/await**: All I/O operations async, `async with` context managers
-3. **Protocols**: `OpponentProtocol`, `VectorizedEnvironment`, `RewardFunction`, `MetricsWriter` for duck typing
+2. **Async/await**: Game client and bot service I/O is async, with `async with` context managers; the stepped environment is synchronous
+3. **Protocols**: `Opponent`, `RewardFunction`, `MetricsWriter`, `Policy` for duck typing
 4. **Frozen dataclasses**: Immutable configuration objects
-5. **Factory functions**: `create_opponent()`, config `from_yaml()` methods
+5. **Factory functions**: `stepped_env_factory()` (the orchestrator's `EnvFactory`), config `from_yaml()` methods
 
 ---
 
@@ -494,8 +448,9 @@ Gen N: Train against Gen-(N-1) model
 
 - **torch**: Neural networks, GPU training
 - **gymnasium**: RL environment interface
-- **stable-baselines3**: PPO learner replacing the in-repo trainer (installed without the Atari/OpenCV extras)
-- **httpx**: Async HTTP client
+- **stable-baselines3**: The PPO learner (installed without the Atari/OpenCV extras)
+- **httpx**: HTTP client (async for the game client, sync for the stepped environment)
+- **httpcore**: httpx's transport layer, used directly by `CoalescingTransport`
 - **pydantic**: Data validation
 - **typer/rich**: CLI framework
 - **tensorboard**: Metrics visualization
@@ -508,7 +463,7 @@ Gen N: Train against Gen-(N-1) model
 | To add... | Implement/Modify |
 |-----------|------------------|
 | New reward function | Implement `RewardFunction` Protocol in [gym/reward.py](../../bot2/src/bot/gym/reward.py) |
-| New opponent type | Implement `OpponentProtocol` in [gym/opponent_manager.py](../../bot2/src/bot/gym/opponent_manager.py) |
+| New opponent type | Implement the `Opponent` Protocol in [gym/stepped_env.py](../../bot2/src/bot/gym/stepped_env.py) and pass it to `SteppedVecEnv` |
 | New observation features | Add a name to a feature list and its value in `EgocentricObservationBuilder` in [observation/egocentric.py](../../bot2/src/bot/observation/egocentric.py) |
 | New termination condition | Modify `TerminationTracker` in [gym/termination.py](../../bot2/src/bot/gym/termination.py) |
 | New metrics writer | Implement `MetricsWriter` Protocol in [training/metrics/writers/](../../bot2/src/bot/training/metrics/writers/) |

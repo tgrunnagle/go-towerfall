@@ -13,9 +13,8 @@ import pytest
 from gymnasium import spaces
 from stable_baselines3 import PPO
 
-from bot.agent.network import ActorCriticNetwork
-from bot.agent.serialization import save_model
 from bot.training.registry import (
+    LegacyModelError,
     ModelAlreadyExistsError,
     ModelFormat,
     ModelNotFoundError,
@@ -23,13 +22,10 @@ from bot.training.registry import (
     TrainingMetrics,
 )
 from tests.unit.multi_choice_env import MultiChoiceTargetEnv
+from tests.unit.native_registry_entry import add_native_entry
 
 LEGACY_REGISTRY = Path(__file__).parent / "fixtures" / "legacy_registry"
-"""Registry metadata written by the registry before the `format` field existed.
-
-Weights are ignored by git (`*.pt`), so the test writes each entry's
-checkpoint at the path its metadata names before reading the registry.
-"""
+"""Registry metadata written by the registry before the `format` field existed."""
 
 GAME_ACTION_DIMS = [3, 2, 2, 2, 16]
 GAME_OBSERVATION_SIZE = 64
@@ -93,21 +89,6 @@ def _register_sb3(
     )
 
 
-def _register_native(
-    registry: ModelRegistry, generation: int, metrics: TrainingMetrics
-) -> str:
-    return registry.register_model(
-        model=ActorCriticNetwork(
-            observation_size=8, action_size=4, hidden_size=16, actor_hidden=8
-        ),
-        generation=generation,
-        opponent_model_id=None,
-        training_metrics=metrics,
-        hyperparameters={},
-        training_duration_seconds=1.0,
-    )
-
-
 class TestModelRegistrySb3:
     """The registry stores and loads SB3 models beside native ones."""
 
@@ -134,7 +115,7 @@ class TestModelRegistrySb3:
         assert registry.get_metadata(model_id) == metadata
 
     def test_legacy_metadata_is_native(self) -> None:
-        """A registry written before this change lists as native and loads."""
+        """A registry written before the format field lists its entries as native."""
         with tempfile.TemporaryDirectory() as tmpdir:
             path = Path(tmpdir) / "registry"
             shutil.copytree(LEGACY_REGISTRY, path)
@@ -144,53 +125,26 @@ class TestModelRegistrySb3:
 
             registry = ModelRegistry(path)
             listed = registry.list_models()
-            for meta in listed:
-                arch = meta.architecture
-                save_model(
-                    network=ActorCriticNetwork(
-                        observation_size=arch.observation_size,
-                        action_size=arch.action_size,
-                        hidden_size=arch.hidden_size,
-                        actor_hidden=arch.actor_hidden,
-                        critic_hidden=arch.critic_hidden,
-                    ),
-                    path=path / meta.checkpoint_path,
-                    version=meta.model_id,
-                )
-
             assert [m.model_id for m in listed] == ["ppo_gen_000", "ppo_gen_001"]
             assert all(m.format == ModelFormat.NATIVE for m in listed)
             assert all(m.architecture.action_dims is None for m in listed)
 
-            network, metadata = registry.get_model("ppo_gen_001")
-            assert isinstance(network, ActorCriticNetwork)
-            assert network.action_size == 4
-            assert metadata.format == ModelFormat.NATIVE
-
-    def test_format_mismatch_raises(
+    def test_sb3_loader_refuses_native(
         self, registry: ModelRegistry, metrics: TrainingMetrics
     ) -> None:
-        """Each loader refuses the other format, naming the ID and the format."""
-        native_id = _register_native(registry, 0, metrics)
-        sb3_id = _register_sb3(
-            registry, PPO("MlpPolicy", MultiChoiceTargetEnv(), device="cpu"), 1, metrics
-        )
+        """Loading a native entry says it predates the SB3 format."""
+        native_id = add_native_entry(registry, 0, metrics)
 
-        with pytest.raises(ValueError) as sb3_as_native:
-            registry.get_model(sb3_id)
-        assert sb3_id in str(sb3_as_native.value)
-        assert "sb3" in str(sb3_as_native.value)
-
-        with pytest.raises(ValueError) as native_as_sb3:
+        with pytest.raises(LegacyModelError) as native_as_sb3:
             registry.get_sb3_model(native_id)
         assert native_id in str(native_as_sb3.value)
-        assert "native" in str(native_as_sb3.value)
+        assert "predates the SB3 format" in str(native_as_sb3.value)
 
     def test_generations_shared_across_formats(
         self, registry: ModelRegistry, metrics: TrainingMetrics
     ) -> None:
         """Native and SB3 models share generation numbering and ID collisions."""
-        native_id = _register_native(registry, registry.get_next_generation(), metrics)
+        native_id = add_native_entry(registry, registry.get_next_generation(), metrics)
         sb3_model = PPO("MlpPolicy", MultiChoiceTargetEnv(), device="cpu")
         sb3_id = _register_sb3(
             registry, sb3_model, registry.get_next_generation(), metrics
@@ -203,8 +157,6 @@ class TestModelRegistrySb3:
         ]
         assert registry.get_next_generation() == 2
 
-        with pytest.raises(ModelAlreadyExistsError):
-            _register_native(registry, 1, metrics)
         with pytest.raises(ModelAlreadyExistsError):
             _register_sb3(registry, sb3_model, 0, metrics)
         with pytest.raises(ModelAlreadyExistsError):
@@ -314,57 +266,6 @@ class TestModelRegistrySb3:
 
         model_id = _register_sb3(registry, model, 0, metrics)
         assert registry.get_metadata(model_id).format == ModelFormat.SB3
-
-    def test_native_only_loaders_skip_sb3_entries(
-        self, registry: ModelRegistry, metrics: TrainingMetrics
-    ) -> None:
-        """Best/latest loaders pick among native entries; metadata sees all."""
-        native_id = _register_native(registry, 0, metrics)
-        sb3_id = _register_sb3(
-            registry,
-            PPO("MlpPolicy", MultiChoiceTargetEnv(), device="cpu"),
-            1,
-            metrics.model_copy(update={"kills_deaths_ratio": 5.0}),
-        )
-
-        best = registry.get_best_model()
-        latest = registry.get_latest_model()
-        assert best is not None and latest is not None
-        assert isinstance(best[0], ActorCriticNetwork)
-        assert best[1].model_id == native_id
-        assert latest[1].model_id == native_id
-
-        best_any = registry.get_best_metadata()
-        latest_any = registry.get_latest_metadata()
-        assert best_any is not None and best_any.model_id == sb3_id
-        assert latest_any is not None and latest_any.model_id == sb3_id
-        best_sb3 = registry.get_best_metadata(ModelFormat.SB3)
-        assert best_sb3 is not None and best_sb3.model_id == sb3_id
-
-    def test_native_only_loaders_empty_without_native(
-        self, registry: ModelRegistry, metrics: TrainingMetrics
-    ) -> None:
-        """With only SB3 entries the native loaders find nothing."""
-        _register_sb3(
-            registry, PPO("MlpPolicy", MultiChoiceTargetEnv(), device="cpu"), 0, metrics
-        )
-
-        assert registry.get_best_model() is None
-        assert registry.get_latest_model() is None
-        assert registry.get_best_metadata(ModelFormat.NATIVE) is None
-
-    def test_native_loaders_refuse_sb3_by_id(
-        self, registry: ModelRegistry, metrics: TrainingMetrics
-    ) -> None:
-        """Loading an SB3 entry by ID or generation as native names it."""
-        sb3_id = _register_sb3(
-            registry, PPO("MlpPolicy", MultiChoiceTargetEnv(), device="cpu"), 0, metrics
-        )
-
-        with pytest.raises(ValueError, match=f"{sb3_id}.*sb3"):
-            registry.get_checkpoint_data(sb3_id)
-        with pytest.raises(ValueError, match=f"{sb3_id}.*sb3"):
-            registry.get_model_by_generation(0)
 
     def test_get_sb3_model_unknown_id(self, registry: ModelRegistry) -> None:
         """An unknown ID raises ModelNotFoundError, not a format error."""

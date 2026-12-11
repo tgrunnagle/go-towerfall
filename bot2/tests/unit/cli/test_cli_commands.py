@@ -5,6 +5,7 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 from typer.testing import CliRunner
 
 from bot.cli.main import app
@@ -194,6 +195,289 @@ class TestTrainCommands:
                     assert run.run_id in result.stdout
                     assert "5,000" in result.stdout  # timesteps
                     assert "12345" in result.stdout  # PID
+
+
+class TestTrainStartupErrors:
+    """`train start` and `train resume` fail with clear messages."""
+
+    def test_train_start_with_model_opponent_fails(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """AC3.5: --opponent fails at startup, pointing at self-play."""
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", str(tmp_path))
+        result = runner.invoke(app, ["train", "start", "--opponent", "ppo_gen_000"])
+        assert result.exit_code == 1
+        output = " ".join(strip_ansi(result.stdout).split())
+        assert "model opponents are not supported until self-play" in output
+
+    def test_train_resume_legacy_checkpoint_fails(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """AC3.6: resuming a pre-SB3 checkpoint exits non-zero with the reason."""
+        import torch
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", str(tmp_path))
+        legacy = tmp_path / "checkpoint_50000.pt"
+        torch.save({"network_state_dict": {}, "total_timesteps": 50_000}, legacy)
+
+        result = runner.invoke(app, ["train", "resume", "--checkpoint", str(legacy)])
+        assert result.exit_code == 1
+        output = " ".join(strip_ansi(result.stdout).split())
+        assert "predates the SB3 format" in output
+
+    def test_training_error_reported_once(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """AC2.5: an env error exits non-zero and its text shows once.
+
+        The orchestrator logs it; without a logging setup Python prints that
+        record to stderr, so the CLI's own line does not repeat the text.
+        Here pytest captures the log, so output and log are counted together.
+        """
+        from functools import partial
+
+        from stable_baselines3.common.vec_env import DummyVecEnv, VecEnv, VecEnvWrapper
+        from stable_baselines3.common.vec_env.base_vec_env import (
+            VecEnvObs,
+            VecEnvStepReturn,
+        )
+
+        from bot.gym.stepped_env import SteppedEnvError
+        from bot.training.orchestrator import TrainingOrchestrator
+        from tests.unit.fake_game_env import FakeGameEnv
+
+        error_text = "Room room-3 failed to step with error code 'not_found'"
+
+        class FailingEnv(VecEnvWrapper):
+            def reset(self) -> VecEnvObs:
+                return self.venv.reset()
+
+            def step_wait(self) -> VecEnvStepReturn:
+                raise SteppedEnvError(error_text)
+
+        def failing_factory(config: object, spec: object) -> VecEnv:
+            return FailingEnv(DummyVecEnv([FakeGameEnv for _ in range(2)]))
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", str(tmp_path))
+        monkeypatch.setattr(
+            "bot.cli.commands.train.TrainingOrchestrator",
+            partial(TrainingOrchestrator, env_factory=failing_factory),
+        )
+
+        result = runner.invoke(
+            app, ["train", "start", "--num-envs", "2", "--timesteps", "64"]
+        )
+
+        assert result.exit_code == 1
+        output = strip_ansi(result.output)
+        logged = [r.getMessage() for r in caplog.records]
+        assert output.count(error_text) + sum(error_text in m for m in logged) == 1
+        assert "Training failed; the error is logged above" in output
+        assert list((tmp_path / "checkpoints").glob("checkpoint_*.zip"))
+
+    def test_checkpoint_save_failure_is_printed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An error after the logged one (a failed checkpoint save) is shown."""
+        from functools import partial
+
+        from stable_baselines3 import PPO
+        from stable_baselines3.common.vec_env import DummyVecEnv, VecEnv, VecEnvWrapper
+        from stable_baselines3.common.vec_env.base_vec_env import (
+            VecEnvObs,
+            VecEnvStepReturn,
+        )
+
+        from bot.gym.stepped_env import SteppedEnvError
+        from bot.training.orchestrator import TrainingOrchestrator
+        from tests.unit.fake_game_env import FakeGameEnv
+
+        class FailingEnv(VecEnvWrapper):
+            def reset(self) -> VecEnvObs:
+                return self.venv.reset()
+
+            def step_wait(self) -> VecEnvStepReturn:
+                raise SteppedEnvError("Room room-3 failed to step")
+
+        def failing_factory(config: object, spec: object) -> VecEnv:
+            return FailingEnv(DummyVecEnv([FakeGameEnv for _ in range(2)]))
+
+        def failing_save(self: PPO, path: object, **kwargs: object) -> None:
+            raise OSError("No space left on device")
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", str(tmp_path))
+        monkeypatch.setattr(
+            "bot.cli.commands.train.TrainingOrchestrator",
+            partial(TrainingOrchestrator, env_factory=failing_factory),
+        )
+        monkeypatch.setattr(PPO, "save", failing_save)
+
+        result = runner.invoke(
+            app, ["train", "start", "--num-envs", "2", "--timesteps", "64"]
+        )
+
+        assert result.exit_code == 1
+        output = " ".join(strip_ansi(result.output).split())
+        assert "Training failed: No space left on device" in output
+
+    def test_setup_failure_prints_its_text(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An error the orchestrator did not log is printed in full."""
+        from bot.training.orchestrator import TrainingOrchestrator
+
+        async def failing_setup(self: TrainingOrchestrator) -> None:
+            raise RuntimeError("registry path is read-only")
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", str(tmp_path))
+        monkeypatch.setattr(TrainingOrchestrator, "setup", failing_setup)
+
+        result = runner.invoke(app, ["train", "start", "--timesteps", "64"])
+
+        assert result.exit_code == 1
+        output = " ".join(strip_ansi(result.output).split())
+        assert "Training failed: registry path is read-only" in output
+        assert "logged above" not in output
+
+    def test_resume_training_error_reported_once(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """`train resume` reports a logged training error once, like `start`."""
+        from functools import partial
+
+        from stable_baselines3 import PPO
+        from stable_baselines3.common.vec_env import DummyVecEnv, VecEnv, VecEnvWrapper
+        from stable_baselines3.common.vec_env.base_vec_env import (
+            VecEnvObs,
+            VecEnvStepReturn,
+        )
+
+        from bot.gym.stepped_env import SteppedEnvError
+        from bot.training.orchestrator import TrainingOrchestrator
+        from tests.unit.fake_game_env import FakeGameEnv
+
+        error_text = "Room room-5 failed to step with error code 'not_found'"
+
+        class FailingEnv(VecEnvWrapper):
+            def reset(self) -> VecEnvObs:
+                return self.venv.reset()
+
+            def step_wait(self) -> VecEnvStepReturn:
+                raise SteppedEnvError(error_text)
+
+        def failing_factory(config: object, spec: object) -> VecEnv:
+            return FailingEnv(DummyVecEnv([FakeGameEnv for _ in range(4)]))
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", str(tmp_path))
+        monkeypatch.setattr(
+            "bot.cli.commands.train.TrainingOrchestrator",
+            partial(TrainingOrchestrator, env_factory=failing_factory),
+        )
+        checkpoint = tmp_path / "checkpoint_64.zip"
+        PPO("MlpPolicy", DummyVecEnv([FakeGameEnv]), device="cpu").save(checkpoint)
+
+        result = runner.invoke(
+            app, ["train", "resume", "--checkpoint", str(checkpoint)]
+        )
+
+        assert result.exit_code == 1
+        output = strip_ansi(result.output)
+        logged = [r.getMessage() for r in caplog.records]
+        assert output.count(error_text) + sum(error_text in m for m in logged) == 1
+        assert "Training failed; the error is logged above" in output
+
+    def test_resume_missing_checkpoint_file_is_rejected(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", str(tmp_path))
+        missing = tmp_path / "checkpoint_9.zip"
+
+        result = runner.invoke(app, ["train", "resume", "--checkpoint", str(missing)])
+
+        assert result.exit_code == 2  # typer: the file does not exist
+        output = " ".join(strip_ansi(result.output).split())
+        assert "does not exist" in output
+        assert "predates" not in output
+
+    def test_resume_run_with_missing_checkpoint_fails(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", str(tmp_path))
+        missing = tmp_path / "checkpoint_500.zip"
+        run_id = self._stopped_run(tmp_path, missing, OrchestratorConfig().to_dict())
+
+        result = runner.invoke(app, ["train", "resume", "--run-id", run_id])
+
+        assert result.exit_code == 1
+        output = " ".join(strip_ansi(result.output).split())
+        assert "Checkpoint not found" in output
+
+    @staticmethod
+    def _stopped_run(runs_dir: Path, checkpoint: Path, snapshot: dict) -> str:
+        from bot.cli.run_tracker import RunTracker
+
+        tracker = RunTracker(str(runs_dir))
+        run = tracker.create_run(config_snapshot=snapshot, total_timesteps=1000)
+        run.start()
+        run.update_progress(timesteps=500, checkpoint=str(checkpoint))
+        run.stop()
+        tracker.save_run(run)
+        return run.run_id
+
+    def test_train_resume_run_recorded_before_sb3_fails(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A run recorded by the in-repo PPO is refused, not a traceback."""
+        import torch
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", str(tmp_path))
+        legacy = tmp_path / "checkpoint_500.pt"
+        torch.save({"network_state_dict": {}}, legacy)
+        old_snapshot = {"ppo_config": {"num_steps": 2048, "minibatch_size": 64}}
+        run_id = self._stopped_run(tmp_path, legacy, old_snapshot)
+
+        result = runner.invoke(app, ["train", "resume", "--run-id", run_id])
+        assert result.exit_code == 1
+        assert result.exception is None or isinstance(result.exception, SystemExit)
+        output = " ".join(strip_ansi(result.stdout).split())
+        assert "predates the SB3 format" in output
+
+    def test_train_resume_run_with_old_config_fails(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An old-format config snapshot is reported, not raised."""
+        from stable_baselines3 import PPO
+
+        from tests.unit.multi_choice_env import MultiChoiceTargetEnv
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", str(tmp_path))
+        checkpoint = tmp_path / "checkpoint_500.zip"
+        PPO("MlpPolicy", MultiChoiceTargetEnv(), device="cpu").save(checkpoint)
+        old_snapshot = {"ppo_config": {"num_steps": 2048, "minibatch_size": 64}}
+        run_id = self._stopped_run(tmp_path, checkpoint, old_snapshot)
+
+        result = runner.invoke(app, ["train", "resume", "--run-id", run_id])
+        assert result.exit_code == 1
+        assert result.exception is None or isinstance(result.exception, SystemExit)
+        output = " ".join(strip_ansi(result.stdout).split())
+        assert "cannot be resumed" in output
+        assert "Extra inputs are not permitted" in output
 
 
 class TestModelCommands:

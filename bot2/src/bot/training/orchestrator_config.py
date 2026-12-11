@@ -11,9 +11,25 @@ from typing import Any, Literal
 
 import yaml
 
-from bot.agent.ppo_trainer import PPOConfig
 from bot.client.http_client import DEFAULT_HTTP_URL
+from bot.config import PPOConfig
 from bot.training.server_manager import TrainingGameConfig
+
+TICK_MS = 20
+"""Sim time one server tick advances, in milliseconds."""
+
+UNUSED_GAME_CONFIG_KEYS: tuple[str, ...] = ("tick_multiplier", "max_kills")
+"""TrainingGameConfig fields the stepped environment does not use.
+
+GameServerManager still uses them, so they stay on TrainingGameConfig, but a
+training config that sets one is rejected rather than silently ignored.
+"""
+
+MODEL_OPPONENTS_UNSUPPORTED = (
+    "opponent_model_id is set, but model opponents are not supported until "
+    "self-play (#126); training runs against the stationary opponent. Remove "
+    "opponent_model_id (or the --opponent option)."
+)
 
 
 @dataclass
@@ -62,16 +78,23 @@ class OrchestratorConfig:
     checkpointing settings, and logging options.
 
     Attributes:
-        num_envs: Number of parallel environments for training
-        game_server_url: URL of the game server HTTP API
-        game_config: Configuration for training game instances
-        ppo_config: PPO hyperparameter configuration
+        num_envs: Number of stepped rooms trained on together
+        ticks_per_step: 20 ms ticks each environment step advances (default
+            4, 80 ms of sim time per decision)
+        game_server_url: URL of the game server HTTP API; the server must run
+            with TRAINING_STEP_API_ENABLED=true
+        game_config: Configuration for training game instances. The stepped
+            environment uses map_type, disable_respawn_timer and
+            max_game_duration_sec (the episode's sim-time limit); from_dict
+            rejects tick_multiplier and max_kills
+        ppo_config: Stable-Baselines3 PPO hyperparameters
         metrics_config: Configuration for training metrics logging
         total_timesteps: Total training timesteps before completion
         checkpoint_interval: Timesteps between saving checkpoints
         checkpoint_dir: Directory to save training checkpoints
         registry_path: Path to the model registry storage
-        opponent_model_id: Model ID for opponent (None = rule-based bot)
+        opponent_model_id: Model ID for a model opponent. Must be None until
+            self-play arrives; training runs against the stationary opponent
         log_interval: Timesteps between logging progress
         eval_interval: Timesteps between evaluation runs
         eval_episodes: Number of episodes per evaluation
@@ -82,12 +105,13 @@ class OrchestratorConfig:
         config = OrchestratorConfig(
             num_envs=4,
             total_timesteps=500_000,
-            ppo_config=PPOConfig(learning_rate=3e-4),
+            ppo_config=PPOConfig(core=PPOCoreConfig(learning_rate=3e-4)),
         )
     """
 
     # Environment settings
     num_envs: int = 4
+    ticks_per_step: int = 4
     game_server_url: str = DEFAULT_HTTP_URL
     game_config: TrainingGameConfig = field(
         default_factory=lambda: TrainingGameConfig(room_name="Training")
@@ -123,8 +147,14 @@ class OrchestratorConfig:
 
     def __post_init__(self) -> None:
         """Validate configuration after initialization."""
+        if self.opponent_model_id is not None:
+            raise ValueError(MODEL_OPPONENTS_UNSUPPORTED)
         if self.num_envs < 1:
             raise ValueError("num_envs must be at least 1")
+        if not 1 <= self.ticks_per_step <= 50:
+            raise ValueError("ticks_per_step must be between 1 and 50")
+        if self.seed is not None and self.seed < 0:
+            raise ValueError("seed must be non-negative")
         if self.total_timesteps < 1:
             raise ValueError("total_timesteps must be at least 1")
         if self.checkpoint_interval < 1:
@@ -143,9 +173,20 @@ class OrchestratorConfig:
         """Total environment steps collected per rollout.
 
         Returns:
-            num_steps * num_envs
+            n_steps * num_envs
         """
-        return self.ppo_config.num_steps * self.num_envs
+        return self.ppo_config.core.n_steps * self.num_envs
+
+    @property
+    def max_episode_steps(self) -> int:
+        """Steps in an episode's sim-time limit (game_config.max_game_duration_sec).
+
+        Returns:
+            max_game_duration_sec of sim time divided by the time one step
+            advances, at least 1
+        """
+        step_ms = TICK_MS * self.ticks_per_step
+        return max(1, self.game_config.max_game_duration_sec * 1000 // step_ms)
 
     def to_dict(self) -> dict[str, Any]:
         """Convert configuration to a nested dictionary.
@@ -158,9 +199,14 @@ class OrchestratorConfig:
         """
         return {
             "num_envs": self.num_envs,
+            "ticks_per_step": self.ticks_per_step,
             "game_server_url": self.game_server_url,
-            "game_config": asdict(self.game_config),
-            "ppo_config": asdict(self.ppo_config),
+            "game_config": {
+                key: value
+                for key, value in asdict(self.game_config).items()
+                if key not in UNUSED_GAME_CONFIG_KEYS
+            },
+            "ppo_config": self.ppo_config.model_dump(),
             "metrics_config": asdict(self.metrics_config),
             "total_timesteps": self.total_timesteps,
             "checkpoint_interval": self.checkpoint_interval,
@@ -210,10 +256,21 @@ class OrchestratorConfig:
         # Extract nested configs and convert them
         ppo_config_data = data.get("ppo_config", None)
         game_config_data = data.get("game_config", None)
+        unused = sorted(set(game_config_data or {}) & set(UNUSED_GAME_CONFIG_KEYS))
+        if unused:
+            raise ValueError(
+                f"game_config sets {', '.join(unused)}, which stepped training "
+                "does not use (rooms are stepped, not sped up, and episodes end "
+                "by the termination rules); remove them"
+            )
         metrics_config_data = data.get("metrics_config", None)
 
         # Build nested config objects
-        ppo_config = PPOConfig(**ppo_config_data) if ppo_config_data else PPOConfig()
+        ppo_config = (
+            PPOConfig.model_validate(ppo_config_data)
+            if ppo_config_data
+            else PPOConfig()
+        )
         game_config = (
             TrainingGameConfig(**game_config_data)
             if game_config_data

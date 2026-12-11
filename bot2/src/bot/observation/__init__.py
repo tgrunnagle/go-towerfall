@@ -22,10 +22,6 @@ from bot.observation.normalizer import (
     normalize_position,
     normalize_velocity,
 )
-from bot.observation.observation_space import (
-    ObservationBuilder,
-    ObservationConfig,
-)
 
 __all__ = [
     "ARROW_FEATURES",
@@ -36,8 +32,6 @@ __all__ = [
     "MapEncoder",
     "MapEncodingConfig",
     "NormalizationConstants",
-    "ObservationBuilder",
-    "ObservationConfig",
     "normalize_angle",
     "normalize_boolean",
     "normalize_position",

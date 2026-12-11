@@ -14,8 +14,8 @@ class ModelFormat(StrEnum):
     """How a registry entry's weights are stored.
 
     Attributes:
-        NATIVE: An `ActorCriticNetwork` checkpoint written by
-            `bot.agent.serialization.save_model`
+        NATIVE: A checkpoint of the in-repo PPO network, which predates the
+            SB3 format; such entries still list but no longer load
         SB3: The archive written by Stable-Baselines3's `PPO.save`
     """
 

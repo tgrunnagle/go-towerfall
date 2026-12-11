@@ -44,10 +44,6 @@ class MapEncodingConfig:
         return self.room_height_px / self.grid_height
 
 
-# Default configuration
-DEFAULT_MAP_CONFIG = MapEncodingConfig()
-
-
 class MapEncoder:
     """Encodes map geometry (blocks) into a normalized occupancy grid.
 

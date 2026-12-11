@@ -11,8 +11,6 @@ from typing import TYPE_CHECKING, cast
 import numpy as np
 import torch
 
-from bot.agent.network import ActorCriticNetwork
-from bot.agent.serialization import load_model, save_model
 from bot.training.registry.model_metadata import (
     ModelFormat,
     ModelMetadata,
@@ -26,8 +24,6 @@ if TYPE_CHECKING:
     from stable_baselines3 import PPO
     from stable_baselines3.common.type_aliases import GymEnv
 
-    from bot.agent.serialization import ModelCheckpoint
-
 
 class ModelNotFoundError(Exception):
     """Raised when a requested model is not found in the registry."""
@@ -35,6 +31,17 @@ class ModelNotFoundError(Exception):
 
 class ModelAlreadyExistsError(Exception):
     """Raised when attempting to register a model with an existing ID."""
+
+
+class LegacyModelError(ValueError):
+    """Raised when loading a native entry, which predates the SB3 format."""
+
+    def __init__(self, model_id: str) -> None:
+        super().__init__(
+            f"Model '{model_id}' predates the SB3 format and cannot be loaded; "
+            "train a new model with `bot train start`"
+        )
+        self.model_id = model_id
 
 
 def _sb3_action_dims(action_space: "spaces.Space") -> list[int]:
@@ -88,25 +95,12 @@ class ModelRegistry:
     Example usage:
         registry = ModelRegistry("/path/to/registry")
 
-        # Register a new model
-        model_id = registry.register_model(
-            model=trained_network,
-            generation=0,
-            opponent_model_id=None,
-            training_metrics=metrics,
-            hyperparameters=config.model_dump(),
-            training_duration_seconds=3600.0,
-        )
-
-        # Retrieve a model
-        network, metadata = registry.get_model(model_id)
-
         # Register and retrieve a Stable-Baselines3 PPO model
-        sb3_id = registry.register_sb3_model(model=ppo, generation=1, ...)
-        ppo, metadata = registry.get_sb3_model(sb3_id, env=vec_env)
+        model_id = registry.register_sb3_model(model=ppo, generation=0, ...)
+        ppo, metadata = registry.get_sb3_model(model_id, env=vec_env)
 
-        # Get the best model for comparison
-        best_network, best_meta = registry.get_best_model()
+        # Get the best model's metadata for comparison
+        best_meta = registry.get_best_metadata()
 
     Attributes:
         registry_path: Path to the registry storage directory
@@ -146,131 +140,9 @@ class ModelRegistry:
         metadata = self._backend.load_metadata(model_id)
         if metadata is None:
             raise ModelNotFoundError(f"Model '{model_id}' not found in registry")
-        if metadata.format != expected:
-            loader = (
-                "get_sb3_model" if metadata.format == ModelFormat.SB3 else "get_model"
-            )
-            raise ValueError(
-                f"Model '{model_id}' has format '{metadata.format}', "
-                f"not '{expected}'; load it with {loader}()"
-            )
+        if expected == ModelFormat.SB3 and metadata.format == ModelFormat.NATIVE:
+            raise LegacyModelError(model_id)
         return metadata
-
-    def register_model(
-        self,
-        model: ActorCriticNetwork,
-        generation: int,
-        opponent_model_id: str | None,
-        training_metrics: TrainingMetrics,
-        hyperparameters: dict,
-        training_duration_seconds: float,
-        optimizer: torch.optim.Optimizer | None = None,
-        training_step: int = 0,
-        notes: str | None = None,
-    ) -> str:
-        """Register a new model in the registry.
-
-        Saves the model weights to disk and stores associated metadata
-        in the registry index.
-
-        Use `register_sb3_model` for a Stable-Baselines3 model.
-
-        Args:
-            model: Trained ActorCriticNetwork to register
-            generation: Generation number (0 for first model)
-            opponent_model_id: ID of model trained against (None for gen 0)
-            training_metrics: Performance metrics from training
-            hyperparameters: PPO hyperparameters used during training
-            training_duration_seconds: Total training time in seconds
-            optimizer: Optional optimizer to save for training resumption
-            training_step: Current training step/update number
-            notes: Optional human-readable notes
-
-        Returns:
-            The assigned model_id
-
-        Raises:
-            ModelAlreadyExistsError: If model for this generation already exists
-        """
-        model_id = self._generate_model_id(generation)
-
-        if self._backend.model_exists(model_id):
-            raise ModelAlreadyExistsError(
-                f"Model with ID '{model_id}' already exists in registry"
-            )
-
-        # Create checkpoint path relative to models directory
-        checkpoint_rel_path = f"models/{model_id}/model.pt"
-        checkpoint_path = self._backend.get_checkpoint_path(model_id)
-
-        # Save the model checkpoint using existing serialization
-        training_info = {
-            "total_episodes": training_metrics.total_episodes,
-            "final_reward": training_metrics.average_reward,
-            "opponent_version": opponent_model_id,
-        }
-
-        save_model(
-            network=model,
-            path=checkpoint_path,
-            version=model_id,
-            training_step=training_step,
-            total_timesteps=training_metrics.total_timesteps,
-            optimizer=optimizer,
-            training_info=training_info,
-            hyperparameters=hyperparameters,
-        )
-
-        # Create and store metadata
-        architecture = NetworkArchitecture(
-            observation_size=model.observation_size,
-            action_size=model.action_size,
-            hidden_size=model.hidden_size,
-            actor_hidden=model.actor_hidden,
-            critic_hidden=model.critic_hidden,
-        )
-
-        metadata = ModelMetadata(
-            model_id=model_id,
-            generation=generation,
-            created_at=datetime.now(timezone.utc),
-            training_duration_seconds=training_duration_seconds,
-            opponent_model_id=opponent_model_id,
-            training_metrics=training_metrics,
-            hyperparameters=hyperparameters,
-            architecture=architecture,
-            checkpoint_path=checkpoint_rel_path,
-            notes=notes,
-        )
-
-        self._backend.save_metadata(metadata)
-
-        return model_id
-
-    def get_model(
-        self,
-        model_id: str,
-        device: torch.device | str = "cpu",
-    ) -> tuple[ActorCriticNetwork, ModelMetadata]:
-        """Load a model and its metadata by ID.
-
-        Args:
-            model_id: Unique model identifier
-            device: Device to load the model onto
-
-        Returns:
-            Tuple of (ActorCriticNetwork, ModelMetadata)
-
-        Raises:
-            ModelNotFoundError: If model is not found
-            ValueError: If the model is not a native model
-        """
-        metadata = self._load_metadata_as(model_id, ModelFormat.NATIVE)
-
-        checkpoint_path = self._backend.get_checkpoint_path(model_id)
-        network, _ = load_model(checkpoint_path, device=device)
-
-        return network, metadata
 
     def register_sb3_model(
         self,
@@ -370,7 +242,8 @@ class ModelRegistry:
 
         Raises:
             ModelNotFoundError: If model is not found
-            ValueError: If the model is not an SB3 model
+            LegacyModelError: If the entry is a native model, which predates
+                the SB3 format
         """
         from stable_baselines3 import PPO
 
@@ -426,50 +299,6 @@ class ModelRegistry:
             return None
         return max(candidates, key=lambda m: m.training_metrics.kills_deaths_ratio)
 
-    def get_latest_model(
-        self,
-        device: torch.device | str = "cpu",
-    ) -> tuple[ActorCriticNetwork, ModelMetadata] | None:
-        """Get the most recently registered native model.
-
-        SB3 entries are skipped; use `get_latest_metadata` to see every format.
-
-        Args:
-            device: Device to load the model onto
-
-        Returns:
-            Tuple of (ActorCriticNetwork, ModelMetadata) or None if the
-            registry holds no native model
-        """
-        latest = self.get_latest_metadata(ModelFormat.NATIVE)
-        if latest is None:
-            return None
-        return self.get_model(latest.model_id, device=device)
-
-    def get_model_by_generation(
-        self,
-        generation: int,
-        device: torch.device | str = "cpu",
-    ) -> tuple[ActorCriticNetwork, ModelMetadata] | None:
-        """Get the native model for a specific generation.
-
-        Args:
-            generation: Generation number to retrieve
-            device: Device to load the model onto
-
-        Returns:
-            Tuple of (ActorCriticNetwork, ModelMetadata) or None if not found
-
-        Raises:
-            ValueError: If the generation holds an SB3 model; it is not
-                silently skipped, since the caller asked for that generation
-        """
-        model_id = self._generate_model_id(generation)
-        try:
-            return self.get_model(model_id, device=device)
-        except ModelNotFoundError:
-            return None
-
     def list_models(self) -> list[ModelMetadata]:
         """List all registered models with their metadata.
 
@@ -479,28 +308,6 @@ class ModelRegistry:
         """
         all_metadata = self._backend.list_all_metadata()
         return sorted(all_metadata, key=lambda m: m.generation)
-
-    def get_best_model(
-        self,
-        device: torch.device | str = "cpu",
-    ) -> tuple[ActorCriticNetwork, ModelMetadata] | None:
-        """Get the native model with the highest kills/deaths ratio.
-
-        This is the primary comparison metric for the successive
-        training pipeline. SB3 entries are skipped; use `get_best_metadata`
-        to see every format.
-
-        Args:
-            device: Device to load the model onto
-
-        Returns:
-            Tuple of (ActorCriticNetwork, ModelMetadata) or None if the
-            registry holds no native model
-        """
-        best = self.get_best_metadata(ModelFormat.NATIVE)
-        if best is None:
-            return None
-        return self.get_model(best.model_id, device=device)
 
     def is_better_than(self, model_id_a: str, model_id_b: str) -> bool:
         """Compare two models based on kills/deaths ratio.
@@ -551,31 +358,6 @@ class ModelRegistry:
             Next generation number (0 if registry is empty)
         """
         return self._backend.get_next_generation()
-
-    def get_checkpoint_data(
-        self, model_id: str, device: torch.device | str = "cpu"
-    ) -> "ModelCheckpoint":
-        """Get the full checkpoint data for a model.
-
-        Useful for accessing optimizer state for continued training.
-
-        Args:
-            model_id: Unique model identifier
-            device: Device to load the checkpoint onto
-
-        Returns:
-            ModelCheckpoint with full checkpoint data
-
-        Raises:
-            ModelNotFoundError: If model is not found
-            ValueError: If the model is not a native model
-        """
-        self._load_metadata_as(model_id, ModelFormat.NATIVE)
-
-        checkpoint_path = self._backend.get_checkpoint_path(model_id)
-        _, checkpoint = load_model(checkpoint_path, device=device)
-
-        return checkpoint
 
     def get_metadata(self, model_id: str) -> ModelMetadata:
         """Get metadata for a model without loading weights.

@@ -25,7 +25,7 @@ Usage:
         target_kills=1,   # End when agent gets a kill
     )
 
-    env = TowerfallEnv(termination_config=config)
+    env = SteppedVecEnv(num_envs=8, http_url=url, termination_config=config)
 """
 
 from __future__ import annotations

@@ -51,7 +51,7 @@ class RewardFunction(Protocol):
     """Protocol for reward function implementations.
 
     This protocol allows for different reward function strategies to be
-    used interchangeably in the TowerfallEnv.
+    used interchangeably in the stepped environment.
     """
 
     def reset(self, initial_stats: PlayerStatsDTO | None) -> None:

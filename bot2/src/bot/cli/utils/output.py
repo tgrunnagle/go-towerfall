@@ -97,7 +97,7 @@ def create_model_detail_panel(model: Any) -> Panel:
 [bold]Format:[/bold] {model.format}
 [bold]Created:[/bold] {format_timestamp(model.created_at)}
 [bold]Training Duration:[/bold] {format_duration(model.training_duration_seconds)}
-[bold]Opponent:[/bold] {model.opponent_model_id or "Rule-based bot"}
+[bold]Opponent:[/bold] {model.opponent_model_id or "None (no model opponent)"}
 
 [bold cyan]Performance Metrics[/bold cyan]
   K/D Ratio: {metrics.kills_deaths_ratio:.3f}

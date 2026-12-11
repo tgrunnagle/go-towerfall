@@ -17,18 +17,9 @@ core:
 network:
   hidden_sizes: [64, 64]
   activation: tanh
-  share_features: true
   ortho_init: true
 
 training:
-  total_timesteps: 1000000
-  seed: null
   device: auto
   normalize_advantage: true
   target_kl: null
-
-logging:
-  log_interval: 10
-  save_interval: 50
-  tensorboard: true
-  log_dir: logs/

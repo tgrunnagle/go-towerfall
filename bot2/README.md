@@ -1,6 +1,6 @@
 # bot2 - ML Reinforcement Learning Bot
 
-A PPO-based reinforcement learning agent for the go-towerfall game. This module provides the training infrastructure, gymnasium environment, and neural network architecture for training ML bots to play TowerFall through the game server API.
+A PPO-based reinforcement learning agent for the go-towerfall game. This module provides the training infrastructure for training ML bots to play TowerFall through the game server API: a stepped vector environment and Stable-Baselines3's PPO as the learner.
 
 For detailed architecture information, see [docs/architecture/bot.md](../docs/architecture/bot.md).
 
@@ -14,15 +14,21 @@ task bot2:install
 
 ### Running Training
 
-First, start the game server:
+Training runs on **stepped rooms**: training rooms that advance only when the
+environment steps them, all rooms in one `POST /api/training/step` request per
+step. The game server must be started with `TRAINING_STEP_API_ENABLED=true`;
+without it, training fails at its first reset with a message naming the flag.
+
+Start the game server with `task compose` (see the root README), which sets the
+flag and gives the backend a free port:
 
 ```bash
-task be:run
+task compose
 ```
 
-`task be:run` listens on port 4000, which bot2 uses by default. If you deploy with
-`task compose` instead (see the root README), the backend gets a free port. Point bot2
-at the backend URL the task prints, or at `DEPLOY_BACKEND_PORT` in
+`task be:run` also works, on port 4000 (bot2's default), if you set the flag
+yourself: `TRAINING_STEP_API_ENABLED=true task be:run`. With `task compose`, point
+bot2 at the backend URL the task prints, or at `DEPLOY_BACKEND_PORT` in
 `.compose-deployment.env`:
 
 ```bash
@@ -30,6 +36,11 @@ export GAME_SERVER_HTTP_URL=http://localhost:<port>
 export GAME_SERVER_WS_URL=ws://localhost:<port>/ws
 export TOWERFALL_SERVER_URL=http://localhost:<port>   # read by the integration tests
 ```
+
+Each environment step advances every room by `ticks_per_step` 20 ms ticks
+(default 4, so 80 ms of sim time per decision); set it in the training config
+(`ticks_per_step` in `config/training.yaml`). Training runs against a stationary
+opponent; `opponent_model_id` must stay unset until self-play arrives.
 
 Then start training using the CLI:
 
@@ -61,7 +72,7 @@ task bot2:test:unit
 # or its configuration and paste the result in the PR.
 task bot2:test:unit:slow
 
-# Run integration tests (requires running server)
+# Run integration tests (requires a running server with TRAINING_STEP_API_ENABLED=true)
 task bot2:test:integration
 
 # Run all tests including slow tests
@@ -87,7 +98,8 @@ task bot2:typecheck   # Type checking with ty
 
 ```bash
 uv run python -m bot.cli train start --config config/training.yaml  # Start training
-uv run python -m bot.cli train resume --run-id <id>                 # Resume from checkpoint
+uv run python -m bot.cli train resume --run-id <id>                 # Resume from its last checkpoint
+uv run python -m bot.cli train resume --checkpoint <file>.zip       # Resume from an SB3 checkpoint
 uv run python -m bot.cli train status                               # Check status
 uv run python -m bot.cli train stop --run-id <id>                   # Stop gracefully
 uv run python -m bot.cli train list                                 # List all runs
@@ -99,8 +111,8 @@ uv run python -m bot.cli train list                                 # List all r
 uv run python -m bot.cli model list                     # List all models
 uv run python -m bot.cli model show <model-id>          # Show model details
 uv run python -m bot.cli model compare <id1> <id2>      # Compare models
-uv run python -m bot.cli model evaluate <id>            # Evaluate model
-uv run python -m bot.cli model export <id> --output model.pt  # Export model
+uv run python -m bot.cli model evaluate <id>            # Play episodes vs the stationary opponent
+uv run python -m bot.cli model export <id> --output model.zip  # Export model
 ```
 
 ### Configuration

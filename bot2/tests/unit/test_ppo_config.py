@@ -14,7 +14,6 @@ import pytest
 from pydantic import ValidationError
 
 from bot.config import (
-    LoggingConfig,
     NetworkConfig,
     PPOConfig,
     PPOCoreConfig,
@@ -129,7 +128,6 @@ class TestNetworkConfig:
         config = NetworkConfig()
         assert config.hidden_sizes == [64, 64]
         assert config.activation == "tanh"
-        assert config.share_features is True
         assert config.ortho_init is True
 
     def test_hidden_sizes_must_have_at_least_one_layer(self) -> None:
@@ -165,18 +163,9 @@ class TestTrainingConfig:
     def test_default_values(self) -> None:
         """Test that default config has expected values."""
         config = TrainingConfig()
-        assert config.total_timesteps == 1_000_000
-        assert config.seed is None
         assert config.device == "auto"
         assert config.normalize_advantage is True
         assert config.target_kl is None
-
-    def test_total_timesteps_must_be_positive(self) -> None:
-        """Test total_timesteps must be at least 1."""
-        with pytest.raises(ValidationError):
-            TrainingConfig(total_timesteps=0)
-        config = TrainingConfig(total_timesteps=1)
-        assert config.total_timesteps == 1
 
     def test_device_must_be_valid(self) -> None:
         """Test device must be cpu, cuda, or auto."""
@@ -185,13 +174,6 @@ class TestTrainingConfig:
             assert config.device == valid_device
         with pytest.raises(ValidationError):
             TrainingConfig(device="gpu")  # type: ignore[arg-type]
-
-    def test_seed_optional(self) -> None:
-        """Test seed can be None or an integer."""
-        config = TrainingConfig(seed=None)
-        assert config.seed is None
-        config = TrainingConfig(seed=42)
-        assert config.seed == 42
 
     def test_target_kl_optional_and_positive(self) -> None:
         """Test target_kl must be positive if set."""
@@ -211,39 +193,6 @@ class TestTrainingConfig:
             config.device = "cpu"  # type: ignore[misc]
 
 
-class TestLoggingConfig:
-    """Tests for LoggingConfig validation."""
-
-    def test_default_values(self) -> None:
-        """Test that default config has expected values."""
-        config = LoggingConfig()
-        assert config.log_interval == 10
-        assert config.save_interval == 50
-        assert config.tensorboard is True
-        assert config.log_dir == "logs/"
-
-    def test_intervals_must_be_positive(self) -> None:
-        """Test intervals must be at least 1."""
-        with pytest.raises(ValidationError):
-            LoggingConfig(log_interval=0)
-        with pytest.raises(ValidationError):
-            LoggingConfig(save_interval=0)
-        config = LoggingConfig(log_interval=1, save_interval=1)
-        assert config.log_interval == 1
-        assert config.save_interval == 1
-
-    def test_custom_log_dir(self) -> None:
-        """Test custom log directory."""
-        config = LoggingConfig(log_dir="/custom/path/")
-        assert config.log_dir == "/custom/path/"
-
-    def test_config_is_frozen(self) -> None:
-        """Test that config is immutable after creation."""
-        config = LoggingConfig()
-        with pytest.raises(ValidationError):
-            config.tensorboard = False  # type: ignore[misc]
-
-
 class TestPPOConfig:
     """Tests for the complete PPOConfig."""
 
@@ -253,20 +202,19 @@ class TestPPOConfig:
         assert config.core.learning_rate == 3e-4
         assert config.core.clip_range == 0.2
         assert config.network.hidden_sizes == [64, 64]
-        assert config.training.total_timesteps == 1_000_000
-        assert config.logging.log_interval == 10
+        assert config.training.device == "auto"
 
     def test_nested_config_customization(self) -> None:
         """Test customizing nested configurations."""
         config = PPOConfig(
             core=PPOCoreConfig(learning_rate=1e-3, n_epochs=5),
             network=NetworkConfig(hidden_sizes=[128, 128]),
-            training=TrainingConfig(seed=123),
+            training=TrainingConfig(target_kl=0.02),
         )
         assert config.core.learning_rate == 1e-3
         assert config.core.n_epochs == 5
         assert config.network.hidden_sizes == [128, 128]
-        assert config.training.seed == 123
+        assert config.training.target_kl == 0.02
 
     def test_config_is_frozen(self) -> None:
         """Test that config is immutable after creation."""
@@ -279,8 +227,7 @@ class TestPPOConfig:
         config = PPOConfig(
             core=PPOCoreConfig(learning_rate=1e-3, gamma=0.95),
             network=NetworkConfig(hidden_sizes=[128, 64], activation="relu"),
-            training=TrainingConfig(seed=42, device="cpu"),
-            logging=LoggingConfig(log_dir="custom_logs/"),
+            training=TrainingConfig(device="cpu", normalize_advantage=False),
         )
         yaml_path = tmp_path / "config.yaml"
         config.to_yaml(str(yaml_path))
@@ -312,7 +259,7 @@ network:
         # Default values
         assert config.core.clip_range == 0.2
         assert config.network.hidden_sizes == [64, 64]
-        assert config.training.total_timesteps == 1_000_000
+        assert config.training.device == "auto"
 
     def test_from_yaml_empty_file(self, tmp_path: Path) -> None:
         """Test loading empty YAML file returns defaults."""
@@ -345,8 +292,89 @@ core:
         assert "core" in data
         assert "network" in data
         assert "training" in data
-        assert "logging" in data
+        assert "logging" not in data
         assert data["core"]["learning_rate"] == 3e-4
+
+    @pytest.mark.parametrize(
+        "yaml_content",
+        [
+            "network:\n  share_features: true\n",
+            "training:\n  total_timesteps: 1000\n",
+            "training:\n  seed: 1\n",
+            "logging:\n  log_interval: 10\n",
+            "num_steps: 2048\n",
+        ],
+    )
+    def test_fields_without_sb3_equivalent_are_rejected(
+        self, tmp_path: Path, yaml_content: str
+    ) -> None:
+        """Removed fields and unknown keys fail instead of being ignored."""
+        yaml_path = tmp_path / "removed.yaml"
+        yaml_path.write_text(yaml_content)
+        with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
+            PPOConfig.from_yaml(str(yaml_path))
+
+
+class TestToSb3Kwargs:
+    """Every field maps to an argument of SB3's PPO."""
+
+    def test_maps_every_field(self) -> None:
+        import torch.nn as nn
+
+        config = PPOConfig(
+            core=PPOCoreConfig(
+                learning_rate=1e-3,
+                clip_range=0.3,
+                clip_range_vf=0.4,
+                n_epochs=3,
+                batch_size=32,
+                n_steps=128,
+                gamma=0.9,
+                gae_lambda=0.8,
+                ent_coef=0.02,
+                vf_coef=0.7,
+                max_grad_norm=1.5,
+            ),
+            network=NetworkConfig(
+                hidden_sizes=[32, 16], activation="relu", ortho_init=False
+            ),
+            training=TrainingConfig(
+                device="cpu", normalize_advantage=False, target_kl=0.05
+            ),
+        )
+        assert config.to_sb3_kwargs() == {
+            "learning_rate": 1e-3,
+            "n_steps": 128,
+            "batch_size": 32,
+            "n_epochs": 3,
+            "gamma": 0.9,
+            "gae_lambda": 0.8,
+            "clip_range": 0.3,
+            "clip_range_vf": 0.4,
+            "normalize_advantage": False,
+            "ent_coef": 0.02,
+            "vf_coef": 0.7,
+            "max_grad_norm": 1.5,
+            "target_kl": 0.05,
+            "device": "cpu",
+            "policy_kwargs": {
+                "net_arch": [32, 16],
+                "activation_fn": nn.ReLU,
+                "ortho_init": False,
+            },
+        }
+
+    def test_builds_an_sb3_ppo(self) -> None:
+        import gymnasium as gym
+        from stable_baselines3 import PPO
+
+        kwargs = PPOConfig(
+            core=PPOCoreConfig(n_steps=64, batch_size=32)
+        ).to_sb3_kwargs()
+        kwargs["device"] = "cpu"
+        model = PPO("MlpPolicy", gym.make("CartPole-v1"), **kwargs)
+        assert model.n_steps == 64
+        assert model.batch_size == 32
 
 
 class TestDefaultYAMLFiles:
@@ -374,4 +402,3 @@ class TestDefaultYAMLFiles:
             config = PPOConfig.from_yaml(str(config_path))
             # Fast config should have smaller values for quick experimentation
             assert config.core.n_steps < 2048
-            assert config.training.total_timesteps < 1_000_000

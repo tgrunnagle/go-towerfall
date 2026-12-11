@@ -156,6 +156,7 @@ class SuccessiveTrainingConfig:
 
         return OrchestratorConfig(
             num_envs=self.base_config.num_envs,
+            ticks_per_step=self.base_config.ticks_per_step,
             game_server_url=self.base_config.game_server_url,
             game_config=self.base_config.game_config,
             ppo_config=self.base_config.ppo_config,

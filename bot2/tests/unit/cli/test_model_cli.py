@@ -6,12 +6,16 @@ from pathlib import Path
 
 import pytest
 from stable_baselines3 import PPO
+from stable_baselines3.common.vec_env import DummyVecEnv
 from typer.testing import CliRunner
 
-from bot.agent.network import ActorCriticNetwork
+from bot.cli.commands import model as model_cli
 from bot.cli.main import app
 from bot.training.registry import ModelRegistry, TrainingMetrics
+from tests.unit.fake_game_env import FakeGameEnv
+from tests.unit.fake_training_server import FakeTrainingServer
 from tests.unit.multi_choice_env import MultiChoiceTargetEnv
+from tests.unit.native_registry_entry import add_native_entry
 
 runner = CliRunner()
 
@@ -32,13 +36,8 @@ def mixed_registry() -> Iterator[Path]:
     with tempfile.TemporaryDirectory() as tmpdir:
         path = Path(tmpdir) / "registry"
         registry = ModelRegistry(path)
-        registry.register_model(
-            model=ActorCriticNetwork(observation_size=8, action_size=4, hidden_size=16),
-            generation=0,
-            opponent_model_id=None,
-            training_metrics=metrics.model_copy(update={"kills_deaths_ratio": 2.0}),
-            hyperparameters={},
-            training_duration_seconds=1.0,
+        add_native_entry(
+            registry, 0, metrics.model_copy(update={"kills_deaths_ratio": 2.0})
         )
         registry.register_sb3_model(
             model=PPO("MlpPolicy", MultiChoiceTargetEnv(), device="cpu"),
@@ -111,3 +110,72 @@ class TestModelCli:
         assert result.exit_code == 0, result.stdout
         assert "Format: native" in result.stdout
         assert "Hidden Size: 16" in result.stdout
+
+
+class TestModelEvaluate:
+    """`bot model evaluate` plays episodes on the stepped environment."""
+
+    def test_evaluate_prints_kills_deaths_and_episodes(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        metrics = TrainingMetrics(
+            total_episodes=1,
+            total_timesteps=64,
+            average_reward=0.0,
+            average_episode_length=1.0,
+            win_rate=0.0,
+            average_kills=0.0,
+            average_deaths=0.0,
+            kills_deaths_ratio=0.0,
+        )
+        registry = ModelRegistry(tmp_path / "registry")
+        registry.register_sb3_model(
+            model=PPO("MlpPolicy", DummyVecEnv([FakeGameEnv]), device="cpu"),
+            generation=0,
+            opponent_model_id=None,
+            training_metrics=metrics,
+            hyperparameters={},
+            training_duration_seconds=1.0,
+        )
+        server = FakeTrainingServer()
+        real_env = model_cli.SteppedVecEnv
+
+        def env_on_fake_server(*args: object, **kwargs: object) -> object:
+            return real_env(*args, transport=server.transport, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(model_cli, "SteppedVecEnv", env_on_fake_server)
+
+        result = runner.invoke(
+            app,
+            [
+                "model",
+                "evaluate",
+                "ppo_gen_000",
+                "--registry",
+                str(tmp_path / "registry"),
+                "--episodes",
+                "3",
+                "--max-steps",
+                "5",
+                "--seed",
+                "1",
+            ],
+        )
+
+        assert result.exit_code == 0, result.stdout
+        assert "Opponent: stationary" in result.stdout
+        table = result.stdout.split("Evaluation Results")[1]
+        assert _row(table, "Episodes").split()[-2] == "3"
+        assert _row(table, "│ Kills").split()[-2] == "0"
+        assert _row(table, "│ Deaths").split()[-2] == "0"
+        # Three 5-step episodes: one reset, 15 steps, then one reset per episode end.
+        assert len(server.step_requests()) == 1 + 15 + 3
+
+    def test_evaluate_native_model_fails(self, mixed_registry: Path) -> None:
+        result = runner.invoke(
+            app,
+            ["model", "evaluate", "ppo_gen_000", "--registry", str(mixed_registry)],
+        )
+        assert result.exit_code == 1
+        output = " ".join(result.stdout.split())
+        assert "predates the SB3 format" in output

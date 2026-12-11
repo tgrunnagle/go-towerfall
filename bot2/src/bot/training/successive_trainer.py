@@ -2,7 +2,7 @@
 
 This module provides the SuccessiveTrainer class that coordinates
 multi-generation training, where each generation trains against
-the previous generation's model (or a rule-based bot for generation 0).
+the previous generation's model (or the stationary opponent for generation 0).
 """
 
 from __future__ import annotations
@@ -55,12 +55,16 @@ class GenerationResult:
 class SuccessiveTrainer:
     """Coordinates successive self-play training across generations.
 
-    Manages the progression from rule-based opponent through successive
+    Manages the progression from the stationary opponent through successive
     generations of trained models, evaluating each generation and
     promoting models that surpass their opponents.
 
+    Until self-play arrives (#126), training runs only against the
+    stationary opponent and `OrchestratorConfig` rejects a model opponent,
+    so a run stops with that error once generation 0 is promoted.
+
     The training progression:
-    1. Generation 0: Train PPO agent against rule-based bot
+    1. Generation 0: Train PPO agent against the stationary opponent
     2. Evaluation: Periodically evaluate agent performance (K/D ratio)
     3. Promotion: When agent achieves K/D > opponent's baseline, it becomes
        the new opponent
@@ -83,7 +87,7 @@ class SuccessiveTrainer:
         registry: Model registry for storing trained models.
         eval_manager: Evaluation manager for promotion decisions.
         current_generation: Current generation being trained.
-        current_opponent_id: Model ID of current opponent (None = rule-based).
+        current_opponent_id: Model ID of current opponent (None = stationary).
         generation_results: Results from all completed generations.
         is_running: Whether training is currently running.
         output_dir: Base output directory for all training artifacts.
@@ -351,17 +355,17 @@ class SuccessiveTrainer:
     async def _get_opponent_baseline(self) -> EvaluationResult | None:
         """Get baseline performance of current opponent.
 
-        For rule-based bot (no opponent_id), returns None.
+        Without a model opponent (no opponent_id), returns None.
         For model opponents, retrieves performance from registry.
 
         Returns:
-            EvaluationResult with opponent's baseline, or None for rule-based.
+            EvaluationResult with opponent's baseline, or None without one.
         """
         if self.current_opponent_id is None or self.registry is None:
             return None
 
         # Get opponent metadata from registry
-        _, metadata = self.registry.get_model(self.current_opponent_id)
+        metadata = self.registry.get_metadata(self.current_opponent_id)
 
         # Build evaluation result from training metrics
         return EvaluationResult(

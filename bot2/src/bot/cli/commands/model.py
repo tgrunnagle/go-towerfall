@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
-from bot.agent.network import ActorCriticNetwork
 from bot.cli.utils.output import (
     console,
     create_model_detail_panel,
@@ -17,6 +15,8 @@ from bot.cli.utils.output import (
     print_success,
 )
 from bot.client.http_client import DEFAULT_HTTP_URL
+from bot.gym.stepped_env import DEFAULT_TICKS_PER_STEP, SteppedVecEnv
+from bot.training.policy_rollout import run_policy_episodes
 from bot.training.registry import ModelNotFoundError, ModelRegistry
 
 app = typer.Typer(no_args_is_help=True)
@@ -213,15 +213,15 @@ def evaluate_model(
     ],
     episodes: Annotated[
         int,
-        typer.Option("--episodes", "-e", help="Number of evaluation episodes"),
+        typer.Option("--episodes", "-e", min=1, help="Number of evaluation episodes"),
     ] = 10,
-    opponent: Annotated[
-        str | None,
-        typer.Option("--opponent", "-o", help="Opponent model ID (or 'rule-based')"),
-    ] = None,
     server_url: Annotated[
         str,
-        typer.Option("--server", "-s", help="Game server URL"),
+        typer.Option(
+            "--server",
+            "-s",
+            help="Game server URL (the server needs TRAINING_STEP_API_ENABLED=true)",
+        ),
     ] = DEFAULT_HTTP_URL,
     registry_path: Annotated[
         str,
@@ -229,20 +229,30 @@ def evaluate_model(
     ] = DEFAULT_REGISTRY_PATH,
     max_steps: Annotated[
         int,
-        typer.Option("--max-steps", help="Maximum steps per episode"),
-    ] = 10000,
+        typer.Option("--max-steps", min=1, help="Maximum steps per episode"),
+    ] = 750,
+    ticks_per_step: Annotated[
+        int,
+        typer.Option(
+            "--ticks-per-step", min=1, max=50, help="20 ms ticks per environment step"
+        ),
+    ] = DEFAULT_TICKS_PER_STEP,
+    seed: Annotated[
+        int | None,
+        typer.Option("--seed", min=0, help="Run seed for the evaluation rooms"),
+    ] = None,
 ) -> None:
-    """Evaluate a model against an opponent.
+    """Evaluate a model on the stepped environment against the stationary opponent.
 
-    Runs evaluation episodes and reports performance metrics.
+    Actions are sampled from the policy. Prints the episode count, kills,
+    deaths and rewards.
 
     Examples:
         uv run python -m bot.cli model evaluate ppo_gen_003 --episodes 100
-        uv run python -m bot.cli model evaluate ppo_gen_003 --opponent ppo_gen_002
     """
     try:
         registry = get_registry(registry_path)
-        network, metadata = registry.get_model(model_id)
+        model, _ = registry.get_sb3_model(model_id, device="cpu")
     except ModelNotFoundError:
         print_error(f"Model '{model_id}' not found in registry")
         raise typer.Exit(1)
@@ -251,161 +261,47 @@ def evaluate_model(
         raise typer.Exit(1)
 
     console.print(f"[bold]Evaluating:[/bold] {model_id}")
-    console.print(f"[bold]Opponent:[/bold] {opponent or 'rule-based bot'}")
+    console.print("[bold]Opponent:[/bold] stationary")
     console.print(f"[bold]Episodes:[/bold] {episodes}")
     console.print()
 
-    # Determine opponent type: "rule_based" or "none"
-    opponent_type = (
-        "rule_based" if (opponent is None or opponent == "rule-based") else "none"
+    env = SteppedVecEnv(
+        num_envs=1,
+        http_url=server_url,
+        seed=seed,
+        ticks_per_step=ticks_per_step,
+        max_episode_steps=max_steps,
+        room_name_prefix="Evaluation",
+        player_name="EvalBot",
     )
-
     try:
-        metrics = asyncio.run(
-            _run_evaluation(
-                network=network,
-                episodes=episodes,
-                server_url=server_url,
-                max_steps=max_steps,
-                opponent_type=opponent_type,
-            )
-        )
+        with console.status("[cyan]Running evaluation..."):
+            result = run_policy_episodes(model, env, episodes)
     except Exception as e:
         print_error(f"Evaluation failed: {e}")
         raise typer.Exit(1)
+    finally:
+        env.close()
 
-    # Display results
+    metrics = result.summary()
+
     from rich.table import Table
 
     table = Table(title="Evaluation Results")
     table.add_column("Metric", style="bold")
     table.add_column("Value", justify="right", style="cyan")
 
-    table.add_row("Episodes", str(episodes))
-    table.add_row("Avg Reward", f"{metrics.get('avg_reward', 0):.2f}")
-    table.add_row("Std Reward", f"{metrics.get('std_reward', 0):.2f}")
-    table.add_row("Avg Episode Length", f"{metrics.get('avg_length', 0):.1f}")
-    table.add_row("Avg Kills", f"{metrics.get('avg_kills', 0):.2f}")
-    table.add_row("Avg Deaths", f"{metrics.get('avg_deaths', 0):.2f}")
-    table.add_row("K/D Ratio", f"{metrics.get('kd_ratio', 0):.2f}")
+    table.add_row("Episodes", str(metrics["episodes"]))
+    table.add_row("Kills", str(metrics["total_kills"]))
+    table.add_row("Deaths", str(metrics["total_deaths"]))
+    table.add_row("Avg Kills", f"{metrics['avg_kills']:.2f}")
+    table.add_row("Avg Deaths", f"{metrics['avg_deaths']:.2f}")
+    table.add_row("K/D Ratio", f"{metrics['kd_ratio']:.2f}")
+    table.add_row("Avg Reward", f"{metrics['avg_reward']:.2f}")
+    table.add_row("Std Reward", f"{metrics['std_reward']:.2f}")
+    table.add_row("Avg Episode Length", f"{metrics['avg_length']:.1f}")
 
     console.print(table)
-
-
-async def _run_evaluation(
-    network: ActorCriticNetwork,
-    episodes: int,
-    server_url: str,
-    max_steps: int,
-    opponent_type: str = "rule_based",
-) -> dict[str, float]:
-    """Run evaluation episodes.
-
-    Args:
-        network: The neural network model to evaluate
-        episodes: Number of evaluation episodes to run
-        server_url: Game server URL
-        max_steps: Maximum steps per episode
-        opponent_type: Type of opponent ("rule_based" or "none")
-
-    Returns:
-        Dictionary of evaluation metrics
-    """
-    import numpy as np
-    import torch
-
-    from bot.gym.vectorized_env import VectorizedTowerfallEnv
-
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    network = network.to(device)
-
-    # Create evaluation environment
-    env = VectorizedTowerfallEnv(
-        num_envs=1,
-        http_url=server_url,
-        ws_url=server_url.replace("http", "ws") + "/ws",
-        player_name="EvalBot",
-        room_name_prefix="Evaluation",
-        tick_rate_multiplier=10.0,
-        max_episode_steps=max_steps,
-        opponent_type=opponent_type,
-    )
-
-    rewards: list[float] = []
-    lengths: list[int] = []
-    kills: list[float] = []
-    deaths: list[float] = []
-
-    from rich.progress import (
-        BarColumn,
-        Progress,
-        SpinnerColumn,
-        TaskProgressColumn,
-        TextColumn,
-    )
-
-    with Progress(
-        SpinnerColumn(),
-        TextColumn("[progress.description]{task.description}"),
-        BarColumn(),
-        TaskProgressColumn(),
-        console=console,
-    ) as progress:
-        task = progress.add_task("[cyan]Running evaluation...", total=episodes)
-
-        for ep in range(episodes):
-            obs_array, _ = env.reset()
-            obs = torch.as_tensor(obs_array, dtype=torch.float32, device=device)
-
-            episode_reward = 0.0
-            episode_length = 0
-            episode_kills = 0.0
-            episode_deaths = 0.0
-            done = False
-
-            while not done and episode_length < max_steps:
-                with torch.no_grad():
-                    action, _, _, _ = network.get_action_and_value(
-                        obs, deterministic=True
-                    )
-
-                next_obs, reward, terminated, truncated, info = env.step(
-                    action.cpu().numpy()
-                )
-
-                episode_reward += float(reward.sum())
-                episode_length += 1
-                done = bool(np.any(terminated | truncated))
-                obs = torch.as_tensor(next_obs, dtype=torch.float32, device=device)
-
-                # Extract kills/deaths from info if available
-                if "env_infos" in info:
-                    for env_info in info["env_infos"]:
-                        if env_info and "stats" in env_info:
-                            stats = env_info["stats"]
-                            episode_kills = float(stats.get("kills", 0))
-                            episode_deaths = float(stats.get("deaths", 0))
-
-            rewards.append(episode_reward)
-            lengths.append(episode_length)
-            kills.append(episode_kills)
-            deaths.append(episode_deaths)
-
-            progress.update(task, advance=1)
-
-    env.close()
-
-    avg_deaths = float(np.mean(deaths)) if deaths else 1.0
-    avg_kills = float(np.mean(kills)) if kills else 0.0
-
-    return {
-        "avg_reward": float(np.mean(rewards)),
-        "std_reward": float(np.std(rewards)),
-        "avg_length": float(np.mean(lengths)),
-        "avg_kills": avg_kills,
-        "avg_deaths": avg_deaths,
-        "kd_ratio": avg_kills / max(avg_deaths, 1.0),
-    }
 
 
 @app.command("delete")
@@ -474,7 +370,7 @@ def export_model(
     """Export a model to a standalone checkpoint file.
 
     Examples:
-        uv run python -m bot.cli model export ppo_gen_003 --output exported_model.pt
+        uv run python -m bot.cli model export ppo_gen_003 --output exported_model.zip
     """
     import shutil
 

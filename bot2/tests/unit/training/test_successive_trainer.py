@@ -304,3 +304,44 @@ class TestSuccessiveTrainerTrainValidation:
 
         with pytest.raises(RuntimeError, match="Must call setup"):
             await trainer.train()
+
+
+class TestModelOpponentsUnsupported:
+    """Until self-play, successive training stops after generation 0."""
+
+    async def test_stops_after_promoted_generation_zero(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A promoted generation 0 makes generation 1 fail on its model opponent."""
+        config = SuccessiveTrainingConfig(
+            max_generations=3, output_dir=str(tmp_path / "successive")
+        )
+        trainer = SuccessiveTrainer(config)
+        await trainer.setup()
+
+        generation_zero = GenerationResult(
+            generation=0,
+            model_id="ppo_gen_000",
+            model_metadata=MagicMock(spec=ModelMetadata),
+            final_evaluation=None,
+            comparison=None,
+            timesteps_trained=128,
+            was_promoted=True,
+            promotion_reason="Promoted",
+        )
+        original = trainer._train_generation
+
+        async def train_generation() -> GenerationResult:
+            if trainer.current_generation == 0:
+                return generation_zero
+            return await original()
+
+        monkeypatch.setattr(trainer, "_train_generation", train_generation)
+
+        with pytest.raises(
+            ValueError, match="model opponents are not supported until self-play"
+        ):
+            await trainer.train()
+        assert trainer.generation_results == [generation_zero]
+        assert trainer.current_opponent_id == "ppo_gen_000"
+        await trainer.cleanup()
