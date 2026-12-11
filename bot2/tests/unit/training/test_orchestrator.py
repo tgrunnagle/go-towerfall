@@ -115,6 +115,10 @@ class CapturingMetricsLogger:
     def log_scalar(self, tag: str, value: float, step: int) -> None:
         self.scalars.append((tag, value, step))
 
+    def log_scalars(self, main_tag: str, values: dict[str, float], step: int) -> None:
+        for tag, value in values.items():
+            self.scalars.append((f"{main_tag}/{tag}", value, step))
+
     def close(self) -> None:
         pass
 
@@ -753,6 +757,11 @@ class TestOrchestratorMetrics:
         assert progress[-1]["draw_rate"] == pytest.approx(1 / 3)
         assert progress[-1]["total_episodes"] == 3
         assert metadata.training_metrics.total_episodes == 3
+        # The final evaluation is recorded once, at the step it measured.
+        eval_steps = {
+            step for tag, _, step in capture.scalars if tag.startswith("eval/")
+        }
+        assert eval_steps == {650}
 
     async def test_no_episodes_no_fabricated_zeros(self, tmp_path: Path) -> None:
         """AC3.2: no completed episode, no EpisodeMetrics, win rate absent."""
@@ -801,5 +810,7 @@ class TestOrchestratorMetrics:
         intervals = updates
         for tag in ("perf/fps", "rollout/win_rate", "rollout/draw_rate"):
             assert writer.calls.count(tag) == intervals, tag
+        # One "eval" record for the final evaluation.
+        assert writer.calls.count("eval") == 1
         # Per update: the "train" group, learning rate and total timesteps.
-        assert len(writer.calls) == episodes + 3 * updates + 3 * intervals
+        assert len(writer.calls) == episodes + 3 * updates + 3 * intervals + 1

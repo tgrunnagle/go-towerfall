@@ -603,6 +603,23 @@ class TrainingOrchestrator:
             metrics["eval_avg_reward"],
             metrics["eval_avg_length"],
         )
+        if self.metrics_logger is not None:
+            # One record per evaluation, at the training step it measured.
+            self.metrics_logger.log_scalars(
+                "eval",
+                {
+                    "episodes": float(metrics["eval_episodes"]),
+                    "wins": float(metrics["eval_wins"]),
+                    "losses": float(metrics["eval_losses"]),
+                    "draws": float(metrics["eval_draws"]),
+                    "win_rate": metrics["eval_win_rate"],
+                    "win_rate_low": metrics["eval_win_rate_low"],
+                    "win_rate_high": metrics["eval_win_rate_high"],
+                    "avg_reward": metrics["eval_avg_reward"],
+                    "avg_length": metrics["eval_avg_length"],
+                },
+                self.total_timesteps,
+            )
         return metrics
 
     async def _register_final_model(self) -> ModelMetadata:

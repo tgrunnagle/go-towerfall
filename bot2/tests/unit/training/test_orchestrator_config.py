@@ -67,6 +67,8 @@ class TestOrchestratorConfig:
         config = OrchestratorConfig.from_yaml(path)
         assert config.ticks_per_step == 4
         assert config.opponent_model_id is None
+        assert config.opponent == "stationary"
+        assert config.eval_episodes == 100
 
 
 class TestOrchestratorConfigDefaults:
