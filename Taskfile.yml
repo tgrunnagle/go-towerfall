@@ -446,7 +446,7 @@ tasks:
   #
   release:verify:
     desc: >-
-      Verify a release's backend and frontend images (VERSION=X.Y.Z): for each digest in
+      Verify a release's backend and frontend images (VERSION=X.Y.Z or X.Y.Z-<pre>): for each digest in
       the release's digests.json, the cosign signature, the build provenance attestation,
       and the SBOM attestation, all from release.yml on main. Needs gh (logged in),
       cosign v3, and jq. RELEASE_WORKFLOW=<path> or RELEASE_REPO=<owner/repo> checks against

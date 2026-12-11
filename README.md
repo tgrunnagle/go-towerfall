@@ -96,11 +96,16 @@ TODO
 
 ## Releases
 
-Each push to `main` whose squash commit is a releasable [Conventional Commit](https://www.conventionalcommits.org/)
-cuts a release: a `vX.Y.Z` tag, a GitHub Release, and one `linux/arm64` image per component,
-all from the same commit. `feat` bumps the minor version, `fix` and `perf` the patch version,
-and a breaking change (`feat!:`, or a `BREAKING CHANGE:` footer) the major version. `docs`,
-`chore`, `ci`, `test`, `refactor`, `build`, and `revert` never release. Releasing never deploys.
+Releases are cut by hand: run the Release workflow on `main` with the version to publish,
+`X.Y.Z` or a pre-release such as `0.1.0-rc1`:
+
+```bash
+gh workflow run release.yml --ref main -f version=X.Y.Z
+```
+
+A release is a `vX.Y.Z` tag, a GitHub Release (marked a pre-release when the version has a
+`-` suffix), and one `linux/arm64` image per component, all from the head of `main`. Pushes to
+`main` never release, and releasing never deploys.
 
 The images are public:
 
