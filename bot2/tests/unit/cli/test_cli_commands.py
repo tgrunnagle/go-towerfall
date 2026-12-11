@@ -281,6 +281,55 @@ class TestTrainStartupErrors:
         assert "Training failed" in output
         assert list((tmp_path / "checkpoints").glob("checkpoint_*.zip"))
 
+    def test_checkpoint_save_failure_is_printed(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """An error after the logged one (a failed checkpoint save) is shown."""
+        from functools import partial
+
+        from stable_baselines3 import PPO
+        from stable_baselines3.common.vec_env import DummyVecEnv, VecEnv, VecEnvWrapper
+        from stable_baselines3.common.vec_env.base_vec_env import (
+            VecEnvObs,
+            VecEnvStepReturn,
+        )
+
+        from bot.gym.stepped_env import SteppedEnvError
+        from bot.training.orchestrator import TrainingOrchestrator
+        from tests.unit.fake_game_env import FakeGameEnv
+
+        class FailingEnv(VecEnvWrapper):
+            def reset(self) -> VecEnvObs:
+                return self.venv.reset()
+
+            def step_wait(self) -> VecEnvStepReturn:
+                raise SteppedEnvError("Room room-3 failed to step")
+
+        def failing_factory(config: object, spec: object) -> VecEnv:
+            return FailingEnv(DummyVecEnv([FakeGameEnv for _ in range(2)]))
+
+        def failing_save(self: PPO, path: object, **kwargs: object) -> None:
+            raise OSError("No space left on device")
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", str(tmp_path))
+        monkeypatch.setattr(
+            "bot.cli.commands.train.TrainingOrchestrator",
+            partial(TrainingOrchestrator, env_factory=failing_factory),
+        )
+        monkeypatch.setattr(PPO, "save", failing_save)
+
+        result = runner.invoke(
+            app, ["train", "start", "--num-envs", "2", "--timesteps", "64"]
+        )
+
+        assert result.exit_code == 1
+        output = " ".join(strip_ansi(result.output).split())
+        assert "Training failed: No space left on device" in output
+
     @staticmethod
     def _stopped_run(runs_dir: Path, checkpoint: Path, snapshot: dict) -> str:
         from bot.cli.run_tracker import RunTracker

@@ -168,7 +168,7 @@ class TestOrchestrator:
         await orchestrator.cleanup()
 
         assert str(excinfo.value) == ERROR_TEXT
-        assert orchestrator.error_logged
+        assert orchestrator.logged_error is excinfo.value
         checkpoints = list(Path(config.checkpoint_dir).glob("checkpoint_*.zip"))
         assert [p.name for p in checkpoints] == [f"checkpoint_{300 * NUM_ENVS}.zip"]
         assert is_sb3_checkpoint(checkpoints[0])
@@ -196,7 +196,7 @@ class TestOrchestrator:
 
         checkpoints = list(Path(config.checkpoint_dir).glob("checkpoint_*.zip"))
         assert [p.name for p in checkpoints] == [f"checkpoint_{ROLLOUT}.zip"]
-        assert orchestrator.error_logged
+        assert isinstance(orchestrator.logged_error, SteppedEnvError)
         assert sum("room-9" in record.getMessage() for record in caplog.records) == 1
         assert ModelRegistry(config.registry_path).list_models() == []
 

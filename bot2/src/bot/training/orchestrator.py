@@ -155,7 +155,7 @@ class TrainingOrchestrator:
         num_updates: Number of PPO updates performed in this process
         current_generation: Generation the final model is registered as
         is_running: Whether training is in progress
-        error_logged: Whether train() stopped on an error it has logged
+        logged_error: The error train() stopped on and logged, if any
     """
 
     def __init__(
@@ -182,7 +182,7 @@ class TrainingOrchestrator:
         self.num_updates = 0
         self.current_generation = 0
         self.is_running = False
-        self.error_logged = False
+        self.logged_error: Exception | None = None
         self._training_start_time: float = 0.0
         self._last_checkpoint_step = 0
         self._last_log_step = 0
@@ -296,7 +296,7 @@ class TrainingOrchestrator:
         Runs SB3's `learn` synchronously; it blocks the event loop until
         training ends. If training or the final evaluation and registration
         stop on an error (an environment error included), a checkpoint is
-        saved, the error is logged once (and `error_logged` set) and
+        saved, the error is logged once (and kept in `logged_error`) and
         re-raised, and no model is registered.
 
         Returns:
@@ -341,7 +341,7 @@ class TrainingOrchestrator:
     def _stop_on_error(self, error: Exception) -> None:
         """Log an error that stops training, once, and save a checkpoint."""
         logger.error("Training stopped on an error: %s", error)
-        self.error_logged = True
+        self.logged_error = error
         self._save_checkpoint()
 
     # ------------------------------------------------------------------

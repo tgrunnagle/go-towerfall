@@ -226,8 +226,13 @@ def start(
 def _print_training_failure(
     error: Exception, orchestrator: TrainingOrchestrator | None
 ) -> None:
-    """Report a failed run once: the orchestrator may have logged it already."""
-    if orchestrator is not None and orchestrator.error_logged:
+    """Report a failed run once: the orchestrator may have logged it already.
+
+    The text is left out only when this very error is the one the
+    orchestrator logged; a later error (a failed checkpoint save, a failure
+    in cleanup) is printed in full.
+    """
+    if orchestrator is not None and orchestrator.logged_error is error:
         print_error("Training failed; the error is logged above")
     else:
         print_error(f"Training failed: {error}")
