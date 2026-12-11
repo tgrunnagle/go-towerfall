@@ -357,7 +357,10 @@ fi
 eip=$(aws_text ec2 describe-addresses --allocation-ids "$alloc" --query 'Addresses[0].PublicIp')
 
 #
-# GitHub: the prod environment, deployable from main only, and its variables.
+# GitHub: the prod environment, deployable from main only, and its secrets and
+# variable. The role ARN (it holds the account ID) and the host are secrets, not
+# variables, because GitHub masks secrets in the public deploy.yml log, step
+# headers included, and prints variables in plain text.
 #
 gh api -X PUT "repos/$GH_REPO/environments/$GH_ENVIRONMENT" \
   -F 'deployment_branch_policy[protected_branches]=false' \
@@ -379,10 +382,14 @@ if [ -z "$has_main" ]; then
   gh api -X POST "repos/$GH_REPO/environments/$GH_ENVIRONMENT/deployment-branch-policies" \
     -f name=main -f type=branch >/dev/null
 fi
-gh variable set AWS_ROLE_ARN --repo "$GH_REPO" --env "$GH_ENVIRONMENT" --body "$deploy_role_arn"
+gh secret set AWS_ROLE_ARN --repo "$GH_REPO" --env "$GH_ENVIRONMENT" --body "$deploy_role_arn"
+gh secret set PROD_HOST --repo "$GH_REPO" --env "$GH_ENVIRONMENT" --body "$PROD_HOST"
 gh variable set AWS_REGION --repo "$GH_REPO" --env "$GH_ENVIRONMENT" --body "$AWS_REGION"
-gh variable set PROD_HOST --repo "$GH_REPO" --env "$GH_ENVIRONMENT" --body "$PROD_HOST"
-echo "  set      GitHub environment $GH_ENVIRONMENT on $GH_REPO (branch main only; AWS_ROLE_ARN, AWS_REGION, PROD_HOST)"
+# Earlier setups stored these two as variables; remove those copies.
+for name in AWS_ROLE_ARN PROD_HOST; do
+  gh variable delete "$name" --repo "$GH_REPO" --env "$GH_ENVIRONMENT" >/dev/null 2>&1 || true
+done
+echo "  set      GitHub environment $GH_ENVIRONMENT on $GH_REPO (branch main only; secrets AWS_ROLE_ARN and PROD_HOST, variable AWS_REGION)"
 
 #
 # Optional monthly budget: email at 80% of actual spend and 100% of forecast.

@@ -65,7 +65,7 @@ It creates:
 - Deploy access for GitHub Actions:
   - the account's IAM OIDC provider for `token.actions.githubusercontent.com`, reused if it already exists;
   - the role `towerfall-prod-deploy`, which only a workflow job in this repository's `prod` environment can assume (`StringEquals` on `aud` = `sts.amazonaws.com` and `sub` = `repo:tgrunnagle/go-towerfall:environment:prod`). It can describe instances, start port-forwarding sessions (and no other session document) to instances tagged `towerfall:stack=prod`, end its own sessions, and read the kubeconfig parameter. The port-forwarding document accepts any port, so the role can reach any port the node listens on, not only the Kubernetes API on 6443. That grants nothing beyond the cluster-admin kubeconfig it can already read.
-- The GitHub environment `prod`, deployable from `main` only, with the variables `AWS_ROLE_ARN`, `AWS_REGION`, and `PROD_HOST`.
+- The GitHub environment `prod`, deployable from `main` only, with the secrets `AWS_ROLE_ARN` and `PROD_HOST` and the variable `AWS_REGION`. The role ARN (which holds the account ID) and the host are secrets because GitHub masks secrets everywhere in the public `deploy.yml` log, and prints variables in plain text. A setup run also deletes variables of those two names left by an earlier setup.
 - With `BUDGET_EMAIL`, the budget `towerfall-prod`.
 
 The node's user data ([`aws/user-data.sh`](aws/user-data.sh)) installs a pinned k3s release, configures Traefik through a `HelmChartConfig`, and installs the systemd unit `towerfall-publish-kubeconfig`. That unit runs after every k3s start and copies the admin kubeconfig, whose server is `https://127.0.0.1:6443`, to the SecureString parameter `/towerfall/prod/kubeconfig`.
@@ -132,7 +132,7 @@ Prod then runs the Deployments `backend` and `frontend` and the Ingress `towerfa
 
 Deploys run one at a time. A deploy started while another runs waits for it, and neither is cancelled. Every deploy restarts the backend, which ends the games in progress.
 
-The run's log is public, like the repository: it masks the node's instance ID, the account ID, and the prod host.
+The run's log is public, like the repository. GitHub masks the `AWS_ROLE_ARN` and `PROD_HOST` secrets in it, the workflow masks the node's instance ID, and the AWS credentials action masks the account ID. A `prod` environment made by an earlier setup, which stored those two as variables, fails the first step until `task aws:cluster-setup` runs again.
 
 ### Why publishing a release does not deploy
 

@@ -17,8 +17,10 @@ name: Deploy
 #   7. smoke-test the prod host over HTTPS
 #   8. summarize, then always close the tunnel and delete the kubeconfig
 #
-# The repository is public, and so is this log: the node's instance ID and the
-# prod host are masked, and nothing prints the kubeconfig.
+# The repository is public, and so is this log. The role ARN (it holds the
+# account ID) and the prod host are environment secrets, which GitHub masks in
+# every log line, step headers included; the node's instance ID is masked before
+# anything prints it; and nothing prints the kubeconfig.
 on:
   workflow_dispatch:
     inputs:
@@ -61,15 +63,18 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Mask the prod host and name the working files
+      - name: Check the prod environment and name the working files
         env:
-          PROD_HOST: ${{ vars.PROD_HOST }}
+          PROD_HOST: ${{ secrets.PROD_HOST }}
+          AWS_ROLE_ARN: ${{ secrets.AWS_ROLE_ARN }}
+          AWS_REGION: ${{ vars.AWS_REGION }}
         run: |
-          if [ -z "$PROD_HOST" ]; then
-            echo "::error::The prod environment has no PROD_HOST variable. Run 'task aws:cluster-setup'."
-            exit 1
-          fi
-          echo "::add-mask::$PROD_HOST"
+          for name in PROD_HOST AWS_ROLE_ARN AWS_REGION; do
+            if [ -z "${!name}" ]; then
+              echo "::error::The prod environment has no $name (secrets AWS_ROLE_ARN and PROD_HOST, variable AWS_REGION). Run 'task aws:cluster-setup'."
+              exit 1
+            fi
+          done
           {
             echo "KUBECONFIG_FILE=$RUNNER_TEMP/prod-kubeconfig"
             echo "TUNNEL_DIR=$RUNNER_TEMP/ssm-tunnel"
@@ -132,7 +137,7 @@ jobs:
       # Step 3
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
         with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
           role-session-name: towerfall-deploy-${{ github.run_id }}
           mask-aws-account-id: true
@@ -210,7 +215,7 @@ jobs:
         env:
           K8S_TUNNEL: "false"
           K8S_BOT2: "false"
-          K8S_INGRESS_HOST: ${{ vars.PROD_HOST }}
+          K8S_INGRESS_HOST: ${{ secrets.PROD_HOST }}
           BACKEND_IMAGE: ${{ steps.release.outputs.backend }}
           FRONTEND_IMAGE: ${{ steps.release.outputs.frontend }}
           K8S_CONTEXT: towerfall-prod
@@ -234,7 +239,7 @@ jobs:
       # Step 7. Retries cover first-time certificate issuance.
       - name: Smoke test
         env:
-          PROD_HOST: ${{ vars.PROD_HOST }}
+          PROD_HOST: ${{ secrets.PROD_HOST }}
         run: |
           set -uo pipefail
           deadline=$((SECONDS + 180))
