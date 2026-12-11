@@ -1,0 +1,373 @@
+"""Unit tests for the egocentric observation builder."""
+
+import math
+import random
+import time
+from unittest.mock import patch
+
+import numpy as np
+import pytest
+
+from bot.controls import Controls, Move
+from bot.models import ArrowState, BlockState, GameState, PlayerState
+from bot.models.base import Point
+from bot.observation.egocentric import (
+    ARROW_FEATURES,
+    OWN_FEATURES,
+    PLAYER_FEATURES,
+    EgocentricObservationBuilder,
+    EgocentricObservationConfig,
+)
+
+ROOM = 800
+
+
+def make_player(
+    player_id: str,
+    x: float,
+    y: float,
+    *,
+    direction: float = 0.0,
+    dx: float = 0.0,
+    dy: float = 0.0,
+    shooting: bool = False,
+    shooting_start_time: float | None = None,
+    dead: bool = False,
+    jump_count: int = 0,
+    arrow_count: int = 4,
+) -> PlayerState:
+    return PlayerState(
+        id=player_id,
+        objectType="player",
+        name=player_id,
+        x=x,
+        y=y,
+        dx=dx,
+        dy=dy,
+        dir=direction,
+        rad=20.0,
+        h=100,
+        dead=dead,
+        sht=shooting,
+        shooting_start_time=shooting_start_time,
+        jc=jump_count,
+        ac=arrow_count,
+    )
+
+
+def make_block(
+    block_id: str, min_x: float, min_y: float, max_x: float, max_y: float
+) -> BlockState:
+    return BlockState(
+        id=block_id,
+        objectType="block",
+        pts=[
+            Point(X=min_x, Y=min_y),
+            Point(X=max_x, Y=min_y),
+            Point(X=max_x, Y=max_y),
+            Point(X=min_x, Y=max_y),
+        ],
+    )
+
+
+def make_arrow(
+    arrow_id: str, x: float, y: float, dx: float, dy: float, owner: str | None
+) -> ArrowState:
+    return ArrowState(
+        id=arrow_id,
+        objectType="arrow",
+        x=x,
+        y=y,
+        dx=dx,
+        dy=dy,
+        ag=False,
+        owner_id=owner,
+    )
+
+
+def make_state(
+    players: list[PlayerState],
+    arrows: list[ArrowState] | None = None,
+    blocks: list[BlockState] | None = None,
+) -> GameState:
+    return GameState(
+        players={p.id: p for p in players},
+        arrows={a.id: a for a in arrows or []},
+        blocks={b.id: b for b in blocks or []},
+        canvas_size_x=ROOM,
+        canvas_size_y=ROOM,
+    )
+
+
+class Layout:
+    """Offsets of the observation's sections for a config."""
+
+    def __init__(self, config: EgocentricObservationConfig) -> None:
+        self.config = config
+        self.players = config.own_size
+        self.arrows = self.players + config.max_other_players * config.per_player_size
+        self.map = self.arrows + config.max_tracked_arrows * config.per_arrow_size
+
+    def own(self, obs: np.ndarray, name: str) -> float:
+        return float(obs[OWN_FEATURES.index(name)])
+
+    def player(self, obs: np.ndarray, slot: int, name: str) -> float:
+        start = self.players + slot * self.config.per_player_size
+        return float(obs[start + PLAYER_FEATURES.index(name)])
+
+    def arrow(self, obs: np.ndarray, slot: int, name: str) -> float:
+        start = self.arrows + slot * self.config.per_arrow_size
+        return float(obs[start + ARROW_FEATURES.index(name)])
+
+    def patch(self, obs: np.ndarray) -> np.ndarray:
+        n = self.config.patch_cells
+        return obs[self.map : self.map + n * n].reshape(n, n)
+
+
+@pytest.fixture
+def builder() -> EgocentricObservationBuilder:
+    return EgocentricObservationBuilder()
+
+
+@pytest.fixture
+def layout(builder: EgocentricObservationBuilder) -> Layout:
+    return Layout(builder.config)
+
+
+class TestEgocentricObservationConfig:
+    """The observation size derives from the config."""
+
+    def test_size_derived_from_config(self) -> None:
+        config = EgocentricObservationConfig()
+        assert config.total_size == (
+            len(OWN_FEATURES)
+            + 3 * len(PLAYER_FEATURES)
+            + 8 * len(ARROW_FEATURES)
+            + 11 * 11
+        )
+        smaller = EgocentricObservationConfig(
+            max_other_players=1, max_tracked_arrows=2, patch_cells=5
+        )
+        assert smaller.total_size == (
+            len(OWN_FEATURES) + len(PLAYER_FEATURES) + 2 * len(ARROW_FEATURES) + 25
+        )
+
+    def test_built_vector_matches_size(self) -> None:
+        config = EgocentricObservationConfig(
+            max_other_players=1, max_tracked_arrows=2, patch_cells=5
+        )
+        builder = EgocentricObservationBuilder(config)
+        obs = builder.build(make_state([make_player("a", 400, 400)]), "a", 0.0)
+        assert obs.shape == (config.total_size,)
+        assert obs.dtype == np.float32
+        assert builder.observation_space().shape == (config.total_size,)
+
+    def test_patch_cells_must_be_odd(self) -> None:
+        with pytest.raises(ValueError, match="odd"):
+            EgocentricObservationConfig(patch_cells=10)
+
+    @pytest.mark.parametrize("cell_size_px", [0.0, -40.0])
+    def test_cell_size_must_be_positive(self, cell_size_px: float) -> None:
+        with pytest.raises(ValueError, match="cell_size_px must be positive"):
+            EgocentricObservationConfig(cell_size_px=cell_size_px)
+
+
+class TestEgocentricObservation:
+    """The observation describes one player's surroundings."""
+
+    def test_relative_and_angle_encoding(
+        self, builder: EgocentricObservationBuilder, layout: Layout
+    ) -> None:
+        """AC2.1: aim as sine and cosine; opponents relative to the player."""
+        me = make_player("me", 400, 400, direction=math.pi / 2)
+        opponent = make_player("op", 500, 400)
+        obs = builder.build(make_state([me, opponent]), "me", 0.0)
+
+        assert layout.own(obs, "aim_sin") == pytest.approx(1.0)
+        assert layout.own(obs, "aim_cos") == pytest.approx(0.0, abs=1e-6)
+        assert layout.player(obs, 0, "rel_x") == pytest.approx(100 / 800)
+        assert layout.player(obs, 0, "rel_y") == pytest.approx(0.0)
+        assert layout.player(obs, 0, "present") == 1.0
+
+    def test_charge_uses_supplied_time(
+        self, builder: EgocentricObservationBuilder, layout: Layout
+    ) -> None:
+        """AC2.2: charge comes from the supplied time, not the wall clock."""
+        me = make_player("me", 400, 400, shooting=True, shooting_start_time=1000.0)
+        state = make_state([me])
+        with patch.object(time, "time", return_value=1e9):
+            obs = builder.build(state, "me", 2000.0)
+        assert layout.own(obs, "charge") == pytest.approx(0.5)
+        # Not shooting: no charge, whatever the time.
+        idle = make_player("me", 400, 400, shooting_start_time=1000.0)
+        obs = builder.build(make_state([idle]), "me", 2000.0)
+        assert layout.own(obs, "charge") == 0.0
+
+    @pytest.mark.parametrize("y", [300.0, 700.0])
+    def test_local_patch_covers_full_room_height(
+        self, builder: EgocentricObservationBuilder, layout: Layout, y: float
+    ) -> None:
+        """AC2.3: a block beneath the player is solid below the patch centre."""
+        me = make_player("me", 400, y)
+        floor = make_block(f"floor-{y}", 380, y + 20, 420, y + 60)
+        obs = builder.build(make_state([me], blocks=[floor]), "me", 0.0)
+        patch_grid = layout.patch(obs)
+        centre = builder.config.patch_cells // 2
+        assert patch_grid[centre + 1, centre] == 1.0
+        assert patch_grid[centre, centre] == -1.0
+        assert patch_grid[centre - 1, centre] == -1.0
+
+    def test_patch_outside_room_is_zero(
+        self, builder: EgocentricObservationBuilder, layout: Layout
+    ) -> None:
+        me = make_player("me", 20, 780)
+        obs = builder.build(make_state([me]), "me", 0.0)
+        patch_grid = layout.patch(obs)
+        centre = builder.config.patch_cells // 2
+        assert patch_grid[centre, centre] == -1.0
+        assert patch_grid[centre, centre - 1] == 0.0  # left of the room
+        assert patch_grid[centre + 1, centre] == 0.0  # below the room
+        assert patch_grid[centre - 1, centre + 1] == -1.0
+
+    def test_presence_flags(
+        self, builder: EgocentricObservationBuilder, layout: Layout
+    ) -> None:
+        """AC2.4: one opponent in three slots: presence 1, 0, 0."""
+        me = make_player("me", 400, 400)
+        opponent = make_player("op", 100, 100)
+        obs = builder.build(make_state([me, opponent]), "me", 0.0)
+        assert builder.config.max_other_players == 3
+        assert layout.player(obs, 0, "present") == 1.0
+        assert layout.player(obs, 1, "present") == 0.0
+        assert layout.player(obs, 2, "present") == 0.0
+        # Empty slots are all zeros, arrow slots too.
+        start = layout.players + builder.config.per_player_size
+        assert not obs[start : layout.arrows].any()
+        assert not obs[layout.arrows : layout.map].any()
+
+    def test_viewpoint_is_symmetric(
+        self, builder: EgocentricObservationBuilder
+    ) -> None:
+        """AC2.5: B's view equals A's view after exchanging A and B."""
+        a = make_player(
+            "A", 200, 600, direction=1.0, dx=150, shooting=True, shooting_start_time=500
+        )
+        b = make_player("B", 650, 250, direction=4.0, dy=-300, jump_count=1)
+        arrows = [
+            make_arrow("x1", 300, 300, 400, -100, "A"),
+            make_arrow("x2", 600, 200, -500, 50, "B"),
+        ]
+        blocks = [
+            make_block("blk", 0, 760, 800, 800),
+            make_block("ledge", 560, 280, 720, 300),
+        ]
+        state = make_state([a, b], arrows, blocks)
+
+        def as_id(player: PlayerState, new_id: str) -> PlayerState:
+            return player.model_copy(update={"id": new_id, "name": new_id})
+
+        def swap_owner(arrow: ArrowState) -> ArrowState:
+            owner = {"A": "B", "B": "A"}[arrow.owner_id or ""]
+            return arrow.model_copy(update={"owner_id": owner})
+
+        exchanged = make_state(
+            [as_id(b, "A"), as_id(a, "B")], [swap_owner(x) for x in arrows], blocks
+        )
+        np.testing.assert_array_equal(
+            builder.build(state, "B", 1500.0), builder.build(exchanged, "A", 1500.0)
+        )
+
+    def test_values_bounded(self, builder: EgocentricObservationBuilder) -> None:
+        """AC2.6: every value of 1,000 random valid states is finite, in [-1, 1]."""
+        rng = random.Random(123)  # noqa: S311  seeded test data, not security-sensitive
+        for n in range(1000):
+            now_ms = rng.uniform(0, 1e7)
+            players = [
+                make_player(
+                    f"p{i}",
+                    rng.uniform(0, ROOM),
+                    rng.uniform(0, ROOM),
+                    direction=rng.uniform(-2 * math.pi, 4 * math.pi),
+                    dx=rng.uniform(-1500, 1500),
+                    dy=rng.uniform(-1500, 1500),
+                    shooting=rng.random() < 0.5,
+                    shooting_start_time=rng.choice(
+                        [None, now_ms - rng.uniform(-1000, 10000)]
+                    ),
+                    dead=rng.random() < 0.2,
+                    jump_count=rng.randint(0, 2),
+                    arrow_count=rng.randint(0, 4),
+                )
+                for i in range(rng.randint(1, 6))
+            ]
+            arrows = [
+                make_arrow(
+                    f"s{n}-a{i}",
+                    rng.uniform(-100, ROOM + 100),
+                    rng.uniform(-100, ROOM + 100),
+                    rng.uniform(-3000, 3000),
+                    rng.uniform(-3000, 3000),
+                    rng.choice([None, "p0", "p1"]),
+                )
+                for i in range(rng.randint(0, 12))
+            ]
+            blocks = []
+            for i in range(rng.randint(0, 10)):
+                x0, y0 = rng.uniform(-50, ROOM), rng.uniform(-50, ROOM)
+                blocks.append(
+                    make_block(
+                        f"s{n}-b{i}",
+                        x0,
+                        y0,
+                        x0 + rng.uniform(1, 300),
+                        y0 + rng.uniform(1, 300),
+                    )
+                )
+            previous = Controls(
+                move=rng.choice(list(Move)),
+                jump=rng.random() < 0.5,
+                dive=rng.random() < 0.5,
+                shoot=rng.random() < 0.5,
+                aim=rng.randrange(16),
+            )
+            state = make_state(players, arrows, blocks)
+            viewer = rng.choice(players).id
+            obs = builder.build(state, viewer, now_ms, previous)
+            assert np.isfinite(obs).all()
+            assert obs.min() >= -1.0
+            assert obs.max() <= 1.0
+
+    def test_previous_controls_encoded(
+        self, builder: EgocentricObservationBuilder, layout: Layout
+    ) -> None:
+        me = make_player("me", 400, 400)
+        previous = Controls(move=Move.LEFT, jump=True, shoot=True, aim=4)
+        obs = builder.build(make_state([me]), "me", 0.0, previous)
+        assert layout.own(obs, "prev_move") == -1.0
+        assert layout.own(obs, "prev_jump") == 1.0
+        assert layout.own(obs, "prev_dive") == 0.0
+        assert layout.own(obs, "prev_shoot") == 1.0
+        assert layout.own(obs, "prev_aim_sin") == pytest.approx(1.0)
+        assert layout.own(obs, "prev_aim_cos") == pytest.approx(0.0, abs=1e-6)
+
+    def test_arrows_relative_and_owned(
+        self, builder: EgocentricObservationBuilder, layout: Layout
+    ) -> None:
+        me = make_player("me", 400, 400)
+        near = make_arrow("near", 420, 400, 0.0, 500.0, "me")
+        far = make_arrow("far", 100, 400, -500.0, 0.0, "other")
+        destroyed = make_arrow("gone", 401, 400, 0.0, 0.0, "me").model_copy(
+            update={"destroyed": True}
+        )
+        obs = builder.build(make_state([me], [far, near, destroyed]), "me", 0.0)
+        assert layout.arrow(obs, 0, "present") == 1.0
+        assert layout.arrow(obs, 0, "rel_x") == pytest.approx(20 / 800)
+        assert layout.arrow(obs, 0, "own") == 1.0
+        assert layout.arrow(obs, 0, "dir_sin") == pytest.approx(1.0)
+        assert layout.arrow(obs, 1, "own") == 0.0
+        assert layout.arrow(obs, 1, "dir_cos") == pytest.approx(-1.0)
+        assert layout.arrow(obs, 2, "present") == 0.0
+
+    def test_unknown_player_raises(self, builder: EgocentricObservationBuilder) -> None:
+        with pytest.raises(ValueError, match="not found"):
+            builder.build(make_state([make_player("a", 1, 1)]), "b", 0.0)

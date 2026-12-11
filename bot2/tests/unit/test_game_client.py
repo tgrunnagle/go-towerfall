@@ -392,6 +392,24 @@ class TestGameClientMouseInput:
                         assert actions[0].is_down is False
 
 
+class TestGameClientDirection:
+    """Tests for send_direction() in WebSocket mode."""
+
+    @pytest.mark.asyncio
+    async def test_direction_websocket_mode_sends_dir(self) -> None:
+        """The ClientState payload carries the direction under "dir"."""
+        import json
+
+        client = GameClient(mode=ClientMode.WEBSOCKET)
+        mock_ws = AsyncMock()
+        client._websocket = mock_ws
+
+        await client.send_direction(1.5)
+
+        sent_data = json.loads(mock_ws.send.call_args[0][0])
+        assert sent_data == {"type": "ClientState", "payload": {"dir": 1.5}}
+
+
 class TestGameClientGameState:
     """Tests for get_game_state() method."""
 

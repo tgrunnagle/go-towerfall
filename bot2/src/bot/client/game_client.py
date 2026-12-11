@@ -447,7 +447,8 @@ class GameClient:
         if self._websocket is None:
             raise GameClientError("WebSocket not connected")
 
-        message = {"type": "ClientState", "payload": {"direction": direction}}
+        # The server reads the direction from the "dir" key of ClientState
+        message = {"type": "ClientState", "payload": {"dir": direction}}
         await self._websocket.send(json.dumps(message))
 
     async def _send_rest_action(self, action: BotAction) -> None:

@@ -1,0 +1,290 @@
+"""Controls and the control mapping, shared by training and live bots.
+
+A policy chooses **controls**: what a player is holding this step. The
+**control mapping** turns the previous controls, the wanted controls and the
+player's observed state into the key, click and direction events that make
+the game match what is wanted.
+
+The server keeps no held-key state: horizontal velocity is set on the
+key-down edge and zeroed by a wall, a death or a respawn, and input for a
+dead player, a click outside the room, or a shot with no arrows is dropped.
+So the mapping reconciles against the observed player instead of trusting
+what it last sent:
+
+- Move: key-down for the held direction every step while held; key-up on
+  release or flip.
+- Jump and dive: key-down on the step the control goes from up to down,
+  key-up on the step it goes back.
+- Shoot: click-down when shoot is wanted and the player is not shooting;
+  click-up when shoot is not wanted and the player is shooting. A click-down
+  with no in-room target is skipped; a click-up, which the server accepts
+  anywhere, then goes to the full-length point along the aim.
+- Aim: a direction event when the bucket changes, or when the observed
+  direction differs from the bucket's angle (the server resets it on spawn
+  and respawn).
+- Nothing is sent for a dead player.
+
+After each step the caller keeps `controls_in_effect(wanted, player)` as the
+next step's previous controls, so a jump or dive held through death is
+pressed again on respawn.
+
+Usage:
+    from bot.controls import CONTROL_DIMS, Controls, map_controls
+
+    action_space = gym.spaces.MultiDiscrete(CONTROL_DIMS)
+    wanted = Controls.from_action(policy_output)
+    events = map_controls(previous, wanted, player, room_width, room_height)
+    previous = controls_in_effect(wanted, player)
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+from enum import IntEnum
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from bot.bots.base_bot import BotAction, KeyboardAction, KeyboardKey
+    from bot.models import PlayerState
+
+
+class Move(IntEnum):
+    """Horizontal movement control."""
+
+    NONE = 0
+    LEFT = 1
+    RIGHT = 2
+
+
+NUM_AIM_BUCKETS: int = 16
+"""Aim buckets; bucket 0 points along +x and bucket 4 along +y."""
+
+RADIANS_PER_AIM_BUCKET: float = 2 * math.pi / NUM_AIM_BUCKETS
+"""22.5 degrees per aim bucket."""
+
+CONTROL_DIMS: tuple[int, ...] = (len(Move), 2, 2, 2, NUM_AIM_BUCKETS)
+"""Choices per control, in field order: move, jump, dive, shoot, aim.
+
+The policy's action space is `MultiDiscrete(CONTROL_DIMS)`.
+"""
+
+CLICK_DISTANCE_PX: float = 100.0
+"""Farthest distance from the player, along the aim, that a click lands."""
+
+_ANGLE_TOLERANCE = 1e-3
+"""Observed and wanted aim angles closer than this (radians) count as equal."""
+
+_AXIS_EPSILON = 1e-12
+"""Direction components smaller than this are treated as zero (cos(pi/2) != 0)."""
+
+_MOVE_KEYS: dict[Move, KeyboardKey] = {Move.LEFT: "a", Move.RIGHT: "d"}
+
+
+def aim_bucket_to_radians(bucket: int) -> float:
+    """Angle of an aim bucket in radians, in [0, 2π)."""
+    return (bucket % NUM_AIM_BUCKETS) * RADIANS_PER_AIM_BUCKET
+
+
+@dataclass(frozen=True)
+class Controls:
+    """What a player is holding this step.
+
+    Attributes:
+        move: Horizontal movement (none, left, right)
+        jump: True while jump is held down
+        dive: True while dive is held down
+        shoot: True while shoot is held
+        aim: Aim bucket, 0 to 15
+    """
+
+    move: Move = Move.NONE
+    jump: bool = False
+    dive: bool = False
+    shoot: bool = False
+    aim: int = 0
+
+    def __post_init__(self) -> None:
+        if not 0 <= self.aim < NUM_AIM_BUCKETS:
+            raise ValueError(
+                f"Aim bucket must be in [0, {NUM_AIM_BUCKETS}), got {self.aim}"
+            )
+
+    @classmethod
+    def from_action(cls, action: Sequence[int]) -> Controls:
+        """Build controls from one `MultiDiscrete(CONTROL_DIMS)` action.
+
+        Raises:
+            ValueError: If the action has the wrong length or a value out of range
+        """
+        values = [int(v) for v in action]
+        if len(values) != len(CONTROL_DIMS):
+            raise ValueError(
+                f"Expected {len(CONTROL_DIMS)} control values, got {len(values)}"
+            )
+        for value, n in zip(values, CONTROL_DIMS, strict=True):
+            if not 0 <= value < n:
+                raise ValueError(f"Control value {value} out of range [0, {n})")
+        move, jump, dive, shoot, aim = values
+        return cls(
+            move=Move(move),
+            jump=bool(jump),
+            dive=bool(dive),
+            shoot=bool(shoot),
+            aim=aim,
+        )
+
+    def to_action(self) -> tuple[int, ...]:
+        """The `MultiDiscrete(CONTROL_DIMS)` action for these controls."""
+        return (
+            int(self.move),
+            int(self.jump),
+            int(self.dive),
+            int(self.shoot),
+            self.aim,
+        )
+
+    @property
+    def aim_radians(self) -> float:
+        """The aim bucket's angle in radians."""
+        return aim_bucket_to_radians(self.aim)
+
+
+def _ray_interval(
+    position: float, direction: float, size: float
+) -> tuple[float, float] | None:
+    """Distances along a ray, on one axis, at which it lies within [0, size]."""
+    if abs(direction) < _AXIS_EPSILON:
+        if 0.0 <= position <= size:
+            return (-math.inf, math.inf)
+        return None
+    t1 = -position / direction
+    t2 = (size - position) / direction
+    return (min(t1, t2), max(t1, t2))
+
+
+def click_target(
+    x: float,
+    y: float,
+    aim: int,
+    room_width: float,
+    room_height: float,
+) -> tuple[float, float] | None:
+    """Where to click for a player at (x, y) aiming at an aim bucket.
+
+    The point lies up to `CLICK_DISTANCE_PX` along the aim angle, shortened
+    to the farthest point on that ray inside the room. The server drops
+    clicks outside [0, width] x [0, height].
+
+    Returns:
+        The click point, or None when no point within `CLICK_DISTANCE_PX`
+        beyond the player along the aim lies inside the room
+    """
+    angle = aim_bucket_to_radians(aim)
+    ux, uy = math.cos(angle), math.sin(angle)
+    x_range = _ray_interval(x, ux, room_width)
+    y_range = _ray_interval(y, uy, room_height)
+    if x_range is None or y_range is None:
+        return None
+    nearest = max(0.0, x_range[0], y_range[0])
+    distance = min(CLICK_DISTANCE_PX, x_range[1], y_range[1])
+    if distance <= 0.0 or distance < nearest:
+        return None
+    # Clamp away floating-point overshoot past the room edge.
+    return (
+        min(room_width, max(0.0, x + distance * ux)),
+        min(room_height, max(0.0, y + distance * uy)),
+    )
+
+
+def _aim_point(x: float, y: float, aim: int) -> tuple[float, float]:
+    """The point `CLICK_DISTANCE_PX` from (x, y) along an aim bucket."""
+    angle = aim_bucket_to_radians(aim)
+    return (
+        x + CLICK_DISTANCE_PX * math.cos(angle),
+        y + CLICK_DISTANCE_PX * math.sin(angle),
+    )
+
+
+def controls_in_effect(wanted: Controls, player: PlayerState) -> Controls:
+    """The controls the game holds after this step's events.
+
+    Use it as the next step's previous controls. The server drops a dead
+    player's input, so jump and dive count as released while dead and are
+    pressed again on the first live step that still wants them. Move, shoot
+    and aim need no adjustment: they reconcile against the observed player.
+    """
+    if player.dead:
+        return replace(wanted, jump=False, dive=False)
+    return wanted
+
+
+def _same_angle(a: float, b: float) -> bool:
+    """Whether two angles in radians point the same way, within a tolerance."""
+    return abs(math.remainder(a - b, 2 * math.pi)) <= _ANGLE_TOLERANCE
+
+
+def _key_edge(previous: bool, wanted: bool, key: KeyboardKey) -> list[KeyboardAction]:
+    if wanted and not previous:
+        return [(key, True)]
+    if previous and not wanted:
+        return [(key, False)]
+    return []
+
+
+def map_controls(
+    previous: Controls,
+    wanted: Controls,
+    player: PlayerState,
+    room_width: float,
+    room_height: float,
+) -> list[BotAction]:
+    """Turn the change from previous to wanted controls into game events.
+
+    A pure function: it reads only its arguments and performs no I/O.
+
+    Args:
+        previous: Controls chosen on the previous step
+        wanted: Controls chosen for this step
+        player: The player's observed state this step
+        room_width: Room width in pixels
+        room_height: Room height in pixels
+
+    Returns:
+        Events in send order: key events, then a direction event, then a click
+    """
+    if player.dead:
+        return []
+
+    events: list[BotAction] = []
+
+    # Move: release the old direction on release or flip, and press the held
+    # direction every step, since a wall, death or respawn zeroes velocity.
+    if previous.move != Move.NONE and previous.move != wanted.move:
+        events.append((_MOVE_KEYS[previous.move], False))
+    if wanted.move != Move.NONE:
+        events.append((_MOVE_KEYS[wanted.move], True))
+
+    events.extend(_key_edge(previous.jump, wanted.jump, "w"))
+    events.extend(_key_edge(previous.dive, wanted.dive, "s"))
+
+    # Aim reconciles with the observed direction too: the server resets it on
+    # spawn and respawn, and a change chosen while dead is never sent.
+    if wanted.aim != previous.aim or not _same_angle(
+        player.direction, wanted.aim_radians
+    ):
+        events.append(("direction", wanted.aim_radians))
+
+    # Shoot reconciles with the observed shooting state, so a dropped click
+    # is retried on the next step.
+    if wanted.shoot != player.shooting:
+        target = click_target(player.x, player.y, wanted.aim, room_width, room_height)
+        if target is None and not wanted.shoot:
+            # The server bounds-checks only the press; a release fires toward
+            # the click, so the unshortened point keeps the aim's direction.
+            target = _aim_point(player.x, player.y, wanted.aim)
+        if target is not None:
+            events.append(("mouse_left", wanted.shoot, target[0], target[1]))
+
+    return events

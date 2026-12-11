@@ -3,6 +3,7 @@
 from bot.bots.base_bot import (
     BaseBot,
     BotAction,
+    DirectionAction,
     KeyboardAction,
     KeyboardKey,
     MouseAction,
@@ -25,6 +26,7 @@ from bot.bots.shooting_utils import (
 __all__ = [
     "BaseBot",
     "BotAction",
+    "DirectionAction",
     "KeyboardAction",
     "KeyboardKey",
     "MouseAction",
