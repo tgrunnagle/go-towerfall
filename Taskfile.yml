@@ -442,6 +442,67 @@ tasks:
       - go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 
   #
+  # release tasks
+  #
+  release:verify:
+    desc: >-
+      Verify a release's backend and frontend images (VERSION=X.Y.Z): for each digest in
+      the release's digests.json, the cosign signature, the build provenance attestation,
+      and the SBOM attestation, all from release.yml on main. Needs gh (logged in),
+      cosign v3, and jq. RELEASE_WORKFLOW=<path> or RELEASE_REPO=<owner/repo> checks against
+      another identity (a workflow path that must fail, or a fork).
+    vars:
+      VERSION: '{{.VERSION | default ""}}'
+      RELEASE_WORKFLOW: '{{.RELEASE_WORKFLOW | default ".github/workflows/release.yml"}}'
+      RELEASE_REPO: '{{.RELEASE_REPO | default "tgrunnagle/go-towerfall"}}'
+    silent: true
+    cmds:
+      - |
+        set -euo pipefail
+        version={{shellQuote .VERSION}}
+        version=${version#v}
+        workflow={{shellQuote .RELEASE_WORKFLOW}}
+        repo={{shellQuote .RELEASE_REPO}}
+        if [ -z "$version" ]; then
+          echo "Usage: task release:verify VERSION=X.Y.Z" >&2
+          exit 1
+        fi
+        for tool in gh cosign jq; do
+          command -v "$tool" >/dev/null || { echo "$tool is not installed." >&2; exit 1; }
+        done
+        digests=$(gh release download "v$version" --repo "$repo" --pattern digests.json --output -)
+        failed=0
+        check() {
+          name=$1
+          shift
+          if out=$("$@" 2>&1); then
+            echo "  ok    $name"
+          else
+            echo "  FAIL  $name"
+            echo "$out" | sed 's/^/        /'
+            failed=1
+          fi
+        }
+        for component in backend frontend; do
+          digest=$(echo "$digests" | jq -er --arg c "$component" '.[$c]')
+          ref="ghcr.io/$repo/$component@$digest"
+          echo "$ref"
+          check "cosign signature" cosign verify "$ref" \
+            --certificate-identity "https://github.com/$repo/$workflow@refs/heads/main" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+          check "build provenance attestation" gh attestation verify "oci://$ref" \
+            --repo "$repo" --signer-workflow "$repo/$workflow" --source-ref refs/heads/main
+          check "SBOM attestation" gh attestation verify "oci://$ref" \
+            --repo "$repo" --signer-workflow "$repo/$workflow" --source-ref refs/heads/main \
+            --predicate-type https://spdx.dev/Document/v2.3
+        done
+        if [ "$failed" -ne 0 ]; then
+          echo "v$version failed verification." >&2
+          exit 1
+        fi
+        echo "v$version verified."
+
+  #
   # kubernetes (kind) tasks
   #
   # By default these target a kind cluster named after this checkout

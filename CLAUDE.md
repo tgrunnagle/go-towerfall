@@ -138,6 +138,7 @@ Prod is the deliberate exception to the rules above: one fixed stack on AWS (k3s
 - `task fe:image` - Build `frontend/Dockerfile` without keeping the image
 - `task k8s:validate` - Render the k8s manifests in both tunnel modes (dummy tunnel values, nothing applied) and validate them with kubeconform `-strict`
 - `task workflows:lint` - Lint `.github/workflows/` with actionlint
+- `task release:verify VERSION=X.Y.Z` - Check a release's `backend` and `frontend` images: for each digest in its `digests.json`, the cosign signature and the provenance and SBOM attestations, all from `release.yml` on `main` (needs `gh`, cosign v3, and `jq`)
 
 ---
 
@@ -161,6 +162,8 @@ GitHub Actions runs these workflows from `.github/workflows/`, each through the 
 - Ready PRs that run `integration.yml` scan the game-server image with Grype and fail on fixable High or Critical findings. Accepted findings go in `backend/.grype.yaml`, each with a reason.
 - `image-scan.yml` builds and scans the backend and frontend images weekly (and on manual dispatch), reports to Security -> Code scanning, and never fails on findings.
 - CodeQL default setup (a repository setting) runs on every PR, regardless of paths.
+- PR titles must be Conventional Commits (`feat`, `fix`, `perf`, `docs`, `chore`, `ci`, `test`, `refactor`, `build`, `revert`, with `!` for a breaking change). `pr-title.yml` checks every PR's title, on drafts too, and reruns when the title is edited, with no new push. Squash merges take the PR title as the commit subject, and that subject is what releases are computed from.
+- `release.yml` runs on every push to `main` (and on manual dispatch). semantic-release (`.releaserc.json`, pinned in `.github/release/`) reads the squash commit subjects since the last `vX.Y.Z` tag: `feat` cuts a minor release, `fix` and `perf` a patch, and a breaking change a major; the other types never release. A release builds `backend` and `frontend` for `linux/arm64` only, pushes them to GHCR, signs each digest with cosign (keyless), attests its build provenance and SPDX SBOM, then tags `vX.Y.Z`, creates the GitHub Release with the SBOMs and `digests.json`, and tags each image `X.Y.Z`. `bot2` is not released. Releasing never deploys.
 
 ---
 
