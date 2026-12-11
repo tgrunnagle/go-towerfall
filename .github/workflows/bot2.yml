@@ -33,6 +33,8 @@ jobs:
           enable-cache: true
 
       - uses: arduino/setup-task@v2
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Run bot2 linting
         run: task bot2:lint
@@ -42,6 +44,9 @@ jobs:
 
       - name: Run bot2 type checking
         run: task bot2:typecheck
+
+      - name: Audit dependencies for known vulnerabilities
+        run: task bot2:audit
 
       - name: Run bot2 unit tests
         if: github.event.pull_request.draft != true

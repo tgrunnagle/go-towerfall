@@ -53,8 +53,13 @@ uv run python -m bot.cli train stop --run-id <run-id>
 ### Running Tests
 
 ```bash
-# Run unit tests (no server required)
+# Run unit tests (no server required, excluding slow tests)
 task bot2:test:unit
+
+# Run only the slow unit tests: the Stable-Baselines3 learning tests.
+# CI does not run these; run them in any change that touches the learner
+# or its configuration and paste the result in the PR.
+task bot2:test:unit:slow
 
 # Run integration tests (requires running server)
 task bot2:test:integration

@@ -19,10 +19,18 @@ import (
 	"time"
 )
 
-// writeJSON writes a JSON response to the http.ResponseWriter and logs any encoding errors
+// writeJSON writes a JSON response to the http.ResponseWriter. It encodes before
+// writing, so a value that cannot be encoded (e.g. one holding a NaN) yields a
+// 500 with an error message instead of a 200 with an empty body.
 func writeJSON(w http.ResponseWriter, v interface{}) {
-	if err := json.NewEncoder(w).Encode(v); err != nil {
+	body, err := json.Marshal(v)
+	if err != nil {
 		log.Printf("Failed to encode JSON response: %v", err)
+		http.Error(w, "failed to encode response: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	if _, err := w.Write(append(body, '\n')); err != nil {
+		log.Printf("Failed to write JSON response: %v", err)
 	}
 }
 

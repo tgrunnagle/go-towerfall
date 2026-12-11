@@ -4,3 +4,6 @@
 # Scripts for the aws:* tasks: the node runs user-data.sh with bash, and Task's
 # shell sources the rest, so they keep LF line endings on every platform.
 k8s/aws/*.sh text eol=lf
+
+# gofmt requires LF line endings; keep Go sources LF even where core.autocrlf=true
+*.go text eol=lf

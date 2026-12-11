@@ -30,9 +30,23 @@ jobs:
           enable-cache: true
 
       - uses: arduino/setup-task@v2
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Start game server
         run: docker compose up --build -d game-server
+
+      # Fails on a fixable High or Critical vulnerability in the image that
+      # backend/.grype.yaml does not list as accepted.
+      - name: Scan game-server image
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: go-towerfall/game-server:ci
+          config: backend/.grype.yaml
+          severity-cutoff: high
+          only-fixed: true
+          fail-build: true
+          output-format: table
 
       - name: Wait for game server to be healthy
         run: |

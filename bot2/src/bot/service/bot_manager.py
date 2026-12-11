@@ -1,22 +1,32 @@
 """Bot manager for coordinating bot lifecycle in the Bot Service.
 
 This module provides the BotManager class that serves as the central coordinator
-for bot lifecycle management. It tracks active bot instances, loads trained neural
-network models from the ModelRegistry, and handles spawning/destroying bot connections.
+for bot lifecycle management. It tracks active bot instances, loads trained
+Stable-Baselines3 models from the ModelRegistry, and handles spawning/destroying
+bot connections.
 """
 
 import asyncio
 import logging
 import uuid
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
-from bot.agent.network import ActorCriticNetwork
 from bot.bots.neural_net_bot import NeuralNetBotConfig, NeuralNetBotRunner
 from bot.bots.rule_based_bot import RuleBasedBotConfig, RuleBasedBotRunner
+from bot.controls import CONTROL_DIMS
+from bot.observation.egocentric import EgocentricObservationConfig
 from bot.service.websocket_bot import WebSocketBotClient, WebSocketBotClientConfig
-from bot.training.registry import ModelMetadata, ModelNotFoundError, ModelRegistry
+from bot.training.registry import (
+    ModelFormat,
+    ModelMetadata,
+    ModelNotFoundError,
+    ModelRegistry,
+)
+
+if TYPE_CHECKING:
+    from stable_baselines3 import PPO
 
 
 class BotConfig(BaseModel):
@@ -171,6 +181,7 @@ class BotManager:
         self._http_url = http_url
         self._ws_url = ws_url
         self._device = default_device
+        self._observation_config = EgocentricObservationConfig()
         self._bots: dict[str, _BotEntry] = {}
         self._tasks: set[asyncio.Task] = set()
         self._logger = logging.getLogger(__name__)
@@ -356,49 +367,79 @@ class BotManager:
             )
         else:  # neural_network
             # Load model from registry
-            network, metadata = self._load_model(config)
+            model, metadata = self._load_model(config)
             model_id = metadata.model_id
 
             # Create neural network bot runner
             runner = NeuralNetBotRunner(
-                network=network,
+                model=model,
                 client=None,
-                config=NeuralNetBotConfig(device=self._device),
+                config=NeuralNetBotConfig(observation_config=self._observation_config),
             )
 
         return WebSocketBotClient(runner=runner, config=ws_config), model_id
 
-    def _load_model(
-        self, config: BotConfig
-    ) -> tuple[ActorCriticNetwork, ModelMetadata]:
-        """Load a neural network model from the registry.
+    def _load_model(self, config: BotConfig) -> tuple["PPO", ModelMetadata]:
+        """Load an SB3 model trained on controls from the registry.
+
+        The entry's metadata is checked before any weights are read.
 
         Args:
             config: Bot configuration with model_id or generation
 
         Returns:
-            Tuple of (ActorCriticNetwork, ModelMetadata)
+            Tuple of (PPO, ModelMetadata)
 
         Raises:
             ModelNotFoundError: If model not found
-            ValueError: If no registry or invalid config
+            ValueError: If no registry, invalid config, a native model, or a
+                model whose shapes differ from the observation and controls
         """
         if self._registry is None:
             raise ValueError("Neural network bot requires a ModelRegistry")
 
         if config.model_id:
-            return self._registry.get_model(config.model_id, device=self._device)
+            model_id = config.model_id
+            metadata = self._registry.get_metadata(model_id)
         elif config.generation is not None:
-            result = self._registry.get_model_by_generation(
-                config.generation, device=self._device
+            model_id = ModelRegistry.MODEL_ID_FORMAT.format(
+                generation=config.generation
             )
-            if result is None:
+            try:
+                metadata = self._registry.get_metadata(model_id)
+            except ModelNotFoundError:
                 raise ModelNotFoundError(
                     f"No model found for generation {config.generation}"
-                )
-            return result
+                ) from None
         else:
             raise ValueError("Neural network bot requires model_id or generation")
+
+        self._check_controls_model(metadata)
+        return self._registry.get_sb3_model(model_id, device=self._device)
+
+    def _check_controls_model(self, metadata: ModelMetadata) -> None:
+        """Refuse a model that cannot play through the controls.
+
+        Raises:
+            ValueError: If the model is not an SB3 model, or its observation
+                size or action dims differ from the builder's and mapping's
+        """
+        if metadata.format != ModelFormat.SB3:
+            raise ValueError(
+                f"Model '{metadata.model_id}' has format '{metadata.format}', "
+                "which predates the controls format; neural network bots need "
+                f"a '{ModelFormat.SB3}' model trained on controls"
+            )
+        expected_size = self._observation_config.total_size
+        expected_dims = list(CONTROL_DIMS)
+        actual_size = metadata.architecture.observation_size
+        actual_dims = metadata.architecture.action_dims
+        if actual_size != expected_size or actual_dims != expected_dims:
+            raise ValueError(
+                f"Model '{metadata.model_id}' does not match the controls format: "
+                f"observation size {actual_size} (expected {expected_size}), "
+                f"action dims {actual_dims} (expected {expected_dims})"
+            )
 
     async def _connect_bot(
         self,

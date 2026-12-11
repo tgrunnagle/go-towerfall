@@ -172,8 +172,19 @@ func checkCircleCircleCollision(c1 *Circle, c2 *Circle) (bool, []*Point) {
 	if d > r1+r2 {
 		return false, nil
 	}
+	// One circle lies inside the other (or they share a center): the boundaries
+	// do not cross, and the intersection formula below would divide by zero or
+	// take the square root of a negative number, giving NaN points. Report the
+	// smaller circle's center, which lies inside both.
+	if d <= math.Abs(r1-r2) {
+		if r1 <= r2 {
+			return true, []*Point{{X: x1, Y: y1}}
+		}
+		return true, []*Point{{X: x2, Y: y2}}
+	}
 	l := (sq(r1) - sq(r2) + sq(d)) / (2 * d)
-	h := math.Sqrt(sq(r1) - sq(l))
+	// clamp: rounding can push sq(r1)-sq(l) slightly below zero for tangent circles
+	h := math.Sqrt(math.Max(0, sq(r1)-sq(l)))
 
 	xIntersect1 := l/d*(x2-x1) + h/d*(y2-y1) + x1
 	yIntersect1 := l/d*(y2-y1) - h/d*(x2-x1) + y1

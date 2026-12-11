@@ -62,6 +62,10 @@ tasks:
         # Record the deployment before starting it, so a failed start can still be torn down.
         echo "DEPLOY_PROJECT={{.PROJECT}}" > "{{.COMPOSE_STATE_FILE}}"
 
+        # Tag the game-server image with this deployment's name (docker-compose.yaml
+        # defaults to :ci), so another checkout's build never retags it.
+        export GAME_SERVER_IMAGE_TAG={{.PROJECT}}
+
         # Port 0 lets Docker pick a free host port. Docker picks again on every
         # restart, so once a port is known the container is recreated with it pinned.
         be_req={{.BACKEND_PORT | default (eq .FIXED "true" | ternary "4000" "0")}}
@@ -198,9 +202,17 @@ tasks:
 
   bot2:test:unit:
     dir: bot2
-    desc: Run bot2 unit tests only (no server required)
+    desc: Run bot2 unit tests only (excluding slow tests, no server required)
     cmds:
-      - uv run pytest tests/unit/ -v
+      - uv run pytest tests/unit/ -v -m "not slow"
+    deps:
+      - bot2:install
+
+  bot2:test:unit:slow:
+    dir: bot2
+    desc: Run only the slow bot2 unit tests (SB3 learning tests, not run in CI)
+    cmds:
+      - uv run pytest tests/unit/ -v -m "slow"
     deps:
       - bot2:install
 
@@ -235,6 +247,25 @@ tasks:
       - uv run pytest tests/ -v
     deps:
       - bot2:install
+
+  bot2:audit:
+    dir: bot2
+    desc: Audit bot2's locked dependencies for known vulnerabilities with pip-audit
+    cmds:
+      - |
+        set -e
+        # A temp file in bot2/ (gitignored) rather than mktemp, whose /tmp path the
+        # native uv on Windows cannot open.
+        req=".pip-audit-requirements.$$.txt"
+        trap 'rm -f "$req"' EXIT
+        uv export --frozen --no-hashes --no-emit-project --quiet -o "$req"
+        # Accepted advisories, one `--ignore-vuln <ID>` per line, each with a comment
+        # giving the reason it is accepted.
+        ignores=(
+        )
+        # torch resolves from the pytorch-cuda index with a +cu128 local version, which
+        # pip-audit cannot look up on PyPI: it is reported as skipped, not audited.
+        uvx pip-audit@2.10.1 --disable-pip --no-deps -r "$req" "${ignores[@]}"
 
   bot2:check:
     dir: bot2
@@ -316,6 +347,12 @@ tasks:
     desc: Tidy backend Go modules
     cmds:
       - go mod tidy
+
+  be:vuln:
+    dir: backend
+    desc: Check backend modules and the Go standard library for known vulnerabilities in code the backend calls (govulncheck)
+    cmds:
+      - go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
   be:check:
     dir: backend

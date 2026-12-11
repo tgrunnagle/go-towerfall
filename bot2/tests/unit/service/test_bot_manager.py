@@ -19,10 +19,20 @@ Tests cover:
 
 import asyncio
 from datetime import datetime
+from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import gymnasium as gym
+import numpy as np
 import pytest
+from gymnasium import spaces
+from stable_baselines3 import PPO
 
+from bot.agent.network import ActorCriticNetwork
+from bot.bots.neural_net_bot import NeuralNetBotRunner
+from bot.controls import CONTROL_DIMS
+from bot.observation.egocentric import EgocentricObservationConfig
 from bot.service.bot_manager import (
     BotConfig,
     BotInfo,
@@ -31,36 +41,34 @@ from bot.service.bot_manager import (
     SpawnBotResponse,
 )
 from bot.training.registry import (
+    ModelFormat,
     ModelMetadata,
     ModelNotFoundError,
+    ModelRegistry,
     NetworkArchitecture,
     TrainingMetrics,
 )
 
+CONTROLS_OBSERVATION_SIZE = EgocentricObservationConfig().total_size
 
-class MockActorCriticNetwork:
-    """Mock ActorCriticNetwork for testing."""
 
-    def to(self, device):
-        return self
-
-    def eval(self):
-        return self
+class MockSb3Model:
+    """Stand-in for a loaded SB3 PPO model."""
 
 
 class MockModelRegistry:
     """Mock ModelRegistry for testing."""
 
     def __init__(self) -> None:
-        self.get_model = MagicMock()
-        self.get_model_by_generation = MagicMock()
+        self.get_metadata = MagicMock()
+        self.get_sb3_model = MagicMock()
         self.list_models = MagicMock(return_value=[])
 
     def setup_model(
         self, model_id: str, generation: int = 0
-    ) -> tuple[MockActorCriticNetwork, ModelMetadata]:
-        """Setup a mock model with metadata."""
-        network = MockActorCriticNetwork()
+    ) -> tuple[MockSb3Model, ModelMetadata]:
+        """Setup a mock SB3 controls model with metadata."""
+        model = MockSb3Model()
         metadata = ModelMetadata(
             model_id=model_id,
             generation=generation,
@@ -77,12 +85,16 @@ class MockModelRegistry:
                 kills_deaths_ratio=1.0,
             ),
             architecture=NetworkArchitecture(
-                observation_size=128,
-                action_size=32,
+                observation_size=CONTROLS_OBSERVATION_SIZE,
+                action_size=sum(CONTROL_DIMS),
+                action_dims=list(CONTROL_DIMS),
             ),
-            checkpoint_path="test.pth",
+            checkpoint_path="models/test/model.zip",
+            format=ModelFormat.SB3,
         )
-        return network, metadata
+        self.get_metadata.return_value = metadata
+        self.get_sb3_model.return_value = (model, metadata)
+        return model, metadata
 
 
 class TestBotManagerInit:
@@ -188,8 +200,7 @@ class TestBotManagerSpawnBot:
         mock_runner_class.return_value = mock_runner
 
         registry = MockModelRegistry()
-        network, metadata = registry.setup_model("ppo_gen_005", generation=5)
-        registry.get_model.return_value = (network, metadata)
+        model, _ = registry.setup_model("ppo_gen_005", generation=5)
 
         manager = BotManager(
             registry=registry,  # type: ignore[arg-type]
@@ -214,13 +225,13 @@ class TestBotManagerSpawnBot:
         assert response.error is None
         assert len(manager._bots) == 1
 
-        # Verify model was loaded
-        registry.get_model.assert_called_once_with("ppo_gen_005", device="cpu")
+        # Verify the SB3 model was loaded
+        registry.get_sb3_model.assert_called_once_with("ppo_gen_005", device="cpu")
 
-        # Verify runner was created with network
+        # Verify runner was created with the model
         mock_runner_class.assert_called_once()
         call_kwargs = mock_runner_class.call_args.kwargs
-        assert call_kwargs["network"] is network
+        assert call_kwargs["model"] is model
 
     @pytest.mark.asyncio
     @patch("bot.service.bot_manager.WebSocketBotClient")
@@ -237,8 +248,7 @@ class TestBotManagerSpawnBot:
         mock_runner_class.return_value = mock_runner
 
         registry = MockModelRegistry()
-        network, metadata = registry.setup_model("ppo_gen_003", generation=3)
-        registry.get_model_by_generation.return_value = (network, metadata)
+        registry.setup_model("ppo_gen_003", generation=3)
 
         manager = BotManager(
             registry=registry,  # type: ignore[arg-type]
@@ -261,8 +271,9 @@ class TestBotManagerSpawnBot:
         assert response.bot_id is not None
         assert response.error is None
 
-        # Verify model was loaded by generation
-        registry.get_model_by_generation.assert_called_once_with(3, device="cpu")
+        # Verify the generation's model was loaded
+        registry.get_metadata.assert_called_once_with("ppo_gen_003")
+        registry.get_sb3_model.assert_called_once_with("ppo_gen_003", device="cpu")
 
     @pytest.mark.asyncio
     @patch("bot.service.bot_manager.WebSocketBotClient")
@@ -279,8 +290,7 @@ class TestBotManagerSpawnBot:
         mock_runner_class.return_value = mock_runner
 
         registry = MockModelRegistry()
-        network, metadata = registry.setup_model("ppo_gen_005", generation=5)
-        registry.get_model.return_value = (network, metadata)
+        registry.setup_model("ppo_gen_005", generation=5)
 
         manager = BotManager(
             registry=registry,  # type: ignore[arg-type]
@@ -305,9 +315,8 @@ class TestBotManagerSpawnBot:
         assert response.bot_id is not None
 
         # Verify model was loaded by model_id (not generation)
-        registry.get_model.assert_called_once_with("ppo_gen_005", device="cpu")
-        # get_model_by_generation should NOT have been called
-        registry.get_model_by_generation.assert_not_called()
+        registry.get_metadata.assert_called_once_with("ppo_gen_005")
+        registry.get_sb3_model.assert_called_once_with("ppo_gen_005", device="cpu")
 
     @pytest.mark.asyncio
     async def test_spawn_neural_network_bot_no_registry(self) -> None:
@@ -338,7 +347,9 @@ class TestBotManagerSpawnBot:
     async def test_spawn_neural_network_bot_invalid_model_id(self) -> None:
         """spawn_bot() with invalid model_id returns error."""
         registry = MockModelRegistry()
-        registry.get_model.side_effect = ModelNotFoundError("Model 'invalid' not found")
+        registry.get_metadata.side_effect = ModelNotFoundError(
+            "Model 'invalid' not found"
+        )
 
         manager = BotManager(
             registry=registry,  # type: ignore[arg-type]
@@ -366,7 +377,9 @@ class TestBotManagerSpawnBot:
     async def test_spawn_neural_network_bot_invalid_generation(self) -> None:
         """spawn_bot() with invalid generation returns error."""
         registry = MockModelRegistry()
-        registry.get_model_by_generation.return_value = None
+        registry.get_metadata.side_effect = ModelNotFoundError(
+            "Model 'ppo_gen_999' not found"
+        )
 
         manager = BotManager(
             registry=registry,  # type: ignore[arg-type]
@@ -580,8 +593,7 @@ class TestBotManagerGetBot:
         mock_runner_class.return_value = MagicMock()
 
         registry = MockModelRegistry()
-        network, metadata = registry.setup_model("ppo_gen_002", generation=2)
-        registry.get_model.return_value = (network, metadata)
+        registry.setup_model("ppo_gen_002", generation=2)
 
         manager = BotManager(
             registry=registry,  # type: ignore[arg-type]
@@ -1060,3 +1072,165 @@ class TestPydanticModels:
         assert data["player_name"] == "NeuralBot"
         assert data["room_code"] == "XYZ789"
         assert data["is_connected"] is True
+
+
+class _SpacesEnv(gym.Env[np.ndarray, np.ndarray]):
+    """An env with given spaces, used only to build a PPO."""
+
+    def __init__(self, observation_size: int, action_dims: list[int]) -> None:
+        super().__init__()
+        self.observation_space = spaces.Box(
+            low=-1.0, high=1.0, shape=(observation_size,), dtype=np.float32
+        )
+        self.action_space = spaces.MultiDiscrete(action_dims)
+        self._size = observation_size
+
+    def reset(
+        self, *, seed: int | None = None, options: dict[str, Any] | None = None
+    ) -> tuple[np.ndarray, dict[str, Any]]:
+        super().reset(seed=seed)
+        return np.zeros(self._size, dtype=np.float32), {}
+
+    def step(
+        self, action: np.ndarray
+    ) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
+        return np.zeros(self._size, dtype=np.float32), 0.0, True, False, {}
+
+
+_METRICS = TrainingMetrics(
+    total_episodes=1,
+    total_timesteps=1,
+    average_reward=0.0,
+    average_episode_length=1.0,
+    win_rate=0.0,
+    average_kills=0.0,
+    average_deaths=0.0,
+    kills_deaths_ratio=0.0,
+)
+
+
+def _register_sb3(
+    registry: ModelRegistry,
+    generation: int,
+    observation_size: int,
+    action_dims: list[int],
+) -> str:
+    model = PPO(
+        "MlpPolicy", _SpacesEnv(observation_size, action_dims), seed=0, device="cpu"
+    )
+    return registry.register_sb3_model(
+        model=model,
+        generation=generation,
+        opponent_model_id=None,
+        training_metrics=_METRICS,
+        hyperparameters={},
+        training_duration_seconds=1.0,
+    )
+
+
+def _spawn_request(model_id: str | None = None, generation: int | None = None):
+    return SpawnBotRequest(
+        room_code="ABC123",
+        bot_config=BotConfig(
+            bot_type="neural_network", model_id=model_id, generation=generation
+        ),
+    )
+
+
+class TestBotManager:
+    """Spawning neural network bots from a temp registry."""
+
+    @pytest.fixture
+    def registry(self, tmp_path: Path) -> ModelRegistry:
+        return ModelRegistry(tmp_path / "registry")
+
+    @pytest.fixture
+    def manager(self, registry: ModelRegistry) -> BotManager:
+        return BotManager(
+            registry=registry,
+            http_url="http://localhost:4000",
+            ws_url="ws://localhost:4000/ws",
+        )
+
+    async def test_native_model_rejected(
+        self, registry: ModelRegistry, manager: BotManager
+    ) -> None:
+        """AC3.2: a native model is refused, naming the model and its format."""
+        model_id = registry.register_model(
+            model=ActorCriticNetwork(
+                observation_size=8, action_size=4, hidden_size=16, actor_hidden=8
+            ),
+            generation=0,
+            opponent_model_id=None,
+            training_metrics=_METRICS,
+            hyperparameters={},
+            training_duration_seconds=1.0,
+        )
+
+        for request in (
+            _spawn_request(model_id=model_id),
+            _spawn_request(generation=0),
+        ):
+            response = await manager.spawn_bot(request)
+
+            assert response.success is False
+            assert response.bot_id is None
+            assert response.error is not None
+            assert model_id in response.error
+            assert "'native'" in response.error
+            assert "predates the controls format" in response.error
+            assert manager.list_bots() == []
+
+    async def test_shape_mismatch_rejected(
+        self, registry: ModelRegistry, manager: BotManager
+    ) -> None:
+        """AC3.3: a wrong observation size is refused with both sizes."""
+        wrong_size = CONTROLS_OBSERVATION_SIZE + 5
+        model_id = _register_sb3(registry, 0, wrong_size, list(CONTROL_DIMS))
+
+        response = await manager.spawn_bot(_spawn_request(model_id=model_id))
+
+        assert response.success is False
+        assert response.error is not None
+        assert model_id in response.error
+        assert f"observation size {wrong_size}" in response.error
+        assert f"(expected {CONTROLS_OBSERVATION_SIZE})" in response.error
+        assert manager.list_bots() == []
+
+    async def test_action_dims_mismatch_rejected(
+        self, registry: ModelRegistry, manager: BotManager
+    ) -> None:
+        model_id = _register_sb3(registry, 0, CONTROLS_OBSERVATION_SIZE, [3, 2, 16])
+
+        response = await manager.spawn_bot(_spawn_request(model_id=model_id))
+
+        assert response.success is False
+        assert response.error is not None
+        assert "action dims [3, 2, 16]" in response.error
+        assert f"(expected {list(CONTROL_DIMS)})" in response.error
+        assert manager.list_bots() == []
+
+    @patch("bot.service.bot_manager.WebSocketBotClient")
+    async def test_controls_model_spawns(
+        self,
+        mock_client_class: MagicMock,
+        registry: ModelRegistry,
+        manager: BotManager,
+    ) -> None:
+        """An SB3 model with the controls' shapes is loaded into the runner."""
+        mock_client_class.return_value = AsyncMock()
+        model_id = _register_sb3(
+            registry, 0, CONTROLS_OBSERVATION_SIZE, list(CONTROL_DIMS)
+        )
+
+        response = await manager.spawn_bot(_spawn_request(generation=0))
+
+        assert response.success is True
+        assert response.bot_id is not None
+        info = manager.get_bot(response.bot_id)
+        assert info is not None
+        assert info.model_id == model_id
+        runner = mock_client_class.call_args.kwargs["runner"]
+        assert isinstance(runner, NeuralNetBotRunner)
+        assert isinstance(runner.model, PPO)
+        await manager.shutdown()

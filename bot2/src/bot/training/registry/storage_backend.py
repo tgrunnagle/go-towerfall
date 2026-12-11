@@ -75,7 +75,7 @@ class StorageBackend:
             │   ├── model.pt     # PyTorch model checkpoint
             │   └── metadata.json
             ├── ppo_gen_001/
-            │   ├── model.pt
+            │   ├── model.zip    # Stable-Baselines3 archive (format: sb3)
             │   └── metadata.json
             └── ...
     """
@@ -83,6 +83,7 @@ class StorageBackend:
     INDEX_FILENAME = "index.json"
     MODELS_DIR = "models"
     MODEL_FILENAME = "model.pt"
+    SB3_MODEL_FILENAME = "model.zip"
     METADATA_FILENAME = "metadata.json"
     LOCK_TIMEOUT = 10.0  # seconds
 
@@ -158,6 +159,17 @@ class StorageBackend:
         """
         return self.get_model_dir(model_id) / self.MODEL_FILENAME
 
+    def get_sb3_checkpoint_path(self, model_id: str) -> Path:
+        """Get the Stable-Baselines3 archive path for a model.
+
+        Args:
+            model_id: Unique model identifier
+
+        Returns:
+            Path to the model's `PPO.save` archive
+        """
+        return self.get_model_dir(model_id) / self.SB3_MODEL_FILENAME
+
     def get_metadata_path(self, model_id: str) -> Path:
         """Get the metadata file path for a model.
 
@@ -172,13 +184,19 @@ class StorageBackend:
     def model_exists(self, model_id: str) -> bool:
         """Check if a model exists in the registry.
 
+        A model exists when its directory holds a checkpoint in either
+        format, so native and SB3 models share one ID space.
+
         Args:
             model_id: Unique model identifier
 
         Returns:
             True if model exists, False otherwise
         """
-        return self.get_checkpoint_path(model_id).exists()
+        return (
+            self.get_checkpoint_path(model_id).exists()
+            or self.get_sb3_checkpoint_path(model_id).exists()
+        )
 
     def save_metadata(self, metadata: ModelMetadata) -> None:
         """Save model metadata and update the index.

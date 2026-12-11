@@ -7,6 +7,8 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
+from bot.training.registry.model_metadata import ModelFormat
+
 console = Console()
 
 
@@ -55,6 +57,7 @@ def create_model_table(models: list[Any]) -> Table:
 
     table.add_column("Model ID", style="cyan", no_wrap=True)
     table.add_column("Gen", justify="right", style="magenta")
+    table.add_column("Format", no_wrap=True, min_width=6)
     table.add_column("K/D Ratio", justify="right", style="green")
     table.add_column("Avg Reward", justify="right")
     table.add_column("Timesteps", justify="right")
@@ -66,6 +69,7 @@ def create_model_table(models: list[Any]) -> Table:
         table.add_row(
             model.model_id,
             str(model.generation),
+            str(model.format),
             f"{metrics.kills_deaths_ratio:.2f}",
             f"{metrics.average_reward:.2f}",
             f"{metrics.total_timesteps:,}",
@@ -90,6 +94,7 @@ def create_model_detail_panel(model: Any) -> Panel:
 
     content = f"""[bold]Model ID:[/bold] {model.model_id}
 [bold]Generation:[/bold] {model.generation}
+[bold]Format:[/bold] {model.format}
 [bold]Created:[/bold] {format_timestamp(model.created_at)}
 [bold]Training Duration:[/bold] {format_duration(model.training_duration_seconds)}
 [bold]Opponent:[/bold] {model.opponent_model_id or "Rule-based bot"}
@@ -108,7 +113,12 @@ def create_model_detail_panel(model: Any) -> Panel:
 
 [bold cyan]Architecture[/bold cyan]
   Observation Size: {arch.observation_size}
-  Action Size: {arch.action_size}
+  Action Size: {arch.action_size}"""
+
+    if arch.action_dims is not None:
+        content += f"\n  Action Dims: {arch.action_dims}"
+    if model.format == ModelFormat.NATIVE:
+        content += f"""
   Hidden Size: {arch.hidden_size}
   Actor Hidden: {arch.actor_hidden}
   Critic Hidden: {arch.critic_hidden}"""

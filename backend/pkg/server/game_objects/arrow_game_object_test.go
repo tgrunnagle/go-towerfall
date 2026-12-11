@@ -19,6 +19,7 @@ func TestArrowGetState_NoDirection_EncodesWithoutNaN(t *testing.T) {
 	}{
 		{name: "shot with no power", toX: 600, toY: 200, powerRatio: 0},
 		{name: "aimed at the shooter's own position", toX: 400, toY: 200, powerRatio: 1},
+		{name: "negative power from a clock stepped backward", toX: 600, toY: 200, powerRatio: -0.002},
 	}
 
 	for _, tt := range tests {
@@ -41,6 +42,9 @@ func TestArrowGetState_NoDirection_EncodesWithoutNaN(t *testing.T) {
 			}
 			if _, err := json.Marshal(state); err != nil {
 				t.Errorf("arrow state does not encode as JSON: %v", err)
+			}
+			if center := arrow.GetBoundingShape().GetCenter(); math.IsNaN(center.X) || math.IsNaN(center.Y) {
+				t.Errorf("arrow at rest has a NaN bounding shape center %+v", *center)
 			}
 		})
 	}
