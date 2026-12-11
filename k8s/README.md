@@ -2,6 +2,8 @@
 
 This directory contains Kubernetes manifests for deploying the go-towerfall application (frontend, backend, and bot2) to a Kubernetes cluster with Cloudflare Tunnel for internet exposure.
 
+The production cluster on AWS (k3s on EC2, reached through SSM, with the `aws:*` tasks) is described in [AWS.md](AWS.md). Its account-specific settings go in the same gitignored `k8s/.env`; see the AWS section of `.env.example`.
+
 ## Prerequisites
 
 ### Required Tools
@@ -443,3 +445,4 @@ Leave `TRAINING_STEP_API_ENABLED` unset on the backend Deployment. It enables st
 | Per-checkout clusters by default | Parallel worktrees and coding agents don't collide on cluster names, image tags, kubectl context, or the tunnel |
 | .env.example + .env pattern | Provides documentation while keeping secrets out of git |
 | kind for local dev | Lightweight, Docker-based Kubernetes for fast iteration |
+| Prod: k3s on one EC2 instance ([AWS.md](AWS.md)) | Lowest running cost that still serves HTTPS (no EKS control-plane fee; see the cost section of AWS.md). Traefik with Let's Encrypt is the only entry point, on one hostname with the frontend proxying `/api/` and `/ws`; the Kubernetes API is reached only through SSM |

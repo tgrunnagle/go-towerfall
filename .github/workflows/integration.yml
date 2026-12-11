@@ -23,13 +23,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: astral-sh/setup-uv@v4
+      # setup-uv publishes no floating major tag past v7, so it is pinned to a
+      # full version. The cache is keyed on the lockfile and pruned before saving.
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
+          cache-dependency-glob: bot2/uv.lock
+          prune-cache: true
 
-      - uses: arduino/setup-task@v2
+      - uses: arduino/setup-task@v3.0.0
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -65,6 +69,9 @@ jobs:
 
       - name: Run bot2 integration tests (not slow)
         run: task bot2:test:integration:fast
+        env:
+          # Fail, rather than skip, the tests if the server is unreachable
+          TOWERFALL_REQUIRE_SERVER: "1"
 
       - name: Cleanup
         if: always()

@@ -73,4 +73,5 @@ dev = [
     "ruff>=0.1.0",
     "ty>=0.0.4",
     "hatchling>=1.28.0",
+    "pytest-cov>=7.1.0",
 ]

@@ -1,0 +1,70 @@
+name: Nightly
+
+# Runs the slow bot2 integration tests, which no PR runs, daily and on demand.
+# Scheduled workflows stop after 60 days without repository activity; re-enable
+# this one from the Actions tab if that happens.
+on:
+  schedule:
+    - cron: "41 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  bot2-slow-integration:
+    runs-on: ubuntu-latest
+    # The slow tests took about 2.5 minutes in a Linux container, plus the
+    # install and server build. The cap leaves room for a slower runner; the
+    # 20-minute cap on PR jobs does not apply to this scheduled run.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      # setup-uv publishes no floating major tag past v7, so it is pinned to a
+      # full version. The cache is keyed on the lockfile and pruned before saving.
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: bot2/uv.lock
+          prune-cache: true
+
+      - uses: arduino/setup-task@v3.0.0
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Start game server
+        run: docker compose up --build -d game-server
+
+      - name: Wait for game server to be healthy
+        run: |
+          deadline=$((SECONDS + 60))
+          until curl -fsS --max-time 5 http://localhost:4000/health; do
+            if (( SECONDS >= deadline )); then
+              echo "::error::Game server did not return a 2xx from /health within 60 seconds"
+              docker compose logs game-server
+              exit 1
+            fi
+            echo "Waiting for game server..."
+            sleep 2
+          done
+          echo
+          echo "Game server is ready"
+
+      - name: Run bot2 slow integration tests
+        run: task bot2:test:integration:slow
+        env:
+          # Fail, rather than skip, the tests if the server is unreachable
+          TOWERFALL_REQUIRE_SERVER: "1"
+
+      - name: Game server logs
+        if: failure()
+        run: docker compose logs game-server
+
+      - name: Cleanup
+        if: always()
+        run: docker compose down

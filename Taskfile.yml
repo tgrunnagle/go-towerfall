@@ -17,6 +17,12 @@ vars:
   # Usage: owner=$({{.COMPOSE_OWNER_CMD}}<project>)
   COMPOSE_OWNER_CMD: >-
     docker ps -a --last 1 --format '{{`{{.Label "com.docker.compose.project.working_dir"}}`}}' --filter label=com.docker.compose.project=
+  # Scripts behind the aws:* tasks, and the repository whose prod environment they manage.
+  AWS_SCRIPTS: '{{.ROOT_DIR | toSlash}}/k8s/aws'
+  AWS_GH_REPO: tgrunnagle/go-towerfall
+  # kubectl minor version aws:install-tools installs on Linux. Keep it at the minor of
+  # K3S_VERSION in k8s/aws/user-data.sh: kubectl supports one minor version of skew.
+  AWS_KUBECTL_MINOR: '1.33'
 
 tasks:
   #
@@ -152,6 +158,12 @@ tasks:
     cmds:
       - uv sync --dev
 
+  bot2:lock:check:
+    dir: bot2
+    desc: Check that bot2/uv.lock matches pyproject.toml (every other bot2 task runs uv sync, which would rewrite it)
+    cmds:
+      - uv lock --check
+
   bot2:lint:
     dir: bot2
     desc: Run bot2 linting with ruff
@@ -199,6 +211,16 @@ tasks:
     desc: Run bot2 unit tests only (excluding slow tests, no server required)
     cmds:
       - uv run pytest tests/unit/ -v -m "not slow"
+    deps:
+      - bot2:install
+
+  bot2:test:unit:cover:
+    dir: bot2
+    desc: Run bot2 unit tests (excluding slow) with coverage; writes a per-package table to bot2/coverage.md (no threshold)
+    cmds:
+      - uv run pytest tests/unit/ -v -m "not slow" --cov=bot --cov-report=term --cov-report=json:coverage.json
+      - uv run python scripts/coverage_table.py coverage.json > coverage.md
+      - cat coverage.md
     deps:
       - bot2:install
 
@@ -300,11 +322,33 @@ tasks:
     cmds:
       - go test ./... -v
 
+  be:test:cover:
+    dir: backend
+    desc: Run backend unit tests with coverage; writes a per-package table to backend/coverage.md (no threshold)
+    cmds:
+      - |
+        set -eo pipefail
+        go test ./... -v -coverprofile=coverage.out | tee coverage.txt
+        {
+          echo "### Backend coverage"
+          echo
+          echo "| Package | Coverage |"
+          echo "|---|---:|"
+          # go test prints one tab-separated summary line per package
+          awk -F'\t' '
+            $3 == "[no test files]" { print "| " $2 " | no test files |"; next }
+            $2 != "" && $NF ~ /^coverage: / {
+              c = $NF; sub(/^coverage: /, "", c); sub(/ of statements.*/, "", c)
+              print "| " $2 " | " c " |"
+            }' coverage.txt
+        } > coverage.md
+        cat coverage.md
+
   be:test:race:
     dir: backend
-    desc: Run backend server unit tests with the race detector (requires cgo and a C compiler)
+    desc: Run all backend unit tests with the race detector (requires cgo and a C compiler)
     cmds:
-      - go test -race ./pkg/server/...
+      - go test -race ./...
 
   be:test:short:
     dir: backend
@@ -329,6 +373,12 @@ tasks:
     desc: Check backend Go code formatting (no fix)
     cmds:
       - test -z "$(gofmt -l .)"
+
+  be:tidy:check:
+    dir: backend
+    desc: Check that backend go.mod and go.sum are tidy (no fix)
+    cmds:
+      - go mod tidy -diff
 
   be:vet:
     dir: backend
@@ -360,6 +410,36 @@ tasks:
     desc: Run backend application
     cmds:
       - go run main.go
+
+  #
+  # frontend tasks
+  #
+  fe:build:
+    dir: frontend
+    desc: Install frontend dependencies (npm ci), syntax-check the game client in public/, and build as CI does (lint warnings fail)
+    cmds:
+      - npm ci
+      - |
+        set -e
+        # The game client in public/ is copied into the build without being parsed.
+        # Its files are ES modules; config.js is a plain script and parses as one too.
+        for f in $(find public -name '*.js'); do
+          node --input-type=module --check < "$f" || { echo "Syntax error in $f"; exit 1; }
+        done
+      - CI=true npm run build
+
+  fe:image:
+    desc: Build the frontend Docker image without keeping it (checks that frontend/Dockerfile builds)
+    cmds:
+      - docker buildx build --output type=cacheonly ./frontend
+
+  #
+  # CI configuration tasks
+  #
+  workflows:lint:
+    desc: Lint the GitHub Actions workflows with actionlint
+    cmds:
+      - go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 
   #
   # kubernetes (kind) tasks
@@ -453,6 +533,21 @@ tasks:
           if [ "$K8S_CLUSTER" = "{{.K8S_CLUSTER}}" ]; then rm -f "{{.K8S_STATE_FILE}}"; fi
         fi
 
+  k8s:validate:
+    dir: k8s
+    desc: Render the manifests in both tunnel modes (dummy tunnel values, nothing applied) and validate them with kubeconform -strict
+    cmds:
+      - |
+        set -e
+        for tunnel in false true; do
+          echo "Rendering with K8S_TUNNEL=$tunnel"
+          K8S_TUNNEL=$tunnel IMAGE_REGISTRY=towerfall IMAGE_TAG=validate \
+            CF_TUNNEL_ID=00000000-0000-0000-0000-000000000000 CF_ACCOUNT_TAG=dummy-account \
+            CF_TUNNEL_SECRET=ZHVtbXk= API_DOMAIN=api.example.com FRONTEND_DOMAIN=game.example.com \
+            bash install.sh
+          go run github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0 -strict -summary generated
+        done
+
   k8s:deploy:
     dir: k8s
     desc: Generate manifests and deploy to this checkout's kind cluster (TUNNEL=true needs k8s/.env)
@@ -508,3 +603,247 @@ tasks:
     vars: *k8s_vars
     cmds:
       - kubectl --context {{.K8S_CONTEXT}} get pods,svc,deployments,configmaps -n towerfall
+
+  #
+  # AWS prod cluster tasks (see k8s/AWS.md)
+  #
+  # The prod stack is one fixed, shared stack: the deliberate exception to the
+  # per-checkout naming above. It is every AWS resource tagged towerfall:stack=prod,
+  # found by that tag rather than a local state file, so any checkout can inspect
+  # or destroy it. These tasks cost money or destroy things; agents run them only
+  # when the user asks. They never touch ~/.kube/config.
+  #
+  # Account-specific settings (PROD_HOST, AWS_PROFILE, AWS_REGION, BUDGET_EMAIL,
+  # BUDGET_USD) come from k8s/.env, which is gitignored: copy k8s/.env.example.
+  # The environment, and variables given on the command line, override it.
+  #
+  aws:install-tools:
+    desc: >-
+      Install what the aws:* tasks need and is missing: the AWS CLI v2, the Session Manager
+      plugin, the GitHub CLI (gh), and kubectl (winget on Windows, Homebrew on macOS, the
+      official packages and binaries on Linux, which uses sudo)
+    status:
+      - aws --version
+      - session-manager-plugin --version
+      - gh --version
+      - kubectl version --client
+    cmds:
+      - cmd: |
+          set -e
+          # A package winget already has (installed by an earlier run, PATH not yet
+          # refreshed in this shell) is not reinstalled: winget would exit non-zero.
+          winget_install() {
+            if winget list --id "$1" -e >/dev/null 2>&1; then
+              echo "$1 is installed but not on PATH in this shell; open a new terminal."
+              return 0
+            fi
+            winget install --id "$1" -e --silent --accept-package-agreements --accept-source-agreements
+          }
+          aws --version >/dev/null 2>&1 || winget_install Amazon.AWSCLI
+          session-manager-plugin --version >/dev/null 2>&1 || winget_install Amazon.SessionManagerPlugin
+          gh --version >/dev/null 2>&1 || winget_install GitHub.cli
+          kubectl version --client >/dev/null 2>&1 || winget_install Kubernetes.kubectl
+        platforms: [windows]
+      - cmd: |
+          set -e
+          aws --version >/dev/null 2>&1 || brew install awscli
+          session-manager-plugin --version >/dev/null 2>&1 || brew install --cask session-manager-plugin
+          gh --version >/dev/null 2>&1 || brew install gh
+          kubectl version --client >/dev/null 2>&1 || brew install kubernetes-cli
+        platforms: [darwin]
+      - cmd: |
+          set -e
+          tmp=$(mktemp -d)
+          trap 'rm -rf "$tmp"' EXIT
+          arch=$(uname -m)
+          if command -v dpkg >/dev/null 2>&1; then pkg=deb; else pkg=rpm; fi
+          if ! aws --version >/dev/null 2>&1; then
+            # Checked against the AWS CLI team's PGP key, k8s/aws/awscli-public-key.asc, copied from
+            # https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html.
+            # The key expires 2027-07-01; AWS publishes the extended key on that page.
+            if ! command -v gpg >/dev/null 2>&1; then
+              echo "gpg is needed to verify the AWS CLI download. Install gnupg, then run this again." >&2
+              exit 1
+            fi
+            curl -sSfL "https://awscli.amazonaws.com/awscli-exe-linux-$arch.zip" -o "$tmp/awscliv2.zip"
+            curl -sSfL "https://awscli.amazonaws.com/awscli-exe-linux-$arch.zip.sig" -o "$tmp/awscliv2.zip.sig"
+            mkdir -m 700 "$tmp/gnupg"
+            gpg --homedir "$tmp/gnupg" --batch --quiet --import "{{.AWS_SCRIPTS}}/awscli-public-key.asc"
+            gpg --homedir "$tmp/gnupg" --batch --verify "$tmp/awscliv2.zip.sig" "$tmp/awscliv2.zip"
+            unzip -q "$tmp/awscliv2.zip" -d "$tmp"
+            sudo "$tmp/aws/install" --update
+          fi
+          if ! session-manager-plugin --version >/dev/null 2>&1; then
+            # A pinned version, checked against these sha256 sums. To update, take the version
+            # from .../plugin/latest/VERSION and the sums of its four packages.
+            smp_version=1.2.896.0
+            case "$pkg-$arch" in
+              deb-x86_64) smp_path=ubuntu_64bit/session-manager-plugin.deb smp_sha256=53f51fcc67314a4bf85888a38a3967cd41f8d0f28a60a9469a63acf935ba713e ;;
+              deb-aarch64) smp_path=ubuntu_arm64/session-manager-plugin.deb smp_sha256=914eeca87b18b55356c58be197080f73742b3ca60d3823f0a45670dc9056aa9c ;;
+              rpm-x86_64) smp_path=linux_64bit/session-manager-plugin.rpm smp_sha256=89a4a07fcb92169bdd2f07c2531acd11b84857338172e7638964aaa08fd5f0e3 ;;
+              rpm-aarch64) smp_path=linux_arm64/session-manager-plugin.rpm smp_sha256=edb766755393202e1193f8d2578c356a5ce409182e618b302da4e9c253d05895 ;;
+              *) echo "No Session Manager plugin package for $arch; install it by hand." >&2; exit 1 ;;
+            esac
+            curl -sSfL "https://s3.amazonaws.com/session-manager-downloads/plugin/$smp_version/$smp_path" -o "$tmp/smp.$pkg"
+            echo "$smp_sha256  $tmp/smp.$pkg" | sha256sum --check --quiet
+            if [ "$pkg" = deb ]; then
+              sudo dpkg -i "$tmp/smp.deb"
+            else
+              # The package carries no signature, which newer rpm releases refuse by
+              # default; the sha256 check above stands in for it.
+              sudo rpm -U --replacepkgs --nosignature "$tmp/smp.rpm"
+            fi
+          fi
+          if ! gh --version >/dev/null 2>&1; then
+            # GitHub's package repository, as https://github.com/cli/cli/blob/trunk/docs/install_linux.md sets it up.
+            if [ "$pkg" = deb ]; then
+              sudo mkdir -p -m 755 /etc/apt/keyrings
+              curl -sSfL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o "$tmp/gh.gpg"
+              sudo install -m 644 "$tmp/gh.gpg" /etc/apt/keyrings/githubcli-archive-keyring.gpg
+              echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+                | sudo tee /etc/apt/sources.list.d/github-cli.list >/dev/null
+              sudo apt-get update -qq
+              sudo apt-get install -y -qq gh
+            else
+              sudo dnf install -y 'dnf-command(config-manager)'
+              sudo dnf config-manager --add-repo https://cli.github.com/packages/rpm/gh-cli.repo \
+                || sudo dnf config-manager addrepo --from-repofile=https://cli.github.com/packages/rpm/gh-cli.repo
+              # Not --repo gh-cli: gh needs git from the distribution's own repositories.
+              sudo dnf install -y gh
+            fi
+          fi
+          if ! kubectl version --client >/dev/null 2>&1; then
+            case "$arch" in aarch64) karch=arm64 ;; *) karch=amd64 ;; esac
+            version=$(curl -sSfL "https://dl.k8s.io/release/stable-{{.AWS_KUBECTL_MINOR}}.txt")
+            curl -sSfL "https://dl.k8s.io/release/$version/bin/linux/$karch/kubectl" -o "$tmp/kubectl"
+            curl -sSfL "https://dl.k8s.io/release/$version/bin/linux/$karch/kubectl.sha256" -o "$tmp/kubectl.sha256"
+            echo "$(cat "$tmp/kubectl.sha256")  $tmp/kubectl" | sha256sum --check --quiet
+            sudo install -m 755 "$tmp/kubectl" /usr/local/bin/kubectl
+          fi
+        platforms: [linux]
+      - cmd: |
+          echo "Installed. Open a new terminal if a tool is not found yet (PATH changes apply to new shells)."
+          if ! gh auth status >/dev/null 2>&1; then
+            echo "Then run 'gh auth login': the aws:* tasks manage the repository's prod environment with gh."
+          fi
+        silent: true
+
+  aws:cluster-setup:
+    desc: >-
+      Create or resume the AWS prod stack (k3s on EC2, reachable through SSM) and the
+      GitHub prod environment. Copy k8s/.env.example to k8s/.env first. Reads PROD_HOST
+      (required), INSTANCE_TYPE (default t4g.small), BUDGET_EMAIL, and BUDGET_USD
+      (default 25) from k8s/.env or the command line.
+    dotenv: &aws_dotenv ['k8s/.env']
+    # AWS_PROFILE and AWS_REGION given on the command line are Task variables, not
+    # environment variables; lib.sh exports them, so they override k8s/.env.
+    env: &aws_env
+      TASK_AWS_PROFILE: '{{.AWS_PROFILE}}'
+      TASK_AWS_REGION: '{{.AWS_REGION}}'
+    silent: true
+    cmds:
+      - |
+        {{if .PROD_HOST}}PROD_HOST={{shellQuote .PROD_HOST}}{{end}}
+        {{if .INSTANCE_TYPE}}INSTANCE_TYPE={{shellQuote .INSTANCE_TYPE}}{{end}}
+        {{if .BUDGET_EMAIL}}BUDGET_EMAIL={{shellQuote .BUDGET_EMAIL}}{{end}}
+        {{if .BUDGET_USD}}BUDGET_USD={{shellQuote .BUDGET_USD}}{{end}}
+        GH_REPO={{.AWS_GH_REPO}}
+        USER_DATA_FILE="{{.AWS_SCRIPTS}}/user-data.sh"
+        . "{{.AWS_SCRIPTS}}/lib.sh"
+        . "{{.AWS_SCRIPTS}}/setup.sh"
+
+  aws:cluster-destroy:
+    desc: >-
+      Delete the AWS prod stack and the GitHub prod environment. Needs CONFIRM=prod;
+      without it, lists what it would delete and fails.
+    vars:
+      CONFIRM: '{{.CONFIRM | default ""}}'
+    dotenv: *aws_dotenv
+    env: *aws_env
+    silent: true
+    cmds:
+      - |
+        CONFIRM={{shellQuote .CONFIRM}}
+        GH_REPO={{.AWS_GH_REPO}}
+        . "{{.AWS_SCRIPTS}}/lib.sh"
+        . "{{.AWS_SCRIPTS}}/destroy.sh"
+
+  aws:status:
+    desc: Show the AWS prod node's state, Elastic IP, and SSM ping status
+    dotenv: *aws_dotenv
+    env: *aws_env
+    silent: true
+    cmds:
+      - |
+        set -e
+        . "{{.AWS_SCRIPTS}}/lib.sh"
+        aws_init
+        node=$(node_instance)
+        if [ -z "$node" ]; then
+          echo "No prod node in $AWS_REGION."
+        else
+          state=$(aws_text ec2 describe-instances --instance-ids "$node" \
+            --query 'Reservations[0].Instances[0].State.Name')
+          ping=$(aws_text ssm describe-instance-information --filters "Key=InstanceIds,Values=$node" \
+            --query 'InstanceInformationList[0].PingStatus')
+          echo "Node:        $node ($state)"
+          echo "SSM ping:    ${ping:-not registered}"
+        fi
+        eip=$(aws_text ec2 describe-addresses --filters "$STACK_FILTER" --query 'Addresses[].PublicIp')
+        echo "Elastic IP:  ${eip:-none}"
+        echo "Region:      $AWS_REGION"
+
+  aws:connect:
+    desc: >-
+      Fetch the prod kubeconfig into .aws-kubeconfig and hold an SSM tunnel to the
+      Kubernetes API open on a free local port (Ctrl-C to close)
+    dotenv: *aws_dotenv
+    env: *aws_env
+    silent: true
+    cmds:
+      - |
+        KUBECONFIG_FILE="{{.ROOT_DIR | toSlash}}/.aws-kubeconfig"
+        . "{{.AWS_SCRIPTS}}/lib.sh"
+        . "{{.AWS_SCRIPTS}}/connect.sh"
+
+  aws:shell:
+    desc: Open an interactive SSM shell on the AWS prod node (uses your own AWS credentials)
+    dotenv: *aws_dotenv
+    env: *aws_env
+    interactive: true
+    silent: true
+    cmds:
+      - |
+        set -e
+        . "{{.AWS_SCRIPTS}}/lib.sh"
+        aws_init
+        require_node
+        aws ssm start-session --target "$NODE_ID"
+
+  aws:logs:
+    desc: Show the last TAIL (default 100) lines of the prod node's k3s journal and cloud-init log, via SSM
+    vars:
+      TAIL: '{{.TAIL | default "100"}}'
+    dotenv: *aws_dotenv
+    env: *aws_env
+    silent: true
+    cmds:
+      - |
+        set -e
+        . "{{.AWS_SCRIPTS}}/lib.sh"
+        aws_init
+        require_node
+        lines={{shellQuote .TAIL}}
+        case "$lines" in "" | *[!0-9]*) echo "TAIL must be a number." >&2; exit 1 ;; esac
+        command_id=$(aws_text ssm send-command --instance-ids "$NODE_ID" --document-name AWS-RunShellScript \
+          --comment "towerfall aws:logs" \
+          --parameters '{"commands":["echo \"== journalctl -u k3s (last '"$lines"' lines) ==\"","journalctl -u k3s -n '"$lines"' --no-pager","echo","echo \"== /var/log/cloud-init-output.log (last '"$lines"' lines) ==\"","tail -n '"$lines"' /var/log/cloud-init-output.log"]}' \
+          --query Command.CommandId)
+        aws ssm wait command-executed --command-id "$command_id" --instance-id "$NODE_ID" || true
+        aws_text ssm get-command-invocation --command-id "$command_id" --instance-id "$NODE_ID" \
+          --query StandardOutputContent
+        echo ""
+        err=$(aws_text ssm get-command-invocation --command-id "$command_id" --instance-id "$NODE_ID" \
+          --query StandardErrorContent)
+        if [ -n "$err" ]; then echo "stderr:"; echo "$err"; fi
+        echo "(SSM keeps at most 24,000 characters of output; lower TAIL if it is cut off.)"

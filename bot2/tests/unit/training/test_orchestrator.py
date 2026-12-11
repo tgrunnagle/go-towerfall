@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -437,6 +438,57 @@ class TestOrchestrator:
         orchestrator.register_callback(seen.append)
         orchestrator._invoke_callbacks({"type": "progress"})
         assert seen == [{"type": "progress"}]
+
+
+def _freeze_orchestrator_clocks(
+    monkeypatch: pytest.MonkeyPatch, wall: float, monotonic: float
+) -> None:
+    """Fix the orchestrator's clocks, with the wall clock behind the start.
+
+    Only the orchestrator module's `time` is replaced, so archive writes
+    elsewhere keep real timestamps.
+    """
+    monkeypatch.setattr(
+        "bot.training.orchestrator.time",
+        SimpleNamespace(time=lambda: wall, monotonic=lambda: monotonic),
+    )
+
+
+class TestMonotonicDurations:
+    """Durations come from the monotonic clock, not the wall clock."""
+
+    async def test_training_duration_ignores_wall_clock_steps(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A wall clock stepping back does not make the duration negative."""
+        async with TrainingOrchestrator(
+            make_config(tmp_path), fake_env_factory()
+        ) as orchestrator:
+            orchestrator._training_start_monotonic = 100.0
+
+            def no_evaluation() -> dict[str, Any]:
+                return {}
+
+            monkeypatch.setattr(orchestrator, "_run_evaluation", no_evaluation)
+            _freeze_orchestrator_clocks(monkeypatch, wall=1_000_000.0, monotonic=160.0)
+            metadata = await orchestrator._register_final_model()
+
+        assert metadata.training_duration_seconds == pytest.approx(60.0)
+
+    async def test_fps_ignores_wall_clock_steps(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        async with TrainingOrchestrator(
+            make_config(tmp_path), fake_env_factory()
+        ) as orchestrator:
+            events: list[dict[str, Any]] = []
+            orchestrator.register_callback(events.append)
+            orchestrator._training_start_monotonic = 100.0
+            orchestrator._start_timesteps = -1000  # as if 1,000 steps ran here
+            _freeze_orchestrator_clocks(monkeypatch, wall=1_000_000.0, monotonic=110.0)
+            orchestrator._log_progress()
+
+        assert events[0]["metrics"]["fps"] == pytest.approx(1000 / 10.0)
 
 
 class TestOrchestratorLogging:

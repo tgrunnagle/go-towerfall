@@ -184,7 +184,9 @@ class TrainingOrchestrator:
         self.current_generation = 0
         self.is_running = False
         self.logged_error: Exception | None = None
-        self._training_start_time: float = 0.0
+        # Durations use the monotonic clock, so a wall-clock step (e.g. a VM
+        # time sync) cannot make them negative.
+        self._training_start_monotonic: float = 0.0
         self._start_timesteps = 0
         self._last_checkpoint_step = 0
         self._last_log_step = 0
@@ -311,7 +313,7 @@ class TrainingOrchestrator:
             raise RuntimeError("Must call setup() before train()")
 
         self.is_running = True
-        self._training_start_time = time.time()
+        self._training_start_monotonic = time.monotonic()
         self._start_timesteps = self.total_timesteps
         remaining = self.config.total_timesteps - self.total_timesteps
         logger.info(
@@ -427,7 +429,7 @@ class TrainingOrchestrator:
         """Log training progress since the last log and notify callbacks."""
         rewards, lengths = self._episode_rewards, self._episode_lengths
         kills, deaths = self._episode_kills, self._episode_deaths
-        elapsed = time.time() - self._training_start_time
+        elapsed = time.monotonic() - self._training_start_monotonic
         # Count only this process's steps: a resumed run starts above zero.
         steps = self.total_timesteps - self._start_timesteps
         fps = steps / elapsed if elapsed > 0 else 0.0
@@ -540,7 +542,7 @@ class TrainingOrchestrator:
 
         logger.info("Registering final model...")
         eval_metrics = self._run_evaluation()
-        training_duration = time.time() - self._training_start_time
+        training_duration = time.monotonic() - self._training_start_monotonic
 
         training_metrics = TrainingMetrics(
             total_episodes=int(eval_metrics.get("eval_episodes", 0)),

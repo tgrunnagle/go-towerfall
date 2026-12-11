@@ -218,7 +218,7 @@ High-level training coordination and multi-generation self-play.
 | [orchestrator.py:127](../../bot2/src/bot/training/orchestrator.py#L127) | `TrainingOrchestrator` - Builds and trains the SB3 model |
 | [orchestrator.py:92](../../bot2/src/bot/training/orchestrator.py#L92) | `_TrainingCallback` - SB3 callback feeding the orchestrator |
 | [orchestrator.py:40](../../bot2/src/bot/training/orchestrator.py#L40) | `EnvSpec`, `EnvFactory`, `stepped_env_factory` - How the environments are built |
-| [orchestrator.py:260](../../bot2/src/bot/training/orchestrator.py#L260) | `load_checkpoint()` - Resume from an SB3 archive |
+| [orchestrator.py:262](../../bot2/src/bot/training/orchestrator.py#L262) | `load_checkpoint()` - Resume from an SB3 archive |
 | [policy_rollout.py:79](../../bot2/src/bot/training/policy_rollout.py#L79) | `run_policy_episodes()` - Play whole episodes with a policy |
 
 **Key methods:** `setup()`, `train()`, `load_checkpoint()`, `register_callback()`, `stop()`, `cleanup()`
