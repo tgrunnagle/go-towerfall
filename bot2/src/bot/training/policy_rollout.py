@@ -15,7 +15,6 @@ from typing import Any, Protocol
 import numpy as np
 from stable_baselines3.common.vec_env import VecEnv
 
-
 Z_95 = 1.959963984540054
 """Standard normal quantile of a two-sided 95% interval."""
 

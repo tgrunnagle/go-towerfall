@@ -23,6 +23,8 @@ from stable_baselines3.common.vec_env.base_vec_env import VecEnvStepReturn
 
 from bot.config import NetworkConfig, PPOConfig, PPOCoreConfig, TrainingConfig
 from bot.controls import CONTROL_DIMS
+from bot.gym import RuleBasedOpponent, SteppedVecEnv, TerminationConfig
+from bot.gym.opponents import StationaryOpponent
 from bot.gym.stepped_env import SteppedEnvError
 from bot.training.metrics import (
     EpisodeMetrics,
@@ -30,8 +32,6 @@ from bot.training.metrics import (
     MetricsWriter,
     TrainingStepMetrics,
 )
-from bot.gym import RuleBasedOpponent, SteppedVecEnv, TerminationConfig
-from bot.gym.opponents import StationaryOpponent
 from bot.training.orchestrator import (
     EnvSpec,
     LegacyCheckpointError,
