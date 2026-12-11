@@ -1,7 +1,7 @@
 name: PR title
 
-# Squash merges take the PR title as the commit subject, and release.yml computes
-# versions from those subjects, so every PR title must be a Conventional Commit.
+# Squash merges take the PR title as the commit subject, and release notes list
+# those subjects, so every PR title must be a Conventional Commit.
 #
 # The job takes a read-only token and never checks out the PR's code; the title
 # reaches the action only as event data, never inside a shell script. It runs on
@@ -29,8 +29,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          # feat, fix, and perf (or any type marked breaking with "!") cut a
-          # release; the rest never do. See .releaserc.json.
+          # Mark a breaking change with "!" (feat!: ...).
           types: |
             feat
             fix
