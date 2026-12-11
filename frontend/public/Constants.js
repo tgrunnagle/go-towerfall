@@ -9,6 +9,24 @@ export class Constants {
 
     static COLLISION_ANIMATION_TIME_SEC = 0.5;
 
+    // Shot timing, mirroring the server's constants in
+    // backend/pkg/server/constants/constants.go: ArrowMaxPowerTimeSec,
+    // ArrowOverchargeBreakSec and ArrowBreakCooldownSec. The server decides
+    // when a shot breaks; the client uses these only to draw the indicator.
+    static SHOT_FULL_CHARGE_SEC = 2.0;
+    static SHOT_OVERCHARGE_BREAK_SEC = 1.0;
+    static SHOT_BREAK_COOLDOWN_SEC = 1.0;
+
+    // Charge indicator: an arc around each player
+    static SHOT_INDICATOR_RING_OFFSET = 8; // pixels outside the player radius
+    static SHOT_INDICATOR_LINE_WIDTH = 4;
+    static SHOT_INDICATOR_TRACK_COLOR = 'rgba(0, 0, 0, 0.15)';
+    static SHOT_INDICATOR_CHARGING_COLOR = '#f39c12';
+    static SHOT_INDICATOR_FULL_COLOR = '#e74c3c';
+    static SHOT_INDICATOR_BROKEN_COLOR = '#c0392b';
+    static SHOT_INDICATOR_COOLDOWN_COLOR = '#95a5a6';
+    static SHOT_INDICATOR_BROKEN_FLASH_SEC = 0.3; // part of the cooldown, before its arc
+
     static SPECTATOR_TEXT_FONT = '20px Arial';
     static SPECTATOR_TEXT_COLOR = '#000000';
     static SPECTATOR_TEXT_OFFSET_X = 20;
