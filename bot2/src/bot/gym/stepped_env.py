@@ -571,6 +571,10 @@ class SteppedVecEnv(VecEnv):
         """The opponent's player ID in one env's room."""
         return self._rooms[env_index].opponent_id
 
+    def episode_stats(self, env_index: int) -> dict[str, int]:
+        """One env's current episode: timesteps, deaths, kills, opponent deaths."""
+        return self._trackers[env_index].get_episode_stats()
+
     def sim_time_ms(self, env_index: int) -> int:
         """The sim time of one env's room, in milliseconds."""
         return self._rooms[env_index].sim_time_ms
