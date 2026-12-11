@@ -39,3 +39,6 @@ backend/coverage.md
 
 # Prod cluster kubeconfig fetched by task aws:connect (cluster-admin credentials)
 .aws-kubeconfig
+
+# Pinned semantic-release for release.yml (npm ci --prefix .github/release)
+.github/release/node_modules/
