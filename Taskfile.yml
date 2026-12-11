@@ -598,7 +598,9 @@ tasks:
 
   k8s:validate:
     dir: k8s
-    desc: Render the manifests in both tunnel modes (dummy tunnel values, nothing applied) and validate them with kubeconform -strict
+    desc: >-
+      Render the manifests in both tunnel modes (dummy tunnel values) and in prod's ingress mode
+      (dummy host and digests, no bot2), nothing applied, and validate them with kubeconform -strict
     cmds:
       - |
         set -e
@@ -610,6 +612,12 @@ tasks:
             bash install.sh
           go run github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0 -strict -summary generated
         done
+        echo "Rendering in ingress mode (K8S_INGRESS_HOST, K8S_BOT2=false, digest images)"
+        digest=sha256:0000000000000000000000000000000000000000000000000000000000000000
+        K8S_TUNNEL=false K8S_BOT2=false K8S_INGRESS_HOST=game.example.com \
+          BACKEND_IMAGE=ghcr.io/example/backend@$digest FRONTEND_IMAGE=ghcr.io/example/frontend@$digest \
+          bash install.sh
+        go run github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0 -strict -summary generated
 
   k8s:deploy:
     dir: k8s

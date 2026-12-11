@@ -4,11 +4,21 @@
 # Settings (environment variables or k8s/.env):
 #   IMAGE_REGISTRY  Image name prefix (default: towerfall)
 #   IMAGE_TAG       Image tag (default: latest)
+#   BACKEND_IMAGE, FRONTEND_IMAGE, BOT2_IMAGE
+#                   Full image references (default: ${IMAGE_REGISTRY}/<name>:${IMAGE_TAG}),
+#                   e.g. a digest such as ghcr.io/owner/repo/backend@sha256:...
 #   K8S_CONTEXT     kubectl context to apply to (default: kubectl's current context)
 #   K8S_TUNNEL      "true" to deploy the Cloudflare tunnel (default: true). Requires
 #                   CF_TUNNEL_ID, CF_ACCOUNT_TAG, CF_TUNNEL_SECRET, API_DOMAIN and
 #                   FRONTEND_DOMAIN. With "false", the frontend reaches the backend
 #                   through its own origin (nginx proxies /api/ and /ws).
+#   K8S_INGRESS_HOST
+#                   Hostname to serve the frontend on through an Ingress for Traefik,
+#                   with a certificate from its Let's Encrypt resolver "le" (the AWS
+#                   prod cluster). Needs K8S_TUNNEL=false. When unset, --apply
+#                   deletes any existing ingress/towerfall.
+#   K8S_BOT2        "true" to deploy bot2 (default: true). With "false", bot2 is not
+#                   rendered, and --apply deletes any existing bot2 Deployment.
 set -euo pipefail
 
 # Validate envsubst is available
@@ -20,7 +30,8 @@ command -v envsubst >/dev/null 2>&1 || {
 # Load .env file if present. Settings already in the environment (e.g. passed by
 # the k8s:* tasks) win over .env, matching install.ps1.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SETTINGS=(IMAGE_REGISTRY IMAGE_TAG K8S_CONTEXT K8S_TUNNEL
+SETTINGS=(IMAGE_REGISTRY IMAGE_TAG BACKEND_IMAGE FRONTEND_IMAGE BOT2_IMAGE
+  K8S_CONTEXT K8S_TUNNEL K8S_INGRESS_HOST K8S_BOT2
   CF_TUNNEL_ID CF_ACCOUNT_TAG CF_TUNNEL_SECRET API_DOMAIN FRONTEND_DOMAIN)
 if [[ -f "$SCRIPT_DIR/.env" ]]; then
   preset=()
@@ -35,14 +46,33 @@ fi
 
 export IMAGE_REGISTRY="${IMAGE_REGISTRY:-towerfall}"
 export IMAGE_TAG="${IMAGE_TAG:-latest}"
+export BACKEND_IMAGE="${BACKEND_IMAGE:-$IMAGE_REGISTRY/backend:$IMAGE_TAG}"
+export FRONTEND_IMAGE="${FRONTEND_IMAGE:-$IMAGE_REGISTRY/frontend:$IMAGE_TAG}"
+export BOT2_IMAGE="${BOT2_IMAGE:-$IMAGE_REGISTRY/bot2:$IMAGE_TAG}"
 K8S_TUNNEL="${K8S_TUNNEL:-true}"
+K8S_BOT2="${K8S_BOT2:-true}"
+export K8S_INGRESS_HOST="${K8S_INGRESS_HOST:-}"
+
+if [[ -n "$K8S_INGRESS_HOST" ]]; then
+  if [[ "$K8S_TUNNEL" == "true" ]]; then
+    echo "ERROR: K8S_INGRESS_HOST and K8S_TUNNEL=true cannot be used together: the Ingress"
+    echo "serves the game on one hostname, the tunnel on API_DOMAIN and FRONTEND_DOMAIN."
+    echo "Set K8S_TUNNEL=false to use the Ingress, or unset K8S_INGRESS_HOST."
+    exit 1
+  fi
+  # It is substituted into YAML, so accept only a lowercase DNS name
+  if ! [[ "$K8S_INGRESS_HOST" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]]; then
+    echo "ERROR: K8S_INGRESS_HOST '$K8S_INGRESS_HOST' is not a lowercase DNS name such as game.example.com"
+    exit 1
+  fi
+fi
 
 KUBECTL=(kubectl)
 if [[ -n "${K8S_CONTEXT:-}" ]]; then
   KUBECTL+=(--context "$K8S_CONTEXT")
 fi
 
-SUBST_VARS=(IMAGE_REGISTRY IMAGE_TAG BACKEND_WS_URL_JS BACKEND_API_URL_JS BACKEND_PROXY_LOCATIONS)
+SUBST_VARS=(BACKEND_IMAGE FRONTEND_IMAGE BOT2_IMAGE K8S_INGRESS_HOST BACKEND_WS_URL_JS BACKEND_API_URL_JS BACKEND_PROXY_LOCATIONS)
 
 if [[ "$K8S_TUNNEL" == "true" ]]; then
   TUNNEL_VARS=(CF_TUNNEL_ID CF_ACCOUNT_TAG CF_TUNNEL_SECRET API_DOMAIN FRONTEND_DOMAIN)
@@ -78,6 +108,12 @@ while IFS= read -r -d '' template; do
   if [[ "$relative_path" == tunnel/* && "$K8S_TUNNEL" != "true" ]]; then
     continue
   fi
+  if [[ "$relative_path" == ingress/* && -z "$K8S_INGRESS_HOST" ]]; then
+    continue
+  fi
+  if [[ "$relative_path" == deployments/bot2.yaml && "$K8S_BOT2" != "true" ]]; then
+    continue
+  fi
   output_file="$SCRIPT_DIR/generated/$relative_path"
   mkdir -p "$(dirname "$output_file")"
   envsubst "$export_vars" < "$template" > "$output_file"
@@ -105,6 +141,16 @@ if [[ "${1:-}" == "--apply" ]]; then
     # Remove a tunnel left over from an earlier tunnel deployment
     "${KUBECTL[@]}" delete -n towerfall --ignore-not-found \
       deployment/cloudflared configmap/cloudflared-config secret/cloudflare-tunnel-credentials
+  fi
+  if [[ -n "$K8S_INGRESS_HOST" ]]; then
+    "${KUBECTL[@]}" apply -f "$SCRIPT_DIR/generated/ingress/"
+  else
+    # Remove an Ingress left over from an earlier ingress-mode deployment
+    "${KUBECTL[@]}" delete -n towerfall --ignore-not-found ingress/towerfall
+  fi
+  if [[ "$K8S_BOT2" != "true" ]]; then
+    # Remove a bot2 left over from an earlier deployment with it
+    "${KUBECTL[@]}" delete -n towerfall --ignore-not-found deployment/bot2
   fi
   # config.js and nginx.conf are mounted with subPath, which never picks up
   # ConfigMap changes, so restart the frontend to load the applied config

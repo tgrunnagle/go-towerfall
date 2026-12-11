@@ -4,11 +4,21 @@
 # Settings (environment variables or k8s\.env):
 #   IMAGE_REGISTRY  Image name prefix (default: towerfall)
 #   IMAGE_TAG       Image tag (default: latest)
+#   BACKEND_IMAGE, FRONTEND_IMAGE, BOT2_IMAGE
+#                   Full image references (default: ${IMAGE_REGISTRY}/<name>:${IMAGE_TAG}),
+#                   e.g. a digest such as ghcr.io/owner/repo/backend@sha256:...
 #   K8S_CONTEXT     kubectl context to apply to (default: kubectl's current context)
 #   K8S_TUNNEL      "true" to deploy the Cloudflare tunnel (default: true). Requires
 #                   CF_TUNNEL_ID, CF_ACCOUNT_TAG, CF_TUNNEL_SECRET, API_DOMAIN and
 #                   FRONTEND_DOMAIN. With "false", the frontend reaches the backend
 #                   through its own origin (nginx proxies /api/ and /ws).
+#   K8S_INGRESS_HOST
+#                   Hostname to serve the frontend on through an Ingress for Traefik,
+#                   with a certificate from its Let's Encrypt resolver "le" (the AWS
+#                   prod cluster). Needs K8S_TUNNEL=false. When unset, -Apply
+#                   deletes any existing ingress/towerfall.
+#   K8S_BOT2        "true" to deploy bot2 (default: true). With "false", bot2 is not
+#                   rendered, and -Apply deletes any existing bot2 Deployment.
 param(
     [switch]$Apply
 )
@@ -36,11 +46,29 @@ function Get-Setting([string]$Name, [string]$Default = "") {
 }
 
 $Tunnel = (Get-Setting "K8S_TUNNEL" "true") -eq "true"
+$Bot2 = (Get-Setting "K8S_BOT2" "true") -eq "true"
+$IngressHost = Get-Setting "K8S_INGRESS_HOST"
 $Context = Get-Setting "K8S_CONTEXT"
 
+if ($IngressHost) {
+    if ($Tunnel) {
+        Write-Error "ERROR: K8S_INGRESS_HOST and K8S_TUNNEL=true cannot be used together: the Ingress serves the game on one hostname, the tunnel on API_DOMAIN and FRONTEND_DOMAIN. Set K8S_TUNNEL=false to use the Ingress, or unset K8S_INGRESS_HOST."
+        exit 1
+    }
+    # It is substituted into YAML, so accept only a lowercase DNS name
+    if ($IngressHost -cnotmatch '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$') {
+        Write-Error "ERROR: K8S_INGRESS_HOST '$IngressHost' is not a lowercase DNS name such as game.example.com"
+        exit 1
+    }
+}
+
+$Registry = Get-Setting "IMAGE_REGISTRY" "towerfall"
+$Tag = Get-Setting "IMAGE_TAG" "latest"
 $Values = [ordered]@{
-    IMAGE_REGISTRY = Get-Setting "IMAGE_REGISTRY" "towerfall"
-    IMAGE_TAG      = Get-Setting "IMAGE_TAG" "latest"
+    BACKEND_IMAGE    = Get-Setting "BACKEND_IMAGE" "$Registry/backend:$Tag"
+    FRONTEND_IMAGE   = Get-Setting "FRONTEND_IMAGE" "$Registry/frontend:$Tag"
+    BOT2_IMAGE       = Get-Setting "BOT2_IMAGE" "$Registry/bot2:$Tag"
+    K8S_INGRESS_HOST = $IngressHost
 }
 
 if ($Tunnel) {
@@ -72,10 +100,14 @@ New-Item -ItemType Directory -Force -Path $GeneratedDir | Out-Null
 # through untouched, which a general-purpose envsubst would not do)
 $TemplatesDir = Join-Path $ScriptDir "templates"
 $TunnelDir = Join-Path $TemplatesDir "tunnel"
+$IngressDir = Join-Path $TemplatesDir "ingress"
+$Bot2Template = Join-Path $TemplatesDir (Join-Path "deployments" "bot2.yaml")
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $filesProcessed = 0
 Get-ChildItem -Path $TemplatesDir -Filter "*.yaml" -Recurse | ForEach-Object {
     if (-not $Tunnel -and $_.FullName.StartsWith($TunnelDir + [IO.Path]::DirectorySeparatorChar)) { return }
+    if (-not $IngressHost -and $_.FullName.StartsWith($IngressDir + [IO.Path]::DirectorySeparatorChar)) { return }
+    if (-not $Bot2 -and $_.FullName -eq $Bot2Template) { return }
     $relativePath = $_.FullName.Substring($TemplatesDir.Length + 1)
     $outputFile = Join-Path $GeneratedDir $relativePath
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $outputFile) | Out-Null
@@ -115,6 +147,16 @@ if ($Apply) {
     } else {
         # Remove a tunnel left over from an earlier tunnel deployment
         Invoke-Kubectl delete -n towerfall --ignore-not-found deployment/cloudflared configmap/cloudflared-config secret/cloudflare-tunnel-credentials
+    }
+    if ($IngressHost) {
+        Invoke-Kubectl apply -f (Join-Path $GeneratedDir "ingress")
+    } else {
+        # Remove an Ingress left over from an earlier ingress-mode deployment
+        Invoke-Kubectl delete -n towerfall --ignore-not-found ingress/towerfall
+    }
+    if (-not $Bot2) {
+        # Remove a bot2 left over from an earlier deployment with it
+        Invoke-Kubectl delete -n towerfall --ignore-not-found deployment/bot2
     }
     # config.js and nginx.conf are mounted with subPath, which never picks up
     # ConfigMap changes, so restart the frontend to load the applied config

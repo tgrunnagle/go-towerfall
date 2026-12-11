@@ -18,7 +18,7 @@ spec:
       terminationGracePeriodSeconds: 120
       containers:
         - name: bot2
-          image: ${IMAGE_REGISTRY}/bot2:${IMAGE_TAG}
+          image: ${BOT2_IMAGE}
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 8080
