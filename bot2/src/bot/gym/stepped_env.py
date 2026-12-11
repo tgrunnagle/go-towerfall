@@ -77,6 +77,15 @@ TICK_MS: int = 20
 DEFAULT_TICKS_PER_STEP: int = 4
 """Ticks each step advances: 80 ms of sim time per decision."""
 
+MAX_TICKS_PER_STEP: int = 50
+"""Most ticks one step may advance (the server's MaxTicksPerStep)."""
+
+DEFAULT_MAX_EPISODE_STEPS: int = 750
+"""Default episode limit: 60 s of sim time at the default ticks per step."""
+
+SETUP_RETRY_BACKOFF_SEC: float = 0.1
+"""First backoff between setup retries; it doubles on each attempt."""
+
 TRAINING_STEP_API_FLAG: str = "TRAINING_STEP_API_ENABLED"
 """Server environment variable that enables stepped rooms and the step API."""
 
@@ -222,7 +231,16 @@ class CoalescingTransport(httpx.HTTPTransport):
 
     def __init__(self) -> None:
         super().__init__()
-        self._pool = httpcore.ConnectionPool(network_backend=_CoalescingBackend())
+        # Close the pool httpx built before replacing it, and keep httpx's
+        # default connection limits on the replacement.
+        if isinstance(self._pool, httpcore.ConnectionPool):
+            self._pool.close()
+        self._pool = httpcore.ConnectionPool(
+            max_connections=100,
+            max_keepalive_connections=20,
+            keepalive_expiry=5.0,
+            network_backend=_CoalescingBackend(),
+        )
 
 
 def stationary_opponent(
@@ -296,7 +314,7 @@ class SteppedVecEnv(VecEnv):
         seed: int | None = None,
         ticks_per_step: int = DEFAULT_TICKS_PER_STEP,
         map_type: str = "default",
-        max_episode_steps: int = 750,
+        max_episode_steps: int = DEFAULT_MAX_EPISODE_STEPS,
         disable_respawn_timer: bool = True,
         opponent: Opponent = stationary_opponent,
         room_name_prefix: str = "Training",
@@ -337,8 +355,11 @@ class SteppedVecEnv(VecEnv):
         """
         if num_envs < 1:
             raise ValueError(f"num_envs must be at least 1, got {num_envs}")
-        if not 1 <= ticks_per_step <= 50:
-            raise ValueError(f"ticks_per_step must be in [1, 50], got {ticks_per_step}")
+        if not 1 <= ticks_per_step <= MAX_TICKS_PER_STEP:
+            raise ValueError(
+                f"ticks_per_step must be in [1, {MAX_TICKS_PER_STEP}], "
+                f"got {ticks_per_step}"
+            )
         if seed is not None and seed < 0:
             raise ValueError(f"seed must be non-negative, got {seed}")
         if setup_retries < 1:
@@ -362,7 +383,6 @@ class SteppedVecEnv(VecEnv):
         )
 
         self._observation_builder = EgocentricObservationBuilder(observation_config)
-        self._reward_config = reward_config
         self._termination_config = termination_config or TerminationConfig(
             max_timesteps=max_episode_steps
         )
@@ -432,6 +452,42 @@ class SteppedVecEnv(VecEnv):
             SteppedEnvError: If the step request or any room fails, or a
                 room's sim time did not advance by exactly one step
         """
+        actions = self._take_actions()
+        states = [self._state(room) for room in self._rooms]
+        opponent_events = self.opponent(states, [r.opponent_id for r in self._rooms])
+        if len(opponent_events) != self.num_envs:
+            raise ValueError(
+                f"Opponent returned {len(opponent_events)} event lists for "
+                f"{self.num_envs} rooms"
+            )
+
+        results = self._post_step(self._step_entries(states, actions, opponent_events))
+
+        observations: list[NDArray[np.float32]] = []
+        rewards = np.zeros(self.num_envs, dtype=np.float32)
+        dones = np.zeros(self.num_envs, dtype=np.bool_)
+        infos: list[dict[str, Any]] = [{} for _ in range(self.num_envs)]
+        for i, result in enumerate(results):
+            room = self._rooms[i]
+            reward, terminated, truncated, reason = self._apply_result(i, result)
+            rewards[i] = reward
+            observations.append(self._observe(room))
+            if terminated or truncated:
+                dones[i] = True
+                infos[i] = self._episode_info(
+                    i, observations[i], terminated, truncated, reason
+                )
+
+        ended = [i for i in range(self.num_envs) if dones[i]]
+        if ended:
+            self._reset_rooms(ended)
+            for i in ended:
+                observations[i] = self._observe(self._rooms[i])
+
+        return np.stack(observations), rewards, dones, infos
+
+    def _take_actions(self) -> NDArray[np.int64]:
+        """The actions passed to step_async, checked against the env."""
         if self._actions is None:
             raise RuntimeError("step_async must be called before step_wait")
         if not self._rooms:
@@ -443,15 +499,19 @@ class SteppedVecEnv(VecEnv):
                 f"Expected actions of shape ({self.num_envs}, {len(CONTROL_DIMS)}), "
                 f"got {actions.shape}"
             )
+        return actions
 
-        states = [self._state(room) for room in self._rooms]
-        opponent_events = self.opponent(states, [r.opponent_id for r in self._rooms])
-        if len(opponent_events) != self.num_envs:
-            raise ValueError(
-                f"Opponent returned {len(opponent_events)} event lists for "
-                f"{self.num_envs} rooms"
-            )
+    def _step_entries(
+        self,
+        states: list[GameState],
+        actions: NDArray[np.int64],
+        opponent_events: list[list[BotAction]],
+    ) -> list[dict[str, Any]]:
+        """One step request entry per room: the agent's and opponent's events.
 
+        The agent's controls go through the control mapping, and the controls
+        in effect afterwards become the room's previous controls.
+        """
         entries: list[dict[str, Any]] = []
         for room, state, action, theirs in zip(
             self._rooms, states, actions, opponent_events, strict=True
@@ -480,51 +540,57 @@ class SteppedVecEnv(VecEnv):
             if entry_actions:
                 entry["actions"] = entry_actions
             entries.append(entry)
+        return entries
 
-        results = self._post_step(entries)
+    def _apply_result(
+        self, env_index: int, result: dict[str, Any]
+    ) -> tuple[float, bool, bool, str | None]:
+        """Take one room's step result: check its sim time, update its state,
+        and score it.
 
-        observations: list[NDArray[np.float32]] = []
-        rewards = np.zeros(self.num_envs, dtype=np.float32)
-        dones = np.zeros(self.num_envs, dtype=np.bool_)
-        infos: list[dict[str, Any]] = [{} for _ in range(self.num_envs)]
-        ended: list[int] = []
-        for i, (room, result) in enumerate(zip(self._rooms, results, strict=True)):
-            expected = room.sim_time_ms + self.step_ms
-            actual = self._sim_time(result)
-            if actual != expected:
-                raise SimTimeMismatchError(room.room_id, expected, actual)
-            room.sim_time_ms = actual
-            room.state = self._parse_state(room, result)
-            stats = result.get("playerStats") or {}
+        Returns:
+            (reward, terminated, truncated, termination reason)
 
-            reward, terminated, truncated, reason = self._score(i, room, stats)
-            rewards[i] = reward
-            room.episode_steps += 1
-            room.episode_return += reward
-            observations.append(self._observe(room))
-            if terminated or truncated:
-                dones[i] = True
-                tracker = self._trackers[i]
-                infos[i] = {
-                    "terminal_observation": observations[i],
-                    "TimeLimit.truncated": bool(truncated and not terminated),
-                    "termination_reason": reason,
-                    "episode": {
-                        "r": room.episode_return,
-                        "l": room.episode_steps,
-                        "t": round(time.monotonic() - self._start_time, 6),
-                        "kills": tracker.episode_kills,
-                        "deaths": tracker.episode_deaths,
-                    },
-                }
-                ended.append(i)
+        Raises:
+            SimTimeMismatchError: If the room's sim time did not advance by
+                exactly one step
+        """
+        room = self._rooms[env_index]
+        expected = room.sim_time_ms + self.step_ms
+        actual = self._sim_time(result)
+        if actual != expected:
+            raise SimTimeMismatchError(room.room_id, expected, actual)
+        room.sim_time_ms = actual
+        room.state = self._parse_state(room, result)
+        stats = result.get("playerStats") or {}
+        reward, terminated, truncated, reason = self._score(env_index, room, stats)
+        room.episode_steps += 1
+        room.episode_return += reward
+        return reward, terminated, truncated, reason
 
-        if ended:
-            self._reset_rooms(ended)
-            for i in ended:
-                observations[i] = self._observe(self._rooms[i])
-
-        return np.stack(observations), rewards, dones, infos
+    def _episode_info(
+        self,
+        env_index: int,
+        terminal_observation: NDArray[np.float32],
+        terminated: bool,
+        truncated: bool,
+        reason: str | None,
+    ) -> dict[str, Any]:
+        """The info of a step that ended an episode, in SB3's convention."""
+        room = self._rooms[env_index]
+        tracker = self._trackers[env_index]
+        return {
+            "terminal_observation": terminal_observation,
+            "TimeLimit.truncated": bool(truncated and not terminated),
+            "termination_reason": reason,
+            "episode": {
+                "r": room.episode_return,
+                "l": room.episode_steps,
+                "t": round(time.monotonic() - self._start_time, 6),
+                "kills": tracker.episode_kills,
+                "deaths": tracker.episode_deaths,
+            },
+        }
 
     def close(self) -> None:
         """Close the HTTP client. The server removes idle rooms on its own."""
@@ -637,7 +703,7 @@ class SteppedVecEnv(VecEnv):
                     e,
                 )
                 if attempt + 1 < self.setup_retries:
-                    time.sleep(0.1 * 2**attempt)
+                    time.sleep(SETUP_RETRY_BACKOFF_SEC * 2**attempt)
                 continue
             data = self._json(response, endpoint)
             if response.status_code != 200 or data.get("success") is not True:

@@ -5,6 +5,15 @@
 room's sim clock, players and stats the way the server reports them. Tests
 script its failures and deaths through its attributes, and read every request
 it received from `requests`.
+
+The step endpoint validates requests as the real handler does (ticks range,
+room list, player token, reset entries without actions, seeds only on
+reset), so a client sending an invalid request fails in unit tests too.
+
+Deaths change only the stats: the training rooms respawn a killed player
+within the tick, so a step never reports a dead player there. What the
+respawn does to the agent's state (position, velocity, aim) is covered by
+the integration tests against the real server.
 """
 
 import json
@@ -18,6 +27,8 @@ import numpy as np
 ROOM_WIDTH = 800
 ROOM_HEIGHT = 600
 TICK_MS = 20
+MIN_TICKS_PER_STEP = 1
+MAX_TICKS_PER_STEP = 50
 START_SIM_TIME_MS = 1_700_000_000_000
 """Stepped rooms start their clock at a real-looking epoch time, not zero."""
 
@@ -101,6 +112,12 @@ class FakeTrainingServer:
         stepped_disabled: Answer createGame as a server without the step API
         step_endpoint_missing: Answer the step endpoint with a 404
         random_states: Fill players and arrows with random values each step
+        fail_setup_transport: Raise a transport error on this many of the
+            next createGame/joinGame requests
+        setup_error: Answer the next createGame with this HTTP 500 error text
+        agent_state: Extra agent state fields reported on every result
+        malform_next_step: Break the next step response: "non_json",
+            "drop_room", "no_sim_time" or "no_opponent"
     """
 
     def __init__(self, seed: int = 0) -> None:
@@ -113,6 +130,10 @@ class FakeTrainingServer:
         self.stepped_disabled = False
         self.step_endpoint_missing = False
         self.random_states = False
+        self.fail_setup_transport = 0
+        self.setup_error: str | None = None
+        self.agent_state: dict[str, Any] = {}
+        self.malform_next_step: str | None = None
         self._pending_agent_deaths: set[int] = set()
         self._pending_opponent_deaths: set[int] = set()
         self._rng = np.random.default_rng(seed)
@@ -145,6 +166,9 @@ class FakeTrainingServer:
         body = json.loads(request.content) if request.content else {}
         path = request.url.path
         self.requests.append((path, body))
+        if path in ("/api/createGame", "/api/joinGame") and self.fail_setup_transport:
+            self.fail_setup_transport -= 1
+            raise httpx.ConnectError("connection refused", request=request)
         if path == "/api/createGame":
             return self._create_game(body)
         if path == "/api/joinGame":
@@ -154,6 +178,9 @@ class FakeTrainingServer:
         return httpx.Response(404, text="404 page not found")
 
     def _create_game(self, body: dict[str, Any]) -> httpx.Response:
+        if self.setup_error is not None:
+            error, self.setup_error = self.setup_error, None
+            return httpx.Response(500, json={"success": False, "error": error})
         if body.get("stepped") and self.stepped_disabled:
             return httpx.Response(
                 400,
@@ -220,10 +247,20 @@ class FakeTrainingServer:
             return httpx.Response(status, json={"success": False, "error": "boom"})
 
         ticks = int(body["ticksPerStep"])
+        invalid = self._invalid_request(body)
+        if invalid is not None:
+            return httpx.Response(400, json={"success": False, "error": invalid})
         results: list[dict[str, Any]] = []
         for entry in body["rooms"]:
             index = self.room_index(entry["roomId"])
             room = self.rooms[index]
+            entry_error = self._invalid_entry(room, entry)
+            if entry_error is not None:
+                code, message = entry_error
+                results.append(
+                    {"roomId": room.room_id, "errorCode": code, "error": message}
+                )
+                continue
             if index in self.room_errors:
                 code, message = self.room_errors.pop(index)
                 results.append(
@@ -247,6 +284,55 @@ class FakeTrainingServer:
                 room.deaths[room.opponent_id] += 1
                 room.kills[room.agent_id] += 1
             results.append(self._result(room, include_blocks=False))
+        return self._respond(results)
+
+    @staticmethod
+    def _invalid_request(body: dict[str, Any]) -> str | None:
+        """The request-level errors the real handler answers with HTTP 400."""
+        ticks = body.get("ticksPerStep")
+        if not isinstance(ticks, int) or not (
+            MIN_TICKS_PER_STEP <= ticks <= MAX_TICKS_PER_STEP
+        ):
+            return f"ticksPerStep must be between {MIN_TICKS_PER_STEP} and {MAX_TICKS_PER_STEP}"
+        rooms = body.get("rooms") or []
+        if not rooms:
+            return "rooms must list at least one room"
+        ids = [entry.get("roomId") for entry in rooms]
+        if len(set(ids)) != len(ids):
+            return "a room is listed more than once"
+        return None
+
+    @staticmethod
+    def _invalid_entry(
+        room: _FakeRoom, entry: dict[str, Any]
+    ) -> tuple[str, str] | None:
+        """The per-room errors the real handler reports with an error code."""
+        if entry.get("playerToken") != room.agent_token:
+            return (
+                "forbidden",
+                "player token does not belong to a player of this room",
+            )
+        if entry.get("reset") and entry.get("actions"):
+            return ("invalid", "a reset entry must not carry actions")
+        if not entry.get("reset") and "seed" in entry:
+            return ("invalid", "seed is allowed only with reset")
+        players = {room.agent_id, room.opponent_id}
+        for player_id in entry.get("actions", {}):
+            if player_id not in players:
+                return ("invalid", f"actions name {player_id!r}, which is not a player")
+        return None
+
+    def _respond(self, results: list[dict[str, Any]]) -> httpx.Response:
+        malform, self.malform_next_step = self.malform_next_step, None
+        if malform == "non_json":
+            return httpx.Response(200, text="<html>proxy error</html>")
+        if malform == "drop_room":
+            results = results[:-1]
+        elif malform == "no_sim_time":
+            results[0].pop("simTimeMs", None)
+        elif malform == "no_opponent":
+            room = self.rooms[self.room_index(results[0]["roomId"])]
+            results[0]["objectStates"].pop(room.opponent_id, None)
         return httpx.Response(200, json={"success": True, "rooms": results})
 
     def _result(self, room: _FakeRoom, include_blocks: bool) -> dict[str, Any]:
@@ -254,7 +340,10 @@ class FakeTrainingServer:
         if self.random_states:
             states.update(self._random_objects(room))
         else:
-            states[room.agent_id] = player_state(room.agent_id, x=200.0)
+            states[room.agent_id] = {
+                **player_state(room.agent_id, x=200.0),
+                **self.agent_state,
+            }
             if room.opponent_id:
                 states[room.opponent_id] = player_state(room.opponent_id, x=600.0)
         if include_blocks:

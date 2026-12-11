@@ -23,7 +23,7 @@ from bot.gym.stepped_env import (
 from bot.gym.termination import TerminationConfig
 from bot.models import GameState
 from bot.observation.egocentric import OWN_FEATURES, EgocentricObservationBuilder
-from tests.unit.fake_training_server import FakeTrainingServer
+from tests.unit.fake_training_server import START_SIM_TIME_MS, FakeTrainingServer
 
 NUM_ENVS = 8
 REWARDS = RewardConfig(kill_reward=2.0, death_penalty=-1.5, timestep_penalty=-0.01)
@@ -35,12 +35,12 @@ def make_env(
     num_envs: int = NUM_ENVS,
     **kwargs: object,
 ) -> SteppedVecEnv:
+    options: dict[str, object] = {"seed": 0, **kwargs}
     return SteppedVecEnv(
         num_envs=num_envs,
         http_url="http://fake",
-        seed=0,
         transport=server.transport,
-        **kwargs,  # type: ignore[arg-type]
+        **options,  # type: ignore[arg-type]
     )
 
 
@@ -279,35 +279,139 @@ class TestSteppedVecEnv:
     def test_observation_uses_sim_time(self) -> None:
         """The charge feature reads the room's sim time, not a wall clock."""
         server = FakeTrainingServer()
+        # The agent has held shoot for 1,000 ms of sim time, half a full charge.
+        server.agent_state = {"sht": True, "shts": float(START_SIM_TIME_MS - 1000)}
         env = make_env(server, num_envs=1)
-        env.reset()
-        sim_time = env.sim_time_ms(0)
-        state = env.game_state(0)
-        agent = state.players[env.agent_id(0)]
-        assert not agent.shooting
-        obs = env._observe(env._rooms[0])
-        assert own(obs, "charge") == 0.0
-        shooting = agent.model_copy(
-            update={"shooting": True, "shooting_start_time": float(sim_time - 1000)}
-        )
-        env._rooms[0].state = state.model_copy(
-            update={"players": {**state.players, env.agent_id(0): shooting}}
-        )
-        obs = env._observe(env._rooms[0])
-        assert own(obs, "charge") == pytest.approx(0.5)
+        obs = np.asarray(env.reset())
+        assert own(obs[0], "charge") == pytest.approx(0.5)
+        raw, _, _, _ = env.step(idle_actions(1))
+        # One 80 ms step later the charge has grown by 80 / 2000.
+        assert own(np.asarray(raw)[0], "charge") == pytest.approx(0.54)
         env.close()
 
-    def test_rejects_bad_arguments(self) -> None:
+    @pytest.mark.parametrize(
+        ("kwargs", "match"),
+        [
+            ({"ticks_per_step": 0}, "ticks_per_step"),
+            ({"ticks_per_step": 51}, "ticks_per_step"),
+            ({"num_envs": 0}, "num_envs"),
+            ({"seed": -1}, "seed"),
+            ({"setup_retries": 0}, "setup_retries"),
+        ],
+    )
+    def test_rejects_bad_arguments(self, kwargs: dict[str, int], match: str) -> None:
+        with pytest.raises(ValueError, match=match):
+            make_env(FakeTrainingServer(), **kwargs)
+
+    def test_accepts_the_largest_step(self) -> None:
+        env = make_env(FakeTrainingServer(), num_envs=1, ticks_per_step=50)
+        env.reset()
+        env.step(idle_actions(1))
+        assert env.sim_time_ms(0) == START_SIM_TIME_MS + 50 * 20
+        env.close()
+
+    def test_rejects_wrong_action_shape(self) -> None:
+        env = make_env(FakeTrainingServer(), num_envs=2)
+        env.reset()
+        with pytest.raises(ValueError, match="shape"):
+            env.step(idle_actions(3))
+        env.close()
+
+    def test_rejects_opponent_batch_of_wrong_length(self) -> None:
+        def short_opponent(
+            states: Sequence[GameState], player_ids: Sequence[str]
+        ) -> list[list[BotAction]]:
+            return []
+
+        env = make_env(FakeTrainingServer(), num_envs=2, opponent=short_opponent)
+        env.reset()
+        with pytest.raises(ValueError, match="Opponent returned 0 event lists"):
+            env.step(idle_actions(2))
+        env.close()
+
+    def test_seed_changes_later_room_seeds(self) -> None:
         server = FakeTrainingServer()
-        with pytest.raises(ValueError, match="ticks_per_step"):
-            make_env(server, ticks_per_step=0)
-        with pytest.raises(ValueError, match="num_envs"):
-            make_env(server, num_envs=0)
+        env = make_env(server, num_envs=2)
+        env.reset()
+        assert list(env.seed(9)) == [9, 10]
+        env.reset()
+        assert [e["seed"] for e in server.step_requests()[-1]["rooms"]] == [
+            derive_seed(9, i, 1) for i in range(2)
+        ]
+        env.close()
+
+    def test_step_wait_without_step_async_raises(self) -> None:
+        env = make_env(FakeTrainingServer(), num_envs=1)
+        env.reset()
+        with pytest.raises(RuntimeError, match="step_async"):
+            env.step_wait()
+        env.close()
+
+    def test_close_closes_the_client(self) -> None:
+        env = make_env(FakeTrainingServer(), num_envs=1)
+        env.reset()
+        env.close()
+        with pytest.raises(RuntimeError):
+            env.reset()
 
     def test_step_before_reset_raises(self) -> None:
         env = make_env(FakeTrainingServer())
         with pytest.raises(RuntimeError, match="reset"):
             env.step(idle_actions())
+        env.close()
+
+
+class TestSteppedVecEnvSetupAndResponses:
+    """Setup retries; malformed step responses stop the run."""
+
+    @pytest.fixture(autouse=True)
+    def _no_backoff(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr("bot.gym.stepped_env.time.sleep", lambda _: None)
+
+    def test_setup_retries_a_transient_transport_error(self) -> None:
+        server = FakeTrainingServer()
+        server.fail_setup_transport = 1
+        env = make_env(server, num_envs=2)
+        env.reset()
+        creates = [p for p, _ in server.requests if p == "/api/createGame"]
+        assert len(creates) == 3  # the failed attempt, its retry, the second room
+        assert len(server.rooms) == 2
+        env.close()
+
+    def test_setup_gives_up_after_its_retries(self) -> None:
+        server = FakeTrainingServer()
+        server.fail_setup_transport = 3
+        env = make_env(server, num_envs=1, setup_retries=3)
+        with pytest.raises(SteppedEnvError, match="failed after 3 attempts"):
+            env.reset()
+        assert server.rooms == []
+        env.close()
+
+    def test_setup_error_response_raises_with_status(self) -> None:
+        server = FakeTrainingServer()
+        server.setup_error = "map not found"
+        env = make_env(server, num_envs=1)
+        with pytest.raises(SteppedEnvError, match="HTTP 500: map not found"):
+            env.reset()
+        assert [p for p, _ in server.requests] == ["/api/createGame"]
+        env.close()
+
+    @pytest.mark.parametrize(
+        ("malform", "match"),
+        [
+            ("non_json", "not JSON"),
+            ("drop_room", "holds 1 rooms, expected 2"),
+            ("no_sim_time", "no simTimeMs"),
+            ("no_opponent", "no state for its opponent"),
+        ],
+    )
+    def test_malformed_step_response_raises(self, malform: str, match: str) -> None:
+        server = FakeTrainingServer()
+        env = make_env(server, num_envs=2)
+        env.reset()
+        server.malform_next_step = malform
+        with pytest.raises(SteppedEnvError, match=match):
+            env.step(idle_actions(2))
         env.close()
 
 
