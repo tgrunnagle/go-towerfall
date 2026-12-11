@@ -228,6 +228,12 @@ jobs:
             fi
             version=$RELEASED_VERSION
           elif [ "$(git rev-parse -q --verify "refs/tags/v$PLANNED_VERSION^{commit}" || true)" = "$PLANNED_SHA" ]; then
+            # semantic-release pushes the tag before it creates the GitHub Release,
+            # and on a re-run it sees the tag as the last release and creates none.
+            if ! gh release view "v$PLANNED_VERSION" --json tagName > /dev/null; then
+              echo "::error::Tag v$PLANNED_VERSION exists at $PLANNED_SHA but has no GitHub Release. Delete the tag (git push --delete origin v$PLANNED_VERSION) and re-run this workflow, so semantic-release cuts the release again at the same commit."
+              exit 1
+            fi
             echo "v$PLANNED_VERSION already exists at $PLANNED_SHA: finishing that release."
             version=$PLANNED_VERSION
           else
