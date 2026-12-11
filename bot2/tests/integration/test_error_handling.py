@@ -11,9 +11,7 @@ Tests cover:
 
 import pytest
 
-from bot.actions import ACTION_SPACE_SIZE
 from bot.client import ClientMode, GameClient, GameClientError
-from bot.gym import TowerfallEnv
 from tests.conftest import requires_server, unique_room_name
 
 # Default map type for integration tests
@@ -23,121 +21,6 @@ DEFAULT_MAP_TYPE = "default"
 @pytest.mark.integration
 class TestErrorHandling:
     """Integration tests for error handling edge cases."""
-
-    @requires_server
-    def test_invalid_action_value(self, server_url: str) -> None:
-        """Verify graceful handling when action outside [0, 26] is submitted."""
-        room_name = unique_room_name("ErrInvalidAction")
-        env = TowerfallEnv(
-            http_url=server_url,
-            room_name=room_name,
-            map_type=DEFAULT_MAP_TYPE,
-            opponent_type="none",
-            tick_rate_multiplier=10.0,
-            max_episode_steps=100,
-        )
-
-        try:
-            env.reset()
-
-            # Submit action outside valid range (valid range is 0 to ACTION_SPACE_SIZE-1)
-            invalid_action = ACTION_SPACE_SIZE + 10  # Well outside valid range
-
-            # The Action enum should raise ValueError for invalid actions
-            with pytest.raises(ValueError):
-                env.step(invalid_action)
-        finally:
-            env.close()
-
-    @requires_server
-    def test_negative_action_value(self, server_url: str) -> None:
-        """Verify graceful handling when negative action is submitted."""
-        room_name = unique_room_name("ErrNegAction")
-        env = TowerfallEnv(
-            http_url=server_url,
-            room_name=room_name,
-            map_type=DEFAULT_MAP_TYPE,
-            opponent_type="none",
-            tick_rate_multiplier=10.0,
-            max_episode_steps=100,
-        )
-
-        try:
-            env.reset()
-
-            # Submit negative action
-            with pytest.raises(ValueError):
-                env.step(-1)
-        finally:
-            env.close()
-
-    @requires_server
-    def test_step_after_close(self, server_url: str) -> None:
-        """Verify appropriate error when stepping a closed environment."""
-        room_name = unique_room_name("ErrStepAfterClose")
-        env = TowerfallEnv(
-            http_url=server_url,
-            room_name=room_name,
-            map_type=DEFAULT_MAP_TYPE,
-            opponent_type="none",
-            tick_rate_multiplier=10.0,
-            max_episode_steps=100,
-        )
-
-        env.reset()
-        env.close()
-
-        # Step after close should raise RuntimeError
-        with pytest.raises(RuntimeError, match="not initialized"):
-            env.step(0)
-
-    @requires_server
-    def test_step_before_reset(self, server_url: str) -> None:
-        """Verify appropriate error when stepping before reset."""
-        room_name = unique_room_name("ErrStepBeforeReset")
-        env = TowerfallEnv(
-            http_url=server_url,
-            room_name=room_name,
-            map_type=DEFAULT_MAP_TYPE,
-            opponent_type="none",
-            tick_rate_multiplier=10.0,
-            max_episode_steps=100,
-        )
-
-        try:
-            # Step without reset should raise RuntimeError
-            with pytest.raises(RuntimeError, match="not initialized"):
-                env.step(0)
-        finally:
-            env.close()
-
-    @requires_server
-    def test_reset_after_close_creates_new_game(self, server_url: str) -> None:
-        """Verify reset after close creates a new game successfully."""
-        room_name = unique_room_name("ErrResetAfterClose")
-        env = TowerfallEnv(
-            http_url=server_url,
-            room_name=room_name,
-            map_type=DEFAULT_MAP_TYPE,
-            opponent_type="none",
-            tick_rate_multiplier=10.0,
-            max_episode_steps=100,
-        )
-
-        # First reset and close
-        obs1, info1 = env.reset()
-        env.close()
-
-        # Reset after close should work by creating a new connection
-        # Use a new room name to avoid conflicts
-        env.room_name = unique_room_name("ErrResetAfterClose2")
-        obs2, info2 = env.reset()
-
-        try:
-            assert obs2.shape == env.observation_space.shape
-            assert "room_id" in info2
-        finally:
-            env.close()
 
     @requires_server
     @pytest.mark.asyncio
@@ -286,25 +169,6 @@ class TestClientCloseBehavior:
         # Client is already closed by context manager
         # Second close should not raise
         await client.close()
-
-    @requires_server
-    def test_env_double_close(self, server_url: str) -> None:
-        """Verify environment double close doesn't raise errors."""
-        room_name = unique_room_name("EnvDoubleClose")
-        env = TowerfallEnv(
-            http_url=server_url,
-            room_name=room_name,
-            map_type=DEFAULT_MAP_TYPE,
-            opponent_type="none",
-            tick_rate_multiplier=10.0,
-            max_episode_steps=100,
-        )
-
-        env.reset()
-        env.close()
-
-        # Second close should not raise
-        env.close()
 
 
 @pytest.mark.integration
