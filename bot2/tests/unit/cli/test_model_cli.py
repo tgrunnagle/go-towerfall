@@ -168,8 +168,28 @@ class TestModelEvaluate:
         assert _row(table, "Episodes").split()[-2] == "3"
         assert _row(table, "│ Kills").split()[-2] == "0"
         assert _row(table, "│ Deaths").split()[-2] == "0"
-        # Three 5-step episodes: one reset, 15 steps, then one reset per episode end.
-        assert len(server.step_requests()) == 1 + 15 + 3
+        assert _row(table, "│ Draws").split()[-2] == "3"
+        assert _row(table, "│ Wins").split()[-2] == "0"
+        assert _row(table, "Win Rate 95% CI").split()[-4:-1] == ["0.000", "to", "0.561"]
+        # Three 5-step episodes, one per room: one reset, five steps, one reset.
+        assert len(server.step_requests()) == 1 + 5 + 1
+
+    def test_evaluate_unknown_opponent_fails(self, mixed_registry: Path) -> None:
+        result = runner.invoke(
+            app,
+            [
+                "model",
+                "evaluate",
+                "ppo_gen_001",
+                "--registry",
+                str(mixed_registry),
+                "--opponent",
+                "ppo_gen_000",
+            ],
+        )
+        assert result.exit_code == 1
+        output = " ".join(result.stdout.split())
+        assert "choose one of stationary, rule_based" in output
 
     def test_evaluate_native_model_fails(self, mixed_registry: Path) -> None:
         result = runner.invoke(

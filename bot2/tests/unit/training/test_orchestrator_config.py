@@ -87,7 +87,7 @@ class TestOrchestratorConfigDefaults:
         assert config.max_episode_steps == 750
         assert config.log_interval == 2048
         assert config.eval_interval == 50_000
-        assert config.eval_episodes == 10
+        assert config.eval_episodes == 100
         assert config.seed is None
 
     def test_default_game_config(self) -> None:

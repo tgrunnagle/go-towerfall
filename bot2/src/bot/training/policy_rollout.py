@@ -2,16 +2,51 @@
 
 Used by the orchestrator's periodic evaluation and by `bot model evaluate`.
 Episode results come from the `infos[i]["episode"]` entry the stepped
-environment writes when an episode ends (return, length, kills, deaths).
+environment writes when an episode ends (return, length, kills, deaths and
+outcome). The win rate is reported with a 95% Wilson score interval.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 import numpy as np
 from stable_baselines3.common.vec_env import VecEnv
+
+
+Z_95 = 1.959963984540054
+"""Standard normal quantile of a two-sided 95% interval."""
+
+
+def wilson_interval(
+    successes: int, trials: int, z: float = Z_95
+) -> tuple[float, float]:
+    """The Wilson score interval for a binomial proportion.
+
+    Args:
+        successes: Trials that succeeded (episodes won)
+        trials: Trials in all (episodes completed)
+        z: Standard normal quantile of the interval (95% by default)
+
+    Returns:
+        (low, high), within [0, 1]; (0.0, 1.0) when there are no trials
+    """
+    if trials < 0 or not 0 <= successes <= trials:
+        raise ValueError(f"need 0 <= successes <= trials, got {successes}/{trials}")
+    if trials == 0:
+        return 0.0, 1.0
+    p = successes / trials
+    z2 = z * z
+    denominator = 1 + z2 / trials
+    centre = (p + z2 / (2 * trials)) / denominator
+    half = z * math.sqrt(p * (1 - p) / trials + z2 / (4 * trials * trials))
+    half /= denominator
+    # The bounds are exact at the ends; rounding would leave them a hair off.
+    low = 0.0 if successes == 0 else max(0.0, centre - half)
+    high = 1.0 if successes == trials else min(1.0, centre + half)
+    return low, high
 
 
 class Policy(Protocol):
@@ -35,22 +70,62 @@ class PolicyEvaluation:
         lengths: Steps in each episode
         kills: Agent kills in each episode
         deaths: Agent deaths in each episode
+        outcomes: Outcome of each episode ("win", "loss" or "draw"; None
+            when the env did not report one)
     """
 
     rewards: list[float] = field(default_factory=list)
     lengths: list[int] = field(default_factory=list)
     kills: list[int] = field(default_factory=list)
     deaths: list[int] = field(default_factory=list)
+    outcomes: list[str | None] = field(default_factory=list)
 
     @property
     def episodes(self) -> int:
         """Number of episodes played."""
         return len(self.rewards)
 
+    @property
+    def wins(self) -> int:
+        return self.outcomes.count("win")
+
+    @property
+    def losses(self) -> int:
+        return self.outcomes.count("loss")
+
+    @property
+    def draws(self) -> int:
+        return self.outcomes.count("draw")
+
+    @property
+    def win_rate(self) -> float:
+        """Wins over completed episodes, draws counted as not won (0 if none)."""
+        return self.wins / self.episodes if self.episodes else 0.0
+
+    @property
+    def decisive_win_rate(self) -> float | None:
+        """Wins over wins plus losses, draws left out (None without either)."""
+        decided = self.wins + self.losses
+        return self.wins / decided if decided else None
+
+    def win_rate_interval(self) -> tuple[float, float]:
+        """95% Wilson interval of the win rate."""
+        return wilson_interval(self.wins, self.episodes)
+
     def summary(self) -> dict[str, float]:
         """Aggregate metrics over the episodes (zeros when there are none)."""
+        low, high = self.win_rate_interval()
+        outcome_counts = {
+            "wins": self.wins,
+            "losses": self.losses,
+            "draws": self.draws,
+            "win_rate": self.win_rate,
+            "win_rate_low": low,
+            "win_rate_high": high,
+        }
         if not self.rewards:
             return {
+                **outcome_counts,
                 "episodes": 0,
                 "avg_reward": 0.0,
                 "std_reward": 0.0,
@@ -64,6 +139,7 @@ class PolicyEvaluation:
         avg_kills = float(np.mean(self.kills))
         avg_deaths = float(np.mean(self.deaths))
         return {
+            **outcome_counts,
             "episodes": self.episodes,
             "avg_reward": float(np.mean(self.rewards)),
             "std_reward": float(np.std(self.rewards)),
@@ -84,6 +160,11 @@ def run_policy_episodes(
 ) -> PolicyEvaluation:
     """Play `episodes` whole episodes with a policy, from a fresh reset.
 
+    The episodes are shared out evenly between the envs, and each env's
+    count is its first episodes to end. Counting whichever episodes end
+    first across all envs would favour short episodes (deaths and kills
+    over draws) and bias the win rate.
+
     Args:
         policy: The policy choosing actions
         env: The vector environment; its own episode limit ends each episode
@@ -92,19 +173,28 @@ def run_policy_episodes(
             sampling one
 
     Returns:
-        The results of the first `episodes` episodes to end
+        The results of the counted episodes, in the order they ended
     """
+    num_envs = env.num_envs
+    quotas = [
+        episodes // num_envs + (1 if i < episodes % num_envs else 0)
+        for i in range(num_envs)
+    ]
+    counted = [0] * num_envs
     result = PolicyEvaluation()
     observations = env.reset()
     while result.episodes < episodes:
         actions, _ = policy.predict(observations, deterministic=deterministic)
         observations, _, dones, infos = env.step(actions)
-        for done, info in zip(dones, infos, strict=True):
-            if not done or result.episodes >= episodes:
+        for i, (done, info) in enumerate(zip(dones, infos, strict=True)):
+            if not done or counted[i] >= quotas[i]:
                 continue
+            counted[i] += 1
             episode = info.get("episode", {})
             result.rewards.append(float(episode.get("r", 0.0)))
             result.lengths.append(int(episode.get("l", 0)))
             result.kills.append(int(episode.get("kills", 0)))
             result.deaths.append(int(episode.get("deaths", 0)))
+            outcome = episode.get("outcome")
+            result.outcomes.append(None if outcome is None else str(outcome))
     return result

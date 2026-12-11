@@ -216,8 +216,10 @@ def evaluate_model(
     ],
     episodes: Annotated[
         int,
-        typer.Option("--episodes", "-e", min=1, help="Number of evaluation episodes"),
-    ] = 10,
+        typer.Option(
+            "--episodes", "-e", min=1, help="Number of one-life evaluation episodes"
+        ),
+    ] = 100,
     server_url: Annotated[
         str,
         typer.Option(
@@ -252,11 +254,21 @@ def evaluate_model(
             help=f"Opponent stage: {' or '.join(OPPONENT_STAGES)}",
         ),
     ] = "stationary",
+    num_envs: Annotated[
+        int,
+        typer.Option(
+            "--num-envs",
+            "-n",
+            min=1,
+            help="Evaluation rooms played together (episodes are shared evenly)",
+        ),
+    ] = 4,
 ) -> None:
     """Evaluate a model on the stepped environment against an opponent stage.
 
     Plays one-life episodes, sampling actions from the policy. Prints the
-    episode count, kills, deaths and rewards.
+    wins, losses and draws, the win rate with its 95% Wilson interval, and
+    kills, deaths and rewards.
 
     Examples:
         uv run python -m bot.cli model evaluate ppo_gen_003 --episodes 100
@@ -282,7 +294,7 @@ def evaluate_model(
     console.print()
 
     env = SteppedVecEnv(
-        num_envs=1,
+        num_envs=min(num_envs, episodes),
         http_url=server_url,
         seed=seed,
         ticks_per_step=ticks_per_step,
@@ -310,6 +322,14 @@ def evaluate_model(
     table.add_column("Value", justify="right", style="cyan")
 
     table.add_row("Episodes", str(metrics["episodes"]))
+    table.add_row("Wins", str(metrics["wins"]))
+    table.add_row("Losses", str(metrics["losses"]))
+    table.add_row("Draws", str(metrics["draws"]))
+    table.add_row("Win Rate", f"{metrics['win_rate']:.3f}")
+    table.add_row(
+        "Win Rate 95% CI",
+        f"{metrics['win_rate_low']:.3f} to {metrics['win_rate_high']:.3f}",
+    )
     table.add_row("Kills", str(metrics["total_kills"]))
     table.add_row("Deaths", str(metrics["total_deaths"]))
     table.add_row("Avg Kills", f"{metrics['avg_kills']:.2f}")

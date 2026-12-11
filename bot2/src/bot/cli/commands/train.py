@@ -333,6 +333,13 @@ async def _run_training(
             f"  K/D Ratio: {metadata.training_metrics.kills_deaths_ratio:.2f}"
         )
         console.print(f"  Avg Reward: {metadata.training_metrics.average_reward:.2f}")
+        for evaluation in metadata.evaluations:
+            console.print(
+                f"  Win rate vs {evaluation.opponent}: {evaluation.win_rate:.3f} "
+                f"(95% CI {evaluation.win_rate_low:.3f} to "
+                f"{evaluation.win_rate_high:.3f}; {evaluation.wins} wins, "
+                f"{evaluation.losses} losses, {evaluation.draws} draws)"
+            )
 
     except Exception as e:
         run.fail(str(e))

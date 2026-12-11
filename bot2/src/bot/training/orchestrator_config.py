@@ -152,7 +152,7 @@ class OrchestratorConfig:
 
     # Evaluation
     eval_interval: int = 50_000
-    eval_episodes: int = 10
+    eval_episodes: int = 100
     max_eval_episode_steps: int = 10_000
 
     # Seeds

@@ -14,6 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import numpy as np
 import pytest
 import torch
 from stable_baselines3 import PPO
@@ -39,6 +40,7 @@ from bot.training.orchestrator import (
     stepped_env_factory,
 )
 from bot.training.orchestrator_config import MetricsLoggerConfig, OrchestratorConfig
+from bot.training.policy_rollout import wilson_interval
 from bot.training.registry import ModelFormat, ModelRegistry
 from tests.unit.fake_game_env import EPISODE_LENGTH, FakeGameEnv
 from tests.unit.scripted_episode_env import ScriptedEpisode, ScriptedEpisodeEnv
@@ -376,8 +378,104 @@ class TestOrchestrator:
 
         assert specs == [
             EnvSpec(role="train", num_envs=NUM_ENVS, seed=5, max_episode_steps=750),
-            EnvSpec(role="eval", num_envs=1, seed=6, max_episode_steps=expected),
+            # One eval room per episode, up to the training env count.
+            EnvSpec(role="eval", num_envs=2, seed=6, max_episode_steps=expected),
         ]
+
+    async def test_registered_metadata_matches_final_eval(self, tmp_path: Path) -> None:
+        """AC4.2: win rate, episode counts and stage are the final evaluation's."""
+        eval_script = [
+            ScriptedEpisode(3, "win"),
+            ScriptedEpisode(2, "loss"),
+            ScriptedEpisode(4, "draw"),
+            ScriptedEpisode(5, "win"),
+        ]
+        train = fake_env_factory()
+        evaluated: list[dict[str, Any]] = []
+
+        def factory(config: OrchestratorConfig, spec: EnvSpec) -> VecEnv:
+            if spec.role == "train":
+                return train(config, spec)
+            return scripted_env_factory(eval_script)(config, spec)
+
+        config = make_config(
+            tmp_path, num_envs=1, eval_episodes=4, opponent="rule_based"
+        )
+        async with TrainingOrchestrator(config, factory) as orchestrator:
+            run_evaluation = orchestrator._run_evaluation
+
+            def recording_evaluation() -> dict[str, Any]:
+                metrics = run_evaluation()
+                evaluated.append(metrics)
+                return metrics
+
+            orchestrator._run_evaluation = recording_evaluation  # type: ignore[method-assign]
+            metadata = await orchestrator.train()
+
+        final = evaluated[-1]
+        assert (final["eval_wins"], final["eval_losses"], final["eval_draws"]) == (
+            2,
+            1,
+            1,
+        )
+        assert metadata.training_metrics.win_rate == final["eval_win_rate"] == 0.5
+        [evaluation] = metadata.evaluations
+        assert evaluation.opponent == "rule_based"
+        assert evaluation.episodes == 4
+        assert (evaluation.wins, evaluation.losses, evaluation.draws) == (2, 1, 1)
+        assert evaluation.win_rate == 0.5
+        assert (evaluation.win_rate_low, evaluation.win_rate_high) == pytest.approx(
+            wilson_interval(2, 4)
+        )
+        # The registry round-trips the evaluation.
+        stored = ModelRegistry(config.registry_path).get_metadata(metadata.model_id)
+        assert stored.evaluations == metadata.evaluations
+
+    async def test_eval_leaves_training_envs_untouched(self, tmp_path: Path) -> None:
+        """AC4.3: an evaluation neither steps nor resets the training rooms."""
+
+        class RecordingVecEnv(VecEnvWrapper):
+            def __init__(self, venv: VecEnv) -> None:
+                super().__init__(venv)
+                self.calls = 0
+                self.last_obs: Any = None
+
+            def reset(self) -> Any:
+                self.calls += 1
+                self.last_obs = self.venv.reset()
+                return self.last_obs
+
+            def step_wait(self) -> VecEnvStepReturn:
+                self.calls += 1
+                obs, rewards, dones, infos = self.venv.step_wait()
+                self.last_obs = obs
+                return obs, rewards, dones, infos
+
+        inner = fake_env_factory()
+        training_envs: list[RecordingVecEnv] = []
+
+        def factory(config: OrchestratorConfig, spec: EnvSpec) -> VecEnv:
+            env = inner(config, spec)
+            if spec.role == "train":
+                recording = RecordingVecEnv(env)
+                training_envs.append(recording)
+                return recording
+            return env
+
+        async with TrainingOrchestrator(make_config(tmp_path), factory) as orchestrator:
+            await orchestrator.train()
+            assert orchestrator.model is not None
+            [train_env] = training_envs
+            calls = train_env.calls
+            obs_before = train_env.last_obs.copy()
+            last_obs_before = orchestrator.model._last_obs.copy()  # type: ignore[union-attr]
+
+            metrics = orchestrator._run_evaluation()
+
+            assert metrics["eval_episodes"] == 2
+            assert train_env.calls == calls
+            np.testing.assert_array_equal(train_env.last_obs, obs_before)
+            np.testing.assert_array_equal(orchestrator.model._last_obs, last_obs_before)
 
     async def test_keyboard_interrupt_still_registers(self, tmp_path: Path) -> None:
         class InterruptingVecEnv(VecEnvWrapper):
