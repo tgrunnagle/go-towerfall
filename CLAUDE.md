@@ -112,6 +112,24 @@ The `k8s:*` tasks follow the same rule. By default they use a kind cluster named
 - Don't use `FIXED=true` (the shared `towerfall` cluster, `:latest` images, and a context switch) or `TUNNEL=true` unless the user asks. Two clusters on the same tunnel would split its public traffic.
 - Pass `--context kind-<cluster>` to any `kubectl` command you run by hand. Don't run `kubectl config use-context`.
 
+### AWS prod cluster
+
+Prod is the deliberate exception to the rules above: one fixed stack on AWS (k3s on one EC2 instance, reached only through SSM), shared by every checkout. The `aws:*` tasks find it by the tag `towerfall:stack=prod`, not by anything recorded in this checkout. See `k8s/AWS.md`.
+
+- The `aws:*` tasks and prod deploys cost money or destroy things. Run them only when the user asks.
+- Account-specific settings (`PROD_HOST`, `AWS_PROFILE`, `AWS_REGION`, `BUDGET_EMAIL`, `BUDGET_USD`) go in the gitignored `k8s/.env`: copy `k8s/.env.example` to `k8s/.env` and fill it in. The repository is public, so never commit account IDs, ARNs, profile names, hostnames, IPs, instance IDs, or emails, and redact them in PR text.
+- kubectl against prod always takes `--kubeconfig .aws-kubeconfig --context towerfall-prod`, with `task aws:connect` running. Never copy the prod kubeconfig into `~/.kube/config`, and never print it.
+
+#### Task commands
+
+- `task aws:install-tools` - Install whichever of the AWS CLI v2, the Session Manager plugin, `gh`, and `kubectl` are missing
+- `task aws:cluster-setup` - Create or resume the prod stack and the GitHub `prod` environment, with settings from `k8s/.env` (`PROD_HOST` required; optional `INSTANCE_TYPE`, `BUDGET_EMAIL`, `BUDGET_USD`)
+- `task aws:status` - Show the node's state, Elastic IP, and SSM ping status
+- `task aws:connect` - Fetch the kubeconfig into `.aws-kubeconfig` and hold an SSM tunnel to the Kubernetes API open (Ctrl-C to close)
+- `task aws:shell` - Open an interactive SSM shell on the node
+- `task aws:logs` - Show the node's k3s journal and cloud-init log (`TAIL=<lines>`, default 100)
+- `task aws:cluster-destroy CONFIRM=prod` - Delete the prod stack and the `prod` environment; without `CONFIRM=prod` it only lists what it would delete
+
 ---
 
 ## Other task commands

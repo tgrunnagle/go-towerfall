@@ -36,3 +36,6 @@ backend/coverage.md
 # Local docker compose deployment record (task compose)
 .compose-deployment.env
 .k8s-deployment.env
+
+# Prod cluster kubeconfig fetched by task aws:connect (cluster-admin credentials)
+.aws-kubeconfig
