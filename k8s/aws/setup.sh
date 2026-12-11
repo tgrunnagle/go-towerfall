@@ -29,8 +29,10 @@ if [ -n "$BUDGET_EMAIL" ]; then
     *@*.*) ;;
     *) echo "BUDGET_EMAIL must be an email address, got '$BUDGET_EMAIL'." >&2; exit 1 ;;
   esac
+  # It is spliced into JSON for the budget calls, so allow only plain address characters.
   case "$BUDGET_EMAIL" in
-    *[\"\\\ ]*) echo "BUDGET_EMAIL must not contain quotes, backslashes, or spaces." >&2; exit 1 ;;
+    *[!A-Za-z0-9._%+@-]*)
+      echo "BUDGET_EMAIL may contain only letters, digits, and . _ % + @ -, got '$BUDGET_EMAIL'." >&2; exit 1 ;;
   esac
   case "$BUDGET_USD" in
     "" | *[!0-9]*) echo "BUDGET_USD must be a whole number of dollars, got '$BUDGET_USD'." >&2; exit 1 ;;
@@ -243,6 +245,11 @@ deploy_role_arn=$(aws_text iam get-role --role-name "$DEPLOY_ROLE" --query Role.
 #
 node=$(node_instance)
 if [ -z "$node" ]; then
+  # A kubeconfig parameter left by an earlier node would end the final wait
+  # before the new node publishes its own, so remove it first.
+  if aws ssm delete-parameter --name "$KUBECONFIG_PARAM" >/dev/null 2>&1; then
+    echo "  removed  $KUBECONFIG_PARAM (from an earlier node)"
+  fi
   # A new instance profile takes a few seconds to become usable by EC2, so
   # launch retries while EC2 rejects the profile, and fails on anything else.
   tries=0
@@ -408,6 +415,8 @@ waited=0
 while [ -z "$(aws_text ssm get-parameter --name "$KUBECONFIG_PARAM" --query Parameter.Version 2>/dev/null || true)" ]; do
   if [ $waited -ge 900 ]; then
     echo "k3s did not publish its kubeconfig within 15 minutes. See 'task aws:logs'." >&2
+    echo "The node's user data runs only on first boot, so re-running setup does not retry a failed k3s install." >&2
+    echo "If the log shows it failed, delete the node (terminate it, or 'task aws:cluster-destroy CONFIRM=prod') and run setup again." >&2
     exit 1
   fi
   pause 10
