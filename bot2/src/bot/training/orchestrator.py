@@ -23,6 +23,7 @@ from stable_baselines3.common.callbacks import BaseCallback
 from stable_baselines3.common.vec_env import VecEnv
 
 from bot.gym.stepped_env import SteppedVecEnv
+from bot.gym.termination import TerminationConfig
 from bot.training.metrics import EpisodeMetrics, MetricsLogger, TrainingStepMetrics
 from bot.training.orchestrator_config import OrchestratorConfig
 from bot.training.policy_rollout import run_policy_episodes
@@ -58,7 +59,11 @@ EnvFactory = Callable[[OrchestratorConfig, EnvSpec], VecEnv]
 
 
 def stepped_env_factory(config: OrchestratorConfig, spec: EnvSpec) -> VecEnv:
-    """The default environment factory: stepped rooms on the game server."""
+    """The default environment factory: stepped rooms on the game server.
+
+    Episodes are one-life: each ends at the first death on either side, or
+    as a draw at the step limit.
+    """
     prefix = "Training" if spec.role == "train" else "Evaluation"
     return SteppedVecEnv(
         num_envs=spec.num_envs,
@@ -68,6 +73,7 @@ def stepped_env_factory(config: OrchestratorConfig, spec: EnvSpec) -> VecEnv:
         map_type=config.game_config.map_type,
         max_episode_steps=spec.max_episode_steps,
         disable_respawn_timer=config.game_config.disable_respawn_timer,
+        termination_config=TerminationConfig.one_life(spec.max_episode_steps),
         room_name_prefix=prefix,
         player_name=f"{prefix}Bot",
     )

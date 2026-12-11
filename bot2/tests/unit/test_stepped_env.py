@@ -497,6 +497,100 @@ class TestSteppedVecEnvRewards:
         env.close()
 
 
+class TestOneLifeEpisode:
+    """One life is one episode, with an outcome (default rewards)."""
+
+    STEP_PENALTY = RewardConfig().timestep_penalty
+
+    def make_one_life_env(self, server: FakeTrainingServer) -> SteppedVecEnv:
+        return make_env(
+            server,
+            num_envs=2,
+            termination_config=TerminationConfig.one_life(max_timesteps=5),
+        )
+
+    def test_kill_ends_episode_as_win(self) -> None:
+        """AC1.1: the kill step terminates with outcome win, return 1 - 0.001/step."""
+        server = FakeTrainingServer()
+        env = self.make_one_life_env(server)
+        env.reset()
+        env.step(idle_actions(2))
+        env.step(idle_actions(2))
+        server.kill_opponent(0)
+        _, rewards, dones, infos = env.step(idle_actions(2))
+        assert dones.tolist() == [True, False]
+        assert infos[0]["TimeLimit.truncated"] is False
+        assert infos[0]["termination_reason"] == "opponent_deaths"
+        episode = infos[0]["episode"]
+        assert episode["outcome"] == "win"
+        assert episode["l"] == 3
+        assert episode["r"] == pytest.approx(1.0 + 3 * self.STEP_PENALTY)
+        assert rewards[0] == pytest.approx(1.0 + self.STEP_PENALTY)
+        env.close()
+
+    def test_death_ends_episode_as_loss(self) -> None:
+        """AC1.2: the agent's death terminates the episode on that step, a loss."""
+        server = FakeTrainingServer()
+        env = self.make_one_life_env(server)
+        env.reset()
+        server.kill_agent(1)
+        _, _, dones, infos = env.step(idle_actions(2))
+        assert dones.tolist() == [False, True]
+        assert infos[1]["TimeLimit.truncated"] is False
+        assert infos[1]["termination_reason"] == "max_deaths"
+        assert infos[1]["episode"]["outcome"] == "loss"
+        assert infos[1]["episode"]["l"] == 1
+        assert infos[1]["episode"]["r"] == pytest.approx(-1.0 + self.STEP_PENALTY)
+        env.close()
+
+    def test_step_limit_is_draw(self) -> None:
+        """AC1.3: reaching max_timesteps truncates, a draw, in SB3's convention."""
+        server = FakeTrainingServer()
+        env = self.make_one_life_env(server)
+        env.reset()
+        for _ in range(4):
+            _, _, dones, _ = env.step(idle_actions(2))
+            assert not dones.any()
+        _, _, dones, infos = env.step(idle_actions(2))
+        assert dones.tolist() == [True, True]
+        for info in infos:
+            assert info["TimeLimit.truncated"] is True
+            assert info["episode"]["outcome"] == "draw"
+            assert info["episode"]["l"] == 5
+            assert info["terminal_observation"].shape == env.observation_space.shape
+        env.close()
+
+    def test_mutual_kill_is_loss(self) -> None:
+        """AC1.4: a step in which both players die is a loss."""
+        server = FakeTrainingServer()
+        env = self.make_one_life_env(server)
+        env.reset()
+        server.kill_agent(0)
+        server.kill_opponent(0)
+        _, _, dones, infos = env.step(idle_actions(2))
+        assert dones.tolist() == [True, False]
+        assert infos[0]["TimeLimit.truncated"] is False
+        assert infos[0]["episode"]["kills"] == 1
+        assert infos[0]["episode"]["deaths"] == 1
+        assert infos[0]["episode"]["outcome"] == "loss"
+        env.close()
+
+    def test_kill_on_last_step_is_win(self) -> None:
+        """A kill on the step that reaches the limit terminates as a win."""
+        server = FakeTrainingServer()
+        env = self.make_one_life_env(server)
+        env.reset()
+        for _ in range(4):
+            env.step(idle_actions(2))
+        server.kill_opponent(1)
+        _, _, dones, infos = env.step(idle_actions(2))
+        assert dones.tolist() == [True, True]
+        assert infos[1]["TimeLimit.truncated"] is False
+        assert infos[1]["episode"]["outcome"] == "win"
+        assert infos[0]["episode"]["outcome"] == "draw"
+        env.close()
+
+
 class TestHelpers:
     """Seed derivation, event JSON and the coalescing stream."""
 

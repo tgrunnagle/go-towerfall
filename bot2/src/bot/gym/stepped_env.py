@@ -14,7 +14,9 @@ is reset within the same `step_wait`, with one extra request that resets
 only the ended rooms. The returned observation is the new episode's first;
 `infos[i]["terminal_observation"]` holds the ended episode's last and
 `infos[i]["TimeLimit.truncated"]` says whether it was cut off by the time
-limit rather than terminated.
+limit rather than terminated. `infos[i]["episode"]` holds the ended episode's
+return (`r`), length in steps (`l`), kills, deaths and outcome (`win`, `loss`
+or `draw`, see `episode_outcome`).
 
 Errors stop the run. A step is not idempotent (replaying one advances the
 room twice), so a step request is sent exactly once and any failure, room
@@ -54,7 +56,11 @@ from stable_baselines3.common.vec_env.base_vec_env import (
 from bot.bots.base_bot import BotAction
 from bot.controls import CONTROL_DIMS, Controls, controls_in_effect, map_controls
 from bot.gym.reward import RewardConfig, StandardRewardFunction
-from bot.gym.termination import TerminationConfig, TerminationTracker
+from bot.gym.termination import (
+    TerminationConfig,
+    TerminationTracker,
+    episode_outcome,
+)
 from bot.models import (
     ArrowState,
     BlockState,
@@ -589,6 +595,9 @@ class SteppedVecEnv(VecEnv):
                 "t": round(time.monotonic() - self._start_time, 6),
                 "kills": tracker.episode_kills,
                 "deaths": tracker.episode_deaths,
+                "outcome": episode_outcome(
+                    tracker.episode_kills, tracker.episode_deaths
+                ),
             },
         }
 
