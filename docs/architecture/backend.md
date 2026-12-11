@@ -160,7 +160,7 @@ All game entities implement this interface.
 | Item | Location |
 |------|----------|
 | `PlayerGameObject` | [player_game_object.go](../../backend/pkg/server/game_objects/player_game_object.go) |
-| Player constants | [constants.go:60-70](../../backend/pkg/server/constants/constants.go#L60-L70) |
+| Player constants | [constants.go:61-71](../../backend/pkg/server/constants/constants.go#L61-L71) |
 
 **Properties:**
 - Speed: 15 m/s horizontal, 20 m/s jump
@@ -170,21 +170,29 @@ All game entities implement this interface.
 - Respawn: death records a respawn deadline on the room's sim clock (death time + respawn time); the player respawns on the first game tick at or after it. There is no timer: a dead player stays dead until a tick sees the deadline. A respawn time of 0 respawns the player within the tick that killed them. `Reset()` clears a pending deadline. The deadline is guarded by a mutex so overlapping ticks in a wall-clock room respawn the player once.
 - Bounding shape: Circle (radius 20px)
 
-**State keys:** `x`, `y`, `dx`, `dy`, `dir`, `h` (health), `dead`, `sht` (shooting), `ac` (arrow count), `jc` (jump count)
+**Shooting:** a left-click press starts a charge (`sht` true, `shts` the press time) if the player has an arrow and no shot cooldown is active; the release fires an arrow whose power grows with the charge time. All times are on the room's sim clock, in milliseconds.
+- **Full charge**: a shot held for at least `ArrowMaxPowerTimeSec` (2.0 s). Holding longer adds no power.
+- **Over-charge**: the time a shot is held past full charge.
+- **Break**: when over-charge reaches `ArrowOverchargeBreakSec` (1.0 s), so 3.0 s after the press, the first game tick at or after that time ends the charge: `sht` goes false, no arrow is created, and the arrow count is unchanged. The tick reports the state as changed, so clients see it in the next broadcast. A release that reaches the server before that tick fires a full-power arrow.
+- **Shot cooldown**: a break starts a cooldown of `ArrowBreakCooldownSec` (1.0 s): `shcd` becomes the break tick's time plus 1,000 ms, and a left-click press is dropped while the sim clock reads earlier than `shcd`. A new player and `Reset()` set `shcd` to the clock's reading, so no cooldown is active.
+- **Cancel**: a right-click while shooting ends the charge with no arrow, no arrow loss and no cooldown. A right-click while not shooting changes nothing.
+- **Death** ends a charge the same way: a shot held through death is gone, with no break or cooldown on respawn.
+
+**State keys:** `x`, `y`, `dx`, `dy`, `dir`, `h` (health), `dead`, `sht` (shooting), `shts` (shooting start time, sim ms), `shcd` (shot cooldown end, sim ms, same unit as `shts`), `ac` (arrow count), `jc` (jump count)
 
 ### Arrow
 
 | Item | Location |
 |------|----------|
 | `ArrowGameObject` | [arrow_game_object.go](../../backend/pkg/server/game_objects/arrow_game_object.go) |
-| Arrow constants | [constants.go:79-89](../../backend/pkg/server/constants/constants.go#L79-L89) |
+| Arrow constants | [constants.go:80-92](../../backend/pkg/server/constants/constants.go#L80-L92) |
 
 **States:**
 - Flying: Line-segment collision, affected by gravity
 - Grounded (`ag=true`): Circle collision (10px radius), can be picked up
 - Destroyed (`d=true`): Removed from game
 
-**Physics:** Power-based velocity from charge time (max 2 seconds, 100N max power)
+**Physics:** Power-based velocity from charge time (max 2 seconds, `ArrowMaxPowerTimeSec`; 100N max power). A charge held `ArrowOverchargeBreakSec` (1 second) past full power breaks with no arrow fired, and starts a shot cooldown of `ArrowBreakCooldownSec` (1 second); see [Player](#player).
 
 ### Block
 
@@ -199,7 +207,7 @@ Static geometry from the map layout: each block is one axis-aligned rectangle me
 | Item | Location |
 |------|----------|
 | `BulletGameObject` | [bullet_game_object.go](../../backend/pkg/server/game_objects/bullet_game_object.go) |
-| Bullet constants | [constants.go:73-76](../../backend/pkg/server/constants/constants.go#L73-L76) |
+| Bullet constants | [constants.go:74-77](../../backend/pkg/server/constants/constants.go#L74-L77) |
 
 Fast projectile with short lifetime (0.1s, 1024px range).
 
@@ -312,7 +320,7 @@ Response:
 2. With `reset: true`, reset the room for a new episode (reseeding its random source with `seed` when given) and advance no ticks.
 3. Otherwise apply each player's actions through the same event path as `HandleBotAction`, players in the order they joined, then `ticksPerStep` times advance the room's manual clock 20 ms and handle one game tick. Kills and deaths are recorded by the same code as for wall-clock rooms (`applyEvent` in [message_handlers.go](../../backend/pkg/server/message_handlers.go)), so `playerStats` covers everything that happened in the step.
 
-**Response entries:** `simTimeMs` is the room's manual clock in milliseconds. It only increases, and a reset does not rewind it, so it shares a time base with the `shts` value in player state. `objectStates` carries players and arrows on every step, and the map's blocks only on a reset step, since blocks never change. `error` and `errorCode` are omitted on success; `errorCode` is one of `not_found`, `forbidden`, `invalid`. A room entry error still returns HTTP 200 with `success: true`.
+**Response entries:** `simTimeMs` is the room's manual clock in milliseconds. It only increases, and a reset does not rewind it, so it shares a time base with the `shts` and `shcd` values in player state. `objectStates` carries players and arrows on every step, and the map's blocks only on a reset step, since blocks never change. `error` and `errorCode` are omitted on success; `errorCode` is one of `not_found`, `forbidden`, `invalid`. A room entry error still returns HTTP 200 with `success: true`.
 
 **Request limits** (400 with `{"success": false, "error": "…"}`, and no room is stepped): `ticksPerStep` 1 to 50, 1 to 256 rooms, no room listed twice, body at most 1 MiB, malformed JSON. Methods other than POST get 405. If the response cannot be encoded as JSON (a room's state holds a NaN), the handler returns 500 with `{"success": false, "error": "…"}` naming the rooms whose state could not be encoded and the rooms whose entries failed validation; every other room in the request was stepped all the same.
 
@@ -328,7 +336,7 @@ Response:
 |----------|----------|
 | All physics constants | [constants.go:6-11](../../backend/pkg/server/constants/constants.go#L6-L11) |
 | Room constants | [constants.go:14-21](../../backend/pkg/server/constants/constants.go#L14-L21) |
-| Object state keys | [constants.go:33-57](../../backend/pkg/server/constants/constants.go#L33-L57) |
+| Object state keys | [constants.go:33-58](../../backend/pkg/server/constants/constants.go#L33-L58) |
 
 **Key values:**
 - Gravity: 20 m/s² (heavier than real)
@@ -336,6 +344,7 @@ Response:
 - Pixels per meter: 20
 - Room size: 800x800 px (40x40 m)
 - World wrap: 2m beyond edges
+- Arrow charge: full power after 2 s (`ArrowMaxPowerTimeSec`); a charge held 1 s past full power breaks (`ArrowOverchargeBreakSec`) and starts a 1 s shot cooldown (`ArrowBreakCooldownSec`)
 
 ### Collision Detection
 
@@ -353,9 +362,9 @@ Physics utilities: [game_objects/util.go](../../backend/pkg/server/game_objects/
 
 Position and velocity are extrapolated from the time since an object's last location update. That `deltaTime` comes from the room's **sim clock**, never from `time.Now` directly:
 
-- **Sim clock**: the per-room source of "now" for the simulation ([`Clock`](../../backend/pkg/server/game_objects/clock.go), `Now() time.Time`). Every game object in a room reads the same one, for movement, gravity, arrow charge, respawn deadlines and training episode duration. Room bookkeeping that is not simulation (activity tracking, spectator throttling, room age, response timestamps) keeps using real time.
+- **Sim clock**: the per-room source of "now" for the simulation ([`Clock`](../../backend/pkg/server/game_objects/clock.go), `Now() time.Time`). Every game object in a room reads the same one, for movement, gravity, arrow charge, the over-charge break and shot cooldown, respawn deadlines and training episode duration. Room bookkeeping that is not simulation (activity tracking, spectator throttling, room age, response timestamps) keeps using real time.
 - **Wall-clock room**: a room whose sim clock follows real time ([`simclock.WallClock`](../../backend/pkg/server/simclock/simclock.go)). Every room the server creates today is one.
-- **Manual clock**: a sim clock that only moves when it is told to advance by a duration ([`simclock.ManualClock`](../../backend/pkg/server/simclock/simclock.go), `Advance(d)`). It starts at the Unix epoch, so its `UnixMilli()` is milliseconds of sim time since the room was built; a player's shooting start time (`shts`) is reported in that unit in a manually clocked room.
+- **Manual clock**: a sim clock that only moves when it is told to advance by a duration ([`simclock.ManualClock`](../../backend/pkg/server/simclock/simclock.go), `Advance(d)`). It starts at the Unix epoch, so its `UnixMilli()` is milliseconds of sim time since the room was built; a player's shooting start time (`shts`) and shot cooldown end (`shcd`) are reported in that unit in a manually clocked room.
 
 Each tick:
 1. Update position: `pos += velocity * deltaTime`

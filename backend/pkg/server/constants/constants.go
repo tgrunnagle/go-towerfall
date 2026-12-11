@@ -54,6 +54,7 @@ const (
 	StateJumpCount         = "jc"   // jumping count (int)
 	StateArrowCount        = "ac"   // arrow count (int)
 	StateArrowOwner        = "own"  // arrow owner player ID (string)
+	StateShotCooldownUntil = "shcd" // sim time in ms, same unit as shts, at which the current or last shot cooldown ends (float64)
 )
 
 // Player constants
@@ -79,6 +80,8 @@ const (
 const (
 	ArrowMaxPowerNewton        = 100.0
 	ArrowMaxPowerTimeSec       = 2.0
+	ArrowOverchargeBreakSec    = 1.0 // a shot held this long past full charge breaks
+	ArrowBreakCooldownSec      = 1.0 // after a break, a new shot cannot start for this long
 	ArrowMassKg                = 0.1
 	ArrowLengthMeters          = 1.0
 	ArrowLengthPx              = ArrowLengthMeters * PxPerMeter

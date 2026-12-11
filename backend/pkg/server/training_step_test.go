@@ -672,6 +672,21 @@ func TestHandleTrainingStep_SameSeedSameActions_SameStates(t *testing.T) {
 		if !reflect.DeepEqual(a, b) {
 			t.Fatalf("step %d: rooms with the same seed and actions diverged:\nroom A %v\nroom B %v", n, a, b)
 		}
+		for i, p := range rooms {
+			for _, id := range []string{p.firstID, p.secondID} {
+				if _, ok := results[i].ObjectStates[id][constants.StateShotCooldownUntil]; !ok {
+					t.Fatalf("step %d: room %d player %s state has no %q", n, i, id, constants.StateShotCooldownUntil)
+				}
+			}
+		}
+		for j, id := range []string{rooms[0].firstID, rooms[0].secondID} {
+			other := []string{rooms[1].firstID, rooms[1].secondID}[j]
+			cooldownA := stateFloat(t, results[0].ObjectStates, id, constants.StateShotCooldownUntil)
+			cooldownB := stateFloat(t, results[1].ObjectStates, other, constants.StateShotCooldownUntil)
+			if cooldownA != cooldownB {
+				t.Fatalf("step %d: player %d shcd diverged: room A %v, room B %v", n, j, cooldownA, cooldownB)
+			}
+		}
 		if len(a) > 8 {
 			sawArrow = true
 		}
@@ -767,4 +782,90 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.w.Write(p)
+}
+
+func clickAction(isDown bool) types.BotAction {
+	return types.BotAction{Type: "click", IsDown: isDown, Button: 0, X: 400, Y: 400}
+}
+
+func stateBool(t *testing.T, states map[string]map[string]interface{}, id, key string) bool {
+	t.Helper()
+	value, ok := states[id][key].(bool)
+	if !ok {
+		t.Fatalf("object %s state %q = %v, want a bool", id, key, states[id][key])
+	}
+	return value
+}
+
+func TestTrainingStep_HeldShot_BreaksAndCoolsDown(t *testing.T) {
+	t.Parallel()
+
+	const ticks = 4
+	tickMs := DefaultTickInterval.Milliseconds()
+	s := newSteppedServer(t)
+	pair := newSteppedPair(t, s, nil)
+	ac, _ := roomPlayer(t, pair.room, pair.firstID).GetStateValue(constants.StateArrowCount)
+	arrowsBefore := float64(ac.(int))
+	hasArrow := func(states map[string]map[string]interface{}) bool {
+		for _, state := range states {
+			// Only arrows carry an owner
+			if _, isArrow := state[constants.StateArrowOwner]; isArrow {
+				return true
+			}
+		}
+		return false
+	}
+
+	// The press is applied before the step's ticks, at the room's sim time then.
+	pressAtMs := pair.room.SimTimeMs()
+	breakMs := int64((constants.ArrowMaxPowerTimeSec + constants.ArrowOverchargeBreakSec) * 1000)
+	// The first tick at or after the break time breaks the shot.
+	breakTickMs := pressAtMs + (breakMs+tickMs-1)/tickMs*tickMs
+
+	results := mustStep(t, s, ticks, pair.entry(map[string][]types.BotAction{pair.firstID: {clickAction(true)}}))
+	var broke stepRoomResult
+	for step := 1; ; step++ {
+		got := results[0]
+		simMs := *got.SimTimeMs
+		if !stateBool(t, got.ObjectStates, pair.firstID, constants.StateShooting) {
+			if simMs-pressAtMs < breakMs {
+				t.Fatalf("step %d: stopped shooting at %d ms of hold, want shooting until %d ms", step, simMs-pressAtMs, breakMs)
+			}
+			if simMs-tickMs*ticks-pressAtMs >= breakMs {
+				t.Fatalf("step %d: stopped shooting at %d ms of hold, want the step that reaches %d ms", step, simMs-pressAtMs, breakMs)
+			}
+			broke = got
+			break
+		}
+		if step > 100 {
+			t.Fatal("held shot never broke")
+		}
+		results = mustStep(t, s, ticks, pair.entry(nil))
+	}
+
+	if got := stateFloat(t, broke.ObjectStates, pair.firstID, constants.StateShotCooldownUntil); got != float64(breakTickMs+1000) {
+		t.Errorf("shcd on the breaking step = %v, want %d (break tick %d ms + 1000)", got, breakTickMs+1000, breakTickMs)
+	}
+	if got := stateFloat(t, broke.ObjectStates, pair.firstID, constants.StateArrowCount); got != arrowsBefore {
+		t.Errorf("arrow count = %v, want %v (unchanged)", got, arrowsBefore)
+	}
+	if hasArrow(broke.ObjectStates) {
+		t.Error("an arrow exists after the break, want none")
+	}
+	cooldownUntil := stateFloat(t, broke.ObjectStates, pair.firstID, constants.StateShotCooldownUntil)
+
+	// A press in the next step is dropped.
+	results = mustStep(t, s, ticks, pair.entry(map[string][]types.BotAction{pair.firstID: {clickAction(true)}}))
+	if stateBool(t, results[0].ObjectStates, pair.firstID, constants.StateShooting) {
+		t.Fatal("press in the step after the break started a charge, want it dropped")
+	}
+
+	// Step with no input until the sim time passes the cooldown, then press.
+	for float64(*results[0].SimTimeMs) <= cooldownUntil {
+		results = mustStep(t, s, ticks, pair.entry(nil))
+	}
+	results = mustStep(t, s, ticks, pair.entry(map[string][]types.BotAction{pair.firstID: {clickAction(true)}}))
+	if !stateBool(t, results[0].ObjectStates, pair.firstID, constants.StateShooting) {
+		t.Error("press after simTimeMs passed shcd was dropped, want a charge to start")
+	}
 }
