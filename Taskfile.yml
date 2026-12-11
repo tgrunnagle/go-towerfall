@@ -20,6 +20,9 @@ vars:
   # Scripts behind the aws:* tasks, and the repository whose prod environment they manage.
   AWS_SCRIPTS: '{{.ROOT_DIR | toSlash}}/k8s/aws'
   AWS_GH_REPO: tgrunnagle/go-towerfall
+  # kubectl minor version aws:install-tools installs on Linux. Keep it at the minor of
+  # K3S_VERSION in k8s/aws/user-data.sh: kubectl supports one minor version of skew.
+  AWS_KUBECTL_MINOR: '1.33'
 
 tasks:
   #
@@ -529,19 +532,40 @@ tasks:
           arch=$(uname -m)
           if command -v dpkg >/dev/null 2>&1; then pkg=deb; else pkg=rpm; fi
           if ! aws --version >/dev/null 2>&1; then
+            # Checked against the AWS CLI team's PGP key, k8s/aws/awscli-public-key.asc, copied from
+            # https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html.
+            # The key expires 2027-07-01; AWS publishes the extended key on that page.
+            if ! command -v gpg >/dev/null 2>&1; then
+              echo "gpg is needed to verify the AWS CLI download. Install gnupg, then run this again." >&2
+              exit 1
+            fi
             curl -sSfL "https://awscli.amazonaws.com/awscli-exe-linux-$arch.zip" -o "$tmp/awscliv2.zip"
+            curl -sSfL "https://awscli.amazonaws.com/awscli-exe-linux-$arch.zip.sig" -o "$tmp/awscliv2.zip.sig"
+            mkdir -m 700 "$tmp/gnupg"
+            gpg --homedir "$tmp/gnupg" --batch --quiet --import "{{.AWS_SCRIPTS}}/awscli-public-key.asc"
+            gpg --homedir "$tmp/gnupg" --batch --verify "$tmp/awscliv2.zip.sig" "$tmp/awscliv2.zip"
             unzip -q "$tmp/awscliv2.zip" -d "$tmp"
             sudo "$tmp/aws/install" --update
           fi
           if ! session-manager-plugin --version >/dev/null 2>&1; then
-            case "$arch" in aarch64) dir=arm64 ;; *) dir=64bit ;; esac
-            base=https://s3.amazonaws.com/session-manager-downloads/plugin/latest
+            # A pinned version, checked against these sha256 sums. To update, take the version
+            # from .../plugin/latest/VERSION and the sums of its four packages.
+            smp_version=1.2.896.0
+            case "$pkg-$arch" in
+              deb-x86_64) smp_path=ubuntu_64bit/session-manager-plugin.deb smp_sha256=53f51fcc67314a4bf85888a38a3967cd41f8d0f28a60a9469a63acf935ba713e ;;
+              deb-aarch64) smp_path=ubuntu_arm64/session-manager-plugin.deb smp_sha256=914eeca87b18b55356c58be197080f73742b3ca60d3823f0a45670dc9056aa9c ;;
+              rpm-x86_64) smp_path=linux_64bit/session-manager-plugin.rpm smp_sha256=89a4a07fcb92169bdd2f07c2531acd11b84857338172e7638964aaa08fd5f0e3 ;;
+              rpm-aarch64) smp_path=linux_arm64/session-manager-plugin.rpm smp_sha256=edb766755393202e1193f8d2578c356a5ce409182e618b302da4e9c253d05895 ;;
+              *) echo "No Session Manager plugin package for $arch; install it by hand." >&2; exit 1 ;;
+            esac
+            curl -sSfL "https://s3.amazonaws.com/session-manager-downloads/plugin/$smp_version/$smp_path" -o "$tmp/smp.$pkg"
+            echo "$smp_sha256  $tmp/smp.$pkg" | sha256sum --check --quiet
             if [ "$pkg" = deb ]; then
-              curl -sSfL "$base/ubuntu_$dir/session-manager-plugin.deb" -o "$tmp/smp.deb"
               sudo dpkg -i "$tmp/smp.deb"
             else
-              curl -sSfL "$base/linux_$dir/session-manager-plugin.rpm" -o "$tmp/smp.rpm"
-              sudo rpm -U --replacepkgs "$tmp/smp.rpm"
+              # The package carries no signature, which newer rpm releases refuse by
+              # default; the sha256 check above stands in for it.
+              sudo rpm -U --replacepkgs --nosignature "$tmp/smp.rpm"
             fi
           fi
           if ! gh --version >/dev/null 2>&1; then
@@ -564,7 +588,7 @@ tasks:
           fi
           if ! kubectl version --client >/dev/null 2>&1; then
             case "$arch" in aarch64) karch=arm64 ;; *) karch=amd64 ;; esac
-            version=$(curl -sSfL https://dl.k8s.io/release/stable.txt)
+            version=$(curl -sSfL "https://dl.k8s.io/release/stable-{{.AWS_KUBECTL_MINOR}}.txt")
             curl -sSfL "https://dl.k8s.io/release/$version/bin/linux/$karch/kubectl" -o "$tmp/kubectl"
             curl -sSfL "https://dl.k8s.io/release/$version/bin/linux/$karch/kubectl.sha256" -o "$tmp/kubectl.sha256"
             echo "$(cat "$tmp/kubectl.sha256")  $tmp/kubectl" | sha256sum --check --quiet

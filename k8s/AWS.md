@@ -17,11 +17,13 @@ Deploying the game onto the cluster is #141. This page covers the cluster itself
 
 - [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html), logged in to the account (`aws sso login --profile <profile>`, then `aws sts get-caller-identity --profile <profile>` works).
 - The [Session Manager plugin](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-working-with-install-plugin.html) for the AWS CLI, for `aws:connect` and `aws:shell`.
-- [kubectl](https://kubernetes.io/docs/tasks/tools/).
+- [kubectl](https://kubernetes.io/docs/tasks/tools/), within one minor version of the cluster's k3s (v1.33, so v1.32 to v1.34).
 - [Task](https://taskfile.dev).
 - [GitHub CLI](https://cli.github.com) (`gh`), logged in with admin rights on the repository. Setup creates the `prod` environment and its variables.
 
 `task aws:install-tools` installs whichever of the AWS CLI, the Session Manager plugin, `gh`, and `kubectl` are missing (winget on Windows, Homebrew on macOS, and the official packages and binaries with `sudo` on Linux), and reminds you to run `gh auth login` if `gh` is not logged in. Open a new terminal afterwards so the new `PATH` applies. Task itself has to be installed first.
+
+On Linux it checks every download before installing it: the AWS CLI against the AWS CLI team's PGP signature (their public key is [`aws/awscli-public-key.asc`](aws/awscli-public-key.asc), and `gpg` must be installed), the Session Manager plugin against the sha256 sums of a pinned version, `kubectl` against its published sha256 at the k3s minor version, and `gh` through GitHub's signed package repository. winget and Homebrew install the latest `kubectl`; if it drifts more than one minor version from the cluster, install a matching one.
 
 The tasks run in Task's built-in shell, so they work the same from Windows PowerShell and from a Linux or macOS shell.
 

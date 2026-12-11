@@ -7,7 +7,11 @@
 # after every k3s start. See k8s/AWS.md.
 set -euo pipefail
 
+# aws:install-tools installs kubectl at this minor (AWS_KUBECTL_MINOR in
+# Taskfile.yml); bump the two together. K3S_INSTALL_SHA256 is the sha256 of
+# install.sh at this tag, so a new version needs a new sum.
 K3S_VERSION="v1.33.4+k3s1"
+K3S_INSTALL_SHA256="9ca7930c31179d83bc13de20078fd8ad3e1ee00875b31f39a7e524ca4ef7d9de"
 KUBECONFIG_PARAM="/towerfall/prod/kubeconfig"
 
 # Traefik: a Let's Encrypt HTTP-01 resolver named "le", ACME storage on a
@@ -32,7 +36,7 @@ spec:
       initContainers:
         # Traefik refuses an acme.json readable by others.
         - name: volume-permissions
-          image: busybox:1.36.1
+          image: busybox:1.36.1@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662
           command: ["sh", "-c", "touch /data/acme.json && chmod 600 /data/acme.json"]
           securityContext:
             runAsNonRoot: true
@@ -98,6 +102,7 @@ systemctl enable towerfall-publish-kubeconfig.service
 # changes when setup associates the Elastic IP, which can drop a download.
 curl -sSfL --retry 10 --retry-all-errors --retry-delay 5 \
   "https://raw.githubusercontent.com/k3s-io/k3s/${K3S_VERSION/+/%2B}/install.sh" -o /tmp/k3s-install.sh
+echo "$K3S_INSTALL_SHA256  /tmp/k3s-install.sh" | sha256sum --check --quiet
 for attempt in 1 2 3 4 5; do
   if INSTALL_K3S_VERSION="$K3S_VERSION" \
     INSTALL_K3S_SKIP_SELINUX_RPM=true \
