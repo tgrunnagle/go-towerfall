@@ -3,6 +3,7 @@
 This module provides:
 - Server availability checking for integration tests
 - The `requires_server` decorator to skip tests when server is unavailable
+  (or fail them when TOWERFALL_REQUIRE_SERVER=1)
 - Shared fixtures for both unit and integration tests
 - Utility functions for generating unique room names
 - Custom markers for test categorization
@@ -88,10 +89,33 @@ def _is_server_available() -> bool:
             return False
 
 
-# Skip decorator for integration tests that require a running server
-requires_server = pytest.mark.skipif(
-    not _is_server_available(),
-    reason=f"Integration test requires running go-towerfall server at {DEFAULT_SERVER_URL}",
+# With TOWERFALL_REQUIRE_SERVER=1 (as CI sets), an unreachable server fails the
+# integration tests instead of skipping them, so an outage cannot pass as green.
+REQUIRE_SERVER = os.environ.get("TOWERFALL_REQUIRE_SERVER") == "1"
+
+
+@pytest.fixture(scope="session")
+def _require_server() -> None:
+    """Fail the requesting test when the server is unreachable."""
+    if not _is_server_available():
+        pytest.fail(
+            f"go-towerfall server at {DEFAULT_SERVER_URL} is unreachable "
+            "and TOWERFALL_REQUIRE_SERVER=1"
+        )
+
+
+# Decorator for integration tests that require a running server: skips them when
+# the server is unreachable, or fails them when TOWERFALL_REQUIRE_SERVER=1.
+requires_server = (
+    pytest.mark.usefixtures("_require_server")
+    if REQUIRE_SERVER
+    else pytest.mark.skipif(
+        not _is_server_available(),
+        reason=(
+            "Integration test requires running go-towerfall server at "
+            f"{DEFAULT_SERVER_URL}"
+        ),
+    )
 )
 
 

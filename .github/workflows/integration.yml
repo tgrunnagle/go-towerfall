@@ -69,6 +69,9 @@ jobs:
 
       - name: Run bot2 integration tests (not slow)
         run: task bot2:test:integration:fast
+        env:
+          # Fail, rather than skip, the tests if the server is unreachable
+          TOWERFALL_REQUIRE_SERVER: "1"
 
       - name: Cleanup
         if: always()

@@ -19,11 +19,14 @@ Prefer using `task` commands for linting, typechecking, and testing (see `Taskfi
 - `task bot2:typecheck` - Run type checking with ty
 - `task bot2:test` - Run tests (excluding slow)
 - `task bot2:test:unit` - Run unit tests only (excluding slow)
+- `task bot2:test:unit:cover` - Run unit tests (excluding slow) with coverage; writes a per-package table to `bot2/coverage.md`
 - `task bot2:test:unit:slow` - Run only the slow unit tests (SB3 learning tests; not run in CI, run on demand)
 - `task bot2:test:integration` - Run integration tests (requires server)
+- `task bot2:test:integration:slow` - Run only the slow integration tests (requires server; run daily in CI)
 - `task bot2:test:all` - Run all tests including slow
 - `task bot2:check` - Run all checks (lint, format, typecheck, test)
 - `task bot2:audit` - Audit locked dependencies for known vulnerabilities with pip-audit
+- `task bot2:lock:check` - Check that `uv.lock` matches `pyproject.toml` (every other `bot2:*` task runs `uv sync`, which would rewrite it)
 
 ## Testing guidelines
 
@@ -53,10 +56,13 @@ Prefer using `task` commands for building, testing, and validation (see `Taskfil
 - `task be:build` - Build the backend application
 - `task be:test` - Run all unit tests with verbose output
 - `task be:test:short` - Run tests in short mode (faster)
+- `task be:test:cover` - Run all unit tests with coverage; writes a per-package table to `backend/coverage.md`
+- `task be:test:race` - Run all unit tests with the race detector (needs cgo and a C compiler)
 - `task be:lint` - Run linting with golangci-lint
 - `task be:format` - Format code with `go fmt`
 - `task be:vet` - Run `go vet` for static analysis
 - `task be:tidy` - Tidy Go module dependencies
+- `task be:tidy:check` - Check that `go.mod` and `go.sum` are tidy (`go mod tidy -diff`)
 - `task be:check` - Run all checks (build, vet, test)
 - `task be:vuln` - Check for known vulnerabilities in code the backend calls with govulncheck
 - `task be:run` - Run the backend application
@@ -108,16 +114,31 @@ The `k8s:*` tasks follow the same rule. By default they use a kind cluster named
 
 ---
 
+## Other task commands
+
+- `task fe:build` - `npm ci`, a syntax check of the game client in `frontend/public/`, and `CI=true npm run build` (lint warnings fail). The build rewrites `frontend/public/config.js` unless `frontend/.env` sets the backend URLs; don't commit that change.
+- `task fe:image` - Build `frontend/Dockerfile` without keeping the image
+- `task k8s:validate` - Render the k8s manifests in both tunnel modes (dummy tunnel values, nothing applied) and validate them with kubeconform `-strict`
+- `task workflows:lint` - Lint `.github/workflows/` with actionlint
+
+---
+
 ## CI
 
-GitHub Actions runs four workflows from `.github/workflows/`, the first three through the same `task` commands listed above:
+GitHub Actions runs these workflows from `.github/workflows/`, each through the same `task` commands listed above:
 
-- `backend.yml` and `bot2.yml` run only when their component's paths change (`backend/**` or `bot2/**`, plus `Taskfile.yml` and the workflow file itself).
+- `backend.yml` and `bot2.yml` run only when their component's paths change (`backend/**` or `bot2/**`, plus `Taskfile.yml` and the workflow file itself). They check that `go.mod`/`go.sum` are tidy and that `uv.lock` is current, the latter before any task that runs `uv sync`.
+- `frontend.yml` runs `task fe:build` on Node 20 when `frontend/**` changes, on drafts and pushes to `main` too. Ready PRs also build the frontend image (`task fe:image`).
+- `k8s.yml` runs `task k8s:validate` when `k8s/**` changes, and `workflows.yml` runs `task workflows:lint` when `.github/workflows/**` changes.
 - `integration.yml` runs the non-slow integration tests against the game server, only when `backend/`, `bot2/`, `docker-compose.yaml`, `Taskfile.yml`, or the workflow file changes.
-- Draft PRs run static checks only (lint, format check, type check, `go vet`, build, dependency audits).
-- Ready PRs add unit tests and integration tests. Marking a draft ready for review starts that run with no new push.
-- Pushes to `main` run the component workflows, which keeps the Go and uv dependency caches warm for new PRs.
+- Each workflow also runs when `Taskfile.yml` or its own file changes.
+- Draft PRs run static checks only (lint, format check, type check, `go vet`, build, dependency audits, lockfile checks, frontend build, manifest validation, actionlint).
+- Ready PRs add unit tests (backend with the race detector across `./...`), integration tests, and the frontend image build. Marking a draft ready for review starts that run with no new push.
+- The unit test steps of ready PRs and pushes to `main` write a per-package coverage table to the job summary (`task be:test:cover`, `task bot2:test:unit:cover`). There is no threshold: coverage never changes a job's result.
+- Pushes to `main` run the component workflows, which keeps the Go, uv, and npm dependency caches warm for new PRs.
 - A new push to a PR cancels that workflow's in-progress run for the same PR.
+- `nightly.yml` runs the slow integration tests (`task bot2:test:integration:slow`) daily and on manual dispatch, against a game server started as in `integration.yml`. Scheduled workflows stop after 60 days without repository activity; re-enable it from the Actions tab.
+- CI sets `TOWERFALL_REQUIRE_SERVER=1` for integration tests, so an unreachable server fails them instead of skipping them.
 - The dependency audits (`task be:vuln`, `task bot2:audit`) run in the component jobs, on drafts too, and a finding fails the job. Go findings are fixed by upgrading. Accepted Python advisories are `--ignore-vuln` entries in `Taskfile.yml`, each with a reason.
 - Ready PRs that run `integration.yml` scan the game-server image with Grype and fail on fixable High or Critical findings. Accepted findings go in `backend/.grype.yaml`, each with a reason.
 - `image-scan.yml` builds and scans the backend and frontend images weekly (and on manual dispatch), reports to Security -> Code scanning, and never fails on findings.
