@@ -51,7 +51,7 @@ The `aws:*` tasks read it; a variable already set in the environment, or given o
 task aws:cluster-setup
 ```
 
-Setup is idempotent. Each step looks its resource up and creates it only if it is missing, and prints `created` or `exists` for each one. A run that fails or is interrupted with Ctrl-C resumes where it stopped when run again. A run on a complete stack creates nothing, and brings the deploy role's policies, the GitHub environment, and (with `BUDGET_EMAIL` set) the budget's limit and alert recipients back to what setup defines.
+Setup is idempotent. Each step looks its resource up and creates it only if it is missing, and prints `created` or `exists` for each one. A run that fails or is interrupted with Ctrl-C resumes where it stopped when run again. One failure is not resumed: the node's user data, which installs k3s, runs only on the node's first boot, so a re-run does not retry a failed k3s install on an existing node. Setup then times out waiting for the kubeconfig, and `task aws:logs` shows the failure; terminate the node (or run `task aws:cluster-destroy CONFIRM=prod`) and run setup again. When setup launches a new node it first deletes any kubeconfig parameter left by an earlier one, so it waits for the new node's own. A run on a complete stack creates nothing, and brings the deploy role's policies, the GitHub environment, and (with `BUDGET_EMAIL` set) the budget's limit and alert recipients back to what setup defines.
 
 It creates:
 
@@ -136,7 +136,7 @@ kubectl --kubeconfig .aws-kubeconfig --context towerfall-prod -n kube-system log
 ### The node
 
 - `task aws:status` shows whether the instance is running and whether its SSM agent is online.
-- `task aws:logs` shows the k3s journal and `/var/log/cloud-init-output.log`, where the user data's output (the k3s install) lands.
+- `task aws:logs` shows the k3s journal and `/var/log/cloud-init-output.log`, where the user data's output (the k3s install) lands. A failed install is not retried by re-running setup; terminate the node, or destroy the stack, and set up again.
 - `task aws:shell` opens a root-capable shell on the node. Useful commands there: `sudo systemctl status k3s`, `sudo journalctl -u towerfall-publish-kubeconfig`, `sudo k3s kubectl get pods -A`.
 - If SSM never comes online, the node's boot log is still available: `aws ec2 get-console-output --instance-id <id> --latest --output text`.
 - If `towerfall-publish-kubeconfig` fails because the kubeconfig grew past 4096 bytes, the standard-tier parameter limit, its journal says so.
