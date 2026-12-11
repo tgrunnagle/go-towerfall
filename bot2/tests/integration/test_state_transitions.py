@@ -372,6 +372,10 @@ class TestPlayerDeathAndRespawn:
                 f"victim still dead {2 * respawn_ticks} ticks after death; "
                 f"respawn time is {respawn_ticks} ticks"
             )
+            # One tick of slack: the server applies the release before that
+            # step's own tick, so if the hit registers then, the respawn
+            # deadline starts before the release step's tick and the release
+            # step has already used one tick of the respawn time.
             assert ticks_until_respawn >= respawn_ticks - 1, (
                 f"victim respawned after {ticks_until_respawn} ticks, "
                 f"before the respawn time of {respawn_ticks} ticks"

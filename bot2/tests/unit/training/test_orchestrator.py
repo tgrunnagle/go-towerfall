@@ -393,6 +393,35 @@ class TestLoggingProgress:
         assert metrics["num_episodes"] == 3
 
 
+class TestRegisterFinalModel:
+    """Tests for _register_final_model."""
+
+    async def test_training_duration_ignores_wall_clock_steps(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Test training duration comes from the monotonic clock when the wall
+        clock steps back."""
+        orchestrator = TrainingOrchestrator(OrchestratorConfig())
+        orchestrator.network = MagicMock()
+        orchestrator.trainer = MagicMock()
+        orchestrator.registry = MagicMock()
+        orchestrator.registry.get_model.return_value = (MagicMock(), MagicMock())
+        orchestrator._training_start_time = 2_000_000.0
+        orchestrator._training_start_monotonic = 100.0
+
+        async def no_evaluation() -> dict[str, float]:
+            return {}
+
+        monkeypatch.setattr(orchestrator, "_run_evaluation", no_evaluation)
+        monkeypatch.setattr(time, "time", lambda: 1_000_000.0)
+        monkeypatch.setattr(time, "monotonic", lambda: 160.0)
+
+        await orchestrator._register_final_model()
+
+        kwargs = orchestrator.registry.register_model.call_args.kwargs
+        assert kwargs["training_duration_seconds"] == pytest.approx(60.0)
+
+
 class TestTrainErrorHandling:
     """Tests for error handling in train method."""
 
