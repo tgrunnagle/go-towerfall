@@ -6,9 +6,11 @@ room's sim clock, players and stats the way the server reports them. Tests
 script its failures and deaths through its attributes, and read every request
 it received from `requests`.
 
-The step endpoint validates requests as the real handler does (ticks range,
-room list, player token, reset entries without actions, seeds only on
-reset), so a client sending an invalid request fails in unit tests too.
+The step endpoint validates requests as the real handler does (ticks range;
+a room list that is non-empty, at most 256 rooms and without repeats; a
+token of one of the room's players; reset entries without actions; seeds
+only on reset; actions only for the room's players, at most 16 each), so a
+client sending an invalid request fails in unit tests too.
 
 Deaths change only the stats: the training rooms respawn a killed player
 within the tick, so a step never reports a dead player there. What the
@@ -29,6 +31,8 @@ ROOM_HEIGHT = 600
 TICK_MS = 20
 MIN_TICKS_PER_STEP = 1
 MAX_TICKS_PER_STEP = 50
+MAX_TRAINING_STEP_ROOMS = 256
+MAX_ACTIONS_PER_PLAYER = 16
 START_SIM_TIME_MS = 1_700_000_000_000
 """Stepped rooms start their clock at a real-looking epoch time, not zero."""
 
@@ -246,10 +250,10 @@ class FakeTrainingServer:
             status, self.step_status = self.step_status, None
             return httpx.Response(status, json={"success": False, "error": "boom"})
 
-        ticks = int(body["ticksPerStep"])
         invalid = self._invalid_request(body)
         if invalid is not None:
             return httpx.Response(400, json={"success": False, "error": invalid})
+        ticks = int(body["ticksPerStep"])
         results: list[dict[str, Any]] = []
         for entry in body["rooms"]:
             index = self.room_index(entry["roomId"])
@@ -297,6 +301,8 @@ class FakeTrainingServer:
         rooms = body.get("rooms") or []
         if not rooms:
             return "rooms must list at least one room"
+        if len(rooms) > MAX_TRAINING_STEP_ROOMS:
+            return f"rooms must list at most {MAX_TRAINING_STEP_ROOMS} rooms"
         ids = [entry.get("roomId") for entry in rooms]
         if len(set(ids)) != len(ids):
             return "a room is listed more than once"
@@ -307,7 +313,8 @@ class FakeTrainingServer:
         room: _FakeRoom, entry: dict[str, Any]
     ) -> tuple[str, str] | None:
         """The per-room errors the real handler reports with an error code."""
-        if entry.get("playerToken") != room.agent_token:
+        tokens = {room.agent_token, f"opponent-token-{room.room_id}"}
+        if entry.get("playerToken") not in tokens:
             return (
                 "forbidden",
                 "player token does not belong to a player of this room",
@@ -317,9 +324,15 @@ class FakeTrainingServer:
         if not entry.get("reset") and "seed" in entry:
             return ("invalid", "seed is allowed only with reset")
         players = {room.agent_id, room.opponent_id}
-        for player_id in entry.get("actions", {}):
+        for player_id, actions in entry.get("actions", {}).items():
             if player_id not in players:
                 return ("invalid", f"actions name {player_id!r}, which is not a player")
+            if len(actions) > MAX_ACTIONS_PER_PLAYER:
+                return (
+                    "invalid",
+                    f"player {player_id!r} has {len(actions)} actions; at most "
+                    f"{MAX_ACTIONS_PER_PLAYER} are allowed per step",
+                )
         return None
 
     def _respond(self, results: list[dict[str, Any]]) -> httpx.Response:

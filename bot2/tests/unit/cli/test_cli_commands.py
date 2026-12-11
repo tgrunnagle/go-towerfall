@@ -408,7 +408,9 @@ class TestTrainStartupErrors:
         result = runner.invoke(app, ["train", "resume", "--checkpoint", str(missing)])
 
         assert result.exit_code == 2  # typer: the file does not exist
-        assert "predates" not in strip_ansi(result.output)
+        output = " ".join(strip_ansi(result.output).split())
+        assert "does not exist" in output
+        assert "predates" not in output
 
     def test_resume_run_with_missing_checkpoint_fails(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

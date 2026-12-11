@@ -104,9 +104,8 @@ class _TrainingCallback(BaseCallback):
         self._logged_n_updates = 0
 
     def _on_training_start(self) -> None:
+        # SB3 exposes the update count only as the protected `_n_updates`.
         self._logged_n_updates = self.model._n_updates
-
-    # SB3 exposes the update count only as the protected `_n_updates`.
 
     def _on_rollout_start(self) -> None:
         self._log_update()

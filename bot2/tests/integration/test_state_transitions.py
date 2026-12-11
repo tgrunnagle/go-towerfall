@@ -8,13 +8,12 @@ Tests cover:
 - Player position and velocity change on movement input
 - An arrow appears, flying along the aim, after a shot
 - Arrow count decrements on shoot
-- Kill and death stats are tracked
+- Every player's kill and death stats start at zero
 - State consistency across many polls, and an egocentric observation built
   from a live state stays in range
 
 Kills, deaths and respawns are not driven here: a live room ticks in real
-time, so one player shooting another is not reproducible, and the old
-respawn test passed without any death happening. They are covered
+time, so one player shooting another is not reproducible. They are covered
 deterministically in stepped rooms (tests/integration/test_stepped_env.py),
 which run the same game code on a manual clock.
 """

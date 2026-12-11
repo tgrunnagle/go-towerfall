@@ -351,7 +351,7 @@ class TestSteppedVecEnv:
         env = make_env(FakeTrainingServer(), num_envs=1)
         env.reset()
         env.close()
-        with pytest.raises(RuntimeError):
+        with pytest.raises(RuntimeError, match="client has been closed"):
             env.reset()
 
     def test_step_before_reset_raises(self) -> None:

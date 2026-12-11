@@ -9,6 +9,7 @@ environment does, so the orchestrator runs unchanged without a server.
 from __future__ import annotations
 
 import logging
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -366,12 +367,12 @@ class TestOrchestrator:
             assert orchestrator.metrics_logger is not None
             await orchestrator.train()
         metrics_dir = Path(config.checkpoint_dir) / "run-metrics"
-        assert metrics_dir.is_dir()
-        assert any(metrics_dir.rglob("*"))
+        metrics_file = metrics_dir / "files" / "metrics.jsonl"
+        assert metrics_file.is_file()
+        text = metrics_file.read_text()
+        assert "train/kl_divergence" in text, text[:500]
 
     def test_zip_without_sb3_entries_is_not_a_checkpoint(self, tmp_path: Path) -> None:
-        import zipfile
-
         archive = tmp_path / "other.zip"
         with zipfile.ZipFile(archive, "w") as zf:
             zf.writestr("notes.txt", "hello")
