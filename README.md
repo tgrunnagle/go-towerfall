@@ -94,6 +94,30 @@ npm test
 
 TODO
 
+## Releases
+
+Each push to `main` whose squash commit is a releasable [Conventional Commit](https://www.conventionalcommits.org/)
+cuts a release: a `vX.Y.Z` tag, a GitHub Release, and one `linux/arm64` image per component,
+all from the same commit. `feat` bumps the minor version, `fix` and `perf` the patch version,
+and a breaking change (`feat!:`, or a `BREAKING CHANGE:` footer) the major version. `docs`,
+`chore`, `ci`, `test`, `refactor`, `build`, and `revert` never release. Releasing never deploys.
+
+The images are public:
+
+```bash
+docker pull ghcr.io/tgrunnagle/go-towerfall/backend:X.Y.Z
+docker pull ghcr.io/tgrunnagle/go-towerfall/frontend:X.Y.Z
+```
+
+Each image digest is signed with cosign (keyless, from `release.yml` on `main`) and carries
+GitHub attestations for its build provenance and its SPDX SBOM. The release lists the digests
+in `digests.json`, next to `backend.spdx.json` and `frontend.spdx.json`. To check all of it
+(needs `gh` logged in, cosign v3, and `jq`):
+
+```bash
+task release:verify VERSION=X.Y.Z
+```
+
 ## Game Controls
 
 - Use W, A, S, D keys to move your player
