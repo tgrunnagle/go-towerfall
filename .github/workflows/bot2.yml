@@ -26,15 +26,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: astral-sh/setup-uv@v4
+      # setup-uv publishes no floating major tag past v7, so it is pinned to a
+      # full version. The cache is keyed on the lockfile and pruned before saving.
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: true
+          cache-dependency-glob: bot2/uv.lock
+          prune-cache: true
 
-      - uses: arduino/setup-task@v2
+      - uses: arduino/setup-task@v3.0.0
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      # Before any task that runs `uv sync`, which would rewrite a stale lockfile
+      - name: Check uv.lock is up to date
+        run: task bot2:lock:check
 
       - name: Run bot2 linting
         run: task bot2:lint
@@ -48,6 +56,11 @@ jobs:
       - name: Audit dependencies for known vulnerabilities
         run: task bot2:audit
 
-      - name: Run bot2 unit tests
+      - name: Run bot2 unit tests with coverage
         if: github.event.pull_request.draft != true
-        run: task bot2:test:unit
+        run: task bot2:test:unit:cover
+
+      # Informational only: no threshold, so coverage never changes the result
+      - name: Write coverage to the job summary
+        if: github.event.pull_request.draft != true
+        run: cat bot2/coverage.md >> "$GITHUB_STEP_SUMMARY"

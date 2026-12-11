@@ -24,6 +24,13 @@ __pycache__/
 .pytest_cache/
 .coverage
 htmlcov/
+bot2/coverage.json
+bot2/coverage.md
+
+# Go coverage (task be:test:cover)
+backend/coverage.out
+backend/coverage.txt
+backend/coverage.md
 *.egg-info/
 
 # Local docker compose deployment record (task compose)

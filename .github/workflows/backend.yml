@@ -26,9 +26,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: "1.27.5"
           cache-dependency-path: backend/go.sum
@@ -38,9 +38,12 @@ jobs:
           version: v2.16.0
           working-directory: backend
 
-      - uses: arduino/setup-task@v2
+      - uses: arduino/setup-task@v3.0.0
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check go.mod and go.sum are tidy
+        run: task be:tidy:check
 
       - name: Check backend formatting
         run: task be:format:check
@@ -54,9 +57,14 @@ jobs:
       - name: Audit dependencies for known vulnerabilities
         run: task be:vuln
 
-      - name: Run backend tests
+      - name: Run backend tests with coverage
         if: github.event.pull_request.draft != true
-        run: task be:test
+        run: task be:test:cover
+
+      # Informational only: no threshold, so coverage never changes the result
+      - name: Write coverage to the job summary
+        if: github.event.pull_request.draft != true
+        run: cat backend/coverage.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Run backend tests with the race detector
         if: github.event.pull_request.draft != true
