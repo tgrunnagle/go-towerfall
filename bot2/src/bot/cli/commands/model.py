@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, cast
 
 import typer
 
@@ -15,7 +15,10 @@ from bot.cli.utils.output import (
     print_success,
 )
 from bot.client.http_client import DEFAULT_HTTP_URL
+from bot.gym.opponents import OPPONENT_STAGES, OpponentStage, make_opponent
 from bot.gym.stepped_env import DEFAULT_TICKS_PER_STEP, SteppedVecEnv
+from bot.gym.termination import TerminationConfig
+from bot.training.orchestrator_config import unknown_opponent_message
 from bot.training.policy_rollout import run_policy_episodes
 from bot.training.registry import ModelNotFoundError, ModelRegistry
 
@@ -241,15 +244,28 @@ def evaluate_model(
         int | None,
         typer.Option("--seed", min=0, help="Run seed for the evaluation rooms"),
     ] = None,
+    opponent: Annotated[
+        str,
+        typer.Option(
+            "--opponent",
+            "-o",
+            help=f"Opponent stage: {' or '.join(OPPONENT_STAGES)}",
+        ),
+    ] = "stationary",
 ) -> None:
-    """Evaluate a model on the stepped environment against the stationary opponent.
+    """Evaluate a model on the stepped environment against an opponent stage.
 
-    Actions are sampled from the policy. Prints the episode count, kills,
-    deaths and rewards.
+    Plays one-life episodes, sampling actions from the policy. Prints the
+    episode count, kills, deaths and rewards.
 
     Examples:
         uv run python -m bot.cli model evaluate ppo_gen_003 --episodes 100
+        uv run python -m bot.cli model evaluate ppo_gen_003 --opponent rule_based
     """
+    if opponent not in OPPONENT_STAGES:
+        print_error(unknown_opponent_message(opponent))
+        raise typer.Exit(1)
+
     try:
         registry = get_registry(registry_path)
         model, _ = registry.get_sb3_model(model_id, device="cpu")
@@ -261,7 +277,7 @@ def evaluate_model(
         raise typer.Exit(1)
 
     console.print(f"[bold]Evaluating:[/bold] {model_id}")
-    console.print("[bold]Opponent:[/bold] stationary")
+    console.print(f"[bold]Opponent:[/bold] {opponent}")
     console.print(f"[bold]Episodes:[/bold] {episodes}")
     console.print()
 
@@ -271,6 +287,8 @@ def evaluate_model(
         seed=seed,
         ticks_per_step=ticks_per_step,
         max_episode_steps=max_steps,
+        termination_config=TerminationConfig.one_life(max_steps),
+        opponent=make_opponent(cast(OpponentStage, opponent)),
         room_name_prefix="Evaluation",
         player_name="EvalBot",
     )

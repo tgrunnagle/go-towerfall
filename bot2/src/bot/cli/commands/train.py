@@ -116,7 +116,10 @@ def start(
         typer.Option(
             "--opponent",
             "-o",
-            help="Opponent model ID; not supported until self-play (#126)",
+            help=(
+                "Opponent stage: stationary or rule_based (model opponents "
+                "arrive with self-play, #126)"
+            ),
         ),
     ] = None,
     checkpoint_dir: Annotated[
@@ -144,6 +147,7 @@ def start(
     Examples:
         uv run python -m bot.cli train start --config config/training.yaml
         uv run python -m bot.cli train start --timesteps 500000 --num-envs 4
+        uv run python -m bot.cli train start --config config/training.yaml --opponent rule_based
     """
     # Load configuration
     if config is not None:
@@ -166,7 +170,7 @@ def start(
     if server_url is not None:
         config_dict["game_server_url"] = server_url
     if opponent is not None:
-        config_dict["opponent_model_id"] = opponent
+        config_dict["opponent"] = opponent
     if seed is not None:
         config_dict["seed"] = seed
 
@@ -193,6 +197,7 @@ def start(
     console.print(f"\n[bold]Training Run:[/bold] {run.run_id}")
     console.print(f"[bold]Timesteps:[/bold] {orch_config.total_timesteps:,}")
     console.print(f"[bold]Environments:[/bold] {orch_config.num_envs}")
+    console.print(f"[bold]Opponent:[/bold] {orch_config.opponent}")
     console.print(f"[bold]Server:[/bold] {orch_config.game_server_url}")
     console.print()
 

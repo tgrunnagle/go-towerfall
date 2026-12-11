@@ -44,6 +44,29 @@ def make_env(
     )
 
 
+class RecordingOpponent:
+    """Presses A in every room; records its calls and resets."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[int, list[str], list[int]]] = []
+        self.resets: list[list[int]] = []
+
+    def __call__(
+        self,
+        states: Sequence[GameState],
+        player_ids: Sequence[str],
+        sim_times_ms: Sequence[int],
+    ) -> list[list[BotAction]]:
+        self.calls.append((len(states), list(player_ids), list(sim_times_ms)))
+        batch: list[list[BotAction]] = []
+        for _ in states:
+            batch.append([("a", True)])
+        return batch
+
+    def reset(self, env_indices: Sequence[int]) -> None:
+        self.resets.append(list(env_indices))
+
+
 def idle_actions(num_envs: int = NUM_ENVS) -> np.ndarray:
     return np.zeros((num_envs, len(CONTROL_DIMS)), dtype=np.int64)
 
@@ -249,23 +272,16 @@ class TestSteppedVecEnv:
         env.close()
 
     def test_step_carries_agent_and_opponent_events(self) -> None:
-        received: list[tuple[int, list[str]]] = []
-
-        def opponent(
-            states: Sequence[GameState], player_ids: Sequence[str]
-        ) -> list[list[BotAction]]:
-            received.append((len(states), list(player_ids)))
-            batch: list[list[BotAction]] = []
-            for _ in states:
-                batch.append([("a", True)])
-            return batch
-
+        opponent = RecordingOpponent()
         server = FakeTrainingServer()
         env = make_env(server, num_envs=2, opponent=opponent, ticks_per_step=3)
         env.reset()
         actions = np.array([Controls(move=Move.RIGHT).to_action()] * 2, dtype=np.int64)
         env.step(actions)
-        assert received == [(2, ["opponent-0", "opponent-1"])]
+        assert opponent.calls == [
+            (2, ["opponent-0", "opponent-1"], [START_SIM_TIME_MS] * 2)
+        ]
+        assert opponent.resets == [[0, 1]]
         step = server.step_requests()[-1]
         assert step["ticksPerStep"] == 3
         room = step["rooms"][0]
@@ -318,12 +334,16 @@ class TestSteppedVecEnv:
         env.close()
 
     def test_rejects_opponent_batch_of_wrong_length(self) -> None:
-        def short_opponent(
-            states: Sequence[GameState], player_ids: Sequence[str]
-        ) -> list[list[BotAction]]:
-            return []
+        class ShortOpponent(RecordingOpponent):
+            def __call__(
+                self,
+                states: Sequence[GameState],
+                player_ids: Sequence[str],
+                sim_times_ms: Sequence[int],
+            ) -> list[list[BotAction]]:
+                return []
 
-        env = make_env(FakeTrainingServer(), num_envs=2, opponent=short_opponent)
+        env = make_env(FakeTrainingServer(), num_envs=2, opponent=ShortOpponent())
         env.reset()
         with pytest.raises(ValueError, match="Opponent returned 0 event lists"):
             env.step(idle_actions(2))

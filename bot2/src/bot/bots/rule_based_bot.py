@@ -220,7 +220,26 @@ class RuleBasedBot(BaseBot):
         return actions
 
     async def decide_actions(self) -> list[BotAction]:
+        """Decide actions at the current wall-clock time.
+
+        The live server's shooting times are wall-clock seconds; a stepped
+        room's are its sim time, so the training opponent calls `decide`
+        with the room's sim time instead.
+
+        Returns:
+            The actions `decide` returns for `time.time()`
+        """
+        return self.decide(time.time())
+
+    def decide(self, now_sec: float) -> list[BotAction]:
         """Decide movement and shooting actions based on current state.
+
+        The bot never reads a clock: shot charging and the cooldown between
+        shots are timed against the supplied time.
+
+        Args:
+            now_sec: The current time in seconds, on one time base for the
+                bot's whole life (the wall clock live, sim time in training)
 
         Returns:
             List of actions, each is either:
@@ -267,27 +286,26 @@ class RuleBasedBot(BaseBot):
             actions.append(("w", False))
 
         # Shooting actions
-        shooting_actions = self._decide_shooting_actions(own_player, target)
+        shooting_actions = self._decide_shooting_actions(own_player, target, now_sec)
         actions.extend(shooting_actions)
 
         return actions
 
     def _decide_shooting_actions(
-        self, own_player: PlayerState, target: PlayerState
+        self, own_player: PlayerState, target: PlayerState, current_time: float
     ) -> list[MouseAction]:
         """Decide shooting-related actions.
 
         Args:
             own_player: Bot current state.
             target: Target player state.
+            current_time: The current time in seconds.
 
         Returns:
             List of mouse actions as ("mouse_left", pressed, aim_x, aim_y) tuples.
         """
         actions: list[MouseAction] = []
         shooting_config = self.config.shooting
-
-        current_time = time.time()
 
         # Check shooting cooldown (None means no previous shot, so no cooldown)
         if (
@@ -417,7 +435,8 @@ class RuleBasedBotRunner:
             self.bot = RuleBasedBot(self.client.player_id, self.config)
 
         self.bot.update_state(state)
-        actions = await self.bot.decide_actions()
+        # The live server times shots on the wall clock.
+        actions = self.bot.decide(time.time())
 
         for action in actions:
             if len(action) == 4:

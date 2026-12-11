@@ -22,6 +22,7 @@ from stable_baselines3 import PPO
 from stable_baselines3.common.callbacks import BaseCallback
 from stable_baselines3.common.vec_env import VecEnv
 
+from bot.gym.opponents import make_opponent
 from bot.gym.stepped_env import SteppedVecEnv
 from bot.gym.termination import TerminationConfig
 from bot.training.metrics import EpisodeMetrics, MetricsLogger, TrainingStepMetrics
@@ -62,7 +63,8 @@ def stepped_env_factory(config: OrchestratorConfig, spec: EnvSpec) -> VecEnv:
     """The default environment factory: stepped rooms on the game server.
 
     Episodes are one-life: each ends at the first death on either side, or
-    as a draw at the step limit.
+    as a draw at the step limit. The opponent is the configured stage, a
+    new one for each environment.
     """
     prefix = "Training" if spec.role == "train" else "Evaluation"
     return SteppedVecEnv(
@@ -74,6 +76,7 @@ def stepped_env_factory(config: OrchestratorConfig, spec: EnvSpec) -> VecEnv:
         max_episode_steps=spec.max_episode_steps,
         disable_respawn_timer=config.game_config.disable_respawn_timer,
         termination_config=TerminationConfig.one_life(spec.max_episode_steps),
+        opponent=make_opponent(config.opponent),
         room_name_prefix=prefix,
         player_name=f"{prefix}Bot",
     )

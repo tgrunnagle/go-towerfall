@@ -32,6 +32,16 @@ class TestOrchestratorConfig:
         ):
             OrchestratorConfig.from_dict({"opponent_model_id": "ppo_gen_003"})
 
+    def test_opponent_stage(self) -> None:
+        assert OrchestratorConfig().opponent == "stationary"
+        config = OrchestratorConfig.from_dict({"opponent": "rule_based"})
+        assert config.opponent == "rule_based"
+        assert OrchestratorConfig.from_dict(config.to_dict()).opponent == "rule_based"
+
+    def test_unknown_opponent_rejected(self) -> None:
+        with pytest.raises(ValueError, match="choose one of stationary, rule_based"):
+            OrchestratorConfig.from_dict({"opponent": "ppo_gen_003"})
+
     @pytest.mark.parametrize("ticks", [0, 51])
     def test_ticks_per_step_out_of_range_rejected(self, ticks: int) -> None:
         with pytest.raises(ValueError, match="ticks_per_step"):

@@ -13,6 +13,7 @@ import yaml
 
 from bot.client.http_client import DEFAULT_HTTP_URL
 from bot.config import PPOConfig
+from bot.gym.opponents import OPPONENT_STAGES, OpponentStage
 from bot.training.server_manager import TrainingGameConfig
 
 TICK_MS = 20
@@ -27,9 +28,18 @@ training config that sets one is rejected rather than silently ignored.
 
 MODEL_OPPONENTS_UNSUPPORTED = (
     "opponent_model_id is set, but model opponents are not supported until "
-    "self-play (#126); training runs against the stationary opponent. Remove "
-    "opponent_model_id (or the --opponent option)."
+    "self-play (#126); choose a stage with `opponent` (stationary or "
+    "rule_based) and remove opponent_model_id."
 )
+
+
+def unknown_opponent_message(opponent: object) -> str:
+    """The error for an opponent that names no stage (a model ID, say)."""
+    return (
+        f"Unknown opponent {opponent!r}: choose one of "
+        f"{', '.join(OPPONENT_STAGES)} (model opponents are not supported until "
+        "self-play, #126)"
+    )
 
 
 @dataclass
@@ -93,11 +103,13 @@ class OrchestratorConfig:
         checkpoint_interval: Timesteps between saving checkpoints
         checkpoint_dir: Directory to save training checkpoints
         registry_path: Path to the model registry storage
+        opponent: The stage trained and evaluated against: "stationary" (an
+            opponent that stands still) or "rule_based" (`RuleBasedBot`)
         opponent_model_id: Model ID for a model opponent. Must be None until
-            self-play arrives; training runs against the stationary opponent
+            self-play arrives
         log_interval: Timesteps between logging progress
         eval_interval: Timesteps between evaluation runs
-        eval_episodes: Number of episodes per evaluation
+        eval_episodes: Number of one-life episodes per evaluation
         max_eval_episode_steps: Maximum steps per evaluation episode
         seed: Random seed for reproducibility (None = random)
 
@@ -132,6 +144,7 @@ class OrchestratorConfig:
     registry_path: str = "./model_registry"
 
     # Opponent settings
+    opponent: OpponentStage = "stationary"
     opponent_model_id: str | None = None
 
     # Logging
@@ -149,6 +162,8 @@ class OrchestratorConfig:
         """Validate configuration after initialization."""
         if self.opponent_model_id is not None:
             raise ValueError(MODEL_OPPONENTS_UNSUPPORTED)
+        if self.opponent not in OPPONENT_STAGES:
+            raise ValueError(unknown_opponent_message(self.opponent))
         if self.num_envs < 1:
             raise ValueError("num_envs must be at least 1")
         if not 1 <= self.ticks_per_step <= 50:
@@ -212,6 +227,7 @@ class OrchestratorConfig:
             "checkpoint_interval": self.checkpoint_interval,
             "checkpoint_dir": self.checkpoint_dir,
             "registry_path": self.registry_path,
+            "opponent": self.opponent,
             "opponent_model_id": self.opponent_model_id,
             "log_interval": self.log_interval,
             "eval_interval": self.eval_interval,

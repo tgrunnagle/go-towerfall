@@ -24,11 +24,14 @@ from bot.config import NetworkConfig, PPOConfig, PPOCoreConfig, TrainingConfig
 from bot.controls import CONTROL_DIMS
 from bot.gym.stepped_env import SteppedEnvError
 from bot.training.metrics import EpisodeMetrics, TrainingStepMetrics
+from bot.gym import RuleBasedOpponent, SteppedVecEnv, TerminationConfig
+from bot.gym.opponents import StationaryOpponent
 from bot.training.orchestrator import (
     EnvSpec,
     LegacyCheckpointError,
     TrainingOrchestrator,
     is_sb3_checkpoint,
+    stepped_env_factory,
 )
 from bot.training.orchestrator_config import MetricsLoggerConfig, OrchestratorConfig
 from bot.training.registry import ModelFormat, ModelRegistry
@@ -139,6 +142,25 @@ def make_config(tmp_path: Path, **overrides: Any) -> OrchestratorConfig:
     }
     values.update(overrides)
     return OrchestratorConfig(**values)
+
+
+class TestSteppedEnvFactory:
+    """The default factory builds one-life rooms against the configured stage."""
+
+    @pytest.mark.parametrize(
+        ("stage", "opponent_type"),
+        [("stationary", StationaryOpponent), ("rule_based", RuleBasedOpponent)],
+    )
+    def test_one_life_against_configured_stage(
+        self, tmp_path: Path, stage: str, opponent_type: type
+    ) -> None:
+        config = make_config(tmp_path, opponent=stage)
+        spec = EnvSpec(role="train", num_envs=2, seed=0, max_episode_steps=750)
+        env = stepped_env_factory(config, spec)
+        assert isinstance(env, SteppedVecEnv)
+        assert isinstance(env.opponent, opponent_type)
+        assert env._termination_config == TerminationConfig.one_life(750)
+        env.close()
 
 
 class TestOrchestrator:
