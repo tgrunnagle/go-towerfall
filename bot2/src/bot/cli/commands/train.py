@@ -354,6 +354,27 @@ async def _run_training(
             signal.signal(signal.SIGTERM, original_sigterm)
 
 
+def _with_overrides(
+    config: OrchestratorConfig,
+    opponent: str | None,
+    total_timesteps: int | None,
+    server_url: str | None,
+) -> OrchestratorConfig:
+    """The configuration with the given command-line options applied.
+
+    Raises:
+        ValueError: If the result is not a valid configuration
+    """
+    config_dict = config.to_dict()
+    if opponent is not None:
+        config_dict["opponent"] = opponent
+    if total_timesteps is not None:
+        config_dict["total_timesteps"] = total_timesteps
+    if server_url is not None:
+        config_dict["game_server_url"] = server_url
+    return OrchestratorConfig.from_dict(config_dict)
+
+
 @app.command("resume")
 def resume(
     run_id: Annotated[
@@ -370,17 +391,54 @@ def resume(
             dir_okay=False,
         ),
     ] = None,
+    config_file: Annotated[
+        Path | None,
+        typer.Option(
+            "--config",
+            help="YAML configuration for a run resumed from --checkpoint "
+            "(default: the built-in defaults)",
+            exists=True,
+            dir_okay=False,
+        ),
+    ] = None,
+    opponent: Annotated[
+        str | None,
+        typer.Option(
+            "--opponent",
+            "-o",
+            help="Opponent stage to continue against: stationary or rule_based",
+        ),
+    ] = None,
+    total_timesteps: Annotated[
+        int | None,
+        typer.Option(
+            "--timesteps",
+            "-t",
+            help="Total training timesteps, counting the checkpoint's own",
+        ),
+    ] = None,
+    server_url: Annotated[
+        str | None,
+        typer.Option("--server", "-s", help="Game server URL"),
+    ] = None,
 ) -> None:
     """Resume a paused or stopped training run.
 
     Either specify a run ID to resume from the last checkpoint,
-    or specify a checkpoint file directly.
+    or specify a checkpoint file directly. The options after them change the
+    configuration the training continues with; the checkpoint's step count
+    is kept, so --timesteps counts the steps already trained.
 
     Examples:
         uv run python -m bot.cli train resume --run-id abc123
         uv run python -m bot.cli train resume --checkpoint checkpoints/checkpoint_50000.zip
+        uv run python -m bot.cli train resume --checkpoint model.zip \\
+            --config config/training.yaml --opponent rule_based --timesteps 12000000
     """
     tracker = get_tracker()
+    if run_id is not None and config_file is not None:
+        print_error("--config applies only with --checkpoint")
+        raise typer.Exit(1)
 
     if run_id is not None:
         # Resume by run ID
@@ -410,6 +468,11 @@ def resume(
                 f"resumed): {e}"
             )
             raise typer.Exit(1)
+        try:
+            config = _with_overrides(config, opponent, total_timesteps, server_url)
+        except ValueError as e:
+            print_error(f"Invalid configuration: {e}")
+            raise typer.Exit(1)
 
     elif checkpoint is not None:
         # Resume from checkpoint file
@@ -417,9 +480,21 @@ def resume(
         if not is_sb3_checkpoint(checkpoint_path):
             print_error(_predates_sb3(f"Checkpoint {checkpoint_path}"))
             raise typer.Exit(1)
-        config = OrchestratorConfig()
+        try:
+            config = (
+                OrchestratorConfig.from_yaml(config_file)
+                if config_file is not None
+                else OrchestratorConfig()
+            )
+            config = _with_overrides(config, opponent, total_timesteps, server_url)
+        except ValueError as e:
+            print_error(f"Invalid configuration: {e}")
+            raise typer.Exit(1)
         run = tracker.create_run(
+            config_path=str(config_file) if config_file else None,
             config_snapshot=config.to_dict(),
+            checkpoint_dir=config.checkpoint_dir,
+            registry_path=config.registry_path,
             total_timesteps=config.total_timesteps,
         )
 

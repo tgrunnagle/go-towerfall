@@ -684,3 +684,94 @@ class TestConfigCommands:
             )
             assert result.exit_code == 0
             assert "num_envs" in result.stdout
+
+
+class TestTrainResumeOptions:
+    """`train resume --checkpoint` continues with the configuration it is given."""
+
+    @staticmethod
+    def _checkpoint(tmp_path: Path) -> Path:
+        from stable_baselines3 import PPO
+        from stable_baselines3.common.vec_env import DummyVecEnv
+
+        from tests.unit.fake_game_env import FakeGameEnv
+
+        checkpoint = tmp_path / "checkpoint_64.zip"
+        PPO("MlpPolicy", DummyVecEnv([FakeGameEnv]), device="cpu").save(checkpoint)
+        return checkpoint
+
+    def test_checkpoint_resumes_with_config_and_overrides(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", str(tmp_path))
+        seen: list[OrchestratorConfig] = []
+
+        async def fake_resume(config: OrchestratorConfig, *args: object) -> None:
+            seen.append(config)
+
+        monkeypatch.setattr("bot.cli.commands.train._resume_training", fake_resume)
+        config_file = tmp_path / "training.yaml"
+        OrchestratorConfig(
+            num_envs=2, checkpoint_dir="ck", registry_path="reg"
+        ).to_yaml(config_file)
+
+        result = runner.invoke(
+            app,
+            [
+                "train",
+                "resume",
+                "--checkpoint",
+                str(self._checkpoint(tmp_path)),
+                "--config",
+                str(config_file),
+                "--opponent",
+                "rule_based",
+                "--timesteps",
+                "12000000",
+                "--server",
+                "http://localhost:9",
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        [config] = seen
+        assert config.num_envs == 2
+        assert config.registry_path == "reg"
+        assert config.opponent == "rule_based"
+        assert config.total_timesteps == 12_000_000
+        assert config.game_server_url == "http://localhost:9"
+
+    def test_unknown_opponent_rejected(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", str(tmp_path))
+        result = runner.invoke(
+            app,
+            [
+                "train",
+                "resume",
+                "--checkpoint",
+                str(self._checkpoint(tmp_path)),
+                "--opponent",
+                "ppo_gen_000",
+            ],
+        )
+        assert result.exit_code == 1
+        output = " ".join(strip_ansi(result.output).split())
+        assert "choose one of stationary, rule_based" in output
+
+    def test_config_needs_checkpoint(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", str(tmp_path))
+        config_file = tmp_path / "training.yaml"
+        OrchestratorConfig().to_yaml(config_file)
+        result = runner.invoke(
+            app,
+            ["train", "resume", "--run-id", "abc", "--config", str(config_file)],
+        )
+        assert result.exit_code == 1
+        assert "--config applies only with --checkpoint" in strip_ansi(result.output)
