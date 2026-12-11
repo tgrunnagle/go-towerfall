@@ -53,6 +53,12 @@ K8S_TUNNEL="${K8S_TUNNEL:-true}"
 K8S_BOT2="${K8S_BOT2:-true}"
 export K8S_INGRESS_HOST="${K8S_INGRESS_HOST:-}"
 
+# Anything else would skip bot2 and delete it on --apply
+if [[ "$K8S_BOT2" != "true" && "$K8S_BOT2" != "false" ]]; then
+  echo "ERROR: K8S_BOT2 must be true or false, got '$K8S_BOT2'"
+  exit 1
+fi
+
 if [[ -n "$K8S_INGRESS_HOST" ]]; then
   if [[ "$K8S_TUNNEL" == "true" ]]; then
     echo "ERROR: K8S_INGRESS_HOST and K8S_TUNNEL=true cannot be used together: the Ingress"

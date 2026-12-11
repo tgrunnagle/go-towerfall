@@ -382,8 +382,9 @@ if [ -z "$has_main" ]; then
   gh api -X POST "repos/$GH_REPO/environments/$GH_ENVIRONMENT/deployment-branch-policies" \
     -f name=main -f type=branch >/dev/null
 fi
-gh secret set AWS_ROLE_ARN --repo "$GH_REPO" --env "$GH_ENVIRONMENT" --body "$deploy_role_arn"
-gh secret set PROD_HOST --repo "$GH_REPO" --env "$GH_ENVIRONMENT" --body "$PROD_HOST"
+# The values go on stdin, not --body, so they never appear in the process list.
+printf '%s' "$deploy_role_arn" | gh secret set AWS_ROLE_ARN --repo "$GH_REPO" --env "$GH_ENVIRONMENT"
+printf '%s' "$PROD_HOST" | gh secret set PROD_HOST --repo "$GH_REPO" --env "$GH_ENVIRONMENT"
 gh variable set AWS_REGION --repo "$GH_REPO" --env "$GH_ENVIRONMENT" --body "$AWS_REGION"
 # Earlier setups stored these two as variables; remove those copies.
 for name in AWS_ROLE_ARN PROD_HOST; do

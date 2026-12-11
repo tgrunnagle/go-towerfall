@@ -862,21 +862,26 @@ tasks:
           echo "The GitHub CLI is not logged in. Run 'gh auth login' first." >&2
           exit 1
         fi
-        # The run this dispatch starts is the first of this user's deploy.yml
-        # dispatches newer than the latest one before it.
+        # The run this dispatch starts is the oldest of this user's deploy.yml
+        # dispatches newer than the latest run before it.
         user=$(gh api user --jq .login)
         before=$(gh run list --repo "$GH_REPO" --workflow deploy.yml --limit 1 \
           --json databaseId --jq '.[0].databaseId // 0')
         gh workflow run deploy.yml --repo "$GH_REPO" --ref main -f version="$version"
+        wait_seconds=60
+        interval=2
         run=""
-        for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
+        waited=0
+        while [ "$waited" -lt "$wait_seconds" ]; do
           run=$(gh run list --repo "$GH_REPO" --workflow deploy.yml --event workflow_dispatch \
-            --user "$user" --limit 1 --json databaseId --jq ".[0].databaseId // 0 | select(. > $before)")
+            --user "$user" --limit 20 --json databaseId \
+            --jq "[.[].databaseId | select(. > $before)] | min // empty")
           if [ -n "$run" ]; then break; fi
-          pause 2
+          pause "$interval"
+          waited=$((waited + interval))
         done
         if [ -z "$run" ]; then
-          echo "The deploy.yml run did not appear within a minute. See: gh run list --repo $GH_REPO --workflow deploy.yml" >&2
+          echo "The deploy.yml run did not appear within $wait_seconds seconds. See: gh run list --repo $GH_REPO --workflow deploy.yml" >&2
           exit 1
         fi
         gh run view "$run" --repo "$GH_REPO" --json url --jq .url

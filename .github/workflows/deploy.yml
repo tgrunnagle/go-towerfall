@@ -48,13 +48,14 @@ jobs:
       attestations: read
     env:
       VERSION: ${{ inputs.version }}
-      GH_TOKEN: ${{ github.token }}
       # The identity release.yml signs and attests with. Kept literal, as in
       # `task release:verify`, so a copy of this workflow cannot widen it.
       RELEASE_REPO: tgrunnagle/go-towerfall
       RELEASE_WORKFLOW: .github/workflows/release.yml
-      # Keep at the minor of K3S_VERSION in k8s/aws/user-data.sh (AWS_KUBECTL_MINOR in Taskfile.yml).
-      KUBECTL_MINOR: "1.33"
+      # A pinned kubectl and its sha256, at the minor of K3S_VERSION in
+      # k8s/aws/user-data.sh (AWS_KUBECTL_MINOR in Taskfile.yml); bump them with it.
+      KUBECTL_VERSION: v1.33.13
+      KUBECTL_SHA256: 316d712726d857c20744c57cb36aa47cfc79bc0af7e82cebf3780244b654c073
       # Keep in step with aws:install-tools in Taskfile.yml (deb-x86_64).
       SMP_VERSION: 1.2.896.0
       SMP_SHA256: 53f51fcc67314a4bf85888a38a3967cd41f8d0f28a60a9469a63acf935ba713e
@@ -83,6 +84,8 @@ jobs:
       # Step 1
       - name: Download digests.json from the release
         id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           version=${VERSION#v}
@@ -114,6 +117,7 @@ jobs:
       # Step 2. Nothing before this step's success touches AWS.
       - name: Verify signatures and attestations
         env:
+          GH_TOKEN: ${{ github.token }}
           BACKEND_REF: ${{ steps.release.outputs.backend }}
           FRONTEND_REF: ${{ steps.release.outputs.frontend }}
         run: |
@@ -151,14 +155,13 @@ jobs:
           echo "$SMP_SHA256  $tmp/smp.deb" | sha256sum --check --quiet
           sudo dpkg -i "$tmp/smp.deb" > /dev/null
           session-manager-plugin --version
-          version=$(curl -sSfL "https://dl.k8s.io/release/stable-$KUBECTL_MINOR.txt")
-          curl -sSfL "https://dl.k8s.io/release/$version/bin/linux/amd64/kubectl" -o "$tmp/kubectl"
-          curl -sSfL "https://dl.k8s.io/release/$version/bin/linux/amd64/kubectl.sha256" -o "$tmp/kubectl.sha256"
-          echo "$(cat "$tmp/kubectl.sha256")  $tmp/kubectl" | sha256sum --check --quiet
+          curl -sSfL "https://dl.k8s.io/release/$KUBECTL_VERSION/bin/linux/amd64/kubectl" -o "$tmp/kubectl"
+          echo "$KUBECTL_SHA256  $tmp/kubectl" | sha256sum --check --quiet
           sudo install -m 755 "$tmp/kubectl" /usr/local/bin/kubectl
           kubectl version --client
           rm -rf "$tmp"
 
+      # Step 4, continued
       - name: Open the SSM tunnel to the Kubernetes API
         run: |
           set -euo pipefail
@@ -271,6 +274,7 @@ jobs:
             echo "- frontend: \`$FRONTEND_REF\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      # Step 8, continued: runs even when an earlier step failed
       - name: Close the tunnel and delete the kubeconfig
         if: always()
         run: |

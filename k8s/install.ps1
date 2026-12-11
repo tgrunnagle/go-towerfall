@@ -46,7 +46,13 @@ function Get-Setting([string]$Name, [string]$Default = "") {
 }
 
 $Tunnel = (Get-Setting "K8S_TUNNEL" "true") -eq "true"
-$Bot2 = (Get-Setting "K8S_BOT2" "true") -eq "true"
+$Bot2Setting = Get-Setting "K8S_BOT2" "true"
+# Anything else would skip bot2 and delete it on -Apply
+if ($Bot2Setting -cne "true" -and $Bot2Setting -cne "false") {
+    Write-Error "ERROR: K8S_BOT2 must be true or false, got '$Bot2Setting'"
+    exit 1
+}
+$Bot2 = $Bot2Setting -ceq "true"
 $IngressHost = Get-Setting "K8S_INGRESS_HOST"
 $Context = Get-Setting "K8S_CONTEXT"
 
