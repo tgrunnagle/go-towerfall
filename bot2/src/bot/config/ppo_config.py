@@ -8,8 +8,16 @@ unknown keys are rejected rather than ignored.
 
 from typing import Any, Literal
 
+import torch.nn as nn
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
+
+ACTIVATIONS: dict[str, type[nn.Module]] = {
+    "tanh": nn.Tanh,
+    "relu": nn.ReLU,
+    "elu": nn.ELU,
+}
+"""The torch activation class for each `NetworkConfig.activation` value."""
 
 
 class PPOCoreConfig(BaseModel):
@@ -182,13 +190,6 @@ class PPOConfig(BaseModel):
 
     def to_sb3_kwargs(self) -> dict[str, Any]:
         """Keyword arguments for `stable_baselines3.PPO`, one per field."""
-        import torch.nn as nn
-
-        activations: dict[str, type[nn.Module]] = {
-            "tanh": nn.Tanh,
-            "relu": nn.ReLU,
-            "elu": nn.ELU,
-        }
         core = self.core
         return {
             "learning_rate": core.learning_rate,
@@ -207,7 +208,7 @@ class PPOConfig(BaseModel):
             "device": self.training.device,
             "policy_kwargs": {
                 "net_arch": list(self.network.hidden_sizes),
-                "activation_fn": activations[self.network.activation],
+                "activation_fn": ACTIVATIONS[self.network.activation],
                 "ortho_init": self.network.ortho_init,
             },
         }

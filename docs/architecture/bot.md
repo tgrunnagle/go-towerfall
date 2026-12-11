@@ -240,7 +240,7 @@ High-level training coordination and multi-generation self-play.
 | [orchestrator_config.py:29](../../bot2/src/bot/training/orchestrator_config.py#L29) | `MetricsLoggerConfig` |
 | [orchestrator_config.py:66](../../bot2/src/bot/training/orchestrator_config.py#L66) | `OrchestratorConfig` - Full training config |
 
-`ticks_per_step` (default 4) sets the environment's step length. The episode's time limit is `game_config.max_game_duration_sec` of sim time (`max_episode_steps`, 750 steps with the defaults); the stepped environment also reads `game_config.map_type` and `disable_respawn_timer`. A config with `opponent_model_id` set fails at startup: model opponents are not supported until self-play.
+`ticks_per_step` (default 4) sets the environment's step length. The episode's time limit is `game_config.max_game_duration_sec` of sim time (`max_episode_steps`, 750 steps with the defaults); the stepped environment also reads `game_config.map_type` and `disable_respawn_timer`, and a config that sets `tick_multiplier` or `max_kills` (fields `GameServerManager` still uses) is rejected. A config with `opponent_model_id` set fails at startup: model opponents are not supported until self-play.
 
 #### Successive Training (`training/successive_trainer.py`)
 

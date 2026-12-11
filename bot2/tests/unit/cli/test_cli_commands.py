@@ -278,14 +278,11 @@ class TestTrainStartupErrors:
         output = strip_ansi(result.output)
         logged = [r.getMessage() for r in caplog.records]
         assert output.count(error_text) + sum(error_text in m for m in logged) == 1
-        assert "Training failed" in output
+        assert "Training failed; the error is logged above" in output
         assert list((tmp_path / "checkpoints").glob("checkpoint_*.zip"))
 
     def test_checkpoint_save_failure_is_printed(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        caplog: pytest.LogCaptureFixture,
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """An error after the logged one (a failed checkpoint save) is shown."""
         from functools import partial
@@ -329,6 +326,103 @@ class TestTrainStartupErrors:
         assert result.exit_code == 1
         output = " ".join(strip_ansi(result.output).split())
         assert "Training failed: No space left on device" in output
+
+    def test_setup_failure_prints_its_text(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An error the orchestrator did not log is printed in full."""
+        from bot.training.orchestrator import TrainingOrchestrator
+
+        async def failing_setup(self: TrainingOrchestrator) -> None:
+            raise RuntimeError("registry path is read-only")
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", str(tmp_path))
+        monkeypatch.setattr(TrainingOrchestrator, "setup", failing_setup)
+
+        result = runner.invoke(app, ["train", "start", "--timesteps", "64"])
+
+        assert result.exit_code == 1
+        output = " ".join(strip_ansi(result.output).split())
+        assert "Training failed: registry path is read-only" in output
+        assert "logged above" not in output
+
+    def test_resume_training_error_reported_once(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        """`train resume` reports a logged training error once, like `start`."""
+        from functools import partial
+
+        from stable_baselines3 import PPO
+        from stable_baselines3.common.vec_env import DummyVecEnv, VecEnv, VecEnvWrapper
+        from stable_baselines3.common.vec_env.base_vec_env import (
+            VecEnvObs,
+            VecEnvStepReturn,
+        )
+
+        from bot.gym.stepped_env import SteppedEnvError
+        from bot.training.orchestrator import TrainingOrchestrator
+        from tests.unit.fake_game_env import FakeGameEnv
+
+        error_text = "Room room-5 failed to step with error code 'not_found'"
+
+        class FailingEnv(VecEnvWrapper):
+            def reset(self) -> VecEnvObs:
+                return self.venv.reset()
+
+            def step_wait(self) -> VecEnvStepReturn:
+                raise SteppedEnvError(error_text)
+
+        def failing_factory(config: object, spec: object) -> VecEnv:
+            return FailingEnv(DummyVecEnv([FakeGameEnv for _ in range(4)]))
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", str(tmp_path))
+        monkeypatch.setattr(
+            "bot.cli.commands.train.TrainingOrchestrator",
+            partial(TrainingOrchestrator, env_factory=failing_factory),
+        )
+        checkpoint = tmp_path / "checkpoint_64.zip"
+        PPO("MlpPolicy", DummyVecEnv([FakeGameEnv]), device="cpu").save(checkpoint)
+
+        result = runner.invoke(
+            app, ["train", "resume", "--checkpoint", str(checkpoint)]
+        )
+
+        assert result.exit_code == 1
+        output = strip_ansi(result.output)
+        logged = [r.getMessage() for r in caplog.records]
+        assert output.count(error_text) + sum(error_text in m for m in logged) == 1
+        assert "Training failed; the error is logged above" in output
+
+    def test_resume_missing_checkpoint_file_is_rejected(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", str(tmp_path))
+        missing = tmp_path / "checkpoint_9.zip"
+
+        result = runner.invoke(app, ["train", "resume", "--checkpoint", str(missing)])
+
+        assert result.exit_code == 2  # typer: the file does not exist
+        assert "predates" not in strip_ansi(result.output)
+
+    def test_resume_run_with_missing_checkpoint_fails(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", str(tmp_path))
+        missing = tmp_path / "checkpoint_500.zip"
+        run_id = self._stopped_run(tmp_path, missing, OrchestratorConfig().to_dict())
+
+        result = runner.invoke(app, ["train", "resume", "--run-id", run_id])
+
+        assert result.exit_code == 1
+        output = " ".join(strip_ansi(result.output).split())
+        assert "Checkpoint not found" in output
 
     @staticmethod
     def _stopped_run(runs_dir: Path, checkpoint: Path, snapshot: dict) -> str:

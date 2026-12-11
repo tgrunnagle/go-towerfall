@@ -165,7 +165,7 @@ def start(
         config_dict["total_timesteps"] = total_timesteps
     if server_url is not None:
         config_dict["game_server_url"] = server_url
-    if opponent is not None and opponent != "rule-based":
+    if opponent is not None:
         config_dict["opponent_model_id"] = opponent
     if seed is not None:
         config_dict["seed"] = seed
@@ -223,8 +223,16 @@ def start(
         raise typer.Exit(0)
 
 
+def _predates_sb3(subject: str) -> str:
+    """The message for a run or checkpoint written before the SB3 format."""
+    return (
+        f"{subject} predates the SB3 format and cannot be resumed. Start a new "
+        "run with `bot train start`."
+    )
+
+
 def _print_training_failure(
-    error: Exception, orchestrator: TrainingOrchestrator | None
+    error: Exception, orchestrator: TrainingOrchestrator
 ) -> None:
     """Report a failed run once: the orchestrator may have logged it already.
 
@@ -232,7 +240,7 @@ def _print_training_failure(
     orchestrator logged; a later error (a failed checkpoint save, a failure
     in cleanup) is printed in full.
     """
-    if orchestrator is not None and orchestrator.logged_error is error:
+    if orchestrator.logged_error is error:
         print_error("Training failed; the error is logged above")
     else:
         print_error(f"Training failed: {error}")
@@ -247,7 +255,9 @@ async def _run_training(
     run.start()
     tracker.save_run(run)
 
-    orchestrator: TrainingOrchestrator | None = None
+    # Built before the try (its constructor does no I/O) so the signal handler
+    # and the failure report below can reach it.
+    orchestrator = TrainingOrchestrator(config)
     display: TrainingProgressDisplay | None = None
 
     # Setup signal handler for graceful shutdown
@@ -260,8 +270,7 @@ async def _run_training(
             console.print(
                 "\n[yellow]Shutdown requested, finishing current step...[/yellow]"
             )
-            if orchestrator:
-                orchestrator.stop()
+            orchestrator.stop()
 
     # Register signal handlers
     original_sigint = signal.signal(signal.SIGINT, handle_signal)
@@ -302,8 +311,7 @@ async def _run_training(
                     )
                     tracker.save_run(run)
 
-        async with TrainingOrchestrator(config) as orch:
-            orchestrator = orch
+        async with orchestrator:
             orchestrator.register_callback(progress_callback)
 
             with display:
@@ -379,11 +387,7 @@ def resume(
 
         checkpoint_path = Path(run.last_checkpoint)
         if checkpoint_path.exists() and not is_sb3_checkpoint(checkpoint_path):
-            print_error(
-                f"Run '{run_id}' predates the SB3 format: its checkpoint "
-                f"{checkpoint_path} cannot be resumed. Start a new run with "
-                "`bot train start`."
-            )
+            print_error(_predates_sb3(f"Run '{run_id}' (checkpoint {checkpoint_path})"))
             raise typer.Exit(1)
         try:
             config = OrchestratorConfig.from_dict(run.config_snapshot)
@@ -399,10 +403,7 @@ def resume(
         # Resume from checkpoint file
         checkpoint_path = checkpoint
         if not is_sb3_checkpoint(checkpoint_path):
-            print_error(
-                f"Checkpoint {checkpoint_path} predates the SB3 format and cannot "
-                "be resumed. Start a new run with `bot train start`."
-            )
+            print_error(_predates_sb3(f"Checkpoint {checkpoint_path}"))
             raise typer.Exit(1)
         config = OrchestratorConfig()
         run = tracker.create_run(
@@ -438,7 +439,7 @@ async def _resume_training(
     """Resume training from a checkpoint."""
     run.resume()
     tracker.save_run(run)
-    orchestrator: TrainingOrchestrator | None = None
+    orchestrator = TrainingOrchestrator(config)
 
     try:
         display = TrainingProgressDisplay(config.total_timesteps, console)
@@ -453,8 +454,7 @@ async def _resume_training(
                 run.update_progress(timesteps=timesteps)
                 tracker.save_run(run)
 
-        async with TrainingOrchestrator(config) as orch:
-            orchestrator = orch
+        async with orchestrator:
             orchestrator.register_callback(progress_callback)
             orchestrator.load_checkpoint(str(checkpoint_path))
 
@@ -800,15 +800,14 @@ async def _run_training_background(
     tracker: RunTracker,
 ) -> None:
     """Run training in background mode (no console output)."""
-    orchestrator: TrainingOrchestrator | None = None
+    orchestrator = TrainingOrchestrator(config)
     shutdown_requested = False
 
     def handle_signal(signum: int, frame: Any) -> None:
         nonlocal shutdown_requested
         if not shutdown_requested:
             shutdown_requested = True
-            if orchestrator:
-                orchestrator.stop()
+            orchestrator.stop()
 
     # Register signal handlers
     original_sigint = signal.signal(signal.SIGINT, handle_signal)
@@ -838,8 +837,7 @@ async def _run_training_background(
                     )
                     tracker.save_run(run)
 
-        async with TrainingOrchestrator(config) as orch:
-            orchestrator = orch
+        async with orchestrator:
             orchestrator.register_callback(progress_callback)
             await orchestrator.train()
 

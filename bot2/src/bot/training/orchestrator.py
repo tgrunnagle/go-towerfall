@@ -106,11 +106,13 @@ class _TrainingCallback(BaseCallback):
     def _on_training_start(self) -> None:
         self._logged_n_updates = self.model._n_updates
 
+    # SB3 exposes the update count only as the protected `_n_updates`.
+
     def _on_rollout_start(self) -> None:
         self._log_update()
 
     def _on_step(self) -> bool:
-        self._orchestrator._on_env_step(self.locals.get("infos", []))
+        self._orchestrator.on_env_step(self.locals.get("infos", []))
         return self._orchestrator.is_running
 
     def _on_training_end(self) -> None:
@@ -120,7 +122,7 @@ class _TrainingCallback(BaseCallback):
         if self.model._n_updates == self._logged_n_updates:
             return
         self._logged_n_updates = self.model._n_updates
-        self._orchestrator._on_update(dict(self.model.logger.name_to_value))
+        self._orchestrator.on_update(dict(self.model.logger.name_to_value))
 
 
 class TrainingOrchestrator:
@@ -184,6 +186,7 @@ class TrainingOrchestrator:
         self.is_running = False
         self.logged_error: Exception | None = None
         self._training_start_time: float = 0.0
+        self._start_timesteps = 0
         self._last_checkpoint_step = 0
         self._last_log_step = 0
         self._last_eval_step = 0
@@ -310,6 +313,7 @@ class TrainingOrchestrator:
 
         self.is_running = True
         self._training_start_time = time.time()
+        self._start_timesteps = self.total_timesteps
         remaining = self.config.total_timesteps - self.total_timesteps
         logger.info(
             "Starting training for %d timesteps (%d done)...",
@@ -348,7 +352,7 @@ class TrainingOrchestrator:
     # Callback hooks
     # ------------------------------------------------------------------
 
-    def _on_env_step(self, infos: list[dict[str, Any]]) -> None:
+    def on_env_step(self, infos: list[dict[str, Any]]) -> None:
         """Handle one vector step: episodes, logging, checkpoints, evaluation."""
         for info in infos:
             episode = info.get("episode")
@@ -388,7 +392,7 @@ class TrainingOrchestrator:
                 )
             )
 
-    def _on_update(self, values: dict[str, Any]) -> None:
+    def on_update(self, values: dict[str, Any]) -> None:
         """Log the metrics SB3 recorded for one PPO update."""
         self.num_updates += 1
         metrics = {
@@ -425,7 +429,9 @@ class TrainingOrchestrator:
         rewards, lengths = self._episode_rewards, self._episode_lengths
         kills, deaths = self._episode_kills, self._episode_deaths
         elapsed = time.time() - self._training_start_time
-        fps = self.total_timesteps / elapsed if elapsed > 0 else 0.0
+        # Count only this process's steps: a resumed run starts above zero.
+        steps = self.total_timesteps - self._start_timesteps
+        fps = steps / elapsed if elapsed > 0 else 0.0
         metrics: dict[str, Any] = {
             "timesteps": self.total_timesteps,
             "updates": self.num_updates,
@@ -510,7 +516,6 @@ class TrainingOrchestrator:
         metrics: dict[str, Any] = {
             "eval_episodes": summary["episodes"],
             "eval_avg_reward": summary["avg_reward"],
-            "eval_std_reward": summary["std_reward"],
             "eval_reward_std": summary["std_reward"],
             "eval_avg_length": summary["avg_length"],
             "eval_avg_kills": summary["avg_kills"],

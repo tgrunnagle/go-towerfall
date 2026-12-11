@@ -18,6 +18,13 @@ from bot.training.server_manager import TrainingGameConfig
 TICK_MS = 20
 """Sim time one server tick advances, in milliseconds."""
 
+UNUSED_GAME_CONFIG_KEYS: tuple[str, ...] = ("tick_multiplier", "max_kills")
+"""TrainingGameConfig fields the stepped environment does not use.
+
+GameServerManager still uses them, so they stay on TrainingGameConfig, but a
+training config that sets one is rejected rather than silently ignored.
+"""
+
 MODEL_OPPONENTS_UNSUPPORTED = (
     "opponent_model_id is set, but model opponents are not supported until "
     "self-play (#126); training runs against the stationary opponent. Remove "
@@ -78,7 +85,8 @@ class OrchestratorConfig:
             with TRAINING_STEP_API_ENABLED=true
         game_config: Configuration for training game instances. The stepped
             environment uses map_type, disable_respawn_timer and
-            max_game_duration_sec (the episode's sim-time limit)
+            max_game_duration_sec (the episode's sim-time limit); from_dict
+            rejects tick_multiplier and max_kills
         ppo_config: Stable-Baselines3 PPO hyperparameters
         metrics_config: Configuration for training metrics logging
         total_timesteps: Total training timesteps before completion
@@ -193,7 +201,11 @@ class OrchestratorConfig:
             "num_envs": self.num_envs,
             "ticks_per_step": self.ticks_per_step,
             "game_server_url": self.game_server_url,
-            "game_config": asdict(self.game_config),
+            "game_config": {
+                key: value
+                for key, value in asdict(self.game_config).items()
+                if key not in UNUSED_GAME_CONFIG_KEYS
+            },
             "ppo_config": self.ppo_config.model_dump(),
             "metrics_config": asdict(self.metrics_config),
             "total_timesteps": self.total_timesteps,
@@ -244,6 +256,13 @@ class OrchestratorConfig:
         # Extract nested configs and convert them
         ppo_config_data = data.get("ppo_config", None)
         game_config_data = data.get("game_config", None)
+        unused = sorted(set(game_config_data or {}) & set(UNUSED_GAME_CONFIG_KEYS))
+        if unused:
+            raise ValueError(
+                f"game_config sets {', '.join(unused)}, which stepped training "
+                "does not use (rooms are stepped, not sped up, and episodes end "
+                "by the termination rules); remove them"
+            )
         metrics_config_data = data.get("metrics_config", None)
 
         # Build nested config objects

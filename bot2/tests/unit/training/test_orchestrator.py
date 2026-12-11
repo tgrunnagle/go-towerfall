@@ -318,6 +318,66 @@ class TestOrchestrator:
             EnvSpec(role="eval", num_envs=1, seed=6, max_episode_steps=expected),
         ]
 
+    async def test_keyboard_interrupt_still_registers(self, tmp_path: Path) -> None:
+        class InterruptingVecEnv(VecEnvWrapper):
+            def reset(self) -> Any:
+                return self.venv.reset()
+
+            def step_wait(self) -> VecEnvStepReturn:
+                raise KeyboardInterrupt
+
+        def factory(config: OrchestratorConfig, spec: EnvSpec) -> VecEnv:
+            env = fake_env_factory()(config, spec)
+            return InterruptingVecEnv(env) if spec.role == "train" else env
+
+        config = make_config(tmp_path, total_timesteps=2 * ROLLOUT)
+        async with TrainingOrchestrator(config, factory) as orchestrator:
+            metadata = await orchestrator.train()
+        assert [
+            m.model_id for m in ModelRegistry(config.registry_path).list_models()
+        ] == [metadata.model_id]
+        assert metadata.training_metrics.total_timesteps == 0
+
+    async def test_resume_at_total_skips_learning(self, tmp_path: Path) -> None:
+        """A checkpoint already at total_timesteps is registered without learning."""
+        config = make_config(tmp_path, checkpoint_interval=ROLLOUT)
+        async with TrainingOrchestrator(config, fake_env_factory()) as first:
+            await first.train()
+        checkpoint = Path(config.checkpoint_dir) / f"checkpoint_{ROLLOUT}.zip"
+
+        async with TrainingOrchestrator(config, fake_env_factory()) as second:
+            second.load_checkpoint(str(checkpoint))
+            metadata = await second.train()
+            assert second.total_timesteps == ROLLOUT
+            assert second.num_updates == 0
+        assert metadata.training_metrics.total_timesteps == ROLLOUT
+        assert len(ModelRegistry(config.registry_path).list_models()) == 2
+
+    async def test_metrics_logger_writes_under_checkpoint_dir(
+        self, tmp_path: Path
+    ) -> None:
+        config = make_config(
+            tmp_path,
+            metrics_config=MetricsLoggerConfig(
+                enabled=True, log_dir="run-metrics", enable_tensorboard=False
+            ),
+        )
+        async with TrainingOrchestrator(config, fake_env_factory()) as orchestrator:
+            assert orchestrator.metrics_logger is not None
+            await orchestrator.train()
+        metrics_dir = Path(config.checkpoint_dir) / "run-metrics"
+        assert metrics_dir.is_dir()
+        assert any(metrics_dir.rglob("*"))
+
+    def test_zip_without_sb3_entries_is_not_a_checkpoint(self, tmp_path: Path) -> None:
+        import zipfile
+
+        archive = tmp_path / "other.zip"
+        with zipfile.ZipFile(archive, "w") as zf:
+            zf.writestr("notes.txt", "hello")
+        assert not is_sb3_checkpoint(archive)
+        assert not is_sb3_checkpoint(tmp_path / "missing.zip")
+
     async def test_train_without_setup_raises(self, tmp_path: Path) -> None:
         orchestrator = TrainingOrchestrator(make_config(tmp_path), fake_env_factory())
         with pytest.raises(RuntimeError, match="setup"):

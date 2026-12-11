@@ -46,6 +46,12 @@ class TestOrchestratorConfig:
         with pytest.raises(ValueError, match="Extra inputs are not permitted"):
             OrchestratorConfig.from_dict({"ppo_config": {"num_steps": 2048}})
 
+    @pytest.mark.parametrize("key", ["tick_multiplier", "max_kills"])
+    def test_unused_game_config_keys_rejected(self, key: str) -> None:
+        """Keys the stepped environment ignores fail instead of doing nothing."""
+        with pytest.raises(ValueError, match=f"game_config sets {key}"):
+            OrchestratorConfig.from_dict({"game_config": {"room_name": "T", key: 1}})
+
     def test_shipped_training_yaml_loads(self) -> None:
         path = Path(__file__).parents[3] / "config" / "training.yaml"
         config = OrchestratorConfig.from_yaml(path)
@@ -178,13 +184,13 @@ class TestOrchestratorConfigCustomValues:
         """Test custom game_config value."""
         game_cfg = TrainingGameConfig(
             room_name="CustomRoom",
-            tick_multiplier=20.0,
+            disable_respawn_timer=False,
             max_game_duration_sec=120,
         )
         config = OrchestratorConfig(game_config=game_cfg)
 
         assert config.game_config.room_name == "CustomRoom"
-        assert config.game_config.tick_multiplier == 20.0
+        assert config.game_config.disable_respawn_timer is False
         assert config.game_config.max_game_duration_sec == 120
 
     def test_custom_ticks_per_step(self) -> None:
@@ -333,7 +339,7 @@ class TestOrchestratorConfigSerialization:
     def test_to_dict_custom(self) -> None:
         """Test to_dict with custom configuration."""
         ppo = PPOConfig(core=PPOCoreConfig(n_steps=512, learning_rate=1e-4))
-        game = TrainingGameConfig(room_name="Test", tick_multiplier=20.0)
+        game = TrainingGameConfig(room_name="Test", disable_respawn_timer=False)
         config = OrchestratorConfig(
             num_envs=8,
             total_timesteps=500_000,
@@ -349,7 +355,9 @@ class TestOrchestratorConfigSerialization:
         assert data["ppo_config"]["core"]["n_steps"] == 512
         assert data["ppo_config"]["core"]["learning_rate"] == 1e-4
         assert data["game_config"]["room_name"] == "Test"
-        assert data["game_config"]["tick_multiplier"] == 20.0
+        assert data["game_config"]["disable_respawn_timer"] is False
+        assert "tick_multiplier" not in data["game_config"]
+        assert "max_kills" not in data["game_config"]
 
     def test_from_dict_default(self) -> None:
         """Test from_dict with minimal data."""
@@ -373,7 +381,7 @@ class TestOrchestratorConfigSerialization:
             },
             "game_config": {
                 "room_name": "FromDict",
-                "tick_multiplier": 15.0,
+                "disable_respawn_timer": False,
             },
             "metrics_config": {
                 "enabled": False,
@@ -389,7 +397,7 @@ class TestOrchestratorConfigSerialization:
         assert config.ppo_config.core.n_steps == 1024
         assert config.ppo_config.core.learning_rate == 5e-4
         assert config.game_config.room_name == "FromDict"
-        assert config.game_config.tick_multiplier == 15.0
+        assert config.game_config.disable_respawn_timer is False
         assert config.metrics_config.enabled is False
         assert config.metrics_config.log_dir == "/metrics/custom"
         assert config.metrics_config.file_format == "csv"
@@ -401,7 +409,7 @@ class TestOrchestratorConfigSerialization:
             num_envs=16,
             total_timesteps=750_000,
             ppo_config=PPOConfig(core=PPOCoreConfig(n_steps=4096, gamma=0.98)),
-            game_config=TrainingGameConfig(room_name="Roundtrip", max_kills=30),
+            game_config=TrainingGameConfig(room_name="Roundtrip", map_type="arena"),
             metrics_config=MetricsLoggerConfig(
                 enabled=True,
                 log_dir="/custom/metrics",
@@ -422,7 +430,7 @@ class TestOrchestratorConfigSerialization:
         assert restored.ppo_config.core.n_steps == original.ppo_config.core.n_steps
         assert restored.ppo_config.core.gamma == original.ppo_config.core.gamma
         assert restored.game_config.room_name == original.game_config.room_name
-        assert restored.game_config.max_kills == original.game_config.max_kills
+        assert restored.game_config.map_type == original.game_config.map_type
         assert restored.metrics_config.enabled == original.metrics_config.enabled
         assert restored.metrics_config.log_dir == original.metrics_config.log_dir
         assert (
@@ -468,7 +476,7 @@ ppo_config:
     learning_rate: 0.0001
 game_config:
   room_name: YamlTest
-  tick_multiplier: 5.0
+  disable_respawn_timer: false
 """
         yaml_path = tmp_path / "config.yaml"
         yaml_path.write_text(yaml_content)
@@ -481,7 +489,7 @@ game_config:
         assert config.ppo_config.core.n_steps == 2048
         assert config.ppo_config.core.learning_rate == 0.0001
         assert config.game_config.room_name == "YamlTest"
-        assert config.game_config.tick_multiplier == 5.0
+        assert config.game_config.disable_respawn_timer is False
 
     def test_from_yaml_file_not_found(self, tmp_path: Path) -> None:
         """Test from_yaml raises FileNotFoundError for missing file."""
@@ -506,7 +514,7 @@ game_config:
             ),
             game_config=TrainingGameConfig(
                 room_name="YamlRoundtrip",
-                tick_multiplier=8.0,
+                disable_respawn_timer=False,
                 max_game_duration_sec=90,
             ),
             seed=789,
@@ -527,9 +535,7 @@ game_config:
             restored.ppo_config.core.clip_range == original.ppo_config.core.clip_range
         )
         assert restored.game_config.room_name == original.game_config.room_name
-        assert (
-            restored.game_config.tick_multiplier == original.game_config.tick_multiplier
-        )
+        assert restored.game_config.disable_respawn_timer is False
         assert (
             restored.game_config.max_game_duration_sec
             == original.game_config.max_game_duration_sec
