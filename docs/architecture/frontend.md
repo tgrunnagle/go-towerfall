@@ -190,7 +190,7 @@ GameObject                        # Server/client state separation (L10-61)
 
 | Class | File | Purpose |
 |-------|------|---------|
-| **PlayerGameObject** | [PlayerGameObject.js](../../frontend/public/game_objects/PlayerGameObject.js) | Renders as colored circle (L93-96), shot indicator around it (L99, see below), shows name above (L101-105), arrow count indicators (L107-117), velocity vector (L119-130), direction indicator (L132-144), green highlight for current player (L146-153). Death animation with blinking (L235-260). |
+| **PlayerGameObject** | [PlayerGameObject.js](../../frontend/public/game_objects/PlayerGameObject.js) | Renders as colored circle (L94-97), shot indicator around it (L100, see below), shows name above (L102-106), arrow count indicators (L108-118), velocity vector (L120-131), direction indicator (L133-145), green highlight for current player (L147-154). Death animation with blinking (L236-261). |
 | **BulletGameObject** | [BulletGameObject.js](../../frontend/public/game_objects/BulletGameObject.js) | Create animation shows predicted trajectory (L6-24). Destroy animation shows expanding red circle (L26-44). |
 | **ArrowGameObject** | [ArrowGameObject.js](../../frontend/public/game_objects/ArrowGameObject.js) | Renders as triangle when flying (L40-58), 'X' when grounded (L23-38). Destroy animation shows expanding 'X' (L63-90). |
 | **BlockGameObject** | [BlockGameObject.js](../../frontend/public/game_objects/BlockGameObject.js) | Static green polygon from points array (L9-21). No animations. |
@@ -207,11 +207,13 @@ Every player, the current one and every other, draws an arc around its body that
 
 **Timed from observed transitions.** `shts` and `shcd` are server milliseconds and the client has no reading of the server's clock, so the indicator times each state from when the client sees the transition (`performance.now()`), off by network latency. `setServerState()` (L17-22) passes the old and new state to `updateShotIndicator()` (L26-39):
 - `sht` going true starts the charging state.
-- `sht` going false is a break when `isShotBreak()` (L47-55) holds: `shcd` changed, the arrow count did not drop, and `shcd` is at least full charge plus over-charge plus cooldown after `shts` (which rules out an instant respawn, which also moves `shcd`). A break starts the broken state.
+- `sht` going false is a break when `isShotBreak()` (L48-56) holds: `shcd` changed, the arrow count did not drop, and `shcd` is at least full charge plus over-charge plus cooldown after `shts` (which rules out a room reset, which also ends the shot, moves `shcd` to the reset time and refills the arrows). A break starts the broken state.
 - Any other end of the shot (a release, which fires an arrow; a right-click cancel; a death) removes the indicator with no break effect, as does `dead` going true.
 - The first state seen for a player only sets a baseline, so a player seen mid-charge or mid-cooldown shows nothing until its next transition.
 
-`renderShotIndicator()` (L161-196) draws the current state each frame, before the name and arrow count so they stay readable over it, with `drawIndicatorArc()` (L200-215) and `drawBrokenFlash()` (L218-233).
+`renderShotIndicator()` (L162-197) draws the current state each frame, before the name and arrow count so they stay readable over it, with `drawIndicatorArc()` (L201-216) and `drawBrokenFlash()` (L219-234).
+
+The indicator, the broken flash and cooldown arc included, lives in `PlayerGameObject` rather than in `AnimationsManager`, which holds effects started by server events. A break has no server event: it is inferred from the player's state, and the flash and cooldown arc must follow the player's interpolated position, vanish when the player dies or a new shot starts, and share one state machine with the charging arc.
 
 ### Constants ([Constants.js](../../frontend/public/Constants.js))
 

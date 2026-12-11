@@ -40,10 +40,11 @@ export class PlayerGameObject extends GameObjectWithPosition {
 
     // A break stops the shot with a new shot cooldown and no arrow fired. A
     // release fires an arrow (the count drops) and a cancel or a death leaves
-    // shcd alone. A respawn within the same update also moves shcd, but only to
-    // the respawn time: a break sets it at least full charge plus the
-    // over-charge allowance plus the cooldown after the shot started. shts and
-    // shcd are both server times, so comparing them is safe.
+    // shcd alone. A room reset (the server's PlayerGameObject.Reset) also ends
+    // the shot and moves shcd, but only to the reset time, and refills the
+    // arrows; a break sets shcd at least full charge plus the over-charge
+    // allowance plus the cooldown after the shot started. shts and shcd are
+    // both server times, so comparing them is safe.
     static isShotBreak(prev, next) {
         if (next.shcd == null || next.shcd === prev.shcd) return false;
         if ((next.ac ?? 0) < (prev.ac ?? 0)) return false;
