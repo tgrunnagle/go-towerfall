@@ -237,6 +237,11 @@ func (p *PlayerGameObject) handlePlayerClickInput(event *GameEvent) (bool, []*Ga
 			return false, nil
 		}
 
+		// A press during a shot cooldown is dropped
+		if p.shotCooldownActive() {
+			return false, nil
+		}
+
 		// if the x is within the room bounds, start shooting
 		x := event.Data["x"].(float64)
 		y := event.Data["y"].(float64)
@@ -534,7 +539,50 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 		p.SetState(constants.StateLastLocUpdateTime, now)
 	}
 
+	if p.breakOverchargedShot(now) {
+		stateChanged = true
+	}
+
 	return stateChanged, raisedEvents
+}
+
+// overchargeBreakMs is how long after the press a held shot breaks: full charge
+// plus the over-charge allowance, in milliseconds.
+const overchargeBreakMs = int64((constants.ArrowMaxPowerTimeSec + constants.ArrowOverchargeBreakSec) * 1000)
+
+// breakCooldownMs is the length of the shot cooldown after a break, in milliseconds.
+const breakCooldownMs = int64(constants.ArrowBreakCooldownSec * 1000)
+
+// breakOverchargedShot breaks the player's shot if it has been held for
+// overchargeBreakMs or longer at now: the player stops shooting with no arrow
+// fired and no arrow lost, and a shot cooldown starts. It reports whether the
+// shot broke.
+func (p *PlayerGameObject) breakOverchargedShot(now time.Time) bool {
+	shooting, exists := p.GetStateValue(constants.StateShooting)
+	if !exists || !shooting.(bool) {
+		return false
+	}
+	startTimeMs, exists := p.GetStateValue(constants.StateShootingStartTime)
+	if !exists {
+		return false
+	}
+	nowMs := now.UnixMilli()
+	if nowMs-int64(startTimeMs.(float64)) < overchargeBreakMs {
+		return false
+	}
+	p.SetState(constants.StateShooting, false)
+	p.SetState(constants.StateShotCooldownUntil, float64(nowMs+breakCooldownMs))
+	return true
+}
+
+// shotCooldownActive reports whether the sim clock reads earlier than the end of
+// the player's shot cooldown.
+func (p *PlayerGameObject) shotCooldownActive() bool {
+	until, exists := p.GetStateValue(constants.StateShotCooldownUntil)
+	if !exists {
+		return false
+	}
+	return float64(p.clock.Now().UnixMilli()) < until.(float64)
 }
 
 func (p *PlayerGameObject) handleDeath() {
