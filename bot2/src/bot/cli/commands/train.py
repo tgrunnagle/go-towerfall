@@ -473,6 +473,10 @@ def resume(
         except ValueError as e:
             print_error(f"Invalid configuration: {e}")
             raise typer.Exit(1)
+        # The run record keeps what it now trains with, so status reports and
+        # a later resume of this run follow the overrides.
+        run.config_snapshot = config.to_dict()
+        run.total_timesteps = config.total_timesteps
 
     elif checkpoint is not None:
         # Resume from checkpoint file

@@ -742,6 +742,54 @@ class TestTrainResumeOptions:
         assert config.total_timesteps == 12_000_000
         assert config.game_server_url == "http://localhost:9"
 
+    def test_run_id_resume_records_overrides(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The run record follows the overrides, for status and a later resume."""
+        from bot.cli.run_tracker import RunTracker
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", str(tmp_path))
+        tracker = RunTracker(str(tmp_path))
+        run = tracker.create_run(
+            config_snapshot=OrchestratorConfig().to_dict(), total_timesteps=1000
+        )
+        run.start()
+        run.update_progress(timesteps=64, checkpoint=str(self._checkpoint(tmp_path)))
+        run.stop()
+        tracker.save_run(run)
+        seen: list[OrchestratorConfig] = []
+
+        async def fake_resume(
+            config: OrchestratorConfig, checkpoint: Path, run: object, tracker: object
+        ) -> None:
+            seen.append(config)
+            tracker.save_run(run)  # type: ignore[attr-defined]
+
+        monkeypatch.setattr("bot.cli.commands.train._resume_training", fake_resume)
+
+        result = runner.invoke(
+            app,
+            [
+                "train",
+                "resume",
+                "--run-id",
+                run.run_id,
+                "--opponent",
+                "rule_based",
+                "--timesteps",
+                "5000",
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        assert seen[0].opponent == "rule_based"
+        saved = RunTracker(str(tmp_path)).get_run(run.run_id)
+        assert saved is not None
+        assert saved.config_snapshot["opponent"] == "rule_based"
+        assert saved.config_snapshot["total_timesteps"] == 5000
+        assert saved.total_timesteps == 5000
+
     def test_unknown_opponent_rejected(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
