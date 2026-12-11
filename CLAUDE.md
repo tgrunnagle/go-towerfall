@@ -131,7 +131,7 @@ GitHub Actions runs these workflows from `.github/workflows/`, each through the 
 - `frontend.yml` runs `task fe:build` on Node 20 when `frontend/**` changes, on drafts and pushes to `main` too. Ready PRs also build the frontend image (`task fe:image`).
 - `k8s.yml` runs `task k8s:validate` when `k8s/**` changes, and `workflows.yml` runs `task workflows:lint` when `.github/workflows/**` changes.
 - `integration.yml` runs the non-slow integration tests against the game server, only when `backend/`, `bot2/`, `docker-compose.yaml`, `Taskfile.yml`, or the workflow file changes.
-- Each workflow also runs when `Taskfile.yml` or its own file changes.
+- Each path-filtered workflow also runs when `Taskfile.yml` or its own file changes.
 - Draft PRs run static checks only (lint, format check, type check, `go vet`, build, dependency audits, lockfile checks, frontend build, manifest validation, actionlint).
 - Ready PRs add unit tests (backend with the race detector across `./...`), integration tests, and the frontend image build. Marking a draft ready for review starts that run with no new push.
 - The unit test steps of ready PRs and pushes to `main` write a per-package coverage table to the job summary (`task be:test:cover`, `task bot2:test:unit:cover`). There is no threshold: coverage never changes a job's result.
