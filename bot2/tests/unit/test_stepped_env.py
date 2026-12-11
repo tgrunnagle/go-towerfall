@@ -1,0 +1,360 @@
+"""Unit tests for the stepped vector environment, against an in-memory server."""
+
+from collections.abc import Sequence
+
+import httpcore
+import numpy as np
+import pytest
+
+from bot.bots.base_bot import BotAction
+from bot.controls import CONTROL_DIMS, Controls, Move
+from bot.gym.stepped_env import (
+    TRAINING_STEP_API_FLAG,
+    RoomStepError,
+    SimTimeMismatchError,
+    SteppedEnvError,
+    SteppedVecEnv,
+    TrainingStepAPIDisabledError,
+    _CoalescingStream,
+    bot_action_to_json,
+    derive_seed,
+)
+from bot.gym.termination import TerminationConfig
+from bot.models import GameState
+from bot.observation.egocentric import OWN_FEATURES, EgocentricObservationBuilder
+from tests.unit.fake_training_server import FakeTrainingServer
+
+NUM_ENVS = 8
+OBSERVATION_SIZE = EgocentricObservationBuilder().size
+
+
+def make_env(
+    server: FakeTrainingServer,
+    num_envs: int = NUM_ENVS,
+    **kwargs: object,
+) -> SteppedVecEnv:
+    return SteppedVecEnv(
+        num_envs=num_envs,
+        http_url="http://fake",
+        seed=0,
+        transport=server.transport,
+        **kwargs,  # type: ignore[arg-type]
+    )
+
+
+def idle_actions(num_envs: int = NUM_ENVS) -> np.ndarray:
+    return np.zeros((num_envs, len(CONTROL_DIMS)), dtype=np.int64)
+
+
+def held_actions(num_envs: int = NUM_ENVS) -> np.ndarray:
+    """Every env holds right, jump, dive and shoot at aim bucket 3."""
+    action = Controls(move=Move.RIGHT, jump=True, dive=True, shoot=True, aim=3)
+    return np.tile(np.array(action.to_action(), dtype=np.int64), (num_envs, 1))
+
+
+def own(obs: np.ndarray, name: str) -> float:
+    return float(obs[OWN_FEATURES.index(name)])
+
+
+class TestSteppedVecEnv:
+    """The stepped environment's requests, auto-reset and errors."""
+
+    def test_request_count_per_step(self) -> None:
+        """AC1.1: one request per step, two when episodes end."""
+        server = FakeTrainingServer()
+        env = make_env(server, termination_config=TerminationConfig(max_deaths=1))
+        env.reset()
+        assert len(server.step_requests()) == 1
+
+        before = len(server.requests)
+        env.step(idle_actions())
+        assert len(server.requests) - before == 1
+
+        server.kill_agent(2)
+        server.kill_agent(5)
+        before = len(server.requests)
+        _, _, dones, _ = env.step(idle_actions())
+        new_requests = server.requests[before:]
+        assert len(new_requests) == 2
+        assert [path for path, _ in new_requests] == ["/api/training/step"] * 2
+        step_body, reset_body = (body for _, body in new_requests)
+        assert len(step_body["rooms"]) == NUM_ENVS
+        assert not any(entry.get("reset") for entry in step_body["rooms"])
+        assert [entry["roomId"] for entry in reset_body["rooms"]] == [
+            "room-2",
+            "room-5",
+        ]
+        assert all(entry["reset"] for entry in reset_body["rooms"])
+        assert dones.tolist() == [i in (2, 5) for i in range(NUM_ENVS)]
+
+        before = len(server.requests)
+        env.step(idle_actions())
+        assert len(server.requests) - before == 1
+        env.close()
+
+    def test_same_step_autoreset_follows_sb3_convention(self) -> None:
+        """AC1.2: the done step returns the new episode's first observation."""
+        server = FakeTrainingServer()
+        env = make_env(
+            server,
+            num_envs=2,
+            termination_config=TerminationConfig(max_timesteps=3, max_deaths=1),
+        )
+        env.reset()
+        actions = held_actions(2)
+
+        env.step(actions)
+        server.kill_agent(1)
+        raw_obs, _, dones, infos = env.step(actions)
+        obs = np.asarray(raw_obs)
+        # Env 1 terminated on a death; env 0 runs on.
+        assert dones.tolist() == [False, True]
+        assert infos[1]["TimeLimit.truncated"] is False
+        assert infos[1]["episode"]["deaths"] == 1
+        terminal = infos[1]["terminal_observation"]
+        assert own(terminal, "prev_move") == 1.0
+        assert own(obs[1], "prev_move") == 0.0
+        assert own(obs[1], "prev_shoot") == 0.0
+        assert "terminal_observation" not in infos[0]
+
+        raw_obs, _, dones, infos = env.step(actions)
+        obs = np.asarray(raw_obs)
+        # Env 0 reaches the time limit at its third step.
+        assert dones.tolist() == [True, False]
+        assert infos[0]["TimeLimit.truncated"] is True
+        assert infos[0]["termination_reason"] == "max_timesteps"
+        assert infos[0]["episode"]["l"] == 3
+        terminal = infos[0]["terminal_observation"]
+        assert terminal.shape == env.observation_space.shape
+        assert own(terminal, "prev_move") == 1.0
+        assert own(terminal, "prev_jump") == 1.0
+        # The returned observation is the new episode's first: controls released.
+        assert own(obs[0], "prev_move") == 0.0
+        assert own(obs[0], "prev_jump") == 0.0
+        assert not np.array_equal(obs[0], terminal)
+        env.close()
+
+    def test_spaces_match_outputs(self) -> None:
+        """AC1.3: every observation lies in the space; every sampled action steps."""
+        server = FakeTrainingServer(seed=7)
+        server.random_states = True
+        env = make_env(server, max_episode_steps=15)
+        env.action_space.seed(0)
+        obs = np.asarray(env.reset())
+        assert obs.shape == (NUM_ENVS, OBSERVATION_SIZE)
+        assert all(env.observation_space.contains(o) for o in obs)
+        for _ in range(100):
+            actions = np.stack([env.action_space.sample() for _ in range(NUM_ENVS)])
+            assert all(env.action_space.contains(a) for a in actions)
+            raw_obs, rewards, dones, infos = env.step(actions)
+            obs = np.asarray(raw_obs)
+            assert obs.dtype == np.float32
+            assert all(env.observation_space.contains(o) for o in obs)
+            assert rewards.shape == (NUM_ENVS,)
+            assert dones.shape == (NUM_ENVS,)
+            for info in infos:
+                if "terminal_observation" in info:
+                    assert env.observation_space.contains(info["terminal_observation"])
+        env.close()
+
+    def test_room_error_raises(self) -> None:
+        """AC2.1: a room's error code raises, naming the room and the code."""
+        server = FakeTrainingServer()
+        env = make_env(server)
+        env.reset()
+        server.room_errors[3] = ("not_found", "room not found")
+        with pytest.raises(RoomStepError, match="room-3.*not_found"):
+            env.step(idle_actions())
+        env.close()
+
+    def test_room_error_on_reset_raises(self) -> None:
+        server = FakeTrainingServer()
+        server.room_errors[0] = ("forbidden", "bad token")
+        env = make_env(server, num_envs=2)
+        with pytest.raises(RoomStepError, match="room-0.*forbidden"):
+            env.reset()
+        env.close()
+
+    def test_transport_error_raises_without_retry(self) -> None:
+        """AC2.2: a failed step raises at once, the request sent exactly once."""
+        server = FakeTrainingServer()
+        env = make_env(server)
+        env.reset()
+        sent = len(server.step_requests())
+        server.fail_step_transport = True
+        with pytest.raises(SteppedEnvError, match="Training step request failed"):
+            env.step(idle_actions())
+        assert len(server.step_requests()) - sent == 1
+
+        sent = len(server.step_requests())
+        server.step_status = 500
+        with pytest.raises(SteppedEnvError, match="HTTP 500"):
+            env.step(idle_actions())
+        assert len(server.step_requests()) - sent == 1
+        env.close()
+
+    def test_sim_time_mismatch_raises(self) -> None:
+        """AC2.3: a step that does not advance by one step raises with both values."""
+        server = FakeTrainingServer()
+        env = make_env(server, ticks_per_step=4)
+        env.reset()
+        previous = env.sim_time_ms(1)
+        server.sim_time_skew_ms[1] = 20
+        with pytest.raises(SimTimeMismatchError) as excinfo:
+            env.step(idle_actions())
+        message = str(excinfo.value)
+        assert "room-1" in message
+        assert str(previous + 80) in message
+        assert str(previous + 100) in message
+        env.close()
+
+    def test_disabled_api_names_flag(self) -> None:
+        """AC2.4: without the step API, reset fails naming the flag."""
+        server = FakeTrainingServer()
+        server.step_endpoint_missing = True
+        env = make_env(server)
+        with pytest.raises(TrainingStepAPIDisabledError, match=TRAINING_STEP_API_FLAG):
+            env.reset()
+        env.close()
+
+        server = FakeTrainingServer()
+        server.stepped_disabled = True
+        env = make_env(server)
+        with pytest.raises(TrainingStepAPIDisabledError, match=TRAINING_STEP_API_FLAG):
+            env.reset()
+        env.close()
+
+    def test_rooms_created_once_with_seeded_stepped_rooms(self) -> None:
+        server = FakeTrainingServer()
+        env = make_env(server, num_envs=3)
+        env.reset()
+        env.reset()
+        creates = [body for path, body in server.requests if path == "/api/createGame"]
+        joins = [body for path, body in server.requests if path == "/api/joinGame"]
+        assert len(creates) == 3
+        assert len(joins) == 3
+        assert all(body["stepped"] and body["trainingMode"] for body in creates)
+        assert [body["seed"] for body in creates] == [
+            derive_seed(0, i, 0) for i in range(3)
+        ]
+        first_reset, second_reset = server.step_requests()
+        assert [e["seed"] for e in first_reset["rooms"]] == [
+            derive_seed(0, i, 0) for i in range(3)
+        ]
+        assert [e["seed"] for e in second_reset["rooms"]] == [
+            derive_seed(0, i, 1) for i in range(3)
+        ]
+        env.close()
+
+    def test_step_carries_agent_and_opponent_events(self) -> None:
+        received: list[tuple[int, list[str]]] = []
+
+        def opponent(
+            states: Sequence[GameState], player_ids: Sequence[str]
+        ) -> list[list[BotAction]]:
+            received.append((len(states), list(player_ids)))
+            batch: list[list[BotAction]] = []
+            for _ in states:
+                batch.append([("a", True)])
+            return batch
+
+        server = FakeTrainingServer()
+        env = make_env(server, num_envs=2, opponent=opponent, ticks_per_step=3)
+        env.reset()
+        actions = np.array([Controls(move=Move.RIGHT).to_action()] * 2, dtype=np.int64)
+        env.step(actions)
+        assert received == [(2, ["opponent-0", "opponent-1"])]
+        step = server.step_requests()[-1]
+        assert step["ticksPerStep"] == 3
+        room = step["rooms"][0]
+        assert room["playerToken"] == "token-0"
+        assert {"type": "key", "key": "D", "isDown": True} in room["actions"]["agent-0"]
+        assert room["actions"]["opponent-0"] == [
+            {"type": "key", "key": "A", "isDown": True}
+        ]
+        env.close()
+
+    def test_observation_uses_sim_time(self) -> None:
+        """The charge feature reads the room's sim time, not a wall clock."""
+        server = FakeTrainingServer()
+        env = make_env(server, num_envs=1)
+        env.reset()
+        sim_time = env.sim_time_ms(0)
+        state = env.game_state(0)
+        agent = state.players[env.agent_id(0)]
+        assert not agent.shooting
+        obs = env._observe(env._rooms[0])
+        assert own(obs, "charge") == 0.0
+        shooting = agent.model_copy(
+            update={"shooting": True, "shooting_start_time": float(sim_time - 1000)}
+        )
+        env._rooms[0].state = state.model_copy(
+            update={"players": {**state.players, env.agent_id(0): shooting}}
+        )
+        obs = env._observe(env._rooms[0])
+        assert own(obs, "charge") == pytest.approx(0.5)
+        env.close()
+
+    def test_rejects_bad_arguments(self) -> None:
+        server = FakeTrainingServer()
+        with pytest.raises(ValueError, match="ticks_per_step"):
+            make_env(server, ticks_per_step=0)
+        with pytest.raises(ValueError, match="num_envs"):
+            make_env(server, num_envs=0)
+
+    def test_step_before_reset_raises(self) -> None:
+        env = make_env(FakeTrainingServer())
+        with pytest.raises(RuntimeError, match="reset"):
+            env.step(idle_actions())
+        env.close()
+
+
+class TestHelpers:
+    """Seed derivation, event JSON and the coalescing stream."""
+
+    def test_derive_seed_is_deterministic_and_distinct(self) -> None:
+        assert derive_seed(5, 0, 0) == derive_seed(5, 0, 0)
+        seeds = {
+            derive_seed(5, env, episode) for env in range(4) for episode in range(4)
+        }
+        assert len(seeds) == 16
+        assert derive_seed(5, 0, 0) != derive_seed(6, 0, 0)
+
+    def test_bot_action_to_json(self) -> None:
+        assert bot_action_to_json(("w", False)) == {
+            "type": "key",
+            "key": "W",
+            "isDown": False,
+        }
+        assert bot_action_to_json(("direction", 1.5)) == {
+            "type": "direction",
+            "direction": 1.5,
+        }
+        assert bot_action_to_json(("mouse_left", True, 10.0, 20.0)) == {
+            "type": "click",
+            "isDown": True,
+            "x": 10.0,
+            "y": 20.0,
+            "button": 0,
+        }
+
+    def test_coalescing_stream_sends_writes_together(self) -> None:
+        class RecordingStream(httpcore.NetworkStream):
+            def __init__(self) -> None:
+                self.writes: list[bytes] = []
+
+            def write(self, buffer: bytes, timeout: float | None = None) -> None:
+                self.writes.append(buffer)
+
+            def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+                return b"response"
+
+        inner = RecordingStream()
+        stream = _CoalescingStream(inner)
+        stream.write(b"headers")
+        stream.write(b"body")
+        assert inner.writes == []
+        assert stream.read(100) == b"response"
+        assert inner.writes == [b"headersbody"]
+        stream.read(100)
+        assert inner.writes == [b"headersbody"]

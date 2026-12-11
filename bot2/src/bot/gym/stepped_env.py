@@ -1,0 +1,835 @@
+"""Stepped vector environment: training rooms that advance only when stepped.
+
+`SteppedVecEnv` implements Stable-Baselines3's `VecEnv` over the server's
+stepped rooms. Every room advances by the same number of 20 ms ticks per
+step, and one `POST /api/training/step` request steps every room at once,
+carrying the agent's events (its controls through the control mapping) and
+the opponent's events for each room.
+
+The environment is synchronous and owns one `httpx.Client`. Nothing in it
+uses asyncio.
+
+Episode ends follow SB3's auto-reset convention: an env whose episode ended
+is reset within the same `step_wait`, with one extra request that resets
+only the ended rooms. The returned observation is the new episode's first;
+`infos[i]["terminal_observation"]` holds the ended episode's last and
+`infos[i]["TimeLimit.truncated"]` says whether it was cut off by the time
+limit rather than terminated.
+
+Errors stop the run. A step is not idempotent (replaying one advances the
+room twice), so a step request is sent exactly once and any failure, room
+error or unexpected sim time raises `SteppedEnvError`. Only room creation
+and joining, which are safe to repeat, retry on transport errors.
+
+Usage:
+    from bot.gym import SteppedVecEnv
+
+    env = SteppedVecEnv(num_envs=8, http_url="http://localhost:4000", seed=0)
+    obs = env.reset()
+    obs, rewards, dones, infos = env.step(actions)
+    env.close()
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+import httpcore
+import httpx
+import numpy as np
+from gymnasium import spaces
+from numpy.typing import NDArray
+from stable_baselines3.common.vec_env.base_vec_env import (
+    VecEnv,
+    VecEnvIndices,
+    VecEnvObs,
+    VecEnvStepReturn,
+)
+
+from bot.bots.base_bot import BotAction
+from bot.controls import CONTROL_DIMS, Controls, controls_in_effect, map_controls
+from bot.gym.reward import RewardConfig, StandardRewardFunction
+from bot.gym.termination import TerminationConfig, TerminationTracker
+from bot.models import (
+    ArrowState,
+    BlockState,
+    CreateGameResponse,
+    GameState,
+    JoinGameResponse,
+    PlayerState,
+    PlayerStatsDTO,
+)
+from bot.observation.egocentric import (
+    EgocentricObservationBuilder,
+    EgocentricObservationConfig,
+)
+
+logger = logging.getLogger(__name__)
+
+TICK_MS: int = 20
+"""Sim time one server tick advances, in milliseconds."""
+
+DEFAULT_TICKS_PER_STEP: int = 4
+"""Ticks each step advances: 80 ms of sim time per decision."""
+
+TRAINING_STEP_API_FLAG: str = "TRAINING_STEP_API_ENABLED"
+"""Server environment variable that enables stepped rooms and the step API."""
+
+STEP_ENDPOINT: str = "/api/training/step"
+
+
+class SteppedEnvError(RuntimeError):
+    """The stepped environment cannot continue; training must stop."""
+
+
+class TrainingStepAPIDisabledError(SteppedEnvError):
+    """The server does not offer stepped rooms or the training step API."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(
+            f"The game server does not have the training step API enabled; start "
+            f"it with {TRAINING_STEP_API_FLAG}=true ({detail})"
+        )
+
+
+class RoomStepError(SteppedEnvError):
+    """The step response carried an error code for a room."""
+
+    def __init__(self, room_id: str, error_code: str, message: str) -> None:
+        super().__init__(
+            f"Room {room_id} failed to step with error code '{error_code}': {message}"
+        )
+        self.room_id = room_id
+        self.error_code = error_code
+
+
+class SimTimeMismatchError(SteppedEnvError):
+    """A room's sim time did not advance by exactly one step."""
+
+    def __init__(self, room_id: str, expected_ms: int, actual_ms: int) -> None:
+        super().__init__(
+            f"Room {room_id} reported simTimeMs {actual_ms}, expected {expected_ms} "
+            f"(the previous value plus one step)"
+        )
+        self.room_id = room_id
+        self.expected_ms = expected_ms
+        self.actual_ms = actual_ms
+
+
+class Opponent(Protocol):
+    """Chooses the opponent's events for every room in one step.
+
+    Called with the batch of current game states and, for each room, the
+    opponent's player ID; returns one list of events per room.
+    """
+
+    def __call__(
+        self, states: Sequence[GameState], player_ids: Sequence[str]
+    ) -> list[list[BotAction]]: ...
+
+
+class _CoalescingStream(httpcore.NetworkStream):
+    """A network stream that sends a request's writes in one piece.
+
+    httpcore writes a request's headers and its body separately. Some
+    receivers (Docker Desktop's port proxy among them) hold the second
+    segment for a delayed ACK, about 40 ms per request, which caps a stepped
+    environment far below its throughput floor. Writes are buffered and sent
+    together when the response is first read.
+    """
+
+    def __init__(self, inner: httpcore.NetworkStream) -> None:
+        self._inner = inner
+        self._pending: list[bytes] = []
+
+    def _flush(self, timeout: float | None) -> None:
+        if self._pending:
+            data = b"".join(self._pending)
+            self._pending.clear()
+            self._inner.write(data, timeout)
+
+    def write(self, buffer: bytes, timeout: float | None = None) -> None:
+        if buffer:
+            self._pending.append(buffer)
+
+    def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+        self._flush(timeout)
+        return self._inner.read(max_bytes, timeout)
+
+    def close(self) -> None:
+        self._pending.clear()
+        self._inner.close()
+
+    def start_tls(
+        self,
+        ssl_context: Any,
+        server_hostname: str | None = None,
+        timeout: float | None = None,
+    ) -> httpcore.NetworkStream:
+        self._flush(timeout)
+        return _CoalescingStream(
+            self._inner.start_tls(ssl_context, server_hostname, timeout)
+        )
+
+    def get_extra_info(self, info: str) -> Any:
+        return self._inner.get_extra_info(info)
+
+
+class _CoalescingBackend(httpcore.NetworkBackend):
+    """httpcore's synchronous backend, with streams that coalesce writes."""
+
+    def __init__(self) -> None:
+        self._inner = httpcore.SyncBackend()
+
+    def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: Any = None,
+    ) -> httpcore.NetworkStream:
+        return _CoalescingStream(
+            self._inner.connect_tcp(host, port, timeout, local_address, socket_options)
+        )
+
+    def connect_unix_socket(
+        self,
+        path: str,
+        timeout: float | None = None,
+        socket_options: Any = None,
+    ) -> httpcore.NetworkStream:
+        return _CoalescingStream(
+            self._inner.connect_unix_socket(path, timeout, socket_options)
+        )
+
+    def sleep(self, seconds: float) -> None:
+        self._inner.sleep(seconds)
+
+
+class CoalescingTransport(httpx.HTTPTransport):
+    """httpx's default transport, sending each request in a single write.
+
+    httpx offers no hook for httpcore's network backend, so the connection
+    pool it builds is replaced with one on a coalescing backend; requests
+    still go through httpx's own request mapping and exception handling.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._pool = httpcore.ConnectionPool(network_backend=_CoalescingBackend())
+
+
+def stationary_opponent(
+    states: Sequence[GameState], player_ids: Sequence[str]
+) -> list[list[BotAction]]:
+    """An opponent that sends nothing: it stands where it spawns."""
+    return [[] for _ in states]
+
+
+def derive_seed(run_seed: int, env_index: int, episode: int) -> int:
+    """Room seed for one env's episode, derived only from the run seed."""
+    state = np.random.SeedSequence([run_seed, env_index, episode]).generate_state(
+        1, dtype=np.uint32
+    )
+    return int(state[0])
+
+
+def bot_action_to_json(action: BotAction) -> dict[str, Any]:
+    """The step API's JSON form of one control-mapping event."""
+    match action:
+        case ("mouse_left", is_down, x, y):
+            return {
+                "type": "click",
+                "isDown": bool(is_down),
+                "x": float(x),
+                "y": float(y),
+                "button": 0,
+            }
+        case ("direction", radians):
+            return {"type": "direction", "direction": float(radians)}
+        case (key, is_down):
+            return {"type": "key", "key": str(key).upper(), "isDown": bool(is_down)}
+    raise ValueError(f"Unknown bot action: {action!r}")
+
+
+@dataclass
+class _Room:
+    """One env's stepped room and its episode state."""
+
+    room_id: str
+    room_code: str
+    room_password: str
+    agent_id: str
+    agent_token: str
+    canvas_size_x: int
+    canvas_size_y: int
+    opponent_id: str = ""
+    sim_time_ms: int = 0
+    episode: int = 0
+    episode_steps: int = 0
+    episode_return: float = 0.0
+    blocks: dict[str, BlockState] = field(default_factory=dict)
+    state: GameState | None = None
+    previous_controls: Controls = field(default_factory=Controls)
+    opponent_deaths: int = 0
+
+
+class SteppedVecEnv(VecEnv):
+    """SB3 vector environment over the server's stepped training rooms.
+
+    Each env is one stepped room holding the agent and one opponent player.
+    The action space is `MultiDiscrete(CONTROL_DIMS)` and the observation is
+    the agent's egocentric observation, built with the room's sim time.
+    """
+
+    def __init__(
+        self,
+        num_envs: int,
+        http_url: str,
+        *,
+        seed: int | None = None,
+        ticks_per_step: int = DEFAULT_TICKS_PER_STEP,
+        map_type: str = "default",
+        max_episode_steps: int = 750,
+        disable_respawn_timer: bool = True,
+        opponent: Opponent = stationary_opponent,
+        room_name_prefix: str = "Training",
+        player_name: str = "MLBot",
+        opponent_name: str = "Opponent",
+        reward_config: RewardConfig | None = None,
+        termination_config: TerminationConfig | None = None,
+        observation_config: EgocentricObservationConfig | None = None,
+        request_timeout: float = 30.0,
+        setup_retries: int = 3,
+        transport: httpx.BaseTransport | None = None,
+    ) -> None:
+        """Create the environment. Rooms are created on the first reset.
+
+        Args:
+            num_envs: Number of rooms stepped together
+            http_url: Base URL of the game server's HTTP API
+            seed: Run seed; every room's seed derives from it (random if None)
+            ticks_per_step: 20 ms ticks each step advances
+            map_type: Map of every room
+            max_episode_steps: Steps before an episode is truncated, unless
+                termination_config sets its own limit
+            disable_respawn_timer: Respawn killed players within the tick
+            opponent: Chooses the opponent's events each step
+            room_name_prefix: Prefix of the room names
+            player_name: Name prefix of the agent players
+            opponent_name: Name prefix of the opponent players
+            reward_config: Reward function configuration
+            termination_config: Episode termination configuration
+            observation_config: Egocentric observation configuration
+            request_timeout: Seconds before an HTTP request times out
+            setup_retries: Attempts for room creation and joining
+            transport: httpx transport (default `CoalescingTransport`), for tests
+
+        Raises:
+            ValueError: If num_envs, ticks_per_step, seed or setup_retries is
+                out of range
+        """
+        if num_envs < 1:
+            raise ValueError(f"num_envs must be at least 1, got {num_envs}")
+        if not 1 <= ticks_per_step <= 50:
+            raise ValueError(f"ticks_per_step must be in [1, 50], got {ticks_per_step}")
+        if seed is not None and seed < 0:
+            raise ValueError(f"seed must be non-negative, got {seed}")
+        if setup_retries < 1:
+            raise ValueError(f"setup_retries must be at least 1, got {setup_retries}")
+
+        self.http_url = http_url.rstrip("/")
+        self.ticks_per_step = ticks_per_step
+        self.step_ms = TICK_MS * ticks_per_step
+        self.map_type = map_type
+        self.disable_respawn_timer = disable_respawn_timer
+        self.opponent = opponent
+        self.room_name_prefix = room_name_prefix
+        self.player_name = player_name
+        self.opponent_name = opponent_name
+        self.setup_retries = setup_retries
+        self.render_mode: str | None = None
+        self.run_seed = (
+            seed
+            if seed is not None
+            else int(np.random.SeedSequence().generate_state(1, dtype=np.uint32)[0])
+        )
+
+        self._observation_builder = EgocentricObservationBuilder(observation_config)
+        self._reward_config = reward_config
+        self._termination_config = termination_config or TerminationConfig(
+            max_timesteps=max_episode_steps
+        )
+        self._reward_fns = [
+            StandardRewardFunction(reward_config) for _ in range(num_envs)
+        ]
+        self._trackers = [
+            TerminationTracker(self._termination_config) for _ in range(num_envs)
+        ]
+
+        self._session = uuid.uuid4().hex[:8]
+        self._client = httpx.Client(
+            base_url=self.http_url,
+            timeout=request_timeout,
+            transport=transport or CoalescingTransport(),
+        )
+        self._rooms: list[_Room] = []
+        self._actions: NDArray[np.int64] | None = None
+        self._start_time = time.monotonic()
+
+        super().__init__(
+            num_envs,
+            self._observation_builder.observation_space(),
+            spaces.MultiDiscrete(list(CONTROL_DIMS)),
+        )
+
+    # ------------------------------------------------------------------
+    # VecEnv interface
+    # ------------------------------------------------------------------
+
+    def seed(self, seed: int | None = None) -> Sequence[int | None]:
+        """Set the run seed; it takes effect for episodes started afterwards.
+
+        Room seeds derive from the run seed, the env index and the episode
+        number, so SB3's per-env seed list is not used.
+        """
+        if seed is not None:
+            if seed < 0:
+                raise ValueError(f"seed must be non-negative, got {seed}")
+            self.run_seed = seed
+        return [self.run_seed + i for i in range(self.num_envs)]
+
+    def reset(self) -> VecEnvObs:
+        """Reset every room for a new episode and return the first observations.
+
+        The first call creates the rooms and joins an opponent to each.
+
+        Raises:
+            TrainingStepAPIDisabledError: If the server lacks the step API
+            SteppedEnvError: If a request or room fails
+        """
+        if not self._rooms:
+            self._rooms = [self._create_room(i) for i in range(self.num_envs)]
+        indices = list(range(self.num_envs))
+        self._reset_rooms(indices)
+        self._reset_seeds()
+        self._reset_options()
+        return np.stack([self._observe(room) for room in self._rooms])
+
+    def step_async(self, actions: np.ndarray) -> None:
+        self._actions = np.asarray(actions)
+
+    def step_wait(self) -> VecEnvStepReturn:
+        """Step every room once, resetting the rooms whose episode ended.
+
+        Raises:
+            SteppedEnvError: If the step request or any room fails, or a
+                room's sim time did not advance by exactly one step
+        """
+        if self._actions is None:
+            raise RuntimeError("step_async must be called before step_wait")
+        if not self._rooms:
+            raise RuntimeError("reset must be called before step")
+        actions = self._actions
+        self._actions = None
+        if actions.shape != (self.num_envs, len(CONTROL_DIMS)):
+            raise ValueError(
+                f"Expected actions of shape ({self.num_envs}, {len(CONTROL_DIMS)}), "
+                f"got {actions.shape}"
+            )
+
+        states = [self._state(room) for room in self._rooms]
+        opponent_events = self.opponent(states, [r.opponent_id for r in self._rooms])
+        if len(opponent_events) != self.num_envs:
+            raise ValueError(
+                f"Opponent returned {len(opponent_events)} event lists for "
+                f"{self.num_envs} rooms"
+            )
+
+        entries: list[dict[str, Any]] = []
+        for room, state, action, theirs in zip(
+            self._rooms, states, actions, opponent_events, strict=True
+        ):
+            wanted = Controls.from_action(action)
+            agent = state.players[room.agent_id]
+            ours = map_controls(
+                room.previous_controls,
+                wanted,
+                agent,
+                room.canvas_size_x,
+                room.canvas_size_y,
+            )
+            room.previous_controls = controls_in_effect(wanted, agent)
+            entry_actions: dict[str, list[dict[str, Any]]] = {}
+            if ours:
+                entry_actions[room.agent_id] = [bot_action_to_json(a) for a in ours]
+            if theirs:
+                entry_actions[room.opponent_id] = [
+                    bot_action_to_json(a) for a in theirs
+                ]
+            entry: dict[str, Any] = {
+                "roomId": room.room_id,
+                "playerToken": room.agent_token,
+            }
+            if entry_actions:
+                entry["actions"] = entry_actions
+            entries.append(entry)
+
+        results = self._post_step(entries)
+
+        observations: list[NDArray[np.float32]] = []
+        rewards = np.zeros(self.num_envs, dtype=np.float32)
+        dones = np.zeros(self.num_envs, dtype=np.bool_)
+        infos: list[dict[str, Any]] = [{} for _ in range(self.num_envs)]
+        ended: list[int] = []
+        for i, (room, result) in enumerate(zip(self._rooms, results, strict=True)):
+            expected = room.sim_time_ms + self.step_ms
+            actual = self._sim_time(result)
+            if actual != expected:
+                raise SimTimeMismatchError(room.room_id, expected, actual)
+            room.sim_time_ms = actual
+            room.state = self._parse_state(room, result)
+            stats = result.get("playerStats") or {}
+
+            reward, terminated, truncated, reason = self._score(i, room, stats)
+            rewards[i] = reward
+            room.episode_steps += 1
+            room.episode_return += reward
+            observations.append(self._observe(room))
+            if terminated or truncated:
+                dones[i] = True
+                tracker = self._trackers[i]
+                infos[i] = {
+                    "terminal_observation": observations[i],
+                    "TimeLimit.truncated": bool(truncated and not terminated),
+                    "termination_reason": reason,
+                    "episode": {
+                        "r": room.episode_return,
+                        "l": room.episode_steps,
+                        "t": round(time.monotonic() - self._start_time, 6),
+                        "kills": tracker.episode_kills,
+                        "deaths": tracker.episode_deaths,
+                    },
+                }
+                ended.append(i)
+
+        if ended:
+            self._reset_rooms(ended)
+            for i in ended:
+                observations[i] = self._observe(self._rooms[i])
+
+        return np.stack(observations), rewards, dones, infos
+
+    def close(self) -> None:
+        """Close the HTTP client. The server removes idle rooms on its own."""
+        self._client.close()
+
+    def get_attr(self, attr_name: str, indices: VecEnvIndices = None) -> list[Any]:
+        return [getattr(self, attr_name) for _ in self._get_indices(indices)]
+
+    def set_attr(
+        self, attr_name: str, value: Any, indices: VecEnvIndices = None
+    ) -> None:
+        setattr(self, attr_name, value)
+
+    def env_method(
+        self,
+        method_name: str,
+        *method_args: Any,
+        indices: VecEnvIndices = None,
+        **method_kwargs: Any,
+    ) -> list[Any]:
+        method = getattr(self, method_name)
+        return [
+            method(*method_args, **method_kwargs) for _ in self._get_indices(indices)
+        ]
+
+    def env_is_wrapped(
+        self, wrapper_class: type[Any], indices: VecEnvIndices = None
+    ) -> list[bool]:
+        return [False for _ in self._get_indices(indices)]
+
+    # ------------------------------------------------------------------
+    # Inspection, for tests and evaluation
+    # ------------------------------------------------------------------
+
+    def game_state(self, env_index: int) -> GameState:
+        """The latest game state of one env's room."""
+        return self._state(self._rooms[env_index])
+
+    def agent_id(self, env_index: int) -> str:
+        """The agent's player ID in one env's room."""
+        return self._rooms[env_index].agent_id
+
+    def opponent_id(self, env_index: int) -> str:
+        """The opponent's player ID in one env's room."""
+        return self._rooms[env_index].opponent_id
+
+    def sim_time_ms(self, env_index: int) -> int:
+        """The sim time of one env's room, in milliseconds."""
+        return self._rooms[env_index].sim_time_ms
+
+    # ------------------------------------------------------------------
+    # Rooms
+    # ------------------------------------------------------------------
+
+    def _create_room(self, env_index: int) -> _Room:
+        """Create one stepped room and join the opponent player to it."""
+        created = self._setup_request(
+            "/api/createGame",
+            {
+                "playerName": f"{self.player_name}_{env_index}",
+                "roomName": f"{self.room_name_prefix}_{self._session}_{env_index}",
+                "mapType": self.map_type,
+                "trainingMode": True,
+                "disableRespawnTimer": self.disable_respawn_timer,
+                "stepped": True,
+                "seed": derive_seed(self.run_seed, env_index, 0),
+            },
+        )
+        game = CreateGameResponse.model_validate(created)
+        room = _Room(
+            room_id=game.room_id,
+            room_code=game.room_code,
+            room_password=game.room_password,
+            agent_id=game.player_id,
+            agent_token=game.player_token,
+            canvas_size_x=game.canvas_size_x,
+            canvas_size_y=game.canvas_size_y,
+        )
+        joined = self._setup_request(
+            "/api/joinGame",
+            {
+                "playerName": f"{self.opponent_name}_{env_index}",
+                "roomCode": room.room_code,
+                "roomPassword": room.room_password,
+            },
+        )
+        room.opponent_id = JoinGameResponse.model_validate(joined).player_id
+        return room
+
+    def _setup_request(self, endpoint: str, body: dict[str, Any]) -> dict[str, Any]:
+        """POST a room setup request, retrying transport errors.
+
+        Room creation and joining are safe to repeat, unlike a step.
+        """
+        last_error: httpx.HTTPError | None = None
+        for attempt in range(self.setup_retries):
+            try:
+                response = self._client.post(endpoint, json=body)
+            except httpx.HTTPError as e:
+                last_error = e
+                logger.warning(
+                    "%s failed (attempt %d of %d): %s",
+                    endpoint,
+                    attempt + 1,
+                    self.setup_retries,
+                    e,
+                )
+                if attempt + 1 < self.setup_retries:
+                    time.sleep(0.1 * 2**attempt)
+                continue
+            data = self._json(response, endpoint)
+            if response.status_code != 200 or data.get("success") is not True:
+                error = str(data.get("error") or response.text)
+                if TRAINING_STEP_API_FLAG in error:
+                    raise TrainingStepAPIDisabledError(f"{endpoint}: {error}")
+                raise SteppedEnvError(
+                    f"{endpoint} failed with HTTP {response.status_code}: {error}"
+                )
+            return data
+        raise SteppedEnvError(
+            f"{endpoint} failed after {self.setup_retries} attempts: {last_error}"
+        )
+
+    def _reset_rooms(self, indices: list[int]) -> None:
+        """Reset the given rooms for a new episode with one step request."""
+        entries: list[dict[str, Any]] = []
+        for i in indices:
+            room = self._rooms[i]
+            entries.append(
+                {
+                    "roomId": room.room_id,
+                    "playerToken": room.agent_token,
+                    "reset": True,
+                    "seed": derive_seed(self.run_seed, i, room.episode),
+                }
+            )
+        results = self._post_step(entries)
+        for i, result in zip(indices, results, strict=True):
+            room = self._rooms[i]
+            # A reset does not advance or rewind the room's clock.
+            room.sim_time_ms = self._sim_time(result)
+            room.blocks = {}
+            room.state = self._parse_state(room, result)
+            room.episode += 1
+            room.episode_steps = 0
+            room.episode_return = 0.0
+            room.previous_controls = Controls()
+            room.opponent_deaths = 0
+            stats = result.get("playerStats") or {}
+            self._reward_fns[i].reset(self._agent_stats(room, stats))
+            self._trackers[i].reset()
+
+    def _post_step(self, entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Send one training step request, exactly once, and check its rooms.
+
+        Returns:
+            The response's room entries, in request order
+
+        Raises:
+            TrainingStepAPIDisabledError: If the endpoint does not exist
+            RoomStepError: If any room entry carries an error code
+            SteppedEnvError: On a transport failure or a non-200 response
+        """
+        body = {"ticksPerStep": self.ticks_per_step, "rooms": entries}
+        try:
+            response = self._client.post(STEP_ENDPOINT, json=body)
+        except httpx.HTTPError as e:
+            raise SteppedEnvError(f"Training step request failed: {e}") from e
+        if response.status_code == 404:
+            raise TrainingStepAPIDisabledError(f"{STEP_ENDPOINT} returned HTTP 404")
+        data = self._json(response, STEP_ENDPOINT)
+        if response.status_code != 200 or data.get("success") is not True:
+            error = data.get("error") or response.text
+            raise SteppedEnvError(
+                f"Training step failed with HTTP {response.status_code}: {error}"
+            )
+        rooms = data.get("rooms")
+        if not isinstance(rooms, list) or len(rooms) != len(entries):
+            raise SteppedEnvError(
+                f"Training step response holds {len(rooms or [])} rooms, "
+                f"expected {len(entries)}"
+            )
+        for entry, result in zip(entries, rooms, strict=True):
+            if result.get("errorCode"):
+                raise RoomStepError(
+                    str(result.get("roomId") or entry["roomId"]),
+                    str(result["errorCode"]),
+                    str(result.get("error", "")),
+                )
+        return rooms
+
+    @staticmethod
+    def _json(response: httpx.Response, endpoint: str) -> dict[str, Any]:
+        try:
+            data = response.json()
+        except ValueError as e:
+            raise SteppedEnvError(
+                f"{endpoint} returned HTTP {response.status_code} with a body that "
+                f"is not JSON: {response.text[:200]!r}"
+            ) from e
+        if not isinstance(data, dict):
+            raise SteppedEnvError(f"{endpoint} returned a JSON {type(data).__name__}")
+        return data
+
+    @staticmethod
+    def _sim_time(result: dict[str, Any]) -> int:
+        sim_time = result.get("simTimeMs")
+        if not isinstance(sim_time, int):
+            raise SteppedEnvError(
+                f"Room {result.get('roomId')} returned no simTimeMs: {sim_time!r}"
+            )
+        return sim_time
+
+    # ------------------------------------------------------------------
+    # State, reward and observation
+    # ------------------------------------------------------------------
+
+    def _parse_state(self, room: _Room, result: dict[str, Any]) -> GameState:
+        """Build a room's game state from a step result.
+
+        A reset result carries the map's blocks; later results carry only
+        players and arrows, so the blocks are kept from the reset.
+        """
+        players: dict[str, PlayerState] = {}
+        arrows: dict[str, ArrowState] = {}
+        for object_id, state in (result.get("objectStates") or {}).items():
+            if state is None:
+                continue
+            object_type = state.get("objectType")
+            if object_type == GameState.OBJECT_TYPE_PLAYER:
+                players[object_id] = PlayerState.model_validate(state)
+            elif object_type == GameState.OBJECT_TYPE_ARROW:
+                arrows[object_id] = ArrowState.model_validate(state)
+            elif object_type == GameState.OBJECT_TYPE_BLOCK:
+                room.blocks[object_id] = BlockState.model_validate(state)
+        for player_id, role in (
+            (room.agent_id, "agent"),
+            (room.opponent_id, "opponent"),
+        ):
+            if player_id not in players:
+                raise SteppedEnvError(
+                    f"Room {room.room_id} returned no state for its {role} {player_id}"
+                )
+        return GameState(
+            players=players,
+            arrows=arrows,
+            blocks=room.blocks,
+            canvas_size_x=room.canvas_size_x,
+            canvas_size_y=room.canvas_size_y,
+        )
+
+    @staticmethod
+    def _state(room: _Room) -> GameState:
+        if room.state is None:
+            raise RuntimeError(f"Room {room.room_id} has no state; call reset first")
+        return room.state
+
+    @staticmethod
+    def _agent_stats(room: _Room, stats: dict[str, Any]) -> PlayerStatsDTO | None:
+        entry = stats.get(room.agent_id)
+        if entry is None:
+            return None
+        return PlayerStatsDTO.model_validate(
+            {
+                "playerId": room.agent_id,
+                "playerName": "",
+                "kills": int(entry.get("kills", 0)),
+                "deaths": int(entry.get("deaths", 0)),
+            }
+        )
+
+    def _score(
+        self, env_index: int, room: _Room, stats: dict[str, Any]
+    ) -> tuple[float, bool, bool, str | None]:
+        """Reward and termination for one room's step, from its player stats."""
+        current = self._agent_stats(room, stats)
+        reward_fn = self._reward_fns[env_index]
+        previous = reward_fn.get_episode_stats()
+        reward = reward_fn.calculate(current)
+
+        tracker = self._trackers[env_index]
+        tracker.increment_timestep()
+        opponent_deaths = sum(
+            int(entry.get("deaths", 0))
+            for player_id, entry in stats.items()
+            if player_id != room.agent_id
+        )
+        if current is not None:
+            tracker.update_from_stats(
+                current_kills=current.kills,
+                current_deaths=current.deaths,
+                prev_kills=previous["prev_kills"],
+                prev_deaths=previous["prev_deaths"],
+                current_opponent_deaths=opponent_deaths,
+                prev_opponent_deaths=room.opponent_deaths,
+            )
+        room.opponent_deaths = opponent_deaths
+        terminated, truncated = tracker.check_termination(is_game_over=False)
+        reason = tracker.get_termination_reason(terminated, truncated)
+        return reward, terminated, truncated, reason
+
+    def _observe(self, room: _Room) -> NDArray[np.float32]:
+        return self._observation_builder.build(
+            self._state(room),
+            room.agent_id,
+            now_ms=float(room.sim_time_ms),
+            previous_controls=room.previous_controls,
+        )

@@ -44,11 +44,27 @@ from bot.gym.opponent_manager import (
     create_opponent,
 )
 from bot.gym.reward import RewardConfig, RewardFunction, StandardRewardFunction
+from bot.gym.stepped_env import (
+    Opponent,
+    RoomStepError,
+    SimTimeMismatchError,
+    SteppedEnvError,
+    SteppedVecEnv,
+    TrainingStepAPIDisabledError,
+    stationary_opponent,
+)
 from bot.gym.termination import TerminationConfig, TerminationTracker
 from bot.gym.towerfall_env import TowerfallEnv
 from bot.gym.vectorized_env import VectorizedTowerfallEnv
 
 __all__ = [
+    "Opponent",
+    "RoomStepError",
+    "SimTimeMismatchError",
+    "SteppedEnvError",
+    "SteppedVecEnv",
+    "TrainingStepAPIDisabledError",
+    "stationary_opponent",
     "TowerfallEnv",
     "VectorizedTowerfallEnv",
     "RewardConfig",
