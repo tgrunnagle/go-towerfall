@@ -23,7 +23,7 @@ bot2/src/bot/
 ├── client/                 # Game server communication (HTTP/WebSocket)
 ├── config/                 # Configuration models (Pydantic/YAML)
 ├── dashboard/              # Training metrics visualization
-├── gym/                    # Stepped vector environment, reward, termination
+├── gym/                    # Stepped vector environment, opponents, reward, termination
 ├── models/                 # Pydantic data models for game state
 ├── observation/            # State-to-observation conversion
 └── training/               # Orchestration, metrics, model registry
@@ -129,20 +129,20 @@ One environment, built on the server's stepped rooms. The server must run with `
 
 | Reference | Description |
 |-----------|-------------|
-| [stepped_env.py:301](../../bot2/src/bot/gym/stepped_env.py#L301) | `SteppedVecEnv` - SB3 `VecEnv` over stepped rooms |
-| [stepped_env.py:428](../../bot2/src/bot/gym/stepped_env.py#L428) | `reset()` - Create rooms on first use, then one reset step |
-| [stepped_env.py:448](../../bot2/src/bot/gym/stepped_env.py#L448) | `step_wait()` - One step request, then one reset request for ended envs |
-| [stepped_env.py:133](../../bot2/src/bot/gym/stepped_env.py#L133) | `Opponent` Protocol and `stationary_opponent` |
-| [stepped_env.py:95](../../bot2/src/bot/gym/stepped_env.py#L95) | `SteppedEnvError` and its subclasses `TrainingStepAPIDisabledError`, `RoomStepError`, `SimTimeMismatchError` |
-| [stepped_env.py:224](../../bot2/src/bot/gym/stepped_env.py#L224) | `CoalescingTransport` - Sends each request in one write |
+| [stepped_env.py:289](../../bot2/src/bot/gym/stepped_env.py#L289) | `SteppedVecEnv` - SB3 `VecEnv` over stepped rooms |
+| [stepped_env.py:417](../../bot2/src/bot/gym/stepped_env.py#L417) | `reset()` - Create rooms on first use, then one reset step |
+| [stepped_env.py:437](../../bot2/src/bot/gym/stepped_env.py#L437) | `step_wait()` - One step request, then one reset request for ended envs |
+| [opponents.py](../../bot2/src/bot/gym/opponents.py) | `Opponent` Protocol, `StationaryOpponent`, `RuleBasedOpponent`, `make_opponent()` |
+| [stepped_env.py:102](../../bot2/src/bot/gym/stepped_env.py#L102) | `SteppedEnvError` and its subclasses `TrainingStepAPIDisabledError`, `RoomStepError`, `SimTimeMismatchError` |
+| [stepped_env.py:219](../../bot2/src/bot/gym/stepped_env.py#L219) | `CoalescingTransport` - Sends each request in one write |
 
 **Spaces:** `action_space = MultiDiscrete(CONTROL_DIMS)` = `MultiDiscrete([3, 2, 2, 2, 16])`; `observation_space = Box([-1, 1], shape=(EgocentricObservationConfig().total_size,))`, 248 with the defaults.
 
 **Rooms.** Each env is one stepped room created through `POST /api/createGame` with `trainingMode`, `stepped`, `disableRespawnTimer` and a `seed`, with an opponent player joined through `POST /api/joinGame`. Rooms are created on the first `reset()` and reused afterwards. Every room seed derives from the run seed, the env index and the episode number (`derive_seed`), so two environments with the same run seed and the same actions see the same games. Creation and joining are safe to repeat and retry on transport errors.
 
-**Steps.** `ticks_per_step` (default 4, 80 ms of sim time) sets how far each step advances every room. Each vector step is one `POST /api/training/step` covering every room: the agent's controls go through the control mapping, and the opponent (a callable from the batch of game states and opponent player IDs to a batch of event lists) adds its events. The response's object states (players and arrows; the blocks come with the reset step and are kept) become each room's `GameState`, the observation is built with the room's `simTimeMs` as the current time, and reward and termination come from `StandardRewardFunction` and `TerminationTracker`, fed from the response's player stats. Each episode starts with every control released. The shipped opponent is `stationary_opponent`, which sends nothing.
+**Steps.** `ticks_per_step` (default 4, 80 ms of sim time) sets how far each step advances every room. Each vector step is one `POST /api/training/step` covering every room: the agent's controls go through the control mapping, and the opponent (see [Opponents](#opponents)) adds its events. The response's object states (players and arrows; the blocks come with the reset step and are kept) become each room's `GameState`, the observation is built with the room's `simTimeMs` as the current time, and reward and termination come from `StandardRewardFunction` and `TerminationTracker`, fed from the response's player stats. Each episode starts with every control released.
 
-**Auto-reset.** An env whose episode ended is reset within the same step, in SB3's convention: one more request resets only the ended rooms; the returned observation is the new episode's first; `infos[i]["terminal_observation"]` holds the ended episode's last; `infos[i]["TimeLimit.truncated"]` is true when the time limit cut it off rather than a termination rule; and `infos[i]["episode"]` holds its return (`r`), length (`l`), kills and deaths.
+**Auto-reset.** An env whose episode ended is reset within the same step, in SB3's convention: one more request resets only the ended rooms; the returned observation is the new episode's first; `infos[i]["terminal_observation"]` holds the ended episode's last; `infos[i]["TimeLimit.truncated"]` is true when the time limit cut it off rather than a termination rule; and `infos[i]["episode"]` holds its return (`r`, the sum of its rewards), length in steps (`l`), kills, deaths and outcome (`win`, `loss` or `draw`, see [Termination](#termination-gymterminationpy)). The opponent is reset for the ended envs.
 
 **Errors stop the run.** A step is not idempotent (replaying one advances the room twice), so it is sent exactly once. A transport failure, a non-200 response, a room entry with an `errorCode`, or a `simTimeMs` that did not rise by exactly 20 ms × `ticks_per_step` raises a `SteppedEnvError` naming the room and the values; no observation is returned. A server without the step API fails at reset with `TrainingStepAPIDisabledError`, whose message names `TRAINING_STEP_API_ENABLED`.
 
@@ -162,14 +162,37 @@ One environment, built on the server's stepped rooms. The server must run with `
 
 | Reference | Description |
 |-----------|-------------|
-| [termination.py:36-86](../../bot2/src/bot/gym/termination.py#L36-L86) | `TerminationConfig` - Episode end conditions |
-| [termination.py:89-273](../../bot2/src/bot/gym/termination.py#L89-L273) | `TerminationTracker` - Track and check conditions |
+| [termination.py:63](../../bot2/src/bot/gym/termination.py#L63) | `TerminationConfig` - Episode end conditions; `one_life()` preset |
+| [termination.py:128](../../bot2/src/bot/gym/termination.py#L128) | `TerminationTracker` - Track and check conditions |
+| [termination.py:46](../../bot2/src/bot/gym/termination.py#L46) | `episode_outcome()` - Win, loss or draw from an episode's kills and deaths |
 
-**Defaults:** max_timesteps=10000, max_deaths=5, use_game_over_signal=True
+**Defaults:** max_timesteps=10000, max_deaths=5, use_game_over_signal=True. A termination condition met on the step that also reaches `max_timesteps` terminates the episode rather than truncating it.
+
+**One-life episodes.** Training and evaluation use `TerminationConfig.one_life(max_timesteps)`: the episode terminates at the first agent death or the first opponent death, and is truncated at the step limit (`OrchestratorConfig.max_episode_steps`, 750 steps with the defaults). The rooms respawn a killed player within the tick (`disableRespawnTimer`), and the room is reset for the next episode.
+
+- **Outcome**: how an episode ended for the agent. `win`: the opponent died to the agent's arrow. `loss`: the agent died; a step in which both players die is a loss, so trading lives is not rewarded. `draw`: the step limit was reached (or, rarely, the opponent died to its own arrow). With several lives, the agent won when it killed more often than it died.
+- **Win rate**: wins divided by completed episodes, draws counted as not won.
+- **Decisive win rate**: wins divided by wins plus losses, draws left out (`PolicyEvaluation.decisive_win_rate`). Used to compare two policies.
+
+The reward is unchanged (+1 per kill, -1 per death, -0.001 per step), so a win after `n` steps returns `1 - 0.001 n`, a loss `-1 - 0.001 n` and a draw `-0.001 n`.
 
 #### Opponents
 
-The opponent is a callable passed to `SteppedVecEnv` (the `Opponent` Protocol). `stationary_opponent` sends nothing. A rule-based opponent arrives with the curriculum issue (#125) and model opponents with self-play (#126).
+| Reference | Description |
+|-----------|-------------|
+| [opponents.py:37](../../bot2/src/bot/gym/opponents.py#L37) | `Opponent` Protocol |
+| [opponents.py:60](../../bot2/src/bot/gym/opponents.py#L60) | `StationaryOpponent`, `stationary_opponent` |
+| [opponents.py:107](../../bot2/src/bot/gym/opponents.py#L107) | `RuleBasedOpponent` - One `RuleBasedBot` per env |
+| [opponents.py:142](../../bot2/src/bot/gym/opponents.py#L142) | `make_opponent(stage)` |
+
+The opponent is passed to `SteppedVecEnv`. It is a callable from the batch of game states, each room's opponent player ID and each room's sim time (ms) to one list of events per room, and it has `reset(env_indices)`, which the environment calls for the envs whose episode ended (and for every env on `reset()`). Its events go in the same step request as the agent's, so the environment still makes one request per step.
+
+A **stage** is the opponent the agent currently trains against, chosen with `OrchestratorConfig.opponent` (and `--opponent` on `bot train start`, `bot train resume` and `bot model evaluate`):
+
+- `stationary` (default): sends nothing; the opponent stands where it spawns.
+- `rule_based`: `RuleBasedOpponent` runs one `RuleBasedBot` per env, decides at the room's sim time (`RuleBasedBot.decide(now_sec)`), and sends only the events that change a held control, as the live runner does. An env's bot is reset when its episode ends.
+
+Stages are switched by config; there is no automatic advancement. Model opponents arrive with self-play (#126): `opponent_model_id` is still rejected at startup.
 
 ---
 
@@ -215,32 +238,32 @@ High-level training coordination and multi-generation self-play.
 
 | Reference | Description |
 |-----------|-------------|
-| [orchestrator.py:127](../../bot2/src/bot/training/orchestrator.py#L127) | `TrainingOrchestrator` - Builds and trains the SB3 model |
-| [orchestrator.py:92](../../bot2/src/bot/training/orchestrator.py#L92) | `_TrainingCallback` - SB3 callback feeding the orchestrator |
-| [orchestrator.py:40](../../bot2/src/bot/training/orchestrator.py#L40) | `EnvSpec`, `EnvFactory`, `stepped_env_factory` - How the environments are built |
-| [orchestrator.py:262](../../bot2/src/bot/training/orchestrator.py#L262) | `load_checkpoint()` - Resume from an SB3 archive |
-| [policy_rollout.py:79](../../bot2/src/bot/training/policy_rollout.py#L79) | `run_policy_episodes()` - Play whole episodes with a policy |
+| [orchestrator.py:144](../../bot2/src/bot/training/orchestrator.py#L144) | `TrainingOrchestrator` - Builds and trains the SB3 model |
+| [orchestrator.py:109](../../bot2/src/bot/training/orchestrator.py#L109) | `_TrainingCallback` - SB3 callback feeding the orchestrator |
+| [orchestrator.py:50](../../bot2/src/bot/training/orchestrator.py#L50) | `EnvSpec`, `EnvFactory`, `stepped_env_factory` - How the environments are built |
+| [orchestrator.py:282](../../bot2/src/bot/training/orchestrator.py#L282) | `load_checkpoint()` - Resume from an SB3 archive |
+| [policy_rollout.py:155](../../bot2/src/bot/training/policy_rollout.py#L155) | `run_policy_episodes()` - Play whole episodes with a policy; `wilson_interval()` |
 
 **Key methods:** `setup()`, `train()`, `load_checkpoint()`, `register_callback()`, `stop()`, `cleanup()`
 
 `setup()` builds the training environment through the env factory (the stepped environment by default), an SB3 `PPO("MlpPolicy", env, seed=config.seed, **config.ppo_config.to_sb3_kwargs())`, the metrics logger and the registry. `train()` is a coroutine, so its CLI callers await it, but it runs `PPO.learn` synchronously: training blocks the event loop until it ends, and nothing else runs on that loop. Logging, checkpoints and evaluation run as an SB3 callback:
 
-- **Episodes**: each `infos[i]["episode"]` is logged to `MetricsLogger` as `EpisodeMetrics`.
+- **Episodes**: each completed episode's `infos[i]["episode"]` (return, length, kills, deaths, outcome) is logged once to `MetricsLogger` as `EpisodeMetrics`, with `win` true for a `win` outcome. Nothing is written per env step.
 - **Updates**: PPO's update metrics (policy loss, value loss, entropy, approximate KL, clip fraction, learning rate) are read from SB3's logger once per update and logged as `TrainingStepMetrics`.
-- **Progress**: every `log_interval` steps, a log line and a `progress` callback event.
+- **Progress**: every `log_interval` steps, a log line, a `progress` callback event, and the `perf/fps`, `rollout/win_rate` and `rollout/draw_rate` scalars. The rates cover the last 100 completed episodes (`ROLLING_OUTCOME_WINDOW`); before any episode completes they are absent (`None` in the event, not written), not 0.
 - **Checkpoints**: every `checkpoint_interval` steps, `PPO.save` writes `checkpoint_<steps>.zip`.
-- **Evaluation**: every `eval_interval` steps, `eval_episodes` sampled episodes on a separate one-env evaluation environment.
+- **Evaluation**: every `eval_interval` steps, `eval_episodes` (default 100) one-life episodes against the configured stage, sampling actions from the policy (`deterministic=False`) as in training. Each evaluation builds its own environment (`min(num_envs, eval_episodes)` rooms, seeded from `seed + 1`) and closes it, so the training rooms are neither stepped nor reset. The episodes are shared evenly between the evaluation rooms, each room counting its first ones to end, so short episodes do not crowd out draws. It reports wins, losses, draws, the win rate and its 95% Wilson interval (`wilson_interval()` in `policy_rollout.py`) in an `evaluation` callback event, a log line and one `eval/*` record in the metrics files at the step it measured.
 
-`bot train resume` loads a checkpoint with `PPO.load` and continues to `total_timesteps` with the step count preserved; a file that is not an SB3 archive (such as a checkpoint written by the in-repo PPO this replaced) is refused with an error saying it predates the SB3 format. When training stops on an error, an environment error included, the orchestrator saves a checkpoint, logs the error once and re-raises it, and the CLI exits non-zero. At the end of training the model is evaluated and registered as an SB3 model.
+`bot train resume` loads a checkpoint with `PPO.load` and continues to `total_timesteps` with the step count preserved (`--config`, `--opponent`, `--timesteps` and `--server` change what it continues with, such as moving a stationary-stage model on to `rule_based`); a file that is not an SB3 archive (such as a checkpoint written by the in-repo PPO this replaced) is refused with an error saying it predates the SB3 format. When training stops on an error, an environment error included, the orchestrator saves a checkpoint, logs the error once and re-raises it, and the CLI exits non-zero. At the end of training the model is evaluated and registered as an SB3 model: its `TrainingMetrics.win_rate` is the final evaluation's, `total_episodes` counts the training episodes completed, and `ModelMetadata.evaluations` holds the final evaluation (stage, episodes, wins, losses, draws, win rate and interval).
 
 #### Configuration (`training/orchestrator_config.py`)
 
 | Reference | Description |
 |-----------|-------------|
-| [orchestrator_config.py:36](../../bot2/src/bot/training/orchestrator_config.py#L36) | `MetricsLoggerConfig` |
-| [orchestrator_config.py:73](../../bot2/src/bot/training/orchestrator_config.py#L73) | `OrchestratorConfig` - Full training config |
+| [orchestrator_config.py:46](../../bot2/src/bot/training/orchestrator_config.py#L46) | `MetricsLoggerConfig` |
+| [orchestrator_config.py:83](../../bot2/src/bot/training/orchestrator_config.py#L83) | `OrchestratorConfig` - Full training config |
 
-`ticks_per_step` (default 4) sets the environment's step length. The episode's time limit is `game_config.max_game_duration_sec` of sim time (`max_episode_steps`, 750 steps with the defaults); the stepped environment also reads `game_config.map_type` and `disable_respawn_timer`, and a config that sets `tick_multiplier` or `max_kills` (fields `GameServerManager` still uses) is rejected. A config with `opponent_model_id` set fails at startup: model opponents are not supported until self-play.
+`ticks_per_step` (default 4) sets the environment's step length. The episode's time limit is `game_config.max_game_duration_sec` of sim time (`max_episode_steps`, 750 steps with the defaults); the stepped environment also reads `game_config.map_type` and `disable_respawn_timer`, and a config that sets `tick_multiplier` or `max_kills` (fields `GameServerManager` still uses) is rejected. `opponent` (`stationary` or `rule_based`) is the stage trained and evaluated against. A config with `opponent_model_id` set fails at startup: model opponents are not supported until self-play.
 
 #### Successive Training (`training/successive_trainer.py`)
 
@@ -264,16 +287,16 @@ Until self-play arrives (#126), step 4 fails: generation 1's config sets `oppone
 |-----------|-------------|
 | [evaluation.py:16-146](../../bot2/src/bot/training/evaluation.py#L16-L146) | `EvaluationResult` - Performance metrics |
 | [evaluation.py](../../bot2/src/bot/training/evaluation.py) | `EvaluationManager` - Promotion decisions from evaluation results |
-| [policy_rollout.py](../../bot2/src/bot/training/policy_rollout.py) | `run_policy_episodes()`, `PolicyEvaluation` - Play and summarise episodes |
+| [policy_rollout.py](../../bot2/src/bot/training/policy_rollout.py) | `run_policy_episodes()`, `PolicyEvaluation` - Play and summarise episodes: outcomes, win rate, Wilson interval |
 
-`bot model evaluate <id>` loads the SB3 model, plays `--episodes` episodes on a one-env stepped environment against the stationary opponent, sampling actions from the policy, and prints the episode count, kills, deaths, K/D ratio and rewards.
+`bot model evaluate <id>` loads the SB3 model, plays `--episodes` (default 100) one-life episodes on `--num-envs` (default 4) stepped rooms against the `--opponent` stage (default `stationary`), sampling actions from the policy, and prints the wins, losses, draws, win rate and its 95% Wilson interval, then kills, deaths, K/D ratio and rewards.
 
 #### Model Registry (`training/registry/`)
 
 | Reference | Description |
 |-----------|-------------|
 | [model_registry.py](../../bot2/src/bot/training/registry/model_registry.py) | `ModelRegistry` - Versioned model storage; `LegacyModelError` |
-| [model_metadata.py](../../bot2/src/bot/training/registry/model_metadata.py) | `ModelMetadata`, `ModelFormat`, `NetworkArchitecture`, `TrainingMetrics` |
+| [model_metadata.py](../../bot2/src/bot/training/registry/model_metadata.py) | `ModelMetadata`, `ModelFormat`, `NetworkArchitecture`, `TrainingMetrics`, `OpponentEvaluation` |
 | [storage_backend.py](../../bot2/src/bot/training/registry/storage_backend.py) | `StorageBackend` - File-based persistence |
 
 **Key methods:** `register_sb3_model()`, `get_sb3_model()`, `get_metadata()`, `get_best_metadata()`, `get_latest_metadata()`, `list_models()`, `get_next_generation()`, `delete_model()`
@@ -286,6 +309,8 @@ Until self-play arrives (#126), step 4 fails: generation 1's config sets `oppone
 - **Native model** (`format: native`): a checkpoint of the in-repo network this project used before SB3, stored as `models/<id>/model.pt`. Every entry written before the `format` field existed parses as native. Native entries still parse and list (`bot model list`, `show`, `compare`); loading one raises `LegacyModelError`, naming the model ID and saying it predates the SB3 format.
 
 `get_latest_metadata()` and `get_best_metadata()` read only the index (optionally filtered to one `model_format`), and `bot model list --latest/--best` uses them. Both formats share generation numbering, model IDs and `ModelAlreadyExistsError`.
+
+`ModelMetadata.evaluations` is a list of `OpponentEvaluation` (opponent, episodes, wins, losses, draws, win rate, Wilson interval); metadata written before it existed loads with an empty list.
 
 `NetworkArchitecture.action_dims` (SB3 entries) lists the choices per action component, read from the model's `MultiDiscrete` (or `Discrete`) action space. `action_size` is the total number of logits, the sum of `action_dims`. For an SB3 model `observation_size` is read from its observation space, and `hidden_size`, `actor_hidden` and `critic_hidden` keep their defaults and do not describe its network.
 
@@ -312,6 +337,8 @@ Until self-play arrives (#126), step 4 fails: generation 1's config sets `oppone
 | [shooting_utils.py](../../bot2/src/bot/bots/shooting_utils.py) | Arrow trajectory prediction utilities |
 
 **BaseBot methods:** `update_state()`, `decide_actions()` (abstract), `get_own_player()`, `get_enemies()`
+
+**RuleBasedBot** never reads a clock: `decide(now_sec)` times shot charging and the cooldown against the time it is given. `decide_actions()` and the live `RuleBasedBotRunner` pass the wall clock, the live server's time base; the training opponent passes the room's sim time.
 
 **Bot actions:** `decide_actions()` returns `(key, pressed)`, `("mouse_left", pressed, x, y)` and `("direction", radians)` tuples.
 
@@ -379,23 +406,27 @@ TrainingOrchestrator.setup()
     └── MetricsLogger
     ↓
 PPO.learn(callback=_TrainingCallback)
-    each step:   episodes → MetricsLogger; checkpoints (.zip); evaluation
-    each update: policy/value loss, entropy, approx KL → MetricsLogger
+    each completed episode: return, length, outcome → EpisodeMetrics
+    each log interval:      fps, rolling win/draw rate (last 100 episodes)
+    each update:            policy/value loss, entropy, approx KL → MetricsLogger
+    each eval interval:     eval_episodes one-life episodes vs the stage → win rate, Wilson interval
+    each checkpoint interval: PPO.save (.zip)
     ↓
-ModelRegistry.register_sb3_model()
+final evaluation → ModelRegistry.register_sb3_model(evaluations=[...])
 ```
 
 ### Environment Step
 ```
 SteppedVecEnv.step(actions)
     ├── map_controls(previous, wanted, player)   # agent's events, per room
-    ├── opponent(states, opponent_ids)           # opponent's events, per room
+    ├── opponent(states, opponent_ids, sim_times) # opponent's events, per room
     ├── POST /api/training/step                  # one request, every room, sent once
     ├── check each room: errorCode, simTimeMs    # any failure raises
     ├── EgocentricObservationBuilder.build(now_ms=simTimeMs)
     ├── StandardRewardFunction.calculate()       # from player stats
     ├── TerminationTracker.check_termination()
-    └── POST /api/training/step (reset)          # only if episodes ended
+    ├── POST /api/training/step (reset)          # only if episodes ended
+    └── opponent.reset(ended)
     ↓
 Returns: (obs, rewards, dones, infos)  # SB3 auto-reset convention
 ```
@@ -422,7 +453,7 @@ Generations past 0 need model opponents, which arrive with self-play (#126).
 | Action space | `MultiDiscrete([3, 2, 2, 2, 16])` | [controls.py:67](../../bot2/src/bot/controls.py#L67) |
 | Room size | 800×800 px | [constants.py](../../bot2/src/bot/models/constants.py) |
 | Ticks per step | 4 (80 ms of sim time) | [orchestrator_config.py](../../bot2/src/bot/training/orchestrator_config.py) |
-| Episode limit | `max_game_duration_sec` 60 s of sim time: 750 steps | [orchestrator_config.py:181](../../bot2/src/bot/training/orchestrator_config.py#L181) |
+| Episode limit | `max_game_duration_sec` 60 s of sim time: 750 steps | [orchestrator_config.py:196](../../bot2/src/bot/training/orchestrator_config.py#L196) |
 | PPO steps/rollout (per env) | 2048 | [ppo_config.py:23](../../bot2/src/bot/config/ppo_config.py#L23) |
 | PPO epochs | 10 | [ppo_config.py:23](../../bot2/src/bot/config/ppo_config.py#L23) |
 | Learning rate | 3e-4 | [ppo_config.py:23](../../bot2/src/bot/config/ppo_config.py#L23) |
@@ -430,7 +461,9 @@ Generations past 0 need model opponents, which arrive with self-play (#126).
 | GAE lambda | 0.95 | [ppo_config.py:23](../../bot2/src/bot/config/ppo_config.py#L23) |
 | Clip range (ε) | 0.2 | [ppo_config.py:23](../../bot2/src/bot/config/ppo_config.py#L23) |
 | Num environments | 4 | [orchestrator_config.py](../../bot2/src/bot/training/orchestrator_config.py) |
-| Max deaths/episode | 5 | [termination.py](../../bot2/src/bot/gym/termination.py) |
+| Episode termination (training and evaluation) | One life: first death on either side | [termination.py](../../bot2/src/bot/gym/termination.py) |
+| Opponent stage | `stationary` | [orchestrator_config.py](../../bot2/src/bot/training/orchestrator_config.py) |
+| Evaluation episodes | 100 | [orchestrator_config.py](../../bot2/src/bot/training/orchestrator_config.py) |
 
 ---
 
