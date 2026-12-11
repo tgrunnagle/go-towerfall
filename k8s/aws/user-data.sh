@@ -12,6 +12,8 @@ set -euo pipefail
 # install.sh at this tag, so a new version needs a new sum.
 K3S_VERSION="v1.33.4+k3s1"
 K3S_INSTALL_SHA256="9ca7930c31179d83bc13de20078fd8ad3e1ee00875b31f39a7e524ca4ef7d9de"
+# Must match KUBECONFIG_PARAM in k8s/aws/lib.sh, which aws:connect reads and
+# setup's IAM grants name.
 KUBECONFIG_PARAM="/towerfall/prod/kubeconfig"
 
 # Traefik: a Let's Encrypt HTTP-01 resolver named "le", ACME storage on a

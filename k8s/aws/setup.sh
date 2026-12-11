@@ -217,7 +217,18 @@ else
   say_created "OIDC provider $OIDC_HOST"
 fi
 
-deploy_trust='{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Federated":"'"$oidc_arn"'"},"Action":"sts:AssumeRoleWithWebIdentity","Condition":{"StringEquals":{"'"$OIDC_HOST"':aud":"sts.amazonaws.com","'"$OIDC_HOST"':sub":"repo:'"$GH_REPO"':environment:'"$GH_ENVIRONMENT"'"}}}]}'
+deploy_trust='{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Principal": {"Federated": "'"$oidc_arn"'"},
+    "Action": "sts:AssumeRoleWithWebIdentity",
+    "Condition": {"StringEquals": {
+      "'"$OIDC_HOST"':aud": "sts.amazonaws.com",
+      "'"$OIDC_HOST"':sub": "repo:'"$GH_REPO"':environment:'"$GH_ENVIRONMENT"'"
+    }}
+  }]
+}'
 if aws iam get-role --role-name "$DEPLOY_ROLE" >/dev/null 2>&1; then
   aws iam update-assume-role-policy --role-name "$DEPLOY_ROLE" --policy-document "$deploy_trust"
   say_exists "role $DEPLOY_ROLE"
@@ -230,13 +241,42 @@ fi
 # Sessions only through the port-forwarding document (SessionDocumentAccessCheck
 # makes a start-session without a document check the shell document, which is
 # not allowed here), only to instances tagged as the prod stack, so the policy
-# stays valid when the node is recreated.
-statement_find='{"Sid":"FindNode","Effect":"Allow","Action":"ec2:DescribeInstances","Resource":"*"}'
-statement_tunnel='{"Sid":"TunnelToProdNode","Effect":"Allow","Action":"ssm:StartSession","Resource":"arn:aws:ec2:'"$AWS_REGION:$ACCOUNT_ID"':instance/*","Condition":{"StringEquals":{"aws:ResourceTag/'"$STACK_TAG_KEY"'":"'"$STACK_TAG_VALUE"'"},"BoolIfExists":{"ssm:SessionDocumentAccessCheck":"true"}}}'
-statement_document='{"Sid":"PortForwardingDocumentOnly","Effect":"Allow","Action":"ssm:StartSession","Resource":"arn:aws:ssm:'"$AWS_REGION"'::document/AWS-StartPortForwardingSession","Condition":{"BoolIfExists":{"ssm:SessionDocumentAccessCheck":"true"}}}'
-statement_terminate='{"Sid":"EndOwnSessions","Effect":"Allow","Action":"ssm:TerminateSession","Resource":"arn:aws:ssm:*:'"$ACCOUNT_ID"':session/*","Condition":{"StringLike":{"ssm:resourceTag/aws:ssmmessages:session-id":["${aws:userid}"]}}}'
-statement_kubeconfig='{"Sid":"ReadKubeconfig","Effect":"Allow","Action":"ssm:GetParameter","Resource":"'"$param_arn"'"}'
-deploy_policy='{"Version":"2012-10-17","Statement":['"$statement_find,$statement_tunnel,$statement_document,$statement_terminate,$statement_kubeconfig"']}'
+# stays valid when the node is recreated. The document takes any portNumber, so
+# the role can forward to any port on the node, not only 6443; it can read the
+# cluster-admin kubeconfig anyway (see k8s/AWS.md).
+statement_find='{"Sid": "FindNode", "Effect": "Allow", "Action": "ec2:DescribeInstances", "Resource": "*"}'
+statement_tunnel='{
+  "Sid": "TunnelToProdNode",
+  "Effect": "Allow",
+  "Action": "ssm:StartSession",
+  "Resource": "arn:aws:ec2:'"$AWS_REGION:$ACCOUNT_ID"':instance/*",
+  "Condition": {
+    "StringEquals": {"aws:ResourceTag/'"$STACK_TAG_KEY"'": "'"$STACK_TAG_VALUE"'"},
+    "BoolIfExists": {"ssm:SessionDocumentAccessCheck": "true"}
+  }
+}'
+statement_document='{
+  "Sid": "PortForwardingDocumentOnly",
+  "Effect": "Allow",
+  "Action": "ssm:StartSession",
+  "Resource": "arn:aws:ssm:'"$AWS_REGION"'::document/AWS-StartPortForwardingSession",
+  "Condition": {"BoolIfExists": {"ssm:SessionDocumentAccessCheck": "true"}}
+}'
+statement_terminate='{
+  "Sid": "EndOwnSessions",
+  "Effect": "Allow",
+  "Action": "ssm:TerminateSession",
+  "Resource": "arn:aws:ssm:*:'"$ACCOUNT_ID"':session/*",
+  "Condition": {"StringLike": {"ssm:resourceTag/aws:ssmmessages:session-id": ["${aws:userid}"]}}
+}'
+statement_kubeconfig='{"Sid": "ReadKubeconfig", "Effect": "Allow", "Action": "ssm:GetParameter", "Resource": "'"$param_arn"'"}'
+deploy_policy='{"Version": "2012-10-17", "Statement": [
+'"$statement_find,
+$statement_tunnel,
+$statement_document,
+$statement_terminate,
+$statement_kubeconfig"'
+]}'
 aws iam put-role-policy --role-name "$DEPLOY_ROLE" --policy-name deploy --policy-document "$deploy_policy"
 deploy_role_arn=$(aws_text iam get-role --role-name "$DEPLOY_ROLE" --query Role.Arn)
 
@@ -390,8 +430,20 @@ if [ -n "$BUDGET_EMAIL" ]; then
     done
   else
     subscriber='[{"SubscriptionType":"EMAIL","Address":"'"$BUDGET_EMAIL"'"}]'
+    notifications='[
+      {
+        "Notification": {"NotificationType": "ACTUAL", "ComparisonOperator": "GREATER_THAN",
+          "Threshold": 80, "ThresholdType": "PERCENTAGE"},
+        "Subscribers": '"$subscriber"'
+      },
+      {
+        "Notification": {"NotificationType": "FORECASTED", "ComparisonOperator": "GREATER_THAN",
+          "Threshold": 100, "ThresholdType": "PERCENTAGE"},
+        "Subscribers": '"$subscriber"'
+      }
+    ]'
     aws budgets create-budget --account-id "$ACCOUNT_ID" --budget "$budget" \
-      --notifications-with-subscribers '[{"Notification":{"NotificationType":"ACTUAL","ComparisonOperator":"GREATER_THAN","Threshold":80,"ThresholdType":"PERCENTAGE"},"Subscribers":'"$subscriber"'},{"Notification":{"NotificationType":"FORECASTED","ComparisonOperator":"GREATER_THAN","Threshold":100,"ThresholdType":"PERCENTAGE"},"Subscribers":'"$subscriber"'}]'
+      --notifications-with-subscribers "$notifications"
     say_created "budget $BUDGET_NAME ($BUDGET_USD USD a month, alerts to $BUDGET_EMAIL)"
   fi
 fi

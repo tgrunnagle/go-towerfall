@@ -2,8 +2,16 @@
 #
 # The tasks source this file in Task's built-in shell, which is the same on
 # Linux, macOS, and Windows. Only shell builtins and Task's core utilities
-# (cat, rm, mkdir, mktemp, ...) are available everywhere, so these scripts call
-# nothing but aws, gh, and kubectl: no sed, grep, awk, jq, or sleep.
+# (cat, rm, mkdir, chmod, ...) are available everywhere, so beyond those the
+# scripts call only aws, gh, kubectl, and the Session Manager plugin: no sed,
+# grep, awk, or jq. The one exception is pause, below, which runs sleep, or
+# PowerShell's Start-Sleep where there is no sleep (Windows).
+
+# The tasks pass AWS_PROFILE and AWS_REGION from their command line as
+# TASK_AWS_PROFILE and TASK_AWS_REGION (empty when not given); those override
+# the environment and k8s/.env.
+if [ -n "${TASK_AWS_PROFILE:-}" ]; then export AWS_PROFILE="$TASK_AWS_PROFILE"; fi
+if [ -n "${TASK_AWS_REGION:-}" ]; then export AWS_REGION="$TASK_AWS_REGION"; fi
 
 # Every AWS resource of the prod stack carries this tag. Tasks find resources
 # by it, not by a local state file, so any checkout can inspect or destroy the stack.
@@ -16,6 +24,8 @@ NAME_PREFIX=towerfall-prod
 NODE_ROLE=towerfall-prod-node
 NODE_PROFILE=towerfall-prod-node
 DEPLOY_ROLE=towerfall-prod-deploy
+# Also set in user-data.sh, which runs on the node and cannot source this
+# file: keep the two the same.
 KUBECONFIG_PARAM=/towerfall/prod/kubeconfig
 BUDGET_NAME=towerfall-prod
 GH_ENVIRONMENT=prod

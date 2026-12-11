@@ -445,4 +445,4 @@ Leave `TRAINING_STEP_API_ENABLED` unset on the backend Deployment. It enables st
 | Per-checkout clusters by default | Parallel worktrees and coding agents don't collide on cluster names, image tags, kubectl context, or the tunnel |
 | .env.example + .env pattern | Provides documentation while keeping secrets out of git |
 | kind for local dev | Lightweight, Docker-based Kubernetes for fast iteration |
-| Prod: k3s on one EC2 instance ([AWS.md](AWS.md)) | Lowest running cost that still serves HTTPS (about $18/month, no EKS control-plane fee). Traefik with Let's Encrypt is the only entry point, on one hostname with the frontend proxying `/api/` and `/ws`; the Kubernetes API is reached only through SSM |
+| Prod: k3s on one EC2 instance ([AWS.md](AWS.md)) | Lowest running cost that still serves HTTPS (no EKS control-plane fee; see the cost section of AWS.md). Traefik with Let's Encrypt is the only entry point, on one hostname with the frontend proxying `/api/` and `/ws`; the Kubernetes API is reached only through SSM |

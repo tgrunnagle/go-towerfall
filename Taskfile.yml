@@ -605,14 +605,18 @@ tasks:
   aws:cluster-setup:
     desc: >-
       Create or resume the AWS prod stack (k3s on EC2, reachable through SSM) and the
-      GitHub prod environment (copy k8s/.env.example to k8s/.env first). Reads PROD_HOST (required), INSTANCE_TYPE (default
-      t4g.small), BUDGET_EMAIL and BUDGET_USD (default 25) from k8s/.env or the command line.
+      GitHub prod environment. Copy k8s/.env.example to k8s/.env first. Reads PROD_HOST
+      (required), INSTANCE_TYPE (default t4g.small), BUDGET_EMAIL, and BUDGET_USD
+      (default 25) from k8s/.env or the command line.
     dotenv: &aws_dotenv ['k8s/.env']
+    # AWS_PROFILE and AWS_REGION given on the command line are Task variables, not
+    # environment variables; lib.sh exports them, so they override k8s/.env.
+    env: &aws_env
+      TASK_AWS_PROFILE: '{{.AWS_PROFILE}}'
+      TASK_AWS_REGION: '{{.AWS_REGION}}'
     silent: true
     cmds:
       - |
-        {{if .AWS_PROFILE}}export AWS_PROFILE={{shellQuote .AWS_PROFILE}}{{end}}
-        {{if .AWS_REGION}}export AWS_REGION={{shellQuote .AWS_REGION}}{{end}}
         {{if .PROD_HOST}}PROD_HOST={{shellQuote .PROD_HOST}}{{end}}
         {{if .INSTANCE_TYPE}}INSTANCE_TYPE={{shellQuote .INSTANCE_TYPE}}{{end}}
         {{if .BUDGET_EMAIL}}BUDGET_EMAIL={{shellQuote .BUDGET_EMAIL}}{{end}}
@@ -629,11 +633,10 @@ tasks:
     vars:
       CONFIRM: '{{.CONFIRM | default ""}}'
     dotenv: *aws_dotenv
+    env: *aws_env
     silent: true
     cmds:
       - |
-        {{if .AWS_PROFILE}}export AWS_PROFILE={{shellQuote .AWS_PROFILE}}{{end}}
-        {{if .AWS_REGION}}export AWS_REGION={{shellQuote .AWS_REGION}}{{end}}
         CONFIRM={{shellQuote .CONFIRM}}
         GH_REPO={{.AWS_GH_REPO}}
         . "{{.AWS_SCRIPTS}}/lib.sh"
@@ -642,12 +645,11 @@ tasks:
   aws:status:
     desc: Show the AWS prod node's state, Elastic IP, and SSM ping status
     dotenv: *aws_dotenv
+    env: *aws_env
     silent: true
     cmds:
       - |
         set -e
-        {{if .AWS_PROFILE}}export AWS_PROFILE={{shellQuote .AWS_PROFILE}}{{end}}
-        {{if .AWS_REGION}}export AWS_REGION={{shellQuote .AWS_REGION}}{{end}}
         . "{{.AWS_SCRIPTS}}/lib.sh"
         aws_init
         node=$(node_instance)
@@ -670,11 +672,10 @@ tasks:
       Fetch the prod kubeconfig into .aws-kubeconfig and hold an SSM tunnel to the
       Kubernetes API open on a free local port (Ctrl-C to close)
     dotenv: *aws_dotenv
+    env: *aws_env
     silent: true
     cmds:
       - |
-        {{if .AWS_PROFILE}}export AWS_PROFILE={{shellQuote .AWS_PROFILE}}{{end}}
-        {{if .AWS_REGION}}export AWS_REGION={{shellQuote .AWS_REGION}}{{end}}
         KUBECONFIG_FILE="{{.ROOT_DIR | toSlash}}/.aws-kubeconfig"
         . "{{.AWS_SCRIPTS}}/lib.sh"
         . "{{.AWS_SCRIPTS}}/connect.sh"
@@ -682,13 +683,12 @@ tasks:
   aws:shell:
     desc: Open an interactive SSM shell on the AWS prod node (uses your own AWS credentials)
     dotenv: *aws_dotenv
+    env: *aws_env
     interactive: true
     silent: true
     cmds:
       - |
         set -e
-        {{if .AWS_PROFILE}}export AWS_PROFILE={{shellQuote .AWS_PROFILE}}{{end}}
-        {{if .AWS_REGION}}export AWS_REGION={{shellQuote .AWS_REGION}}{{end}}
         . "{{.AWS_SCRIPTS}}/lib.sh"
         aws_init
         require_node
@@ -699,12 +699,11 @@ tasks:
     vars:
       TAIL: '{{.TAIL | default "100"}}'
     dotenv: *aws_dotenv
+    env: *aws_env
     silent: true
     cmds:
       - |
         set -e
-        {{if .AWS_PROFILE}}export AWS_PROFILE={{shellQuote .AWS_PROFILE}}{{end}}
-        {{if .AWS_REGION}}export AWS_REGION={{shellQuote .AWS_REGION}}{{end}}
         . "{{.AWS_SCRIPTS}}/lib.sh"
         aws_init
         require_node
