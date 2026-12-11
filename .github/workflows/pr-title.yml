@@ -1,0 +1,44 @@
+name: PR title
+
+# Squash merges take the PR title as the commit subject, and release.yml computes
+# versions from those subjects, so every PR title must be a Conventional Commit.
+#
+# The job takes a read-only token and never checks out the PR's code; the title
+# reaches the action only as event data, never inside a shell script. It runs on
+# pull_request rather than pull_request_target, which GitHub blocks by default in
+# public repositories and which would only run the copy of this file on main.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-title:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    steps:
+      - name: Check the title is a Conventional Commit
+        uses: amannn/action-semantic-pull-request@66e72920af32222769c386d81f89656ebcb6d6d5 # v6.1.4
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          # feat, fix, and perf (or any type marked breaking with "!") cut a
+          # release; the rest never do. See .releaserc.json.
+          types: |
+            feat
+            fix
+            perf
+            docs
+            chore
+            ci
+            test
+            refactor
+            build
+            revert
