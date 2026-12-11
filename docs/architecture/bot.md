@@ -72,10 +72,10 @@ Pydantic v2 models for type-safe game state serialization. All models use `model
 
 | Reference | Description |
 |-----------|-------------|
-| [constants.py:10-67](../../bot2/src/bot/models/constants.py#L10-L67) | `GameConstants` - Physics and game parameters |
+| [constants.py:10-66](../../bot2/src/bot/models/constants.py#L10-L66) | `GameConstants` - Physics and game parameters |
 | [constants.py:70](../../bot2/src/bot/models/constants.py#L70) | `GAME_CONSTANTS` - Module-level instance |
 | [constants.py:74-80](../../bot2/src/bot/models/constants.py#L74-L80) | `ObjectTypes` - Type constants |
-| [constants.py:83-108](../../bot2/src/bot/models/constants.py#L83-L108) | `StateKeys` - Short names from server |
+| [constants.py:84-108](../../bot2/src/bot/models/constants.py#L84-L108) | `StateKeys` - Short names from server |
 
 **Key constants:** Tick rate 50 Hz, gravity 20 m/s², player speed 15 m/s, max 4 arrows, room 800×800 px
 
@@ -92,8 +92,8 @@ Pydantic v2 models for type-safe game state serialization. All models use `model
 | Reference | Description |
 |-----------|-------------|
 | [game_state.py:22-39](../../bot2/src/bot/models/game_state.py#L22-L39) | `GameUpdate` - WebSocket update message |
-| [game_state.py:42-130](../../bot2/src/bot/models/game_state.py#L42-L130) | `GameState` - High-level state container |
-| [game_state.py:65-83](../../bot2/src/bot/models/game_state.py#L65-L83) | `GameState.from_update()` - Parse GameUpdate |
+| [game_state.py:42-141](../../bot2/src/bot/models/game_state.py#L42-L141) | `GameState` - High-level state container |
+| [game_state.py:65-126](../../bot2/src/bot/models/game_state.py#L65-L126) | `GameState.from_update()` - Parse GameUpdate |
 
 #### API Models (`models/api.py`)
 
@@ -111,8 +111,8 @@ Async communication with the Go backend.
 
 | Reference | Description |
 |-----------|-------------|
-| [game_client.py:34-38](../../bot2/src/bot/client/game_client.py#L34-L38) | `ClientMode` enum - WEBSOCKET or REST mode |
-| [game_client.py:47-201](../../bot2/src/bot/client/game_client.py#L47-L201) | `GameClient` - Unified HTTP/WebSocket client |
+| [game_client.py:35-39](../../bot2/src/bot/client/game_client.py#L35-L39) | `ClientMode` enum - WEBSOCKET or REST mode |
+| [game_client.py:55-663](../../bot2/src/bot/client/game_client.py#L55-L663) | `GameClient` - Unified HTTP/WebSocket client |
 | [http_client.py](../../bot2/src/bot/client/http_client.py) | `GameHTTPClient` - Low-level REST wrapper |
 
 **Key methods:** `create_game()`, `join_game()`, `get_game_state()`, `step()`, `send_keyboard_input()`, `send_direction()`
@@ -154,7 +154,7 @@ One environment, built on the server's stepped rooms. The server must run with `
 |-----------|-------------|
 | [reward.py:35-47](../../bot2/src/bot/gym/reward.py#L35-L47) | `RewardConfig` - Reward parameters |
 | [reward.py:50-74](../../bot2/src/bot/gym/reward.py#L50-L74) | `RewardFunction` Protocol |
-| [reward.py:77-130](../../bot2/src/bot/gym/reward.py#L77-L130) | `StandardRewardFunction` - Default implementation |
+| [reward.py:77-178](../../bot2/src/bot/gym/reward.py#L77-L178) | `StandardRewardFunction` - Default implementation |
 
 **Defaults:** kill_reward=1.0, death_penalty=-1.0, timestep_penalty=-0.001
 
@@ -163,7 +163,7 @@ One environment, built on the server's stepped rooms. The server must run with `
 | Reference | Description |
 |-----------|-------------|
 | [termination.py:36-86](../../bot2/src/bot/gym/termination.py#L36-L86) | `TerminationConfig` - Episode end conditions |
-| [termination.py:89-200](../../bot2/src/bot/gym/termination.py#L89-L200) | `TerminationTracker` - Track and check conditions |
+| [termination.py:89-273](../../bot2/src/bot/gym/termination.py#L89-L273) | `TerminationTracker` - Track and check conditions |
 
 **Defaults:** max_timesteps=10000, max_deaths=5, use_game_over_signal=True
 
@@ -247,7 +247,7 @@ High-level training coordination and multi-generation self-play.
 | Reference | Description |
 |-----------|-------------|
 | [successive_trainer.py:28](../../bot2/src/bot/training/successive_trainer.py#L28) | `GenerationResult` - Generation outcome |
-| [successive_trainer.py:55-250](../../bot2/src/bot/training/successive_trainer.py#L55-L250) | `SuccessiveTrainer` - Multi-generation coordinator |
+| [successive_trainer.py:55-525](../../bot2/src/bot/training/successive_trainer.py#L55-L525) | `SuccessiveTrainer` - Multi-generation coordinator |
 | [successive_config.py](../../bot2/src/bot/training/successive_config.py) | `SuccessiveTrainingConfig`, `PromotionCriteria` |
 
 **Training progression:**
@@ -262,7 +262,7 @@ Until self-play arrives (#126), step 4 fails: generation 1's config sets `oppone
 
 | Reference | Description |
 |-----------|-------------|
-| [evaluation.py:16-130](../../bot2/src/bot/training/evaluation.py#L16-L130) | `EvaluationResult` - Performance metrics |
+| [evaluation.py:16-146](../../bot2/src/bot/training/evaluation.py#L16-L146) | `EvaluationResult` - Performance metrics |
 | [evaluation.py](../../bot2/src/bot/training/evaluation.py) | `EvaluationManager` - Promotion decisions from evaluation results |
 | [policy_rollout.py](../../bot2/src/bot/training/policy_rollout.py) | `run_policy_episodes()`, `PolicyEvaluation` - Play and summarise episodes |
 
@@ -293,7 +293,7 @@ Until self-play arrives (#126), step 4 fails: generation 1's config sets `oppone
 
 | Reference | Description |
 |-----------|-------------|
-| [logger.py:23-250](../../bot2/src/bot/training/metrics/logger.py#L23-L250) | `MetricsLogger` - Main logging class |
+| [logger.py:23-305](../../bot2/src/bot/training/metrics/logger.py#L23-L305) | `MetricsLogger` - Main logging class |
 | [models.py](../../bot2/src/bot/training/metrics/models.py) | `EpisodeMetrics`, `TrainingStepMetrics`, `AggregateMetrics` |
 | [aggregators.py](../../bot2/src/bot/training/metrics/aggregators.py) | `RollingAggregator` - Rolling statistics |
 | [writers/base.py](../../bot2/src/bot/training/metrics/writers/base.py) | `MetricsWriter` Protocol |
@@ -306,7 +306,7 @@ Until self-play arrives (#126), step 4 fails: generation 1's config sets `oppone
 
 | Reference | Description |
 |-----------|-------------|
-| [base_bot.py:20-80](../../bot2/src/bot/bots/base_bot.py#L20-L80) | `BaseBot` ABC - Abstract base class |
+| [base_bot.py:25-86](../../bot2/src/bot/bots/base_bot.py#L25-L86) | `BaseBot` ABC - Abstract base class |
 | [rule_based_bot.py](../../bot2/src/bot/bots/rule_based_bot.py) | `RuleBasedBot` - Heuristic opponent for initial training |
 | [neural_net_bot.py](../../bot2/src/bot/bots/neural_net_bot.py) | `NeuralNetBot`, `NeuralNetBotRunner` - Plays an SB3 model trained on controls |
 | [shooting_utils.py](../../bot2/src/bot/bots/shooting_utils.py) | Arrow trajectory prediction utilities |
@@ -346,7 +346,7 @@ SuccessiveTrainingConfig
 
 | Reference | Description |
 |-----------|-------------|
-| [main.py:14-35](../../bot2/src/bot/cli/main.py#L14-L35) | Main Typer application entry point |
+| [main.py:14-37](../../bot2/src/bot/cli/main.py#L14-L37) | Main Typer application entry point |
 | [commands/train.py](../../bot2/src/bot/cli/commands/train.py) | Training commands (start, resume, status, stop) |
 | [commands/model.py](../../bot2/src/bot/cli/commands/model.py) | Model registry commands (list, info, export) |
 | [commands/config.py](../../bot2/src/bot/cli/commands/config.py) | Config commands (validate, generate, show) |
@@ -417,7 +417,7 @@ Generations past 0 need model opponents, which arrive with self-play (#126).
 
 | Parameter | Value | Location |
 |-----------|-------|----------|
-| Tick rate | 50 Hz | [constants.py:12](../../bot2/src/bot/models/constants.py#L12) |
+| Tick rate | 50 Hz | [constants.py:18](../../bot2/src/bot/models/constants.py#L18) |
 | Observation size | 248 dims, derived from `EgocentricObservationConfig` | [egocentric.py:95](../../bot2/src/bot/observation/egocentric.py#L95) |
 | Action space | `MultiDiscrete([3, 2, 2, 2, 16])` | [controls.py:67](../../bot2/src/bot/controls.py#L67) |
 | Room size | 800×800 px | [constants.py](../../bot2/src/bot/models/constants.py) |
