@@ -129,8 +129,8 @@ class TrainingOrchestrator:
     The TrainingOrchestrator builds an SB3 `PPO` with `MlpPolicy` on the
     stepped vector environment and trains it with `learn`. Around that it
     coordinates:
-    - A separate evaluation environment, so evaluation leaves training
-      rooms untouched
+    - A separate evaluation environment for each evaluation, so evaluation
+      leaves training rooms untouched
     - The metrics logger (TensorBoard, file logging), fed from SB3 callbacks
     - Periodic checkpoints (SB3 archives) and evaluation
     - Registration of the final model in the model registry as an SB3 model
@@ -173,7 +173,6 @@ class TrainingOrchestrator:
 
         # Components (initialized in setup)
         self.env: VecEnv | None = None
-        self._eval_env: VecEnv | None = None
         self.model: PPO | None = None
         self.metrics_logger: MetricsLogger | None = None
         self.registry: ModelRegistry | None = None
@@ -466,33 +465,36 @@ class TrainingOrchestrator:
         """Play evaluation episodes on the evaluation environment.
 
         Actions are sampled from the policy. Episodes end as training
-        episodes do, capped at max_eval_episode_steps. The evaluation
-        environment is built on first use and reused afterwards.
+        episodes do, capped at max_eval_episode_steps. Each evaluation
+        builds its own environment (new rooms, the same seeds) and closes
+        it: the server removes a room left idle for 10 minutes, so a room
+        kept between evaluations could be gone by the next one.
 
         Returns:
             Dictionary of evaluation metrics
         """
         if self.model is None:
             return {}
-        if self._eval_env is None:
-            eval_seed = None if self.config.seed is None else self.config.seed + 1
-            self._eval_env = self._env_factory(
-                self.config,
-                EnvSpec(
-                    role="eval",
-                    num_envs=1,
-                    seed=eval_seed,
-                    max_episode_steps=min(
-                        self.config.max_episode_steps,
-                        self.config.max_eval_episode_steps,
-                    ),
+        eval_seed = None if self.config.seed is None else self.config.seed + 1
+        eval_env = self._env_factory(
+            self.config,
+            EnvSpec(
+                role="eval",
+                num_envs=1,
+                seed=eval_seed,
+                max_episode_steps=min(
+                    self.config.max_episode_steps,
+                    self.config.max_eval_episode_steps,
                 ),
-            )
-
+            ),
+        )
         logger.info("Running evaluation (%d episodes)...", self.config.eval_episodes)
-        summary = run_policy_episodes(
-            self.model, self._eval_env, self.config.eval_episodes
-        ).summary()
+        try:
+            summary = run_policy_episodes(
+                self.model, eval_env, self.config.eval_episodes
+            ).summary()
+        finally:
+            eval_env.close()
         metrics: dict[str, Any] = {
             "eval_episodes": summary["episodes"],
             "eval_avg_reward": summary["avg_reward"],
@@ -573,14 +575,11 @@ class TrainingOrchestrator:
         self.is_running = False
 
     async def cleanup(self) -> None:
-        """Close the environments and the metrics logger."""
+        """Close the training environment and the metrics logger."""
         logger.info("Cleaning up training resources...")
         if self.env is not None:
             self.env.close()
             self.env = None
-        if self._eval_env is not None:
-            self._eval_env.close()
-            self._eval_env = None
         if self.metrics_logger is not None:
             self.metrics_logger.close()
             self.metrics_logger = None

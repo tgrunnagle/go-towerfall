@@ -227,6 +227,59 @@ class TestTrainStartupErrors:
         output = " ".join(strip_ansi(result.stdout).split())
         assert "predates the SB3 format" in output
 
+    @staticmethod
+    def _stopped_run(runs_dir: Path, checkpoint: Path, snapshot: dict) -> str:
+        from bot.cli.run_tracker import RunTracker
+
+        tracker = RunTracker(str(runs_dir))
+        run = tracker.create_run(config_snapshot=snapshot, total_timesteps=1000)
+        run.start()
+        run.update_progress(timesteps=500, checkpoint=str(checkpoint))
+        run.stop()
+        tracker.save_run(run)
+        return run.run_id
+
+    def test_train_resume_run_recorded_before_sb3_fails(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A run recorded by the in-repo PPO is refused, not a traceback."""
+        import torch
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", str(tmp_path))
+        legacy = tmp_path / "checkpoint_500.pt"
+        torch.save({"network_state_dict": {}}, legacy)
+        old_snapshot = {"ppo_config": {"num_steps": 2048, "minibatch_size": 64}}
+        run_id = self._stopped_run(tmp_path, legacy, old_snapshot)
+
+        result = runner.invoke(app, ["train", "resume", "--run-id", run_id])
+        assert result.exit_code == 1
+        assert result.exception is None or isinstance(result.exception, SystemExit)
+        output = " ".join(strip_ansi(result.stdout).split())
+        assert "predates the SB3 format" in output
+
+    def test_train_resume_run_with_old_config_fails(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An old-format config snapshot is reported, not raised."""
+        from stable_baselines3 import PPO
+
+        from tests.unit.multi_choice_env import MultiChoiceTargetEnv
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", str(tmp_path))
+        checkpoint = tmp_path / "checkpoint_500.zip"
+        PPO("MlpPolicy", MultiChoiceTargetEnv(), device="cpu").save(checkpoint)
+        old_snapshot = {"ppo_config": {"num_steps": 2048, "minibatch_size": 64}}
+        run_id = self._stopped_run(tmp_path, checkpoint, old_snapshot)
+
+        result = runner.invoke(app, ["train", "resume", "--run-id", run_id])
+        assert result.exit_code == 1
+        assert result.exception is None or isinstance(result.exception, SystemExit)
+        output = " ".join(strip_ansi(result.stdout).split())
+        assert "cannot be resumed" in output
+        assert "Extra inputs are not permitted" in output
+
 
 class TestModelCommands:
     """Tests for model subcommands."""

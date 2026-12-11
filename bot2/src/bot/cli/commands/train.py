@@ -25,7 +25,7 @@ from bot.cli.utils.output import (
     print_warning,
 )
 from bot.cli.utils.progress import TrainingProgressDisplay
-from bot.training.orchestrator import TrainingOrchestrator
+from bot.training.orchestrator import TrainingOrchestrator, is_sb3_checkpoint
 from bot.training.orchestrator_config import OrchestratorConfig
 
 app = typer.Typer(no_args_is_help=True)
@@ -363,11 +363,32 @@ def resume(
             raise typer.Exit(1)
 
         checkpoint_path = Path(run.last_checkpoint)
-        config = OrchestratorConfig.from_dict(run.config_snapshot)
+        if checkpoint_path.exists() and not is_sb3_checkpoint(checkpoint_path):
+            print_error(
+                f"Run '{run_id}' predates the SB3 format: its checkpoint "
+                f"{checkpoint_path} cannot be resumed. Start a new run with "
+                "`bot train start`."
+            )
+            raise typer.Exit(1)
+        try:
+            config = OrchestratorConfig.from_dict(run.config_snapshot)
+        except (TypeError, ValueError) as e:
+            print_error(
+                f"Run '{run_id}' cannot be resumed: its recorded configuration is "
+                f"not valid here (runs recorded before the SB3 format cannot be "
+                f"resumed): {e}"
+            )
+            raise typer.Exit(1)
 
     elif checkpoint is not None:
         # Resume from checkpoint file
         checkpoint_path = checkpoint
+        if not is_sb3_checkpoint(checkpoint_path):
+            print_error(
+                f"Checkpoint {checkpoint_path} predates the SB3 format and cannot "
+                "be resumed. Start a new run with `bot train start`."
+            )
+            raise typer.Exit(1)
         config = OrchestratorConfig()
         run = tracker.create_run(
             config_snapshot=config.to_dict(),

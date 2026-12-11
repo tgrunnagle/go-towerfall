@@ -58,6 +58,29 @@ class FailingVecEnv(VecEnvWrapper):
         return self.venv.step_wait()
 
 
+class ClosingVecEnv(VecEnvWrapper):
+    """Records whether it was closed; can fail on reset."""
+
+    def __init__(self, venv: VecEnv, fail_on_reset: bool = False) -> None:
+        super().__init__(venv)
+        self.closed = False
+        self.fail_on_reset = fail_on_reset
+
+    def reset(self) -> Any:
+        if self.fail_on_reset:
+            raise SteppedEnvError(
+                "Room room-9 failed to step with error code 'not_found'"
+            )
+        return self.venv.reset()
+
+    def step_wait(self) -> VecEnvStepReturn:
+        return self.venv.step_wait()
+
+    def close(self) -> None:
+        self.closed = True
+        self.venv.close()
+
+
 class CapturingMetricsLogger:
     """Stands in for MetricsLogger and keeps what it was given."""
 
@@ -279,16 +302,42 @@ class TestOrchestrator:
         with pytest.raises(RuntimeError, match="setup"):
             orchestrator.load_checkpoint(str(tmp_path / "missing.zip"))
 
-    async def test_cleanup_closes_envs(self, tmp_path: Path) -> None:
+    async def test_cleanup_closes_training_env(self, tmp_path: Path) -> None:
         config = make_config(tmp_path)
         orchestrator = TrainingOrchestrator(config, fake_env_factory())
         await orchestrator.setup()
-        orchestrator._run_evaluation()
         assert orchestrator.env is not None
-        assert orchestrator._eval_env is not None
         await orchestrator.cleanup()
         assert orchestrator.env is None
-        assert orchestrator._eval_env is None
+
+    async def test_each_evaluation_uses_a_fresh_env(self, tmp_path: Path) -> None:
+        """No evaluation room is kept idle between evaluations.
+
+        The server removes a room idle for 10 minutes, so each evaluation
+        builds its own env and closes it, even when the evaluation fails.
+        """
+        built: list[ClosingVecEnv] = []
+        inner = fake_env_factory()
+
+        def tracking_factory(config: OrchestratorConfig, spec: EnvSpec) -> VecEnv:
+            env = inner(config, spec)
+            if spec.role == "train":
+                return env
+            wrapped = ClosingVecEnv(env, fail_on_reset=len(built) == 2)
+            built.append(wrapped)
+            return wrapped
+
+        async with TrainingOrchestrator(
+            make_config(tmp_path), tracking_factory
+        ) as orchestrator:
+            first = orchestrator._run_evaluation()
+            second = orchestrator._run_evaluation()
+            with pytest.raises(SteppedEnvError):
+                orchestrator._run_evaluation()
+
+        assert first["eval_episodes"] == second["eval_episodes"] == 2
+        assert len(built) == 3
+        assert all(env.closed for env in built)
 
     def test_callback_exception_is_contained(self, tmp_path: Path) -> None:
         orchestrator = TrainingOrchestrator(make_config(tmp_path), fake_env_factory())

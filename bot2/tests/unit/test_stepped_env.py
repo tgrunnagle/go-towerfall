@@ -8,6 +8,7 @@ import pytest
 
 from bot.bots.base_bot import BotAction
 from bot.controls import CONTROL_DIMS, Controls, Move
+from bot.gym.reward import RewardConfig
 from bot.gym.stepped_env import (
     TRAINING_STEP_API_FLAG,
     RoomStepError,
@@ -25,6 +26,7 @@ from bot.observation.egocentric import OWN_FEATURES, EgocentricObservationBuilde
 from tests.unit.fake_training_server import FakeTrainingServer
 
 NUM_ENVS = 8
+REWARDS = RewardConfig(kill_reward=2.0, death_penalty=-1.5, timestep_penalty=-0.01)
 OBSERVATION_SIZE = EgocentricObservationBuilder().size
 
 
@@ -306,6 +308,88 @@ class TestSteppedVecEnv:
         env = make_env(FakeTrainingServer())
         with pytest.raises(RuntimeError, match="reset"):
             env.step(idle_actions())
+        env.close()
+
+
+class TestSteppedVecEnvRewards:
+    """Rewards and episode counts come from the step's player stats."""
+
+    def test_kill_reward_and_count(self) -> None:
+        server = FakeTrainingServer()
+        env = make_env(server, num_envs=2, reward_config=REWARDS)
+        env.reset()
+        server.kill_opponent(1)
+        _, rewards, _, _ = env.step(idle_actions(2))
+        assert rewards[0] == pytest.approx(REWARDS.timestep_penalty)
+        assert rewards[1] == pytest.approx(
+            REWARDS.kill_reward + REWARDS.timestep_penalty
+        )
+        assert env.episode_stats(1)["episode_kills"] == 1
+        assert env.episode_stats(1)["episode_opponent_deaths"] == 1
+        assert env.episode_stats(0)["episode_kills"] == 0
+        env.close()
+
+    def test_death_penalty(self) -> None:
+        server = FakeTrainingServer()
+        env = make_env(server, num_envs=1, reward_config=REWARDS)
+        env.reset()
+        server.kill_agent(0)
+        _, rewards, dones, _ = env.step(idle_actions(1))
+        assert rewards[0] == pytest.approx(
+            REWARDS.death_penalty + REWARDS.timestep_penalty
+        )
+        assert not dones[0]
+        assert env.episode_stats(0)["episode_deaths"] == 1
+        env.close()
+
+    def test_target_kills_terminates_and_reports_episode(self) -> None:
+        server = FakeTrainingServer()
+        env = make_env(
+            server,
+            num_envs=1,
+            reward_config=REWARDS,
+            termination_config=TerminationConfig(target_kills=1),
+        )
+        env.reset()
+        env.step(idle_actions(1))
+        server.kill_opponent(0)
+        _, rewards, dones, infos = env.step(idle_actions(1))
+        assert dones[0]
+        assert infos[0]["TimeLimit.truncated"] is False
+        assert infos[0]["termination_reason"] == "target_kills"
+        episode = infos[0]["episode"]
+        assert episode["kills"] == 1
+        assert episode["deaths"] == 0
+        assert episode["l"] == 2
+        assert episode["r"] == pytest.approx(
+            REWARDS.kill_reward + 2 * REWARDS.timestep_penalty
+        )
+
+        # The reset rebased the reward on the new episode's stats: no repeat payout.
+        _, rewards, dones, _ = env.step(idle_actions(1))
+        assert rewards[0] == pytest.approx(REWARDS.timestep_penalty)
+        assert not dones[0]
+        assert env.episode_stats(0)["episode_kills"] == 0
+        env.close()
+
+    def test_reward_baseline_follows_server_stats_across_reset(self) -> None:
+        """Stats that carry over a reset (the server zeroes them) pay nothing."""
+        server = FakeTrainingServer()
+        env = make_env(
+            server,
+            num_envs=1,
+            reward_config=REWARDS,
+            termination_config=TerminationConfig(max_timesteps=1),
+        )
+        env.reset()
+        server.kill_agent(0)
+        _, rewards, dones, _ = env.step(idle_actions(1))
+        assert dones[0]
+        assert rewards[0] == pytest.approx(
+            REWARDS.death_penalty + REWARDS.timestep_penalty
+        )
+        _, rewards, _, _ = env.step(idle_actions(1))
+        assert rewards[0] == pytest.approx(REWARDS.timestep_penalty)
         env.close()
 
 

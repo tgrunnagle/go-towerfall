@@ -114,6 +114,7 @@ class FakeTrainingServer:
         self.step_endpoint_missing = False
         self.random_states = False
         self._pending_agent_deaths: set[int] = set()
+        self._pending_opponent_deaths: set[int] = set()
         self._rng = np.random.default_rng(seed)
         self.transport = httpx.MockTransport(self._handle)
 
@@ -124,6 +125,10 @@ class FakeTrainingServer:
     def kill_agent(self, room_index: int) -> None:
         """Count one more death for the room's agent on its next step."""
         self._pending_agent_deaths.add(room_index)
+
+    def kill_opponent(self, room_index: int) -> None:
+        """Count one more agent kill (an opponent death) on the room's next step."""
+        self._pending_opponent_deaths.add(room_index)
 
     def step_requests(self) -> list[dict[str, Any]]:
         """Bodies of the training step requests received, in order."""
@@ -237,6 +242,10 @@ class FakeTrainingServer:
                 self._pending_agent_deaths.discard(index)
                 room.deaths[room.agent_id] += 1
                 room.kills[room.opponent_id] += 1
+            if index in self._pending_opponent_deaths:
+                self._pending_opponent_deaths.discard(index)
+                room.deaths[room.opponent_id] += 1
+                room.kills[room.agent_id] += 1
             results.append(self._result(room, include_blocks=False))
         return httpx.Response(200, json={"success": True, "rooms": results})
 
