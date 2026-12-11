@@ -205,15 +205,9 @@ Every player, the current one and every other, draws an arc around its body that
 | Full charge | The arc turns the warning colour and drains over `SHOT_OVERCHARGE_BREAK_SEC`, counting down to the break |
 | Broken | A solid ring and cross for `SHOT_INDICATOR_BROKEN_FLASH_SEC`, then a muted cooldown arc that drains until `SHOT_BREAK_COOLDOWN_SEC` after the break |
 
-**Timed from observed transitions.** `shts` and `shcd` are server milliseconds and the client has no reading of the server's clock, so the indicator times each state from when the client sees the transition (`performance.now()`), off by network latency. `setServerState()` (L17-22) passes the old and new state to `updateShotIndicator()` (L26-39):
-- `sht` going true starts the charging state.
-- `sht` going false is a break when `isShotBreak()` (L48-56) holds: `shcd` changed, the arrow count did not drop, and `shcd` is at least full charge plus over-charge plus cooldown after `shts` (which rules out a room reset, which also ends the shot, moves `shcd` to the reset time and refills the arrows). A break starts the broken state.
-- Any other end of the shot (a release, which fires an arrow; a right-click cancel; a death) removes the indicator with no break effect, as does `dead` going true.
-- The first state seen for a player only sets a baseline, so a player seen mid-charge or mid-cooldown shows nothing until its next transition.
+**Timed from observed transitions.** `shts` and `shcd` are server milliseconds and the client has no reading of the server's clock, so the indicator times each state from when the client sees the transition (`performance.now()`), off by network latency. `setServerState()` (L17-22) hands each update to `updateShotIndicator()` (L26-39): `sht` going true starts the charging state, and `sht` going false starts the broken state when `isShotBreak()` (L48-56) recognises a break (its comment gives the rule, including the room-reset guard); any other end of the shot removes the indicator. The first state seen for a player only sets a baseline, so a player seen mid-charge or mid-cooldown shows nothing until its next transition.
 
-`renderShotIndicator()` (L162-197) draws the current state each frame, before the name and arrow count so they stay readable over it, with `drawIndicatorArc()` (L201-216) and `drawBrokenFlash()` (L219-234).
-
-The indicator, the broken flash and cooldown arc included, lives in `PlayerGameObject` rather than in `AnimationsManager`, which holds effects started by server events. A break has no server event: it is inferred from the player's state, and the flash and cooldown arc must follow the player's interpolated position, vanish when the player dies or a new shot starts, and share one state machine with the charging arc.
+`renderShotIndicator()` (L162-197) draws the current state each frame, before the name and arrow count, with `drawIndicatorArc()` (L201-216) and `drawBrokenFlash()` (L219-234). It is not an `AnimationsManager` effect because a break has no server event to start one.
 
 ### Constants ([Constants.js](../../frontend/public/Constants.js))
 
