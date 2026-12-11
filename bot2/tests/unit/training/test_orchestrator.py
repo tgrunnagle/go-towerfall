@@ -23,7 +23,12 @@ from stable_baselines3.common.vec_env.base_vec_env import VecEnvStepReturn
 from bot.config import NetworkConfig, PPOConfig, PPOCoreConfig, TrainingConfig
 from bot.controls import CONTROL_DIMS
 from bot.gym.stepped_env import SteppedEnvError
-from bot.training.metrics import EpisodeMetrics, TrainingStepMetrics
+from bot.training.metrics import (
+    EpisodeMetrics,
+    MetricsLogger,
+    MetricsWriter,
+    TrainingStepMetrics,
+)
 from bot.gym import RuleBasedOpponent, SteppedVecEnv, TerminationConfig
 from bot.gym.opponents import StationaryOpponent
 from bot.training.orchestrator import (
@@ -36,6 +41,7 @@ from bot.training.orchestrator import (
 from bot.training.orchestrator_config import MetricsLoggerConfig, OrchestratorConfig
 from bot.training.registry import ModelFormat, ModelRegistry
 from tests.unit.fake_game_env import EPISODE_LENGTH, FakeGameEnv
+from tests.unit.scripted_episode_env import ScriptedEpisode, ScriptedEpisodeEnv
 
 NUM_ENVS = 4
 N_STEPS = 256
@@ -121,6 +127,36 @@ def fake_env_factory(fail_after: int | None = None):
     return factory
 
 
+def scripted_env_factory(script: list[ScriptedEpisode]):
+    def factory(config: OrchestratorConfig, spec: EnvSpec) -> VecEnv:
+        return DummyVecEnv(
+            [lambda: ScriptedEpisodeEnv(script) for _ in range(spec.num_envs)]
+        )
+
+    return factory
+
+
+class CountingWriter(MetricsWriter):
+    """A metrics writer that counts what is written, by tag."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    def write_scalar(self, tag: str, value: float, step: int) -> None:
+        self.calls.append(tag)
+
+    def write_scalars(
+        self, main_tag: str, tag_scalar_dict: dict[str, float], step: int
+    ) -> None:
+        self.calls.append(main_tag)
+
+    def flush(self) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+
 def make_config(tmp_path: Path, **overrides: Any) -> OrchestratorConfig:
     values: dict[str, Any] = {
         "num_envs": NUM_ENVS,
@@ -176,7 +212,8 @@ class TestOrchestrator:
         assert metadata.format == ModelFormat.SB3
         assert metadata.architecture.action_dims == list(CONTROL_DIMS)
         assert metadata.training_metrics.total_timesteps == 2 * ROLLOUT
-        assert metadata.training_metrics.total_episodes == 2
+        # Every training episode completed, not the evaluation's.
+        assert metadata.training_metrics.total_episodes == 2 * ROLLOUT // EPISODE_LENGTH
         assert metadata.training_metrics.average_kills == 2.0
         assert metadata.hyperparameters == config.ppo_config.model_dump()
 
@@ -571,3 +608,100 @@ class TestOrchestratorLogging:
         assert len(capture.episodes) == ROLLOUT // EPISODE_LENGTH
         assert all(e.kills == 2 and e.deaths == 1 for e in capture.episodes)
         assert all(e.length == EPISODE_LENGTH for e in capture.episodes)
+
+
+def scripted_config(tmp_path: Path, num_envs: int, n_steps: int, **overrides: Any):
+    return make_config(
+        tmp_path,
+        num_envs=num_envs,
+        ppo_config=PPOConfig(
+            core=PPOCoreConfig(n_steps=n_steps, batch_size=n_steps, n_epochs=1),
+            network=NetworkConfig(hidden_sizes=[16]),
+            training=TrainingConfig(device="cpu"),
+        ),
+        **overrides,
+    )
+
+
+class TestOrchestratorMetrics:
+    """Episode metrics come from completed episodes; nothing is invented."""
+
+    async def test_logs_each_completed_episode_once(self, tmp_path: Path) -> None:
+        """AC3.1: three completed episodes, three EpisodeMetrics, one win."""
+        script = [
+            ScriptedEpisode(100, "win"),  # 1 - 0.1 = 0.9
+            ScriptedEpisode(50, "loss"),  # -1 - 0.05 = -1.05
+            ScriptedEpisode(500, "draw"),  # -0.5
+        ]
+        config = scripted_config(tmp_path, num_envs=1, n_steps=650, total_timesteps=650)
+        capture = CapturingMetricsLogger()
+        events: list[dict[str, Any]] = []
+        async with TrainingOrchestrator(
+            config, scripted_env_factory(script)
+        ) as orchestrator:
+            orchestrator.metrics_logger = capture  # type: ignore[assignment]
+            orchestrator.register_callback(events.append)
+            orchestrator.config.log_interval = 650
+            metadata = await orchestrator.train()
+
+        assert [e.total_reward for e in capture.episodes] == pytest.approx(
+            [0.9, -1.05, -0.5]
+        )
+        assert [e.length for e in capture.episodes] == [100, 50, 500]
+        assert [e.win for e in capture.episodes] == [True, False, False]
+        assert [e.episode_id for e in capture.episodes] == [0, 1, 2]
+        progress = [e["metrics"] for e in events if e["type"] == "progress"]
+        assert progress[-1]["win_rate"] == pytest.approx(1 / 3)
+        assert progress[-1]["draw_rate"] == pytest.approx(1 / 3)
+        assert progress[-1]["total_episodes"] == 3
+        assert metadata.training_metrics.total_episodes == 3
+
+    async def test_no_episodes_no_fabricated_zeros(self, tmp_path: Path) -> None:
+        """AC3.2: no completed episode, no EpisodeMetrics, win rate absent."""
+        config = scripted_config(
+            tmp_path, num_envs=1, n_steps=256, total_timesteps=256, log_interval=256
+        )
+        capture = CapturingMetricsLogger()
+        events: list[dict[str, Any]] = []
+        factory = scripted_env_factory([ScriptedEpisode(10_000, "draw")])
+        async with TrainingOrchestrator(config, factory) as orchestrator:
+            orchestrator.metrics_logger = capture  # type: ignore[assignment]
+            orchestrator.register_callback(events.append)
+            metadata = await orchestrator.train()
+
+        assert capture.episodes == []
+        progress = [e["metrics"] for e in events if e["type"] == "progress"]
+        assert len(progress) == 1
+        assert progress[0]["win_rate"] is None
+        assert progress[0]["draw_rate"] is None
+        assert progress[0]["num_episodes"] == 0
+        assert not any(tag.startswith("rollout/") for tag, _, _ in capture.scalars)
+        assert metadata.training_metrics.total_episodes == 0
+
+    async def test_emission_frequency(self, tmp_path: Path) -> None:
+        """AC3.3: one write per episode, aggregates per log interval, none per step."""
+        num_envs, n_steps, updates = 2, 128, 2
+        rollout = num_envs * n_steps
+        config = scripted_config(
+            tmp_path,
+            num_envs=num_envs,
+            n_steps=n_steps,
+            total_timesteps=updates * rollout,
+            log_interval=rollout,
+        )
+        writer = CountingWriter()
+        factory = scripted_env_factory([ScriptedEpisode(32, "win")])
+        async with TrainingOrchestrator(config, factory) as orchestrator:
+            orchestrator.metrics_logger = MetricsLogger(
+                log_dir=tmp_path / "metrics", writers=[writer]
+            )
+            await orchestrator.train()
+
+        episodes = updates * rollout // 32
+        assert writer.calls.count("episode") == episodes
+        assert writer.calls.count("train") == updates
+        intervals = updates
+        for tag in ("perf/fps", "rollout/win_rate", "rollout/draw_rate"):
+            assert writer.calls.count(tag) == intervals, tag
+        # Per update: the "train" group, learning rate and total timesteps.
+        assert len(writer.calls) == episodes + 3 * updates + 3 * intervals

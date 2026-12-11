@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import time
 import zipfile
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,6 +37,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 EnvRole = Literal["train", "eval"]
+
+ROLLING_OUTCOME_WINDOW = 100
+"""Completed training episodes the rolling win and draw rates cover."""
 
 
 @dataclass(frozen=True)
@@ -163,6 +167,7 @@ class TrainingOrchestrator:
         metrics_logger: Metrics logger for TensorBoard and file logging
         registry: Model registry instance
         num_updates: Number of PPO updates performed in this process
+        completed_episodes: Training episodes completed in this process
         current_generation: Generation the final model is registered as
         is_running: Whether training is in progress
         logged_error: The error train() stopped on and logged, if any
@@ -205,6 +210,8 @@ class TrainingOrchestrator:
         self._episode_lengths: list[int] = []
         self._episode_kills: list[int] = []
         self._episode_deaths: list[int] = []
+        self._recent_outcomes: deque[str] = deque(maxlen=ROLLING_OUTCOME_WINDOW)
+        self.completed_episodes = 0
 
         # Callbacks for training events
         self._callbacks: list[Callable[[dict[str, Any]], None]] = []
@@ -382,14 +389,19 @@ class TrainingOrchestrator:
             self._last_eval_step = step
 
     def _record_episode(self, episode: dict[str, Any]) -> None:
+        """Log one completed training episode, once, from its `infos` entry."""
         reward = float(episode.get("r", 0.0))
         length = int(episode.get("l", 0))
         kills = int(episode.get("kills", 0))
         deaths = int(episode.get("deaths", 0))
+        outcome = episode.get("outcome")
+        self.completed_episodes += 1
         self._episode_rewards.append(reward)
         self._episode_lengths.append(length)
         self._episode_kills.append(kills)
         self._episode_deaths.append(deaths)
+        if outcome is not None:
+            self._recent_outcomes.append(str(outcome))
         if self.metrics_logger is not None:
             self.metrics_logger.log_episode(
                 EpisodeMetrics(
@@ -398,9 +410,19 @@ class TrainingOrchestrator:
                     length=length,
                     kills=kills,
                     deaths=deaths,
-                    win=False,  # Win tracking arrives with the curriculum issue
+                    win=outcome == "win",
                 )
             )
+
+    def _rolling_rate(self, outcome: str) -> float | None:
+        """Share of the last ROLLING_OUTCOME_WINDOW episodes with an outcome.
+
+        None until an episode with an outcome has completed: no episodes is
+        not a rate of zero.
+        """
+        if not self._recent_outcomes:
+            return None
+        return self._recent_outcomes.count(outcome) / len(self._recent_outcomes)
 
     def on_update(self, values: dict[str, Any]) -> None:
         """Log the metrics SB3 recorded for one PPO update."""
@@ -442,6 +464,8 @@ class TrainingOrchestrator:
         # Count only this process's steps: a resumed run starts above zero.
         steps = self.total_timesteps - self._start_timesteps
         fps = steps / elapsed if elapsed > 0 else 0.0
+        win_rate = self._rolling_rate("win")
+        draw_rate = self._rolling_rate("draw")
         metrics: dict[str, Any] = {
             "timesteps": self.total_timesteps,
             "updates": self.num_updates,
@@ -451,20 +475,33 @@ class TrainingOrchestrator:
             "avg_kills": float(np.mean(kills)) if kills else 0.0,
             "avg_deaths": float(np.mean(deaths)) if deaths else 0.0,
             "num_episodes": len(rewards),
+            "total_episodes": self.completed_episodes,
+            "win_rate": win_rate,
+            "draw_rate": draw_rate,
             "generation": self.current_generation,
             **self._last_update_metrics,
         }
         if self.metrics_logger is not None:
             self.metrics_logger.log_scalar("perf/fps", fps, self.num_updates)
+            # The rolling rates are logged once there are episodes to rate.
+            if win_rate is not None and draw_rate is not None:
+                self.metrics_logger.log_scalar(
+                    "rollout/win_rate", win_rate, self.num_updates
+                )
+                self.metrics_logger.log_scalar(
+                    "rollout/draw_rate", draw_rate, self.num_updates
+                )
 
         logger.info(
             "Timesteps: %s | Updates: %d | FPS: %.1f | Episodes: %d | "
-            "Avg reward: %.3f | Policy loss: %.4f | Value loss: %.4f | "
-            "Entropy: %.4f | Approx KL: %.5f",
+            "Win rate (last %d): %s | Avg reward: %.3f | Policy loss: %.4f | "
+            "Value loss: %.4f | Entropy: %.4f | Approx KL: %.5f",
             f"{self.total_timesteps:,}",
             self.num_updates,
             fps,
             len(rewards),
+            len(self._recent_outcomes),
+            "n/a" if win_rate is None else f"{win_rate:.2f}",
             metrics["avg_episode_reward"],
             self._last_update_metrics.get("policy_loss", 0.0),
             self._last_update_metrics.get("value_loss", 0.0),
@@ -554,7 +591,7 @@ class TrainingOrchestrator:
         training_duration = time.monotonic() - self._training_start_monotonic
 
         training_metrics = TrainingMetrics(
-            total_episodes=int(eval_metrics.get("eval_episodes", 0)),
+            total_episodes=self.completed_episodes,
             total_timesteps=self.total_timesteps,
             average_reward=eval_metrics.get("eval_avg_reward", 0.0),
             average_episode_length=eval_metrics.get("eval_avg_length", 0.0),
