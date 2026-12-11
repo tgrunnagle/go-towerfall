@@ -25,8 +25,13 @@ The production cluster on AWS (k3s on EC2, reached through SSM, with the `aws:*`
 | `FRONTEND_DOMAIN` | Domain for frontend (tunnel only) | `game.example.com` |
 | `IMAGE_REGISTRY` | Container registry prefix (default `towerfall`) | `ghcr.io/user` or `towerfall` |
 | `IMAGE_TAG` | Image tag (default `latest`; set by the tasks) | `towerfall-my-worktree` |
+| `BACKEND_IMAGE` | Full backend image reference (default `${IMAGE_REGISTRY}/backend:${IMAGE_TAG}`); prod deploys set a digest | `ghcr.io/owner/repo/backend@sha256:...` |
+| `FRONTEND_IMAGE` | Full frontend image reference (default `${IMAGE_REGISTRY}/frontend:${IMAGE_TAG}`) | `ghcr.io/owner/repo/frontend@sha256:...` |
+| `BOT2_IMAGE` | Full bot2 image reference (default `${IMAGE_REGISTRY}/bot2:${IMAGE_TAG}`) | `towerfall/bot2:latest` |
 | `K8S_CONTEXT` | kubectl context to apply to (default: current; set by the tasks) | `kind-towerfall-my-worktree` |
 | `K8S_TUNNEL` | `true` to deploy the Cloudflare tunnel (default `true`; set by the tasks) | `false` |
+| `K8S_INGRESS_HOST` | Ingress mode: renders `templates/ingress/ingress.yaml`, an Ingress for this host with TLS from Traefik's Let's Encrypt resolver `le` (the AWS prod cluster). Needs `K8S_TUNNEL=false`; with `K8S_TUNNEL=true` the scripts fail. Unset (default), `--apply` deletes any existing `ingress/towerfall` | `game.example.com` |
+| `K8S_BOT2` | `true` to deploy bot2 (default `true`). With `false`, bot2 is not rendered and `--apply` deletes any existing bot2 Deployment | `false` |
 
 ## Quick Start Using Task Commands
 

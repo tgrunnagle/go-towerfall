@@ -11,7 +11,7 @@ The **prod stack** is every AWS resource tagged `towerfall:stack=prod`. The `aws
 
 The tasks cost money or delete things. Coding agents run them only when the user asks.
 
-Deploying the game onto the cluster is #141. This page covers the cluster itself.
+This page covers the cluster and deploying the game onto it (see Deploying).
 
 ## Prerequisites
 
@@ -107,6 +107,75 @@ task aws:shell           # interactive shell on the node, with your own AWS cred
 task aws:logs            # last 100 lines of the k3s journal and the cloud-init log (TAIL=... for more)
 ```
 
+## Deploying
+
+### Deploying a release
+
+```bash
+task aws:deploy VERSION=1.2.3
+```
+
+It dispatches [`deploy.yml`](../.github/workflows/deploy.yml) on `main` with that version, prints the run's URL, and watches the run until it ends; the task fails when the run fails. It needs `gh`, logged in with write access to the repository, and no AWS credentials: the workflow assumes the deploy role itself. The same dispatch from the Actions tab, or `gh workflow run deploy.yml --ref main -f version=1.2.3`, does the same.
+
+The run:
+
+1. downloads `digests.json` from release `v1.2.3`, and stops if the release or the file is missing;
+2. verifies each digest's cosign signature and its build provenance and SBOM attestations, all from `release.yml` on `refs/heads/main` (what `task release:verify` checks), and stops on any failure before making an AWS call;
+3. assumes `towerfall-prod-deploy`, which trusts only the `prod` environment, which deploys from `main` only;
+4. finds the node by its tag, fetches the kubeconfig to an owner-only file that no step prints, and opens an SSM tunnel to the Kubernetes API;
+5. runs `k8s/install.sh --apply` in ingress mode: `K8S_TUNNEL=false`, `K8S_BOT2=false`, `K8S_INGRESS_HOST=$PROD_HOST`, and `BACKEND_IMAGE` and `FRONTEND_IMAGE` set to the release's digests;
+6. waits up to 5 minutes each for the `backend` and `frontend` rollouts;
+7. checks that `https://<PROD_HOST>/` and `https://<PROD_HOST>/api/maps` return 200, retrying for up to 3 minutes;
+8. writes the version and digests to the job summary, and always closes the tunnel and deletes the kubeconfig.
+
+Prod then runs the Deployments `backend` and `frontend` and the Ingress `towerfall` for `PROD_HOST`, in the namespace `towerfall`. The bot service is not deployed: its only image is the CUDA training image, too large for the node, so adding a bot to a prod game returns the backend's bot-service error.
+
+Deploys run one at a time. A deploy started while another runs waits for it, and neither is cancelled. Every deploy restarts the backend, which ends the games in progress.
+
+The run's log is public, like the repository: it masks the node's instance ID, the account ID, and the prod host.
+
+### Why publishing a release does not deploy
+
+Deploying is a separate, deliberate step. Publishing a release (`release.yml`) builds, signs, and tags images and never changes prod, and `deploy.yml` has no trigger but a manual dispatch. A `release: published` trigger would not work anyway: GitHub does not start workflows from events created with the `GITHUB_TOKEN`, which is what `release.yml` publishes with.
+
+### The first deploy and certificate issuance
+
+On the first deploy, Traefik sees the new Ingress ask for the `le` resolver and orders a certificate from Let's Encrypt over HTTP-01. That needs the A record from setup to resolve to the Elastic IP already. Issuance usually takes well under a minute, and the smoke test's 3 minutes of retries cover it.
+
+If the A record has not propagated yet, the smoke test fails after 3 minutes even though the pods are running. Check `nslookup <PROD_HOST>`, wait for it to return the Elastic IP, and run `task aws:deploy` again with the same version. Don't re-run it in a loop: Let's Encrypt rate-limits repeated failed orders (see Traefik and certificates, below).
+
+### Rolling back
+
+Rollback is a deploy of an earlier release:
+
+```bash
+task aws:deploy VERSION=1.2.2
+```
+
+It verifies and deploys that release's digests the same way.
+
+### When a deploy fails
+
+Open the run (the task prints its URL; `gh run list --workflow deploy.yml` lists them) and find the first failed step:
+
+- **Download digests.json**: the version is malformed, or has no release or no `digests.json`. Nothing was changed.
+- **Verify signatures and attestations**: a digest does not carry a signature or attestation from `release.yml` on `main`. Nothing was changed and no AWS call was made. `task release:verify VERSION=...` shows the same checks locally.
+- **configure-aws-credentials**: the role could not be assumed. Run `task aws:cluster-setup` again to restore the role and the environment's variables, and make sure the run is on `main`; the `prod` environment refuses other branches.
+- **Open the SSM tunnel**: the node is not running, or its SSM agent is not online. `task aws:status` shows which.
+- **Apply the manifests**: `kubectl apply` failed; its error is in the log.
+- **Wait for the rollouts**: new pods did not become Ready within 5 minutes. Neither Deployment removes an old pod before a new one is Ready, so the previous version keeps serving. The step lists the pods.
+- **Smoke test**: the pods are Ready, but the host did not answer 200 over HTTPS. On a first deploy, see above. Otherwise check the Ingress and Traefik's log.
+
+To debug a rollout, run `task aws:connect` and, from another terminal:
+
+```bash
+kubectl --kubeconfig .aws-kubeconfig --context towerfall-prod -n towerfall get deploy,pods,ingress
+kubectl --kubeconfig .aws-kubeconfig --context towerfall-prod -n towerfall describe pod <pod>
+kubectl --kubeconfig .aws-kubeconfig --context towerfall-prod -n towerfall rollout history deployment/backend
+```
+
+A pod in `ImagePullBackOff` names the image it cannot pull. A stuck rollout stays stuck until the next deploy: deploying the version that last succeeded (or a fixed one) replaces it.
+
 ## Debugging
 
 ### Pods
@@ -131,7 +200,7 @@ kubectl --kubeconfig .aws-kubeconfig --context towerfall-prod -n kube-system log
 ```
 
 - Before anything is deployed, `curl -k https://<elastic-ip>/` returns Traefik's `404 page not found` with its self-signed default certificate, and `curl -I http://<elastic-ip>/` returns a redirect to HTTPS.
-- Traefik orders a certificate only for a router that asks for the `le` resolver, such as the game's Ingress (#141). Its log shows `acme` errors when an order fails.
+- Traefik orders a certificate only for a router that asks for the `le` resolver, such as the game's Ingress. Its log shows `acme` errors when an order fails.
 - Most failed orders mean the A record does not resolve to the Elastic IP yet, or port 80 is not reachable. Check `nslookup <PROD_HOST>` and `curl -I http://<PROD_HOST>/`.
 - Let's Encrypt rate-limits repeated failures and duplicate certificates for the same name. Fix the cause before retrying, and don't delete the `traefik` PVC: that discards the stored certificate and forces a new order.
 

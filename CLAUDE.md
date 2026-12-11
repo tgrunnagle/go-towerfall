@@ -125,6 +125,7 @@ Prod is the deliberate exception to the rules above: one fixed stack on AWS (k3s
 - `task aws:install-tools` - Install whichever of the AWS CLI v2, the Session Manager plugin, `gh`, and `kubectl` are missing
 - `task aws:cluster-setup` - Create or resume the prod stack and the GitHub `prod` environment, with settings from `k8s/.env` (`PROD_HOST` required; optional `INSTANCE_TYPE`, `BUDGET_EMAIL`, `BUDGET_USD`)
 - `task aws:status` - Show the node's state, Elastic IP, and SSM ping status
+- `task aws:deploy VERSION=X.Y.Z` - Deploy a release to prod: dispatches `deploy.yml` on `main` and watches the run. An earlier version rolls back
 - `task aws:connect` - Fetch the kubeconfig into `.aws-kubeconfig` and hold an SSM tunnel to the Kubernetes API open (Ctrl-C to close)
 - `task aws:shell` - Open an interactive SSM shell on the node
 - `task aws:logs` - Show the node's k3s journal and cloud-init log (`TAIL=<lines>`, default 100)
@@ -136,7 +137,7 @@ Prod is the deliberate exception to the rules above: one fixed stack on AWS (k3s
 
 - `task fe:build` - `npm ci`, a syntax check of the game client in `frontend/public/`, and `CI=true npm run build` (lint warnings fail). The build rewrites `frontend/public/config.js` unless `frontend/.env` sets the backend URLs; don't commit that change.
 - `task fe:image` - Build `frontend/Dockerfile` without keeping the image
-- `task k8s:validate` - Render the k8s manifests in both tunnel modes (dummy tunnel values, nothing applied) and validate them with kubeconform `-strict`
+- `task k8s:validate` - Render the k8s manifests in both tunnel modes (dummy tunnel values) and in prod's ingress mode (dummy host and digests, no bot2), nothing applied, and validate them with kubeconform `-strict`
 - `task workflows:lint` - Lint `.github/workflows/` with actionlint
 - `task release:verify VERSION=X.Y.Z` - Check a release (pre-release versions such as `0.1.0-rc1` too): `backend` and `frontend` images: for each digest in its `digests.json`, the cosign signature and the provenance and SBOM attestations, all from `release.yml` on `main` (needs `gh`, cosign v3, and `jq`)
 
@@ -144,7 +145,7 @@ Prod is the deliberate exception to the rules above: one fixed stack on AWS (k3s
 
 ## CI
 
-GitHub Actions runs these workflows from `.github/workflows/`. Except for `pr-title.yml` and `release.yml`, each runs through the same `task` commands listed above:
+GitHub Actions runs these workflows from `.github/workflows/`. Except for `pr-title.yml`, `release.yml`, and `deploy.yml`, each runs through the same `task` commands listed above:
 
 - `backend.yml` and `bot2.yml` run only when their component's paths change (`backend/**` or `bot2/**`, plus `Taskfile.yml` and the workflow file itself). They check that `go.mod`/`go.sum` are tidy and that `uv.lock` is current, the latter before any task that runs `uv sync`.
 - `frontend.yml` runs `task fe:build` on Node 20 when `frontend/**` changes, on drafts and pushes to `main` too. Ready PRs also build the frontend image (`task fe:image`).
@@ -164,6 +165,7 @@ GitHub Actions runs these workflows from `.github/workflows/`. Except for `pr-ti
 - CodeQL default setup (a repository setting) runs on every PR, regardless of paths.
 - PR titles must be Conventional Commits (`feat`, `fix`, `perf`, `docs`, `chore`, `ci`, `test`, `refactor`, `build`, `revert`, with `!` for a breaking change). `pr-title.yml` checks every PR's title, on drafts too, and reruns when the title is edited, with no new push. Squash merges take the PR title as the commit subject, and the generated release notes list those titles.
 - `release.yml` runs only on manual dispatch from `main`, never on a push. Its required `version` input is `X.Y.Z` or `X.Y.Z-<pre>` (e.g. `0.1.0-rc1`, published as a GitHub pre-release); a malformed version, a run off `main`, or a version whose `vX.Y.Z` tag exists stops the run before anything is built. Start one with `gh workflow run release.yml --ref main -f version=X.Y.Z`. A release builds `backend` and `frontend` for `linux/arm64` only from the head of `main`, pushes them to GHCR, signs each digest with cosign (keyless), attests its build provenance and SPDX SBOM, then tags `vX.Y.Z`, creates the GitHub Release (notes generated from the merged PR titles) with the SBOMs and `digests.json`, and tags each image `X.Y.Z`. `bot2` is not released. Releasing never deploys. A release whose `publish` job failed is recovered with "Re-run failed jobs" within 7 days (the retention of the image digests and SBOMs); "Re-run all jobs" stops in `plan` once the tag exists.
+- Deploys to prod are manual dispatches of `deploy.yml` (`task aws:deploy VERSION=X.Y.Z`), never triggered by a release or a push. It runs in the `prod` environment (from `main` only), one deploy at a time with none cancelled. It verifies the release's image signatures and attestations before any AWS call, then applies `k8s/` in ingress mode with the images by digest and no bot2, waits for the rollouts, and smoke-tests the prod host. Rollback is the same dispatch with an earlier version. See `k8s/AWS.md`, Deploying.
 
 ---
 
