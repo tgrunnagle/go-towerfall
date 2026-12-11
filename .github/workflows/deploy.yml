@@ -1,0 +1,282 @@
+name: Deploy
+
+# Deploys a published release to the AWS prod cluster (k8s/AWS.md), on manual
+# dispatch only: publishing a release never changes prod. Dispatching an earlier
+# version is the rollback. Start one with `task aws:deploy VERSION=X.Y.Z`.
+#
+#   1. download the release's digests.json
+#   2. verify each digest's cosign signature and its provenance and SBOM
+#      attestations, all from release.yml on main; stop before touching AWS on
+#      any failure
+#   3. assume the towerfall-prod-deploy role (it trusts only the prod environment,
+#      which allows main only)
+#   4. open an SSM tunnel to the node's Kubernetes API, with the kubeconfig in an
+#      owner-only file that no step prints
+#   5. render and apply k8s/ in ingress mode, with the images by digest and no bot2
+#   6. wait for the backend and frontend rollouts
+#   7. smoke-test the prod host over HTTPS
+#   8. summarize, then always close the tunnel and delete the kubeconfig
+#
+# The repository is public, and so is this log: the node's instance ID and the
+# prod host are masked, and nothing prints the kubeconfig.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release to deploy, without the v: X.Y.Z (or X.Y.Z-<pre>). An earlier version rolls back."
+        required: true
+        type: string
+
+permissions: {}
+
+# Deploys run one at a time; one started while another runs waits for it, and
+# neither is cancelled.
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: prod
+    permissions:
+      contents: read
+      id-token: write
+      attestations: read
+    env:
+      VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+      # The identity release.yml signs and attests with. Kept literal, as in
+      # `task release:verify`, so a copy of this workflow cannot widen it.
+      RELEASE_REPO: tgrunnagle/go-towerfall
+      RELEASE_WORKFLOW: .github/workflows/release.yml
+      # Keep at the minor of K3S_VERSION in k8s/aws/user-data.sh (AWS_KUBECTL_MINOR in Taskfile.yml).
+      KUBECTL_MINOR: "1.33"
+      # Keep in step with aws:install-tools in Taskfile.yml (deb-x86_64).
+      SMP_VERSION: 1.2.896.0
+      SMP_SHA256: 53f51fcc67314a4bf85888a38a3967cd41f8d0f28a60a9469a63acf935ba713e
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Mask the prod host and name the working files
+        env:
+          PROD_HOST: ${{ vars.PROD_HOST }}
+        run: |
+          if [ -z "$PROD_HOST" ]; then
+            echo "::error::The prod environment has no PROD_HOST variable. Run 'task aws:cluster-setup'."
+            exit 1
+          fi
+          echo "::add-mask::$PROD_HOST"
+          {
+            echo "KUBECONFIG_FILE=$RUNNER_TEMP/prod-kubeconfig"
+            echo "TUNNEL_DIR=$RUNNER_TEMP/ssm-tunnel"
+          } >> "$GITHUB_ENV"
+
+      # Step 1
+      - name: Download digests.json from the release
+        id: release
+        run: |
+          set -euo pipefail
+          version=${VERSION#v}
+          if ! [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z][0-9A-Za-z.-]*)?$ ]]; then
+            echo "::error::'$VERSION' is not X.Y.Z or X.Y.Z-<pre>."
+            exit 1
+          fi
+          if ! gh release view "v$version" --repo "$RELEASE_REPO" --json tagName > /dev/null; then
+            echo "::error::There is no release v$version."
+            exit 1
+          fi
+          if ! gh release download "v$version" --repo "$RELEASE_REPO" --pattern digests.json --output digests.json; then
+            echo "::error::Release v$version has no digests.json."
+            exit 1
+          fi
+          image_base="ghcr.io/${RELEASE_REPO,,}"
+          for component in backend frontend; do
+            digest=$(jq -r --arg c "$component" '.[$c] // ""' digests.json)
+            if ! [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::digests.json of v$version has no valid $component digest."
+              exit 1
+            fi
+            echo "$component=$image_base/$component@$digest" >> "$GITHUB_OUTPUT"
+          done
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      # Step 2. Nothing before this step's success touches AWS.
+      - name: Verify signatures and attestations
+        env:
+          BACKEND_REF: ${{ steps.release.outputs.backend }}
+          FRONTEND_REF: ${{ steps.release.outputs.frontend }}
+        run: |
+          set -euo pipefail
+          for ref in "$BACKEND_REF" "$FRONTEND_REF"; do
+            echo "::group::$ref"
+            cosign verify "$ref" \
+              --certificate-identity "https://github.com/$RELEASE_REPO/$RELEASE_WORKFLOW@refs/heads/main" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+            echo "ok  cosign signature"
+            gh attestation verify "oci://$ref" --repo "$RELEASE_REPO" \
+              --signer-workflow "$RELEASE_REPO/$RELEASE_WORKFLOW" --source-ref refs/heads/main
+            echo "ok  build provenance attestation"
+            gh attestation verify "oci://$ref" --repo "$RELEASE_REPO" \
+              --signer-workflow "$RELEASE_REPO/$RELEASE_WORKFLOW" --source-ref refs/heads/main \
+              --predicate-type https://spdx.dev/Document/v2.3
+            echo "ok  SBOM attestation"
+            echo "::endgroup::"
+          done
+
+      # Step 3
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: towerfall-deploy-${{ github.run_id }}
+          mask-aws-account-id: true
+
+      # Step 4
+      - name: Install the Session Manager plugin and kubectl
+        run: |
+          set -euo pipefail
+          tmp=$(mktemp -d)
+          curl -sSfL "https://s3.amazonaws.com/session-manager-downloads/plugin/$SMP_VERSION/ubuntu_64bit/session-manager-plugin.deb" -o "$tmp/smp.deb"
+          echo "$SMP_SHA256  $tmp/smp.deb" | sha256sum --check --quiet
+          sudo dpkg -i "$tmp/smp.deb" > /dev/null
+          session-manager-plugin --version
+          version=$(curl -sSfL "https://dl.k8s.io/release/stable-$KUBECTL_MINOR.txt")
+          curl -sSfL "https://dl.k8s.io/release/$version/bin/linux/amd64/kubectl" -o "$tmp/kubectl"
+          curl -sSfL "https://dl.k8s.io/release/$version/bin/linux/amd64/kubectl.sha256" -o "$tmp/kubectl.sha256"
+          echo "$(cat "$tmp/kubectl.sha256")  $tmp/kubectl" | sha256sum --check --quiet
+          sudo install -m 755 "$tmp/kubectl" /usr/local/bin/kubectl
+          kubectl version --client
+          rm -rf "$tmp"
+
+      - name: Open the SSM tunnel to the Kubernetes API
+        run: |
+          set -euo pipefail
+          nodes=$(aws ec2 describe-instances --output text \
+            --filters Name=tag:towerfall:stack,Values=prod Name=instance-state-name,Values=running \
+            --query 'Reservations[].Instances[].InstanceId')
+          read -r -a node_ids <<< "$nodes"
+          for id in "${node_ids[@]}"; do echo "::add-mask::$id"; done
+          if [ "${#node_ids[@]}" -ne 1 ]; then
+            echo "::error::Expected one running node tagged towerfall:stack=prod, found ${#node_ids[@]}. See 'task aws:status'."
+            exit 1
+          fi
+          node=${node_ids[0]}
+
+          # Owner-only before the credentials go in; never printed.
+          (umask 077 && : > "$KUBECONFIG_FILE")
+          aws ssm get-parameter --name /towerfall/prod/kubeconfig --with-decryption \
+            --query Parameter.Value --output text > "$KUBECONFIG_FILE"
+          # k3s names its cluster, user, and context "default".
+          kubectl config --kubeconfig "$KUBECONFIG_FILE" rename-context default towerfall-prod > /dev/null
+
+          # localPortNumber=0 picks a free port, which the session reports as
+          # "Port <n> opened for sessionId <id>.". The session's output holds no
+          # credentials; it is printed only if the tunnel does not open.
+          mkdir -p "$TUNNEL_DIR"
+          nohup aws ssm start-session --target "$node" --document-name AWS-StartPortForwardingSession \
+            --parameters portNumber=6443,localPortNumber=0 > "$TUNNEL_DIR/session.log" 2>&1 &
+          echo $! > "$TUNNEL_DIR/pid"
+          port=""
+          for _ in $(seq 60); do
+            port=$(sed -n 's/^Port \([0-9]*\) opened for sessionId .*/\1/p' "$TUNNEL_DIR/session.log" | head -n 1)
+            if [ -n "$port" ] || ! kill -0 "$(cat "$TUNNEL_DIR/pid")" 2> /dev/null; then break; fi
+            sleep 1
+          done
+          if [ -z "$port" ]; then
+            echo "::error::The SSM session did not open a tunnel."
+            cat "$TUNNEL_DIR/session.log"
+            exit 1
+          fi
+          kubectl config --kubeconfig "$KUBECONFIG_FILE" set-cluster default \
+            --server "https://127.0.0.1:$port" > /dev/null
+          for _ in $(seq 30); do
+            if kubectl --kubeconfig "$KUBECONFIG_FILE" --context towerfall-prod get --raw /readyz > /dev/null 2>&1; then
+              echo "Kubernetes API ready through the tunnel."
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::The Kubernetes API did not report /readyz through the tunnel within 60 seconds."
+          exit 1
+
+      # Step 5
+      - name: Apply the manifests
+        env:
+          K8S_TUNNEL: "false"
+          K8S_BOT2: "false"
+          K8S_INGRESS_HOST: ${{ vars.PROD_HOST }}
+          BACKEND_IMAGE: ${{ steps.release.outputs.backend }}
+          FRONTEND_IMAGE: ${{ steps.release.outputs.frontend }}
+          K8S_CONTEXT: towerfall-prod
+        run: KUBECONFIG="$KUBECONFIG_FILE" bash k8s/install.sh --apply
+
+      # Step 6. A rollout whose new pods never become Ready fails here; the old
+      # pods keep serving, since neither Deployment's rolling update removes an
+      # old pod before a new one is Ready.
+      - name: Wait for the rollouts
+        run: |
+          set -euo pipefail
+          kc=(kubectl --kubeconfig "$KUBECONFIG_FILE" --context towerfall-prod -n towerfall)
+          for deployment in backend frontend; do
+            if ! "${kc[@]}" rollout status "deployment/$deployment" --timeout=5m; then
+              echo "::error::deployment/$deployment did not become ready within 5 minutes. The previous pods keep serving; see k8s/AWS.md, Deploying."
+              "${kc[@]}" get pods
+              exit 1
+            fi
+          done
+
+      # Step 7. Retries cover first-time certificate issuance.
+      - name: Smoke test
+        env:
+          PROD_HOST: ${{ vars.PROD_HOST }}
+        run: |
+          set -uo pipefail
+          deadline=$((SECONDS + 180))
+          while :; do
+            root=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "https://$PROD_HOST/" 2>&1)
+            maps=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "https://$PROD_HOST/api/maps" 2>&1)
+            if [ "$root" = 200 ] && [ "$maps" = 200 ]; then
+              echo "https://<prod host>/ and /api/maps returned 200."
+              break
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::Smoke test failed after 3 minutes: / returned '$root', /api/maps returned '$maps'. On a first deploy, check that DNS resolves and re-run (k8s/AWS.md, Deploying)."
+              exit 1
+            fi
+            sleep 10
+          done
+
+      # Step 8
+      - name: Summarize
+        env:
+          BACKEND_REF: ${{ steps.release.outputs.backend }}
+          FRONTEND_REF: ${{ steps.release.outputs.frontend }}
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          {
+            echo "### Deployed v$RELEASE_VERSION to prod"
+            echo ""
+            echo "- backend: \`$BACKEND_REF\`"
+            echo "- frontend: \`$FRONTEND_REF\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Close the tunnel and delete the kubeconfig
+        if: always()
+        run: |
+          if [ -f "$TUNNEL_DIR/session.log" ]; then
+            session=$(sed -n 's/.*opened for sessionId \([^ ]*\)\.$/\1/p' "$TUNNEL_DIR/session.log" | head -n 1)
+            if [ -n "$session" ]; then
+              aws ssm terminate-session --session-id "$session" > /dev/null || true
+            fi
+          fi
+          if [ -f "$TUNNEL_DIR/pid" ]; then
+            kill "$(cat "$TUNNEL_DIR/pid")" 2> /dev/null || true
+          fi
+          rm -rf "$TUNNEL_DIR"
+          rm -f "$KUBECONFIG_FILE"

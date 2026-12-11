@@ -839,6 +839,49 @@ tasks:
         . "{{.AWS_SCRIPTS}}/lib.sh"
         . "{{.AWS_SCRIPTS}}/destroy.sh"
 
+  aws:deploy:
+    desc: >-
+      Deploy release VERSION=X.Y.Z to the AWS prod cluster: dispatches deploy.yml on main
+      and watches the run. An earlier version rolls back. Needs gh, logged in with write
+      access to the repository.
+    vars:
+      VERSION: '{{.VERSION | default ""}}'
+    silent: true
+    cmds:
+      - |
+        set -e
+        GH_REPO={{.AWS_GH_REPO}}
+        . "{{.AWS_SCRIPTS}}/lib.sh"
+        version={{shellQuote .VERSION}}
+        version=${version#v}
+        if [ -z "$version" ]; then
+          echo "Usage: task aws:deploy VERSION=X.Y.Z" >&2
+          exit 1
+        fi
+        if ! gh auth status >/dev/null 2>&1; then
+          echo "The GitHub CLI is not logged in. Run 'gh auth login' first." >&2
+          exit 1
+        fi
+        # The run this dispatch starts is the first of this user's deploy.yml
+        # dispatches newer than the latest one before it.
+        user=$(gh api user --jq .login)
+        before=$(gh run list --repo "$GH_REPO" --workflow deploy.yml --limit 1 \
+          --json databaseId --jq '.[0].databaseId // 0')
+        gh workflow run deploy.yml --repo "$GH_REPO" --ref main -f version="$version"
+        run=""
+        for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
+          run=$(gh run list --repo "$GH_REPO" --workflow deploy.yml --event workflow_dispatch \
+            --user "$user" --limit 1 --json databaseId --jq ".[0].databaseId // 0 | select(. > $before)")
+          if [ -n "$run" ]; then break; fi
+          pause 2
+        done
+        if [ -z "$run" ]; then
+          echo "The deploy.yml run did not appear within a minute. See: gh run list --repo $GH_REPO --workflow deploy.yml" >&2
+          exit 1
+        fi
+        gh run view "$run" --repo "$GH_REPO" --json url --jq .url
+        gh run watch "$run" --repo "$GH_REPO" --exit-status
+
   aws:status:
     desc: Show the AWS prod node's state, Elastic IP, and SSM ping status
     dotenv: *aws_dotenv
