@@ -44,6 +44,7 @@ class _FakeRoom:
     agent_id: str
     agent_token: str
     opponent_id: str = ""
+    opponent_token: str = ""
     sim_time_ms: int = START_SIM_TIME_MS
     kills: dict[str, int] = field(default_factory=dict)
     deaths: dict[str, int] = field(default_factory=dict)
@@ -224,6 +225,7 @@ class FakeTrainingServer:
     def _join_game(self, body: dict[str, Any]) -> httpx.Response:
         room = next(r for r in self.rooms if r.room_code == body["roomCode"])
         room.opponent_id = f"opponent-{self.room_index(room.room_id)}"
+        room.opponent_token = f"opponent-token-{room.room_id}"
         room.kills[room.opponent_id] = 0
         room.deaths[room.opponent_id] = 0
         return httpx.Response(
@@ -231,7 +233,7 @@ class FakeTrainingServer:
             json={
                 "success": True,
                 "playerId": room.opponent_id,
-                "playerToken": f"opponent-token-{room.room_id}",
+                "playerToken": room.opponent_token,
                 "roomId": room.room_id,
                 "roomCode": room.room_code,
                 "isSpectator": False,
@@ -313,8 +315,8 @@ class FakeTrainingServer:
         room: _FakeRoom, entry: dict[str, Any]
     ) -> tuple[str, str] | None:
         """The per-room errors the real handler reports with an error code."""
-        tokens = {room.agent_token, f"opponent-token-{room.room_id}"}
-        if entry.get("playerToken") not in tokens:
+        tokens = {room.agent_token, room.opponent_token}
+        if not entry.get("playerToken") or entry.get("playerToken") not in tokens:
             return (
                 "forbidden",
                 "player token does not belong to a player of this room",

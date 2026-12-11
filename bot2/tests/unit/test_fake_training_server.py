@@ -62,8 +62,9 @@ class TestFakeTrainingServerValidation:
         assert "at most 16" in room["error"]
 
     def test_any_players_token_is_accepted(self) -> None:
-        _, client = _server_with_room()
-        for token in ("token-0", "opponent-token-room-0"):
+        server, client = _server_with_room()
+        room = server.rooms[0]
+        for token in (room.agent_token, room.opponent_token):
             response = _step(
                 client,
                 {
