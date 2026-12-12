@@ -5,10 +5,14 @@ Tests cover:
 - Bot lifecycle management (spawn, query status, destroy)
 - Multiple bots in the same or different rooms
 - Error handling for invalid room codes and configurations
+- Rule-based bots fighting in a live room: firing, and their input rate
 - Graceful shutdown of BotManager with active bots
 """
 
 import asyncio
+import time
+from collections import Counter
+from typing import Any
 
 import pytest
 
@@ -448,6 +452,100 @@ class TestBotManagerMultipleBots:
                 assert bot1_info.is_connected is True
                 assert bot2_info.is_connected is True
 
+            finally:
+                await manager.shutdown()
+
+
+@pytest.mark.integration
+class TestRuleBasedBotFights:
+    """Rule-based bots in a live room, at normal speed."""
+
+    @staticmethod
+    async def _create_room(host: GameClient, prefix: str) -> tuple[str, str]:
+        created = await host.create_game(
+            player_name="Host", room_name=unique_room_name(prefix), map_type="default"
+        )
+        assert created.room_code is not None
+        return created.room_code, created.room_password or ""
+
+    @staticmethod
+    async def _spawn(manager: BotManager, room: tuple[str, str], name: str) -> str:
+        """Spawn a rule-based bot and wait until it has joined."""
+        response = await manager.spawn_bot(
+            SpawnBotRequest(
+                room_code=room[0],
+                room_password=room[1],
+                bot_config=BotConfig(bot_type="rule_based", player_name=name),
+            )
+        )
+        assert response.bot_id is not None
+        await manager.await_pending_tasks()
+        info = manager.get_bot(response.bot_id)
+        assert info is not None and info.is_connected
+        return response.bot_id
+
+    @requires_server
+    async def test_fires_at_a_still_player(self, server_url: str) -> None:
+        """AC4.2: the host never moves, and the bot fires at it within 10 s."""
+        ws_url = server_url.replace("http://", "ws://") + "/ws"
+        manager = BotManager(registry=None, http_url=server_url, ws_url=ws_url)
+        async with GameClient(http_url=server_url, mode=ClientMode.REST) as host:
+            room = await self._create_room(host, "BotFires")
+            try:
+                bot_id = await self._spawn(manager, room, "FiringBot")
+                player_id = manager._bots[bot_id].client.player_id
+                deadline = time.monotonic() + 10.0
+                fired = False
+                while not fired and time.monotonic() < deadline:
+                    state = await host.get_game_state()
+                    fired = any(a.owner_id == player_id for a in state.arrows.values())
+                    await asyncio.sleep(0.05)
+                assert fired
+            finally:
+                await manager.shutdown()
+
+    @requires_server
+    async def test_input_rate_is_bounded(
+        self, server_url: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """AC4.3: every send is broadcast back as a state, so a bot that answers
+        each state with a key would feed itself."""
+        sends: Counter[str | None] = Counter()
+
+        def count(method_name: str) -> None:
+            send = getattr(GameClient, method_name)
+
+            async def counted(client: GameClient, *args: Any) -> None:
+                sends[client.player_id] += 1
+                await send(client, *args)
+
+            monkeypatch.setattr(GameClient, method_name, counted)
+
+        for method_name in (
+            "send_keyboard_input",
+            "send_mouse_input",
+            "send_direction",
+        ):
+            count(method_name)
+
+        ws_url = server_url.replace("http://", "ws://") + "/ws"
+        manager = BotManager(registry=None, http_url=server_url, ws_url=ws_url)
+        async with GameClient(http_url=server_url, mode=ClientMode.WEBSOCKET) as host:
+            room = await self._create_room(host, "BotRate")
+            try:
+                bot_ids = [
+                    await self._spawn(manager, room, name) for name in ("Left", "Right")
+                ]
+                # Only the two bots are left, each the other's nearest enemy.
+                await host.exit_game()
+                player_ids = [manager._bots[b].client.player_id for b in bot_ids]
+                sends.clear()
+                await asyncio.sleep(5.0)
+                rates = {p: sends[p] / 5.0 for p in player_ids}
+                print(f"input messages per second: {sorted(rates.values())}")
+                # A bot that was shot sends nothing until it respawns.
+                assert any(rates.values())
+                assert all(rate <= 100 for rate in rates.values()), rates
             finally:
                 await manager.shutdown()
 
