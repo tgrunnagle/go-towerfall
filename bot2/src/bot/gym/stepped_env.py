@@ -868,9 +868,11 @@ class SteppedVecEnv(VecEnv):
         self, env_index: int, room: _Room, stats: dict[str, Any]
     ) -> tuple[float, bool, bool, str | None]:
         """Reward and termination for one room's step, from its player stats."""
-        current = self._agent_stats(room, stats)
         reward_fn = self._reward_fns[env_index]
         previous = reward_fn.get_episode_stats()
+        current = self._credited_stats(
+            env_index, self._agent_stats(room, stats), previous
+        )
         reward = reward_fn.calculate(current)
 
         tracker = self._trackers[env_index]
@@ -893,6 +895,44 @@ class SteppedVecEnv(VecEnv):
         terminated, truncated = tracker.check_termination(is_game_over=False)
         reason = tracker.get_termination_reason(terminated, truncated)
         return reward, terminated, truncated, reason
+
+    def _credited_stats(
+        self,
+        env_index: int,
+        current: PlayerStatsDTO | None,
+        previous: dict[str, int],
+    ) -> PlayerStatsDTO | None:
+        """The agent's stats with only the kills and deaths the episode can hold.
+
+        One step spans several ticks, and the rooms respawn a killed player
+        within the tick, so the step that ends an episode can report more
+        kills or deaths than the termination thresholds allow: a one-life
+        episode's last step could count an opponent killed, respawned and
+        killed again. Kills past max_opponent_deaths (or target_kills) and
+        deaths past max_deaths happen after the episode ended; they earn no
+        reward and are not counted.
+        """
+        if current is None:
+            return None
+        config = self._termination_config
+        tracker = self._trackers[env_index]
+        kills = current.kills - previous["prev_kills"]
+        deaths = current.deaths - previous["prev_deaths"]
+        kill_caps = [
+            cap
+            for cap in (config.max_opponent_deaths, config.target_kills)
+            if cap is not None
+        ]
+        if kill_caps:
+            kills = min(kills, max(0, min(kill_caps) - tracker.episode_kills))
+        if config.max_deaths is not None:
+            deaths = min(deaths, max(0, config.max_deaths - tracker.episode_deaths))
+        return current.model_copy(
+            update={
+                "kills": previous["prev_kills"] + kills,
+                "deaths": previous["prev_deaths"] + deaths,
+            }
+        )
 
     def _observe(self, room: _Room) -> NDArray[np.float32]:
         return self._observation_builder.build(

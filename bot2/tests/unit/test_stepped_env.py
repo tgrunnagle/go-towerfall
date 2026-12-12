@@ -453,6 +453,20 @@ class TestSteppedVecEnvRewards:
         assert env.episode_stats(0)["episode_kills"] == 0
         env.close()
 
+    def test_several_kills_in_one_step_all_count_without_a_cap(self) -> None:
+        """Only termination thresholds cap the kills a step is credited with."""
+        server = FakeTrainingServer()
+        env = make_env(server, num_envs=1, reward_config=REWARDS)
+        env.reset()
+        server.kill_opponent(0)
+        server.kill_opponent(0)
+        _, rewards, _, _ = env.step(idle_actions(1))
+        assert rewards[0] == pytest.approx(
+            2 * REWARDS.kill_reward + REWARDS.timestep_penalty
+        )
+        assert env.episode_stats(0)["episode_kills"] == 2
+        env.close()
+
     def test_death_penalty(self) -> None:
         server = FakeTrainingServer()
         env = make_env(server, num_envs=1, reward_config=REWARDS)
@@ -593,6 +607,31 @@ class TestOneLifeEpisode:
         assert infos[0]["episode"]["kills"] == 1
         assert infos[0]["episode"]["deaths"] == 1
         assert infos[0]["episode"]["outcome"] == "loss"
+        env.close()
+
+    def test_kills_after_the_first_in_its_last_step_earn_nothing(self) -> None:
+        """A multi-tick step can kill the respawned opponent again; one kill counts.
+
+        The win's return stays 1 - 0.001 per step (AC1.1).
+        """
+        server = FakeTrainingServer()
+        env = self.make_one_life_env(server)
+        env.reset()
+        for _ in range(3):
+            server.kill_opponent(0)
+            server.kill_agent(1)
+        _, rewards, dones, infos = env.step(idle_actions(2))
+        assert dones.tolist() == [True, True]
+        assert infos[0]["episode"]["kills"] == 1
+        assert infos[0]["episode"]["outcome"] == "win"
+        assert rewards[0] == pytest.approx(1.0 + self.STEP_PENALTY)
+        assert infos[0]["episode"]["r"] == pytest.approx(1.0 + self.STEP_PENALTY)
+        assert infos[1]["episode"]["deaths"] == 1
+        assert rewards[1] == pytest.approx(-1.0 + self.STEP_PENALTY)
+        # The next episode starts from the server's stats: nothing carries over.
+        _, rewards, dones, _ = env.step(idle_actions(2))
+        assert rewards.tolist() == pytest.approx([self.STEP_PENALTY] * 2)
+        assert not dones.any()
         env.close()
 
     def test_kill_on_last_step_is_win(self) -> None:
