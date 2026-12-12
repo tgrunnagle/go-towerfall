@@ -193,9 +193,9 @@ func TestPlayerRespawn_ZeroRespawnTime_AliveSameTick(t *testing.T) {
 }
 
 // scriptedInputs returns the input events for tick, for player IDs "killer" and
-// "victim". The killer first takes a point-blank shot (with seed 42 both players
-// spawn at the same location, so it kills the victim, who respawns 5 s later);
-// then both run, jump and shoot at each other on a 150-tick cycle.
+// "victim". The killer first takes a point-blank shot (the caller starts both
+// players on one point, so it kills the victim, who respawns 5 s later); then both
+// run, jump and shoot at each other on a 150-tick cycle.
 func scriptedInputs(roomID string, tick int) []*game_objects.GameEvent {
 	key := func(playerID, key string, isDown bool) *game_objects.GameEvent {
 		return game_objects.NewGameEvent(roomID, game_objects.EventPlayerKeyInput, map[string]interface{}{
@@ -272,6 +272,10 @@ func TestGameRoom_SameSeedSameInputs_IdenticalTrajectories(t *testing.T) {
 	server := NewServer()
 	roomA, clockA := newManualClockRoom(t, nil, WithSeed(42))
 	roomB, clockB := newManualClockRoom(t, nil, WithSeed(42))
+	for _, room := range []*GameRoom{roomA, roomB} {
+		x, y := playerXY(t, roomPlayer(t, room, "killer"))
+		placePlayer(room, roomPlayer(t, room, "victim"), x, y)
+	}
 
 	arrowsFired, victimRespawned := false, false
 	for tick := range ticks {

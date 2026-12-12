@@ -1,0 +1,221 @@
+package server
+
+import (
+	"testing"
+	"time"
+
+	"go-ws-server/pkg/server/constants"
+	"go-ws-server/pkg/server/game_maps"
+	"go-ws-server/pkg/server/game_objects"
+)
+
+const spawnTestSeeds = 100
+
+// placePlayer puts a player at rest at (x, y) as of the room's current sim time.
+func placePlayer(room *GameRoom, player *game_objects.PlayerGameObject, x, y float64) {
+	player.SetState(constants.StateX, x)
+	player.SetState(constants.StateY, y)
+	player.SetState(constants.StateDx, 0.0)
+	player.SetState(constants.StateDy, 0.0)
+	player.SetState(constants.StateLastLocUpdateTime, room.Clock().Now())
+}
+
+// playerSpawn returns where a player that has not moved yet spawned, and fails the
+// test if that is not one of the map's spawn locations.
+func playerSpawn(t *testing.T, room *GameRoom, id string) game_maps.Coords {
+	t.Helper()
+	x, y := playerXY(t, roomPlayer(t, room, id))
+	if !isRespawnLocation(room, x, y) {
+		t.Fatalf("player %s at (%v, %v), want a spawn location", id, x, y)
+	}
+	return game_maps.Coords{X: x, Y: y}
+}
+
+func TestGameRoom_TwoPlayersJoin_SpawnApart(t *testing.T) {
+	t.Parallel()
+
+	for seed := range int64(spawnTestSeeds) {
+		room, _ := newManualClockRoom(t, nil, WithSeed(seed))
+		if killer, victim := playerSpawn(t, room, "killer"), playerSpawn(t, room, "victim"); killer == victim {
+			t.Errorf("seed %d: both players joined at %+v", seed, killer)
+		}
+	}
+}
+
+func TestGameRoomReset_TwoPlayers_SpawnApart(t *testing.T) {
+	t.Parallel()
+
+	room, _ := newManualClockRoom(t, nil, WithSeed(1))
+	arrangements := make(map[[2]game_maps.Coords]int)
+	for seed := range int64(spawnTestSeeds) {
+		room.reset(&seed)
+		killer, victim := playerSpawn(t, room, "killer"), playerSpawn(t, room, "victim")
+		if killer == victim {
+			t.Errorf("seed %d: both players reset to %+v", seed, killer)
+		}
+		arrangements[[2]game_maps.Coords{killer, victim}]++
+	}
+
+	if len(arrangements) != 2 {
+		t.Errorf("resets gave %d arrangements, want 2: %v", len(arrangements), arrangements)
+	}
+	for arrangement, count := range arrangements {
+		if count < 25 {
+			t.Errorf("arrangement %+v occurred %d times in %d resets, want at least 25", arrangement, count, spawnTestSeeds)
+		}
+	}
+}
+
+func TestGameRoomReset_SeededSpawn_IgnoresHistory(t *testing.T) {
+	t.Parallel()
+
+	for seed := range int64(spawnTestSeeds) {
+		fresh, _ := newManualClockRoom(t, nil, WithSeed(seed+1000))
+		fresh.reset(&seed)
+
+		// In the played room the victim dies and is waiting to respawn, and the
+		// killer stands at one of the spawn locations.
+		played, clock := newManualClockRoom(t, nil, WithSeed(seed+2000))
+		killer, victim := roomPlayer(t, played, "killer"), roomPlayer(t, played, "victim")
+		placeArrowOnVictim(t, played, killer, victim)
+		played.Handle([]*game_objects.GameEvent{roomTick(played)})
+		if !playerDead(t, victim) {
+			t.Fatal("victim alive after the arrow hit")
+		}
+		clock.Advance(time.Second)
+		locations := played.Map.GetRespawnLocations()
+		location := locations[int(seed)%len(locations)]
+		placePlayer(played, killer, location.X, location.Y)
+		played.reset(&seed)
+
+		for _, id := range []string{"killer", "victim"} {
+			if got, want := playerSpawn(t, played, id), playerSpawn(t, fresh, id); got != want {
+				t.Errorf("seed %d: player %s reset to %+v in the played room and %+v in the fresh one", seed, id, got, want)
+			}
+		}
+	}
+}
+
+func TestPlayerRespawn_OccupiedLocation_UsesOther(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name            string
+		trainingOptions *TrainingOptions
+		respawnDelay    time.Duration
+	}{
+		{name: "respawn timer", respawnDelay: time.Duration(constants.PlayerRespawnTimeSec * float64(time.Second))},
+		{name: "instant respawn", trainingOptions: &TrainingOptions{Enabled: true, DisableRespawnTimer: true}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			for seed := range int64(20) {
+				for killerAt := range 2 {
+					room, clock := newManualClockRoom(t, tt.trainingOptions, WithSeed(seed))
+					locations := room.Map.GetRespawnLocations()
+					if len(locations) != 2 {
+						t.Fatalf("default map has %d spawn locations, want 2", len(locations))
+					}
+					occupied, free := *locations[killerAt], *locations[1-killerAt]
+					killer, victim := roomPlayer(t, room, "killer"), roomPlayer(t, room, "victim")
+
+					placePlayer(room, killer, occupied.X, occupied.Y)
+					placeArrowOnVictim(t, room, killer, victim)
+					room.Handle([]*game_objects.GameEvent{roomTick(room)})
+					if tt.respawnDelay > 0 {
+						if !playerDead(t, victim) {
+							t.Fatal("victim alive after the arrow hit")
+						}
+						clock.Advance(tt.respawnDelay)
+						// The killer is still there when the victim comes back.
+						placePlayer(room, killer, occupied.X, occupied.Y)
+						room.Handle([]*game_objects.GameEvent{roomTick(room)})
+					}
+
+					if playerDead(t, victim) {
+						t.Fatal("victim still dead at the respawn deadline")
+					}
+					if got := playerSpawn(t, room, "victim"); got != free {
+						t.Errorf("seed %d: victim respawned at %+v with the killer at %+v, want %+v", seed, got, occupied, free)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestGameRoom_AllLocationsOccupied_StillSpawns(t *testing.T) {
+	t.Parallel()
+
+	spawns := make(map[game_maps.Coords]int)
+	for seed := range int64(spawnTestSeeds) {
+		room, _ := newManualClockRoom(t, nil, WithSeed(seed))
+		room.AddPlayer("third", &ConnectedPlayer{ID: "third", Name: "third", Token: "third-token"})
+		spawns[playerSpawn(t, room, "third")]++
+	}
+	if len(spawns) != 2 {
+		t.Errorf("third player spawned at %v, want a draw over both locations", spawns)
+	}
+}
+
+func TestGameRoom_DeadPlayer_DoesNotOccupyLocation(t *testing.T) {
+	t.Parallel()
+
+	spawns := make(map[game_maps.Coords]int)
+	for seed := range int64(spawnTestSeeds) {
+		room, _ := newManualClockRoom(t, nil, WithSeed(seed))
+		locations := room.Map.GetRespawnLocations()
+		killer, victim := roomPlayer(t, room, "killer"), roomPlayer(t, room, "victim")
+		placePlayer(room, killer, locations[0].X, locations[0].Y)
+		placePlayer(room, victim, locations[1].X, locations[1].Y)
+		killer.SetState(constants.StateDead, true)
+
+		room.AddPlayer("third", &ConnectedPlayer{ID: "third", Name: "third", Token: "third-token"})
+		spawns[playerSpawn(t, room, "third")]++
+	}
+	if len(spawns) != 1 {
+		t.Errorf("third player spawned at %v, want only the dead player's location", spawns)
+	}
+}
+
+func TestGameRoomSpawnLocation_OccupantDistance_DecidesFreeLocations(t *testing.T) {
+	t.Parallel()
+
+	room, err := NewGameRoom("room-id", "room", "PASSWORD", "ABCD", "meta/default.json", WithSeed(1))
+	if err != nil {
+		t.Fatalf("Failed to create room: %v", err)
+	}
+	left, right := *room.Map.GetRespawnLocations()[0], *room.Map.GetRespawnLocations()[1]
+
+	tests := []struct {
+		name      string
+		occupants []game_maps.Coords
+		want      []game_maps.Coords
+	}{
+		{name: "no occupants", want: []game_maps.Coords{left, right}},
+		{name: "occupant at 100 px", occupants: []game_maps.Coords{{X: left.X + 60, Y: left.Y + 80}}, want: []game_maps.Coords{right}},
+		{name: "occupant past 100 px", occupants: []game_maps.Coords{{X: left.X + 60, Y: left.Y + 81}}, want: []game_maps.Coords{left, right}},
+		{name: "both occupied", occupants: []game_maps.Coords{left, right}, want: []game_maps.Coords{left, right}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			drawn := make(map[game_maps.Coords]bool)
+			for range spawnTestSeeds {
+				x, y := room.spawnLocation(tt.occupants)
+				drawn[game_maps.Coords{X: x, Y: y}] = true
+			}
+			if len(drawn) != len(tt.want) {
+				t.Errorf("drew %v, want %v", drawn, tt.want)
+			}
+			for _, location := range tt.want {
+				if !drawn[location] {
+					t.Errorf("never drew %+v", location)
+				}
+			}
+		})
+	}
+}

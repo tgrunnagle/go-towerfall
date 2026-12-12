@@ -41,12 +41,15 @@ class AimedShooter:
     """An opponent that aims at the agent and fires fully charged shots.
 
     It holds shoot for `hold_steps` steps, releases for one, and repeats,
-    through the same control mapping the agent uses.
+    through the same control mapping the agent uses. It starts once the agent
+    has been stopped by the floor's left face, which saves its few arrows for
+    the kills that follow a wall stop.
     """
 
     def __init__(self, hold_steps: int = 25) -> None:
         self.hold_steps = hold_steps
         self._step = 0
+        self._started = False
         self._previous: dict[int, Controls] = {}
 
     def __call__(
@@ -56,9 +59,13 @@ class AimedShooter:
         for i, (state, player_id) in enumerate(zip(states, player_ids, strict=True)):
             me = state.players[player_id]
             target = next(p for pid, p in state.players.items() if pid != player_id)
+            if target.dx == 0 and _at_floor_left_face(target):
+                self._started = True
             angle = math.atan2(target.y - me.y, target.x - me.x) % (2 * math.pi)
             aim = round(angle / RADIANS_PER_AIM_BUCKET) % NUM_AIM_BUCKETS
-            shoot = self._step % (self.hold_steps + 1) != self.hold_steps
+            shoot = (
+                self._started and self._step % (self.hold_steps + 1) != self.hold_steps
+            )
             wanted = Controls(shoot=shoot, aim=aim)
             previous = self._previous.get(i, Controls())
             batch.append(
@@ -67,24 +74,8 @@ class AimedShooter:
                 )
             )
             self._previous[i] = controls_in_effect(wanted, me)
-        self._step += 1
-        return batch
-
-
-class JumpOnce:
-    """An opponent that jumps on its first step and then stands still."""
-
-    def __init__(self) -> None:
-        self._jumped = False
-
-    def __call__(
-        self, states: Sequence[GameState], player_ids: Sequence[str]
-    ) -> list[list[BotAction]]:
-        batch: list[list[BotAction]] = []
-        for _ in states:
-            events: list[BotAction] = [] if self._jumped else [("w", True)]
-            batch.append(events)
-        self._jumped = True
+        if self._started:
+            self._step += 1
         return batch
 
 
@@ -154,8 +145,12 @@ def _agent_deaths(env: SteppedVecEnv, index: int = 0) -> int:
     return env.episode_stats(index)["episode_deaths"]
 
 
-# Seeds tried when looking for a reset that puts both players on one spawn point
-MAX_SPAWN_SEEDS = 100
+SPAWN_EPISODES = 100
+MIN_SPAWN_DISTANCE_PX = 100.0
+
+# Ticks the killer may take to walk to the victim; crossing the default map
+# takes about 100
+MAX_WALK_TICKS = 300
 
 
 class _SteppedRoom:
@@ -225,20 +220,29 @@ class _SteppedRoom:
         """Apply the players' actions, then advance the room by ticks ticks."""
         return self._send({"actions": actions} if actions else {}, ticks)
 
-    def reset_to_shared_spawn(self) -> dict[str, Any]:
-        """Reset with the first seed that spawns both players on one point.
+    def reset(self, seed: int) -> dict[str, Any]:
+        """Reset the room with a seed, which fixes the spawn points."""
+        return self._send({"reset": True, "seed": seed}, ticks=1)
 
-        The seed fixes the spawn points, so the same seed is found every run.
-        """
-        for seed in range(MAX_SPAWN_SEEDS):
-            state = self._send({"reset": True, "seed": seed}, ticks=1)
-            players = [state["objectStates"][pid] for pid in self.player_ids]
-            if all(
-                (p["x"], p["y"]) == (players[0]["x"], players[0]["y"]) for p in players
+    def walk_to(self, walker_id: str, target_id: str) -> dict[str, Any]:
+        """Walk one player along the floor until it stands on the other."""
+
+        def key(name: str, is_down: bool) -> dict[str, list[dict[str, Any]]]:
+            return {walker_id: [{"type": "key", "key": name, "isDown": is_down}]}
+
+        state = self.step()
+        walker, target = (state["objectStates"][i] for i in (walker_id, target_id))
+        direction = "d" if target["x"] > walker["x"] else "a"
+        state = self.step(key(direction, True))
+        for _ in range(MAX_WALK_TICKS):
+            walker, target = (state["objectStates"][i] for i in (walker_id, target_id))
+            if math.hypot(target["x"] - walker["x"], target["y"] - walker["y"]) < (
+                GAME_CONSTANTS.PLAYER_RADIUS / 2
             ):
-                return state
+                return self.step(key(direction, False))
+            state = self.step()
         raise AssertionError(
-            f"no seed below {MAX_SPAWN_SEEDS} spawned both players on one point"
+            f"walker did not reach the target in {MAX_WALK_TICKS} ticks"
         )
 
 
@@ -268,14 +272,8 @@ class TestSteppedEnvBehaviour:
     @requires_server
     @pytest.mark.parametrize("seed", range(10))
     def test_held_shot_flies_along_aim(self, server_url: str, seed: int) -> None:
-        """AC1.6: 10 steps of shoot at aim bucket 0, then release, fires along +x.
-
-        The two players can spawn on the same spot, where the shot would hit
-        the opponent at once, so the opponent jumps out of the line of fire.
-        """
-        env = SteppedVecEnv(
-            num_envs=1, http_url=server_url, seed=seed, opponent=JumpOnce()
-        )
+        """AC1.6: 10 steps of shoot at aim bucket 0, then release, fires along +x."""
+        env = SteppedVecEnv(num_envs=1, http_url=server_url, seed=seed)
         try:
             env.reset()
             hold = np.array([Controls(shoot=True, aim=0).to_action()], dtype=np.int64)
@@ -291,6 +289,21 @@ class TestSteppedEnvBehaviour:
                 if arrow.owner_id == env.agent_id(0) and not arrow.destroyed
             ]
             assert any(arrow.dx > 0 for arrow in own_arrows), own_arrows
+        finally:
+            env.close()
+
+    @requires_server
+    def test_agent_and_opponent_spawn_apart(self, server_url: str) -> None:
+        """Every seeded episode starts with the two players at least 100 px apart."""
+        env = SteppedVecEnv(num_envs=1, http_url=server_url, seed=0)
+        try:
+            for episode in range(SPAWN_EPISODES):
+                env.reset()
+                players = env.game_state(0).players
+                agent = players[env.agent_id(0)]
+                opponent = players[env.opponent_id(0)]
+                distance = math.hypot(agent.x - opponent.x, agent.y - opponent.y)
+                assert distance >= MIN_SPAWN_DISTANCE_PX, f"episode {episode}"
         finally:
             env.close()
 
@@ -367,15 +380,18 @@ class TestSteppedRoomRespawn:
             room = _SteppedRoom.create(http, unique_room_name("Respawn"))
             victim_id, killer_id = room.player_ids
 
-            state = room.reset_to_shared_spawn()
+            room.reset(seed=0)
+            # Players spawn apart, so the killer walks up for its shot.
+            state = room.walk_to(killer_id, victim_id)
             victim = state["objectStates"][victim_id]
             assert not victim["dead"], "victim should start alive"
 
             # Draw for half a second, then release at the victim: the arrow is
-            # created inside the victim, so it hits on the release step.
+            # created inside the victim, so it hits on the tick after the release.
             aim = {"type": "click", "x": victim["x"] + 1.0, "y": victim["y"]}
             room.step({killer_id: [{**aim, "isDown": True, "button": 0}]}, ticks=25)
-            state = room.step({killer_id: [{**aim, "isDown": False, "button": 0}]})
+            room.step({killer_id: [{**aim, "isDown": False, "button": 0}]})
+            state = room.step()
             assert state["objectStates"][victim_id]["dead"], (
                 "a point-blank arrow should kill the victim"
             )
@@ -395,10 +411,9 @@ class TestSteppedRoomRespawn:
                 f"victim still dead {2 * respawn_ticks} ticks after death; "
                 f"respawn time is {respawn_ticks} ticks"
             )
-            # One tick of slack: the server applies the release before that
-            # step's own tick, so if the hit registers then, the respawn
-            # deadline starts before the release step's tick and the release
-            # step has already used one tick of the respawn time.
+            # One tick of slack: if the hit registers on the release step's own
+            # tick, the step after it has already used one tick of the respawn
+            # time.
             assert ticks_until_respawn >= respawn_ticks - 1, (
                 f"victim respawned after {ticks_until_respawn} ticks, "
                 f"before the respawn time of {respawn_ticks} ticks"
