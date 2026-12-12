@@ -586,6 +586,7 @@ class TestConfigCommands:
             # Verify it's valid
             config = OrchestratorConfig.from_yaml(output_path)
             assert config.total_timesteps > 0
+            assert config.eval_episodes == OrchestratorConfig().eval_episodes == 100
 
     def test_config_generate_preset_quick(self) -> None:
         """Test generating a quick preset config."""
@@ -614,6 +615,7 @@ class TestConfigCommands:
             config = OrchestratorConfig.from_yaml(output_path)
             assert config.total_timesteps == 5_000_000
             assert config.num_envs == 8
+            assert config.eval_episodes == 100
 
     def test_config_generate_no_overwrite(self) -> None:
         """Test that generate doesn't overwrite without --force."""

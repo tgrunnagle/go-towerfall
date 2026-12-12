@@ -101,12 +101,6 @@ class PolicyEvaluation:
         """Wins over completed episodes, draws counted as not won (0 if none)."""
         return self.wins / self.episodes if self.episodes else 0.0
 
-    @property
-    def decisive_win_rate(self) -> float | None:
-        """Wins over wins plus losses, draws left out (None without either)."""
-        decided = self.wins + self.losses
-        return self.wins / decided if decided else None
-
     def win_rate_interval(self) -> tuple[float, float]:
         """95% Wilson interval of the win rate."""
         return wilson_interval(self.wins, self.episodes)
@@ -147,7 +141,9 @@ class PolicyEvaluation:
             "total_deaths": int(np.sum(self.deaths)),
             "avg_kills": avg_kills,
             "avg_deaths": avg_deaths,
-            "kd_ratio": avg_kills / max(avg_deaths, 1.0),
+            # From totals: a one-life episode holds at most one death, so
+            # average deaths floored at 1 would always be 1.
+            "kd_ratio": sum(self.kills) / max(sum(self.deaths), 1),
         }
 
 

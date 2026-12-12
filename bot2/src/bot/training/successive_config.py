@@ -165,6 +165,7 @@ class SuccessiveTrainingConfig:
             checkpoint_interval=self.base_config.checkpoint_interval,
             checkpoint_dir=str(generation_dir / "checkpoints"),
             registry_path=str(Path(self.output_dir) / "model_registry"),
+            opponent=self.base_config.opponent,
             opponent_model_id=opponent_model_id,
             log_interval=self.base_config.log_interval,
             eval_interval=self.evaluation_interval,

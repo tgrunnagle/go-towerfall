@@ -756,6 +756,13 @@ class TestOrchestratorMetrics:
         assert progress[-1]["win_rate"] == pytest.approx(1 / 3)
         assert progress[-1]["draw_rate"] == pytest.approx(1 / 3)
         assert progress[-1]["total_episodes"] == 3
+        # The rolling rates are logged at the env step, like evaluations.
+        assert [
+            (tag, step) for tag, _, step in capture.scalars if "rollout" in tag
+        ] == [
+            ("rollout/win_rate", 650),
+            ("rollout/draw_rate", 650),
+        ]
         assert metadata.training_metrics.total_episodes == 3
         # The final evaluation is recorded once, at the step it measured.
         eval_steps = {

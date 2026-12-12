@@ -514,13 +514,14 @@ class TrainingOrchestrator:
         }
         if self.metrics_logger is not None:
             self.metrics_logger.log_scalar("perf/fps", fps, self.num_updates)
-            # The rolling rates are logged once there are episodes to rate.
+            # The rolling rates are logged once there are episodes to rate, at
+            # the env step, as evaluations are.
             if win_rate is not None and draw_rate is not None:
                 self.metrics_logger.log_scalar(
-                    "rollout/win_rate", win_rate, self.num_updates
+                    "rollout/win_rate", win_rate, self.total_timesteps
                 )
                 self.metrics_logger.log_scalar(
-                    "rollout/draw_rate", draw_rate, self.num_updates
+                    "rollout/draw_rate", draw_rate, self.total_timesteps
                 )
 
         logger.info(

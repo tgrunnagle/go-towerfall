@@ -172,7 +172,7 @@ One environment, built on the server's stepped rooms. The server must run with `
 
 - **Outcome**: how an episode ended for the agent. `win`: the opponent died to the agent's arrow. `loss`: the agent died; a step in which both players die is a loss, so trading lives is not rewarded. `draw`: the step limit was reached (or, rarely, the opponent died to its own arrow). With several lives, the agent won when it killed more often than it died.
 - **Win rate**: wins divided by completed episodes, draws counted as not won.
-- **Decisive win rate**: wins divided by wins plus losses, draws left out (`PolicyEvaluation.decisive_win_rate`). Used to compare two policies.
+- **Decisive win rate**: wins divided by wins plus losses, draws left out. Used to compare two policies; nothing computes it until self-play (#126).
 
 The reward is unchanged (+1 per kill, -1 per death, -0.001 per step), so a win after `n` steps returns `1 - 0.001 n`, a loss `-1 - 0.001 n` and a draw `-0.001 n`.
 
@@ -250,7 +250,7 @@ High-level training coordination and multi-generation self-play.
 
 - **Episodes**: each completed episode's `infos[i]["episode"]` (return, length, kills, deaths, outcome) is logged once to `MetricsLogger` as `EpisodeMetrics`, with `win` true for a `win` outcome. Nothing is written per env step.
 - **Updates**: PPO's update metrics (policy loss, value loss, entropy, approximate KL, clip fraction, learning rate) are read from SB3's logger once per update and logged as `TrainingStepMetrics`.
-- **Progress**: every `log_interval` steps, a log line, a `progress` callback event, and the `perf/fps`, `rollout/win_rate` and `rollout/draw_rate` scalars. The rates cover the last 100 completed episodes (`ROLLING_OUTCOME_WINDOW`); before any episode completes they are absent (`None` in the event, not written), not 0.
+- **Progress**: every `log_interval` steps, a log line, a `progress` callback event, and the `perf/fps`, `rollout/win_rate` and `rollout/draw_rate` scalars. The rates cover the last 100 completed episodes (`ROLLING_OUTCOME_WINDOW`); before any episode completes they are absent (`None` in the event, not written), not 0. The two rates are logged at the env step, like `eval/*`; `perf/fps` is logged at the update count.
 - **Checkpoints**: every `checkpoint_interval` steps, `PPO.save` writes `checkpoint_<steps>.zip`.
 - **Evaluation**: every `eval_interval` steps, `eval_episodes` (default 100) one-life episodes against the configured stage, sampling actions from the policy (`deterministic=False`) as in training. Each evaluation builds its own environment (`min(num_envs, eval_episodes)` rooms, seeded from `seed + 1`) and closes it, so the training rooms are neither stepped nor reset. The episodes are shared evenly between the evaluation rooms, each room counting its first ones to end, so short episodes do not crowd out draws. It reports wins, losses, draws, the win rate and its 95% Wilson interval (`wilson_interval()` in `policy_rollout.py`) in an `evaluation` callback event, a log line and one `eval/*` record in the metrics files at the step it measured.
 

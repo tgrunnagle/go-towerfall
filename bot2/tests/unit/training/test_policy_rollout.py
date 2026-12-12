@@ -99,7 +99,7 @@ class TestPolicyEvaluation:
             rewards=[1.0, 3.0], lengths=[10, 20], kills=[2, 4], deaths=[0, 0]
         ).summary()
         assert summary["avg_kills"] == 3.0
-        assert summary["kd_ratio"] == 3.0
+        assert summary["kd_ratio"] == 6.0
         assert summary["total_kills"] == 6
         assert summary["avg_reward"] == 2.0
         assert summary["std_reward"] == 1.0
@@ -132,7 +132,8 @@ class TestEvaluation:
         assert round(summary["win_rate"], 2) == 0.60
         assert round(summary["win_rate_low"], 2) == 0.50
         assert round(summary["win_rate_high"], 2) == 0.69
-        assert result.decisive_win_rate == pytest.approx(60 / 90)
+        # K/D divides the totals, not per-episode averages capped at one death.
+        assert summary["kd_ratio"] == pytest.approx(60 / 30)
 
     def test_episodes_are_shared_evenly_between_envs(self) -> None:
         """Short episodes ending first do not crowd out long ones.
@@ -160,7 +161,6 @@ class TestEvaluation:
 
     def test_wilson_interval_without_episodes_is_uninformative(self) -> None:
         assert wilson_interval(0, 0) == (0.0, 1.0)
-        assert PolicyEvaluation().decisive_win_rate is None
 
     def test_wilson_interval_rejects_impossible_counts(self) -> None:
         with pytest.raises(ValueError):
