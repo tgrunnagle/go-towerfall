@@ -598,7 +598,9 @@ tasks:
 
   k8s:validate:
     dir: k8s
-    desc: Render the manifests in both tunnel modes (dummy tunnel values, nothing applied) and validate them with kubeconform -strict
+    desc: >-
+      Render the manifests in both tunnel modes (dummy tunnel values) and in prod's ingress mode
+      (dummy host and digests, no bot2), nothing applied, and validate them with kubeconform -strict
     cmds:
       - |
         set -e
@@ -610,6 +612,12 @@ tasks:
             bash install.sh
           go run github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0 -strict -summary generated
         done
+        echo "Rendering in ingress mode (K8S_INGRESS_HOST, K8S_BOT2=false, digest images)"
+        digest=sha256:0000000000000000000000000000000000000000000000000000000000000000
+        K8S_TUNNEL=false K8S_BOT2=false K8S_INGRESS_HOST=game.example.com \
+          BACKEND_IMAGE=ghcr.io/example/backend@$digest FRONTEND_IMAGE=ghcr.io/example/frontend@$digest \
+          bash install.sh
+        go run github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0 -strict -summary generated
 
   k8s:deploy:
     dir: k8s
@@ -830,6 +838,54 @@ tasks:
         GH_REPO={{.AWS_GH_REPO}}
         . "{{.AWS_SCRIPTS}}/lib.sh"
         . "{{.AWS_SCRIPTS}}/destroy.sh"
+
+  aws:deploy:
+    desc: >-
+      Deploy release VERSION=X.Y.Z to the AWS prod cluster: dispatches deploy.yml on main
+      and watches the run. An earlier version rolls back. Needs gh, logged in with write
+      access to the repository.
+    vars:
+      VERSION: '{{.VERSION | default ""}}'
+    silent: true
+    cmds:
+      - |
+        set -e
+        GH_REPO={{.AWS_GH_REPO}}
+        . "{{.AWS_SCRIPTS}}/lib.sh"
+        version={{shellQuote .VERSION}}
+        version=${version#v}
+        if [ -z "$version" ]; then
+          echo "Usage: task aws:deploy VERSION=X.Y.Z" >&2
+          exit 1
+        fi
+        if ! gh auth status >/dev/null 2>&1; then
+          echo "The GitHub CLI is not logged in. Run 'gh auth login' first." >&2
+          exit 1
+        fi
+        # The run this dispatch starts is the oldest of this user's deploy.yml
+        # dispatches newer than the latest run before it.
+        user=$(gh api user --jq .login)
+        before=$(gh run list --repo "$GH_REPO" --workflow deploy.yml --limit 1 \
+          --json databaseId --jq '.[0].databaseId // 0')
+        gh workflow run deploy.yml --repo "$GH_REPO" --ref main -f version="$version"
+        wait_seconds=60
+        interval=2
+        run=""
+        waited=0
+        while [ "$waited" -lt "$wait_seconds" ]; do
+          run=$(gh run list --repo "$GH_REPO" --workflow deploy.yml --event workflow_dispatch \
+            --user "$user" --limit 20 --json databaseId \
+            --jq "[.[].databaseId | select(. > $before)] | min // empty")
+          if [ -n "$run" ]; then break; fi
+          pause "$interval"
+          waited=$((waited + interval))
+        done
+        if [ -z "$run" ]; then
+          echo "The deploy.yml run did not appear within $wait_seconds seconds. See: gh run list --repo $GH_REPO --workflow deploy.yml" >&2
+          exit 1
+        fi
+        gh run view "$run" --repo "$GH_REPO" --json url --jq .url
+        gh run watch "$run" --repo "$GH_REPO" --exit-status
 
   aws:status:
     desc: Show the AWS prod node's state, Elastic IP, and SSM ping status

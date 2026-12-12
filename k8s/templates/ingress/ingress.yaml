@@ -1,0 +1,29 @@
+# Rendered only in ingress mode (K8S_INGRESS_HOST set), for the AWS prod cluster's
+# Traefik (see AWS.md). One hostname serves everything: the frontend's nginx
+# proxies /api/ and /ws to the backend. Traefik gets the certificate from its
+# Let's Encrypt resolver "le" and redirects HTTP to HTTPS for every host.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: towerfall
+  namespace: towerfall
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+    traefik.ingress.kubernetes.io/router.tls.certresolver: le
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts:
+        - ${K8S_INGRESS_HOST}
+  rules:
+    - host: ${K8S_INGRESS_HOST}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: frontend-service
+                port:
+                  number: 4001
