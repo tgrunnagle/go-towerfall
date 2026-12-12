@@ -168,7 +168,7 @@ One environment, built on the server's stepped rooms. The server must run with `
 
 **Defaults:** max_timesteps=10000, max_deaths=5, use_game_over_signal=True. A termination condition met on the step that also reaches `max_timesteps` terminates the episode rather than truncating it.
 
-**One-life episodes.** Training and evaluation use `TerminationConfig.one_life(max_timesteps)`: the episode terminates at the first agent death or the first opponent death, and is truncated at the step limit (`OrchestratorConfig.max_episode_steps`, 750 steps with the defaults). The rooms respawn a killed player within the tick (`disableRespawnTimer`), and the room is reset for the next episode. Because one step spans several ticks, the step that ends an episode can report the opponent killed, respawned and killed again; kills past `max_opponent_deaths` (or `target_kills`) and deaths past `max_deaths` happen after the episode ended, so they earn no reward and are not counted. A one-life win therefore counts one kill.
+**One-life episodes.** Training and evaluation use `TerminationConfig.one_life(max_timesteps)`: the episode terminates at the first agent death or the first opponent death, and is truncated at the step limit: `OrchestratorConfig.max_episode_steps` (750 steps with the defaults) in training, and `min(max_episode_steps, max_eval_episode_steps)` in the orchestrator's evaluations (`max_eval_episode_steps` defaults to 10,000, so it only matters when set lower). `bot model evaluate` uses its `--max-steps` (default 750). The rooms respawn a killed player within the tick (`disableRespawnTimer`), and the room is reset for the next episode. Because one step spans several ticks, the step that ends an episode can report the opponent killed, respawned and killed again; kills past `max_opponent_deaths` (or `target_kills`) and deaths past `max_deaths` happen after the episode ended, so they earn no reward and are not counted. A one-life win therefore counts one kill.
 
 - **Outcome**: how an episode ended for the agent. `win`: the opponent died to the agent's arrow. `loss`: the agent died; a step in which both players die is a loss, so trading lives is not rewarded. `draw`: the step limit was reached (or, rarely, the opponent died to its own arrow). With several lives, the agent won when it killed more often than it died.
 - **Win rate**: wins divided by completed episodes, draws counted as not won.
@@ -180,10 +180,10 @@ The reward is unchanged (+1 per kill, -1 per death, -0.001 per step), so a win a
 
 | Reference | Description |
 |-----------|-------------|
-| [opponents.py:37](../../bot2/src/bot/gym/opponents.py#L37) | `Opponent` Protocol |
-| [opponents.py:60](../../bot2/src/bot/gym/opponents.py#L60) | `StationaryOpponent`, `stationary_opponent` |
-| [opponents.py:107](../../bot2/src/bot/gym/opponents.py#L107) | `RuleBasedOpponent` - One `RuleBasedBot` per env |
-| [opponents.py:142](../../bot2/src/bot/gym/opponents.py#L142) | `make_opponent(stage)` |
+| [opponents.py:46](../../bot2/src/bot/gym/opponents.py#L46) | `Opponent` Protocol; `unknown_opponent_message()` |
+| [opponents.py:69](../../bot2/src/bot/gym/opponents.py#L69) | `StationaryOpponent`, `stationary_opponent` |
+| [opponents.py:116](../../bot2/src/bot/gym/opponents.py#L116) | `RuleBasedOpponent` - One `RuleBasedBot` per env |
+| [opponents.py:151](../../bot2/src/bot/gym/opponents.py#L151) | `make_opponent(stage)` |
 
 The opponent is passed to `SteppedVecEnv`. It is a callable from the batch of game states, each room's opponent player ID and each room's sim time (ms) to one list of events per room, and it has `reset(env_indices)`, which the environment calls for the envs whose episode ended (and for every env on `reset()`). Its events go in the same step request as the agent's, so the environment still makes one request per step.
 
@@ -260,8 +260,8 @@ High-level training coordination and multi-generation self-play.
 
 | Reference | Description |
 |-----------|-------------|
-| [orchestrator_config.py:46](../../bot2/src/bot/training/orchestrator_config.py#L46) | `MetricsLoggerConfig` |
-| [orchestrator_config.py:83](../../bot2/src/bot/training/orchestrator_config.py#L83) | `OrchestratorConfig` - Full training config |
+| [orchestrator_config.py:41](../../bot2/src/bot/training/orchestrator_config.py#L41) | `MetricsLoggerConfig` |
+| [orchestrator_config.py:78](../../bot2/src/bot/training/orchestrator_config.py#L78) | `OrchestratorConfig` - Full training config |
 
 `ticks_per_step` (default 4) sets the environment's step length. The episode's time limit is `game_config.max_game_duration_sec` of sim time (`max_episode_steps`, 750 steps with the defaults); the stepped environment also reads `game_config.map_type` and `disable_respawn_timer`, and a config that sets `tick_multiplier` or `max_kills` (fields `GameServerManager` still uses) is rejected. `opponent` (`stationary` or `rule_based`) is the stage trained and evaluated against. A config with `opponent_model_id` set fails at startup: model opponents are not supported until self-play.
 
@@ -453,7 +453,7 @@ Generations past 0 need model opponents, which arrive with self-play (#126).
 | Action space | `MultiDiscrete([3, 2, 2, 2, 16])` | [controls.py:67](../../bot2/src/bot/controls.py#L67) |
 | Room size | 800×800 px | [constants.py](../../bot2/src/bot/models/constants.py) |
 | Ticks per step | 4 (80 ms of sim time) | [orchestrator_config.py](../../bot2/src/bot/training/orchestrator_config.py) |
-| Episode limit | `max_game_duration_sec` 60 s of sim time: 750 steps | [orchestrator_config.py:196](../../bot2/src/bot/training/orchestrator_config.py#L196) |
+| Episode limit | `max_game_duration_sec` 60 s of sim time: 750 steps | [orchestrator_config.py:191](../../bot2/src/bot/training/orchestrator_config.py#L191) |
 | PPO steps/rollout (per env) | 2048 | [ppo_config.py:23](../../bot2/src/bot/config/ppo_config.py#L23) |
 | PPO epochs | 10 | [ppo_config.py:23](../../bot2/src/bot/config/ppo_config.py#L23) |
 | Learning rate | 3e-4 | [ppo_config.py:23](../../bot2/src/bot/config/ppo_config.py#L23) |
