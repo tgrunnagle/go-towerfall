@@ -1,8 +1,10 @@
 """Unit tests for rule-based bot movement behaviors."""
 
+from unittest.mock import AsyncMock
+
 import pytest
 
-from bot.bots import BaseBot, RuleBasedBot, RuleBasedBotConfig
+from bot.bots import BaseBot, RuleBasedBot, RuleBasedBotConfig, RuleBasedBotRunner
 from bot.models import GAME_CONSTANTS, GameState, GameUpdate, PlayerState
 
 
@@ -1151,6 +1153,27 @@ class TestRuleBasedBot:
         for i in range(1, 10):
             assert self._clicks(bot.decide(start + charge_sec * i / 10)) == []
         assert self._clicks(bot.decide(start + charge_sec)) == [False]
+
+    async def test_live_runner_passes_wall_time(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The live runner's shots charge and release on the wall clock."""
+        clock = [1_700_000_000.0]
+        monkeypatch.setattr("bot.bots.rule_based_bot.time.time", lambda: clock[0])
+        client = AsyncMock(player_id="player-1")
+        runner = RuleBasedBotRunner(client)
+        state = _two_player_state()
+
+        def clicks() -> list[bool]:
+            return [c.args[1] for c in client.send_mouse_input.await_args_list]
+
+        await runner.on_game_state(state)
+        assert clicks() == [True]
+        await runner.on_game_state(state)
+        assert clicks() == [True]
+        clock[0] += GAME_CONSTANTS.ARROW_MAX_POWER_TIME_SEC
+        await runner.on_game_state(state)
+        assert clicks() == [True, False]
 
     def test_cooldown_uses_supplied_time(self) -> None:
         bot = RuleBasedBot("player-1")

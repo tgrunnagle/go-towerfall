@@ -11,6 +11,7 @@ from typer.testing import CliRunner
 
 from bot.cli.commands import model as model_cli
 from bot.cli.main import app
+from bot.gym import RuleBasedOpponent
 from bot.training.registry import ModelRegistry, TrainingMetrics
 from tests.unit.fake_game_env import FakeGameEnv
 from tests.unit.fake_training_server import FakeTrainingServer
@@ -209,6 +210,50 @@ class TestModelEvaluate:
         assert "Steps trained: 2,000,000" in result.stdout
         table = result.stdout.split("Evaluation Results")[1]
         assert _row(table, "Episodes").split()[-2] == "2"
+
+    def test_evaluate_plays_the_chosen_opponent(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        checkpoint = tmp_path / "checkpoint_0.zip"
+        PPO("MlpPolicy", DummyVecEnv([FakeGameEnv]), device="cpu").save(checkpoint)
+        server = FakeTrainingServer()
+        real_env = model_cli.SteppedVecEnv
+        opponents: list[object] = []
+
+        def env_on_fake_server(*args: object, **kwargs: object) -> object:
+            env = real_env(*args, transport=server.transport, **kwargs)  # type: ignore[arg-type]
+            opponents.append(env.opponent)
+            return env
+
+        monkeypatch.setattr(model_cli, "SteppedVecEnv", env_on_fake_server)
+        result = runner.invoke(
+            app,
+            [
+                "model",
+                "evaluate",
+                str(checkpoint),
+                "--opponent",
+                "rule_based",
+                "--episodes",
+                "1",
+                "--max-steps",
+                "2",
+            ],
+        )
+
+        assert result.exit_code == 0, result.stdout
+        assert "Opponent: rule_based" in result.stdout
+        [opponent] = opponents
+        assert isinstance(opponent, RuleBasedOpponent)
+
+    @pytest.mark.parametrize("name", ["checkpoints/nope.zip", "nope.zip", "runs/nope"])
+    def test_evaluate_missing_checkpoint_fails(self, tmp_path: Path, name: str) -> None:
+        """A mistyped path is not reported as a missing model."""
+        result = runner.invoke(
+            app, ["model", "evaluate", name, "--registry", str(tmp_path / "registry")]
+        )
+        assert result.exit_code == 1
+        assert f"Checkpoint not found: {name}" in " ".join(result.stdout.split())
 
     def test_evaluate_non_sb3_file_fails(self, tmp_path: Path) -> None:
         legacy = tmp_path / "checkpoint_50000.pt"

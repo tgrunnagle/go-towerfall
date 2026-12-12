@@ -297,6 +297,10 @@ def evaluate_model(
                 )
                 raise typer.Exit(1)
             model = PPO.load(checkpoint, device="cpu")
+        elif checkpoint.suffix == ".zip" or "/" in model_id or "\\" in model_id:
+            # Model IDs hold neither, so this was meant as a path.
+            print_error(f"Checkpoint not found: {model_id}")
+            raise typer.Exit(1)
         else:
             registry = get_registry(registry_path)
             model, _ = registry.get_sb3_model(model_id, device="cpu")

@@ -182,15 +182,15 @@ The reward is unchanged (+1 per kill, -1 per death, -0.001 per step), so a win a
 |-----------|-------------|
 | [opponents.py:46](../../bot2/src/bot/gym/opponents.py#L46) | `Opponent` Protocol; `unknown_opponent_message()` |
 | [opponents.py:69](../../bot2/src/bot/gym/opponents.py#L69) | `StationaryOpponent`, `stationary_opponent` |
-| [opponents.py:116](../../bot2/src/bot/gym/opponents.py#L116) | `RuleBasedOpponent` - One `RuleBasedBot` per env |
-| [opponents.py:151](../../bot2/src/bot/gym/opponents.py#L151) | `make_opponent(stage)` |
+| [opponents.py:121](../../bot2/src/bot/gym/opponents.py#L121) | `RuleBasedOpponent` - One `RuleBasedBot` per env |
+| [opponents.py:156](../../bot2/src/bot/gym/opponents.py#L156) | `make_opponent(stage)` |
 
 The opponent is passed to `SteppedVecEnv`. It is a callable from the batch of game states, each room's opponent player ID and each room's sim time (ms) to one list of events per room, and it has `reset(env_indices)`, which the environment calls for the envs whose episode ended (and for every env on `reset()`). Its events go in the same step request as the agent's, so the environment still makes one request per step.
 
 A **stage** is the opponent the agent currently trains against, chosen with `OrchestratorConfig.opponent` (and `--opponent` on `bot train start`, `bot train resume` and `bot model evaluate`):
 
 - `stationary` (default): sends nothing; the opponent stands where it spawns.
-- `rule_based`: `RuleBasedOpponent` runs one `RuleBasedBot` per env, decides at the room's sim time (`RuleBasedBot.decide(now_sec)`), and sends only the events that change a held control, as the live runner does. An env's bot is reset when its episode ends.
+- `rule_based`: `RuleBasedOpponent` runs one `RuleBasedBot` per env, decides at the room's sim time (`RuleBasedBot.decide(now_sec)`), and sends only changed controls, plus the held left or right on every step, since a wall zeroes the velocity the press sets (the live runner sends changes only). An env's bot is reset when its episode ends.
 
 Stages are switched by config; there is no automatic advancement. Model opponents arrive with self-play (#126): `opponent_model_id` is still rejected at startup.
 
@@ -238,11 +238,11 @@ High-level training coordination and multi-generation self-play.
 
 | Reference | Description |
 |-----------|-------------|
-| [orchestrator.py:144](../../bot2/src/bot/training/orchestrator.py#L144) | `TrainingOrchestrator` - Builds and trains the SB3 model |
-| [orchestrator.py:109](../../bot2/src/bot/training/orchestrator.py#L109) | `_TrainingCallback` - SB3 callback feeding the orchestrator |
-| [orchestrator.py:50](../../bot2/src/bot/training/orchestrator.py#L50) | `EnvSpec`, `EnvFactory`, `stepped_env_factory` - How the environments are built |
-| [orchestrator.py:282](../../bot2/src/bot/training/orchestrator.py#L282) | `load_checkpoint()` - Resume from an SB3 archive |
-| [policy_rollout.py:155](../../bot2/src/bot/training/policy_rollout.py#L155) | `run_policy_episodes()` - Play whole episodes with a policy; `wilson_interval()` |
+| [orchestrator.py:154](../../bot2/src/bot/training/orchestrator.py#L154) | `TrainingOrchestrator` - Builds and trains the SB3 model |
+| [orchestrator.py:119](../../bot2/src/bot/training/orchestrator.py#L119) | `_TrainingCallback` - SB3 callback feeding the orchestrator |
+| [orchestrator.py:52](../../bot2/src/bot/training/orchestrator.py#L52) | `EnvSpec`, `EnvFactory`, `stepped_env_factory` - How the environments are built |
+| [orchestrator.py:292](../../bot2/src/bot/training/orchestrator.py#L292) | `load_checkpoint()` - Resume from an SB3 archive |
+| [policy_rollout.py:150](../../bot2/src/bot/training/policy_rollout.py#L150) | `run_policy_episodes()` - Play whole episodes with a policy; `wilson_interval()` |
 
 **Key methods:** `setup()`, `train()`, `load_checkpoint()`, `register_callback()`, `stop()`, `cleanup()`
 
@@ -350,11 +350,11 @@ Until self-play arrives (#126), step 4 fails: generation 1's config sets `oppone
 
 | Reference | Description |
 |-----------|-------------|
-| [ppo_config.py:23](../../bot2/src/bot/config/ppo_config.py#L23) | `PPOCoreConfig` - Algorithm parameters |
-| [ppo_config.py:92](../../bot2/src/bot/config/ppo_config.py#L92) | `NetworkConfig` - `MlpPolicy` hidden sizes, activation, orthogonal init |
-| [ppo_config.py:117](../../bot2/src/bot/config/ppo_config.py#L117) | `TrainingConfig` - Device, advantage normalization, target KL |
-| [ppo_config.py:142](../../bot2/src/bot/config/ppo_config.py#L142) | `PPOConfig` - Complete config with YAML support |
-| [ppo_config.py:191](../../bot2/src/bot/config/ppo_config.py#L191) | `to_sb3_kwargs()` - SB3 `PPO` arguments, one per field |
+| [ppo_config.py:26](../../bot2/src/bot/config/ppo_config.py#L26) | `PPOCoreConfig` - Algorithm parameters |
+| [ppo_config.py:95](../../bot2/src/bot/config/ppo_config.py#L95) | `NetworkConfig` - `MlpPolicy` hidden sizes, activation, orthogonal init |
+| [ppo_config.py:120](../../bot2/src/bot/config/ppo_config.py#L120) | `TrainingConfig` - Device, advantage normalization, target KL |
+| [ppo_config.py:145](../../bot2/src/bot/config/ppo_config.py#L145) | `PPOConfig` - Complete config with YAML support |
+| [ppo_config.py:194](../../bot2/src/bot/config/ppo_config.py#L194) | `to_sb3_kwargs()` - SB3 `PPO` arguments, one per field |
 
 Every `PPOConfig` field maps to an argument of SB3's `PPO`; unknown keys are rejected, so a config in an older shape fails instead of being ignored. Total timesteps, the seed, logging and checkpoint intervals live on `OrchestratorConfig`.
 
@@ -454,12 +454,12 @@ Generations past 0 need model opponents, which arrive with self-play (#126).
 | Room size | 800×800 px | [constants.py](../../bot2/src/bot/models/constants.py) |
 | Ticks per step | 4 (80 ms of sim time) | [orchestrator_config.py](../../bot2/src/bot/training/orchestrator_config.py) |
 | Episode limit | `max_game_duration_sec` 60 s of sim time: 750 steps | [orchestrator_config.py:191](../../bot2/src/bot/training/orchestrator_config.py#L191) |
-| PPO steps/rollout (per env) | 2048 | [ppo_config.py:23](../../bot2/src/bot/config/ppo_config.py#L23) |
-| PPO epochs | 10 | [ppo_config.py:23](../../bot2/src/bot/config/ppo_config.py#L23) |
-| Learning rate | 3e-4 | [ppo_config.py:23](../../bot2/src/bot/config/ppo_config.py#L23) |
-| Discount (γ) | 0.99 | [ppo_config.py:23](../../bot2/src/bot/config/ppo_config.py#L23) |
-| GAE lambda | 0.95 | [ppo_config.py:23](../../bot2/src/bot/config/ppo_config.py#L23) |
-| Clip range (ε) | 0.2 | [ppo_config.py:23](../../bot2/src/bot/config/ppo_config.py#L23) |
+| PPO steps/rollout (per env) | 2048 | [ppo_config.py:26](../../bot2/src/bot/config/ppo_config.py#L26) |
+| PPO epochs | 10 | [ppo_config.py:26](../../bot2/src/bot/config/ppo_config.py#L26) |
+| Learning rate | 3e-4 | [ppo_config.py:26](../../bot2/src/bot/config/ppo_config.py#L26) |
+| Discount (γ) | 0.99 | [ppo_config.py:26](../../bot2/src/bot/config/ppo_config.py#L26) |
+| GAE lambda | 0.95 | [ppo_config.py:26](../../bot2/src/bot/config/ppo_config.py#L26) |
+| Clip range (ε) | 0.2 | [ppo_config.py:26](../../bot2/src/bot/config/ppo_config.py#L26) |
 | Num environments | 4 | [orchestrator_config.py](../../bot2/src/bot/training/orchestrator_config.py) |
 | Episode termination (training and evaluation) | One life: first death on either side | [termination.py](../../bot2/src/bot/gym/termination.py) |
 | Opponent stage | `stationary` | [orchestrator_config.py](../../bot2/src/bot/training/orchestrator_config.py) |

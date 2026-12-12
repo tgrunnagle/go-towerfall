@@ -715,8 +715,7 @@ class SteppedVecEnv(VecEnv):
         )
 
     def _reset_rooms(self, indices: list[int]) -> None:
-        """Reset the given rooms (and the opponent for them) for a new episode
-        with one step request."""
+        """Reset the given rooms, and the opponent for them, in one request."""
         entries: list[dict[str, Any]] = []
         for i in indices:
             room = self._rooms[i]

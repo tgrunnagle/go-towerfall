@@ -94,10 +94,13 @@ class _RuleBasedSeat:
         self.mouse_down = False
 
     def changed(self, actions: list[BotAction]) -> list[BotAction]:
-        """The actions that change a held control, as the live runner sends.
+        """The actions to send: changed controls, and the held direction.
 
-        The bot repeats its whole intent every decision; a repeated key
-        press would replay a key-down edge (a jump) on the server.
+        The bot repeats its whole intent every decision. A repeated jump
+        press would jump again, so only changes are sent, except that a held
+        left or right is pressed every step: the server sets horizontal
+        velocity on the press and zeroes it at a wall. The agent's control
+        mapping (`map_controls`) does the same.
         """
         changed: list[BotAction] = []
         for action in actions:
@@ -107,7 +110,9 @@ class _RuleBasedSeat:
                     changed.append(action)
             elif action[0] == "direction":
                 changed.append(action)
-            elif self.keys.get(action[0]) != action[1]:
+            elif self.keys.get(action[0]) != action[1] or (
+                action[1] and action[0] in ("a", "d")
+            ):
                 self.keys[action[0]] = bool(action[1])
                 changed.append(action)
         return changed
@@ -117,7 +122,7 @@ class RuleBasedOpponent:
     """`RuleBasedBot` as the opponent, one bot per env.
 
     Each step, each env's bot sees its room's state and decides at the
-    room's sim time; only the events that change a held control are sent.
+    room's sim time; only changed controls and the held direction are sent.
     An env's bot is reset (no shot charging, no cooldown, no held controls)
     when its episode ends.
     """
