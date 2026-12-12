@@ -308,6 +308,16 @@ class TestSuccessiveTrainingConfigGenerationConfig:
         assert gen_config.ppo_config.core.n_steps == 1024
         assert gen_config.ppo_config.core.learning_rate == 1e-4
 
+    def test_generation_config_preserves_opponent(self) -> None:
+        """The base config's opponent stage is not reset to stationary."""
+        config = SuccessiveTrainingConfig(
+            base_config=OrchestratorConfig(opponent="rule_based")
+        )
+        gen_config = config.create_generation_config(
+            generation=0, opponent_model_id=None
+        )
+        assert gen_config.opponent == "rule_based"
+
     def test_generation_config_preserves_game_config(self) -> None:
         """Test that game config is preserved in generation config."""
         game = TrainingGameConfig(room_name="Test", tick_multiplier=20.0)

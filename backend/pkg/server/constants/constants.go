@@ -68,6 +68,7 @@ const (
 	PlayerMassKg                = 50.0
 	PlayerStartingArrows        = 4
 	PlayerMaxArrows             = 4
+	SpawnOccupiedDistancePx     = 100.0 // a living player this close to a spawn location occupies it
 )
 
 // Bullet constants

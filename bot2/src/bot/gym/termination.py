@@ -26,11 +26,37 @@ Usage:
     )
 
     env = SteppedVecEnv(num_envs=8, http_url=url, termination_config=config)
+
+    # One life: the episode ends at the first death on either side
+    config = TerminationConfig.one_life(max_timesteps=750)
+
+A termination condition met on the step that also reaches max_timesteps
+wins over the truncation: the episode is terminated, not truncated.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
+
+Outcome = Literal["win", "loss", "draw"]
+"""How an episode ended for the agent."""
+
+
+def episode_outcome(kills: int, deaths: int) -> Outcome:
+    """The outcome of an ended episode, from the agent's kills and deaths in it.
+
+    In a one-life episode this is: a loss when the agent died (a step in
+    which both players die included), a win when its arrow killed the
+    opponent, and a draw otherwise (the step limit, or an opponent death
+    the agent did not cause). With several lives, the agent won when it
+    killed more often than it died.
+    """
+    if kills > deaths:
+        return "win"
+    if deaths > 0:
+        return "loss"
+    return "draw"
 
 
 @dataclass
@@ -71,6 +97,19 @@ class TerminationConfig:
 
     # Game-level signals
     use_game_over_signal: bool = True  # Honor game's own termination signal
+
+    @classmethod
+    def one_life(cls, max_timesteps: int | None) -> TerminationConfig:
+        """The one-life preset: terminate on the first agent or opponent death.
+
+        Args:
+            max_timesteps: Steps before the episode is truncated (a draw)
+        """
+        return cls(
+            max_timesteps=max_timesteps,
+            max_deaths=1,
+            max_opponent_deaths=1,
+        )
 
     def __post_init__(self) -> None:
         """Validate configuration values."""
@@ -158,47 +197,44 @@ class TerminationTracker:
     def check_termination(self, is_game_over: bool = False) -> tuple[bool, bool]:
         """Check if episode should terminate.
 
+        A termination condition wins over the time limit: an episode whose
+        last step both meets a condition and reaches max_timesteps is
+        terminated, not truncated.
+
         Returns:
             Tuple of (terminated, truncated):
             - terminated: True if episode ended naturally
             - truncated: True if episode was cut short (max timesteps)
         """
+        if self._termination_condition(is_game_over) is not None:
+            return True, False
+        max_timesteps = self.config.max_timesteps
+        if max_timesteps is not None and self._episode_timesteps >= max_timesteps:
+            return False, True
+        return False, False
+
+    def _termination_condition(self, is_game_over: bool) -> str | None:
+        """The first termination condition met, in priority order, if any."""
         config = self.config
-
-        # Check truncation (time limit) - this takes precedence
-        if config.max_timesteps is not None:
-            if self._episode_timesteps >= config.max_timesteps:
-                return False, True
-
-        # Check natural termination conditions
-        terminated = False
-
-        # Death threshold
-        if config.max_deaths is not None:
-            if self._episode_deaths >= config.max_deaths:
-                terminated = True
-
-        # Opponent death threshold
-        if config.max_opponent_deaths is not None:
-            if self._episode_opponent_deaths >= config.max_opponent_deaths:
-                terminated = True
-
-        # Kill target
-        if config.target_kills is not None:
-            if self._episode_kills >= config.target_kills:
-                terminated = True
-
-        # Score difference target
+        if config.max_deaths is not None and self._episode_deaths >= config.max_deaths:
+            return "max_deaths"
+        if (
+            config.max_opponent_deaths is not None
+            and self._episode_opponent_deaths >= config.max_opponent_deaths
+        ):
+            return "opponent_deaths"
+        if (
+            config.target_kills is not None
+            and self._episode_kills >= config.target_kills
+        ):
+            return "target_kills"
         if config.target_score_diff is not None:
             score_diff = self._episode_kills - self._episode_deaths
             if abs(score_diff) >= config.target_score_diff:
-                terminated = True
-
-        # Game-level signal
+                return "score_diff"
         if config.use_game_over_signal and is_game_over:
-            terminated = True
-
-        return terminated, False
+            return "game_over"
+        return None
 
     def get_termination_reason(self, terminated: bool, truncated: bool) -> str | None:
         """Get human-readable termination reason.
@@ -209,35 +245,14 @@ class TerminationTracker:
 
         Returns:
             String describing why episode ended, or None if still running.
+            A terminated episode no other condition explains ended on the
+            game's own signal ("game_over").
         """
+        if terminated:
+            return self._termination_condition(is_game_over=False) or "game_over"
         if truncated:
             return "max_timesteps"
-
-        if not terminated:
-            return None
-
-        config = self.config
-
-        # Check each condition in priority order
-        if config.max_deaths is not None:
-            if self._episode_deaths >= config.max_deaths:
-                return "max_deaths"
-
-        if config.max_opponent_deaths is not None:
-            if self._episode_opponent_deaths >= config.max_opponent_deaths:
-                return "opponent_deaths"
-
-        if config.target_kills is not None:
-            if self._episode_kills >= config.target_kills:
-                return "target_kills"
-
-        if config.target_score_diff is not None:
-            score_diff = self._episode_kills - self._episode_deaths
-            if abs(score_diff) >= config.target_score_diff:
-                return "score_diff"
-
-        # If we get here, it must be game_over signal
-        return "game_over"
+        return None
 
     @property
     def episode_timesteps(self) -> int:

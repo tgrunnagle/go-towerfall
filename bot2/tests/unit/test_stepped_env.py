@@ -44,6 +44,29 @@ def make_env(
     )
 
 
+class RecordingOpponent:
+    """Presses A in every room; records its calls and resets."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[int, list[str], list[int]]] = []
+        self.resets: list[list[int]] = []
+
+    def __call__(
+        self,
+        states: Sequence[GameState],
+        player_ids: Sequence[str],
+        sim_times_ms: Sequence[int],
+    ) -> list[list[BotAction]]:
+        self.calls.append((len(states), list(player_ids), list(sim_times_ms)))
+        batch: list[list[BotAction]] = []
+        for _ in states:
+            batch.append([("a", True)])
+        return batch
+
+    def reset(self, env_indices: Sequence[int]) -> None:
+        self.resets.append(list(env_indices))
+
+
 def idle_actions(num_envs: int = NUM_ENVS) -> np.ndarray:
     return np.zeros((num_envs, len(CONTROL_DIMS)), dtype=np.int64)
 
@@ -249,23 +272,16 @@ class TestSteppedVecEnv:
         env.close()
 
     def test_step_carries_agent_and_opponent_events(self) -> None:
-        received: list[tuple[int, list[str]]] = []
-
-        def opponent(
-            states: Sequence[GameState], player_ids: Sequence[str]
-        ) -> list[list[BotAction]]:
-            received.append((len(states), list(player_ids)))
-            batch: list[list[BotAction]] = []
-            for _ in states:
-                batch.append([("a", True)])
-            return batch
-
+        opponent = RecordingOpponent()
         server = FakeTrainingServer()
         env = make_env(server, num_envs=2, opponent=opponent, ticks_per_step=3)
         env.reset()
         actions = np.array([Controls(move=Move.RIGHT).to_action()] * 2, dtype=np.int64)
         env.step(actions)
-        assert received == [(2, ["opponent-0", "opponent-1"])]
+        assert opponent.calls == [
+            (2, ["opponent-0", "opponent-1"], [START_SIM_TIME_MS] * 2)
+        ]
+        assert opponent.resets == [[0, 1]]
         step = server.step_requests()[-1]
         assert step["ticksPerStep"] == 3
         room = step["rooms"][0]
@@ -318,12 +334,16 @@ class TestSteppedVecEnv:
         env.close()
 
     def test_rejects_opponent_batch_of_wrong_length(self) -> None:
-        def short_opponent(
-            states: Sequence[GameState], player_ids: Sequence[str]
-        ) -> list[list[BotAction]]:
-            return []
+        class ShortOpponent(RecordingOpponent):
+            def __call__(
+                self,
+                states: Sequence[GameState],
+                player_ids: Sequence[str],
+                sim_times_ms: Sequence[int],
+            ) -> list[list[BotAction]]:
+                return []
 
-        env = make_env(FakeTrainingServer(), num_envs=2, opponent=short_opponent)
+        env = make_env(FakeTrainingServer(), num_envs=2, opponent=ShortOpponent())
         env.reset()
         with pytest.raises(ValueError, match="Opponent returned 0 event lists"):
             env.step(idle_actions(2))
@@ -433,6 +453,20 @@ class TestSteppedVecEnvRewards:
         assert env.episode_stats(0)["episode_kills"] == 0
         env.close()
 
+    def test_several_kills_in_one_step_all_count_without_a_cap(self) -> None:
+        """Only termination thresholds cap the kills a step is credited with."""
+        server = FakeTrainingServer()
+        env = make_env(server, num_envs=1, reward_config=REWARDS)
+        env.reset()
+        server.kill_opponent(0)
+        server.kill_opponent(0)
+        _, rewards, _, _ = env.step(idle_actions(1))
+        assert rewards[0] == pytest.approx(
+            2 * REWARDS.kill_reward + REWARDS.timestep_penalty
+        )
+        assert env.episode_stats(0)["episode_kills"] == 2
+        env.close()
+
     def test_death_penalty(self) -> None:
         server = FakeTrainingServer()
         env = make_env(server, num_envs=1, reward_config=REWARDS)
@@ -494,6 +528,125 @@ class TestSteppedVecEnvRewards:
         )
         _, rewards, _, _ = env.step(idle_actions(1))
         assert rewards[0] == pytest.approx(REWARDS.timestep_penalty)
+        env.close()
+
+
+class TestOneLifeEpisode:
+    """One life is one episode, with an outcome (default rewards)."""
+
+    STEP_PENALTY = RewardConfig().timestep_penalty
+
+    def make_one_life_env(self, server: FakeTrainingServer) -> SteppedVecEnv:
+        return make_env(
+            server,
+            num_envs=2,
+            termination_config=TerminationConfig.one_life(max_timesteps=5),
+        )
+
+    def test_kill_ends_episode_as_win(self) -> None:
+        """AC1.1: the kill step terminates with outcome win, return 1 - 0.001/step."""
+        server = FakeTrainingServer()
+        env = self.make_one_life_env(server)
+        env.reset()
+        env.step(idle_actions(2))
+        env.step(idle_actions(2))
+        server.kill_opponent(0)
+        _, rewards, dones, infos = env.step(idle_actions(2))
+        assert dones.tolist() == [True, False]
+        assert infos[0]["TimeLimit.truncated"] is False
+        assert infos[0]["termination_reason"] == "opponent_deaths"
+        episode = infos[0]["episode"]
+        assert episode["outcome"] == "win"
+        assert episode["l"] == 3
+        assert episode["r"] == pytest.approx(1.0 + 3 * self.STEP_PENALTY)
+        assert rewards[0] == pytest.approx(1.0 + self.STEP_PENALTY)
+        env.close()
+
+    def test_death_ends_episode_as_loss(self) -> None:
+        """AC1.2: the agent's death terminates the episode on that step, a loss."""
+        server = FakeTrainingServer()
+        env = self.make_one_life_env(server)
+        env.reset()
+        server.kill_agent(1)
+        _, _, dones, infos = env.step(idle_actions(2))
+        assert dones.tolist() == [False, True]
+        assert infos[1]["TimeLimit.truncated"] is False
+        assert infos[1]["termination_reason"] == "max_deaths"
+        assert infos[1]["episode"]["outcome"] == "loss"
+        assert infos[1]["episode"]["l"] == 1
+        assert infos[1]["episode"]["r"] == pytest.approx(-1.0 + self.STEP_PENALTY)
+        env.close()
+
+    def test_step_limit_is_draw(self) -> None:
+        """AC1.3: reaching max_timesteps truncates, a draw, in SB3's convention."""
+        server = FakeTrainingServer()
+        env = self.make_one_life_env(server)
+        env.reset()
+        for _ in range(4):
+            _, _, dones, _ = env.step(idle_actions(2))
+            assert not dones.any()
+        _, _, dones, infos = env.step(idle_actions(2))
+        assert dones.tolist() == [True, True]
+        for info in infos:
+            assert info["TimeLimit.truncated"] is True
+            assert info["episode"]["outcome"] == "draw"
+            assert info["episode"]["l"] == 5
+            assert info["terminal_observation"].shape == env.observation_space.shape
+        env.close()
+
+    def test_mutual_kill_is_loss(self) -> None:
+        """AC1.4: a step in which both players die is a loss."""
+        server = FakeTrainingServer()
+        env = self.make_one_life_env(server)
+        env.reset()
+        server.kill_agent(0)
+        server.kill_opponent(0)
+        _, _, dones, infos = env.step(idle_actions(2))
+        assert dones.tolist() == [True, False]
+        assert infos[0]["TimeLimit.truncated"] is False
+        assert infos[0]["episode"]["kills"] == 1
+        assert infos[0]["episode"]["deaths"] == 1
+        assert infos[0]["episode"]["outcome"] == "loss"
+        env.close()
+
+    def test_kills_after_the_first_in_its_last_step_earn_nothing(self) -> None:
+        """A multi-tick step can kill the respawned opponent again; one kill counts.
+
+        The win's return stays 1 - 0.001 per step (AC1.1).
+        """
+        server = FakeTrainingServer()
+        env = self.make_one_life_env(server)
+        env.reset()
+        for _ in range(3):
+            server.kill_opponent(0)
+            server.kill_agent(1)
+        _, rewards, dones, infos = env.step(idle_actions(2))
+        assert dones.tolist() == [True, True]
+        assert infos[0]["episode"]["kills"] == 1
+        assert infos[0]["episode"]["outcome"] == "win"
+        assert rewards[0] == pytest.approx(1.0 + self.STEP_PENALTY)
+        assert infos[0]["episode"]["r"] == pytest.approx(1.0 + self.STEP_PENALTY)
+        assert infos[1]["episode"]["deaths"] == 1
+        assert rewards[1] == pytest.approx(-1.0 + self.STEP_PENALTY)
+        # The next episode starts from the server's stats: nothing carries over.
+        _, rewards, dones, _ = env.step(idle_actions(2))
+        assert rewards.tolist() == pytest.approx([self.STEP_PENALTY] * 2)
+        assert not dones.any()
+        env.close()
+
+    def test_kill_on_last_step_is_win(self) -> None:
+        """A kill on the step that reaches the limit terminates as a win."""
+        server = FakeTrainingServer()
+        env = self.make_one_life_env(server)
+        env.reset()
+        for _ in range(4):
+            env.step(idle_actions(2))
+        server.kill_opponent(1)
+        _, _, dones, infos = env.step(idle_actions(2))
+        assert dones.tolist() == [True, True]
+        assert infos[1]["TimeLimit.truncated"] is False
+        assert infos[1]["episode"]["outcome"] == "win"
+        assert infos[0]["episode"]["outcome"] == "draw"
         env.close()
 
 

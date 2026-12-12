@@ -19,7 +19,7 @@ ticks_per_step: 4                     # 20 ms ticks per step (4 = 80 ms of sim t
 game_config:
   room_name: "Training"               # Room name prefix
   map_type: "default"                 # Map type to use
-  max_game_duration_sec: 60           # Episode limit in sim time (750 steps at 4 ticks per step)
+  max_game_duration_sec: 60           # Episode limit in sim time (750 steps at 4 ticks per step); reaching it is a draw
   disable_respawn_timer: true         # Instant respawn for training
 
 # Stable-Baselines3 PPO hyperparameters (every field maps to a PPO argument;
@@ -57,14 +57,17 @@ checkpoint_dir: "./checkpoints"       # Where to save checkpoints
 registry_path: "./model_registry"     # Where to store trained models
 
 # Opponent settings
-opponent_model_id: null               # Must be null: model opponents arrive with self-play (#126); training runs against a stationary opponent
+# Episodes are one-life: each ends at the first death on either side (a win or
+# a loss; both dying at once is a loss) or as a draw at the episode limit.
+opponent: stationary                  # Stage trained and evaluated against: stationary or rule_based
+opponent_model_id: null               # Must be null: model opponents arrive with self-play (#126)
 
 # Logging
 log_interval: 2048                    # Steps between log outputs
 
 # Evaluation
 eval_interval: 100000                 # Steps between evaluation runs
-eval_episodes: 10                     # Episodes per evaluation
+eval_episodes: 100                    # One-life episodes per evaluation (win rate with a 95% Wilson interval)
 max_eval_episode_steps: 10000         # Max steps per eval episode
 
 # Reproducibility

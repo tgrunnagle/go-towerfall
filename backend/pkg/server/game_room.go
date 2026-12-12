@@ -8,10 +8,12 @@ import (
 	"go-ws-server/pkg/server/game_objects"
 	"go-ws-server/pkg/server/simclock"
 	"go-ws-server/pkg/util"
+	"slices"
 	"strings"
 
 	"log"
 	"maps"
+	"math"
 	"math/rand"
 	"sync"
 	"time"
@@ -317,7 +319,10 @@ func (r *GameRoom) AddPlayer(playerID string, player *ConnectedPlayer) bool {
 	if !player.IsSpectator {
 		// Use room's configured respawn time (which may be 0 for training mode instant respawn)
 		respawnTime := r.GetRespawnTimeSec()
-		gameObject := game_objects.NewPlayerGameObjectWithRespawnTime(player.ID, player.Name, player.Token, r.getRespawnLocation, r.Map.WrapPosition, respawnTime, r.clock)
+		getRespawnLocation := func() (float64, float64) {
+			return r.spawnLocation(r.livingPlayerPositions(player.ID))
+		}
+		gameObject := game_objects.NewPlayerGameObjectWithRespawnTime(player.ID, player.Name, player.Token, getRespawnLocation, r.Map.WrapPosition, respawnTime, r.clock)
 
 		// Add player's GameObject to the object manager if it exists
 		r.addObject(gameObject)
@@ -698,7 +703,10 @@ func (r *GameRoom) reset(seed *int64) {
 	}
 
 	// Reset all player states, in the order the players joined so that a seeded
-	// reset hands out the same spawn locations every time
+	// reset hands out the same spawn locations every time. Only the players this
+	// reset has placed occupy a location: where the others stood before it must
+	// not affect the draw.
+	var placed []game_maps.Coords
 	for _, playerID := range r.ObjectManager.GetPlayerIDs() {
 		player, exists := r.Players[playerID]
 		if !exists || player.IsSpectator {
@@ -717,7 +725,9 @@ func (r *GameRoom) reset(seed *int64) {
 		}
 
 		// Reset the player state
-		playerObj.Reset()
+		x, y := r.spawnLocation(placed)
+		playerObj.Reset(x, y)
+		placed = append(placed, game_maps.Coords{X: x, Y: y})
 	}
 
 	// Reset training kill count if in training mode
@@ -806,11 +816,50 @@ func (r *GameRoom) GetPlayerCount() int {
 	return count
 }
 
-// getRespawnLocation picks one of the map's respawn locations with the room's random source.
-func (r *GameRoom) getRespawnLocation() (float64, float64) {
+// spawnLocation picks one of the map's spawn locations with the room's random
+// source, uniformly among those no occupant is within SpawnOccupiedDistancePx of,
+// or among all of them when every one is occupied.
+func (r *GameRoom) spawnLocation(occupants []game_maps.Coords) (float64, float64) {
 	locations := r.Map.GetRespawnLocations()
-	location := locations[r.spawnRand.Intn(len(locations))]
+	free := make([]*game_maps.Coords, 0, len(locations))
+	for _, location := range locations {
+		occupied := slices.ContainsFunc(occupants, func(occupant game_maps.Coords) bool {
+			return math.Hypot(occupant.X-location.X, occupant.Y-location.Y) <= constants.SpawnOccupiedDistancePx
+		})
+		if !occupied {
+			free = append(free, location)
+		}
+	}
+	if len(free) == 0 {
+		free = locations
+	}
+	location := free[r.spawnRand.Intn(len(free))]
 	return location.X, location.Y
+}
+
+// livingPlayerPositions returns the current positions of the living players other
+// than exceptID. A join calls it with LockObject held and a respawn with the
+// player's respawnMutex held, so it must take neither.
+func (r *GameRoom) livingPlayerPositions(exceptID string) []game_maps.Coords {
+	var positions []game_maps.Coords
+	for _, id := range r.ObjectManager.GetPlayerIDs() {
+		if id == exceptID {
+			continue
+		}
+		obj, _ := r.ObjectManager.GetObject(id)
+		if obj == nil {
+			continue // Removed since the IDs were read
+		}
+		state := obj.GetState()
+		if state[constants.StateDead].(bool) {
+			continue
+		}
+		positions = append(positions, game_maps.Coords{
+			X: state[constants.StateX].(float64),
+			Y: state[constants.StateY].(float64),
+		})
+	}
+	return positions
 }
 
 // IsStepped reports whether the room is a stepped room, one that advances only
