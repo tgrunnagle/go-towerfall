@@ -7,6 +7,7 @@ import os
 import signal
 import subprocess
 import sys
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Any
@@ -25,8 +26,13 @@ from bot.cli.utils.output import (
     print_warning,
 )
 from bot.cli.utils.progress import TrainingProgressDisplay
-from bot.training.orchestrator import TrainingOrchestrator, is_sb3_checkpoint
+from bot.training.orchestrator import (
+    TrainingOrchestrator,
+    checkpoint_timesteps,
+    is_sb3_checkpoint,
+)
 from bot.training.orchestrator_config import OrchestratorConfig
+from bot.training.registry import ModelMetadata
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -150,15 +156,7 @@ def start(
         uv run python -m bot.cli train start --config config/training.yaml --opponent rule_based
     """
     # Load configuration
-    if config is not None:
-        try:
-            orch_config = OrchestratorConfig.from_yaml(config)
-            console.print(f"Loaded configuration from [cyan]{config}[/cyan]")
-        except Exception as e:
-            print_error(f"Failed to load config: {e}")
-            raise typer.Exit(1)
-    else:
-        orch_config = OrchestratorConfig()
+    orch_config = _load_config(config)
 
     # Apply CLI overrides by building a config dict and using from_dict
     config_dict = orch_config.to_dict()
@@ -251,6 +249,55 @@ def _print_training_failure(
         print_error(f"Training failed: {error}")
 
 
+def _progress_callback(
+    display: TrainingProgressDisplay | None, run: TrainingRun, tracker: RunTracker
+) -> Callable[[dict[str, Any]], None]:
+    """The callback that records training events on the run and shows them.
+
+    A background run has no display.
+    """
+
+    def on_event(event: dict[str, Any]) -> None:
+        event_type = event.get("type")
+        metrics = event.get("metrics", {})
+
+        if event_type == "progress":
+            timesteps = metrics.get("timesteps", 0)
+            if display is not None:
+                display.update_progress(timesteps, metrics)
+            run.update_progress(
+                timesteps=timesteps, generation=metrics.get("generation")
+            )
+            tracker.save_run(run)
+
+        elif event_type == "evaluation" and display is not None:
+            display.show_evaluation(metrics)
+
+        elif event_type == "checkpoint":
+            checkpoint_path = event.get("path")
+            if checkpoint_path:
+                run.update_progress(timesteps=run.timesteps, checkpoint=checkpoint_path)
+                tracker.save_run(run)
+
+    return on_event
+
+
+def _print_completion(metadata: ModelMetadata) -> None:
+    """Report a finished run's registered model and its final evaluation."""
+    console.print()
+    print_success(f"Training completed! Model: [cyan]{metadata.model_id}[/cyan]")
+    console.print(f"  Generation: {metadata.generation}")
+    console.print(f"  K/D Ratio: {metadata.training_metrics.kills_deaths_ratio:.2f}")
+    console.print(f"  Avg Reward: {metadata.training_metrics.average_reward:.2f}")
+    for evaluation in metadata.evaluations:
+        console.print(
+            f"  Win rate vs {evaluation.opponent}: {evaluation.win_rate:.3f} "
+            f"(95% CI {evaluation.win_rate_low:.3f} to "
+            f"{evaluation.win_rate_high:.3f}; {evaluation.wins} wins, "
+            f"{evaluation.losses} losses, {evaluation.draws} draws)"
+        )
+
+
 async def _run_training(
     config: OrchestratorConfig,
     run: TrainingRun,
@@ -263,7 +310,6 @@ async def _run_training(
     # Built before the try (its constructor does no I/O) so the signal handler
     # and the failure report below can reach it.
     orchestrator = TrainingOrchestrator(config)
-    display: TrainingProgressDisplay | None = None
 
     # Setup signal handler for graceful shutdown
     shutdown_requested = False
@@ -285,39 +331,8 @@ async def _run_training(
     try:
         display = TrainingProgressDisplay(config.total_timesteps, console)
 
-        # Callback to update progress display
-        def progress_callback(event: dict[str, Any]) -> None:
-            if display is None:
-                return
-
-            event_type = event.get("type")
-            metrics = event.get("metrics", {})
-
-            if event_type == "progress":
-                timesteps = metrics.get("timesteps", 0)
-                display.update_progress(timesteps, metrics)
-
-                # Update run tracking
-                run.update_progress(
-                    timesteps=timesteps,
-                    generation=metrics.get("generation"),
-                )
-                tracker.save_run(run)
-
-            elif event_type == "evaluation":
-                display.show_evaluation(metrics)
-
-            elif event_type == "checkpoint":
-                checkpoint_path = event.get("path")
-                if checkpoint_path:
-                    run.update_progress(
-                        timesteps=run.timesteps,
-                        checkpoint=checkpoint_path,
-                    )
-                    tracker.save_run(run)
-
         async with orchestrator:
-            orchestrator.register_callback(progress_callback)
+            orchestrator.register_callback(_progress_callback(display, run, tracker))
 
             with display:
                 metadata = await orchestrator.train()
@@ -326,20 +341,7 @@ async def _run_training(
         run.complete()
         tracker.save_run(run)
 
-        console.print()
-        print_success(f"Training completed! Model: [cyan]{metadata.model_id}[/cyan]")
-        console.print(f"  Generation: {metadata.generation}")
-        console.print(
-            f"  K/D Ratio: {metadata.training_metrics.kills_deaths_ratio:.2f}"
-        )
-        console.print(f"  Avg Reward: {metadata.training_metrics.average_reward:.2f}")
-        for evaluation in metadata.evaluations:
-            console.print(
-                f"  Win rate vs {evaluation.opponent}: {evaluation.win_rate:.3f} "
-                f"(95% CI {evaluation.win_rate_low:.3f} to "
-                f"{evaluation.win_rate_high:.3f}; {evaluation.wins} wins, "
-                f"{evaluation.losses} losses, {evaluation.draws} draws)"
-            )
+        _print_completion(metadata)
 
     except Exception as e:
         run.fail(str(e))
@@ -375,6 +377,38 @@ def _with_overrides(
     return OrchestratorConfig.from_dict(config_dict)
 
 
+def _refuse_nothing_to_train(checkpoint: Path, config: OrchestratorConfig) -> None:
+    """Exit when a checkpoint is already at the configuration's total steps.
+
+    Resuming it would register its unchanged weights as a newly trained model.
+    """
+    try:
+        steps = checkpoint_timesteps(checkpoint)
+    except Exception as e:
+        print_error(f"Failed to read checkpoint {checkpoint}: {e}")
+        raise typer.Exit(1)
+    if steps >= config.total_timesteps:
+        print_error(
+            f"Nothing to train: checkpoint {checkpoint} is at {steps:,} steps and "
+            f"the total is {config.total_timesteps:,}. Pass --timesteps with a "
+            "larger total (it counts the checkpoint's own steps)."
+        )
+        raise typer.Exit(1)
+
+
+def _load_config(path: Path | None) -> OrchestratorConfig:
+    """The configuration in a YAML file (the defaults for None), or exit."""
+    if path is None:
+        return OrchestratorConfig()
+    try:
+        config = OrchestratorConfig.from_yaml(path)
+    except Exception as e:
+        print_error(f"Failed to load config: {e}")
+        raise typer.Exit(1)
+    console.print(f"Loaded configuration from [cyan]{path}[/cyan]")
+    return config
+
+
 @app.command("resume")
 def resume(
     run_id: Annotated[
@@ -396,7 +430,8 @@ def resume(
         typer.Option(
             "--config",
             help="YAML configuration for a run resumed from --checkpoint "
-            "(default: the built-in defaults)",
+            "(default: the built-in defaults); ppo_config is ignored, except "
+            "its device: the checkpoint keeps its own hyperparameters",
             exists=True,
             dir_okay=False,
         ),
@@ -427,7 +462,12 @@ def resume(
     Either specify a run ID to resume from the last checkpoint,
     or specify a checkpoint file directly. The options after them change the
     configuration the training continues with; the checkpoint's step count
-    is kept, so --timesteps counts the steps already trained.
+    is kept, so --timesteps counts the steps already trained. The checkpoint's
+    PPO hyperparameters are kept too.
+
+    A checkpoint already at the total has nothing left to train and is
+    refused, except on a plain --run-id resume, which evaluates and registers
+    a run whose final evaluation failed.
 
     Examples:
         uv run python -m bot.cli train resume --run-id abc123
@@ -473,6 +513,11 @@ def resume(
         except ValueError as e:
             print_error(f"Invalid configuration: {e}")
             raise typer.Exit(1)
+        if not checkpoint_path.exists():
+            print_error(f"Checkpoint not found: {checkpoint_path}")
+            raise typer.Exit(1)
+        if opponent is not None or total_timesteps is not None:
+            _refuse_nothing_to_train(checkpoint_path, config)
         # The run record keeps what it now trains with, so status reports and
         # a later resume of this run follow the overrides.
         run.config_snapshot = config.to_dict()
@@ -484,16 +529,13 @@ def resume(
         if not is_sb3_checkpoint(checkpoint_path):
             print_error(_predates_sb3(f"Checkpoint {checkpoint_path}"))
             raise typer.Exit(1)
+        config = _load_config(config_file)
         try:
-            config = (
-                OrchestratorConfig.from_yaml(config_file)
-                if config_file is not None
-                else OrchestratorConfig()
-            )
             config = _with_overrides(config, opponent, total_timesteps, server_url)
         except ValueError as e:
             print_error(f"Invalid configuration: {e}")
             raise typer.Exit(1)
+        _refuse_nothing_to_train(checkpoint_path, config)
         run = tracker.create_run(
             config_path=str(config_file) if config_file else None,
             config_snapshot=config.to_dict(),
@@ -501,13 +543,11 @@ def resume(
             registry_path=config.registry_path,
             total_timesteps=config.total_timesteps,
         )
+        # Until it writes a checkpoint of its own, the run resumes from this one.
+        run.last_checkpoint = str(checkpoint_path)
 
     else:
         print_error("Must specify either --run-id or --checkpoint")
-        raise typer.Exit(1)
-
-    if not checkpoint_path.exists():
-        print_error(f"Checkpoint not found: {checkpoint_path}")
         raise typer.Exit(1)
 
     console.print(f"[bold]Resuming from:[/bold] {checkpoint_path}")
@@ -535,19 +575,14 @@ async def _resume_training(
     try:
         display = TrainingProgressDisplay(config.total_timesteps, console)
 
-        def progress_callback(event: dict[str, Any]) -> None:
-            event_type = event.get("type")
-            metrics = event.get("metrics", {})
-
-            if event_type == "progress":
-                timesteps = metrics.get("timesteps", 0)
-                display.update_progress(timesteps, metrics)
-                run.update_progress(timesteps=timesteps)
-                tracker.save_run(run)
-
         async with orchestrator:
-            orchestrator.register_callback(progress_callback)
-            orchestrator.load_checkpoint(str(checkpoint_path))
+            orchestrator.register_callback(_progress_callback(display, run, tracker))
+            replaced = orchestrator.load_checkpoint(str(checkpoint_path))
+            if run.config_path and replaced:
+                print_warning(
+                    "Keeping the checkpoint's PPO hyperparameters, which differ "
+                    f"from the configuration's: {'; '.join(replaced)}"
+                )
 
             console.print(
                 f"[green]Resumed at timestep {orchestrator.total_timesteps:,}[/green]"
@@ -560,8 +595,7 @@ async def _resume_training(
         run.complete()
         tracker.save_run(run)
 
-        console.print()
-        print_success(f"Training completed! Model: [cyan]{metadata.model_id}[/cyan]")
+        _print_completion(metadata)
 
     except Exception as e:
         run.fail(str(e))
@@ -906,30 +940,8 @@ async def _run_training_background(
         original_sigterm = signal.signal(signal.SIGTERM, handle_signal)
 
     try:
-
-        def progress_callback(event: dict[str, Any]) -> None:
-            event_type = event.get("type")
-            metrics = event.get("metrics", {})
-
-            if event_type == "progress":
-                timesteps = metrics.get("timesteps", 0)
-                run.update_progress(
-                    timesteps=timesteps,
-                    generation=metrics.get("generation"),
-                )
-                tracker.save_run(run)
-
-            elif event_type == "checkpoint":
-                checkpoint_path = event.get("path")
-                if checkpoint_path:
-                    run.update_progress(
-                        timesteps=run.timesteps,
-                        checkpoint=checkpoint_path,
-                    )
-                    tracker.save_run(run)
-
         async with orchestrator:
-            orchestrator.register_callback(progress_callback)
+            orchestrator.register_callback(_progress_callback(None, run, tracker))
             await orchestrator.train()
 
         # Training completed successfully

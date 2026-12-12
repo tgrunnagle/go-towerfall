@@ -65,6 +65,11 @@ uv run python -m bot.cli train resume --checkpoint checkpoints/checkpoint_<steps
 uv run python -m bot.cli model evaluate <model-id> --opponent rule_based --episodes 200
 ```
 
+A resumed run keeps the checkpoint's PPO hyperparameters. Changing `ppo_config` in
+the `--config` file has no effect, except for `device`, and the CLI warns when the
+values differ. Resuming a checkpoint that is already at the total number of steps is
+refused; pass a larger `--timesteps`.
+
 Then start training using the CLI:
 
 ```bash

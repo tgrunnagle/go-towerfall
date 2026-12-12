@@ -9,7 +9,10 @@ import pytest
 from typer.testing import CliRunner
 
 from bot.cli.main import app
+from bot.cli.run_tracker import RunTracker, TrainingRun
+from bot.config import PPOConfig, TrainingConfig
 from bot.training.orchestrator_config import OrchestratorConfig
+from bot.training.registry import ModelRegistry
 
 runner = CliRunner()
 
@@ -908,3 +911,213 @@ class TestTrainStartReport:
             "Win rate vs rule_based: 0.600 (95% CI 0.502 to 0.691; 60 wins, "
             "30 losses, 10 draws)" in output
         )
+
+
+class TestTrainResumeRun:
+    """What `train resume` trains, records and reports."""
+
+    @pytest.fixture(autouse=True)
+    def _runs_dir(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", str(tmp_path))
+
+    @staticmethod
+    def _checkpoint(tmp_path: Path, steps: int) -> Path:
+        from stable_baselines3 import PPO
+        from stable_baselines3.common.vec_env import DummyVecEnv
+
+        from tests.unit.fake_game_env import FakeGameEnv
+
+        model = PPO(
+            "MlpPolicy",
+            DummyVecEnv([FakeGameEnv]),
+            n_steps=64,
+            batch_size=64,
+            n_epochs=1,
+            learning_rate=1e-4,
+            device="cpu",
+        )
+        model.num_timesteps = steps
+        path = tmp_path / f"checkpoint_{steps}.zip"
+        model.save(path)
+        return path
+
+    @staticmethod
+    def _runs(tmp_path: Path) -> list[TrainingRun]:
+        return RunTracker(str(tmp_path)).list_runs()
+
+    def _failed_run(self, tmp_path: Path, steps: int) -> TrainingRun:
+        tracker = RunTracker(str(tmp_path))
+        run = tracker.create_run(
+            config_snapshot=OrchestratorConfig().to_dict(), total_timesteps=1_000_000
+        )
+        run.start()
+        run.update_progress(
+            timesteps=steps, checkpoint=str(self._checkpoint(tmp_path, steps))
+        )
+        run.fail("evaluation failed")
+        tracker.save_run(run)
+        return run
+
+    @staticmethod
+    def _stub_resume(monkeypatch: pytest.MonkeyPatch) -> list[OrchestratorConfig]:
+        resumed: list[OrchestratorConfig] = []
+
+        async def fake_resume(config: OrchestratorConfig, *args: object) -> None:
+            resumed.append(config)
+
+        monkeypatch.setattr("bot.cli.commands.train._resume_training", fake_resume)
+        return resumed
+
+    def test_checkpoint_past_the_total_is_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Its unchanged weights are not registered as a newly trained model."""
+        resumed = self._stub_resume(monkeypatch)
+        checkpoint = self._checkpoint(tmp_path, 2_000_000)
+
+        result = runner.invoke(
+            app,
+            [
+                "train",
+                "resume",
+                "--checkpoint",
+                str(checkpoint),
+                "--opponent",
+                "rule_based",
+            ],
+        )
+
+        assert result.exit_code == 1
+        output = " ".join(strip_ansi(result.output).split())
+        assert "2,000,000 steps" in output
+        assert "the total is 1,000,000" in output
+        assert "--timesteps" in output
+        assert resumed == []
+        assert self._runs(tmp_path) == []
+
+    @pytest.mark.parametrize(
+        "options", [["--opponent", "rule_based"], ["--timesteps", "1000000"]]
+    )
+    def test_run_at_the_total_is_refused_with_overrides(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, options: list[str]
+    ) -> None:
+        resumed = self._stub_resume(monkeypatch)
+        run = self._failed_run(tmp_path, 1_000_000)
+
+        result = runner.invoke(
+            app, ["train", "resume", "--run-id", run.run_id, *options]
+        )
+
+        assert result.exit_code == 1
+        assert "Nothing to train" in strip_ansi(result.output)
+        assert resumed == []
+        # The refused overrides are not left for a later plain resume.
+        [saved] = self._runs(tmp_path)
+        assert saved.config_snapshot["opponent"] == "stationary"
+
+    def test_finished_run_resumes_to_register(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A run whose final evaluation failed is resumed without training."""
+        resumed = self._stub_resume(monkeypatch)
+        run = self._failed_run(tmp_path, 1_000_000)
+        result = runner.invoke(app, ["train", "resume", "--run-id", run.run_id])
+        assert result.exit_code == 0, result.output
+        assert len(resumed) == 1
+
+    def test_new_run_starts_from_the_given_checkpoint(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Interrupted before its first checkpoint, the run can still resume."""
+        checkpoint = self._checkpoint(tmp_path, 64)
+
+        async def interrupted(*args: object) -> None:
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr("bot.cli.commands.train._resume_training", interrupted)
+        runner.invoke(app, ["train", "resume", "--checkpoint", str(checkpoint)])
+        [run] = self._runs(tmp_path)
+        assert run.last_checkpoint == str(checkpoint)
+
+    def test_resume_keeps_hyperparameters_and_records_progress(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The checkpoint's hyperparameters train and are registered; the run
+        records its new checkpoint; the evaluation is printed."""
+        from functools import partial
+
+        from stable_baselines3.common.vec_env import DummyVecEnv, VecEnv
+
+        from bot.training.orchestrator import EnvSpec, TrainingOrchestrator
+        from tests.unit.fake_game_env import FakeGameEnv
+
+        def env_factory(config: OrchestratorConfig, spec: EnvSpec) -> VecEnv:
+            return DummyVecEnv([FakeGameEnv for _ in range(spec.num_envs)])
+
+        monkeypatch.setattr(
+            "bot.cli.commands.train.TrainingOrchestrator",
+            partial(TrainingOrchestrator, env_factory=env_factory),
+        )
+        config_file = tmp_path / "training.yaml"
+        OrchestratorConfig(
+            num_envs=2,
+            total_timesteps=64 + 256,
+            checkpoint_interval=128,
+            checkpoint_dir=str(tmp_path / "ck"),
+            registry_path=str(tmp_path / "reg"),
+            eval_episodes=2,
+            ppo_config=PPOConfig(training=TrainingConfig(device="cpu")),
+        ).to_yaml(config_file)
+
+        result = runner.invoke(
+            app,
+            [
+                "train",
+                "resume",
+                "--checkpoint",
+                str(self._checkpoint(tmp_path, 64)),
+                "--config",
+                str(config_file),
+            ],
+        )
+
+        assert result.exit_code == 0, result.output
+        output = " ".join(strip_ansi(result.output).split())
+        assert "Keeping the checkpoint's PPO hyperparameters" in output
+        assert "core.learning_rate: 0.0001 (configured: 0.0003)" in output
+        assert "clip_range" not in output  # equal values are not listed
+        assert "Win rate vs stationary: 1.000" in output
+
+        [metadata] = ModelRegistry(tmp_path / "reg").list_models()
+        assert metadata.hyperparameters["core"]["learning_rate"] == 1e-4
+        assert metadata.hyperparameters["core"]["n_steps"] == 64
+        assert metadata.hyperparameters["network"] == {
+            "hidden_sizes": [64, 64],
+            "activation": "tanh",
+            "ortho_init": True,
+        }
+
+        [run] = self._runs(tmp_path)
+        assert run.state == "completed"
+        assert run.last_checkpoint == str(tmp_path / "ck" / "checkpoint_320.zip")
+
+    @pytest.mark.parametrize("text", ["num_env: 4\n", "", "num_envs: [1\n"])
+    def test_bad_config_file_is_reported(self, tmp_path: Path, text: str) -> None:
+        """An unknown key, an empty file and invalid YAML, as `train start`."""
+        config_file = tmp_path / "bad.yaml"
+        config_file.write_text(text)
+        result = runner.invoke(
+            app,
+            [
+                "train",
+                "resume",
+                "--checkpoint",
+                str(self._checkpoint(tmp_path, 64)),
+                "--config",
+                str(config_file),
+            ],
+        )
+        assert result.exit_code == 1
+        assert isinstance(result.exception, SystemExit)
+        assert "Failed to load config" in strip_ansi(result.output)

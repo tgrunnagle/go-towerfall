@@ -21,8 +21,10 @@ from typing import TYPE_CHECKING, Any, Literal
 import numpy as np
 from stable_baselines3 import PPO
 from stable_baselines3.common.callbacks import BaseCallback
+from stable_baselines3.common.save_util import load_from_zip_file
 from stable_baselines3.common.vec_env import VecEnv
 
+from bot.config.ppo_config import model_hyperparameters
 from bot.gym.opponents import make_opponent
 from bot.gym.stepped_env import SteppedVecEnv
 from bot.gym.termination import TerminationConfig
@@ -104,6 +106,14 @@ def is_sb3_checkpoint(path: str | Path) -> bool:
         return False
     with zipfile.ZipFile(path) as archive:
         return SB3_ARCHIVE_ENTRIES.issubset(archive.namelist())
+
+
+def checkpoint_timesteps(path: str | Path) -> int:
+    """Environment steps an SB3 checkpoint's model has been trained on."""
+    data, _, _ = load_from_zip_file(path, device="cpu")
+    if data is None:
+        raise ValueError(f"Checkpoint {path} holds no model data")
+    return int(data["num_timesteps"])
 
 
 class _TrainingCallback(BaseCallback):
@@ -279,15 +289,19 @@ class TrainingOrchestrator:
         logger.info("Training on device: %s", self.model.device)
         logger.info("Current generation: %d", self.current_generation)
 
-    def load_checkpoint(self, checkpoint_path: str) -> None:
+    def load_checkpoint(self, checkpoint_path: str) -> list[str]:
         """Load a training checkpoint to resume training.
 
         The checkpoint's model, hyperparameters and step count replace the
         ones built in `setup`; `train` then continues to the configured
-        total timesteps.
+        total timesteps. Only the device comes from the configuration.
 
         Args:
             checkpoint_path: Path to an SB3 checkpoint archive
+
+        Returns:
+            The `ppo_config` fields the checkpoint's values replaced, each as
+            "section.field: checkpoint value (configured value)"
 
         Raises:
             RuntimeError: If setup() was not called first
@@ -313,6 +327,19 @@ class TrainingOrchestrator:
             checkpoint_path,
             self.total_timesteps,
         )
+        configured = self.config.ppo_config.model_dump()
+        return [
+            f"{section}.{name}: {value} (configured: {configured[section][name]})"
+            for section, fields in self._hyperparameters().items()
+            for name, value in fields.items()
+            if value != configured[section][name]
+        ]
+
+    def _hyperparameters(self) -> dict[str, Any]:
+        """The hyperparameters the model trains with, in `ppo_config`'s shape."""
+        if self.model is None:
+            raise RuntimeError("Must call setup() first")
+        return model_hyperparameters(self.model, self.config.ppo_config.training.device)
 
     async def train(self) -> ModelMetadata:
         """Train until the configured total timesteps, then register the model.
@@ -671,7 +698,7 @@ class TrainingOrchestrator:
             generation=self.current_generation,
             opponent_model_id=None,
             training_metrics=training_metrics,
-            hyperparameters=self.config.ppo_config.model_dump(),
+            hyperparameters=self._hyperparameters(),
             training_duration_seconds=training_duration,
             evaluations=evaluations,
         )
