@@ -411,10 +411,7 @@ class TestSteppedRoomRespawn:
                 f"victim still dead {2 * respawn_ticks} ticks after death; "
                 f"respawn time is {respawn_ticks} ticks"
             )
-            # One tick of slack: if the hit registers on the release step's own
-            # tick, the step after it has already used one tick of the respawn
-            # time.
-            assert ticks_until_respawn >= respawn_ticks - 1, (
+            assert ticks_until_respawn >= respawn_ticks, (
                 f"victim respawned after {ticks_until_respawn} ticks, "
                 f"before the respawn time of {respawn_ticks} ticks"
             )
