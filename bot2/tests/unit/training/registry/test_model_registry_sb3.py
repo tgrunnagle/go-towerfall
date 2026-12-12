@@ -128,6 +128,10 @@ class TestModelRegistrySb3:
             assert [m.model_id for m in listed] == ["ppo_gen_000", "ppo_gen_001"]
             assert all(m.format == ModelFormat.NATIVE for m in listed)
             assert all(m.architecture.action_dims is None for m in listed)
+            # Metadata written before the evaluations list loads with none.
+            assert '"evaluations"' not in index_text
+            assert all(m.evaluations == [] for m in listed)
+            assert registry.get_metadata("ppo_gen_000").evaluations == []
 
     def test_sb3_loader_refuses_native(
         self, registry: ModelRegistry, metrics: TrainingMetrics

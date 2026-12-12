@@ -6,8 +6,13 @@ import numpy as np
 import pytest
 from stable_baselines3.common.vec_env import DummyVecEnv
 
-from bot.training.policy_rollout import PolicyEvaluation, run_policy_episodes
+from bot.training.policy_rollout import (
+    PolicyEvaluation,
+    run_policy_episodes,
+    wilson_interval,
+)
 from tests.unit.fake_game_env import EPISODE_LENGTH, FakeGameEnv
+from tests.unit.scripted_episode_env import ScriptedEpisode, ScriptedEpisodeEnv
 
 
 class RecordingPolicy:
@@ -106,3 +111,57 @@ class TestPolicyEvaluation:
         ).summary()
         assert summary["kd_ratio"] == 1.5
         assert summary["total_deaths"] == 2
+
+
+class TestEvaluation:
+    """Evaluation reports a measured win rate with its Wilson interval."""
+
+    def test_win_rate_and_wilson_interval(self) -> None:
+        """AC4.1: 60 wins, 30 losses, 10 draws: 0.60, interval (0.50, 0.69)."""
+        script = (
+            [ScriptedEpisode(3, "win")] * 60
+            + [ScriptedEpisode(2, "loss")] * 30
+            + [ScriptedEpisode(4, "draw")] * 10
+        )
+        env = DummyVecEnv([lambda: ScriptedEpisodeEnv(script)])
+        result = run_policy_episodes(RecordingPolicy(), env, episodes=100)
+        summary = result.summary()
+
+        assert (result.wins, result.losses, result.draws) == (60, 30, 10)
+        assert summary["episodes"] == 100
+        assert round(summary["win_rate"], 2) == 0.60
+        assert round(summary["win_rate_low"], 2) == 0.50
+        assert round(summary["win_rate_high"], 2) == 0.69
+        assert result.decisive_win_rate == pytest.approx(60 / 90)
+
+    def test_episodes_are_shared_evenly_between_envs(self) -> None:
+        """Short episodes ending first do not crowd out long ones.
+
+        Env 0 only loses (2 steps), env 1 only draws (20 steps); counting
+        whichever ended first would report nine losses and one draw.
+        """
+        env = DummyVecEnv(
+            [
+                lambda: ScriptedEpisodeEnv([ScriptedEpisode(2, "loss")]),
+                lambda: ScriptedEpisodeEnv([ScriptedEpisode(20, "draw")]),
+            ]
+        )
+        result = run_policy_episodes(RecordingPolicy(), env, episodes=10)
+        assert (result.losses, result.draws) == (5, 5)
+
+    @pytest.mark.parametrize(
+        ("wins", "episodes", "low", "high"),
+        [(10, 10, 0.7225, 1.0), (0, 10, 0.0, 0.2775), (172, 200, 0.8051, 0.9013)],
+    )
+    def test_wilson_interval(
+        self, wins: int, episodes: int, low: float, high: float
+    ) -> None:
+        assert wilson_interval(wins, episodes) == pytest.approx((low, high), abs=1e-4)
+
+    def test_wilson_interval_without_episodes_is_uninformative(self) -> None:
+        assert wilson_interval(0, 0) == (0.0, 1.0)
+        assert PolicyEvaluation().decisive_win_rate is None
+
+    def test_wilson_interval_rejects_impossible_counts(self) -> None:
+        with pytest.raises(ValueError):
+            wilson_interval(3, 2)

@@ -81,6 +81,17 @@ class TrainingProgressDisplay:
                     "Avg Reward",
                     f"{self._latest_metrics.get('avg_episode_reward', 0):.2f}",
                 )
+            if self._latest_metrics.get("win_rate") is not None:
+                metrics_table.add_row(
+                    "Win Rate (last 100)", f"{self._latest_metrics['win_rate']:.1%}"
+                )
+            if "eval_win_rate" in self._latest_metrics:
+                metrics_table.add_row(
+                    "Eval Win Rate",
+                    f"{self._latest_metrics['eval_win_rate']:.1%} "
+                    f"({self._latest_metrics['eval_win_rate_low']:.1%} to "
+                    f"{self._latest_metrics['eval_win_rate_high']:.1%})",
+                )
             if "eval_kd_ratio" in self._latest_metrics:
                 metrics_table.add_row(
                     "Eval K/D", f"{self._latest_metrics.get('eval_kd_ratio', 0):.2f}"

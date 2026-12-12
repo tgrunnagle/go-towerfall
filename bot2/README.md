@@ -39,8 +39,31 @@ export TOWERFALL_SERVER_URL=http://localhost:<port>   # read by the integration 
 
 Each environment step advances every room by `ticks_per_step` 20 ms ticks
 (default 4, so 80 ms of sim time per decision); set it in the training config
-(`ticks_per_step` in `config/training.yaml`). Training runs against a stationary
-opponent; `opponent_model_id` must stay unset until self-play arrives.
+(`ticks_per_step` in `config/training.yaml`).
+
+Episodes are **one-life**: each ends at the first death on either side, with an
+outcome: a **win** when the agent's arrow kills the opponent, a **loss** when the
+agent dies (both dying on one step is a loss), and a **draw** at the episode limit
+(`game_config.max_game_duration_sec`, 60 s of sim time). Training logs each
+episode and a rolling win rate over the last 100 episodes; each evaluation plays
+`eval_episodes` (default 100) episodes and reports the win rate with a 95% Wilson
+interval, which the registered model's metadata keeps.
+
+The opponent is a **stage**, set with `opponent` in the config or `--opponent`:
+
+- `stationary` (default): stands where it spawns. Learn this stage first.
+- `rule_based`: the rule-based bot, which walks toward the agent and shoots.
+
+`opponent_model_id` must stay unset until self-play arrives. To train the two
+stages in turn, train against `stationary`, then continue from its final
+checkpoint against `rule_based` (`--timesteps` counts the steps already trained):
+
+```bash
+uv run python -m bot.cli train start --config config/training.yaml
+uv run python -m bot.cli train resume --checkpoint checkpoints/checkpoint_<steps>.zip \
+    --config config/training.yaml --opponent rule_based --timesteps 12000000
+uv run python -m bot.cli model evaluate <model-id> --opponent rule_based --episodes 200
+```
 
 Then start training using the CLI:
 
@@ -100,6 +123,7 @@ task bot2:typecheck   # Type checking with ty
 uv run python -m bot.cli train start --config config/training.yaml  # Start training
 uv run python -m bot.cli train resume --run-id <id>                 # Resume from its last checkpoint
 uv run python -m bot.cli train resume --checkpoint <file>.zip       # Resume from an SB3 checkpoint
+uv run python -m bot.cli train start --config config/training.yaml --opponent rule_based  # Train against the rule-based stage
 uv run python -m bot.cli train status                               # Check status
 uv run python -m bot.cli train stop --run-id <id>                   # Stop gracefully
 uv run python -m bot.cli train list                                 # List all runs
@@ -111,7 +135,9 @@ uv run python -m bot.cli train list                                 # List all r
 uv run python -m bot.cli model list                     # List all models
 uv run python -m bot.cli model show <model-id>          # Show model details
 uv run python -m bot.cli model compare <id1> <id2>      # Compare models
-uv run python -m bot.cli model evaluate <id>            # Play episodes vs the stationary opponent
+uv run python -m bot.cli model evaluate <id>            # Win rate (95% CI) over 100 one-life episodes vs stationary
+uv run python -m bot.cli model evaluate <id> --opponent rule_based --episodes 200  # vs the rule-based stage
+uv run python -m bot.cli model evaluate checkpoints/checkpoint_2000000.zip --episodes 200  # Evaluate a checkpoint
 uv run python -m bot.cli model export <id> --output model.zip  # Export model
 ```
 

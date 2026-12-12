@@ -20,6 +20,7 @@ the integration tests against the real server.
 
 import json
 import math
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -139,8 +140,8 @@ class FakeTrainingServer:
         self.setup_error: str | None = None
         self.agent_state: dict[str, Any] = {}
         self.malform_next_step: str | None = None
-        self._pending_agent_deaths: set[int] = set()
-        self._pending_opponent_deaths: set[int] = set()
+        self._pending_agent_deaths: Counter[int] = Counter()
+        self._pending_opponent_deaths: Counter[int] = Counter()
         self._rng = np.random.default_rng(seed)
         self.transport = httpx.MockTransport(self._handle)
 
@@ -149,12 +150,19 @@ class FakeTrainingServer:
     # ------------------------------------------------------------------
 
     def kill_agent(self, room_index: int) -> None:
-        """Count one more death for the room's agent on its next step."""
-        self._pending_agent_deaths.add(room_index)
+        """Count one more death for the room's agent on its next step.
+
+        Calls add up: a step can count several deaths, as a multi-tick step
+        with instant respawn can.
+        """
+        self._pending_agent_deaths[room_index] += 1
 
     def kill_opponent(self, room_index: int) -> None:
-        """Count one more agent kill (an opponent death) on the room's next step."""
-        self._pending_opponent_deaths.add(room_index)
+        """Count one more agent kill (an opponent death) on the room's next step.
+
+        Calls add up, like kill_agent.
+        """
+        self._pending_opponent_deaths[room_index] += 1
 
     def step_requests(self) -> list[dict[str, Any]]:
         """Bodies of the training step requests received, in order."""
@@ -281,14 +289,12 @@ class FakeTrainingServer:
                 continue
             room.received_actions.append(entry.get("actions", {}))
             room.sim_time_ms += ticks * TICK_MS + self.sim_time_skew_ms.pop(index, 0)
-            if index in self._pending_agent_deaths:
-                self._pending_agent_deaths.discard(index)
-                room.deaths[room.agent_id] += 1
-                room.kills[room.opponent_id] += 1
-            if index in self._pending_opponent_deaths:
-                self._pending_opponent_deaths.discard(index)
-                room.deaths[room.opponent_id] += 1
-                room.kills[room.agent_id] += 1
+            agent_deaths = self._pending_agent_deaths.pop(index, 0)
+            room.deaths[room.agent_id] += agent_deaths
+            room.kills[room.opponent_id] += agent_deaths
+            opponent_deaths = self._pending_opponent_deaths.pop(index, 0)
+            room.deaths[room.opponent_id] += opponent_deaths
+            room.kills[room.agent_id] += opponent_deaths
             results.append(self._result(room, include_blocks=False))
         return self._respond(results)
 

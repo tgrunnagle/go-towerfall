@@ -15,6 +15,7 @@ from bot.training.registry.model_metadata import (
     ModelFormat,
     ModelMetadata,
     NetworkArchitecture,
+    OpponentEvaluation,
     TrainingMetrics,
 )
 from bot.training.registry.storage_backend import StorageBackend
@@ -153,6 +154,7 @@ class ModelRegistry:
         hyperparameters: dict,
         training_duration_seconds: float,
         notes: str | None = None,
+        evaluations: list[OpponentEvaluation] | None = None,
     ) -> str:
         """Register a Stable-Baselines3 PPO model in the registry.
 
@@ -169,6 +171,7 @@ class ModelRegistry:
             hyperparameters: Hyperparameters used during training
             training_duration_seconds: Total training time in seconds
             notes: Optional human-readable notes
+            evaluations: Measured win rates against opponents
 
         Returns:
             The assigned model_id
@@ -207,6 +210,7 @@ class ModelRegistry:
             ),
             notes=notes,
             format=ModelFormat.SB3,
+            evaluations=evaluations or [],
         )
 
         # Metadata is validated above, before anything is written. If writing

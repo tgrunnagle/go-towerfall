@@ -168,8 +168,71 @@ class TestModelEvaluate:
         assert _row(table, "Episodes").split()[-2] == "3"
         assert _row(table, "│ Kills").split()[-2] == "0"
         assert _row(table, "│ Deaths").split()[-2] == "0"
-        # Three 5-step episodes: one reset, 15 steps, then one reset per episode end.
-        assert len(server.step_requests()) == 1 + 15 + 3
+        assert _row(table, "│ Draws").split()[-2] == "3"
+        assert _row(table, "│ Wins").split()[-2] == "0"
+        assert _row(table, "Win Rate 95% CI").split()[-4:-1] == ["0.000", "to", "0.561"]
+        # Three 5-step episodes, one per room: one reset, five steps, one reset.
+        assert len(server.step_requests()) == 1 + 5 + 1
+
+    def test_evaluate_checkpoint_file(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A checkpoint path is evaluated directly, with its step count shown."""
+        model = PPO("MlpPolicy", DummyVecEnv([FakeGameEnv]), device="cpu")
+        model.num_timesteps = 2_000_000
+        checkpoint = tmp_path / "checkpoint_2000000.zip"
+        model.save(checkpoint)
+        server = FakeTrainingServer()
+        real_env = model_cli.SteppedVecEnv
+
+        def env_on_fake_server(*args: object, **kwargs: object) -> object:
+            return real_env(*args, transport=server.transport, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(model_cli, "SteppedVecEnv", env_on_fake_server)
+
+        result = runner.invoke(
+            app,
+            [
+                "model",
+                "evaluate",
+                str(checkpoint),
+                "--registry",
+                str(tmp_path / "registry"),
+                "--episodes",
+                "2",
+                "--max-steps",
+                "3",
+            ],
+        )
+
+        assert result.exit_code == 0, result.stdout
+        assert "Steps trained: 2,000,000" in result.stdout
+        table = result.stdout.split("Evaluation Results")[1]
+        assert _row(table, "Episodes").split()[-2] == "2"
+
+    def test_evaluate_non_sb3_file_fails(self, tmp_path: Path) -> None:
+        legacy = tmp_path / "checkpoint_50000.pt"
+        legacy.write_bytes(b"not an archive")
+        result = runner.invoke(app, ["model", "evaluate", str(legacy)])
+        assert result.exit_code == 1
+        assert "predates the SB3 format" in " ".join(result.stdout.split())
+
+    def test_evaluate_unknown_opponent_fails(self, mixed_registry: Path) -> None:
+        result = runner.invoke(
+            app,
+            [
+                "model",
+                "evaluate",
+                "ppo_gen_001",
+                "--registry",
+                str(mixed_registry),
+                "--opponent",
+                "ppo_gen_000",
+            ],
+        )
+        assert result.exit_code == 1
+        output = " ".join(result.stdout.split())
+        assert "choose one of stationary, rule_based" in output
 
     def test_evaluate_native_model_fails(self, mixed_registry: Path) -> None:
         result = runner.invoke(

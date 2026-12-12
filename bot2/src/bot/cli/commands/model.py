@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, cast
 
 import typer
+from stable_baselines3 import PPO
 
 from bot.cli.utils.output import (
     console,
@@ -15,7 +16,15 @@ from bot.cli.utils.output import (
     print_success,
 )
 from bot.client.http_client import DEFAULT_HTTP_URL
+from bot.gym.opponents import (
+    OPPONENT_STAGES,
+    OpponentStage,
+    make_opponent,
+    unknown_opponent_message,
+)
 from bot.gym.stepped_env import DEFAULT_TICKS_PER_STEP, SteppedVecEnv
+from bot.gym.termination import TerminationConfig
+from bot.training.orchestrator import is_sb3_checkpoint
 from bot.training.policy_rollout import run_policy_episodes
 from bot.training.registry import ModelNotFoundError, ModelRegistry
 
@@ -209,12 +218,16 @@ def compare_models(
 def evaluate_model(
     model_id: Annotated[
         str,
-        typer.Argument(help="Model ID to evaluate"),
+        typer.Argument(
+            help="Model ID to evaluate, or the path of an SB3 checkpoint (.zip)"
+        ),
     ],
     episodes: Annotated[
         int,
-        typer.Option("--episodes", "-e", min=1, help="Number of evaluation episodes"),
-    ] = 10,
+        typer.Option(
+            "--episodes", "-e", min=1, help="Number of one-life evaluation episodes"
+        ),
+    ] = 100,
     server_url: Annotated[
         str,
         typer.Option(
@@ -241,18 +254,54 @@ def evaluate_model(
         int | None,
         typer.Option("--seed", min=0, help="Run seed for the evaluation rooms"),
     ] = None,
+    opponent: Annotated[
+        str,
+        typer.Option(
+            "--opponent",
+            "-o",
+            help=f"Opponent stage: {' or '.join(OPPONENT_STAGES)}",
+        ),
+    ] = "stationary",
+    num_envs: Annotated[
+        int,
+        typer.Option(
+            "--num-envs",
+            "-n",
+            min=1,
+            help="Evaluation rooms played together (episodes are shared evenly)",
+        ),
+    ] = 4,
 ) -> None:
-    """Evaluate a model on the stepped environment against the stationary opponent.
+    """Evaluate a model on the stepped environment against an opponent stage.
 
-    Actions are sampled from the policy. Prints the episode count, kills,
-    deaths and rewards.
+    Plays one-life episodes, sampling actions from the policy. Prints the
+    wins, losses and draws, the win rate with its 95% Wilson interval, and
+    kills, deaths and rewards.
 
     Examples:
         uv run python -m bot.cli model evaluate ppo_gen_003 --episodes 100
+        uv run python -m bot.cli model evaluate ppo_gen_003 --opponent rule_based
+        uv run python -m bot.cli model evaluate checkpoints/checkpoint_2000000.zip
     """
+    if opponent not in OPPONENT_STAGES:
+        print_error(unknown_opponent_message(opponent))
+        raise typer.Exit(1)
+
+    checkpoint = Path(model_id)
     try:
-        registry = get_registry(registry_path)
-        model, _ = registry.get_sb3_model(model_id, device="cpu")
+        if checkpoint.is_file():
+            if not is_sb3_checkpoint(checkpoint):
+                print_error(
+                    f"Checkpoint {checkpoint} predates the SB3 format and cannot "
+                    "be evaluated"
+                )
+                raise typer.Exit(1)
+            model = PPO.load(checkpoint, device="cpu")
+        else:
+            registry = get_registry(registry_path)
+            model, _ = registry.get_sb3_model(model_id, device="cpu")
+    except typer.Exit:
+        raise
     except ModelNotFoundError:
         print_error(f"Model '{model_id}' not found in registry")
         raise typer.Exit(1)
@@ -261,16 +310,19 @@ def evaluate_model(
         raise typer.Exit(1)
 
     console.print(f"[bold]Evaluating:[/bold] {model_id}")
-    console.print("[bold]Opponent:[/bold] stationary")
+    console.print(f"[bold]Steps trained:[/bold] {model.num_timesteps:,}")
+    console.print(f"[bold]Opponent:[/bold] {opponent}")
     console.print(f"[bold]Episodes:[/bold] {episodes}")
     console.print()
 
     env = SteppedVecEnv(
-        num_envs=1,
+        num_envs=min(num_envs, episodes),
         http_url=server_url,
         seed=seed,
         ticks_per_step=ticks_per_step,
         max_episode_steps=max_steps,
+        termination_config=TerminationConfig.one_life(max_steps),
+        opponent=make_opponent(cast(OpponentStage, opponent)),
         room_name_prefix="Evaluation",
         player_name="EvalBot",
     )
@@ -292,6 +344,14 @@ def evaluate_model(
     table.add_column("Value", justify="right", style="cyan")
 
     table.add_row("Episodes", str(metrics["episodes"]))
+    table.add_row("Wins", str(metrics["wins"]))
+    table.add_row("Losses", str(metrics["losses"]))
+    table.add_row("Draws", str(metrics["draws"]))
+    table.add_row("Win Rate", f"{metrics['win_rate']:.3f}")
+    table.add_row(
+        "Win Rate 95% CI",
+        f"{metrics['win_rate_low']:.3f} to {metrics['win_rate_high']:.3f}",
+    )
     table.add_row("Kills", str(metrics["total_kills"]))
     table.add_row("Deaths", str(metrics["total_deaths"]))
     table.add_row("Avg Kills", f"{metrics['avg_kills']:.2f}")

@@ -42,6 +42,7 @@ from bot.training.registry.model_metadata import (
     ModelFormat,
     ModelMetadata,
     NetworkArchitecture,
+    OpponentEvaluation,
     TrainingMetrics,
 )
 from bot.training.registry.model_registry import (
@@ -59,6 +60,7 @@ __all__ = [
     "ModelMetadata",
     "ModelFormat",
     "NetworkArchitecture",
+    "OpponentEvaluation",
     # Storage
     "StorageBackend",
     "RegistryIndex",

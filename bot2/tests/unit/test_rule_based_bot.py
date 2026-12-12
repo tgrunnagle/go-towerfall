@@ -1086,3 +1086,77 @@ class TestRuleBasedBotImports:
     def test_rule_based_bot_extends_base(self) -> None:
         """Test that RuleBasedBot extends BaseBot."""
         assert issubclass(RuleBasedBot, BaseBot)
+
+
+def _two_player_state(distance: float = 200.0) -> GameState:
+    """The bot (player-1) and one enemy in shooting range on the same level."""
+
+    def player(player_id: str, x: float) -> dict[str, object]:
+        return {
+            "id": player_id,
+            "objectType": "player",
+            "name": player_id,
+            "x": x,
+            "y": 300.0,
+            "dx": 0.0,
+            "dy": 0.0,
+            "dir": 0.0,
+            "rad": 20.0,
+            "h": 100,
+            "dead": False,
+            "sht": False,
+            "jc": 0,
+            "ac": 4,
+        }
+
+    update = GameUpdate.model_validate(
+        {
+            "fullUpdate": True,
+            "objectStates": {
+                "player-1": player("player-1", 200.0),
+                "player-2": player("player-2", 200.0 + distance),
+            },
+            "events": [],
+        }
+    )
+    return GameState.from_update(update)
+
+
+class TestRuleBasedBot:
+    """The bot times its shots against the time it is given."""
+
+    @staticmethod
+    def _clicks(actions: list) -> list[bool]:
+        return [a[1] for a in actions if a[0] == "mouse_left"]
+
+    def test_charge_duration_uses_supplied_time(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """AC2.2: the shot is released after its charge duration of supplied time.
+
+        The wall clock is frozen far away, so only the supplied (sim) time
+        can move the charge forward.
+        """
+        monkeypatch.setattr("bot.bots.rule_based_bot.time.time", lambda: 5.0e9)
+        config = RuleBasedBotConfig()
+        config.shooting.min_power_ratio = 0.5
+        config.shooting.max_power_ratio = 0.5
+        charge_sec = 0.5 * GAME_CONSTANTS.ARROW_MAX_POWER_TIME_SEC
+        bot = RuleBasedBot("player-1", config)
+        bot.update_state(_two_player_state())
+
+        start = 1_700_000_000.0
+        assert self._clicks(bot.decide(start)) == [True]
+        # Many decisions, at whatever wall-clock speed, short of the duration.
+        for i in range(1, 10):
+            assert self._clicks(bot.decide(start + charge_sec * i / 10)) == []
+        assert self._clicks(bot.decide(start + charge_sec)) == [False]
+
+    def test_cooldown_uses_supplied_time(self) -> None:
+        bot = RuleBasedBot("player-1")
+        bot.update_state(_two_player_state())
+        cooldown = bot.config.shooting.shot_cooldown_sec
+        assert self._clicks(bot.decide(100.0)) == [True]
+        assert self._clicks(bot.decide(103.0)) == [False]
+        assert self._clicks(bot.decide(103.0 + cooldown / 2)) == []
+        assert self._clicks(bot.decide(103.0 + cooldown)) == [True]

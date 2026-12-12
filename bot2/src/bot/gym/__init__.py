@@ -21,29 +21,41 @@ Usage:
     env.close()
 """
 
+from bot.gym.opponents import (
+    OPPONENT_STAGES,
+    Opponent,
+    OpponentStage,
+    RuleBasedOpponent,
+    StationaryOpponent,
+    make_opponent,
+    stationary_opponent,
+)
 from bot.gym.reward import RewardConfig, RewardFunction, StandardRewardFunction
 from bot.gym.stepped_env import (
-    Opponent,
     RoomStepError,
     SimTimeMismatchError,
     SteppedEnvError,
     SteppedVecEnv,
     TrainingStepAPIDisabledError,
-    stationary_opponent,
 )
 from bot.gym.termination import TerminationConfig, TerminationTracker
 
 __all__ = [
+    "OPPONENT_STAGES",
     "Opponent",
+    "OpponentStage",
+    "RuleBasedOpponent",
+    "StationaryOpponent",
+    "make_opponent",
     "RoomStepError",
     "SimTimeMismatchError",
     "SteppedEnvError",
     "SteppedVecEnv",
     "TrainingStepAPIDisabledError",
-    "stationary_opponent",
     "RewardConfig",
     "RewardFunction",
     "StandardRewardFunction",
+    "stationary_opponent",
     "TerminationConfig",
     "TerminationTracker",
 ]

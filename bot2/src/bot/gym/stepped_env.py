@@ -4,7 +4,7 @@
 stepped rooms. Every room advances by the same number of 20 ms ticks per
 step, and one `POST /api/training/step` request steps every room at once,
 carrying the agent's events (its controls through the control mapping) and
-the opponent's events for each room.
+the opponent's events for each room (see `bot.gym.opponents`).
 
 The environment is synchronous and owns one `httpx.Client`. Nothing in it
 uses asyncio.
@@ -14,7 +14,9 @@ is reset within the same `step_wait`, with one extra request that resets
 only the ended rooms. The returned observation is the new episode's first;
 `infos[i]["terminal_observation"]` holds the ended episode's last and
 `infos[i]["TimeLimit.truncated"]` says whether it was cut off by the time
-limit rather than terminated.
+limit rather than terminated. `infos[i]["episode"]` holds the ended episode's
+return (`r`), length in steps (`l`), kills, deaths and outcome (`win`, `loss`
+or `draw`, see `episode_outcome`).
 
 Errors stop the run. A step is not idempotent (replaying one advances the
 room twice), so a step request is sent exactly once and any failure, room
@@ -37,7 +39,7 @@ import time
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from typing import Any, Protocol
+from typing import Any
 
 import httpcore
 import httpx
@@ -53,8 +55,13 @@ from stable_baselines3.common.vec_env.base_vec_env import (
 
 from bot.bots.base_bot import BotAction
 from bot.controls import CONTROL_DIMS, Controls, controls_in_effect, map_controls
+from bot.gym.opponents import Opponent, stationary_opponent
 from bot.gym.reward import RewardConfig, StandardRewardFunction
-from bot.gym.termination import TerminationConfig, TerminationTracker
+from bot.gym.termination import (
+    TerminationConfig,
+    TerminationTracker,
+    episode_outcome,
+)
 from bot.models import (
     ArrowState,
     BlockState,
@@ -128,18 +135,6 @@ class SimTimeMismatchError(SteppedEnvError):
         self.room_id = room_id
         self.expected_ms = expected_ms
         self.actual_ms = actual_ms
-
-
-class Opponent(Protocol):
-    """Chooses the opponent's events for every room in one step.
-
-    Called with the batch of current game states and, for each room, the
-    opponent's player ID; returns one list of events per room.
-    """
-
-    def __call__(
-        self, states: Sequence[GameState], player_ids: Sequence[str]
-    ) -> list[list[BotAction]]: ...
 
 
 class _CoalescingStream(httpcore.NetworkStream):
@@ -243,13 +238,6 @@ class CoalescingTransport(httpx.HTTPTransport):
         )
 
 
-def stationary_opponent(
-    states: Sequence[GameState], player_ids: Sequence[str]
-) -> list[list[BotAction]]:
-    """An opponent that sends nothing: it stands where it spawns."""
-    return [[] for _ in states]
-
-
 def derive_seed(run_seed: int, env_index: int, episode: int) -> int:
     """Room seed for one env's episode, derived only from the run seed."""
     state = np.random.SeedSequence([run_seed, env_index, episode]).generate_state(
@@ -338,7 +326,8 @@ class SteppedVecEnv(VecEnv):
             max_episode_steps: Steps before an episode is truncated, unless
                 termination_config sets its own limit
             disable_respawn_timer: Respawn killed players within the tick
-            opponent: Chooses the opponent's events each step
+            opponent: Chooses the opponent's events each step; reset for an
+                env whenever that env's episode ends
             room_name_prefix: Prefix of the room names
             player_name: Name prefix of the agent players
             opponent_name: Name prefix of the opponent players
@@ -454,7 +443,11 @@ class SteppedVecEnv(VecEnv):
         """
         actions = self._take_actions()
         states = [self._state(room) for room in self._rooms]
-        opponent_events = self.opponent(states, [r.opponent_id for r in self._rooms])
+        opponent_events = self.opponent(
+            states,
+            [r.opponent_id for r in self._rooms],
+            [r.sim_time_ms for r in self._rooms],
+        )
         if len(opponent_events) != self.num_envs:
             raise ValueError(
                 f"Opponent returned {len(opponent_events)} event lists for "
@@ -589,6 +582,9 @@ class SteppedVecEnv(VecEnv):
                 "t": round(time.monotonic() - self._start_time, 6),
                 "kills": tracker.episode_kills,
                 "deaths": tracker.episode_deaths,
+                "outcome": episode_outcome(
+                    tracker.episode_kills, tracker.episode_deaths
+                ),
             },
         }
 
@@ -719,7 +715,8 @@ class SteppedVecEnv(VecEnv):
         )
 
     def _reset_rooms(self, indices: list[int]) -> None:
-        """Reset the given rooms for a new episode with one step request."""
+        """Reset the given rooms (and the opponent for them) for a new episode
+        with one step request."""
         entries: list[dict[str, Any]] = []
         for i in indices:
             room = self._rooms[i]
@@ -746,6 +743,7 @@ class SteppedVecEnv(VecEnv):
             stats = result.get("playerStats") or {}
             self._reward_fns[i].reset(self._agent_stats(room, stats))
             self._trackers[i].reset()
+        self.opponent.reset(indices)
 
     def _post_step(self, entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Send one training step request, exactly once, and check its rooms.
@@ -870,9 +868,11 @@ class SteppedVecEnv(VecEnv):
         self, env_index: int, room: _Room, stats: dict[str, Any]
     ) -> tuple[float, bool, bool, str | None]:
         """Reward and termination for one room's step, from its player stats."""
-        current = self._agent_stats(room, stats)
         reward_fn = self._reward_fns[env_index]
         previous = reward_fn.get_episode_stats()
+        current = self._credited_stats(
+            env_index, self._agent_stats(room, stats), previous
+        )
         reward = reward_fn.calculate(current)
 
         tracker = self._trackers[env_index]
@@ -895,6 +895,44 @@ class SteppedVecEnv(VecEnv):
         terminated, truncated = tracker.check_termination(is_game_over=False)
         reason = tracker.get_termination_reason(terminated, truncated)
         return reward, terminated, truncated, reason
+
+    def _credited_stats(
+        self,
+        env_index: int,
+        current: PlayerStatsDTO | None,
+        previous: dict[str, int],
+    ) -> PlayerStatsDTO | None:
+        """The agent's stats with only the kills and deaths the episode can hold.
+
+        One step spans several ticks, and the rooms respawn a killed player
+        within the tick, so the step that ends an episode can report more
+        kills or deaths than the termination thresholds allow: a one-life
+        episode's last step could count an opponent killed, respawned and
+        killed again. Kills past max_opponent_deaths (or target_kills) and
+        deaths past max_deaths happen after the episode ended; they earn no
+        reward and are not counted.
+        """
+        if current is None:
+            return None
+        config = self._termination_config
+        tracker = self._trackers[env_index]
+        kills = current.kills - previous["prev_kills"]
+        deaths = current.deaths - previous["prev_deaths"]
+        kill_caps = [
+            cap
+            for cap in (config.max_opponent_deaths, config.target_kills)
+            if cap is not None
+        ]
+        if kill_caps:
+            kills = min(kills, max(0, min(kill_caps) - tracker.episode_kills))
+        if config.max_deaths is not None:
+            deaths = min(deaths, max(0, config.max_deaths - tracker.episode_deaths))
+        return current.model_copy(
+            update={
+                "kills": previous["prev_kills"] + kills,
+                "deaths": previous["prev_deaths"] + deaths,
+            }
+        )
 
     def _observe(self, room: _Room) -> NDArray[np.float32]:
         return self._observation_builder.build(

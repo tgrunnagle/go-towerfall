@@ -10,7 +10,11 @@ Tests cover:
 
 import pytest
 
-from bot.gym.termination import TerminationConfig, TerminationTracker
+from bot.gym.termination import (
+    TerminationConfig,
+    TerminationTracker,
+    episode_outcome,
+)
 
 
 class TestTerminationConfig:
@@ -635,6 +639,33 @@ class TestTerminationTrackerGetEpisodeStats:
             "episode_kills": 3,
             "episode_opponent_deaths": 1,
         }
+
+
+class TestOneLifePreset:
+    """The one-life preset and episode outcomes."""
+
+    def test_preset_ends_on_first_death_either_side(self) -> None:
+        config = TerminationConfig.one_life(max_timesteps=750)
+        assert config.max_timesteps == 750
+        assert config.max_deaths == 1
+        assert config.max_opponent_deaths == 1
+        assert config.target_kills is None
+
+    def test_termination_wins_over_time_limit(self) -> None:
+        """A kill on the last allowed step terminates rather than truncates."""
+        tracker = TerminationTracker(TerminationConfig.one_life(max_timesteps=2))
+        tracker.increment_timestep()
+        tracker.increment_timestep()
+        tracker.update_from_stats(1, 0, 0, 0, 1, 0)
+        assert tracker.check_termination() == (True, False)
+        assert tracker.get_termination_reason(True, False) == "opponent_deaths"
+
+    @pytest.mark.parametrize(
+        ("kills", "deaths", "outcome"),
+        [(1, 0, "win"), (0, 1, "loss"), (1, 1, "loss"), (0, 0, "draw"), (3, 2, "win")],
+    )
+    def test_episode_outcome(self, kills: int, deaths: int, outcome: str) -> None:
+        assert episode_outcome(kills, deaths) == outcome
 
 
 class TestImports:
