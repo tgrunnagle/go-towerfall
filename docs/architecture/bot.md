@@ -72,10 +72,10 @@ Pydantic v2 models for type-safe game state serialization. All models use `model
 
 | Reference | Description |
 |-----------|-------------|
-| [constants.py:10-66](../../bot2/src/bot/models/constants.py#L10-L66) | `GameConstants` - Physics and game parameters |
-| [constants.py:70](../../bot2/src/bot/models/constants.py#L70) | `GAME_CONSTANTS` - Module-level instance |
-| [constants.py:74-80](../../bot2/src/bot/models/constants.py#L74-L80) | `ObjectTypes` - Type constants |
-| [constants.py:84-108](../../bot2/src/bot/models/constants.py#L84-L108) | `StateKeys` - Short names from server |
+| [constants.py:12-68](../../bot2/src/bot/models/constants.py#L12-L68) | `GameConstants` - Physics and game parameters |
+| [constants.py:72](../../bot2/src/bot/models/constants.py#L72) | `GAME_CONSTANTS` - Module-level instance |
+| [constants.py:76-82](../../bot2/src/bot/models/constants.py#L76-L82) | `ObjectTypes` - Type constants |
+| [constants.py:86-110](../../bot2/src/bot/models/constants.py#L86-L110) | `StateKeys` - Short names from server |
 | [constants.py](../../bot2/src/bot/models/constants.py) | `TICK_MS`, `DEFAULT_TICKS_PER_STEP` - Length of a training step, shared by training and live bots |
 
 **Key constants:** Tick rate 50 Hz, gravity 20 m/s², player speed 15 m/s, max 4 arrows, room 800×800 px
@@ -318,7 +318,7 @@ Until self-play arrives (#126), step 4 fails: generation 1's config sets `oppone
 
 **NeuralNetBot** takes an SB3 model (anything with `predict(observation, deterministic=...)`, the `ControlsModel` protocol). Each step it builds the egocentric observation with wall-clock milliseconds and its previous controls, takes controls from the model (deterministically by default), returns the control mapping's events, and keeps `controls_in_effect()` as the next previous controls; `NeuralNetBotRunner` sends every one of them. The bot service (`service/bot_manager.py`) loads neural network bots with `ModelRegistry.get_sb3_model()`. Before loading weights it checks the registry entry: a native model is refused with an error naming the model ID and saying its format predates the controls format, and an SB3 model whose observation size or `action_dims` differ from `EgocentricObservationConfig().total_size` and `CONTROL_DIMS` is refused with both shapes in the message. Rule-based bots are unaffected.
 
-**Decision interval:** the least wall time between two decisions of a live bot. `NeuralNetBotRunner` skips a state that arrives sooner than that after its last decision, sends nothing for it, and leaves the previous controls unchanged; it decides on the first state after the interval, and at once after `reset()`. The interval is `NeuralNetBotConfig.decision_interval_ms`, 80 ms by default, timed on a monotonic clock. It equals one training step (`TICK_MS * DEFAULT_TICKS_PER_STEP`), so a step lasts as long in a live room as it did in training: the policy decides at the cadence it was trained at, and a jump or dive edge lasts a whole step. It also breaks a feedback loop: the server broadcasts a state for every key event, so a bot that decided on every state and re-sent its held move key each time would prompt its own next decision without limit.
+**Decision interval:** the least wall time between two decisions of a live bot. `NeuralNetBotRunner` skips a state that arrives sooner than that after its last decision, sends nothing for it, and leaves the previous controls unchanged; it decides on the first state after the interval, and at once after `reset()`. The interval is `NeuralNetBotConfig.decision_interval_ms`, 80 ms by default, timed on a monotonic clock. It equals one training step (`TICK_MS * DEFAULT_TICKS_PER_STEP`), so the policy decides at close to the cadence it was trained at, and a jump or dive edge lasts a whole step. It is a minimum, checked only when a state arrives: a state that comes slightly early is skipped, and the next interval starts from the decision that was made, so a live step runs somewhat longer than a training step, about 90 ms on average in a local room. It also breaks a feedback loop: the server broadcasts a state for every key event, so a bot that decided on every state and re-sent its held move key each time would prompt its own next decision without limit.
 
 ---
 
@@ -420,7 +420,7 @@ Generations past 0 need model opponents, which arrive with self-play (#126).
 
 | Parameter | Value | Location |
 |-----------|-------|----------|
-| Tick rate | 50 Hz | [constants.py:18](../../bot2/src/bot/models/constants.py#L18) |
+| Tick rate | 50 Hz | [constants.py:20](../../bot2/src/bot/models/constants.py#L20) |
 | Observation size | 248 dims, derived from `EgocentricObservationConfig` | [egocentric.py:95](../../bot2/src/bot/observation/egocentric.py#L95) |
 | Action space | `MultiDiscrete([3, 2, 2, 2, 16])` | [controls.py:67](../../bot2/src/bot/controls.py#L67) |
 | Room size | 800×800 px | [constants.py](../../bot2/src/bot/models/constants.py) |

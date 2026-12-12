@@ -209,10 +209,7 @@ class TestNeuralNetBotRunner:
 
     async def test_sends_each_event(self, mock_client: MagicMock) -> None:
         wanted = Controls(move=Move.RIGHT, shoot=True, aim=4)
-        clock = FakeClock()
-        runner = NeuralNetBotRunner(
-            model=StubModel(wanted), client=mock_client, clock_ms=clock
-        )
+        runner = NeuralNetBotRunner(model=StubModel(wanted), client=mock_client)
 
         await runner.on_game_state(make_state(make_player()))
 
@@ -293,14 +290,18 @@ class TestNeuralNetBotRunner:
         mock_client.send_keyboard_input.assert_awaited_once_with("w", True)
         mock_client.reset_mock()
 
-        # A dead player would release the jump if this state were decided on.
+        # Deciding on this state would send a key, a click and a direction.
+        clock.advance(20)
+        model.controls = Controls(move=Move.RIGHT, jump=True, shoot=True, aim=4)
+        await runner.on_game_state(make_state(make_player()))
+        # Deciding on this one would count the jump as released.
         clock.advance(20)
         await runner.on_game_state(make_state(make_player(dead=True)))
         mock_client.send_keyboard_input.assert_not_awaited()
         mock_client.send_mouse_input.assert_not_awaited()
         mock_client.send_direction.assert_not_awaited()
 
-        clock.advance(STEP_MS - 20)
+        clock.advance(STEP_MS - 40)
         model.controls = Controls()
         await runner.on_game_state(make_state(make_player()))
         mock_client.send_keyboard_input.assert_awaited_once_with("w", False)

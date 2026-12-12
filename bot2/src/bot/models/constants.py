@@ -2,6 +2,8 @@
 
 This module contains physics and game constants that match the Go server implementation.
 These constants are useful for bot logic, observation normalization, and simulation.
+It also holds DEFAULT_TICKS_PER_STEP, a training default rather than a server value,
+which training and live bots share.
 """
 
 from pydantic import BaseModel
@@ -109,7 +111,7 @@ class StateKeys:
 
 
 TICK_MS: int = 20
-"""Sim time one server tick advances, in milliseconds."""
+"""Sim time one server tick advances: BASE_TICK_DURATION_SEC in whole milliseconds."""
 
 DEFAULT_TICKS_PER_STEP: int = 4
 """Ticks each training step advances: 80 ms of sim time per decision."""
