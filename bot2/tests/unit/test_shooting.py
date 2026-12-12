@@ -7,8 +7,13 @@ import pytest
 
 from bot.bots import RuleBasedBot, RuleBasedBotConfig
 from bot.bots.base_bot import BotAction
+from bot.bots.shooting_utils import Target, unit_vector
 from bot.models import GameState
+from tests.unit.arrow_flight import FULL_CHARGE_SEC, closest_pass
 from tests.unit.bot_states import START_SEC, bot_state, charging
+
+HIT_PX = 10.0
+"""A pass this close means the aim was right; a grazing 20 px could be luck."""
 
 
 def clicks(bot: RuleBasedBot, state: GameState, now_sec: float) -> list[Any]:
@@ -131,3 +136,64 @@ class TestRuleBasedBotShooting:
         assert first[1] != second[1]
         # Each shot draws its own error.
         assert first[1] != first[2]
+
+    @pytest.mark.parametrize(
+        ("enemy", "target"),
+        [
+            # Above the bot, so that a shot not led sideways misses.
+            pytest.param(
+                {"x": 250.0, "y": 100.0, "dx": -300.0},
+                Target(50.0, -200.0, velocity_x=-300.0),
+                id="running left",
+            ),
+            pytest.param(
+                {"x": 150.0, "y": 100.0, "dx": 300.0},
+                Target(-50.0, -200.0, velocity_x=300.0),
+                id="running right",
+            ),
+            pytest.param(
+                {"dy": -200.0, "jump_count": 1},
+                Target(200.0, 0.0, velocity_y=-200.0, falling=True),
+                id="jumping",
+            ),
+            pytest.param(
+                {"dy": 0.0, "jump_count": 1},
+                Target(200.0, 0.0, falling=True),
+                id="at the top of a jump",
+            ),
+            pytest.param(
+                {"dy": 200.0},
+                Target(200.0, 0.0, velocity_y=200.0, falling=True),
+                id="walked off a ledge",
+            ),
+            pytest.param({"dy": 8.0}, Target(200.0, 0.0), id="on the ground"),
+        ],
+    )
+    def test_leads_the_observed_motion(
+        self, enemy: dict[str, Any], target: Target
+    ) -> None:
+        """The shot hits where the enemy will be, not where it is."""
+        charge_sec = 1.5
+        [(_, pressed, x, y)] = clicks(
+            RuleBasedBot("bot"),
+            bot_state(bot=charging(), enemy=enemy),
+            START_SEC + charge_sec,
+        )
+        assert pressed is False
+        assert (
+            closest_pass(target, unit_vector(x - 200.0, y - 300.0), charge_sec, 0.5)
+            <= HIT_PX
+        )
+
+    def test_full_charge_takes_a_longer_arc(self) -> None:
+        """Past the reach of a 0.5 s flight, a full charge still hits."""
+        target = Target(dx=400.0, dy=100.0)
+        state = bot_state(bot=charging(), enemy={"x": 600.0, "y": 400.0})
+        bot = RuleBasedBot("bot")
+        assert clicks(bot, state, START_SEC + 1.96) == []
+        [(_, pressed, x, y)] = clicks(bot, state, START_SEC + 2.0)
+        assert pressed is False
+        direction = unit_vector(x - 200.0, y - 300.0)
+        assert closest_pass(target, direction, FULL_CHARGE_SEC, 1.5) <= HIT_PX
+        straight = unit_vector(target.dx, target.dy)
+        assert closest_pass(target, straight, FULL_CHARGE_SEC, 1.5) > HIT_PX
