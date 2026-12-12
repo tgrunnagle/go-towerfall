@@ -2,222 +2,104 @@
 
 import math
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
-from bot.bots.base_bot import BaseBot, BotAction, KeyboardAction, MouseAction
+import numpy as np
+
+from bot.bots.base_bot import BaseBot, BotAction, KeyboardKey
+from bot.bots.neural_net_bot import send_bot_action
 from bot.bots.shooting_utils import (
-    ShootingConfig,
-    calculate_aim_point,
-    calculate_arrow_speed,
-    compensate_for_gravity,
-    should_release_shot,
-    should_shoot,
+    Target,
+    arc_is_clear,
+    solve_aim,
+    unit_vector,
+    wrapped_displacement,
 )
 from bot.client import GameClient
-from bot.models import GAME_CONSTANTS, GameState, PlayerState
+from bot.models import GAME_CONSTANTS, ArrowState, GameState, PlayerState
+
+FULL_CHARGE_SEC = GAME_CONSTANTS.ARROW_MAX_POWER_TIME_SEC
+# Longest flight the bot fires at; an arrow covers about 300 px level in it.
+MAX_FLIGHT_SEC = 0.5
+# Longest flight at full charge, when the shot has to go anyway.
+MAX_FLIGHT_AT_FULL_CHARGE_SEC = 1.5
+# Distance of the release point from the bot. Far, so that the few pixels the
+# bot moves before the server handles the click barely turn the shot.
+RELEASE_DISTANCE_PX = 1000.0
+# The bot jumps at a target this far above it.
+JUMP_HEIGHT_PX = 60.0
+# The bot does not walk toward a target this close horizontally.
+DEAD_ZONE_PX = 20.0
+CENTER_DEAD_ZONE_PX = 50.0
+# A player on the ground is seen falling for a tick or two between collisions
+# with it; anything faster is airborne.
+GROUNDED_MAX_SPEED = 25.0
+# Float error allowed when comparing epoch times given in seconds.
+TIME_TOLERANCE_SEC = 1e-6
+# The live runner decides at most once per server tick.
+MIN_DECISION_INTERVAL_SEC = GAME_CONSTANTS.BASE_TICK_DURATION_SEC
 
 
-@dataclass
+@dataclass(frozen=True)
 class RuleBasedBotConfig:
-    """Configuration for rule-based bot behavior."""
+    """Configuration for rule-based bot behavior.
 
-    # Edge avoidance
-    edge_margin: float = 50.0  # Distance from edge to start avoiding (pixels)
+    The defaults are the reference config: the fixed setting every evaluation
+    against the `rule_based` stage uses.
 
-    # Movement
-    dead_zone: float = 20.0  # Horizontal distance below which bot stops moving (pixels)
+    Attributes:
+        min_charge_sec: Shortest time the bot holds a shot
+        aim_error_deg: Standard deviation, in degrees, of a normal rotation
+            applied to each shot
+        standoff_px: Horizontal distance at which the bot stops approaching an
+            enemy it has a clear shot at
+    """
 
-    # Jumping
-    vertical_jump_threshold: float = 40.0  # Height difference to trigger jump (pixels)
-    stuck_velocity_threshold: float = (
-        0.5  # Velocity below which bot is stuck (pixels/tick)
-    )
-    stuck_distance_threshold: float = (
-        50.0  # Distance to target to consider stuck (pixels)
-    )
+    min_charge_sec: float = 0.25
+    aim_error_deg: float = 0.0
+    standoff_px: float = 250.0
 
-    # Center position for idling
-    center_x: float = GAME_CONSTANTS.ROOM_SIZE_PIXELS_X / 2
-    center_dead_zone: float = 50.0  # Dead zone when moving to center
 
-    # Shooting configuration
-    shooting: ShootingConfig = field(default_factory=ShootingConfig)
+LIVE_RULE_BASED_CONFIG = RuleBasedBotConfig(
+    min_charge_sec=0.6, aim_error_deg=6.0, standoff_px=250.0
+)
+"""The setting the bot service gives live bots: slower and less accurate than
+the reference config, so that people can beat it."""
 
 
 class RuleBasedBot(BaseBot):
-    """Rule-based bot that moves toward the nearest enemy while avoiding edges.
+    """Rule-based bot that closes in on the nearest enemy and keeps shooting.
 
-    This bot implements simple heuristic-based movement and shooting:
-    - Moves horizontally toward the nearest alive enemy
-    - Avoids map edges to prevent falling off
-    - Jumps when the enemy is above or when stuck
-    - Idles at center when no enemies are present
-    - Aims at enemies and shoots arrows with appropriate timing and power
+    Every decision starts from the observed state, not from what the bot sent
+    before: the server drops some input (a click outside the room, a jump with
+    none left) and zeroes velocity at walls, so an event counts only once it
+    shows. `decide` returns exactly the events to send.
     """
 
     def __init__(
-        self, player_id: str, config: RuleBasedBotConfig | None = None
+        self,
+        player_id: str,
+        config: RuleBasedBotConfig | None = None,
+        rng: np.random.Generator | None = None,
     ) -> None:
         """Initialize the rule-based bot.
 
         Args:
             player_id: The unique identifier for this bot's player.
             config: Optional configuration for tuning bot behavior.
+            rng: Random generator for the aim error, its only use (unseeded
+                if None).
         """
         super().__init__(player_id)
         self.config = config or RuleBasedBotConfig()
+        self._rng = rng if rng is not None else np.random.default_rng()
+        self.reset()
 
-        # Shooting state
-        self._shooting_start_time: float | None = None
-        # None indicates no shot has been fired yet (no cooldown applies)
-        self._last_shot_time: float | None = None
-
-    def _find_nearest_enemy(self) -> PlayerState | None:
-        """Find the nearest alive enemy player.
-
-        Returns:
-            The PlayerState of the nearest enemy, or None if no enemies exist.
-        """
-        own_player = self.get_own_player()
-        if own_player is None:
-            return None
-
-        enemies = self.get_enemies()
-        if not enemies:
-            return None
-
-        def distance_to(enemy: PlayerState) -> float:
-            dx = enemy.x - own_player.x
-            dy = enemy.y - own_player.y
-            return math.hypot(dx, dy)
-
-        return min(enemies, key=distance_to)
-
-    def _decide_horizontal_movement(self, target_x: float) -> str | None:
-        """Decide horizontal movement direction toward a target x position.
-
-        Args:
-            target_x: The x coordinate to move toward.
-
-        Returns:
-            "a" for left, "d" for right, or None if within dead zone.
-        """
-        own_player = self.get_own_player()
-        if own_player is None:
-            return None
-
-        dx = target_x - own_player.x
-
-        if dx > self.config.dead_zone:
-            return "d"  # Move right
-        elif dx < -self.config.dead_zone:
-            return "a"  # Move left
-        return None
-
-    def _is_near_left_edge(self) -> bool:
-        """Check if bot is near left map edge.
-
-        Returns:
-            True if the bot is within edge_margin of the left edge.
-        """
-        own_player = self.get_own_player()
-        if own_player is None:
-            return False
-        return own_player.x < self.config.edge_margin
-
-    def _is_near_right_edge(self) -> bool:
-        """Check if bot is near right map edge.
-
-        Returns:
-            True if the bot is within edge_margin of the right edge.
-        """
-        own_player = self.get_own_player()
-        if own_player is None:
-            return False
-        if self.current_state is None:
-            return False
-        return own_player.x > (
-            self.current_state.canvas_size_x - self.config.edge_margin
-        )
-
-    def _apply_edge_avoidance(self, desired_direction: str | None) -> str | None:
-        """Override movement direction to avoid edges.
-
-        Args:
-            desired_direction: The originally desired movement direction.
-
-        Returns:
-            The adjusted movement direction after applying edge avoidance.
-        """
-        if self._is_near_left_edge():
-            # Do not allow moving left when near left edge
-            if desired_direction == "a":
-                return "d"  # Move away from edge instead
-
-        if self._is_near_right_edge():
-            # Do not allow moving right when near right edge
-            if desired_direction == "d":
-                return "a"  # Move away from edge instead
-
-        return desired_direction
-
-    def _should_jump(self, target: PlayerState) -> bool:
-        """Decide if the bot should jump.
-
-        Args:
-            target: The target enemy player.
-
-        Returns:
-            True if the bot should jump.
-        """
-        own_player = self.get_own_player()
-        if own_player is None:
-            return False
-
-        # Jump if enemy is significantly above us
-        # Note: In TowerFall, lower y values are higher on screen
-        if target.y < own_player.y - self.config.vertical_jump_threshold:
-            # Enemy is above, consider jumping
-            # Only jump if we have jumps available
-            if own_player.jump_count < GAME_CONSTANTS.PLAYER_MAX_JUMPS:
-                return True
-
-        # Jump if we are stuck (velocity near zero but not at target x)
-        dx = abs(target.x - own_player.x)
-        if (
-            dx > self.config.stuck_distance_threshold
-            and abs(own_player.dx) < self.config.stuck_velocity_threshold
-        ):
-            return True
-
-        return False
-
-    def _move_to_center(self) -> list[KeyboardAction]:
-        """Generate actions to move toward the center of the map.
-
-        Returns:
-            List of keyboard actions to move toward center.
-        """
-        actions: list[KeyboardAction] = []
-
-        own_player = self.get_own_player()
-        if own_player is None:
-            return [("w", False), ("a", False), ("d", False)]
-
-        dx = self.config.center_x - own_player.x
-
-        if dx > self.config.center_dead_zone:
-            actions.append(("d", True))
-            actions.append(("a", False))
-        elif dx < -self.config.center_dead_zone:
-            actions.append(("a", True))
-            actions.append(("d", False))
-        else:
-            actions.append(("a", False))
-            actions.append(("d", False))
-
-        actions.append(("w", False))
-        return actions
+    def reset(self) -> None:
+        """Forget the keys pressed, for a new game, episode or life."""
+        # Direction wanted at the last decision: still standing means a wall.
+        self._last_direction: KeyboardKey | None = None
+        self._jump_held = False
 
     async def decide_actions(self) -> list[BotAction]:
         """Decide actions at the current wall-clock time.
@@ -232,168 +114,226 @@ class RuleBasedBot(BaseBot):
         return self.decide(time.time())
 
     def decide(self, now_sec: float) -> list[BotAction]:
-        """Decide movement and shooting actions based on current state.
+        """Decide the events to send for the current state.
 
-        The bot never reads a clock: shot charging and the cooldown between
-        shots are timed against the supplied time.
+        The bot never reads a clock: a shot's charge is the supplied time
+        minus the shooting start time the server reports.
 
         Args:
-            now_sec: The current time in seconds, on one time base for the
-                bot's whole life (the wall clock live, sim time in training)
+            now_sec: The current time in seconds, on the time base of the
+                server's shooting start times (the wall clock live, sim time
+                in training)
 
         Returns:
-            List of actions, each is either:
-            - KeyboardAction: (key, is_pressed) for keyboard inputs
-            - MouseAction: ("mouse_left", is_pressed, aim_x, aim_y) for mouse inputs
+            The events to send, all of them and in order. A dead bot sends
+            none, since the server would drop them.
         """
-        actions: list[BotAction] = []
+        state = self.current_state
+        own = self.get_own_player()
+        if state is None or own is None or own.dead:
+            self.reset()
+            return []
 
-        own_player = self.get_own_player()
-        if own_player is None or own_player.dead:
-            # Release all keys and shooting if dead or not spawned
-            return self._release_all_controls()
+        enemy = self._find_nearest_enemy(state, own)
+        target = None if enemy is None else self._target(state, own, enemy)
+        return [
+            *self._decide_movement(state, own, target),
+            *self._decide_shooting(state, own, target, now_sec),
+        ]
 
-        target = self._find_nearest_enemy()
+    # ------------------------------------------------------------------
+    # What the bot sees
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _displacement(
+        state: GameState, own: PlayerState, other: PlayerState | ArrowState
+    ) -> tuple[float, float]:
+        return wrapped_displacement(
+            own.x, own.y, other.x, other.y, state.canvas_size_x, state.canvas_size_y
+        )
+
+    def _find_nearest_enemy(
+        self, state: GameState, own: PlayerState
+    ) -> PlayerState | None:
+        """The living enemy with the shortest wrapped displacement, if any."""
+        return min(
+            self.get_enemies(),
+            key=lambda enemy: math.hypot(*self._displacement(state, own, enemy)),
+            default=None,
+        )
+
+    def _target(self, state: GameState, own: PlayerState, enemy: PlayerState) -> Target:
+        dx, dy = self._displacement(state, own, enemy)
+        return Target(
+            dx=dx,
+            dy=dy,
+            velocity_x=enemy.dx,
+            velocity_y=enemy.dy,
+            falling=enemy.jump_count > 0 or abs(enemy.dy) > GROUNDED_MAX_SPEED,
+        )
+
+    # ------------------------------------------------------------------
+    # Movement
+    # ------------------------------------------------------------------
+
+    def _decide_movement(
+        self, state: GameState, own: PlayerState, target: Target | None
+    ) -> list[BotAction]:
+        """The key events: walk toward the goal, and jump when it is above."""
+        direction, goal_above = self._choose_goal(state, own, target)
+        blocked = (
+            direction is not None and direction == self._last_direction and own.dx == 0
+        )
+        self._last_direction = direction
+        return [
+            *self._move_events(own, direction),
+            *self._jump_events(own, wanted=goal_above or blocked),
+        ]
+
+    def _choose_goal(
+        self, state: GameState, own: PlayerState, target: Target | None
+    ) -> tuple[KeyboardKey | None, bool]:
+        """The direction to walk in, and whether the goal is a jump above."""
+        arrow = self._nearest_grounded_arrow(state, own)
+        if own.arrow_count <= 0 and arrow is not None:
+            dx, dy = self._displacement(state, own, arrow)
+            return self._direction(dx, DEAD_ZONE_PX), dy < -JUMP_HEIGHT_PX
+        if target is None:
+            return self._direction(
+                state.canvas_size_x / 2 - own.x, CENTER_DEAD_ZONE_PX
+            ), False
+
+        above = target.dy < -JUMP_HEIGHT_PX
+        if abs(target.dx) <= self.config.standoff_px and self._has_clear_shot(
+            state, own, target
+        ):
+            return None, above
+        return self._direction(target.dx, DEAD_ZONE_PX), above
+
+    def _nearest_grounded_arrow(
+        self, state: GameState, own: PlayerState
+    ) -> ArrowState | None:
+        return min(
+            (a for a in state.arrows.values() if a.grounded and not a.destroyed),
+            key=lambda arrow: math.hypot(*self._displacement(state, own, arrow)),
+            default=None,
+        )
+
+    @staticmethod
+    def _direction(dx: float, dead_zone: float) -> KeyboardKey | None:
+        if abs(dx) <= dead_zone:
+            return None
+        return "d" if dx > 0 else "a"
+
+    @staticmethod
+    def _move_events(
+        own: PlayerState, direction: KeyboardKey | None
+    ) -> list[BotAction]:
+        """Press or release a move key, only if the observed velocity calls for it.
+
+        A live server broadcasts every key event, and each broadcast prompts
+        a decision, so a key sent on every decision would feed itself.
+        """
+        if direction == "a" and own.dx >= 0:
+            return [("a", True)]
+        if direction == "d" and own.dx <= 0:
+            return [("d", True)]
+        if direction is None and own.dx != 0:
+            return [("a" if own.dx < 0 else "d", False)]
+        return []
+
+    def _jump_events(self, own: PlayerState, wanted: bool) -> list[BotAction]:
+        """Jump, releasing the key on the decision after each press."""
+        if self._jump_held:
+            self._jump_held = False
+            return [("w", False)]
+        rising = own.dy < 0
+        if wanted and not rising and own.jump_count < GAME_CONSTANTS.PLAYER_MAX_JUMPS:
+            self._jump_held = True
+            return [("w", True)]
+        return []
+
+    # ------------------------------------------------------------------
+    # Shooting
+    # ------------------------------------------------------------------
+
+    def _decide_shooting(
+        self,
+        state: GameState,
+        own: PlayerState,
+        target: Target | None,
+        now_sec: float,
+    ) -> list[BotAction]:
+        """The click to send, if any: press, or release along the aim."""
+        if not own.shooting:
+            if target is None or own.arrow_count <= 0:
+                return []
+            # The server drops a press outside the room.
+            press_x = max(0.0, min(float(state.canvas_size_x), own.x))
+            press_y = max(0.0, min(float(state.canvas_size_y), own.y))
+            return [("mouse_left", True, press_x, press_y)]
 
         if target is None:
-            # No enemies - idle at center and stop shooting
-            movement_actions: list[BotAction] = list(self._move_to_center())  # type: ignore[arg-type]
-            if self._shooting_start_time is not None:
-                # Cancel any ongoing shot
-                movement_actions.append(("mouse_left", False, 0.0, 0.0))
-                self._shooting_start_time = None
-            return movement_actions
+            # Straight down, so that the arrow lands where it can be picked up.
+            return [self._release(own, (0.0, 1.0))]
 
-        # Horizontal movement toward enemy
-        horizontal = self._decide_horizontal_movement(target.x)
-        horizontal = self._apply_edge_avoidance(horizontal)
+        if own.shooting_start_time is None:
+            return []
+        charge_sec = now_sec - own.shooting_start_time / 1000.0 + TIME_TOLERANCE_SEC
+        direction = None
+        if charge_sec >= self.config.min_charge_sec:
+            direction = self._clear_aim(state, own, target, charge_sec)
+        if direction is None and charge_sec >= FULL_CHARGE_SEC:
+            direction = solve_aim(
+                target, charge_sec, MAX_FLIGHT_AT_FULL_CHARGE_SEC
+            ) or unit_vector(target.dx, target.dy)
+        if direction is None:
+            return []
+        return [self._release(own, self._with_aim_error(direction))]
 
-        # Apply horizontal movement
-        if horizontal == "a":
-            actions.append(("a", True))
-            actions.append(("d", False))
-        elif horizontal == "d":
-            actions.append(("d", True))
-            actions.append(("a", False))
-        else:
-            actions.append(("a", False))
-            actions.append(("d", False))
-
-        # Vertical movement (jumping)
-        if self._should_jump(target):
-            actions.append(("w", True))
-        else:
-            actions.append(("w", False))
-
-        # Shooting actions
-        shooting_actions = self._decide_shooting_actions(own_player, target, now_sec)
-        actions.extend(shooting_actions)
-
-        return actions
-
-    def _decide_shooting_actions(
-        self, own_player: PlayerState, target: PlayerState, current_time: float
-    ) -> list[MouseAction]:
-        """Decide shooting-related actions.
-
-        Args:
-            own_player: Bot current state.
-            target: Target player state.
-            current_time: The current time in seconds.
-
-        Returns:
-            List of mouse actions as ("mouse_left", pressed, aim_x, aim_y) tuples.
-        """
-        actions: list[MouseAction] = []
-        shooting_config = self.config.shooting
-
-        # Check shooting cooldown (None means no previous shot, so no cooldown)
-        if (
-            self._last_shot_time is not None
-            and current_time - self._last_shot_time < shooting_config.shot_cooldown_sec
+    @staticmethod
+    def _clear_aim(
+        state: GameState, own: PlayerState, target: Target, charge_sec: float
+    ) -> tuple[float, float] | None:
+        """The aim of a short flight that no block cuts, if there is one."""
+        direction = solve_aim(target, charge_sec, MAX_FLIGHT_SEC)
+        if direction is None or not arc_is_clear(
+            state, (own.x, own.y), direction, target, charge_sec, MAX_FLIGHT_SEC
         ):
-            return actions
+            return None
+        return direction
 
-        # Calculate aim point with medium power estimate
-        arrow_speed = calculate_arrow_speed(0.5)
+    def _has_clear_shot(
+        self, state: GameState, own: PlayerState, target: Target
+    ) -> bool:
+        """Whether a fully charged shot would reach the target from here."""
+        return self._clear_aim(state, own, target, FULL_CHARGE_SEC) is not None
 
-        if shooting_config.use_lead_prediction:
-            aim_x, aim_y = calculate_aim_point(
-                own_player.x,
-                own_player.y,
-                target.x,
-                target.y,
-                target.dx,
-                target.dy,
-                arrow_speed,
-            )
-        else:
-            aim_x, aim_y = target.x, target.y
+    def _with_aim_error(self, direction: tuple[float, float]) -> tuple[float, float]:
+        if self.config.aim_error_deg == 0:
+            return direction
+        angle = math.atan2(direction[1], direction[0]) + math.radians(
+            self._rng.normal(0.0, self.config.aim_error_deg)
+        )
+        return math.cos(angle), math.sin(angle)
 
-        if shooting_config.use_gravity_compensation:
-            aim_x, aim_y = compensate_for_gravity(
-                own_player.x,
-                own_player.y,
-                aim_x,
-                aim_y,
-                arrow_speed,
-            )
-
-        # Currently shooting (charging)?
-        if self._shooting_start_time is not None:
-            # Check if we should release
-            if should_release_shot(
-                own_player,
-                target,
-                self._shooting_start_time,
-                current_time,
-                shooting_config,
-            ):
-                # Release shot at aim point
-                actions.append(("mouse_left", False, aim_x, aim_y))
-                self._shooting_start_time = None
-                self._last_shot_time = current_time
-            # Continue charging (no action needed, maintain current aim)
-        else:
-            # Not shooting - should we start?
-            if should_shoot(own_player, target, shooting_config):
-                # Start charging
-                actions.append(("mouse_left", True, aim_x, aim_y))
-                self._shooting_start_time = current_time
-
-        return actions
-
-    def _release_all_controls(self) -> list[BotAction]:
-        """Release all movement and shooting controls.
-
-        Returns:
-            List of actions to release all controls.
-        """
-        actions: list[BotAction] = [
-            ("w", False),
-            ("a", False),
-            ("d", False),
-        ]
-        if self._shooting_start_time is not None:
-            actions.append(("mouse_left", False, 0.0, 0.0))
-            self._shooting_start_time = None
-        return actions
-
-    def reset_shooting_state(self) -> None:
-        """Reset the shooting state for a new game/episode.
-
-        This method should be called when starting a new game or episode
-        to clear any charging state and cooldown timers.
-        """
-        self._shooting_start_time = None
-        self._last_shot_time = None
+    @staticmethod
+    def _release(own: PlayerState, direction: tuple[float, float]) -> BotAction:
+        return (
+            "mouse_left",
+            False,
+            own.x + direction[0] * RELEASE_DISTANCE_PX,
+            own.y + direction[1] * RELEASE_DISTANCE_PX,
+        )
 
 
 class RuleBasedBotRunner:
-    """Runs a rule-based bot connected to a game server.
+    """Runs a rule-based bot connected to a live game server.
 
-    This class handles the integration between the RuleBasedBot and the GameClient,
-    managing state updates and sending only changed key presses and mouse inputs.
+    Sends every event the bot returns. A state that arrives within one server
+    tick of the last decision is skipped: each event sent is broadcast back as
+    a new state.
     """
 
     def __init__(
@@ -410,14 +350,10 @@ class RuleBasedBotRunner:
         self.client = client
         self.config = config
         self.bot: RuleBasedBot | None = None
-        self._previous_keyboard_actions: dict[str, bool] = {}
-        self._previous_mouse_state: bool = False
+        self._last_decision_sec: float | None = None
 
     async def on_game_state(self, state: GameState) -> None:
-        """Handle incoming game state updates.
-
-        This method should be called whenever a new game state is received.
-        It updates the bot's state and sends any necessary key presses and mouse inputs.
+        """Handle a game state update: decide and send this decision's events.
 
         Args:
             state: The current game state from the server.
@@ -434,29 +370,22 @@ class RuleBasedBotRunner:
                 )
             self.bot = RuleBasedBot(self.client.player_id, self.config)
 
-        self.bot.update_state(state)
-        # The live server times shots on the wall clock.
-        actions = self.bot.decide(time.time())
+        # The live server times shots on the wall clock. It can step backward,
+        # which must not stop the bot.
+        now_sec = time.time()
+        if (
+            self._last_decision_sec is not None
+            and 0 <= now_sec - self._last_decision_sec < MIN_DECISION_INTERVAL_SEC
+        ):
+            return
+        self._last_decision_sec = now_sec
 
-        for action in actions:
-            if len(action) == 4:
-                # Mouse action: ("mouse_left", pressed, aim_x, aim_y)
-                mouse_action: MouseAction = action  # type: ignore[assignment]
-                _, pressed, aim_x, aim_y = mouse_action
-                if self._previous_mouse_state != pressed:
-                    await self.client.send_mouse_input("left", pressed, aim_x, aim_y)
-                    self._previous_mouse_state = pressed
-            else:
-                # Keyboard action: (key, pressed)
-                keyboard_action: KeyboardAction = action  # type: ignore[assignment]
-                key, pressed = keyboard_action
-                if self._previous_keyboard_actions.get(key) != pressed:
-                    await self.client.send_keyboard_input(key, pressed)
-                    self._previous_keyboard_actions[key] = pressed
+        self.bot.update_state(state)
+        for action in self.bot.decide(now_sec):
+            await send_bot_action(self.client, action)
 
     def reset(self) -> None:
         """Reset the bot runner state for a new game/episode."""
-        self._previous_keyboard_actions = {}
-        self._previous_mouse_state = False
+        self._last_decision_sec = None
         if self.bot is not None:
-            self.bot.reset_shooting_state()
+            self.bot.reset()
