@@ -164,7 +164,7 @@ Base class hierarchy with dual state management:
 ```
 GameObject                        # Server/client state separation (L10-61)
 └── GameObjectWithPosition        # Position + direction interpolation (L63-126)
-    ├── PlayerGameObject          # Circle + name + arrow count
+    ├── PlayerGameObject          # Circle + name + arrow count + shot indicator
     ├── BulletGameObject          # Fast projectile with trajectory
     ├── ArrowGameObject           # Grounded/flying arrow
     └── BlockGameObject           # Static polygon
@@ -190,10 +190,24 @@ GameObject                        # Server/client state separation (L10-61)
 
 | Class | File | Purpose |
 |-------|------|---------|
-| **PlayerGameObject** | [PlayerGameObject.js](../../frontend/public/game_objects/PlayerGameObject.js) | Renders as colored circle (L48-51), shows name above (L54-57), arrow count indicators (L60-69), velocity vector (L72-82), direction indicator (L85-96), green highlight for current player (L99-105). Death animation with blinking (L110-135). |
+| **PlayerGameObject** | [PlayerGameObject.js](../../frontend/public/game_objects/PlayerGameObject.js) | Renders as colored circle (L94-97), shot indicator around it (L100, see below), shows name above (L102-106), arrow count indicators (L108-118), velocity vector (L120-131), direction indicator (L133-145), green highlight for current player (L147-154). Death animation with blinking (L236-261). |
 | **BulletGameObject** | [BulletGameObject.js](../../frontend/public/game_objects/BulletGameObject.js) | Create animation shows predicted trajectory (L6-24). Destroy animation shows expanding red circle (L26-44). |
 | **ArrowGameObject** | [ArrowGameObject.js](../../frontend/public/game_objects/ArrowGameObject.js) | Renders as triangle when flying (L40-58), 'X' when grounded (L23-38). Destroy animation shows expanding 'X' (L63-90). |
 | **BlockGameObject** | [BlockGameObject.js](../../frontend/public/game_objects/BlockGameObject.js) | Static green polygon from points array (L9-21). No animations. |
+
+### Shot indicator ([PlayerGameObject.js](../../frontend/public/game_objects/PlayerGameObject.js))
+
+Every player, the current one and every other, draws an arc around its body that shows the state of its shot. The server is authoritative: it breaks a shot held `ArrowOverchargeBreakSec` past full charge and starts a shot cooldown (`sht`, `shts` and `shcd` in the player's state; see [backend.md](backend.md)). The indicator only draws it.
+
+| State | Drawn as |
+|-------|----------|
+| Charging | An arc in the charging colour that fills clockwise from the top over `SHOT_FULL_CHARGE_SEC` |
+| Full charge | The arc turns the warning colour and drains over `SHOT_OVERCHARGE_BREAK_SEC`, counting down to the break |
+| Broken | A solid ring and cross for `SHOT_INDICATOR_BROKEN_FLASH_SEC`, then a muted cooldown arc that drains until `SHOT_BREAK_COOLDOWN_SEC` after the break |
+
+**Timed from observed transitions.** `shts` and `shcd` are server milliseconds and the client has no reading of the server's clock, so the indicator times each state from when the client sees the transition (`performance.now()`), off by network latency. `setServerState()` (L17-22) hands each update to `updateShotIndicator()` (L26-39): `sht` going true starts the charging state, and `sht` going false starts the broken state when `isShotBreak()` (L48-56) recognises a break (its comment gives the rule, including the room-reset guard); any other end of the shot removes the indicator. The first state seen for a player only sets a baseline, so a player seen mid-charge or mid-cooldown shows nothing until its next transition.
+
+`renderShotIndicator()` (L162-197) draws the current state each frame, before the name and arrow count, with `drawIndicatorArc()` (L201-216) and `drawBrokenFlash()` (L219-234). It is not an `AnimationsManager` effect because a break has no server event to start one.
 
 ### Constants ([Constants.js](../../frontend/public/Constants.js))
 
@@ -202,8 +216,10 @@ Game timing and rendering constants:
 - `BULLET_LIFETIME_SEC = 0.05` (L4)
 - `PLAYER_DIED_ANIMATION_TIME_SEC = 3.0` (L7)
 - `COLLISION_ANIMATION_TIME_SEC = 0.5` (L10)
-- Spectator text settings (L12-16)
-- Training overlay settings (L18-23)
+- Shot timing (L12-18): `SHOT_FULL_CHARGE_SEC = 2.0`, `SHOT_OVERCHARGE_BREAK_SEC = 1.0`, `SHOT_BREAK_COOLDOWN_SEC = 1.0`, mirroring the server's `ArrowMaxPowerTimeSec`, `ArrowOverchargeBreakSec` and `ArrowBreakCooldownSec`
+- Shot indicator settings (L20-28): ring offset and width, colours, broken flash time
+- Spectator text settings (L30-34)
+- Training overlay settings (L36-41)
 
 ## React Application
 
