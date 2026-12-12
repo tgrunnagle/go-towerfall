@@ -72,10 +72,11 @@ Pydantic v2 models for type-safe game state serialization. All models use `model
 
 | Reference | Description |
 |-----------|-------------|
-| [constants.py:10-66](../../bot2/src/bot/models/constants.py#L10-L66) | `GameConstants` - Physics and game parameters |
-| [constants.py:70](../../bot2/src/bot/models/constants.py#L70) | `GAME_CONSTANTS` - Module-level instance |
-| [constants.py:74-80](../../bot2/src/bot/models/constants.py#L74-L80) | `ObjectTypes` - Type constants |
-| [constants.py:84-108](../../bot2/src/bot/models/constants.py#L84-L108) | `StateKeys` - Short names from server |
+| [constants.py:12-68](../../bot2/src/bot/models/constants.py#L12-L68) | `GameConstants` - Physics and game parameters |
+| [constants.py:72](../../bot2/src/bot/models/constants.py#L72) | `GAME_CONSTANTS` - Module-level instance |
+| [constants.py:76-82](../../bot2/src/bot/models/constants.py#L76-L82) | `ObjectTypes` - Type constants |
+| [constants.py:86-110](../../bot2/src/bot/models/constants.py#L86-L110) | `StateKeys` - Short names from server |
+| [constants.py](../../bot2/src/bot/models/constants.py) | `TICK_MS`, `DEFAULT_TICKS_PER_STEP` - Length of a training step, shared by training and live bots |
 
 **Key constants:** Tick rate 50 Hz, gravity 20 m/s², player speed 15 m/s, max 4 arrows, room 800×800 px
 
@@ -129,12 +130,12 @@ One environment, built on the server's stepped rooms. The server must run with `
 
 | Reference | Description |
 |-----------|-------------|
-| [stepped_env.py:289](../../bot2/src/bot/gym/stepped_env.py#L289) | `SteppedVecEnv` - SB3 `VecEnv` over stepped rooms |
-| [stepped_env.py:417](../../bot2/src/bot/gym/stepped_env.py#L417) | `reset()` - Create rooms on first use, then one reset step |
-| [stepped_env.py:437](../../bot2/src/bot/gym/stepped_env.py#L437) | `step_wait()` - One step request, then one reset request for ended envs |
+| [stepped_env.py:285](../../bot2/src/bot/gym/stepped_env.py#L285) | `SteppedVecEnv` - SB3 `VecEnv` over stepped rooms |
+| [stepped_env.py:413](../../bot2/src/bot/gym/stepped_env.py#L413) | `reset()` - Create rooms on first use, then one reset step |
+| [stepped_env.py:433](../../bot2/src/bot/gym/stepped_env.py#L433) | `step_wait()` - One step request, then one reset request for ended envs |
 | [opponents.py](../../bot2/src/bot/gym/opponents.py) | `Opponent` Protocol, `StationaryOpponent`, `RuleBasedOpponent`, `make_opponent()` |
-| [stepped_env.py:102](../../bot2/src/bot/gym/stepped_env.py#L102) | `SteppedEnvError` and its subclasses `TrainingStepAPIDisabledError`, `RoomStepError`, `SimTimeMismatchError` |
-| [stepped_env.py:219](../../bot2/src/bot/gym/stepped_env.py#L219) | `CoalescingTransport` - Sends each request in one write |
+| [stepped_env.py:98](../../bot2/src/bot/gym/stepped_env.py#L98) | `SteppedEnvError` and its subclasses `TrainingStepAPIDisabledError`, `RoomStepError`, `SimTimeMismatchError` |
+| [stepped_env.py:215](../../bot2/src/bot/gym/stepped_env.py#L215) | `CoalescingTransport` - Sends each request in one write |
 
 **Spaces:** `action_space = MultiDiscrete(CONTROL_DIMS)` = `MultiDiscrete([3, 2, 2, 2, 16])`; `observation_space = Box([-1, 1], shape=(EgocentricObservationConfig().total_size,))`, 248 with the defaults.
 
@@ -260,8 +261,8 @@ High-level training coordination and multi-generation self-play.
 
 | Reference | Description |
 |-----------|-------------|
-| [orchestrator_config.py:41](../../bot2/src/bot/training/orchestrator_config.py#L41) | `MetricsLoggerConfig` |
-| [orchestrator_config.py:78](../../bot2/src/bot/training/orchestrator_config.py#L78) | `OrchestratorConfig` - Full training config |
+| [orchestrator_config.py:39](../../bot2/src/bot/training/orchestrator_config.py#L39) | `MetricsLoggerConfig` |
+| [orchestrator_config.py:76](../../bot2/src/bot/training/orchestrator_config.py#L76) | `OrchestratorConfig` - Full training config |
 
 `ticks_per_step` (default 4) sets the environment's step length. The episode's time limit is `game_config.max_game_duration_sec` of sim time (`max_episode_steps`, 750 steps with the defaults); the stepped environment also reads `game_config.map_type` and `disable_respawn_timer`, and a config that sets `tick_multiplier` or `max_kills` (fields `GameServerManager` still uses) is rejected. `opponent` (`stationary` or `rule_based`) is the stage trained and evaluated against. A config with `opponent_model_id` set fails at startup: model opponents are not supported until self-play.
 
@@ -343,6 +344,8 @@ Until self-play arrives (#126), step 4 fails: generation 1's config sets `oppone
 **Bot actions:** `decide_actions()` returns `(key, pressed)`, `("mouse_left", pressed, x, y)` and `("direction", radians)` tuples.
 
 **NeuralNetBot** takes an SB3 model (anything with `predict(observation, deterministic=...)`, the `ControlsModel` protocol). Each step it builds the egocentric observation with wall-clock milliseconds and its previous controls, takes controls from the model (deterministically by default), returns the control mapping's events, and keeps `controls_in_effect()` as the next previous controls; `NeuralNetBotRunner` sends every one of them. The bot service (`service/bot_manager.py`) loads neural network bots with `ModelRegistry.get_sb3_model()`. Before loading weights it checks the registry entry: a native model is refused with an error naming the model ID and saying its format predates the controls format, and an SB3 model whose observation size or `action_dims` differ from `EgocentricObservationConfig().total_size` and `CONTROL_DIMS` is refused with both shapes in the message. Rule-based bots are unaffected.
+
+**Decision interval:** the least wall time between two decisions of a live bot. `NeuralNetBotRunner` skips a state that arrives sooner than that after its last decision, sends nothing for it, and leaves the previous controls unchanged; it decides on the first state after the interval, and at once after `reset()`. The interval is `NeuralNetBotConfig.decision_interval_ms`, 80 ms by default, timed on a monotonic clock. It equals one training step (`TICK_MS * DEFAULT_TICKS_PER_STEP`), so the policy decides at close to the cadence it was trained at, and a jump or dive edge lasts a whole step. It is a minimum, checked only when a state arrives: a state that comes slightly early is skipped, and the next interval starts from the decision that was made, so a live step runs somewhat longer than a training step, about 90 ms on average in a local room. It also breaks a feedback loop: the server broadcasts a state for every key event, so a bot that decided on every state and re-sent its held move key each time would prompt its own next decision without limit.
 
 ---
 
@@ -448,12 +451,13 @@ Generations past 0 need model opponents, which arrive with self-play (#126).
 
 | Parameter | Value | Location |
 |-----------|-------|----------|
-| Tick rate | 50 Hz | [constants.py:18](../../bot2/src/bot/models/constants.py#L18) |
+| Tick rate | 50 Hz | [constants.py:20](../../bot2/src/bot/models/constants.py#L20) |
 | Observation size | 248 dims, derived from `EgocentricObservationConfig` | [egocentric.py:95](../../bot2/src/bot/observation/egocentric.py#L95) |
 | Action space | `MultiDiscrete([3, 2, 2, 2, 16])` | [controls.py:67](../../bot2/src/bot/controls.py#L67) |
 | Room size | 800×800 px | [constants.py](../../bot2/src/bot/models/constants.py) |
-| Ticks per step | 4 (80 ms of sim time) | [orchestrator_config.py](../../bot2/src/bot/training/orchestrator_config.py) |
-| Episode limit | `max_game_duration_sec` 60 s of sim time: 750 steps | [orchestrator_config.py:191](../../bot2/src/bot/training/orchestrator_config.py#L191) |
+| Ticks per step | 4 (80 ms of sim time) | [constants.py](../../bot2/src/bot/models/constants.py) |
+| Live decision interval | 80 ms of wall time, one training step | [neural_net_bot.py](../../bot2/src/bot/bots/neural_net_bot.py) |
+| Episode limit | `max_game_duration_sec` 60 s of sim time: 750 steps | [orchestrator_config.py:189](../../bot2/src/bot/training/orchestrator_config.py#L189) |
 | PPO steps/rollout (per env) | 2048 | [ppo_config.py:26](../../bot2/src/bot/config/ppo_config.py#L26) |
 | PPO epochs | 10 | [ppo_config.py:26](../../bot2/src/bot/config/ppo_config.py#L26) |
 | Learning rate | 3e-4 | [ppo_config.py:26](../../bot2/src/bot/config/ppo_config.py#L26) |
