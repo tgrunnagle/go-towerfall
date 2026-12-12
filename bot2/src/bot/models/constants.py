@@ -106,3 +106,10 @@ class StateKeys:
     SHOOTING_START_TIME = "shts"
     JUMP_COUNT = "jc"
     ARROW_COUNT = "ac"
+
+
+TICK_MS: int = 20
+"""Sim time one server tick advances, in milliseconds."""
+
+DEFAULT_TICKS_PER_STEP: int = 4
+"""Ticks each training step advances: 80 ms of sim time per decision."""

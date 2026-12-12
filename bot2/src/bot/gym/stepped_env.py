@@ -56,6 +56,8 @@ from bot.controls import CONTROL_DIMS, Controls, controls_in_effect, map_control
 from bot.gym.reward import RewardConfig, StandardRewardFunction
 from bot.gym.termination import TerminationConfig, TerminationTracker
 from bot.models import (
+    DEFAULT_TICKS_PER_STEP,
+    TICK_MS,
     ArrowState,
     BlockState,
     CreateGameResponse,
@@ -70,12 +72,6 @@ from bot.observation.egocentric import (
 )
 
 logger = logging.getLogger(__name__)
-
-TICK_MS: int = 20
-"""Sim time one server tick advances, in milliseconds."""
-
-DEFAULT_TICKS_PER_STEP: int = 4
-"""Ticks each step advances: 80 ms of sim time per decision."""
 
 MAX_TICKS_PER_STEP: int = 50
 """Most ticks one step may advance (the server's MaxTicksPerStep)."""

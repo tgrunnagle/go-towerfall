@@ -15,7 +15,8 @@ from bot.cli.utils.output import (
     print_success,
 )
 from bot.client.http_client import DEFAULT_HTTP_URL
-from bot.gym.stepped_env import DEFAULT_TICKS_PER_STEP, SteppedVecEnv
+from bot.gym.stepped_env import SteppedVecEnv
+from bot.models import DEFAULT_TICKS_PER_STEP
 from bot.training.policy_rollout import run_policy_episodes
 from bot.training.registry import ModelNotFoundError, ModelRegistry
 

@@ -13,10 +13,8 @@ import yaml
 
 from bot.client.http_client import DEFAULT_HTTP_URL
 from bot.config import PPOConfig
+from bot.models import DEFAULT_TICKS_PER_STEP, TICK_MS
 from bot.training.server_manager import TrainingGameConfig
-
-TICK_MS = 20
-"""Sim time one server tick advances, in milliseconds."""
 
 UNUSED_GAME_CONFIG_KEYS: tuple[str, ...] = ("tick_multiplier", "max_kills")
 """TrainingGameConfig fields the stepped environment does not use.
@@ -111,7 +109,7 @@ class OrchestratorConfig:
 
     # Environment settings
     num_envs: int = 4
-    ticks_per_step: int = 4
+    ticks_per_step: int = DEFAULT_TICKS_PER_STEP
     game_server_url: str = DEFAULT_HTTP_URL
     game_config: TrainingGameConfig = field(
         default_factory=lambda: TrainingGameConfig(room_name="Training")
