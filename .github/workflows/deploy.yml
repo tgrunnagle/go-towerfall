@@ -240,11 +240,15 @@ jobs:
             fi
           done
 
-      # Step 7. Retries cover first-time certificate issuance.
+      # Step 7. Retries cover first-time certificate issuance. Until Traefik
+      # has the Let's Encrypt certificate it serves a self-signed one, and curl
+      # fails (exit 60). The step's shell runs with -e, so set +e keeps a failed
+      # curl from ending the step before the loop can retry.
       - name: Smoke test
         env:
           PROD_HOST: ${{ secrets.PROD_HOST }}
         run: |
+          set +e
           set -uo pipefail
           deadline=$((SECONDS + 180))
           while :; do
