@@ -340,14 +340,14 @@ func TestPlayerGameObject_InitialAndReset_NoCooldown(t *testing.T) {
 			player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 400, 400)
 			clock.Advance(500 * time.Millisecond)
 			player.SetState(constants.StateShotCooldownUntil, nowMs(clock)+1000)
-			player.Reset()
+			player.Reset(400, 400)
 			return player
 		}},
 		{name: "reset player mid-charge", setup: func(t *testing.T, clock *simclock.ManualClock) *PlayerGameObject {
 			player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 400, 400)
 			pressShot(player, []GameObject{player})
 			clock.Advance(1500 * time.Millisecond)
-			player.Reset()
+			player.Reset(400, 400)
 			return player
 		}},
 	}

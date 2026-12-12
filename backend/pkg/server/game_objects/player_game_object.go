@@ -650,16 +650,15 @@ func (p *PlayerGameObject) RespawnPending() bool {
 	return p.respawnPending
 }
 
-// Reset resets the player to initial state at a random respawn location
+// Reset resets the player to initial state at (x, y), the spawn location the room chose.
 // This clears any pending respawn and resets all player state
-func (p *PlayerGameObject) Reset() {
+func (p *PlayerGameObject) Reset(x, y float64) {
 	// Clear any pending respawn
 	p.CancelRespawnTimer()
 
-	// Reset position to respawn location
-	respawnX, respawnY := p.getRespawnLocation()
-	p.SetState(constants.StateX, respawnX)
-	p.SetState(constants.StateY, respawnY)
+	// Reset position to the spawn location
+	p.SetState(constants.StateX, x)
+	p.SetState(constants.StateY, y)
 
 	// Reset velocity
 	p.SetState(constants.StateDx, 0.0)
