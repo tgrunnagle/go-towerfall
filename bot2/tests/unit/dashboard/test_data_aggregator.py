@@ -10,7 +10,7 @@ from stable_baselines3 import PPO
 from bot.dashboard.data_aggregator import DataAggregator, _format_duration
 from bot.dashboard.models import DashboardConfig
 from bot.training.registry import ModelRegistry
-from bot.training.registry.model_metadata import TrainingMetrics
+from bot.training.registry.model_metadata import OpponentEvaluation, TrainingMetrics
 from tests.unit.multi_choice_env import MultiChoiceTargetEnv
 
 
@@ -454,3 +454,44 @@ class TestFormatDuration:
         assert _format_duration(5400) == "1h 30m"
         assert _format_duration(7200) == "2h 0m"
         assert _format_duration(7320) == "2h 2m"
+
+
+class TestKillTotals:
+    """Kill and death totals count the episodes their averages came from."""
+
+    def test_totals_use_the_evaluation_episodes(
+        self, registry: ModelRegistry, temp_registry_path: Path, sample_model: PPO
+    ) -> None:
+        registry.register_sb3_model(
+            model=sample_model,
+            generation=0,
+            opponent_model_id=None,
+            training_metrics=TrainingMetrics(
+                total_episodes=20_000,
+                total_timesteps=1_000_000,
+                average_reward=0.9,
+                average_episode_length=50.0,
+                win_rate=0.95,
+                average_kills=0.95,
+                average_deaths=0.05,
+                kills_deaths_ratio=19.0,
+            ),
+            hyperparameters={},
+            training_duration_seconds=1.0,
+            evaluations=[
+                OpponentEvaluation(
+                    opponent="stationary",
+                    episodes=100,
+                    wins=95,
+                    losses=5,
+                    draws=0,
+                    win_rate=0.95,
+                    win_rate_low=0.888,
+                    win_rate_high=0.978,
+                )
+            ],
+        )
+        aggregator = DataAggregator(registry_path=temp_registry_path)
+        [generation] = aggregator.get_all_generation_metrics()
+        assert (generation.total_kills, generation.total_deaths) == (95, 5)
+        assert generation.total_episodes == 20_000

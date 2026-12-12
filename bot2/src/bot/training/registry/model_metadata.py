@@ -56,6 +56,38 @@ class TrainingMetrics(BaseModel):
     )
 
 
+class OpponentEvaluation(BaseModel):
+    """A model's measured win rate against one opponent.
+
+    Counts come from one-life evaluation episodes, with actions sampled from
+    the policy; the interval is the 95% Wilson score interval of the win
+    rate (wins over completed episodes, draws counted as not won).
+
+    Attributes:
+        opponent: The opponent evaluated against (a stage name, such as
+            "stationary" or "rule_based")
+        episodes: Episodes completed
+        wins: Episodes the opponent died to the agent's arrow
+        losses: Episodes the agent died in
+        draws: Episodes that reached the step limit, or ended in an
+            opponent death the agent did not cause
+        win_rate: wins / episodes
+        win_rate_low: Lower bound of the 95% Wilson interval
+        win_rate_high: Upper bound of the 95% Wilson interval
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    opponent: str = Field(description="Opponent evaluated against")
+    episodes: int = Field(ge=0, description="Episodes completed")
+    wins: int = Field(ge=0, description="Episodes won")
+    losses: int = Field(ge=0, description="Episodes lost")
+    draws: int = Field(ge=0, description="Episodes drawn")
+    win_rate: float = Field(ge=0.0, le=1.0, description="Wins over episodes")
+    win_rate_low: float = Field(ge=0.0, le=1.0, description="95% Wilson lower bound")
+    win_rate_high: float = Field(ge=0.0, le=1.0, description="95% Wilson upper bound")
+
+
 class NetworkArchitecture(BaseModel):
     """Neural network architecture parameters.
 
@@ -105,6 +137,8 @@ class ModelMetadata(BaseModel):
         format: How the weights at checkpoint_path are stored; entries
             written before this field existed parse as native
         notes: Optional human-readable notes about this model
+        evaluations: Measured win rates against opponents, the final
+            evaluation's included; empty in metadata written before it existed
     """
 
     model_config = ConfigDict(frozen=True)
@@ -130,3 +164,6 @@ class ModelMetadata(BaseModel):
         default=ModelFormat.NATIVE, description="How the model weights are stored"
     )
     notes: str | None = Field(default=None, description="Optional notes about model")
+    evaluations: list[OpponentEvaluation] = Field(
+        default_factory=list, description="Measured win rates against opponents"
+    )

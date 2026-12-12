@@ -123,9 +123,16 @@ class DataAggregator:
         else:
             opponent_type = metadata.opponent_model_id
 
-        # Calculate total kills/deaths from averages and episode count
-        total_kills = int(training.average_kills * training.total_episodes)
-        total_deaths = int(training.average_deaths * training.total_episodes)
+        # The averages are the final evaluation's, so its episode count turns
+        # them back into totals. In metadata without evaluations that count is
+        # total_episodes; since then total_episodes counts training episodes.
+        averaged_episodes = (
+            metadata.evaluations[-1].episodes
+            if metadata.evaluations
+            else training.total_episodes
+        )
+        total_kills = round(training.average_kills * averaged_episodes)
+        total_deaths = round(training.average_deaths * averaged_episodes)
 
         return GenerationMetrics(
             generation_id=metadata.generation,

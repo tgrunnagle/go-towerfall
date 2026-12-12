@@ -3,7 +3,7 @@
 Observations are random values in the egocentric observation space and the
 action space is `MultiDiscrete(CONTROL_DIMS)`. Each episode lasts a fixed
 number of steps and ends with `info["episode"]` holding its return, length,
-kills and deaths, as the stepped environment reports them.
+kills, deaths and outcome, as the stepped environment reports them.
 """
 
 from typing import Any
@@ -59,5 +59,6 @@ class FakeGameEnv(gym.Env[np.ndarray, np.ndarray]):
                 "l": self._steps,
                 "kills": 2,
                 "deaths": 1,
+                "outcome": "win",
             }
         return self._observation(), reward, False, truncated, info

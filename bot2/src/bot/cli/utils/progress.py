@@ -17,6 +17,8 @@ from rich.progress import (
 )
 from rich.table import Table
 
+from bot.training.orchestrator import ROLLING_OUTCOME_WINDOW
+
 
 class TrainingProgressDisplay:
     """Rich console display for training progress.
@@ -80,6 +82,18 @@ class TrainingProgressDisplay:
                 metrics_table.add_row(
                     "Avg Reward",
                     f"{self._latest_metrics.get('avg_episode_reward', 0):.2f}",
+                )
+            if self._latest_metrics.get("win_rate") is not None:
+                metrics_table.add_row(
+                    f"Win Rate (last {ROLLING_OUTCOME_WINDOW})",
+                    f"{self._latest_metrics['win_rate']:.1%}",
+                )
+            if "eval_win_rate" in self._latest_metrics:
+                metrics_table.add_row(
+                    "Eval Win Rate",
+                    f"{self._latest_metrics['eval_win_rate']:.1%} "
+                    f"({self._latest_metrics['eval_win_rate_low']:.1%} to "
+                    f"{self._latest_metrics['eval_win_rate_high']:.1%})",
                 )
             if "eval_kd_ratio" in self._latest_metrics:
                 metrics_table.add_row(

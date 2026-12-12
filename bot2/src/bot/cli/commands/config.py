@@ -205,7 +205,6 @@ def generate(
             total_timesteps=5_000_000,
             checkpoint_interval=100_000,
             eval_interval=250_000,
-            eval_episodes=20,
         )
     else:  # default
         config = OrchestratorConfig(
@@ -213,7 +212,6 @@ def generate(
             total_timesteps=1_000_000,
             checkpoint_interval=50_000,
             eval_interval=100_000,
-            eval_episodes=10,
         )
 
     # Save configuration
