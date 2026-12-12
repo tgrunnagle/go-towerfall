@@ -823,3 +823,88 @@ class TestTrainResumeOptions:
         )
         assert result.exit_code == 1
         assert "--config applies only with --checkpoint" in strip_ansi(result.output)
+
+
+class TestTrainStartReport:
+    """`train start` reports the registered model's measured win rate."""
+
+    def test_prints_final_evaluation_win_rate(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from datetime import datetime, timezone
+
+        from bot.training.registry import (
+            ModelMetadata,
+            NetworkArchitecture,
+            OpponentEvaluation,
+            TrainingMetrics,
+        )
+
+        metadata = ModelMetadata(
+            model_id="ppo_gen_000",
+            generation=0,
+            created_at=datetime.now(timezone.utc),
+            training_duration_seconds=1.0,
+            training_metrics=TrainingMetrics(
+                total_episodes=10,
+                total_timesteps=64,
+                average_reward=0.5,
+                average_episode_length=20.0,
+                win_rate=0.6,
+                average_kills=0.6,
+                average_deaths=0.3,
+                kills_deaths_ratio=2.0,
+            ),
+            architecture=NetworkArchitecture(observation_size=4, action_size=2),
+            checkpoint_path="models/ppo_gen_000/model.zip",
+            evaluations=[
+                OpponentEvaluation(
+                    opponent="rule_based",
+                    episodes=100,
+                    wins=60,
+                    losses=30,
+                    draws=10,
+                    win_rate=0.6,
+                    win_rate_low=0.502,
+                    win_rate_high=0.6906,
+                )
+            ],
+        )
+
+        class FakeOrchestrator:
+            logged_error = None
+
+            def __init__(self, config: OrchestratorConfig) -> None:
+                self.config = config
+
+            async def __aenter__(self) -> "FakeOrchestrator":
+                return self
+
+            async def __aexit__(self, *args: object) -> None:
+                return None
+
+            def register_callback(self, callback: object) -> None:
+                pass
+
+            def stop(self) -> None:
+                pass
+
+            async def train(self) -> ModelMetadata:
+                return metadata
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", str(tmp_path))
+        monkeypatch.setattr(
+            "bot.cli.commands.train.TrainingOrchestrator", FakeOrchestrator
+        )
+
+        result = runner.invoke(
+            app, ["train", "start", "--timesteps", "64", "--opponent", "rule_based"]
+        )
+
+        assert result.exit_code == 0, result.output
+        output = " ".join(strip_ansi(result.output).split())
+        assert (
+            "Win rate vs rule_based: 0.600 (95% CI 0.502 to 0.691; 60 wins, "
+            "30 losses, 10 draws)" in output
+        )

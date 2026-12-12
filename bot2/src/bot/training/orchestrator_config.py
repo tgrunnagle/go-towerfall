@@ -13,7 +13,11 @@ import yaml
 
 from bot.client.http_client import DEFAULT_HTTP_URL
 from bot.config import PPOConfig
-from bot.gym.opponents import OPPONENT_STAGES, OpponentStage
+from bot.gym.opponents import (
+    OPPONENT_STAGES,
+    OpponentStage,
+    unknown_opponent_message,
+)
 from bot.training.server_manager import TrainingGameConfig
 
 TICK_MS = 20
@@ -28,18 +32,9 @@ training config that sets one is rejected rather than silently ignored.
 
 MODEL_OPPONENTS_UNSUPPORTED = (
     "opponent_model_id is set, but model opponents are not supported until "
-    "self-play (#126); choose a stage with `opponent` (stationary or "
-    "rule_based) and remove opponent_model_id."
+    f"self-play (#126); choose a stage with `opponent` "
+    f"({' or '.join(OPPONENT_STAGES)}) and remove opponent_model_id."
 )
-
-
-def unknown_opponent_message(opponent: object) -> str:
-    """The error for an opponent that names no stage (a model ID, say)."""
-    return (
-        f"Unknown opponent {opponent!r}: choose one of "
-        f"{', '.join(OPPONENT_STAGES)} (model opponents are not supported until "
-        "self-play, #126)"
-    )
 
 
 @dataclass

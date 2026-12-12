@@ -587,6 +587,11 @@ class TrainingOrchestrator:
             "eval_avg_deaths": summary["avg_deaths"],
             "eval_kd_ratio": summary["kd_ratio"],
         }
+        self._log_evaluation(metrics)
+        return metrics
+
+    def _log_evaluation(self, metrics: dict[str, Any]) -> None:
+        """Log an evaluation's results and write its one `eval` metrics record."""
         logger.info(
             "Evaluation vs %s at %s steps: %d episodes, %d wins, %d losses, "
             "%d draws, win rate %.3f (95%% CI %.3f to %.3f), avg reward %.3f, "
@@ -620,7 +625,6 @@ class TrainingOrchestrator:
                 },
                 self.total_timesteps,
             )
-        return metrics
 
     async def _register_final_model(self) -> ModelMetadata:
         """Evaluate the final model and register it as an SB3 model.

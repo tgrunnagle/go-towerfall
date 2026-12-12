@@ -14,6 +14,7 @@ from bot.gym import (
     make_opponent,
     stationary_opponent,
 )
+from bot.gym.opponents import unknown_opponent_message
 from bot.models import GAME_CONSTANTS
 from tests.unit.fake_training_server import FakeTrainingServer
 
@@ -122,8 +123,10 @@ class TestMakeOpponent:
         assert make_opponent("rule_based") is not make_opponent("rule_based")
 
     def test_unknown_stage(self) -> None:
-        with pytest.raises(ValueError, match="stationary, rule_based"):
+        with pytest.raises(ValueError, match="stationary, rule_based") as excinfo:
             make_opponent("ppo_gen_000")  # type: ignore[arg-type]
+        # The same message the config and the CLI give.
+        assert str(excinfo.value) == unknown_opponent_message("ppo_gen_000")
 
     def test_stationary_sends_nothing(self) -> None:
         server = FakeTrainingServer()

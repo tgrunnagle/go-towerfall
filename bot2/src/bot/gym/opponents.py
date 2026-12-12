@@ -34,6 +34,15 @@ OpponentStage = Literal["stationary", "rule_based"]
 OPPONENT_STAGES: tuple[str, ...] = get_args(OpponentStage)
 
 
+def unknown_opponent_message(opponent: object) -> str:
+    """The error for an opponent that names no stage (a model ID, say)."""
+    return (
+        f"Unknown opponent {opponent!r}: choose one of "
+        f"{', '.join(OPPONENT_STAGES)} (model opponents are not supported until "
+        "self-play, #126)"
+    )
+
+
 class Opponent(Protocol):
     """Chooses the opponent's events for every room in one step."""
 
@@ -149,6 +158,4 @@ def make_opponent(stage: OpponentStage) -> Opponent:
         return stationary_opponent
     if stage == "rule_based":
         return RuleBasedOpponent()
-    raise ValueError(
-        f"Unknown opponent {stage!r}; choose one of {', '.join(OPPONENT_STAGES)}"
-    )
+    raise ValueError(unknown_opponent_message(stage))

@@ -16,11 +16,15 @@ from bot.cli.utils.output import (
     print_success,
 )
 from bot.client.http_client import DEFAULT_HTTP_URL
-from bot.gym.opponents import OPPONENT_STAGES, OpponentStage, make_opponent
+from bot.gym.opponents import (
+    OPPONENT_STAGES,
+    OpponentStage,
+    make_opponent,
+    unknown_opponent_message,
+)
 from bot.gym.stepped_env import DEFAULT_TICKS_PER_STEP, SteppedVecEnv
 from bot.gym.termination import TerminationConfig
 from bot.training.orchestrator import is_sb3_checkpoint
-from bot.training.orchestrator_config import unknown_opponent_message
 from bot.training.policy_rollout import run_policy_episodes
 from bot.training.registry import ModelNotFoundError, ModelRegistry
 
