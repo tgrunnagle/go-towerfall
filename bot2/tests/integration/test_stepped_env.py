@@ -53,7 +53,10 @@ class AimedShooter:
         self._previous: dict[int, Controls] = {}
 
     def __call__(
-        self, states: Sequence[GameState], player_ids: Sequence[str]
+        self,
+        states: Sequence[GameState],
+        player_ids: Sequence[str],
+        sim_times_ms: Sequence[int],
     ) -> list[list[BotAction]]:
         batch: list[list[BotAction]] = []
         for i, (state, player_id) in enumerate(zip(states, player_ids, strict=True)):
@@ -77,6 +80,11 @@ class AimedShooter:
         if self._started:
             self._step += 1
         return batch
+
+    def reset(self, env_indices: Sequence[int]) -> None:
+        # A reset releases every control.
+        for i in env_indices:
+            self._previous.pop(i, None)
 
 
 FLOOR_LEFT_PX = 20.0

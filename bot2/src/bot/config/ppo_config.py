@@ -6,11 +6,14 @@ best practices. Every field maps to an SB3 argument (see `to_sb3_kwargs`);
 unknown keys are rejected rather than ignored.
 """
 
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import torch.nn as nn
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
+
+if TYPE_CHECKING:
+    from stable_baselines3 import PPO
 
 ACTIVATIONS: dict[str, type[nn.Module]] = {
     "tanh": nn.Tanh,
@@ -226,3 +229,50 @@ class PPOConfig(BaseModel):
                 default_flow_style=False,
                 sort_keys=False,
             )
+
+
+def model_hyperparameters(model: "PPO", device: str) -> dict[str, Any]:
+    """The hyperparameters a PPO model trains with, in `PPOConfig`'s shape.
+
+    The inverse of `PPOConfig.to_sb3_kwargs`. A model loaded from a
+    checkpoint keeps the checkpoint's hyperparameters, which can differ from
+    the configuration it is resumed with. The result is not validated, so a
+    checkpoint with values `PPOConfig` would reject can still be described.
+
+    Args:
+        model: The model to describe
+        device: The configured device ("auto" is not recoverable from a model)
+    """
+
+    def constant(value: Any) -> Any:
+        # SB3 turns clip ranges (and may turn rates) into schedules.
+        return float(value(1.0)) if callable(value) else value
+
+    policy_kwargs = model.policy_kwargs or {}
+    activation = policy_kwargs.get("activation_fn", nn.Tanh)
+    names = {cls: name for name, cls in ACTIVATIONS.items()}
+    return {
+        "core": {
+            "learning_rate": constant(model.learning_rate),
+            "n_steps": model.n_steps,
+            "batch_size": model.batch_size,
+            "n_epochs": model.n_epochs,
+            "gamma": model.gamma,
+            "gae_lambda": model.gae_lambda,
+            "clip_range": constant(model.clip_range),
+            "clip_range_vf": constant(model.clip_range_vf),
+            "ent_coef": model.ent_coef,
+            "vf_coef": model.vf_coef,
+            "max_grad_norm": model.max_grad_norm,
+        },
+        "network": {
+            "hidden_sizes": policy_kwargs.get("net_arch", [64, 64]),
+            "activation": names.get(activation, activation.__name__),
+            "ortho_init": policy_kwargs.get("ortho_init", True),
+        },
+        "training": {
+            "device": device,
+            "normalize_advantage": model.normalize_advantage,
+            "target_kl": model.target_kl,
+        },
+    }
