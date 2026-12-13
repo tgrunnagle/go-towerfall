@@ -252,7 +252,7 @@ const legsShown = (updates, stepMs = 20) => {
 };
 
 test('standing jitter does not change the pose', () => {
-    const jitter = (dx) => Array.from({ length: 100 }, (_, i) => ({ dx, dy: i % 2 * 8 }));
+    const jitter = (dx) => Array.from({ length: 100 }, (_, i) => ({ dx, dy: i % 2 * 14 }));
     assert.deepEqual(new Set(legsShown(jitter(0))), new Set(['idle']));
     assert.deepEqual(new Set(legsShown(jitter(300))), new Set(['run']));
     assert.deepEqual(new Set(legsShown(jitter(-300))), new Set(['run']));
@@ -261,7 +261,7 @@ test('standing jitter does not change the pose', () => {
 test('a jump goes rise, fall, land', () => {
     for (const [dx, landed] of [[0, 'idle'], [300, 'run']]) {
         const updates = [];
-        for (let dy = -400; dy <= 400; dy += 8) updates.push({ dx, dy });
+        for (let dy = -530; dy <= 530; dy += 14) updates.push({ dx, dy });
         updates.push({ dx, dy: 0 });
 
         const legs = legsShown(updates);
@@ -272,9 +272,9 @@ test('a jump goes rise, fall, land', () => {
 
 test('landing at the apex ends the airborne pose', () => {
     const updates = [];
-    for (let dy = -400; dy < 0; dy += 8) updates.push({ dx: 0, dy });
+    for (let dy = -530; dy < 0; dy += 14) updates.push({ dx: 0, dy });
     const landedAt = updates.length;
-    for (let i = 0; i < 20; i++) updates.push({ dx: 0, dy: i % 2 * 8 });
+    for (let i = 0; i < 20; i++) updates.push({ dx: 0, dy: i % 2 * 14 });
 
     const legs = legsShown(updates);
     assert.equal(legs[landedAt], 'rise');
@@ -374,14 +374,14 @@ test('the drawn legs follow the pose from frame to frame', (t) => {
     const update = playerOverTime(t);
     const legs = (state, atMs) => framesDrawn(update(state, atMs))[0];
 
-    assert.equal(legs({ dy: -400 }, 1000), 'legsRise');
-    assert.equal(legs({ dy: -8 }, 1020), 'legsRise', 'the top of a jump');
-    assert.equal(legs({ dy: 400 }, 1100), 'legsFall');
+    assert.equal(legs({ dy: -530 }, 1000), 'legsRise');
+    assert.equal(legs({ dy: -14 }, 1020), 'legsRise', 'the top of a jump');
+    assert.equal(legs({ dy: 530 }, 1100), 'legsFall');
     assert.equal(legs({ dy: 0 }, 1120), 'legsIdle');
     assert.equal(legs({ dx: 300 }, 1140), legsFrame('run', 1140));
 
     // Landing at the top of a jump
-    assert.equal(legs({ dy: -400 }, 2000), 'legsRise');
+    assert.equal(legs({ dy: -530 }, 2000), 'legsRise');
     assert.equal(legs({ dy: 0 }, 2020), 'legsRise');
     assert.equal(legs({ dy: 0 }, 2220), 'legsIdle');
 });

@@ -5,7 +5,7 @@ Hybrid web client combining React for UI/routing with a vanilla JavaScript game 
 ## Tech Stack
 
 - **React 18** with functional components and hooks
-- **React Router 6** for client-side routing
+- **React Router 7** for client-side routing
 - **Axios** for HTTP API calls
 - **Canvas 2D API** for game rendering
 - **Create React App + Craco** for build tooling
@@ -49,8 +49,12 @@ frontend/
 │       ├── GamePage.js             # Game container, URL param extraction
 │       └── GamePage.css
 │
-├── tests/                          # Game engine unit tests (task fe:test), not shipped
+├── tests/                          # Game engine unit tests (task fe:test:unit), not shipped
 │   ├── aim.test.mjs
+│   ├── game-object.test.mjs
+│   ├── game-state-manager.test.mjs
+│   ├── index-html.test.mjs
+│   ├── player-game-object.test.mjs
 │   └── sprites.test.mjs
 │
 ├── scripts/
@@ -59,6 +63,8 @@ frontend/
 ├── craco.config.js                 # Path alias configuration (@/ -> src/)
 └── package.json                    # Dependencies and scripts
 ```
+
+The browser tests, which play a two-player game against a deployed frontend and game server, are in `test/e2e/` at the repository root (`task fe:test:e2e`).
 
 ## Core Architecture
 
@@ -163,7 +169,7 @@ Manages game object instances, processes server updates, and renders to canvas.
 1. For `fullUpdate`: Remove objects not in payload (L60-66)
 2. Create new `GameObject` instances by `objectType` (L69-108)
 3. Update existing objects with `setServerState()` (L109-115)
-4. Process events: object_created, object_destroyed, player_died, collision (L131-156)
+4. Process events: object_created, object_destroyed, player_died, collision (L131-156). One that names an object the client does not hold is ignored
 5. Store training info for overlay (L158-161)
 
 ### Aim ([Aim.js](../../frontend/public/Aim.js))
@@ -256,7 +262,7 @@ The archer is 20×20 art pixels, centred on the player's position like its hitbo
 - **Head and torso** face the left or right half of the aim (`bodySide()`, L47-50). Within `PLAYER_SIDE_MIN_COS` of vertical they keep their last side.
 - **Bow and arm** turn around the player's position to the nearest of 32 angles (`snapAim()`, L53-56). While the shot indicator is charging, the string is drawn back in three steps, the last at full charge (`bowPullStep()`, L60-64).
 
-**Pose rule** (`nextPose()`, L14-30). The player's state has no "on the ground" flag, and `dy` alone misleads: it flickers between 0 and about 8 px/s on a standing player, and stays within ±30 px/s for about 150 ms at the top of a jump. So the pose is worked out from the velocity, the previous pose and the time:
+**Pose rule** (`nextPose()`, L14-30). The player's state has no "on the ground" flag, and `dy` alone misleads: it flickers between 0 and about 14 px/s on a standing player, and stays within ±30 px/s for about 85 ms at the top of a jump. So the pose is worked out from the velocity, the previous pose and the time:
 
 1. `|dy|` above `PLAYER_AIRBORNE_SPEED_PX_SEC` (30) means airborne: rise or fall by its sign.
 2. An airborne player lands when `dy` goes from falling to within that range, or has stayed within it for `PLAYER_LANDED_AFTER_MS` (200).
@@ -495,4 +501,4 @@ window.APP_CONFIG = {
 | Game constants | Update public/Constants.js |
 | New animation type | Add method to AnimationsManager.js |
 | Sprite art | Edit the sheet in `public/sprites/` with a pixel-art tool. Keep one image pixel per art pixel, with no partly transparent pixels, and draw things facing right |
-| New sprite frame | Draw it in a free area of a sheet (or enlarge the sheet), name its rectangle in `FRAMES` (Sprites.js:16-41), and draw it with `sprites.draw()`. `task fe:test` checks that it fits the sheet |
+| New sprite frame | Draw it in a free area of a sheet (or enlarge the sheet), name its rectangle in `FRAMES` (Sprites.js:16-41), and draw it with `sprites.draw()`. `task fe:test:unit` checks that it fits the sheet |

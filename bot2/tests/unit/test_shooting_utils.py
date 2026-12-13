@@ -85,6 +85,9 @@ class TestSolveAim:
             pytest.param(
                 Target(200.0, 0.0, velocity_y=100.0, airborne=True), 0.5, id="free fall"
             ),
+            pytest.param(
+                Target(200.0, 0.0, velocity_y=-530.0, airborne=True), 1.5, id="jumping"
+            ),
         ],
     )
     def test_leads_moving_target(self, target: Target, flight_sec: float) -> None:
