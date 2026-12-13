@@ -3,10 +3,13 @@ import { readFileSync } from 'node:fs';
 import { beforeEach, test } from 'node:test';
 
 import { BlockLayer, gridCells, tileCells } from '../public/BlockLayer.js';
+import { Constants } from '../public/Constants.js';
 import { GameStateManager } from '../public/GameStateManager.js';
+import { bodySide, drawStep, legsFrame, nextPose, snapAim } from '../public/PlayerPose.js';
 import { FRAMES, SHEETS, sprites } from '../public/Sprites.js';
 import { ArrowGameObject } from '../public/game_objects/ArrowGameObject.js';
 import { BlockGameObject } from '../public/game_objects/BlockGameObject.js';
+import { PlayerGameObject } from '../public/game_objects/PlayerGameObject.js';
 
 // A 2D context that records each method call as [name, ...arguments]
 const recordingContext = () => {
@@ -200,4 +203,165 @@ test('the game draws its blocks through the cached layer, behind the rest', () =
     manager.handleGameStateUpdate({ fullUpdate: true, objectStates: structuredClone(objectStates) });
     render();
     assert.equal(canvases[0].ctx.calls.length, drawn);
+});
+
+// Runs a list of {dx, dy} updates, stepMs apart, and returns the legs shown after each
+const legsShown = (updates, stepMs = 20) => {
+    let pose = null;
+    return updates.map((velocity, i) => {
+        pose = nextPose(pose, velocity, i * stepMs);
+        return pose.legs;
+    });
+};
+
+test('standing jitter does not change the pose', () => {
+    const jitter = (dx) => Array.from({ length: 100 }, (_, i) => ({ dx, dy: i % 2 * 8 }));
+    assert.deepEqual(new Set(legsShown(jitter(0))), new Set(['idle']));
+    assert.deepEqual(new Set(legsShown(jitter(300))), new Set(['run']));
+    assert.deepEqual(new Set(legsShown(jitter(-300))), new Set(['run']));
+});
+
+test('a jump goes rise, fall, land', () => {
+    for (const [dx, landed] of [[0, 'idle'], [300, 'run']]) {
+        const updates = [];
+        for (let dy = -400; dy <= 400; dy += 8) updates.push({ dx, dy });
+        updates.push({ dx, dy: 0 });
+
+        const legs = legsShown(updates);
+        assert.deepEqual(legs.filter((shown, i) => shown !== legs[i - 1]), ['rise', 'fall', landed]);
+        assert.equal(legs.at(-2), 'fall', 'lands on the first update with dy at 0');
+    }
+});
+
+test('landing at the apex ends the airborne pose', () => {
+    const updates = [];
+    for (let dy = -400; dy < 0; dy += 8) updates.push({ dx: 0, dy });
+    const landedAt = updates.length;
+    for (let i = 0; i < 20; i++) updates.push({ dx: 0, dy: i % 2 * 8 });
+
+    const legs = legsShown(updates);
+    assert.equal(legs[landedAt], 'rise');
+    assert.deepEqual(new Set(legs.slice(landedAt + 200 / 20)), new Set(['idle']));
+});
+
+test('run frames cycle and other poses have one frame', () => {
+    const frameMs = Constants.PLAYER_RUN_FRAME_MS;
+    assert.deepEqual([0, 1, 2, 3, 4].map(i => legsFrame('run', i * frameMs)),
+        ['legsRun0', 'legsRun1', 'legsRun2', 'legsRun3', 'legsRun0']);
+    assert.deepEqual(['idle', 'rise', 'fall'].map(legs => legsFrame(legs, 12345)), ['legsIdle', 'legsRise', 'legsFall']);
+});
+
+test('aim snaps to the nearest of 32 angles', () => {
+    const shown = new Set();
+    const check = (aim) => {
+        const snapped = snapAim(aim);
+        const off = Math.abs(Math.atan2(Math.sin(snapped - aim), Math.cos(snapped - aim)));
+        assert.ok(off <= Math.PI / 32 + 1e-9, `${aim} snaps to ${snapped}`);
+        // -pi and pi are the same angle
+        shown.add(Math.round((snapped + 2 * Math.PI) / (Math.PI / 16)) % 32);
+    };
+    for (let aim = -2 * Math.PI; aim <= 2 * Math.PI; aim += 0.001) check(aim);
+    [Math.PI - 1e-6, Math.PI, Math.PI + 1e-6, -Math.PI - 1e-6, -Math.PI, -Math.PI + 1e-6].forEach(check);
+    assert.equal(shown.size, 32);
+});
+
+test('the body keeps its side near vertical', () => {
+    assert.equal(bodySide(1, Math.PI), -1);
+    assert.equal(bodySide(-1, 0), 1);
+    for (const side of [1, -1]) {
+        for (const vertical of [Math.PI / 2, -Math.PI / 2, 3 * Math.PI / 2]) {
+            assert.equal(bodySide(side, vertical - 0.09), side);
+            assert.equal(bodySide(side, vertical + 0.09), side);
+        }
+    }
+});
+
+test('the string is drawn in three steps up to full charge', () => {
+    const charging = { phase: 'charging', startMs: 1000 };
+    const steps = [900, 1000, 1600, 1700, 2300, 2400, 2990, 3000, 3900].map(nowMs => drawStep(charging, nowMs));
+    assert.deepEqual(steps, [0, 0, 0, 1, 1, 2, 2, 3, 3]);
+    assert.equal(drawStep(null, 3000), 0);
+    assert.equal(drawStep({ phase: 'broken', startMs: 1000 }, 3000), 0);
+});
+
+const PLAYER_STATE = { id: 'p', name: 'P', x: 100, y: 100, dx: 0, dy: 0, dir: 0, rad: 20, ac: 0 };
+
+test('legs follow the velocity while the body follows the aim', () => {
+    loadSheets('player', 'items');
+    // The legs, tinted body and body, as 1 drawn facing right or -1 mirrored
+    const sides = (state) => {
+        const ctx = recordingContext();
+        new PlayerGameObject({ ...PLAYER_STATE, ...state }).render(ctx, 0);
+        const firstThree = ctx.calls.slice(0, ctx.calls.findIndex(([name]) => name === 'rotate'));
+        const result = [];
+        let side = 1;
+        firstThree.forEach(([name, x]) => {
+            if (name === 'save') side = 1;
+            if (name === 'scale') side = x;
+            if (name === 'drawImage') result.push(side);
+        });
+        return result;
+    };
+    assert.deepEqual(sides({ dx: -300, dir: 0 }), [-1, 1, 1]);
+    assert.deepEqual(sides({ dx: 300, dir: Math.PI }), [1, -1, -1]);
+    assert.deepEqual(sides({ dx: 0, dir: Math.PI }), [-1, -1, -1]);
+});
+
+test('a player keeps its plain shape while a sheet it needs is missing', () => {
+    loadSheets('items', 'tiles');
+    const ctx = recordingContext();
+    new PlayerGameObject({ ...PLAYER_STATE, ac: 2 }).render(ctx, 0);
+    assert.equal(callsTo(ctx, 'arc').length, 1, 'a circle');
+    assert.equal(callsTo(ctx, 'drawImage').length, 0);
+});
+
+test('only the current player gets the marker and the exact aim line', () => {
+    loadSheets('player', 'items');
+    const dir = 0.15; // the bow snaps to 0.196
+    const draw = (isCurrentPlayer) => {
+        const ctx = recordingContext();
+        const player = new PlayerGameObject({ ...PLAYER_STATE, dir, ac: 3 });
+        player.setClientState(isCurrentPlayer, 'isCurrentPlayer');
+        player.setClientState(dir, 'dir');
+        player.render(ctx, 0);
+        return ctx;
+    };
+    const other = draw(false);
+    assert.deepEqual(framesDrawn(other), ['legsIdle', 'body', 'bow0', 'arrowIcon', 'arrowIcon', 'arrowIcon']);
+    assert.deepEqual(callsTo(other, 'rotate'), [['rotate', snapAim(dir)]]);
+    assert.equal(callsTo(other, 'fillRect').length, 0);
+
+    const current = draw(true);
+    assert.equal(framesDrawn(current).at(-1), 'marker');
+    assert.deepEqual(callsTo(current, 'rotate').at(-1), ['rotate', dir]);
+    assert.ok(callsTo(current, 'fillRect').length > 0);
+});
+
+test('player colour varies only in hue', () => {
+    const colour = (id) => new PlayerGameObject({ ...PLAYER_STATE, id }).getPlayerColor();
+    const hues = new Set();
+    for (let i = 0; i < 1000; i++) {
+        const id = `${(i * 2654435761 % 2 ** 32).toString(16)}-player-${i}`;
+        const match = colour(id).match(/^hsl\((\d+), 65%, 50%\)$/);
+        assert.ok(match, `${id}: ${colour(id)}`);
+        assert.ok(Number(match[1]) < 360);
+        assert.equal(colour(id), colour(id));
+        hues.add(match[1]);
+    }
+    assert.ok(hues.size > 200, `${hues.size} hues`);
+    // The same on every client: pinned, so a change of hash is noticed
+    assert.equal(colour('player-1'), 'hsl(157, 65%, 50%)');
+});
+
+test('tinted frames are cached until the game resets', () => {
+    loadSheets('player', 'items');
+    const manager = new GameStateManager();
+    const player = new PlayerGameObject(PLAYER_STATE);
+    player.render(recordingContext(), 0);
+    player.render(recordingContext(), 16);
+    assert.equal(canvases.length, 1);
+
+    manager.reset();
+    player.render(recordingContext(), 32);
+    assert.equal(canvases.length, 2);
 });

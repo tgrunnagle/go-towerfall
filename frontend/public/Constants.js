@@ -11,6 +11,24 @@ export class Constants {
 
     static COLLISION_ANIMATION_TIME_SEC = 0.5;
 
+    // Player sprites: the pose rules (see PlayerPose.js)
+    static PLAYER_AIRBORNE_SPEED_PX_SEC = 30; // a larger |dy| means rising or falling
+    static PLAYER_LANDED_AFTER_MS = 200; // |dy| below that for this long ends a jump
+    static PLAYER_RUN_FRAME_MS = 90; // time each of the four run frames shows
+    static PLAYER_SIDE_MIN_COS = 0.1; // an aim closer to vertical keeps the last side
+    static PLAYER_BOW_ANGLES = 32; // directions the bow is drawn at
+
+    // Player colours vary only in hue
+    static PLAYER_COLOR_SATURATION_PCT = 65;
+    static PLAYER_COLOR_LIGHTNESS_PCT = 50;
+
+    // Dotted line at the current player's exact aim, in pixels from its position
+    static AIM_LINE_START_PX = 26;
+    static AIM_LINE_END_PX = 66;
+    static AIM_LINE_DOT_PX = 3;
+    static AIM_LINE_SPACING_PX = 8;
+    static AIM_LINE_COLOR = '#2b2233';
+
     static BACKDROP_COLOR = '#e9eff5';
     static BLOCK_CELL_PX = 20; // side of a block grid cell, BlockSizeUnitPixels on the server
 
