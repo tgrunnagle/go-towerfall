@@ -4,6 +4,8 @@ export class Constants {
     static BULLET_LIFETIME_SEC = 0.05;
     static BULLET_DESTROY_ANIMATION_TIME = 0.1;
 
+    static ARROW_DESTROY_ANIMATION_TIME = 0.2; // seconds
+
     static PLAYER_DIED_ANIMATION_TIME_SEC = 3.0;
     static PLAYER_DIED_ANIMATION_BLINK_RATE_SEC = 0.2;
 

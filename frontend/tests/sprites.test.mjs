@@ -3,7 +3,9 @@ import { readFileSync } from 'node:fs';
 import { beforeEach, test } from 'node:test';
 
 import { BlockLayer, gridCells, tileCells } from '../public/BlockLayer.js';
+import { GameStateManager } from '../public/GameStateManager.js';
 import { FRAMES, SHEETS, sprites } from '../public/Sprites.js';
+import { ArrowGameObject } from '../public/game_objects/ArrowGameObject.js';
 import { BlockGameObject } from '../public/game_objects/BlockGameObject.js';
 
 // A 2D context that records each method call as [name, ...arguments]
@@ -136,4 +138,66 @@ test('an off-grid block falls back to a flat fill', () => {
         assert.deepEqual(callsTo(ctx, 'moveTo'), [['moveTo', X, Y]], name);
         assert.deepEqual(framesDrawn(ctx), ['stoneGrass'], 'the block on the grid is tiled');
     });
+});
+
+const arrowAngle = (arrow) => {
+    const ctx = recordingContext();
+    arrow.render(ctx, performance.now());
+    assert.deepEqual(framesDrawn(ctx), ['arrow']);
+    return callsTo(ctx, 'rotate')[0][1];
+};
+
+test('an arrow first seen landed points down', () => {
+    loadSheets('items');
+    const arrow = new ArrowGameObject({ id: 'a', x: 100, y: 100, dx: 0, dy: 0, ag: true });
+    assert.equal(arrowAngle(arrow), Math.PI / 2);
+    arrow.setServerState({ id: 'a', x: 100, y: 100, dx: 0, dy: 0, ag: true });
+    assert.equal(arrowAngle(arrow), Math.PI / 2);
+});
+
+test('an arrow points along its flight and keeps that angle once landed', () => {
+    loadSheets('items');
+    const arrow = new ArrowGameObject({ id: 'a', x: 100, y: 100, dx: 100, dy: 0, dir: 0, ag: false });
+    assert.equal(arrowAngle(arrow), 0);
+    // Two updates between frames: the last direction counts though it was never drawn
+    arrow.setServerState({ id: 'a', x: 120, y: 110, dx: 100, dy: 100, dir: Math.PI / 4, ag: false });
+    arrow.setServerState({ id: 'a', x: 121, y: 111, dx: 0, dy: 0, ag: true });
+    assert.equal(arrowAngle(arrow), Math.PI / 4);
+});
+
+test('the arrow destroy effect ends after its time', (t) => {
+    t.mock.method(performance, 'now', () => 1000);
+    const arrow = new ArrowGameObject({ id: 'a', x: 100, y: 100, ag: true });
+    const effect = arrow.onDestroyAnimation({ x: 50, y: 60 });
+
+    const ctx = recordingContext();
+    assert.equal(effect(ctx, 1100), true);
+    // Half way through it is an X of half its full size, 12 px
+    assert.deepEqual(callsTo(ctx, 'moveTo')[0], ['moveTo', 44, 54]);
+    assert.equal(effect(ctx, 1199), true);
+    assert.equal(effect(ctx, 1200), false);
+});
+
+test('the game draws its blocks through the cached layer, behind the rest', () => {
+    loadSheets('tiles', 'items');
+    const manager = new GameStateManager();
+    manager.setCanvasSize(800, 600);
+    const objectStates = {
+        arrow: { objectType: 'arrow', x: 100, y: 100, ag: true },
+        ground: { objectType: 'block', ...block(0, 29, 2, 1).serverState },
+    };
+    const render = () => {
+        const ctx = recordingContext();
+        manager.render(ctx, performance.now());
+        return callsTo(ctx, 'drawImage').map(([, image]) => image);
+    };
+
+    manager.handleGameStateUpdate({ fullUpdate: true, objectStates });
+    assert.deepEqual(render(), [canvases[0], { sheet: 'items' }]);
+    assert.deepEqual(framesDrawn(canvases[0].ctx), ['stoneGrass', 'stoneGrass']);
+
+    const drawn = canvases[0].ctx.calls.length;
+    manager.handleGameStateUpdate({ fullUpdate: true, objectStates: structuredClone(objectStates) });
+    render();
+    assert.equal(canvases[0].ctx.calls.length, drawn);
 });
