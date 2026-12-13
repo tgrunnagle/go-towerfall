@@ -22,7 +22,7 @@ const (
 func (p *PlayerGameObject) startDash(m *playerMotion, now time.Time) {
 	nowMs := now.UnixMilli()
 	cooldownUntil, _ := p.GetStateValue(constants.StateDashCooldownUntil)
-	if m.jumpCount >= constants.PlayerMaxJumps || float64(nowMs) < cooldownUntil.(float64) {
+	if m.committed() || float64(nowMs) < cooldownUntil.(float64) {
 		return
 	}
 	m.jumpCount++

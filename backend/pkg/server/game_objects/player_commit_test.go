@@ -1,0 +1,386 @@
+package game_objects
+
+import (
+	"math"
+	"testing"
+	"time"
+
+	"go-ws-server/pkg/server/constants"
+	"go-ws-server/pkg/server/simclock"
+)
+
+func releaseKey(player *PlayerGameObject, key string, roomObjects []GameObject) *GameObjectHandleEventResult {
+	return sendKey(player, key, false, roomObjects)
+}
+
+// fallUntilLanding ticks player until it lands, and reports the dx it had on each tick
+// before that. It fails the test if the player is not committed until then.
+func fallUntilLanding(t *testing.T, player *PlayerGameObject, clock *simclock.ManualClock, roomObjects []GameObject) []float64 {
+	t.Helper()
+	var speeds []float64
+	for range 500 {
+		tickFor(player, clock, roomObjects, 20*time.Millisecond)
+		switch count := jumpCount(t, player); count {
+		case constants.PlayerMaxJumps:
+			speeds = append(speeds, playerValue(t, player, constants.StateDx))
+		case 0:
+			return speeds
+		default:
+			t.Fatalf("jump count = %d in the air, want %d until the landing", count, constants.PlayerMaxJumps)
+		}
+	}
+	t.Fatal("player has not landed after 10 s")
+	return nil
+}
+
+func TestPlayerCommit_SecondAirMove_LocksSteering(t *testing.T) {
+	t.Parallel()
+	const half = dashPxPerSec / 2
+	tests := []struct {
+		name  string
+		moves []string
+		// wantDx is the velocity after the moves and the end of any dash, with D held
+		wantDx float64
+		steers bool
+	}{
+		{name: "jump", moves: []string{"W"}, wantDx: walkPxPerSec, steers: true},
+		{name: "dash", moves: []string{"SPACE"}, wantDx: walkPxPerSec, steers: true},
+		{name: "jump, jump", moves: []string{"W", "W"}, wantDx: walkPxPerSec},
+		{name: "jump, dash", moves: []string{"W", "SPACE"}, wantDx: half},
+		{name: "dash, jump", moves: []string{"SPACE", "W"}, wantDx: walkPxPerSec},
+		{name: "dash, dash", moves: []string{"SPACE", "SPACE"}, wantDx: half},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			clock := simclock.NewManualClock()
+			player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 400, 100)
+			objects := []GameObject{player}
+			pressKey(player, "D", objects)
+			for _, key := range tt.moves {
+				// Each move starts 500 ms after the last, when a dash is over and cooled down
+				pressKey(player, key, objects)
+				releaseKey(player, key, objects)
+				tickFor(player, clock, objects, 500*time.Millisecond)
+			}
+			if count := jumpCount(t, player); count != len(tt.moves) {
+				t.Errorf("jump count = %d, want %d", count, len(tt.moves))
+			}
+			assertNear(t, "dx", playerValue(t, player, constants.StateDx), tt.wantDx)
+
+			for _, step := range []struct {
+				key    string
+				isDown bool
+				freeDx float64 // the dx of a player that steers
+			}{
+				{"D", false, 0}, {"A", true, -walkPxPerSec}, {"D", true, walkPxPerSec},
+				{"D", true, walkPxPerSec}, {"D", false, -walkPxPerSec}, {"A", false, 0},
+			} {
+				want := tt.wantDx
+				if tt.steers {
+					want = step.freeDx
+				}
+				sendKey(player, step.key, step.isDown, objects)
+				assertNear(t, "dx after "+step.key, playerValue(t, player, constants.StateDx), want)
+			}
+		})
+	}
+}
+
+func TestPlayerDash_JumpCancelsDash(t *testing.T) {
+	t.Parallel()
+	const at = 50 * time.Millisecond
+
+	t.Run("in the air", func(t *testing.T) {
+		t.Parallel()
+		clock := simclock.NewManualClock()
+		player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 400, 400)
+		objects := []GameObject{player}
+		pressKey(player, "D", objects)
+		pressKey(player, "SPACE", objects)
+		clock.Advance(at)
+		pressKey(player, "W", objects)
+
+		if isDashing(t, player) {
+			t.Error("still dashing after the jump")
+		}
+		assertNear(t, "x", playerValue(t, player, constants.StateX), 400+dashPxPerSec*at.Seconds())
+		assertNear(t, "dy", playerValue(t, player, constants.StateDy), -jumpPxPerSec)
+		if count := jumpCount(t, player); count != constants.PlayerMaxJumps {
+			t.Errorf("jump count = %d, want %d", count, constants.PlayerMaxJumps)
+		}
+		releaseKey(player, "D", objects)
+		tickFor(player, clock, objects, 200*time.Millisecond)
+		assertNear(t, "dx", playerValue(t, player, constants.StateDx), 300)
+	})
+
+	t.Run("in the air with no air move left", func(t *testing.T) {
+		t.Parallel()
+		clock := simclock.NewManualClock()
+		player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 400, 400)
+		objects := []GameObject{player}
+		for _, key := range []string{"W", "D", "SPACE"} {
+			pressKey(player, key, objects)
+		}
+		before := player.GetState()
+		pressKey(player, "W", objects)
+		if after := player.GetState(); !isDashing(t, player) || after[constants.StateDy] != before[constants.StateDy] {
+			t.Errorf("state after W = %v, want the dash to go on", after)
+		}
+	})
+
+	t.Run("along the ground", func(t *testing.T) {
+		t.Parallel()
+		clock := simclock.NewManualClock()
+		player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 300, 280)
+		objects := []GameObject{player, NewBlockGameObject("floor", rectPoints(0, 300, 800, 320))}
+		tickFor(player, clock, objects, 20*time.Millisecond)
+		pressKey(player, "D", objects)
+		pressKey(player, "SPACE", objects)
+		if count := jumpCount(t, player); count != 1 {
+			t.Errorf("jump count = %d when the dash starts, want 1", count)
+		}
+		clock.Advance(at)
+		pressKey(player, "W", objects)
+
+		if count := jumpCount(t, player); count != 1 {
+			t.Errorf("jump count = %d after the jump, want 1", count)
+		}
+		assertNear(t, "dy", playerValue(t, player, constants.StateDy), -jumpPxPerSec)
+		pressKey(player, "A", objects)
+		assertNear(t, "dx", playerValue(t, player, constants.StateDx), -walkPxPerSec)
+	})
+}
+
+func TestPlayerCommit_Landing_FollowsHeldKey(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		held   []string
+		wantDx float64
+	}{
+		{name: "D held", held: []string{"D"}, wantDx: walkPxPerSec},
+		{name: "A pressed last", held: []string{"D", "A"}, wantDx: -walkPxPerSec},
+		{name: "nothing held", wantDx: 0},
+	}
+	seenBy := map[string]func(player *PlayerGameObject, objects []GameObject){
+		"tick": func(player *PlayerGameObject, objects []GameObject) { player.Handle(tickEvent(), objects) },
+		// The release of a key that is not held changes nothing itself
+		"key": func(player *PlayerGameObject, objects []GameObject) { releaseKey(player, "W", objects) },
+	}
+	for _, tt := range tests {
+		for by, see := range seenBy {
+			t.Run(tt.name+"/seen by a "+by, func(t *testing.T) {
+				t.Parallel()
+				clock := simclock.NewManualClock()
+				player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 300, 278)
+				objects := []GameObject{player, NewBlockGameObject("floor", rectPoints(0, 300, 800, 320))}
+				player.SetState(constants.StateJumpCount, constants.PlayerMaxJumps)
+				player.SetState(constants.StateDx, 123.0)
+				player.SetState(constants.StateDy, 300.0)
+				for _, key := range tt.held {
+					pressKey(player, key, objects)
+				}
+				assertNear(t, "dx in the air", playerValue(t, player, constants.StateDx), 123)
+
+				clock.Advance(15 * time.Millisecond) // it lands after 7 ms
+				see(player, objects)
+				assertNear(t, "dx after landing", playerValue(t, player, constants.StateDx), tt.wantDx)
+				if count := jumpCount(t, player); count != 0 {
+					t.Errorf("jump count = %d, want 0", count)
+				}
+				x := playerValue(t, player, constants.StateX)
+				tickFor(player, clock, objects, 100*time.Millisecond)
+				assertNear(t, "distance walked", playerValue(t, player, constants.StateX)-x, tt.wantDx/10)
+			})
+		}
+	}
+}
+
+// Ground touched during a dash ends the commitment at once, but the dash goes on.
+func TestPlayerCommit_LandingDuringDash_EndRuleSetsVelocity(t *testing.T) {
+	t.Parallel()
+	for _, tick := range []time.Duration{10 * time.Millisecond, 100 * time.Millisecond} {
+		t.Run(tick.String(), func(t *testing.T) {
+			t.Parallel()
+			clock := simclock.NewManualClock()
+			player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 300, 260)
+			objects := []GameObject{player, NewBlockGameObject("floor", rectPoints(0, 300, 800, 320))}
+			for _, key := range []string{"W", "S", "D"} {
+				pressKey(player, key, objects)
+			}
+			releaseKey(player, "W", objects)
+			pressKey(player, "SPACE", objects)
+			if count := jumpCount(t, player); count != constants.PlayerMaxJumps {
+				t.Fatalf("jump count = %d, want %d", count, constants.PlayerMaxJumps)
+			}
+
+			ticksUntil(player, clock, objects, tick, 100*time.Millisecond)
+			if count := jumpCount(t, player); count != 0 || !isDashing(t, player) {
+				t.Errorf("jump count = %d, dashing = %v after touching ground, want 0 and true", count, isDashing(t, player))
+			}
+			assertNear(t, "dx while dashing", playerValue(t, player, constants.StateDx), dashPxPerSec/math.Sqrt2)
+			ticksUntil(player, clock, objects, tick, 100*time.Millisecond)
+			assertNear(t, "dx after the dash", playerValue(t, player, constants.StateDx), walkPxPerSec)
+		})
+	}
+}
+
+func TestPlayerCommit_HitsWall_FallsUntilLanding(t *testing.T) {
+	t.Parallel()
+	for _, secondMove := range []string{"W", "SPACE"} {
+		t.Run(secondMove, func(t *testing.T) {
+			t.Parallel()
+			clock := simclock.NewManualClock()
+			player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 440, 300)
+			objects := []GameObject{
+				player,
+				NewBlockGameObject("wall", rectPoints(500, -400, 520, 600)), // touched at x=480
+				NewBlockGameObject("floor", rectPoints(0, 600, 800, 620)),
+			}
+			for _, key := range []string{"D", "W", secondMove} {
+				pressKey(player, key, objects)
+			}
+			speeds := fallUntilLanding(t, player, clock, objects)
+			// It keeps the velocity it committed with, then none from the wall on
+			atWall := false
+			for i, dx := range speeds {
+				if atWall && dx != 0 {
+					t.Fatalf("tick %d: dx = %v after the wall, want 0", i, dx)
+				}
+				atWall = dx == 0
+			}
+			if !atWall {
+				t.Fatal("the player never met the wall")
+			}
+			assertNear(t, "x", playerValue(t, player, constants.StateX), 480)
+		})
+	}
+}
+
+func TestPlayerCommit_Respawn_ClearsMovement(t *testing.T) {
+	t.Parallel()
+	die := func(t *testing.T, player, killer *PlayerGameObject, clock *simclock.ManualClock) {
+		t.Helper()
+		clock.Advance(20 * time.Millisecond)
+		x, y := playerValue(t, player, constants.StateX), playerValue(t, player, constants.StateY)
+		arrow := NewArrowGameObject("arrow", killer, x, y, 0, player.wrapPosition, clock)
+		arrow.SetState(constants.StateX, x)
+		arrow.SetState(constants.StateY, y)
+		player.Handle(tickEvent(), []GameObject{player, arrow})
+	}
+	tests := []struct {
+		name           string
+		respawnTimeSec float64
+		revive         func(t *testing.T, player, killer *PlayerGameObject, clock *simclock.ManualClock)
+	}{
+		{name: "respawn after the respawn time", respawnTimeSec: 0.1, revive: func(t *testing.T, player, killer *PlayerGameObject, clock *simclock.ManualClock) {
+			die(t, player, killer, clock)
+			clock.Advance(100 * time.Millisecond) // the dash and its cooldown would still run
+			player.Handle(tickEvent(), []GameObject{player})
+		}},
+		{name: "instant respawn", respawnTimeSec: 0, revive: die},
+		{name: "reset", respawnTimeSec: 5, revive: func(_ *testing.T, player, _ *PlayerGameObject, _ *simclock.ManualClock) {
+			player.Reset(testSpawnX, testSpawnY)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			clock := simclock.NewManualClock()
+			player := newTestPlayer(t, clock, tt.respawnTimeSec, testSpawnX, testSpawnY)
+			killer := newTestPlayer(t, clock, tt.respawnTimeSec, 700, 700)
+			objects := []GameObject{player}
+			for _, key := range []string{"D", "W", "SPACE"} {
+				pressKey(player, key, objects)
+			}
+			if jumpCount(t, player) != constants.PlayerMaxJumps || !isDashing(t, player) {
+				t.Fatal("player is not committed and dashing before its death")
+			}
+
+			tt.revive(t, player, killer, clock)
+			assertRespawned(t, player)
+			state := player.GetState()
+			if state[constants.StateDx] != 0.0 || state[constants.StateDy] != 0.0 {
+				t.Errorf("velocity = (%v, %v), want none", state[constants.StateDx], state[constants.StateDy])
+			}
+			if count := jumpCount(t, player); count != 0 {
+				t.Errorf("jump count = %d, want 0", count)
+			}
+			if state[constants.StateDashing] != false {
+				t.Error("dashing after the respawn")
+			}
+			if player.held != (heldKeys{}) {
+				t.Errorf("held keys = %+v, want none", player.held)
+			}
+			pressKey(player, "SPACE", objects)
+			if !isDashing(t, player) {
+				t.Error("a dash cooldown outlived the respawn")
+			}
+		})
+	}
+}
+
+func TestPlayerFastFall_CostsNoAirMove(t *testing.T) {
+	t.Parallel()
+	floor := NewBlockGameObject("floor", rectPoints(0, 500, 800, 520))
+	tests := []struct {
+		name      string
+		y, dy     float64
+		jumpCount int
+		wantDy    float64
+	}{
+		{name: "rising", y: 300, dy: -200, jumpCount: 1, wantDy: jumpPxPerSec},
+		{name: "falling slowly", y: 300, dy: 100, wantDy: jumpPxPerSec},
+		{name: "falling faster already", y: 300, dy: 580, jumpCount: 1, wantDy: 580},
+		{name: "committed", y: 300, dy: -200, jumpCount: 2, wantDy: jumpPxPerSec},
+		{name: "on the ground", y: 480, wantDy: 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			player := newTestPlayer(t, simclock.NewManualClock(), constants.PlayerRespawnTimeSec, 400, tt.y)
+			objects := []GameObject{player, floor}
+			player.SetState(constants.StateDx, 150.0)
+			player.SetState(constants.StateDy, tt.dy)
+			player.SetState(constants.StateJumpCount, tt.jumpCount)
+			pressKey(player, "S", objects)
+			releaseKey(player, "s", objects)
+			assertNear(t, "dy", playerValue(t, player, constants.StateDy), tt.wantDy)
+			assertNear(t, "dx", playerValue(t, player, constants.StateDx), 150)
+			if count := jumpCount(t, player); count != tt.jumpCount {
+				t.Errorf("jump count = %d, want %d", count, tt.jumpCount)
+			}
+		})
+	}
+}
+
+// A lost connection releases the keys, but a committed or dashing player flies on.
+func TestPlayerKeysReleased_CannotSteer_KeepsVelocity(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name   string
+		keys   []string
+		wantDx float64
+	}{
+		{name: "walking", keys: []string{"D"}, wantDx: 0},
+		{name: "committed", keys: []string{"D", "W", "W"}, wantDx: walkPxPerSec},
+		{name: "dashing", keys: []string{"D", "SPACE"}, wantDx: dashPxPerSec},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			player := newTestPlayer(t, simclock.NewManualClock(), constants.PlayerRespawnTimeSec, 400, 100)
+			objects := []GameObject{player}
+			for _, key := range tt.keys {
+				pressKey(player, key, objects)
+			}
+			player.Handle(NewGameEvent("room-1", EventPlayerKeysReleased,
+				map[string]interface{}{"playerId": player.GetID()}, 1, nil), objects)
+			assertNear(t, "dx", playerValue(t, player, constants.StateDx), tt.wantDx)
+			if player.held != (heldKeys{}) {
+				t.Errorf("held keys = %+v, want none", player.held)
+			}
+		})
+	}
+}

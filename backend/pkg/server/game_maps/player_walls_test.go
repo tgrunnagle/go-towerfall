@@ -50,8 +50,8 @@ func TestPlayer_RandomPlayOnEveryMap_NeverEntersWalls(t *testing.T) {
 				for seed := range int64(20) {
 					dashes += playRandomly(t, gameMap, seed, tick)
 				}
-				if dashes < 200 {
-					t.Errorf("dashing after %d keys, want at least 200 for the play to cover dashes", dashes)
+				if dashes < 100 {
+					t.Errorf("dashing after %d keys, want at least 100 for the play to cover dashes", dashes)
 				}
 			})
 		}

@@ -191,7 +191,10 @@ class RuleBasedBot(BaseBot):
         """The key events: walk toward the goal, and jump when it is above."""
         direction, goal_above = self._choose_goal(state, own, target)
         blocked = (
-            direction is not None and direction == self._last_direction and own.dx == 0
+            direction is not None
+            and direction == self._last_direction
+            and own.dx == 0
+            and self._can_steer(own)
         )
         self._last_direction = direction
         return [
@@ -234,6 +237,11 @@ class RuleBasedBot(BaseBot):
             return None
         return "d" if dx > 0 else "a"
 
+    @staticmethod
+    def _can_steer(own: PlayerState) -> bool:
+        """Whether a move key sets the velocity now, not only once the bot lands."""
+        return not own.committed and not own.dashing
+
     def _move_events(
         self, own: PlayerState, direction: KeyboardKey | None
     ) -> list[BotAction]:
@@ -241,12 +249,21 @@ class RuleBasedBot(BaseBot):
 
         A key is pressed again only while the observed velocity calls for it: a
         live server broadcasts every key event, and each broadcast prompts a
-        decision, so a key sent on every decision would feed itself.
+        decision, so a key sent on every decision would feed itself. While the
+        bot cannot steer, its velocity says nothing about the keys, so a key is
+        sent only when the direction changes. The server walks that way by the
+        held key as soon as the bot lands.
         """
         events: list[BotAction] = []
         if self._held_move_key is not None and self._held_move_key != direction:
             events.append((self._held_move_key, False))
             self._held_move_key = None
+
+        if not self._can_steer(own):
+            if direction is not None and self._held_move_key is None:
+                events.append((direction, True))
+                self._held_move_key = direction
+            return events
 
         moving: KeyboardKey | None = None
         if own.dx != 0:

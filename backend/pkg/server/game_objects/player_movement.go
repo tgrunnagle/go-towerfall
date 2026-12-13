@@ -173,7 +173,8 @@ func overlapsAny(x, y float64, solids []*geo.Polygon) bool {
 	return false
 }
 
-// committed reports whether the player has used its last air move.
+// committed reports whether the player has used its last air move, so that it cannot
+// steer until it touches ground.
 func (m *playerMotion) committed() bool {
 	return m.jumpCount >= constants.PlayerMaxJumps
 }
@@ -181,6 +182,17 @@ func (m *playerMotion) committed() bool {
 // stopped reports whether the player has no velocity on either axis.
 func (m *playerMotion) stopped() bool {
 	return m.dx == 0 && m.dy == 0
+}
+
+// steerable reports whether the player's keys set its velocity now. Those of a dashing
+// or committed player count only once that ends.
+func (m *playerMotion) steerable() bool {
+	return !m.dashing && !m.committed()
+}
+
+// resting reports whether the ground holds the player up.
+func (m *playerMotion) resting() bool {
+	return m.onGround && m.dy == 0
 }
 
 // moveTo moves the player to now, stopping at the solid objects among roomObjects. A
@@ -309,10 +321,13 @@ func (p *PlayerGameObject) wrap(m *playerMotion) {
 }
 
 // settle finishes a move: it wraps the player and, if it touched the ground, gives it
-// its air moves back. A dash that a blocked wrap stopped ends here.
+// its air moves back, which ends a commitment. A dash that a blocked wrap stopped ends here.
 func (p *PlayerGameObject) settle(m *playerMotion) {
 	p.wrap(m)
 	if m.onGround {
+		if m.committed() && !m.dashing {
+			m.dx = m.walkDx
+		}
 		m.jumpCount = 0
 	}
 	if m.dashing && m.stopped() {
@@ -332,5 +347,5 @@ func (p *PlayerGameObject) storeMotion(m *playerMotion, now time.Time) {
 		constants.StateLastLocUpdateTime: now,
 	})
 	p.dashing, p.dashEnd = m.dashing, m.dashEnd
-	p.onGround = m.onGround && m.dy == 0
+	p.onGround = m.resting()
 }

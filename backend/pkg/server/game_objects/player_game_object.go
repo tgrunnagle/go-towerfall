@@ -83,7 +83,7 @@ func NewPlayerGameObjectWithRespawnTime(
 	player.SetState(constants.StateY, respawnY)      // Starting Y position
 	player.SetState(constants.StateDx, 0.0)          // X velocity
 	player.SetState(constants.StateDy, 0.0)          // Y velocity
-	player.SetState(constants.StateDir, math.Pi*3/2) // Point downward
+	player.SetState(constants.StateDir, math.Pi*3/2) // Point upward
 	player.SetState(constants.StateLastLocUpdateTime, clock.Now())
 	player.SetState(constants.StateRadius, constants.PlayerRadius)         // Player radius
 	player.SetState(constants.StateHealth, constants.PlayerStartingHealth) // Player health
@@ -197,23 +197,22 @@ func (p *PlayerGameObject) handlePlayerKeyInput(event *GameEvent, roomObjects []
 	// Update velocity based on key event
 	switch key {
 	case "W": // Jump
-		// Only allow jumping if we haven't exceeded max jumps
-		if isDown && motion.jumpCount < constants.PlayerMaxJumps {
+		// Only allow jumping with an air move left. A jump cancels a dash
+		if isDown && !motion.committed() {
 			if motion.dashing {
 				motion.endDash()
 			}
 			motion.dy = -1.0 * constants.PlayerJumpSpeedMetersPerSec * constants.PxPerMeter
 			motion.jumpCount++
 		}
-	case "S": // Dive
-		// Only allow diving if we haven't exceeded max jumps
-		if isDown && !motion.dashing && motion.jumpCount < constants.PlayerMaxJumps {
-			motion.dy = 1.0 * constants.PlayerJumpSpeedMetersPerSec * constants.PxPerMeter
-			motion.jumpCount++
+	case "S": // Fast-fall
+		// Never slows a faster fall, and costs no air move
+		if isDown && !motion.dashing && !motion.resting() {
+			motion.dy = math.Max(motion.dy, constants.PlayerJumpSpeedMetersPerSec*constants.PxPerMeter)
 		}
 	case "A", "D": // Left and right
 		// A repeated press sets the velocity again: a wall may have stopped the player
-		if !motion.dashing && (isDown || p.held.directionX() != steeredBefore) {
+		if motion.steerable() && (isDown || p.held.directionX() != steeredBefore) {
 			motion.dx = p.walkVelocity()
 		}
 	case "SPACE": // Dash
@@ -232,7 +231,8 @@ func (p *PlayerGameObject) walkVelocity() float64 {
 	return p.held.directionX() * constants.PlayerSpeedXMetersPerSec * constants.PxPerMeter
 }
 
-// handlePlayerKeysReleased releases every key the player holds, as if by its own hand.
+// handlePlayerKeysReleased releases every key the player holds. A player that can steer
+// stops walking.
 func (p *PlayerGameObject) handlePlayerKeysReleased(event *GameEvent, roomObjects []GameObject) (bool, []*GameEvent) {
 	// Check if this event is for this player
 	playerID, ok := event.Data["playerId"].(string)
@@ -244,7 +244,7 @@ func (p *PlayerGameObject) handlePlayerKeysReleased(event *GameEvent, roomObject
 	motion := p.moveTo(now, roomObjects)
 	p.settle(motion)
 	p.held = heldKeys{}
-	if !motion.dashing {
+	if motion.steerable() {
 		motion.dx = p.walkVelocity()
 	}
 	p.storeMotion(motion, now)
@@ -607,6 +607,7 @@ func (p *PlayerGameObject) doRespawn() {
 		constants.StateDx:                0.0,
 		constants.StateDy:                0.0,
 		constants.StateDir:               math.Pi * 3 / 2,
+		constants.StateJumpCount:         0,
 		constants.StateDashCooldownUntil: float64(p.clock.Now().UnixMilli()),
 		constants.StateLastLocUpdateTime: p.clock.Now(),
 	})
@@ -641,7 +642,7 @@ func (p *PlayerGameObject) Reset(x, y float64) {
 	p.SetState(constants.StateDy, 0.0)
 	p.onGround = false
 
-	// Reset direction (pointing downward)
+	// Reset direction (pointing upward)
 	p.SetState(constants.StateDir, math.Pi*3/2)
 
 	// Reset health
