@@ -120,26 +120,18 @@ func (m *GameObjectManager) GetAllObjects() []game_objects.GameObject {
 
 // GetAllStates returns the state of all game objects including map objects
 func (m *GameObjectManager) GetAllStates() map[string]map[string]interface{} {
-	m.Mutex.RLock()
-	defer m.Mutex.RUnlock()
+	return statesOf(m.GetAllObjects())
+}
 
-	allStates := make(map[string]map[string]interface{})
-
-	// Add dynamic objects
-	for id, obj := range m.Objects {
-		if obj == nil {
-			continue
-		}
-		allStates[id] = obj.GetState()
+// statesOf returns the state of each object by its ID. Callers must not hold a
+// manager's Mutex: a player's GetState waits for the event the player is handling,
+// and a respawn reads the manager from inside one.
+func statesOf(objects []game_objects.GameObject) map[string]map[string]interface{} {
+	states := make(map[string]map[string]interface{}, len(objects))
+	for _, obj := range objects {
+		states[obj.GetID()] = obj.GetState()
 	}
-
-	// Add map objects
-	if m.Map != nil {
-		for id, obj := range m.Map.GetObjects() {
-			allStates[id] = obj.GetState()
-		}
-	}
-	return allStates
+	return states
 }
 
 // ClearNonPlayerObjects removes all non-player objects (arrows, bullets, etc.) from the manager
@@ -180,13 +172,13 @@ func (m *GameObjectManager) Len() int {
 // the like), leaving out the map's objects.
 func (m *GameObjectManager) GetDynamicStates() map[string]map[string]interface{} {
 	m.Mutex.RLock()
-	defer m.Mutex.RUnlock()
-
-	states := make(map[string]map[string]interface{}, len(m.order))
+	objects := make([]game_objects.GameObject, 0, len(m.order))
 	for _, id := range m.order {
-		states[id] = m.Objects[id].GetState()
+		objects = append(objects, m.Objects[id])
 	}
-	return states
+	m.Mutex.RUnlock()
+
+	return statesOf(objects)
 }
 
 // GetPlayerIDs returns the IDs of the player objects in insertion order.

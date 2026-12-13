@@ -6,6 +6,9 @@ import { AnimationsManager } from './AnimationsManager.js';
 import { BlockLayer } from './BlockLayer.js';
 import { isDevMode } from './DevMode.js';
 import { Constants } from './Constants.js';
+import { createBurstAnimation, Impact, isReducedMotion } from './KillEffects.js';
+import { KillFeed } from './KillFeed.js';
+import { SoundPlayer } from './Sounds.js';
 import { ART_SCALE, FRAMES, sprites } from './Sprites.js';
 
 export class GameStateManager {
@@ -28,6 +31,13 @@ export class GameStateManager {
         this.drawTrainingInfo = this.drawTrainingInfo.bind(this);
         this.animationManager = new AnimationsManager();
         this.blockLayer = new BlockLayer();
+        this.sounds = new SoundPlayer();
+        this.killFeed = new KillFeed();
+        this.impact = new Impact();
+        // The picture of the world shown during a hit-pause, and the start of
+        // the hit-pause it was drawn for
+        this.heldCanvas = null;
+        this.heldPauseStartMs = null;
 
         this.canvasSizeX = 0;
         this.canvasSizeY = 0;
@@ -44,6 +54,9 @@ export class GameStateManager {
         this.pointer = null;
         this.trainingInfo = null;
         this.animationManager.reset();
+        this.impact.reset();
+        this.heldPauseStartMs = null;
+        this.killFeed.reset();
         sprites.reset();
     }
 
@@ -109,8 +122,13 @@ export class GameStateManager {
                 // Update existing objects
                 else {
                     // update only the server state
-                    this.gameObjects[objectId].setServerState({
+                    const gameObject = this.gameObjects[objectId];
+                    const prevState = gameObject.serverState;
+                    gameObject.setServerState({
                         ...payload.objectStates[objectId],
+                    });
+                    gameObject.changeSounds(prevState, gameObject.serverState).forEach(sound => {
+                        this.sounds.play(sound, this.isCurrentPlayer(gameObject.soundPlayerId()));
                     });
                 }
 
@@ -141,8 +159,7 @@ export class GameStateManager {
                         delete this.gameObjects[destroyedId];
                         break;
                     case "player_died":
-                        const deadPlayerId = event.data["objectID"];
-                        this.animationManager.registerAnimation(this.gameObjects[deadPlayerId]?.onDiedAnimation?.(event.data));
+                        this.handlePlayerDied(event.data);
                         break;
                     case "collision":
                         // Where a block stopped a player, a debugging aid
@@ -161,6 +178,34 @@ export class GameStateManager {
         }
     }
 
+    handlePlayerDied(data) {
+        const { objectID: victimId, killerID: killerId, x, y } = data;
+        const victim = this.gameObjects[victimId];
+        if (victim instanceof PlayerGameObject) {
+            this.animationManager.registerAnimation(victim.onDiedAnimation(data));
+            this.animationManager.registerAnimation(createBurstAnimation(x, y, victim.getPlayerColor()));
+        }
+
+        this.killFeed.add(this.describePlayer(killerId), this.describePlayer(victimId));
+        this.sounds.play('kill', this.isCurrentPlayer(killerId));
+
+        if (!isReducedMotion()) {
+            this.impact.start(performance.now(), this.isCurrentPlayer(killerId) || this.isCurrentPlayer(victimId));
+        }
+    }
+
+    // A player's name and colour for the kill feed, or null for one not held
+    describePlayer(objectId) {
+        const player = this.gameObjects[objectId];
+        return player instanceof PlayerGameObject
+            ? { name: player.serverState.name, color: player.getPlayerColor() }
+            : null;
+    }
+
+    isCurrentPlayer(objectId) {
+        return objectId != null && objectId === this.currentPlayerObjectId;
+    }
+
     handleSpectatorsUpdate(payload) {
         if (payload.spectators) {
             this.spectators = payload.spectators;
@@ -168,7 +213,60 @@ export class GameStateManager {
     }
 
     render(canvasCtx, timestamp) {
-        // The backdrop covers the whole canvas, so there is no need to clear it
+        this.playFullChargeSounds(timestamp);
+        this.renderWorld(canvasCtx, timestamp);
+        this.drawSpectators(canvasCtx);
+        const trainingInfoBottom = this.drawTrainingInfo(canvasCtx);
+        this.killFeed.render(canvasCtx, timestamp, this.canvasSizeX - Constants.OVERLAY_MARGIN_PX,
+            trainingInfoBottom + Constants.OVERLAY_MARGIN_PX);
+        this.drawReticle(canvasCtx);
+    }
+
+    // No message says that a shot is fully charged: the shot indicator tells, by time
+    playFullChargeSounds(timestamp) {
+        Object.entries(this.gameObjects).forEach(([objectId, gameObject]) => {
+            if (gameObject instanceof PlayerGameObject && gameObject.takeFullCharge(timestamp)) {
+                this.sounds.play('fullCharge', this.isCurrentPlayer(objectId));
+            }
+        });
+    }
+
+    // Draws the world, or during a hit-pause the picture of it from the first
+    // frame of the pause. What render() draws over the world is never held.
+    renderWorld(canvasCtx, timestamp) {
+        // A canvas that is off the page, as after the browser's Back button, has
+        // no size, and drawing a picture without a size throws
+        const { width, height } = canvasCtx.canvas;
+        if (!width || !height || !this.impact.isPaused(timestamp)) {
+            this.drawWorld(canvasCtx, timestamp);
+            return;
+        }
+
+        if (this.heldPauseStartMs !== this.impact.pauseStartMs) {
+            this.heldPauseStartMs = this.impact.pauseStartMs;
+            this.heldCanvas ??= document.createElement('canvas');
+            this.heldCanvas.width = width;
+            this.heldCanvas.height = height;
+            const heldCtx = this.heldCanvas.getContext('2d');
+            heldCtx.setTransform(canvasCtx.getTransform());
+            this.drawWorld(heldCtx, timestamp);
+        }
+        canvasCtx.imageSmoothingEnabled = false;
+        canvasCtx.drawImage(this.heldCanvas, 0, 0, this.canvasSizeX, this.canvasSizeY);
+    }
+
+    // Draws everything in the game, moved as one by the shake of a kill
+    drawWorld(canvasCtx, timestamp) {
+        const shake = this.impact.shakeOffset(timestamp);
+        canvasCtx.save();
+        if (shake.x || shake.y) {
+            // The moved block layer leaves a strip at the edges uncovered
+            canvasCtx.fillStyle = Constants.BACKDROP_COLOR;
+            canvasCtx.fillRect(0, 0, this.canvasSizeX, this.canvasSizeY);
+            canvasCtx.translate(shake.x, shake.y);
+        }
+
+        // Covers the whole canvas unless shaken (see above), so there is no need to clear it
         const blocks = Object.values(this.gameObjects).filter(gameObject => gameObject instanceof BlockGameObject);
         this.blockLayer.render(canvasCtx, blocks, this.canvasSizeX, this.canvasSizeY);
 
@@ -176,10 +274,7 @@ export class GameStateManager {
             gameObject.render(canvasCtx, timestamp);
         });
         this.animationManager.render(canvasCtx, timestamp);
-
-        this.drawSpectators(canvasCtx);
-        this.drawTrainingInfo(canvasCtx);
-        this.drawReticle(canvasCtx);
+        canvasCtx.restore();
     }
 
     drawSpectators(canvasCtx) {
@@ -198,8 +293,9 @@ export class GameStateManager {
         });
     }
 
+    // Draws the training box, if there is one, and returns where it ends
     drawTrainingInfo(canvasCtx) {
-        if (!this.trainingInfo) return;
+        if (!this.trainingInfo) return 0;
 
         const padding = Constants.TRAINING_TEXT_PADDING;
         const lineHeight = Constants.TRAINING_TEXT_LINE_HEIGHT;
@@ -219,8 +315,8 @@ export class GameStateManager {
         const boxHeight = lines.length * lineHeight + padding * 2;
 
         // Position in top-right corner
-        const boxX = this.canvasSizeX - boxWidth - 10;
-        const boxY = 10;
+        const boxX = this.canvasSizeX - boxWidth - Constants.OVERLAY_MARGIN_PX;
+        const boxY = Constants.OVERLAY_MARGIN_PX;
 
         // Draw background
         canvasCtx.fillStyle = Constants.TRAINING_TEXT_BG_COLOR;
@@ -238,6 +334,8 @@ export class GameStateManager {
                 boxY + padding + index * lineHeight
             );
         });
+
+        return boxY + boxHeight;
     }
 
     handleMouseMove(x, y) {
