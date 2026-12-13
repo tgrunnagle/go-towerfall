@@ -279,7 +279,7 @@ Message handlers: [message_handlers.go](../../backend/pkg/server/message_handler
 | `RejoinGameResponse` | Reconnection confirmation |
 | `ErrorMessage` | Error notification |
 
-**Event processing flow:** [message_handlers.go:239-296](../../backend/pkg/server/message_handlers.go#L239-L296)
+**Event processing flow:** [message_handlers.go:240-297](../../backend/pkg/server/message_handlers.go#L240-L297)
 
 ## Bot Action API
 
@@ -344,7 +344,7 @@ Response:
 2. With `reset: true`, reset the room for a new episode (reseeding its random source with `seed` when given) and advance no ticks.
 3. Otherwise apply each player's actions through the same event path as `HandleBotAction`, players in the order they joined, then `ticksPerStep` times advance the room's manual clock 20 ms and handle one game tick. Kills and deaths are recorded by the same code as for wall-clock rooms (`applyEvent` in [message_handlers.go](../../backend/pkg/server/message_handlers.go)), so `playerStats` covers everything that happened in the step.
 
-**Response entries:** `simTimeMs` is the room's manual clock in milliseconds. It only increases, and a reset does not rewind it, so it shares a time base with the `shts` and `shcd` values in player state. `objectStates` carries players and arrows on every step, and the map's blocks only on a reset step, since blocks never change. `error` and `errorCode` are omitted on success; `errorCode` is one of `not_found`, `forbidden`, `invalid`. A room entry error still returns HTTP 200 with `success: true`.
+**Response entries:** `simTimeMs` is the room's manual clock in milliseconds. It only increases, and a reset does not rewind it, so it shares a time base with the `shts`, `shcd` and `dcd` values in player state. `objectStates` carries players and arrows on every step, and the map's blocks only on a reset step, since blocks never change. `error` and `errorCode` are omitted on success; `errorCode` is one of `not_found`, `forbidden`, `invalid`. A room entry error still returns HTTP 200 with `success: true`.
 
 **Request limits** (400 with `{"success": false, "error": "…"}`, and no room is stepped): `ticksPerStep` 1 to 50, 1 to 256 rooms, no room listed twice, body at most 1 MiB, malformed JSON. Methods other than POST get 405. If the response cannot be encoded as JSON (a room's state holds a NaN), the handler returns 500 with `{"success": false, "error": "…"}` naming the rooms whose state could not be encoded and the rooms whose entries failed validation; every other room in the request was stepped all the same.
 
@@ -392,15 +392,17 @@ The player's response to solid objects is in [player_movement.go](../../backend/
 
 Physics utilities: [game_objects/util.go](../../backend/pkg/server/game_objects/util.go)
 
-Position and velocity are extrapolated from the time since an object's last location update. `GetExtrapolatedPosition` does this for arrows and bullets. A player's `GetState` uses the code that moves it on a tick (`moveTo` in [player_movement.go](../../backend/pkg/server/game_objects/player_movement.go)) without the solids, so it splits the movement at the end of a dash the same way. That `deltaTime` comes from the room's **sim clock**, never from `time.Now` directly:
+Position and velocity are extrapolated from the time since an object's last location update. That `deltaTime` comes from the room's **sim clock**, never from `time.Now` directly:
 
-- **Sim clock**: the per-room source of "now" for the simulation ([`Clock`](../../backend/pkg/server/game_objects/clock.go), `Now() time.Time`). Every game object in a room reads the same one, for movement, gravity, arrow charge, the over-charge break and shot cooldown, respawn deadlines and training episode duration. Room bookkeeping that is not simulation (activity tracking, spectator throttling, room age, response timestamps) keeps using real time.
+- **Sim clock**: the per-room source of "now" for the simulation ([`Clock`](../../backend/pkg/server/game_objects/clock.go), `Now() time.Time`). Every game object in a room reads the same one, for movement, gravity, arrow charge, the over-charge break and shot cooldown, the dash end and dash cooldown, respawn deadlines and training episode duration. Room bookkeeping that is not simulation (activity tracking, spectator throttling, room age, response timestamps) keeps using real time.
 - **Wall-clock room**: a room whose sim clock follows real time ([`simclock.WallClock`](../../backend/pkg/server/simclock/simclock.go)). Every room the server creates today is one.
-- **Manual clock**: a sim clock that only moves when it is told to advance by a duration ([`simclock.ManualClock`](../../backend/pkg/server/simclock/simclock.go), `Advance(d)`). It starts at the Unix epoch, so its `UnixMilli()` is milliseconds of sim time since the room was built; a player's shooting start time (`shts`) and shot cooldown end (`shcd`) are reported in that unit in a manually clocked room.
+- **Manual clock**: a sim clock that only moves when it is told to advance by a duration ([`simclock.ManualClock`](../../backend/pkg/server/simclock/simclock.go), `Advance(d)`). It starts at the Unix epoch, so its `UnixMilli()` is milliseconds of sim time since the room was built; a player's shooting start time (`shts`), shot cooldown end (`shcd`) and dash cooldown end (`dcd`) are reported in that unit in a manually clocked room.
+
+`GetExtrapolatedPosition` extrapolates arrows and bullets. A player's `GetState` uses the code that moves it on a tick (`moveTo` in [player_movement.go](../../backend/pkg/server/game_objects/player_movement.go)) without the solids, so it splits the movement at the end of a dash the same way.
 
 Each tick:
 1. Update position: `pos += velocity * deltaTime`
-2. Apply gravity: `dy += gravity * deltaTime`, with the player's or the arrow's gravity
+2. Apply gravity: `dy += gravity * deltaTime`, with the player's or the arrow's gravity (none for a player while it dashes; see Dash end under [Collision Detection](#collision-detection))
 3. Cap velocity to max
 4. Check collisions (players: the move from step 1 is made in short steps, and a contact cancels the velocity from steps 2-3; see Collision Detection)
 5. Apply world wrapping (players: unless a block is in the way)

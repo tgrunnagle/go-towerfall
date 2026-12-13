@@ -594,11 +594,18 @@ func (p *PlayerGameObject) respawnIfDue() bool {
 	return true
 }
 
+// clearMovement forgets how the player moved before it was placed somewhere new: the keys
+// it held, its dash and the ground under it.
+func (p *PlayerGameObject) clearMovement() {
+	p.held = heldKeys{}
+	p.dashing = false
+	p.onGround = false
+}
+
 // doRespawn revives the player at a respawn location with full health.
 func (p *PlayerGameObject) doRespawn() {
 	respawnX, respawnY := p.getRespawnLocation()
-	p.held = heldKeys{}
-	p.onGround = false
+	p.clearMovement()
 	p.setStates(map[string]interface{}{
 		constants.StateDead:              false,
 		constants.StateHealth:            constants.PlayerStartingHealth,
@@ -630,8 +637,7 @@ func (p *PlayerGameObject) Reset(x, y float64) {
 	p.respawnPending = false
 	p.respawnDeadline = time.Time{}
 
-	p.held = heldKeys{}
-	p.dashing = false
+	p.clearMovement()
 
 	// Reset position to the spawn location
 	p.SetState(constants.StateX, x)
@@ -640,7 +646,6 @@ func (p *PlayerGameObject) Reset(x, y float64) {
 	// Reset velocity
 	p.SetState(constants.StateDx, 0.0)
 	p.SetState(constants.StateDy, 0.0)
-	p.onGround = false
 
 	// Reset direction (pointing upward)
 	p.SetState(constants.StateDir, math.Pi*3/2)

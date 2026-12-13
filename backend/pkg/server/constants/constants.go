@@ -51,7 +51,7 @@ const (
 	StateArrowGrounded     = "ag"   // arrow grounded state (boolean)
 	StateShooting          = "sht"  // shooting state (boolean)
 	StateShootingStartTime = "shts" // shooting start time (float64)
-	StateJumpCount         = "jc"   // jumping count (int)
+	StateJumpCount         = "jc"   // air moves, jumps and dashes, made since the player last touched ground (int)
 	StateArrowCount        = "ac"   // arrow count (int)
 	StateArrowOwner        = "own"  // arrow owner player ID (string)
 	StateDashing           = "dsh"  // dashing state (boolean), worked out when the state is read

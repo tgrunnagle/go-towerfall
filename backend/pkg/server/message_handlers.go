@@ -84,7 +84,8 @@ func (s *Server) handleRejoinGame(conn *Connection, req types.RejoinGameRequest)
 	// Add connection to room
 	s.addConnectionForRoom(conn, room)
 
-	// Keys pressed on an earlier connection were released there, if at all
+	// The key-ups of keys pressed on an earlier connection may never arrive, so start
+	// with no key held
 	s.releaseHeldKeys(room, player.ID)
 
 	// Send success response
