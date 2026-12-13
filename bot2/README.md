@@ -96,8 +96,8 @@ uv run python -m bot.cli train stop --run-id <run-id>
 task bot2:test:unit
 
 # Run only the slow unit tests: the Stable-Baselines3 learning tests.
-# CI does not run these; run them in any change that touches the learner
-# or its configuration and paste the result in the PR.
+# CI runs these nightly, not on PRs; run them in any change that touches the
+# learner or its configuration and paste the result in the PR.
 task bot2:test:unit:slow
 
 # Run integration tests (requires a running server with TRAINING_STEP_API_ENABLED=true)

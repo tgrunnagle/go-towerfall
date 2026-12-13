@@ -20,7 +20,7 @@ Prefer using `task` commands for linting, typechecking, and testing (see `Taskfi
 - `task bot2:test` - Run tests (excluding slow)
 - `task bot2:test:unit` - Run unit tests only (excluding slow)
 - `task bot2:test:unit:cover` - Run unit tests (excluding slow) with coverage; writes a per-package table to `bot2/coverage.md`
-- `task bot2:test:unit:slow` - Run only the slow unit tests (SB3 learning tests; not run in CI, run on demand)
+- `task bot2:test:unit:slow` - Run only the slow unit tests (SB3 learning tests; run daily in CI, not on PRs)
 - `task bot2:test:integration` - Run integration tests (requires server)
 - `task bot2:test:integration:slow` - Run only the slow integration tests (requires server; run daily in CI)
 - `task bot2:test:all` - Run all tests including slow
@@ -160,7 +160,7 @@ GitHub Actions runs these workflows from `.github/workflows/`. Except for `ci.ym
 - The unit test steps of ready PRs and pushes to `main` write a per-package coverage table to the job summary (`task be:test:cover`, `task bot2:test:unit:cover`). Releases write the backend table. There is no threshold: coverage never changes a job's result.
 - Pushes to `main` run `backend.yml`, `bot2.yml`, and `frontend.yml`, each when its component's paths, `Taskfile.yml`, or its own file changed, which keeps the Go, uv, and npm dependency caches warm for new PRs.
 - A new push to a PR cancels its in-progress `ci.yml` run, called workflows included.
-- `nightly.yml` runs the slow integration tests (`task bot2:test:integration:slow`) daily and on manual dispatch, against a game server started as in `integration.yml`. Scheduled workflows stop after 60 days without repository activity; re-enable it from the Actions tab.
+- `nightly.yml` runs the slow integration tests (`task bot2:test:integration:slow`) daily and on manual dispatch, against a game server started as in `integration.yml`. A second, independent job runs the slow unit tests (`task bot2:test:unit:slow`), which fail if the installed Stable-Baselines3 does not learn. Scheduled workflows stop after 60 days without repository activity; re-enable it from the Actions tab.
 - CI sets `TOWERFALL_REQUIRE_SERVER=1` for integration tests, so an unreachable server fails them instead of skipping them.
 - The dependency audits (`task be:vuln`, `task bot2:audit`) run in the component jobs, on drafts too, and a finding fails the job. Go findings are fixed by upgrading. Accepted Python advisories are `--ignore-vuln` entries in `Taskfile.yml`, each with a reason.
 - `integration.yml` scans the game-server image with Grype, on ready PRs and in releases, and fails on fixable High or Critical findings. Accepted findings go in `backend/.grype.yaml`, each with a reason.
