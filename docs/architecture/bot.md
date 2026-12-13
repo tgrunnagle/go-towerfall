@@ -201,13 +201,13 @@ A **stage** is the opponent the agent currently trains against, chosen with `Orc
   |---|---|
   | `min_charge_sec` (minimum charge) | 0.1 to 0.8 |
   | `aim_error_deg` (aim error) | 0 to 12 |
-  | `standoff_px` (standoff) | 60 to 280, inside the 300 px or so an arrow covers in the bot's 0.5 s flight limit |
+  | `standoff_px` (standoff) | 60 to 280, inside the 400 px a full-charge arrow covers level in the bot's 0.5 s flight limit |
 
   An episode's settings and its bot's aim error come from a generator seeded with `make_opponent`'s seed, the env index and the episode number, so they do not depend on the order in which envs end. The orchestrator and `bot model evaluate` pass the seed they give the environment; without one the draws are random. A resumed run counts episodes from 0 again, so with the same configured seed it meets its first bots again, as it does its first room seeds.
 
 A run trained on the varied stage is evaluated against `rule_based` (`evaluation_stage()`), because a win rate against drawn settings would move with the draws. The other stages are evaluated against themselves.
 
-Win rates against `rule_based` recorded before the bot aimed ballistically and wrapped around edges (#168) cannot be compared with later ones: the earlier bot never killed a player who stood still on the default map. Nothing in the metadata marks them.
+Win rates against `rule_based` recorded before the bot aimed ballistically and wrapped around edges (#168) cannot be compared with later ones: the earlier bot never killed a player who stood still on the default map. Neither can win rates recorded before the 0.8 s full charge and the 15 to 40 m/s launch speed (#262); models trained before that still load, but they learned the old shot physics. Nothing in the metadata marks either.
 
 Stages are switched by config; there is no automatic advancement. Model opponents arrive with self-play (#126): `opponent_model_id` is still rejected at startup.
 

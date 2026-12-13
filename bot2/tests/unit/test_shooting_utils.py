@@ -114,9 +114,17 @@ class TestSolveAim:
             ),
         ],
     )
-    def test_models_the_velocity_cap(self, target: Target) -> None:
-        """Steep shots run into the cap on the vertical axis."""
+    def test_hits_targets_above_and_below(self, target: Target) -> None:
         found = passes(target)
+        assert found
+        assert max(found) <= PLAYER_RADIUS
+
+    def test_models_the_arrows_velocity_cap(self) -> None:
+        """A shot this steep falls at the arrow's cap: without it, it would miss."""
+        target = Target(
+            360.0, 360.0, velocity_x=-300.0, velocity_y=300.0, airborne=True
+        )
+        found = passes(target, 1.5)
         assert found
         assert max(found) <= PLAYER_RADIUS
 
@@ -199,6 +207,13 @@ class TestArcIsClear:
         # Without gravity it would pass over the first and hit the second.
         assert not self._clear(target, (280.0, 280.0), charge_sec=0.25)
         assert self._clear(target, (280.0, 235.0), charge_sec=0.25)
+
+    def test_uses_the_arrows_velocity_cap(self) -> None:
+        """Capped like a player, the arrow would touch other blocks on its way."""
+        assert self._clear(Target(dx=200.0, dy=0.0), (340.0, 300.0))
+        steep = Target(dx=30.0, dy=240.0)
+        assert self._clear(steep, (220.0, 395.0))
+        assert not self._clear(steep, (180.0, 430.0))
 
     def test_moving_target_meets_the_arrow_before_the_block(self) -> None:
         """The target starts behind the block and has run past it by then."""
