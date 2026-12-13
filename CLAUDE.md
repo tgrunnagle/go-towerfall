@@ -140,7 +140,7 @@ Prod is the deliberate exception to the rules above: one fixed stack on AWS (k3s
 - `task fe:test` - Run the game client's unit tests (`frontend/tests/`, outside `frontend/public/` so they are not shipped) with Node's built-in test runner; needs no `npm ci`
 - `task fe:image` - Build `frontend/Dockerfile` without keeping the image
 - `task k8s:validate` - Render the k8s manifests in both tunnel modes (dummy tunnel values) and in prod's ingress mode (dummy host and digests, no bot2), nothing applied, and validate them with kubeconform `-strict`
-- `task k8s:lint` - Check the same three renders for unsafe settings (a container that could run as root, escalate privileges, keep a capability, or write to its root filesystem) with kube-linter. Accept a finding in `k8s/.kube-linter.yaml` (for every manifest) or with an `ignore-check.kube-linter.io/<check>` annotation in the template (for one object), each naming one check and giving a reason
+- `task k8s:lint` - Check the same three renders for unsafe settings (a container that could run as root, escalate privileges, keep a capability, or write to its root filesystem) with kube-linter. Accept a finding in `k8s/.kube-linter.yaml` (for every manifest) or with an `ignore-check.kube-linter.io/<check>` annotation in the object's own `metadata.annotations`, not the pod template's (for one object), each naming one check and giving a reason
 - `task workflows:lint` - Lint `.github/workflows/` with actionlint
 - `task release:verify VERSION=X.Y.Z` - Check a release (pre-release versions such as `0.1.0-rc1` too): `backend` and `frontend` images: for each digest in its `digests.json`, the cosign signature and the provenance and SBOM attestations, all from `release.yml` on `main` (needs `gh`, cosign v3, and `jq`)
 

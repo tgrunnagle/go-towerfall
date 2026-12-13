@@ -435,7 +435,7 @@ docker exec -it towerfall-control-plane kubectl get nodes
 
 ## Container Security
 
-Every container runs as a non-root user with a read-only root filesystem, no capabilities, and no way to gain privileges. Every pod uses the `RuntimeDefault` seccomp profile and mounts no service account token. `task k8s:lint` (run by CI) fails on a template that leaves one of these out; accept a finding in [.kube-linter.yaml](.kube-linter.yaml) (for every manifest) or with an `ignore-check.kube-linter.io/<check>` annotation in the template (for one object), each with a reason.
+Every container runs as a non-root user with a read-only root filesystem, no capabilities, and no way to gain privileges. Every pod uses the `RuntimeDefault` seccomp profile and mounts no service account token. `task k8s:lint` (run by CI) fails on a template that leaves one of these out; accept a finding in [.kube-linter.yaml](.kube-linter.yaml) (for every manifest) or with an `ignore-check.kube-linter.io/<check>` annotation in the object's own `metadata.annotations`, not the pod template's (for one object), each with a reason.
 
 | Deployment | User | Writable paths |
 |------------|------|----------------|

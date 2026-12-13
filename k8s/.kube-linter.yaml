@@ -4,7 +4,8 @@
 #
 # To accept a finding, name one check and give a reason:
 #   - for every manifest: a line under checks.exclude, with the reason in a comment
-#   - for one object: an annotation in its template, with the reason as the value:
+#   - for one object: an annotation in the object's own metadata.annotations (not
+#     the pod template's, which kube-linter ignores), with the reason as the value:
 #       ignore-check.kube-linter.io/<check>: "<reason>"
 checks:
   exclude:
@@ -21,8 +22,10 @@ checks:
 #     rollback) or names it by name (cloudflared).
 #   - allowPrivilegeEscalation and capabilities: the built-in checks pass a
 #     container that leaves the setting out, and Kubernetes' default is the unsafe one.
-#   - the seccomp profile and the service account token: there is no built-in check,
-#     and Kubernetes' default is the unsafe one.
+#   - the service account token: the built-in check is off by default and passes a pod
+#     that names its own service account, and Kubernetes' default is to mount it.
+#   - the seccomp profile: there is no built-in check, and Kubernetes' default is the
+#     unsafe one.
 # They read the pod template, so they fail on a kind that keeps it elsewhere (Pod,
 # CronJob); extend them when adding one.
 customChecks:
