@@ -415,9 +415,9 @@ class TestOrchestrator:
         config = make_config(tmp_path, total_timesteps=10 * ROLLOUT)
         async with TrainingOrchestrator(config, fake_env_factory()) as orchestrator:
             orchestrator.register_callback(
-                lambda event: orchestrator.stop()
-                if event["type"] == "progress"
-                else None
+                lambda event: (
+                    orchestrator.stop() if event["type"] == "progress" else None
+                )
             )
             orchestrator.config.log_interval = ROLLOUT
             metadata = await orchestrator.train()
@@ -580,7 +580,7 @@ class TestOrchestrator:
             [train_env] = training_envs
             calls = train_env.calls
             obs_before = train_env.last_obs.copy()
-            last_obs_before = orchestrator.model._last_obs.copy()  # type: ignore[union-attr]
+            last_obs_before = orchestrator.model._last_obs.copy()  # ty: ignore[missing-union-attribute]
 
             metrics = orchestrator._run_evaluation()
 
@@ -791,7 +791,7 @@ class TestOrchestratorLogging:
             capture = CapturingMetricsLogger()
             recorded.clear()
             async with TrainingOrchestrator(config, fake_env_factory()) as orchestrator:
-                orchestrator.metrics_logger = capture  # type: ignore[assignment]
+                orchestrator.metrics_logger = capture  # ty: ignore[invalid-assignment]
                 await orchestrator.train()
 
             assert len(recorded) == updates
@@ -813,7 +813,7 @@ class TestOrchestratorLogging:
         config = make_config(tmp_path)
         capture = CapturingMetricsLogger()
         async with TrainingOrchestrator(config, fake_env_factory()) as orchestrator:
-            orchestrator.metrics_logger = capture  # type: ignore[assignment]
+            orchestrator.metrics_logger = capture  # ty: ignore[invalid-assignment]
             await orchestrator.train()
         assert len(capture.episodes) == ROLLOUT // EPISODE_LENGTH
         assert all(e.kills == 2 and e.deaths == 1 for e in capture.episodes)
@@ -849,7 +849,7 @@ class TestOrchestratorMetrics:
         async with TrainingOrchestrator(
             config, scripted_env_factory(script)
         ) as orchestrator:
-            orchestrator.metrics_logger = capture  # type: ignore[assignment]
+            orchestrator.metrics_logger = capture  # ty: ignore[invalid-assignment]
             orchestrator.register_callback(events.append)
             orchestrator.config.log_interval = 650
             metadata = await orchestrator.train()
@@ -887,7 +887,7 @@ class TestOrchestratorMetrics:
         events: list[dict[str, Any]] = []
         factory = scripted_env_factory([ScriptedEpisode(10_000, "draw")])
         async with TrainingOrchestrator(config, factory) as orchestrator:
-            orchestrator.metrics_logger = capture  # type: ignore[assignment]
+            orchestrator.metrics_logger = capture  # ty: ignore[invalid-assignment]
             orchestrator.register_callback(events.append)
             metadata = await orchestrator.train()
 

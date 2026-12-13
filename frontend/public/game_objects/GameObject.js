@@ -53,6 +53,17 @@ export class GameObject {
         return;
     }
 
+    // The names in SOUNDS (see Sounds.js) of what changed from one server state
+    // to the next. Not called for the first state, so joining a game is silent.
+    changeSounds(prev, next) {
+        return [];
+    }
+
+    // The ID of the player who causes this object's sounds
+    soundPlayerId() {
+        return this.serverState.id;
+    }
+
     onCreateAnimation(eventData) {
         return null;
     }
