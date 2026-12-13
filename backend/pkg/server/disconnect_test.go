@@ -31,17 +31,23 @@ func connectPlayer(t *testing.T, url string, room *GameRoom, player *ConnectedPl
 	_ = resp.Body.Close()
 	t.Cleanup(func() { _ = ws.Close() })
 	c := &playerClient{t: t, ws: ws}
+	c.rejoin(room, player)
+	return c
+}
+
+// rejoin joins room as player on the connection and waits for the server to accept it.
+func (c *playerClient) rejoin(room *GameRoom, player *ConnectedPlayer) {
+	c.t.Helper()
 	c.send("RejoinGame", types.RejoinGameRequest{RoomID: room.ID, PlayerID: player.ID, PlayerToken: player.Token})
 	for {
 		var msg types.Message
-		if err := ws.ReadJSON(&msg); err != nil {
-			t.Fatalf("waiting for RejoinGameResponse: %v", err)
+		if err := c.ws.ReadJSON(&msg); err != nil {
+			c.t.Fatalf("waiting for RejoinGameResponse: %v", err)
 		}
 		if msg.Type == "RejoinGameResponse" {
-			break
+			return
 		}
 	}
-	return c
 }
 
 func (c *playerClient) send(msgType string, payload any) {

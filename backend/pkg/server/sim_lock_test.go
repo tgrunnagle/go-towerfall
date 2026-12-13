@@ -3,10 +3,12 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -191,6 +193,54 @@ func TestSendGameUpdate_StalledConnection_RoomGoesOn(t *testing.T) {
 					received[dir] = true
 				}
 			}
+		}
+	}
+}
+
+// A client keeps its connection when it goes on to another room. An update of the room
+// before that comes late carries the numbers of that room, which would make the client
+// drop the updates of the new one.
+func TestWriteToRoomConnection_ConnectionLeftRoom_DropsMessage(t *testing.T) {
+	t.Parallel()
+	s := NewServer()
+	newRoom := func() (*GameRoom, *ConnectedPlayer) {
+		room, player, err := NewGameWithPlayer("room", "player", "meta/default.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.roomManager.AddGameRoom(room)
+		return room, player
+	}
+	oldRoom, oldPlayer := newRoom()
+	room, player := newRoom()
+	httpServer := httptest.NewServer(http.HandlerFunc(s.HandleWebSocket))
+	t.Cleanup(httpServer.Close)
+	client := connectPlayer(t, httpServer.URL, oldRoom, oldPlayer)
+	client.rejoin(room, player)
+
+	s.serverLock.Lock()
+	connections := slices.Collect(maps.Values(s.connectionsByRoom[room.ID]))
+	s.serverLock.Unlock()
+	if len(connections) != 1 {
+		t.Fatalf("%d connections in the new room, want 1", len(connections))
+	}
+	payload := json.RawMessage("{}")
+	s.writeToRoomConnection(oldRoom.ID, connections[0], types.Message{Type: "late", Payload: payload})
+	s.writeToRoomConnection(room.ID, connections[0], types.Message{Type: "current", Payload: payload})
+
+	if err := client.ws.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		var msg types.Message
+		if err := client.ws.ReadJSON(&msg); err != nil {
+			t.Fatalf("waiting for the message about the new room: %v", err)
+		}
+		switch msg.Type {
+		case "late":
+			t.Fatal("received a message about the room the connection left")
+		case "current":
+			return
 		}
 	}
 }
