@@ -62,9 +62,9 @@ test('a known object is animated on its events, and removed when destroyed', () 
     };
 
     assert.equal(animationsAfter('object_created', { objectID: 'b1' }), 1);
-    assert.equal(animationsAfter('player_died', { objectID: 'p1' }), 2);
+    assert.equal(animationsAfter('player_died', { objectID: 'p1' }), 3, 'a kill adds the blink and the particles');
     assert.deepEqual(heldIds(manager), ['a1', 'b1', 'p1']);
-    assert.equal(animationsAfter('object_destroyed', { objectID: 'a1', x: 50, y: 50 }), 3);
+    assert.equal(animationsAfter('object_destroyed', { objectID: 'a1', x: 50, y: 50 }), 4);
     assert.deepEqual(heldIds(manager), ['b1', 'p1']);
 });
 
@@ -175,7 +175,7 @@ test('an older update still plays its events, and does not set the training info
             trainingInfo: { episode: 1 },
         }],
     );
-    assert.equal(manager.animationManager.animations.size, 1);
+    assert.equal(manager.animationManager.animations.size, 2, 'the blink and the particles');
     assert.equal(manager.gameObjects.p1.serverState.dead, false);
     assert.deepEqual(manager.trainingInfo, { episode: 2 });
 });

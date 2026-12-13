@@ -80,7 +80,7 @@ Central coordinator managing WebSocket connections and game state broadcasting.
 | `NewServer()` | [server.go:98-125](../../backend/pkg/server/server.go#L98-L125) |
 | `HandleWebSocket()` | [server.go:128-145](../../backend/pkg/server/server.go#L128-L145) |
 | WebSocket message routing | [server.go:172-215](../../backend/pkg/server/server.go#L172-L215) |
-| `sendGameUpdate()` | [server.go:262-330](../../backend/pkg/server/server.go#L262-L330) |
+| `sendGameUpdate()` | [server.go:262-313](../../backend/pkg/server/server.go#L262-L313) |
 
 **Background goroutines** (started on `NewServer()`):
 - `runProcessGameUpdateQueue()` - Broadcasts game state to room connections

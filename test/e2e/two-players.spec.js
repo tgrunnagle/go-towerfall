@@ -151,3 +151,28 @@ test('a wrong password shows an error in the lobby, and the right one then joins
   await expectInGame(bob, 'Bob');
   await expectPlayers(bob, ['Alice', 'Bob']);
 });
+
+test('mute, reload and unmute', async ({ newPlayerPage }) => {
+  const alice = await newPlayerPage();
+  await createGame(alice, 'Alice');
+  const mute = alice.getByRole('button', { name: 'Mute (M)', exact: true });
+  const unmute = alice.getByRole('button', { name: 'Unmute (M)', exact: true });
+  const isMuted = () => alice.evaluate(() => window.gameInstance.isMuted());
+  const reload = async () => {
+    await alice.reload();
+    await expectInGame(alice, 'Alice');
+  };
+  await expect(mute).toBeVisible();
+
+  await alice.keyboard.press('m');
+  await expect(unmute).toBeVisible();
+  await reload();
+  await expect(unmute).toBeVisible();
+  expect(await isMuted()).toBe(true);
+
+  await unmute.click();
+  await expect(mute).toBeVisible();
+  await reload();
+  await expect(mute).toBeVisible();
+  expect(await isMuted()).toBe(false);
+});

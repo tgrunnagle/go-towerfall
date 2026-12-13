@@ -11,6 +11,7 @@ const defaultOptions = () => {
     onGameInfoChange: null,
     onPlayerInfoChange: null,
     onRoomInfoChange: null,
+    onMutedChange: null,
     onError: null,
     clientStateUpdateInterval: 5000,
   };
@@ -81,6 +82,12 @@ class Game {
     this.handleCanvasMouseDown = this.handleCanvasMouseDown.bind(this);
     this.handleCanvasMouseUp = this.handleCanvasMouseUp.bind(this);
     this.animate = this.animate.bind(this);
+    this.unlockSounds = this.unlockSounds.bind(this);
+
+    // Browsers allow sound from the first click or key on the page, in the lobby
+    // too. Never removed: a browser can suspend the sound again.
+    document.addEventListener('mousedown', this.unlockSounds);
+    window.addEventListener('keydown', this.unlockSounds);
   }
 
   initConnection() {
@@ -116,6 +123,7 @@ class Game {
       this.subscribeToConnectionReadyStateOpen(() => this.options.onConnectionChange(true));
     }
     if (callbacks.onGameInfoChange) this.options.onGameInfoChange = callbacks.onGameInfoChange;
+    if (callbacks.onMutedChange) this.options.onMutedChange = callbacks.onMutedChange;
     if (callbacks.onError) this.options.onError = callbacks.onError;
 
     // Start animation loop if not already running
@@ -422,8 +430,33 @@ class Game {
     });
   }
 
+  // Sound
+  unlockSounds() {
+    this.gameStateManager.sounds.unlock();
+  }
+
+  isMuted() {
+    return this.gameStateManager.sounds.muted;
+  }
+
+  toggleMuted() {
+    this.gameStateManager.sounds.setMuted(!this.isMuted());
+    if (this.options.onMutedChange) {
+      this.options.onMutedChange(this.isMuted());
+    }
+  }
+
   // Input handling
+  // Whether a key press means to mute. Not a shortcut such as Cmd+M, nor typing
+  // in the lobby, where these listeners stay after the browser's Back button.
+  isMuteKey(e) {
+    return e.key.toUpperCase() === 'M' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey
+      && !e.target?.closest?.('input, select, textarea');
+  }
+
   handleKeyDown(e) {
+    if (this.isMuteKey(e)) this.toggleMuted();
+
     if (['W', 'A', 'S', 'D'].includes(e.key.toUpperCase()) && !e.repeat) {
       this.keysPressed.add(e.key.toUpperCase());
       this.sendMessage('Key', {
