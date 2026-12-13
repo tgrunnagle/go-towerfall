@@ -99,9 +99,10 @@ class _RuleBasedSeat:
         press would jump again, so only changes are sent, except that a held
         left or right is pressed every step: the server sets horizontal
         velocity on the press and zeroes it at a wall. Every click is sent:
-        the bot clicks only against the observed player, so a repeated press
-        is one the server dropped. The agent's control mapping
-        (`map_controls`) does the same.
+        the bot presses only while its player is seen not shooting and
+        releases only while it is seen shooting, so a repeated click is one
+        the server dropped and must be sent again. The agent's control
+        mapping (`map_controls`) does the same.
         """
         changed: list[BotAction] = []
         for action in actions:

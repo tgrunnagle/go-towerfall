@@ -345,7 +345,8 @@ class TestSteppedEnvBehaviour:
                 held.append((_agent(env).shooting, cooldown(obs)))
             charging = [shooting for shooting, _ in held]
             broke_at = charging.index(False)
-            # The press lands at step 0; 3,000 ms later is within step 38 of 80 ms.
+            # The press lands at the start of step 0. Step 37 covers 2,960 to
+            # 3,040 ms of hold, so the break at 3,000 ms shows there.
             assert broke_at == 37
             assert not any(charging[broke_at:]), charging
             assert all(left == 0.0 for _, left in held[:broke_at])

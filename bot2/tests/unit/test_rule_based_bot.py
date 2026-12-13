@@ -1215,6 +1215,14 @@ class TestRuleBasedBot:
         assert self._clicks(bot.decide(101.1)) == []
         assert self._clicks(bot.decide(103.0)) == [False]
 
+    def test_untracked_charge_is_picked_up(self) -> None:
+        """A charge the bot did not start is timed from when it is first seen."""
+        bot = RuleBasedBot("player-1")
+        bot.update_state(_two_player_state(shooting=True))
+        assert self._clicks(bot.decide(100.0)) == []
+        full_charge = 100.0 + GAME_CONSTANTS.ARROW_MAX_POWER_TIME_SEC
+        assert self._clicks(bot.decide(full_charge)) == [False]
+
     @pytest.mark.parametrize("change", ["no_enemy", "dead"])
     def test_charge_is_released_only_while_shooting(self, change: str) -> None:
         """Losing the enemy or dying releases a charge only if there is one."""

@@ -46,7 +46,7 @@ The **control mapping** is the function from the previous controls, the wanted c
 - Aim: a `("direction", radians)` event when the bucket changes, or when the observed direction differs from the bucket's angle (the server resets it on spawn and respawn).
 - Click target: the player's position plus up to 100 px along the aim, shortened to stay inside the room. With no such point a click-down is skipped and tried again next step; a click-up, which the server accepts anywhere, goes to the unshortened point so the arrow still flies along the aim.
 - Nothing is sent for a dead player.
-- Previous controls: after each step the caller keeps `controls_in_effect(wanted, player)` as the next step's previous controls. It is `wanted`, except that jump and dive count as released while the player is dead, so a jump or dive held through death is pressed again on respawn, and that a cancel counts as released, so a hold on the next step presses again. The observation is built with `wanted` itself, so the policy sees that it cancelled.
+- Previous controls: after each step the caller keeps `controls_in_effect(wanted, player)` as the next step's previous controls. It is `wanted`, except that jump and dive count as released while the player is dead, so a jump or dive held through death is pressed again on respawn, and a cancel is recorded as released, since nothing is held after it. A hold after a cancel presses again because the player is observed not shooting. The observation is built with `wanted` itself, so the policy sees that it cancelled.
 
 | Reference | Description |
 |-----------|-------------|
@@ -184,8 +184,8 @@ The reward is unchanged (+1 per kill, -1 per death, -0.001 per step), so a win a
 |-----------|-------------|
 | [opponents.py:46](../../bot2/src/bot/gym/opponents.py#L46) | `Opponent` Protocol; `unknown_opponent_message()` |
 | [opponents.py:69](../../bot2/src/bot/gym/opponents.py#L69) | `StationaryOpponent`, `stationary_opponent` |
-| [opponents.py:118](../../bot2/src/bot/gym/opponents.py#L118) | `RuleBasedOpponent` - One `RuleBasedBot` per env |
-| [opponents.py:153](../../bot2/src/bot/gym/opponents.py#L153) | `make_opponent(stage)` |
+| [opponents.py:119](../../bot2/src/bot/gym/opponents.py#L119) | `RuleBasedOpponent` - One `RuleBasedBot` per env |
+| [opponents.py:154](../../bot2/src/bot/gym/opponents.py#L154) | `make_opponent(stage)` |
 
 The opponent is passed to `SteppedVecEnv`. It is a callable from the batch of game states, each room's opponent player ID and each room's sim time (ms) to one list of events per room, and it has `reset(env_indices)`, which the environment calls for the envs whose episode ended (and for every env on `reset()`). Its events go in the same step request as the agent's, so the environment still makes one request per step.
 
@@ -206,7 +206,7 @@ Converts `GameState` to a normalized observation vector. The egocentric builder 
 
 | Reference | Description |
 |-----------|-------------|
-| [egocentric.py:38-93](../../bot2/src/bot/observation/egocentric.py#L38-L93) | `OWN_FEATURES`, `PLAYER_FEATURES`, `ARROW_FEATURES` - Section layouts |
+| [egocentric.py:38-94](../../bot2/src/bot/observation/egocentric.py#L38-L94) | `OWN_FEATURES`, `PLAYER_FEATURES`, `ARROW_FEATURES` - Section layouts |
 | [egocentric.py:100-152](../../bot2/src/bot/observation/egocentric.py#L100-L152) | `EgocentricObservationConfig` - Slots and patch size; `total_size` |
 | [egocentric.py:168-412](../../bot2/src/bot/observation/egocentric.py#L168-L412) | `EgocentricObservationBuilder` - `build(state, player_id, now_ms, previous_controls)` |
 
