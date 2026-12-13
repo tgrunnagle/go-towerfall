@@ -64,7 +64,7 @@ jobs:
             echo "$name=$selected" | tee -a "$GITHUB_OUTPUT"
           }
 
-          echo "Selected:"
+          exit 1
           component backend backend/
           component bot2 bot2/
           component frontend frontend/
