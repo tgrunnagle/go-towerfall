@@ -33,7 +33,7 @@ spec:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:
-              drop: ["ALL"]
+              drop: ["NET_RAW"]
           resources:
             requests:
               cpu: "100m"
