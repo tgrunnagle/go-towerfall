@@ -451,6 +451,33 @@ tasks:
     cmds:
       - node --test tests/*.test.mjs
 
+  fe:test:e2e:
+    desc: >-
+      Run the browser tests (test/e2e/) with Playwright, in headless Chromium, against the deployment
+      that `task compose` made from this checkout. Installs the test package and the browser first
+    silent: true
+    cmds:
+      - |
+        set -e
+        state="{{.COMPOSE_STATE_FILE}}"
+        if [ -f "$state" ]; then . "$state"; fi
+        if [ -z "${DEPLOY_BACKEND_PORT:-}" ] || [ -z "${DEPLOY_FRONTEND_PORT:-}" ]; then
+          echo "No compose deployment recorded for this checkout. Run 'task compose' first." >&2
+          exit 1
+        fi
+        export TOWERFALL_FRONTEND_URL="http://localhost:$DEPLOY_FRONTEND_PORT"
+
+        # The containers may still be starting
+        for url in "http://localhost:$DEPLOY_BACKEND_PORT/health" "$TOWERFALL_FRONTEND_URL"; do
+          curl -fs --max-time 5 --retry 30 --retry-delay 1 --retry-max-time 30 --retry-all-errors "$url" > /dev/null ||
+            { echo "$url did not respond within 30 seconds" >&2; exit 1; }
+        done
+
+        cd test/e2e
+        npm ci
+        npx playwright install --only-shell chromium
+        npx playwright test
+
   fe:image:
     desc: Build the frontend Docker image without keeping it (checks that frontend/Dockerfile builds)
     cmds:
