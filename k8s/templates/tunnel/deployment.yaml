@@ -27,6 +27,10 @@ spec:
             - --config
             - /etc/cloudflared/config.yaml
             - run
+          ports:
+            # Metrics and /ready, for the probes
+            - containerPort: 2000
+              protocol: TCP
           securityContext:
             runAsUser: 65532
             runAsGroup: 65532

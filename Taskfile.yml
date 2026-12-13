@@ -620,10 +620,27 @@ tasks:
         fi
 
   k8s:validate:
-    dir: k8s
     desc: >-
       Render the manifests in both tunnel modes (dummy tunnel values) and in prod's ingress mode
       (dummy host and digests, no bot2), nothing applied, and validate them with kubeconform -strict
+    cmds:
+      - task: k8s:check-renders
+        vars:
+          CHECK: go run github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0 -strict -summary generated
+
+  k8s:lint:
+    desc: >-
+      Check the same three renders as k8s:validate for unsafe settings, such as a container that
+      could run as root, with kube-linter (configuration and accepted findings in k8s/.kube-linter.yaml)
+    cmds:
+      - task: k8s:check-renders
+        vars:
+          CHECK: go run golang.stackrox.io/kube-linter/cmd/kube-linter@v0.8.3 lint --config .kube-linter.yaml generated
+
+  # Runs CHECK, a command, in k8s/ after each render into generated/
+  k8s:check-renders:
+    internal: true
+    dir: k8s
     cmds:
       - |
         set -e
@@ -633,14 +650,14 @@ tasks:
             CF_TUNNEL_ID=00000000-0000-0000-0000-000000000000 CF_ACCOUNT_TAG=dummy-account \
             CF_TUNNEL_SECRET=ZHVtbXk= API_DOMAIN=api.example.com FRONTEND_DOMAIN=game.example.com \
             bash install.sh
-          go run github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0 -strict -summary generated
+          {{.CHECK}}
         done
         echo "Rendering in ingress mode (K8S_INGRESS_HOST, K8S_BOT2=false, digest images)"
         digest=sha256:0000000000000000000000000000000000000000000000000000000000000000
         K8S_TUNNEL=false K8S_BOT2=false K8S_INGRESS_HOST=game.example.com \
           BACKEND_IMAGE=ghcr.io/example/backend@$digest FRONTEND_IMAGE=ghcr.io/example/frontend@$digest \
           bash install.sh
-        go run github.com/yannh/kubeconform/cmd/kubeconform@v0.8.0 -strict -summary generated
+        {{.CHECK}}
 
   k8s:deploy:
     dir: k8s
