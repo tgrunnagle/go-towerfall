@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -221,5 +222,55 @@ func TestGameRoomSpawnLocation_OccupantDistance_DecidesFreeLocations(t *testing.
 				}
 			}
 		})
+	}
+}
+
+// A respawn looks at the other players while the player is inside an event, and a state
+// read waits for that event. Neither may end up waiting for the other.
+func TestPlayerRespawn_ConcurrentRespawnsJoinsAndReads_DoNotDeadlock(t *testing.T) {
+	t.Parallel()
+	const rounds, players = 50, 4
+	room, clock := newManualClockRoom(t, &TrainingOptions{Enabled: true, DisableRespawnTimer: true})
+	killer := roomPlayer(t, room, "killer")
+	victims := make([]*game_objects.PlayerGameObject, players)
+	for i := range victims {
+		id := fmt.Sprintf("victim-%d", i)
+		room.AddPlayer(id, &ConnectedPlayer{ID: id, Name: id, Token: id})
+		victims[i] = roomPlayer(t, room, id)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for round := range rounds {
+			for _, victim := range victims {
+				placeArrowOnVictim(t, room, killer, victim)
+			}
+			clock.Advance(time.Millisecond)
+			objects := room.ObjectManager.GetAllObjects()
+			runConcurrently(3*players, func(i int) {
+				switch i % 3 {
+				case 0: // the tick that kills and respawns one victim
+					victims[i/3].Handle(roomTick(room), objects)
+				case 1:
+					room.GetAllGameObjectStates()
+				case 2:
+					id := fmt.Sprintf("joined-%d-%d", round, i)
+					room.AddPlayer(id, &ConnectedPlayer{ID: id, Name: id, Token: id})
+					room.RemovePlayer(id)
+				}
+			})
+			for i, victim := range victims {
+				if x, y := playerXY(t, victim); !isRespawnLocation(room, x, y) {
+					t.Errorf("round %d: victim %d at (%v, %v), want it respawned", round, i, x, y)
+				}
+			}
+			room.reset(nil)
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("deadlock: the rounds have not finished after 30 s")
 	}
 }

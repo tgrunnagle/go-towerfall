@@ -433,9 +433,7 @@ class SuccessiveTrainer:
         if self.generation_results:
             best = max(
                 self.generation_results,
-                key=lambda r: (
-                    r.final_evaluation.kd_ratio if r.final_evaluation else 0
-                ),
+                key=lambda r: r.final_evaluation.kd_ratio if r.final_evaluation else 0,
             )
             logger.info("Best Model: %s (Gen %d)", best.model_id, best.generation)
 
