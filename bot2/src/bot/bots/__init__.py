@@ -10,17 +10,11 @@ from bot.bots.base_bot import (
     MouseButton,
 )
 from bot.bots.neural_net_bot import NeuralNetBot, NeuralNetBotConfig, NeuralNetBotRunner
-from bot.bots.rule_based_bot import RuleBasedBot, RuleBasedBotConfig, RuleBasedBotRunner
-from bot.bots.shooting_utils import (
-    ShootingConfig,
-    calculate_aim_point,
-    calculate_arrow_speed,
-    calculate_max_arrow_speed,
-    calculate_optimal_power,
-    calculate_optimal_power_with_thresholds,
-    compensate_for_gravity,
-    should_release_shot,
-    should_shoot,
+from bot.bots.rule_based_bot import (
+    LIVE_RULE_BASED_CONFIG,
+    RuleBasedBot,
+    RuleBasedBotConfig,
+    RuleBasedBotRunner,
 )
 
 __all__ = [
@@ -29,6 +23,7 @@ __all__ = [
     "DirectionAction",
     "KeyboardAction",
     "KeyboardKey",
+    "LIVE_RULE_BASED_CONFIG",
     "MouseAction",
     "MouseButton",
     "NeuralNetBot",
@@ -37,13 +32,4 @@ __all__ = [
     "RuleBasedBot",
     "RuleBasedBotConfig",
     "RuleBasedBotRunner",
-    "ShootingConfig",
-    "calculate_aim_point",
-    "calculate_arrow_speed",
-    "calculate_max_arrow_speed",
-    "calculate_optimal_power",
-    "calculate_optimal_power_with_thresholds",
-    "compensate_for_gravity",
-    "should_release_shot",
-    "should_shoot",
 ]

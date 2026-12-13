@@ -15,7 +15,7 @@ from bot.gym import (
     stationary_opponent,
 )
 from bot.gym.opponents import unknown_opponent_message
-from bot.models import GAME_CONSTANTS, GameState, PlayerState
+from bot.models import GameState, PlayerState
 from tests.unit.fake_training_server import FakeTrainingServer, player_state
 
 
@@ -60,32 +60,47 @@ class TestRuleBasedOpponent:
             assert len(clicks) == 1 and clicks[0]["isDown"] is True
         env.close()
 
-    def test_only_changes_and_the_held_direction_are_sent(self) -> None:
-        """Walking is pressed every step, so a wall that zeroes the velocity
-        does not stop the opponent for good; releases are not repeated."""
+    def test_moving_bot_sends_no_second_key_down(self) -> None:
+        """Walking shows in the bot's velocity, so the key is not repeated."""
         server = FakeTrainingServer()
         env = make_env(server, num_envs=1, opponent=make_opponent("rule_based"))
         env.reset()
-        env.step(idle(1))
-        env.step(idle(1))
-        second = opponent_events(server.step_requests()[2], 0)
-        assert [e for e in second if e["type"] == "key"] == [
-            {"type": "key", "key": "A", "isDown": True}
-        ]
+        for _ in range(3):
+            env.step(idle(1))
+        assert [
+            [e for e in opponent_events(body, 0) if e["type"] == "key"]
+            for body in server.step_requests()[1:]
+        ] == [[{"type": "key", "key": "A", "isDown": True}], [], []]
         env.close()
+
+    def test_events_are_forwarded_unfiltered(self) -> None:
+        """A key pressed again at a wall goes out again."""
+        opponent = RuleBasedOpponent()
+        stopped = GameState(
+            players={
+                "me": PlayerState.model_validate(
+                    player_state("me", x=600.0, jump_count=2)
+                ),
+                "you": PlayerState.model_validate(player_state("you", x=200.0)),
+            }
+        )
+        for t in (1000, 1080, 1160):
+            [events] = opponent([stopped], ["me"], [t])
+            assert ("a", True) in events
 
     def test_release_follows_sim_time(self) -> None:
         """The charged shot is released after its duration of sim time."""
-        config = RuleBasedBotConfig()
-        config.shooting.min_power_ratio = 0.5
-        config.shooting.max_power_ratio = 0.5
+        charge_sec = 1.0
         server = FakeTrainingServer()
+        server.agent_state = {"x": 400.0}
         env = make_env(
-            server, num_envs=1, opponent=RuleBasedOpponent(config), ticks_per_step=5
+            server,
+            num_envs=1,
+            opponent=RuleBasedOpponent(RuleBasedBotConfig(min_charge_sec=charge_sec)),
+            ticks_per_step=5,
         )
         env.reset()
-        step_sec = 5 * 0.02
-        charge_steps = round(0.5 * GAME_CONSTANTS.ARROW_MAX_POWER_TIME_SEC / step_sec)
+        charge_steps = round(charge_sec / (5 * 0.02))
         for _ in range(charge_steps + 1):
             env.step(idle(1))
         clicks = [
@@ -98,7 +113,7 @@ class TestRuleBasedOpponent:
         env.close()
 
     def test_reset_when_episode_ends(self) -> None:
-        """An ended episode resets that env's bot, which re-sends its controls."""
+        """An ended episode starts that env's bot afresh; the others go on."""
         server = FakeTrainingServer()
         env = make_env(
             server,
@@ -112,32 +127,14 @@ class TestRuleBasedOpponent:
         env.step(idle(2))
         env.step(idle(2))
         after_reset = server.step_requests()[-1]
-        assert {"type": "key", "key": "A", "isDown": True} in opponent_events(
-            after_reset, 0
-        )
-        # The reset env's bot sends its whole intent; the other only its direction.
-        keys = [
-            [e["key"] for e in opponent_events(after_reset, room) if e["type"] == "key"]
+        # The reset env's bot walks and presses from a standstill, with no jump
+        # for a wall; the other is already moving and charging.
+        sent = [
+            [(e.get("key"), e["isDown"]) for e in opponent_events(after_reset, room)]
             for room in range(2)
         ]
-        assert keys == [["A", "D", "W"], ["A"]]
+        assert sent == [[("A", True), (None, True)], []]
         env.close()
-
-    def test_held_jump_is_not_pressed_again(self) -> None:
-        """A repeated jump press would jump again."""
-        opponent = RuleBasedOpponent()
-        # The target is far above and to the left: the bot wants to jump.
-        state = GameState(
-            players={
-                "me": PlayerState.model_validate(player_state("me", x=600.0, y=500.0)),
-                "you": PlayerState.model_validate(player_state("you", x=200.0, y=50.0)),
-            }
-        )
-        jumps = [
-            [e for e in opponent([state], ["me"], [t])[0] if e[0] == "w"]
-            for t in (1000, 1080)
-        ]
-        assert jumps == [[("w", True)], []]
 
 
 class TestMakeOpponent:
