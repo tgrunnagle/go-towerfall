@@ -416,6 +416,8 @@ test('an air dash never runs', (t) => {
     assert.equal(legs({ dx: 300, dy: 0, dsh: false, jc: 0 }), legsFrame('run', nowMs), 'runs on at once');
 
     assert.equal(legs({ dy: 600, dsh: true, jc: 1 }), 'legsFall', 'a dash down');
+
+    assert.equal(nextPose(null, { dx: 300, dy: 0, jc: 1 }, 0).legs, 'rise', 'first seen at the top of a jump');
 });
 
 test('a committed player loses its colour until it lands', (t) => {
@@ -439,17 +441,21 @@ test('a committed player loses its colour until it lands', (t) => {
     assert.equal(circle({ jc: 0 }), own);
 });
 
-// The trail copies in a render of an archer, as { x, y, alpha } from the oldest. A
-// copy and the archer each draw one tinted frame, the archer's after the copies.
-const trailCopies = (ctx) => {
-    const copies = [];
+// The trail copies and then the archer in a render, each as { x, y, alpha } and the
+// copies from the oldest. Each of them draws one tinted frame.
+const figuresDrawn = (ctx) => {
+    const figures = [];
+    const saved = [];
     let alpha = 1;
     ctx.calls.forEach(([name, ...args]) => {
+        if (name === 'save') saved.push(alpha);
+        if (name === 'restore') alpha = saved.pop();
         if (name === 'globalAlpha') alpha = args[0];
-        if (name === 'drawImage' && canvases.includes(args[0])) copies.push({ x: args[1] + 20, y: args[2] + 20, alpha });
+        if (name === 'drawImage' && canvases.includes(args[0])) figures.push({ x: args[1] + 20, y: args[2] + 20, alpha });
     });
-    return copies.slice(0, -1);
+    return figures;
 };
+const trailCopies = (ctx) => figuresDrawn(ctx).slice(0, -1);
 
 test('the dash trail fades after the dash', (t) => {
     loadSheets('player', 'items');
@@ -467,7 +473,9 @@ test('the dash trail fades after the dash', (t) => {
     assert.equal(most, 3);
 
     const ended = { x: 190, dx: 300, dsh: false, jc: 1 };
-    const atEnd = copies(ended, 1150);
+    const figures = figuresDrawn(update(ended, 1150));
+    assert.equal(figures.at(-1).alpha, 1, 'the archer itself is opaque');
+    const atEnd = figures.slice(0, -1);
     assert.deepEqual(atEnd.map(({ x }) => x), [124, 148, 172], 'evenly spaced');
     assert.ok(atEnd[0].alpha < atEnd[1].alpha && atEnd[1].alpha < atEnd[2].alpha, 'the oldest is the faintest');
     const later = copies(ended, 1250);

@@ -8,7 +8,7 @@ import { Constants } from './Constants.js';
 // and the time. legs is 'idle', 'run', 'rise' or 'fall'.
 //
 // A player that dashes (dsh) or has made an air move since it touched ground (jc)
-// is in the air. Otherwise, as after a walk off a ledge, the state does not say,
+// is in the air or about to be. Otherwise, as off a ledge, the state does not say,
 // and dy alone misleads: it flickers a little above 0 on a standing player and
 // passes through 0 at the top of a jump. So a player takes off when |dy| gets
 // large, and lands when its air moves come back, when a fall stops, or when dy
@@ -22,7 +22,7 @@ export function nextPose(prev, { dx, dy, dsh = false, jc = 0 }, nowMs) {
     if (Math.abs(verticalSpeed) > Constants.PLAYER_AIRBORNE_SPEED_PX_SEC) {
         airborne = verticalSpeed < 0 ? 'rise' : 'fall';
     } else if (dsh) {
-        airborne = 'rise'; // a level dash
+        airborne = 'rise'; // a level dash, also along the ground
     } else if (inAirMove) {
         airborne ??= 'rise';
     } else if (prev?.inAirMove) {

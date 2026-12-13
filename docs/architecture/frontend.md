@@ -181,7 +181,7 @@ The current player's aim is the angle in radians from where the player is drawn 
 
 1. `updateAim()` (GameModule.js) stores the pointer, converted from the last mouse position in the window to game coordinates (`toGameCoordinates()`), so a resized or moved canvas does not leave it off the cursor.
 2. `GameStateManager.updateAim()`, which it then calls, computes the aim from the stored pointer, so it stays on the pointer while the player runs or falls under a still mouse.
-3. `sendDirection()` sends it as `ClientState` when `shouldSendAim()` (Aim.js L13-18) allows: the pointer position is known, the player exists and is alive, the socket is open, the aim differs from the server's by more than `AIM_SEND_TOLERANCE_RAD` the short way round, and `AIM_SEND_INTERVAL_MS` has passed since the last send.
+3. `sendDirection()` sends it as `ClientState` when `shouldSendAim()` (Aim.js L14-19) allows: the pointer position is known, the player exists and is alive, the socket is open, the aim differs from the server's by more than `AIM_SEND_TOLERANCE_RAD` the short way round, and `AIM_SEND_INTERVAL_MS` has passed since the last send.
 4. `updateCanvasScale()` and `render()` draw the frame. `drawReticle()` marks the stored pointer, so the reticle shows exactly where the aim points. While it shows, `updateCursor()` hides the system cursor over the canvas. Spectators get no reticle and keep the cursor.
 
 Comparing with the `dir` last received, rather than sending on mouse moves, restores the aim after a spawn or respawn, when the server resets it to straight up.
@@ -271,7 +271,7 @@ The archer is 20×20 art pixels, centred on the player's position like its hitbo
 
 1. `|dy|` above `PLAYER_AIRBORNE_SPEED_PX_SEC` (30) means airborne: rise or fall by its sign.
 2. Within that range, a dashing player shows rise, also along the ground, and one with `jc` above 0 keeps its last airborne pose, or rise if it had none. So neither ever shows idle or run.
-3. An airborne player lands as soon as it neither dashes nor has `jc` above 0 after it did. One that did neither lands when `dy` goes from falling to within that range, or has stayed within it for `PLAYER_LANDED_AFTER_MS` (200).
+3. After a dash or an air move, a player lands as soon as `dsh` is false and `jc` is back to 0. A player airborne without either, such as one that walked off a ledge, lands when `dy` goes from falling to within that range, or has stayed within it for `PLAYER_LANDED_AFTER_MS` (200).
 4. A player that is not airborne runs when `dx` is not 0, and is idle otherwise.
 
 A state without `dsh` counts as not dashing, and one without `jc` as 0.
@@ -499,7 +499,7 @@ window.APP_CONFIG = {
 | Backdrop and blocks | BlockLayer.js | 43-84 | BlockLayer |
 | Position interp | GameObject.js | 84-103 | interpPosition |
 | Direction interp | GameObject.js | 105-135 | interpDirection |
-| Aim send decision | Aim.js | 13-18 | shouldSendAim |
+| Aim send decision | Aim.js | 14-19 | shouldSendAim |
 | React-game bridge | GameWrapper.js | 20-54 | useEffect init |
 | Create game form | LandingPage.js | 37-61 | handleCreateGame |
 | Join game form | LandingPage.js | 63-97 | handleJoinGame |
