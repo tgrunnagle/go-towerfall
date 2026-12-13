@@ -1,12 +1,8 @@
 name: Bot2
 
+# PRs run this through ci.yml, which holds its path list.
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - "bot2/**"
-      - "Taskfile.yml"
-      - ".github/workflows/bot2.yml"
+  workflow_call:
   push:
     branches: [main]
     paths:
@@ -16,10 +12,6 @@ on:
 
 permissions:
   contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   bot2:

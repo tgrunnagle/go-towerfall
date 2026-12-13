@@ -1,0 +1,151 @@
+name: CI
+
+# The one workflow that PRs trigger for the component workflows, whatever paths
+# they change.
+#
+#   changes      pick the component workflows the changed files call for
+#   <component>  call .github/workflows/<component>.yml when it is picked
+#   gate         one result for all of them; informational, not a required check
+#
+# To add a component workflow: give it `on: workflow_call` and no `concurrency`
+# block (there, `github.workflow` is this workflow, so the groups would collide),
+# then add it under the same name in four places here: the outputs of `changes`,
+# a `component` line in its script, a job that calls it, and the `needs` of `gate`.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+# A new push cancels the PR's running checks, called workflows included.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      backend: ${{ steps.select.outputs.backend }}
+      bot2: ${{ steps.select.outputs.bot2 }}
+      frontend: ${{ steps.select.outputs.frontend }}
+      integration: ${{ steps.select.outputs.integration }}
+      k8s: ${{ steps.select.outputs.k8s }}
+      workflows: ${{ steps.select.outputs.workflows }}
+    steps:
+      # GitHub's merge of the PR into its base, and both parents. The diff from
+      # the first parent (the base) is what the PR changes.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+
+      - name: Select component workflows by changed path
+        id: select
+        run: |
+          set -euo pipefail
+          echo "Changed files:"
+          git diff --name-status --no-renames HEAD^1 HEAD
+
+          # component <name> <path>...: selected when the PR changes one of the
+          # paths (a directory covers everything in it), the component's own
+          # workflow, this workflow, or Taskfile.yml.
+          component() {
+            local name=$1 status=0 selected
+            shift
+            git diff --quiet --no-renames HEAD^1 HEAD -- \
+              Taskfile.yml .github/workflows/ci.yml ".github/workflows/$name.yml" "$@" || status=$?
+            case $status in
+              0) selected=false ;;
+              1) selected=true ;;
+              *) exit "$status" ;;
+            esac
+            echo "$name=$selected" | tee -a "$GITHUB_OUTPUT"
+          }
+
+          echo "Selected:"
+          component backend backend/
+          component bot2 bot2/
+          component frontend frontend/
+          component integration backend/ bot2/ docker-compose.yaml
+          component k8s k8s/
+          component workflows .github/workflows/
+
+  backend:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    uses: ./.github/workflows/backend.yml
+
+  bot2:
+    needs: changes
+    if: needs.changes.outputs.bot2 == 'true'
+    uses: ./.github/workflows/bot2.yml
+
+  frontend:
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+    uses: ./.github/workflows/frontend.yml
+
+  integration:
+    needs: changes
+    if: needs.changes.outputs.integration == 'true'
+    uses: ./.github/workflows/integration.yml
+
+  k8s:
+    needs: changes
+    if: needs.changes.outputs.k8s == 'true'
+    uses: ./.github/workflows/k8s.yml
+
+  workflows:
+    needs: changes
+    if: needs.changes.outputs.workflows == 'true'
+    uses: ./.github/workflows/workflows.yml
+
+  gate:
+    needs: [changes, backend, bot2, frontend, integration, k8s, workflows]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check every component workflow's result
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          # Workflows whose jobs all skip on drafts, separated by spaces
+          SKIPPED_ON_DRAFTS: integration
+        run: |
+          set -euo pipefail
+          changes=$(jq -r '.changes.result' <<< "$NEEDS")
+          if [ "$changes" != "success" ]; then
+            echo "::error::changes: $changes, so it is unknown which workflows this PR needs"
+            exit 1
+          fi
+
+          # "<name> <selected> <result>" for every name that is a job in `needs`
+          # or an output of `changes`, so one added in only one place fails.
+          rows=$(jq -r '
+            . as $needs
+            | ((keys - ["changes"]) + (.changes.outputs | keys) | unique)[]
+            | [., $needs.changes.outputs[.], $needs[.].result]
+            | map(if . == null or . == "" then "missing" else . end)
+            | join(" ")' <<< "$NEEDS")
+
+          failed=false
+          while read -r name selected result; do
+            case "$selected" in
+              true) expected=success ;;
+              false) expected=skipped ;;
+              *) expected="a true or false output of changes" ;;
+            esac
+            if [ "$result" = "$expected" ]; then
+              echo "$name: $result"
+            elif [ "$selected" = true ] && [ "$result" = skipped ] && [ "$DRAFT" = true ] &&
+              [[ " $SKIPPED_ON_DRAFTS " == *" $name "* ]]; then
+              echo "$name: skipped on a draft"
+            else
+              echo "::error::$name: $result, expected $expected (selected: $selected)"
+              failed=true
+            fi
+          done <<< "$rows"
+          [ "$failed" = false ]
