@@ -39,6 +39,7 @@ type playerMotion struct {
 	// startX and startY are the position the motion began at
 	startX, startY float64
 	onGround       bool
+	jumpCount      int
 	solids         []*geo.Polygon
 	// hits holds the contact points that stopped the player on an axis
 	hits []*geo.Point
@@ -176,11 +177,13 @@ func (p *PlayerGameObject) moveTo(now time.Time, roomObjects []GameObject) (*pla
 	// GetExtrapolatedPosition has checked that x and y exist
 	startX, _ := p.GetStateValue(constants.StateX)
 	startY, _ := p.GetStateValue(constants.StateY)
+	jumpCount, _ := p.GetStateValue(constants.StateJumpCount)
 	solids := solidPolygons(roomObjects)
 	m := &playerMotion{
 		x: startX.(float64), y: startY.(float64), dx: dx, dy: dy,
 		startX: startX.(float64), startY: startY.(float64),
-		solids: solids,
+		jumpCount: jumpCount.(int),
+		solids:    solids,
 	}
 
 	moveX, moveY := targetX-m.x, targetY-m.y
@@ -238,13 +241,25 @@ func (p *PlayerGameObject) wrap(m *playerMotion) {
 	m.pushOut(m.solids)
 }
 
+// settle finishes a move: it wraps the player and, if it touched the ground, gives it
+// its jumps back.
+func (p *PlayerGameObject) settle(m *playerMotion) {
+	p.wrap(m)
+	if m.onGround {
+		m.jumpCount = 0
+	}
+}
+
 // storeMotion makes m, with any change of velocity since moveTo, the player's
 // location at now.
 func (p *PlayerGameObject) storeMotion(m *playerMotion, now time.Time) {
-	p.SetState(constants.StateX, m.x)
-	p.SetState(constants.StateY, m.y)
-	p.SetState(constants.StateDx, m.dx)
-	p.SetState(constants.StateDy, m.dy)
-	p.SetState(constants.StateLastLocUpdateTime, now)
-	p.onGround.Store(m.onGround && m.dy == 0)
+	p.setStates(map[string]interface{}{
+		constants.StateX:                 m.x,
+		constants.StateY:                 m.y,
+		constants.StateDx:                m.dx,
+		constants.StateDy:                m.dy,
+		constants.StateJumpCount:         m.jumpCount,
+		constants.StateLastLocUpdateTime: now,
+	})
+	p.onGround = m.onGround && m.dy == 0
 }

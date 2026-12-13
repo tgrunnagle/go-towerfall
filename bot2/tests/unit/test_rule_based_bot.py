@@ -356,6 +356,25 @@ class TestRuleBasedBotHorizontalMovement:
         assert keys(bot, bot_state(bot={"dx": 300.0}, enemy=near)) == [("d", False)]
         assert keys(bot, bot_state(enemy=near)) == []
 
+    @pytest.mark.parametrize("walks", [True, False], ids=["open", "at a wall"])
+    def test_turning_releases_the_old_key(self, walks: bool) -> None:
+        """AC4.2 of #223: the server steers by the keys held, so none may be left."""
+        bot = RuleBasedBot("bot")
+        right, left = {"x": 500.0}, {"x": 100.0}
+        speed = 300.0 if walks else 0.0
+        rising = {"x": 300.0, "dy": -100.0}  # so it does not jump
+
+        def sent(dx: float, enemy: dict[str, Any]) -> list[Any]:
+            # Too far above for a shot from a distance, so the bot walks under it.
+            enemy = enemy | {"y": 40.0}
+            return keys(bot, bot_state(bot=rising | {"dx": dx}, enemy=enemy))
+
+        assert sent(0.0, right) == [("d", True)]
+        assert sent(speed, left) == [("d", False), ("a", True)]
+        assert sent(-speed, right) == [("a", False), ("d", True)]
+        assert sent(speed, {"x": 300.0}) == [("d", False)]
+        assert sent(0.0, {"x": 300.0}) == []
+
     def test_fetches_arrow_when_empty(self) -> None:
         """AC2.4: without arrows, the nearest one matters more than the enemy."""
         empty = {"x": 400.0, "arrow_count": 0}

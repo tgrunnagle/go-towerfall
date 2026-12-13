@@ -76,11 +76,16 @@ func (s *Server) handleRejoinGame(conn *Connection, req types.RejoinGameRequest)
 	}
 
 	// Update connection with new room and player
+	s.serverLock.Lock()
 	conn.RoomID = room.ID
 	conn.PlayerID = player.ID
+	s.serverLock.Unlock()
 
 	// Add connection to room
 	s.addConnectionForRoom(conn, room)
+
+	// Keys pressed on an earlier connection were released there, if at all
+	s.releaseHeldKeys(room, player.ID)
 
 	// Send success response
 	conn.WriteMutex.Lock()
@@ -147,6 +152,21 @@ func (s *Server) handleKeyStatus(conn *Connection, req types.KeyStatusRequest) {
 	)
 
 	s.processEvent(room, event)
+}
+
+// releaseHeldKeys releases every key a player holds. A stepped room takes input only
+// through the training step endpoint, so there it does nothing.
+func (s *Server) releaseHeldKeys(room *GameRoom, playerID string) {
+	if room.IsStepped() {
+		return
+	}
+	s.processEvent(room, game_objects.NewGameEvent(
+		room.ID,
+		game_objects.EventPlayerKeysReleased,
+		map[string]interface{}{"playerId": playerID},
+		1,
+		nil, // No source object for user input
+	))
 }
 
 func (s *Server) handleClientState(conn *Connection, req types.ClientStateRequest) {

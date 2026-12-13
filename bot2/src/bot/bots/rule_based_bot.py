@@ -103,6 +103,9 @@ class RuleBasedBot(BaseBot):
         """Forget the keys pressed, for a new game, episode or life."""
         # Direction wanted at the last decision: still standing means a wall.
         self._last_direction: KeyboardKey | None = None
+        # Move key the bot holds. The server steers by held keys, so one that is
+        # never released would take over again later.
+        self._held_move_key: KeyboardKey | None = None
         self._jump_held = False
 
     async def decide_actions(self) -> list[BotAction]:
@@ -230,22 +233,31 @@ class RuleBasedBot(BaseBot):
             return None
         return "d" if dx > 0 else "a"
 
-    @staticmethod
     def _move_events(
-        own: PlayerState, direction: KeyboardKey | None
+        self, own: PlayerState, direction: KeyboardKey | None
     ) -> list[BotAction]:
-        """Press or release a move key, only if the observed velocity calls for it.
+        """Release the held move key if the direction changed, then press the new one.
 
-        A live server broadcasts every key event, and each broadcast prompts
-        a decision, so a key sent on every decision would feed itself.
+        A key is pressed again only while the observed velocity calls for it: a
+        live server broadcasts every key event, and each broadcast prompts a
+        decision, so a key sent on every decision would feed itself.
         """
-        if direction == "a" and own.dx >= 0:
-            return [("a", True)]
-        if direction == "d" and own.dx <= 0:
-            return [("d", True)]
-        if direction is None and own.dx != 0:
-            return [("a" if own.dx < 0 else "d", False)]
-        return []
+        events: list[BotAction] = []
+        if self._held_move_key is not None and self._held_move_key != direction:
+            events.append((self._held_move_key, False))
+            self._held_move_key = None
+
+        moving: KeyboardKey | None = None
+        if own.dx != 0:
+            moving = "a" if own.dx < 0 else "d"
+        if direction is None:
+            if moving is not None and not events:
+                # Still walking: the server holds a key this bot does not know of
+                events.append((moving, False))
+        elif moving != direction or events:
+            events.append((direction, True))
+            self._held_move_key = direction
+        return events
 
     def _jump_events(self, own: PlayerState, wanted: bool) -> list[BotAction]:
         """Jump, releasing the key on the decision after each press."""
