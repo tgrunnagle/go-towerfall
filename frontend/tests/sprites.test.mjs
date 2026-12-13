@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { beforeEach, test } from 'node:test';
 
+import { BlockLayer, gridCells, tileCells } from '../public/BlockLayer.js';
 import { FRAMES, SHEETS, sprites } from '../public/Sprites.js';
+import { BlockGameObject } from '../public/game_objects/BlockGameObject.js';
 
 // A 2D context that records each method call as [name, ...arguments]
 const recordingContext = () => {
@@ -69,4 +71,69 @@ test('sheets load once, and a failed one logs one error', (t) => {
     assert.equal(sprites.isLoaded('player', 'items'), false);
     assert.equal(error.mock.callCount(), 1);
     assert.match(error.mock.calls[0].arguments[0], /player\.png/);
+});
+
+// A block covering a rectangle given in cells, with its corners as the server sends them
+const block = (column, row, width, height) => {
+    const [left, top, right, bottom] = [column, row, column + width, row + height].map(cells => cells * 20);
+    return new BlockGameObject({
+        pts: [{ X: left, Y: top }, { X: right, Y: top }, { X: right, Y: bottom }, { X: left, Y: bottom }],
+    });
+};
+
+test('grass only on exposed cells across blocks', () => {
+    // Four cells wide, with a narrower block on its middle two
+    const blocks = [block(2, 5, 4, 2), block(3, 4, 2, 1)];
+    const tiles = tileCells(blocks.flatMap(({ serverState }) => gridCells(serverState.pts)));
+
+    assert.equal(tiles.length, 10);
+    const grass = tiles.filter(({ frame }) => frame === 'stoneGrass').map(({ column, row }) => [column, row]);
+    assert.deepEqual(grass, [[2, 5], [5, 5], [3, 4], [4, 4]]);
+    assert.ok(tiles.every(({ frame }) => ['stone', 'stoneGrass'].includes(frame)));
+});
+
+test('the block layer redraws only when blocks change', () => {
+    const layer = new BlockLayer();
+    const redraw = t => {
+        const before = canvases[0]?.ctx.calls.length ?? 0;
+        layer.render(recordingContext(), t.blocks, t.width ?? 800, t.height ?? 600);
+        return canvases[0].ctx.calls.length > before;
+    };
+    const ground = block(0, 29, 40, 1);
+    const ledge = block(5, 10, 4, 1);
+
+    assert.equal(redraw({ blocks: [ground] }), true);
+    assert.equal(redraw({ blocks: [ground] }), false);
+    ground.setServerState({ pts: ground.serverState.pts.map(point => ({ ...point })) });
+    assert.equal(redraw({ blocks: [ground] }), false, 'a full update with the same blocks');
+
+    assert.equal(redraw({ blocks: [ground, ledge] }), true, 'a block added');
+    assert.equal(redraw({ blocks: [ground] }), true, 'a block removed');
+    assert.equal(redraw({ blocks: [ground], width: 1000 }), true, 'a new canvas size');
+    loadSheets('tiles');
+    assert.equal(redraw({ blocks: [ground], width: 1000 }), true, 'the tile sheet loaded');
+    assert.equal(redraw({ blocks: [ground], width: 1000 }), false);
+    assert.equal(canvases.length, 1);
+});
+
+test('an off-grid block falls back to a flat fill', () => {
+    loadSheets('tiles');
+    const offGrid = {
+        'half a cell down': block(1, 1.5, 2, 1),
+        'a triangle': new BlockGameObject({ pts: [{ X: 0, Y: 0 }, { X: 40, Y: 0 }, { X: 0, Y: 40 }] }),
+        'a four-sided shape that is not a rectangle': new BlockGameObject({
+            pts: [{ X: 0, Y: 0 }, { X: 40, Y: 0 }, { X: 60, Y: 40 }, { X: 0, Y: 40 }],
+        }),
+    };
+    Object.entries(offGrid).forEach(([name, shape]) => {
+        assert.equal(gridCells(shape.serverState.pts), null, name);
+
+        canvases = [];
+        new BlockLayer().render(recordingContext(), [shape, block(10, 10, 1, 1)], 800, 600);
+        const { ctx } = canvases[0];
+        assert.equal(callsTo(ctx, 'fill').length, 1, `${name} is filled`);
+        const [{ X, Y }] = shape.serverState.pts;
+        assert.deepEqual(callsTo(ctx, 'moveTo'), [['moveTo', X, Y]], name);
+        assert.deepEqual(framesDrawn(ctx), ['stoneGrass'], 'the block on the grid is tiled');
+    });
 });

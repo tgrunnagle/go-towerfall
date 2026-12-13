@@ -9,6 +9,9 @@ export class Constants {
 
     static COLLISION_ANIMATION_TIME_SEC = 0.5;
 
+    static BACKDROP_COLOR = '#e9eff5';
+    static BLOCK_CELL_PX = 20; // side of a block grid cell, BlockSizeUnitPixels on the server
+
     // Shot timing, mirroring the server's constants in
     // backend/pkg/server/constants/constants.go: ArrowMaxPowerTimeSec,
     // ArrowOverchargeBreakSec and ArrowBreakCooldownSec. The server decides
