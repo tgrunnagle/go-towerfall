@@ -37,7 +37,7 @@ class KeyStatusRequest(BaseModel):
 
     model_config = ConfigDict(populate_by_name=True)
 
-    key: str  # W, A, S, D
+    key: str  # W, A, S, D, SPACE
     is_down: bool = Field(alias="isDown")
 
 
