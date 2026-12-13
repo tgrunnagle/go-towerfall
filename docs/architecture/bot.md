@@ -37,10 +37,10 @@ bot2/src/bot/
 
 **Controls** are what a player is holding this step: move (none, left, right), jump (up, down), dive (up, down), shoot (release, hold, cancel), and an aim bucket (0 to 15, each 22.5 degrees, bucket 0 pointing along +x and bucket 4 along +y). A policy chooses controls; its action space is `MultiDiscrete(CONTROL_DIMS)` = `MultiDiscrete([3, 2, 2, 3, 16])`, in that order. The shoot control is the `Shoot` enum: `RELEASE` 0, `HOLD` 1, `CANCEL` 2.
 
-The **control mapping** is the function from the previous controls, the wanted controls and the player's observed state to the key, click and direction events that make the game match what is wanted. It is pure (no I/O), and training and the live `NeuralNetBot` both use it. The server keeps no held-key state (a wall, a death or a respawn zeroes velocity, and input for a dead player, a click outside the room, a shot with no arrows, or a press during a shot cooldown is dropped), so the mapping reconciles against the observed player:
+The **control mapping** is the function from the previous controls, the wanted controls and the player's observed state to the key, click and direction events that make the game match what is wanted. It is pure (no I/O), and training and the live `NeuralNetBot` both use it. The server tracks which move keys a player holds: each key-down sets the velocity again, and the held key takes over when a dash or a commitment ends, during which keys steer nothing (see [backend.md](backend.md#player)). A wall still zeroes velocity until the next key-down, a death, a respawn or a lost connection releases every key, and input for a dead player, a click outside the room, a shot with no arrows, or a press during a shot cooldown is dropped. So the mapping reconciles against the observed player:
 
 - Move: key-down for the held direction every step while held; key-up on release or flip.
-- Jump and dive: key-down when the control goes from up to down, key-up when it goes back.
+- Jump and dive (the server's fast-fall): key-down when the control goes from up to down, key-up when it goes back.
 - Shoot: on hold, a left click-down when the player is not shooting; on release, a left click-up when it is. A dropped click is retried next step.
 - Cancel: one right-click at the player's position while it is shooting, which ends the charge with no arrow, no arrow lost and no cooldown; nothing while it is not shooting.
 - Aim: a `("direction", radians)` event when the bucket changes, or when the observed direction differs from the bucket's angle (the server resets it on spawn and respawn).
@@ -50,12 +50,12 @@ The **control mapping** is the function from the previous controls, the wanted c
 
 | Reference | Description |
 |-----------|-------------|
-| [controls.py:57-70](../../bot2/src/bot/controls.py#L57-L70) | `Move`, `Shoot` - Horizontal movement and shoot controls |
-| [controls.py:79](../../bot2/src/bot/controls.py#L79) | `CONTROL_DIMS = (3, 2, 2, 3, 16)` |
-| [controls.py:102-163](../../bot2/src/bot/controls.py#L102-L163) | `Controls` - Held controls, `from_action()` / `to_action()` |
-| [controls.py:179-210](../../bot2/src/bot/controls.py#L179-L210) | `click_target()` - Click point along the aim, inside the room |
-| [controls.py:222-236](../../bot2/src/bot/controls.py#L222-L236) | `controls_in_effect()` - Previous controls for the next step |
-| [controls.py:252-310](../../bot2/src/bot/controls.py#L252-L310) | `map_controls()` - The control mapping |
+| [controls.py:59-72](../../bot2/src/bot/controls.py#L59-L72) | `Move`, `Shoot` - Horizontal movement and shoot controls |
+| [controls.py:81](../../bot2/src/bot/controls.py#L81) | `CONTROL_DIMS = (3, 2, 2, 3, 16)` |
+| [controls.py:104-165](../../bot2/src/bot/controls.py#L104-L165) | `Controls` - Held controls, `from_action()` / `to_action()` |
+| [controls.py:181-212](../../bot2/src/bot/controls.py#L181-L212) | `click_target()` - Click point along the aim, inside the room |
+| [controls.py:224-238](../../bot2/src/bot/controls.py#L224-L238) | `controls_in_effect()` - Previous controls for the next step |
+| [controls.py:254-312](../../bot2/src/bot/controls.py#L254-L312) | `map_controls()` - The control mapping |
 
 ---
 
@@ -73,10 +73,10 @@ Pydantic v2 models for type-safe game state serialization. All models use `model
 
 | Reference | Description |
 |-----------|-------------|
-| [constants.py:12-71](../../bot2/src/bot/models/constants.py#L12-L71) | `GameConstants` - Physics and game parameters |
-| [constants.py:75](../../bot2/src/bot/models/constants.py#L75) | `GAME_CONSTANTS` - Module-level instance |
-| [constants.py:79-85](../../bot2/src/bot/models/constants.py#L79-L85) | `ObjectTypes` - Type constants |
-| [constants.py:89-114](../../bot2/src/bot/models/constants.py#L89-L114) | `StateKeys` - Short names from server |
+| [constants.py:12-74](../../bot2/src/bot/models/constants.py#L12-L74) | `GameConstants` - Physics and game parameters |
+| [constants.py:78](../../bot2/src/bot/models/constants.py#L78) | `GAME_CONSTANTS` - Module-level instance |
+| [constants.py:82-88](../../bot2/src/bot/models/constants.py#L82-L88) | `ObjectTypes` - Type constants |
+| [constants.py:92-119](../../bot2/src/bot/models/constants.py#L92-L119) | `StateKeys` - Short names from server |
 | [constants.py](../../bot2/src/bot/models/constants.py) | `TICK_MS`, `DEFAULT_TICKS_PER_STEP` - Length of a training step, shared by training and live bots |
 
 **Key constants:** Tick rate 50 Hz, gravity 35 m/s² for players and 20 m/s² for arrows, player speed 15 m/s, jump speed 26.5 m/s, max 4 arrows, room 800×800 px
@@ -85,9 +85,9 @@ Pydantic v2 models for type-safe game state serialization. All models use `model
 
 | Reference | Description |
 |-----------|-------------|
-| [game_objects.py:17-38](../../bot2/src/bot/models/game_objects.py#L17-L38) | `PlayerState` - Player character state |
-| [game_objects.py:41-58](../../bot2/src/bot/models/game_objects.py#L41-L58) | `ArrowState` - Arrow projectile state |
-| [game_objects.py:61-95](../../bot2/src/bot/models/game_objects.py#L61-L95) | `BlockState` - Static platform with bounds |
+| [game_objects.py:18-46](../../bot2/src/bot/models/game_objects.py#L18-L46) | `PlayerState` - Player character state |
+| [game_objects.py:49-66](../../bot2/src/bot/models/game_objects.py#L49-L66) | `ArrowState` - Arrow projectile state |
+| [game_objects.py:69-103](../../bot2/src/bot/models/game_objects.py#L69-L103) | `BlockState` - Static platform with bounds |
 
 #### Game State (`models/game_state.py`)
 
@@ -365,7 +365,7 @@ A registered model's metadata names the stage its final evaluation played, which
 
 **BaseBot methods:** `update_state()`, `decide_actions()` (abstract), `get_own_player()`, `get_enemies()`
 
-**RuleBasedBot** closes in on the nearest living enemy and keeps shooting. `decide(now_sec)` returns events, not intents: exactly what to send, in order, so its callers (the live `RuleBasedBotRunner` and the training opponent) forward every one. Like the control mapping it reconciles against the observed player, with one difference: it presses a move key again only when it observes that it is not moving that way, because a live server broadcasts every key event and each broadcast prompts another decision. The runner also skips a state that arrives within 20 ms of its last decision. A dead bot sends nothing.
+**RuleBasedBot** closes in on the nearest living enemy and keeps shooting. `decide(now_sec)` returns events, not intents: exactly what to send, in order, so its callers (the live `RuleBasedBotRunner` and the training opponent) forward every one. Like the control mapping it reconciles against the observed player, with one difference: it presses a move key again only when it observes that it is not moving that way, because a live server broadcasts every key event and each broadcast prompts another decision. The server steers by the held keys, so the bot remembers the move key it holds and releases it before it presses the other one, and when it stops. While it is committed or dashing it cannot steer, so it presses a key only to change direction, never to repeat it, and the server walks that way once it lands. The runner also skips a state that arrives within 20 ms of its last decision. A dead bot sends nothing.
 
 It never reads a clock. A shot's charge is the supplied time minus the observed `shts`, so a press the server dropped is simply pressed again. It does not press while the observed `shcd` is later than the supplied time, since the server drops a press during a shot cooldown. `decide_actions()` and the live runner pass the wall clock, the live server's time base; the training opponent passes the room's sim time.
 
@@ -385,11 +385,11 @@ Terms:
 
 The bot service gives live bots `LIVE_RULE_BASED_CONFIG`, which people can beat. The aim error is drawn from the generator passed to the bot (`rng`), which nothing else uses.
 
-- **Shooting**: with a living enemy and an arrow it presses whenever it is neither shooting nor in a shot cooldown, at its own position clamped into the room. `solve_aim()` steps the arrow as the server does (per-axis cap of 600 px/s, 20 m/s² gravity) against the target's wrapped displacement and motion (an airborne target falls at the players' 35 m/s²), with the charge held now. The bot releases once the minimum charge has passed, the solver has an answer with a flight of at most 0.5 s, and no block cuts the arc (`arc_is_clear()`). At full charge it releases anyway: along an arc of up to 1.5 s, else straight at the enemy. So a shot never reaches the break. When no enemy is alive it releases straight down, where the arrow can be picked up.
+- **Shooting**: with a living enemy and an arrow it presses whenever it is neither shooting nor in a shot cooldown, at its own position clamped into the room. `solve_aim()` steps the arrow as the server does (per-axis cap of 600 px/s, 20 m/s² gravity) against the target's wrapped displacement and motion (an airborne target falls at the players' 35 m/s², and a dashing one keeps its velocity with no gravity), with the charge held now. The bot releases once the minimum charge has passed, the solver has an answer with a flight of at most 0.5 s, and no block cuts the arc (`arc_is_clear()`). At full charge it releases anyway: along an arc of up to 1.5 s, else straight at the enemy. So a shot never reaches the break. When no enemy is alive it releases straight down, where the arrow can be picked up.
 - **Moving**: it walks along the wrapped displacement, across the room's edges, until it is within the standoff and has a clear shot, meaning that a fully charged arrow would reach the enemy within 0.5 s. With no arrows it walks to the nearest grounded one, and with no enemy to the room's centre.
-- **Jumping**: it jumps when the enemy is more than 60 px above, when the arrow it fetches is more than 20 px above (it can be out of reach from the ground), or when it is blocked (still standing after a decision to walk, whatever it walks toward). The server jumps once per key-down it receives, while a jump is left, and holding `w` does nothing more. So the bot presses `w` again only when it is no longer rising and has a jump left, and it releases the key on the decision after each press.
+- **Jumping**: it jumps when the enemy is more than 60 px above, when the arrow it fetches is more than 20 px above (it can be out of reach from the ground), or when it is blocked (still standing after a decision to walk, whatever it walks toward; while committed or dashing, standing still does not count as blocked). The server jumps once per key-down it receives, while a jump is left, and holding `w` does nothing more. So the bot presses `w` again only when it is no longer rising and has a jump left, and it releases the key on the decision after each press.
 
-It does not find a way around platforms or dodge arrows.
+It does not find a way around platforms, dodge arrows or dash.
 
 **Bot actions:** `decide_actions()` returns `(key, pressed)`, `("mouse_left", pressed, x, y)`, `("mouse_right", pressed, x, y)` (cancel) and `("direction", radians)` tuples.
 
@@ -503,7 +503,7 @@ Generations past 0 need model opponents, which arrive with self-play (#126).
 |-----------|-------|----------|
 | Tick rate | 50 Hz | [constants.py:20](../../bot2/src/bot/models/constants.py#L20) |
 | Observation size | 250 dims, derived from `EgocentricObservationConfig` | [egocentric.py:100](../../bot2/src/bot/observation/egocentric.py#L100) |
-| Action space | `MultiDiscrete([3, 2, 2, 3, 16])` | [controls.py:79](../../bot2/src/bot/controls.py#L79) |
+| Action space | `MultiDiscrete([3, 2, 2, 3, 16])` | [controls.py:81](../../bot2/src/bot/controls.py#L81) |
 | Room size | 800×800 px | [constants.py](../../bot2/src/bot/models/constants.py) |
 | Ticks per step | 4 (80 ms of sim time) | [constants.py](../../bot2/src/bot/models/constants.py) |
 | Live decision interval | 80 ms of wall time, one training step | [neural_net_bot.py](../../bot2/src/bot/bots/neural_net_bot.py) |
