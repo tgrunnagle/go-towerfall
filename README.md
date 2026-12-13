@@ -20,7 +20,7 @@ A Go-based WebSocket server with a React frontend designed for multiplayer onlin
 
 - `/backend` - Go WebSocket server
 - `/frontend` - React frontend application
-- `/test` - Selenium tests
+- `/test/e2e` - Browser tests of the frontend and server together
 
 ## Running the Application
 
@@ -88,15 +88,21 @@ npm start
 
 The frontend will be available at `http://localhost:4001`
 
-### Manual test helper
+### Browser tests
 
-The test helper is a Selenium script that can be used to manually test the application. It will start two browser instances and create a new game in one instance, then join the game in the other instance. Make sure the servers are running before running the test helper. It opens `http://localhost:4001`, so use a local run or a plain `docker compose up`, not `task compose` (with `FIXED=true` the frontend is on 24001).
+The browser tests (`test/e2e/`) play a two-player game in headless Chromium with
+[Playwright](https://playwright.dev/): one player creates a game, another joins it, and
+one moves. They need Node and run against the deployment that `task compose` made from
+this checkout:
 
 ```bash
-cd test/selenium
-npm install
-npm test
+task compose
+task fe:test:e2e
 ```
+
+The task installs the test package and the browser. A failed test leaves a trace in
+`test/e2e/test-results/`; open it with `npx playwright show-trace <trace.zip>` from
+`test/e2e/`.
 
 ### Bot2
 
