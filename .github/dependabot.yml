@@ -4,9 +4,14 @@ version: 2
 # commit prefix makes each PR title a Conventional Commit, which pr-title.yml
 # requires. Security updates are a repository setting, not configured here.
 #
-# Toolchain images are bumped by hand, together with the matching version in
-# backend.yml or frontend.yml; otherwise CI would test one toolchain and ship
-# another. So golang is ignored below, and frontend/Dockerfile has no entry.
+# Toolchain images are bumped by hand, so golang is ignored below and
+# frontend/Dockerfile has no entry. Dependabot would change only the FROM line:
+# - Go: also bump go-version in backend.yml and toolchain in backend/go.mod, or
+#   CI tests one version and ships another.
+# - Node: these already differ. The image builds on Node 16; frontend.yml uses 20.
+#
+# Two other images are left out: CI never builds bot2/Dockerfile, so an update
+# would be untested, and nginx:alpine has no version to bump.
 updates:
   # The actions the workflows use, pinned by SHA with the version in a comment
   - package-ecosystem: github-actions
@@ -49,6 +54,9 @@ updates:
     directory: /frontend
     schedule:
       interval: monthly
+    # Each major update is its own PR, and nine were due when this was added. At
+    # the default limit of 5, Dependabot reports an error and opens no more.
+    open-pull-requests-limit: 15
     cooldown:
       default-days: 7
     groups:
