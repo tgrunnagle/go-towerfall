@@ -7,6 +7,7 @@ import { BlockLayer } from './BlockLayer.js';
 import { isDevMode } from './DevMode.js';
 import { Constants } from './Constants.js';
 import { createBurstAnimation, Impact, isReducedMotion } from './KillEffects.js';
+import { SoundPlayer } from './Sounds.js';
 import { ART_SCALE, FRAMES, sprites } from './Sprites.js';
 
 export class GameStateManager {
@@ -29,6 +30,7 @@ export class GameStateManager {
         this.drawTrainingInfo = this.drawTrainingInfo.bind(this);
         this.animationManager = new AnimationsManager();
         this.blockLayer = new BlockLayer();
+        this.sounds = new SoundPlayer();
         this.impact = new Impact();
         // The picture of the world shown during a hit-pause, and the start of
         // the hit-pause it was drawn for
@@ -116,8 +118,13 @@ export class GameStateManager {
                 // Update existing objects
                 else {
                     // update only the server state
-                    this.gameObjects[objectId].setServerState({
+                    const gameObject = this.gameObjects[objectId];
+                    const prevState = gameObject.serverState;
+                    gameObject.setServerState({
                         ...payload.objectStates[objectId],
+                    });
+                    gameObject.changeSounds(prevState, gameObject.serverState).forEach(sound => {
+                        this.sounds.play(sound, this.isCurrentPlayer(gameObject.soundPlayerId()));
                     });
                 }
 
@@ -175,6 +182,8 @@ export class GameStateManager {
             this.animationManager.registerAnimation(createBurstAnimation(x, y, victim.getPlayerColor()));
         }
 
+        this.sounds.play('kill', this.isCurrentPlayer(killerId));
+
         if (!isReducedMotion()) {
             this.impact.start(performance.now(), this.isCurrentPlayer(killerId) || this.isCurrentPlayer(victimId));
         }
@@ -191,10 +200,20 @@ export class GameStateManager {
     }
 
     render(canvasCtx, timestamp) {
+        this.playFullChargeSounds(timestamp);
         this.renderWorld(canvasCtx, timestamp);
         this.drawSpectators(canvasCtx);
         this.drawTrainingInfo(canvasCtx);
         this.drawReticle(canvasCtx);
+    }
+
+    // No message says that a shot is fully charged: the shot indicator tells, by time
+    playFullChargeSounds(timestamp) {
+        Object.entries(this.gameObjects).forEach(([objectId, gameObject]) => {
+            if (gameObject instanceof PlayerGameObject && gameObject.takeFullCharge(timestamp)) {
+                this.sounds.play('fullCharge', this.isCurrentPlayer(objectId));
+            }
+        });
     }
 
     // Draws the world, or during a hit-pause the picture of it from the first

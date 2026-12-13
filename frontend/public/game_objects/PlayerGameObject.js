@@ -74,6 +74,35 @@ export class PlayerGameObject extends GameObjectWithPosition {
         return next.shcd - prev.shts >= minBreakCooldownEndMs;
     }
 
+    changeSounds(prev, next) {
+        const sounds = [];
+        if (prev.sht && !next.sht) {
+            if (next.ac < prev.ac) {
+                sounds.push('shot');
+            } else if (!next.dead && PlayerGameObject.isShotBreak(prev, next)) {
+                sounds.push('break');
+            }
+        }
+        // A room reset refills the arrows too, but it also moves shcd
+        if (!prev.dead && !next.dead && next.ac > prev.ac && next.shcd === prev.shcd) {
+            sounds.push('pickup');
+        }
+        return sounds;
+    }
+
+    // Whether the shot indicator has reached full charge since the last call
+    // that said so. Not one already past the break, seen late because the page
+    // was hidden.
+    takeFullCharge(timestamp) {
+        const indicator = this.shotIndicator;
+        if (indicator?.phase !== 'charging' || indicator.isFullChargeTaken) return false;
+
+        const elapsedSec = (timestamp - indicator.startMs) / 1000;
+        if (elapsedSec < Constants.SHOT_FULL_CHARGE_SEC) return false;
+        indicator.isFullChargeTaken = true;
+        return elapsedSec < Constants.SHOT_FULL_CHARGE_SEC + Constants.SHOT_OVERCHARGE_BREAK_SEC;
+    }
+
     // Utility functions
     getPlayerColor() {
         const id = this.serverState['id'] ?? '';

@@ -26,6 +26,15 @@ export class ArrowGameObject extends GameObjectWithPosition {
         return !prev.ag && next.ag === true;
     }
 
+    changeSounds(prev, next) {
+        return ArrowGameObject.isLanding(prev, next) ? ['landing'] : [];
+    }
+
+    // Whoever shot it
+    soundPlayerId() {
+        return this.serverState.own;
+    }
+
     render(canvasCtx, timestamp) {
         // Don't render if destroyed
         if (this.serverState.destroyed) {

@@ -87,6 +87,61 @@ export function installFakeBrowser() {
     };
 }
 
+// A Web Audio API that starts suspended, as before the first click or key, and
+// lists every oscillator and noise source it started, with the peak of its gain
+export class FakeAudioContext {
+    static created = [];
+
+    constructor() {
+        this.state = 'suspended';
+        this.currentTime = 0;
+        this.sampleRate = 8000;
+        this.destination = {};
+        this.started = [];
+        FakeAudioContext.created.push(this);
+    }
+
+    resume() {
+        this.state = 'running';
+        return Promise.resolve();
+    }
+
+    param() {
+        const param = {
+            peak: 0,
+            setValueAtTime: (value) => { param.peak = Math.max(param.peak, value); },
+            exponentialRampToValueAtTime: (value) => {
+                if (!(value > 0)) throw new RangeError('an exponential ramp needs a value above 0');
+            },
+        };
+        return param;
+    }
+
+    node(extra) {
+        const node = { outputs: [], connect: (other) => { node.outputs.push(other); }, ...extra };
+        return node;
+    }
+
+    source(extra) {
+        const node = this.node({
+            start: () => {
+                let next = node;
+                while (next && !next.gain) [next] = next.outputs;
+                this.started.push({ wave: node.type ?? 'noise', peak: next.gain.peak });
+            },
+            stop: () => {},
+            ...extra,
+        });
+        return node;
+    }
+
+    createGain() { return this.node({ gain: this.param() }); }
+    createBiquadFilter() { return this.node({ frequency: this.param() }); }
+    createOscillator() { return this.source({ frequency: this.param() }); }
+    createBufferSource() { return this.source({}); }
+    createBuffer(channels, length) { return { getChannelData: () => new Float32Array(length) }; }
+}
+
 // Replaces performance.now() for the rest of a test. Set clock.now to move it.
 export function fakeClock(t, now = 10_000) {
     const clock = { now };

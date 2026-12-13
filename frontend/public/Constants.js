@@ -23,6 +23,11 @@ export class Constants {
     static SHAKE_Y_HZ = 25;
     static HIT_PAUSE_MS = 60;
 
+    // Sounds (see Sounds.js)
+    static SOUND_VOLUME = 0.35;
+    static SOUND_OTHERS_VOLUME_RATIO = 0.4; // of a sound another player causes
+    static SOUND_REPEAT_MS = 50; // the same sound does not start again within this time
+
     // Quiver of an arrow that lands, around its tip
     static ARROW_QUIVER_MAX_RAD = 8 * Math.PI / 180;
     static ARROW_QUIVER_TIME_SEC = 0.25;
