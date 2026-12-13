@@ -202,7 +202,7 @@ class BotAction(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     type: str  # "key", "click", or "direction"
-    key: str | None = None  # For key actions: W/A/S/D
+    key: str | None = None  # For key actions: W/A/S/D/SPACE
     is_down: bool | None = Field(default=None, alias="isDown")  # For key/click actions
     x: float | None = None  # For click actions
     y: float | None = None  # For click actions

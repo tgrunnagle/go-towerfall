@@ -103,6 +103,9 @@ class RuleBasedBot(BaseBot):
         """Forget the keys pressed, for a new game, episode or life."""
         # Direction wanted at the last decision: still standing means a wall.
         self._last_direction: KeyboardKey | None = None
+        # Move key the bot holds. The server steers by held keys, so one that is
+        # never released would take over again later.
+        self._held_move_key: KeyboardKey | None = None
         self._jump_held = False
 
     async def decide_actions(self) -> list[BotAction]:
@@ -175,6 +178,7 @@ class RuleBasedBot(BaseBot):
             velocity_x=enemy.dx,
             velocity_y=enemy.dy,
             airborne=enemy.jump_count > 0 or abs(enemy.dy) > GROUNDED_MAX_SPEED,
+            dashing=enemy.dashing,
         )
 
     # ------------------------------------------------------------------
@@ -187,7 +191,10 @@ class RuleBasedBot(BaseBot):
         """The key events: walk toward the goal, and jump when it is above."""
         direction, goal_above = self._choose_goal(state, own, target)
         blocked = (
-            direction is not None and direction == self._last_direction and own.dx == 0
+            direction is not None
+            and direction == self._last_direction
+            and own.dx == 0
+            and self._can_steer(own)
         )
         self._last_direction = direction
         return [
@@ -231,21 +238,48 @@ class RuleBasedBot(BaseBot):
         return "d" if dx > 0 else "a"
 
     @staticmethod
-    def _move_events(
-        own: PlayerState, direction: KeyboardKey | None
-    ) -> list[BotAction]:
-        """Press or release a move key, only if the observed velocity calls for it.
+    def _can_steer(own: PlayerState) -> bool:
+        """Whether a move key sets the velocity now, not only once the bot lands."""
+        return not own.committed and not own.dashing
 
-        A live server broadcasts every key event, and each broadcast prompts
-        a decision, so a key sent on every decision would feed itself.
+    def _move_events(
+        self, own: PlayerState, direction: KeyboardKey | None
+    ) -> list[BotAction]:
+        """Release the held move key if the direction changed, then press the new one.
+
+        A key is pressed again only while the observed velocity calls for it: a
+        live server broadcasts every key event, and each broadcast prompts a
+        decision, so a key sent on every decision would feed itself. While the
+        bot cannot steer, its velocity says nothing about the keys, so a key is
+        sent only when the direction changes. The server walks that way by the
+        held key as soon as the bot lands.
         """
-        if direction == "a" and own.dx >= 0:
-            return [("a", True)]
-        if direction == "d" and own.dx <= 0:
-            return [("d", True)]
-        if direction is None and own.dx != 0:
-            return [("a" if own.dx < 0 else "d", False)]
-        return []
+        events: list[BotAction] = []
+        # Whether this decision lets go of the old key. The observed velocity still
+        # comes from that key, so it says nothing about the new one.
+        released = False
+        if self._held_move_key is not None and self._held_move_key != direction:
+            events.append((self._held_move_key, False))
+            self._held_move_key = None
+            released = True
+
+        if not self._can_steer(own):
+            if direction is not None and self._held_move_key is None:
+                events.append((direction, True))
+                self._held_move_key = direction
+            return events
+
+        moving: KeyboardKey | None = None
+        if own.dx != 0:
+            moving = "a" if own.dx < 0 else "d"
+        if direction is None:
+            if moving is not None and not released:
+                # Still walking: the server holds a key this bot does not know of
+                events.append((moving, False))
+        elif moving != direction or released:
+            events.append((direction, True))
+            self._held_move_key = direction
+        return events
 
     def _jump_events(self, own: PlayerState, wanted: bool) -> list[BotAction]:
         """Jump, releasing the key on the decision after each press."""

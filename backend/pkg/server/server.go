@@ -229,7 +229,17 @@ func (s *Server) handleDisconnect(conn *Connection) {
 	s.serverLock.Lock()
 	s.lastActivity[conn.RoomID] = time.Now()
 	delete(s.connectionsByRoom[conn.RoomID], conn.ID)
+	playerConnected := false
+	for _, other := range s.connectionsByRoom[conn.RoomID] {
+		playerConnected = playerConnected || other.PlayerID == conn.PlayerID
+	}
 	s.serverLock.Unlock()
+
+	// The key releases can no longer arrive. A player that has already rejoined on
+	// another connection started over there, and keeps the keys it pressed since.
+	if room, exists := s.roomManager.GetGameRoom(conn.RoomID); exists && !playerConnected {
+		s.releaseHeldKeys(room, conn.PlayerID)
+	}
 
 	s.spectatorUpdateQueue <- SpectatorUpdateQueueItem{RoomID: conn.RoomID}
 }

@@ -840,9 +840,11 @@ func (r *GameRoom) spawnLocation(occupants []game_maps.Coords) (float64, float64
 	return location.X, location.Y
 }
 
-// livingPlayerPositions returns the current positions of the living players other
-// than exceptID. A join calls it with LockObject held and a respawn with the
-// player's respawnMutex held, so it must take neither.
+// livingPlayerPositions returns the positions of the living players other than
+// exceptID, as of the last event each one handled. A join calls it with LockObject
+// held and a respawn with the player's eventMutex held, so it must not take
+// LockObject or call GetState, which waits for a player's event: two players
+// respawning at once would wait for each other.
 func (r *GameRoom) livingPlayerPositions(exceptID string) []game_maps.Coords {
 	var positions []game_maps.Coords
 	for _, id := range r.ObjectManager.GetPlayerIDs() {
@@ -853,14 +855,13 @@ func (r *GameRoom) livingPlayerPositions(exceptID string) []game_maps.Coords {
 		if obj == nil {
 			continue // Removed since the IDs were read
 		}
-		state := obj.GetState()
-		if state[constants.StateDead].(bool) {
+		player, ok := obj.(*game_objects.PlayerGameObject)
+		if !ok {
 			continue
 		}
-		positions = append(positions, game_maps.Coords{
-			X: state[constants.StateX].(float64),
-			Y: state[constants.StateY].(float64),
-		})
+		if x, y, alive := player.Location(); alive {
+			positions = append(positions, game_maps.Coords{X: x, Y: y})
+		}
 	}
 	return positions
 }

@@ -5,18 +5,20 @@ type EventType string
 
 // Event type constants
 const (
-	EventPlayerKeyInput   EventType = "player_key_input"
-	EventPlayerClickInput EventType = "player_click_input"
-	EventPlayerDirection  EventType = "player_direction"
-	EventPlayerDied       EventType = "player_died"
-	EventPlayerJoin       EventType = "player_join"
-	EventPlayerLeave      EventType = "player_leave"
-	EventGameStart        EventType = "game_start"
-	EventGameEnd          EventType = "game_end"
-	EventGameTick         EventType = "game_tick"
-	EventObjectCreated    EventType = "object_created"
-	EventObjectDestroyed  EventType = "object_destroyed"
-	EventObjectCollision  EventType = "collision"
+	EventPlayerKeyInput EventType = "player_key_input"
+	// EventPlayerKeysReleased releases every key a player holds, e.g. on losing its connection
+	EventPlayerKeysReleased EventType = "player_keys_released"
+	EventPlayerClickInput   EventType = "player_click_input"
+	EventPlayerDirection    EventType = "player_direction"
+	EventPlayerDied         EventType = "player_died"
+	EventPlayerJoin         EventType = "player_join"
+	EventPlayerLeave        EventType = "player_leave"
+	EventGameStart          EventType = "game_start"
+	EventGameEnd            EventType = "game_end"
+	EventGameTick           EventType = "game_tick"
+	EventObjectCreated      EventType = "object_created"
+	EventObjectDestroyed    EventType = "object_destroyed"
+	EventObjectCollision    EventType = "collision"
 )
 
 // GameEvent represents an event in the game
