@@ -23,7 +23,7 @@ jobs:
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
+          node-version: "24"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
@@ -33,6 +33,9 @@ jobs:
 
       - name: Build frontend and syntax-check the game client
         run: task fe:build
+
+      - name: Audit shipped dependencies for known vulnerabilities
+        run: task fe:audit
 
       - name: Run game client unit tests
         if: github.event.pull_request.draft != true
