@@ -594,8 +594,8 @@ func (p *PlayerGameObject) handleDeath() {
 }
 
 // respawnIfDue respawns the player if a respawn is pending and the sim clock has
-// reached its deadline. It reports whether the player respawned. The caller holds
-// eventMutex, so concurrent ticks respawn the player once.
+// reached its deadline. It reports whether the player respawned. The caller must hold
+// eventMutex.
 func (p *PlayerGameObject) respawnIfDue() bool {
 	if !p.respawnPending || p.clock.Now().Before(p.respawnDeadline) {
 		return false

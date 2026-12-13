@@ -176,7 +176,7 @@ All game entities implement this interface.
 - Air moves: 2 (`PlayerMaxJumps`), each a jump or a dash
 - Starting arrows: 4 (max 4)
 - Respawn time: 5s (0 in training with instant respawn)
-- Respawn: death records a respawn deadline on the room's sim clock (death time + respawn time); the player respawns on the first game tick at or after it. There is no timer: a dead player stays dead until a tick sees the deadline. A respawn time of 0 respawns the player within the tick that killed them. `Reset()` clears a pending deadline. A player handles one event at a time, so overlapping ticks in a wall-clock room respawn it once. The respawn location avoids living players when the map has a free one (see [GameRoom](#gameroom), Spawn locations).
+- Respawn: death records a respawn deadline on the room's sim clock (death time + respawn time); the player respawns on the first game tick at or after it. There is no timer: a dead player stays dead until a tick sees the deadline. A respawn time of 0 respawns the player within the tick that killed them. `Reset()` clears a pending deadline. The respawn location avoids living players when the map has a free one (see [GameRoom](#gameroom), Spawn locations).
 - Death: an arrow in flight shot by another player kills on contact. A player dies at most once per tick: the first arrow that touches it, in the order the arrows entered the room, gets the kill, and the player takes no further part in that tick, also when it respawned at once. Other arrows that touch it fly on.
 - Bounding shape: Circle (radius 20px)
 
@@ -475,7 +475,7 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 
 When ticks fall behind, the waiting ones run one after another. Each moves the room to the sim clock's time by then, so a late one does little.
 
-**Lock order:** `stepLock`, then `simLock`, then `LockObject`, then a player's `eventMutex`, then the ObjectManager's `Mutex`. Nothing that holds one of the later ones waits for `simLock`. No connection is written to while it is held: an update is queued after its release, and each connection is written to on a goroutine of its own (`writeToRoomConnection`), so one that stopped reading holds up only itself.
+**Lock order:** `stepLock`, then `simLock`, then `LockObject`, then a player's `eventMutex`, then the ObjectManager's `Mutex`. Nothing that holds one of the later ones waits for `simLock`. No connection is written to while it is held: an update is queued after its release, and each connection is written to on a goroutine of its own (`writeToRoomConnection`), so one that stopped reading holds up only itself. A connection's `WriteMutex` comes before `serverLock`: `writeToRoomConnection` checks, holding both, that the connection is still in the room. So never write to a connection, or wait for its `WriteMutex`, while holding `serverLock`.
 
 **One event at a time per player:** `Handle`, `GetState` and `Reset` of a player hold its `eventMutex` from start to end, so a read that does not take the simulation lock sees no half-written state either. `Mutex` still guards each state value for readers that do not wait, such as another object's collision check. A player inside an event may take the ObjectManager's `Mutex` (a respawn looks for a free spawn location), so `GetState` is never called with that held, and an event never takes `simLock` or `LockObject` or calls a player's `GetState`. A respawn reads the other players through `Location()` instead.
 

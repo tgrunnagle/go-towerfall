@@ -145,6 +145,26 @@ for (const [name, objectStates] of [['with objects', { p1: player('p1', { x: 200
     });
 }
 
+for (const [name, updates] of [
+    ['one that a newer full update left out', [
+        [5, { p1: player('p1') }, full],
+        [3, { p1: player('p1'), a1: arrow('a1') }, full],
+        [4, { a1: arrow('a1') }],
+    ]],
+    ['one that a newer partial update removed', [
+        [1, { p1: player('p1'), a1: arrow('a1') }, full],
+        [4, { a1: null }, { events: [{ type: 'object_destroyed', data: { objectID: 'a1', x: 50, y: 50 } }] }],
+        [2, { p1: player('p1'), a1: arrow('a1') }, full],
+        [3, { a1: arrow('a1') }],
+    ]],
+]) {
+    test(`a late full update does not let a later one bring back an arrow: ${name}`, () => {
+        const manager = managerWith();
+        apply(manager, ...updates);
+        assert.deepEqual(heldIds(manager), ['p1']);
+    });
+}
+
 test('an older update still plays its events, and does not set the training info back', () => {
     const manager = managerWith();
     apply(manager,

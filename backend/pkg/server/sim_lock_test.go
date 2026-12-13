@@ -121,21 +121,29 @@ func (l *stallableListener) Accept() (net.Conn, error) {
 	return c, nil
 }
 
+// addRoomWithoutTicks adds a room with one player to the server. It starts no tick loop:
+// the test sends every event.
+func addRoomWithoutTicks(t *testing.T, s *Server) (*GameRoom, *ConnectedPlayer) {
+	t.Helper()
+	room, player, err := NewGameWithPlayer("room", "player", "meta/default.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.roomManager.AddGameRoom(room)
+	return room, player
+}
+
 func TestSendGameUpdate_StalledConnection_RoomGoesOn(t *testing.T) {
 	t.Parallel()
 	s := NewServer()
-	newRoom := func() (*GameRoom, *ConnectedPlayer) {
-		room, player, err := NewGameWithPlayer("room", "player", "meta/default.json")
-		if err != nil {
-			t.Fatal(err)
-		}
-		s.roomManager.AddGameRoom(room) // no tick loop: the test sends every event
-		return room, player
-	}
-	room, stalledPlayer := newRoom()
-	otherRoom, otherPlayer := newRoom()
+	room, stalledPlayer := addRoomWithoutTicks(t, s)
+	otherRoom, otherPlayer := addRoomWithoutTicks(t, s)
 	neighbour, err := AddPlayerToGame(room, "neighbour", room.Password, false)
 	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := AddPlayerToGame(room, "spectator", room.Password, true); err != nil {
 		t.Fatal(err)
 	}
 
@@ -175,11 +183,23 @@ func TestSendGameUpdate_StalledConnection_RoomGoesOn(t *testing.T) {
 		if err := client.ws.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
 			t.Fatal(err)
 		}
-		received := map[float64]bool{}
-		for len(received) < updates {
+		// The room with the spectator sends as many spectator lists. Several, since a
+		// single one may reach the client before it comes to the stalled connection.
+		wantLists := 0
+		if tt.room.GetSpectatorCount() > 0 {
+			wantLists = updates
+		}
+		for range wantLists {
+			s.spectatorUpdateQueue <- SpectatorUpdateQueueItem{RoomID: tt.room.ID}
+		}
+		received, lists := map[float64]bool{}, 0
+		for len(received) < updates || lists < wantLists {
 			var msg types.Message
 			if err := client.ws.ReadJSON(&msg); err != nil {
-				t.Fatalf("%s: %d of %d updates received: %v", tt.name, len(received), updates, err)
+				t.Fatalf("%s: %d of %d updates and %d of %d spectator lists received: %v", tt.name, len(received), updates, lists, wantLists, err)
+			}
+			if msg.Type == "Spectators" {
+				lists++
 			}
 			var update types.GameUpdate
 			if msg.Type != "GameState" {
@@ -203,16 +223,8 @@ func TestSendGameUpdate_StalledConnection_RoomGoesOn(t *testing.T) {
 func TestWriteToRoomConnection_ConnectionLeftRoom_DropsMessage(t *testing.T) {
 	t.Parallel()
 	s := NewServer()
-	newRoom := func() (*GameRoom, *ConnectedPlayer) {
-		room, player, err := NewGameWithPlayer("room", "player", "meta/default.json")
-		if err != nil {
-			t.Fatal(err)
-		}
-		s.roomManager.AddGameRoom(room)
-		return room, player
-	}
-	oldRoom, oldPlayer := newRoom()
-	room, player := newRoom()
+	oldRoom, oldPlayer := addRoomWithoutTicks(t, s)
+	room, player := addRoomWithoutTicks(t, s)
 	httpServer := httptest.NewServer(http.HandlerFunc(s.HandleWebSocket))
 	t.Cleanup(httpServer.Close)
 	client := connectPlayer(t, httpServer.URL, oldRoom, oldPlayer)
@@ -225,8 +237,12 @@ func TestWriteToRoomConnection_ConnectionLeftRoom_DropsMessage(t *testing.T) {
 		t.Fatalf("%d connections in the new room, want 1", len(connections))
 	}
 	payload := json.RawMessage("{}")
-	s.writeToRoomConnection(oldRoom.ID, connections[0], types.Message{Type: "late", Payload: payload})
-	s.writeToRoomConnection(room.ID, connections[0], types.Message{Type: "current", Payload: payload})
+	if err := s.writeToRoomConnection(oldRoom.ID, connections[0], types.Message{Type: "late", Payload: payload}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.writeToRoomConnection(room.ID, connections[0], types.Message{Type: "current", Payload: payload}); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := client.ws.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
 		t.Fatal(err)

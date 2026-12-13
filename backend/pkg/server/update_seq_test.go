@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -89,6 +90,47 @@ func TestGameUpdate_SeqFollowsStates(t *testing.T) {
 		if newer.movedAt.Before(older.movedAt) {
 			t.Errorf("update %d (full: %v) has states from %v, older than those of update %d (full: %v) from %v",
 				newer.seq, newer.full, newer.movedAt, older.seq, older.full, older.movedAt)
+		}
+	}
+}
+
+// Both kinds of update carry the training info of a training room, read with its states.
+func TestGameUpdate_TrainingInfo_OnlyInTrainingMode(t *testing.T) {
+	t.Parallel()
+
+	builders := map[string]func(room *GameRoom) *types.GameUpdate{
+		"event update": func(room *GameRoom) *types.GameUpdate { return eventUpdate(room, roomTick(room)) },
+		"full update":  fullUpdate,
+	}
+	tests := []struct {
+		name    string
+		options *TrainingOptions
+		want    *types.TrainingStateInfo
+	}{
+		{
+			name:    "training room",
+			options: &TrainingOptions{Enabled: true, TickMultiplier: 4},
+			want:    &types.TrainingStateInfo{Episode: 2, TotalKills: 1, ElapsedTime: 3, TickMultiplier: 4},
+		},
+		{name: "other room", options: nil, want: nil},
+	}
+	for _, tt := range tests {
+		for name, build := range builders {
+			t.Run(tt.name+", "+name, func(t *testing.T) {
+				t.Parallel()
+				room, clock := newManualClockRoom(t, tt.options)
+				room.reset(nil)
+				room.IncrementKillCount()
+				clock.Advance(3 * time.Second)
+
+				update := build(room)
+				if update == nil {
+					t.Fatal("no update")
+				}
+				if !reflect.DeepEqual(update.TrainingInfo, tt.want) {
+					t.Errorf("TrainingInfo = %+v, want %+v", update.TrainingInfo, tt.want)
+				}
+			})
 		}
 	}
 }

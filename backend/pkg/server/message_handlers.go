@@ -260,6 +260,7 @@ func eventUpdate(room *GameRoom, event *game_objects.GameEvent) *types.GameUpdat
 		FullUpdate:   false,
 		ObjectStates: make(map[string]map[string]interface{}),
 		Events:       make([]types.GameUpdateEvent, 0),
+		TrainingInfo: room.trainingInfo(),
 	}
 	for objectID, obj := range roomHandleResult.UpdatedObjects {
 		if obj == nil {
@@ -278,7 +279,6 @@ func eventUpdate(room *GameRoom, event *game_objects.GameEvent) *types.GameUpdat
 	// Include training completion status in updates for training mode games
 	if room.IsTrainingMode() {
 		updates.TrainingComplete = room.IsTrainingComplete()
-		updates.TrainingInfo = room.trainingInfo()
 	}
 
 	return updates

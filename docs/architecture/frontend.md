@@ -166,11 +166,14 @@ Manages game object instances, processes server updates, and renders to canvas.
 | `drawReticle()` | L326-336 | Draws the reticle at the pointer, or a plain ring until `items.png` loads (`drawPlainReticle()`, L338-358) |
 
 **State update flow** (`handleGameStateUpdate`, L95-205):
+Steps 1 to 3, and the removal by `object_destroyed` in step 5, skip an object that a newer message has been applied to, and step 6 skips training info older than the one shown (see [Order of updates](#order-of-updates)).
+
 1. For `fullUpdate`: Remove objects not in payload (L98-104)
 2. Create new `GameObject` instances by `objectType` (L107-148)
 3. Update existing objects with `setServerState()` (L149-155)
-4. Process events: object_created, object_destroyed, player_died, collision (L173-198). One that names an object the client does not hold is ignored
-5. Store training info for overlay (L200-204)
+4. Record the message's `seq` (`recordUpdateOrder()`, L171)
+5. Process events: object_created, object_destroyed, player_died, collision (L173-198). One that names an object the client does not hold is ignored
+6. Store training info for overlay (L200-204)
 
 ### Aim ([Aim.js](../../frontend/public/Aim.js))
 

@@ -69,7 +69,8 @@ export class GameStateManager {
         return seq < Math.max(this.fullUpdateSeq, this.objectSeqs.get(objectId) ?? 0);
     }
 
-    // Records what an update that has been applied said something about
+    // Remembers the seq of an applied update as the newest one for each object it named.
+    // A full update covers every object, so it replaces their older records
     recordUpdateOrder({ seq, fullUpdate, objectStates }) {
         if (seq == null) return;
 

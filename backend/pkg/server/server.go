@@ -282,7 +282,7 @@ func (s *Server) sendGameUpdate(update GameUpdateQueueItem) error {
 		updateMessage = fullUpdate(room)
 	}
 
-	// TODO remove this when the NaN issue is fixed
+	// Marshalling fails on a state with a NaN, a known issue. Drop such an update
 	payload, err := json.Marshal(updateMessage)
 	if err != nil {
 		log.Printf("sendGameUpdate:Error marshalling GameState: %v. %v", err, updateMessage)
@@ -303,7 +303,10 @@ func (s *Server) sendGameUpdate(update GameUpdateQueueItem) error {
 			}
 		}
 
-		go s.writeToRoomConnection(update.RoomID, conn, types.Message{Type: "GameState", Payload: payload})
+		go func() {
+			// Ignore write errors - connections may have been closed
+			_ = s.writeToRoomConnection(update.RoomID, conn, types.Message{Type: "GameState", Payload: payload})
+		}()
 	}
 
 	return nil
@@ -314,7 +317,7 @@ func (s *Server) sendGameUpdate(update GameUpdateQueueItem) error {
 // up nobody but itself. It drops the message if the connection has left the room since:
 // a client that went on to another room must not see updates of the old one after the
 // RejoinGameResponse, which waits for WriteMutex too.
-func (s *Server) writeToRoomConnection(roomID string, conn *Connection, message types.Message) {
+func (s *Server) writeToRoomConnection(roomID string, conn *Connection, message types.Message) error {
 	// Lock the connection before writing to prevent concurrent writes
 	conn.WriteMutex.Lock()
 	defer conn.WriteMutex.Unlock()
@@ -323,10 +326,9 @@ func (s *Server) writeToRoomConnection(roomID string, conn *Connection, message 
 	_, inRoom := s.connectionsByRoom[roomID][conn.ID]
 	s.serverLock.Unlock()
 	if !inRoom {
-		return
+		return nil
 	}
-	// Ignore write errors - connections may have been closed
-	_ = conn.connection.WriteJSON(message)
+	return conn.connection.WriteJSON(message)
 }
 
 func (s *Server) runProcessSpectatorUpdateQueue() {
@@ -367,7 +369,11 @@ func (s *Server) sendSpectatorUpdate(update SpectatorUpdateQueueItem) error {
 
 	message := types.Message{Type: "Spectators", Payload: util.Must(json.Marshal(payload))}
 	for _, conn := range connectionsToUpdate {
-		go s.writeToRoomConnection(update.RoomID, conn, message)
+		go func() {
+			if err := s.writeToRoomConnection(update.RoomID, conn, message); err != nil {
+				log.Printf("sendSpectatorUpdate:Error sending Spectators to connection %s: %v. %v", conn.ID, err, spectators)
+			}
+		}()
 	}
 
 	return nil
