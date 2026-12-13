@@ -1,8 +1,8 @@
 import { GameObjectWithPosition } from "./GameObject.js";
 
 export class BlockGameObject extends GameObjectWithPosition {
-    // Blocks have no render(): BlockLayer draws them all, behind every other
-    // object, and uses this for those it cannot draw as tiles
+    // Blocks keep the base class's empty render(): BlockLayer draws them all,
+    // behind every other object, and uses this for those it cannot draw as tiles
     drawFlat(canvasCtx) {
         if (!this.serverState.pts || this.serverState.pts.length < 2) {
             return;

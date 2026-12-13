@@ -57,7 +57,7 @@ export function snapAim(aim) {
 
 // How far the bow string is drawn, from 0 (at rest) to 3 (full charge), given
 // PlayerGameObject's shot indicator
-export function drawStep(shotIndicator, nowMs) {
+export function bowPullStep(shotIndicator, nowMs) {
     if (shotIndicator?.phase !== 'charging') return 0;
     const chargedSec = Math.max(0, nowMs - shotIndicator.startMs) / 1000;
     return Math.min(3, Math.floor(3 * chargedSec / Constants.SHOT_FULL_CHARGE_SEC));

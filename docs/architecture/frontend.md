@@ -222,10 +222,10 @@ GameObject                        # Server/client state separation (L12-63)
 
 | Class | File | Purpose |
 |-------|------|---------|
-| **PlayerGameObject** | [PlayerGameObject.js](../../frontend/public/game_objects/PlayerGameObject.js) | Renders as an archer (`drawArcher()`, L138-160, see Player sprite below) tinted by `getPlayerColor()` (L72-83), which turns the player ID into a hue at a fixed saturation and lightness. Around and above it: the shot indicator (see below), the name, and an icon per arrow (L164-171). Only the current player gets a marker above its name and a short dotted line from the bow at the exact aim (L174-184). Death animation with blinking where the player died (L319-344): `setServerState()` ignores the velocity of a dead player, which a full update reports as falling. |
+| **PlayerGameObject** | [PlayerGameObject.js](../../frontend/public/game_objects/PlayerGameObject.js) | Renders as an archer (`drawArcher()`, L145-167, see Player sprite below) tinted by `getPlayerColor()` (L78-89), which turns the player ID into a hue at a fixed saturation and lightness. Around and above it: the shot indicator (see below), the name, and an icon per arrow (L171-178). Only the current player gets a marker above its name and a short dotted line from the bow at the exact aim (L181-191). Death animation with blinking where the player died (L326-351): `setServerState()` ignores the velocity of a dead player, which a full update reports as falling. |
 | **BulletGameObject** | [BulletGameObject.js](../../frontend/public/game_objects/BulletGameObject.js) | Create animation shows predicted trajectory (L6-24). Destroy animation shows expanding red circle (L26-44). |
 | **ArrowGameObject** | [ArrowGameObject.js](../../frontend/public/game_objects/ArrowGameObject.js) | Renders as a sprite with its tail at the position and its tip 20 px ahead (L37-43), like the server's hitbox, turned to the last `dir` the server sent. A landed arrow's state has no `dir`, so it keeps that angle, and one first seen landed points straight down (L9-17). Destroy animation shows an expanding 'X' for `ARROW_DESTROY_ANIMATION_TIME` (L90-117). |
-| **BlockGameObject** | [BlockGameObject.js](../../frontend/public/game_objects/BlockGameObject.js) | Static polygon from a points array. Has no `render()`: `BlockLayer` tiles it, or calls `drawFlat()` (L6-18) for a flat green fill. No animations. |
+| **BlockGameObject** | [BlockGameObject.js](../../frontend/public/game_objects/BlockGameObject.js) | Static polygon from a points array. Keeps the base class's empty `render()`: `BlockLayer` tiles it, or calls `drawFlat()` (L6-18) for a flat green fill. No animations. |
 
 ### Sprites ([Sprites.js](../../frontend/public/Sprites.js))
 
@@ -251,7 +251,7 @@ The archer is 20×20 art pixels, centred on the player's position like its hitbo
 
 - **Legs** show a pose: idle, run (4 frames), rise or fall. They face the direction of travel, or the body's side when `dx` is 0.
 - **Head and torso** face the left or right half of the aim (`bodySide()`, L47-50). Within `PLAYER_SIDE_MIN_COS` of vertical they keep their last side.
-- **Bow and arm** turn around the player's position to the nearest of 32 angles (`snapAim()`, L53-56). While the shot indicator is charging, the string is drawn back in three steps, the last at full charge (`drawStep()`, L60-64).
+- **Bow and arm** turn around the player's position to the nearest of 32 angles (`snapAim()`, L53-56). While the shot indicator is charging, the string is drawn back in three steps, the last at full charge (`bowPullStep()`, L60-64).
 
 **Pose rule** (`nextPose()`, L14-30). The player's state has no "on the ground" flag, and `dy` alone misleads: it flickers between 0 and about 8 px/s on a standing player, and stays within ±30 px/s for about 150 ms at the top of a jump. So the pose is worked out from the velocity, the previous pose and the time:
 
@@ -275,9 +275,9 @@ Every player, the current one and every other, draws an arc around its body that
 | Full charge | The arc turns the warning colour and drains over `SHOT_OVERCHARGE_BREAK_SEC`, counting down to the break |
 | Broken | A solid ring and cross for `SHOT_INDICATOR_BROKEN_FLASH_SEC`, then a muted cooldown arc that drains until `SHOT_BREAK_COOLDOWN_SEC` after the break |
 
-**Timed from observed transitions.** `shts` and `shcd` are server milliseconds and the client has no reading of the server's clock, so the indicator times each state from when the client sees the transition (`performance.now()`), off by network latency. `setServerState()` (L25-35) hands each update to `updateShotIndicator()` (L39-52): `sht` going true starts the charging state, and `sht` going false starts the broken state when `isShotBreak()` (L61-69) recognises a break (its comment gives the rule, including the room-reset guard); any other end of the shot removes the indicator. The first state seen for a player only sets a baseline, so a player seen mid-charge or mid-cooldown shows nothing until its next transition.
+**Timed from observed transitions.** `shts` and `shcd` are server milliseconds and the client has no reading of the server's clock, so the indicator times each state from when the client sees the transition (`performance.now()`), off by network latency. `setServerState()` (L31-41) hands each update to `updateShotIndicator()` (L45-58): `sht` going true starts the charging state, and `sht` going false starts the broken state when `isShotBreak()` (L67-75) recognises a break (its comment gives the rule, including the room-reset guard); any other end of the shot removes the indicator. The first state seen for a player only sets a baseline, so a player seen mid-charge or mid-cooldown shows nothing until its next transition.
 
-`renderShotIndicator()` (L245-280) draws the current state each frame, before the name and arrow count, with `drawIndicatorArc()` (L284-299) and `drawBrokenFlash()` (L302-317). It is not an `AnimationsManager` effect because a break has no server event to start one.
+`renderShotIndicator()` (L252-287) draws the current state each frame, before the name and arrow count, with `drawIndicatorArc()` (L291-306) and `drawBrokenFlash()` (L309-324). It is not an `AnimationsManager` effect because a break has no server event to start one.
 
 ### Constants ([Constants.js](../../frontend/public/Constants.js))
 
@@ -464,7 +464,7 @@ window.APP_CONFIG = {
 | Message routing | GameModule.js | 303-328 | handleMessage switch |
 | State updates | GameStateManager.js | 56-160 | handleGameStateUpdate |
 | Canvas rendering | GameStateManager.js | 168-180 | render method |
-| Sprite frames and drawing | Sprites.js | 16-112 | FRAMES, sprites |
+| Sprite frames and drawing | Sprites.js | 16-116 | FRAMES, sprites |
 | Player pose rule | PlayerPose.js | 14-30 | nextPose |
 | Backdrop and blocks | BlockLayer.js | 43-84 | BlockLayer |
 | Position interp | GameObject.js | 84-103 | interpPosition |

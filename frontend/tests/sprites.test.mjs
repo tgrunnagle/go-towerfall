@@ -5,7 +5,7 @@ import { beforeEach, test } from 'node:test';
 import { BlockLayer, gridCells, tileCells } from '../public/BlockLayer.js';
 import { Constants } from '../public/Constants.js';
 import { GameStateManager } from '../public/GameStateManager.js';
-import { bodySide, drawStep, legsFrame, nextPose, snapAim } from '../public/PlayerPose.js';
+import { bodySide, bowPullStep, legsFrame, nextPose, snapAim } from '../public/PlayerPose.js';
 import { FRAMES, SHEETS, sprites } from '../public/Sprites.js';
 import { ArrowGameObject } from '../public/game_objects/ArrowGameObject.js';
 import { BlockGameObject } from '../public/game_objects/BlockGameObject.js';
@@ -312,10 +312,10 @@ test('the body keeps its side near vertical', () => {
 
 test('the string is drawn in three steps up to full charge', () => {
     const charging = { phase: 'charging', startMs: 1000 };
-    const steps = [900, 1000, 1600, 1700, 2300, 2400, 2990, 3000, 3900].map(nowMs => drawStep(charging, nowMs));
+    const steps = [900, 1000, 1600, 1700, 2300, 2400, 2990, 3000, 3900].map(nowMs => bowPullStep(charging, nowMs));
     assert.deepEqual(steps, [0, 0, 0, 1, 1, 2, 2, 3, 3]);
-    assert.equal(drawStep(null, 3000), 0);
-    assert.equal(drawStep({ phase: 'broken', startMs: 1000 }, 3000), 0);
+    assert.equal(bowPullStep(null, 3000), 0);
+    assert.equal(bowPullStep({ phase: 'broken', startMs: 1000 }, 3000), 0);
 });
 
 const PLAYER_STATE = { id: 'p', name: 'P', x: 100, y: 100, dx: 0, dy: 0, dir: 0, rad: 20, ac: 0 };

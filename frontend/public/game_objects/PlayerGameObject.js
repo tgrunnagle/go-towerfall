@@ -1,10 +1,16 @@
 import { GameObjectWithPosition } from "./GameObject.js";
 import { Constants } from "../Constants.js";
-import { bodySide, drawStep, legsFrame, nextPose, snapAim } from "../PlayerPose.js";
+import { bodySide, bowPullStep, legsFrame, nextPose, snapAim } from "../PlayerPose.js";
 import { ART_SCALE, FRAMES, sprites } from "../Sprites.js";
 
 // Art pixel column of the bow frames that sits on the player's position
 const BOW_PIVOT_X = 3;
+
+// Above a player are its name, then its arrow icons, then the current player's
+// marker. These are the distances from the top of the player's circle up to the
+// top of the icons and of the marker, leaving a small gap between each.
+const ARROW_ICONS_OFFSET_PX = 32;
+const MARKER_OFFSET_PX = 46;
 
 export class PlayerGameObject extends GameObjectWithPosition {
     constructor(serverState, clientState) {
@@ -108,8 +114,8 @@ export class PlayerGameObject extends GameObjectWithPosition {
         // Drawn before the name and arrow count so they stay readable over it
         this.renderShotIndicator(canvasCtx, timestamp, predictedX, predictedY, playerRadius);
 
-        const hasMarks = hasSprites && this.clientState.isCurrentPlayer;
-        if (hasMarks) {
+        const { isCurrentPlayer } = this.clientState;
+        if (hasSprites && isCurrentPlayer) {
             this.drawAimLine(canvasCtx, predictedX, predictedY, dir);
         }
 
@@ -124,8 +130,9 @@ export class PlayerGameObject extends GameObjectWithPosition {
 
         if (hasSprites) {
             this.drawArrowIcons(canvasCtx, predictedX, predictedY - playerRadius);
-            if (hasMarks) {
-                sprites.draw(canvasCtx, 'marker', predictedX - FRAMES.marker.w * ART_SCALE / 2, predictedY - playerRadius - 46);
+            if (isCurrentPlayer) {
+                sprites.draw(canvasCtx, 'marker', predictedX - FRAMES.marker.w * ART_SCALE / 2,
+                    predictedY - playerRadius - MARKER_OFFSET_PX);
             }
         } else {
             this.drawPlainDetails(canvasCtx, predictedX, predictedY, playerRadius, dir);
@@ -154,7 +161,7 @@ export class PlayerGameObject extends GameObjectWithPosition {
         canvasCtx.translate(x, y);
         canvasCtx.rotate(snapAim(dir));
         canvasCtx.scale(1, this.bodySide);
-        sprites.draw(canvasCtx, `bow${drawStep(this.shotIndicator, now)}`,
+        sprites.draw(canvasCtx, `bow${bowPullStep(this.shotIndicator, now)}`,
             -BOW_PIVOT_X * ART_SCALE, -FRAMES.bow0.h * ART_SCALE / 2);
         canvasCtx.restore();
     }
@@ -166,7 +173,7 @@ export class PlayerGameObject extends GameObjectWithPosition {
         const spacing = (FRAMES.arrowIcon.w + 1) * ART_SCALE;
         const left = x - (arrowCount * spacing - ART_SCALE) / 2;
         for (let i = 0; i < arrowCount; i++) {
-            sprites.draw(canvasCtx, 'arrowIcon', left + i * spacing, playerTop - 32);
+            sprites.draw(canvasCtx, 'arrowIcon', left + i * spacing, playerTop - ARROW_ICONS_OFFSET_PX);
         }
     }
 
