@@ -19,12 +19,20 @@ func playerValue(t *testing.T, player *PlayerGameObject, key string) float64 {
 	return value.(float64)
 }
 
-func pressKey(player *PlayerGameObject, key string, roomObjects []GameObject) *GameObjectHandleEventResult {
+func sendKey(player *PlayerGameObject, key string, isDown bool, roomObjects []GameObject) *GameObjectHandleEventResult {
 	return player.Handle(NewGameEvent("room-1", EventPlayerKeyInput, map[string]interface{}{
 		"playerId": player.GetID(),
 		"key":      key,
-		"isDown":   true,
+		"isDown":   isDown,
 	}, 1, nil), roomObjects)
+}
+
+func pressKey(player *PlayerGameObject, key string, roomObjects []GameObject) *GameObjectHandleEventResult {
+	return sendKey(player, key, true, roomObjects)
+}
+
+func releaseKey(player *PlayerGameObject, key string, roomObjects []GameObject) *GameObjectHandleEventResult {
+	return sendKey(player, key, false, roomObjects)
 }
 
 func assertNear(t *testing.T, what string, got, want float64) {

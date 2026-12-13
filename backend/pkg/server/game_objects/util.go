@@ -8,7 +8,8 @@ import (
 )
 
 // GetExtrapolatedPosition returns the position and velocity of p at now, a reading of
-// the room's sim clock, extrapolated from p's last location update.
+// the room's sim clock, extrapolated from p's last location update. It is for arrows and
+// bullets: a player moves under its own gravity and dashes, see PlayerGameObject.moveTo.
 func GetExtrapolatedPosition(p GameObject, now time.Time) (float64, float64, float64, float64, error) {
 	lastUpdateTime, exists := p.GetStateValue(constants.StateLastLocUpdateTime)
 	if !exists {
@@ -29,21 +30,16 @@ func GetExtrapolatedPosition(p GameObject, now time.Time) (float64, float64, flo
 	nextDy := dy.(float64)
 	if exists {
 		// Apply gravity
-		gravity := constants.AccelerationDueToGravityMetersPerSec2
-		if p.GetObjectType() == constants.ObjectTypePlayer {
-			gravity = constants.PlayerGravityMetersPerSec2
-		}
-		nextDy += deltaTime * gravity * constants.PxPerMeter
+		nextDy += deltaTime * constants.AccelerationDueToGravityMetersPerSec2 * constants.PxPerMeter
 	}
 
 	// Cap velocity
-	// TODO cap velocity vector magnitude, rather than each direction
 	maxSpeed := constants.MaxVelocityMetersPerSec * constants.PxPerMeter
 	if p.GetObjectType() == constants.ObjectTypeArrow {
 		maxSpeed = constants.ArrowMaxVelocityMetersPerSec * constants.PxPerMeter
 	}
-	nextDy = math.Max(-maxSpeed, math.Min(nextDy, maxSpeed))
-	nextDx := math.Max(-maxSpeed, math.Min(dx.(float64), maxSpeed))
+	nextDy = capVelocity(nextDy, maxSpeed)
+	nextDx := capVelocity(dx.(float64), maxSpeed)
 
 	x, exists := p.GetStateValue(constants.StateX)
 	if !exists {
@@ -57,4 +53,10 @@ func GetExtrapolatedPosition(p GameObject, now time.Time) (float64, float64, flo
 	nextX := x.(float64) + float64(dx.(float64))*deltaTime
 	nextY := y.(float64) + float64(dy.(float64))*deltaTime
 	return nextX, nextY, nextDx, nextDy, nil
+}
+
+// capVelocity limits a velocity on one axis to limit, in either direction.
+// TODO cap velocity vector magnitude, rather than each direction
+func capVelocity(velocity, limit float64) float64 {
+	return math.Max(-limit, math.Min(velocity, limit))
 }

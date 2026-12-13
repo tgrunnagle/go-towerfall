@@ -85,7 +85,7 @@ class TestRuleBasedOpponent:
         stopped = GameState(
             players={
                 "me": PlayerState.model_validate(
-                    player_state("me", x=600.0, jump_count=2)
+                    player_state("me", x=600.0, dy=-100.0)
                 ),
                 "you": PlayerState.model_validate(player_state("you", x=200.0)),
             }

@@ -38,12 +38,12 @@ func NewArrowGameObject(
 	base := NewBaseGameObject(id, constants.ObjectTypeArrow)
 	x, exists := source.GetStateValue(constants.StateX)
 	if !exists {
-		log.Printf("Failed to get x position for arrow from source: %v", source.GetState())
+		log.Printf("Failed to get x position for arrow from source %s", source.GetID())
 		return nil
 	}
 	y, exists := source.GetStateValue(constants.StateY)
 	if !exists {
-		log.Printf("Failed to get y position for arrow from source: %v", source.GetState())
+		log.Printf("Failed to get y position for arrow from source %s", source.GetID())
 		return nil
 	}
 

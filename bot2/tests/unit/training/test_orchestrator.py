@@ -415,9 +415,9 @@ class TestOrchestrator:
         config = make_config(tmp_path, total_timesteps=10 * ROLLOUT)
         async with TrainingOrchestrator(config, fake_env_factory()) as orchestrator:
             orchestrator.register_callback(
-                lambda event: orchestrator.stop()
-                if event["type"] == "progress"
-                else None
+                lambda event: (
+                    orchestrator.stop() if event["type"] == "progress" else None
+                )
             )
             orchestrator.config.log_interval = ROLLOUT
             metadata = await orchestrator.train()

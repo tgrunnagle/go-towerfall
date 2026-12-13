@@ -356,6 +356,80 @@ class TestRuleBasedBotHorizontalMovement:
         assert keys(bot, bot_state(bot={"dx": 300.0}, enemy=near)) == [("d", False)]
         assert keys(bot, bot_state(enemy=near)) == []
 
+    @pytest.mark.parametrize("walks", [True, False], ids=["open", "at a wall"])
+    @pytest.mark.parametrize(
+        "state",
+        [{}, {"jump_count": 2}, {"jump_count": 1, "dashing": True}],
+        ids=["steering", "committed", "dashing"],
+    )
+    def test_turning_releases_the_old_key(
+        self, state: dict[str, Any], walks: bool
+    ) -> None:
+        """AC4.2 of #223: the server steers by the keys held, so none may be left."""
+        bot = RuleBasedBot("bot")
+        right, left = {"x": 500.0}, {"x": 100.0}
+        speed = 300.0 if walks else 0.0
+        # Rising, so that it does not jump.
+        rising = state | {"x": 300.0, "y": 330.0, "dy": -100.0}
+
+        def sent(dx: float, enemy: dict[str, Any]) -> list[Any]:
+            # Too far above for a shot from a distance, so the bot walks under it.
+            enemy = enemy | {"y": 0.0}
+            return keys(bot, bot_state(bot=rising | {"dx": dx}, enemy=enemy))
+
+        assert sent(0.0, right) == [("d", True)]
+        assert sent(speed, left) == [("d", False), ("a", True)]
+        assert sent(-speed, right) == [("a", False), ("d", True)]
+        assert sent(speed, {"x": 300.0}) == [("d", False)]
+        assert sent(0.0, {"x": 300.0}) == []
+
+    def test_turning_back_presses_before_the_velocity_catches_up(self) -> None:
+        """The observed velocity still comes from a key released since."""
+        bot = RuleBasedBot("bot")
+        still_left = {"x": 300.0, "dx": -300.0}
+        state = bot_state(bot=still_left, enemy={"x": 600.0})
+        assert keys(bot, state) == [("d", True)]
+        state = bot_state(bot=still_left, enemy={"x": 40.0})
+        assert keys(bot, state) == [("d", False), ("a", True)]
+
+    @pytest.mark.parametrize("dx", [300.0, 0.0, -300.0])
+    @pytest.mark.parametrize(
+        "locked",
+        [{"jump_count": 2}, {"jump_count": 1, "dashing": True}],
+        ids=["committed", "dashing"],
+    )
+    def test_committed_bot_does_not_repeat_move_keys(
+        self, locked: dict[str, Any], dx: float
+    ) -> None:
+        """AC4.1 of #223: it cannot steer, so its velocity is no reason to press."""
+        bot = RuleBasedBot("bot")
+        enemy = {"x": 500.0}
+        flying = bot_state(bot=locked | {"x": 100.0, "dx": dx}, enemy=enemy)
+        sent = [keys(bot, flying) for _ in range(20)]
+        assert sent == [[("d", True)]] + [[]] * 19
+        # The server walks by the held key once the bot lands, so there is nothing
+        # to send, and the key is still held.
+        walking = bot_state(bot={"x": 100.0, "dx": 300.0}, enemy=enemy)
+        assert keys(bot, walking) == []
+        # If a wall stops it there, it presses again, as any bot that can steer.
+        stopped = bot_state(bot={"x": 100.0}, enemy=enemy)
+        assert keys(bot, stopped)[0] == ("d", True)
+
+    def test_committed_bot_without_a_goal_sends_nothing(self) -> None:
+        """It cannot stop in the air, so it does not try to on every decision."""
+        bot = RuleBasedBot("bot")
+        state = bot_state(bot={"dx": 300.0, "jump_count": 2}, enemy={"x": 440.0})
+        assert [keys(bot, state) for _ in range(3)] == [[]] * 3
+
+    def test_death_forgets_the_held_key(self) -> None:
+        """The server releases every key on a death."""
+        bot = RuleBasedBot("bot")
+        enemy = {"x": 500.0}
+        flying = bot_state(bot={"x": 100.0, "jump_count": 2}, enemy=enemy)
+        assert keys(bot, flying) == [("d", True)]
+        assert keys(bot, bot_state(bot={"dead": True}, enemy=enemy)) == []
+        assert keys(bot, flying) == [("d", True)]
+
     def test_fetches_arrow_when_empty(self) -> None:
         """AC2.4: without arrows, the nearest one matters more than the enemy."""
         empty = {"x": 400.0, "arrow_count": 0}
@@ -642,7 +716,7 @@ class TestRuleBasedBotRunner:
         runner = RuleBasedBotRunner(client)
         for _ in range(3):
             await runner.on_game_state(
-                bot_state(bot={"x": 100.0, "jump_count": 2}, enemy={"x": 500.0})
+                bot_state(bot={"x": 100.0, "dy": -100.0}, enemy={"x": 500.0})
             )
             clock[0] += 0.04
         assert [c.args for c in client.send_keyboard_input.await_args_list] == [
