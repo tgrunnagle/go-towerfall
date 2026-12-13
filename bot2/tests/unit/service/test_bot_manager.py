@@ -108,7 +108,7 @@ class TestBotManagerInit:
         """Initialize with ModelRegistry."""
         registry = MockModelRegistry()
         manager = BotManager(
-            registry=registry,  # type: ignore[arg-type]
+            registry=registry,  # ty: ignore[invalid-argument-type]
             http_url="http://localhost:4000",
             ws_url="ws://localhost:4000/ws",
         )
@@ -237,7 +237,7 @@ class TestBotManagerSpawnBot:
         model, _ = registry.setup_model("ppo_gen_005", generation=5)
 
         manager = BotManager(
-            registry=registry,  # type: ignore[arg-type]
+            registry=registry,  # ty: ignore[invalid-argument-type]
             http_url="http://localhost:4000",
             ws_url="ws://localhost:4000/ws",
         )
@@ -285,7 +285,7 @@ class TestBotManagerSpawnBot:
         registry.setup_model("ppo_gen_003", generation=3)
 
         manager = BotManager(
-            registry=registry,  # type: ignore[arg-type]
+            registry=registry,  # ty: ignore[invalid-argument-type]
             http_url="http://localhost:4000",
             ws_url="ws://localhost:4000/ws",
         )
@@ -327,7 +327,7 @@ class TestBotManagerSpawnBot:
         registry.setup_model("ppo_gen_005", generation=5)
 
         manager = BotManager(
-            registry=registry,  # type: ignore[arg-type]
+            registry=registry,  # ty: ignore[invalid-argument-type]
             http_url="http://localhost:4000",
             ws_url="ws://localhost:4000/ws",
         )
@@ -386,7 +386,7 @@ class TestBotManagerSpawnBot:
         )
 
         manager = BotManager(
-            registry=registry,  # type: ignore[arg-type]
+            registry=registry,  # ty: ignore[invalid-argument-type]
             http_url="http://localhost:4000",
             ws_url="ws://localhost:4000/ws",
         )
@@ -416,7 +416,7 @@ class TestBotManagerSpawnBot:
         )
 
         manager = BotManager(
-            registry=registry,  # type: ignore[arg-type]
+            registry=registry,  # ty: ignore[invalid-argument-type]
             http_url="http://localhost:4000",
             ws_url="ws://localhost:4000/ws",
         )
@@ -630,7 +630,7 @@ class TestBotManagerGetBot:
         registry.setup_model("ppo_gen_002", generation=2)
 
         manager = BotManager(
-            registry=registry,  # type: ignore[arg-type]
+            registry=registry,  # ty: ignore[invalid-argument-type]
             http_url="http://localhost:4000",
             ws_url="ws://localhost:4000/ws",
         )
@@ -728,7 +728,7 @@ class TestBotManagerListModels:
         registry.list_models.return_value = [metadata1, metadata2]
 
         manager = BotManager(
-            registry=registry,  # type: ignore[arg-type]
+            registry=registry,  # ty: ignore[invalid-argument-type]
             http_url="http://localhost:4000",
             ws_url="ws://localhost:4000/ws",
         )
@@ -1028,7 +1028,7 @@ class TestPydanticModels:
         from pydantic import ValidationError
 
         with pytest.raises(ValidationError):
-            BotConfig(bot_type="invalid_type")  # type: ignore[arg-type]
+            BotConfig(bot_type="invalid_type")  # ty: ignore[invalid-argument-type]
 
     def test_bot_config_rule_based_with_model_id_raises(self) -> None:
         """BotConfig raises error for rule_based with model_id."""
