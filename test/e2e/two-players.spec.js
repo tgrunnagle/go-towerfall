@@ -1,7 +1,22 @@
-import { expect, test } from '@playwright/test';
+import { test as base, expect } from '@playwright/test';
 
 // Its spawn points all have open ground towards the middle of the map
 const MAP_TYPE = 'tower_1';
+
+const test = base.extend({
+  // Opens a page for another player, in a browser context of its own. Playwright
+  // does not close such contexts, and an open one would keep its game running
+  // during the next test.
+  newPlayerPage: async ({ browser }, use) => {
+    const contexts = [];
+    await use(async () => {
+      const context = await browser.newContext();
+      contexts.push(context);
+      return context.newPage();
+    });
+    await Promise.all(contexts.map(context => context.close()));
+  },
+});
 
 // Creates a game in the lobby and returns the room code and password it displays
 async function createGame(page, playerName) {
@@ -35,10 +50,9 @@ async function expectInGame(page, playerName) {
   await expect(page.getByText(`Player Name: ${playerName}`)).toBeVisible();
 }
 
-// Starts a game with two players, each in a browser context of its own
-async function startTwoPlayerGame(browser) {
-  const alice = await (await browser.newContext()).newPage();
-  const bob = await (await browser.newContext()).newPage();
+async function startTwoPlayerGame(newPlayerPage) {
+  const alice = await newPlayerPage();
+  const bob = await newPlayerPage();
   const room = await createGame(alice, 'Alice');
   await fillJoinForm(bob, 'Bob', room);
   await submitJoinForm(bob);
@@ -96,8 +110,8 @@ const drawnPlayers = (page) => page.evaluate(() => new Promise((resolve) => {
   });
 }));
 
-test('a second player joins with the displayed code and password, and both see both players', async ({ browser }) => {
-  const { alice, bob } = await startTwoPlayerGame(browser);
+test('a second player joins with the displayed code and password, and both see both players', async ({ newPlayerPage }) => {
+  const { alice, bob } = await startTwoPlayerGame(newPlayerPage);
 
   for (const page of [alice, bob]) {
     await expect.poll(() => drawnPlayers(page)).toEqual([
@@ -107,8 +121,8 @@ test('a second player joins with the displayed code and password, and both see b
   }
 });
 
-test('a player who holds a movement key moves in the other browser', async ({ browser }) => {
-  const { alice, bob } = await startTwoPlayerGame(browser);
+test('a player who holds a movement key moves in the other browser', async ({ newPlayerPage }) => {
+  const { alice, bob } = await startTwoPlayerGame(newPlayerPage);
   const startX = await playerX(bob, 'Alice');
   const middleX = await bob.evaluate(() => window.gameInstance.canvasSizeX / 2);
   const [key, direction] = startX < middleX ? ['d', 1] : ['a', -1];
@@ -118,9 +132,9 @@ test('a player who holds a movement key moves in the other browser', async ({ br
   await alice.keyboard.up(key);
 });
 
-test('a wrong password shows an error in the lobby, and the right one then joins', async ({ browser }) => {
-  const alice = await (await browser.newContext()).newPage();
-  const bob = await (await browser.newContext()).newPage();
+test('a wrong password shows an error in the lobby, and the right one then joins', async ({ newPlayerPage }) => {
+  const alice = await newPlayerPage();
+  const bob = await newPlayerPage();
   const { code, password } = await createGame(alice, 'Alice');
 
   await fillJoinForm(bob, 'Bob', { code, password: `${password}-wrong` });
