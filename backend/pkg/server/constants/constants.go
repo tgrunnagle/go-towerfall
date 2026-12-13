@@ -4,7 +4,7 @@ import "math"
 
 // Physics constants
 const (
-	AccelerationDueToGravityMetersPerSec2 = 20.0 // 9.81
+	AccelerationDueToGravityMetersPerSec2 = 20.0 // for arrows; players have PlayerGravityMetersPerSec2
 	MaxVelocityMetersPerSec               = 30.0
 	PxPerMeter                            = 20.0
 	CollisionAngleThreshold               = math.Pi * 0.2
@@ -61,7 +61,8 @@ const (
 const (
 	PlayerRadius                = 20.0
 	PlayerSpeedXMetersPerSec    = 15.0
-	PlayerJumpSpeedMetersPerSec = 20.0
+	PlayerJumpSpeedMetersPerSec = 26.5
+	PlayerGravityMetersPerSec2  = 35.0
 	PlayerStartingHealth        = 100
 	PlayerMaxJumps              = 2
 	PlayerRespawnTimeSec        = 5.0
