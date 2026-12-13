@@ -33,6 +33,9 @@ type PlayerGameObject struct {
 	// onGround says that the player's stored location is at rest on a solid, so it
 	// is not falling between ticks.
 	onGround bool
+	// dashing says that the player dashes until dashEnd, or did when its last event ended
+	dashing bool
+	dashEnd time.Time
 
 	getRespawnLocation func() (float64, float64)
 	wrapPosition       func(float64, float64) (float64, float64)
@@ -90,6 +93,7 @@ func NewPlayerGameObjectWithRespawnTime(
 	player.SetState(constants.StateArrowCount, constants.PlayerStartingArrows) // Starting arrows
 	// A cooldown that ends now: no shot cooldown is active
 	player.SetState(constants.StateShotCooldownUntil, float64(clock.Now().UnixMilli()))
+	player.SetState(constants.StateDashCooldownUntil, float64(clock.Now().UnixMilli()))
 
 	return player
 }
@@ -135,16 +139,14 @@ func (p *PlayerGameObject) GetState() map[string]interface{} {
 	p.eventMutex.Lock()
 	defer p.eventMutex.Unlock()
 
-	result := p.BaseGameObject.GetState() // Extrapolate position without updating state
-	nextX, nextY, nextDx, nextDy, err := GetExtrapolatedPosition(p, p.clock.Now())
-	if err != nil {
-		log.Printf("Failed to extrapolate player position: %v", err)
-		return result
-	}
-	result[constants.StateX] = nextX
-	result[constants.StateY] = nextY
-	result[constants.StateDx] = nextDx
-	result[constants.StateDy] = nextDy
+	result := p.BaseGameObject.GetState()
+	// Extrapolate without updating state, and without solids: the next tick stops at those
+	motion := p.moveTo(p.clock.Now(), nil)
+	result[constants.StateX] = motion.x
+	result[constants.StateY] = motion.y
+	result[constants.StateDx] = motion.dx
+	result[constants.StateDy] = motion.dy
+	result[constants.StateDashing] = motion.dashing
 	if p.onGround {
 		// The ground holds the player up. Clients keep extrapolating from this state
 		// until the next update, so a trace of gravity would draw it in the floor.
@@ -184,11 +186,7 @@ func (p *PlayerGameObject) handlePlayerKeyInput(event *GameEvent, roomObjects []
 
 	// Move the player up to now before changing its velocity, stopping at walls
 	now := p.clock.Now()
-	motion, err := p.moveTo(now, roomObjects)
-	if err != nil {
-		log.Printf("Failed to move player: %v", err)
-		return false, nil
-	}
+	motion := p.moveTo(now, roomObjects)
 	// The next tick starts from this position and may not see this landing
 	p.settle(motion)
 
@@ -201,19 +199,26 @@ func (p *PlayerGameObject) handlePlayerKeyInput(event *GameEvent, roomObjects []
 	case "W": // Jump
 		// Only allow jumping if we haven't exceeded max jumps
 		if isDown && motion.jumpCount < constants.PlayerMaxJumps {
+			if motion.dashing {
+				motion.endDash()
+			}
 			motion.dy = -1.0 * constants.PlayerJumpSpeedMetersPerSec * constants.PxPerMeter
 			motion.jumpCount++
 		}
 	case "S": // Dive
 		// Only allow diving if we haven't exceeded max jumps
-		if isDown && motion.jumpCount < constants.PlayerMaxJumps {
+		if isDown && !motion.dashing && motion.jumpCount < constants.PlayerMaxJumps {
 			motion.dy = 1.0 * constants.PlayerJumpSpeedMetersPerSec * constants.PxPerMeter
 			motion.jumpCount++
 		}
 	case "A", "D": // Left and right
 		// A repeated press sets the velocity again: a wall may have stopped the player
-		if isDown || p.held.directionX() != steeredBefore {
+		if !motion.dashing && (isDown || p.held.directionX() != steeredBefore) {
 			motion.dx = p.walkVelocity()
+		}
+	case "SPACE": // Dash
+		if isDown {
+			p.startDash(motion, now)
 		}
 	}
 
@@ -236,14 +241,12 @@ func (p *PlayerGameObject) handlePlayerKeysReleased(event *GameEvent, roomObject
 	}
 
 	now := p.clock.Now()
-	motion, err := p.moveTo(now, roomObjects)
-	if err != nil {
-		log.Printf("Failed to move player: %v", err)
-		return false, nil
-	}
+	motion := p.moveTo(now, roomObjects)
 	p.settle(motion)
 	p.held = heldKeys{}
-	motion.dx = p.walkVelocity()
+	if !motion.dashing {
+		motion.dx = p.walkVelocity()
+	}
 	p.storeMotion(motion, now)
 
 	return true, p.collisionEvents(event.RoomID, motion)
@@ -379,11 +382,7 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 	stateChanged := false
 
 	now := p.clock.Now()
-	motion, err := p.moveTo(now, roomObjects)
-	if err != nil {
-		log.Printf("Failed to move player: %v", err)
-		return false, nil
-	}
+	motion := p.moveTo(now, roomObjects)
 	raisedEvents := p.collisionEvents(event.RoomID, motion)
 	playerShape := p.getBoundingShapeFor(motion.x, motion.y)
 
@@ -564,6 +563,7 @@ func (p *PlayerGameObject) shotCooldownActive() bool {
 func (p *PlayerGameObject) handleDeath() {
 	p.SetState(constants.StateDead, true)
 	p.held = heldKeys{}
+	p.dashing = false
 	// A shot held through death is gone: no arrow, no arrow loss, no cooldown
 	p.SetState(constants.StateShooting, false)
 	p.SetState(constants.StateDx, 0.0)
@@ -607,6 +607,7 @@ func (p *PlayerGameObject) doRespawn() {
 		constants.StateDx:                0.0,
 		constants.StateDy:                0.0,
 		constants.StateDir:               math.Pi * 3 / 2,
+		constants.StateDashCooldownUntil: float64(p.clock.Now().UnixMilli()),
 		constants.StateLastLocUpdateTime: p.clock.Now(),
 	})
 }
@@ -629,6 +630,7 @@ func (p *PlayerGameObject) Reset(x, y float64) {
 	p.respawnDeadline = time.Time{}
 
 	p.held = heldKeys{}
+	p.dashing = false
 
 	// Reset position to the spawn location
 	p.SetState(constants.StateX, x)
@@ -651,6 +653,7 @@ func (p *PlayerGameObject) Reset(x, y float64) {
 	// Reset shooting state and end any shot cooldown
 	p.SetState(constants.StateShooting, false)
 	p.SetState(constants.StateShotCooldownUntil, float64(p.clock.Now().UnixMilli()))
+	p.SetState(constants.StateDashCooldownUntil, float64(p.clock.Now().UnixMilli()))
 
 	// Reset jump count
 	p.SetState(constants.StateJumpCount, 0)

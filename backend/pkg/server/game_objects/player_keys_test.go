@@ -151,6 +151,16 @@ func TestPlayer_ConcurrentKeysAndTicks_CountsEveryAirMove(t *testing.T) {
 				t.Fatalf("dy = %v, want about %v: the last jump was lost", dy, -jumpPxPerSec)
 			}
 		}},
+		{name: "a dash after a jump", setup: []string{"D", "W"}, keys: []string{"SPACE", "SPACE", "SPACE", "SPACE"}, check: func(t *testing.T, player *PlayerGameObject) {
+			if !isDashing(t, player) {
+				t.Fatal("not dashing: the dash was lost")
+			}
+		}},
+		{name: "jumps and dashes", setup: []string{"D"}, keys: []string{"W", "SPACE", "W", "SPACE"}, check: func(t *testing.T, player *PlayerGameObject) {
+			if dy := playerValue(t, player, constants.StateDy); !isDashing(t, player) && dy > -jumpPxPerSec+2*maxFallDy {
+				t.Fatalf("not dashing and dy = %v, want about %v: the last air move was lost", dy, -jumpPxPerSec)
+			}
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

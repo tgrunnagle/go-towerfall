@@ -137,9 +137,11 @@ class Target:
         dx: Horizontal displacement from the shooter
         dy: Vertical displacement from the shooter
         velocity_x: Horizontal velocity
-        velocity_y: Vertical velocity; counts only while airborne
+        velocity_y: Vertical velocity; counts only while airborne or dashing
         airborne: Whether the target is airborne, so gravity moves it. A
             target that is not stands on something and moves only sideways.
+        dashing: Whether the target is dashing, so it keeps its velocity and
+            no gravity moves it
     """
 
     dx: float
@@ -147,10 +149,13 @@ class Target:
     velocity_x: float = 0.0
     velocity_y: float = 0.0
     airborne: bool = False
+    dashing: bool = False
 
     def after(self, ticks: int) -> tuple[float, float]:
         """The displacement from the shooter's firing position after `ticks` ticks."""
         x = self.dx + _travel(self.velocity_x, ticks, 0.0)
+        if self.dashing:
+            return x, self.dy + _travel(self.velocity_y, ticks, 0.0)
         if not self.airborne:
             return x, self.dy
         fall = _travel(self.velocity_y, ticks, PLAYER_GRAVITY_PX_PER_SEC2)

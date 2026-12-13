@@ -40,3 +40,16 @@ func (k *heldKeys) directionX() float64 {
 		return 0
 	}
 }
+
+// directionY returns the vertical direction the held keys point in: -1 for up, 1 for
+// down and 0 for neither or both.
+func (k *heldKeys) directionY() float64 {
+	switch {
+	case k.up && !k.down:
+		return -1
+	case k.down && !k.up:
+		return 1
+	default:
+		return 0
+	}
+}

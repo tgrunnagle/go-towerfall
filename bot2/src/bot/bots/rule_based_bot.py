@@ -178,6 +178,7 @@ class RuleBasedBot(BaseBot):
             velocity_x=enemy.dx,
             velocity_y=enemy.dy,
             airborne=enemy.jump_count > 0 or abs(enemy.dy) > GROUNDED_MAX_SPEED,
+            dashing=enemy.dashing,
         )
 
     # ------------------------------------------------------------------

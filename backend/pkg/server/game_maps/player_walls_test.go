@@ -46,15 +46,20 @@ func TestPlayer_RandomPlayOnEveryMap_NeverEntersWalls(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				dashes := 0
 				for seed := range int64(20) {
-					playRandomly(t, gameMap, seed, tick)
+					dashes += playRandomly(t, gameMap, seed, tick)
+				}
+				if dashes < 200 {
+					t.Errorf("dashing after %d keys, want at least 200 for the play to cover dashes", dashes)
 				}
 			})
 		}
 	}
 }
 
-func playRandomly(t *testing.T, gameMap *BaseMap, seed int64, tick time.Duration) {
+// playRandomly returns the number of keys after which the player was dashing.
+func playRandomly(t *testing.T, gameMap *BaseMap, seed int64, tick time.Duration) int {
 	t.Helper()
 	const ticks = 3000
 	rng := rand.New(rand.NewSource(seed)) //nolint:gosec // G404: seeded test input, not security-sensitive
@@ -66,6 +71,7 @@ func playRandomly(t *testing.T, gameMap *BaseMap, seed int64, tick time.Duration
 	blocks := gameMap.GetOrderedObjects()
 	objects := append(append([]game_objects.GameObject{}, blocks...), player)
 
+	dashes := 0
 	check := func(step int, after string) {
 		t.Helper()
 		x, _ := player.GetStateValue(constants.StateX)
@@ -78,18 +84,28 @@ func playRandomly(t *testing.T, gameMap *BaseMap, seed int64, tick time.Duration
 	for step := range ticks {
 		keyAt := time.Duration(rng.Int63n(int64(tick)))
 		clock.Advance(keyAt)
+		if rng.Float64() < 0.02 {
+			player.Handle(game_objects.NewGameEvent("r", game_objects.EventPlayerDirection, map[string]interface{}{
+				"playerId":  "p",
+				"direction": rng.Float64() * 2 * math.Pi,
+			}, 1, nil), objects)
+		}
 		if rng.Float64() < 0.1 {
 			player.Handle(game_objects.NewGameEvent("r", game_objects.EventPlayerKeyInput, map[string]interface{}{
 				"playerId": "p",
-				"key":      []string{"W", "W", "A", "D", "S"}[rng.Intn(5)],
+				"key":      []string{"W", "W", "A", "D", "S", "SPACE", "SPACE"}[rng.Intn(7)],
 				"isDown":   rng.Float64() < 0.8,
 			}, 1, nil), objects)
 			check(step, "a key")
+			if player.GetState()[constants.StateDashing].(bool) {
+				dashes++
+			}
 		}
 		clock.Advance(tick - keyAt)
 		player.Handle(game_objects.NewGameEvent("r", game_objects.EventGameTick, nil, 1, nil), objects)
 		check(step, "a tick")
 	}
+	return dashes
 }
 
 // A key pressed while the player is past the wrap line above a roof, where a floor

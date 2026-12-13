@@ -54,6 +54,8 @@ const (
 	StateJumpCount         = "jc"   // jumping count (int)
 	StateArrowCount        = "ac"   // arrow count (int)
 	StateArrowOwner        = "own"  // arrow owner player ID (string)
+	StateDashing           = "dsh"  // dashing state (boolean), worked out when the state is read
+	StateDashCooldownUntil = "dcd"  // sim time in ms, same unit as shcd, at which the current or last dash cooldown ends (float64)
 	StateShotCooldownUntil = "shcd" // sim time in ms, same unit as shts, at which the current or last shot cooldown ends (float64)
 )
 
@@ -63,8 +65,11 @@ const (
 	PlayerSpeedXMetersPerSec    = 15.0
 	PlayerJumpSpeedMetersPerSec = 26.5
 	PlayerGravityMetersPerSec2  = 35.0
+	PlayerDashSpeedMetersPerSec = 30.0
+	PlayerDashDurationSec       = 0.15
+	PlayerDashCooldownSec       = 0.5 // from the start of the dash
 	PlayerStartingHealth        = 100
-	PlayerMaxJumps              = 2
+	PlayerMaxJumps              = 2 // air moves, a jump or a dash each, before the player must touch ground
 	PlayerRespawnTimeSec        = 5.0
 	PlayerMassKg                = 50.0
 	PlayerStartingArrows        = 4

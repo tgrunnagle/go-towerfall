@@ -39,8 +39,14 @@ type playerMotion struct {
 	// startX and startY are the position the motion began at
 	startX, startY float64
 	onGround       bool
-	jumpCount      int
-	solids         []*geo.Polygon
+	// jumpCount is the air moves, jumps and dashes, made since the player last touched ground
+	jumpCount int
+	// dashing says that the player dashes until dashEnd
+	dashing bool
+	dashEnd time.Time
+	// walkDx is the horizontal velocity the held keys ask for
+	walkDx float64
+	solids []*geo.Polygon
 	// hits holds the contact points that stopped the player on an axis
 	hits []*geo.Point
 }
@@ -167,33 +173,94 @@ func overlapsAny(x, y float64, solids []*geo.Polygon) bool {
 	return false
 }
 
-// moveTo moves the player to now, stopping at the solid objects among roomObjects.
-// It reads the player's state but does not change it.
-func (p *PlayerGameObject) moveTo(now time.Time, roomObjects []GameObject) (*playerMotion, error) {
-	targetX, targetY, dx, dy, err := GetExtrapolatedPosition(p, now)
-	if err != nil {
-		return nil, err
-	}
-	// GetExtrapolatedPosition has checked that x and y exist
-	startX, _ := p.GetStateValue(constants.StateX)
-	startY, _ := p.GetStateValue(constants.StateY)
-	jumpCount, _ := p.GetStateValue(constants.StateJumpCount)
-	solids := solidPolygons(roomObjects)
-	m := &playerMotion{
-		x: startX.(float64), y: startY.(float64), dx: dx, dy: dy,
-		startX: startX.(float64), startY: startY.(float64),
-		jumpCount: jumpCount.(int),
-		solids:    solids,
-	}
+// committed reports whether the player has used its last air move.
+func (m *playerMotion) committed() bool {
+	return m.jumpCount >= constants.PlayerMaxJumps
+}
 
-	moveX, moveY := targetX-m.x, targetY-m.y
-	steps := max(1, int(math.Ceil(math.Hypot(moveX, moveY)/maxMoveStepPx)))
+// stopped reports whether the player has no velocity on either axis.
+func (m *playerMotion) stopped() bool {
+	return m.dx == 0 && m.dy == 0
+}
+
+// moveTo moves the player to now, stopping at the solid objects among roomObjects. A
+// dash that ends on the way splits the move at its end time. It reads the player's state
+// but does not change it.
+func (p *PlayerGameObject) moveTo(now time.Time, roomObjects []GameObject) *playerMotion {
+	number := func(key string) float64 {
+		value, _ := p.GetStateValue(key)
+		return value.(float64)
+	}
+	jumpCount, _ := p.GetStateValue(constants.StateJumpCount)
+	lastUpdate, _ := p.GetStateValue(constants.StateLastLocUpdateTime)
+	m := &playerMotion{
+		x: number(constants.StateX), y: number(constants.StateY),
+		dx: number(constants.StateDx), dy: number(constants.StateDy),
+		jumpCount: jumpCount.(int),
+		dashing:   p.dashing,
+		dashEnd:   p.dashEnd,
+		walkDx:    p.walkVelocity(),
+		solids:    solidPolygons(roomObjects),
+	}
+	m.startX, m.startY = m.x, m.y
+
+	from := lastUpdate.(time.Time)
+	if m.dashing {
+		from = m.dashTo(from, now)
+		if m.dashing || !from.Before(now) {
+			return m
+		}
+	}
+	m.fall(now.Sub(from).Seconds())
+	return m
+}
+
+// dashTo moves a dashing player from one time towards now, until the dash ends. It
+// returns the time reached, which is now if the dash goes on. A dash that surfaces have
+// stopped on every axis it moves along ends at once.
+func (m *playerMotion) dashTo(from, now time.Time) time.Time {
+	to := now
+	if m.dashEnd.Before(now) {
+		to = m.dashEnd
+	}
+	duration := to.Sub(from)
+	used := m.travel(m.dx*duration.Seconds(), m.dy*duration.Seconds())
+	if m.onGround {
+		m.jumpCount = 0
+	}
+	if m.stopped() {
+		to = from.Add(time.Duration(used * float64(duration)))
+		m.endDash()
+	} else if !now.Before(m.dashEnd) {
+		m.endDash()
+	}
+	return to
+}
+
+// fall moves a player that is not dashing for elapsedSec: by the velocity it had, which
+// gravity then changes.
+func (m *playerMotion) fall(elapsedSec float64) {
+	const gravity = constants.PlayerGravityMetersPerSec2 * constants.PxPerMeter
+	moveX, moveY := m.dx*elapsedSec, m.dy*elapsedSec
+	m.dx = capVelocity(m.dx)
+	m.dy = capVelocity(m.dy + gravity*elapsedSec)
+	m.travel(moveX, moveY)
+}
+
+// travel moves the player by (moveX, moveY) in short steps, stopping at the solids. It
+// returns the part of the move, from 0 to 1, after which the player was stopped on both
+// axes, or 1 if it was not.
+func (m *playerMotion) travel(moveX, moveY float64) float64 {
+	steps := 1
+	if len(m.solids) > 0 {
+		steps = max(1, int(math.Ceil(math.Hypot(moveX, moveY)/maxMoveStepPx)))
+	}
 	stepX, stepY := moveX/float64(steps), moveY/float64(steps)
-	for range steps {
+	for step := range steps {
 		prevX, prevY := m.x, m.y
 		m.x += stepX
 		m.y += stepY
-		if !m.pushOut(solids) && !overlapsAny(prevX, prevY, solids) {
+		if !m.pushOut(m.solids) && !overlapsAny(prevX, prevY, m.solids) {
 			// Nowhere to go: stay at the last free position
 			m.x, m.y = prevX, prevY
 			break
@@ -206,10 +273,10 @@ func (p *PlayerGameObject) moveTo(now time.Time, roomObjects []GameObject) (*pla
 			stepY = 0
 		}
 		if stepX == 0 && stepY == 0 {
-			break
+			return float64(step+1) / float64(steps)
 		}
 	}
-	return m, nil
+	return 1
 }
 
 // wrap applies the room wrap to the player. A wrap that would land inside a solid
@@ -242,11 +309,14 @@ func (p *PlayerGameObject) wrap(m *playerMotion) {
 }
 
 // settle finishes a move: it wraps the player and, if it touched the ground, gives it
-// its jumps back.
+// its air moves back. A dash that a blocked wrap stopped ends here.
 func (p *PlayerGameObject) settle(m *playerMotion) {
 	p.wrap(m)
 	if m.onGround {
 		m.jumpCount = 0
+	}
+	if m.dashing && m.stopped() {
+		m.endDash()
 	}
 }
 
@@ -261,5 +331,6 @@ func (p *PlayerGameObject) storeMotion(m *playerMotion, now time.Time) {
 		constants.StateJumpCount:         m.jumpCount,
 		constants.StateLastLocUpdateTime: now,
 	})
+	p.dashing, p.dashEnd = m.dashing, m.dashEnd
 	p.onGround = m.onGround && m.dy == 0
 }
