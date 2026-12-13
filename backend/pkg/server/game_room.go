@@ -300,13 +300,13 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 
 // AddPlayer adds a connected player to the game room
 func (r *GameRoom) AddPlayer(playerID string, player *ConnectedPlayer) bool {
+	r.LockObject.Lock()
+	defer r.LockObject.Unlock()
+
 	// Check if player already exists
 	if _, exists := r.Players[playerID]; exists {
 		return false
 	}
-
-	r.LockObject.Lock()
-	defer r.LockObject.Unlock()
 
 	// Add player to the room
 	r.Players[playerID] = player
@@ -335,6 +335,9 @@ func (r *GameRoom) AddPlayer(playerID string, player *ConnectedPlayer) bool {
 }
 
 func (r *GameRoom) GetPlayer(playerID string) (*ConnectedPlayer, bool) {
+	r.LockObject.Lock()
+	defer r.LockObject.Unlock()
+
 	player, exists := r.Players[playerID]
 	return player, exists
 }

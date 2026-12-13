@@ -1,11 +1,34 @@
-"""Unit tests for rule-based bot movement behaviors."""
+"""Unit tests for rule-based bot movement behaviors.
 
+AC numbers refer to issue #168.
+"""
+
+from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
 
-from bot.bots import BaseBot, RuleBasedBot, RuleBasedBotConfig, RuleBasedBotRunner
+from bot.bots import (
+    LIVE_RULE_BASED_CONFIG,
+    BaseBot,
+    RuleBasedBot,
+    RuleBasedBotConfig,
+    RuleBasedBotRunner,
+)
 from bot.models import GAME_CONSTANTS, GameState, GameUpdate, PlayerState
+from tests.unit.bot_states import START_SEC, bot_state, charging
+
+
+def _nearest_enemy(bot: RuleBasedBot) -> PlayerState | None:
+    own = bot.get_own_player()
+    assert bot.current_state is not None and own is not None
+    return bot._find_nearest_enemy(bot.current_state, own)
+
+
+def keys(bot: RuleBasedBot, state: GameState, now_sec: float = START_SEC) -> list[Any]:
+    """The key events of one decision."""
+    bot.update_state(state)
+    return [event for event in bot.decide(now_sec) if len(event) == 2]
 
 
 class TestBaseBot:
@@ -183,7 +206,7 @@ class TestRuleBasedBotFindNearestEnemy:
         bot = RuleBasedBot("player-1")
         bot.update_state(game_state)
 
-        nearest = bot._find_nearest_enemy()
+        nearest = _nearest_enemy(bot)
         assert nearest is not None
         assert nearest.id == "player-2"
         assert nearest.name == "NearEnemy"
@@ -253,7 +276,7 @@ class TestRuleBasedBotFindNearestEnemy:
 
         # DiagonalClose is at distance sqrt(50^2 + 50^2) ≈ 70.7
         # HorizontalFar is at distance 100
-        nearest = bot._find_nearest_enemy()
+        nearest = _nearest_enemy(bot)
         assert nearest is not None
         assert nearest.id == "player-2"
 
@@ -288,778 +311,222 @@ class TestRuleBasedBotFindNearestEnemy:
         bot = RuleBasedBot("player-1")
         bot.update_state(state)
 
-        assert bot._find_nearest_enemy() is None
+        assert _nearest_enemy(bot) is None
 
 
 class TestRuleBasedBotHorizontalMovement:
-    """Tests for RuleBasedBot horizontal movement decisions."""
+    """The bot walks the shorter way, pressing only when it has to."""
 
-    def test_moves_right_toward_enemy_on_right(self) -> None:
-        """Bot should move right toward enemy on right."""
-        update = GameUpdate.model_validate(
-            {
-                "fullUpdate": True,
-                "objectStates": {
-                    "player-1": {
-                        "id": "player-1",
-                        "objectType": "player",
-                        "name": "Bot",
-                        "x": 100.0,
-                        "y": 200.0,
-                        "dx": 0.0,
-                        "dy": 0.0,
-                        "dir": 0.0,
-                        "rad": 20.0,
-                        "h": 100,
-                        "dead": False,
-                        "sht": False,
-                        "jc": 0,
-                        "ac": 4,
-                    },
-                    "player-2": {
-                        "id": "player-2",
-                        "objectType": "player",
-                        "name": "Enemy",
-                        "x": 300.0,
-                        "y": 200.0,
-                        "dx": 0.0,
-                        "dy": 0.0,
-                        "dir": 0.0,
-                        "rad": 20.0,
-                        "h": 100,
-                        "dead": False,
-                        "sht": False,
-                        "jc": 0,
-                        "ac": 4,
-                    },
-                },
-                "events": [],
-            }
+    @pytest.mark.parametrize(("enemy_x", "key"), [(700.0, "d"), (100.0, "a")])
+    def test_moves_toward_enemy(self, enemy_x: float, key: str) -> None:
+        state = bot_state(bot={"x": 400.0}, enemy={"x": enemy_x})
+        assert keys(RuleBasedBot("bot"), state) == [(key, True)]
+
+    def test_takes_shorter_way_around(self) -> None:
+        """AC2.1: the way past the edge counts, and the edge itself is no reason to turn."""
+        state = bot_state(bot={"x": 100.0}, enemy={"x": 700.0})
+        assert keys(RuleBasedBot("bot"), state) == [("a", True)]
+        # Already walking left, it keeps going past the edge.
+        for x in (10.0, -30.0):
+            state = bot_state(bot={"x": x, "dx": -300.0}, enemy={"x": 500.0})
+            assert keys(RuleBasedBot("bot"), state) == []
+
+    @pytest.mark.parametrize(
+        ("dx", "expected"),
+        [(0.0, [("d", True)]), (-300.0, [("d", True)]), (300.0, [])],
+    )
+    def test_presses_again_only_when_stopped(
+        self, dx: float, expected: list[Any]
+    ) -> None:
+        """AC2.2: the observed velocity decides, not the key sent before."""
+        bot = RuleBasedBot("bot")
+        state = bot_state(bot={"x": 100.0, "dx": dx}, enemy={"x": 500.0})
+        assert keys(bot, state) == expected
+
+    def test_presses_again_at_a_wall(self) -> None:
+        """A wall zeroes the velocity, on every decision until the bot is past it."""
+        bot = RuleBasedBot("bot")
+        for _ in range(3):
+            state = bot_state(bot={"x": 100.0}, enemy={"x": 500.0})
+            assert ("d", True) in keys(bot, state)
+
+    def test_stops_at_the_standoff(self) -> None:
+        bot = RuleBasedBot("bot")
+        near = {"x": 440.0}
+        assert keys(bot, bot_state(bot={"dx": 300.0}, enemy=near)) == [("d", False)]
+        assert keys(bot, bot_state(enemy=near)) == []
+
+    def test_fetches_arrow_when_empty(self) -> None:
+        """AC2.4: without arrows, the nearest one matters more than the enemy."""
+        empty = {"x": 400.0, "arrow_count": 0}
+        enemy = {"x": 700.0}
+        state = bot_state(bot=empty, enemy=enemy, arrows=({"x": 100.0},))
+        assert keys(RuleBasedBot("bot"), state) == [("a", True)]
+        # With an arrow left it goes for the enemy.
+        state = bot_state(bot={"x": 400.0}, enemy=enemy, arrows=({"x": 100.0},))
+        assert keys(RuleBasedBot("bot"), state) == [("d", True)]
+
+    def test_fetches_arrow_across_the_edge(self) -> None:
+        state = bot_state(bot={"x": 50.0, "arrow_count": 0}, arrows=({"x": 750.0},))
+        assert keys(RuleBasedBot("bot"), state) == [("a", True)]
+
+    @pytest.mark.parametrize(
+        ("bot_x", "arrows"),
+        [
+            pytest.param(
+                400.0, ({"x": 450.0, "ag": False}, {"x": 250.0}), id="one in flight"
+            ),
+            # 280 px wrapped against 400 px.
+            pytest.param(100.0, ({"x": 500.0}, {"x": 700.0}), id="across the edge"),
+            pytest.param(400.0, ({"x": 600.0}, {"x": 300.0}), id="nearest"),
+        ],
+    )
+    def test_fetches_nearest_grounded_arrow(
+        self, bot_x: float, arrows: tuple[dict[str, Any], ...]
+    ) -> None:
+        """Each time, the arrow to fetch is to the left."""
+        for order in (arrows, arrows[::-1]):
+            state = bot_state(bot={"x": bot_x, "arrow_count": 0}, arrows=order)
+            assert keys(RuleBasedBot("bot"), state) == [("a", True)]
+
+    def test_goes_for_the_enemy_nearest_across_the_edge(self) -> None:
+        """280 px wrapped against 400 px."""
+        state = bot_state(
+            bot={"x": 100.0}, enemy={"x": 500.0}, more_enemies=({"x": 700.0},)
         )
-        state = GameState.from_update(update)
+        assert keys(RuleBasedBot("bot"), state) == [("a", True)]
 
-        bot = RuleBasedBot("player-1")
-        bot.update_state(state)
+    def test_approaches_inside_the_standoff_without_a_clear_shot(self) -> None:
+        wall = tuple((280.0, 40.0 * row) for row in range(15))
+        assert keys(RuleBasedBot("bot"), bot_state(blocks=wall)) == [("d", True)]
+        assert keys(RuleBasedBot("bot"), bot_state()) == []
 
-        direction = bot._decide_horizontal_movement(300.0)
-        assert direction == "d"
+    @pytest.mark.parametrize(
+        ("x", "expected"), [(100.0, [("d", True)]), (390.0, []), (700.0, [("a", True)])]
+    )
+    def test_moves_to_center_without_enemies(
+        self, x: float, expected: list[Any]
+    ) -> None:
+        state = bot_state(bot={"x": x}, with_enemy=False)
+        assert keys(RuleBasedBot("bot"), state) == expected
 
-    def test_moves_left_toward_enemy_on_left(self) -> None:
-        """Bot should move left toward enemy on left."""
-        update = GameUpdate.model_validate(
-            {
-                "fullUpdate": True,
-                "objectStates": {
-                    "player-1": {
-                        "id": "player-1",
-                        "objectType": "player",
-                        "name": "Bot",
-                        "x": 400.0,
-                        "y": 200.0,
-                        "dx": 0.0,
-                        "dy": 0.0,
-                        "dir": 0.0,
-                        "rad": 20.0,
-                        "h": 100,
-                        "dead": False,
-                        "sht": False,
-                        "jc": 0,
-                        "ac": 4,
-                    },
-                    "player-2": {
-                        "id": "player-2",
-                        "objectType": "player",
-                        "name": "Enemy",
-                        "x": 100.0,
-                        "y": 200.0,
-                        "dx": 0.0,
-                        "dy": 0.0,
-                        "dir": 0.0,
-                        "rad": 20.0,
-                        "h": 100,
-                        "dead": False,
-                        "sht": False,
-                        "jc": 0,
-                        "ac": 4,
-                    },
-                },
-                "events": [],
-            }
-        )
-        state = GameState.from_update(update)
-
-        bot = RuleBasedBot("player-1")
-        bot.update_state(state)
-
-        direction = bot._decide_horizontal_movement(100.0)
-        assert direction == "a"
-
-    def test_stops_in_dead_zone(self) -> None:
-        """Bot should stop when within dead zone of target."""
-        update = GameUpdate.model_validate(
-            {
-                "fullUpdate": True,
-                "objectStates": {
-                    "player-1": {
-                        "id": "player-1",
-                        "objectType": "player",
-                        "name": "Bot",
-                        "x": 200.0,
-                        "y": 200.0,
-                        "dx": 0.0,
-                        "dy": 0.0,
-                        "dir": 0.0,
-                        "rad": 20.0,
-                        "h": 100,
-                        "dead": False,
-                        "sht": False,
-                        "jc": 0,
-                        "ac": 4,
-                    },
-                },
-                "events": [],
-            }
-        )
-        state = GameState.from_update(update)
-
-        bot = RuleBasedBot("player-1")
-        bot.update_state(state)
-
-        # Target is 15 pixels away, within default dead zone of 20
-        direction = bot._decide_horizontal_movement(215.0)
-        assert direction is None
-
-
-class TestRuleBasedBotEdgeAvoidance:
-    """Tests for RuleBasedBot edge avoidance behavior."""
-
-    def test_avoids_left_edge(self) -> None:
-        """Bot should not move left when near left edge."""
-        update = GameUpdate.model_validate(
-            {
-                "fullUpdate": True,
-                "objectStates": {
-                    "player-1": {
-                        "id": "player-1",
-                        "objectType": "player",
-                        "name": "Bot",
-                        "x": 30.0,  # Within edge margin (default 50)
-                        "y": 200.0,
-                        "dx": 0.0,
-                        "dy": 0.0,
-                        "dir": 0.0,
-                        "rad": 20.0,
-                        "h": 100,
-                        "dead": False,
-                        "sht": False,
-                        "jc": 0,
-                        "ac": 4,
-                    },
-                },
-                "events": [],
-            }
-        )
-        state = GameState.from_update(update)
-
-        bot = RuleBasedBot("player-1")
-        bot.update_state(state)
-
-        # Trying to move left should be overridden to move right
-        adjusted = bot._apply_edge_avoidance("a")
-        assert adjusted == "d"
-
-    def test_avoids_right_edge(self) -> None:
-        """Bot should not move right when near right edge."""
-        update = GameUpdate.model_validate(
-            {
-                "fullUpdate": True,
-                "objectStates": {
-                    "player-1": {
-                        "id": "player-1",
-                        "objectType": "player",
-                        "name": "Bot",
-                        "x": 770.0,  # Within edge margin of 800 (default 50)
-                        "y": 200.0,
-                        "dx": 0.0,
-                        "dy": 0.0,
-                        "dir": 0.0,
-                        "rad": 20.0,
-                        "h": 100,
-                        "dead": False,
-                        "sht": False,
-                        "jc": 0,
-                        "ac": 4,
-                    },
-                },
-                "events": [],
-            }
-        )
-        state = GameState.from_update(update)
-
-        bot = RuleBasedBot("player-1")
-        bot.update_state(state)
-
-        # Trying to move right should be overridden to move left
-        adjusted = bot._apply_edge_avoidance("d")
-        assert adjusted == "a"
-
-    def test_allows_movement_away_from_edge(self) -> None:
-        """Bot should allow moving away from edge."""
-        update = GameUpdate.model_validate(
-            {
-                "fullUpdate": True,
-                "objectStates": {
-                    "player-1": {
-                        "id": "player-1",
-                        "objectType": "player",
-                        "name": "Bot",
-                        "x": 30.0,  # Near left edge
-                        "y": 200.0,
-                        "dx": 0.0,
-                        "dy": 0.0,
-                        "dir": 0.0,
-                        "rad": 20.0,
-                        "h": 100,
-                        "dead": False,
-                        "sht": False,
-                        "jc": 0,
-                        "ac": 4,
-                    },
-                },
-                "events": [],
-            }
-        )
-        state = GameState.from_update(update)
-
-        bot = RuleBasedBot("player-1")
-        bot.update_state(state)
-
-        # Moving right away from left edge is allowed
-        adjusted = bot._apply_edge_avoidance("d")
-        assert adjusted == "d"
-
-    def test_no_edge_avoidance_in_center(self) -> None:
-        """Bot should not apply edge avoidance when in center."""
-        update = GameUpdate.model_validate(
-            {
-                "fullUpdate": True,
-                "objectStates": {
-                    "player-1": {
-                        "id": "player-1",
-                        "objectType": "player",
-                        "name": "Bot",
-                        "x": 400.0,  # Center of 800 pixel map
-                        "y": 200.0,
-                        "dx": 0.0,
-                        "dy": 0.0,
-                        "dir": 0.0,
-                        "rad": 20.0,
-                        "h": 100,
-                        "dead": False,
-                        "sht": False,
-                        "jc": 0,
-                        "ac": 4,
-                    },
-                },
-                "events": [],
-            }
-        )
-        state = GameState.from_update(update)
-
-        bot = RuleBasedBot("player-1")
-        bot.update_state(state)
-
-        # Both directions allowed in center
-        assert bot._apply_edge_avoidance("a") == "a"
-        assert bot._apply_edge_avoidance("d") == "d"
+    def test_center_comes_from_the_canvas_size(self) -> None:
+        state = bot_state(bot={"x": 390.0}, with_enemy=False)
+        state.canvas_size_x = 1600
+        assert keys(RuleBasedBot("bot"), state) == [("d", True)]
 
 
 class TestRuleBasedBotJumping:
-    """Tests for RuleBasedBot jumping behavior."""
+    """The server jumps on every key-down it gets while a jump is left."""
 
-    def test_jumps_when_enemy_above(self) -> None:
-        """Bot should jump when enemy is above."""
-        update = GameUpdate.model_validate(
-            {
-                "fullUpdate": True,
-                "objectStates": {
-                    "player-1": {
-                        "id": "player-1",
-                        "objectType": "player",
-                        "name": "Bot",
-                        "x": 200.0,
-                        "y": 400.0,  # Bot is lower (higher y)
-                        "dx": 0.0,
-                        "dy": 0.0,
-                        "dir": 0.0,
-                        "rad": 20.0,
-                        "h": 100,
-                        "dead": False,
-                        "sht": False,
-                        "jc": 0,  # Has jumps available
-                        "ac": 4,
-                    },
-                },
-                "events": [],
-            }
+    def test_jumps_twice_in_one_flight(self) -> None:
+        """AC2.3: the second jump waits until the first stops rising."""
+        bot = RuleBasedBot("bot")
+        flight = [(0, 0.0)]  # on the ground
+        flight += [(1, -368.0 + 32 * i) for i in range(12)]  # up to the top
+        flight += [(1, 16.0)]  # falling, one jump left
+        flight += [(2, -368.0 + 32 * i) for i in range(12)]
+        flight += [(2, 16.0 + 32 * i) for i in range(12)]  # falling, none left
+        presses = []
+        for jump_count, dy in flight:
+            own = {"y": 500.0, "jump_count": jump_count, "dy": dy}
+            sent = [e for e in keys(bot, bot_state(bot=own, enemy={"y": 300.0}))]
+            assert all(key == "w" for key, _ in sent)
+            presses += [(jump_count, down) for _, down in sent]
+        # The press shows as a higher jump count in the next state.
+        assert presses == [(0, True), (1, False), (1, True), (2, False)]
+
+    def test_no_jump_for_an_enemy_slightly_above(self) -> None:
+        state = bot_state(bot={"y": 350.0}, enemy={"y": 300.0})
+        assert keys(RuleBasedBot("bot"), state) == []
+
+    @pytest.mark.parametrize("dy", [-25.0, -45.0, -100.0])
+    def test_jumps_for_an_arrow_out_of_reach(self, dy: float) -> None:
+        """An arrow stuck in a wall stays there, so an empty bot has to jump.
+
+        The bot does not walk closer than 20 px to the side, where even 25 px
+        above is 32 px away, and touching an arrow takes 30 px.
+        """
+        state = bot_state(
+            bot={"arrow_count": 0}, arrows=({"x": 220.0, "y": 300.0 + dy},)
         )
-        state = GameState.from_update(update)
+        assert keys(RuleBasedBot("bot"), state) == [("w", True)]
 
-        bot = RuleBasedBot("player-1")
-        bot.update_state(state)
+    def test_no_jump_for_an_arrow_on_the_ground(self) -> None:
+        state = bot_state(bot={"arrow_count": 0}, arrows=({"x": 205.0, "y": 315.0},))
+        assert keys(RuleBasedBot("bot"), state) == []
 
-        # Create target that is above (lower y value)
-        target = PlayerState.model_validate(
-            {
-                "id": "target",
-                "objectType": "player",
-                "name": "Target",
-                "x": 200.0,
-                "y": 300.0,  # Target is higher (lower y)
-                "dx": 0.0,
-                "dy": 0.0,
-                "dir": 0.0,
-                "rad": 20.0,
-                "h": 100,
-                "dead": False,
-                "sht": False,
-                "jc": 0,
-                "ac": 4,
-            }
-        )
+    def test_jumps_when_blocked(self) -> None:
+        """Standing still after a decision to walk means a wall."""
+        bot = RuleBasedBot("bot")
+        state = bot_state(bot={"x": 100.0}, enemy={"x": 500.0})
+        assert keys(bot, state) == [("d", True)]
+        assert keys(bot, state) == [("d", True), ("w", True)]
+        assert keys(bot, state) == [("d", True), ("w", False)]
 
-        assert bot._should_jump(target) is True
-
-    def test_no_jump_when_no_jumps_available(self) -> None:
-        """Bot should not jump when max jumps used."""
-        update = GameUpdate.model_validate(
-            {
-                "fullUpdate": True,
-                "objectStates": {
-                    "player-1": {
-                        "id": "player-1",
-                        "objectType": "player",
-                        "name": "Bot",
-                        "x": 200.0,
-                        "y": 400.0,
-                        "dx": 0.0,
-                        "dy": 0.0,
-                        "dir": 0.0,
-                        "rad": 20.0,
-                        "h": 100,
-                        "dead": False,
-                        "sht": False,
-                        "jc": 2,  # Max jumps used
-                        "ac": 4,
-                    },
-                },
-                "events": [],
-            }
-        )
-        state = GameState.from_update(update)
-
-        bot = RuleBasedBot("player-1")
-        bot.update_state(state)
-
-        target = PlayerState.model_validate(
-            {
-                "id": "target",
-                "objectType": "player",
-                "name": "Target",
-                "x": 200.0,
-                "y": 300.0,  # Target is above
-                "dx": 0.0,
-                "dy": 0.0,
-                "dir": 0.0,
-                "rad": 20.0,
-                "h": 100,
-                "dead": False,
-                "sht": False,
-                "jc": 0,
-                "ac": 4,
-            }
-        )
-
-        assert bot._should_jump(target) is False
-
-    def test_jumps_when_stuck(self) -> None:
-        """Bot should jump when stuck (low velocity, far from target)."""
-        update = GameUpdate.model_validate(
-            {
-                "fullUpdate": True,
-                "objectStates": {
-                    "player-1": {
-                        "id": "player-1",
-                        "objectType": "player",
-                        "name": "Bot",
-                        "x": 200.0,
-                        "y": 400.0,
-                        "dx": 0.1,  # Very low velocity
-                        "dy": 0.0,
-                        "dir": 0.0,
-                        "rad": 20.0,
-                        "h": 100,
-                        "dead": False,
-                        "sht": False,
-                        "jc": 0,
-                        "ac": 4,
-                    },
-                },
-                "events": [],
-            }
-        )
-        state = GameState.from_update(update)
-
-        bot = RuleBasedBot("player-1")
-        bot.update_state(state)
-
-        target = PlayerState.model_validate(
-            {
-                "id": "target",
-                "objectType": "player",
-                "name": "Target",
-                "x": 400.0,  # Far away (200 pixels)
-                "y": 400.0,
-                "dx": 0.0,
-                "dy": 0.0,
-                "dir": 0.0,
-                "rad": 20.0,
-                "h": 100,
-                "dead": False,
-                "sht": False,
-                "jc": 0,
-                "ac": 4,
-            }
-        )
-
-        assert bot._should_jump(target) is True
-
-    def test_no_jump_when_moving(self) -> None:
-        """Bot should not jump when moving normally."""
-        update = GameUpdate.model_validate(
-            {
-                "fullUpdate": True,
-                "objectStates": {
-                    "player-1": {
-                        "id": "player-1",
-                        "objectType": "player",
-                        "name": "Bot",
-                        "x": 200.0,
-                        "y": 400.0,
-                        "dx": 10.0,  # Moving at decent speed
-                        "dy": 0.0,
-                        "dir": 0.0,
-                        "rad": 20.0,
-                        "h": 100,
-                        "dead": False,
-                        "sht": False,
-                        "jc": 0,
-                        "ac": 4,
-                    },
-                },
-                "events": [],
-            }
-        )
-        state = GameState.from_update(update)
-
-        bot = RuleBasedBot("player-1")
-        bot.update_state(state)
-
-        target = PlayerState.model_validate(
-            {
-                "id": "target",
-                "objectType": "player",
-                "name": "Target",
-                "x": 400.0,
-                "y": 400.0,  # Same height
-                "dx": 0.0,
-                "dy": 0.0,
-                "dir": 0.0,
-                "rad": 20.0,
-                "h": 100,
-                "dead": False,
-                "sht": False,
-                "jc": 0,
-                "ac": 4,
-            }
-        )
-
-        assert bot._should_jump(target) is False
+    def test_no_jump_while_walking(self) -> None:
+        bot = RuleBasedBot("bot")
+        for _ in range(3):
+            state = bot_state(bot={"x": 100.0, "dx": 300.0}, enemy={"x": 500.0})
+            assert keys(bot, state) == []
 
 
 class TestRuleBasedBotDecideActions:
-    """Tests for RuleBasedBot.decide_actions main decision loop."""
+    """The whole decision: movement and shooting together."""
 
-    @pytest.mark.asyncio
-    async def test_releases_keys_when_dead(self) -> None:
-        """Bot should release all keys when dead."""
-        update = GameUpdate.model_validate(
-            {
-                "fullUpdate": True,
-                "objectStates": {
-                    "player-1": {
-                        "id": "player-1",
-                        "objectType": "player",
-                        "name": "Bot",
-                        "x": 200.0,
-                        "y": 400.0,
-                        "dx": 0.0,
-                        "dy": 0.0,
-                        "dir": 0.0,
-                        "rad": 20.0,
-                        "h": 0,
-                        "dead": True,  # Dead
-                        "sht": False,
-                        "jc": 0,
-                        "ac": 4,
-                    },
-                },
-                "events": [],
-            }
+    def test_resumes_after_respawn(self) -> None:
+        """AC2.5: nothing is sent while dead, and nothing is remembered from before."""
+        bot = RuleBasedBot("bot")
+        far = {"x": 500.0, "y": 200.0}
+        alive = bot_state(bot={"x": 100.0}, enemy=far)
+        bot.update_state(alive)
+        first = bot.decide(START_SEC)
+        assert [event[:2] for event in first] == [
+            ("d", True),
+            ("w", True),
+            ("mouse_left", True),
+        ]
+        bot.update_state(bot_state(bot={"x": 100.0, "dead": True}, enemy=far))
+        assert bot.decide(START_SEC + 1) == []
+        bot.update_state(alive)
+        assert bot.decide(START_SEC + 6) == first
+
+    def test_no_events_before_spawning(self) -> None:
+        bot = RuleBasedBot("bot")
+        assert bot.decide(START_SEC) == []
+        bot.update_state(GameState())
+        assert bot.decide(START_SEC) == []
+
+    async def test_decide_actions_uses_the_wall_clock(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(
+            "bot.bots.rule_based_bot.time.time", lambda: START_SEC + 2.0
         )
-        state = GameState.from_update(update)
-
-        bot = RuleBasedBot("player-1")
-        bot.update_state(state)
-
-        actions = await bot.decide_actions()
-        # Filter to keyboard actions only (length 2 tuples)
-        actions_dict = {a[0]: a[1] for a in actions if len(a) == 2}
-
-        assert actions_dict["w"] is False
-        assert actions_dict["a"] is False
-        assert actions_dict["d"] is False
-
-    @pytest.mark.asyncio
-    async def test_moves_to_center_when_no_enemies(self) -> None:
-        """Bot should move to center when no enemies exist."""
-        update = GameUpdate.model_validate(
-            {
-                "fullUpdate": True,
-                "objectStates": {
-                    "player-1": {
-                        "id": "player-1",
-                        "objectType": "player",
-                        "name": "Bot",
-                        "x": 100.0,  # Left of center
-                        "y": 400.0,
-                        "dx": 0.0,
-                        "dy": 0.0,
-                        "dir": 0.0,
-                        "rad": 20.0,
-                        "h": 100,
-                        "dead": False,
-                        "sht": False,
-                        "jc": 0,
-                        "ac": 4,
-                    },
-                },
-                "events": [],
-            }
-        )
-        state = GameState.from_update(update)
-
-        bot = RuleBasedBot("player-1")
-        bot.update_state(state)
-
-        actions = await bot.decide_actions()
-        # Filter to keyboard actions only (length 2 tuples)
-        actions_dict = {a[0]: a[1] for a in actions if len(a) == 2}
-
-        # Should move right toward center (400)
-        assert actions_dict["d"] is True
-        assert actions_dict["a"] is False
-
-    @pytest.mark.asyncio
-    async def test_moves_toward_enemy(self) -> None:
-        """Bot should move toward nearest enemy."""
-        update = GameUpdate.model_validate(
-            {
-                "fullUpdate": True,
-                "objectStates": {
-                    "player-1": {
-                        "id": "player-1",
-                        "objectType": "player",
-                        "name": "Bot",
-                        "x": 100.0,
-                        "y": 400.0,
-                        "dx": 0.0,
-                        "dy": 0.0,
-                        "dir": 0.0,
-                        "rad": 20.0,
-                        "h": 100,
-                        "dead": False,
-                        "sht": False,
-                        "jc": 0,
-                        "ac": 4,
-                    },
-                    "player-2": {
-                        "id": "player-2",
-                        "objectType": "player",
-                        "name": "Enemy",
-                        "x": 600.0,  # Enemy on right
-                        "y": 400.0,
-                        "dx": 0.0,
-                        "dy": 0.0,
-                        "dir": 0.0,
-                        "rad": 20.0,
-                        "h": 100,
-                        "dead": False,
-                        "sht": False,
-                        "jc": 0,
-                        "ac": 4,
-                    },
-                },
-                "events": [],
-            }
-        )
-        state = GameState.from_update(update)
-
-        bot = RuleBasedBot("player-1")
-        bot.update_state(state)
-
-        actions = await bot.decide_actions()
-        # Filter to keyboard actions only (length 2 tuples)
-        actions_dict = {a[0]: a[1] for a in actions if len(a) == 2}
-
-        # Should move right toward enemy
-        assert actions_dict["d"] is True
-        assert actions_dict["a"] is False
-
-    @pytest.mark.asyncio
-    async def test_combined_movement_and_jump(self) -> None:
-        """Bot should move and jump when enemy is above and to the side."""
-        update = GameUpdate.model_validate(
-            {
-                "fullUpdate": True,
-                "objectStates": {
-                    "player-1": {
-                        "id": "player-1",
-                        "objectType": "player",
-                        "name": "Bot",
-                        "x": 200.0,
-                        "y": 500.0,  # Bot is lower
-                        "dx": 0.0,
-                        "dy": 0.0,
-                        "dir": 0.0,
-                        "rad": 20.0,
-                        "h": 100,
-                        "dead": False,
-                        "sht": False,
-                        "jc": 0,  # Has jumps
-                        "ac": 4,
-                    },
-                    "player-2": {
-                        "id": "player-2",
-                        "objectType": "player",
-                        "name": "Enemy",
-                        "x": 400.0,  # Enemy on right and above
-                        "y": 300.0,
-                        "dx": 0.0,
-                        "dy": 0.0,
-                        "dir": 0.0,
-                        "rad": 20.0,
-                        "h": 100,
-                        "dead": False,
-                        "sht": False,
-                        "jc": 0,
-                        "ac": 4,
-                    },
-                },
-                "events": [],
-            }
-        )
-        state = GameState.from_update(update)
-
-        bot = RuleBasedBot("player-1")
-        bot.update_state(state)
-
-        actions = await bot.decide_actions()
-        # Filter to keyboard actions only (length 2 tuples)
-        actions_dict = {a[0]: a[1] for a in actions if len(a) == 2}
-
-        # Should move right and jump
-        assert actions_dict["d"] is True
-        assert actions_dict["a"] is False
-        assert actions_dict["w"] is True
+        bot = RuleBasedBot("bot")
+        bot.update_state(bot_state(bot=charging()))
+        assert [e[:2] for e in await bot.decide_actions()] == [("mouse_left", False)]
 
 
 class TestRuleBasedBotConfig:
-    """Tests for RuleBasedBotConfig."""
+    """The reference config, the live config, and what the fields change."""
 
-    def test_default_config_values(self) -> None:
-        """Test default configuration values."""
+    def test_reference_config(self) -> None:
         config = RuleBasedBotConfig()
+        assert config.min_charge_sec == 0.25
+        assert config.aim_error_deg == 0.0
+        assert config.standoff_px == 250.0
 
-        assert config.edge_margin == 50.0
-        assert config.dead_zone == 20.0
-        assert config.vertical_jump_threshold == 40.0
-        assert config.stuck_velocity_threshold == 0.5
-        assert config.stuck_distance_threshold == 50.0
-        assert config.center_x == GAME_CONSTANTS.ROOM_SIZE_PIXELS_X / 2
-        assert config.center_dead_zone == 50.0
-
-    def test_custom_config_values(self) -> None:
-        """Test custom configuration values."""
-        config = RuleBasedBotConfig(
-            edge_margin=100.0,
-            dead_zone=30.0,
-            vertical_jump_threshold=60.0,
+    def test_live_config(self) -> None:
+        assert LIVE_RULE_BASED_CONFIG == RuleBasedBotConfig(
+            min_charge_sec=0.6, aim_error_deg=6.0, standoff_px=250.0
         )
 
-        assert config.edge_margin == 100.0
-        assert config.dead_zone == 30.0
-        assert config.vertical_jump_threshold == 60.0
-
-    @pytest.mark.asyncio
-    async def test_config_affects_behavior(self) -> None:
-        """Test that config actually affects bot behavior."""
-        update = GameUpdate.model_validate(
-            {
-                "fullUpdate": True,
-                "objectStates": {
-                    "player-1": {
-                        "id": "player-1",
-                        "objectType": "player",
-                        "name": "Bot",
-                        "x": 200.0,
-                        "y": 400.0,
-                        "dx": 0.0,
-                        "dy": 0.0,
-                        "dir": 0.0,
-                        "rad": 20.0,
-                        "h": 100,
-                        "dead": False,
-                        "sht": False,
-                        "jc": 0,
-                        "ac": 4,
-                    },
-                },
-                "events": [],
-            }
-        )
-        state = GameState.from_update(update)
-
-        # With small dead zone, bot should move toward center
-        small_dead_zone_config = RuleBasedBotConfig(center_dead_zone=10.0)
-        bot_small = RuleBasedBot("player-1", config=small_dead_zone_config)
-        bot_small.update_state(state)
-
-        actions = await bot_small.decide_actions()
-        # Filter to keyboard actions only (length 2 tuples)
-        actions_dict = {a[0]: a[1] for a in actions if len(a) == 2}
-        assert actions_dict["d"] is True  # Should move right toward center (400)
-
-        # With large dead zone, bot at 200 is close enough to center
-        large_dead_zone_config = RuleBasedBotConfig(center_dead_zone=250.0)
-        bot_large = RuleBasedBot("player-1", config=large_dead_zone_config)
-        bot_large.update_state(state)
-
-        actions = await bot_large.decide_actions()
-        # Filter to keyboard actions only (length 2 tuples)
-        actions_dict = {a[0]: a[1] for a in actions if len(a) == 2}
-        assert actions_dict["d"] is False  # Should not move
-        assert actions_dict["a"] is False
+    def test_standoff_affects_behavior(self) -> None:
+        state = bot_state(enemy={"x": 400.0})
+        near = RuleBasedBot("bot", RuleBasedBotConfig(standoff_px=100.0))
+        assert keys(near, state) == [("d", True)]
+        assert keys(RuleBasedBot("bot"), state) == []
 
 
 class TestRuleBasedBotImports:
@@ -1090,40 +557,6 @@ class TestRuleBasedBotImports:
         assert issubclass(RuleBasedBot, BaseBot)
 
 
-def _two_player_state(distance: float = 200.0) -> GameState:
-    """The bot (player-1) and one enemy in shooting range on the same level."""
-
-    def player(player_id: str, x: float) -> dict[str, object]:
-        return {
-            "id": player_id,
-            "objectType": "player",
-            "name": player_id,
-            "x": x,
-            "y": 300.0,
-            "dx": 0.0,
-            "dy": 0.0,
-            "dir": 0.0,
-            "rad": 20.0,
-            "h": 100,
-            "dead": False,
-            "sht": False,
-            "jc": 0,
-            "ac": 4,
-        }
-
-    update = GameUpdate.model_validate(
-        {
-            "fullUpdate": True,
-            "objectStates": {
-                "player-1": player("player-1", 200.0),
-                "player-2": player("player-2", 200.0 + distance),
-            },
-            "events": [],
-        }
-    )
-    return GameState.from_update(update)
-
-
 class TestRuleBasedBot:
     """The bot times its shots against the time it is given."""
 
@@ -1131,55 +564,87 @@ class TestRuleBasedBot:
     def _clicks(actions: list) -> list[bool]:
         return [a[1] for a in actions if a[0] == "mouse_left"]
 
+    @pytest.mark.parametrize("min_charge_sec", [0.25, 1.0])
     def test_charge_duration_uses_supplied_time(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, monkeypatch: pytest.MonkeyPatch, min_charge_sec: float
     ) -> None:
-        """AC2.2: the shot is released after its charge duration of supplied time.
+        """The shot is released after its minimum charge of supplied time.
 
         The wall clock is frozen far away, so only the supplied (sim) time
         can move the charge forward.
         """
         monkeypatch.setattr("bot.bots.rule_based_bot.time.time", lambda: 5.0e9)
-        config = RuleBasedBotConfig()
-        config.shooting.min_power_ratio = 0.5
-        config.shooting.max_power_ratio = 0.5
-        charge_sec = 0.5 * GAME_CONSTANTS.ARROW_MAX_POWER_TIME_SEC
-        bot = RuleBasedBot("player-1", config)
-        bot.update_state(_two_player_state())
-
-        start = 1_700_000_000.0
-        assert self._clicks(bot.decide(start)) == [True]
+        bot = RuleBasedBot("bot", RuleBasedBotConfig(min_charge_sec=min_charge_sec))
+        bot.update_state(bot_state(bot=charging(), enemy={"x": 240.0}))
         # Many decisions, at whatever wall-clock speed, short of the duration.
-        for i in range(1, 10):
-            assert self._clicks(bot.decide(start + charge_sec * i / 10)) == []
-        assert self._clicks(bot.decide(start + charge_sec)) == [False]
+        for i in range(10):
+            assert self._clicks(bot.decide(START_SEC + min_charge_sec * i / 10)) == []
+        assert self._clicks(bot.decide(START_SEC + min_charge_sec)) == [False]
 
-    async def test_live_runner_passes_wall_time(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """The live runner's shots charge and release on the wall clock."""
-        clock = [1_700_000_000.0]
+
+class TestRuleBasedBotRunner:
+    """The live runner forwards every event, at most once per server tick."""
+
+    @pytest.fixture
+    def clock(self, monkeypatch: pytest.MonkeyPatch) -> list[float]:
+        clock = [START_SEC]
         monkeypatch.setattr("bot.bots.rule_based_bot.time.time", lambda: clock[0])
-        client = AsyncMock(player_id="player-1")
+        return clock
+
+    async def test_live_runner_passes_wall_time(self, clock: list[float]) -> None:
+        """The live runner's shots charge and release on the wall clock."""
+        client = AsyncMock(player_id="bot")
         runner = RuleBasedBotRunner(client)
-        state = _two_player_state()
 
         def clicks() -> list[bool]:
             return [c.args[1] for c in client.send_mouse_input.await_args_list]
 
-        await runner.on_game_state(state)
+        await runner.on_game_state(bot_state())
         assert clicks() == [True]
-        await runner.on_game_state(state)
+        clock[0] += 0.1
+        await runner.on_game_state(bot_state(bot=charging()))
         assert clicks() == [True]
-        clock[0] += GAME_CONSTANTS.ARROW_MAX_POWER_TIME_SEC
-        await runner.on_game_state(state)
+        clock[0] = START_SEC + GAME_CONSTANTS.ARROW_MAX_POWER_TIME_SEC
+        await runner.on_game_state(bot_state(bot=charging()))
         assert clicks() == [True, False]
 
-    def test_cooldown_uses_supplied_time(self) -> None:
-        bot = RuleBasedBot("player-1")
-        bot.update_state(_two_player_state())
-        cooldown = bot.config.shooting.shot_cooldown_sec
-        assert self._clicks(bot.decide(100.0)) == [True]
-        assert self._clicks(bot.decide(103.0)) == [False]
-        assert self._clicks(bot.decide(103.0 + cooldown / 2)) == []
-        assert self._clicks(bot.decide(103.0 + cooldown)) == [True]
+    async def test_bot_plays_the_runners_config(self, clock: list[float]) -> None:
+        """The reference config would release at 0.3 s."""
+        client = AsyncMock(player_id="bot")
+        runner = RuleBasedBotRunner(client, RuleBasedBotConfig(min_charge_sec=0.6))
+        state = bot_state(bot=charging(), enemy={"x": 240.0})
+        clock[0] = START_SEC + 0.3
+        await runner.on_game_state(state)
+        client.send_mouse_input.assert_not_awaited()
+        clock[0] = START_SEC + 0.6
+        await runner.on_game_state(state)
+        client.send_mouse_input.assert_awaited_once()
+
+    async def test_forwards_repeated_keys(self, clock: list[float]) -> None:
+        """No change filter: a key pressed again at a wall is sent again."""
+        client = AsyncMock(player_id="bot")
+        runner = RuleBasedBotRunner(client)
+        for _ in range(3):
+            await runner.on_game_state(
+                bot_state(bot={"x": 100.0, "jump_count": 2}, enemy={"x": 500.0})
+            )
+            clock[0] += 0.04
+        assert [c.args for c in client.send_keyboard_input.await_args_list] == [
+            ("d", True)
+        ] * 3
+
+    async def test_skips_states_within_one_tick(self, clock: list[float]) -> None:
+        client = AsyncMock(player_id="bot")
+        runner = RuleBasedBotRunner(client)
+        for advance, sends in ((0.0, 1), (0.01, 1), (0.015, 2), (-60.0, 3)):
+            clock[0] += advance
+            await runner.on_game_state(bot_state())
+            assert client.send_mouse_input.await_count == sends
+
+    async def test_reset_decides_at_once(self, clock: list[float]) -> None:
+        client = AsyncMock(player_id="bot")
+        runner = RuleBasedBotRunner(client)
+        await runner.on_game_state(bot_state())
+        runner.reset()
+        await runner.on_game_state(bot_state())
+        assert client.send_mouse_input.await_count == 2

@@ -1,0 +1,18 @@
+{
+  "map_name": "Sky Islands",
+  "layout_file": "sky_islands_layout.txt",
+  "origin_index": {
+    "x": 0,
+    "y": 0
+  },
+  "spawn_indices": [
+    {"x": 6, "y": 20},
+    {"x": 34, "y": 20},
+    {"x": 13, "y": 8},
+    {"x": 27, "y": 8}
+  ],
+  "view_size": {
+    "x": 40,
+    "y": 30
+  }
+}

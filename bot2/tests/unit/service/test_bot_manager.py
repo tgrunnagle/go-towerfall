@@ -29,8 +29,15 @@ import pytest
 from gymnasium import spaces
 from stable_baselines3 import PPO
 
+from bot.bots import (
+    LIVE_RULE_BASED_CONFIG,
+    RuleBasedBotConfig,
+    RuleBasedBotRunner,
+)
 from bot.bots.neural_net_bot import NeuralNetBotRunner
 from bot.controls import CONTROL_DIMS
+from bot.gym import RuleBasedOpponent, make_opponent
+from bot.models import GameState
 from bot.observation.egocentric import EgocentricObservationConfig
 from bot.service.bot_manager import (
     BotConfig,
@@ -184,6 +191,36 @@ class TestBotManagerSpawnBot:
 
         # Verify client was created correctly
         mock_client_class.assert_called_once()
+
+    @patch("bot.service.bot_manager.WebSocketBotClient")
+    async def test_rule_based_bot_uses_live_config(
+        self, mock_client_class: MagicMock
+    ) -> None:
+        """Live bots get the beatable setting; training gets the reference one."""
+        mock_client_class.return_value = AsyncMock()
+        manager = BotManager(
+            registry=None,
+            http_url="http://localhost:4000",
+            ws_url="ws://localhost:4000/ws",
+        )
+
+        response = await manager.spawn_bot(
+            SpawnBotRequest(
+                room_code="ABC123", bot_config=BotConfig(bot_type="rule_based")
+            )
+        )
+
+        assert response.success is True
+        runner = mock_client_class.call_args.kwargs["runner"]
+        assert isinstance(runner, RuleBasedBotRunner)
+        assert runner.config == LIVE_RULE_BASED_CONFIG
+
+        # The training stage's bots, as built for a room.
+        opponent = make_opponent("rule_based")
+        assert isinstance(opponent, RuleBasedOpponent)
+        opponent([GameState()], ["player"], [0])
+        assert opponent._bots[0].config == RuleBasedBotConfig()
+        await manager.shutdown()
 
     @pytest.mark.asyncio
     @patch("bot.service.bot_manager.WebSocketBotClient")

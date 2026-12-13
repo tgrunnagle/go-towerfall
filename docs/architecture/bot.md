@@ -183,15 +183,17 @@ The reward is unchanged (+1 per kill, -1 per death, -0.001 per step), so a win a
 |-----------|-------------|
 | [opponents.py:46](../../bot2/src/bot/gym/opponents.py#L46) | `Opponent` Protocol; `unknown_opponent_message()` |
 | [opponents.py:69](../../bot2/src/bot/gym/opponents.py#L69) | `StationaryOpponent`, `stationary_opponent` |
-| [opponents.py:121](../../bot2/src/bot/gym/opponents.py#L121) | `RuleBasedOpponent` - One `RuleBasedBot` per env |
-| [opponents.py:156](../../bot2/src/bot/gym/opponents.py#L156) | `make_opponent(stage)` |
+| [opponents.py:88](../../bot2/src/bot/gym/opponents.py#L88) | `RuleBasedOpponent` - One `RuleBasedBot` per env |
+| [opponents.py:122](../../bot2/src/bot/gym/opponents.py#L122) | `make_opponent(stage)` |
 
 The opponent is passed to `SteppedVecEnv`. It is a callable from the batch of game states, each room's opponent player ID and each room's sim time (ms) to one list of events per room, and it has `reset(env_indices)`, which the environment calls for the envs whose episode ended (and for every env on `reset()`). Its events go in the same step request as the agent's, so the environment still makes one request per step.
 
 A **stage** is the opponent the agent currently trains against, chosen with `OrchestratorConfig.opponent` (and `--opponent` on `bot train start`, `bot train resume` and `bot model evaluate`):
 
 - `stationary` (default): sends nothing; the opponent stands where it spawns.
-- `rule_based`: `RuleBasedOpponent` runs one `RuleBasedBot` per env, decides at the room's sim time (`RuleBasedBot.decide(now_sec)`), and sends only changed controls, plus the held left or right on every step, since a wall zeroes the velocity the press sets (the live runner sends changes only). An env's bot is reset when its episode ends.
+- `rule_based`: `RuleBasedOpponent` runs one `RuleBasedBot` per env, with the reference config, decides at the room's sim time (`RuleBasedBot.decide(now_sec)`), and forwards the bot's events unfiltered, as the live runner does. An env's bot is replaced when its episode ends.
+
+Win rates against `rule_based` recorded before the bot aimed ballistically and wrapped around edges (#168) cannot be compared with later ones: the earlier bot never killed a player who stood still on the default map. Nothing in the metadata marks them.
 
 Stages are switched by config; there is no automatic advancement. Model opponents arrive with self-play (#126): `opponent_model_id` is still rejected at startup.
 
@@ -333,13 +335,37 @@ Until self-play arrives (#126), step 4 fails: generation 1's config sets `oppone
 | Reference | Description |
 |-----------|-------------|
 | [base_bot.py:25-86](../../bot2/src/bot/bots/base_bot.py#L25-L86) | `BaseBot` ABC - Abstract base class |
-| [rule_based_bot.py](../../bot2/src/bot/bots/rule_based_bot.py) | `RuleBasedBot` - Heuristic opponent for initial training |
+| [rule_based_bot.py](../../bot2/src/bot/bots/rule_based_bot.py) | `RuleBasedBot`, `RuleBasedBotConfig`, `LIVE_RULE_BASED_CONFIG`, `RuleBasedBotRunner` - Heuristic opponent for training and live rooms |
 | [neural_net_bot.py](../../bot2/src/bot/bots/neural_net_bot.py) | `NeuralNetBot`, `NeuralNetBotRunner` - Plays an SB3 model trained on controls |
-| [shooting_utils.py](../../bot2/src/bot/bots/shooting_utils.py) | Arrow trajectory prediction utilities |
+| [shooting_utils.py](../../bot2/src/bot/bots/shooting_utils.py) | `solve_aim()`, `arc_is_clear()`, `wrapped_displacement()` - Aiming over the server's arrow flight |
 
 **BaseBot methods:** `update_state()`, `decide_actions()` (abstract), `get_own_player()`, `get_enemies()`
 
-**RuleBasedBot** never reads a clock: `decide(now_sec)` times shot charging and the cooldown against the time it is given. `decide_actions()` and the live `RuleBasedBotRunner` pass the wall clock, the live server's time base; the training opponent passes the room's sim time.
+**RuleBasedBot** closes in on the nearest living enemy and keeps shooting. `decide(now_sec)` returns events, not intents: exactly what to send, in order, so its callers (the live `RuleBasedBotRunner` and the training opponent) forward every one. Like the control mapping it reconciles against the observed player, with one difference: it presses a move key again only when it observes that it is not moving that way, because a live server broadcasts every key event and each broadcast prompts another decision. The runner also skips a state that arrives within 20 ms of its last decision. A dead bot sends nothing.
+
+It never reads a clock. A shot's charge is the supplied time minus the observed `shts`, so a press the server dropped is simply pressed again. `decide_actions()` and the live runner pass the wall clock, the live server's time base; the training opponent passes the room's sim time.
+
+Terms:
+
+- **Wrapped displacement**: the shorter of the direct and the around-the-edge vector between two points. The wrap period is the room size plus 80 px on each axis, because the server wraps at 40 px past each edge. Every distance and direction the bot uses is one.
+- **Standoff**: the horizontal distance at which the bot stops approaching an enemy it has a clear shot at.
+- **Minimum charge**: the shortest time the bot holds a shot.
+- **Aim error**: the standard deviation, in degrees, of a normal rotation applied to each shot.
+- **Reference config**: `RuleBasedBotConfig()`, the fixed setting every evaluation against `rule_based` uses.
+
+| `RuleBasedBotConfig` field | Reference config | `LIVE_RULE_BASED_CONFIG` |
+|---|---|---|
+| `min_charge_sec` (minimum charge) | 0.25 | 0.6 |
+| `aim_error_deg` (aim error) | 0 | 6 |
+| `standoff_px` (standoff) | 250 | 250 |
+
+The bot service gives live bots `LIVE_RULE_BASED_CONFIG`, which people can beat. The aim error is drawn from the generator passed to the bot (`rng`), which nothing else uses.
+
+- **Shooting**: with a living enemy and an arrow it presses whenever it is not shooting, at its own position clamped into the room. `solve_aim()` steps the arrow as the server does (per-axis cap of 600 px/s, gravity) against the target's wrapped displacement and motion, with the charge held now. The bot releases once the minimum charge has passed, the solver has an answer with a flight of at most 0.5 s, and no block cuts the arc (`arc_is_clear()`). At full charge it releases anyway: along an arc of up to 1.5 s, else straight at the enemy. So a shot never reaches the break. When no enemy is alive it releases straight down, where the arrow can be picked up.
+- **Moving**: it walks along the wrapped displacement, across the room's edges, until it is within the standoff and has a clear shot, meaning that a fully charged arrow would reach the enemy within 0.5 s. With no arrows it walks to the nearest grounded one, and with no enemy to the room's centre.
+- **Jumping**: it jumps when the enemy is more than 60 px above, when the arrow it fetches is more than 20 px above (it can be out of reach from the ground), or when it is blocked (still standing after a decision to walk, whatever it walks toward). The server jumps once per key-down it receives, while a jump is left, and holding `w` does nothing more. So the bot presses `w` again only when it is no longer rising and has a jump left, and it releases the key on the decision after each press.
+
+It does not find a way around platforms or dodge arrows.
 
 **Bot actions:** `decide_actions()` returns `(key, pressed)`, `("mouse_left", pressed, x, y)` and `("direction", radians)` tuples.
 
