@@ -97,13 +97,13 @@ Each room runs an independent tick loop with its own game state, except a steppe
 
 | Item | Location |
 |------|----------|
-| `GameRoom` struct | [game_room.go:78-134](../../backend/pkg/server/game_room.go#L78-L134) |
-| `NewGameRoomWithTrainingConfig()` | [game_room.go:216-297](../../backend/pkg/server/game_room.go#L216-L297) |
-| `WithClock()` / `AsStepped()` / `WithSeed()` room options | [game_room.go:173-195](../../backend/pkg/server/game_room.go#L173-L195) |
-| `StartTickLoop()` | [game_room.go:502-531](../../backend/pkg/server/game_room.go#L502-L531) |
-| `Handle()` (event processing) | [game_room.go:373-404](../../backend/pkg/server/game_room.go#L373-L404) |
-| `Reset()` (training episode reset) | [game_room.go:679-736](../../backend/pkg/server/game_room.go#L679-L736) |
-| `TrainingOptions` struct | [game_room.go:56-67](../../backend/pkg/server/game_room.go#L56-L67) |
+| `GameRoom` struct | [game_room.go:80-136](../../backend/pkg/server/game_room.go#L80-L136) |
+| `NewGameRoomWithTrainingConfig()` | [game_room.go:218-299](../../backend/pkg/server/game_room.go#L218-L299) |
+| `WithClock()` / `AsStepped()` / `WithSeed()` room options | [game_room.go:175-197](../../backend/pkg/server/game_room.go#L175-L197) |
+| `StartTickLoop()` | [game_room.go:507-536](../../backend/pkg/server/game_room.go#L507-L536) |
+| `Handle()` (event processing) | [game_room.go:378-409](../../backend/pkg/server/game_room.go#L378-L409) |
+| `Reset()` (training episode reset) | [game_room.go:684-746](../../backend/pkg/server/game_room.go#L684-L746) |
+| `TrainingOptions` struct | [game_room.go:58-69](../../backend/pkg/server/game_room.go#L58-L69) |
 
 **Tick configuration:**
 - Default: 20ms (50 Hz)
@@ -111,6 +111,10 @@ Each room runs an independent tick loop with its own game state, except a steppe
 - Max: 1000ms (1 Hz)
 
 **Construction options:** `NewGameRoom`, `NewGameRoomWithTickConfig` and `NewGameRoomWithTrainingConfig` build wall-clock rooms. `WithClock(clock)` runs the room on a different sim clock (see [Extrapolation](#extrapolation)). `WithSeed(seed)` seeds the room's random source, which picks spawn locations; without it the room seeds itself from real entropy. `AsStepped()` makes a stepped room on a new manual clock. Within a tick, objects are visited in insertion order, so two rooms with the same seed, map and manual clock, fed the same inputs at the same ticks, play out the same game.
+
+**Spawn locations:** a join, a respawn and a reset each draw a spawn location with the room's random source, uniformly among the map's unoccupied locations, or among all of them when every one is occupied.
+- **Occupied location**: a spawn location within 100 px (`SpawnOccupiedDistancePx`) of a living player other than the one spawning. The distance is direct and ignores the room wrap; positions are the players' current ones on the sim clock.
+- During a reset only the players that reset has already placed occupy a location, so after a seeded reset the spawn locations depend only on the seed, not on where players stood before it.
 
 ### Event System
 
@@ -160,14 +164,14 @@ All game entities implement this interface.
 | Item | Location |
 |------|----------|
 | `PlayerGameObject` | [player_game_object.go](../../backend/pkg/server/game_objects/player_game_object.go) |
-| Player constants | [constants.go:61-71](../../backend/pkg/server/constants/constants.go#L61-L71) |
+| Player constants | [constants.go:61-72](../../backend/pkg/server/constants/constants.go#L61-L72) |
 
 **Properties:**
 - Speed: 15 m/s horizontal, 20 m/s jump
 - Max jumps: 2 (double jump)
 - Starting arrows: 4 (max 4)
 - Respawn time: 5s (0 in training with instant respawn)
-- Respawn: death records a respawn deadline on the room's sim clock (death time + respawn time); the player respawns on the first game tick at or after it. There is no timer: a dead player stays dead until a tick sees the deadline. A respawn time of 0 respawns the player within the tick that killed them. `Reset()` clears a pending deadline. The deadline is guarded by a mutex so overlapping ticks in a wall-clock room respawn the player once.
+- Respawn: death records a respawn deadline on the room's sim clock (death time + respawn time); the player respawns on the first game tick at or after it. There is no timer: a dead player stays dead until a tick sees the deadline. A respawn time of 0 respawns the player within the tick that killed them. `Reset()` clears a pending deadline. The deadline is guarded by a mutex so overlapping ticks in a wall-clock room respawn the player once. The respawn location avoids living players when the map has a free one (see [GameRoom](#gameroom), Spawn locations).
 - Bounding shape: Circle (radius 20px)
 
 **Shooting:** a left-click press starts a charge (`sht` true, `shts` the press time) if the player has an arrow and no shot cooldown is active; the release fires an arrow whose power grows with the charge time. All times are on the room's sim clock, in milliseconds.
@@ -185,7 +189,7 @@ All game entities implement this interface.
 | Item | Location |
 |------|----------|
 | `ArrowGameObject` | [arrow_game_object.go](../../backend/pkg/server/game_objects/arrow_game_object.go) |
-| Arrow constants | [constants.go:80-92](../../backend/pkg/server/constants/constants.go#L80-L92) |
+| Arrow constants | [constants.go:81-93](../../backend/pkg/server/constants/constants.go#L81-L93) |
 
 **States:**
 - Flying: Line-segment collision, affected by gravity
@@ -207,7 +211,7 @@ Static geometry from the map layout: each block is one axis-aligned rectangle me
 | Item | Location |
 |------|----------|
 | `BulletGameObject` | [bullet_game_object.go](../../backend/pkg/server/game_objects/bullet_game_object.go) |
-| Bullet constants | [constants.go:74-77](../../backend/pkg/server/constants/constants.go#L74-L77) |
+| Bullet constants | [constants.go:75-78](../../backend/pkg/server/constants/constants.go#L75-L78) |
 
 Fast projectile with short lifetime (0.1s, 1024px range).
 
@@ -379,9 +383,9 @@ Each tick:
 
 | Item | Location |
 |------|----------|
-| `TrainingOptions` struct | [game_room.go:56-67](../../backend/pkg/server/game_room.go#L56-L67) |
-| `IsTrainingComplete()` | [game_room.go:569-593](../../backend/pkg/server/game_room.go#L569-L593) |
-| Spectator throttling | [game_room.go:751-762](../../backend/pkg/server/game_room.go#L751-L762) |
+| `TrainingOptions` struct | [game_room.go:58-69](../../backend/pkg/server/game_room.go#L58-L69) |
+| `IsTrainingComplete()` | [game_room.go:574-598](../../backend/pkg/server/game_room.go#L574-L598) |
+| Spectator throttling | [game_room.go:761-772](../../backend/pkg/server/game_room.go#L761-L772) |
 
 **Options:**
 - `TickMultiplier` (1.0-20.0x) - Raises tick frequency (a 20ms tick becomes 20ms / multiplier). It does not change game speed: objects still move by velocity times sim-clock time elapsed, so in a wall-clock room a game runs at real-time speed whatever the multiplier; more ticks only sample it more often.
@@ -409,17 +413,17 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 
 | Item | Location |
 |------|----------|
-| `SpectatorThrottler` struct | [game_room.go:71-75](../../backend/pkg/server/game_room.go#L71-L75) |
-| `ShouldThrottleSpectatorUpdate()` | [game_room.go:751-762](../../backend/pkg/server/game_room.go#L751-L762) |
+| `SpectatorThrottler` struct | [game_room.go:73-77](../../backend/pkg/server/game_room.go#L73-L77) |
+| `ShouldThrottleSpectatorUpdate()` | [game_room.go:761-772](../../backend/pkg/server/game_room.go#L761-L772) |
 
 ## Concurrency Model
 
 | Scope | Lock | Location | Protects |
 |-------|------|----------|----------|
 | Server | `serverLock` | [server.go:70](../../backend/pkg/server/server.go#L70) | Connection maps, activity tracking |
-| Room | `LockObject` | [game_room.go:84](../../backend/pkg/server/game_room.go#L84) | Room state modifications, training start time |
+| Room | `LockObject` | [game_room.go:86](../../backend/pkg/server/game_room.go#L86) | Room state modifications, training start time |
 | Stepped room | `stepLock` | [game_room.go](../../backend/pkg/server/game_room.go) | One step at a time per stepped room |
-| Room spawn random | `lockedRand.mu` | [game_room.go:139](../../backend/pkg/server/game_room.go#L139) | Per-room random source (`*rand.Rand` is not concurrency-safe) |
+| Room spawn random | `lockedRand.mu` | [game_room.go:141](../../backend/pkg/server/game_room.go#L141) | Per-room random source (`*rand.Rand` is not concurrency-safe) |
 | Connection | `WriteMutex` | [server.go:51](../../backend/pkg/server/server.go#L51) | Concurrent WebSocket writes |
 | GameObject | `Mutex` | [base_game_object.go:68](../../backend/pkg/server/game_objects/base_game_object.go#L68) | State read/write |
 | Player | `respawnMutex` | [player_game_object.go](../../backend/pkg/server/game_objects/player_game_object.go) | Respawn deadline |

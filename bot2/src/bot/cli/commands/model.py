@@ -22,8 +22,9 @@ from bot.gym.opponents import (
     make_opponent,
     unknown_opponent_message,
 )
-from bot.gym.stepped_env import DEFAULT_TICKS_PER_STEP, SteppedVecEnv
+from bot.gym.stepped_env import SteppedVecEnv
 from bot.gym.termination import TerminationConfig
+from bot.models import DEFAULT_TICKS_PER_STEP
 from bot.training.orchestrator import is_sb3_checkpoint
 from bot.training.policy_rollout import run_policy_episodes
 from bot.training.registry import ModelNotFoundError, ModelRegistry

@@ -21,7 +21,7 @@ from bot.bots.base_bot import (
 )
 from bot.client import GameClient
 from bot.controls import Controls, controls_in_effect, map_controls
-from bot.models import GameState
+from bot.models import DEFAULT_TICKS_PER_STEP, TICK_MS, GameState
 from bot.observation.egocentric import (
     EgocentricObservationBuilder,
     EgocentricObservationConfig,
@@ -47,6 +47,15 @@ def wall_clock_ms() -> float:
     return time.time() * 1000.0
 
 
+def monotonic_ms() -> float:
+    """A monotonic clock in milliseconds, for measuring intervals.
+
+    `time.perf_counter` rather than `time.monotonic`, which on Windows can
+    advance in steps of about 16 ms.
+    """
+    return time.perf_counter() * 1000.0
+
+
 @dataclass
 class NeuralNetBotConfig:
     """Configuration for neural network bot behavior.
@@ -55,10 +64,14 @@ class NeuralNetBotConfig:
         observation_config: Observation layout; must match the model's
         deterministic: Take the model's most likely controls rather than
             sampling them
+        decision_interval_ms: Least wall time between two decisions of a live
+            bot (`NeuralNetBotRunner`). Defaults to the sim time one training
+            step advances, the cadence the model was trained at
     """
 
     observation_config: EgocentricObservationConfig | None = None
     deterministic: bool = True
+    decision_interval_ms: float = TICK_MS * DEFAULT_TICKS_PER_STEP
 
 
 class NeuralNetBot(BaseBot):
@@ -140,6 +153,11 @@ async def send_bot_action(client: GameClient, action: BotAction) -> None:
 class NeuralNetBotRunner:
     """Runs a neural network bot connected to a game server.
 
+    Decides at most once per decision interval, the length of a step in a
+    live room, and skips the states that arrive in between. Without the limit
+    the bot's own input would prompt its next decision, since the server
+    answers every key event with a new state.
+
     Sends every event the bot returns. The control mapping already decides
     what to send, and deliberately re-sends a held move key every step.
     """
@@ -149,6 +167,7 @@ class NeuralNetBotRunner:
         model: ControlsModel,
         client: GameClient | None = None,
         config: NeuralNetBotConfig | None = None,
+        clock_ms: Callable[[], float] = monotonic_ms,
     ) -> None:
         """Initialize the bot runner.
 
@@ -156,14 +175,21 @@ class NeuralNetBotRunner:
             model: Model that maps an observation to controls
             client: GameClient for server communication (can be set later)
             config: Optional configuration for the neural net bot
+            clock_ms: Monotonic time in milliseconds, which times the decision
+                interval
         """
         self.client = client
         self.model = model
-        self.config = config
+        self.config = config or NeuralNetBotConfig()
         self.bot: NeuralNetBot | None = None
+        self._clock_ms = clock_ms
+        self._last_decision_ms: float | None = None
 
     async def on_game_state(self, state: GameState) -> None:
         """Handle a game state update: decide and send this step's events.
+
+        A state that arrives less than the decision interval after the last
+        decision is skipped: nothing is sent and the bot does not see it.
 
         Args:
             state: Current game state from the server
@@ -180,11 +206,23 @@ class NeuralNetBotRunner:
                 )
             self.bot = NeuralNetBot(self.client.player_id, self.model, self.config)
 
+        now_ms = self._clock_ms()
+        if (
+            self._last_decision_ms is not None
+            and now_ms - self._last_decision_ms < self.config.decision_interval_ms
+        ):
+            return
+        self._last_decision_ms = now_ms
+
         self.bot.update_state(state)
         for action in await self.bot.decide_actions():
             await send_bot_action(self.client, action)
 
     def reset(self) -> None:
-        """Reset the bot runner state for a new game/episode."""
+        """Reset the bot runner state for a new game/episode.
+
+        The next state is decided on at once.
+        """
+        self._last_decision_ms = None
         if self.bot is not None:
             self.bot.reset()
