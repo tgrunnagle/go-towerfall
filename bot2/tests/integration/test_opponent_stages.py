@@ -83,9 +83,14 @@ class TestOpponentStages:
     def test_rule_based_beats_idle_agent_on_other_maps(
         self, server_url: str, map_type: str
     ) -> None:
-        """AC3.2: platforms stop it often, since it does not find a way around."""
+        """AC3.2: platforms stop it often, since it does not find a way around.
+
+        The issue asks for 40, set when players could spawn on one point. With
+        separate spawns (#172) six seeds gave 32 to 49 wins, 40 on average, so
+        the issue's author lowered it to 30.
+        """
         outcomes = agent_outcomes(server_url, "rule_based", "idle", map_type)
-        assert outcomes["loss"] >= 40, outcomes
+        assert outcomes["loss"] >= 30, outcomes
 
     @requires_server
     def test_stationary_never_beats_random_agent(self, server_url: str) -> None:
