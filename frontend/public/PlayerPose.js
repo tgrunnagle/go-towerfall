@@ -4,20 +4,29 @@ import { Constants } from './Constants.js';
 // What a player's sprite shows, worked out from its state. Sides are 1 for
 // right and -1 for left.
 
-// The next pose from the previous one (null before the first), the velocity in
-// the player's state and the time. legs is 'idle', 'run', 'rise' or 'fall'.
+// The next pose from the previous one (null before the first), the player's state
+// and the time. legs is 'idle', 'run', 'rise' or 'fall'.
 //
-// The state has no "on the ground" flag, and dy alone misleads: it flickers a
-// little above 0 on a standing player and passes through 0 at the top of a jump.
-// So a player takes off when |dy| gets large, and lands when a fall stops or dy
+// A player that dashes (dsh) or has made an air move since it touched ground (jc)
+// is in the air. Otherwise, as after a walk off a ledge, the state does not say,
+// and dy alone misleads: it flickers a little above 0 on a standing player and
+// passes through 0 at the top of a jump. So a player takes off when |dy| gets
+// large, and lands when its air moves come back, when a fall stops, or when dy
 // stays small for longer than it does at the top of a jump.
-export function nextPose(prev, { dx, dy }, nowMs) {
+export function nextPose(prev, { dx, dy, dsh = false, jc = 0 }, nowMs) {
+    const inAirMove = dsh || jc > 0;
     const verticalSpeed = dy ?? 0;
     let airborne = prev?.airborne ?? null; // 'rise', 'fall' or null
     let calmSinceMs = null; // when dy became small while airborne
 
     if (Math.abs(verticalSpeed) > Constants.PLAYER_AIRBORNE_SPEED_PX_SEC) {
         airborne = verticalSpeed < 0 ? 'rise' : 'fall';
+    } else if (dsh) {
+        airborne = 'rise'; // a level dash
+    } else if (inAirMove) {
+        airborne ??= 'rise';
+    } else if (prev?.inAirMove) {
+        airborne = null;
     } else if (airborne) {
         calmSinceMs = prev.calmSinceMs ?? nowMs;
         if (airborne === 'fall' || nowMs - calmSinceMs >= Constants.PLAYER_LANDED_AFTER_MS) {
@@ -26,7 +35,7 @@ export function nextPose(prev, { dx, dy }, nowMs) {
         }
     }
 
-    return { legs: airborne ?? (dx ? 'run' : 'idle'), airborne, calmSinceMs };
+    return { legs: airborne ?? (dx ? 'run' : 'idle'), airborne, calmSinceMs, inAirMove };
 }
 
 // The name of the legs frame for a pose

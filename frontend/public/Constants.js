@@ -18,9 +18,20 @@ export class Constants {
     static PLAYER_SIDE_MIN_COS = 0.1; // an aim closer to vertical keeps the last side
     static PLAYER_BOW_ANGLES = 32; // directions the bow is drawn at
 
+    // Air moves, jumps and dashes, before a player has to land, PlayerMaxJumps on
+    // the server. One that used them all is committed: it cannot steer.
+    static PLAYER_MAX_AIR_MOVES = 2;
+
+    // Fading copies a dashing player leaves behind
+    static DASH_TRAIL_COPIES = 3;
+    static DASH_TRAIL_INTERVAL_MS = 40; // minimum time between copies
+    static DASH_TRAIL_FADE_MS = 200; // time until a copy is gone
+    static DASH_TRAIL_ALPHA = 0.5; // opacity of a new copy
+
     // Player colours vary only in hue
     static PLAYER_COLOR_SATURATION_PCT = 65;
     static PLAYER_COLOR_LIGHTNESS_PCT = 50;
+    static PLAYER_COMMITTED_SATURATION_PCT = 12; // of a committed player
 
     // Dotted line at the current player's exact aim, in pixels from its position
     static AIM_LINE_START_PX = 26;

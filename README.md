@@ -141,7 +141,8 @@ task release:verify VERSION=X.Y.Z
 
 ## Game Controls
 
-- Use W, A, S, D keys to move your player
+- A and D to move, W to jump, S to fall fast
+- Space to dash towards the held keys, or along your aim with none held
 - Click, hold, and release left mouse button to shoot arrows, right mouse button to cancel
 - Create a new game room or join an existing one from the landing page
 - View room information and other players in the game view

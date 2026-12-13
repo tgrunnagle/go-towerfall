@@ -9,9 +9,10 @@ export function wrapAngle(angle) {
 // aimState is GameStateManager.getAimState()'s result, lastSentMs the time of
 // the last send, null before the first. Comparing with the server's aim, rather
 // than sending on mouse moves, restores the aim after the server resets it on
-// a respawn.
-export function shouldSendAim(aimState, { socketOpen, nowMs, lastSentMs }) {
+// a respawn. lastSentAim, if given, has to match too.
+export function shouldSendAim(aimState, { socketOpen, nowMs, lastSentMs, lastSentAim = null }) {
     if (!aimState || !aimState.alive || !socketOpen) return false;
     if (lastSentMs != null && nowMs - lastSentMs < Constants.AIM_SEND_INTERVAL_MS) return false;
-    return Math.abs(wrapAngle(aimState.aim - aimState.serverAim)) > Constants.AIM_SEND_TOLERANCE_RAD;
+    const differsFrom = (aim) => Math.abs(wrapAngle(aimState.aim - aim)) > Constants.AIM_SEND_TOLERANCE_RAD;
+    return differsFrom(aimState.serverAim) || (lastSentAim != null && differsFrom(lastSentAim));
 }
