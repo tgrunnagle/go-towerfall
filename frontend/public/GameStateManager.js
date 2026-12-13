@@ -11,10 +11,14 @@ export class GameStateManager {
         this.spectators = [];
         this.trainingInfo = null;
         this.currentPlayerObjectId = null;
+        // Last mouse position in game coordinates as {x, y}, null until the mouse moves
+        this.pointer = null;
 
         this.setCurrentPlayerObjectId = this.setCurrentPlayerObjectId.bind(this);
         this.handleGameStateUpdate = this.handleGameStateUpdate.bind(this);
         this.handleMouseMove = this.handleMouseMove.bind(this);
+        this.updateAim = this.updateAim.bind(this);
+        this.getAimState = this.getAimState.bind(this);
         this.getCurrentPlayerClientState = this.getCurrentPlayerClientState.bind(this);
         this.reset = this.reset.bind(this);
         this.drawSpectators = this.drawSpectators.bind(this);
@@ -33,6 +37,7 @@ export class GameStateManager {
     reset() {
         this.gameObjects = {};
         this.currentPlayerObjectId = null;
+        this.pointer = null;
         this.trainingInfo = null;
         this.animationManager.reset();
     }
@@ -248,11 +253,31 @@ export class GameStateManager {
     }
 
     handleMouseMove(x, y) {
-        if (!this.currentPlayerObjectId || !(this.currentPlayerObjectId in this.gameObjects)) return;
+        this.pointer = { x, y };
+    }
 
-        const dX = x - this.gameObjects[this.currentPlayerObjectId].getStatePreferClient('x');
-        const dY = y - this.gameObjects[this.currentPlayerObjectId].getStatePreferClient('y');
-        this.gameObjects[this.currentPlayerObjectId].setClientState(Math.atan2(dY, dX), 'dir');
+    // Points the current player at the pointer. Called every frame, since the
+    // player moves under a pointer that is still.
+    updateAim(timestamp) {
+        const player = this.gameObjects[this.currentPlayerObjectId];
+        if (!this.pointer || !player) return;
+
+        // Aim from where the player is drawn this frame
+        const { predictedX, predictedY } = player.interpPosition(timestamp);
+        player.setClientState(Math.atan2(this.pointer.y - predictedY, this.pointer.x - predictedX), 'dir');
+    }
+
+    // The current player's aim next to the last one the server sent, or null
+    // while there is no player or no pointer position
+    getAimState() {
+        const player = this.gameObjects[this.currentPlayerObjectId];
+        if (!this.pointer || !player) return null;
+
+        return {
+            aim: player.clientState.dir,
+            serverAim: player.serverState.dir,
+            alive: !player.serverState.dead,
+        };
     }
 
     getCurrentPlayerClientState() {
