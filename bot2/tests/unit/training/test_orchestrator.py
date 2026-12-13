@@ -23,8 +23,14 @@ from stable_baselines3.common.vec_env.base_vec_env import VecEnvStepReturn
 
 from bot.config import NetworkConfig, PPOConfig, PPOCoreConfig, TrainingConfig
 from bot.controls import CONTROL_DIMS
-from bot.gym import RuleBasedOpponent, SteppedVecEnv, TerminationConfig
-from bot.gym.opponents import StationaryOpponent
+from bot.gym import (
+    OpponentStage,
+    RuleBasedOpponent,
+    StationaryOpponent,
+    SteppedVecEnv,
+    TerminationConfig,
+    VariedRuleBasedOpponent,
+)
 from bot.gym.stepped_env import SteppedEnvError
 from bot.training.metrics import (
     EpisodeMetrics,
@@ -41,7 +47,7 @@ from bot.training.orchestrator import (
 )
 from bot.training.orchestrator_config import MetricsLoggerConfig, OrchestratorConfig
 from bot.training.policy_rollout import wilson_interval
-from bot.training.registry import ModelFormat, ModelRegistry
+from bot.training.registry import ModelFormat, ModelMetadata, ModelRegistry
 from tests.unit.fake_game_env import EPISODE_LENGTH, FakeGameEnv
 from tests.unit.scripted_episode_env import ScriptedEpisode, ScriptedEpisodeEnv
 
@@ -187,20 +193,27 @@ def make_config(tmp_path: Path, **overrides: Any) -> OrchestratorConfig:
 
 
 class TestSteppedEnvFactory:
-    """The default factory builds one-life rooms against the configured stage."""
+    """The default factory builds one-life rooms against the spec's stage."""
 
     @pytest.mark.parametrize(
         ("stage", "opponent_type"),
-        [("stationary", StationaryOpponent), ("rule_based", RuleBasedOpponent)],
+        [
+            ("stationary", StationaryOpponent),
+            ("rule_based", RuleBasedOpponent),
+            ("rule_based_varied", VariedRuleBasedOpponent),
+        ],
     )
-    def test_one_life_against_configured_stage(
-        self, tmp_path: Path, stage: str, opponent_type: type
+    def test_one_life_against_spec_stage(
+        self, tmp_path: Path, stage: OpponentStage, opponent_type: type
     ) -> None:
-        config = make_config(tmp_path, opponent=stage)
-        spec = EnvSpec(role="train", num_envs=2, seed=0, max_episode_steps=750)
-        env = stepped_env_factory(config, spec)
+        spec = EnvSpec(
+            role="train", num_envs=2, seed=3, max_episode_steps=750, opponent=stage
+        )
+        env = stepped_env_factory(make_config(tmp_path), spec)
         assert isinstance(env, SteppedVecEnv)
-        assert isinstance(env.opponent, opponent_type)
+        assert type(env.opponent) is opponent_type
+        if isinstance(env.opponent, VariedRuleBasedOpponent):
+            assert env.opponent.seed == env.run_seed == 3
         assert env._termination_config == TerminationConfig.one_life(750)
         env.close()
 
@@ -381,10 +394,58 @@ class TestOrchestrator:
             orchestrator._run_evaluation()
 
         assert specs == [
-            EnvSpec(role="train", num_envs=NUM_ENVS, seed=5, max_episode_steps=750),
+            EnvSpec(
+                role="train",
+                num_envs=NUM_ENVS,
+                seed=5,
+                max_episode_steps=750,
+                opponent="stationary",
+            ),
             # One eval room per episode, up to the training env count.
-            EnvSpec(role="eval", num_envs=2, seed=6, max_episode_steps=expected),
+            EnvSpec(
+                role="eval",
+                num_envs=2,
+                seed=6,
+                max_episode_steps=expected,
+                opponent="stationary",
+            ),
         ]
+
+    async def _train_recording_stages(
+        self, tmp_path: Path, stage: OpponentStage
+    ) -> tuple[dict[str, OpponentStage], ModelMetadata]:
+        """Train on a stage: the stage of each env role, and the metadata."""
+        stages: dict[str, OpponentStage] = {}
+        inner = fake_env_factory()
+
+        def recording_factory(config: OrchestratorConfig, spec: EnvSpec) -> VecEnv:
+            stages[spec.role] = spec.opponent
+            return inner(config, spec)
+
+        config = make_config(tmp_path, opponent=stage)
+        async with TrainingOrchestrator(config, recording_factory) as orchestrator:
+            metadata = await orchestrator.train()
+            assert orchestrator._run_evaluation()["eval_opponent"] == stages["eval"]
+        return stages, metadata
+
+    async def test_varied_stage_evaluates_against_reference(
+        self, tmp_path: Path
+    ) -> None:
+        """AC2.1 of #169: varied training is measured against the fixed bot."""
+        stages, metadata = await self._train_recording_stages(
+            tmp_path, "rule_based_varied"
+        )
+        assert stages == {"train": "rule_based_varied", "eval": "rule_based"}
+        assert [e.opponent for e in metadata.evaluations] == ["rule_based"]
+
+    @pytest.mark.parametrize("stage", ["stationary", "rule_based"])
+    async def test_other_stages_evaluate_against_themselves(
+        self, tmp_path: Path, stage: OpponentStage
+    ) -> None:
+        """AC2.2 of #169."""
+        stages, metadata = await self._train_recording_stages(tmp_path, stage)
+        assert stages == {"train": stage, "eval": stage}
+        assert [e.opponent for e in metadata.evaluations] == [stage]
 
     async def test_registered_metadata_matches_final_eval(self, tmp_path: Path) -> None:
         """AC4.2: win rate, episode counts and stage are the final evaluation's."""

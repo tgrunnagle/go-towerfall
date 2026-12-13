@@ -511,8 +511,11 @@ class TestRuleBasedBotDecideActions:
 class TestRuleBasedBotConfig:
     """The reference config, the live config, and what the fields change."""
 
-    def test_reference_config(self) -> None:
+    def test_reference_config_is_pinned(self) -> None:
+        """AC2.3 of #169."""
         config = RuleBasedBotConfig()
+        # Every recorded `rule_based` win rate was measured against these values:
+        # changing one makes those win rates incomparable with later ones.
         assert config.min_charge_sec == 0.25
         assert config.aim_error_deg == 0.0
         assert config.standoff_px == 250.0

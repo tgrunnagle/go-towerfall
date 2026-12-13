@@ -96,8 +96,11 @@ class OrchestratorConfig:
         checkpoint_interval: Timesteps between saving checkpoints
         checkpoint_dir: Directory to save training checkpoints
         registry_path: Path to the model registry storage
-        opponent: The stage trained and evaluated against: "stationary" (an
-            opponent that stands still) or "rule_based" (`RuleBasedBot`)
+        opponent: The stage trained against: "stationary" (an opponent that
+            stands still), "rule_based" (`RuleBasedBot`) or
+            "rule_based_varied" (`RuleBasedBot` with settings drawn per
+            episode). Evaluation plays the same stage, except that the varied
+            one is evaluated against "rule_based"
         opponent_model_id: Model ID for a model opponent. Must be None until
             self-play arrives
         log_interval: Timesteps between logging progress

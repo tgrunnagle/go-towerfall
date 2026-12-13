@@ -53,6 +53,15 @@ def unknown_opponent_message(opponent: object) -> str:
     )
 
 
+def evaluation_stage(stage: OpponentStage) -> OpponentStage:
+    """The stage a run training on `stage` is evaluated against.
+
+    The varied stage is evaluated against the fixed bot, since a win rate
+    against drawn settings would move with the draws.
+    """
+    return "rule_based" if stage == "rule_based_varied" else stage
+
+
 class Opponent(Protocol):
     """Chooses the opponent's events for every room in one step."""
 
