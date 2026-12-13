@@ -130,3 +130,4 @@ task release:verify VERSION=X.Y.Z
 - Click, hold, and release left mouse button to shoot arrows, right mouse button to cancel
 - Create a new game room or join an existing one from the landing page
 - View room information and other players in the game view
+
