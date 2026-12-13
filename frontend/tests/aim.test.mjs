@@ -201,3 +201,18 @@ test('no send without a live player, a pointer and an open socket', async (t) =>
     manager.handleGameStateUpdate(playerUpdate());
     assert.deepEqual(sentInAFrame(), [{ type: 'ClientState', payload: { dir: 0 } }]);
 });
+
+test('the game client waits 50 ms between sends', async () => {
+    const game = await loadGame();
+    game.lastAimSentMs = null;
+    game.socket.sent = [];
+    game.gameStateManager.handleMouseMove(200, 100);
+
+    // The server has not answered yet, so its aim stays different
+    const startMs = 100_000;
+    const sentCounts = [0, 20, 49, 50, 70, 100].map((offsetMs) => {
+        game.animate(startMs + offsetMs);
+        return game.socket.sent.length;
+    });
+    assert.deepEqual(sentCounts, [1, 1, 1, 2, 2, 3]);
+});
