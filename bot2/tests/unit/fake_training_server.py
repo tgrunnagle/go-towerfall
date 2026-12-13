@@ -12,6 +12,10 @@ token of one of the room's players; reset entries without actions; seeds
 only on reset; actions only for the room's players, at most 16 each), so a
 client sending an invalid request fails in unit tests too.
 
+The opponent's keys and clicks show in its next reported state (horizontal
+velocity, shooting and its start time), since the rule-based bot acts on what
+it observes. Its position never changes.
+
 Deaths change only the stats: the training rooms respawn a killed player
 within the tick, so a step never reports a dead player there. What the
 respawn does to the agent's state (position, velocity, aim) is covered by
@@ -49,6 +53,7 @@ class _FakeRoom:
     sim_time_ms: int = START_SIM_TIME_MS
     kills: dict[str, int] = field(default_factory=dict)
     deaths: dict[str, int] = field(default_factory=dict)
+    opponent_state: dict[str, Any] = field(default_factory=dict)
     received_actions: list[dict[str, list[dict[str, Any]]]] = field(
         default_factory=list
     )
@@ -65,6 +70,7 @@ def player_state(
     dead: bool = False,
     shooting: bool = False,
     shooting_start_time: float | None = None,
+    shot_cooldown_until: float | None = None,
     jump_count: int = 0,
     arrow_count: int = 4,
 ) -> dict[str, Any]:
@@ -87,6 +93,8 @@ def player_state(
     }
     if shooting_start_time is not None:
         state["shts"] = shooting_start_time
+    if shot_cooldown_until is not None:
+        state["shcd"] = shot_cooldown_until
     return state
 
 
@@ -122,7 +130,6 @@ class FakeTrainingServer:
             next createGame/joinGame requests
         setup_error: Answer the next createGame with this HTTP 500 error text
         agent_state: Extra agent state fields reported on every result
-        opponent_state: Extra opponent state fields reported on every result
         malform_next_step: Break the next step response: "non_json",
             "drop_room", "no_sim_time" or "no_opponent"
     """
@@ -140,7 +147,6 @@ class FakeTrainingServer:
         self.fail_setup_transport = 0
         self.setup_error: str | None = None
         self.agent_state: dict[str, Any] = {}
-        self.opponent_state: dict[str, Any] = {}
         self.malform_next_step: str | None = None
         self._pending_agent_deaths: Counter[int] = Counter()
         self._pending_opponent_deaths: Counter[int] = Counter()
@@ -287,9 +293,12 @@ class FakeTrainingServer:
                 for player_id in room.kills:
                     room.kills[player_id] = 0
                     room.deaths[player_id] = 0
+                room.opponent_state = {}
                 results.append(self._result(room, include_blocks=True))
                 continue
             room.received_actions.append(entry.get("actions", {}))
+            for event in entry.get("actions", {}).get(room.opponent_id, []):
+                self._apply_opponent_event(room, event)
             room.sim_time_ms += ticks * TICK_MS + self.sim_time_skew_ms.pop(index, 0)
             agent_deaths = self._pending_agent_deaths.pop(index, 0)
             room.deaths[room.agent_id] += agent_deaths
@@ -299,6 +308,22 @@ class FakeTrainingServer:
             room.kills[room.agent_id] += opponent_deaths
             results.append(self._result(room, include_blocks=False))
         return self._respond(results)
+
+    @staticmethod
+    def _apply_opponent_event(room: _FakeRoom, event: dict[str, Any]) -> None:
+        """Show an input event in the opponent's state, as the real server does."""
+        state = room.opponent_state
+        if event["type"] == "click":
+            if event["isDown"] and not state.get("sht"):
+                state.update(sht=True, shts=float(room.sim_time_ms))
+            elif not event["isDown"]:
+                state["sht"] = False
+        elif event["type"] == "key" and event["key"] in ("A", "D"):
+            velocity = -300.0 if event["key"] == "A" else 300.0
+            if event["isDown"]:
+                state["dx"] = velocity
+            elif state.get("dx") == velocity:
+                state["dx"] = 0.0
 
     @staticmethod
     def _invalid_request(body: dict[str, Any]) -> str | None:
@@ -370,7 +395,7 @@ class FakeTrainingServer:
             if room.opponent_id:
                 states[room.opponent_id] = {
                     **player_state(room.opponent_id, x=600.0),
-                    **self.opponent_state,
+                    **room.opponent_state,
                 }
         if include_blocks:
             for i in range(20):

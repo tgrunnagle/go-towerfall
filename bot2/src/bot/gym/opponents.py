@@ -85,49 +85,17 @@ stationary_opponent = StationaryOpponent()
 """The stationary opponent; it keeps no state, so one instance serves all."""
 
 
-class _RuleBasedSeat:
-    """One env's rule-based bot and the controls it holds down."""
-
-    def __init__(self, player_id: str, config: RuleBasedBotConfig | None) -> None:
-        self.bot = RuleBasedBot(player_id, config)
-        self.keys: dict[str, bool] = {}
-
-    def changed(self, actions: list[BotAction]) -> list[BotAction]:
-        """The actions to send: clicks, changed keys, and the held direction.
-
-        The bot repeats its whole intent every decision. A repeated jump
-        press would jump again, so only changes are sent, except that a held
-        left or right is pressed every step: the server sets horizontal
-        velocity on the press and zeroes it at a wall. Every click is sent:
-        the bot presses only while its player is seen not shooting and
-        releases only while it is seen shooting, so a repeated click is one
-        the server dropped and must be sent again. The agent's control
-        mapping (`map_controls`) does the same.
-        """
-        changed: list[BotAction] = []
-        for action in actions:
-            if action[0] in ("mouse_left", "direction"):
-                changed.append(action)
-            elif self.keys.get(action[0]) != action[1] or (
-                action[1] and action[0] in ("a", "d")
-            ):
-                self.keys[action[0]] = bool(action[1])
-                changed.append(action)
-        return changed
-
-
 class RuleBasedOpponent:
     """`RuleBasedBot` as the opponent, one bot per env.
 
     Each step, each env's bot sees its room's state and decides at the
-    room's sim time; its clicks, changed keys and the held direction are sent.
-    An env's bot is reset (no shot charging, no cooldown, no held controls)
-    when its episode ends.
+    room's sim time; its events are sent as they are. An env's bot is
+    replaced when its episode ends.
     """
 
     def __init__(self, config: RuleBasedBotConfig | None = None) -> None:
         self.config = config
-        self._seats: dict[int, _RuleBasedSeat] = {}
+        self._bots: dict[int, RuleBasedBot] = {}
 
     def __call__(
         self,
@@ -139,16 +107,16 @@ class RuleBasedOpponent:
         for i, (state, player_id, sim_time_ms) in enumerate(
             zip(states, player_ids, sim_times_ms, strict=True)
         ):
-            seat = self._seats.get(i)
-            if seat is None or seat.bot.player_id != player_id:
-                seat = self._seats[i] = _RuleBasedSeat(player_id, self.config)
-            seat.bot.update_state(state)
-            events.append(seat.changed(seat.bot.decide(sim_time_ms / 1000.0)))
+            bot = self._bots.get(i)
+            if bot is None or bot.player_id != player_id:
+                bot = self._bots[i] = RuleBasedBot(player_id, self.config)
+            bot.update_state(state)
+            events.append(bot.decide(sim_time_ms / 1000.0))
         return events
 
     def reset(self, env_indices: Sequence[int]) -> None:
         for i in env_indices:
-            self._seats.pop(i, None)
+            self._bots.pop(i, None)
 
 
 def make_opponent(stage: OpponentStage) -> Opponent:

@@ -100,9 +100,9 @@ Each room runs an independent tick loop with its own game state, except a steppe
 | `GameRoom` struct | [game_room.go:80-136](../../backend/pkg/server/game_room.go#L80-L136) |
 | `NewGameRoomWithTrainingConfig()` | [game_room.go:218-299](../../backend/pkg/server/game_room.go#L218-L299) |
 | `WithClock()` / `AsStepped()` / `WithSeed()` room options | [game_room.go:175-197](../../backend/pkg/server/game_room.go#L175-L197) |
-| `StartTickLoop()` | [game_room.go:507-536](../../backend/pkg/server/game_room.go#L507-L536) |
-| `Handle()` (event processing) | [game_room.go:378-409](../../backend/pkg/server/game_room.go#L378-L409) |
-| `Reset()` (training episode reset) | [game_room.go:684-746](../../backend/pkg/server/game_room.go#L684-L746) |
+| `StartTickLoop()` | [game_room.go:510-539](../../backend/pkg/server/game_room.go#L510-L539) |
+| `Handle()` (event processing) | [game_room.go:381-412](../../backend/pkg/server/game_room.go#L381-L412) |
+| `Reset()` (training episode reset) | [game_room.go:687-749](../../backend/pkg/server/game_room.go#L687-L749) |
 | `TrainingOptions` struct | [game_room.go:58-69](../../backend/pkg/server/game_room.go#L58-L69) |
 
 **Tick configuration:**
@@ -384,8 +384,8 @@ Each tick:
 | Item | Location |
 |------|----------|
 | `TrainingOptions` struct | [game_room.go:58-69](../../backend/pkg/server/game_room.go#L58-L69) |
-| `IsTrainingComplete()` | [game_room.go:574-598](../../backend/pkg/server/game_room.go#L574-L598) |
-| Spectator throttling | [game_room.go:761-772](../../backend/pkg/server/game_room.go#L761-L772) |
+| `IsTrainingComplete()` | [game_room.go:577-601](../../backend/pkg/server/game_room.go#L577-L601) |
+| Spectator throttling | [game_room.go:764-775](../../backend/pkg/server/game_room.go#L764-L775) |
 
 **Options:**
 - `TickMultiplier` (1.0-20.0x) - Raises tick frequency (a 20ms tick becomes 20ms / multiplier). It does not change game speed: objects still move by velocity times sim-clock time elapsed, so in a wall-clock room a game runs at real-time speed whatever the multiplier; more ticks only sample it more often.
@@ -414,7 +414,7 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 | Item | Location |
 |------|----------|
 | `SpectatorThrottler` struct | [game_room.go:73-77](../../backend/pkg/server/game_room.go#L73-L77) |
-| `ShouldThrottleSpectatorUpdate()` | [game_room.go:761-772](../../backend/pkg/server/game_room.go#L761-L772) |
+| `ShouldThrottleSpectatorUpdate()` | [game_room.go:764-775](../../backend/pkg/server/game_room.go#L764-L775) |
 
 ## Concurrency Model
 

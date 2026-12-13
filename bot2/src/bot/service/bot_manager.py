@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Literal
 from pydantic import BaseModel, Field, model_validator
 
 from bot.bots.neural_net_bot import NeuralNetBotConfig, NeuralNetBotRunner
-from bot.bots.rule_based_bot import RuleBasedBotConfig, RuleBasedBotRunner
+from bot.bots.rule_based_bot import LIVE_RULE_BASED_CONFIG, RuleBasedBotRunner
 from bot.observation.egocentric import EgocentricObservationConfig
 from bot.service.websocket_bot import WebSocketBotClient, WebSocketBotClientConfig
 from bot.training.registry import (
@@ -362,7 +362,7 @@ class BotManager:
             # Create rule-based bot runner
             runner = RuleBasedBotRunner(
                 client=None,
-                config=RuleBasedBotConfig(),
+                config=LIVE_RULE_BASED_CONFIG,
             )
         else:  # neural_network
             # Load model from registry

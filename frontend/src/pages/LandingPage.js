@@ -3,6 +3,9 @@ import { useNavigate } from 'react-router-dom';
 import { getMaps, createGame, joinGame } from '../Api';
 import './LandingPage.css';
 
+// Map preselected when creating a game, if the server offers it
+const PRESELECTED_MAP_TYPE = 'tower_1';
+
 const LandingPage = () => {
   const navigate = useNavigate();
   
@@ -23,7 +26,8 @@ const LandingPage = () => {
         const maps = await getMaps();
         setMaps(maps);
         if (maps.length > 0) {
-          setSelectedMap(maps[0].type);
+          const preselected = maps.find(map => map.type === PRESELECTED_MAP_TYPE) || maps[0];
+          setSelectedMap(preselected.type);
         }
       } catch (error) {
         console.error('Error loading maps:', error);
