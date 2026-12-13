@@ -349,10 +349,10 @@ class GameClient:
     # =========================================================================
 
     async def send_keyboard_input(self, key: str, pressed: bool) -> None:
-        """Send keyboard input (W, A, S, D keys).
+        """Send keyboard input (W, A, S, D, SPACE keys).
 
         Args:
-            key: Key character (w, a, s, d).
+            key: Key name (w, a, s, d, space).
             pressed: True for key down, False for key up.
         """
         if self.mode == ClientMode.WEBSOCKET:
