@@ -15,11 +15,31 @@ checks:
     # in deployments/ that a Service in services/ selects.
     - dangling-service
 
-# The built-in checks for these settings pass a container that leaves the setting
-# out, and Kubernetes' default for each is the unsafe one. These checks require the
-# setting. They read the pod template, so they fail on a kind that keeps it
-# elsewhere (Pod, CronJob); extend them when adding one.
+# These checks require settings that kube-linter's own checks do not:
+#   - runAsUser: the built-in check accepts runAsNonRoot alone, but Kubernetes then
+#     refuses an image that names no user (releases before the images set one, so a
+#     rollback) or names it by name (cloudflared).
+#   - allowPrivilegeEscalation and capabilities: the built-in checks pass a
+#     container that leaves the setting out, and Kubernetes' default is the unsafe one.
+#   - the seccomp profile and the service account token: there is no built-in check,
+#     and Kubernetes' default is the unsafe one.
+# They read the pod template, so they fail on a kind that keeps it elsewhere (Pod,
+# CronJob); extend them when adding one.
 customChecks:
+  - name: run-as-user-not-set
+    description: Every container must set a numeric, non-root runAsUser
+    remediation: Set runAsUser to a non-zero UID in the container's securityContext.
+    scope:
+      objectKinds: [DeploymentLike]
+    template: cel-expression
+    params:
+      check: |
+        (object.spec.template.spec.containers
+          + (has(object.spec.template.spec.initContainers) ? object.spec.template.spec.initContainers : []))
+          .all(c, has(c.securityContext) && has(c.securityContext.runAsUser)
+            && c.securityContext.runAsUser > 0)
+          ? "" : "a container does not set a numeric non-root runAsUser"
+
   - name: privilege-escalation-allowed
     description: Every container must set allowPrivilegeEscalation to false
     remediation: Set allowPrivilegeEscalation to false in the container's securityContext.

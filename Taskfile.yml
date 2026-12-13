@@ -631,7 +631,7 @@ tasks:
   k8s:lint:
     desc: >-
       Check the same three renders as k8s:validate for unsafe settings, such as a container that
-      could run as root, with kube-linter (configuration and accepted findings in k8s/.kube-linter.yaml)
+      could run as root, with kube-linter (configured in k8s/.kube-linter.yaml)
     cmds:
       - task: k8s:check-renders
         vars:
