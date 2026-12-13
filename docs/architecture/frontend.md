@@ -262,7 +262,7 @@ The archer is 20×20 art pixels, centred on the player's position like its hitbo
 - **Head and torso** face the left or right half of the aim (`bodySide()`, L47-50). Within `PLAYER_SIDE_MIN_COS` of vertical they keep their last side.
 - **Bow and arm** turn around the player's position to the nearest of 32 angles (`snapAim()`, L53-56). While the shot indicator is charging, the string is drawn back in three steps, the last at full charge (`bowPullStep()`, L60-64).
 
-**Pose rule** (`nextPose()`, L14-30). The player's state has no "on the ground" flag, and `dy` alone misleads: it flickers between 0 and about 8 px/s on a standing player, and stays within ±30 px/s for about 150 ms at the top of a jump. So the pose is worked out from the velocity, the previous pose and the time:
+**Pose rule** (`nextPose()`, L14-30). The player's state has no "on the ground" flag, and `dy` alone misleads: it flickers between 0 and about 14 px/s on a standing player, and stays within ±30 px/s for about 85 ms at the top of a jump. So the pose is worked out from the velocity, the previous pose and the time:
 
 1. `|dy|` above `PLAYER_AIRBORNE_SPEED_PX_SEC` (30) means airborne: rise or fall by its sign.
 2. An airborne player lands when `dy` goes from falling to within that range, or has stayed within it for `PLAYER_LANDED_AFTER_MS` (200).

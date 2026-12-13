@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"testing"
+	"time"
 
 	"go-ws-server/pkg/server/constants"
 	"go-ws-server/pkg/server/simclock"
@@ -90,5 +91,20 @@ func TestArrowGetState_Moving_ReportsVelocityAndDirection(t *testing.T) {
 				t.Errorf("arrow aimed right has dx = %v, dy = %v; want dx > 0 and dy == 0", dx, dy)
 			}
 		})
+	}
+}
+
+// Players fall under their own gravity, which must not reach arrows.
+func TestArrowFlight_KeepsArrowGravity(t *testing.T) {
+	t.Parallel()
+	const gravityDy = 8.0 // the dy one 20 ms tick of gravity adds
+	clock := simclock.NewManualClock()
+	shooter := newTestPlayer(t, clock, 0, 400, 200)
+	arrow := NewArrowGameObject("arrow-1", shooter, 500, 200, 0.1, func(x, y float64) (float64, float64) { return x, y }, clock)
+	for tick := 1; tick <= 20; tick++ {
+		clock.Advance(20 * time.Millisecond)
+		arrow.Handle(tickEvent(), []GameObject{shooter, arrow})
+		dy, _ := arrow.GetStateValue(constants.StateDy)
+		assertNear(t, "dy", dy.(float64), float64(tick)*gravityDy)
 	}
 }
