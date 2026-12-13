@@ -44,6 +44,8 @@ backend/
     │   │   ├── base_game_object.go   # GameObject interface + base implementation
     │   │   ├── player_game_object.go # Player entity with input/combat
     │   │   ├── player_movement.go    # Player movement, wall push-out, room wrap
+    │   │   ├── player_dash.go        # Dash: start, direction, end rule
+    │   │   ├── player_keys.go        # Held movement keys
     │   │   ├── arrow_game_object.go  # Arrow projectile with physics
     │   │   ├── bullet_game_object.go # Fast bullet projectile
     │   │   ├── block_game_object.go  # Static collision geometry
@@ -78,7 +80,7 @@ Central coordinator managing WebSocket connections and game state broadcasting.
 | `NewServer()` | [server.go:98-125](../../backend/pkg/server/server.go#L98-L125) |
 | `HandleWebSocket()` | [server.go:128-145](../../backend/pkg/server/server.go#L128-L145) |
 | WebSocket message routing | [server.go:172-215](../../backend/pkg/server/server.go#L172-L215) |
-| `sendGameUpdate()` | [server.go:252-316](../../backend/pkg/server/server.go#L252-L316) |
+| `sendGameUpdate()` | [server.go:262-326](../../backend/pkg/server/server.go#L262-L326) |
 
 **Background goroutines** (started on `NewServer()`):
 - `runProcessGameUpdateQueue()` - Broadcasts game state to room connections
@@ -114,7 +116,7 @@ Each room runs an independent tick loop with its own game state, except a steppe
 **Construction options:** `NewGameRoom`, `NewGameRoomWithTickConfig` and `NewGameRoomWithTrainingConfig` build wall-clock rooms. `WithClock(clock)` runs the room on a different sim clock (see [Extrapolation](#extrapolation)). `WithSeed(seed)` seeds the room's random source, which picks spawn locations; without it the room seeds itself from real entropy. `AsStepped()` makes a stepped room on a new manual clock. Within a tick, objects are visited in insertion order, so two rooms with the same seed, map and manual clock, fed the same inputs at the same ticks, play out the same game.
 
 **Spawn locations:** a join, a respawn and a reset each draw a spawn location with the room's random source, uniformly among the map's unoccupied locations, or among all of them when every one is occupied.
-- **Occupied location**: a spawn location within 100 px (`SpawnOccupiedDistancePx`) of a living player other than the one spawning. The distance is direct and ignores the room wrap; positions are the players' current ones on the sim clock.
+- **Occupied location**: a spawn location within 100 px (`SpawnOccupiedDistancePx`) of a living player other than the one spawning. The distance is direct and ignores the room wrap; positions are those of the players' last handled events.
 - During a reset only the players that reset has already placed occupy a location, so after a seeded reset the spawn locations depend only on the seed, not on where players stood before it.
 
 ### Event System
@@ -126,14 +128,15 @@ Subscription-based event model with priority queue processing.
 | `GameEventManager` struct | [event_manager.go:24-28](../../backend/pkg/server/event_manager.go#L24-L28) |
 | `Handle()` (event dispatch) | [event_manager.go:123-196](../../backend/pkg/server/event_manager.go#L123-L196) |
 | `Subscribe()` | [event_manager.go:47-64](../../backend/pkg/server/event_manager.go#L47-L64) |
-| Event types | [game_event.go:7-20](../../backend/pkg/server/game_objects/game_event.go#L7-L20) |
-| `GameEvent` struct | [game_event.go:23-29](../../backend/pkg/server/game_objects/game_event.go#L23-L29) |
+| Event types | [game_event.go:7-22](../../backend/pkg/server/game_objects/game_event.go#L7-L22) |
+| `GameEvent` struct | [game_event.go:25-31](../../backend/pkg/server/game_objects/game_event.go#L25-L31) |
 
 **Event types:**
 | Event | Purpose |
 |-------|---------|
 | `game_tick` | Physics simulation step (fired by room tick loop) |
-| `player_key_input` | WASD key press/release |
+| `player_key_input` | Key press/release: W, A, S, D or SPACE |
+| `player_keys_released` | Release of every key a player holds, when its connection closes or it rejoins |
 | `player_click_input` | Mouse click for shooting |
 | `player_direction` | Aim direction update |
 | `collision` | Object collision detected |
@@ -145,8 +148,8 @@ Subscription-based event model with priority queue processing.
 | Item | Location |
 |------|----------|
 | `GameObjectManager` struct | [object_manager.go:19-26](../../backend/pkg/server/object_manager.go#L19-L26) |
-| `HandleEvent()` (create/destroy) | [object_manager.go:206-250](../../backend/pkg/server/object_manager.go#L206-L250) |
-| `ClearNonPlayerObjects()` | [object_manager.go:151-169](../../backend/pkg/server/object_manager.go#L151-L169) |
+| `HandleEvent()` (create/destroy) | [object_manager.go:198-242](../../backend/pkg/server/object_manager.go#L198-L242) |
+| `ClearNonPlayerObjects()` | [object_manager.go:143-161](../../backend/pkg/server/object_manager.go#L143-L161) |
 
 ## Game Objects
 
@@ -156,25 +159,38 @@ All game entities implement this interface.
 
 | Item | Location |
 |------|----------|
-| `GameObject` interface | [base_game_object.go:32-61](../../backend/pkg/server/game_objects/base_game_object.go#L32-L61) |
-| `BaseGameObject` struct | [base_game_object.go:64-69](../../backend/pkg/server/game_objects/base_game_object.go#L64-L69) |
-| `GameObjectHandleEventResult` | [base_game_object.go:9-12](../../backend/pkg/server/game_objects/base_game_object.go#L9-L12) |
+| `GameObject` interface | [base_game_object.go:33-62](../../backend/pkg/server/game_objects/base_game_object.go#L33-L62) |
+| `BaseGameObject` struct | [base_game_object.go:65-70](../../backend/pkg/server/game_objects/base_game_object.go#L65-L70) |
+| `GameObjectHandleEventResult` | [base_game_object.go:10-13](../../backend/pkg/server/game_objects/base_game_object.go#L10-L13) |
 
 ### Player
 
 | Item | Location |
 |------|----------|
 | `PlayerGameObject` | [player_game_object.go](../../backend/pkg/server/game_objects/player_game_object.go) |
-| Player constants | [constants.go:61-73](../../backend/pkg/server/constants/constants.go#L61-L73) |
+| Player constants | [constants.go:63-78](../../backend/pkg/server/constants/constants.go#L63-L78) |
 
 **Properties:**
-- Speed: 15 m/s horizontal, 26.5 m/s (530 px/s) jump and dive
+- Speed: 15 m/s (300 px/s) horizontal, 26.5 m/s (530 px/s) jump and fast-fall, 30 m/s (600 px/s) dash
 - Gravity: 35 m/s² (`PlayerGravityMetersPerSec2`), stronger than an arrow's. A jump from flat ground rises about 200 px and lands about 1.5 s later
-- Max jumps: 2 (double jump)
+- Air moves: 2 (`PlayerMaxJumps`), each a jump or a dash
 - Starting arrows: 4 (max 4)
 - Respawn time: 5s (0 in training with instant respawn)
-- Respawn: death records a respawn deadline on the room's sim clock (death time + respawn time); the player respawns on the first game tick at or after it. There is no timer: a dead player stays dead until a tick sees the deadline. A respawn time of 0 respawns the player within the tick that killed them. `Reset()` clears a pending deadline. The deadline is guarded by a mutex so overlapping ticks in a wall-clock room respawn the player once. The respawn location avoids living players when the map has a free one (see [GameRoom](#gameroom), Spawn locations).
+- Respawn: death records a respawn deadline on the room's sim clock (death time + respawn time); the player respawns on the first game tick at or after it. There is no timer: a dead player stays dead until a tick sees the deadline. A respawn time of 0 respawns the player within the tick that killed them. `Reset()` clears a pending deadline. A player handles one event at a time, so overlapping ticks in a wall-clock room respawn it once. The respawn location avoids living players when the map has a free one (see [GameRoom](#gameroom), Spawn locations).
 - Bounding shape: Circle (radius 20px)
+
+**Moving:** the server tracks which of W, A, S and D each player holds, and nothing about other keys.
+- **Steering**: A and D set `dx` to 15 m/s left or right, and releasing them sets it to 0. With both held the one pressed last wins, and releasing it gives the other one back. A repeated key-down of a held key sets `dx` again (a wall may have zeroed it) but does not make it the last pressed.
+- **Air move**: a jump (W) or a dash (SPACE). A player has `PlayerMaxJumps` (2) of them until it next touches ground. `jc` counts them, and touching ground resets it at once, also during a dash. So a dash along the ground followed by a jump leaves one.
+- **Dash**: a short burst at a fixed velocity with no gravity: 30 m/s for 0.15 s (`PlayerDashDurationSec`), so 90 px. SPACE starts one if the player has an air move left and no dash cooldown is active; otherwise the press is dropped. Its release does nothing.
+  - The direction comes from the held keys: the winning one of A and D, plus W for up and S for down, scaled to unit length. When they give none, it is the player's aim (`dir`).
+  - The **dash cooldown** lasts 0.5 s from the start of the dash (`PlayerDashCooldownSec`): `dcd` is its end.
+  - A dash ends at its exact end time, or at once when surfaces have stopped the player on every axis the dash moves along.
+  - **End rule**: the velocity becomes half the dash velocity, with 0 on an axis that a surface stopped. Then, unless the player is committed, `dx` follows the held A or D, or is 0 with neither.
+  - During a dash, A, D and S only update the held keys. W with an air move left ends the dash by the end rule and then jumps. Aiming and shooting work as usual, and an arrow kills a dashing player like any other.
+- **Committed**: `jc` has reached `PlayerMaxJumps`, after a double jump as well as after a dash. The player cannot steer until it lands: it keeps the `dx` it had when it committed, or the one its dash ended with, and A and D only update the held keys. Gravity, walls and the room wrap work as usual, so a player that meets a wall falls straight down. When ground ends the commitment, `dx` follows the held A or D, or is 0; during a dash the end rule does that instead.
+- **Fast-fall**: S in the air sets `dy` to at least 26.5 m/s down. It uses no air move and works while committed. On the ground it does nothing. The bots' control for it is called dive.
+- **Releasing the keys**: a death, a respawn, `Reset()`, the close of the player's last connection and a rejoin release every held key. The last two also set `dx` to 0 if the player can steer. In a stepped room connections release nothing. Respawn and `Reset()` also clear `jc`, the dash and its cooldown.
 
 **Shooting:** a left-click press starts a charge (`sht` true, `shts` the press time) if the player has an arrow and no shot cooldown is active; the release fires an arrow whose power grows with the charge time. All times are on the room's sim clock, in milliseconds.
 - **Full charge**: a shot held for at least `ArrowMaxPowerTimeSec` (2.0 s). Holding longer adds no power.
@@ -184,14 +200,14 @@ All game entities implement this interface.
 - **Cancel**: a right-click while shooting ends the charge with no arrow, no arrow loss and no cooldown. A right-click while not shooting changes nothing.
 - **Death** ends a charge the same way: a shot held through death is gone, with no break or cooldown on respawn.
 
-**State keys:** `x`, `y`, `dx`, `dy`, `dir`, `h` (health), `dead`, `sht` (shooting), `shts` (shooting start time, sim ms), `shcd` (shot cooldown end, sim ms, same unit as `shts`), `ac` (arrow count), `jc` (jump count)
+**State keys:** `x`, `y`, `dx`, `dy`, `dir`, `h` (health), `dead`, `sht` (shooting), `shts` (shooting start time, sim ms), `shcd` (shot cooldown end, sim ms, same unit as `shts`), `ac` (arrow count), `jc` (jump count: the air moves made since the player last touched ground), `dsh` (dashing, worked out at the time of the read), `dcd` (dash cooldown end, sim ms, same unit as `shcd`)
 
 ### Arrow
 
 | Item | Location |
 |------|----------|
 | `ArrowGameObject` | [arrow_game_object.go](../../backend/pkg/server/game_objects/arrow_game_object.go) |
-| Arrow constants | [constants.go:82-94](../../backend/pkg/server/constants/constants.go#L82-L94) |
+| Arrow constants | [constants.go:87-99](../../backend/pkg/server/constants/constants.go#L87-L99) |
 
 **States:**
 - Flying: Line-segment collision, affected by arrow gravity (20 m/s²)
@@ -213,7 +229,7 @@ Static geometry from the map layout: each block is one axis-aligned rectangle me
 | Item | Location |
 |------|----------|
 | `BulletGameObject` | [bullet_game_object.go](../../backend/pkg/server/game_objects/bullet_game_object.go) |
-| Bullet constants | [constants.go:76-79](../../backend/pkg/server/constants/constants.go#L76-L79) |
+| Bullet constants | [constants.go:81-84](../../backend/pkg/server/constants/constants.go#L81-L84) |
 
 Fast projectile with short lifetime (0.1s, 1024px range).
 
@@ -250,7 +266,7 @@ Message handlers: [message_handlers.go](../../backend/pkg/server/message_handler
 | Type | Handler | Purpose |
 |------|---------|---------|
 | `RejoinGame` | `handleRejoinGame` | Reconnect to room |
-| `Key` | `handleKeyStatus` | Movement input (WASD) |
+| `Key` | `handleKeyStatus` | Movement input: `W`, `A`, `S`, `D` or `SPACE`, in any case |
 | `ClientState` | `handleClientState` | Aim direction (radians) |
 | `Click` | `handlePlayerClick` | Mouse input for shooting |
 | `ExitGame` | `handleExitGame` | Leave room |
@@ -263,7 +279,7 @@ Message handlers: [message_handlers.go](../../backend/pkg/server/message_handler
 | `RejoinGameResponse` | Reconnection confirmation |
 | `ErrorMessage` | Error notification |
 
-**Event processing flow:** [message_handlers.go:219-276](../../backend/pkg/server/message_handlers.go#L219-L276)
+**Event processing flow:** [message_handlers.go:240-297](../../backend/pkg/server/message_handlers.go#L240-L297)
 
 ## Bot Action API
 
@@ -278,6 +294,8 @@ For ML bot integration via HTTP POST to `/api/rooms/{id}/players/{pid}/action`:
   ]
 }
 ```
+
+A `key` is `W` (jump), `A` (left), `S` (fast-fall), `D` (right) or `SPACE` (dash), in any case; any other is rejected with 400. [Player](#player) says what each does.
 
 Handler: [http_handlers.go](../../backend/pkg/server/http_handlers.go) (search for `HandleBotAction`)
 
@@ -326,7 +344,7 @@ Response:
 2. With `reset: true`, reset the room for a new episode (reseeding its random source with `seed` when given) and advance no ticks.
 3. Otherwise apply each player's actions through the same event path as `HandleBotAction`, players in the order they joined, then `ticksPerStep` times advance the room's manual clock 20 ms and handle one game tick. Kills and deaths are recorded by the same code as for wall-clock rooms (`applyEvent` in [message_handlers.go](../../backend/pkg/server/message_handlers.go)), so `playerStats` covers everything that happened in the step.
 
-**Response entries:** `simTimeMs` is the room's manual clock in milliseconds. It only increases, and a reset does not rewind it, so it shares a time base with the `shts` and `shcd` values in player state. `objectStates` carries players and arrows on every step, and the map's blocks only on a reset step, since blocks never change. `error` and `errorCode` are omitted on success; `errorCode` is one of `not_found`, `forbidden`, `invalid`. A room entry error still returns HTTP 200 with `success: true`.
+**Response entries:** `simTimeMs` is the room's manual clock in milliseconds. It only increases, and a reset does not rewind it, so it shares a time base with the `shts`, `shcd` and `dcd` values in player state. `objectStates` carries players and arrows on every step, and the map's blocks only on a reset step, since blocks never change. `error` and `errorCode` are omitted on success; `errorCode` is one of `not_found`, `forbidden`, `invalid`. A room entry error still returns HTTP 200 with `success: true`.
 
 **Request limits** (400 with `{"success": false, "error": "…"}`, and no room is stepped): `ticksPerStep` 1 to 50, 1 to 256 rooms, no room listed twice, body at most 1 MiB, malformed JSON. Methods other than POST get 405. If the response cannot be encoded as JSON (a room's state holds a NaN), the handler returns 500 with `{"success": false, "error": "…"}` naming the rooms whose state could not be encoded and the rooms whose entries failed validation; every other room in the request was stepped all the same.
 
@@ -342,11 +360,11 @@ Response:
 |----------|----------|
 | All physics constants | [constants.go:6-11](../../backend/pkg/server/constants/constants.go#L6-L11) |
 | Room constants | [constants.go:14-21](../../backend/pkg/server/constants/constants.go#L14-L21) |
-| Object state keys | [constants.go:33-58](../../backend/pkg/server/constants/constants.go#L33-L58) |
+| Object state keys | [constants.go:33-60](../../backend/pkg/server/constants/constants.go#L33-L60) |
 
 **Key values:**
 - Gravity: 35 m/s² for players (`PlayerGravityMetersPerSec2`), 20 m/s² for arrows (`AccelerationDueToGravityMetersPerSec2`); both heavier than real
-- Max velocity: 30 m/s on each axis, for both
+- Max velocity: 30 m/s on each axis, for both. A dash moves at that speed, also on a diagonal
 - Pixels per meter: 20
 - Room size: 800x800 px (40x40 m)
 - World wrap: 2m beyond edges
@@ -364,7 +382,8 @@ The player's response to solid objects is in [player_movement.go](../../backend/
 
 - **Steps**: the player moves in steps of at most half its radius, so a long tick cannot carry it through a wall.
 - **Push-out**: after each step, the player is pushed out of the solids it overlaps, deepest first, away from the nearest point on the solid. Within 36° of an axis (`CollisionAngleThreshold`) the push and the stop are on that axis only, which gives a player footing on a platform's edge. Nearer the diagonal, the player slides around the corner and keeps its velocity.
-- **Ground**: touching a surface below resets the jump count, unless the player is moving up.
+- **Ground**: touching a surface below resets the air moves and ends a commitment, unless the player is moving up.
+- **Dash end**: a move that passes the end of a dash is split there. The player moves to the end time without gravity, the end rule sets its velocity, and it falls for the rest of the time. So a dash covers the same distance whatever the tick length.
 - **Key input** moves the player up to the time of the key with the same response, before changing its velocity.
 - **World wrap**: a wrap that would land more than half a radius inside a block is blocked. The player keeps the coordinate it started the move with on that axis and stops there, near the wrap line 2 m beyond the room's edge (only a map with blocks outside its view can cause this; none of the shipped ones does). Key input applies the wrap too.
 - **Resting state**: a player standing on the ground is reported with `dy` = 0 between ticks, since clients keep extrapolating from the last state they were sent. Its ticks still send updates, which live bots need to act.
@@ -375,13 +394,15 @@ Physics utilities: [game_objects/util.go](../../backend/pkg/server/game_objects/
 
 Position and velocity are extrapolated from the time since an object's last location update. That `deltaTime` comes from the room's **sim clock**, never from `time.Now` directly:
 
-- **Sim clock**: the per-room source of "now" for the simulation ([`Clock`](../../backend/pkg/server/game_objects/clock.go), `Now() time.Time`). Every game object in a room reads the same one, for movement, gravity, arrow charge, the over-charge break and shot cooldown, respawn deadlines and training episode duration. Room bookkeeping that is not simulation (activity tracking, spectator throttling, room age, response timestamps) keeps using real time.
+- **Sim clock**: the per-room source of "now" for the simulation ([`Clock`](../../backend/pkg/server/game_objects/clock.go), `Now() time.Time`). Every game object in a room reads the same one, for movement, gravity, arrow charge, the over-charge break and shot cooldown, the dash end and dash cooldown, respawn deadlines and training episode duration. Room bookkeeping that is not simulation (activity tracking, spectator throttling, room age, response timestamps) keeps using real time.
 - **Wall-clock room**: a room whose sim clock follows real time ([`simclock.WallClock`](../../backend/pkg/server/simclock/simclock.go)). Every room the server creates today is one.
-- **Manual clock**: a sim clock that only moves when it is told to advance by a duration ([`simclock.ManualClock`](../../backend/pkg/server/simclock/simclock.go), `Advance(d)`). It starts at the Unix epoch, so its `UnixMilli()` is milliseconds of sim time since the room was built; a player's shooting start time (`shts`) and shot cooldown end (`shcd`) are reported in that unit in a manually clocked room.
+- **Manual clock**: a sim clock that only moves when it is told to advance by a duration ([`simclock.ManualClock`](../../backend/pkg/server/simclock/simclock.go), `Advance(d)`). It starts at the Unix epoch, so its `UnixMilli()` is milliseconds of sim time since the room was built; a player's shooting start time (`shts`), shot cooldown end (`shcd`) and dash cooldown end (`dcd`) are reported in that unit in a manually clocked room.
+
+`GetExtrapolatedPosition` extrapolates arrows and bullets. A player's `GetState` uses the code that moves it on a tick (`moveTo` in [player_movement.go](../../backend/pkg/server/game_objects/player_movement.go)) without the solids, so it splits the movement at the end of a dash the same way.
 
 Each tick:
 1. Update position: `pos += velocity * deltaTime`
-2. Apply gravity: `dy += gravity * deltaTime`, with the player's or the arrow's gravity
+2. Apply gravity: `dy += gravity * deltaTime`, with the player's or the arrow's gravity (none for a player while it dashes; see Dash end under [Collision Detection](#collision-detection))
 3. Cap velocity to max
 4. Check collisions (players: the move from step 1 is made in short steps, and a contact cancels the velocity from steps 2-3; see Collision Detection)
 5. Apply world wrapping (players: unless a block is in the way)
@@ -434,10 +455,12 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 | Stepped room | `stepLock` | [game_room.go](../../backend/pkg/server/game_room.go) | One step at a time per stepped room |
 | Room spawn random | `lockedRand.mu` | [game_room.go:141](../../backend/pkg/server/game_room.go#L141) | Per-room random source (`*rand.Rand` is not concurrency-safe) |
 | Connection | `WriteMutex` | [server.go:51](../../backend/pkg/server/server.go#L51) | Concurrent WebSocket writes |
-| GameObject | `Mutex` | [base_game_object.go:68](../../backend/pkg/server/game_objects/base_game_object.go#L68) | State read/write |
-| Player | `respawnMutex` | [player_game_object.go](../../backend/pkg/server/game_objects/player_game_object.go) | Respawn deadline |
+| GameObject | `Mutex` | [base_game_object.go:69](../../backend/pkg/server/game_objects/base_game_object.go#L69) | State read/write |
+| Player | `eventMutex` | [player_game_object.go](../../backend/pkg/server/game_objects/player_game_object.go) | One event at a time per player: held keys, dash, respawn deadline, and the state as a whole |
 | ObjectManager | `Mutex` | [object_manager.go:24](../../backend/pkg/server/object_manager.go#L24) | Object collection and its insertion order |
 | EventManager | `mutex` | [event_manager.go:27](../../backend/pkg/server/event_manager.go#L27) | Subscription lists |
+
+**One event at a time per player:** the ticks and keys of a wall-clock room run on separate goroutines, and the room has no lock around them. So `Handle`, `GetState` and `Reset` of a player hold its `eventMutex` from start to end: a tick cannot write its position and velocity over a key that came in between, and no read sees a half-written state. `Mutex` still guards each state value for readers that do not wait, such as another object's collision check. Lock order: a player inside an event may take the ObjectManager's `Mutex` (a respawn looks for a free spawn location), so `GetState` is never called with that held, and an event never takes `LockObject` or calls a player's `GetState`. A respawn reads the other players through `Location()` instead.
 
 **Pattern:** Per-room tick goroutine (none for stepped rooms, which advance on the request goroutine of `/api/training/step`) + per-connection read goroutine + worker goroutines for update queues.
 

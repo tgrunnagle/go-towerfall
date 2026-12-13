@@ -11,6 +11,28 @@ export class Constants {
 
     static COLLISION_ANIMATION_TIME_SEC = 0.5;
 
+    // Kill effects (see KillEffects.js)
+    static KILL_PARTICLE_COUNT = 12;
+    static KILL_PARTICLE_SIZE_PX = 6;
+    static KILL_PARTICLE_TIME_SEC = 0.6;
+    static KILL_PARTICLE_SPEED_PX_SEC = 260; // the fastest; the slowest is half as fast
+    static KILL_PARTICLE_GRAVITY_PX_SEC2 = 900;
+    static SHAKE_MAX_PX = 6;
+    static SHAKE_TIME_SEC = 0.25;
+    static SHAKE_X_HZ = 18;
+    static SHAKE_Y_HZ = 25;
+    static HIT_PAUSE_MS = 60;
+
+    // Sounds (see Sounds.js)
+    static SOUND_VOLUME = 0.35;
+    static SOUND_OTHERS_VOLUME_RATIO = 0.4; // of a sound another player causes
+    static SOUND_REPEAT_MS = 50; // the same sound does not start again within this time
+
+    // Quiver of an arrow that lands, around its tip
+    static ARROW_QUIVER_MAX_RAD = 8 * Math.PI / 180;
+    static ARROW_QUIVER_TIME_SEC = 0.25;
+    static ARROW_QUIVER_HZ = 12;
+
     // Player sprites: the pose rules (see PlayerPose.js)
     static PLAYER_AIRBORNE_SPEED_PX_SEC = 30; // a larger |dy| means rising or falling
     static PLAYER_LANDED_AFTER_MS = 200; // |dy| below that for this long ends a jump
@@ -32,10 +54,10 @@ export class Constants {
     static BACKDROP_COLOR = '#e9eff5';
     static BLOCK_CELL_PX = 20; // side of a block grid cell, BlockSizeUnitPixels on the server
 
-    // Shot timing, mirroring the server's constants in
-    // backend/pkg/server/constants/constants.go: ArrowMaxPowerTimeSec,
-    // ArrowOverchargeBreakSec and ArrowBreakCooldownSec. The server decides
-    // when a shot breaks; the client uses these only to draw the indicator.
+    // Shot timing, mirroring ArrowMaxPowerTimeSec, ArrowOverchargeBreakSec and
+    // ArrowBreakCooldownSec in backend/pkg/server/constants/constants.go. The
+    // server decides when a shot breaks; the client uses these only to show the
+    // charge and to time its sounds.
     static SHOT_FULL_CHARGE_SEC = 2.0;
     static SHOT_OVERCHARGE_BREAK_SEC = 1.0;
     static SHOT_BREAK_COOLDOWN_SEC = 1.0;
@@ -66,6 +88,20 @@ export class Constants {
     static TRAINING_TEXT_BG_COLOR = 'rgba(0, 0, 0, 0.7)';
     static TRAINING_TEXT_PADDING = 10;
     static TRAINING_TEXT_LINE_HEIGHT = 22;
+
+    // Space between the overlays at the top right and the edges of the canvas
+    static OVERLAY_MARGIN_PX = 10;
+
+    // Kill feed (see KillFeed.js)
+    static KILL_FEED_MAX_LINES = 4;
+    static KILL_FEED_TIME_MS = 4000;
+    static KILL_FEED_NAME_LENGTH = 16;
+    static KILL_FEED_FONT = 'bold 14px Arial';
+    static KILL_FEED_TEXT_COLOR = '#FFFFFF';
+    static KILL_FEED_BG_COLOR = 'rgba(0, 0, 0, 0.7)';
+    static KILL_FEED_PADDING_PX = 8;
+    static KILL_FEED_LINE_HEIGHT_PX = 24;
+    static KILL_FEED_LINE_GAP_PX = 4;
 
     // Plain reticle, drawn until its sprite is loaded
     static RETICLE_RADIUS_PX = 9;
