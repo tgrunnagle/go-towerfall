@@ -55,20 +55,20 @@ func TestPlayerTick_HitsCornerDiagonally_SlidesPast(t *testing.T) {
 	// The block spans (500, 200) to (520, 220). A steep path ends up flush with its
 	// left side and continues along it; a shallow one clears the block to the right.
 	tests := []struct {
-		dy   float64
-		past func(x, y float64) bool
-		want string
+		startY, dy float64
+		past       func(x, y float64) bool
+		want       string
 	}{
-		{dy: -300, past: func(x, y float64) bool { return math.Abs(x-480) < 1 && y < 180 }, want: "x about 480, y < 180"},
-		{dy: -200, past: func(x, _ float64) bool { return x > 540 }, want: "x > 540"},
-		{dy: 200, past: func(x, _ float64) bool { return x > 540 }, want: "x > 540"},
-		{dy: 300, past: func(x, y float64) bool { return math.Abs(x-480) < 1 && y > 240 }, want: "x about 480, y > 240"},
+		{startY: 260, dy: -400, past: func(x, y float64) bool { return math.Abs(x-480) < 1 && y < 180 }, want: "x about 480, y < 180"},
+		{startY: 255, dy: -250, past: func(x, _ float64) bool { return x > 540 }, want: "x > 540"},
+		{startY: 160, dy: 200, past: func(x, _ float64) bool { return x > 540 }, want: "x > 540"},
+		{startY: 160, dy: 300, past: func(x, y float64) bool { return math.Abs(x-480) < 1 && y > 240 }, want: "x about 480, y > 240"},
 	}
 	for _, tt := range tests {
 		dy := tt.dy
 		clock := simclock.NewManualClock()
 		// Aim the player's center near the block's left corners
-		player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 455, 210-math.Copysign(50, dy))
+		player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 455, tt.startY)
 		player.SetState(constants.StateDx, 300.0)
 		player.SetState(constants.StateDy, dy)
 		block := NewBlockGameObject("block", rectPoints(500, 200, 520, 220))
@@ -180,6 +180,39 @@ func TestPlayerTick_RestingOnGround_IsStillAndCanJumpTwice(t *testing.T) {
 	}
 }
 
+func TestPlayerJump_HeightAndAirtime(t *testing.T) {
+	t.Parallel()
+	const tick = 20 * time.Millisecond
+	clock := simclock.NewManualClock()
+	player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 300, 280)
+	objects := []GameObject{player, NewBlockGameObject("floor", rectPoints(200, 300, 400, 320))}
+	tickFor(player, clock, objects, tick)
+	groundY := playerValue(t, player, constants.StateY)
+
+	pressKey(player, "W", objects)
+	var height float64
+	var airtime time.Duration
+	for landed := false; !landed; {
+		if airtime > 3*time.Second {
+			t.Fatalf("player has not landed after %v", airtime)
+		}
+		tickFor(player, clock, objects, tick)
+		airtime += tick
+		height = math.Max(height, groundY-playerValue(t, player, constants.StateY))
+		count, _ := player.GetStateValue(constants.StateJumpCount)
+		landed = count == 0
+	}
+	if height < 195 || height > 210 {
+		t.Errorf("jump height = %v px, want 195 to 210", height)
+	}
+	if airtime < 1400*time.Millisecond || airtime > 1600*time.Millisecond {
+		t.Errorf("airtime = %v, want 1.4s to 1.6s", airtime)
+	}
+	if y := playerValue(t, player, constants.StateY); math.Abs(y-groundY) > 1e-3 {
+		t.Errorf("landed at y = %v, want %v", y, groundY)
+	}
+}
+
 func TestPlayerTick_LandsAfterDoubleJump_CanJumpAgain(t *testing.T) {
 	t.Parallel()
 	clock := simclock.NewManualClock()
@@ -221,7 +254,7 @@ func TestPlayerKeyInput_LandedSinceLastTick_CanJump(t *testing.T) {
 
 func TestPlayerTick_Wrap_BlockedOnlyByDeepOverlap(t *testing.T) {
 	t.Parallel()
-	const gravityDy = 8.0 // the dy one 20 ms tick of gravity adds
+	const gravityDy = 14.0 // the dy one 20 ms tick of gravity adds
 	type motion struct{ x, y, dx, dy float64 }
 	tests := []struct {
 		name  string

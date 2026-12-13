@@ -1,8 +1,9 @@
 """Aiming for the rule-based bot: pure functions over the server's arrow flight.
 
 The server moves an object once per 20 ms tick: first by the velocity it had,
-then it adds gravity and caps the velocity at 600 px/s on each axis. These
-helpers step the same way, so an answer holds for the arrow the server fires.
+then it adds gravity and caps the velocity at 600 px/s on each axis. Players
+fall under a stronger gravity than arrows. These helpers step the same way, so
+an answer holds for the arrow the server fires.
 
 Coordinates are pixels with y pointing down, and velocities are px/s.
 """
@@ -15,7 +16,10 @@ from bot.models import GAME_CONSTANTS, GameState
 TICK_SEC = GAME_CONSTANTS.BASE_TICK_DURATION_SEC
 GRAVITY_PX_PER_SEC2 = (
     GAME_CONSTANTS.GRAVITY_METERS_PER_SEC2 * GAME_CONSTANTS.PX_PER_METER
-)  # 400 px/s^2
+)  # 400 px/s^2, for arrows
+PLAYER_GRAVITY_PX_PER_SEC2 = (
+    GAME_CONSTANTS.PLAYER_GRAVITY_METERS_PER_SEC2 * GAME_CONSTANTS.PX_PER_METER
+)  # 700 px/s^2
 MAX_AXIS_SPEED = (
     GAME_CONSTANTS.MAX_VELOCITY_METERS_PER_SEC * GAME_CONSTANTS.PX_PER_METER
 )  # 600 px/s
@@ -149,7 +153,8 @@ class Target:
         x = self.dx + _travel(self.velocity_x, ticks, 0.0)
         if not self.airborne:
             return x, self.dy
-        return x, self.dy + _travel(self.velocity_y, ticks, GRAVITY_PX_PER_SEC2)
+        fall = _travel(self.velocity_y, ticks, PLAYER_GRAVITY_PX_PER_SEC2)
+        return x, self.dy + fall
 
 
 def solve_aim(
