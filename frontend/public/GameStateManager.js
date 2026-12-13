@@ -292,7 +292,6 @@ export class GameStateManager {
         }
     }
 
-    // The plain reticle, drawn until the sprites are loaded
     drawPlainReticle(canvasCtx, x, y) {
         const radius = Constants.RETICLE_RADIUS_PX;
         const tick = Constants.RETICLE_TICK_PX;

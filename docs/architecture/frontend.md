@@ -28,7 +28,7 @@ frontend/
 │   ├── BlockLayer.js               # Cached backdrop and tiled blocks
 │   ├── sprites/                    # Sprite sheets, the art's only source
 │   │   ├── player.png              # Legs, head and torso, tinted hood and tunic
-│   │   ├── items.png               # Bow, arrow, arrow icon, marker
+│   │   ├── items.png               # Bow, arrow, arrow icon, marker, reticle
 │   │   └── tiles.png               # Stone, stone with grass
 │   └── game_objects/
 │       ├── GameObject.js           # Base class with state management
@@ -157,7 +157,7 @@ Manages game object instances, processes server updates, and renders to canvas.
 | `drawSpectators()` | L185-199 | Renders spectator list (top-left) |
 | `drawTrainingInfo()` | L201-241 | Renders training mode overlay (top-right) |
 | `isReticleShown()` | L278-280 | Whether there is a pointer position and a current player to aim |
-| `drawReticle()` | L283-293 | Draws the reticle at the pointer, or a plain ring until `items.png` loads (`drawPlainReticle()`, L296-316) |
+| `drawReticle()` | L283-293 | Draws the reticle at the pointer, or a plain ring until `items.png` loads (`drawPlainReticle()`, L295-315) |
 
 **State update flow** (`handleGameStateUpdate`, L57-162):
 1. For `fullUpdate`: Remove objects not in payload (L60-66)
@@ -495,4 +495,4 @@ window.APP_CONFIG = {
 | Game constants | Update public/Constants.js |
 | New animation type | Add method to AnimationsManager.js |
 | Sprite art | Edit the sheet in `public/sprites/` with a pixel-art tool. Keep one image pixel per art pixel, with no partly transparent pixels, and draw things facing right |
-| New sprite frame | Draw it in a free area of a sheet (or enlarge the sheet), name its rectangle in `FRAMES` (Sprites.js:16-40), and draw it with `sprites.draw()`. `task fe:test` checks that it fits the sheet |
+| New sprite frame | Draw it in a free area of a sheet (or enlarge the sheet), name its rectangle in `FRAMES` (Sprites.js:16-41), and draw it with `sprites.draw()`. `task fe:test` checks that it fits the sheet |

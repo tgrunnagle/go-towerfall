@@ -58,7 +58,9 @@ frontend at `http://localhost:24001`. A plain `docker compose up --build -d` use
 
 `DEV_MODE` (default `false`) reaches both containers. With `true`, the game client shows
 the points where blocks stop players; the backend does not read it yet. To set it when
-running the frontend locally, put `DEV_MODE=true` in `frontend/.env`.
+running the frontend locally, put `DEV_MODE=true` in `frontend/.env`. `npm start` and
+`npm run build` then write it to the tracked `frontend/public/config.js`; don't commit
+that change.
 
 **Upgrading:** the old `task compose` started a project named after the checkout
 directory (e.g. `go-towerfall`) on 4000/4001 with `restart: always`. The new tasks never
@@ -88,7 +90,7 @@ The frontend will be available at `http://localhost:4001`
 
 ### Manual test helper
 
-The test helper is a Selenium script that can be used to manually test the application. It will start two browser instances and create a new game in one instance, then join the game in the other instance. Make sure the servers are running before running the test helper.
+The test helper is a Selenium script that can be used to manually test the application. It will start two browser instances and create a new game in one instance, then join the game in the other instance. Make sure the servers are running before running the test helper. It opens `http://localhost:4001`, so use a local run or a plain `docker compose up`, not `task compose` (with `FIXED=true` the frontend is on 24001).
 
 ```bash
 cd test/selenium

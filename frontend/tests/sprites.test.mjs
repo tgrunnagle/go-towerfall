@@ -514,6 +514,7 @@ test('the reticle sprite is centred on the pointer', () => {
     manager.drawReticle(plain);
     assert.deepEqual(framesDrawn(plain), []);
     assert.equal(callsTo(plain, 'arc').length, 1, 'a plain ring until the sheet loads');
+    assert.equal(callsTo(plain, 'stroke').length, 2, 'its outline, then its line');
 
     loadSheets('items');
     const ctx = recordingContext();
@@ -521,6 +522,27 @@ test('the reticle sprite is centred on the pointer', () => {
     assert.deepEqual(framesDrawn(ctx), ['reticle']);
     assert.deepEqual(destinations(ctx), [[185, 135, 30, 30]]);
     assert.equal(callsTo(ctx, 'arc').length, 0);
+});
+
+test('a frame ends with the reticle, over everything else', () => {
+    loadSheets('player', 'items', 'tiles');
+    const manager = new GameStateManager();
+    manager.setCanvasSize(800, 600);
+    manager.setCurrentPlayerObjectId('player-1');
+    manager.handleGameStateUpdate({
+        objectStates: {
+            'player-1': { ...PLAYER_STATE, id: 'player-1', objectType: 'player' },
+            arrow: { objectType: 'arrow', x: 100, y: 100, ag: true },
+        },
+    });
+    manager.handleSpectatorsUpdate({ spectators: ['Watcher'] });
+    manager.handleMouseMove(200, 150);
+
+    const ctx = recordingContext();
+    manager.render(ctx, performance.now());
+    assert.equal(framesDrawn(ctx).at(-1), 'reticle');
+    const lastCall = (name) => ctx.calls.findLastIndex(([called]) => called === name);
+    assert.ok(lastCall('drawImage') > lastCall('fillText'), 'over the text too');
 });
 
 test('player colour varies only in hue', () => {
