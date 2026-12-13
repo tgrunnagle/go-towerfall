@@ -73,13 +73,13 @@ Pydantic v2 models for type-safe game state serialization. All models use `model
 
 | Reference | Description |
 |-----------|-------------|
-| [constants.py:12-70](../../bot2/src/bot/models/constants.py#L12-L70) | `GameConstants` - Physics and game parameters |
-| [constants.py:74](../../bot2/src/bot/models/constants.py#L74) | `GAME_CONSTANTS` - Module-level instance |
-| [constants.py:78-84](../../bot2/src/bot/models/constants.py#L78-L84) | `ObjectTypes` - Type constants |
-| [constants.py:88-113](../../bot2/src/bot/models/constants.py#L88-L113) | `StateKeys` - Short names from server |
+| [constants.py:12-71](../../bot2/src/bot/models/constants.py#L12-L71) | `GameConstants` - Physics and game parameters |
+| [constants.py:75](../../bot2/src/bot/models/constants.py#L75) | `GAME_CONSTANTS` - Module-level instance |
+| [constants.py:79-85](../../bot2/src/bot/models/constants.py#L79-L85) | `ObjectTypes` - Type constants |
+| [constants.py:89-114](../../bot2/src/bot/models/constants.py#L89-L114) | `StateKeys` - Short names from server |
 | [constants.py](../../bot2/src/bot/models/constants.py) | `TICK_MS`, `DEFAULT_TICKS_PER_STEP` - Length of a training step, shared by training and live bots |
 
-**Key constants:** Tick rate 50 Hz, gravity 20 m/s², player speed 15 m/s, max 4 arrows, room 800×800 px
+**Key constants:** Tick rate 50 Hz, gravity 35 m/s² for players and 20 m/s² for arrows, player speed 15 m/s, jump speed 26.5 m/s, max 4 arrows, room 800×800 px
 
 #### Game Objects (`models/game_objects.py`)
 
@@ -385,7 +385,7 @@ Terms:
 
 The bot service gives live bots `LIVE_RULE_BASED_CONFIG`, which people can beat. The aim error is drawn from the generator passed to the bot (`rng`), which nothing else uses.
 
-- **Shooting**: with a living enemy and an arrow it presses whenever it is neither shooting nor in a shot cooldown, at its own position clamped into the room. `solve_aim()` steps the arrow as the server does (per-axis cap of 600 px/s, gravity) against the target's wrapped displacement and motion, with the charge held now. The bot releases once the minimum charge has passed, the solver has an answer with a flight of at most 0.5 s, and no block cuts the arc (`arc_is_clear()`). At full charge it releases anyway: along an arc of up to 1.5 s, else straight at the enemy. So a shot never reaches the break. When no enemy is alive it releases straight down, where the arrow can be picked up.
+- **Shooting**: with a living enemy and an arrow it presses whenever it is neither shooting nor in a shot cooldown, at its own position clamped into the room. `solve_aim()` steps the arrow as the server does (per-axis cap of 600 px/s, 20 m/s² gravity) against the target's wrapped displacement and motion (an airborne target falls at the players' 35 m/s²), with the charge held now. The bot releases once the minimum charge has passed, the solver has an answer with a flight of at most 0.5 s, and no block cuts the arc (`arc_is_clear()`). At full charge it releases anyway: along an arc of up to 1.5 s, else straight at the enemy. So a shot never reaches the break. When no enemy is alive it releases straight down, where the arrow can be picked up.
 - **Moving**: it walks along the wrapped displacement, across the room's edges, until it is within the standoff and has a clear shot, meaning that a fully charged arrow would reach the enemy within 0.5 s. With no arrows it walks to the nearest grounded one, and with no enemy to the room's centre.
 - **Jumping**: it jumps when the enemy is more than 60 px above, when the arrow it fetches is more than 20 px above (it can be out of reach from the ground), or when it is blocked (still standing after a decision to walk, whatever it walks toward). The server jumps once per key-down it receives, while a jump is left, and holding `w` does nothing more. So the bot presses `w` again only when it is no longer rising and has a jump left, and it releases the key on the decision after each press.
 
