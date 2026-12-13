@@ -8,32 +8,32 @@ const MUTED_STORAGE_KEY = 'towerfall.muted';
 export const SOUNDS = {
     // A twang and a rush of air
     shot: [
-        { wave: 'triangle', from: 520, to: 170, sec: 0.14, gain: 0.6 },
-        { noise: 'bandpass', from: 3000, to: 700, sec: 0.16, gain: 0.6 },
+        { wave: 'triangle', from: 520, to: 170, sec: 0.25, gain: 0.6 },
+        { noise: 'bandpass', from: 3000, to: 700, sec: 0.3, gain: 0.6 },
     ],
     // Two rising bell notes
     fullCharge: [
-        { wave: 'sine', from: 880, to: 880, sec: 0.12, gain: 0.5 },
-        { wave: 'sine', from: 1320, to: 1320, sec: 0.25, gain: 0.5, at: 0.09 },
+        { wave: 'sine', from: 880, to: 880, sec: 0.2, gain: 0.5 },
+        { wave: 'sine', from: 1320, to: 1320, sec: 0.4, gain: 0.5, at: 0.09 },
     ],
     // A falling buzz
     break: [
-        { wave: 'sawtooth', from: 300, to: 70, sec: 0.35, gain: 0.4 },
+        { wave: 'sawtooth', from: 300, to: 70, sec: 0.6, gain: 0.4 },
     ],
     // A short knock on stone
     landing: [
-        { wave: 'sine', from: 190, to: 70, sec: 0.09, gain: 0.8 },
-        { noise: 'lowpass', from: 1200, to: 300, sec: 0.04, gain: 0.5 },
+        { wave: 'sine', from: 190, to: 70, sec: 0.18, gain: 0.8 },
+        { noise: 'lowpass', from: 1200, to: 300, sec: 0.08, gain: 0.5 },
     ],
     // Two quick, high blips
     pickup: [
-        { wave: 'square', from: 660, to: 660, sec: 0.05, gain: 0.2 },
-        { wave: 'square', from: 990, to: 990, sec: 0.08, gain: 0.2, at: 0.05 },
+        { wave: 'square', from: 660, to: 660, sec: 0.07, gain: 0.2 },
+        { wave: 'square', from: 990, to: 990, sec: 0.14, gain: 0.2, at: 0.05 },
     ],
     // A long, deep crash
     kill: [
-        { wave: 'square', from: 240, to: 40, sec: 0.45, gain: 0.5 },
-        { noise: 'lowpass', from: 4000, to: 150, sec: 0.5, gain: 0.9 },
+        { wave: 'square', from: 240, to: 40, sec: 0.8, gain: 0.5 },
+        { noise: 'lowpass', from: 4000, to: 150, sec: 0.9, gain: 0.9 },
     ],
 };
 
