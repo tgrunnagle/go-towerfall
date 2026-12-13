@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from bot.bots.base_bot import BotAction
-from bot.controls import CONTROL_DIMS, Controls, Move
+from bot.controls import CONTROL_DIMS, Controls, Move, Shoot
 from bot.gym.reward import RewardConfig
 from bot.gym.stepped_env import (
     TRAINING_STEP_API_FLAG,
@@ -73,7 +73,7 @@ def idle_actions(num_envs: int = NUM_ENVS) -> np.ndarray:
 
 def held_actions(num_envs: int = NUM_ENVS) -> np.ndarray:
     """Every env holds right, jump, dive and shoot at aim bucket 3."""
-    action = Controls(move=Move.RIGHT, jump=True, dive=True, shoot=True, aim=3)
+    action = Controls(move=Move.RIGHT, jump=True, dive=True, shoot=Shoot.HOLD, aim=3)
     return np.tile(np.array(action.to_action(), dtype=np.int64), (num_envs, 1))
 
 
@@ -303,6 +303,20 @@ class TestSteppedVecEnv:
         raw, _, _, _ = env.step(idle_actions(1))
         # One 80 ms step later the charge has grown by 80 / 2000.
         assert own(np.asarray(raw)[0], "charge") == pytest.approx(0.54)
+        env.close()
+
+    def test_cancel_is_sent_and_observed(self) -> None:
+        """A cancel is a right-click, and the next observation says it was chosen."""
+        server = FakeTrainingServer()
+        server.agent_state = {"sht": True, "shts": float(START_SIM_TIME_MS)}
+        env = make_env(server, num_envs=1)
+        env.reset()
+        cancel = np.array([Controls(shoot=Shoot.CANCEL).to_action()], dtype=np.int64)
+        obs, _, _, _ = env.step(cancel)
+        assert own(np.asarray(obs)[0], "prev_shoot") == -1.0
+        events = server.step_requests()[-1]["rooms"][0]["actions"][env.agent_id(0)]
+        assert [e["button"] for e in events if e["type"] == "click"] == [2]
+        assert own(np.asarray(env.reset())[0], "prev_shoot") == 0.0
         env.close()
 
     @pytest.mark.parametrize(
@@ -677,6 +691,13 @@ class TestHelpers:
             "x": 10.0,
             "y": 20.0,
             "button": 0,
+        }
+        assert bot_action_to_json(("mouse_right", True, 10.0, 20.0)) == {
+            "type": "click",
+            "isDown": True,
+            "x": 10.0,
+            "y": 20.0,
+            "button": 2,
         }
 
     def test_coalescing_stream_sends_writes_together(self) -> None:

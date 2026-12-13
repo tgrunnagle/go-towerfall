@@ -11,9 +11,9 @@ from stable_baselines3 import PPO
 
 from bot.bots import BaseBot, NeuralNetBot, NeuralNetBotConfig, NeuralNetBotRunner
 from bot.client import GameClient
-from bot.controls import CONTROL_DIMS, Controls, Move, map_controls
+from bot.controls import CONTROL_DIMS, Controls, Move, Shoot, map_controls
 from bot.models import DEFAULT_TICKS_PER_STEP, TICK_MS, GameState, PlayerState
-from bot.observation.egocentric import EgocentricObservationBuilder
+from bot.observation.egocentric import OWN_FEATURES, EgocentricObservationBuilder
 from bot.training.orchestrator_config import OrchestratorConfig
 
 STEP_MS = TICK_MS * DEFAULT_TICKS_PER_STEP
@@ -86,7 +86,7 @@ class TestNeuralNetBot:
 
     async def test_uses_control_mapping(self) -> None:
         """AC3.1: the bot returns what the control mapping returns."""
-        wanted = Controls(move=Move.RIGHT, jump=True, shoot=True, aim=6)
+        wanted = Controls(move=Move.RIGHT, jump=True, shoot=Shoot.HOLD, aim=6)
         player = make_player(x=300, y=500)
         state = make_state(player, make_player("enemy", 600, 500))
         bot = NeuralNetBot("player-1", StubModel(wanted))
@@ -120,6 +120,20 @@ class TestNeuralNetBot:
         np.testing.assert_array_equal(
             model.observations[1], builder.build(state, "player-1", 2000.0, wanted)
         )
+
+    async def test_chosen_cancel_is_observed(self) -> None:
+        """The model sees that it cancelled, until the bot is reset."""
+        model = StubModel(Controls(shoot=Shoot.CANCEL))
+        state = make_state(make_player(shooting=True, shooting_start_time=0.0))
+        bot = NeuralNetBot("player-1", model, clock_ms=lambda: 0.0)
+        bot.update_state(state)
+        await bot.decide_actions()
+        await bot.decide_actions()
+        bot.reset()
+        await bot.decide_actions()
+
+        prev_shoot = OWN_FEATURES.index("prev_shoot")
+        assert [obs[prev_shoot] for obs in model.observations] == [0.0, -1.0, 0.0]
 
     async def test_deterministic_by_default_and_configurable(self) -> None:
         model = StubModel(Controls())
@@ -208,7 +222,7 @@ class TestNeuralNetBotRunner:
         return client
 
     async def test_sends_each_event(self, mock_client: MagicMock) -> None:
-        wanted = Controls(move=Move.RIGHT, shoot=True, aim=4)
+        wanted = Controls(move=Move.RIGHT, shoot=Shoot.HOLD, aim=4)
         runner = NeuralNetBotRunner(model=StubModel(wanted), client=mock_client)
 
         await runner.on_game_state(make_state(make_player()))
@@ -220,6 +234,16 @@ class TestNeuralNetBotRunner:
         button, pressed, x, y = mock_client.send_mouse_input.await_args.args
         assert (button, pressed) == ("left", True)
         assert (x, y) == pytest.approx((400.0, 500.0))
+
+    async def test_sends_cancel_as_right_click(self, mock_client: MagicMock) -> None:
+        runner = NeuralNetBotRunner(
+            model=StubModel(Controls(shoot=Shoot.CANCEL)), client=mock_client
+        )
+        player = make_player(shooting=True)
+        await runner.on_game_state(make_state(player))
+        mock_client.send_mouse_input.assert_awaited_once_with(
+            "right", True, player.x, player.y
+        )
 
     async def test_resends_held_move_every_step(self, mock_client: MagicMock) -> None:
         clock = FakeClock()
@@ -292,7 +316,7 @@ class TestNeuralNetBotRunner:
 
         # Deciding on this state would send a key, a click and a direction.
         clock.advance(20)
-        model.controls = Controls(move=Move.RIGHT, jump=True, shoot=True, aim=4)
+        model.controls = Controls(move=Move.RIGHT, jump=True, shoot=Shoot.HOLD, aim=4)
         await runner.on_game_state(make_state(make_player()))
         # Deciding on this one would count the jump as released.
         clock.advance(20)

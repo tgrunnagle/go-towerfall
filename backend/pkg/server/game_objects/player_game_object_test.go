@@ -188,20 +188,20 @@ func TestPlayerTick_WalkIntoWall_StopsAtWall(t *testing.T) {
 				player.Handle(tickEvent(), []GameObject{player, wall})
 			}
 
-			// The player stops within one tick of travel short of touching the
-			// wall: it has moved, and it has not sunk into the wall.
-			step := math.Abs(tt.dx) * tick.Seconds()
+			// The player stops flush with the wall. Where the block ends above or
+			// below the player's center, the round player touches its corner, a
+			// little closer than its face.
+			offY := math.Max(0, math.Max(tt.wall[0].Y-playerY, playerY-tt.wall[2].Y))
+			reach := math.Sqrt(constants.PlayerRadius*constants.PlayerRadius - offY*offY)
 			gotX, _ := player.GetStateValue(constants.StateX)
 			x := gotX.(float64)
 			if tt.dx > 0 {
-				touching := wallLeft - constants.PlayerRadius
-				if x < touching-step || x > touching {
-					t.Errorf("x = %v, want in [%v, %v] (stopped against the wall's left side)", x, touching-step, touching)
+				if want := wallLeft - reach; math.Abs(x-want) > 1e-6 {
+					t.Errorf("x = %v, want %v (flush with the wall's left side)", x, want)
 				}
 			} else {
-				touching := wallRight + constants.PlayerRadius
-				if x < touching || x > touching+step {
-					t.Errorf("x = %v, want in [%v, %v] (stopped against the wall's right side)", x, touching, touching+step)
+				if want := wallRight + reach; math.Abs(x-want) > 1e-6 {
+					t.Errorf("x = %v, want %v (flush with the wall's right side)", x, want)
 				}
 			}
 		})

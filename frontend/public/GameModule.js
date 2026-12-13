@@ -1,5 +1,6 @@
 import GameStateManager from './GameStateManager.js';
 import { Constants } from './Constants.js';
+import { shouldSendAim } from './Aim.js';
 
 const defaultOptions = () => {
   return {
@@ -27,11 +28,19 @@ class Game {
     // Canvas and rendering
     this.canvas = null;
     this.ctx = null;
+    // Size of the game world in game pixels. CSS decides how large it is shown.
+    this.canvasSizeX = 0;
+    this.canvasSizeY = 0;
 
     // Game state
     this.playerInfo = null;
     this.roomInfo = null;
     this.keysPressed = new Set();
+    this.lastAimSentMs = null;
+    // Last mouse position in the window as {clientX, clientY}, null until the
+    // mouse moves. Converted to game coordinates each frame, since the canvas
+    // can be resized or moved under a still mouse.
+    this.mousePosition = null;
     this.gameStateManager = new GameStateManager();
 
     // Animation
@@ -93,8 +102,8 @@ class Game {
     this.ctx = this.canvas.getContext('2d');
 
     // Set up canvas
-    this.canvas.width = canvasSizeX;
-    this.canvas.height = canvasSizeY;
+    this.canvasSizeX = canvasSizeX;
+    this.canvasSizeY = canvasSizeY;
     this.gameStateManager.setCanvasSize(canvasSizeX, canvasSizeY);
 
     // Prevent context menu on right click
@@ -163,6 +172,7 @@ class Game {
     this.playerInfo = null;
     this.roomInfo = null;
     this.keysPressed.clear();
+    this.mousePosition = null;
     this.gameStateManager.reset();
 
     // Reset animation
@@ -427,10 +437,18 @@ class Game {
     }
   }
 
+  // Converts a mouse position in the window ({clientX, clientY}, such as a mouse
+  // event) to game coordinates, which differ from page pixels because the canvas is scaled to fit the window
+  toGameCoordinates(e) {
+    const rect = this.canvas.getBoundingClientRect();
+    return {
+      x: (e.clientX - rect.left - this.canvas.clientLeft) * this.canvasSizeX / this.canvas.clientWidth,
+      y: (e.clientY - rect.top - this.canvas.clientTop) * this.canvasSizeY / this.canvas.clientHeight,
+    };
+  }
+
   handleCanvasMouseMove(e) {
-    const relativeX = e.clientX - this.canvas.offsetLeft;
-    const relativeY = e.clientY - this.canvas.offsetTop;
-    this.gameStateManager.handleMouseMove(relativeX, relativeY);
+    this.mousePosition = { clientX: e.clientX, clientY: e.clientY };
   }
 
   handleCanvasMouseDown(e) {
@@ -438,18 +456,16 @@ class Game {
     // https://developer.mozilla.org/en-US/docs/Web/API/MouseEvent/button
     if (e.button !== 0 && e.button !== 2) return;
     
-    const relativeX = e.clientX - this.canvas.offsetLeft;
-    const relativeY = e.clientY - this.canvas.offsetTop;
-    this.sendMessage('Click', { x: relativeX, y: relativeY, isDown: true, button: e.button });
+    const { x, y } = this.toGameCoordinates(e);
+    this.sendMessage('Click', { x, y, isDown: true, button: e.button });
   }
 
   handleCanvasMouseUp(e) {
     // Only handle left (0) and right (2) clicks
     if (e.button !== 0 && e.button !== 2) return;
     
-    const relativeX = e.clientX - this.canvas.offsetLeft;
-    const relativeY = e.clientY - this.canvas.offsetTop;
-    this.sendMessage('Click', { x: relativeX, y: relativeY, isDown: false, button: e.button });
+    const { x, y } = this.toGameCoordinates(e);
+    this.sendMessage('Click', { x, y, isDown: false, button: e.button });
   }
 
   sendKeyStatus() {
@@ -460,18 +476,43 @@ class Game {
     }
   }
 
-  sendDirection() {
-    if (this.wsConnected && this.playerInfo && this.roomInfo) {
-      this.sendMessage('Dir', {
-        dir: this.direction
-      });
-    }
+  // Sends the player's aim when the server's differs, at a limited rate
+  sendDirection(timestamp) {
+    const aimState = this.gameStateManager.getAimState();
+    const shouldSend = shouldSendAim(aimState, {
+      socketOpen: this.socket?.readyState === WebSocket.OPEN,
+      nowMs: timestamp,
+      lastSentMs: this.lastAimSentMs,
+    });
+    if (!shouldSend) return;
+
+    this.lastAimSentMs = timestamp;
+    this.sendMessage('ClientState', { dir: aimState.aim });
   }
 
   // Rendering
+  // Matches the canvas resolution to its displayed size, so that scaling it up
+  // stays sharp, and scales drawing from game coordinates to that resolution
+  updateCanvasScale() {
+    const pixelRatio = window.devicePixelRatio || 1;
+    const width = Math.round(this.canvas.clientWidth * pixelRatio);
+    const height = Math.round(this.canvas.clientHeight * pixelRatio);
+    // Setting the size clears the canvas, so only do it on a change
+    if (this.canvas.width !== width) this.canvas.width = width;
+    if (this.canvas.height !== height) this.canvas.height = height;
+    this.ctx.setTransform(width / this.canvasSizeX, 0, 0, height / this.canvasSizeY, 0, 0);
+  }
+
   animate(timestamp) {
     if (!this.isRunning) return;
 
+    if (this.mousePosition) {
+      const { x, y } = this.toGameCoordinates(this.mousePosition);
+      this.gameStateManager.handleMouseMove(x, y);
+    }
+    this.gameStateManager.updateAim(timestamp);
+    this.sendDirection(timestamp);
+    this.updateCanvasScale();
     this.gameStateManager.render(this.ctx, timestamp);
     this.animationFrame = requestAnimationFrame(this.animate);
   }

@@ -51,6 +51,8 @@ class GameConstants(BaseModel):
     # Arrow constants
     ARROW_MAX_POWER_NEWTON: float = 100.0
     ARROW_MAX_POWER_TIME_SEC: float = 2.0
+    ARROW_OVERCHARGE_BREAK_SEC: float = 1.0  # Hold past full charge that breaks a shot
+    ARROW_BREAK_COOLDOWN_SEC: float = 1.0  # Shot cooldown a break starts
     ARROW_MASS_KG: float = 0.1
     ARROW_LENGTH_METERS: float = 1.0
     ARROW_LENGTH_PX: float = 20.0  # ARROW_LENGTH_METERS * PX_PER_METER
@@ -106,6 +108,7 @@ class StateKeys:
     ARROW_GROUNDED = "ag"
     SHOOTING = "sht"
     SHOOTING_START_TIME = "shts"
+    SHOT_COOLDOWN_UNTIL = "shcd"
     JUMP_COUNT = "jc"
     ARROW_COUNT = "ac"
 

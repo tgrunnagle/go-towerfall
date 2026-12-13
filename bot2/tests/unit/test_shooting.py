@@ -64,6 +64,21 @@ class TestRuleBasedBotShooting:
         for i in range(1, 40):
             assert [c[1] for c in clicks(bot, idle, START_SEC + 0.08 * i)] == [True]
 
+    @pytest.mark.parametrize(
+        ("cooldown_left_ms", "pressed"),
+        [(None, True), (1000.0, False), (1.0, False), (0.0, True), (-1000.0, True)],
+    )
+    def test_no_press_during_cooldown(
+        self, cooldown_left_ms: float | None, pressed: bool
+    ) -> None:
+        """#159 AC4.1: no press while the cooldown ends after the supplied time."""
+        until = (
+            None if cooldown_left_ms is None else START_SEC * 1000 + cooldown_left_ms
+        )
+        state = bot_state(bot={"shot_cooldown_until": until})
+        sent = [click[1] for click in clicks(RuleBasedBot("bot"), state, START_SEC)]
+        assert sent == ([True] if pressed else [])
+
     def test_no_press_without_arrows(self) -> None:
         state = bot_state(bot={"arrow_count": 0})
         assert clicks(RuleBasedBot("bot"), state, START_SEC) == []

@@ -138,6 +138,34 @@ class TestPlayerStateModel:
         assert player.shooting_start_time == 1234567.89
 
 
+class TestPlayerState:
+    """The over-charge rule's state, as the server reports it."""
+
+    def test_parses_shot_cooldown_until(self) -> None:
+        """AC1.1: `shcd` parses into shot_cooldown_until; absent, it is None."""
+        data = {
+            "id": "player-1",
+            "objectType": "player",
+            "name": "Archer",
+            "x": 200.0,
+            "y": 400.0,
+            "dx": 0.0,
+            "dy": 0.0,
+            "dir": 0.0,
+            "rad": 20.0,
+            "h": 100,
+            "dead": False,
+            "sht": False,
+            "jc": 0,
+            "ac": 4,
+        }
+        assert PlayerState.model_validate(data).shot_cooldown_until is None
+        player = PlayerState.model_validate(
+            {**data, StateKeys.SHOT_COOLDOWN_UNTIL: 5000.0}
+        )
+        assert player.shot_cooldown_until == 5000.0
+
+
 class TestArrowStateModel:
     """Tests for ArrowState model."""
 
@@ -625,6 +653,8 @@ class TestConstants:
         assert GAME_CONSTANTS.PLAYER_MAX_JUMPS == 2
         assert GAME_CONSTANTS.PLAYER_STARTING_ARROWS == 4
         assert GAME_CONSTANTS.ARROW_MAX_POWER_TIME_SEC == 2.0
+        assert GAME_CONSTANTS.ARROW_OVERCHARGE_BREAK_SEC == 1.0
+        assert GAME_CONSTANTS.ARROW_BREAK_COOLDOWN_SEC == 1.0
 
     def test_object_types_constants(self) -> None:
         """Test ObjectTypes constants."""

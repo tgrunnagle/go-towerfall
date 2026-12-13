@@ -102,8 +102,7 @@ const GameWrapper = ({
       <canvas
         ref={canvasRef}
         className="game-canvas"
-        width={canvasSizeX}
-        height={canvasSizeY}
+        style={{ '--canvas-aspect': canvasSizeX / canvasSizeY }}
       />
 
       <div className="game-controls">

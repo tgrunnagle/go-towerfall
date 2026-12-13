@@ -11,6 +11,8 @@ from typing import TYPE_CHECKING, cast
 import numpy as np
 import torch
 
+from bot.controls import CONTROL_DIMS
+from bot.observation.egocentric import EgocentricObservationConfig
 from bot.training.registry.model_metadata import (
     ModelFormat,
     ModelMetadata,
@@ -43,6 +45,61 @@ class LegacyModelError(ValueError):
             "train a new model with `bot train start`"
         )
         self.model_id = model_id
+
+
+class ModelSpaceMismatchError(ValueError):
+    """Raised when loading a model built for other observations or controls."""
+
+
+def check_model_spaces(
+    name: str, observation_size: int, action_dims: list[int] | None
+) -> None:
+    """Refuse a model whose spaces are not the current observation and controls.
+
+    Args:
+        name: What to call the model in the error, such as "Model 'ppo_gen_000'"
+        observation_size: Observation size the model was built with
+        action_dims: Choices per action component the model was built with
+
+    Raises:
+        ModelSpaceMismatchError: If the observation size or the action dims
+            differ from the current ones
+    """
+    expected_size = EgocentricObservationConfig().total_size
+    expected_dims = list(CONTROL_DIMS)
+    if observation_size != expected_size or action_dims != expected_dims:
+        raise ModelSpaceMismatchError(
+            f"{name} was built for another observation or action space: "
+            f"observation size {observation_size} (expected {expected_size}), "
+            f"action dims {action_dims} (expected {expected_dims}); "
+            "train a new model with `bot train start`"
+        )
+
+
+def check_checkpoint_spaces(path: str | Path) -> None:
+    """Refuse an SB3 archive whose spaces are not the current ones.
+
+    Reads the spaces stored in the archive, without building the model.
+
+    Args:
+        path: Path to an SB3 `PPO.save` archive
+
+    Raises:
+        ModelSpaceMismatchError: If the model's spaces differ from the current
+            observation and controls
+        ValueError: If the archive holds no model data, or spaces no model of
+            this project has
+    """
+    from stable_baselines3.common.save_util import load_from_zip_file
+
+    data, _, _ = load_from_zip_file(path, device="cpu")
+    if data is None:
+        raise ValueError(f"Checkpoint {path} holds no model data")
+    check_model_spaces(
+        f"Checkpoint '{path}'",
+        _sb3_observation_size(data["observation_space"]),
+        _sb3_action_dims(data["action_space"]),
+    )
 
 
 def _sb3_action_dims(action_space: "spaces.Space") -> list[int]:
@@ -235,6 +292,9 @@ class ModelRegistry:
     ) -> tuple["PPO", ModelMetadata]:
         """Load a Stable-Baselines3 PPO model and its metadata by ID.
 
+        The spaces recorded in the entry's metadata are checked before any
+        weights are read.
+
         Args:
             model_id: Unique model identifier
             env: Optional environment (a VecEnv or a gymnasium env) to attach,
@@ -248,10 +308,17 @@ class ModelRegistry:
             ModelNotFoundError: If model is not found
             LegacyModelError: If the entry is a native model, which predates
                 the SB3 format
+            ModelSpaceMismatchError: If the model's observation size or action
+                dims differ from the current observation and controls
         """
         from stable_baselines3 import PPO
 
         metadata = self._load_metadata_as(model_id, ModelFormat.SB3)
+        check_model_spaces(
+            f"Model '{model_id}'",
+            metadata.architecture.observation_size,
+            metadata.architecture.action_dims,
+        )
 
         checkpoint_path = self._backend.get_sb3_checkpoint_path(model_id)
         model = PPO.load(checkpoint_path, env=env, device=device)

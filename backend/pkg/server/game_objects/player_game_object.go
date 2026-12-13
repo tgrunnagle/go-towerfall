@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go-ws-server/pkg/server/constants"
@@ -29,6 +30,9 @@ type PlayerGameObject struct {
 	wrapPosition       func(float64, float64) (float64, float64)
 	respawnTimeSec     float64
 	clock              Clock
+	// onGround says that the player's stored location is at rest on a solid, so it
+	// is not falling between ticks. State reads are concurrent with ticks.
+	onGround atomic.Bool
 }
 
 // NewPlayerGameObject creates a new PlayerGameObject with default respawn time
@@ -104,7 +108,7 @@ func (p *PlayerGameObject) Handle(event *GameEvent, roomObjects []GameObject) *G
 	var raisedEvents []*GameEvent = nil
 	switch event.EventType {
 	case EventPlayerKeyInput:
-		stateChanged, raisedEvents = p.handlePlayerKeyInput(event)
+		stateChanged, raisedEvents = p.handlePlayerKeyInput(event, roomObjects)
 	case EventPlayerClickInput:
 		stateChanged, raisedEvents = p.handlePlayerClickInput(event)
 	case EventPlayerDirection:
@@ -128,11 +132,16 @@ func (p *PlayerGameObject) GetState() map[string]interface{} {
 	result[constants.StateY] = nextY
 	result[constants.StateDx] = nextDx
 	result[constants.StateDy] = nextDy
+	if p.onGround.Load() {
+		// The ground holds the player up. Clients keep extrapolating from this state
+		// until the next update, so a trace of gravity would draw it in the floor.
+		result[constants.StateDy] = 0.0
+	}
 	return result
 }
 
 // handlePlayerKeyInput processes player key input events
-func (p *PlayerGameObject) handlePlayerKeyInput(event *GameEvent) (bool, []*GameEvent) {
+func (p *PlayerGameObject) handlePlayerKeyInput(event *GameEvent, roomObjects []GameObject) (bool, []*GameEvent) {
 	// Check if this event is for this player
 	playerID, ok := event.Data["playerId"].(string)
 	if !ok || playerID != p.GetID() {
@@ -151,18 +160,21 @@ func (p *PlayerGameObject) handlePlayerKeyInput(event *GameEvent) (bool, []*Game
 		return false, nil
 	}
 
-	// extrapolate position from last update
+	// Move the player up to now before changing its velocity, stopping at walls
 	now := p.clock.Now()
-	nextX, nextY, nextDx, nextDy, err := GetExtrapolatedPosition(p, now)
+	motion, err := p.moveTo(now, roomObjects)
 	if err != nil {
-		log.Printf("Failed to extrapolate player position: %v", err)
+		log.Printf("Failed to move player: %v", err)
 		return false, nil
 	}
+	// The next tick starts from this position and may not see this landing
+	if motion.onGround {
+		p.SetState(constants.StateJumpCount, 0)
+	}
+
+	p.wrap(motion)
 
 	// Update velocity based on key event
-	dx := nextDx
-	dy := nextDy
-
 	key = strings.ToUpper(key)
 	if isDown {
 		switch key {
@@ -170,7 +182,7 @@ func (p *PlayerGameObject) handlePlayerKeyInput(event *GameEvent) (bool, []*Game
 			// Only allow jumping if we haven't exceeded max jumps
 			jumpCount, exists := p.GetStateValue(constants.StateJumpCount)
 			if !exists || jumpCount.(int) < constants.PlayerMaxJumps {
-				dy = -1.0 * constants.PlayerJumpSpeedMetersPerSec * constants.PxPerMeter
+				motion.dy = -1.0 * constants.PlayerJumpSpeedMetersPerSec * constants.PxPerMeter
 				if exists {
 					p.SetState(constants.StateJumpCount, jumpCount.(int)+1)
 				} else {
@@ -181,7 +193,7 @@ func (p *PlayerGameObject) handlePlayerKeyInput(event *GameEvent) (bool, []*Game
 			// Only allow diving if we haven't exceeded max jumps
 			jumpCount, exists := p.GetStateValue(constants.StateJumpCount)
 			if !exists || jumpCount.(int) < constants.PlayerMaxJumps {
-				dy = 1.0 * constants.PlayerJumpSpeedMetersPerSec * constants.PxPerMeter
+				motion.dy = 1.0 * constants.PlayerJumpSpeedMetersPerSec * constants.PxPerMeter
 				if exists {
 					p.SetState(constants.StateJumpCount, jumpCount.(int)+1)
 				} else {
@@ -189,31 +201,46 @@ func (p *PlayerGameObject) handlePlayerKeyInput(event *GameEvent) (bool, []*Game
 				}
 			}
 		case "A": // Left
-			dx = -1.0 * constants.PlayerSpeedXMetersPerSec * constants.PxPerMeter
+			motion.dx = -1.0 * constants.PlayerSpeedXMetersPerSec * constants.PxPerMeter
 		case "D": // Right
-			dx = 1.0 * constants.PlayerSpeedXMetersPerSec * constants.PxPerMeter
+			motion.dx = 1.0 * constants.PlayerSpeedXMetersPerSec * constants.PxPerMeter
 		}
 	} else {
 		// On key release, stop movement in that direction if we were moving that way
 		switch key {
 		case "A":
-			if dx < 0 {
-				dx = 0
+			if motion.dx < 0 {
+				motion.dx = 0
 			}
 		case "D":
-			if dx > 0 {
-				dx = 0
+			if motion.dx > 0 {
+				motion.dx = 0
 			}
 		}
 	}
 
-	p.SetState(constants.StateX, nextX)
-	p.SetState(constants.StateY, nextY)
-	p.SetState(constants.StateDx, dx)
-	p.SetState(constants.StateDy, dy)
-	p.SetState(constants.StateLastLocUpdateTime, now)
+	p.storeMotion(motion, now)
 
-	return true, nil
+	return true, p.collisionEvents(event.RoomID, motion)
+}
+
+// collisionEvents returns a collision event for each point where a solid object
+// stopped the player during motion.
+func (p *PlayerGameObject) collisionEvents(roomID string, motion *playerMotion) []*GameEvent {
+	var events []*GameEvent
+	for _, point := range motion.hits {
+		events = append(events, NewGameEvent(
+			roomID,
+			EventObjectCollision,
+			map[string]interface{}{
+				"x": point.X,
+				"y": point.Y,
+			},
+			1,
+			p,
+		))
+	}
+	return events
 }
 
 func (p *PlayerGameObject) handlePlayerClickInput(event *GameEvent) (bool, []*GameEvent) {
@@ -325,20 +352,15 @@ func (p *PlayerGameObject) handlePlayerDirection(event *GameEvent) (bool, []*Gam
 
 func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameObject) (bool, []*GameEvent) {
 	stateChanged := false
-	var raisedEvents []*GameEvent
 
 	now := p.clock.Now()
-	nextX, nextY, nextDx, nextDy, err := GetExtrapolatedPosition(p, now)
+	motion, err := p.moveTo(now, roomObjects)
 	if err != nil {
-		log.Printf("Failed to extrapolate player position: %v", err)
+		log.Printf("Failed to move player: %v", err)
 		return false, nil
 	}
-
-	playerShape := p.getBoundingShapeFor(nextX, nextY)
-	if playerShape == nil {
-		log.Printf("Player %s has no bounding shape", p.GetID())
-		return false, nil
-	}
+	raisedEvents := p.collisionEvents(event.RoomID, motion)
+	playerShape := p.getBoundingShapeFor(motion.x, motion.y)
 
 	x, exists := p.GetStateValue(constants.StateX)
 	if !exists {
@@ -361,12 +383,15 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 		return false, nil
 	}
 
-	isOnGround := false
 	died := false
 
-	// Check for collisions with other objects
+	// Check for collisions with other objects (moveTo has handled the solid ones)
 	for _, obj := range roomObjects {
 		if obj.GetID() == p.GetID() {
+			continue
+		}
+
+		if isSolid, exists := obj.GetProperty(GameObjectPropertyIsSolid); exists && isSolid.(bool) {
 			continue
 		}
 
@@ -378,75 +403,6 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 		collides, collisionPoints := otherShape.CollidesWith(playerShape)
 		if !collides {
 			continue
-		}
-
-		// Handle collisions with solid objects
-		if isSolid, exists := obj.GetProperty(GameObjectPropertyIsSolid); exists && isSolid.(bool) {
-			// Adjust movement based on the mean direction from the player to the
-			// collision points. Sum unit vectors rather than averaging raw angles:
-			// a wall on the left yields angles just below +π and just above -π,
-			// whose arithmetic mean is ~0 (a "right" collision).
-			var sumX, sumY float64
-			for _, point := range collisionPoints {
-				if d := math.Hypot(point.X-nextX, point.Y-nextY); d > 0 {
-					sumX += (point.X - nextX) / d
-					sumY += (point.Y - nextY) / d
-				}
-				raisedEvents = append(raisedEvents, NewGameEvent(
-					event.RoomID,
-					EventObjectCollision,
-					map[string]interface{}{
-						"x": point.X,
-						"y": point.Y,
-					},
-					1,
-					p,
-				))
-			}
-			// In [-π, π]. With no direction (no collision points, or points that
-			// cancel out), NaN matches no axis below, so no response fires.
-			normalizedAngle := math.NaN()
-			if math.Hypot(sumX, sumY) > 1e-9 {
-				normalizedAngle = math.Atan2(sumY, sumX)
-			}
-
-			// Check for horizontal collisions (left/right)
-			// Right collision (angle close to 0)
-			if math.Abs(normalizedAngle) < constants.CollisionAngleThreshold {
-				if dx.(float64) > 0 { // Only stop if moving right
-					stateChanged = true
-					nextX = x.(float64)
-					nextDx = 0.0
-				}
-			}
-			// Left collision (angle close to π or -π)
-			if math.Pi-math.Abs(normalizedAngle) < constants.CollisionAngleThreshold {
-				if dx.(float64) < 0 { // Only stop if moving left
-					stateChanged = true
-					nextX = x.(float64)
-					nextDx = 0.0
-				}
-			}
-
-			// Check for vertical collisions (up/down)
-			// Note: angle is reflected over 0 due to y axis being inverted
-			// Up collision (angle close to -π/2)
-			if math.Abs(normalizedAngle+math.Pi/2) < constants.CollisionAngleThreshold {
-				if dy.(float64) < 0 { // Only stop if moving up
-					stateChanged = true
-					nextY = y.(float64)
-					nextDy = 0.0
-				}
-			}
-			// Down collision (angle close to π/2)
-			if math.Abs(normalizedAngle-math.Pi/2) < constants.CollisionAngleThreshold {
-				isOnGround = true
-				if dy.(float64) > 0 { // Only stop if moving down
-					stateChanged = true
-					nextY = y.(float64)
-					nextDy = 0.0
-				}
-			}
 		}
 
 		// Handle collisions with arrows
@@ -516,27 +472,23 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 		}
 	}
 
-	if x.(float64)-nextX != 0 || y.(float64)-nextY != 0 || nextDx != 0 || nextDy != 0 {
+	if x.(float64) != motion.x || y.(float64) != motion.y ||
+		dx.(float64) != motion.dx || dy.(float64) != motion.dy ||
+		motion.dx != 0 || motion.dy != 0 {
 		stateChanged = true
 	}
 
-	if isOnGround {
-		jumpCount, exists := p.GetStateValue(constants.StateJumpCount)
-		if exists && jumpCount.(int) != 0 {
-			stateChanged = true
-			p.SetState(constants.StateJumpCount, 0)
-		}
+	if motion.onGround {
+		// Report a resting player too: live bots decide only when a state update
+		// arrives, so a room where everyone stands still must keep sending them.
+		stateChanged = true
+		p.SetState(constants.StateJumpCount, 0)
 	}
 
 	// Update location state
 	if !died {
-		nextX, nextY = p.wrapPosition(nextX, nextY)
-
-		p.SetState(constants.StateX, nextX)
-		p.SetState(constants.StateY, nextY)
-		p.SetState(constants.StateDx, nextDx)
-		p.SetState(constants.StateDy, nextDy)
-		p.SetState(constants.StateLastLocUpdateTime, now)
+		p.wrap(motion)
+		p.storeMotion(motion, now)
 	}
 
 	if p.breakOverchargedShot(now) {
@@ -631,6 +583,7 @@ func (p *PlayerGameObject) doRespawn() {
 	p.SetState(constants.StateY, respawnY)
 	p.SetState(constants.StateDx, 0.0)
 	p.SetState(constants.StateDy, 0.0)
+	p.onGround.Store(false)
 	p.SetState(constants.StateDir, math.Pi*3/2)
 	p.SetState(constants.StateLastLocUpdateTime, p.clock.Now())
 }
@@ -663,6 +616,7 @@ func (p *PlayerGameObject) Reset(x, y float64) {
 	// Reset velocity
 	p.SetState(constants.StateDx, 0.0)
 	p.SetState(constants.StateDy, 0.0)
+	p.onGround.Store(false)
 
 	// Reset direction (pointing downward)
 	p.SetState(constants.StateDir, math.Pi*3/2)

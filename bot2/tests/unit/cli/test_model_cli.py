@@ -15,6 +15,7 @@ from bot.gym import Opponent, OpponentStage, SteppedVecEnv, make_opponent
 from bot.training.registry import ModelRegistry, TrainingMetrics
 from tests.unit.fake_game_env import FakeGameEnv
 from tests.unit.fake_training_server import FakeTrainingServer
+from tests.unit.fixed_spaces_env import OLD_SPACES, FixedSpacesEnv
 from tests.unit.multi_choice_env import MultiChoiceTargetEnv
 from tests.unit.native_registry_entry import add_native_entry
 
@@ -271,6 +272,29 @@ class TestModelEvaluate:
         result = runner.invoke(app, ["model", "evaluate", str(legacy)])
         assert result.exit_code == 1
         assert "predates the SB3 format" in " ".join(result.stdout.split())
+
+    @pytest.mark.parametrize(("observation_size", "action_dims"), OLD_SPACES)
+    def test_evaluate_space_mismatch_fails(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        observation_size: int,
+        action_dims: list[int],
+    ) -> None:
+        """AC5.1: an old checkpoint is refused before an environment is built."""
+        checkpoint = tmp_path / "checkpoint_100.zip"
+        env = FixedSpacesEnv(observation_size, action_dims)
+        PPO("MlpPolicy", env, device="cpu").save(checkpoint)
+        built: list[object] = []
+        monkeypatch.setattr(model_cli, "SteppedVecEnv", built.append)
+
+        result = runner.invoke(app, ["model", "evaluate", str(checkpoint)])
+
+        assert result.exit_code == 1
+        output = " ".join(result.stdout.split())
+        assert f"observation size {observation_size} (expected" in output
+        assert f"action dims {action_dims} (expected" in output
+        assert built == []
 
     def test_evaluate_unknown_opponent_fails(self, mixed_registry: Path) -> None:
         result = runner.invoke(

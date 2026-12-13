@@ -318,7 +318,7 @@ func TestCreateMapFromFile_SingleCell_OneBlockMatchesCellCorners(t *testing.T) {
 func TestCreateMapFromFile_SameLayout_DeterministicBlockOrder(t *testing.T) {
 	t.Parallel()
 
-	path := filepath.Join("meta", "gauntlet.json")
+	path := filepath.Join("meta", "tower_1.json")
 	first := blockPoints(t, loadMap(t, path))
 	second := blockPoints(t, loadMap(t, path))
 
@@ -335,8 +335,11 @@ var shippedMaps = []struct {
 	wantBlocks int
 }{
 	{file: "default.json", wantBlocks: 1},
-	{file: "gauntlet.json", wantBlocks: 11},
-	{file: "tower_1.json", wantBlocks: 10},
+	{file: "hourglass.json", wantBlocks: 18},
+	{file: "keep.json", wantBlocks: 12},
+	{file: "sky_islands.json", wantBlocks: 9},
+	{file: "switchback.json", wantBlocks: 15},
+	{file: "tower_1.json", wantBlocks: 19},
 }
 
 func TestCreateMapFromFile_ShippedMaps_MergedBlockCounts(t *testing.T) {
@@ -372,17 +375,77 @@ func TestCreateMapFromFile_ShippedMaps_SolidAreaUnchanged(t *testing.T) {
 	}
 }
 
+func TestCreateMapFromFile_ShippedMaps_SpawnsAreClearAndAboveGround(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range shippedMaps {
+		t.Run(tt.file, func(t *testing.T) {
+			t.Parallel()
+			m := loadMap(t, filepath.Join("meta", tt.file))
+			blocks := blockPoints(t, m)
+			for _, spawn := range m.GetRespawnLocations() {
+				hasGround := false
+				for _, points := range blocks {
+					topLeft, bottomRight := points[0], points[2]
+					// Distance from the spawn to the nearest point of the block
+					dx := math.Max(0, math.Max(topLeft.X-spawn.X, spawn.X-bottomRight.X))
+					dy := math.Max(0, math.Max(topLeft.Y-spawn.Y, spawn.Y-bottomRight.Y))
+					if math.Hypot(dx, dy) < constants.PlayerRadius {
+						t.Errorf("a player spawning at (%v,%v) overlaps block %s", spawn.X, spawn.Y, formatPoints(points))
+					}
+					if dx == 0 && topLeft.Y > spawn.Y {
+						hasGround = true
+					}
+				}
+				if !hasGround {
+					t.Errorf("no block below spawn (%v,%v)", spawn.X, spawn.Y)
+				}
+			}
+		})
+	}
+}
+
+// A player leaving one edge of the view reappears at the opposite one. A block
+// on only one of the two edges would trap that player outside the view.
+func TestShippedLayouts_OppositeEdgesMatch(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"hourglass", "keep", "sky_islands", "switchback", "tower_1"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			grid := readLayoutGrid(t, filepath.Join("meta", name+"_layout.txt"))
+			if len(grid) != 30 {
+				t.Fatalf("got %d rows, want 30", len(grid))
+			}
+			for y, row := range grid {
+				if len(row) != 40 {
+					t.Fatalf("row %d has %d cells, want 40", y, len(row))
+				}
+				if row[0] != row[39] {
+					t.Errorf("row %d: left and right edges differ", y)
+				}
+			}
+			for x := range grid[0] {
+				if grid[0][x] != grid[29][x] {
+					t.Errorf("column %d: top and bottom edges differ", x)
+				}
+			}
+		})
+	}
+}
+
 func TestCreateMapFromFile_ConcaveCorner_PlayerStopsAtWallAndFloor(t *testing.T) {
 	t.Parallel()
 
 	// A floor (row 2) meets a wall (column 4 or 0) in a concave corner. The
-	// floor's top is y=40. The player (radius 20) rests on the floor and touches
-	// the wall, falling at the speed one 20 ms tick of gravity gives it, and
-	// moves into the wall.
+	// floor's top is y=40. The player (radius 20) starts 1 px inside both, falling
+	// at the speed one 20 ms tick of gravity gives it and moving into the wall. It
+	// must end up flush with both.
 	tests := []struct {
 		name   string
 		rows   []string
 		startX float64
+		wantX  float64
 		dir    float64
 	}{
 		{
@@ -390,6 +453,7 @@ func TestCreateMapFromFile_ConcaveCorner_PlayerStopsAtWallAndFloor(t *testing.T)
 			name:   "wall on the right",
 			rows:   []string{"....B", "....B", "BBBBB"},
 			startX: 61.0,
+			wantX:  60.0,
 			dir:    1,
 		},
 		{
@@ -397,6 +461,7 @@ func TestCreateMapFromFile_ConcaveCorner_PlayerStopsAtWallAndFloor(t *testing.T)
 			name:   "wall on the left",
 			rows:   []string{"B....", "B....", "BBBBB"},
 			startX: 39.0,
+			wantX:  40.0,
 			dir:    -1,
 		},
 	}
@@ -410,7 +475,7 @@ func TestCreateMapFromFile_ConcaveCorner_PlayerStopsAtWallAndFloor(t *testing.T)
 				t.Fatalf("got %d blocks, want 2 (wall and floor)", got)
 			}
 
-			const startY = 21.0
+			const startY, wantY = 21.0, 20.0
 			clock := simclock.NewManualClock()
 			player := game_objects.NewPlayerGameObject(
 				"player-1",
@@ -436,8 +501,8 @@ func TestCreateMapFromFile_ConcaveCorner_PlayerStopsAtWallAndFloor(t *testing.T)
 				}
 				return value.(float64)
 			}
-			if x := stateFloat(constants.StateX); x != tt.startX {
-				t.Errorf("x = %v, want %v (stopped at the wall)", x, tt.startX)
+			if x := stateFloat(constants.StateX); math.Abs(x-tt.wantX) > 1e-6 {
+				t.Errorf("x = %v, want %v (stopped at the wall)", x, tt.wantX)
 			}
 			if dx := stateFloat(constants.StateDx); dx != 0 {
 				t.Errorf("dx = %v, want 0 (stopped at the wall)", dx)
@@ -445,8 +510,8 @@ func TestCreateMapFromFile_ConcaveCorner_PlayerStopsAtWallAndFloor(t *testing.T)
 			if dy := stateFloat(constants.StateDy); dy != 0 {
 				t.Errorf("dy = %v, want 0 (landed on the floor)", dy)
 			}
-			if y := stateFloat(constants.StateY); y != startY {
-				t.Errorf("y = %v, want %v (held on the floor)", y, startY)
+			if y := stateFloat(constants.StateY); math.Abs(y-wantY) > 1e-6 {
+				t.Errorf("y = %v, want %v (held on the floor)", y, wantY)
 			}
 		})
 	}

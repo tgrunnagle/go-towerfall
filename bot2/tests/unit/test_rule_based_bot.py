@@ -584,6 +584,19 @@ class TestRuleBasedBot:
             assert self._clicks(bot.decide(START_SEC + min_charge_sec * i / 10)) == []
         assert self._clicks(bot.decide(START_SEC + min_charge_sec)) == [False]
 
+    def test_dropped_press_is_not_tracked(self) -> None:
+        """#159 AC4.2: a dropped press is never released, and is pressed again."""
+        bot = RuleBasedBot("bot", RuleBasedBotConfig(min_charge_sec=0.25))
+        bot.update_state(bot_state(enemy={"x": 240.0}))
+        assert self._clicks(bot.decide(START_SEC)) == [True]
+
+        # The server dropped it, for a cooldown with one second left. Long
+        # enough after the press for a release, nothing is sent.
+        cooldown = {"shot_cooldown_until": (START_SEC + 1.0) * 1000}
+        bot.update_state(bot_state(bot=cooldown, enemy={"x": 240.0}))
+        assert self._clicks(bot.decide(START_SEC + 0.9)) == []
+        assert self._clicks(bot.decide(START_SEC + 1.0)) == [True]
+
 
 class TestRuleBasedBotRunner:
     """The live runner forwards every event, at most once per server tick."""
