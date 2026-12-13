@@ -10,27 +10,76 @@ Tests cover:
 """
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from bot.config import PPOConfig, PPOCoreConfig
-from bot.training.orchestrator_config import MetricsLoggerConfig, OrchestratorConfig
+from bot.training.orchestrator_config import (
+    MetricsLoggerConfig,
+    OpponentSampling,
+    OrchestratorConfig,
+)
 from bot.training.server_manager import TrainingGameConfig
 
 
 class TestOrchestratorConfig:
     """Startup validation of settings the stepped environment cannot honour."""
 
-    def test_opponent_model_id_rejected(self) -> None:
-        """AC3.5: a model opponent fails at startup, pointing at self-play."""
-        with pytest.raises(
-            ValueError, match="model opponents are not supported until self-play"
-        ):
-            OrchestratorConfig(opponent_model_id="ppo_gen_003")
-        with pytest.raises(
-            ValueError, match="model opponents are not supported until self-play"
-        ):
-            OrchestratorConfig.from_dict({"opponent_model_id": "ppo_gen_003"})
+    def test_self_play_settings_round_trip(self) -> None:
+        config = OrchestratorConfig.from_dict(
+            {
+                "opponent": "self_play",
+                "init_model_id": "ppo_gen_000",
+                "snapshot_interval": 1000,
+                "opponent_sampling": {"latest": 0.6, "earlier": 0.4, "rule_based": 0},
+            }
+        )
+        assert config.opponent_sampling == OpponentSampling(0.6, 0.4, 0)
+        assert OrchestratorConfig.from_dict(config.to_dict()) == config
+
+    def test_self_play_defaults(self) -> None:
+        config = OrchestratorConfig(opponent="self_play")
+        assert config.snapshot_interval == 500_000
+        assert config.opponent_sampling == OpponentSampling(0.5, 0.3, 0.2)
+
+    def test_opponent_model_id_accepted(self) -> None:
+        config = OrchestratorConfig.from_dict({"opponent_model_id": "ppo_gen_003"})
+        assert config.opponent_model_id == "ppo_gen_003"
+
+    @pytest.mark.parametrize(
+        ("settings", "message"),
+        [
+            (
+                {"opponent": "self_play", "opponent_model_id": "ppo_gen_003"},
+                "opponent_model_id names one fixed opponent",
+            ),
+            (
+                {"opponent": "rule_based", "init_model_id": "ppo_gen_003"},
+                "init_model_id applies only with opponent: self_play",
+            ),
+            ({"snapshot_interval": 0}, "snapshot_interval must be at least 1"),
+            (
+                {"opponent_sampling": {"latest": 0.5, "earlier": 0.5}},
+                "sum to 1",
+            ),
+            (
+                {
+                    "opponent_sampling": {
+                        "latest": 1.2,
+                        "earlier": -0.2,
+                        "rule_based": 0,
+                    }
+                },
+                "non-negative",
+            ),
+        ],
+    )
+    def test_invalid_self_play_settings_rejected(
+        self, settings: dict[str, Any], message: str
+    ) -> None:
+        with pytest.raises(ValueError, match=message):
+            OrchestratorConfig.from_dict(settings)
 
     def test_opponent_stage(self) -> None:
         assert OrchestratorConfig().opponent == "stationary"

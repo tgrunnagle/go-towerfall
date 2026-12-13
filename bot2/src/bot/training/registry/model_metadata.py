@@ -27,7 +27,7 @@ class TrainingMetrics(BaseModel):
     """Metrics captured during training.
 
     These metrics track the performance of a trained model and are used
-    to compare models across generations in the successive training pipeline.
+    to compare models across generations.
 
     Attributes:
         total_episodes: Number of episodes completed during training
@@ -65,7 +65,7 @@ class OpponentEvaluation(BaseModel):
 
     Attributes:
         opponent: The opponent evaluated against (a stage name, such as
-            "stationary" or "rule_based")
+            "stationary" or "rule_based", or a registry model's ID)
         episodes: Episodes completed
         wins: Episodes the opponent died to the agent's arrow
         losses: Episodes the agent died in
@@ -126,10 +126,12 @@ class ModelMetadata(BaseModel):
 
     Attributes:
         model_id: Unique identifier for this model (e.g., "ppo_gen_003")
-        generation: Generation number in successive training (0 for first model)
+        generation: The registry's number for the model, in order of registration
         created_at: Timestamp when the model was registered
         training_duration_seconds: Total training time in seconds
-        opponent_model_id: ID of opponent model trained against (None for gen 0)
+        opponent_model_id: ID of the opponent model trained against; for a
+            self-play snapshot, the pool's latest model when it was taken. None
+            when there was no model opponent
         training_metrics: Performance metrics from training
         hyperparameters: PPO hyperparameters used during training
         architecture: Neural network architecture parameters
@@ -137,16 +139,14 @@ class ModelMetadata(BaseModel):
         format: How the weights at checkpoint_path are stored; entries
             written before this field existed parse as native
         notes: Optional human-readable notes about this model
-        evaluations: Measured win rates against opponents, the final
-            evaluation's included; empty in metadata written before it existed
+        evaluations: Measured win rates against opponents, first the one
+            training_metrics comes from; empty in metadata written before it existed
     """
 
     model_config = ConfigDict(frozen=True)
 
     model_id: str = Field(description="Unique model identifier (e.g., ppo_gen_003)")
-    generation: int = Field(
-        ge=0, description="Generation number in successive training"
-    )
+    generation: int = Field(ge=0, description="Number in order of registration, from 0")
     created_at: datetime = Field(description="Timestamp when model was registered")
     training_duration_seconds: float = Field(
         ge=0, description="Total training time in seconds"
