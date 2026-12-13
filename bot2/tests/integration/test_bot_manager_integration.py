@@ -590,7 +590,7 @@ class TestRuleBasedBotFights:
         assert total.seconds >= 5.0
         rates = [total.sends_one / total.seconds, total.sends_two / total.seconds]
         print(f"input messages per second over {total.seconds:.1f} s: {rates}")
-        assert all(0 < rate <= 100 for rate in rates), rates
+        assert all(rate <= 100 for rate in rates), rates
 
     async def _play_approach(
         self, manager: BotManager, server_url: str, sends: Counter[GameClient]
@@ -610,6 +610,10 @@ class TestRuleBasedBotFights:
             two = manager._bots[bot_ids[1]].client._client
             assert two is not None
             approach = await self._measure_approach(one, two, sends)
+            # Shows that the sends are counted. A bot may send nothing during the
+            # approach itself: it presses its key before, and then holds it.
+            if approach.seconds > 0:
+                assert sends[one] > 0 and sends[two] > 0
             for bot_id in bot_ids:
                 await manager.destroy_bot(bot_id)
         return approach

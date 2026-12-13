@@ -117,7 +117,7 @@ class TestPPOCoreConfig:
         """Test that config is immutable after creation."""
         config = PPOCoreConfig()
         with pytest.raises(ValidationError):
-            config.learning_rate = 0.001  # type: ignore[misc]
+            config.learning_rate = 0.001  # ty: ignore[invalid-assignment]
 
 
 class TestNetworkConfig:
@@ -143,7 +143,7 @@ class TestNetworkConfig:
             config = NetworkConfig(activation=valid_act)  # type: ignore[arg-type]
             assert config.activation == valid_act
         with pytest.raises(ValidationError):
-            NetworkConfig(activation="invalid")  # type: ignore[arg-type]
+            NetworkConfig(activation="invalid")  # ty: ignore[invalid-argument-type]
 
     def test_custom_hidden_sizes(self) -> None:
         """Test custom hidden layer sizes."""
@@ -154,7 +154,7 @@ class TestNetworkConfig:
         """Test that config is immutable after creation."""
         config = NetworkConfig()
         with pytest.raises(ValidationError):
-            config.activation = "relu"  # type: ignore[misc]
+            config.activation = "relu"  # ty: ignore[invalid-assignment]
 
 
 class TestTrainingConfig:
@@ -173,7 +173,7 @@ class TestTrainingConfig:
             config = TrainingConfig(device=valid_device)  # type: ignore[arg-type]
             assert config.device == valid_device
         with pytest.raises(ValidationError):
-            TrainingConfig(device="gpu")  # type: ignore[arg-type]
+            TrainingConfig(device="gpu")  # ty: ignore[invalid-argument-type]
 
     def test_target_kl_optional_and_positive(self) -> None:
         """Test target_kl must be positive if set."""
@@ -190,7 +190,7 @@ class TestTrainingConfig:
         """Test that config is immutable after creation."""
         config = TrainingConfig()
         with pytest.raises(ValidationError):
-            config.device = "cpu"  # type: ignore[misc]
+            config.device = "cpu"  # ty: ignore[invalid-assignment]
 
 
 class TestPPOConfig:
@@ -220,7 +220,7 @@ class TestPPOConfig:
         """Test that config is immutable after creation."""
         config = PPOConfig()
         with pytest.raises(ValidationError):
-            config.core = PPOCoreConfig()  # type: ignore[misc]
+            config.core = PPOCoreConfig()  # ty: ignore[invalid-assignment]
 
     def test_yaml_roundtrip(self, tmp_path: Path) -> None:
         """Test save/load from YAML maintains values."""
