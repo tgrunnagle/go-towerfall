@@ -177,6 +177,7 @@ All game entities implement this interface.
 - Starting arrows: 4 (max 4)
 - Respawn time: 5s (0 in training with instant respawn)
 - Respawn: death records a respawn deadline on the room's sim clock (death time + respawn time); the player respawns on the first game tick at or after it. There is no timer: a dead player stays dead until a tick sees the deadline. A respawn time of 0 respawns the player within the tick that killed them. `Reset()` clears a pending deadline. A player handles one event at a time, so overlapping ticks in a wall-clock room respawn it once. The respawn location avoids living players when the map has a free one (see [GameRoom](#gameroom), Spawn locations).
+- Death: an arrow in flight shot by another player kills on contact. A player dies at most once per tick: the first arrow that touches it, in the order the arrows entered the room, gets the kill, and the player takes no further part in that tick, also when it respawned at once. Other arrows that touch it fly on.
 - Bounding shape: Circle (radius 20px)
 
 **Moving:** the server tracks which of W, A, S and D each player holds, and nothing about other keys.
@@ -212,7 +213,9 @@ All game entities implement this interface.
 **States:**
 - Flying: Line-segment collision, affected by arrow gravity (20 m/s²)
 - Grounded (`ag=true`): Circle collision (10px radius), can be picked up
-- Destroyed (`d=true`): Removed from game
+- Destroyed (`d=true`): used up, or too far outside the room. Removed from the game on its own next tick at the latest
+
+**One use:** a player that picks up an arrow or dies to it marks it destroyed at once, and a destroyed arrow touches nobody. So one arrow gives one pickup or one death, also while it is still in the room.
 
 **Physics:** Power-based velocity from charge time (max 2 seconds, `ArrowMaxPowerTimeSec`; 100N max power). A charge held `ArrowOverchargeBreakSec` (1 second) past full power breaks with no arrow fired, and starts a shot cooldown of `ArrowBreakCooldownSec` (1 second); see [Player](#player).
 

@@ -411,11 +411,21 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 
 	// Check for collisions with other objects (moveTo has handled the solid ones)
 	for _, obj := range roomObjects {
+		if died {
+			// One death per tick, also when the player has respawned already
+			break
+		}
+
 		if obj.GetID() == p.GetID() {
 			continue
 		}
 
 		if isSolid, exists := obj.GetProperty(GameObjectPropertyIsSolid); exists && isSolid.(bool) {
+			continue
+		}
+
+		// An arrow that has been used stays in the room until its next tick
+		if destroyed, exists := obj.GetStateValue(constants.StateDestroyed); exists && destroyed.(bool) {
 			continue
 		}
 
