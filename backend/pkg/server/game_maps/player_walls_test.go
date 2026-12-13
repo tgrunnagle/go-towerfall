@@ -116,16 +116,20 @@ func TestPlayer_KeyPastBlockedWrapLine_LandsBackOnRoof(t *testing.T) {
 	jump := map[string]interface{}{"playerId": "p", "key": "W", "isDown": true}
 
 	handle(game_objects.EventPlayerKeyInput, jump)
-	for range 2 {
-		clock.Advance(tick)
-		handle(game_objects.EventGameTick, nil)
+	clock.Advance(tick)
+	handle(game_objects.EventGameTick, nil)
+	// The second tick would cross the wrap line at y=-40 and be stopped there, so the
+	// key has to come within it, once the player is past the line.
+	const keyAfter = 19 * time.Millisecond
+	clock.Advance(keyAfter)
+	if y := player.GetState()[constants.StateY].(float64); y >= -constants.RoomWrapDistancePx {
+		t.Fatalf("y = %v when the key arrives, want past the wrap line", y)
 	}
-	clock.Advance(15 * time.Millisecond) // 55 ms after the jump, past y=-40
 	handle(game_objects.EventPlayerKeyInput, jump)
 	if y, _ := player.GetStateValue(constants.StateY); y.(float64) < -constants.RoomWrapDistancePx {
 		t.Errorf("y = %v after the key, want no further up than the wrap line", y)
 	}
-	clock.Advance(5 * time.Millisecond)
+	clock.Advance(tick - keyAfter)
 	for range 100 {
 		handle(game_objects.EventGameTick, nil)
 		clock.Advance(tick)

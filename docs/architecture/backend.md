@@ -165,10 +165,11 @@ All game entities implement this interface.
 | Item | Location |
 |------|----------|
 | `PlayerGameObject` | [player_game_object.go](../../backend/pkg/server/game_objects/player_game_object.go) |
-| Player constants | [constants.go:61-72](../../backend/pkg/server/constants/constants.go#L61-L72) |
+| Player constants | [constants.go:61-73](../../backend/pkg/server/constants/constants.go#L61-L73) |
 
 **Properties:**
-- Speed: 15 m/s horizontal, 20 m/s jump
+- Speed: 15 m/s horizontal, 26.5 m/s (530 px/s) jump and dive
+- Gravity: 35 m/s² (`PlayerGravityMetersPerSec2`), stronger than an arrow's. A jump from flat ground rises about 200 px and lands about 1.5 s later
 - Max jumps: 2 (double jump)
 - Starting arrows: 4 (max 4)
 - Respawn time: 5s (0 in training with instant respawn)
@@ -190,10 +191,10 @@ All game entities implement this interface.
 | Item | Location |
 |------|----------|
 | `ArrowGameObject` | [arrow_game_object.go](../../backend/pkg/server/game_objects/arrow_game_object.go) |
-| Arrow constants | [constants.go:81-93](../../backend/pkg/server/constants/constants.go#L81-L93) |
+| Arrow constants | [constants.go:82-94](../../backend/pkg/server/constants/constants.go#L82-L94) |
 
 **States:**
-- Flying: Line-segment collision, affected by gravity
+- Flying: Line-segment collision, affected by arrow gravity (20 m/s²)
 - Grounded (`ag=true`): Circle collision (10px radius), can be picked up
 - Destroyed (`d=true`): Removed from game
 
@@ -212,7 +213,7 @@ Static geometry from the map layout: each block is one axis-aligned rectangle me
 | Item | Location |
 |------|----------|
 | `BulletGameObject` | [bullet_game_object.go](../../backend/pkg/server/game_objects/bullet_game_object.go) |
-| Bullet constants | [constants.go:75-78](../../backend/pkg/server/constants/constants.go#L75-L78) |
+| Bullet constants | [constants.go:76-79](../../backend/pkg/server/constants/constants.go#L76-L79) |
 
 Fast projectile with short lifetime (0.1s, 1024px range).
 
@@ -344,8 +345,8 @@ Response:
 | Object state keys | [constants.go:33-58](../../backend/pkg/server/constants/constants.go#L33-L58) |
 
 **Key values:**
-- Gravity: 20 m/s² (heavier than real)
-- Max velocity: 30 m/s
+- Gravity: 35 m/s² for players (`PlayerGravityMetersPerSec2`), 20 m/s² for arrows (`AccelerationDueToGravityMetersPerSec2`); both heavier than real
+- Max velocity: 30 m/s on each axis, for both
 - Pixels per meter: 20
 - Room size: 800x800 px (40x40 m)
 - World wrap: 2m beyond edges
@@ -380,7 +381,7 @@ Position and velocity are extrapolated from the time since an object's last loca
 
 Each tick:
 1. Update position: `pos += velocity * deltaTime`
-2. Apply gravity: `dy += gravity * deltaTime`
+2. Apply gravity: `dy += gravity * deltaTime`, with the player's or the arrow's gravity
 3. Cap velocity to max
 4. Check collisions (players: the move from step 1 is made in short steps, and a contact cancels the velocity from steps 2-3; see Collision Detection)
 5. Apply world wrapping (players: unless a block is in the way)
