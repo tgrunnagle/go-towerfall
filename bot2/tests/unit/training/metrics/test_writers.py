@@ -18,7 +18,7 @@ class TestMetricsWriterInterface:
     def test_cannot_instantiate_abstract_class(self) -> None:
         """Test that MetricsWriter cannot be instantiated directly."""
         with pytest.raises(TypeError):
-            MetricsWriter()  # type: ignore[abstract]
+            MetricsWriter()  # ty: ignore[abstract-class-instantiation]
 
 
 class TestFileWriter:

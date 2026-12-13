@@ -6,6 +6,7 @@ writers and maintains rolling statistics for monitoring training progress.
 
 import logging
 from pathlib import Path
+from typing import Literal
 
 from bot.training.metrics.aggregators import RollingAggregator
 from bot.training.metrics.models import (
@@ -76,7 +77,7 @@ class MetricsLogger:
         writers: list[MetricsWriter] | None = None,
         enable_tensorboard: bool = True,
         enable_file: bool = True,
-        file_format: str = "json",
+        file_format: Literal["json", "csv"] = "json",
         window_size: int = 100,
     ) -> None:
         """Initialize the metrics logger.
@@ -119,7 +120,7 @@ class MetricsLogger:
         self,
         enable_tensorboard: bool,
         enable_file: bool,
-        file_format: str,
+        file_format: Literal["json", "csv"],
     ) -> list[MetricsWriter]:
         """Create default writers based on configuration.
 
@@ -139,7 +140,7 @@ class MetricsLogger:
 
         if enable_file:
             file_dir = self.log_dir / "files"
-            writers.append(FileWriter(log_dir=file_dir, format=file_format))  # type: ignore[arg-type]
+            writers.append(FileWriter(log_dir=file_dir, format=file_format))
 
         return writers
 
