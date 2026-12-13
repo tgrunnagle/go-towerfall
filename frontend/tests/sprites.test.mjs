@@ -317,10 +317,10 @@ test('the body keeps its side near vertical', () => {
 
 test('the string is drawn in three steps up to full charge', () => {
     const charging = { phase: 'charging', startMs: 1000 };
-    const steps = [900, 1000, 1600, 1700, 2300, 2400, 2990, 3000, 3900].map(nowMs => bowPullStep(charging, nowMs));
+    const steps = [900, 1000, 1260, 1270, 1530, 1540, 1790, 1800, 2700].map(nowMs => bowPullStep(charging, nowMs));
     assert.deepEqual(steps, [0, 0, 0, 1, 1, 2, 2, 3, 3]);
-    assert.equal(bowPullStep(null, 3000), 0);
-    assert.equal(bowPullStep({ phase: 'broken', startMs: 1000 }, 3000), 0);
+    assert.equal(bowPullStep(null, 1800), 0);
+    assert.equal(bowPullStep({ phase: 'broken', startMs: 1000 }, 1800), 0);
 });
 
 const PLAYER_STATE = { id: 'p', name: 'P', x: 100, y: 100, dx: 0, dy: 0, dir: 0, rad: 20, ac: 0 };

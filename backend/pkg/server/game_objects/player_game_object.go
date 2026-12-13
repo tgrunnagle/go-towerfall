@@ -429,8 +429,7 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 
 					// Create a grounded arrow if the player has any
 					if arrowCount, exists := p.GetStateValue(constants.StateArrowCount); exists && arrowCount.(int) > 0 {
-						arrow := NewArrowGameObject(uuid.New().String(), p, playerShape.GetCenter().X, playerShape.GetCenter().Y+(playerShape.(*geo.Circle).R), 0.0, p.wrapPosition, p.clock)
-						arrow.SetState(constants.StateArrowGrounded, true)
+						arrow := newDroppedArrowGameObject(uuid.New().String(), p, p.wrapPosition, p.clock)
 						raisedEvents = append(raisedEvents, NewGameEvent(
 							event.RoomID,
 							EventObjectCreated,

@@ -36,7 +36,7 @@ export class Constants {
     // backend/pkg/server/constants/constants.go: ArrowMaxPowerTimeSec,
     // ArrowOverchargeBreakSec and ArrowBreakCooldownSec. The server decides
     // when a shot breaks; the client uses these only to draw the indicator.
-    static SHOT_FULL_CHARGE_SEC = 2.0;
+    static SHOT_FULL_CHARGE_SEC = 0.8;
     static SHOT_OVERCHARGE_BREAK_SEC = 1.0;
     static SHOT_BREAK_COOLDOWN_SEC = 1.0;
 

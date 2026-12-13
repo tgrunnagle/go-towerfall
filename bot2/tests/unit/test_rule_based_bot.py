@@ -567,7 +567,7 @@ class TestRuleBasedBot:
     def _clicks(actions: list) -> list[bool]:
         return [a[1] for a in actions if a[0] == "mouse_left"]
 
-    @pytest.mark.parametrize("min_charge_sec", [0.25, 1.0])
+    @pytest.mark.parametrize("min_charge_sec", [0.25, 0.7])
     def test_charge_duration_uses_supplied_time(
         self, monkeypatch: pytest.MonkeyPatch, min_charge_sec: float
     ) -> None:

@@ -50,8 +50,9 @@ class GameConstants(BaseModel):
     BULLET_LIFETIME_SEC: float = 0.1
 
     # Arrow constants
-    ARROW_MAX_POWER_NEWTON: float = 100.0
-    ARROW_MAX_POWER_TIME_SEC: float = 2.0
+    ARROW_MIN_LAUNCH_SPEED_METERS_PER_SEC: float = 15.0  # Released at the press time
+    ARROW_MAX_LAUNCH_SPEED_METERS_PER_SEC: float = 40.0  # At full charge
+    ARROW_MAX_POWER_TIME_SEC: float = 0.8  # Time to full charge
     ARROW_OVERCHARGE_BREAK_SEC: float = 1.0  # Hold past full charge that breaks a shot
     ARROW_BREAK_COOLDOWN_SEC: float = 1.0  # Shot cooldown a break starts
     ARROW_MASS_KG: float = 0.1

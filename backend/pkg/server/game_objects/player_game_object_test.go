@@ -1,6 +1,7 @@
 package game_objects
 
 import (
+	"encoding/json"
 	"math"
 	"reflect"
 	"slices"
@@ -103,41 +104,60 @@ func TestPlayerTick_ManualClockAdvanced_MovesByVelocityTimesElapsed(t *testing.T
 	}
 }
 
-func TestPlayerClick_ManualClockChargeOneSecond_HalfPower(t *testing.T) {
+func TestPlayerClick_ChargeTime_SetsLaunchSpeed(t *testing.T) {
 	t.Parallel()
 
-	clock := simclock.NewManualClock()
-	player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 400, 400)
-	roomObjects := []GameObject{player}
-
-	// Press, hold for 1 s of sim time, release, aiming horizontally to the right.
-	player.Handle(clickEvent(player.GetID(), true, 600, 400), roomObjects)
-	if shts, _ := player.GetStateValue(constants.StateShootingStartTime); shts.(float64) != 0 {
-		t.Errorf("shooting start time = %v, want 0 sim milliseconds", shts)
-	}
-	clock.Advance(time.Second)
-	result := player.Handle(clickEvent(player.GetID(), false, 600, 400), roomObjects)
-
-	if len(result.RaisedEvents) != 1 || result.RaisedEvents[0].EventType != EventObjectCreated {
-		t.Fatalf("release raised %v, want one %s event", result.RaisedEvents, EventObjectCreated)
-	}
-	arrow, ok := result.RaisedEvents[0].Data["object"].(*ArrowGameObject)
-	if !ok {
-		t.Fatalf("created object is %T, want *ArrowGameObject", result.RaisedEvents[0].Data["object"])
+	tests := []struct {
+		name      string
+		hold      time.Duration
+		wantSpeed float64 // px/s
+	}{
+		{name: "released at the press time", hold: 0, wantSpeed: 300},
+		{name: "100 ms", hold: 100 * time.Millisecond, wantSpeed: 362.5},
+		{name: "half charge", hold: 400 * time.Millisecond, wantSpeed: 550},
+		{name: "just before full charge", hold: 799 * time.Millisecond, wantSpeed: 799.375},
+		{name: "full charge", hold: 800 * time.Millisecond, wantSpeed: 800},
+		{name: "over-charged", hold: 1300 * time.Millisecond, wantSpeed: 800},
+		{name: "just before the break", hold: 1799 * time.Millisecond, wantSpeed: 800},
 	}
 
-	dx, _ := arrow.GetStateValue(constants.StateDx)
-	dy, _ := arrow.GetStateValue(constants.StateDy)
-	speed := math.Hypot(dx.(float64), dy.(float64))
-	if math.Abs(speed-632) > 1 {
-		t.Errorf("arrow speed at creation = %v px/s, want 632 (+/-1)", speed)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			clock := simclock.NewManualClock()
+			player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 400, 400)
+			roomObjects := []GameObject{player}
+
+			// Press, hold on the sim clock, release, aiming horizontally to the right.
+			player.Handle(clickEvent(player.GetID(), true, 600, 400), roomObjects)
+			if shts, _ := player.GetStateValue(constants.StateShootingStartTime); shts.(float64) != 0 {
+				t.Errorf("shooting start time = %v, want 0 sim milliseconds", shts)
+			}
+			clock.Advance(tt.hold)
+			arrow := shotArrow(t, player.Handle(clickEvent(player.GetID(), false, 600, 400), roomObjects))
+
+			assertNear(t, "dx", arrowValue(t, arrow, constants.StateDx), tt.wantSpeed)
+			assertNear(t, "dy", arrowValue(t, arrow, constants.StateDy), 0)
+		})
 	}
-	// Invert E = 0.5*m*v^2 = powerRatio*maxPower to recover the power ratio.
-	speedMps := speed / constants.PxPerMeter
-	powerRatio := 0.5 * constants.ArrowMassKg * speedMps * speedMps / constants.ArrowMaxPowerNewton
-	if math.Abs(powerRatio-0.5) > 1e-9 {
-		t.Errorf("power ratio = %v, want 0.5", powerRatio)
+}
+
+// shotArrow returns the arrow whose creation is the only event result raised.
+func shotArrow(t *testing.T, result *GameObjectHandleEventResult) *ArrowGameObject {
+	t.Helper()
+	if len(result.RaisedEvents) != 1 || !raisedArrow(result) {
+		t.Fatalf("release raised %v, want one arrow creation", result.RaisedEvents)
 	}
+	return result.RaisedEvents[0].Data["object"].(*ArrowGameObject)
+}
+
+func arrowValue(t *testing.T, arrow *ArrowGameObject, key string) float64 {
+	t.Helper()
+	value, exists := arrow.GetStateValue(key)
+	if !exists {
+		t.Fatalf("arrow has no %q state", key)
+	}
+	return value.(float64)
 }
 
 func rectPoints(x0, y0, x1, y1 float64) []*geo.Point {
@@ -338,7 +358,7 @@ func TestPlayerGameObject_InitialAndReset_NoCooldown(t *testing.T) {
 		{name: "reset player mid-charge", setup: func(t *testing.T, clock *simclock.ManualClock) *PlayerGameObject {
 			player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 400, 400)
 			pressShot(player, []GameObject{player})
-			clock.Advance(1500 * time.Millisecond)
+			clock.Advance(400 * time.Millisecond)
 			player.Reset(400, 400)
 			return player
 		}},
@@ -374,9 +394,9 @@ func TestPlayerGameObject_RightClick_CancelsWithoutCost(t *testing.T) {
 		hold time.Duration
 	}{
 		{name: "right after the press", hold: 0},
-		{name: "half charged", hold: time.Second},
-		{name: "fully charged", hold: 2 * time.Second},
-		{name: "just before the break", hold: 2999 * time.Millisecond},
+		{name: "half charged", hold: 400 * time.Millisecond},
+		{name: "fully charged", hold: 800 * time.Millisecond},
+		{name: "just before the break", hold: 1799 * time.Millisecond},
 	}
 
 	for _, tt := range tests {
@@ -540,14 +560,14 @@ func TestPlayerGameObject_HeldPastBreak_BreaksAndStartsCooldown(t *testing.T) {
 	tests := []struct {
 		name      string
 		pressAtMs int64
-		ticksMs   []int64 // sim times of the ticks, in ms; a tick at pressAt+2999 is added
-		breakAtMs int64   // sim time of the first tick at or after pressAt+3000
+		ticksMs   []int64 // sim times of the ticks, in ms; a tick at pressAt+1799 is added
+		breakAtMs int64   // sim time of the first tick at or after pressAt+1800
 	}{
-		{name: "20 ms ticks, press on a tick", pressAtMs: 0, ticksMs: every(20, 3100, 20), breakAtMs: 3000},
-		{name: "20 ms ticks, press between ticks", pressAtMs: 7, ticksMs: every(20, 3100, 20), breakAtMs: 3020},
-		{name: "7 ms ticks", pressAtMs: 0, ticksMs: every(7, 3100, 7), breakAtMs: 3003},
-		{name: "tick at 2999 ms then 3000 ms", pressAtMs: 0, ticksMs: []int64{3000}, breakAtMs: 3000},
-		{name: "stalled ticks, first after 3000 ms at 3500 ms", pressAtMs: 1000, ticksMs: []int64{4500}, breakAtMs: 4500},
+		{name: "20 ms ticks, press on a tick", pressAtMs: 0, ticksMs: every(20, 1900, 20), breakAtMs: 1800},
+		{name: "20 ms ticks, press between ticks", pressAtMs: 7, ticksMs: every(20, 1900, 20), breakAtMs: 1820},
+		{name: "7 ms ticks", pressAtMs: 0, ticksMs: every(7, 1900, 7), breakAtMs: 1806},
+		{name: "tick at 1799 ms then 1800 ms", pressAtMs: 0, ticksMs: []int64{1800}, breakAtMs: 1800},
+		{name: "stalled ticks, first after 1800 ms at 2300 ms", pressAtMs: 1000, ticksMs: []int64{3300}, breakAtMs: 3300},
 	}
 
 	for _, tt := range tests {
@@ -564,7 +584,7 @@ func TestPlayerGameObject_HeldPastBreak_BreaksAndStartsCooldown(t *testing.T) {
 				t.Fatal("press did not start a charge")
 			}
 
-			ticks := append([]int64{tt.pressAtMs + 2999}, tt.ticksMs...)
+			ticks := append([]int64{tt.pressAtMs + 1799}, tt.ticksMs...)
 			slices.Sort(ticks)
 			ticks = slices.Compact(ticks)
 			broke := false
@@ -606,10 +626,10 @@ func TestPlayerGameObject_ReleaseBeforeBreak_FiresFullPower(t *testing.T) {
 		name string
 		hold time.Duration
 	}{
-		{name: "at full charge", hold: 2 * time.Second},
-		{name: "half a second past full charge", hold: 2500 * time.Millisecond},
-		{name: "on the last tick before the break", hold: 2980 * time.Millisecond},
-		{name: "just before the break", hold: 2999 * time.Millisecond},
+		{name: "at full charge", hold: 800 * time.Millisecond},
+		{name: "half a second past full charge", hold: 1300 * time.Millisecond},
+		{name: "on the last tick before the break", hold: 1780 * time.Millisecond},
+		{name: "just before the break", hold: 1799 * time.Millisecond},
 	}
 
 	for _, tt := range tests {
@@ -624,20 +644,10 @@ func TestPlayerGameObject_ReleaseBeforeBreak_FiresFullPower(t *testing.T) {
 			if tickFor(player, clock, roomObjects, tt.hold) {
 				t.Fatal("a tick during the hold created an arrow")
 			}
-			result := releaseShot(player, roomObjects)
+			arrow := shotArrow(t, releaseShot(player, roomObjects))
 
-			if len(result.RaisedEvents) != 1 || !raisedArrow(result) {
-				t.Fatalf("release raised %v, want one arrow creation", result.RaisedEvents)
-			}
-			arrow := result.RaisedEvents[0].Data["object"].(*ArrowGameObject)
-			dx, _ := arrow.GetStateValue(constants.StateDx)
-			dy, _ := arrow.GetStateValue(constants.StateDy)
-			// Invert E = 0.5*m*v^2 = powerRatio*maxPower to recover the power ratio.
-			speedMps := math.Hypot(dx.(float64), dy.(float64)) / constants.PxPerMeter
-			powerRatio := 0.5 * constants.ArrowMassKg * speedMps * speedMps / constants.ArrowMaxPowerNewton
-			if math.Abs(powerRatio-1.0) > 1e-9 {
-				t.Errorf("power ratio = %v, want 1.0", powerRatio)
-			}
+			speed := math.Hypot(arrowValue(t, arrow, constants.StateDx), arrowValue(t, arrow, constants.StateDy))
+			assertNear(t, "arrow speed", speed, constants.ArrowMaxLaunchSpeedMetersPerSec*constants.PxPerMeter)
 			if isShooting(t, player) {
 				t.Error("player still shooting after the release")
 			}
@@ -720,7 +730,7 @@ func TestPlayerGameObject_Break_ReportsStateChange(t *testing.T) {
 		pinInPlace(player, clock)
 		result := player.Handle(tickEvent(), roomObjects)
 		heldMs := clock.Now().UnixMilli() - pressAtMs
-		if heldMs < 3000 {
+		if heldMs < 1800 {
 			if result.StateChanged {
 				t.Fatalf("tick %d ms into the hold reported a state change, want none before the break", heldMs)
 			}
@@ -761,5 +771,42 @@ func TestPlayerGameObject_RightClickDuringCooldown_NoChange(t *testing.T) {
 	}
 	if after := player.BaseGameObject.GetState(); !reflect.DeepEqual(before, after) {
 		t.Errorf("state changed from %v to %v", before, after)
+	}
+}
+
+func TestPlayerTick_KilledWithArrows_DropsOneAtRest(t *testing.T) {
+	t.Parallel()
+
+	clock := simclock.NewManualClock()
+	victim := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 400, 400)
+	killer := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 400, 400)
+	arrow := NewArrowGameObject("killing-arrow", killer, 600, 400, 1, func(x, y float64) (float64, float64) { return x, y }, clock)
+
+	result := victim.Handle(tickEvent(), []GameObject{victim, arrow})
+
+	if !isDead(t, victim) {
+		t.Fatal("setup: the arrow did not kill the player")
+	}
+	var dropped *ArrowGameObject
+	for _, event := range result.RaisedEvents {
+		if event.EventType == EventObjectCreated {
+			dropped = event.Data["object"].(*ArrowGameObject)
+		}
+	}
+	if dropped == nil {
+		t.Fatal("a player killed with arrows dropped none")
+	}
+	for key, want := range map[string]float64{
+		constants.StateX: 400, constants.StateY: 400, constants.StateDx: 0, constants.StateDy: 0,
+	} {
+		if got := arrowValue(t, dropped, key); got != want {
+			t.Errorf("dropped arrow %s = %v, want %v", key, got, want)
+		}
+	}
+	if grounded, _ := dropped.GetStateValue(constants.StateArrowGrounded); !grounded.(bool) {
+		t.Error("dropped arrow is flying, want it grounded")
+	}
+	if _, err := json.Marshal(dropped.GetState()); err != nil {
+		t.Errorf("dropped arrow state does not encode as JSON: %v", err)
 	}
 }

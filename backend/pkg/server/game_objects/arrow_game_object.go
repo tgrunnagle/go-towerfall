@@ -18,6 +18,8 @@ type ArrowGameObject struct {
 	clock        Clock
 }
 
+// NewArrowGameObject creates an arrow shot from source's position towards (toX, toY).
+// powerRatio, from 0 to 1, sets its launch speed.
 func NewArrowGameObject(
 	id string,
 	source GameObject,
@@ -44,19 +46,21 @@ func NewArrowGameObject(
 
 	// Clamp the power ratio to [0, 1]. The shooter measures it from wall-clock
 	// timestamps, and a clock stepped backward between press and release (e.g. a
-	// VM time sync) gives a negative ratio, whose square root below is NaN.
+	// VM time sync) gives a negative ratio, below the minimum launch speed.
 	powerRatio = math.Max(0, math.Min(powerRatio, 1))
 
-	// calculate initial velocity based on power ratio, E = 0.5*m*v^2
-	initialVelocityPxPerSec := math.Sqrt(2*powerRatio*constants.ArrowMaxPowerNewton/constants.ArrowMassKg) * constants.PxPerMeter
+	// The launch speed grows evenly with the power ratio
+	const minSpeed = constants.ArrowMinLaunchSpeedMetersPerSec * constants.PxPerMeter
+	const maxSpeed = constants.ArrowMaxLaunchSpeedMetersPerSec * constants.PxPerMeter
+	launchSpeed := minSpeed + powerRatio*(maxSpeed-minSpeed)
 	distanceX := toX - x.(float64)
 	distanceY := toY - y.(float64)
 	dx, dy := 0.0, 0.0
 	// An arrow aimed at the shooter's own position has no direction; it starts at
 	// rest rather than with a NaN velocity
 	if distance := math.Sqrt(distanceX*distanceX + distanceY*distanceY); distance > 0 {
-		dx = distanceX / distance * initialVelocityPxPerSec
-		dy = distanceY / distance * initialVelocityPxPerSec
+		dx = distanceX / distance * launchSpeed
+		dy = distanceY / distance * launchSpeed
 	}
 
 	base.SetState(constants.StateDx, dx)
@@ -74,6 +78,25 @@ func NewArrowGameObject(
 	}
 }
 
+// newDroppedArrowGameObject creates an arrow lying at rest at source's position,
+// ready to be picked up.
+func newDroppedArrowGameObject(
+	id string,
+	source GameObject,
+	wrapPosition func(float64, float64) (float64, float64),
+	clock Clock,
+) *ArrowGameObject {
+	arrow := NewArrowGameObject(id, source, 0, 0, 0, wrapPosition, clock)
+	if arrow == nil {
+		return nil
+	}
+	// Without the velocity of a shot
+	arrow.SetState(constants.StateDx, 0.0)
+	arrow.SetState(constants.StateDy, 0.0)
+	arrow.SetState(constants.StateArrowGrounded, true)
+	return arrow
+}
+
 func (a *ArrowGameObject) GetState() map[string]interface{} {
 	state := a.BaseGameObject.GetState()
 
@@ -86,8 +109,8 @@ func (a *ArrowGameObject) GetState() map[string]interface{} {
 		return state
 	}
 
-	// supplement with 'dir' based on dx, dy; an arrow at rest (shot with no power,
-	// before its first tick) has no direction, and a NaN would make the state
+	// supplement with 'dir' based on dx, dy; an arrow at rest (aimed at the
+	// shooter's own position, before its first tick) has no direction, and a NaN would make the state
 	// impossible to encode as JSON
 	dx := state[constants.StateDx].(float64)
 	dy := state[constants.StateDy].(float64)

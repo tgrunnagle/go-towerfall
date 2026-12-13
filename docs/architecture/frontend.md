@@ -298,7 +298,7 @@ Game timing and rendering constants:
 - `COLLISION_ANIMATION_TIME_SEC = 0.5` (L12)
 - Player sprite settings (L14-30): pose rule, bow angles, colour saturation and lightness, aim line
 - Backdrop colour and block cell size (L32-33)
-- Shot timing (L35-41): `SHOT_FULL_CHARGE_SEC = 2.0`, `SHOT_OVERCHARGE_BREAK_SEC = 1.0`, `SHOT_BREAK_COOLDOWN_SEC = 1.0`, mirroring the server's `ArrowMaxPowerTimeSec`, `ArrowOverchargeBreakSec` and `ArrowBreakCooldownSec`
+- Shot timing (L35-41): `SHOT_FULL_CHARGE_SEC = 0.8`, `SHOT_OVERCHARGE_BREAK_SEC = 1.0`, `SHOT_BREAK_COOLDOWN_SEC = 1.0`, mirroring the server's `ArrowMaxPowerTimeSec`, `ArrowOverchargeBreakSec` and `ArrowBreakCooldownSec`
 - Shot indicator settings (L43-51): ring offset and width, colours, broken flash time
 - Aim sending (L53-55): `AIM_SEND_INTERVAL_MS = 50`, `AIM_SEND_TOLERANCE_RAD = 0.01`
 - Spectator text settings (L57-61)

@@ -34,24 +34,18 @@ _BISECTION_STEPS = 24
 
 
 def calculate_arrow_speed(power_ratio: float) -> float:
-    """Calculate arrow speed for a given power ratio.
+    """Calculate an arrow's launch speed, which grows evenly with the power ratio.
 
     Args:
         power_ratio: Power level from 0.0 to 1.0.
 
     Returns:
-        Arrow speed in pixels per second.
+        Launch speed in pixels per second.
     """
     power_ratio = max(0.0, min(1.0, power_ratio))
-    return (
-        math.sqrt(
-            2
-            * power_ratio
-            * GAME_CONSTANTS.ARROW_MAX_POWER_NEWTON
-            / GAME_CONSTANTS.ARROW_MASS_KG
-        )
-        * GAME_CONSTANTS.PX_PER_METER
-    )
+    slowest = GAME_CONSTANTS.ARROW_MIN_LAUNCH_SPEED_METERS_PER_SEC
+    fastest = GAME_CONSTANTS.ARROW_MAX_LAUNCH_SPEED_METERS_PER_SEC
+    return (slowest + power_ratio * (fastest - slowest)) * GAME_CONSTANTS.PX_PER_METER
 
 
 def wrapped_displacement(
@@ -182,8 +176,6 @@ def solve_aim(
         A unit vector, or None if no arc reaches the target in time
     """
     speed = _charged_speed(charge_sec)
-    if speed <= 0:
-        return None
     if math.hypot(target.dx, target.dy) <= _OVERLAP_PX:
         # Any direction hits; never fire down, into the floor both stand on.
         return unit_vector(target.dx, min(target.dy, 0.0))
@@ -194,13 +186,8 @@ def solve_aim(
         vy = _launch_velocity(y, ticks, ARROW_GRAVITY_PX_PER_SEC2, speed)
         if vx is None or vy is None or math.hypot(vx, vy) > speed:
             continue
-        # The arrow is a little faster than it needs to be. Spend the surplus
-        # along the longer axis, where it only brings the hit forward; scaling
-        # both would turn the shot once the velocity cap holds one of them.
-        if abs(vx) >= abs(vy):
-            vx = math.copysign(math.sqrt(speed**2 - vy**2), vx)
-        else:
-            vy = math.copysign(math.sqrt(speed**2 - vx**2), vy)
+        # The arrow is a little faster than it needs to be, by less than a tick
+        # of flight, which along this aim only brings the hit forward.
         return unit_vector(vx, vy)
     return None
 

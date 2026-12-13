@@ -19,9 +19,8 @@ func TestArrowGetState_NoDirection_EncodesWithoutNaN(t *testing.T) {
 		toX, toY   float64
 		powerRatio float64
 	}{
-		{name: "shot with no power", toX: 600, toY: 200, powerRatio: 0},
-		{name: "aimed at the shooter's own position", toX: 400, toY: 200, powerRatio: 1},
-		{name: "negative power from a clock stepped backward", toX: 600, toY: 200, powerRatio: -0.002},
+		{name: "full charge aimed at the shooter's own position", toX: 400, toY: 200, powerRatio: 1},
+		{name: "tap aimed at the shooter's own position", toX: 400, toY: 200, powerRatio: 0},
 	}
 
 	for _, tt := range tests {
@@ -38,6 +37,9 @@ func TestArrowGetState_NoDirection_EncodesWithoutNaN(t *testing.T) {
 				if value := stateFloat(t, state, key); math.IsNaN(value) {
 					t.Errorf("arrow state %q is NaN", key)
 				}
+			}
+			if dx, dy := stateFloat(t, state, constants.StateDx), stateFloat(t, state, constants.StateDy); dx != 0 || dy != 0 {
+				t.Errorf("arrow with no direction has velocity (%v, %v), want none", dx, dy)
 			}
 			if dir, ok := state[constants.StateDir]; ok {
 				t.Errorf("arrow at rest has dir %v, want none", dir)
@@ -56,16 +58,19 @@ func TestArrowGetState_Moving_ReportsVelocityAndDirection(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name     string
-		toX, toY float64
-		wantDir  float64
+		name       string
+		toX, toY   float64
+		powerRatio float64
+		wantDir    float64
+		wantSpeed  float64 // px/s
 	}{
-		{name: "aimed right", toX: 600, toY: 200, wantDir: 0},
-		{name: "aimed down and left", toX: 300, toY: 300, wantDir: 3 * math.Pi / 4},
+		{name: "half power aimed right", toX: 600, toY: 200, powerRatio: 0.5, wantDir: 0, wantSpeed: 550},
+		{name: "half power aimed down and left", toX: 300, toY: 300, powerRatio: 0.5, wantDir: 3 * math.Pi / 4, wantSpeed: 550},
+		{name: "no power", toX: 600, toY: 200, powerRatio: 0, wantDir: 0, wantSpeed: 300},
+		{name: "negative power from a clock stepped backward", toX: 600, toY: 200, powerRatio: -0.002, wantDir: 0, wantSpeed: 300},
+		{name: "full power", toX: 600, toY: 200, powerRatio: 1, wantDir: 0, wantSpeed: 800},
+		{name: "more than full power", toX: 600, toY: 200, powerRatio: 1.5, wantDir: 0, wantSpeed: 800},
 	}
-
-	const powerRatio = 0.5
-	wantSpeed := math.Sqrt(2*powerRatio*constants.ArrowMaxPowerNewton/constants.ArrowMassKg) * constants.PxPerMeter
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -74,12 +79,12 @@ func TestArrowGetState_Moving_ReportsVelocityAndDirection(t *testing.T) {
 			shooter := newTestPlayer(t, clock, 0, 400, 200)
 			shooter.SetState(constants.StateX, 400.0)
 			shooter.SetState(constants.StateY, 200.0)
-			arrow := NewArrowGameObject("arrow-1", shooter, tt.toX, tt.toY, powerRatio, func(x, y float64) (float64, float64) { return x, y }, clock)
+			arrow := NewArrowGameObject("arrow-1", shooter, tt.toX, tt.toY, tt.powerRatio, func(x, y float64) (float64, float64) { return x, y }, clock)
 
 			state := arrow.GetState()
 			dx, dy := stateFloat(t, state, constants.StateDx), stateFloat(t, state, constants.StateDy)
-			if speed := math.Hypot(dx, dy); math.Abs(speed-wantSpeed) > 1e-9 {
-				t.Errorf("arrow speed = %v, want %v", speed, wantSpeed)
+			if speed := math.Hypot(dx, dy); math.Abs(speed-tt.wantSpeed) > 1e-9 {
+				t.Errorf("arrow speed = %v, want %v", speed, tt.wantSpeed)
 			}
 			dir := stateFloat(t, state, constants.StateDir)
 			if math.Abs(dir-tt.wantDir) > 1e-9 {
@@ -107,6 +112,60 @@ func TestArrowFlight_KeepsArrowGravity(t *testing.T) {
 		arrow.Handle(tickEvent(), []GameObject{shooter, arrow})
 		dy, _ := arrow.GetStateValue(constants.StateDy)
 		assertNear(t, "dy", dy.(float64), float64(tick)*gravityDy)
+	}
+}
+
+func TestArrowFlight_FullCharge_KeepsItsAim(t *testing.T) {
+	t.Parallel()
+
+	const tick = 20 * time.Millisecond
+	const gravityDy = 8.0 // the dy one 20 ms tick of gravity adds
+	const maxDy = 800.0   // 40 m/s
+	walls := []GameObject{
+		NewBlockGameObject("top", rectPoints(0, 0, 800, 20)),
+		NewBlockGameObject("bottom", rectPoints(0, 780, 800, 800)),
+		NewBlockGameObject("left", rectPoints(0, 0, 20, 800)),
+		NewBlockGameObject("right", rectPoints(780, 0, 800, 800)),
+	}
+
+	for _, aim := range []struct {
+		name string
+		x, y float64
+	}{
+		{"right", 1, 0}, {"down right", 1, 1}, {"down", 0, 1}, {"down left", -1, 1},
+		{"left", -1, 0}, {"up left", -1, -1}, {"up", 0, -1}, {"up right", 1, -1},
+	} {
+		t.Run(aim.name, func(t *testing.T) {
+			t.Parallel()
+			clock := simclock.NewManualClock()
+			shooter := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 400, 400)
+			roomObjects := append([]GameObject{shooter}, walls...)
+			toX, toY := 400+100*aim.x, 400+100*aim.y
+			shooter.Handle(clickEvent(shooter.GetID(), true, toX, toY), roomObjects)
+			clock.Advance(800 * time.Millisecond)
+			arrow := shotArrow(t, shooter.Handle(clickEvent(shooter.GetID(), false, toX, toY), roomObjects))
+
+			launchDx, launchDy := arrowValue(t, arrow, constants.StateDx), arrowValue(t, arrow, constants.StateDy)
+			length := math.Hypot(aim.x, aim.y)
+			assertNear(t, "launch dx", launchDx, 800*aim.x/length)
+			assertNear(t, "launch dy", launchDy, 800*aim.y/length)
+
+			for i := 1; i <= 200; i++ {
+				clock.Advance(tick)
+				arrow.Handle(tickEvent(), roomObjects)
+				if grounded, _ := arrow.GetStateValue(constants.StateArrowGrounded); grounded.(bool) {
+					if i < 10 {
+						t.Fatalf("arrow landed on tick %d, want a longer flight", i)
+					}
+					return
+				}
+				if dx := arrowValue(t, arrow, constants.StateDx); dx != launchDx {
+					t.Fatalf("dx on tick %d = %v, want the launch dx %v", i, dx, launchDx)
+				}
+				assertNear(t, "dy", arrowValue(t, arrow, constants.StateDy), math.Min(launchDy+float64(i)*gravityDy, maxDy))
+			}
+			t.Fatal("arrow never landed")
+		})
 	}
 }
 

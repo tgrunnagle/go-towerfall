@@ -295,14 +295,14 @@ class TestSteppedVecEnv:
     def test_observation_uses_sim_time(self) -> None:
         """The charge feature reads the room's sim time, not a wall clock."""
         server = FakeTrainingServer()
-        # The agent has held shoot for 1,000 ms of sim time, half a full charge.
-        server.agent_state = {"sht": True, "shts": float(START_SIM_TIME_MS - 1000)}
+        # The agent has held shoot for 400 ms of sim time, half a full charge.
+        server.agent_state = {"sht": True, "shts": float(START_SIM_TIME_MS - 400)}
         env = make_env(server, num_envs=1)
         obs = np.asarray(env.reset())
         assert own(obs[0], "charge") == pytest.approx(0.5)
         raw, _, _, _ = env.step(idle_actions(1))
-        # One 80 ms step later the charge has grown by 80 / 2000.
-        assert own(np.asarray(raw)[0], "charge") == pytest.approx(0.54)
+        # One 80 ms step later the charge has grown by 80 / 800.
+        assert own(np.asarray(raw)[0], "charge") == pytest.approx(0.6)
         env.close()
 
     def test_cancel_is_sent_and_observed(self) -> None:

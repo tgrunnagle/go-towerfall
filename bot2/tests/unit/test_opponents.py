@@ -96,7 +96,7 @@ class TestRuleBasedOpponent:
 
     def test_release_follows_sim_time(self) -> None:
         """The charged shot is released after its duration of sim time."""
-        charge_sec = 1.0
+        charge_sec = 0.7
         server = FakeTrainingServer()
         server.agent_state = {"x": 400.0}
         env = make_env(

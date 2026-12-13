@@ -73,10 +73,10 @@ Pydantic v2 models for type-safe game state serialization. All models use `model
 
 | Reference | Description |
 |-----------|-------------|
-| [constants.py:12-72](../../bot2/src/bot/models/constants.py#L12-L72) | `GameConstants` - Physics and game parameters |
-| [constants.py:76](../../bot2/src/bot/models/constants.py#L76) | `GAME_CONSTANTS` - Module-level instance |
-| [constants.py:80-86](../../bot2/src/bot/models/constants.py#L80-L86) | `ObjectTypes` - Type constants |
-| [constants.py:90-115](../../bot2/src/bot/models/constants.py#L90-L115) | `StateKeys` - Short names from server |
+| [constants.py:12-73](../../bot2/src/bot/models/constants.py#L12-L73) | `GameConstants` - Physics and game parameters |
+| [constants.py:77](../../bot2/src/bot/models/constants.py#L77) | `GAME_CONSTANTS` - Module-level instance |
+| [constants.py:81-87](../../bot2/src/bot/models/constants.py#L81-L87) | `ObjectTypes` - Type constants |
+| [constants.py:91-116](../../bot2/src/bot/models/constants.py#L91-L116) | `StateKeys` - Short names from server |
 | [constants.py](../../bot2/src/bot/models/constants.py) | `TICK_MS`, `DEFAULT_TICKS_PER_STEP` - Length of a training step, shared by training and live bots |
 
 **Key constants:** Tick rate 50 Hz, gravity 35 m/s² for players and 20 m/s² for arrows, player speed 15 m/s, jump speed 26.5 m/s, max 4 arrows, room 800×800 px
@@ -238,8 +238,8 @@ Flags and presence are 0 or 1, and an empty slot is all zeros. Every value lies 
 
 **Supplied time:** the builder never reads a clock. The caller passes the current time in milliseconds on the same time base as the `shts` (shooting start time) and `shcd` (shot cooldown end) the server reports. Three own-state features use it, each clamped to [0, 1]:
 
-- `charge`: `(now_ms - shts) / 2000` while shooting, 0 otherwise. 1 is a full charge.
-- `overcharge`: `(now_ms - shts - 2000) / 1000` while shooting, 0 otherwise. At 1 the shot breaks.
+- `charge`: `(now_ms - shts) / 800` while shooting, 0 otherwise. 1 is a full charge.
+- `overcharge`: `(now_ms - shts - 800) / 1000` while shooting, 0 otherwise. At 1 the shot breaks.
 - `cooldown`: `(shcd - now_ms) / 1000`, and 0 when the player has no `shcd`. Presses are dropped while it is above 0.
 
 Training passes the simulated clock; the live bot passes the wall clock.
