@@ -2,7 +2,7 @@
 
 The server must run with TRAINING_STEP_API_ENABLED=true (`task compose`
 sets it). An idle or a random agent plays one-life episodes in stepped rooms
-against each stage, so an agent's loss is the opponent's win.
+against each stage, so an agent's loss is the opponent's win. AC numbers refer to issue #168.
 """
 
 from collections import Counter
@@ -73,7 +73,7 @@ class TestOpponentStages:
     def test_rule_based_wins_on_default_map(
         self, server_url: str, agent: Agent, wins: int
     ) -> None:
-        """AC3.1"""
+        """AC3.1: an idle agent almost always loses, a random one at least half."""
         outcomes = agent_outcomes(server_url, "rule_based", agent)
         assert outcomes["loss"] >= wins, outcomes
 

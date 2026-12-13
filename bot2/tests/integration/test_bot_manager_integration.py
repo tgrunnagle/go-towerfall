@@ -7,17 +7,20 @@ Tests cover:
 - Error handling for invalid room codes and configurations
 - Rule-based bots fighting in a live room: firing, and their input rate
 - Graceful shutdown of BotManager with active bots
+
+AC numbers refer to issue #168.
 """
 
 import asyncio
 import time
 from collections import Counter
-from dataclasses import replace
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, replace
 from typing import Any
 
 import pytest
 
-from bot.bots import LIVE_RULE_BASED_CONFIG
+from bot.bots import LIVE_RULE_BASED_CONFIG, RuleBasedBot
 from bot.bots.shooting_utils import wrapped_displacement
 from bot.client import ClientMode, GameClient
 from bot.models import GameState
@@ -459,6 +462,42 @@ class TestBotManagerMultipleBots:
                 await manager.shutdown()
 
 
+HOST_NAME = "Host"
+
+
+@dataclass
+class Approach:
+    """Time two bots spent walking toward each other, and their sends in it."""
+
+    seconds: float = 0.0
+    sends_one: int = 0
+    sends_two: int = 0
+
+    def __add__(self, other: "Approach") -> "Approach":
+        return Approach(
+            self.seconds + other.seconds,
+            self.sends_one + other.sends_one,
+            self.sends_two + other.sends_two,
+        )
+
+
+@pytest.fixture
+def sends(monkeypatch: pytest.MonkeyPatch) -> Counter[GameClient]:
+    """Counts the input messages each client sends."""
+    counter: Counter[GameClient] = Counter()
+
+    def counted(send: Callable[..., Awaitable[None]]) -> Callable[..., Awaitable[None]]:
+        async def wrapper(client: GameClient, *args: Any) -> None:
+            counter[client] += 1
+            await send(client, *args)
+
+        return wrapper
+
+    for name in ("send_keyboard_input", "send_mouse_input", "send_direction"):
+        monkeypatch.setattr(GameClient, name, counted(getattr(GameClient, name)))
+    return counter
+
+
 @pytest.mark.integration
 class TestRuleBasedBotFights:
     """Rule-based bots in a live room, at normal speed."""
@@ -466,7 +505,9 @@ class TestRuleBasedBotFights:
     @staticmethod
     async def _create_room(host: GameClient, prefix: str) -> tuple[str, str]:
         created = await host.create_game(
-            player_name="Host", room_name=unique_room_name(prefix), map_type="default"
+            player_name=HOST_NAME,
+            room_name=unique_room_name(prefix),
+            map_type="default",
         )
         assert created.room_code is not None
         return created.room_code, created.room_password or ""
@@ -509,86 +550,100 @@ class TestRuleBasedBotFights:
 
     @requires_server
     async def test_input_rate_is_bounded(
-        self, server_url: str, monkeypatch: pytest.MonkeyPatch
+        self,
+        server_url: str,
+        sends: Counter[GameClient],
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """AC4.3: every send is broadcast back as a state, so a bot that answers
         each state with a key would feed itself.
 
         Only the time in which both bots walk toward each other counts. One
-        approach is short, so rooms are played until 5 s of it add up. In each,
-        the first bot walks to the centre while it is alone, so that the second
-        always spawns 300 px away from it. With no standoff they then walk the
-        whole way to each other instead of stopping to shoot.
+        approach is short, so rooms are played until 5 s of it add up. With no
+        standoff the bots walk the whole way to each other instead of stopping
+        to shoot.
         """
-        sends: Counter[GameClient] = Counter()
-
-        def count(method_name: str) -> None:
-            send = getattr(GameClient, method_name)
-
-            async def counted(client: GameClient, *args: Any) -> None:
-                sends[client] += 1
-                await send(client, *args)
-
-            monkeypatch.setattr(GameClient, method_name, counted)
-
-        for method_name in (
-            "send_keyboard_input",
-            "send_mouse_input",
-            "send_direction",
-        ):
-            count(method_name)
         monkeypatch.setattr(
             "bot.service.bot_manager.LIVE_RULE_BASED_CONFIG",
             replace(LIVE_RULE_BASED_CONFIG, standoff_px=0.0),
         )
-
+        # The host only holds the room open; the bots fight each other.
+        get_enemies = RuleBasedBot.get_enemies
+        monkeypatch.setattr(
+            RuleBasedBot,
+            "get_enemies",
+            lambda bot: [e for e in get_enemies(bot) if e.name != HOST_NAME],
+        )
         ws_url = server_url.replace("http://", "ws://") + "/ws"
         manager = BotManager(registry=None, http_url=server_url, ws_url=ws_url)
-        approach_sec = 0.0
-        approach_sends = [0, 0]
-
-        async def play_one_room() -> None:
-            nonlocal approach_sec
-            async with GameClient(
-                http_url=server_url, mode=ClientMode.WEBSOCKET
-            ) as host:
-                room = await self._create_room(host, "BotRate")
-                bot_ids = [await self._spawn(manager, room, "One")]
-                await host.exit_game()
-            await asyncio.sleep(2.0)
-            bot_ids.append(await self._spawn(manager, room, "Two"))
-            clients = [manager._bots[b].client._client for b in bot_ids]
-            assert clients[0] is not None and clients[1] is not None
-            one, two = clients[0], clients[1]
-            end = time.monotonic() + 1.0
-            last = time.monotonic()
-            before = [sends[one], sends[two]]
-            was_approaching = False
-            while last < end:
-                await asyncio.sleep(0.01)
-                now = time.monotonic()
-                after = [sends[one], sends[two]]
-                approaching = self._approaching(one, two)
-                # An interval counts if they approached at both of its ends.
-                if approaching and was_approaching:
-                    approach_sec += now - last
-                    for i in range(2):
-                        approach_sends[i] += after[i] - before[i]
-                last, before, was_approaching = now, after, approaching
-            for bot_id in bot_ids:
-                await manager.destroy_bot(bot_id)
-
+        total = Approach()
         try:
             deadline = time.monotonic() + 60.0
-            while approach_sec < 5.0 and time.monotonic() < deadline:
-                await asyncio.gather(*(play_one_room() for _ in range(5)))
+            while total.seconds < 5.0 and time.monotonic() < deadline:
+                for approach in await asyncio.gather(
+                    *(self._play_approach(manager, server_url, sends) for _ in range(5))
+                ):
+                    total += approach
         finally:
             await manager.shutdown()
 
-        assert approach_sec >= 5.0
-        rates = [count / approach_sec for count in approach_sends]
-        print(f"input messages per second over {approach_sec:.1f} s: {rates}")
+        assert total.seconds >= 5.0
+        rates = [total.sends_one / total.seconds, total.sends_two / total.seconds]
+        print(f"input messages per second over {total.seconds:.1f} s: {rates}")
         assert all(0 < rate <= 100 for rate in rates), rates
+
+    async def _play_approach(
+        self, manager: BotManager, server_url: str, sends: Counter[GameClient]
+    ) -> Approach:
+        """Let two bots walk toward each other once, in a room of their own.
+
+        The first bot sees no enemy, so it walks to the centre; the second then
+        spawns 300 px away from it, at either spawn point.
+        """
+        async with GameClient(http_url=server_url, mode=ClientMode.REST) as host:
+            room = await self._create_room(host, "BotRate")
+            bot_ids = [await self._spawn(manager, room, "One")]
+            one = manager._bots[bot_ids[0]].client._client
+            assert one is not None
+            await self._wait_until_centred(one)
+            bot_ids.append(await self._spawn(manager, room, "Two"))
+            two = manager._bots[bot_ids[1]].client._client
+            assert two is not None
+            approach = await self._measure_approach(one, two, sends)
+            for bot_id in bot_ids:
+                await manager.destroy_bot(bot_id)
+        return approach
+
+    @staticmethod
+    async def _wait_until_centred(client: GameClient) -> None:
+        async with asyncio.timeout(10.0):
+            while True:
+                state = client._game_state
+                own = state.players.get(client.player_id or "") if state else None
+                if state and own and abs(own.x - state.canvas_size_x / 2) < 60:
+                    return
+                await asyncio.sleep(0.02)
+
+    async def _measure_approach(
+        self, one: GameClient, two: GameClient, sends: Counter[GameClient]
+    ) -> Approach:
+        """The time, within 1 s, in which the bots approach, and their sends."""
+        total = Approach()
+        last, last_one, last_two = time.monotonic(), sends[one], sends[two]
+        end = last + 1.0
+        was_approaching = False
+        while last < end:
+            await asyncio.sleep(0.01)
+            now = time.monotonic()
+            approaching = self._approaching(one, two)
+            # An interval counts if they approached at both of its ends.
+            if approaching and was_approaching:
+                total += Approach(
+                    now - last, sends[one] - last_one, sends[two] - last_two
+                )
+            last, last_one, last_two = now, sends[one], sends[two]
+            was_approaching = approaching
+        return total
 
     @staticmethod
     def _approaching(one: GameClient, two: GameClient) -> bool:
