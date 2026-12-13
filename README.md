@@ -39,7 +39,8 @@ container restarts.
 task compose                                   # parallel deployment on free ports
 task compose DEPLOY_NAME=demo                  # choose the deployment name
 task compose BACKEND_PORT=4100 FRONTEND_PORT=4101  # pin the host ports
-task compose FIXED=true                        # the shared "fixed" slot on 4000/4001
+task compose FIXED=true                        # the shared "fixed" slot on 24000/24001
+task compose DEV_MODE=true                     # show debugging aids in the game client
 task compose:ls                                # list towerfall deployments on this machine
 task compose:down                              # tear down whatever this checkout deployed
 task compose:down DEPLOY_NAME=demo             # or tear down a specific deployment
@@ -49,14 +50,21 @@ Each checkout records its deployment in `.compose-deployment.env` (gitignored).
 Running `task compose` again replaces that deployment, and `task compose:down` removes it.
 Neither touches a deployment started from another checkout: `task compose` refuses to
 replace one, and a bare `task compose:down` skips it. `FIXED=true` always uses the project
-name `towerfall-fixed`, so only one checkout can hold 4000/4001 at a time.
+name `towerfall-fixed`, so only one checkout can hold 24000/24001 at a time.
 
-With the fixed ports (or a plain `docker compose up --build -d`), the backend server is
-available at `ws://localhost:4000/ws` and the frontend at `http://localhost:4001`.
+With `FIXED=true`, the backend server is available at `ws://localhost:24000/ws` and the
+frontend at `http://localhost:24001`. A plain `docker compose up --build -d` uses
+`ws://localhost:4000/ws` and `http://localhost:4001` instead.
+
+`DEV_MODE` (default `false`) reaches both containers. With `true`, the game client shows
+the points where blocks stop players; the backend does not read it yet. To set it when
+running the frontend locally, put `DEV_MODE=true` in `frontend/.env`. `npm start` and
+`npm run build` then write it to the tracked `frontend/public/config.js`; don't commit
+that change.
 
 **Upgrading:** the old `task compose` started a project named after the checkout
 directory (e.g. `go-towerfall`) on 4000/4001 with `restart: always`. The new tasks never
-remove it, and it keeps holding those ports, which blocks `FIXED=true`. Run
+remove it, and it keeps holding those ports, which blocks a plain `docker compose up`. Run
 `docker compose down` once in each checkout that used the old task.
 
 ### Running Locally
@@ -82,7 +90,7 @@ The frontend will be available at `http://localhost:4001`
 
 ### Manual test helper
 
-The test helper is a Selenium script that can be used to manually test the application. It will start two browser instances and create a new game in one instance, then join the game in the other instance. Make sure the servers are running before running the test helper.
+The test helper is a Selenium script that can be used to manually test the application. It will start two browser instances and create a new game in one instance, then join the game in the other instance. Make sure the servers are running before running the test helper. It opens `http://localhost:4001`, so use a local run or a plain `docker compose up`, not `task compose` (with `FIXED=true` the frontend is on 24001).
 
 ```bash
 cd test/selenium

@@ -4,8 +4,9 @@ import { BlockGameObject } from './game_objects/BlockGameObject.js';
 import { ArrowGameObject } from './game_objects/ArrowGameObject.js';
 import { AnimationsManager } from './AnimationsManager.js';
 import { BlockLayer } from './BlockLayer.js';
+import { isDevMode } from './DevMode.js';
 import { Constants } from './Constants.js';
-import { sprites } from './Sprites.js';
+import { ART_SCALE, FRAMES, sprites } from './Sprites.js';
 
 export class GameStateManager {
     constructor() {
@@ -144,7 +145,8 @@ export class GameStateManager {
                         this.animationManager.registerAnimation(this.gameObjects[deadPlayerId].onDiedAnimation?.(event.data));
                         break;
                     case "collision":
-                        this.animationManager.registerAnimation(this.animationManager.createCollisionAnimation(event.data));
+                        // Where a block stopped a player, a debugging aid
+                        if (isDevMode()) this.animationManager.registerAnimation(this.animationManager.createCollisionAnimation(event.data));
                         break;
                     default:
                         console.error('Unknown event type: ' + event.type);
@@ -177,6 +179,7 @@ export class GameStateManager {
 
         this.drawSpectators(canvasCtx);
         this.drawTrainingInfo(canvasCtx);
+        this.drawReticle(canvasCtx);
     }
 
     drawSpectators(canvasCtx) {
@@ -269,6 +272,46 @@ export class GameStateManager {
         return this.currentPlayerObjectId && this.currentPlayerObjectId in this.gameObjects
             ? { ...this.gameObjects[this.currentPlayerObjectId].clientState }
             : null;
+    }
+
+    // Not for a spectator, who has nothing to aim
+    isReticleShown() {
+        return Boolean(this.pointer && this.gameObjects[this.currentPlayerObjectId]);
+    }
+
+    // Marks the pointer position the aim is computed from
+    drawReticle(canvasCtx) {
+        if (!this.isReticleShown()) return;
+
+        const { x, y } = this.pointer;
+        if (sprites.isLoaded('items')) {
+            const { w, h } = FRAMES.reticle;
+            sprites.draw(canvasCtx, 'reticle', x - w * ART_SCALE / 2, y - h * ART_SCALE / 2);
+        } else {
+            this.drawPlainReticle(canvasCtx, x, y);
+        }
+    }
+
+    drawPlainReticle(canvasCtx, x, y) {
+        const radius = Constants.RETICLE_RADIUS_PX;
+        const tick = Constants.RETICLE_TICK_PX;
+
+        canvasCtx.save();
+        canvasCtx.beginPath();
+        canvasCtx.arc(x, y, radius, 0, Math.PI * 2);
+        // A tick across the ring on each side, leaving the centre open
+        for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+            canvasCtx.moveTo(x + dx * (radius - tick), y + dy * (radius - tick));
+            canvasCtx.lineTo(x + dx * (radius + tick), y + dy * (radius + tick));
+        }
+        // The same path twice, so a light outline shows it over dark blocks
+        canvasCtx.lineWidth = Constants.RETICLE_LINE_WIDTH + 2 * Constants.RETICLE_OUTLINE_PX;
+        canvasCtx.strokeStyle = Constants.RETICLE_OUTLINE_COLOR;
+        canvasCtx.stroke();
+        canvasCtx.lineWidth = Constants.RETICLE_LINE_WIDTH;
+        canvasCtx.strokeStyle = Constants.RETICLE_COLOR;
+        canvasCtx.stroke();
+        canvasCtx.restore();
     }
 }
 

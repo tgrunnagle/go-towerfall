@@ -99,8 +99,8 @@ Don't create resources that another agent could also claim. That includes a fixe
 
 Always deploy with a dynamic name and ports:
 
-- Use `task compose` (or `task compose DEPLOY_NAME=<name>`). It names the deployment `towerfall-<checkout dir>-<path hash>` (or `towerfall-<name>`), lets Docker pick free host ports, and prints the frontend and backend URLs. Read the ports from that output or from `.compose-deployment.env`; don't assume 4000/4001.
-- Don't use `task compose FIXED=true` (ports 4000/4001), bare `docker compose up`, or `task be:run` (which also binds 4000) unless the user asks for the fixed ports. Only one checkout can hold them, and taking them can collide with or replace another session's deployment.
+- Use `task compose` (or `task compose DEPLOY_NAME=<name>`). It names the deployment `towerfall-<checkout dir>-<path hash>` (or `towerfall-<name>`), lets Docker pick free host ports, and prints the frontend and backend URLs. Read the ports from that output or from `.compose-deployment.env`; don't assume fixed ones.
+- Don't use `task compose FIXED=true` (ports 24000/24001), bare `docker compose up` (ports 4000/4001), or `task be:run` (which also binds 4000) unless the user asks for the fixed ports. Only one checkout can hold them, and taking them can collide with or replace another session's deployment.
 - Point clients at the dynamic backend port: bot2 integration tests read `TOWERFALL_SERVER_URL=http://localhost:<port>`; the bot service and game clients read `GAME_SERVER_HTTP_URL=http://localhost:<port>` and `GAME_SERVER_WS_URL=ws://localhost:<port>/ws`.
 - Tear down with `task compose:down`, which removes whatever this checkout last deployed. Use `task compose:ls` to see all deployments, and don't tear down ones this checkout didn't create.
 
@@ -135,7 +135,7 @@ Prod is the deliberate exception to the rules above: one fixed stack on AWS (k3s
 
 ## Other task commands
 
-- `task fe:build` - `npm ci`, a syntax check of the game client in `frontend/public/`, and `CI=true npm run build` (lint warnings fail). The build rewrites `frontend/public/config.js` unless `frontend/.env` sets the backend URLs; don't commit that change.
+- `task fe:build` - `npm ci`, a syntax check of the game client in `frontend/public/`, and `CI=true npm run build` (lint warnings fail). The build rewrites `frontend/public/config.js` unless `frontend/.env` sets the backend URLs and leaves `DEV_MODE` off; don't commit that change.
 - `task fe:test` - Run the game client's unit tests (`frontend/tests/`, outside `frontend/public/` so they are not shipped) with Node's built-in test runner; needs no `npm ci`
 - `task fe:image` - Build `frontend/Dockerfile` without keeping the image
 - `task k8s:validate` - Render the k8s manifests in both tunnel modes (dummy tunnel values) and in prod's ingress mode (dummy host and digests, no bot2), nothing applied, and validate them with kubeconform `-strict`

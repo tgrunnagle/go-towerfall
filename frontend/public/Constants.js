@@ -66,4 +66,12 @@ export class Constants {
     static TRAINING_TEXT_BG_COLOR = 'rgba(0, 0, 0, 0.7)';
     static TRAINING_TEXT_PADDING = 10;
     static TRAINING_TEXT_LINE_HEIGHT = 22;
+
+    // Plain reticle, drawn until its sprite is loaded
+    static RETICLE_RADIUS_PX = 9;
+    static RETICLE_TICK_PX = 4; // how far each tick reaches in and out of the ring
+    static RETICLE_LINE_WIDTH = 2;
+    static RETICLE_OUTLINE_PX = 1.5; // outline on each side of the line
+    static RETICLE_COLOR = '#d6203a';
+    static RETICLE_OUTLINE_COLOR = '#ffffff';
 }
