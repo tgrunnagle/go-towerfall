@@ -83,11 +83,13 @@ const GamePage = () => {
             <p><strong>Space</strong> to dash towards the held keys, or along your aim with none held</p>
             <p>Click, hold, and release left mouse button to shoot arrows, right mouse button to cancel</p>
             <p>Don't forget to pick up grounded arrows if you run out</p>
+            <p>Press <strong>M</strong> to mute or unmute the sound</p>
           </div>
         )}
         {queryIsSpectator && (
           <div className="spectator-instructions">
             <p>You are spectating</p>
+            <p>Press <strong>M</strong> to mute or unmute the sound</p>
             {queryTrainingMode && (
               <div className="training-mode-info">
                 <p><strong>Training Mode</strong> - {queryTickMultiplier}x Speed</p>

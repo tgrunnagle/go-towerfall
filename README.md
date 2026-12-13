@@ -144,5 +144,6 @@ task release:verify VERSION=X.Y.Z
 - A and D to move, W to jump, S to fall fast
 - Space to dash towards the held keys, or along your aim with none held
 - Click, hold, and release left mouse button to shoot arrows, right mouse button to cancel
+- Press M, or use the button below the game, to mute or unmute the sound
 - Create a new game room or join an existing one from the landing page
 - View room information and other players in the game view
