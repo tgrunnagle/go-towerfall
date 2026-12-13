@@ -318,7 +318,7 @@ func TestCreateMapFromFile_SingleCell_OneBlockMatchesCellCorners(t *testing.T) {
 func TestCreateMapFromFile_SameLayout_DeterministicBlockOrder(t *testing.T) {
 	t.Parallel()
 
-	path := filepath.Join("meta", "gauntlet.json")
+	path := filepath.Join("meta", "tower_1.json")
 	first := blockPoints(t, loadMap(t, path))
 	second := blockPoints(t, loadMap(t, path))
 
@@ -335,8 +335,11 @@ var shippedMaps = []struct {
 	wantBlocks int
 }{
 	{file: "default.json", wantBlocks: 1},
-	{file: "gauntlet.json", wantBlocks: 11},
-	{file: "tower_1.json", wantBlocks: 10},
+	{file: "hourglass.json", wantBlocks: 18},
+	{file: "keep.json", wantBlocks: 12},
+	{file: "sky_islands.json", wantBlocks: 9},
+	{file: "switchback.json", wantBlocks: 15},
+	{file: "tower_1.json", wantBlocks: 19},
 }
 
 func TestCreateMapFromFile_ShippedMaps_MergedBlockCounts(t *testing.T) {
@@ -368,6 +371,65 @@ func TestCreateMapFromFile_ShippedMaps_SolidAreaUnchanged(t *testing.T) {
 				rects = append(rects, rectFromPoints(t, points))
 			}
 			assertCoverage(t, grid, rects)
+		})
+	}
+}
+
+func TestCreateMapFromFile_ShippedMaps_SpawnsAreClearAndAboveGround(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range shippedMaps {
+		t.Run(tt.file, func(t *testing.T) {
+			t.Parallel()
+			m := loadMap(t, filepath.Join("meta", tt.file))
+			blocks := blockPoints(t, m)
+			for _, spawn := range m.GetRespawnLocations() {
+				hasGround := false
+				for _, points := range blocks {
+					topLeft, bottomRight := points[0], points[2]
+					// Distance from the spawn to the nearest point of the block
+					dx := math.Max(0, math.Max(topLeft.X-spawn.X, spawn.X-bottomRight.X))
+					dy := math.Max(0, math.Max(topLeft.Y-spawn.Y, spawn.Y-bottomRight.Y))
+					if math.Hypot(dx, dy) < constants.PlayerRadius {
+						t.Errorf("a player spawning at (%v,%v) overlaps block %s", spawn.X, spawn.Y, formatPoints(points))
+					}
+					if dx == 0 && topLeft.Y > spawn.Y {
+						hasGround = true
+					}
+				}
+				if !hasGround {
+					t.Errorf("no block below spawn (%v,%v)", spawn.X, spawn.Y)
+				}
+			}
+		})
+	}
+}
+
+// A player leaving one edge of the view reappears at the opposite one. A block
+// on only one of the two edges would trap that player outside the view.
+func TestShippedLayouts_OppositeEdgesMatch(t *testing.T) {
+	t.Parallel()
+
+	for _, name := range []string{"hourglass", "keep", "sky_islands", "switchback", "tower_1"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			grid := readLayoutGrid(t, filepath.Join("meta", name+"_layout.txt"))
+			if len(grid) != 30 {
+				t.Fatalf("got %d rows, want 30", len(grid))
+			}
+			for y, row := range grid {
+				if len(row) != 40 {
+					t.Fatalf("row %d has %d cells, want 40", y, len(row))
+				}
+				if row[0] != row[39] {
+					t.Errorf("row %d: left and right edges differ", y)
+				}
+			}
+			for x := range grid[0] {
+				if grid[0][x] != grid[29][x] {
+					t.Errorf("column %d: top and bottom edges differ", x)
+				}
+			}
 		})
 	}
 }

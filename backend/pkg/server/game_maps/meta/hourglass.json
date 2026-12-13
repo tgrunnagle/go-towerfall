@@ -1,0 +1,18 @@
+{
+  "map_name": "Hourglass",
+  "layout_file": "hourglass_layout.txt",
+  "origin_index": {
+    "x": 0,
+    "y": 0
+  },
+  "spawn_indices": [
+    {"x": 3, "y": 8},
+    {"x": 37, "y": 8},
+    {"x": 12, "y": 26},
+    {"x": 28, "y": 26}
+  ],
+  "view_size": {
+    "x": 40,
+    "y": 30
+  }
+}

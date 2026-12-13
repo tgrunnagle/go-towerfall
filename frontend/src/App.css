@@ -14,24 +14,45 @@
   margin-bottom: 2rem;
 }
 
-.game-container {
+/* Both classes, to override the width and padding of .container */
+.game-container.container {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   margin: 0 auto;
-  max-width: 800px;
+  max-width: none;
+  padding: 0.5rem 1rem;
 }
 
-.game-info {
-  margin-bottom: 1rem;
-  width: 100%;
+/* One compact row, to leave the window's height to the canvas */
+.game-info > div {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  column-gap: 1.5rem;
+  margin-bottom: 0.5rem;
 }
 
+.game-info h2,
+.game-info p {
+  margin: 0;
+}
+
+.game-wrapper {
+  width: 100%;
+}
+
+/* As large as the window allows, leaving room for the info row and the exit
+   button, but no narrower than 800px unless the window is. GameModule.js
+   matches the canvas resolution to this size. */
 .game-canvas {
+  box-sizing: border-box;
+  display: block;
+  margin: 0 auto;
+  width: min(100%, max(800px, calc((100vh - 7rem) * var(--canvas-aspect))));
+  aspect-ratio: var(--canvas-aspect);
   border: 2px solid #333;
   background-color: #fff;
   box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);

@@ -1,0 +1,18 @@
+{
+  "map_name": "The Keep",
+  "layout_file": "keep_layout.txt",
+  "origin_index": {
+    "x": 0,
+    "y": 0
+  },
+  "spawn_indices": [
+    {"x": 8, "y": 3},
+    {"x": 32, "y": 3},
+    {"x": 8, "y": 23},
+    {"x": 32, "y": 23}
+  ],
+  "view_size": {
+    "x": 40,
+    "y": 30
+  }
+}

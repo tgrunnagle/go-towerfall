@@ -97,7 +97,7 @@ React handles static UI (lobby, forms, routing) while vanilla JS handles real-ti
 
 Singleton `Game` class exposed as `window.gameInstance`. Manages WebSocket connection, input handling, and animation loop.
 
-**Key properties** (lines 18-76):
+**Key properties** (lines 18-79):
 - `canvas`, `ctx` - Canvas element and 2D context
 - `gameStateManager` - GameStateManager instance
 - `keysPressed` - Set of currently pressed keys (WASD)
@@ -108,19 +108,19 @@ Singleton `Game` class exposed as `window.gameInstance`. Manages WebSocket conne
 
 | Method | Location | Purpose |
 |--------|----------|---------|
-| `initConnection()` | L78-81 | Opens WebSocket to backend |
-| `initGame()` | L84-146 | Binds canvas, sets up input handlers, starts render loop |
-| `connect()` | L212-261 | WebSocket connection with auto-reconnect (2s backoff) |
-| `handleMessage()` | L293-318 | Routes incoming messages by type |
-| `animate()` | L480-487 | requestAnimationFrame render loop |
-| `exitGame()` | L263-269 | Cleanup and disconnect |
-| `rejoinGame()` | L390-409 | Send RejoinGame message to server |
+| `initConnection()` | L81-84 | Opens WebSocket to backend |
+| `initGame()` | L87-149 | Binds canvas, sets up input handlers, starts render loop |
+| `connect()` | L215-264 | WebSocket connection with auto-reconnect (2s backoff) |
+| `handleMessage()` | L296-321 | Routes incoming messages by type |
+| `animate()` | L502-510 | requestAnimationFrame render loop |
+| `exitGame()` | L266-272 | Cleanup and disconnect |
+| `rejoinGame()` | L393-412 | Send RejoinGame message to server |
 
-**Input handling** (lines 411-477):
-- `handleKeyDown/Up` (L412-430) - WASD keys -> `Key` WebSocket message
-- `handleCanvasMouseMove` (L432-436) - Hands the pointer position to the GameStateManager
-- `handleCanvasMouseDown/Up` (L438-455) - `Click` WebSocket message with position and button
-- `sendDirection` (L466-477) - Current player's aim -> `ClientState` WebSocket message, called each frame (see Aim below)
+**Input handling** (lines 414-487):
+- `handleKeyDown/Up` (L415-433) - WASD keys -> `Key` WebSocket message
+- `handleCanvasMouseMove` (L445-448) - Hands the pointer position, in game coordinates, to the GameStateManager
+- `handleCanvasMouseDown/Up` (L450-465) - `Click` WebSocket message with position and button
+- `sendDirection` (L476-487) - Current player's aim -> `ClientState` WebSocket message, called each frame (see Aim below)
 
 ### GameStateManager ([GameStateManager.js](../../frontend/public/GameStateManager.js))
 
@@ -131,7 +131,7 @@ Manages game object instances, processes server updates, and renders to canvas.
 - `spectators` - List of spectator names
 - `trainingInfo` - Training mode overlay data
 - `currentPlayerObjectId` - Player's own object ID
-- `pointer` - Last mouse position on the canvas, null until the mouse moves and after `reset()`
+- `pointer` - Last mouse position in game coordinates, null until the mouse moves and after `reset()`
 - `animationManager` - AnimationsManager instance
 
 **Key methods:**
@@ -317,21 +317,21 @@ Axios instance with 5s timeout. Base URL from `window.APP_CONFIG.BACKEND_API_URL
 
 | Type | Payload | Location |
 |------|---------|----------|
-| `RejoinGame` | `{roomId, playerId, playerToken}` | GameModule.js:404-408 |
-| `Key` | `{key: "W"/"A"/"S"/"D", isDown: bool}` | GameModule.js:415-418 |
-| `Click` | `{x, y, isDown, button}` (0=left, 2=right) | GameModule.js:445, 454 |
-| `ClientState` | `{dir}` (aim in radians), while the server's aim for the living player differs, at most every 50 ms (see Aim) | GameModule.js:476 |
-| `ExitGame` | `{}` | GameModule.js:266 |
+| `RejoinGame` | `{roomId, playerId, playerToken}` | GameModule.js:407-411 |
+| `Key` | `{key: "W"/"A"/"S"/"D", isDown: bool}` | GameModule.js:418-421 |
+| `Click` | `{x, y, isDown, button}` (0=left, 2=right) | GameModule.js:456, 464 |
+| `ClientState` | `{dir}` (aim in radians), while the server's aim for the living player differs, at most every 50 ms (see Aim) | GameModule.js:486 |
+| `ExitGame` | `{}` | GameModule.js:269 |
 
 **Server -> Client:**
 
 | Type | Handler | Purpose |
 |------|---------|---------|
-| `RejoinGameResponse` | L320-352 | Auth confirmation, room/player info |
-| `GameState` | L354-356 | Object states + events + training info |
-| `Spectators` | L358-360 | Spectator list update |
-| `ExitGameResponse` | L362-364 | Exit confirmation |
-| `Error` | L366-372 | Error message |
+| `RejoinGameResponse` | L323-355 | Auth confirmation, room/player info |
+| `GameState` | L357-359 | Object states + events + training info |
+| `Spectators` | L361-363 | Spectator list update |
+| `ExitGameResponse` | L365-367 | Exit confirmation |
+| `Error` | L369-375 | Error message |
 
 ### Session State via URL
 
@@ -347,13 +347,14 @@ Game session data passed as query parameters (survives page refresh):
 
 ### Render Loop
 
-60 FPS via `requestAnimationFrame` ([GameModule.js:480-487](../../frontend/public/GameModule.js#L480-L487)):
+60 FPS via `requestAnimationFrame` ([GameModule.js:502-510](../../frontend/public/GameModule.js#L502-L510)):
 
 ```javascript
 animate(timestamp) {
     if (!this.isRunning) return;
     this.gameStateManager.updateAim(timestamp);
     this.sendDirection(timestamp);
+    this.updateCanvasScale();
     this.gameStateManager.render(this.ctx, timestamp);
     this.animationFrame = requestAnimationFrame(this.animate);
 }
@@ -402,9 +403,9 @@ window.APP_CONFIG = {
 
 | Area | File | Lines | Notes |
 |------|------|-------|-------|
-| Game singleton | GameModule.js | 18-76 | Constructor, properties |
-| WebSocket connect | GameModule.js | 212-261 | Connection with auto-reconnect |
-| Message routing | GameModule.js | 293-318 | handleMessage switch |
+| Game singleton | GameModule.js | 18-79 | Constructor, properties |
+| WebSocket connect | GameModule.js | 215-264 | Connection with auto-reconnect |
+| Message routing | GameModule.js | 296-321 | handleMessage switch |
 | State updates | GameStateManager.js | 52-156 | handleGameStateUpdate |
 | Canvas rendering | GameStateManager.js | 164-195 | render method |
 | Position interp | GameObject.js | 84-103 | interpPosition |
@@ -420,7 +421,7 @@ window.APP_CONFIG = {
 | To add... | Modify |
 |-----------|--------|
 | New game object type | Create class in `public/game_objects/`, add case in GameStateManager.js:70-102 |
-| New WebSocket message | Add case in GameModule.js:handleMessage (L296-314), add handler method |
+| New WebSocket message | Add case in GameModule.js:handleMessage (L299-317), add handler method |
 | New REST endpoint | Add function to src/Api.js |
 | New page/route | Add component to src/pages/, add Route in App.js:11-14 |
 | Game constants | Update public/Constants.js |

@@ -162,6 +162,7 @@ const loadGame = async () => {
     const { default: game } = await import('../public/GameModule.js');
     game.gameStateManager = managerWithPlayer();
     game.gameStateManager.render = () => {};
+    game.updateCanvasScale = () => {};
     game.isRunning = true;
     return game;
 };

@@ -11,7 +11,7 @@ export class GameStateManager {
         this.spectators = [];
         this.trainingInfo = null;
         this.currentPlayerObjectId = null;
-        // Last mouse position on the canvas as {x, y}, null until the mouse moves
+        // Last mouse position in game coordinates as {x, y}, null until the mouse moves
         this.pointer = null;
 
         this.setCurrentPlayerObjectId = this.setCurrentPlayerObjectId.bind(this);
