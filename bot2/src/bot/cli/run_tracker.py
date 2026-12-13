@@ -29,7 +29,8 @@ class TrainingRun:
         start_time: When the run started
         end_time: When the run ended (if applicable)
         pid: Process ID if running in background
-        generation: Current model generation
+        generation: Generation the run's model is registered as; for
+            self-play, the last generation it has registered
         timesteps: Current timesteps completed
         total_timesteps: Total timesteps to train
         last_checkpoint: Path to most recent checkpoint

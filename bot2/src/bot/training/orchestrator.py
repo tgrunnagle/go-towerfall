@@ -26,7 +26,6 @@ from stable_baselines3.common.utils import get_device
 from stable_baselines3.common.vec_env import VecEnv
 
 from bot.config.ppo_config import model_hyperparameters
-from bot.gym.model_opponent import ModelOpponent
 from bot.gym.opponents import (
     OPPONENT_STAGES,
     Opponent,
@@ -36,7 +35,7 @@ from bot.gym.opponents import (
 from bot.gym.stepped_env import SteppedVecEnv
 from bot.gym.termination import TerminationConfig
 from bot.training.metrics import EpisodeMetrics, MetricsLogger, TrainingStepMetrics
-from bot.training.opponent_pool import FrozenPolicies
+from bot.training.opponent_pool import FrozenPolicies, fixed_model_opponent
 from bot.training.orchestrator_config import OrchestratorConfig
 from bot.training.policy_rollout import run_policy_episodes
 from bot.training.registry import (
@@ -159,7 +158,8 @@ class _TrainingCallback(BaseCallback):
 
     def _on_training_end(self) -> None:
         self._log_update()
-        # A run told to stop ends within a rollout, not at an update boundary.
+        # A run told to stop may end within a rollout, not at an update
+        # boundary; whatever was due then is left to a resumed run.
         if self._orchestrator.is_running:
             self._orchestrator.on_update_boundary()
 
@@ -256,6 +256,15 @@ class TrainingOrchestrator:
         """Environment steps the model has been trained on, across resumes."""
         return self.model.num_timesteps if self.model is not None else 0
 
+    @property
+    def finished(self) -> bool:
+        """Whether a run that ended without an error left nothing to resume for.
+
+        Always true here: the model trained so far is registered even when
+        the run was stopped early.
+        """
+        return True
+
     async def setup(self) -> None:
         """Initialize all training components.
 
@@ -280,7 +289,7 @@ class TrainingOrchestrator:
                 seed=self.config.seed,
                 max_episode_steps=self.config.max_episode_steps,
                 opponent=self.config.opponent_model_id or self.config.opponent,
-                model_opponent=self._training_opponent(),
+                model_opponent=self._build_training_opponent(),
             ),
         )
         self.model = PPO(
@@ -315,21 +324,19 @@ class TrainingOrchestrator:
         logger.info("Training on device: %s", self.model.device)
         logger.info("Current generation: %d", self.current_generation)
 
-    def _training_opponent(self) -> Opponent | None:
-        """The training env's opponent if it plays registry models, else None."""
+    def _build_training_opponent(self) -> Opponent | None:
+        """Build the training env's opponent if it plays registry models."""
         if self.config.opponent_model_id is None:
             return None
-        return self._fixed_opponent(self.config.opponent_model_id)
+        return self._build_model_opponent(self.config.opponent_model_id)
 
-    def _fixed_opponent(self, model_id: str) -> Opponent:
-        """One registry model as the opponent of every episode.
-
-        The model is loaded here, so a bad ID fails before any room is made.
-        """
+    def _build_model_opponent(self, opponent: str) -> Opponent | None:
+        """Build the opponent a registry model's ID names (None for a stage)."""
+        if opponent in OPPONENT_STAGES:
+            return None
         if self.policies is None:
             raise RuntimeError("Must call setup() first")
-        self.policies(model_id)
-        return ModelOpponent(self.policies, lambda env_index, episode: model_id)
+        return fixed_model_opponent(self.policies, opponent)
 
     def load_checkpoint(self, checkpoint_path: str) -> list[str]:
         """Load a training checkpoint to resume training.
@@ -649,6 +656,7 @@ class TrainingOrchestrator:
             raise RuntimeError("Must call setup() first")
         eval_seed = None if self.config.seed is None else self.config.seed + 1
         opponent = opponent or self._evaluation_opponent()
+        model_opponent = self._build_model_opponent(opponent)
         eval_env = self._env_factory(
             self.config,
             EnvSpec(
@@ -660,11 +668,7 @@ class TrainingOrchestrator:
                     self.config.max_eval_episode_steps,
                 ),
                 opponent=opponent,
-                model_opponent=(
-                    None
-                    if opponent in OPPONENT_STAGES
-                    else self._fixed_opponent(opponent)
-                ),
+                model_opponent=model_opponent,
             ),
         )
         logger.info(

@@ -48,18 +48,36 @@ class SelfPlayTrainer(TrainingOrchestrator):
         self._last_snapshot: ModelMetadata | None = None
         # Multiples of snapshot_interval whose snapshot has been taken.
         self._multiples_done = 0
+        self._resumed = False
 
-    async def setup(self) -> None:
-        """Set up as the orchestrator does, then start from `init_model_id`.
+    @property
+    def finished(self) -> bool:
+        """Whether the run reached its total steps with no snapshot left to take."""
+        return (
+            self.total_timesteps >= self.config.total_timesteps
+            and not self._snapshot_due
+        )
+
+    @property
+    def _multiples_reached(self) -> int:
+        return self.total_timesteps // self.config.snapshot_interval
+
+    @property
+    def _snapshot_due(self) -> bool:
+        return self._multiples_reached > self._multiples_done
+
+    async def train(self) -> ModelMetadata | None:
+        """Train as the orchestrator does, a new run from `init_model_id`.
+
+        A resumed run already has its learner, so it does not need that model.
 
         Raises:
-            ModelFileMissingError: If a registry entry's model file is missing
             ModelNotFoundError: If `init_model_id` is not in the registry
             ValueError: If that model's network differs from the configured one
         """
-        await super().setup()
-        if self.config.init_model_id is not None:
+        if self.config.init_model_id is not None and not self._resumed:
             self._init_learner(self.config.init_model_id)
+        return await super().train()
 
     def _init_learner(self, model_id: str) -> None:
         """Copy a registry model's weights into the learner."""
@@ -85,7 +103,12 @@ class SelfPlayTrainer(TrainingOrchestrator):
             ) from e
         logger.info("Learner starts from the weights of %s", model_id)
 
-    def _training_opponent(self) -> Opponent:
+    def _build_training_opponent(self) -> Opponent:
+        """Check the registry's model files, then open the pool to draw from.
+
+        Raises:
+            ModelFileMissingError: If a registry entry's model file is missing
+        """
         if self.registry is None or self.policies is None:
             raise RuntimeError("Must call setup() first")
         self.registry.check_model_files()
@@ -108,14 +131,17 @@ class SelfPlayTrainer(TrainingOrchestrator):
         rollout), it is taken at the first update boundary.
         """
         replaced = super().load_checkpoint(checkpoint_path)
+        self._resumed = True
         if self.registry is None:
             raise RuntimeError("Must call setup() before load_checkpoint()")
         step = self.total_timesteps
-        interval = self.config.snapshot_interval
-        reached = step // interval
+        reached = self._multiples_reached
         taken = any(
-            reached * interval <= m.training_metrics.total_timesteps <= step
+            reached * self.config.snapshot_interval
+            <= m.training_metrics.total_timesteps
+            <= step
             for m in self.registry.list_models()
+            # The starting model's step count is from another run.
             if m.model_id != self.config.init_model_id
         )
         self._multiples_done = reached if taken or reached == 0 else reached - 1
@@ -123,10 +149,9 @@ class SelfPlayTrainer(TrainingOrchestrator):
 
     def on_update_boundary(self) -> None:
         """Take a snapshot if a multiple of the interval has been reached."""
-        reached = self.total_timesteps // self.config.snapshot_interval
-        if reached > self._multiples_done:
+        if self._snapshot_due:
             self._take_snapshot()
-            self._multiples_done = reached
+            self._multiples_done = self._multiples_reached
 
     def _take_snapshot(self) -> None:
         """Evaluate the learner and register a copy of it.
@@ -164,5 +189,5 @@ class SelfPlayTrainer(TrainingOrchestrator):
     async def _finish_training(self) -> ModelMetadata | None:
         self._save_checkpoint()
         if self._last_snapshot is None:
-            logger.warning("The run ended before its first snapshot was due")
+            logger.warning("The run ended without taking a snapshot")
         return self._last_snapshot

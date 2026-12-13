@@ -8,13 +8,13 @@ self-play run uses a registry directory of its own.
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
 
 import numpy as np
 import torch
 from stable_baselines3.common.policies import BasePolicy
 
 from bot.controls import CONTROL_DIMS
+from bot.gym.model_opponent import ModelOpponent
 from bot.gym.opponents import seed_or_random
 from bot.observation.egocentric import EgocentricObservationConfig
 from bot.training.orchestrator_config import OpponentSampling
@@ -50,6 +50,25 @@ class FrozenPolicies:
         return policy
 
 
+def fixed_model_opponent(policies: FrozenPolicies, model_id: str) -> ModelOpponent:
+    """One registry model as the opponent of every episode.
+
+    The model is loaded here, so a bad ID fails before any room is made.
+    """
+    policies(model_id)
+    return ModelOpponent(policies, lambda env_index, episode: model_id)
+
+
+def _matches_learner(metadata: ModelMetadata) -> bool:
+    """Whether a model has the observation and controls every learner has."""
+    architecture = metadata.architecture
+    return (
+        metadata.format == ModelFormat.SB3
+        and architecture.observation_size == EgocentricObservationConfig().total_size
+        and architecture.action_dims == list(CONTROL_DIMS)
+    )
+
+
 class OpponentPool:
     """Draws each episode's opponent from the registry and the rule-based bot.
 
@@ -62,8 +81,6 @@ class OpponentPool:
         registry: ModelRegistry,
         sampling: OpponentSampling | None = None,
         seed: int | None = None,
-        observation_size: int | None = None,
-        action_dims: Sequence[int] = CONTROL_DIMS,
     ) -> None:
         """Read the pool from the registry, logging each model left out once.
 
@@ -71,17 +88,10 @@ class OpponentPool:
             registry: The registry whose models are the pool
             sampling: Share of the episodes each kind of opponent plays
             seed: Seed of the draws (random if None)
-            observation_size: The learner's observation size (the current
-                egocentric observation's if None)
-            action_dims: The learner's choices per action component
         """
         self._registry = registry
         self._sampling = sampling or OpponentSampling()
         self._seed = seed_or_random(seed)
-        self._observation_size = (
-            observation_size or EgocentricObservationConfig().total_size
-        )
-        self._action_dims = list(action_dims)
         self._excluded: set[str] = set()
         self.model_ids: list[str] = []
         self.refresh()
@@ -95,7 +105,7 @@ class OpponentPool:
         """Read the pool from the registry again, as after a snapshot."""
         self.model_ids = []
         for metadata in self._registry.list_models():
-            if self._matches(metadata):
+            if _matches_learner(metadata):
                 self.model_ids.append(metadata.model_id)
             elif metadata.model_id not in self._excluded:
                 self._excluded.add(metadata.model_id)
@@ -104,14 +114,6 @@ class OpponentPool:
                     "does not match the learner's",
                     metadata.model_id,
                 )
-
-    def _matches(self, metadata: ModelMetadata) -> bool:
-        architecture = metadata.architecture
-        return (
-            metadata.format == ModelFormat.SB3
-            and architecture.observation_size == self._observation_size
-            and architecture.action_dims == self._action_dims
-        )
 
     def draw(self, env_index: int, episode: int) -> str | None:
         """The opponent of one env's episode.

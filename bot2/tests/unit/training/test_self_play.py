@@ -2,7 +2,7 @@
 
 Training episodes run on `SteppedVecEnv` against `FakeTrainingServer`, so the
 opponents the trainer builds really play. Evaluations play scripted episodes,
-one win, one loss and one draw.
+whose outcomes depend on the opponent evaluated against.
 """
 
 from __future__ import annotations
@@ -17,9 +17,10 @@ from stable_baselines3.common.vec_env import DummyVecEnv, VecEnv
 
 from bot.config import NetworkConfig, PPOConfig, PPOCoreConfig, TrainingConfig
 from bot.dashboard import DataAggregator
-from bot.gym import SteppedVecEnv, TerminationConfig
+from bot.gym import Opponent, SteppedVecEnv, TerminationConfig, make_opponent
 from bot.gym.model_opponent import ModelOpponent
 from bot.gym.stepped_env import SteppedEnvError
+from bot.models import GameState, PlayerState
 from bot.training.orchestrator import EnvSpec, TrainingOrchestrator
 from bot.training.orchestrator_config import MetricsLoggerConfig, OrchestratorConfig
 from bot.training.registry import (
@@ -29,15 +30,21 @@ from bot.training.registry import (
     ModelRegistry,
 )
 from bot.training.self_play import SelfPlayTrainer
-from tests.unit.fake_training_server import FakeTrainingServer
+from tests.unit.fake_training_server import FakeTrainingServer, player_state
 from tests.unit.registry_models import add_sb3_model
 from tests.unit.scripted_episode_env import ScriptedEpisode, ScriptedEpisodeEnv
+from tests.unit.training.test_orchestrator import CapturingMetricsLogger
 
 NUM_ENVS = 4
 ROLLOUT = 400
 INTERVAL = 1000
-EVAL_SCRIPT = [
+VS_RULE_BASED = [
     ScriptedEpisode(3, "win"),
+    ScriptedEpisode(2, "loss"),
+    ScriptedEpisode(4, "win"),
+]
+VS_MODEL = [
+    ScriptedEpisode(3, "loss"),
     ScriptedEpisode(2, "loss"),
     ScriptedEpisode(4, "draw"),
 ]
@@ -65,7 +72,8 @@ class FakeRooms:
             if self.fail_evals:
                 self.fail_evals -= 1
                 raise SteppedEnvError("evaluation room lost")
-            return DummyVecEnv([lambda: ScriptedEpisodeEnv(EVAL_SCRIPT)])
+            script = VS_RULE_BASED if spec.opponent == "rule_based" else VS_MODEL
+            return DummyVecEnv([lambda: ScriptedEpisodeEnv(script)])
         assert isinstance(spec.model_opponent, ModelOpponent)
         opponent: ModelOpponent = spec.model_opponent
         reset, model_id = opponent.reset, opponent.model_id
@@ -192,6 +200,34 @@ class TestSelfPlayTrainer:
         assert set(before_first) == {None}
         assert set(rooms.drawn) == {None, "ppo_gen_000", "ppo_gen_001", "ppo_gen_002"}
 
+    async def test_rule_based_share_plays_the_varied_bot(self, tmp_path: Path) -> None:
+        """From an empty registry, the opponent sends what the varied stage does."""
+        rooms = FakeRooms()
+        async with SelfPlayTrainer(make_config(tmp_path, seed=5), rooms):
+            pass
+        [spec] = rooms.specs
+        assert spec.model_opponent is not None
+        state = GameState(
+            players={
+                "me": PlayerState.model_validate(
+                    player_state("me", x=600.0, shooting=True, shooting_start_time=0.0)
+                ),
+                "you": PlayerState.model_validate(player_state("you", x=450.0)),
+            }
+        )
+
+        def events(opponent: Opponent) -> list[Any]:
+            """Three episodes of 40 steps; the bot's draws show in its releases."""
+            sent = []
+            for _ in range(3):
+                opponent.reset([0])
+                sent += [opponent([state], ["me"], [80 * t]) for t in range(40)]
+            return sent
+
+        varied = events(make_opponent("rule_based_varied", 5))
+        assert events(spec.model_opponent) == varied
+        assert events(make_opponent("rule_based")) != varied
+
     async def test_init_from_registry_model(
         self, tmp_path: Path, update_starts: list[StateDict]
     ) -> None:
@@ -314,6 +350,120 @@ class TestSelfPlayTrainer:
             1200
         ]
 
+    async def test_resume_from_init_model_takes_a_missed_snapshot(
+        self, tmp_path: Path
+    ) -> None:
+        """The starting model's step count, from another run, is not mistaken
+        for the snapshot's."""
+        registry = ModelRegistry(tmp_path / "registry")
+        model_id = add_sb3_model(registry, total_timesteps=1100)
+        config = make_config(tmp_path, init_model_id=model_id, total_timesteps=1600)
+        rooms = FakeRooms()
+        rooms.fail_evals = 1
+        async with SelfPlayTrainer(config, rooms) as first:
+            with pytest.raises(SteppedEnvError):
+                await first.train()
+
+        async with SelfPlayTrainer(config, FakeRooms()) as second:
+            second.load_checkpoint(str(tmp_path / "checkpoints/checkpoint_1200.zip"))
+            await second.train()
+        assert [
+            (m.model_id, m.training_metrics.total_timesteps)
+            for m in registry.list_models()
+        ] == [(model_id, 1100), ("ppo_gen_001", 1200)]
+
+    async def test_resume_without_the_init_model(
+        self, tmp_path: Path, update_starts: list[StateDict]
+    ) -> None:
+        """A resumed run keeps its own learner and does not need the model it
+        started from, which may have been deleted from the pool."""
+        registry = ModelRegistry(tmp_path / "registry")
+        model_id = add_sb3_model(registry, seed=7)
+        config = make_config(tmp_path, init_model_id=model_id, total_timesteps=800)
+        await run(config)
+        registry.delete_model(model_id)
+        config.total_timesteps = 1200
+        update_starts.clear()
+
+        async with SelfPlayTrainer(config, FakeRooms()) as second:
+            second.load_checkpoint(str(tmp_path / "checkpoints/checkpoint_800.zip"))
+            assert second.model is not None
+            restored = weights(second.model.policy)
+            await second.train()
+        assert same(update_starts[0], restored)
+        assert [m.training_metrics.total_timesteps for m in registry.list_models()] == [
+            1200
+        ]
+
+    async def test_stop_within_a_rollout_leaves_the_snapshot_due(
+        self, tmp_path: Path
+    ) -> None:
+        """Past a multiple but not at an update boundary, nothing is registered
+        until the run resumes."""
+        config = make_config(tmp_path, log_interval=1100)
+        async with SelfPlayTrainer(config, FakeRooms()) as first:
+            first.register_callback(lambda e: e["type"] == "progress" and first.stop())
+            assert await first.train() is None
+            stopped_at = first.total_timesteps
+            assert not first.finished
+        assert 1000 < stopped_at < 1200
+        registry = ModelRegistry(config.registry_path)
+        assert registry.list_models() == []
+
+        config.log_interval = 10**9
+        config.total_timesteps = 1600
+        async with SelfPlayTrainer(config, FakeRooms()) as second:
+            second.load_checkpoint(
+                str(tmp_path / f"checkpoints/checkpoint_{stopped_at}.zip")
+            )
+            await second.train()
+            assert second.finished
+        [metadata] = registry.list_models()
+        assert metadata.training_metrics.total_timesteps == stopped_at
+
+    async def test_stop_during_the_last_update_leaves_the_run_unfinished(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The total is reached, but its snapshot waits for a resume."""
+        config = make_config(tmp_path, total_timesteps=2000)
+        registry = ModelRegistry(config.registry_path)
+        update = PPO.train
+        with monkeypatch.context() as patch:
+            async with SelfPlayTrainer(config, FakeRooms()) as first:
+
+                def stopping_update(model: PPO) -> None:
+                    if model.num_timesteps == 2000:
+                        first.stop()
+                    update(model)
+
+                patch.setattr(PPO, "train", stopping_update)
+                await first.train()
+                assert first.total_timesteps == 2000
+                assert not first.finished
+        assert len(registry.list_models()) == 1
+
+        async with SelfPlayTrainer(config, FakeRooms()) as second:
+            second.load_checkpoint(str(tmp_path / "checkpoints/checkpoint_2000.zip"))
+            await second.train()
+            assert second.finished
+        assert [m.training_metrics.total_timesteps for m in registry.list_models()] == [
+            1200,
+            2000,
+        ]
+
+    async def test_snapshot_evaluations_logged_once(self, tmp_path: Path) -> None:
+        """Each evaluation has its own tag, apart from the periodic `eval`."""
+        capture = CapturingMetricsLogger()
+        config = make_config(tmp_path, total_timesteps=2000)
+        async with SelfPlayTrainer(config, FakeRooms()) as trainer:
+            trainer.metrics_logger = capture  # type: ignore[assignment]
+            await trainer.train()
+        assert [s for s in capture.scalars if s[0].endswith("/wins")] == [
+            ("snapshot/vs_rule_based/wins", 2.0, 1200),
+            ("snapshot/vs_rule_based/wins", 2.0, 2000),
+            ("snapshot/vs_previous/wins", 0.0, 2000),
+        ]
+
     async def test_resume_missing_snapshot_raises(self, tmp_path: Path) -> None:
         """AC3.3: starting and resuming both name the model without a file."""
         config = make_config(tmp_path)
@@ -340,13 +490,18 @@ class TestSelfPlayTrainer:
             "rule_based",
             "ppo_gen_000",
         ]
-        for evaluation in metadata.evaluations:
-            assert (evaluation.wins, evaluation.losses, evaluation.draws) == (1, 1, 1)
+        assert [(e.wins, e.losses, e.draws) for e in metadata.evaluations] == [
+            (2, 1, 0),
+            (0, 2, 1),
+        ]
+        for evaluation, win_rate in zip(metadata.evaluations, (2 / 3, 0), strict=True):
             assert evaluation.episodes == config.eval_episodes
-            assert evaluation.win_rate == pytest.approx(1 / 3)
-            assert evaluation.win_rate_low < 1 / 3 < evaluation.win_rate_high
+            assert evaluation.win_rate == pytest.approx(win_rate)
+            assert evaluation.win_rate_low <= win_rate < evaluation.win_rate_high
         assert metadata.opponent_model_id == "ppo_gen_000"
-        assert metadata.training_metrics.kills_deaths_ratio == 1.0
+        # The training metrics are the rule-based evaluation's.
+        assert metadata.training_metrics.win_rate == pytest.approx(2 / 3)
+        assert metadata.training_metrics.kills_deaths_ratio == 2.0
         # The earlier model itself plays the second evaluation.
         evals = [s for s in rooms.specs if s.role == "eval"]
         assert [s.opponent for s in evals] == ["rule_based"] * 2 + ["ppo_gen_000"]
@@ -374,7 +529,7 @@ class TestSelfPlayTrainer:
             "ppo_gen_000",
             "ppo_gen_001",
         ]
-        assert [(m.total_kills, m.total_deaths) for m in metrics] == [(1, 1)] * 3
+        assert [(m.total_kills, m.total_deaths) for m in metrics] == [(2, 1)] * 3
 
 
 class TestFixedModelOpponent:

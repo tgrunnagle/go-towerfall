@@ -16,12 +16,11 @@ from bot.cli.utils.output import (
     print_success,
 )
 from bot.client.http_client import DEFAULT_HTTP_URL
-from bot.gym.model_opponent import ModelOpponent
 from bot.gym.opponents import OPPONENT_STAGES, Opponent, make_opponent
 from bot.gym.stepped_env import SteppedVecEnv
 from bot.gym.termination import TerminationConfig
 from bot.models import DEFAULT_TICKS_PER_STEP
-from bot.training.opponent_pool import FrozenPolicies
+from bot.training.opponent_pool import FrozenPolicies, fixed_model_opponent
 from bot.training.orchestrator import is_sb3_checkpoint
 from bot.training.policy_rollout import run_policy_episodes
 from bot.training.registry import (
@@ -224,7 +223,7 @@ def _evaluation_opponent(
         return make_opponent(opponent, seed)
     try:
         policies = FrozenPolicies(get_registry(registry_path), "cpu")
-        policies(opponent)
+        return fixed_model_opponent(policies, opponent)
     except ModelNotFoundError:
         print_error(
             f"Unknown opponent '{opponent}': choose one of "
@@ -234,7 +233,6 @@ def _evaluation_opponent(
     except Exception as e:
         print_error(f"Failed to load opponent '{opponent}': {e}")
         raise typer.Exit(1)
-    return ModelOpponent(policies, lambda env_index, episode: opponent)
 
 
 @app.command("evaluate")
