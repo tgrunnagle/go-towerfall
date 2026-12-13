@@ -11,8 +11,8 @@ import { ArrowGameObject } from '../public/game_objects/ArrowGameObject.js';
 import { BlockGameObject } from '../public/game_objects/BlockGameObject.js';
 import { PlayerGameObject } from '../public/game_objects/PlayerGameObject.js';
 
-// A 2D context that records each method call as [name, ...arguments]. Like a
-// browser's, it throws when asked to draw an image that is not there.
+// A 2D context that records each method call as [name, ...arguments], and each
+// compositing mode as ['globalCompositeOperation', mode]. Like a browser's, it throws when asked to draw an image that is not there.
 const recordingContext = () => {
     const calls = [];
     const record = (name) => (...args) => {
@@ -21,6 +21,11 @@ const recordingContext = () => {
     };
     return new Proxy({ calls }, {
         get: (target, name) => name in target ? target[name] : record(name),
+        set: (target, name, value) => {
+            if (name === 'globalCompositeOperation') calls.push([name, value]);
+            target[name] = value;
+            return true;
+        },
     });
 };
 const callsTo = (ctx, name) => ctx.calls.filter(([called]) => called === name);
@@ -407,6 +412,10 @@ test('the drawn body stays on its side when the aim turns vertical', (t) => {
     assert.equal(mirrored(-Math.PI / 2), 0);
     assert.equal(mirrored(Math.PI), 3);
     assert.equal(mirrored(-Math.PI / 2), 3);
+
+    // The bow is mirrored top to bottom instead, so that its arm stays underneath
+    assert.deepEqual(callsTo(update({ dir: Math.PI }), 'scale').at(-1), ['scale', 1, -1]);
+    assert.deepEqual(callsTo(update({ dir: 0 }), 'scale').at(-1), ['scale', 1, 1]);
 });
 
 test('a player keeps its plain shape while a sheet it needs is missing', () => {
@@ -464,6 +473,16 @@ test('only the current player gets the marker and the exact aim line', () => {
 
     const current = draw(true);
     assert.equal(framesDrawn(current).at(-1), 'marker');
+    assert.deepEqual(destinations(current), [
+        [80, 80, 40, 40], // legs
+        [80, 80, 40, 40], // hood and tunic
+        [80, 80, 40, 40], // body
+        [-6, -15, 32, 30], // bow, from the player's position
+        [83, 48, 10, 14], // arrow icons
+        [95, 48, 10, 14],
+        [107, 48, 10, 14],
+        [93, 34, 14, 10], // marker
+    ]);
     assert.deepEqual(callsTo(current, 'rotate').at(-1), ['rotate', dir]);
     assert.ok(callsTo(current, 'fillRect').length > 0);
 });
@@ -496,6 +515,13 @@ test('each player is tinted in its own colour', () => {
     assert.equal(canvases.length, 2);
     assert.deepEqual(tintedBodies.map(canvas => canvases.indexOf(canvas)), [0, 1]);
     assert.deepEqual(canvases.map(({ ctx }) => ctx.fillStyle), players.map(player => player.getPlayerColor()));
+
+    // The colour multiplies the grey frame, then is cut back to the frame's shape
+    const { ctx } = canvases[0];
+    assert.deepEqual(ctx.calls.map(([name, value]) => name === 'globalCompositeOperation' ? value : name),
+        ['drawImage', 'multiply', 'fillRect', 'destination-in', 'drawImage']);
+    assert.deepEqual(framesDrawn(ctx), ['bodyTint', 'bodyTint']);
+    assert.deepEqual(callsTo(ctx, 'fillRect'), [['fillRect', 0, 0, 20, 20]]);
 });
 
 test('tinted frames are cached until the game resets', () => {
