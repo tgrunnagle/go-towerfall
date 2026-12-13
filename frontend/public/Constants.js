@@ -11,6 +11,23 @@ export class Constants {
 
     static COLLISION_ANIMATION_TIME_SEC = 0.5;
 
+    // Kill effects (see KillEffects.js)
+    static KILL_PARTICLE_COUNT = 12;
+    static KILL_PARTICLE_SIZE_PX = 6;
+    static KILL_PARTICLE_TIME_SEC = 0.6;
+    static KILL_PARTICLE_SPEED_PX_SEC = 260; // the fastest; the slowest is half as fast
+    static KILL_PARTICLE_GRAVITY_PX_SEC2 = 900;
+    static SHAKE_MAX_PX = 6;
+    static SHAKE_TIME_SEC = 0.25;
+    static SHAKE_X_HZ = 18;
+    static SHAKE_Y_HZ = 25;
+    static HIT_PAUSE_MS = 60;
+
+    // Quiver of an arrow that lands, around its tip
+    static ARROW_QUIVER_MAX_RAD = 8 * Math.PI / 180;
+    static ARROW_QUIVER_TIME_SEC = 0.25;
+    static ARROW_QUIVER_HZ = 12;
+
     // Player sprites: the pose rules (see PlayerPose.js)
     static PLAYER_AIRBORNE_SPEED_PX_SEC = 30; // a larger |dy| means rising or falling
     static PLAYER_LANDED_AFTER_MS = 200; // |dy| below that for this long ends a jump

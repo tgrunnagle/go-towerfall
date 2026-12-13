@@ -6,6 +6,7 @@ import { AnimationsManager } from './AnimationsManager.js';
 import { BlockLayer } from './BlockLayer.js';
 import { isDevMode } from './DevMode.js';
 import { Constants } from './Constants.js';
+import { createBurstAnimation, Impact, isReducedMotion } from './KillEffects.js';
 import { ART_SCALE, FRAMES, sprites } from './Sprites.js';
 
 export class GameStateManager {
@@ -28,6 +29,11 @@ export class GameStateManager {
         this.drawTrainingInfo = this.drawTrainingInfo.bind(this);
         this.animationManager = new AnimationsManager();
         this.blockLayer = new BlockLayer();
+        this.impact = new Impact();
+        // The picture of the world shown during a hit-pause, and the start of
+        // the hit-pause it was drawn for
+        this.heldCanvas = null;
+        this.heldPauseStartMs = null;
 
         this.canvasSizeX = 0;
         this.canvasSizeY = 0;
@@ -44,6 +50,7 @@ export class GameStateManager {
         this.pointer = null;
         this.trainingInfo = null;
         this.animationManager.reset();
+        this.impact.reset();
         sprites.reset();
     }
 
@@ -141,8 +148,7 @@ export class GameStateManager {
                         delete this.gameObjects[destroyedId];
                         break;
                     case "player_died":
-                        const deadPlayerId = event.data["objectID"];
-                        this.animationManager.registerAnimation(this.gameObjects[deadPlayerId]?.onDiedAnimation?.(event.data));
+                        this.handlePlayerDied(event.data);
                         break;
                     case "collision":
                         // Where a block stopped a player, a debugging aid
@@ -161,6 +167,23 @@ export class GameStateManager {
         }
     }
 
+    handlePlayerDied(data) {
+        const { objectID: victimId, killerID: killerId, x, y } = data;
+        const victim = this.gameObjects[victimId];
+        if (victim instanceof PlayerGameObject) {
+            this.animationManager.registerAnimation(victim.onDiedAnimation(data));
+            this.animationManager.registerAnimation(createBurstAnimation(x, y, victim.getPlayerColor()));
+        }
+
+        if (!isReducedMotion()) {
+            this.impact.start(performance.now(), this.isCurrentPlayer(killerId) || this.isCurrentPlayer(victimId));
+        }
+    }
+
+    isCurrentPlayer(objectId) {
+        return objectId != null && objectId === this.currentPlayerObjectId;
+    }
+
     handleSpectatorsUpdate(payload) {
         if (payload.spectators) {
             this.spectators = payload.spectators;
@@ -168,6 +191,44 @@ export class GameStateManager {
     }
 
     render(canvasCtx, timestamp) {
+        this.renderWorld(canvasCtx, timestamp);
+        this.drawSpectators(canvasCtx);
+        this.drawTrainingInfo(canvasCtx);
+        this.drawReticle(canvasCtx);
+    }
+
+    // Draws the world, or during a hit-pause the picture of it from the first
+    // frame of the pause. What render() draws over the world is never held.
+    renderWorld(canvasCtx, timestamp) {
+        if (!this.impact.isPaused(timestamp)) {
+            this.drawWorld(canvasCtx, timestamp);
+            return;
+        }
+
+        if (this.heldPauseStartMs !== this.impact.pauseStartMs) {
+            this.heldPauseStartMs = this.impact.pauseStartMs;
+            this.heldCanvas ??= document.createElement('canvas');
+            this.heldCanvas.width = canvasCtx.canvas.width;
+            this.heldCanvas.height = canvasCtx.canvas.height;
+            const heldCtx = this.heldCanvas.getContext('2d');
+            heldCtx.setTransform(canvasCtx.getTransform());
+            this.drawWorld(heldCtx, timestamp);
+        }
+        canvasCtx.imageSmoothingEnabled = false;
+        canvasCtx.drawImage(this.heldCanvas, 0, 0, this.canvasSizeX, this.canvasSizeY);
+    }
+
+    // Draws everything in the game, moved as one by the shake of a kill
+    drawWorld(canvasCtx, timestamp) {
+        const shake = this.impact.shakeOffset(timestamp);
+        canvasCtx.save();
+        if (shake.x || shake.y) {
+            // The moved block layer leaves a strip at the edges uncovered
+            canvasCtx.fillStyle = Constants.BACKDROP_COLOR;
+            canvasCtx.fillRect(0, 0, this.canvasSizeX, this.canvasSizeY);
+            canvasCtx.translate(shake.x, shake.y);
+        }
+
         // The backdrop covers the whole canvas, so there is no need to clear it
         const blocks = Object.values(this.gameObjects).filter(gameObject => gameObject instanceof BlockGameObject);
         this.blockLayer.render(canvasCtx, blocks, this.canvasSizeX, this.canvasSizeY);
@@ -176,10 +237,7 @@ export class GameStateManager {
             gameObject.render(canvasCtx, timestamp);
         });
         this.animationManager.render(canvasCtx, timestamp);
-
-        this.drawSpectators(canvasCtx);
-        this.drawTrainingInfo(canvasCtx);
-        this.drawReticle(canvasCtx);
+        canvasCtx.restore();
     }
 
     drawSpectators(canvasCtx) {

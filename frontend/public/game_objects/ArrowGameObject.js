@@ -9,11 +9,21 @@ export class ArrowGameObject extends GameObjectWithPosition {
         // Last direction the server sent, kept once the arrow lands and its state
         // has none. Straight down for an arrow first seen already landed.
         this.flightDir = this.serverState.dir ?? Math.PI / 2;
+        // When the client saw the arrow land (performance.now()), null for one
+        // in flight or first seen landed
+        this.landedMs = null;
     }
 
     setServerState(state, key = null) {
+        if (!key && ArrowGameObject.isLanding(this.serverState, state || {})) {
+            this.landedMs = performance.now();
+        }
         super.setServerState(state, key);
         this.flightDir = this.serverState.dir ?? this.flightDir;
+    }
+
+    static isLanding(prev, next) {
+        return !prev.ag && next.ag === true;
     }
 
     render(canvasCtx, timestamp) {
@@ -24,7 +34,7 @@ export class ArrowGameObject extends GameObjectWithPosition {
 
         const { predictedX, predictedY } = this.interpPosition(timestamp);
         if (sprites.isLoaded('items')) {
-            this.drawSprite(canvasCtx, predictedX, predictedY);
+            this.drawSprite(canvasCtx, timestamp, predictedX, predictedY);
         } else {
             this.drawPlain(canvasCtx, predictedX, predictedY);
         }
@@ -34,12 +44,29 @@ export class ArrowGameObject extends GameObjectWithPosition {
 
     // The tail is at the arrow's position and the tip ahead of it, like the
     // server's hitbox
-    drawSprite(canvasCtx, x, y) {
+    drawSprite(canvasCtx, timestamp, x, y) {
         canvasCtx.save();
         canvasCtx.translate(x, y);
         canvasCtx.rotate(this.flightDir);
+        const quiver = this.quiverAngle(timestamp);
+        if (quiver) {
+            // The tip is stuck in the wall, so the quiver turns around it
+            const length = FRAMES.arrow.w * ART_SCALE;
+            canvasCtx.translate(length, 0);
+            canvasCtx.rotate(quiver);
+            canvasCtx.translate(-length, 0);
+        }
         sprites.draw(canvasCtx, 'arrow', 0, -FRAMES.arrow.h * ART_SCALE / 2);
         canvasCtx.restore();
+    }
+
+    // How far a landed arrow is turned from its flight direction, swinging to
+    // both sides and settling at 0
+    quiverAngle(timestamp) {
+        if (this.landedMs === null) return 0;
+        const sec = Math.max(0, timestamp - this.landedMs) / 1000;
+        const fade = Math.max(0, 1 - sec / Constants.ARROW_QUIVER_TIME_SEC);
+        return Constants.ARROW_QUIVER_MAX_RAD * fade * Math.sin(2 * Math.PI * Constants.ARROW_QUIVER_HZ * sec);
     }
 
     // Drawn until the sprites are loaded
