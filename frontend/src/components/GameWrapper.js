@@ -15,6 +15,7 @@ const GameWrapper = ({
   const canvasRef = useRef(null);
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState(null);
+  const [muted, setMuted] = useState(() => Boolean(window.gameInstance?.isMuted()));
 
   // Initialize the game
   useEffect(() => {
@@ -47,6 +48,9 @@ const GameWrapper = ({
           setRoomPassword && setRoomPassword(info.roomPassword);
           setPlayerName && setPlayerName(info.playerName);
         },
+        onMutedChange: (isMuted) => {
+          setMuted(isMuted);
+        },
         onError: (errorMessage) => {
           setError(errorMessage);
         }
@@ -67,6 +71,7 @@ const GameWrapper = ({
     setRoomName,
     setRoomCode,
     setRoomPassword,
+    setMuted,
     setError
   ]);
 
@@ -106,6 +111,9 @@ const GameWrapper = ({
       />
 
       <div className="game-controls">
+        <button onClick={() => window.gameInstance?.toggleMuted()} className="mute-button">
+          {muted ? 'Unmute (M)' : 'Mute (M)'}
+        </button>
         <button onClick={handleExitGame} className="exit-button">
           Exit Game
         </button>

@@ -143,5 +143,6 @@ task release:verify VERSION=X.Y.Z
 
 - Use W, A, S, D keys to move your player
 - Click, hold, and release left mouse button to shoot arrows, right mouse button to cancel
+- Press M, or use the button below the game, to mute or unmute the sound
 - Create a new game room or join an existing one from the landing page
 - View room information and other players in the game view
