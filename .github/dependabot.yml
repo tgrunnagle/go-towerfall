@@ -8,10 +8,11 @@ version: 2
 # frontend/Dockerfile has no entry. Dependabot would change only the FROM line:
 # - Go: also bump go-version in backend.yml and toolchain in backend/go.mod, or
 #   CI tests one version and ships another.
-# - Node: these already differ. The image builds on Node 16; frontend.yml uses 20.
+# - Node: also bump node-version in frontend.yml. The two already differ: the
+#   image builds on Node 16 and CI uses 20.
 #
-# Two other images are left out: CI never builds bot2/Dockerfile, so an update
-# would be untested, and nginx:alpine has no version to bump.
+# Two other Dockerfile images are left out: CI never builds bot2/Dockerfile, so
+# an update would be untested, and nginx:alpine has no version to bump.
 updates:
   # The actions the workflows use, pinned by SHA with the version in a comment
   - package-ecosystem: github-actions
