@@ -445,7 +445,7 @@ tasks:
       # package.json. --omit=dev leaves out build tooling, which is not shipped.
       - npm audit --omit=dev --audit-level=high
 
-  fe:test:
+  fe:test:unit:
     dir: frontend
     desc: Run the game client's unit tests (frontend/tests/) with Node's built-in test runner; needs no npm ci
     cmds:
