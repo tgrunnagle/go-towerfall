@@ -1,6 +1,8 @@
 package server
 
 import (
+	"fmt"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1208,6 +1210,79 @@ func TestSpectatorCountAndPlayerCount(t *testing.T) {
 	}
 	if room.GetSpectatorCount() != 2 {
 		t.Errorf("Expected 2 spectators after player removal, got %d", room.GetSpectatorCount())
+	}
+}
+
+// Each concurrent join test repeats in fresh rooms, so that the joins overlap in some of them.
+const (
+	concurrentJoinRooms   = 50
+	concurrentJoinsPerRun = 8
+)
+
+// newEmptyRoom builds a room with no players.
+func newEmptyRoom(t *testing.T) *GameRoom {
+	t.Helper()
+	room, err := NewGameRoomWithTrainingConfig("room-id", "room", "PASSWORD", "ABCD", "meta/default.json", nil, nil)
+	if err != nil {
+		t.Fatalf("Failed to create room: %v", err)
+	}
+	return room
+}
+
+// runConcurrently calls fn with 0 to n-1, each on its own goroutine, releasing
+// them all at once, and waits for them to return.
+func runConcurrently(n int, fn func(i int)) {
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() {
+			<-start
+			fn(i)
+		})
+	}
+	close(start)
+	wg.Wait()
+}
+
+func TestAddPlayer_ConcurrentJoins_AddsEveryPlayer(t *testing.T) {
+	t.Parallel()
+	for range concurrentJoinRooms {
+		room := newEmptyRoom(t)
+		runConcurrently(concurrentJoinsPerRun, func(i int) {
+			id := fmt.Sprintf("player-%d", i)
+			if !room.AddPlayer(id, &ConnectedPlayer{ID: id, Name: id, Token: id + "-token"}) {
+				t.Errorf("AddPlayer(%q) = false, want true", id)
+			}
+			// A client looks its player up right after joining, while others still join
+			if _, exists := room.GetPlayer(id); !exists {
+				t.Errorf("GetPlayer(%q) found no player after it joined", id)
+			}
+		})
+
+		if got := room.GetPlayerCount(); got != concurrentJoinsPerRun {
+			t.Fatalf("GetPlayerCount() = %d, want %d", got, concurrentJoinsPerRun)
+		}
+		if got := len(room.ObjectManager.GetPlayerIDs()); got != concurrentJoinsPerRun {
+			t.Fatalf("room has %d player objects, want %d", got, concurrentJoinsPerRun)
+		}
+	}
+}
+
+func TestAddPlayer_ConcurrentJoinsWithSameID_AddsExactlyOne(t *testing.T) {
+	t.Parallel()
+	for range concurrentJoinRooms {
+		room := newEmptyRoom(t)
+		var added atomic.Int32
+		runConcurrently(concurrentJoinsPerRun, func(i int) {
+			token := fmt.Sprintf("token-%d", i)
+			if room.AddPlayer("player", &ConnectedPlayer{ID: "player", Name: "player", Token: token}) {
+				added.Add(1)
+			}
+		})
+
+		if got := added.Load(); got != 1 {
+			t.Fatalf("%d concurrent AddPlayer calls with the same ID returned true, want 1", got)
+		}
 	}
 }
 
