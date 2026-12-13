@@ -376,13 +376,14 @@ func TestCreateMapFromFile_ConcaveCorner_PlayerStopsAtWallAndFloor(t *testing.T)
 	t.Parallel()
 
 	// A floor (row 2) meets a wall (column 4 or 0) in a concave corner. The
-	// floor's top is y=40. The player (radius 20) rests on the floor and touches
-	// the wall, falling at the speed one 20 ms tick of gravity gives it, and
-	// moves into the wall.
+	// floor's top is y=40. The player (radius 20) starts 1 px inside both, falling
+	// at the speed one 20 ms tick of gravity gives it and moving into the wall. It
+	// must end up flush with both.
 	tests := []struct {
 		name   string
 		rows   []string
 		startX float64
+		wantX  float64
 		dir    float64
 	}{
 		{
@@ -390,6 +391,7 @@ func TestCreateMapFromFile_ConcaveCorner_PlayerStopsAtWallAndFloor(t *testing.T)
 			name:   "wall on the right",
 			rows:   []string{"....B", "....B", "BBBBB"},
 			startX: 61.0,
+			wantX:  60.0,
 			dir:    1,
 		},
 		{
@@ -397,6 +399,7 @@ func TestCreateMapFromFile_ConcaveCorner_PlayerStopsAtWallAndFloor(t *testing.T)
 			name:   "wall on the left",
 			rows:   []string{"B....", "B....", "BBBBB"},
 			startX: 39.0,
+			wantX:  40.0,
 			dir:    -1,
 		},
 	}
@@ -410,7 +413,7 @@ func TestCreateMapFromFile_ConcaveCorner_PlayerStopsAtWallAndFloor(t *testing.T)
 				t.Fatalf("got %d blocks, want 2 (wall and floor)", got)
 			}
 
-			const startY = 21.0
+			const startY, wantY = 21.0, 20.0
 			clock := simclock.NewManualClock()
 			player := game_objects.NewPlayerGameObject(
 				"player-1",
@@ -436,8 +439,8 @@ func TestCreateMapFromFile_ConcaveCorner_PlayerStopsAtWallAndFloor(t *testing.T)
 				}
 				return value.(float64)
 			}
-			if x := stateFloat(constants.StateX); x != tt.startX {
-				t.Errorf("x = %v, want %v (stopped at the wall)", x, tt.startX)
+			if x := stateFloat(constants.StateX); math.Abs(x-tt.wantX) > 1e-6 {
+				t.Errorf("x = %v, want %v (stopped at the wall)", x, tt.wantX)
 			}
 			if dx := stateFloat(constants.StateDx); dx != 0 {
 				t.Errorf("dx = %v, want 0 (stopped at the wall)", dx)
@@ -445,8 +448,8 @@ func TestCreateMapFromFile_ConcaveCorner_PlayerStopsAtWallAndFloor(t *testing.T)
 			if dy := stateFloat(constants.StateDy); dy != 0 {
 				t.Errorf("dy = %v, want 0 (landed on the floor)", dy)
 			}
-			if y := stateFloat(constants.StateY); y != startY {
-				t.Errorf("y = %v, want %v (held on the floor)", y, startY)
+			if y := stateFloat(constants.StateY); math.Abs(y-wantY) > 1e-6 {
+				t.Errorf("y = %v, want %v (held on the floor)", y, wantY)
 			}
 		})
 	}

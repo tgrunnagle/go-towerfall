@@ -104,7 +104,7 @@ func (p *PlayerGameObject) Handle(event *GameEvent, roomObjects []GameObject) *G
 	var raisedEvents []*GameEvent = nil
 	switch event.EventType {
 	case EventPlayerKeyInput:
-		stateChanged, raisedEvents = p.handlePlayerKeyInput(event)
+		stateChanged, raisedEvents = p.handlePlayerKeyInput(event, roomObjects)
 	case EventPlayerClickInput:
 		stateChanged, raisedEvents = p.handlePlayerClickInput(event)
 	case EventPlayerDirection:
@@ -132,7 +132,7 @@ func (p *PlayerGameObject) GetState() map[string]interface{} {
 }
 
 // handlePlayerKeyInput processes player key input events
-func (p *PlayerGameObject) handlePlayerKeyInput(event *GameEvent) (bool, []*GameEvent) {
+func (p *PlayerGameObject) handlePlayerKeyInput(event *GameEvent, roomObjects []GameObject) (bool, []*GameEvent) {
 	// Check if this event is for this player
 	playerID, ok := event.Data["playerId"].(string)
 	if !ok || playerID != p.GetID() {
@@ -151,17 +151,21 @@ func (p *PlayerGameObject) handlePlayerKeyInput(event *GameEvent) (bool, []*Game
 		return false, nil
 	}
 
-	// extrapolate position from last update
+	// Move the player up to now before changing its velocity, stopping at walls
 	now := p.clock.Now()
-	nextX, nextY, nextDx, nextDy, err := GetExtrapolatedPosition(p, now)
+	motion, err := p.moveTo(now, roomObjects)
 	if err != nil {
-		log.Printf("Failed to extrapolate player position: %v", err)
+		log.Printf("Failed to move player: %v", err)
 		return false, nil
+	}
+	// The next tick starts from this position and may not see this landing
+	if motion.onGround {
+		p.SetState(constants.StateJumpCount, 0)
 	}
 
 	// Update velocity based on key event
-	dx := nextDx
-	dy := nextDy
+	dx := motion.dx
+	dy := motion.dy
 
 	key = strings.ToUpper(key)
 	if isDown {
@@ -207,13 +211,32 @@ func (p *PlayerGameObject) handlePlayerKeyInput(event *GameEvent) (bool, []*Game
 		}
 	}
 
-	p.SetState(constants.StateX, nextX)
-	p.SetState(constants.StateY, nextY)
+	p.SetState(constants.StateX, motion.x)
+	p.SetState(constants.StateY, motion.y)
 	p.SetState(constants.StateDx, dx)
 	p.SetState(constants.StateDy, dy)
 	p.SetState(constants.StateLastLocUpdateTime, now)
 
-	return true, nil
+	return true, p.collisionEvents(event.RoomID, motion)
+}
+
+// collisionEvents returns a collision event for each point where a solid object
+// stopped the player during motion.
+func (p *PlayerGameObject) collisionEvents(roomID string, motion *playerMotion) []*GameEvent {
+	var events []*GameEvent
+	for _, point := range motion.hits {
+		events = append(events, NewGameEvent(
+			roomID,
+			EventObjectCollision,
+			map[string]interface{}{
+				"x": point.X,
+				"y": point.Y,
+			},
+			1,
+			p,
+		))
+	}
+	return events
 }
 
 func (p *PlayerGameObject) handlePlayerClickInput(event *GameEvent) (bool, []*GameEvent) {
@@ -325,20 +348,15 @@ func (p *PlayerGameObject) handlePlayerDirection(event *GameEvent) (bool, []*Gam
 
 func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameObject) (bool, []*GameEvent) {
 	stateChanged := false
-	var raisedEvents []*GameEvent
 
 	now := p.clock.Now()
-	nextX, nextY, nextDx, nextDy, err := GetExtrapolatedPosition(p, now)
+	motion, err := p.moveTo(now, roomObjects)
 	if err != nil {
-		log.Printf("Failed to extrapolate player position: %v", err)
+		log.Printf("Failed to move player: %v", err)
 		return false, nil
 	}
-
-	playerShape := p.getBoundingShapeFor(nextX, nextY)
-	if playerShape == nil {
-		log.Printf("Player %s has no bounding shape", p.GetID())
-		return false, nil
-	}
+	raisedEvents := p.collisionEvents(event.RoomID, motion)
+	playerShape := p.getBoundingShapeFor(motion.x, motion.y)
 
 	x, exists := p.GetStateValue(constants.StateX)
 	if !exists {
@@ -361,12 +379,15 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 		return false, nil
 	}
 
-	isOnGround := false
 	died := false
 
-	// Check for collisions with other objects
+	// Check for collisions with other objects (moveTo has handled the solid ones)
 	for _, obj := range roomObjects {
 		if obj.GetID() == p.GetID() {
+			continue
+		}
+
+		if isSolid, exists := obj.GetProperty(GameObjectPropertyIsSolid); exists && isSolid.(bool) {
 			continue
 		}
 
@@ -378,75 +399,6 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 		collides, collisionPoints := otherShape.CollidesWith(playerShape)
 		if !collides {
 			continue
-		}
-
-		// Handle collisions with solid objects
-		if isSolid, exists := obj.GetProperty(GameObjectPropertyIsSolid); exists && isSolid.(bool) {
-			// Adjust movement based on the mean direction from the player to the
-			// collision points. Sum unit vectors rather than averaging raw angles:
-			// a wall on the left yields angles just below +π and just above -π,
-			// whose arithmetic mean is ~0 (a "right" collision).
-			var sumX, sumY float64
-			for _, point := range collisionPoints {
-				if d := math.Hypot(point.X-nextX, point.Y-nextY); d > 0 {
-					sumX += (point.X - nextX) / d
-					sumY += (point.Y - nextY) / d
-				}
-				raisedEvents = append(raisedEvents, NewGameEvent(
-					event.RoomID,
-					EventObjectCollision,
-					map[string]interface{}{
-						"x": point.X,
-						"y": point.Y,
-					},
-					1,
-					p,
-				))
-			}
-			// In [-π, π]. With no direction (no collision points, or points that
-			// cancel out), NaN matches no axis below, so no response fires.
-			normalizedAngle := math.NaN()
-			if math.Hypot(sumX, sumY) > 1e-9 {
-				normalizedAngle = math.Atan2(sumY, sumX)
-			}
-
-			// Check for horizontal collisions (left/right)
-			// Right collision (angle close to 0)
-			if math.Abs(normalizedAngle) < constants.CollisionAngleThreshold {
-				if dx.(float64) > 0 { // Only stop if moving right
-					stateChanged = true
-					nextX = x.(float64)
-					nextDx = 0.0
-				}
-			}
-			// Left collision (angle close to π or -π)
-			if math.Pi-math.Abs(normalizedAngle) < constants.CollisionAngleThreshold {
-				if dx.(float64) < 0 { // Only stop if moving left
-					stateChanged = true
-					nextX = x.(float64)
-					nextDx = 0.0
-				}
-			}
-
-			// Check for vertical collisions (up/down)
-			// Note: angle is reflected over 0 due to y axis being inverted
-			// Up collision (angle close to -π/2)
-			if math.Abs(normalizedAngle+math.Pi/2) < constants.CollisionAngleThreshold {
-				if dy.(float64) < 0 { // Only stop if moving up
-					stateChanged = true
-					nextY = y.(float64)
-					nextDy = 0.0
-				}
-			}
-			// Down collision (angle close to π/2)
-			if math.Abs(normalizedAngle-math.Pi/2) < constants.CollisionAngleThreshold {
-				isOnGround = true
-				if dy.(float64) > 0 { // Only stop if moving down
-					stateChanged = true
-					nextY = y.(float64)
-					nextDy = 0.0
-				}
-			}
 		}
 
 		// Handle collisions with arrows
@@ -516,11 +468,13 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 		}
 	}
 
-	if x.(float64)-nextX != 0 || y.(float64)-nextY != 0 || nextDx != 0 || nextDy != 0 {
+	if x.(float64) != motion.x || y.(float64) != motion.y ||
+		dx.(float64) != motion.dx || dy.(float64) != motion.dy ||
+		motion.dx != 0 || motion.dy != 0 {
 		stateChanged = true
 	}
 
-	if isOnGround {
+	if motion.onGround {
 		jumpCount, exists := p.GetStateValue(constants.StateJumpCount)
 		if exists && jumpCount.(int) != 0 {
 			stateChanged = true
@@ -530,12 +484,12 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 
 	// Update location state
 	if !died {
-		nextX, nextY = p.wrapPosition(nextX, nextY)
+		p.wrap(motion, x.(float64), y.(float64), solidPolygons(roomObjects))
 
-		p.SetState(constants.StateX, nextX)
-		p.SetState(constants.StateY, nextY)
-		p.SetState(constants.StateDx, nextDx)
-		p.SetState(constants.StateDy, nextDy)
+		p.SetState(constants.StateX, motion.x)
+		p.SetState(constants.StateY, motion.y)
+		p.SetState(constants.StateDx, motion.dx)
+		p.SetState(constants.StateDy, motion.dy)
 		p.SetState(constants.StateLastLocUpdateTime, now)
 	}
 
