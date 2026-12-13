@@ -18,6 +18,7 @@ export class GameStateManager {
         this.handleGameStateUpdate = this.handleGameStateUpdate.bind(this);
         this.handleMouseMove = this.handleMouseMove.bind(this);
         this.updateAim = this.updateAim.bind(this);
+        this.getAimState = this.getAimState.bind(this);
         this.getCurrentPlayerClientState = this.getCurrentPlayerClientState.bind(this);
         this.reset = this.reset.bind(this);
         this.drawSpectators = this.drawSpectators.bind(this);
@@ -264,6 +265,19 @@ export class GameStateManager {
         // Aim from where the player is drawn this frame
         const { predictedX, predictedY } = player.interpPosition(timestamp);
         player.setClientState(Math.atan2(this.pointer.y - predictedY, this.pointer.x - predictedX), 'dir');
+    }
+
+    // The current player's aim next to the last one the server sent, or null
+    // while there is no player or no pointer position
+    getAimState() {
+        const player = this.gameObjects[this.currentPlayerObjectId];
+        if (!this.pointer || !player) return null;
+
+        return {
+            aim: player.clientState.dir,
+            serverAim: player.serverState.dir,
+            alive: !player.serverState.dead,
+        };
     }
 
     getCurrentPlayerClientState() {

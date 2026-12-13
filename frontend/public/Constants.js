@@ -27,6 +27,10 @@ export class Constants {
     static SHOT_INDICATOR_COOLDOWN_COLOR = '#95a5a6';
     static SHOT_INDICATOR_BROKEN_FLASH_SEC = 0.3; // part of the cooldown, before its arc
 
+    // Sending the current player's aim to the server
+    static AIM_SEND_INTERVAL_MS = 50; // minimum time between sends
+    static AIM_SEND_TOLERANCE_RAD = 0.01; // difference from the server's aim that is not sent
+
     static SPECTATOR_TEXT_FONT = '20px Arial';
     static SPECTATOR_TEXT_COLOR = '#000000';
     static SPECTATOR_TEXT_OFFSET_X = 20;

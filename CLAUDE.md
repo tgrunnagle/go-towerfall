@@ -136,6 +136,7 @@ Prod is the deliberate exception to the rules above: one fixed stack on AWS (k3s
 ## Other task commands
 
 - `task fe:build` - `npm ci`, a syntax check of the game client in `frontend/public/`, and `CI=true npm run build` (lint warnings fail). The build rewrites `frontend/public/config.js` unless `frontend/.env` sets the backend URLs; don't commit that change.
+- `task fe:test` - Run the game client's unit tests (`frontend/tests/`, outside `frontend/public/` so they are not shipped) with Node's built-in test runner; needs no `npm ci`
 - `task fe:image` - Build `frontend/Dockerfile` without keeping the image
 - `task k8s:validate` - Render the k8s manifests in both tunnel modes (dummy tunnel values) and in prod's ingress mode (dummy host and digests, no bot2), nothing applied, and validate them with kubeconform `-strict`
 - `task workflows:lint` - Lint `.github/workflows/` with actionlint
@@ -148,12 +149,12 @@ Prod is the deliberate exception to the rules above: one fixed stack on AWS (k3s
 GitHub Actions runs these workflows from `.github/workflows/`. Except for `pr-title.yml`, `release.yml`, and `deploy.yml`, each runs through the same `task` commands listed above:
 
 - `backend.yml` and `bot2.yml` run only when their component's paths change (`backend/**` or `bot2/**`, plus `Taskfile.yml` and the workflow file itself). They check that `go.mod`/`go.sum` are tidy and that `uv.lock` is current, the latter before any task that runs `uv sync`.
-- `frontend.yml` runs `task fe:build` on Node 20 when `frontend/**` changes, on drafts and pushes to `main` too. Ready PRs also build the frontend image (`task fe:image`).
+- `frontend.yml` runs `task fe:build` on Node 20 when `frontend/**` changes, on drafts and pushes to `main` too. The game client's unit tests (`task fe:test`) run on ready PRs and pushes to `main`. Ready PRs also build the frontend image (`task fe:image`).
 - `k8s.yml` runs `task k8s:validate` when `k8s/**` changes, and `workflows.yml` runs `task workflows:lint` when `.github/workflows/**` changes.
 - `integration.yml` runs the non-slow integration tests against the game server, only when `backend/`, `bot2/`, `docker-compose.yaml`, `Taskfile.yml`, or the workflow file changes.
 - Each path-filtered workflow also runs when `Taskfile.yml` or its own file changes.
 - Draft PRs run static checks only (lint, format check, type check, `go vet`, build, dependency audits, lockfile checks, frontend build, manifest validation, actionlint).
-- Ready PRs add unit tests (backend with the race detector across `./...`), integration tests, and the frontend image build. Marking a draft ready for review starts that run with no new push.
+- Ready PRs add unit tests (backend with the race detector across `./...`, bot2, and the game client), integration tests, and the frontend image build. Marking a draft ready for review starts that run with no new push.
 - The unit test steps of ready PRs and pushes to `main` write a per-package coverage table to the job summary (`task be:test:cover`, `task bot2:test:unit:cover`). There is no threshold: coverage never changes a job's result.
 - Pushes to `main` run the component workflows, which keeps the Go, uv, and npm dependency caches warm for new PRs.
 - A new push to a PR cancels that workflow's in-progress run for the same PR.

@@ -1,5 +1,6 @@
 import GameStateManager from './GameStateManager.js';
 import { Constants } from './Constants.js';
+import { shouldSendAim } from './Aim.js';
 
 const defaultOptions = () => {
   return {
@@ -32,6 +33,7 @@ class Game {
     this.playerInfo = null;
     this.roomInfo = null;
     this.keysPressed = new Set();
+    this.lastAimSentMs = null;
     this.gameStateManager = new GameStateManager();
 
     // Animation
@@ -460,12 +462,18 @@ class Game {
     }
   }
 
-  sendDirection() {
-    if (this.wsConnected && this.playerInfo && this.roomInfo) {
-      this.sendMessage('Dir', {
-        dir: this.direction
-      });
-    }
+  // Sends the player's aim when the server's differs, at a limited rate
+  sendDirection(timestamp) {
+    const aimState = this.gameStateManager.getAimState();
+    const shouldSend = shouldSendAim(aimState, {
+      socketOpen: this.socket?.readyState === WebSocket.OPEN,
+      nowMs: timestamp,
+      lastSentMs: this.lastAimSentMs,
+    });
+    if (!shouldSend) return;
+
+    this.lastAimSentMs = timestamp;
+    this.sendMessage('ClientState', { dir: aimState.aim });
   }
 
   // Rendering
@@ -473,6 +481,7 @@ class Game {
     if (!this.isRunning) return;
 
     this.gameStateManager.updateAim(timestamp);
+    this.sendDirection(timestamp);
     this.gameStateManager.render(this.ctx, timestamp);
     this.animationFrame = requestAnimationFrame(this.animate);
   }

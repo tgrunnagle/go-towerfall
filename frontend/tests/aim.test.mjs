@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
+import { shouldSendAim } from '../public/Aim.js';
 import { GameStateManager } from '../public/GameStateManager.js';
 import { GameObjectWithPosition } from '../public/game_objects/GameObject.js';
 
@@ -104,4 +105,99 @@ test('reset clears the pointer', () => {
     manager.handleMouseMove(200, 100);
     manager.updateAim(performance.now());
     assertClose(shownAim(manager), 0);
+});
+
+test('aim sends are limited to one per 50 ms and end on the last aim', () => {
+    const frameMs = 1000 / 60;
+    const sent = [];
+    let aim = 0;
+    let serverAim = 3 * Math.PI / 2;
+    let lastSentMs = null;
+    const frame = (nowMs) => {
+        if (shouldSendAim({ aim, serverAim, alive: true }, { socketOpen: true, nowMs, lastSentMs })) {
+            lastSentMs = nowMs;
+            serverAim = aim;
+            sent.push({ nowMs, aim });
+        }
+    };
+
+    for (let i = 0; i < 60; i++) {
+        aim = i * 0.05;
+        frame(i * frameMs);
+    }
+    assert.ok(sent.length > 10 && sent.length <= 20, `${sent.length} sends in 1 s`);
+
+    for (let i = 60; i < 120; i++) frame(i * frameMs);
+    assert.equal(sent.at(-1).aim, aim);
+    assert.ok(sent.length <= 21, 'a still pointer sends its aim once');
+    for (let i = 1; i < sent.length; i++) {
+        assert.ok(sent[i].nowMs - sent[i - 1].nowMs >= 50);
+    }
+});
+
+test('no send when the server aim matches', () => {
+    const sends = (aim, serverAim) =>
+        shouldSendAim({ aim, serverAim, alive: true }, { socketOpen: true, nowMs: 1000, lastSentMs: null });
+
+    assert.equal(sends(1, 1), false);
+    assert.equal(sends(1, 1.009), false);
+    assert.equal(sends(3.139, -3.139), false);
+    assert.equal(sends(-Math.PI / 2, 3 * Math.PI / 2), false);
+    assert.equal(sends(1, 1.011), true);
+    assert.equal(sends(3.1, -3.1), true);
+});
+
+// Imports the game client with fakes for the browser globals it uses, and
+// returns it with a socket that records what it is sent
+const loadGame = async () => {
+    globalThis.window = {};
+    globalThis.requestAnimationFrame = () => 0;
+    globalThis.WebSocket = class {
+        static OPEN = 1;
+        static CLOSED = 3;
+        readyState = 1;
+        sent = [];
+        send(message) { this.sent.push(JSON.parse(message)); }
+    };
+    const { default: game } = await import('../public/GameModule.js');
+    game.gameStateManager = managerWithPlayer();
+    game.gameStateManager.render = () => {};
+    game.isRunning = true;
+    return game;
+};
+
+test('no send without a live player, a pointer and an open socket', async (t) => {
+    const game = await loadGame();
+    const logs = ['log', 'warn', 'error'].map(method => t.mock.method(console, method, () => {}));
+    const manager = game.gameStateManager;
+    let nowMs = 0;
+    const sentInAFrame = () => {
+        game.socket.sent = [];
+        game.animate(nowMs += 1000);
+        return game.socket.sent;
+    };
+
+    assert.deepEqual(sentInAFrame(), [], 'pointer has not moved');
+
+    manager.handleMouseMove(200, 100);
+    manager.handleGameStateUpdate(playerUpdate({ dead: true }));
+    assert.deepEqual(sentInAFrame(), [], 'dead');
+    manager.handleGameStateUpdate(playerUpdate());
+
+    manager.setCurrentPlayerObjectId('spectator-1');
+    assert.deepEqual(sentInAFrame(), [], 'spectator');
+    manager.setCurrentPlayerObjectId(PLAYER_ID);
+
+    game.socket.readyState = WebSocket.CLOSED;
+    assert.deepEqual(sentInAFrame(), [], 'socket closed');
+    game.socket.readyState = WebSocket.OPEN;
+
+    logs.forEach(log => assert.equal(log.mock.callCount(), 0));
+
+    // With all of them, the aim goes out, and again after a respawn resets it
+    assert.deepEqual(sentInAFrame(), [{ type: 'ClientState', payload: { dir: 0 } }]);
+    manager.handleGameStateUpdate(playerUpdate({ dir: 0 }));
+    assert.deepEqual(sentInAFrame(), []);
+    manager.handleGameStateUpdate(playerUpdate());
+    assert.deepEqual(sentInAFrame(), [{ type: 'ClientState', payload: { dir: 0 } }]);
 });
