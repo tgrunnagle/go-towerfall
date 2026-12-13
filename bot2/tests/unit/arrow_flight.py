@@ -5,7 +5,8 @@ import math
 from bot.bots.shooting_utils import Target, calculate_arrow_speed
 
 TICK_SEC = 0.02
-GRAVITY = 400.0
+ARROW_GRAVITY = 400.0
+PLAYER_GRAVITY = 700.0
 VELOCITY_CAP = 600.0
 PLAYER_RADIUS = 20.0
 FULL_CHARGE_SEC = 2.0
@@ -33,13 +34,13 @@ def closest_pass(
 ) -> float:
     """How near the fired arrow's position comes to the target, at whole ticks."""
     speed = calculate_arrow_speed(charge_sec / FULL_CHARGE_SEC)
-    arrow = _Body(0.0, 0.0, direction[0] * speed, direction[1] * speed, GRAVITY)
+    arrow = _Body(0.0, 0.0, direction[0] * speed, direction[1] * speed, ARROW_GRAVITY)
     body = _Body(
         target.dx,
         target.dy,
         target.velocity_x,
-        target.velocity_y if target.airborne else 0.0,
-        GRAVITY if target.airborne else 0.0,
+        target.velocity_y if target.airborne or target.dashing else 0.0,
+        PLAYER_GRAVITY if target.airborne and not target.dashing else 0.0,
     )
     nearest = math.inf
     for _ in range(round(flight_sec / TICK_SEC)):

@@ -192,6 +192,11 @@ class TestRuleBasedBotShooting:
                 id="jumping",
             ),
             pytest.param(
+                {"x": 480.0, "dy": -530.0, "jump_count": 1},
+                Target(280.0, 0.0, velocity_y=-530.0, airborne=True),
+                id="just jumped",
+            ),
+            pytest.param(
                 {"dy": 0.0, "jump_count": 1},
                 Target(200.0, 0.0, airborne=True),
                 id="at the top of a jump",
@@ -201,7 +206,12 @@ class TestRuleBasedBotShooting:
                 Target(200.0, 0.0, velocity_y=200.0, airborne=True),
                 id="walked off a ledge",
             ),
-            pytest.param({"dy": 8.0}, Target(200.0, 0.0), id="on the ground"),
+            pytest.param({"dy": 28.0}, Target(200.0, 0.0), id="on the ground"),
+            pytest.param(
+                {"dx": -424.0, "dy": -424.0, "jump_count": 1, "dashing": True},
+                Target(200.0, 0.0, velocity_x=-424.0, velocity_y=-424.0, dashing=True),
+                id="dashing",
+            ),
         ],
     )
     def test_leads_the_observed_motion(
