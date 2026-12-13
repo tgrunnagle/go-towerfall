@@ -55,6 +55,7 @@ export class GameStateManager {
         this.trainingInfo = null;
         this.animationManager.reset();
         this.impact.reset();
+        this.heldPauseStartMs = null;
         this.killFeed.reset();
         sprites.reset();
     }
@@ -233,7 +234,10 @@ export class GameStateManager {
     // Draws the world, or during a hit-pause the picture of it from the first
     // frame of the pause. What render() draws over the world is never held.
     renderWorld(canvasCtx, timestamp) {
-        if (!this.impact.isPaused(timestamp)) {
+        // A canvas that is off the page, as after the browser's Back button, has
+        // no size, and drawing a picture without a size throws
+        const { width, height } = canvasCtx.canvas;
+        if (!width || !height || !this.impact.isPaused(timestamp)) {
             this.drawWorld(canvasCtx, timestamp);
             return;
         }
@@ -241,8 +245,8 @@ export class GameStateManager {
         if (this.heldPauseStartMs !== this.impact.pauseStartMs) {
             this.heldPauseStartMs = this.impact.pauseStartMs;
             this.heldCanvas ??= document.createElement('canvas');
-            this.heldCanvas.width = canvasCtx.canvas.width;
-            this.heldCanvas.height = canvasCtx.canvas.height;
+            this.heldCanvas.width = width;
+            this.heldCanvas.height = height;
             const heldCtx = this.heldCanvas.getContext('2d');
             heldCtx.setTransform(canvasCtx.getTransform());
             this.drawWorld(heldCtx, timestamp);
@@ -262,7 +266,7 @@ export class GameStateManager {
             canvasCtx.translate(shake.x, shake.y);
         }
 
-        // The backdrop covers the whole canvas, so there is no need to clear it
+        // Covers the whole canvas unless shaken (see above), so there is no need to clear it
         const blocks = Object.values(this.gameObjects).filter(gameObject => gameObject instanceof BlockGameObject);
         this.blockLayer.render(canvasCtx, blocks, this.canvasSizeX, this.canvasSizeY);
 

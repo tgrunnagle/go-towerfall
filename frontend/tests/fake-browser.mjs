@@ -38,6 +38,8 @@ export class FakeContext {
     arc(...args) { this.record('arc', args, args[0], args[1]); }
     fillText(...args) { this.record('fillText', args, args[1], args[2]); }
     drawImage(...args) {
+        // As in a browser, for a canvas without a size
+        if (args[0].width === 0 || args[0].height === 0) throw new Error('InvalidStateError');
         const [x, y] = args.length > 5 ? args.slice(5) : args.slice(1);
         this.record('drawImage', args, x, y);
     }
@@ -89,12 +91,13 @@ export function installFakeBrowser() {
 
 // A Web Audio API that starts suspended, as before the first click or key, and
 // lists every oscillator and noise source it started, with the peak of its gain
+// and the times it starts and stops at
 export class FakeAudioContext {
     static created = [];
 
     constructor() {
         this.state = 'suspended';
-        this.currentTime = 0;
+        this.currentTime = 5; // the page has been open for a while
         this.sampleRate = 8000;
         this.destination = {};
         this.started = [];
@@ -124,12 +127,13 @@ export class FakeAudioContext {
 
     source(extra) {
         const node = this.node({
-            start: () => {
+            start: (at) => {
                 let next = node;
                 while (next && !next.gain) [next] = next.outputs;
-                this.started.push({ wave: node.type ?? 'noise', peak: next.gain.peak });
+                node.entry = { wave: node.type ?? 'noise', peak: next.gain.peak, start: at };
+                this.started.push(node.entry);
             },
-            stop: () => {},
+            stop: (at) => { node.entry.stop = at; },
             ...extra,
         });
         return node;

@@ -32,6 +32,7 @@ beforeEach(() => {
 // [name, whether the current player caused it]
 const managerWith = (...states) => {
     const manager = new GameStateManager();
+    manager.setCanvasSize(800, 800);
     const played = [];
     manager.sounds.play = (name, isOwn) => played.push([name, isOwn]);
     manager.setCurrentPlayerObjectId('p1');
@@ -195,6 +196,10 @@ test('every sound can be played, and is quieter from another player', (t) => {
         assert.equal(started.length, 2 * layers.length, name);
         const [own, others] = [started.slice(0, layers.length), started.slice(layers.length)];
         others.forEach(({ peak }, i) => assert.ok(peak > 0 && peak < own[i].peak, name));
+        layers.forEach(({ at = 0, sec }, i) => {
+            assert.equal(own[i].start, 5 + at, name);
+            assert.equal(own[i].stop, 5 + at + sec, name);
+        });
     }
 });
 

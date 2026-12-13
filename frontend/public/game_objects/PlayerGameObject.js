@@ -18,8 +18,9 @@ export class PlayerGameObject extends GameObjectWithPosition {
         this.getPlayerColor = this.getPlayerColor.bind(this);
         this.render = this.render.bind(this);
         this.dead = false;
-        // The shot indicator in progress: null, { phase: 'charging', startMs }
-        // or { phase: 'broken', startMs }, timed with performance.now(). The
+        // The shot indicator in progress: null, { phase: 'broken', startMs } or
+        // { phase: 'charging', startMs, isFullChargeTaken } (see
+        // takeFullCharge()), timed with performance.now(). The
         // first state seen only sets a baseline, so a player seen mid-charge or
         // mid-cooldown shows nothing until its next transition.
         this.shotIndicator = null;
@@ -49,7 +50,7 @@ export class PlayerGameObject extends GameObjectWithPosition {
         if (next.dead) {
             this.shotIndicator = null;
         } else if (!wasShooting && isShooting) {
-            this.shotIndicator = { phase: 'charging', startMs: performance.now() };
+            this.shotIndicator = { phase: 'charging', startMs: performance.now(), isFullChargeTaken: false };
         } else if (wasShooting && !isShooting) {
             this.shotIndicator = PlayerGameObject.isShotBreak(prev, next)
                 ? { phase: 'broken', startMs: performance.now() }
@@ -90,8 +91,8 @@ export class PlayerGameObject extends GameObjectWithPosition {
         return sounds;
     }
 
-    // Whether the shot indicator has reached full charge since the last call
-    // that said so. Not one already past the break, seen late because the page
+    // Returns true once per charge, on the first call after it reaches full
+    // charge. False if that call comes only after the break, as when the page
     // was hidden.
     takeFullCharge(timestamp) {
         const indicator = this.shotIndicator;

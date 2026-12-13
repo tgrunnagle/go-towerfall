@@ -54,10 +54,10 @@ export class Constants {
     static BACKDROP_COLOR = '#e9eff5';
     static BLOCK_CELL_PX = 20; // side of a block grid cell, BlockSizeUnitPixels on the server
 
-    // Shot timing, mirroring the server's constants in
-    // backend/pkg/server/constants/constants.go: ArrowMaxPowerTimeSec,
-    // ArrowOverchargeBreakSec and ArrowBreakCooldownSec. The server decides
-    // when a shot breaks; the client uses these only to draw the indicator.
+    // Shot timing, mirroring ArrowMaxPowerTimeSec, ArrowOverchargeBreakSec and
+    // ArrowBreakCooldownSec in backend/pkg/server/constants/constants.go. The
+    // server decides when a shot breaks; the client uses these only to show the
+    // charge and to time its sounds.
     static SHOT_FULL_CHARGE_SEC = 2.0;
     static SHOT_OVERCHARGE_BREAK_SEC = 1.0;
     static SHOT_BREAK_COOLDOWN_SEC = 1.0;

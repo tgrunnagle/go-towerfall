@@ -17,6 +17,7 @@ const PLAYER_RADIUS = 20;
 // Starts a game as one player, with two others and a block in the room
 const startGame = (currentPlayerId) => {
     game.cleanupGame();
+    game.gameStateManager.heldCanvas = null; // with what earlier tests drew on it
     const canvas = new FakeCanvas();
     game.initGame(canvas, 'room', currentPlayerId, 'token', 800, 800);
     game.gameStateManager.setCurrentPlayerObjectId(currentPlayerId);
@@ -55,7 +56,7 @@ let reducedMotion;
 
 beforeEach(() => {
     reducedMotion = false;
-    window.matchMedia = () => ({ matches: reducedMotion });
+    window.matchMedia = (query) => ({ matches: reducedMotion && query === '(prefers-reduced-motion: reduce)' });
     sprites.images = {};
 });
 
@@ -167,12 +168,19 @@ for (const currentPlayerId of ['p1', 'p2']) {
         update({ objectStates: statesById(playerState('p3', { x: 560 })) });
         browser.dispatch('mousemove', { clientX: 420, clientY: 300 });
 
+        browser.sent.length = 0;
+        game.lastAimSentMs = null;
         for (const ms of [20, 40, 59]) {
             const drawn = frame(canvas, clock, killedAt + ms);
             assert.equal(heldPicture(drawn), held, `${ms} ms`);
             assert.deepEqual(bodies(drawn), [], 'nothing of the world is drawn over the picture');
             assert.equal(reticle(drawn).x, 420);
+            assert.ok(drawn.some(({ name, args }) => name === 'fillText' && args[0] === ' \u2192 '), 'the kill feed');
         }
+        const playerX = currentPlayerId === 'p1' ? 100 : 300;
+        assert.deepEqual(browser.sent, [
+            { type: 'ClientState', payload: { dir: Math.atan2(300 - 100, 420 - playerX) } },
+        ], 'the aim at the moved pointer is sent');
         assert.equal(held.ctx.drawn.length, drawnOnPicture, 'the picture is drawn once');
 
         const after = frame(canvas, clock, killedAt + 60);
@@ -181,6 +189,37 @@ for (const currentPlayerId of ['p1', 'p2']) {
         assert.ok(bodies(after).some(({ x }) => Math.abs(x - shakeX - 560) < EPSILON), 'the newest state');
     });
 }
+
+test('a hit-pause holds the picture at the resolution of the canvas', (t) => {
+    const clock = fakeClock(t);
+    t.after(() => { delete window.devicePixelRatio; });
+    window.devicePixelRatio = 2;
+    const canvas = startGame('p1');
+    const killedAt = clock.now;
+    kill(playerDied('p2', 'p1'));
+
+    const drawn = frame(canvas, clock, killedAt + 5);
+    const held = heldPicture(drawn);
+    assert.deepEqual([held.width, held.height], [1600, 1600]);
+    const { x: shakeX, y: shakeY } = blockLayer(held.ctx.drawn);
+    const [body] = bodies(held.ctx.drawn);
+    assert.ok(Math.abs(body.x - shakeX - 2 * 100) < EPSILON && Math.abs(body.y - shakeY - 2 * 100) < EPSILON);
+    const copy = drawn.find(({ args }) => args[0] === held);
+    assert.deepEqual(copy.args.slice(1), [0, 0, 800, 800]);
+});
+
+test('a kill while the canvas is off the page does not stop the game', (t) => {
+    const clock = fakeClock(t);
+    const canvas = startGame('p1');
+    const killedAt = clock.now;
+    Object.assign(canvas, { clientWidth: 0, clientHeight: 0 });
+    kill(playerDied('p2', 'p1'));
+    frame(canvas, clock, killedAt + 10);
+
+    // Back on the page during the same hit-pause
+    Object.assign(canvas, { clientWidth: 800, clientHeight: 800 });
+    assert.ok(heldPicture(frame(canvas, clock, killedAt + 30)));
+});
 
 for (const currentPlayerId of ['p3', 'spectator']) {
     test(`a hit-pause does not stop the game for ${currentPlayerId === 'p3' ? 'another player' : 'a spectator'}`, (t) => {
