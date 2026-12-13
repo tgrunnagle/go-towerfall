@@ -82,6 +82,9 @@ type GameUpdateEvent struct {
 }
 
 type GameUpdate struct {
+	// Seq grows with each update of a room. Of two updates, the one whose states were
+	// read later has the higher one, so a client can tell which is newer.
+	Seq          int64                             `json:"seq"`
 	FullUpdate   bool                              `json:"fullUpdate"`
 	ObjectStates map[string]map[string]interface{} `json:"objectStates"` // Map of ObjectID -> ObjectState
 	Events       []GameUpdateEvent                 `json:"events"`       // List of events

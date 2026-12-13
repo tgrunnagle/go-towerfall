@@ -338,6 +338,9 @@ class Game {
 
     console.log('Successfully rejoined game');
 
+    // The updates that follow are numbered by this room, which may be another one
+    this.gameStateManager.startUpdateOrder();
+
     // Update room info
     this.roomInfo = {
       ...(this.roomInfo || {}),

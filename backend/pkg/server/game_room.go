@@ -91,6 +91,8 @@ type GameRoom struct {
 	// eventMutex: a holder of one of those must not wait for it. Nothing writes to a
 	// connection while holding it.
 	simLock sync.Mutex
+	// updateSeq is the number of the room's last update. It is guarded by simLock
+	updateSeq int64
 	// LockObject guards the room's players, stats and training state
 	LockObject sync.Mutex
 	// Event manager for this room
@@ -807,6 +809,13 @@ func (r *GameRoom) GetTrainingEpisode() int {
 	r.LockObject.Lock()
 	defer r.LockObject.Unlock()
 	return r.trainingEpisode
+}
+
+// nextUpdateSeq returns the number of the next update of the room. The caller must hold
+// simLock, and must read the states the update carries in the same hold.
+func (r *GameRoom) nextUpdateSeq() int64 {
+	r.updateSeq++
+	return r.updateSeq
 }
 
 // trainingInfo returns the training state that goes into an update, or nil for a room

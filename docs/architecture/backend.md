@@ -80,7 +80,7 @@ Central coordinator managing WebSocket connections and game state broadcasting.
 | `NewServer()` | [server.go:98-125](../../backend/pkg/server/server.go#L98-L125) |
 | `HandleWebSocket()` | [server.go:128-145](../../backend/pkg/server/server.go#L128-L145) |
 | WebSocket message routing | [server.go:172-215](../../backend/pkg/server/server.go#L172-L215) |
-| `sendGameUpdate()` | [server.go:262-326](../../backend/pkg/server/server.go#L262-L326) |
+| `sendGameUpdate()` | [server.go:262-330](../../backend/pkg/server/server.go#L262-L330) |
 
 **Background goroutines** (started on `NewServer()`):
 - `runProcessGameUpdateQueue()` - Broadcasts game state to room connections
@@ -100,13 +100,13 @@ Each room runs an independent tick loop with its own game state, except a steppe
 
 | Item | Location |
 |------|----------|
-| `GameRoom` struct | [game_room.go:80-136](../../backend/pkg/server/game_room.go#L80-L136) |
-| `NewGameRoomWithTrainingConfig()` | [game_room.go:218-299](../../backend/pkg/server/game_room.go#L218-L299) |
-| `WithClock()` / `AsStepped()` / `WithSeed()` room options | [game_room.go:175-197](../../backend/pkg/server/game_room.go#L175-L197) |
-| `StartTickLoop()` | [game_room.go:510-539](../../backend/pkg/server/game_room.go#L510-L539) |
-| `Handle()` (event processing) | [game_room.go:381-412](../../backend/pkg/server/game_room.go#L381-L412) |
-| `Reset()` (training episode reset) | [game_room.go:687-749](../../backend/pkg/server/game_room.go#L687-L749) |
-| `TrainingOptions` struct | [game_room.go:58-69](../../backend/pkg/server/game_room.go#L58-L69) |
+| `GameRoom` struct | [game_room.go:81-147](../../backend/pkg/server/game_room.go#L81-L147) |
+| `NewGameRoomWithTrainingConfig()` | [game_room.go:229-310](../../backend/pkg/server/game_room.go#L229-L310) |
+| `WithClock()` / `AsStepped()` / `WithSeed()` room options | [game_room.go:186-208](../../backend/pkg/server/game_room.go#L186-L208) |
+| `StartTickLoop()` | [game_room.go:526-555](../../backend/pkg/server/game_room.go#L526-L555) |
+| `Handle()` (event processing) | [game_room.go:397-428](../../backend/pkg/server/game_room.go#L397-L428) |
+| `Reset()` (training episode reset) | [game_room.go:703-767](../../backend/pkg/server/game_room.go#L703-L767) |
+| `TrainingOptions` struct | [game_room.go:59-70](../../backend/pkg/server/game_room.go#L59-L70) |
 
 **Tick configuration:**
 - Default: 20ms (50 Hz)
@@ -277,12 +277,16 @@ Message handlers: [message_handlers.go](../../backend/pkg/server/message_handler
 **Server -> Client:**
 | Type | Purpose |
 |------|---------|
-| `GameState` | Object states + events + training info |
+| `GameState` | Object states + events + training info, numbered by `seq` |
 | `Spectators` | Spectator list update |
 | `RejoinGameResponse` | Reconnection confirmation |
 | `ErrorMessage` | Error notification |
 
-**Event processing flow:** [message_handlers.go:240-297](../../backend/pkg/server/message_handlers.go#L240-L297)
+**Order of updates:** each update is sent on goroutines of its own, so a slow client does not hold up the others, and two updates can arrive in the wrong order. Every `GameState` message carries `seq`, an integer that grows with each update of its room, from 1. It is taken in the same hold of the simulation lock as the states the message carries (`eventUpdate` and `fullUpdate`), so of two updates the one whose states were read later has the higher `seq`. A client may miss numbers, such as those of updates throttled for spectators. The game client drops what a message says about an object when it has applied a newer message about it (see [frontend.md](frontend.md#order-of-updates)). bot2 ignores `seq`.
+
+An update is written to a connection only while that connection is in the room. So after a `RejoinGameResponse` a client gets no update of the room it was in before, whose `seq` would be unrelated.
+
+**Event processing flow:** [message_handlers.go:240-332](../../backend/pkg/server/message_handlers.go#L240-L332)
 
 ## Bot Action API
 
@@ -416,9 +420,9 @@ Each tick:
 
 | Item | Location |
 |------|----------|
-| `TrainingOptions` struct | [game_room.go:58-69](../../backend/pkg/server/game_room.go#L58-L69) |
-| `IsTrainingComplete()` | [game_room.go:577-601](../../backend/pkg/server/game_room.go#L577-L601) |
-| Spectator throttling | [game_room.go:764-775](../../backend/pkg/server/game_room.go#L764-L775) |
+| `TrainingOptions` struct | [game_room.go:59-70](../../backend/pkg/server/game_room.go#L59-L70) |
+| `IsTrainingComplete()` | [game_room.go:593-617](../../backend/pkg/server/game_room.go#L593-L617) |
+| Spectator throttling | [game_room.go:782-793](../../backend/pkg/server/game_room.go#L782-L793) |
 
 **Options:**
 - `TickMultiplier` (1.0-20.0x) - Raises tick frequency (a 20ms tick becomes 20ms / multiplier). It does not change game speed: objects still move by velocity times sim-clock time elapsed, so in a wall-clock room a game runs at real-time speed whatever the multiplier; more ticks only sample it more often.
@@ -446,18 +450,18 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 
 | Item | Location |
 |------|----------|
-| `SpectatorThrottler` struct | [game_room.go:73-77](../../backend/pkg/server/game_room.go#L73-L77) |
-| `ShouldThrottleSpectatorUpdate()` | [game_room.go:764-775](../../backend/pkg/server/game_room.go#L764-L775) |
+| `SpectatorThrottler` struct | [game_room.go:74-78](../../backend/pkg/server/game_room.go#L74-L78) |
+| `ShouldThrottleSpectatorUpdate()` | [game_room.go:782-793](../../backend/pkg/server/game_room.go#L782-L793) |
 
 ## Concurrency Model
 
 | Scope | Lock | Location | Protects |
 |-------|------|----------|----------|
 | Server | `serverLock` | [server.go:70](../../backend/pkg/server/server.go#L70) | Connection maps, activity tracking |
-| Room | `simLock` | [game_room.go:86](../../backend/pkg/server/game_room.go#L86) | The room's simulation: one event, reset, join, leave or state read at a time |
-| Room | `LockObject` | [game_room.go:86](../../backend/pkg/server/game_room.go#L86) | Player list, stats, kill count, episode and training start time |
+| Room | `simLock` | [game_room.go:93](../../backend/pkg/server/game_room.go#L93) | The room's simulation: one event, reset, join, leave or state read at a time |
+| Room | `LockObject` | [game_room.go:97](../../backend/pkg/server/game_room.go#L97) | Player list, stats, kill count, episode and training start time |
 | Stepped room | `stepLock` | [game_room.go](../../backend/pkg/server/game_room.go) | One step at a time per stepped room |
-| Room spawn random | `lockedRand.mu` | [game_room.go:141](../../backend/pkg/server/game_room.go#L141) | Per-room random source (`*rand.Rand` is not concurrency-safe) |
+| Room spawn random | `lockedRand.mu` | [game_room.go:152](../../backend/pkg/server/game_room.go#L152) | Per-room random source (`*rand.Rand` is not concurrency-safe) |
 | Connection | `WriteMutex` | [server.go:51](../../backend/pkg/server/server.go#L51) | Concurrent WebSocket writes |
 | GameObject | `Mutex` | [base_game_object.go:69](../../backend/pkg/server/game_objects/base_game_object.go#L69) | State read/write |
 | Player | `eventMutex` | [player_game_object.go](../../backend/pkg/server/game_objects/player_game_object.go) | One event at a time per player: held keys, dash, respawn deadline, and the state as a whole |
@@ -467,7 +471,7 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 **Simulation lock:** a lock per room (`simLock`). Its holder is the only one that advances or changes the room's simulation. The ticks and inputs of a wall-clock room arrive on separate goroutines, and these hold the lock from start to end:
 - Handling an event with everything it raises and counts (`applyEvent` in [message_handlers.go](../../backend/pkg/server/message_handlers.go)), so two ticks never work on the same arrow.
 - A reset (`reset`), a join (`AddPlayer`) and a leave (`RemovePlayer`). An event is applied before a reset or after it, never across it, so no arrow from before a reset survives it.
-- Reading the states that go into an update: `eventUpdate` applies an event and reads the states it changed in one hold, `fullUpdate` reads all of them. `/state` and `/api/training/step` read theirs under it too.
+- Reading the states that go into an update and taking its `seq`: `eventUpdate` applies an event and reads the states it changed in one hold, `fullUpdate` reads all of them. `/state` and `/api/training/step` read theirs under it too.
 
 When ticks fall behind, the waiting ones run one after another. Each moves the room to the sim clock's time by then, so a late one does little.
 

@@ -31,6 +31,8 @@ export class GameStateManager {
 
         this.canvasSizeX = 0;
         this.canvasSizeY = 0;
+
+        this.startUpdateOrder();
     }
 
     setCanvasSize(canvasSizeX, canvasSizeY) {
@@ -45,6 +47,41 @@ export class GameStateManager {
         this.trainingInfo = null;
         this.animationManager.reset();
         sprites.reset();
+        this.startUpdateOrder();
+    }
+
+    // Forgets which updates were applied, so that the next one applies whatever its seq.
+    // Updates can arrive in another order than the server read their states in. Their
+    // seq tells which is newer: it grows with each update of a room.
+    startUpdateOrder() {
+        // seq of the newest full update applied. It says something about every object
+        this.fullUpdateSeq = 0;
+        // objectId -> seq of the newest update applied that named the object, where that
+        // is newer than the full one. Removed objects stay in it until the next full one
+        this.objectSeqs = new Map();
+        // seq of the update that trainingInfo came from
+        this.trainingInfoSeq = 0;
+    }
+
+    // Whether a newer update than seq has been applied to the object. Never for an
+    // update without a seq
+    isOutdated(objectId, seq) {
+        return seq < Math.max(this.fullUpdateSeq, this.objectSeqs.get(objectId) ?? 0);
+    }
+
+    // Records what an update that has been applied said something about
+    recordUpdateOrder({ seq, fullUpdate, objectStates }) {
+        if (seq == null) return;
+
+        for (const objectId of Object.keys(objectStates ?? {})) {
+            if (!this.isOutdated(objectId, seq)) this.objectSeqs.set(objectId, seq);
+        }
+        if (fullUpdate && seq > this.fullUpdateSeq) {
+            this.fullUpdateSeq = seq;
+            for (const [objectId, objectSeq] of this.objectSeqs) {
+                if (objectSeq <= seq) this.objectSeqs.delete(objectId);
+            }
+        }
     }
 
     setCurrentPlayerObjectId(id) {
@@ -54,12 +91,13 @@ export class GameStateManager {
         }
     }
 
+    // Applies an update, except to the objects a newer one has been applied to
     handleGameStateUpdate(payload) {
         if (payload.objectStates) {
             // Remove items not in the payload if this is a full update
             if (payload.fullUpdate) {
                 Object.keys(this.gameObjects).forEach(function (objectId) {
-                    if (!(objectId in payload.objectStates)) {
+                    if (!(objectId in payload.objectStates) && !this.isOutdated(objectId, payload.seq)) {
                         delete this.gameObjects[objectId];
                     }
                 }, this);
@@ -67,6 +105,8 @@ export class GameStateManager {
 
             // Process the payload
             Object.keys(payload.objectStates).forEach(function (objectId) {
+                if (this.isOutdated(objectId, payload.seq)) return;
+
                 // Create new objects
                 if (!(objectId in this.gameObjects)) {
                     // null values indicate an object was destroyed, so we can skip it here
@@ -122,11 +162,13 @@ export class GameStateManager {
         } else {
             // For full updates with no game objects, reset all objects
             if (payload.fullUpdate) {
-                delete this.gameObjects;
-                this.gameObjects = {};
+                Object.keys(this.gameObjects).forEach(objectId => {
+                    if (!this.isOutdated(objectId, payload.seq)) delete this.gameObjects[objectId];
+                });
             }
             this.animationManager.reset();
         }
+        this.recordUpdateOrder(payload);
 
         if (payload.events) {
             payload.events.forEach(event => { // An event that names an object the client does not hold is ignored; later events still apply
@@ -138,7 +180,7 @@ export class GameStateManager {
                     case "object_destroyed":
                         const destroyedId = event.data["objectID"];
                         this.animationManager.registerAnimation(this.gameObjects[destroyedId]?.onDestroyAnimation?.(event.data));
-                        delete this.gameObjects[destroyedId];
+                        if (!this.isOutdated(destroyedId, payload.seq)) delete this.gameObjects[destroyedId];
                         break;
                     case "player_died":
                         const deadPlayerId = event.data["objectID"];
@@ -156,8 +198,9 @@ export class GameStateManager {
         }
 
         // Store training info for overlay display
-        if (payload.trainingInfo) {
+        if (payload.trainingInfo && !(payload.seq < this.trainingInfoSeq)) {
             this.trainingInfo = payload.trainingInfo;
+            this.trainingInfoSeq = payload.seq ?? this.trainingInfoSeq;
         }
     }
 

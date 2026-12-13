@@ -256,6 +256,7 @@ func eventUpdate(room *GameRoom, event *game_objects.GameEvent) *types.GameUpdat
 	}
 
 	updates := &types.GameUpdate{
+		Seq:          room.nextUpdateSeq(),
 		FullUpdate:   false,
 		ObjectStates: make(map[string]map[string]interface{}),
 		Events:       make([]types.GameUpdateEvent, 0),
@@ -289,6 +290,7 @@ func fullUpdate(room *GameRoom) *types.GameUpdate {
 	defer room.simLock.Unlock()
 
 	return &types.GameUpdate{
+		Seq:          room.nextUpdateSeq(),
 		FullUpdate:   true,
 		ObjectStates: room.ObjectManager.GetAllStates(),
 		TrainingInfo: room.trainingInfo(),

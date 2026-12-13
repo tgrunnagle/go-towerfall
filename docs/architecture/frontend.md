@@ -128,21 +128,21 @@ Singleton `Game` class exposed as `window.gameInstance`. Manages WebSocket conne
 | `initGame()` | L92-155 | Binds canvas, sets up input handlers, starts render loop |
 | `connect()` | L223-272 | WebSocket connection with auto-reconnect (2s backoff) |
 | `handleMessage()` | L304-329 | Routes incoming messages by type |
-| `animate()` | L515-528 | requestAnimationFrame render loop |
+| `animate()` | L518-531 | requestAnimationFrame render loop |
 | `exitGame()` | L274-280 | Cleanup and disconnect |
-| `rejoinGame()` | L401-420 | Send RejoinGame message to server |
+| `rejoinGame()` | L404-423 | Send RejoinGame message to server |
 
-**Input handling** (lines 422-494):
-- `handleKeyDown/Up` (L423-441) - WASD keys -> `Key` WebSocket message
-- `handleCanvasMouseMove` (L453-455) - Stores the mouse position in the window (`mousePosition`)
-- `handleCanvasMouseDown/Up` (L457-472) - `Click` WebSocket message with position and button
-- `sendDirection` (L483-494) - Current player's aim -> `ClientState` WebSocket message, called each frame (see Aim below)
+**Input handling** (lines 425-497):
+- `handleKeyDown/Up` (L426-444) - WASD keys -> `Key` WebSocket message
+- `handleCanvasMouseMove` (L456-458) - Stores the mouse position in the window (`mousePosition`)
+- `handleCanvasMouseDown/Up` (L460-475) - `Click` WebSocket message with position and button
+- `sendDirection` (L486-497) - Current player's aim -> `ClientState` WebSocket message, called each frame (see Aim below)
 
 ### GameStateManager ([GameStateManager.js](../../frontend/public/GameStateManager.js))
 
 Manages game object instances, processes server updates, and renders to canvas.
 
-**Key properties** (lines 11-34):
+**Key properties** (lines 11-36):
 - `gameObjects` - Map of objectId -> GameObject instance
 - `spectators` - List of spectator names
 - `trainingInfo` - Training mode overlay data
@@ -155,22 +155,22 @@ Manages game object instances, processes server updates, and renders to canvas.
 
 | Method | Location | Purpose |
 |--------|----------|---------|
-| `handleGameStateUpdate()` | L57-162 | Processes full/partial state updates, creates/updates/destroys objects |
-| `render()` | L170-183 | Draws the cached backdrop and blocks, then objects and overlays |
-| `handleMouseMove()` | L243-245 | Stores the pointer position |
-| `updateAim()` | L249-256 | Points the current player at the pointer, each frame |
-| `getAimState()` | L260-269 | Current player's aim, the server's aim for it, and whether it is alive |
-| `drawSpectators()` | L185-199 | Renders spectator list (top-left) |
-| `drawTrainingInfo()` | L201-241 | Renders training mode overlay (top-right) |
-| `isReticleShown()` | L278-280 | Whether there is a pointer position and a current player to aim |
-| `drawReticle()` | L283-293 | Draws the reticle at the pointer, or a plain ring until `items.png` loads (`drawPlainReticle()`, L295-315) |
+| `handleGameStateUpdate()` | L95-205 | Processes full/partial state updates, creates/updates/destroys objects |
+| `render()` | L213-226 | Draws the cached backdrop and blocks, then objects and overlays |
+| `handleMouseMove()` | L286-288 | Stores the pointer position |
+| `updateAim()` | L292-299 | Points the current player at the pointer, each frame |
+| `getAimState()` | L303-312 | Current player's aim, the server's aim for it, and whether it is alive |
+| `drawSpectators()` | L228-242 | Renders spectator list (top-left) |
+| `drawTrainingInfo()` | L244-284 | Renders training mode overlay (top-right) |
+| `isReticleShown()` | L321-323 | Whether there is a pointer position and a current player to aim |
+| `drawReticle()` | L326-336 | Draws the reticle at the pointer, or a plain ring until `items.png` loads (`drawPlainReticle()`, L338-358) |
 
-**State update flow** (`handleGameStateUpdate`, L57-162):
-1. For `fullUpdate`: Remove objects not in payload (L60-66)
-2. Create new `GameObject` instances by `objectType` (L69-108)
-3. Update existing objects with `setServerState()` (L109-115)
-4. Process events: object_created, object_destroyed, player_died, collision (L131-156). One that names an object the client does not hold is ignored
-5. Store training info for overlay (L158-161)
+**State update flow** (`handleGameStateUpdate`, L95-205):
+1. For `fullUpdate`: Remove objects not in payload (L98-104)
+2. Create new `GameObject` instances by `objectType` (L107-148)
+3. Update existing objects with `setServerState()` (L149-155)
+4. Process events: object_created, object_destroyed, player_died, collision (L173-198). One that names an object the client does not hold is ignored
+5. Store training info for overlay (L200-204)
 
 ### Aim ([Aim.js](../../frontend/public/Aim.js))
 
@@ -380,21 +380,33 @@ Axios instance with 5s timeout. Base URL from `window.APP_CONFIG.BACKEND_API_URL
 
 | Type | Payload | Location |
 |------|---------|----------|
-| `RejoinGame` | `{roomId, playerId, playerToken}` | GameModule.js:415-419 |
-| `Key` | `{key: "W"/"A"/"S"/"D", isDown: bool}` | GameModule.js:426-429 |
-| `Click` | `{x, y, isDown, button}` (0=left, 2=right) | GameModule.js:463, 471 |
-| `ClientState` | `{dir}` (aim in radians), while the server's aim for the living player differs, at most every 50 ms (see Aim) | GameModule.js:493 |
+| `RejoinGame` | `{roomId, playerId, playerToken}` | GameModule.js:418-422 |
+| `Key` | `{key: "W"/"A"/"S"/"D", isDown: bool}` | GameModule.js:429-432 |
+| `Click` | `{x, y, isDown, button}` (0=left, 2=right) | GameModule.js:466, 474 |
+| `ClientState` | `{dir}` (aim in radians), while the server's aim for the living player differs, at most every 50 ms (see Aim) | GameModule.js:496 |
 | `ExitGame` | `{}` | GameModule.js:277 |
 
 **Server -> Client:**
 
 | Type | Handler | Purpose |
 |------|---------|---------|
-| `RejoinGameResponse` | L331-363 | Auth confirmation, room/player info |
-| `GameState` | L365-367 | Object states + events + training info |
-| `Spectators` | L369-371 | Spectator list update |
-| `ExitGameResponse` | L373-375 | Exit confirmation |
-| `Error` | L377-383 | Error message |
+| `RejoinGameResponse` | L331-366 | Auth confirmation, room/player info |
+| `GameState` | L368-370 | Object states + events + training info, numbered by `seq` (see Order of updates) |
+| `Spectators` | L372-374 | Spectator list update |
+| `ExitGameResponse` | L376-378 | Exit confirmation |
+| `Error` | L380-386 | Error message |
+
+### Order of updates
+
+The server sends updates in parallel, so two of them can arrive in the wrong order. Every `GameState` message carries `seq`, which grows with each update of the room in the order the server read the states. `GameStateManager` never goes back to an older state:
+
+- What a message says about an object is dropped if a message with a higher `seq` about that object has been applied (`isOutdated()`). The rest of the message still applies, and its events still play.
+- A full update says something about every object: one it leaves out is gone. So neither a removed object nor one missing from a newer full update comes back, and an older full update does not remove an object a newer message added.
+- `trainingInfo` follows the newest message that carried it.
+- A successful `RejoinGameResponse` and `reset()` start over (`startUpdateOrder()`), since another room counts from 1 again. The server sends no update of the room before after that response.
+- A message without `seq` always applies.
+
+`objectSeqs` holds the `seq` of the newest message about an object only until a newer full update covers it, so it does not grow.
 
 ### Session State via URL
 
@@ -410,7 +422,7 @@ Game session data passed as query parameters (survives page refresh):
 
 ### Render Loop
 
-60 FPS via `requestAnimationFrame` ([GameModule.js:515-528](../../frontend/public/GameModule.js#L515-L528)):
+60 FPS via `requestAnimationFrame` ([GameModule.js:518-531](../../frontend/public/GameModule.js#L518-L531)):
 
 ```javascript
 animate(timestamp) {
@@ -428,14 +440,14 @@ animate(timestamp) {
 }
 ```
 
-### Render Order ([GameStateManager.js:170-183](../../frontend/public/GameStateManager.js#L170-L183))
+### Render Order ([GameStateManager.js:213-226](../../frontend/public/GameStateManager.js#L213-L226))
 
-1. Copy the cached backdrop and block layer (L172-173), which covers the whole canvas
-2. Render all other game objects (L175-177)
-3. Render animations (L178)
-4. Draw spectator list - top-left (L180)
-5. Draw training info overlay - top-right (L181)
-6. Draw the reticle at the pointer (L182), over everything else
+1. Copy the cached backdrop and block layer (L215-216), which covers the whole canvas
+2. Render all other game objects (L218-220)
+3. Render animations (L221)
+4. Draw spectator list - top-left (L223)
+5. Draw training info overlay - top-right (L224)
+6. Draw the reticle at the pointer (L225), over everything else
 
 ## Build Configuration
 
@@ -477,8 +489,8 @@ window.APP_CONFIG = {
 | Game singleton | GameModule.js | 19-84 | Constructor, properties |
 | WebSocket connect | GameModule.js | 223-272 | Connection with auto-reconnect |
 | Message routing | GameModule.js | 304-329 | handleMessage switch |
-| State updates | GameStateManager.js | 57-162 | handleGameStateUpdate |
-| Canvas rendering | GameStateManager.js | 170-183 | render method |
+| State updates | GameStateManager.js | 95-205 | handleGameStateUpdate |
+| Canvas rendering | GameStateManager.js | 213-226 | render method |
 | Sprite frames and drawing | Sprites.js | 16-117 | FRAMES, sprites |
 | Player pose rule | PlayerPose.js | 14-30 | nextPose |
 | Backdrop and blocks | BlockLayer.js | 43-84 | BlockLayer |
@@ -494,7 +506,7 @@ window.APP_CONFIG = {
 
 | To add... | Modify |
 |-----------|--------|
-| New game object type | Create class in `public/game_objects/`, add case in GameStateManager.js:75-107 |
+| New game object type | Create class in `public/game_objects/`, add case in GameStateManager.js:115-147 |
 | New WebSocket message | Add case in GameModule.js:handleMessage (L307-325), add handler method |
 | New REST endpoint | Add function to src/Api.js |
 | New page/route | Add component to src/pages/, add Route in App.js:11-14 |

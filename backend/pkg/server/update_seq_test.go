@@ -1,0 +1,94 @@
+package server
+
+import (
+	"cmp"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"go-ws-server/pkg/server/constants"
+	"go-ws-server/pkg/server/types"
+)
+
+// countingClock moves forward a microsecond each time it is read, so every tick gives a
+// player another last update time.
+type countingClock struct {
+	reads atomic.Int64
+}
+
+func (c *countingClock) Now() time.Time {
+	return time.Unix(0, 0).Add(time.Duration(c.reads.Add(1)) * time.Microsecond)
+}
+
+// Ticks and full updates overlap. Each update of the room carries the time the player
+// last moved, which only grows, so ordering them by seq must order those times too.
+func TestGameUpdate_SeqFollowsStates(t *testing.T) {
+	t.Parallel()
+	const ticks, fulls = 300, 100
+	s := NewServer()
+	room, player, err := NewGameWithPlayerAndTrainingConfig("room", "player", "meta/default.json", nil, nil, WithClock(&countingClock{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.roomManager.AddGameRoom(room) // no tick loop: the test sends every event
+	httpServer := httptest.NewServer(http.HandlerFunc(s.HandleWebSocket))
+	t.Cleanup(httpServer.Close)
+	client := connectPlayer(t, httpServer.URL, room, player)
+
+	go runConcurrently(ticks+fulls, func(i int) {
+		if i%4 == 0 {
+			s.gameStateUpdateQueue <- GameUpdateQueueItem{RoomID: room.ID, Update: &types.GameUpdate{FullUpdate: true}}
+		} else {
+			s.processEvent(room, roomTick(room))
+		}
+	})
+
+	type received struct {
+		seq     int64
+		full    bool
+		movedAt time.Time
+	}
+	var updates []received
+	count := map[bool]int{} // by whether the update is full
+	if err := client.ws.SetReadDeadline(time.Now().Add(30 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	for count[false] < ticks || count[true] < fulls {
+		var msg types.Message
+		if err := client.ws.ReadJSON(&msg); err != nil {
+			t.Fatalf("%d of %d tick and %d of %d full updates received: %v", count[false], ticks, count[true], fulls, err)
+		}
+		if msg.Type != "GameState" {
+			continue
+		}
+		var update types.GameUpdate
+		if err := json.Unmarshal(msg.Payload, &update); err != nil {
+			t.Fatal(err)
+		}
+		movedAt, err := time.Parse(time.RFC3339Nano, update.ObjectStates[player.ID][constants.StateLastLocUpdateTime].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		updates = append(updates, received{seq: update.Seq, full: update.FullUpdate, movedAt: movedAt})
+		count[update.FullUpdate]++
+	}
+
+	slices.SortFunc(updates, func(a, b received) int { return cmp.Compare(a.seq, b.seq) })
+	if updates[0].seq < 1 {
+		t.Errorf("first seq = %d, want at least 1", updates[0].seq)
+	}
+	for i := 1; i < len(updates); i++ {
+		older, newer := updates[i-1], updates[i]
+		if older.seq == newer.seq {
+			t.Errorf("two updates with seq %d", newer.seq)
+		}
+		if newer.movedAt.Before(older.movedAt) {
+			t.Errorf("update %d (full: %v) has states from %v, older than those of update %d (full: %v) from %v",
+				newer.seq, newer.full, newer.movedAt, older.seq, older.full, older.movedAt)
+		}
+	}
+}
