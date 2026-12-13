@@ -7,7 +7,7 @@ relative to it, and an occupancy patch of the map centred on it.
 The builder never reads a clock. The caller supplies the current time in
 milliseconds, on the same time base as the `shts` (shooting start time) the
 server reports, so training on a simulated clock and live play on the wall
-clock compute the same charge.
+clock compute the same charge, over-charge and shot cooldown.
 
 Layout, in order (sizes derive from `EgocentricObservationConfig`):
 
@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 from numpy.typing import NDArray
 
-from bot.controls import Controls, Move
+from bot.controls import Controls, Move, Shoot
 from bot.models import ArrowState, GameState, PlayerState
 from bot.observation.map_encoder import MapEncoder, MapEncodingConfig
 from bot.observation.normalizer import NORMALIZATION_CONSTANTS, NormalizationConstants
@@ -45,6 +45,8 @@ OWN_FEATURES: tuple[str, ...] = (
     "dead",
     "shooting",
     "charge",
+    "overcharge",
+    "cooldown",
     "jump_count",
     "arrow_count",
     "prev_move",
@@ -56,7 +58,10 @@ OWN_FEATURES: tuple[str, ...] = (
 )
 """Own state. x and y map the room to [-1, 1]; velocities are scaled by the
 maximum player velocity; charge, jump and arrow counts are fractions in
-[0, 1]; prev_move is -1 (left), 0 (none) or 1 (right)."""
+[0, 1]; overcharge is the hold past full charge over the time that breaks the
+shot, and cooldown the time left until a new shot over the cooldown a break
+starts, both in [0, 1]; prev_move is -1 (left), 0 (none) or 1 (right);
+prev_shoot is -1 (cancel), 0 (release) or 1 (hold)."""
 
 PLAYER_FEATURES: tuple[str, ...] = (
     "present",
@@ -172,7 +177,7 @@ class EgocentricObservationBuilder:
 
         Args:
             config: Observation configuration
-            constants: Normalization constants (velocities, counts, charge time)
+            constants: Normalization constants (velocities, counts, charge and cooldown times)
         """
         self.config = config or DEFAULT_EGOCENTRIC_CONFIG
         self.constants = constants or NORMALIZATION_CONSTANTS
@@ -259,12 +264,22 @@ class EgocentricObservationBuilder:
         height: float,
     ) -> list[float]:
         c = self.constants
-        charge = 0.0
+        charge = overcharge = cooldown = 0.0
         if player.shooting and player.shooting_start_time is not None:
-            charge = _fraction(
-                now_ms - player.shooting_start_time, c.MAX_ARROW_POWER_TIME * 1000.0
+            held_ms = now_ms - player.shooting_start_time
+            full_charge_ms = c.MAX_ARROW_POWER_TIME * 1000.0
+            charge = _fraction(held_ms, full_charge_ms)
+            overcharge = _fraction(
+                held_ms - full_charge_ms, c.ARROW_OVERCHARGE_BREAK_SEC * 1000.0
+            )
+        if player.shot_cooldown_until is not None:
+            cooldown = _fraction(
+                player.shot_cooldown_until - now_ms, c.ARROW_BREAK_COOLDOWN_SEC * 1000.0
             )
         prev_move = {Move.NONE: 0.0, Move.LEFT: -1.0, Move.RIGHT: 1.0}[previous.move]
+        prev_shoot = {Shoot.RELEASE: 0.0, Shoot.HOLD: 1.0, Shoot.CANCEL: -1.0}[
+            previous.shoot
+        ]
         prev_aim = previous.aim_radians
         features = {
             "x": _clip(player.x / width * 2.0 - 1.0),
@@ -276,12 +291,14 @@ class EgocentricObservationBuilder:
             "dead": float(player.dead),
             "shooting": float(player.shooting),
             "charge": charge,
+            "overcharge": overcharge,
+            "cooldown": cooldown,
             "jump_count": _fraction(player.jump_count, c.MAX_JUMPS),
             "arrow_count": _fraction(player.arrow_count, c.MAX_ARROWS),
             "prev_move": prev_move,
             "prev_jump": float(previous.jump),
             "prev_dive": float(previous.dive),
-            "prev_shoot": float(previous.shoot),
+            "prev_shoot": prev_shoot,
             "prev_aim_sin": math.sin(prev_aim),
             "prev_aim_cos": math.cos(prev_aim),
         }

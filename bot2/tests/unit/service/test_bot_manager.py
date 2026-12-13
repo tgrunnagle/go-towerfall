@@ -20,13 +20,9 @@ Tests cover:
 import asyncio
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import gymnasium as gym
-import numpy as np
 import pytest
-from gymnasium import spaces
 from stable_baselines3 import PPO
 
 from bot.bots import (
@@ -54,6 +50,7 @@ from bot.training.registry import (
     NetworkArchitecture,
     TrainingMetrics,
 )
+from tests.unit.fixed_spaces_env import FixedSpacesEnv
 from tests.unit.native_registry_entry import add_native_entry
 
 CONTROLS_OBSERVATION_SIZE = EgocentricObservationConfig().total_size
@@ -1111,29 +1108,6 @@ class TestPydanticModels:
         assert data["is_connected"] is True
 
 
-class _SpacesEnv(gym.Env[np.ndarray, np.ndarray]):
-    """An env with given spaces, used only to build a PPO."""
-
-    def __init__(self, observation_size: int, action_dims: list[int]) -> None:
-        super().__init__()
-        self.observation_space = spaces.Box(
-            low=-1.0, high=1.0, shape=(observation_size,), dtype=np.float32
-        )
-        self.action_space = spaces.MultiDiscrete(action_dims)
-        self._size = observation_size
-
-    def reset(
-        self, *, seed: int | None = None, options: dict[str, Any] | None = None
-    ) -> tuple[np.ndarray, dict[str, Any]]:
-        super().reset(seed=seed)
-        return np.zeros(self._size, dtype=np.float32), {}
-
-    def step(
-        self, action: np.ndarray
-    ) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
-        return np.zeros(self._size, dtype=np.float32), 0.0, True, False, {}
-
-
 _METRICS = TrainingMetrics(
     total_episodes=1,
     total_timesteps=1,
@@ -1153,7 +1127,7 @@ def _register_sb3(
     action_dims: list[int],
 ) -> str:
     model = PPO(
-        "MlpPolicy", _SpacesEnv(observation_size, action_dims), seed=0, device="cpu"
+        "MlpPolicy", FixedSpacesEnv(observation_size, action_dims), seed=0, device="cpu"
     )
     return registry.register_sb3_model(
         model=model,

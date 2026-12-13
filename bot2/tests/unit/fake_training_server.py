@@ -70,6 +70,7 @@ def player_state(
     dead: bool = False,
     shooting: bool = False,
     shooting_start_time: float | None = None,
+    shot_cooldown_until: float | None = None,
     jump_count: int = 0,
     arrow_count: int = 4,
 ) -> dict[str, Any]:
@@ -92,6 +93,8 @@ def player_state(
     }
     if shooting_start_time is not None:
         state["shts"] = shooting_start_time
+    if shot_cooldown_until is not None:
+        state["shcd"] = shot_cooldown_until
     return state
 
 

@@ -99,7 +99,9 @@ class NeuralNetBot(BaseBot):
             config=self.config.observation_config
         )
         self._clock_ms = clock_ms
+        # What the control mapping starts from, and what the model chose.
         self._previous_controls = Controls()
+        self._chosen_controls = Controls()
 
     async def decide_actions(self) -> list[BotAction]:
         """Choose controls with the model and map them to game events.
@@ -114,7 +116,7 @@ class NeuralNetBot(BaseBot):
             return []
 
         observation = self.observation_builder.build(
-            state, self.player_id, self._clock_ms(), self._previous_controls
+            state, self.player_id, self._clock_ms(), self._chosen_controls
         )
         action, _ = self.model.predict(
             observation, deterministic=self.config.deterministic
@@ -128,11 +130,13 @@ class NeuralNetBot(BaseBot):
             state.canvas_size_y,
         )
         self._previous_controls = controls_in_effect(wanted, own_player)
+        self._chosen_controls = wanted
         return events
 
     def reset(self) -> None:
         """Forget the previous controls, for a new game or episode."""
         self._previous_controls = Controls()
+        self._chosen_controls = Controls()
 
 
 async def send_bot_action(client: GameClient, action: BotAction) -> None:
@@ -142,8 +146,10 @@ async def send_bot_action(client: GameClient, action: BotAction) -> None:
         await client.send_direction(direction_action[1])
     elif len(action) == 4:
         mouse_action: MouseAction = action  # type: ignore[assignment]
-        _, pressed, x, y = mouse_action
-        await client.send_mouse_input("left", pressed, x, y)
+        button, pressed, x, y = mouse_action
+        await client.send_mouse_input(
+            "right" if button == "mouse_right" else "left", pressed, x, y
+        )
     else:
         keyboard_action: KeyboardAction = action  # type: ignore[assignment]
         key, pressed = keyboard_action

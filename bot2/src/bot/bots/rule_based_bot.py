@@ -273,6 +273,12 @@ class RuleBasedBot(BaseBot):
         if not own.shooting:
             if target is None or own.arrow_count <= 0:
                 return []
+            # The server drops a press during a shot cooldown.
+            if (
+                own.shot_cooldown_until is not None
+                and now_sec + TIME_TOLERANCE_SEC < own.shot_cooldown_until / 1000.0
+            ):
+                return []
             # The server drops a press outside the room.
             press_x = max(0.0, min(float(state.canvas_size_x), own.x))
             press_y = max(0.0, min(float(state.canvas_size_y), own.y))

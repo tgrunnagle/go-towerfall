@@ -21,12 +21,14 @@ from bot.controls import (
     RADIANS_PER_AIM_BUCKET,
     Controls,
     Move,
+    Shoot,
     controls_in_effect,
     map_controls,
 )
 from bot.gym.stepped_env import SteppedVecEnv
 from bot.gym.termination import TerminationConfig
-from bot.models import GAME_CONSTANTS, GameState, PlayerState
+from bot.models import GAME_CONSTANTS, ArrowState, GameState, PlayerState
+from bot.observation.egocentric import OWN_FEATURES
 from tests.conftest import requires_server, unique_room_name
 
 THROUGHPUT_ENVS = 8
@@ -34,6 +36,8 @@ THROUGHPUT_STEPS = 5_000
 THROUGHPUT_FLOOR = 1_000
 """Env-steps per second the environment must sustain (AC1.4)."""
 
+HOLD_SHOOT = np.array([Controls(shoot=Shoot.HOLD).to_action()], dtype=np.int64)
+CANCEL_SHOOT = np.array([Controls(shoot=Shoot.CANCEL).to_action()], dtype=np.int64)
 HOLD_RIGHT = np.array([Controls(move=Move.RIGHT).to_action()], dtype=np.int64)
 
 
@@ -69,7 +73,7 @@ class AimedShooter:
             shoot = (
                 self._started and self._step % (self.hold_steps + 1) != self.hold_steps
             )
-            wanted = Controls(shoot=shoot, aim=aim)
+            wanted = Controls(shoot=Shoot.HOLD if shoot else Shoot.RELEASE, aim=aim)
             previous = self._previous.get(i, Controls())
             batch.append(
                 map_controls(
@@ -147,6 +151,15 @@ def _wall_stop_recoveries(server_url: str, seed: int) -> list[list[float]]:
 
 def _agent(env: SteppedVecEnv, index: int = 0) -> PlayerState:
     return env.game_state(index).players[env.agent_id(index)]
+
+
+def _own_arrows(env: SteppedVecEnv) -> list[ArrowState]:
+    """The first env's arrows that the agent shot."""
+    return [
+        arrow
+        for arrow in env.game_state(0).arrows.values()
+        if arrow.owner_id == env.agent_id(0) and not arrow.destroyed
+    ]
 
 
 def _agent_deaths(env: SteppedVecEnv, index: int = 0) -> int:
@@ -284,19 +297,72 @@ class TestSteppedEnvBehaviour:
         env = SteppedVecEnv(num_envs=1, http_url=server_url, seed=seed)
         try:
             env.reset()
-            hold = np.array([Controls(shoot=True, aim=0).to_action()], dtype=np.int64)
             release = np.array([Controls(aim=0).to_action()], dtype=np.int64)
             for _ in range(10):
-                env.step(hold)
+                env.step(HOLD_SHOOT)
             assert _agent(env).shooting
             env.step(release)
-            state = env.game_state(0)
-            own_arrows = [
-                arrow
-                for arrow in state.arrows.values()
-                if arrow.owner_id == env.agent_id(0) and not arrow.destroyed
-            ]
+            own_arrows = _own_arrows(env)
             assert any(arrow.dx > 0 for arrow in own_arrows), own_arrows
+        finally:
+            env.close()
+
+    @requires_server
+    def test_cancel_stops_charge_at_no_cost(self, server_url: str) -> None:
+        """AC3.3: 10 steps of hold, then cancel: no shot, no arrow, none lost."""
+        env = SteppedVecEnv(num_envs=1, http_url=server_url, seed=0)
+        try:
+            env.reset()
+            arrow_count = _agent(env).arrow_count
+            for _ in range(10):
+                env.step(HOLD_SHOOT)
+            assert _agent(env).shooting
+            env.step(CANCEL_SHOOT)
+            assert not _agent(env).shooting
+            assert _agent(env).arrow_count == arrow_count
+            assert _own_arrows(env) == []
+            # A cancel starts no cooldown: the next hold charges again.
+            env.step(HOLD_SHOOT)
+            assert _agent(env).shooting
+        finally:
+            env.close()
+
+    @requires_server
+    def test_held_shot_breaks_and_cools_down(self, server_url: str) -> None:
+        """AC3.4: a shot held 45 steps breaks, and presses drop until cooldown is 0."""
+
+        def cooldown(obs: Any) -> float:
+            return float(np.asarray(obs)[0][OWN_FEATURES.index("cooldown")])
+
+        env = SteppedVecEnv(num_envs=1, http_url=server_url, seed=0, ticks_per_step=4)
+        try:
+            obs = env.reset()
+            arrow_count = _agent(env).arrow_count
+            assert cooldown(obs) == 0.0
+            held: list[tuple[bool, float]] = []
+            for _ in range(45):
+                obs, _, _, _ = env.step(HOLD_SHOOT)
+                held.append((_agent(env).shooting, cooldown(obs)))
+            charging = [shooting for shooting, _ in held]
+            broke_at = charging.index(False)
+            # The press lands at the start of step 0. Step 37 covers 2,960 to
+            # 3,040 ms of hold, so the break at 3,000 ms shows there.
+            assert broke_at == 37
+            assert not any(charging[broke_at:]), charging
+            assert all(left == 0.0 for _, left in held[:broke_at])
+            assert all(left > 0.0 for _, left in held[broke_at:]), held
+            assert _agent(env).arrow_count == arrow_count
+            assert _own_arrows(env) == []
+
+            # Shoot stays held: each press is dropped while the cooldown runs.
+            steps = 0
+            while cooldown(obs) > 0.0:
+                obs, _, _, _ = env.step(HOLD_SHOOT)
+                assert not _agent(env).shooting
+                steps += 1
+                assert steps < 20, "the cooldown never ended"
+            env.step(HOLD_SHOOT)
+            assert _agent(env).shooting
         finally:
             env.close()
 

@@ -15,7 +15,6 @@ from pydantic import BaseModel, Field, model_validator
 
 from bot.bots.neural_net_bot import NeuralNetBotConfig, NeuralNetBotRunner
 from bot.bots.rule_based_bot import LIVE_RULE_BASED_CONFIG, RuleBasedBotRunner
-from bot.controls import CONTROL_DIMS
 from bot.observation.egocentric import EgocentricObservationConfig
 from bot.service.websocket_bot import WebSocketBotClient, WebSocketBotClientConfig
 from bot.training.registry import (
@@ -414,31 +413,20 @@ class BotManager:
         else:
             raise ValueError("Neural network bot requires model_id or generation")
 
-        self._check_controls_model(metadata)
+        self._check_controls_format(metadata)
         return self._registry.get_sb3_model(model_id, device=self._device)
 
-    def _check_controls_model(self, metadata: ModelMetadata) -> None:
-        """Refuse a model that cannot play through the controls.
+    def _check_controls_format(self, metadata: ModelMetadata) -> None:
+        """Refuse a model stored in a format that predates the controls.
 
         Raises:
-            ValueError: If the model is not an SB3 model, or its observation
-                size or action dims differ from the builder's and mapping's
+            ValueError: If the model is not an SB3 model
         """
         if metadata.format != ModelFormat.SB3:
             raise ValueError(
                 f"Model '{metadata.model_id}' has format '{metadata.format}', "
                 "which predates the controls format; neural network bots need "
                 f"a '{ModelFormat.SB3}' model trained on controls"
-            )
-        expected_size = self._observation_config.total_size
-        expected_dims = list(CONTROL_DIMS)
-        actual_size = metadata.architecture.observation_size
-        actual_dims = metadata.architecture.action_dims
-        if actual_size != expected_size or actual_dims != expected_dims:
-            raise ValueError(
-                f"Model '{metadata.model_id}' does not match the controls format: "
-                f"observation size {actual_size} (expected {expected_size}), "
-                f"action dims {actual_dims} (expected {expected_dims})"
             )
 
     async def _connect_bot(

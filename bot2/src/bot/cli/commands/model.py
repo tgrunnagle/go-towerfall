@@ -27,7 +27,11 @@ from bot.gym.termination import TerminationConfig
 from bot.models import DEFAULT_TICKS_PER_STEP
 from bot.training.orchestrator import is_sb3_checkpoint
 from bot.training.policy_rollout import run_policy_episodes
-from bot.training.registry import ModelNotFoundError, ModelRegistry
+from bot.training.registry import (
+    ModelNotFoundError,
+    ModelRegistry,
+    check_checkpoint_spaces,
+)
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -297,6 +301,7 @@ def evaluate_model(
                     "be evaluated"
                 )
                 raise typer.Exit(1)
+            check_checkpoint_spaces(checkpoint)
             model = PPO.load(checkpoint, device="cpu")
         elif checkpoint.suffix == ".zip" or "/" in model_id or "\\" in model_id:
             # Model IDs hold neither, so this was meant as a path.

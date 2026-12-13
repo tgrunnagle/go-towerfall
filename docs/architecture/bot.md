@@ -35,26 +35,27 @@ bot2/src/bot/
 
 ### Actions (`controls.py`)
 
-**Controls** are what a player is holding this step: move (none, left, right), jump (up, down), dive (up, down), shoot (released, held), and an aim bucket (0 to 15, each 22.5 degrees, bucket 0 pointing along +x and bucket 4 along +y). A policy chooses controls; its action space is `MultiDiscrete(CONTROL_DIMS)` = `MultiDiscrete([3, 2, 2, 2, 16])`, in that order.
+**Controls** are what a player is holding this step: move (none, left, right), jump (up, down), dive (up, down), shoot (release, hold, cancel), and an aim bucket (0 to 15, each 22.5 degrees, bucket 0 pointing along +x and bucket 4 along +y). A policy chooses controls; its action space is `MultiDiscrete(CONTROL_DIMS)` = `MultiDiscrete([3, 2, 2, 3, 16])`, in that order. The shoot control is the `Shoot` enum: `RELEASE` 0, `HOLD` 1, `CANCEL` 2.
 
-The **control mapping** is the function from the previous controls, the wanted controls and the player's observed state to the key, click and direction events that make the game match what is wanted. It is pure (no I/O), and training and the live `NeuralNetBot` both use it. The server keeps no held-key state (a wall, a death or a respawn zeroes velocity, and input for a dead player, a click outside the room, or a shot with no arrows is dropped), so the mapping reconciles against the observed player:
+The **control mapping** is the function from the previous controls, the wanted controls and the player's observed state to the key, click and direction events that make the game match what is wanted. It is pure (no I/O), and training and the live `NeuralNetBot` both use it. The server keeps no held-key state (a wall, a death or a respawn zeroes velocity, and input for a dead player, a click outside the room, a shot with no arrows, or a press during a shot cooldown is dropped), so the mapping reconciles against the observed player:
 
 - Move: key-down for the held direction every step while held; key-up on release or flip.
 - Jump and dive: key-down when the control goes from up to down, key-up when it goes back.
-- Shoot: click-down when shoot is wanted and the player is not shooting; click-up when it is not wanted and the player is shooting. A dropped click is retried next step.
+- Shoot: on hold, a left click-down when the player is not shooting; on release, a left click-up when it is. A dropped click is retried next step.
+- Cancel: one right-click at the player's position while it is shooting, which ends the charge with no arrow, no arrow lost and no cooldown; nothing while it is not shooting.
 - Aim: a `("direction", radians)` event when the bucket changes, or when the observed direction differs from the bucket's angle (the server resets it on spawn and respawn).
 - Click target: the player's position plus up to 100 px along the aim, shortened to stay inside the room. With no such point a click-down is skipped and tried again next step; a click-up, which the server accepts anywhere, goes to the unshortened point so the arrow still flies along the aim.
 - Nothing is sent for a dead player.
-- Previous controls: after each step the caller keeps `controls_in_effect(wanted, player)` as the next step's previous controls. It is `wanted`, except that jump and dive count as released while the player is dead, so a jump or dive held through death is pressed again on respawn.
+- Previous controls: after each step the caller keeps `controls_in_effect(wanted, player)` as the next step's previous controls. It is `wanted`, except that jump and dive count as released while the player is dead, so a jump or dive held through death is pressed again on respawn, and a cancel is recorded as released, since nothing is held after it. A hold after a cancel presses again because the player is observed not shooting. The observation is built with `wanted` itself, so the policy sees that it cancelled.
 
 | Reference | Description |
 |-----------|-------------|
-| [controls.py:53-58](../../bot2/src/bot/controls.py#L53-L58) | `Move` - Horizontal movement control |
-| [controls.py:67](../../bot2/src/bot/controls.py#L67) | `CONTROL_DIMS = (3, 2, 2, 2, 16)` |
-| [controls.py:90-151](../../bot2/src/bot/controls.py#L90-L151) | `Controls` - Held controls, `from_action()` / `to_action()` |
-| [controls.py:167-198](../../bot2/src/bot/controls.py#L167-L198) | `click_target()` - Click point along the aim, inside the room |
-| [controls.py:210-220](../../bot2/src/bot/controls.py#L210-L220) | `controls_in_effect()` - Previous controls for the next step |
-| [controls.py:236-290](../../bot2/src/bot/controls.py#L236-L290) | `map_controls()` - The control mapping |
+| [controls.py:57-70](../../bot2/src/bot/controls.py#L57-L70) | `Move`, `Shoot` - Horizontal movement and shoot controls |
+| [controls.py:79](../../bot2/src/bot/controls.py#L79) | `CONTROL_DIMS = (3, 2, 2, 3, 16)` |
+| [controls.py:102-163](../../bot2/src/bot/controls.py#L102-L163) | `Controls` - Held controls, `from_action()` / `to_action()` |
+| [controls.py:179-210](../../bot2/src/bot/controls.py#L179-L210) | `click_target()` - Click point along the aim, inside the room |
+| [controls.py:222-236](../../bot2/src/bot/controls.py#L222-L236) | `controls_in_effect()` - Previous controls for the next step |
+| [controls.py:252-310](../../bot2/src/bot/controls.py#L252-L310) | `map_controls()` - The control mapping |
 
 ---
 
@@ -72,10 +73,10 @@ Pydantic v2 models for type-safe game state serialization. All models use `model
 
 | Reference | Description |
 |-----------|-------------|
-| [constants.py:12-68](../../bot2/src/bot/models/constants.py#L12-L68) | `GameConstants` - Physics and game parameters |
-| [constants.py:72](../../bot2/src/bot/models/constants.py#L72) | `GAME_CONSTANTS` - Module-level instance |
-| [constants.py:76-82](../../bot2/src/bot/models/constants.py#L76-L82) | `ObjectTypes` - Type constants |
-| [constants.py:86-110](../../bot2/src/bot/models/constants.py#L86-L110) | `StateKeys` - Short names from server |
+| [constants.py:12-70](../../bot2/src/bot/models/constants.py#L12-L70) | `GameConstants` - Physics and game parameters |
+| [constants.py:74](../../bot2/src/bot/models/constants.py#L74) | `GAME_CONSTANTS` - Module-level instance |
+| [constants.py:78-84](../../bot2/src/bot/models/constants.py#L78-L84) | `ObjectTypes` - Type constants |
+| [constants.py:88-113](../../bot2/src/bot/models/constants.py#L88-L113) | `StateKeys` - Short names from server |
 | [constants.py](../../bot2/src/bot/models/constants.py) | `TICK_MS`, `DEFAULT_TICKS_PER_STEP` - Length of a training step, shared by training and live bots |
 
 **Key constants:** Tick rate 50 Hz, gravity 20 m/s², player speed 15 m/s, max 4 arrows, room 800×800 px
@@ -84,9 +85,9 @@ Pydantic v2 models for type-safe game state serialization. All models use `model
 
 | Reference | Description |
 |-----------|-------------|
-| [game_objects.py:17-37](../../bot2/src/bot/models/game_objects.py#L17-L37) | `PlayerState` - Player character state |
-| [game_objects.py:40-57](../../bot2/src/bot/models/game_objects.py#L40-L57) | `ArrowState` - Arrow projectile state |
-| [game_objects.py:60-94](../../bot2/src/bot/models/game_objects.py#L60-L94) | `BlockState` - Static platform with bounds |
+| [game_objects.py:17-38](../../bot2/src/bot/models/game_objects.py#L17-L38) | `PlayerState` - Player character state |
+| [game_objects.py:41-58](../../bot2/src/bot/models/game_objects.py#L41-L58) | `ArrowState` - Arrow projectile state |
+| [game_objects.py:61-95](../../bot2/src/bot/models/game_objects.py#L61-L95) | `BlockState` - Static platform with bounds |
 
 #### Game State (`models/game_state.py`)
 
@@ -130,14 +131,14 @@ One environment, built on the server's stepped rooms. The server must run with `
 
 | Reference | Description |
 |-----------|-------------|
-| [stepped_env.py:285](../../bot2/src/bot/gym/stepped_env.py#L285) | `SteppedVecEnv` - SB3 `VecEnv` over stepped rooms |
-| [stepped_env.py:413](../../bot2/src/bot/gym/stepped_env.py#L413) | `reset()` - Create rooms on first use, then one reset step |
-| [stepped_env.py:433](../../bot2/src/bot/gym/stepped_env.py#L433) | `step_wait()` - One step request, then one reset request for ended envs |
+| [stepped_env.py:287](../../bot2/src/bot/gym/stepped_env.py#L287) | `SteppedVecEnv` - SB3 `VecEnv` over stepped rooms |
+| [stepped_env.py:415](../../bot2/src/bot/gym/stepped_env.py#L415) | `reset()` - Create rooms on first use, then one reset step |
+| [stepped_env.py:435](../../bot2/src/bot/gym/stepped_env.py#L435) | `step_wait()` - One step request, then one reset request for ended envs |
 | [opponents.py](../../bot2/src/bot/gym/opponents.py) | `Opponent` Protocol, `StationaryOpponent`, `RuleBasedOpponent`, `make_opponent()` |
 | [stepped_env.py:98](../../bot2/src/bot/gym/stepped_env.py#L98) | `SteppedEnvError` and its subclasses `TrainingStepAPIDisabledError`, `RoomStepError`, `SimTimeMismatchError` |
 | [stepped_env.py:215](../../bot2/src/bot/gym/stepped_env.py#L215) | `CoalescingTransport` - Sends each request in one write |
 
-**Spaces:** `action_space = MultiDiscrete(CONTROL_DIMS)` = `MultiDiscrete([3, 2, 2, 2, 16])`; `observation_space = Box([-1, 1], shape=(EgocentricObservationConfig().total_size,))`, 248 with the defaults.
+**Spaces:** `action_space = MultiDiscrete(CONTROL_DIMS)` = `MultiDiscrete([3, 2, 2, 3, 16])`; `observation_space = Box([-1, 1], shape=(EgocentricObservationConfig().total_size,))`, 250 with the defaults.
 
 **Rooms.** Each env is one stepped room created through `POST /api/createGame` with `trainingMode`, `stepped`, `disableRespawnTimer` and a `seed`, with an opponent player joined through `POST /api/joinGame`. Rooms are created on the first `reset()` and reused afterwards. Every room seed derives from the run seed, the env index and the episode number (`derive_seed`), so two environments with the same run seed and the same actions see the same games. Creation and joining are safe to repeat and retry on transport errors.
 
@@ -207,22 +208,28 @@ Converts `GameState` to a normalized observation vector. The egocentric builder 
 
 | Reference | Description |
 |-----------|-------------|
-| [egocentric.py:38-89](../../bot2/src/bot/observation/egocentric.py#L38-L89) | `OWN_FEATURES`, `PLAYER_FEATURES`, `ARROW_FEATURES` - Section layouts |
-| [egocentric.py:95-147](../../bot2/src/bot/observation/egocentric.py#L95-L147) | `EgocentricObservationConfig` - Slots and patch size; `total_size` |
-| [egocentric.py:163-395](../../bot2/src/bot/observation/egocentric.py#L163-L395) | `EgocentricObservationBuilder` - `build(state, player_id, now_ms, previous_controls)` |
+| [egocentric.py:38-94](../../bot2/src/bot/observation/egocentric.py#L38-L94) | `OWN_FEATURES`, `PLAYER_FEATURES`, `ARROW_FEATURES` - Section layouts |
+| [egocentric.py:100-152](../../bot2/src/bot/observation/egocentric.py#L100-L152) | `EgocentricObservationConfig` - Slots and patch size; `total_size` |
+| [egocentric.py:168-412](../../bot2/src/bot/observation/egocentric.py#L168-L412) | `EgocentricObservationBuilder` - `build(state, player_id, now_ms, previous_controls)` |
 
 Built from any player's point of view, given its ID. The layout, in order:
 
-- Own state (`OWN_FEATURES`, 17): position (room mapped to [-1, 1]), velocity, aim as sine and cosine, dead, shooting, charge fraction, jump count, arrow count, and the five controls chosen on the previous step (move as -1/0/1, jump, dive, shoot, aim as sine and cosine)
+- Own state (`OWN_FEATURES`, 19): position (room mapped to [-1, 1]), velocity, aim as sine and cosine, dead, shooting, charge, over-charge and cooldown fractions, jump count, arrow count, and the five controls chosen on the previous step (move as -1/0/1, jump, dive, shoot as 0 for release, 1 for hold and -1 for cancel, aim as sine and cosine)
 - Other players (`max_other_players` slots of `PLAYER_FEATURES`, 10 each, nearest first): presence, position relative to the player (x over room width, y over room height), velocity, aim as sine and cosine, dead, shooting, distance over the room diagonal
 - Arrows (`max_tracked_arrows` slots of `ARROW_FEATURES`, 10 each, nearest first): presence, relative position, velocity, direction as sine and cosine, grounded, own, distance
 - Map: an 11 × 11 occupancy patch of 40 px cells centred on the player's cell, from the `MapEncoder` rasteriser at the room's real size (1 solid, -1 empty, 0 outside the room)
 
 Flags and presence are 0 or 1, and an empty slot is all zeros. Every value lies in [-1, 1].
 
-**Size:** derived from the config, never written as a constant: `EgocentricObservationConfig().total_size` (248 with the defaults: 17 + 3 × 10 + 8 × 10 + 121).
+**Size:** derived from the config, never written as a constant: `EgocentricObservationConfig().total_size` (250 with the defaults: 19 + 3 × 10 + 8 × 10 + 121).
 
-**Supplied time:** the builder never reads a clock. The caller passes the current time in milliseconds on the same time base as the `shts` (shooting start time) the server reports, and the charge fraction is `(now_ms - shts) / 2000`, clamped to [0, 1]. Training passes the simulated clock; the live bot passes the wall clock.
+**Supplied time:** the builder never reads a clock. The caller passes the current time in milliseconds on the same time base as the `shts` (shooting start time) and `shcd` (shot cooldown end) the server reports. Three own-state features use it, each clamped to [0, 1]:
+
+- `charge`: `(now_ms - shts) / 2000` while shooting, 0 otherwise. 1 is a full charge.
+- `overcharge`: `(now_ms - shts - 2000) / 1000` while shooting, 0 otherwise. At 1 the shot breaks.
+- `cooldown`: `(shcd - now_ms) / 1000`, and 0 when the player has no `shcd`. Presses are dropped while it is above 0.
+
+Training passes the simulated clock; the live bot passes the wall clock.
 
 #### Map encoding and normalization
 
@@ -241,10 +248,10 @@ High-level training coordination and multi-generation self-play.
 
 | Reference | Description |
 |-----------|-------------|
-| [orchestrator.py:154](../../bot2/src/bot/training/orchestrator.py#L154) | `TrainingOrchestrator` - Builds and trains the SB3 model |
-| [orchestrator.py:119](../../bot2/src/bot/training/orchestrator.py#L119) | `_TrainingCallback` - SB3 callback feeding the orchestrator |
-| [orchestrator.py:52](../../bot2/src/bot/training/orchestrator.py#L52) | `EnvSpec`, `EnvFactory`, `stepped_env_factory` - How the environments are built |
-| [orchestrator.py:292](../../bot2/src/bot/training/orchestrator.py#L292) | `load_checkpoint()` - Resume from an SB3 archive |
+| [orchestrator.py:155](../../bot2/src/bot/training/orchestrator.py#L155) | `TrainingOrchestrator` - Builds and trains the SB3 model |
+| [orchestrator.py:120](../../bot2/src/bot/training/orchestrator.py#L120) | `_TrainingCallback` - SB3 callback feeding the orchestrator |
+| [orchestrator.py:53](../../bot2/src/bot/training/orchestrator.py#L53) | `EnvSpec`, `EnvFactory`, `stepped_env_factory` - How the environments are built |
+| [orchestrator.py:293](../../bot2/src/bot/training/orchestrator.py#L293) | `load_checkpoint()` - Resume from an SB3 archive |
 | [policy_rollout.py:150](../../bot2/src/bot/training/policy_rollout.py#L150) | `run_policy_episodes()` - Play whole episodes with a policy; `wilson_interval()` |
 
 **Key methods:** `setup()`, `train()`, `load_checkpoint()`, `register_callback()`, `stop()`, `cleanup()`
@@ -298,7 +305,7 @@ Until self-play arrives (#126), step 4 fails: generation 1's config sets `oppone
 
 | Reference | Description |
 |-----------|-------------|
-| [model_registry.py](../../bot2/src/bot/training/registry/model_registry.py) | `ModelRegistry` - Versioned model storage; `LegacyModelError` |
+| [model_registry.py](../../bot2/src/bot/training/registry/model_registry.py) | `ModelRegistry` - Versioned model storage; `check_checkpoint_spaces()`; `LegacyModelError`, `ModelSpaceMismatchError` |
 | [model_metadata.py](../../bot2/src/bot/training/registry/model_metadata.py) | `ModelMetadata`, `ModelFormat`, `NetworkArchitecture`, `TrainingMetrics`, `OpponentEvaluation` |
 | [storage_backend.py](../../bot2/src/bot/training/registry/storage_backend.py) | `StorageBackend` - File-based persistence |
 
@@ -310,6 +317,8 @@ Until self-play arrives (#126), step 4 fails: generation 1's config sets `oppone
 
 - **SB3 model** (`format: sb3`): the archive written by Stable-Baselines3's `PPO.save`, stored as `models/<id>/model.zip`. It is the only format that can be registered or loaded: `register_sb3_model(model: PPO, ...)` and `get_sb3_model(model_id, env=None)`, which returns `(PPO, ModelMetadata)`. Pass a vector env (or a gymnasium env) to `get_sb3_model` to continue training the loaded model.
 - **Native model** (`format: native`): a checkpoint of the in-repo network this project used before SB3, stored as `models/<id>/model.pt`. Every entry written before the `format` field existed parses as native. Native entries still parse and list (`bot model list`, `show`, `compare`); loading one raises `LegacyModelError`, naming the model ID and saying it predates the SB3 format.
+
+**Space checks on load.** A model plays only with the observation and controls it was trained with, so loading one compares its observation size and action dims with the current `EgocentricObservationConfig().total_size` and `CONTROL_DIMS`. A model that differs, such as one trained with an earlier layout, is refused with a `ModelSpaceMismatchError` that names the model and gives the expected and found shapes; there is no conversion, so train a new one. `get_sb3_model()` checks the entry's metadata before it reads any weights, which covers the live bot and `bot model evaluate <id>`. `check_checkpoint_spaces(path)` reads the spaces stored in an SB3 archive, for `bot train resume` and for `bot model evaluate` on a checkpoint file. Every path checks before any game is created or joined. Such models can still be registered, listed and compared.
 
 `get_latest_metadata()` and `get_best_metadata()` read only the index (optionally filtered to one `model_format`), and `bot model list --latest/--best` uses them. Both formats share generation numbering, model IDs and `ModelAlreadyExistsError`.
 
@@ -343,7 +352,7 @@ Until self-play arrives (#126), step 4 fails: generation 1's config sets `oppone
 
 **RuleBasedBot** closes in on the nearest living enemy and keeps shooting. `decide(now_sec)` returns events, not intents: exactly what to send, in order, so its callers (the live `RuleBasedBotRunner` and the training opponent) forward every one. Like the control mapping it reconciles against the observed player, with one difference: it presses a move key again only when it observes that it is not moving that way, because a live server broadcasts every key event and each broadcast prompts another decision. The runner also skips a state that arrives within 20 ms of its last decision. A dead bot sends nothing.
 
-It never reads a clock. A shot's charge is the supplied time minus the observed `shts`, so a press the server dropped is simply pressed again. `decide_actions()` and the live runner pass the wall clock, the live server's time base; the training opponent passes the room's sim time.
+It never reads a clock. A shot's charge is the supplied time minus the observed `shts`, so a press the server dropped is simply pressed again. It does not press while the observed `shcd` is later than the supplied time, since the server drops a press during a shot cooldown. `decide_actions()` and the live runner pass the wall clock, the live server's time base; the training opponent passes the room's sim time.
 
 Terms:
 
@@ -361,15 +370,15 @@ Terms:
 
 The bot service gives live bots `LIVE_RULE_BASED_CONFIG`, which people can beat. The aim error is drawn from the generator passed to the bot (`rng`), which nothing else uses.
 
-- **Shooting**: with a living enemy and an arrow it presses whenever it is not shooting, at its own position clamped into the room. `solve_aim()` steps the arrow as the server does (per-axis cap of 600 px/s, gravity) against the target's wrapped displacement and motion, with the charge held now. The bot releases once the minimum charge has passed, the solver has an answer with a flight of at most 0.5 s, and no block cuts the arc (`arc_is_clear()`). At full charge it releases anyway: along an arc of up to 1.5 s, else straight at the enemy. So a shot never reaches the break. When no enemy is alive it releases straight down, where the arrow can be picked up.
+- **Shooting**: with a living enemy and an arrow it presses whenever it is neither shooting nor in a shot cooldown, at its own position clamped into the room. `solve_aim()` steps the arrow as the server does (per-axis cap of 600 px/s, gravity) against the target's wrapped displacement and motion, with the charge held now. The bot releases once the minimum charge has passed, the solver has an answer with a flight of at most 0.5 s, and no block cuts the arc (`arc_is_clear()`). At full charge it releases anyway: along an arc of up to 1.5 s, else straight at the enemy. So a shot never reaches the break. When no enemy is alive it releases straight down, where the arrow can be picked up.
 - **Moving**: it walks along the wrapped displacement, across the room's edges, until it is within the standoff and has a clear shot, meaning that a fully charged arrow would reach the enemy within 0.5 s. With no arrows it walks to the nearest grounded one, and with no enemy to the room's centre.
 - **Jumping**: it jumps when the enemy is more than 60 px above, when the arrow it fetches is more than 20 px above (it can be out of reach from the ground), or when it is blocked (still standing after a decision to walk, whatever it walks toward). The server jumps once per key-down it receives, while a jump is left, and holding `w` does nothing more. So the bot presses `w` again only when it is no longer rising and has a jump left, and it releases the key on the decision after each press.
 
 It does not find a way around platforms or dodge arrows.
 
-**Bot actions:** `decide_actions()` returns `(key, pressed)`, `("mouse_left", pressed, x, y)` and `("direction", radians)` tuples.
+**Bot actions:** `decide_actions()` returns `(key, pressed)`, `("mouse_left", pressed, x, y)`, `("mouse_right", pressed, x, y)` (cancel) and `("direction", radians)` tuples.
 
-**NeuralNetBot** takes an SB3 model (anything with `predict(observation, deterministic=...)`, the `ControlsModel` protocol). Each step it builds the egocentric observation with wall-clock milliseconds and its previous controls, takes controls from the model (deterministically by default), returns the control mapping's events, and keeps `controls_in_effect()` as the next previous controls; `NeuralNetBotRunner` sends every one of them. The bot service (`service/bot_manager.py`) loads neural network bots with `ModelRegistry.get_sb3_model()`. Before loading weights it checks the registry entry: a native model is refused with an error naming the model ID and saying its format predates the controls format, and an SB3 model whose observation size or `action_dims` differ from `EgocentricObservationConfig().total_size` and `CONTROL_DIMS` is refused with both shapes in the message. Rule-based bots are unaffected.
+**NeuralNetBot** takes an SB3 model (anything with `predict(observation, deterministic=...)`, the `ControlsModel` protocol). Each step it builds the egocentric observation with wall-clock milliseconds and the controls it chose last, takes controls from the model (deterministically by default), returns the control mapping's events, and keeps `controls_in_effect()` as the next previous controls; `NeuralNetBotRunner` sends every one of them. The bot service (`service/bot_manager.py`) loads neural network bots with `ModelRegistry.get_sb3_model()`. Before loading weights it checks the registry entry: a native model is refused with an error naming the model ID and saying its format predates the controls format, and `get_sb3_model()` refuses an SB3 model whose spaces differ from the current ones (see [Model Registry](#model-registry-trainingregistry)). Rule-based bots are unaffected.
 
 **Decision interval:** the least wall time between two decisions of a live bot. `NeuralNetBotRunner` skips a state that arrives sooner than that after its last decision, sends nothing for it, and leaves the previous controls unchanged; it decides on the first state after the interval, and at once after `reset()`. The interval is `NeuralNetBotConfig.decision_interval_ms`, 80 ms by default, timed on a monotonic clock. It equals one training step (`TICK_MS * DEFAULT_TICKS_PER_STEP`), so the policy decides at close to the cadence it was trained at, and a jump or dive edge lasts a whole step. It is a minimum, checked only when a state arrives: a state that comes slightly early is skipped, and the next interval starts from the decision that was made, so a live step runs somewhat longer than a training step, about 90 ms on average in a local room. It also breaks a feedback loop: the server broadcasts a state for every key event, so a bot that decided on every state and re-sent its held move key each time would prompt its own next decision without limit.
 
@@ -478,8 +487,8 @@ Generations past 0 need model opponents, which arrive with self-play (#126).
 | Parameter | Value | Location |
 |-----------|-------|----------|
 | Tick rate | 50 Hz | [constants.py:20](../../bot2/src/bot/models/constants.py#L20) |
-| Observation size | 248 dims, derived from `EgocentricObservationConfig` | [egocentric.py:95](../../bot2/src/bot/observation/egocentric.py#L95) |
-| Action space | `MultiDiscrete([3, 2, 2, 2, 16])` | [controls.py:67](../../bot2/src/bot/controls.py#L67) |
+| Observation size | 250 dims, derived from `EgocentricObservationConfig` | [egocentric.py:100](../../bot2/src/bot/observation/egocentric.py#L100) |
+| Action space | `MultiDiscrete([3, 2, 2, 3, 16])` | [controls.py:79](../../bot2/src/bot/controls.py#L79) |
 | Room size | 800×800 px | [constants.py](../../bot2/src/bot/models/constants.py) |
 | Ticks per step | 4 (80 ms of sim time) | [constants.py](../../bot2/src/bot/models/constants.py) |
 | Live decision interval | 80 ms of wall time, one training step | [neural_net_bot.py](../../bot2/src/bot/bots/neural_net_bot.py) |
