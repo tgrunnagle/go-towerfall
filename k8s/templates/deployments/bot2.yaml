@@ -16,6 +16,10 @@ spec:
         app: bot2
     spec:
       terminationGracePeriodSeconds: 120
+      automountServiceAccountToken: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: bot2
           image: ${BOT2_IMAGE}
@@ -28,6 +32,14 @@ spec:
               value: "http://backend-service:4000"
             - name: GAME_SERVER_WS_URL
               value: "ws://backend-service:4000/ws"
+          securityContext:
+            runAsUser: 10001
+            runAsGroup: 10001
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
           resources:
             requests:
               cpu: "1000m"
@@ -37,6 +49,9 @@ spec:
               memory: "8Gi"
               # GPU support (uncomment if NVIDIA GPU available)
               # nvidia.com/gpu: "1"
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
           livenessProbe:
             httpGet:
               path: /health
@@ -53,3 +68,7 @@ spec:
             periodSeconds: 5
             timeoutSeconds: 3
             failureThreshold: 3
+      volumes:
+        # uv's cache and Python's temporary files
+        - name: tmp
+          emptyDir: {}
