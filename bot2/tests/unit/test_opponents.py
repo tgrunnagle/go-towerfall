@@ -85,7 +85,7 @@ class TestRuleBasedOpponent:
         stopped = GameState(
             players={
                 "me": PlayerState.model_validate(
-                    player_state("me", x=600.0, jump_count=2)
+                    player_state("me", x=600.0, dy=-100.0)
                 ),
                 "you": PlayerState.model_validate(player_state("you", x=200.0)),
             }
@@ -255,7 +255,7 @@ class TestMakeOpponent:
         with pytest.raises(
             ValueError, match="stationary, rule_based, rule_based_varied"
         ) as excinfo:
-            make_opponent("ppo_gen_000")  # type: ignore[arg-type]
+            make_opponent("ppo_gen_000")  # ty: ignore[invalid-argument-type]
         # The same message the config and the CLI give.
         assert str(excinfo.value) == unknown_opponent_message("ppo_gen_000")
 

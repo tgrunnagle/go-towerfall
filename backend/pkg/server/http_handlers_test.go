@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"go-ws-server/pkg/server/constants"
 	"go-ws-server/pkg/server/types"
 	"net/http"
 	"net/http/httptest"
@@ -819,7 +820,7 @@ func TestHandleBotAction(t *testing.T) {
 			},
 			wantStatusCode: http.StatusBadRequest,
 			wantSuccess:    false,
-			wantError:      "Invalid key value",
+			wantError:      "Invalid key value. Must be W, A, S, D, or SPACE",
 		},
 		{
 			name:           "Invalid URL format",
@@ -938,7 +939,7 @@ func TestHandleBotAction_KeyCaseInsensitive(t *testing.T) {
 	playerToken := createResp.PlayerToken
 
 	// Test lowercase keys work
-	lowercaseKeys := []string{"w", "a", "s", "d"}
+	lowercaseKeys := []string{"w", "a", "s", "d", "space"}
 	for _, key := range lowercaseKeys {
 		t.Run("lowercase_"+key, func(t *testing.T) {
 			request := types.BotActionRequest{
@@ -961,7 +962,7 @@ func TestHandleBotAction_KeyCaseInsensitive(t *testing.T) {
 	}
 
 	// Test uppercase keys also work
-	uppercaseKeys := []string{"W", "A", "S", "D"}
+	uppercaseKeys := []string{"W", "A", "S", "D", "SPACE"}
 	for _, key := range uppercaseKeys {
 		t.Run("uppercase_"+key, func(t *testing.T) {
 			request := types.BotActionRequest{
@@ -979,6 +980,55 @@ func TestHandleBotAction_KeyCaseInsensitive(t *testing.T) {
 
 			if rr.Code != http.StatusOK {
 				t.Errorf("HandleBotAction() with key %q status = %v, want %v", key, rr.Code, http.StatusOK)
+			}
+		})
+	}
+}
+
+func TestBotActionKeys_Dash_AcceptedOnBothEndpoints(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		key  string
+		want bool
+	}{
+		{key: "space", want: true},
+		{key: "SPACE", want: true},
+		{key: "x", want: false},
+		{key: " ", want: false},
+	}
+	for _, tt := range tests {
+		t.Run("bot action "+tt.key, func(t *testing.T) {
+			t.Parallel()
+			s := NewServer()
+			room, player, err := NewGameWithPlayer("room", "player", "meta/default.json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.roomManager.AddGameRoom(room)
+			rr := doJSON(t, s.HandleBotAction, http.MethodPost, "/api/rooms/"+room.ID+"/players/"+player.ID+"/action",
+				types.BotActionRequest{Actions: []types.BotAction{keyAction(tt.key, true)}},
+				map[string]string{"X-Player-Token": player.Token})
+			if accepted := rr.Code == http.StatusOK; accepted != tt.want {
+				t.Errorf("status = %d, want accepted = %v (%s)", rr.Code, tt.want, rr.Body.String())
+			}
+			until, _ := roomPlayer(t, room, player.ID).GetStateValue(constants.StateDashCooldownUntil)
+			if dashed := until.(float64) > float64(room.SimTimeMs()); dashed != tt.want {
+				t.Errorf("dash cooldown active = %v, want %v", dashed, tt.want)
+			}
+		})
+		t.Run("training step "+tt.key, func(t *testing.T) {
+			t.Parallel()
+			s := newSteppedServer(t)
+			pair := newSteppedPair(t, s, nil)
+			_, resp := postStep(t, s, TrainingStepRequest{TicksPerStep: 1, Rooms: []TrainingStepRoomRequest{
+				pair.entry(map[string][]types.BotAction{pair.firstID: {keyAction(tt.key, true)}}),
+			}})
+			result := resp.Rooms[0]
+			if accepted := result.ErrorCode == ""; accepted != tt.want {
+				t.Errorf("error %q (%s), want accepted = %v", result.ErrorCode, result.Error, tt.want)
+			}
+			if tt.want && !stateBool(t, result.ObjectStates, pair.firstID, constants.StateDashing) {
+				t.Error("not dashing one tick after the press")
 			}
 		})
 	}

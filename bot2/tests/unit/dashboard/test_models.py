@@ -91,7 +91,7 @@ class TestGenerationMetrics:
         )
 
         with pytest.raises(Exception):
-            metrics.generation_id = 1
+            metrics.generation_id = 1  # ty: ignore[invalid-assignment]
 
 
 class TestDashboardConfig:
@@ -131,4 +131,4 @@ class TestDashboardConfig:
         config = DashboardConfig()
 
         with pytest.raises(Exception):
-            config.output_dir = "/new/path"
+            config.output_dir = "/new/path"  # ty: ignore[invalid-assignment]
