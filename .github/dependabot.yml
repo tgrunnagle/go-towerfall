@@ -1,8 +1,73 @@
 version: 2
+# Monthly version updates. Each entry groups its minor and patch updates into one
+# PR, opens one PR per major update, and skips releases less than 7 days old. The
+# commit prefix makes each PR title a Conventional Commit, which pr-title.yml
+# requires. Security updates are a repository setting, not configured here.
+#
+# Toolchain images are bumped by hand, together with the matching version in
+# backend.yml or frontend.yml; otherwise CI would test one toolchain and ship
+# another. So golang is ignored below, and frontend/Dockerfile has no entry.
 updates:
-  # Version updates for the actions the workflows use. Security updates for the
-  # Go, uv, and npm manifests are a repository setting, not configured here.
+  # The actions the workflows use, pinned by SHA with the version in a comment
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: ci
+
+  - package-ecosystem: gomod
+    directory: /backend
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: build
+
+  - package-ecosystem: uv
+    directory: /bot2
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: build
+
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: build
+
+  # The base image the backend ships on (alpine)
+  - package-ecosystem: docker
+    directory: /backend
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: golang
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: build
