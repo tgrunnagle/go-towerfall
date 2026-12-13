@@ -25,7 +25,7 @@ from stable_baselines3.common.save_util import load_from_zip_file
 from stable_baselines3.common.vec_env import VecEnv
 
 from bot.config.ppo_config import model_hyperparameters
-from bot.gym.opponents import make_opponent
+from bot.gym.opponents import OpponentStage, evaluation_stage, make_opponent
 from bot.gym.stepped_env import SteppedVecEnv
 from bot.gym.termination import TerminationConfig
 from bot.training.metrics import EpisodeMetrics, MetricsLogger, TrainingStepMetrics
@@ -58,12 +58,14 @@ class EnvSpec:
         num_envs: Number of envs in the vector environment
         seed: Run seed of the environment (None for a random one)
         max_episode_steps: Steps before an episode is truncated
+        opponent: Stage of the environment's opponent
     """
 
     role: EnvRole
     num_envs: int
     seed: int | None
     max_episode_steps: int
+    opponent: OpponentStage
 
 
 EnvFactory = Callable[[OrchestratorConfig, EnvSpec], VecEnv]
@@ -74,8 +76,8 @@ def stepped_env_factory(config: OrchestratorConfig, spec: EnvSpec) -> VecEnv:
     """The default environment factory: stepped rooms on the game server.
 
     Episodes are one-life: each ends at the first death on either side, or
-    as a draw at the step limit. The opponent is the configured stage, a
-    new one for each environment.
+    as a draw at the step limit. Each environment has an opponent of its own,
+    seeded with the environment's seed.
     """
     prefix = "Training" if spec.role == "train" else "Evaluation"
     return SteppedVecEnv(
@@ -87,7 +89,7 @@ def stepped_env_factory(config: OrchestratorConfig, spec: EnvSpec) -> VecEnv:
         max_episode_steps=spec.max_episode_steps,
         disable_respawn_timer=config.game_config.disable_respawn_timer,
         termination_config=TerminationConfig.one_life(spec.max_episode_steps),
-        opponent=make_opponent(config.opponent),
+        opponent=make_opponent(spec.opponent, spec.seed),
         room_name_prefix=prefix,
         player_name=f"{prefix}Bot",
     )
@@ -252,6 +254,7 @@ class TrainingOrchestrator:
                 num_envs=self.config.num_envs,
                 seed=self.config.seed,
                 max_episode_steps=self.config.max_episode_steps,
+                opponent=self.config.opponent,
             ),
         )
         self.model = PPO(
@@ -295,7 +298,8 @@ class TrainingOrchestrator:
 
         The checkpoint's model, hyperparameters and step count replace the
         ones built in `setup`; `train` then continues to the configured
-        total timesteps. Only the device comes from the configuration.
+        total timesteps. Only the device and the seed come from the
+        configuration, so a configured seed holds for rooms and opponent alike.
 
         Args:
             checkpoint_path: Path to an SB3 checkpoint archive
@@ -320,7 +324,13 @@ class TrainingOrchestrator:
             )
 
         check_checkpoint_spaces(checkpoint_path)
-        self.model = PPO.load(checkpoint_path, env=self.env, device=self.model.device)
+        self.model = PPO.load(
+            checkpoint_path,
+            env=self.env,
+            device=self.model.device,
+            # Loading seeds the rooms; the opponent was seeded in setup.
+            seed=self.config.seed,
+        )
         self._last_checkpoint_step = self.total_timesteps
         self._last_log_step = self.total_timesteps
         self._last_eval_step = self.total_timesteps
@@ -563,7 +573,7 @@ class TrainingOrchestrator:
         return checkpoint_path
 
     def _run_evaluation(self) -> dict[str, Any]:
-        """Play evaluation episodes against the configured stage.
+        """Play evaluation episodes against the training stage's evaluation stage.
 
         Plays `eval_episodes` one-life episodes on an evaluation environment
         of its own, sampling actions from the policy as training does, and
@@ -580,6 +590,7 @@ class TrainingOrchestrator:
         if self.model is None:
             return {}
         eval_seed = None if self.config.seed is None else self.config.seed + 1
+        opponent = evaluation_stage(self.config.opponent)
         eval_env = self._env_factory(
             self.config,
             EnvSpec(
@@ -590,12 +601,13 @@ class TrainingOrchestrator:
                     self.config.max_episode_steps,
                     self.config.max_eval_episode_steps,
                 ),
+                opponent=opponent,
             ),
         )
         logger.info(
             "Running evaluation (%d episodes against %s)...",
             self.config.eval_episodes,
-            self.config.opponent,
+            opponent,
         )
         try:
             summary = run_policy_episodes(
@@ -604,7 +616,7 @@ class TrainingOrchestrator:
         finally:
             eval_env.close()
         metrics: dict[str, Any] = {
-            "eval_opponent": self.config.opponent,
+            "eval_opponent": opponent,
             "eval_episodes": summary["episodes"],
             "eval_wins": summary["wins"],
             "eval_losses": summary["losses"],
@@ -628,7 +640,7 @@ class TrainingOrchestrator:
             "Evaluation vs %s at %s steps: %d episodes, %d wins, %d losses, "
             "%d draws, win rate %.3f (95%% CI %.3f to %.3f), avg reward %.3f, "
             "avg length %.1f",
-            self.config.opponent,
+            metrics["eval_opponent"],
             f"{self.total_timesteps:,}",
             metrics["eval_episodes"],
             metrics["eval_wins"],

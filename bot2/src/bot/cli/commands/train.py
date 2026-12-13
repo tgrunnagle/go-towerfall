@@ -26,6 +26,7 @@ from bot.cli.utils.output import (
     print_warning,
 )
 from bot.cli.utils.progress import TrainingProgressDisplay
+from bot.gym.opponents import OPPONENT_STAGES
 from bot.training.orchestrator import (
     TrainingOrchestrator,
     checkpoint_timesteps,
@@ -123,8 +124,8 @@ def start(
             "--opponent",
             "-o",
             help=(
-                "Opponent stage: stationary or rule_based (model opponents "
-                "arrive with self-play, #126)"
+                f"Opponent stage: {' or '.join(OPPONENT_STAGES)} (model "
+                "opponents arrive with self-play, #126)"
             ),
         ),
     ] = None,
@@ -441,7 +442,9 @@ def resume(
         typer.Option(
             "--opponent",
             "-o",
-            help="Opponent stage to continue against: stationary or rule_based",
+            help=(
+                f"Opponent stage to continue against: {' or '.join(OPPONENT_STAGES)}"
+            ),
         ),
     ] = None,
     total_timesteps: Annotated[
@@ -463,7 +466,7 @@ def resume(
     or specify a checkpoint file directly. The options after them change the
     configuration the training continues with; the checkpoint's step count
     is kept, so --timesteps counts the steps already trained. The checkpoint's
-    PPO hyperparameters are kept too.
+    PPO hyperparameters are kept too, but not its seed.
 
     A checkpoint already at the total has nothing left to train and is
     refused, except on a plain --run-id resume, which evaluates and registers

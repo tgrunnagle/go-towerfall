@@ -53,8 +53,11 @@ The opponent is a **stage**, set with `opponent` in the config or `--opponent`:
 
 - `stationary` (default): stands where it spawns. Learn this stage first.
 - `rule_based`: the rule-based bot, which walks toward the agent and shoots.
+- `rule_based_varied`: the rule-based bot with its minimum charge, aim error and
+  standoff drawn anew for each episode, so the agent cannot learn one bot's habits.
+  Training on it is evaluated against `rule_based`, so win rates stay comparable.
 
-`opponent_model_id` must stay unset until self-play arrives. To train the two
+`opponent_model_id` must stay unset until self-play arrives. To train on two
 stages in turn, train against `stationary`, then continue from its final
 checkpoint against `rule_based` (`--timesteps` counts the steps already trained):
 
@@ -67,7 +70,8 @@ uv run python -m bot.cli model evaluate <model-id> --opponent rule_based --episo
 
 A resumed run keeps the checkpoint's PPO hyperparameters. Changing `ppo_config` in
 the `--config` file has no effect, except for `device`, and the CLI warns when the
-values differ. Resuming a checkpoint that is already at the total number of steps is
+values differ. The seed comes from the config (random if unset), not from the
+checkpoint. Resuming a checkpoint that is already at the total number of steps is
 refused; pass a larger `--timesteps`.
 
 Then start training using the CLI:
@@ -128,7 +132,7 @@ task bot2:typecheck   # Type checking with ty
 uv run python -m bot.cli train start --config config/training.yaml  # Start training
 uv run python -m bot.cli train resume --run-id <id>                 # Resume from its last checkpoint
 uv run python -m bot.cli train resume --checkpoint <file>.zip       # Resume from an SB3 checkpoint
-uv run python -m bot.cli train start --config config/training.yaml --opponent rule_based  # Train against the rule-based stage
+uv run python -m bot.cli train start --config config/training.yaml --opponent rule_based  # Train against the rule-based stage (or rule_based_varied)
 uv run python -m bot.cli train status                               # Check status
 uv run python -m bot.cli train stop --run-id <id>                   # Stop gracefully
 uv run python -m bot.cli train list                                 # List all runs

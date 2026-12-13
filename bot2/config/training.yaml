@@ -59,7 +59,10 @@ registry_path: "./model_registry"     # Where to store trained models
 # Opponent settings
 # Episodes are one-life: each ends at the first death on either side (a win or
 # a loss; both dying at once is a loss) or as a draw at the episode limit.
-opponent: stationary                  # Stage trained and evaluated against: stationary or rule_based
+# Stages: stationary, rule_based, or rule_based_varied (the rule-based bot with
+# settings drawn per episode). Evaluation plays the same stage, except that
+# rule_based_varied is evaluated against rule_based.
+opponent: stationary                  # Stage trained against
 opponent_model_id: null               # Must be null: model opponents arrive with self-play (#126)
 
 # Logging

@@ -6,11 +6,13 @@ current game states, each room's opponent player ID and each room's sim time,
 and sends the returned events in the same step request as the agent's. When
 an env's episode ends, the environment resets the opponent for that env.
 
-Two stages ship:
+Three stages ship:
 
 - `stationary`: sends nothing; the opponent stands where it spawns.
 - `rule_based`: one `RuleBasedBot` per env, timed against the room's sim
   time.
+- `rule_based_varied`: the same, with each bot's settings drawn anew for its
+  episode, so that the agent cannot learn one bot's habits.
 
 Usage:
     from bot.gym import SteppedVecEnv
@@ -24,14 +26,22 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Literal, Protocol, get_args
 
+import numpy as np
+
 from bot.bots.base_bot import BotAction
 from bot.bots.rule_based_bot import RuleBasedBot, RuleBasedBotConfig
 from bot.models import GameState
 
-OpponentStage = Literal["stationary", "rule_based"]
+OpponentStage = Literal["stationary", "rule_based", "rule_based_varied"]
 """The opponent the agent trains or is evaluated against."""
 
 OPPONENT_STAGES: tuple[str, ...] = get_args(OpponentStage)
+
+# Ranges the `rule_based_varied` stage draws each episode's settings from.
+VARIED_MIN_CHARGE_SEC = (0.1, 0.8)
+VARIED_AIM_ERROR_DEG = (0.0, 12.0)
+# Inside the 300 px or so an arrow covers in the bot's 0.5 s flight limit.
+VARIED_STANDOFF_PX = (60.0, 280.0)
 
 
 def unknown_opponent_message(opponent: object) -> str:
@@ -41,6 +51,22 @@ def unknown_opponent_message(opponent: object) -> str:
         f"{', '.join(OPPONENT_STAGES)} (model opponents are not supported until "
         "self-play, #126)"
     )
+
+
+def evaluation_stage(stage: OpponentStage) -> OpponentStage:
+    """The stage a run training on `stage` is evaluated against.
+
+    The varied stage is evaluated against the fixed bot, since a win rate
+    against drawn settings would move with the draws.
+    """
+    return "rule_based" if stage == "rule_based_varied" else stage
+
+
+def seed_or_random(seed: int | None) -> int:
+    """The seed itself, or a random one if None."""
+    if seed is not None:
+        return seed
+    return int(np.random.SeedSequence().generate_state(1, dtype=np.uint32)[0])
 
 
 class Opponent(Protocol):
@@ -91,6 +117,9 @@ class RuleBasedOpponent:
     Each step, each env's bot sees its room's state and decides at the
     room's sim time; its events are sent as they are. An env's bot is
     replaced when its episode ends.
+
+    Attributes:
+        config: The bots' config (the reference config if None)
     """
 
     def __init__(self, config: RuleBasedBotConfig | None = None) -> None:
@@ -109,7 +138,7 @@ class RuleBasedOpponent:
         ):
             bot = self._bots.get(i)
             if bot is None or bot.player_id != player_id:
-                bot = self._bots[i] = RuleBasedBot(player_id, self.config)
+                bot = self._bots[i] = self._build_bot(i, player_id)
             bot.update_state(state)
             events.append(bot.decide(sim_time_ms / 1000.0))
         return events
@@ -118,9 +147,54 @@ class RuleBasedOpponent:
         for i in env_indices:
             self._bots.pop(i, None)
 
+    def _build_bot(self, env_index: int, player_id: str) -> RuleBasedBot:
+        """The bot one env plays until its episode ends."""
+        return RuleBasedBot(player_id, self.config)
 
-def make_opponent(stage: OpponentStage) -> Opponent:
+
+class VariedRuleBasedOpponent(RuleBasedOpponent):
+    """`RuleBasedOpponent` whose bots' settings are drawn for each episode.
+
+    Each setting is uniform over its range. An episode's settings and its
+    bot's aim error come from a generator seeded with the seed, the env index
+    and the episode number, so they do not depend on the other envs. An env's
+    first reset starts its episode 0, as in `SteppedVecEnv`.
+    """
+
+    def __init__(self, seed: int | None = None) -> None:
+        """Initialize the opponent.
+
+        Args:
+            seed: Seed of the draws (random if None)
+        """
+        super().__init__()
+        self.seed = seed_or_random(seed)
+        self._episodes: dict[int, int] = {}
+
+    def reset(self, env_indices: Sequence[int]) -> None:
+        super().reset(env_indices)
+        for i in env_indices:
+            self._episodes[i] = self._episodes.get(i, -1) + 1
+
+    def _build_bot(self, env_index: int, player_id: str) -> RuleBasedBot:
+        rng = np.random.default_rng(
+            [self.seed, env_index, self._episodes.get(env_index, 0)]
+        )
+        config = RuleBasedBotConfig(
+            min_charge_sec=rng.uniform(*VARIED_MIN_CHARGE_SEC),
+            aim_error_deg=rng.uniform(*VARIED_AIM_ERROR_DEG),
+            standoff_px=rng.uniform(*VARIED_STANDOFF_PX),
+        )
+        return RuleBasedBot(player_id, config, rng)
+
+
+def make_opponent(stage: OpponentStage, seed: int | None = None) -> Opponent:
     """The opponent for a stage.
+
+    Args:
+        stage: The stage
+        seed: Seed of everything random in the opponent (random if None).
+            Only `rule_based_varied` draws anything
 
     Raises:
         ValueError: If the stage is not one of OPPONENT_STAGES
@@ -129,4 +203,6 @@ def make_opponent(stage: OpponentStage) -> Opponent:
         return stationary_opponent
     if stage == "rule_based":
         return RuleBasedOpponent()
+    if stage == "rule_based_varied":
+        return VariedRuleBasedOpponent(seed)
     raise ValueError(unknown_opponent_message(stage))
