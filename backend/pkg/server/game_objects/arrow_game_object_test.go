@@ -315,58 +315,113 @@ func TestArrowTick_FastArrow_DoesNotSkipPlayer(t *testing.T) {
 	}
 }
 
-func TestArrowTick_LongTick_MissesAndLandings(t *testing.T) {
+func TestArrowTick_LongTick_SparesPlayersOffItsPath(t *testing.T) {
 	t.Parallel()
 
-	const tick = 100 * time.Millisecond
-	t.Run("passes above a player", func(t *testing.T) {
-		t.Parallel()
-		if hitTarget(t, 340, 250, tick, true) {
-			t.Error("arrow killed a player 50 px below its path")
+	const tick = 100 * time.Millisecond // moves the arrow 80 px
+	tests := []struct {
+		name      string
+		startX, y float64
+		blocks    []GameObject
+	}{
+		{name: "50 px below the path", startX: 340, y: 250},
+		{name: "behind a wall", startX: 320, y: 300, blocks: []GameObject{NewBlockGameObject("wall", rectPoints(350, 0, 370, 600))}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if hitTarget(t, tt.startX, tt.y, tick, true, tt.blocks...) {
+				t.Error("arrow killed the player")
+			}
+		})
+	}
+}
+
+// levelArrow shoots a full-charge arrow to the right from (x, 300).
+func levelArrow(t *testing.T, clock Clock, x float64, wrapPosition func(float64, float64) (float64, float64)) *ArrowGameObject {
+	t.Helper()
+	shooter := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, x, 300)
+	return NewArrowGameObject("arrow-1", shooter, x+100, 300, 1, wrapPosition, clock)
+}
+
+func noWrap(x, y float64) (float64, float64) { return x, y }
+
+func TestArrowTick_LongTickAcrossTheRoomsEdge_SparesPlayersInside(t *testing.T) {
+	t.Parallel()
+	clock := simclock.NewManualClock()
+	arrow := levelArrow(t, clock, 780, func(x, y float64) (float64, float64) {
+		if x > 840 {
+			return -40, y
 		}
+		return x, y
 	})
-	t.Run("a wall in front shields the player", func(t *testing.T) {
-		t.Parallel()
-		wall := NewBlockGameObject("wall", rectPoints(350, 0, 370, 600))
-		if hitTarget(t, 280, 300, tick, true, wall) {
-			t.Error("arrow killed a player behind a wall")
-		}
-	})
-	t.Run("a landed arrow is picked up where it flew", func(t *testing.T) {
-		t.Parallel()
-		clock := simclock.NewManualClock()
-		shooter := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 340, 300)
-		arrow := NewArrowGameObject("arrow-1", shooter, 440, 300, 1, func(x, y float64) (float64, float64) { return x, y }, clock)
-		roomObjects := []GameObject{arrow, NewBlockGameObject("wall", rectPoints(430, 0, 450, 600))}
-		for range 2 { // the first tick lands the arrow
-			clock.Advance(tick)
-			arrow.Handle(tickEvent(), roomObjects)
-		}
-		player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 400, 300)
-		player.SetState(constants.StateArrowCount, 0)
-		player.Handle(tickEvent(), roomObjects)
-		if isDead(t, player) {
-			t.Error("a landed arrow killed a player who walked up to it")
-		}
-		if got := arrowCount(t, player); got != 1 {
-			t.Errorf("arrow count = %d, want 1 (picked up)", got)
-		}
-	})
-	t.Run("one arrow kills one player it passed", func(t *testing.T) {
-		t.Parallel()
-		clock := simclock.NewManualClock()
-		shooter := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 340, 300)
-		arrow := NewArrowGameObject("arrow-1", shooter, 440, 300, 1, func(x, y float64) (float64, float64) { return x, y }, clock)
-		first := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 385, 300)
-		second := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 395, 300)
+
+	clock.Advance(100 * time.Millisecond)
+	arrow.Handle(tickEvent(), nil)
+	if x := arrowValue(t, arrow, constants.StateX); x != -40 {
+		t.Fatalf("setup: arrow x = %v, want it wrapped to -40", x)
+	}
+	player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 400, 300)
+	player.Handle(tickEvent(), []GameObject{arrow})
+
+	if isDead(t, player) {
+		t.Error("an arrow that wrapped at the room's edge killed a player in its middle")
+	}
+}
+
+func TestArrowTick_ShortTickAfterLongTick_ForgetsTheLongMove(t *testing.T) {
+	t.Parallel()
+	clock := simclock.NewManualClock()
+	arrow := levelArrow(t, clock, 300, noWrap)
+
+	for _, tick := range []time.Duration{100 * time.Millisecond, 20 * time.Millisecond} {
 		clock.Advance(tick)
-		pinInPlace(first, clock)
-		pinInPlace(second, clock)
 		arrow.Handle(tickEvent(), nil)
-		first.Handle(tickEvent(), []GameObject{arrow})
-		second.Handle(tickEvent(), []GameObject{arrow})
-		if !isDead(t, first) || isDead(t, second) {
-			t.Errorf("dead: first %v, second %v; want only the first", isDead(t, first), isDead(t, second))
-		}
-	})
+	}
+	player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 335, 300)
+	player.Handle(tickEvent(), []GameObject{arrow})
+
+	if isDead(t, player) {
+		t.Error("arrow killed a player on the path of the tick before its last")
+	}
+}
+
+func TestPlayerTick_ArrowLandedEarlier_PicksItUp(t *testing.T) {
+	t.Parallel()
+	clock := simclock.NewManualClock()
+	arrow := levelArrow(t, clock, 340, noWrap)
+	roomObjects := []GameObject{arrow, NewBlockGameObject("wall", rectPoints(430, 0, 450, 600))}
+
+	for range 2 { // the first tick lands the arrow
+		clock.Advance(100 * time.Millisecond)
+		arrow.Handle(tickEvent(), roomObjects)
+	}
+	player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 400, 300)
+	player.SetState(constants.StateArrowCount, 0)
+	player.Handle(tickEvent(), roomObjects)
+
+	if isDead(t, player) {
+		t.Error("a landed arrow killed a player who walked up to it")
+	}
+	if got := arrowCount(t, player); got != 1 {
+		t.Errorf("arrow count = %d, want 1 (picked up)", got)
+	}
+}
+
+func TestPlayerTick_ArrowPassedTwoPlayers_KillsOnlyTheFirst(t *testing.T) {
+	t.Parallel()
+	clock := simclock.NewManualClock()
+	arrow := levelArrow(t, clock, 340, noWrap)
+
+	clock.Advance(100 * time.Millisecond)
+	arrow.Handle(tickEvent(), nil)
+	first := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 385, 300)
+	second := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 395, 300)
+	first.Handle(tickEvent(), []GameObject{arrow})
+	second.Handle(tickEvent(), []GameObject{arrow})
+
+	if !isDead(t, first) || isDead(t, second) {
+		t.Errorf("dead: first %v, second %v; want only the first", isDead(t, first), isDead(t, second))
+	}
 }

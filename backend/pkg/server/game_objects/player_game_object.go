@@ -401,13 +401,9 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 		}
 
 		collides, collisionPoints := otherShape.CollidesWith(playerShape)
-		// Another player's arrow also hits on its way, even if it has landed since
-		passed := false
-		if arrow, ok := obj.(*ArrowGameObject); ok && arrow.SourcePlayer != p {
-			var points []*geo.Point
-			if passed, points = arrow.passedThrough(playerShape); passed {
-				collisionPoints = points
-			}
+		passed, passedPoints := p.passedBy(obj, playerShape)
+		if passed {
+			collisionPoints = passedPoints
 		}
 		if !collides && !passed {
 			continue
@@ -417,7 +413,7 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 		objType := obj.GetObjectType()
 		switch objType {
 		case constants.ObjectTypeArrow:
-			// Check if arrow is grounded
+			// A landed arrow is picked up, unless it flew through the player on its way
 			if grounded, exists := obj.GetStateValue(constants.StateArrowGrounded); exists && grounded.(bool) && !passed {
 				// Pick up arrow if we have room
 				if arrowCount, exists := p.GetStateValue(constants.StateArrowCount); exists && arrowCount.(int) < constants.PlayerMaxArrows {
@@ -542,6 +538,17 @@ func (p *PlayerGameObject) shotCooldownActive() bool {
 		return false
 	}
 	return float64(p.clock.Now().UnixMilli()) < until.(float64)
+}
+
+// passedBy reports whether obj is another player's arrow that flew through shape,
+// the player's, on a long move in its last tick, and where. The arrow may have
+// landed since.
+func (p *PlayerGameObject) passedBy(obj GameObject, shape geo.Shape) (bool, []*geo.Point) {
+	arrow, ok := obj.(*ArrowGameObject)
+	if !ok || arrow.SourcePlayer == p {
+		return false, nil
+	}
+	return arrow.passedThrough(shape)
 }
 
 func (p *PlayerGameObject) handleDeath() {

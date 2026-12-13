@@ -17,11 +17,11 @@ type ArrowGameObject struct {
 	CreatedAt    time.Time
 	wrapPosition func(float64, float64) (float64, float64)
 	clock        Clock
-	// skippedPath is the line the arrow flew in its last tick if that was longer than
-	// the arrow, and nil otherwise. Players the arrow passed on such a tick touch
-	// neither its old shape nor its new one. Player ticks read it, and in a
-	// wall-clock room they can overlap the arrow's.
-	skippedPath atomic.Pointer[geo.Line]
+	// longMove is the line the arrow flew in its last tick if that was longer than
+	// the arrow, and nil otherwise. Players on it may touch neither the arrow's old
+	// shape nor its new one. Player ticks read it, and in a wall-clock room they can
+	// overlap the arrow's.
+	longMove atomic.Pointer[geo.Line]
 }
 
 // NewArrowGameObject creates an arrow shot from source's position towards (toX, toY).
@@ -164,7 +164,7 @@ func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects []GameObj
 
 	// Check if arrow is grounded (e.g. from hitting a solid object)
 	if grounded, exists := a.GetStateValue(constants.StateArrowGrounded); exists && grounded.(bool) {
-		a.skippedPath.Store(nil)
+		a.longMove.Store(nil)
 		return NewGameObjectHandleEventResult(false, nil)
 	}
 
@@ -197,7 +197,7 @@ func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects []GameObj
 		return NewGameObjectHandleEventResult(true, events)
 	}
 
-	a.recordPath(nextX, nextY)
+	a.recordMove(nextX, nextY)
 
 	if grounded {
 		a.SetState(constants.StateArrowGrounded, true)
@@ -245,31 +245,31 @@ func (a *ArrowGameObject) sweepTo(nextX, nextY, nextDx, nextDy float64, roomObje
 	return nextX, nextY, touchesAny(a.getBoundingShapeFor(nextX, nextY, nextDx, nextDy), solids)
 }
 
-// recordPath sets skippedPath for a flight from the arrow's stored position to
+// recordMove sets longMove for a flight from the arrow's stored position to
 // (toX, toY), before the room wrap.
-func (a *ArrowGameObject) recordPath(toX, toY float64) {
+func (a *ArrowGameObject) recordMove(toX, toY float64) {
 	// GetExtrapolatedPosition has checked that x and y exist
 	fromX, _ := a.GetStateValue(constants.StateX)
 	fromY, _ := a.GetStateValue(constants.StateY)
 	if math.Hypot(toX-fromX.(float64), toY-fromY.(float64)) <= constants.ArrowLengthPx {
-		a.skippedPath.Store(nil)
+		a.longMove.Store(nil)
 		return
 	}
-	a.skippedPath.Store(geo.NewLine(geo.NewPoint(fromX.(float64), fromY.(float64)), geo.NewPoint(toX, toY)))
+	a.longMove.Store(geo.NewLine(geo.NewPoint(fromX.(float64), fromY.(float64)), geo.NewPoint(toX, toY)))
 }
 
-// passedThrough reports whether the arrow flew through shape in its last tick
-// without its shape at the end of a tick showing it, and where. A destroyed arrow
-// has already hit something.
+// passedThrough reports whether the arrow's last move, if it was longer than the
+// arrow, crossed shape, and where. It is false for a destroyed arrow, which has
+// already hit something.
 func (a *ArrowGameObject) passedThrough(shape geo.Shape) (bool, []*geo.Point) {
-	path := a.skippedPath.Load()
-	if path == nil {
+	move := a.longMove.Load()
+	if move == nil {
 		return false, nil
 	}
 	if destroyed, exists := a.GetStateValue(constants.StateDestroyed); exists && destroyed.(bool) {
 		return false, nil
 	}
-	return path.CollidesWith(shape)
+	return move.CollidesWith(shape)
 }
 
 // touchesAny reports whether shape collides with any of solids.
