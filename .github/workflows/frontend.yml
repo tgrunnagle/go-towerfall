@@ -41,6 +41,10 @@ jobs:
       - name: Build frontend and syntax-check the game client
         run: task fe:build
 
+      - name: Run game client unit tests
+        if: github.event.pull_request.draft != true
+        run: task fe:test
+
   frontend-image:
     if: github.event_name == 'pull_request' && github.event.pull_request.draft != true
     runs-on: ubuntu-latest

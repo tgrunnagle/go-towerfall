@@ -428,6 +428,12 @@ tasks:
         done
       - CI=true npm run build
 
+  fe:test:
+    dir: frontend
+    desc: Run the game client's unit tests (frontend/tests/) with Node's built-in test runner; needs no npm ci
+    cmds:
+      - node --test tests/*.test.mjs
+
   fe:image:
     desc: Build the frontend Docker image without keeping it (checks that frontend/Dockerfile builds)
     cmds:
