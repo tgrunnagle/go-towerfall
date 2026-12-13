@@ -36,8 +36,8 @@ ARROW_JUMP_HEIGHT_PX = GAME_CONSTANTS.PLAYER_RADIUS
 DEAD_ZONE_PX = 20.0
 CENTER_DEAD_ZONE_PX = 50.0
 # A player on the ground is seen falling for a tick or two between collisions
-# with it; anything faster is airborne.
-GROUNDED_MAX_SPEED = 25.0
+# with it, at 14 px/s a tick; anything faster is airborne.
+GROUNDED_MAX_SPEED = 35.0
 # Float error allowed when comparing epoch times given in seconds.
 TIME_TOLERANCE_SEC = 1e-6
 # The live runner decides at most once per server tick.

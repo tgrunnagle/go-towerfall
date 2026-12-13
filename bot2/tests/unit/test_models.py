@@ -647,6 +647,8 @@ class TestConstants:
     def test_game_constants_values(self) -> None:
         """Test GameConstants has correct default values."""
         assert GAME_CONSTANTS.GRAVITY_METERS_PER_SEC2 == 20.0
+        assert GAME_CONSTANTS.PLAYER_GRAVITY_METERS_PER_SEC2 == 35.0
+        assert GAME_CONSTANTS.PLAYER_JUMP_SPEED_METERS_PER_SEC == 26.5
         assert GAME_CONSTANTS.PX_PER_METER == 20.0
         assert GAME_CONSTANTS.ROOM_SIZE_PIXELS_X == 800.0
         assert GAME_CONSTANTS.PLAYER_RADIUS == 20.0

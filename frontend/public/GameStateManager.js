@@ -129,20 +129,20 @@ export class GameStateManager {
         }
 
         if (payload.events) {
-            payload.events.forEach(event => {
+            payload.events.forEach(event => { // An event that names an object the client does not hold is ignored; later events still apply
                 switch (event.type) {
                     case "object_created":
                         const createdId = event.data["objectID"];
-                        this.animationManager.registerAnimation(this.gameObjects[createdId].onCreateAnimation?.(event.data));
+                        this.animationManager.registerAnimation(this.gameObjects[createdId]?.onCreateAnimation?.(event.data));
                         break;
                     case "object_destroyed":
                         const destroyedId = event.data["objectID"];
-                        this.animationManager.registerAnimation(this.gameObjects[destroyedId].onDestroyAnimation?.(event.data));
+                        this.animationManager.registerAnimation(this.gameObjects[destroyedId]?.onDestroyAnimation?.(event.data));
                         delete this.gameObjects[destroyedId];
                         break;
                     case "player_died":
                         const deadPlayerId = event.data["objectID"];
-                        this.animationManager.registerAnimation(this.gameObjects[deadPlayerId].onDiedAnimation?.(event.data));
+                        this.animationManager.registerAnimation(this.gameObjects[deadPlayerId]?.onDiedAnimation?.(event.data));
                         break;
                     case "collision":
                         // Where a block stopped a player, a debugging aid

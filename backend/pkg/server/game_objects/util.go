@@ -29,7 +29,11 @@ func GetExtrapolatedPosition(p GameObject, now time.Time) (float64, float64, flo
 	nextDy := dy.(float64)
 	if exists {
 		// Apply gravity
-		nextDy += deltaTime * constants.AccelerationDueToGravityMetersPerSec2 * constants.PxPerMeter
+		gravity := constants.AccelerationDueToGravityMetersPerSec2
+		if p.GetObjectType() == constants.ObjectTypePlayer {
+			gravity = constants.PlayerGravityMetersPerSec2
+		}
+		nextDy += deltaTime * gravity * constants.PxPerMeter
 	}
 
 	// Cap velocity
