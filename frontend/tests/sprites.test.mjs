@@ -11,11 +11,16 @@ import { ArrowGameObject } from '../public/game_objects/ArrowGameObject.js';
 import { BlockGameObject } from '../public/game_objects/BlockGameObject.js';
 import { PlayerGameObject } from '../public/game_objects/PlayerGameObject.js';
 
-// A 2D context that records each method call as [name, ...arguments]
+// A 2D context that records each method call as [name, ...arguments]. Like a
+// browser's, it throws when asked to draw an image that is not there.
 const recordingContext = () => {
     const calls = [];
+    const record = (name) => (...args) => {
+        if (name === 'drawImage' && !args[0]) throw new TypeError('drawImage without an image');
+        calls.push([name, ...args]);
+    };
     return new Proxy({ calls }, {
-        get: (target, name) => name in target ? target[name] : (...args) => { calls.push([name, ...args]); },
+        get: (target, name) => name in target ? target[name] : record(name),
     });
 };
 const callsTo = (ctx, name) => ctx.calls.filter(([called]) => called === name);
@@ -26,6 +31,9 @@ const framesDrawn = (ctx) => callsTo(ctx, 'drawImage')
         const frame = FRAMES[name];
         return frame.sheet === sheet && frame.x === x && frame.y === y;
     }));
+
+// Where each image was drawn, as [x, y, width, height], in order
+const destinations = (ctx) => callsTo(ctx, 'drawImage').map(call => call.slice(-4));
 
 const loadSheets = (...sheets) => sheets.forEach(sheet => { sprites.images[sheet] = { sheet }; });
 
@@ -121,6 +129,13 @@ test('the block layer redraws only when blocks change', () => {
     assert.equal(canvases.length, 1);
 });
 
+test('a block on the grid has a flat fill until the tile sheet loads', () => {
+    new BlockLayer().render(recordingContext(), [block(1, 1, 2, 1)], 800, 600);
+    const { ctx } = canvases[0];
+    assert.equal(callsTo(ctx, 'fill').length, 1);
+    assert.equal(callsTo(ctx, 'drawImage').length, 0);
+});
+
 test('an off-grid block falls back to a flat fill', () => {
     loadSheets('tiles');
     const offGrid = {
@@ -156,6 +171,22 @@ test('an arrow first seen landed points down', () => {
     assert.equal(arrowAngle(arrow), Math.PI / 2);
     arrow.setServerState({ id: 'a', x: 100, y: 100, dx: 0, dy: 0, ag: true });
     assert.equal(arrowAngle(arrow), Math.PI / 2);
+});
+
+test('an arrow has its tail at its position and its tip 20 px ahead', () => {
+    loadSheets('items');
+    const ctx = recordingContext();
+    new ArrowGameObject({ id: 'a', x: 100, y: 100, dx: 0, dy: 0, ag: true }).render(ctx, performance.now());
+    assert.deepEqual(callsTo(ctx, 'translate'), [['translate', 100, 100]]);
+    assert.deepEqual(destinations(ctx), [[0, -5, 20, 10]]);
+});
+
+test('an arrow keeps its plain shape while its sheet is missing', () => {
+    loadSheets('player', 'tiles');
+    const ctx = recordingContext();
+    new ArrowGameObject({ id: 'a', x: 100, y: 100, dx: 100, dy: 0, dir: 0, ag: false }).render(ctx, performance.now());
+    assert.equal(callsTo(ctx, 'fill').length, 1, 'a triangle');
+    assert.equal(callsTo(ctx, 'drawImage').length, 0);
 });
 
 test('an arrow points along its flight and keeps that angle once landed', () => {
@@ -198,6 +229,7 @@ test('the game draws its blocks through the cached layer, behind the rest', () =
     manager.handleGameStateUpdate({ fullUpdate: true, objectStates });
     assert.deepEqual(render(), [canvases[0], { sheet: 'items' }]);
     assert.deepEqual(framesDrawn(canvases[0].ctx), ['stoneGrass', 'stoneGrass']);
+    assert.deepEqual(destinations(canvases[0].ctx), [[0, 580, 20, 20], [20, 580, 20, 20]]);
 
     const drawn = canvases[0].ctx.calls.length;
     manager.handleGameStateUpdate({ fullUpdate: true, objectStates: structuredClone(objectStates) });
@@ -257,6 +289,8 @@ test('aim snaps to the nearest of 32 angles', () => {
         const snapped = snapAim(aim);
         const off = Math.abs(Math.atan2(Math.sin(snapped - aim), Math.cos(snapped - aim)));
         assert.ok(off <= Math.PI / 32 + 1e-9, `${aim} snaps to ${snapped}`);
+        const steps = snapped / (Math.PI / 16);
+        assert.ok(Math.abs(steps - Math.round(steps)) < 1e-9, `${snapped} is one of the 32 angles`);
         // -pi and pi are the same angle
         shown.add(Math.round((snapped + 2 * Math.PI) / (Math.PI / 16)) % 32);
     };
@@ -307,12 +341,83 @@ test('legs follow the velocity while the body follows the aim', () => {
     assert.deepEqual(sides({ dx: 0, dir: Math.PI }), [-1, -1, -1]);
 });
 
-test('a player keeps its plain shape while a sheet it needs is missing', () => {
-    loadSheets('items', 'tiles');
+test('a mirrored frame covers the same place as the unmirrored one', () => {
+    loadSheets('player');
     const ctx = recordingContext();
-    new PlayerGameObject({ ...PLAYER_STATE, ac: 2 }).render(ctx, 0);
-    assert.equal(callsTo(ctx, 'arc').length, 1, 'a circle');
-    assert.equal(callsTo(ctx, 'drawImage').length, 0);
+    sprites.draw(ctx, 'body', 80, 90, { flip: true });
+    assert.deepEqual(ctx.calls.slice(0, 3), [['save'], ['translate', 2 * 80 + 40, 0], ['scale', -1, 1]]);
+    assert.deepEqual(destinations(ctx), [[80, 90, 40, 40]]);
+});
+
+// Renders a player after each update in turn, at a time set by the test, and
+// returns the context of each render
+const playerOverTime = (t) => {
+    let nowMs = 1000;
+    t.mock.method(performance, 'now', () => nowMs);
+    const player = new PlayerGameObject(PLAYER_STATE);
+    return (state, atMs = nowMs) => {
+        nowMs = atMs;
+        player.setServerState({ ...PLAYER_STATE, ...state });
+        const ctx = recordingContext();
+        player.render(ctx, nowMs);
+        return ctx;
+    };
+};
+
+test('the drawn legs follow the pose from frame to frame', (t) => {
+    loadSheets('player', 'items');
+    const update = playerOverTime(t);
+    const legs = (state, atMs) => framesDrawn(update(state, atMs))[0];
+
+    assert.equal(legs({ dy: -400 }, 1000), 'legsRise');
+    assert.equal(legs({ dy: -8 }, 1020), 'legsRise', 'the top of a jump');
+    assert.equal(legs({ dy: 400 }, 1100), 'legsFall');
+    assert.equal(legs({ dy: 0 }, 1120), 'legsIdle');
+    assert.equal(legs({ dx: 300 }, 1140), legsFrame('run', 1140));
+
+    // Landing at the top of a jump
+    assert.equal(legs({ dy: -400 }, 2000), 'legsRise');
+    assert.equal(legs({ dy: 0 }, 2020), 'legsRise');
+    assert.equal(legs({ dy: 0 }, 2220), 'legsIdle');
+});
+
+test('the drawn bow follows the shot', (t) => {
+    loadSheets('player', 'items');
+    const update = playerOverTime(t);
+    const bow = (state, atMs) => framesDrawn(update(state, atMs)).find(name => name.startsWith('bow'));
+    const fullMs = Constants.SHOT_FULL_CHARGE_SEC * 1000;
+
+    assert.equal(bow({ sht: false }, 1000), 'bow0');
+    for (const end of [{ sht: false }, { sht: false, shcd: 9000 }]) { // a release or cancel, and a break
+        const startMs = performance.now() + 1000;
+        assert.equal(bow({ sht: true }, startMs), 'bow0');
+        assert.equal(bow({ sht: true }, startMs + fullMs / 2), 'bow1');
+        assert.equal(bow({ sht: true }, startMs + fullMs), 'bow3');
+        assert.equal(bow(end, startMs + fullMs + 100), 'bow0');
+    }
+});
+
+test('the drawn body stays on its side when the aim turns vertical', (t) => {
+    loadSheets('player', 'items');
+    const update = playerOverTime(t);
+    // Legs, tinted body and body are each mirrored on the left side
+    const mirrored = (dir) => callsTo(update({ dir }), 'scale').filter(([, x]) => x === -1).length;
+
+    assert.equal(mirrored(0), 0);
+    assert.equal(mirrored(-Math.PI / 2), 0);
+    assert.equal(mirrored(Math.PI), 3);
+    assert.equal(mirrored(-Math.PI / 2), 3);
+});
+
+test('a player keeps its plain shape while a sheet it needs is missing', () => {
+    for (const missing of ['player', 'items']) {
+        sprites.images = {};
+        loadSheets(...Object.keys(SHEETS).filter(sheet => sheet !== missing));
+        const ctx = recordingContext();
+        new PlayerGameObject({ ...PLAYER_STATE, ac: 2 }).render(ctx, 0);
+        assert.equal(callsTo(ctx, 'arc').length, 1, `a circle without ${missing}`);
+        assert.equal(callsTo(ctx, 'drawImage').length, 0);
+    }
 });
 
 test('a killed player blinks where it died for 3 s', (t) => {
@@ -377,6 +482,20 @@ test('player colour varies only in hue', () => {
     assert.ok(hues.size > 200, `${hues.size} hues`);
     // The same on every client: pinned, so a change of hash is noticed
     assert.equal(colour('player-1'), 'hsl(157, 65%, 50%)');
+});
+
+test('each player is tinted in its own colour', () => {
+    loadSheets('player', 'items');
+    const players = ['player-1', 'player-2'].map(id => new PlayerGameObject({ ...PLAYER_STATE, id }));
+    const tintedBodies = players.map((player) => {
+        const ctx = recordingContext();
+        player.render(ctx, 0);
+        return callsTo(ctx, 'drawImage').map(([, image]) => image).find(image => canvases.includes(image));
+    });
+
+    assert.equal(canvases.length, 2);
+    assert.deepEqual(tintedBodies.map(canvas => canvases.indexOf(canvas)), [0, 1]);
+    assert.deepEqual(canvases.map(({ ctx }) => ctx.fillStyle), players.map(player => player.getPlayerColor()));
 });
 
 test('tinted frames are cached until the game resets', () => {
