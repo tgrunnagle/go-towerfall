@@ -1,6 +1,7 @@
 name: Integration
 
-# PRs run this through ci.yml, which holds its path list.
+# PRs run this through ci.yml, which holds its path list; releases run it
+# through release.yml.
 on:
   workflow_call:
 

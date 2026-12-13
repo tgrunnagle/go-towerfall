@@ -6,8 +6,10 @@ name: Release
 # frontend on GHCR, a vX.Y.Z tag, and a GitHub Release.
 #
 #   plan     check the version and that its tag is free; pin the commit
-#   images   build and push :sha-<sha>, cosign-sign the digest, attest provenance
-#            and the SBOM; nothing carries a version yet
+#   backend, frontend, integration
+#            run those workflows on that commit, tests included
+#   images   once all of them pass, build and push :sha-<sha>, cosign-sign the
+#            digest, attest provenance and the SBOM; nothing carries a version yet
 #   publish  tag vX.Y.Z and create the GitHub Release with the SBOMs and
 #            digests.json, then tag :X.Y.Z on each digest built by `images`
 #
@@ -76,8 +78,35 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           echo "Releasing v$version (prerelease: $prerelease) at $GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
 
-  images:
+  # The suites check out github.sha, which is the commit `plan` pins.
+  backend:
     needs: plan
+    permissions:
+      contents: read
+    uses: ./.github/workflows/backend.yml
+
+  frontend:
+    needs: plan
+    permissions:
+      contents: read
+    uses: ./.github/workflows/frontend.yml
+
+  integration:
+    needs: plan
+    permissions:
+      contents: read
+    uses: ./.github/workflows/integration.yml
+
+  images:
+    needs: [plan, backend, frontend, integration]
+    # Explicit because the default condition also looks at the jobs inside the
+    # called workflows, and `frontend-image` skips outside PRs.
+    if: >-
+      !cancelled()
+      && needs.plan.result == 'success'
+      && needs.backend.result == 'success'
+      && needs.frontend.result == 'success'
+      && needs.integration.result == 'success'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     permissions:
@@ -192,6 +221,12 @@ jobs:
 
   publish:
     needs: [plan, images]
+    # Explicit for the same reason: the default condition looks past `images` at
+    # every job before it.
+    if: >-
+      !cancelled()
+      && needs.plan.result == 'success'
+      && needs.images.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
