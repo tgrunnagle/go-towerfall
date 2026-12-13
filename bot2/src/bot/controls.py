@@ -225,8 +225,8 @@ def controls_in_effect(wanted: Controls, player: PlayerState) -> Controls:
     Use it as the next step's previous controls. The server drops a dead
     player's input, so jump and dive count as released while dead and are
     pressed again on the first live step that still wants them. A cancel
-    is recorded as released, since nothing is held after it. Move, shoot and
-    aim are mapped against the observed player.
+    is recorded as released, since nothing is held after it. Shoot and aim
+    are mapped against the observed player, and move is pressed every step.
     """
     in_effect = wanted
     if player.dead:

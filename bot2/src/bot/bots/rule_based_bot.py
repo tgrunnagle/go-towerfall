@@ -450,7 +450,8 @@ class RuleBasedBotRunner:
                 # Mouse action: ("mouse_left", pressed, aim_x, aim_y). The bot
                 # presses only while its player is seen not shooting and
                 # releases only while it is seen shooting, so a repeated click
-                # is one the server dropped and must be sent again.
+                # is one the server dropped, which must be sent again, or has
+                # not handled yet; it ignores a repeat of one it did accept.
                 mouse_action: MouseAction = action  # type: ignore[assignment]
                 _, pressed, aim_x, aim_y = mouse_action
                 await self.client.send_mouse_input("left", pressed, aim_x, aim_y)
