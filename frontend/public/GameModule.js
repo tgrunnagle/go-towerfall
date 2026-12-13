@@ -472,6 +472,7 @@ class Game {
   animate(timestamp) {
     if (!this.isRunning) return;
 
+    this.gameStateManager.updateAim(timestamp);
     this.gameStateManager.render(this.ctx, timestamp);
     this.animationFrame = requestAnimationFrame(this.animate);
   }
