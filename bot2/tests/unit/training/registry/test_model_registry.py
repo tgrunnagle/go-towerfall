@@ -124,7 +124,7 @@ class TestTrainingMetrics:
     def test_metrics_frozen(self, sample_metrics: TrainingMetrics):
         """Test that metrics are immutable."""
         with pytest.raises(Exception):  # Pydantic frozen model raises ValidationError
-            sample_metrics.total_episodes = 999
+            sample_metrics.total_episodes = 999  # ty: ignore[invalid-assignment]
 
 
 class TestNetworkArchitecture:

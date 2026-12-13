@@ -487,7 +487,7 @@ func TestCreateMapFromFile_ConcaveCorner_PlayerStopsAtWallAndFloor(t *testing.T)
 			)
 			tick := 20 * time.Millisecond
 			player.SetState(constants.StateDx, tt.dir*constants.PlayerSpeedXMetersPerSec*constants.PxPerMeter)
-			player.SetState(constants.StateDy, tick.Seconds()*constants.AccelerationDueToGravityMetersPerSec2*constants.PxPerMeter)
+			player.SetState(constants.StateDy, tick.Seconds()*constants.PlayerGravityMetersPerSec2*constants.PxPerMeter)
 
 			clock.Advance(tick)
 			roomObjects := append(append([]game_objects.GameObject(nil), m.GetOrderedObjects()...), player)
