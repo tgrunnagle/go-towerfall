@@ -5,7 +5,7 @@ Hybrid web client combining React for UI/routing with a vanilla JavaScript game 
 ## Tech Stack
 
 - **React 18** with functional components and hooks
-- **React Router 6** for client-side routing
+- **React Router 7** for client-side routing
 - **Axios** for HTTP API calls
 - **Canvas 2D API** for game rendering
 - **Create React App + Craco** for build tooling
