@@ -41,8 +41,13 @@ from bot.training.orchestrator import (
 )
 from bot.training.orchestrator_config import MetricsLoggerConfig, OrchestratorConfig
 from bot.training.policy_rollout import wilson_interval
-from bot.training.registry import ModelFormat, ModelRegistry
+from bot.training.registry import (
+    ModelFormat,
+    ModelRegistry,
+    ModelSpaceMismatchError,
+)
 from tests.unit.fake_game_env import EPISODE_LENGTH, FakeGameEnv
+from tests.unit.fixed_spaces_env import OLD_SPACES, FixedSpacesEnv
 from tests.unit.scripted_episode_env import ScriptedEpisode, ScriptedEpisodeEnv
 
 NUM_ENVS = 4
@@ -310,6 +315,24 @@ class TestOrchestrator:
                     LegacyCheckpointError, match="predates the SB3 format"
                 ):
                     orchestrator.load_checkpoint(str(path))
+
+    @pytest.mark.parametrize(("observation_size", "action_dims"), OLD_SPACES)
+    async def test_checkpoint_space_mismatch_rejected(
+        self, tmp_path: Path, observation_size: int, action_dims: list[int]
+    ) -> None:
+        """AC5.1: a checkpoint with the old spaces is not resumed."""
+        checkpoint = tmp_path / "checkpoint_100.zip"
+        env = FixedSpacesEnv(observation_size, action_dims)
+        PPO("MlpPolicy", env, device="cpu").save(checkpoint)
+
+        async with TrainingOrchestrator(
+            make_config(tmp_path), fake_env_factory()
+        ) as orchestrator:
+            with pytest.raises(ModelSpaceMismatchError) as excinfo:
+                orchestrator.load_checkpoint(str(checkpoint))
+        assert str(checkpoint) in str(excinfo.value)
+        assert f"observation size {observation_size}" in str(excinfo.value)
+        assert f"action dims {action_dims}" in str(excinfo.value)
 
     async def test_periodic_checkpoints_are_sb3_archives(self, tmp_path: Path) -> None:
         config = make_config(

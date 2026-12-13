@@ -5,9 +5,8 @@ import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import cast
 
-import gymnasium as gym
 import numpy as np
 import pytest
 from gymnasium import spaces
@@ -21,36 +20,16 @@ from bot.training.registry import (
     ModelRegistry,
     TrainingMetrics,
 )
+from tests.unit.fixed_spaces_env import (
+    GAME_ACTION_DIMS,
+    GAME_OBSERVATION_SIZE,
+    FixedSpacesEnv,
+)
 from tests.unit.multi_choice_env import MultiChoiceTargetEnv
 from tests.unit.native_registry_entry import add_native_entry
 
 LEGACY_REGISTRY = Path(__file__).parent / "fixtures" / "legacy_registry"
 """Registry metadata written by the registry before the `format` field existed."""
-
-GAME_ACTION_DIMS = [3, 2, 2, 2, 16]
-GAME_OBSERVATION_SIZE = 64
-
-
-class _FixedSpacesEnv(gym.Env[np.ndarray, np.ndarray]):
-    """An env with the game's planned spaces, used only to build a PPO."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.observation_space = spaces.Box(
-            low=-1.0, high=1.0, shape=(GAME_OBSERVATION_SIZE,), dtype=np.float32
-        )
-        self.action_space = spaces.MultiDiscrete(GAME_ACTION_DIMS)
-
-    def reset(
-        self, *, seed: int | None = None, options: dict[str, Any] | None = None
-    ) -> tuple[np.ndarray, dict[str, Any]]:
-        super().reset(seed=seed)
-        return np.zeros(GAME_OBSERVATION_SIZE, dtype=np.float32), {}
-
-    def step(
-        self, action: np.ndarray
-    ) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
-        return np.zeros(GAME_OBSERVATION_SIZE, dtype=np.float32), 0.0, True, False, {}
 
 
 @pytest.fixture
@@ -96,7 +75,7 @@ class TestModelRegistrySb3:
         self, registry: ModelRegistry, metrics: TrainingMetrics
     ) -> None:
         """A registered SB3 PPO loads back with the same predictions and spaces."""
-        model = PPO("MlpPolicy", _FixedSpacesEnv(), seed=0, device="cpu")
+        model = PPO("MlpPolicy", FixedSpacesEnv(), seed=0, device="cpu")
         obs = np.linspace(-1.0, 1.0, GAME_OBSERVATION_SIZE, dtype=np.float32)
         expected, _ = model.predict(obs, deterministic=True)
 
@@ -108,7 +87,7 @@ class TestModelRegistrySb3:
         assert metadata.model_id == model_id
         assert metadata.format == ModelFormat.SB3
         assert metadata.architecture.action_dims == GAME_ACTION_DIMS
-        assert metadata.architecture.action_size == 25
+        assert metadata.architecture.action_size == sum(GAME_ACTION_DIMS)
         assert metadata.architecture.observation_size == GAME_OBSERVATION_SIZE
         assert metadata.checkpoint_path == f"models/{model_id}/model.zip"
         assert (registry.registry_path / metadata.checkpoint_path).is_file()
@@ -170,14 +149,12 @@ class TestModelRegistrySb3:
         self, registry: ModelRegistry, metrics: TrainingMetrics
     ) -> None:
         """A loaded SB3 model given an env keeps training from its step count."""
-        model = PPO("MlpPolicy", MultiChoiceTargetEnv(), seed=0, device="cpu")
+        model = PPO("MlpPolicy", FixedSpacesEnv(), seed=0, device="cpu")
         model.learn(total_timesteps=2048)
         assert model.num_timesteps == 2048
 
         model_id = _register_sb3(registry, model, 0, metrics)
-        loaded, _ = registry.get_sb3_model(
-            model_id, env=MultiChoiceTargetEnv(), device="cpu"
-        )
+        loaded, _ = registry.get_sb3_model(model_id, env=FixedSpacesEnv(), device="cpu")
         loaded.learn(total_timesteps=2048, reset_num_timesteps=False)
 
         assert loaded.num_timesteps == 4096

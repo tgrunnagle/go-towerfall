@@ -35,7 +35,8 @@ Usage:
     ppo, metadata = registry.get_sb3_model(model_id, env=vec_env)
 
 SB3 is the only loadable format. Native entries, written by the in-repo PPO
-before it, still list; loading one raises LegacyModelError.
+before it, still list; loading one raises LegacyModelError. Loading a model
+built for another observation or action space raises ModelSpaceMismatchError.
 """
 
 from bot.training.registry.model_metadata import (
@@ -50,6 +51,8 @@ from bot.training.registry.model_registry import (
     ModelAlreadyExistsError,
     ModelNotFoundError,
     ModelRegistry,
+    ModelSpaceMismatchError,
+    check_checkpoint_spaces,
 )
 from bot.training.registry.storage_backend import RegistryIndex, StorageBackend
 
@@ -68,4 +71,7 @@ __all__ = [
     "ModelNotFoundError",
     "LegacyModelError",
     "ModelAlreadyExistsError",
+    "ModelSpaceMismatchError",
+    # Checks
+    "check_checkpoint_spaces",
 ]

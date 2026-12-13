@@ -15,10 +15,17 @@ from bot.training.registry import (
     ModelMetadata,
     ModelNotFoundError,
     ModelRegistry,
+    ModelSpaceMismatchError,
     NetworkArchitecture,
     RegistryIndex,
     StorageBackend,
     TrainingMetrics,
+)
+from tests.unit.fixed_spaces_env import (
+    GAME_ACTION_DIMS,
+    GAME_OBSERVATION_SIZE,
+    OLD_SPACES,
+    FixedSpacesEnv,
 )
 from tests.unit.multi_choice_env import MultiChoiceTargetEnv
 
@@ -268,6 +275,37 @@ class TestModelRegistry:
     def test_registry_initialization(self, registry: ModelRegistry):
         """Test registry initializes correctly."""
         assert registry.registry_path.exists()
+
+    @pytest.mark.parametrize(("observation_size", "action_dims"), OLD_SPACES)
+    def test_space_mismatch_rejected_on_load(
+        self,
+        registry: ModelRegistry,
+        sample_metrics: TrainingMetrics,
+        observation_size: int,
+        action_dims: list[int],
+    ) -> None:
+        """AC5.1: a model with the old spaces is refused, naming it and both shapes."""
+        env = FixedSpacesEnv(observation_size, action_dims)
+        model_id = registry.register_sb3_model(
+            model=PPO("MlpPolicy", env, device="cpu"),
+            generation=0,
+            opponent_model_id=None,
+            training_metrics=sample_metrics,
+            hyperparameters={},
+            training_duration_seconds=1.0,
+        )
+
+        # With an env to continue training on, the error is the same one.
+        for attached in (None, FixedSpacesEnv()):
+            with pytest.raises(ModelSpaceMismatchError) as excinfo:
+                registry.get_sb3_model(model_id, env=attached, device="cpu")
+            message = str(excinfo.value)
+            assert f"'{model_id}'" in message
+            assert (
+                f"observation size {observation_size} "
+                f"(expected {GAME_OBSERVATION_SIZE})" in message
+            )
+            assert f"action dims {action_dims} (expected {GAME_ACTION_DIMS})" in message
 
     def test_register_model_duplicate_raises_error(
         self,

@@ -35,6 +35,7 @@ from bot.training.registry import (
     ModelRegistry,
     OpponentEvaluation,
     TrainingMetrics,
+    check_checkpoint_spaces,
 )
 
 if TYPE_CHECKING:
@@ -307,6 +308,8 @@ class TrainingOrchestrator:
             RuntimeError: If setup() was not called first
             LegacyCheckpointError: If the file is not an SB3 archive, such as
                 a checkpoint written by the in-repo PPO
+            ModelSpaceMismatchError: If the checkpoint's model was built for
+                another observation or action space
         """
         if self.env is None or self.model is None:
             raise RuntimeError("Must call setup() before load_checkpoint()")
@@ -316,6 +319,7 @@ class TrainingOrchestrator:
                 f"be resumed; start a new run with `bot train start`"
             )
 
+        check_checkpoint_spaces(checkpoint_path)
         self.model = PPO.load(checkpoint_path, env=self.env, device=self.model.device)
         self._last_checkpoint_step = self.total_timesteps
         self._last_log_step = self.total_timesteps
