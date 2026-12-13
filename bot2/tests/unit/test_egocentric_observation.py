@@ -8,7 +8,7 @@ from unittest.mock import patch
 import numpy as np
 import pytest
 
-from bot.controls import Controls, Move
+from bot.controls import Controls, Move, Shoot
 from bot.models import ArrowState, BlockState, GameState, PlayerState
 from bot.models.base import Point
 from bot.observation.egocentric import (
@@ -385,7 +385,7 @@ class TestEgocentricObservation:
                 move=rng.choice(list(Move)),
                 jump=rng.random() < 0.5,
                 dive=rng.random() < 0.5,
-                shoot=rng.random() < 0.5,
+                shoot=rng.choice(list(Shoot)),
                 aim=rng.randrange(16),
             )
             state = make_state(players, arrows, blocks)
@@ -400,7 +400,7 @@ class TestEgocentricObservation:
         self, builder: EgocentricObservationBuilder, layout: Layout
     ) -> None:
         me = make_player("me", 400, 400)
-        previous = Controls(move=Move.LEFT, jump=True, shoot=True, aim=4)
+        previous = Controls(move=Move.LEFT, jump=True, shoot=Shoot.HOLD, aim=4)
         obs = builder.build(make_state([me]), "me", 0.0, previous)
         assert layout.own(obs, "prev_move") == -1.0
         assert layout.own(obs, "prev_jump") == 1.0
@@ -408,6 +408,21 @@ class TestEgocentricObservation:
         assert layout.own(obs, "prev_shoot") == 1.0
         assert layout.own(obs, "prev_aim_sin") == pytest.approx(1.0)
         assert layout.own(obs, "prev_aim_cos") == pytest.approx(0.0, abs=1e-6)
+
+    @pytest.mark.parametrize(
+        ("shoot", "value"),
+        [(Shoot.RELEASE, 0.0), (Shoot.HOLD, 1.0), (Shoot.CANCEL, -1.0)],
+    )
+    def test_previous_shoot_encoded(
+        self,
+        builder: EgocentricObservationBuilder,
+        layout: Layout,
+        shoot: Shoot,
+        value: float,
+    ) -> None:
+        state = make_state([make_player("me", 400, 400)])
+        obs = builder.build(state, "me", 0.0, Controls(shoot=shoot))
+        assert layout.own(obs, "prev_shoot") == value
 
     def test_arrows_relative_and_owned(
         self, builder: EgocentricObservationBuilder, layout: Layout

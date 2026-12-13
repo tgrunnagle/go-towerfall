@@ -14,7 +14,7 @@ import pytest
 
 from bot.bots.neural_net_bot import NeuralNetBotRunner
 from bot.client import ClientMode, GameClient
-from bot.controls import Controls, Move
+from bot.controls import Controls, Move, Shoot
 from bot.models import GameState
 from bot.service.websocket_bot import WebSocketBotClient, WebSocketBotClientConfig
 from tests.conftest import requires_server, unique_room_name
@@ -51,7 +51,11 @@ class HoldThenReleaseModel:
         holding = now - self.started_at < HOLD_SECONDS
         if not holding and self.released_at is None:
             self.released_at = now
-        return np.array(Controls(shoot=holding, aim=self.aim).to_action()), None
+        return np.array(
+            Controls(
+                shoot=Shoot.HOLD if holding else Shoot.RELEASE, aim=self.aim
+            ).to_action()
+        ), None
 
 
 class HoldDirectionModel:

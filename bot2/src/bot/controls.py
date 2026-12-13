@@ -7,7 +7,8 @@ the game match what is wanted.
 
 The server keeps no held-key state: horizontal velocity is set on the
 key-down edge and zeroed by a wall, a death or a respawn, and input for a
-dead player, a click outside the room, or a shot with no arrows is dropped.
+dead player, a click outside the room, a shot with no arrows or a press during
+a shot cooldown is dropped.
 So the mapping reconciles against the observed player instead of trusting
 what it last sent:
 
@@ -15,10 +16,12 @@ what it last sent:
   release or flip.
 - Jump and dive: key-down on the step the control goes from up to down,
   key-up on the step it goes back.
-- Shoot: click-down when shoot is wanted and the player is not shooting;
-  click-up when shoot is not wanted and the player is shooting. A click-down
+- Shoot: click-down when hold is wanted and the player is not shooting;
+  click-up when release is wanted and the player is shooting. A click-down
   with no in-room target is skipped; a click-up, which the server accepts
-  anywhere, then goes to the full-length point along the aim.
+  anywhere, then goes to the full-length point along the aim. Cancel is a
+  right-click at the player while it is shooting, which ends the charge with
+  no arrow and no cost, and nothing while it is not.
 - Aim: a direction event when the bucket changes, or when the observed
   direction differs from the bucket's angle (the server resets it on spawn
   and respawn).
@@ -26,7 +29,8 @@ what it last sent:
 
 After each step the caller keeps `controls_in_effect(wanted, player)` as the
 next step's previous controls, so a jump or dive held through death is
-pressed again on respawn.
+pressed again on respawn. The observation is built with `wanted` itself, the
+controls the policy chose, so it can tell a cancel from a release.
 
 Usage:
     from bot.controls import CONTROL_DIMS, Controls, map_controls
@@ -58,13 +62,21 @@ class Move(IntEnum):
     RIGHT = 2
 
 
+class Shoot(IntEnum):
+    """Shoot control."""
+
+    RELEASE = 0
+    HOLD = 1
+    CANCEL = 2
+
+
 NUM_AIM_BUCKETS: int = 16
 """Aim buckets; bucket 0 points along +x and bucket 4 along +y."""
 
 RADIANS_PER_AIM_BUCKET: float = 2 * math.pi / NUM_AIM_BUCKETS
 """22.5 degrees per aim bucket."""
 
-CONTROL_DIMS: tuple[int, ...] = (len(Move), 2, 2, 2, NUM_AIM_BUCKETS)
+CONTROL_DIMS: tuple[int, ...] = (len(Move), 2, 2, len(Shoot), NUM_AIM_BUCKETS)
 """Choices per control, in field order: move, jump, dive, shoot, aim.
 
 The policy's action space is `MultiDiscrete(CONTROL_DIMS)`.
@@ -95,14 +107,14 @@ class Controls:
         move: Horizontal movement (none, left, right)
         jump: True while jump is held down
         dive: True while dive is held down
-        shoot: True while shoot is held
+        shoot: Release, hold, or cancel the charge with no arrow
         aim: Aim bucket, 0 to 15
     """
 
     move: Move = Move.NONE
     jump: bool = False
     dive: bool = False
-    shoot: bool = False
+    shoot: Shoot = Shoot.RELEASE
     aim: int = 0
 
     def __post_init__(self) -> None:
@@ -131,7 +143,7 @@ class Controls:
             move=Move(move),
             jump=bool(jump),
             dive=bool(dive),
-            shoot=bool(shoot),
+            shoot=Shoot(shoot),
             aim=aim,
         )
 
@@ -212,12 +224,16 @@ def controls_in_effect(wanted: Controls, player: PlayerState) -> Controls:
 
     Use it as the next step's previous controls. The server drops a dead
     player's input, so jump and dive count as released while dead and are
-    pressed again on the first live step that still wants them. Move, shoot
-    and aim need no adjustment: they reconcile against the observed player.
+    pressed again on the first live step that still wants them. A cancel
+    leaves shoot released. Move and aim need no adjustment: they reconcile
+    against the observed player.
     """
+    in_effect = wanted
     if player.dead:
-        return replace(wanted, jump=False, dive=False)
-    return wanted
+        in_effect = replace(in_effect, jump=False, dive=False)
+    if wanted.shoot == Shoot.CANCEL:
+        in_effect = replace(in_effect, shoot=Shoot.RELEASE)
+    return in_effect
 
 
 def _same_angle(a: float, b: float) -> bool:
@@ -245,7 +261,7 @@ def map_controls(
     A pure function: it reads only its arguments and performs no I/O.
 
     Args:
-        previous: Controls chosen on the previous step
+        previous: Controls in effect after the previous step
         wanted: Controls chosen for this step
         player: The player's observed state this step
         room_width: Room width in pixels
@@ -278,13 +294,17 @@ def map_controls(
 
     # Shoot reconciles with the observed shooting state, so a dropped click
     # is retried on the next step.
-    if wanted.shoot != player.shooting:
+    hold = wanted.shoot == Shoot.HOLD
+    if wanted.shoot == Shoot.CANCEL:
+        if player.shooting:
+            events.append(("mouse_right", True, player.x, player.y))
+    elif hold != player.shooting:
         target = click_target(player.x, player.y, wanted.aim, room_width, room_height)
-        if target is None and not wanted.shoot:
+        if target is None and not hold:
             # The server bounds-checks only the press; a release fires toward
             # the click, so the unshortened point keeps the aim's direction.
             target = _aim_point(player.x, player.y, wanted.aim)
         if target is not None:
-            events.append(("mouse_left", wanted.shoot, target[0], target[1]))
+            events.append(("mouse_left", hold, target[0], target[1]))
 
     return events

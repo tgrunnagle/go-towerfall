@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 from numpy.typing import NDArray
 
-from bot.controls import Controls, Move
+from bot.controls import Controls, Move, Shoot
 from bot.models import ArrowState, GameState, PlayerState
 from bot.observation.map_encoder import MapEncoder, MapEncodingConfig
 from bot.observation.normalizer import NORMALIZATION_CONSTANTS, NormalizationConstants
@@ -60,7 +60,8 @@ OWN_FEATURES: tuple[str, ...] = (
 maximum player velocity; charge, jump and arrow counts are fractions in
 [0, 1]; overcharge is the hold past full charge over the time that breaks the
 shot, and cooldown the time left until a new shot over the cooldown a break
-starts, both in [0, 1]; prev_move is -1 (left), 0 (none) or 1 (right)."""
+starts, both in [0, 1]; prev_move is -1 (left), 0 (none) or 1 (right);
+prev_shoot is -1 (cancel), 0 (release) or 1 (hold)."""
 
 PLAYER_FEATURES: tuple[str, ...] = (
     "present",
@@ -276,6 +277,9 @@ class EgocentricObservationBuilder:
                 player.shot_cooldown_until - now_ms, c.ARROW_BREAK_COOLDOWN_SEC * 1000.0
             )
         prev_move = {Move.NONE: 0.0, Move.LEFT: -1.0, Move.RIGHT: 1.0}[previous.move]
+        prev_shoot = {Shoot.RELEASE: 0.0, Shoot.HOLD: 1.0, Shoot.CANCEL: -1.0}[
+            previous.shoot
+        ]
         prev_aim = previous.aim_radians
         features = {
             "x": _clip(player.x / width * 2.0 - 1.0),
@@ -294,7 +298,7 @@ class EgocentricObservationBuilder:
             "prev_move": prev_move,
             "prev_jump": float(previous.jump),
             "prev_dive": float(previous.dive),
-            "prev_shoot": float(previous.shoot),
+            "prev_shoot": prev_shoot,
             "prev_aim_sin": math.sin(prev_aim),
             "prev_aim_cos": math.cos(prev_aim),
         }

@@ -9,7 +9,7 @@ from bot.models import GameState, PlayerState
 KeyboardKey = Literal["w", "a", "s", "d"]
 
 # Valid mouse buttons for bot actions
-MouseButton = Literal["mouse_left"]
+MouseButton = Literal["mouse_left", "mouse_right"]
 
 # Discriminator for an aim direction update
 DirectionTag = Literal["direction"]
@@ -57,7 +57,7 @@ class BaseBot(ABC):
             - MouseAction: (button, is_pressed, aim_x, aim_y) for mouse inputs
             - DirectionAction: ("direction", radians) for aim direction updates
             Valid keyboard keys are: "w" (jump), "a" (left), "s" (dive), "d" (right).
-            Valid mouse buttons are: "mouse_left".
+            Valid mouse buttons are: "mouse_left" (shoot), "mouse_right" (cancel).
         """
         pass
 

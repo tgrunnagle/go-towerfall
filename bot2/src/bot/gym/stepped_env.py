@@ -245,13 +245,13 @@ def derive_seed(run_seed: int, env_index: int, episode: int) -> int:
 def bot_action_to_json(action: BotAction) -> dict[str, Any]:
     """The step API's JSON form of one control-mapping event."""
     match action:
-        case ("mouse_left", is_down, x, y):
+        case ("mouse_left" | "mouse_right" as button, is_down, x, y):
             return {
                 "type": "click",
                 "isDown": bool(is_down),
                 "x": float(x),
                 "y": float(y),
-                "button": 0,
+                "button": 2 if button == "mouse_right" else 0,
             }
         case ("direction", radians):
             return {"type": "direction", "direction": float(radians)}
@@ -278,7 +278,9 @@ class _Room:
     episode_return: float = 0.0
     blocks: dict[str, BlockState] = field(default_factory=dict)
     state: GameState | None = None
+    # What the control mapping starts from, and what the agent chose.
     previous_controls: Controls = field(default_factory=Controls)
+    chosen_controls: Controls = field(default_factory=Controls)
     opponent_deaths: int = 0
 
 
@@ -515,6 +517,7 @@ class SteppedVecEnv(VecEnv):
                 room.canvas_size_y,
             )
             room.previous_controls = controls_in_effect(wanted, agent)
+            room.chosen_controls = wanted
             entry_actions: dict[str, list[dict[str, Any]]] = {}
             if ours:
                 entry_actions[room.agent_id] = [bot_action_to_json(a) for a in ours]
@@ -734,6 +737,7 @@ class SteppedVecEnv(VecEnv):
             room.episode_steps = 0
             room.episode_return = 0.0
             room.previous_controls = Controls()
+            room.chosen_controls = Controls()
             room.opponent_deaths = 0
             stats = result.get("playerStats") or {}
             self._reward_fns[i].reset(self._agent_stats(room, stats))
@@ -934,5 +938,5 @@ class SteppedVecEnv(VecEnv):
             self._state(room),
             room.agent_id,
             now_ms=float(room.sim_time_ms),
-            previous_controls=room.previous_controls,
+            previous_controls=room.chosen_controls,
         )
