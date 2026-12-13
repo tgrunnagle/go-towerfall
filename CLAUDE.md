@@ -140,6 +140,7 @@ Prod is the deliberate exception to the rules above: one fixed stack on AWS (k3s
 - `task fe:test` - Run the game client's unit tests (`frontend/tests/`, outside `frontend/public/` so they are not shipped) with Node's built-in test runner; needs no `npm ci`
 - `task fe:image` - Build `frontend/Dockerfile` without keeping the image
 - `task k8s:validate` - Render the k8s manifests in both tunnel modes (dummy tunnel values) and in prod's ingress mode (dummy host and digests, no bot2), nothing applied, and validate them with kubeconform `-strict`
+- `task k8s:lint` - Check the same three renders for unsafe settings (a container that could run as root, escalate privileges, keep a capability, or write to its root filesystem) with kube-linter. Accepted findings go in `k8s/.kube-linter.yaml`, each naming one check and giving a reason
 - `task workflows:lint` - Lint `.github/workflows/` with actionlint
 - `task release:verify VERSION=X.Y.Z` - Check a release (pre-release versions such as `0.1.0-rc1` too): `backend` and `frontend` images: for each digest in its `digests.json`, the cosign signature and the provenance and SBOM attestations, all from `release.yml` on `main` (needs `gh`, cosign v3, and `jq`)
 
@@ -154,9 +155,9 @@ GitHub Actions runs these workflows from `.github/workflows/`. Except for `ci.ym
 - A new component workflow joins the gate in two steps. Give it `on: workflow_call` and no `concurrency` block (in a called workflow `github.workflow` names the caller, so the groups would collide). Then add it to `ci.yml` under its file name without `.yml`, in four places: the outputs of `changes`, a `component` line with its paths in the script of `changes`, a job that calls it when its output is `true`, and the `needs` of `gate`. If all its jobs skip on drafts, add it to `SKIPPED_ON_DRAFTS` too.
 - `backend.yml` and `bot2.yml` run on PRs that change `backend/**` or `bot2/**`. They check that `go.mod`/`go.sum` are tidy and that `uv.lock` is current, the latter before any task that runs `uv sync`.
 - `frontend.yml` runs `task fe:build` and `task fe:audit` on Node 24 on PRs that change `frontend/**`, drafts too. The game client's unit tests (`task fe:test`) run on ready PRs, on pushes to `main`, and in releases. Ready PRs also build the frontend image (`task fe:image`).
-- `k8s.yml` runs `task k8s:validate` on PRs that change `k8s/**`, and `workflows.yml` runs `task workflows:lint` on PRs that change `.github/workflows/**`.
+- `k8s.yml` runs `task k8s:validate` and `task k8s:lint` on PRs that change `k8s/**`, drafts too. A kube-linter finding fails the job; accepted ones go in `k8s/.kube-linter.yaml`, each with a reason. `workflows.yml` runs `task workflows:lint` on PRs that change `.github/workflows/**`.
 - `integration.yml` runs the non-slow integration tests against the game server, on PRs that change `backend/`, `bot2/`, or `docker-compose.yaml`.
-- Draft PRs run static checks only (lint, format check, type check, `go vet`, build, dependency audits, lockfile checks, frontend build, manifest validation, actionlint).
+- Draft PRs run static checks only (lint, format check, type check, `go vet`, build, dependency audits, lockfile checks, frontend build, manifest validation and linting, actionlint).
 - Ready PRs add unit tests (backend with the race detector across `./...`, bot2, and the game client), integration tests, and the frontend image build. Marking a draft ready for review starts that run with no new push.
 - The unit test steps of ready PRs and pushes to `main` write a per-package coverage table to the job summary (`task be:test:cover`, `task bot2:test:unit:cover`). Releases write the backend table. There is no threshold: coverage never changes a job's result.
 - Pushes to `main` run `backend.yml`, `bot2.yml`, and `frontend.yml`, each when its component's paths, `Taskfile.yml`, or its own file changed, which keeps the Go, uv, and npm dependency caches warm for new PRs.
