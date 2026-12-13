@@ -105,8 +105,8 @@ func findContact(x, y float64, solid *geo.Polygon) *contact {
 // component on that axis and cross is the offset on the other axis.
 func axisPush(signedDist, norm, cross float64) float64 {
 	const radius = constants.PlayerRadius
-	clear := math.Sqrt(math.Max(0, radius*radius-cross*cross))
-	return math.Max(0, clear-signedDist*math.Abs(norm))
+	clearance := math.Sqrt(math.Max(0, radius*radius-cross*cross))
+	return math.Max(0, clearance-signedDist*math.Abs(norm))
 }
 
 // pushOut moves the player out of the solids it overlaps, deepest first, and

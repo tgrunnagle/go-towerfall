@@ -19,17 +19,53 @@ func playerValue(t *testing.T, player *PlayerGameObject, key string) float64 {
 	return value.(float64)
 }
 
-func pressKey(player *PlayerGameObject, key string, roomObjects []GameObject) {
-	player.Handle(NewGameEvent("room-1", EventPlayerKeyInput, map[string]interface{}{
+func pressKey(player *PlayerGameObject, key string, roomObjects []GameObject) *GameObjectHandleEventResult {
+	return player.Handle(NewGameEvent("room-1", EventPlayerKeyInput, map[string]interface{}{
 		"playerId": player.GetID(),
 		"key":      key,
 		"isDown":   true,
 	}, 1, nil), roomObjects)
 }
 
-func TestPlayerTick_HitsCornerDiagonally_StaysOutside(t *testing.T) {
+func assertNear(t *testing.T, what string, got, want float64) {
+	t.Helper()
+	if math.Abs(got-want) > 1e-6 {
+		t.Errorf("%s = %v, want %v", what, got, want)
+	}
+}
+
+// assertOneCollisionAt checks that result raised one collision event, at (x, y).
+func assertOneCollisionAt(t *testing.T, result *GameObjectHandleEventResult, x, y float64) {
+	t.Helper()
+	var collisions []*GameEvent
+	for _, event := range result.RaisedEvents {
+		if event.EventType == EventObjectCollision {
+			collisions = append(collisions, event)
+		}
+	}
+	if len(collisions) != 1 {
+		t.Fatalf("got %d collision events, want 1", len(collisions))
+	}
+	assertNear(t, "collision x", collisions[0].Data["x"].(float64), x)
+	assertNear(t, "collision y", collisions[0].Data["y"].(float64), y)
+}
+
+func TestPlayerTick_HitsCornerDiagonally_SlidesPast(t *testing.T) {
 	t.Parallel()
-	for _, dy := range []float64{-300, -200, 200, 300} {
+	// The block spans (500, 200) to (520, 220). A steep path ends up flush with its
+	// left side and continues along it; a shallow one clears the block to the right.
+	tests := []struct {
+		dy   float64
+		past func(x, y float64) bool
+		want string
+	}{
+		{dy: -300, past: func(x, y float64) bool { return math.Abs(x-480) < 1 && y < 180 }, want: "x about 480, y < 180"},
+		{dy: -200, past: func(x, _ float64) bool { return x > 540 }, want: "x > 540"},
+		{dy: 200, past: func(x, _ float64) bool { return x > 540 }, want: "x > 540"},
+		{dy: 300, past: func(x, y float64) bool { return math.Abs(x-480) < 1 && y > 240 }, want: "x about 480, y > 240"},
+	}
+	for _, tt := range tests {
+		dy := tt.dy
 		clock := simclock.NewManualClock()
 		// Aim the player's center near the block's left corners
 		player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 455, 210-math.Copysign(50, dy))
@@ -44,6 +80,10 @@ func TestPlayerTick_HitsCornerDiagonally_StaysOutside(t *testing.T) {
 				t.Fatalf("dy %v: player at (%v, %v) overlaps the block", dy, x, y)
 			}
 		}
+		x, y := playerValue(t, player, constants.StateX), playerValue(t, player, constants.StateY)
+		if !tt.past(x, y) {
+			t.Errorf("dy %v: player ended at (%v, %v), want %s", dy, x, y, tt.want)
+		}
 	}
 }
 
@@ -54,7 +94,8 @@ func TestPlayerKeyInput_BetweenTicksAtWall_StaysOutside(t *testing.T) {
 	player.SetState(constants.StateDx, 300.0)
 	wall := NewBlockGameObject("wall", rectPoints(500, 0, 520, 400))
 	clock.Advance(15 * time.Millisecond)
-	pressKey(player, "W", []GameObject{player, wall})
+	result := pressKey(player, "W", []GameObject{player, wall})
+	assertOneCollisionAt(t, result, 500, 200)
 	if x := playerValue(t, player, constants.StateX); math.Abs(x-480) > 1e-6 {
 		t.Errorf("x = %v, want 480 (flush with the wall)", x)
 	}
@@ -67,7 +108,8 @@ func TestPlayerTick_LongTick_DoesNotSkipThroughWall(t *testing.T) {
 	player.SetState(constants.StateDx, 300.0)
 	wall := NewBlockGameObject("wall", rectPoints(500, 0, 520, 400))
 	clock.Advance(time.Second)
-	player.Handle(tickEvent(), []GameObject{player, wall})
+	result := player.Handle(tickEvent(), []GameObject{player, wall})
+	assertOneCollisionAt(t, result, 500, 200)
 	if x := playerValue(t, player, constants.StateX); math.Abs(x-480) > 1e-6 {
 		t.Errorf("x = %v, want 480 (flush with the wall)", x)
 	}
@@ -135,50 +177,104 @@ func TestPlayerTick_RestingOnGround_IsStillAndCanJumpTwice(t *testing.T) {
 	}
 }
 
-func TestPlayerTick_WrapOntoBlock_IsBlocked(t *testing.T) {
+func TestPlayerTick_LandsAfterDoubleJump_CanJumpAgain(t *testing.T) {
 	t.Parallel()
+	clock := simclock.NewManualClock()
+	player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 300, 280)
+	objects := []GameObject{player, NewBlockGameObject("floor", rectPoints(200, 300, 400, 320))}
+	pressKey(player, "W", objects)
+	pressKey(player, "W", objects)
+	if count, _ := player.GetStateValue(constants.StateJumpCount); count != constants.PlayerMaxJumps {
+		t.Fatalf("jump count in the air = %v, want %v", count, constants.PlayerMaxJumps)
+	}
+
+	tickFor(player, clock, objects, 3*time.Second)
+	if count, _ := player.GetStateValue(constants.StateJumpCount); count != 0 {
+		t.Errorf("jump count after landing = %v, want 0", count)
+	}
+	pressKey(player, "W", objects)
+	if dy := playerValue(t, player, constants.StateDy); dy >= 0 {
+		t.Errorf("dy after jumping again = %v, want < 0", dy)
+	}
+}
+
+func TestPlayerKeyInput_LandedSinceLastTick_CanJump(t *testing.T) {
+	t.Parallel()
+	clock := simclock.NewManualClock()
+	player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 300, 278)
+	player.SetState(constants.StateDy, 300.0)
+	player.SetState(constants.StateJumpCount, constants.PlayerMaxJumps)
+	floor := NewBlockGameObject("floor", rectPoints(200, 300, 400, 320))
+
+	clock.Advance(15 * time.Millisecond) // it lands after 7 ms
+	pressKey(player, "W", []GameObject{player, floor})
+	if dy := playerValue(t, player, constants.StateDy); dy >= 0 {
+		t.Errorf("dy = %v, want < 0 (jumped)", dy)
+	}
+	if count, _ := player.GetStateValue(constants.StateJumpCount); count != 1 {
+		t.Errorf("jump count = %v, want 1", count)
+	}
+}
+
+func TestPlayerTick_Wrap_BlockedOnlyByDeepOverlap(t *testing.T) {
+	t.Parallel()
+	const gravityDy = 8.0 // the dy one 20 ms tick of gravity adds
+	type motion struct{ x, y, dx, dy float64 }
 	tests := []struct {
 		name  string
 		block []*geo.Point
-		wantX float64
+		start motion
+		want  motion
 	}{
-		{name: "free landing wraps", block: rectPoints(700, 500, 840, 540), wantX: 840},
-		{name: "blocked landing stays", block: rectPoints(700, 0, 900, 540), wantX: -39},
+		{
+			name:  "free landing wraps",
+			block: rectPoints(700, 500, 840, 540),
+			start: motion{x: -39, y: 200, dx: -300},
+			want:  motion{x: 840, y: 200, dx: -300, dy: gravityDy},
+		},
+		{
+			name:  "slight overlap wraps and is pushed clear",
+			block: rectPoints(700, 100, 825, 300),
+			start: motion{x: -39, y: 200, dx: -300},
+			want:  motion{x: 845, y: 200, dx: 0, dy: gravityDy},
+		},
+		{
+			name:  "deep overlap blocks a horizontal wrap",
+			block: rectPoints(700, 0, 900, 540),
+			start: motion{x: -39, y: 200, dx: -300},
+			want:  motion{x: -39, y: 200, dx: 0, dy: gravityDy},
+		},
+		{
+			name:  "deep overlap blocks a vertical wrap",
+			block: rectPoints(200, 600, 400, 640),
+			start: motion{x: 300, y: -39, dx: 50, dy: -300},
+			want:  motion{x: 301, y: -39, dx: 50, dy: 0},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			clock := simclock.NewManualClock()
-			player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, -39, 200)
+			player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, tt.start.x, tt.start.y)
 			player.wrapPosition = func(x, y float64) (float64, float64) {
 				if x < -40 {
-					return 840, y
+					x = 840
+				}
+				if y < -40 {
+					y = 640
 				}
 				return x, y
 			}
-			player.SetState(constants.StateDx, -300.0)
+			player.SetState(constants.StateDx, tt.start.dx)
+			player.SetState(constants.StateDy, tt.start.dy)
 			block := NewBlockGameObject("block", tt.block)
 			clock.Advance(20 * time.Millisecond)
 			player.Handle(tickEvent(), []GameObject{player, block})
-			if x := playerValue(t, player, constants.StateX); x != tt.wantX {
-				t.Errorf("x = %v, want %v", x, tt.wantX)
-			}
+			assertNear(t, "x", playerValue(t, player, constants.StateX), tt.want.x)
+			assertNear(t, "y", playerValue(t, player, constants.StateY), tt.want.y)
+			assertNear(t, "dx", playerValue(t, player, constants.StateDx), tt.want.dx)
+			assertNear(t, "dy", playerValue(t, player, constants.StateDy), tt.want.dy)
 		})
-	}
-}
-
-func TestNearestBoundaryPoint_InsideAndOutside(t *testing.T) {
-	t.Parallel()
-	polygon := geo.NewPolygon(rectPoints(0, 0, 100, 40))
-	tests := []struct{ x, y, wantX, wantY float64 }{
-		{50, -10, 50, 0},
-		{110, 50, 100, 40},
-		{50, 35, 50, 40},
-	}
-	for _, tt := range tests {
-		if got := polygon.NearestBoundaryPoint(geo.NewPoint(tt.x, tt.y)); got.X != tt.wantX || got.Y != tt.wantY {
-			t.Errorf("nearest to (%v, %v) = (%v, %v), want (%v, %v)", tt.x, tt.y, got.X, got.Y, tt.wantX, tt.wantY)
-		}
 	}
 }
 

@@ -42,7 +42,8 @@ backend/
     │   │
     │   ├── game_objects/
     │   │   ├── base_game_object.go   # GameObject interface + base implementation
-    │   │   ├── player_game_object.go # Player entity with movement/combat
+    │   │   ├── player_game_object.go # Player entity with input/combat
+    │   │   ├── player_movement.go    # Player movement, wall push-out, room wrap
     │   │   ├── arrow_game_object.go  # Arrow projectile with physics
     │   │   ├── bullet_game_object.go # Fast bullet projectile
     │   │   ├── block_game_object.go  # Static collision geometry
@@ -381,7 +382,7 @@ Each tick:
 1. Update position: `pos += velocity * deltaTime`
 2. Apply gravity: `dy += gravity * deltaTime`
 3. Cap velocity to max
-4. Check collisions (players: during step 1, see Collision Detection)
+4. Check collisions (players: the move from step 1 is made in short steps, and a contact cancels the velocity from steps 2-3; see Collision Detection)
 5. Apply world wrapping (players: unless a block is in the way)
 
 ## Training Mode
