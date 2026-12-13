@@ -134,7 +134,7 @@ func (p *PlayerGameObject) GetState() map[string]interface{} {
 	result[constants.StateDy] = nextDy
 	if p.onGround.Load() {
 		// The ground holds the player up. Clients keep extrapolating from this state
-		// until the next update, so a trace of gravity would sink them into the floor.
+		// until the next update, so a trace of gravity would draw it in the floor.
 		result[constants.StateDy] = 0.0
 	}
 	return result
@@ -479,11 +479,10 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 	}
 
 	if motion.onGround {
-		jumpCount, exists := p.GetStateValue(constants.StateJumpCount)
-		if exists && jumpCount.(int) != 0 {
-			stateChanged = true
-			p.SetState(constants.StateJumpCount, 0)
-		}
+		// Report a resting player too: live bots decide only when a state update
+		// arrives, so a room where everyone stands still must keep sending them.
+		stateChanged = true
+		p.SetState(constants.StateJumpCount, 0)
 	}
 
 	// Update location state

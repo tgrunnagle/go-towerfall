@@ -365,8 +365,8 @@ The player's response to solid objects is in [player_movement.go](../../backend/
 - **Push-out**: after each step, the player is pushed out of the solids it overlaps, deepest first, away from the nearest point on the solid. Within 36° of an axis (`CollisionAngleThreshold`) the push and the stop are on that axis only, which gives a player footing on a platform's edge. Nearer the diagonal, the player slides around the corner and keeps its velocity.
 - **Ground**: touching a surface below resets the jump count, unless the player is moving up.
 - **Key input** moves the player up to the time of the key with the same response, before changing its velocity.
-- **World wrap**: a wrap that would land more than half a radius inside a block is blocked. The player keeps the coordinate it started the move with on that axis and stops there, near the wrap line 2 m beyond the room's edge (the Gauntlet's border reaches into its wrap area). Key input applies the wrap too.
-- **Resting state**: a player standing on the ground is reported with `dy` = 0 between ticks. Its ticks send no updates, and clients keep extrapolating from the last state they were sent.
+- **World wrap**: a wrap that would land more than half a radius inside a block is blocked. The player keeps the coordinate it started the move with on that axis and stops there, near the wrap line 2 m beyond the room's edge (only a map with blocks outside its view can cause this; none of the shipped ones does). Key input applies the wrap too.
+- **Resting state**: a player standing on the ground is reported with `dy` = 0 between ticks, since clients keep extrapolating from the last state they were sent. Its ticks still send updates, which live bots need to act.
 
 ### Extrapolation
 

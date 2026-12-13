@@ -154,8 +154,11 @@ func TestPlayerTick_RestingOnGround_IsStillAndCanJumpTwice(t *testing.T) {
 			restY := playerValue(t, player, constants.StateY)
 			clock.Advance(20 * time.Millisecond)
 			result := player.Handle(tickEvent(), objects)
-			if result.StateChanged || len(result.RaisedEvents) != 0 {
-				t.Errorf("resting tick: changed = %v with %d events, want no change and none", result.StateChanged, len(result.RaisedEvents))
+			if !result.StateChanged {
+				t.Error("resting tick reported no change, want one on every tick (live bots act on updates)")
+			}
+			if len(result.RaisedEvents) != 0 {
+				t.Errorf("resting tick raised %d events, want none", len(result.RaisedEvents))
 			}
 			if x := playerValue(t, player, constants.StateX); x != tt.x {
 				t.Errorf("x = %v, want %v (keeps its footing)", x, tt.x)
@@ -278,8 +281,8 @@ func TestPlayerTick_Wrap_BlockedOnlyByDeepOverlap(t *testing.T) {
 	}
 }
 
-// Clients extrapolate from the last state they were sent, and a resting player's
-// ticks send none, so a state read between ticks must not show the player falling.
+// Clients extrapolate from the last state they were sent, so a state read between
+// ticks must not show a resting player falling.
 func TestPlayerGetState_RestingBetweenTicks_IsNotFalling(t *testing.T) {
 	t.Parallel()
 	clock := simclock.NewManualClock()

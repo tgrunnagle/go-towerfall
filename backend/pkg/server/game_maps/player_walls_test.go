@@ -92,19 +92,23 @@ func playRandomly(t *testing.T, gameMap *BaseMap, seed int64, tick time.Duration
 	}
 }
 
-// A key pressed while the player is past the wrap line above the Gauntlet's roof,
-// where the wrap is blocked, must not leave the player hovering there.
+// A key pressed while the player is past the wrap line above a roof, where a floor
+// in the wrap area blocks the wrap, must not leave the player hovering there.
 func TestPlayer_KeyPastBlockedWrapLine_LandsBackOnRoof(t *testing.T) {
 	t.Parallel()
-	gameMap, err := CreateMap("meta/gauntlet.json")
-	if err != nil {
-		t.Fatal(err)
+	// The test map's view is 200 px high, so a wrap up lands at y=240, inside the
+	// floor at y=220 to 260.
+	rows := []string{"BBBBBBBBBB"}
+	for range 10 {
+		rows = append(rows, "..........")
 	}
+	rows = append(rows, "BBBBBBBBBB", "BBBBBBBBBB")
+	gameMap := loadMap(t, writeMap(t, layout(rows...)))
 	const roofY = -constants.PlayerRadius // the roof's top is y=0
 	const tick = 20 * time.Millisecond
 	clock := simclock.NewManualClock()
 	player := game_objects.NewPlayerGameObject("p", "p", "t",
-		func() (float64, float64) { return 400, roofY }, gameMap.WrapPosition, clock)
+		func() (float64, float64) { return 100, roofY }, gameMap.WrapPosition, clock)
 	objects := append(append([]game_objects.GameObject{}, gameMap.GetOrderedObjects()...), player)
 	handle := func(eventType game_objects.EventType, data map[string]interface{}) {
 		player.Handle(game_objects.NewGameEvent("r", eventType, data, 1, nil), objects)
