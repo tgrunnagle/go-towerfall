@@ -111,6 +111,31 @@ func (p *Polygon) GetLines() []*Line {
 	return lines
 }
 
+// Contains reports whether point lies inside the polygon.
+func (p *Polygon) Contains(point *Point) bool {
+	return pointInPolygon(point, p)
+}
+
+// NearestBoundaryPoint returns the point on the polygon's edges closest to point.
+func (p *Polygon) NearestBoundaryPoint(point *Point) *Point {
+	var nearest Point
+	best := math.Inf(1)
+	for i, a := range p.Points {
+		b := p.Points[(i+1)%len(p.Points)]
+		edgeX, edgeY := b.X-a.X, b.Y-a.Y
+		t := 0.0
+		if lengthSq := sq(edgeX) + sq(edgeY); lengthSq > 0 {
+			t = math.Max(0, math.Min(1, ((point.X-a.X)*edgeX+(point.Y-a.Y)*edgeY)/lengthSq))
+		}
+		x, y := a.X+t*edgeX, a.Y+t*edgeY
+		if d := sq(point.X-x) + sq(point.Y-y); d < best {
+			best = d
+			nearest = Point{X: x, Y: y}
+		}
+	}
+	return &nearest
+}
+
 func (p *Polygon) CollidesWith(other Shape) (bool, []*Point) {
 	switch o := other.(type) {
 	case *Line:

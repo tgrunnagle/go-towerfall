@@ -568,3 +568,51 @@ func TestCollidesWith(t *testing.T) {
 		})
 	}
 }
+
+func testRect() *Polygon {
+	return NewPolygon([]*Point{NewPoint(0, 0), NewPoint(100, 0), NewPoint(100, 40), NewPoint(0, 40)})
+}
+
+func TestPolygon_NearestBoundaryPoint(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name        string
+		point, want Point
+	}{
+		{name: "outside, beside an edge", point: Point{X: 50, Y: -10}, want: Point{X: 50, Y: 0}},
+		{name: "outside, off a corner", point: Point{X: 110, Y: 50}, want: Point{X: 100, Y: 40}},
+		{name: "inside", point: Point{X: 50, Y: 35}, want: Point{X: 50, Y: 40}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := testRect().NearestBoundaryPoint(&tt.point); *got != tt.want {
+				t.Errorf("NearestBoundaryPoint(%v) = %v, want %v", tt.point, *got, tt.want)
+			}
+		})
+	}
+}
+
+func TestPolygon_Contains(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		point Point
+		want  bool
+	}{
+		{name: "inside", point: Point{X: 50, Y: 20}, want: true},
+		{name: "just inside a corner", point: Point{X: 99, Y: 39}, want: true},
+		{name: "left", point: Point{X: -1, Y: 20}, want: false},
+		{name: "right", point: Point{X: 101, Y: 20}, want: false},
+		{name: "above", point: Point{X: 50, Y: -1}, want: false},
+		{name: "below", point: Point{X: 50, Y: 41}, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := testRect().Contains(&tt.point); got != tt.want {
+				t.Errorf("Contains(%v) = %v, want %v", tt.point, got, tt.want)
+			}
+		})
+	}
+}

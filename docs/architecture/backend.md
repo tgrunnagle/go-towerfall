@@ -42,7 +42,8 @@ backend/
     │   │
     │   ├── game_objects/
     │   │   ├── base_game_object.go   # GameObject interface + base implementation
-    │   │   ├── player_game_object.go # Player entity with movement/combat
+    │   │   ├── player_game_object.go # Player entity with input/combat
+    │   │   ├── player_movement.go    # Player movement, wall push-out, room wrap
     │   │   ├── arrow_game_object.go  # Arrow projectile with physics
     │   │   ├── bullet_game_object.go # Fast bullet projectile
     │   │   ├── block_game_object.go  # Static collision geometry
@@ -358,7 +359,14 @@ Response:
 
 Supported shapes: Circle, Line, Polygon
 
-The player's collision response takes the mean direction from the player's center to all its collision points with one object (the sum of unit vectors, so contacts either side of ±180° average to a left-side hit rather than 0°) and stops movement on an axis only when that direction lies near the axis, so a solid object must not have a concave corner: where a floor meets a wall, the two must be separate objects for both responses to fire.
+The player's response to solid objects is in [player_movement.go](../../backend/pkg/server/game_objects/player_movement.go). A player never ends a move overlapping a block:
+
+- **Steps**: the player moves in steps of at most half its radius, so a long tick cannot carry it through a wall.
+- **Push-out**: after each step, the player is pushed out of the solids it overlaps, deepest first, away from the nearest point on the solid. Within 36° of an axis (`CollisionAngleThreshold`) the push and the stop are on that axis only, which gives a player footing on a platform's edge. Nearer the diagonal, the player slides around the corner and keeps its velocity.
+- **Ground**: touching a surface below resets the jump count, unless the player is moving up.
+- **Key input** moves the player up to the time of the key with the same response, before changing its velocity.
+- **World wrap**: a wrap that would land more than half a radius inside a block is blocked. The player keeps the coordinate it started the move with on that axis and stops there, near the wrap line 2 m beyond the room's edge (only a map with blocks outside its view can cause this; none of the shipped ones does). Key input applies the wrap too.
+- **Resting state**: a player standing on the ground is reported with `dy` = 0 between ticks, since clients keep extrapolating from the last state they were sent. Its ticks still send updates, which live bots need to act.
 
 ### Extrapolation
 
@@ -374,8 +382,8 @@ Each tick:
 1. Update position: `pos += velocity * deltaTime`
 2. Apply gravity: `dy += gravity * deltaTime`
 3. Cap velocity to max
-4. Check collisions
-5. Apply world wrapping
+4. Check collisions (players: the move from step 1 is made in short steps, and a contact cancels the velocity from steps 2-3; see Collision Detection)
+5. Apply world wrapping (players: unless a block is in the way)
 
 ## Training Mode
 
@@ -443,7 +451,7 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 
 Maps are defined as JSON metadata + ASCII layout files. Layout format: 'B' = block, '.' or space = empty.
 
-`CreateMapFromFile` merges `B` cells into rectangles with a greedy row-major scan (extend right, then down) and creates one block per rectangle, in scan order. Rectangles rather than outline polygons keep every concave corner between two objects (see Collision Detection) and match bot2's `MapEncoder`, which reads each block as its bounding box.
+`CreateMapFromFile` merges `B` cells into rectangles with a greedy row-major scan (extend right, then down) and creates one block per rectangle, in scan order. Rectangles match bot2's `MapEncoder`, which reads each block as its bounding box.
 
 ## Extension Points
 

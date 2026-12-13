@@ -1,0 +1,136 @@
+package game_maps
+
+import (
+	"math"
+	"math/rand"
+	"testing"
+	"time"
+
+	"go-ws-server/pkg/server/constants"
+	"go-ws-server/pkg/server/game_objects"
+	"go-ws-server/pkg/server/geo"
+	"go-ws-server/pkg/server/simclock"
+)
+
+// wallDepth returns how far a player centered at (x, y) reaches into the deepest
+// block; zero or less means it overlaps none.
+func wallDepth(x, y float64, blocks []game_objects.GameObject) float64 {
+	deepest := math.Inf(-1)
+	for _, block := range blocks {
+		corners := block.GetBoundingShape().(*geo.Polygon).Points
+		offX := math.Max(corners[0].X-x, x-corners[2].X)
+		offY := math.Max(corners[0].Y-y, y-corners[2].Y)
+		dist := math.Hypot(math.Max(offX, 0), math.Max(offY, 0))
+		if offX < 0 && offY < 0 {
+			dist = math.Max(offX, offY)
+		}
+		deepest = math.Max(deepest, constants.PlayerRadius-dist)
+	}
+	return deepest
+}
+
+// Random play on every map, with keys landing between ticks, never puts a player
+// inside a block.
+func TestPlayer_RandomPlayOnEveryMap_NeverEntersWalls(t *testing.T) {
+	t.Parallel()
+
+	mapTypes, err := GetValidMapTypes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mapType := range mapTypes {
+		for _, tick := range []time.Duration{20 * time.Millisecond, 100 * time.Millisecond} {
+			t.Run(mapType+"/"+tick.String(), func(t *testing.T) {
+				t.Parallel()
+				gameMap, err := CreateMap(MapType("meta/" + mapType + ".json"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				for seed := range int64(20) {
+					playRandomly(t, gameMap, seed, tick)
+				}
+			})
+		}
+	}
+}
+
+func playRandomly(t *testing.T, gameMap *BaseMap, seed int64, tick time.Duration) {
+	t.Helper()
+	const ticks = 3000
+	rng := rand.New(rand.NewSource(seed)) //nolint:gosec // G404: seeded test input, not security-sensitive
+	clock := simclock.NewManualClock()
+	spawns := gameMap.GetRespawnLocations()
+	spawn := spawns[int(seed)%len(spawns)]
+	player := game_objects.NewPlayerGameObject("p", "p", "t",
+		func() (float64, float64) { return spawn.X, spawn.Y }, gameMap.WrapPosition, clock)
+	blocks := gameMap.GetOrderedObjects()
+	objects := append(append([]game_objects.GameObject{}, blocks...), player)
+
+	check := func(step int, after string) {
+		t.Helper()
+		x, _ := player.GetStateValue(constants.StateX)
+		y, _ := player.GetStateValue(constants.StateY)
+		if depth := wallDepth(x.(float64), y.(float64), blocks); depth > 0.01 {
+			t.Fatalf("seed %d, step %d: after %s the player at (%.2f, %.2f) is %.2f px inside a block",
+				seed, step, after, x, y, depth)
+		}
+	}
+	for step := range ticks {
+		keyAt := time.Duration(rng.Int63n(int64(tick)))
+		clock.Advance(keyAt)
+		if rng.Float64() < 0.1 {
+			player.Handle(game_objects.NewGameEvent("r", game_objects.EventPlayerKeyInput, map[string]interface{}{
+				"playerId": "p",
+				"key":      []string{"W", "W", "A", "D", "S"}[rng.Intn(5)],
+				"isDown":   rng.Float64() < 0.8,
+			}, 1, nil), objects)
+			check(step, "a key")
+		}
+		clock.Advance(tick - keyAt)
+		player.Handle(game_objects.NewGameEvent("r", game_objects.EventGameTick, nil, 1, nil), objects)
+		check(step, "a tick")
+	}
+}
+
+// A key pressed while the player is past the wrap line above a roof, where a floor
+// in the wrap area blocks the wrap, must not leave the player hovering there.
+func TestPlayer_KeyPastBlockedWrapLine_LandsBackOnRoof(t *testing.T) {
+	t.Parallel()
+	// The test map's view is 200 px high, so a wrap up lands at y=240, inside the
+	// floor at y=220 to 260.
+	rows := []string{"BBBBBBBBBB"}
+	for range 10 {
+		rows = append(rows, "..........")
+	}
+	rows = append(rows, "BBBBBBBBBB", "BBBBBBBBBB")
+	gameMap := loadMap(t, writeMap(t, layout(rows...)))
+	const roofY = -constants.PlayerRadius // the roof's top is y=0
+	const tick = 20 * time.Millisecond
+	clock := simclock.NewManualClock()
+	player := game_objects.NewPlayerGameObject("p", "p", "t",
+		func() (float64, float64) { return 100, roofY }, gameMap.WrapPosition, clock)
+	objects := append(append([]game_objects.GameObject{}, gameMap.GetOrderedObjects()...), player)
+	handle := func(eventType game_objects.EventType, data map[string]interface{}) {
+		player.Handle(game_objects.NewGameEvent("r", eventType, data, 1, nil), objects)
+	}
+	jump := map[string]interface{}{"playerId": "p", "key": "W", "isDown": true}
+
+	handle(game_objects.EventPlayerKeyInput, jump)
+	for range 2 {
+		clock.Advance(tick)
+		handle(game_objects.EventGameTick, nil)
+	}
+	clock.Advance(15 * time.Millisecond) // 55 ms after the jump, past y=-40
+	handle(game_objects.EventPlayerKeyInput, jump)
+	if y, _ := player.GetStateValue(constants.StateY); y.(float64) < -constants.RoomWrapDistancePx {
+		t.Errorf("y = %v after the key, want no further up than the wrap line", y)
+	}
+	clock.Advance(5 * time.Millisecond)
+	for range 100 {
+		handle(game_objects.EventGameTick, nil)
+		clock.Advance(tick)
+	}
+	if y, _ := player.GetStateValue(constants.StateY); math.Abs(y.(float64)-roofY) > 1e-3 {
+		t.Errorf("y = %v after 2 s, want %v (back on the roof)", y, roofY)
+	}
+}
