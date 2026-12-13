@@ -163,7 +163,7 @@ func TestPlayerDash_End_SetsVelocity(t *testing.T) {
 			clock.Advance(tick)
 			player.Handle(tickEvent(), objects)
 			for _, key := range tt.released {
-				sendKey(player, key, false, objects)
+				releaseKey(player, key, objects)
 			}
 
 			elapsed := tick
@@ -171,22 +171,91 @@ func TestPlayerDash_End_SetsVelocity(t *testing.T) {
 				clock.Advance(tick)
 				player.Handle(tickEvent(), objects)
 			}
-			want, slack := tt.wantDuration, 0.0
+			want := tt.wantDuration
 			if want == 0 {
 				want = dashDuration
-			} else {
-				// The dash ended within the last tick, and gravity pulls since
-				slack = tick.Seconds() * constants.PlayerGravityMetersPerSec2 * constants.PxPerMeter
 			}
 			if elapsed != want {
 				t.Errorf("dash ended after %v, want %v", elapsed, want)
 			}
 			assertNear(t, "dx", playerValue(t, player, constants.StateDx), tt.wantDx)
-			if dy := playerValue(t, player, constants.StateDy); dy < tt.wantDy-1e-6 || dy > tt.wantDy+slack+1e-6 {
-				t.Errorf("dy = %v, want %v to %v", dy, tt.wantDy, tt.wantDy+slack)
+			assertNear(t, "dy", playerValue(t, player, constants.StateDy), tt.wantDy)
+		})
+	}
+}
+
+// A dash that surfaces stop inside a tick ends there, and the player falls for the rest
+// of the tick.
+func TestPlayerDash_StoppedInsideTick_FallsForTheRest(t *testing.T) {
+	t.Parallel()
+	const tick = 100 * time.Millisecond
+	const gravity = constants.PlayerGravityMetersPerSec2 * constants.PxPerMeter
+	wall := NewBlockGameObject("wall", rectPoints(450, 0, 470, 800))       // touched at x=430
+	ceiling := NewBlockGameObject("ceiling", rectPoints(0, 330, 800, 350)) // touched at y=370
+	tests := []struct {
+		name         string
+		keys         []string
+		blocks       []GameObject
+		wantX, wantY float64
+		// contact is when the surfaces stop the dash, known to within one movement step
+		contact, step time.Duration
+	}{
+		{name: "level into a wall", keys: []string{"D"}, blocks: []GameObject{wall}, wantX: 430, wantY: 400, contact: 50 * time.Millisecond},
+		// With no key held it goes along the aim, which points straight up at first
+		{name: "up into a ceiling along the aim", blocks: []GameObject{ceiling}, wantX: 400, wantY: 370, contact: 50 * time.Millisecond},
+		// 42.4 px on the diagonal at 600 px/s, in steps of 10 px
+		{name: "into a corner", keys: []string{"D", "W"}, blocks: []GameObject{wall, ceiling}, wantX: 430, wantY: 370, contact: 70710 * time.Microsecond, step: 16667 * time.Microsecond},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			clock := simclock.NewManualClock()
+			player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 400, 400)
+			objects := append([]GameObject{player}, tt.blocks...)
+			for _, key := range tt.keys {
+				pressKey(player, key, objects)
+			}
+			player.SetState(constants.StateJumpCount, 1)
+			pressKey(player, "SPACE", objects)
+			clock.Advance(tick)
+			player.Handle(tickEvent(), objects)
+
+			if isDashing(t, player) {
+				t.Error("still dashing after the surfaces stopped it")
+			}
+			assertNear(t, "x", playerValue(t, player, constants.StateX), tt.wantX)
+			assertNear(t, "y", playerValue(t, player, constants.StateY), tt.wantY)
+			most := gravity * (tick - tt.contact).Seconds()
+			least := most - gravity*tt.step.Seconds()
+			if dy := playerValue(t, player, constants.StateDy); dy < least-1e-6 || dy > most+1e-6 {
+				t.Errorf("dy = %v, want %v to %v", dy, least, most)
 			}
 		})
 	}
+}
+
+// A block behind the wrap line stops a dash as a wall there would, so the end rule
+// applies on that tick.
+func TestPlayerDash_BlockedWrap_EndsDash(t *testing.T) {
+	t.Parallel()
+	clock := simclock.NewManualClock()
+	player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, -39, 200)
+	player.wrapPosition = func(x, y float64) (float64, float64) {
+		if x < -constants.RoomWrapDistancePx {
+			x = constants.RoomSizePixelsX + constants.RoomWrapDistancePx
+		}
+		return x, y
+	}
+	objects := []GameObject{player, NewBlockGameObject("block", rectPoints(700, 0, 900, 540))}
+	pressKey(player, "A", objects)
+	pressKey(player, "SPACE", objects)
+	tickFor(player, clock, objects, 20*time.Millisecond)
+
+	if player.dashing {
+		t.Error("still dashing after the blocked wrap")
+	}
+	assertNear(t, "x", playerValue(t, player, constants.StateX), -39)
+	assertNear(t, "dx", playerValue(t, player, constants.StateDx), -walkPxPerSec)
 }
 
 func TestPlayerDash_DuringCooldown_Dropped(t *testing.T) {
@@ -213,7 +282,7 @@ func TestPlayerDash_DuringCooldown_Dropped(t *testing.T) {
 			if until != 500 {
 				t.Errorf("%s = %v after a dash at 0 ms, want 500", constants.StateDashCooldownUntil, until)
 			}
-			sendKey(player, "SPACE", false, objects) // a release does nothing
+			releaseKey(player, "SPACE", objects) // a release does nothing
 			ticksUntil(player, clock, objects, 20*time.Millisecond, tt.at)
 
 			before := player.GetState()
@@ -254,6 +323,8 @@ func TestPlayerDash_NoAirMoveLeft_Dropped(t *testing.T) {
 
 func TestPlayerGetState_AcrossDashEnd_MatchesTick(t *testing.T) {
 	t.Parallel()
+	const axisSpeed = dashPxPerSec / math.Sqrt2
+	const gravity = constants.PlayerGravityMetersPerSec2 * constants.PxPerMeter
 	for _, jumpsBefore := range []int{0, 1} {
 		for _, at := range []time.Duration{0, 70, 149, 150, 151, 180, 260} {
 			at *= time.Millisecond
@@ -275,6 +346,23 @@ func TestPlayerGetState_AcrossDashEnd_MatchesTick(t *testing.T) {
 				for _, key := range []string{constants.StateX, constants.StateY, constants.StateDx, constants.StateDy} {
 					assertNear(t, key, stateFloat(t, read, key), stateFloat(t, ticked, key))
 				}
+
+				// Both come from the same code, so check the values against the rules too
+				wantDx, wantDy := axisSpeed, -axisSpeed
+				dashSec, after := min(at, dashDuration).Seconds(), (at - dashDuration).Seconds()
+				wantX, wantY := 400+wantDx*dashSec, 400+wantDy*dashSec
+				if at >= dashDuration {
+					wantDx, wantDy = walkPxPerSec, -axisSpeed/2
+					if jumpsBefore == 1 {
+						wantDx = axisSpeed / 2 // committed
+					}
+					wantX, wantY = wantX+wantDx*after, wantY+wantDy*after
+					wantDy += gravity * after
+				}
+				assertNear(t, "x against the rules", stateFloat(t, read, constants.StateX), wantX)
+				assertNear(t, "y against the rules", stateFloat(t, read, constants.StateY), wantY)
+				assertNear(t, "dx against the rules", stateFloat(t, read, constants.StateDx), wantDx)
+				assertNear(t, "dy against the rules", stateFloat(t, read, constants.StateDy), wantDy)
 				if want := at < dashDuration; read[constants.StateDashing] != want || ticked[constants.StateDashing] != want {
 					t.Errorf("dashing = %v before the tick and %v after, want %v", read[constants.StateDashing], ticked[constants.StateDashing], want)
 				}
@@ -345,7 +433,7 @@ func TestPlayerDash_SteeringKeys_OnlyUpdateHeldKeys(t *testing.T) {
 			if count := jumpCount(t, player); count != 1 {
 				t.Errorf("jump count = %d, want 1", count)
 			}
-			sendKey(player, key, false, objects)
+			releaseKey(player, key, objects)
 			assertNear(t, "dx after the release", playerValue(t, player, constants.StateDx), dashPxPerSec)
 		})
 	}

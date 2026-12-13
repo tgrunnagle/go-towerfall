@@ -14,14 +14,6 @@ const (
 	jumpPxPerSec = constants.PlayerJumpSpeedMetersPerSec * constants.PxPerMeter
 )
 
-func sendKey(player *PlayerGameObject, key string, isDown bool, roomObjects []GameObject) *GameObjectHandleEventResult {
-	return player.Handle(NewGameEvent("room-1", EventPlayerKeyInput, map[string]interface{}{
-		"playerId": player.GetID(),
-		"key":      key,
-		"isDown":   isDown,
-	}, 1, nil), roomObjects)
-}
-
 func jumpCount(t *testing.T, player *PlayerGameObject) int {
 	t.Helper()
 	count, ok := player.GetStateValue(constants.StateJumpCount)

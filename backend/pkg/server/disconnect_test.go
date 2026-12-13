@@ -150,3 +150,27 @@ func TestHandleDisconnect_PlayerOnAnotherConnection_KeepsKeys(t *testing.T) {
 		t.Errorf("dx = %v after the old connection closed, want the player still walking", dx)
 	}
 }
+
+// A stepped room takes input only through the training step endpoint, so a connection
+// that comes or goes must not change the episode.
+func TestHandleDisconnect_SteppedRoom_KeepsKeys(t *testing.T) {
+	t.Parallel()
+	s := newSteppedServer(t)
+	seed := int64(1)
+	watched, control := newSteppedPair(t, s, &seed), newSteppedPair(t, s, &seed)
+	press := func(p steppedPair) TrainingStepRoomRequest {
+		return p.entry(map[string][]types.BotAction{p.firstID: {keyAction("D", true)}})
+	}
+	mustStep(t, s, 1, press(watched), press(control))
+
+	s.handleDisconnect(&Connection{ID: "conn", RoomID: watched.room.ID, PlayerID: watched.firstID})
+	if dx := storedDx(t, watched.room, watched.firstID); dx <= 0 {
+		t.Errorf("dx = %v after the disconnect, want the player still walking right", dx)
+	}
+	results := mustStep(t, s, 4, watched.entry(nil), control.entry(nil))
+	got := stateFloat(t, results[0].ObjectStates, watched.firstID, constants.StateX)
+	want := stateFloat(t, results[1].ObjectStates, control.firstID, constants.StateX)
+	if got != want {
+		t.Errorf("x = %v after the next step, want %v as in a room with no disconnect", got, want)
+	}
+}

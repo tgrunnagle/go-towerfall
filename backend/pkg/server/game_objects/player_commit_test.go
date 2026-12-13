@@ -9,10 +9,6 @@ import (
 	"go-ws-server/pkg/server/simclock"
 )
 
-func releaseKey(player *PlayerGameObject, key string, roomObjects []GameObject) *GameObjectHandleEventResult {
-	return sendKey(player, key, false, roomObjects)
-}
-
 // fallUntilLanding ticks player until it lands, and reports the dx it had on each tick
 // before that. It fails the test if the player is not committed until then.
 func fallUntilLanding(t *testing.T, player *PlayerGameObject, clock *simclock.ManualClock, roomObjects []GameObject) []float64 {
@@ -91,28 +87,54 @@ func TestPlayerDash_JumpCancelsDash(t *testing.T) {
 	t.Parallel()
 	const at = 50 * time.Millisecond
 
-	t.Run("in the air", func(t *testing.T) {
-		t.Parallel()
-		clock := simclock.NewManualClock()
-		player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 400, 400)
-		objects := []GameObject{player}
-		pressKey(player, "D", objects)
-		pressKey(player, "SPACE", objects)
-		clock.Advance(at)
-		pressKey(player, "W", objects)
+	// The end rule runs while the player still has an air move, so dx follows the held key
+	// instead of keeping half the dash velocity. Half of a level dash is 300 px/s, as is
+	// the walking speed, so only the rows where the two differ show the order.
+	for _, tt := range []struct {
+		name    string
+		hold    []string // pressed before the dash
+		release []string // let go during the dash
+		press   []string // pressed during the dash
+		wantDx  float64
+	}{
+		{name: "D held", hold: []string{"D"}, wantDx: 300},
+		{name: "along the aim with no key held", wantDx: 0},
+		{name: "turned from D to A", hold: []string{"D"}, release: []string{"D"}, press: []string{"A"}, wantDx: -300},
+	} {
+		t.Run("in the air, "+tt.name, func(t *testing.T) {
+			t.Parallel()
+			clock := simclock.NewManualClock()
+			player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 400, 400)
+			objects := []GameObject{player}
+			setAim(player, 0)
+			for _, key := range tt.hold {
+				pressKey(player, key, objects)
+			}
+			pressKey(player, "SPACE", objects)
+			for _, key := range tt.release {
+				releaseKey(player, key, objects)
+			}
+			for _, key := range tt.press {
+				pressKey(player, key, objects)
+			}
+			clock.Advance(at)
+			pressKey(player, "W", objects)
 
-		if isDashing(t, player) {
-			t.Error("still dashing after the jump")
-		}
-		assertNear(t, "x", playerValue(t, player, constants.StateX), 400+dashPxPerSec*at.Seconds())
-		assertNear(t, "dy", playerValue(t, player, constants.StateDy), -jumpPxPerSec)
-		if count := jumpCount(t, player); count != constants.PlayerMaxJumps {
-			t.Errorf("jump count = %d, want %d", count, constants.PlayerMaxJumps)
-		}
-		releaseKey(player, "D", objects)
-		tickFor(player, clock, objects, 200*time.Millisecond)
-		assertNear(t, "dx", playerValue(t, player, constants.StateDx), 300)
-	})
+			if isDashing(t, player) {
+				t.Error("still dashing after the jump")
+			}
+			assertNear(t, "x", playerValue(t, player, constants.StateX), 400+dashPxPerSec*at.Seconds())
+			assertNear(t, "dy", playerValue(t, player, constants.StateDy), -jumpPxPerSec)
+			if count := jumpCount(t, player); count != constants.PlayerMaxJumps {
+				t.Errorf("jump count = %d, want %d", count, constants.PlayerMaxJumps)
+			}
+			for _, key := range []string{"A", "D"} {
+				releaseKey(player, key, objects)
+			}
+			tickFor(player, clock, objects, 200*time.Millisecond)
+			assertNear(t, "dx", playerValue(t, player, constants.StateDx), tt.wantDx)
+		})
+	}
 
 	t.Run("in the air with no air move left", func(t *testing.T) {
 		t.Parallel()
