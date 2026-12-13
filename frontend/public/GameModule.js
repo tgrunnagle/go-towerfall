@@ -1,6 +1,7 @@
 import GameStateManager from './GameStateManager.js';
 import { Constants } from './Constants.js';
 import { shouldSendAim } from './Aim.js';
+import { sprites } from './Sprites.js';
 
 const defaultOptions = () => {
   return {
@@ -132,6 +133,7 @@ class Game {
 
     this.gameInitialized = true;
     console.log("Initializing Game...");
+    sprites.load();
 
     // Set up keyboard controls
     window.addEventListener('keydown', this.handleKeyDown);

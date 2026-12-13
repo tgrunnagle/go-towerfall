@@ -1,0 +1,116 @@
+// Canvas pixels (in game coordinates) per art pixel, each way
+export const ART_SCALE = 2;
+
+// File in sprites/ for each sheet, at one image pixel per art pixel
+export const SHEETS = {
+    player: 'player.png',
+    items: 'items.png',
+    tiles: 'tiles.png',
+};
+
+const playerFrame = (column, row) => ({ sheet: 'player', x: column * 20, y: row * 20, w: 20, h: 20 });
+const bowFrame = (column) => ({ sheet: 'items', x: column * 16, y: 0, w: 16, h: 15 });
+
+// Each named sprite's rectangle in its sheet, in art pixels. Everything with a
+// direction is drawn facing right, except the arrow icon.
+export const FRAMES = {
+    legsIdle: playerFrame(0, 0),
+    legsRun0: playerFrame(1, 0),
+    legsRun1: playerFrame(2, 0),
+    legsRun2: playerFrame(3, 0),
+    legsRun3: playerFrame(4, 0),
+    legsRise: playerFrame(0, 1),
+    legsFall: playerFrame(1, 1),
+    // Head and torso without the hood and tunic, which are grey in their own
+    // frame so that they can be tinted
+    body: playerFrame(2, 1),
+    bodyTint: playerFrame(3, 1),
+
+    // Bow and arm, from the string at rest to fully drawn
+    bow0: bowFrame(0),
+    bow1: bowFrame(1),
+    bow2: bowFrame(2),
+    bow3: bowFrame(3),
+    arrow: { sheet: 'items', x: 0, y: 16, w: 10, h: 5 },
+    arrowIcon: { sheet: 'items', x: 12, y: 16, w: 5, h: 7 },
+    marker: { sheet: 'items', x: 20, y: 16, w: 7, h: 5 },
+
+    stone: { sheet: 'tiles', x: 0, y: 0, w: 10, h: 10 },
+    stoneGrass: { sheet: 'tiles', x: 10, y: 0, w: 10, h: 10 },
+};
+
+export class Sprites {
+    constructor() {
+        this.requested = false;
+        this.images = {}; // loaded sheets by name
+        this.tinted = new Map(); // canvases by frame name and colour
+    }
+
+    // Starts loading every sheet, once. The game does not wait for them:
+    // whatever needs a sheet draws a plain shape until isLoaded() says it is there.
+    load() {
+        if (this.requested) return;
+        this.requested = true;
+        Object.entries(SHEETS).forEach(([sheet, file]) => {
+            const image = new Image();
+            image.onload = () => { this.images[sheet] = image; };
+            image.onerror = () => console.error(`Failed to load sprite sheet ${file}, drawing plain shapes instead`);
+            image.src = new URL(`./sprites/${file}`, import.meta.url).href;
+        });
+    }
+
+    isLoaded(...sheets) {
+        return sheets.every(sheet => sheet in this.images);
+    }
+
+    // Draws a frame of a loaded sheet with its top left corner at (x, y),
+    // mirrored left to right if flip is set, and multiplied by tint if given
+    draw(canvasCtx, name, x, y, { flip = false, tint = null } = {}) {
+        const frame = FRAMES[name];
+        const width = frame.w * ART_SCALE;
+        const height = frame.h * ART_SCALE;
+
+        canvasCtx.save();
+        // Resizing a canvas turns smoothing back on, so this is set on every draw
+        canvasCtx.imageSmoothingEnabled = false;
+        if (flip) {
+            canvasCtx.translate(2 * x + width, 0);
+            canvasCtx.scale(-1, 1);
+        }
+        if (tint) {
+            canvasCtx.drawImage(this.tintedFrame(name, tint), x, y, width, height);
+        } else {
+            canvasCtx.drawImage(this.images[frame.sheet], frame.x, frame.y, frame.w, frame.h, x, y, width, height);
+        }
+        canvasCtx.restore();
+    }
+
+    tintedFrame(name, tint) {
+        const key = `${name} ${tint}`;
+        if (!this.tinted.has(key)) {
+            const { sheet, x, y, w, h } = FRAMES[name];
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            const drawFrame = () => ctx.drawImage(this.images[sheet], x, y, w, h, 0, 0, w, h);
+            drawFrame();
+            ctx.globalCompositeOperation = 'multiply';
+            ctx.fillStyle = tint;
+            ctx.fillRect(0, 0, w, h);
+            // The fill also covered the transparent pixels: cut it back to the frame
+            ctx.globalCompositeOperation = 'destination-in';
+            drawFrame();
+            this.tinted.set(key, canvas);
+        }
+        return this.tinted.get(key);
+    }
+
+    // Drops the cached tinted frames. The sheets stay loaded.
+    reset() {
+        this.tinted.clear();
+    }
+}
+
+// The sheets, shared by everything that draws
+export const sprites = new Sprites();
