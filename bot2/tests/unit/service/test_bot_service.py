@@ -394,7 +394,7 @@ class TestBotManagerNotInitialized:
         original_overrides = app.dependency_overrides.copy()
 
         # Clear for test
-        set_bot_manager(None)  # type: ignore[arg-type]
+        set_bot_manager(None)  # ty: ignore[invalid-argument-type]
         app.dependency_overrides.clear()
 
         yield

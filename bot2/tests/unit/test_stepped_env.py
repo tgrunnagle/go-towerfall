@@ -40,7 +40,7 @@ def make_env(
         num_envs=num_envs,
         http_url="http://fake",
         transport=server.transport,
-        **options,  # type: ignore[arg-type]
+        **options,  # ty: ignore[invalid-argument-type]
     )
 
 

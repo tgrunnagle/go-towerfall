@@ -74,7 +74,7 @@ class TestEpisodeMetrics:
         """Test that model is immutable."""
         metrics = EpisodeMetrics(episode_id=1, total_reward=10.0, length=100)
         with pytest.raises(ValidationError):
-            metrics.episode_id = 2  # type: ignore[misc]
+            metrics.episode_id = 2  # ty: ignore[invalid-assignment]
 
     def test_negative_reward_allowed(self) -> None:
         """Test that negative rewards are allowed."""
