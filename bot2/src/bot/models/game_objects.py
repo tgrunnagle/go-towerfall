@@ -33,6 +33,7 @@ class PlayerState(BaseObjectState):
     dead: bool = Field(alias="dead")
     shooting: bool = Field(alias="sht")
     shooting_start_time: float | None = Field(default=None, alias="shts")
+    shot_cooldown_until: float | None = Field(default=None, alias="shcd")
     jump_count: int = Field(alias="jc")
     arrow_count: int = Field(alias="ac")
 
