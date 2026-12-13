@@ -145,7 +145,7 @@ Prod is the deliberate exception to the rules above: one fixed stack on AWS (k3s
 
 ## CI
 
-GitHub Actions runs these workflows from `.github/workflows/`. Except for `pr-title.yml`, `release.yml`, and `deploy.yml`, each runs through the same `task` commands listed above:
+GitHub Actions runs these workflows from `.github/workflows/`. Except for `ci.yml`, `image-scan.yml`, `pr-title.yml`, `release.yml`, and `deploy.yml`, each runs through the same `task` commands listed above:
 
 - `ci.yml` is the only workflow that PRs trigger for the component workflows (`backend.yml`, `bot2.yml`, `frontend.yml`, `integration.yml`, `k8s.yml`, `workflows.yml`). It runs on every PR, whatever paths change: its `changes` job picks the component workflows the changed files call for, one job per component calls the workflow (`workflow_call`), and `gate` reports one result for all of them. A change to `Taskfile.yml` or `ci.yml` picks every component, and a change to a component's own workflow file picks that component.
 - `gate` passes when `changes` succeeded, every picked workflow succeeded, and every other one was skipped. A picked workflow may be skipped only on a draft, and only if `SKIPPED_ON_DRAFTS` in `ci.yml` lists it (`integration`, whose only job skips on drafts). `gate` does not cover `pr-title.yml` or CodeQL, and it is informational: it is not a required check and blocks no merge.
@@ -156,13 +156,13 @@ GitHub Actions runs these workflows from `.github/workflows/`. Except for `pr-ti
 - `integration.yml` runs the non-slow integration tests against the game server, on PRs that change `backend/`, `bot2/`, or `docker-compose.yaml`.
 - Draft PRs run static checks only (lint, format check, type check, `go vet`, build, dependency audits, lockfile checks, frontend build, manifest validation, actionlint).
 - Ready PRs add unit tests (backend with the race detector across `./...`), integration tests, and the frontend image build. Marking a draft ready for review starts that run with no new push.
-- The unit test steps of ready PRs and pushes to `main` write a per-package coverage table to the job summary (`task be:test:cover`, `task bot2:test:unit:cover`). There is no threshold: coverage never changes a job's result.
+- The unit test steps of ready PRs and pushes to `main` write a per-package coverage table to the job summary (`task be:test:cover`, `task bot2:test:unit:cover`). Releases write the backend table. There is no threshold: coverage never changes a job's result.
 - Pushes to `main` run `backend.yml`, `bot2.yml`, and `frontend.yml`, each when its component's paths, `Taskfile.yml`, or its own file changed, which keeps the Go, uv, and npm dependency caches warm for new PRs.
 - A new push to a PR cancels its in-progress `ci.yml` run, called workflows included.
 - `nightly.yml` runs the slow integration tests (`task bot2:test:integration:slow`) daily and on manual dispatch, against a game server started as in `integration.yml`. Scheduled workflows stop after 60 days without repository activity; re-enable it from the Actions tab.
 - CI sets `TOWERFALL_REQUIRE_SERVER=1` for integration tests, so an unreachable server fails them instead of skipping them.
 - The dependency audits (`task be:vuln`, `task bot2:audit`) run in the component jobs, on drafts too, and a finding fails the job. Go findings are fixed by upgrading. Accepted Python advisories are `--ignore-vuln` entries in `Taskfile.yml`, each with a reason.
-- Ready PRs that run `integration.yml` scan the game-server image with Grype and fail on fixable High or Critical findings. Accepted findings go in `backend/.grype.yaml`, each with a reason.
+- `integration.yml` scans the game-server image with Grype, on ready PRs and in releases, and fails on fixable High or Critical findings. Accepted findings go in `backend/.grype.yaml`, each with a reason.
 - `image-scan.yml` builds and scans the backend and frontend images weekly (and on manual dispatch), reports to Security -> Code scanning, and never fails on findings.
 - CodeQL default setup (a repository setting) runs on every PR, regardless of paths.
 - PR titles must be Conventional Commits (`feat`, `fix`, `perf`, `docs`, `chore`, `ci`, `test`, `refactor`, `build`, `revert`, with `!` for a breaking change). `pr-title.yml` checks every PR's title, on drafts too, and reruns when the title is edited, with no new push. Squash merges take the PR title as the commit subject, and the generated release notes list those titles.

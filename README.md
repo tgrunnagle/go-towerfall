@@ -105,8 +105,9 @@ gh workflow run release.yml --ref main -f version=X.Y.Z
 
 A release is a `vX.Y.Z` tag, a GitHub Release (marked a pre-release when the version has a
 `-` suffix), and one `linux/arm64` image per component, all from the head of `main`. The run
-first runs the backend, frontend, and integration test suites on that commit, and publishes
-nothing if any of them fails. Pushes to `main` never release, and releasing never deploys.
+first runs the backend, frontend, and integration workflows on that commit, tests included,
+and publishes nothing if any of them fails. Pushes to `main` never release, and releasing
+never deploys.
 
 The images are public:
 

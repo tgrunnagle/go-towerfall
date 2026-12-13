@@ -11,6 +11,7 @@ name: CI
 # block (there, `github.workflow` is this workflow, so the groups would collide),
 # then add it under the same name in four places here: the outputs of `changes`,
 # a `component` line in its script, a job that calls it, and the `needs` of `gate`.
+# If all its jobs skip on drafts, add it to SKIPPED_ON_DRAFTS too.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]

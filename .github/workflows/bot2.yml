@@ -1,6 +1,7 @@
 name: Bot2
 
-# PRs run this through ci.yml, which holds its path list.
+# PRs run this through ci.yml, which has its own copy of the path list below;
+# keep the two in step.
 on:
   workflow_call:
   push:

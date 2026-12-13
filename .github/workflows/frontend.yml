@@ -1,7 +1,7 @@
 name: Frontend
 
-# PRs run this through ci.yml, which holds its path list; releases run it
-# through release.yml.
+# PRs run this through ci.yml, which has its own copy of the path list below;
+# keep the two in step. Releases run it through release.yml.
 on:
   workflow_call:
   push:
