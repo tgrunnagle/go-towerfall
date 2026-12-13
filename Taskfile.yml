@@ -437,6 +437,14 @@ tasks:
         done
       - CI=true npm run build
 
+  fe:audit:
+    dir: frontend
+    desc: Audit the frontend's shipped npm dependencies for known vulnerabilities, high severity and above (npm audit); needs no npm ci
+    cmds:
+      # No ignore list: fix a finding with an upgrade or an `overrides` entry in
+      # package.json. --omit=dev leaves out build tooling, which is not shipped.
+      - npm audit --omit=dev --audit-level=high
+
   fe:test:
     dir: frontend
     desc: Run the game client's unit tests (frontend/tests/) with Node's built-in test runner; needs no npm ci

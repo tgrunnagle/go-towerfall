@@ -34,6 +34,9 @@ jobs:
       - name: Build frontend and syntax-check the game client
         run: task fe:build
 
+      - name: Audit shipped dependencies for known vulnerabilities
+        run: task fe:audit
+
       - name: Run game client unit tests
         if: github.event.pull_request.draft != true
         run: task fe:test
