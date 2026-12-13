@@ -264,6 +264,47 @@ class TestModelEvaluate:
         assert type(env.opponent) is type(make_opponent(stage))
         assert [env.run_seed] == seeds == [3]
 
+    @pytest.mark.parametrize("source", ["registry", "checkpoint"])
+    def test_evaluate_seed_fixes_the_sampled_actions(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str
+    ) -> None:
+        registry = ModelRegistry(tmp_path / "registry")
+        model_id = add_sb3_model(registry, seed=7)
+        path = registry.registry_path / registry.get_metadata(model_id).checkpoint_path
+        real_env = model_cli.SteppedVecEnv
+
+        def agent_actions(seed: int) -> list[Any]:
+            server = FakeTrainingServer()
+
+            def env_on_fake_server(*args: Any, **kwargs: Any) -> object:
+                return real_env(*args, transport=server.transport, **kwargs)
+
+            monkeypatch.setattr(model_cli, "SteppedVecEnv", env_on_fake_server)
+            result = runner.invoke(
+                app,
+                [
+                    "model",
+                    "evaluate",
+                    model_id if source == "registry" else str(path),
+                    "--registry",
+                    str(registry.registry_path),
+                    "--episodes",
+                    "2",
+                    "--max-steps",
+                    "10",
+                    "--seed",
+                    str(seed),
+                ],
+            )
+            assert result.exit_code == 0, result.stdout
+            return [
+                room.get("actions")
+                for body in server.step_requests()
+                for room in body["rooms"]
+            ]
+
+        assert agent_actions(3) == agent_actions(3) != agent_actions(4)
+
     @pytest.mark.parametrize("name", ["checkpoints/nope.zip", "nope.zip", "runs/nope"])
     def test_evaluate_missing_checkpoint_fails(self, tmp_path: Path, name: str) -> None:
         """A mistyped path is not reported as a missing model."""

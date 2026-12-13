@@ -10,7 +10,13 @@ import torch
 from stable_baselines3 import PPO
 
 from bot.bots import RuleBasedBotConfig
-from bot.controls import CONTROL_DIMS, Controls, controls_in_effect, map_controls
+from bot.controls import (
+    CONTROL_DIMS,
+    Controls,
+    Move,
+    controls_in_effect,
+    map_controls,
+)
 from bot.gym import SteppedVecEnv, TerminationConfig
 from bot.gym.model_opponent import ModelOpponent
 from bot.gym.opponents import RuleBasedOpponent
@@ -191,6 +197,53 @@ class TestModelOpponent:
             assert [len(p.observations) for p in policies.values()] == [step] * 3
         assert [len(p.observations[0]) for p in policies.values()] == [3, 3, 2]
         env.close()
+
+    def test_each_env_gets_its_own_row(self) -> None:
+        """Interleaved between two models, each env's model sees that env's
+        state and that env's player gets the controls it chose."""
+
+        class AimByPosition:
+            """Holds right, aiming at the bucket its row's x position gives."""
+
+            def __init__(self) -> None:
+                self.observations: list[np.ndarray] = []
+
+            def predict(
+                self, observation: np.ndarray, *, deterministic: bool = False
+            ) -> tuple[np.ndarray, Any]:
+                self.observations.append(observation.copy())
+                x = observation[:, OWN_FEATURES.index("x")]
+                aims = np.rint((x + 1) / 2 * 8).astype(int)
+                return np.array([[2, 0, 0, 0, aim] for aim in aims]), None
+
+        policies = {name: AimByPosition() for name in "ab"}
+        opponent = ModelOpponent(policies.__getitem__, lambda i, n: "ab"[i % 2])
+        envs = range(6)
+        # Env i's opponent stands at x = 100 (i + 1) in an 800 px room.
+        states = [
+            GameState(
+                players={
+                    f"me-{i}": PlayerState.model_validate(
+                        player_state(f"me-{i}", x=100.0 * (i + 1))
+                    ),
+                    f"you-{i}": PlayerState.model_validate(player_state(f"you-{i}")),
+                }
+            )
+            for i in envs
+        ]
+        player_ids = [f"me-{i}" for i in envs]
+        sent = opponent(states, player_ids, [1000 + i for i in envs])
+
+        builder = EgocentricObservationBuilder()
+        for i in envs:
+            wanted = Controls(move=Move.RIGHT, aim=i + 1)
+            player = states[i].players[player_ids[i]]
+            assert sent[i] == map_controls(Controls(), wanted, player, 800, 800)
+            np.testing.assert_array_equal(
+                policies["ab"[i % 2]].observations[0][i // 2],
+                builder.build(states[i], player_ids[i], now_ms=1000.0 + i),
+            )
+        assert len({str(events) for events in sent}) == len(envs)
 
     def test_model_chosen_anew_for_each_episode(self) -> None:
         """Only an env whose episode ended gets its next episode's opponent."""
