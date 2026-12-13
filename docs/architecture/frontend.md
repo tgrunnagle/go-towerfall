@@ -51,6 +51,7 @@ frontend/
 │
 ├── tests/                          # Game engine unit tests (task fe:test), not shipped
 │   ├── aim.test.mjs
+│   ├── index-html.test.mjs
 │   └── sprites.test.mjs
 │
 ├── scripts/
