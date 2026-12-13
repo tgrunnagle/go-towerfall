@@ -21,7 +21,7 @@ class GameConstants(BaseModel):
     BASE_TICK_DURATION_SEC: float = 0.02  # 1 / TICK_RATE_HZ = 20ms
 
     # Physics constants
-    GRAVITY_METERS_PER_SEC2: float = 20.0
+    GRAVITY_METERS_PER_SEC2: float = 20.0  # Arrows
     MAX_VELOCITY_METERS_PER_SEC: float = 30.0
     PX_PER_METER: float = 20.0
 
@@ -36,7 +36,8 @@ class GameConstants(BaseModel):
     # Player constants
     PLAYER_RADIUS: float = 20.0
     PLAYER_SPEED_X_METERS_PER_SEC: float = 15.0
-    PLAYER_JUMP_SPEED_METERS_PER_SEC: float = 20.0
+    PLAYER_JUMP_SPEED_METERS_PER_SEC: float = 26.5
+    PLAYER_GRAVITY_METERS_PER_SEC2: float = 35.0
     PLAYER_STARTING_HEALTH: int = 100
     PLAYER_MAX_JUMPS: int = 2
     PLAYER_RESPAWN_TIME_SEC: float = 5.0
