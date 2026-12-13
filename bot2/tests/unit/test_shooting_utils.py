@@ -76,9 +76,9 @@ class TestSolveAim:
     @pytest.mark.parametrize(
         ("target", "flight_sec"),
         [
-            # 350 px away after 0.5 s, when the capped arrow has flown 306 px,
+            # 450 px away after 0.5 s, when the fastest arrow has flown 400 px,
             # so only the longer limit of a full charge has an answer.
-            pytest.param(Target(200.0, 0.0, velocity_x=300.0), 1.5, id="running away"),
+            pytest.param(Target(300.0, 0.0, velocity_x=300.0), 1.5, id="running away"),
             pytest.param(
                 Target(200.0, 0.0, velocity_x=-300.0), 0.5, id="running closer"
             ),

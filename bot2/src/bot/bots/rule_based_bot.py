@@ -19,7 +19,7 @@ from bot.client import GameClient
 from bot.models import GAME_CONSTANTS, ArrowState, GameState, PlayerState
 
 FULL_CHARGE_SEC = GAME_CONSTANTS.ARROW_MAX_POWER_TIME_SEC
-# Longest flight the bot fires at; an arrow covers about 300 px level in it.
+# Longest flight the bot fires at; a full-charge arrow covers 400 px level in it.
 MAX_FLIGHT_SEC = 0.5
 # Longest flight at full charge, when the shot has to go anyway.
 MAX_FLIGHT_AT_FULL_CHARGE_SEC = 1.5

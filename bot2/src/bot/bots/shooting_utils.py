@@ -1,9 +1,9 @@
 """Aiming for the rule-based bot: pure functions over the server's arrow flight.
 
 The server moves an object once per 20 ms tick: first by the velocity it had,
-then it adds gravity and caps the velocity at 600 px/s on each axis. Players
-fall under a stronger gravity than arrows. These helpers step the same way, so
-an answer holds for the arrow the server fires.
+then it adds gravity and caps the velocity on each axis. Players fall under a
+stronger gravity than arrows, and their cap is lower. These helpers step the
+same way, so an answer holds for the arrow the server fires.
 
 Coordinates are pixels with y pointing down, and velocities are px/s.
 """
@@ -20,7 +20,10 @@ ARROW_GRAVITY_PX_PER_SEC2 = (
 PLAYER_GRAVITY_PX_PER_SEC2 = (
     GAME_CONSTANTS.PLAYER_GRAVITY_METERS_PER_SEC2 * GAME_CONSTANTS.PX_PER_METER
 )  # 700 px/s^2
-MAX_AXIS_SPEED = (
+ARROW_MAX_AXIS_SPEED = (
+    GAME_CONSTANTS.ARROW_MAX_VELOCITY_METERS_PER_SEC * GAME_CONSTANTS.PX_PER_METER
+)  # 800 px/s
+PLAYER_MAX_AXIS_SPEED = (
     GAME_CONSTANTS.MAX_VELOCITY_METERS_PER_SEC * GAME_CONSTANTS.PX_PER_METER
 )  # 600 px/s
 
@@ -72,31 +75,31 @@ def wrapped_displacement(
     return shorter(to_x - from_x, canvas_size_x), shorter(to_y - from_y, canvas_size_y)
 
 
-def _cap(velocity: float) -> float:
-    return max(-MAX_AXIS_SPEED, min(MAX_AXIS_SPEED, velocity))
+def _cap(velocity: float, cap: float) -> float:
+    return max(-cap, min(cap, velocity))
 
 
-def _travel(velocity: float, ticks: int, gravity: float) -> float:
+def _travel(velocity: float, ticks: int, gravity: float, cap: float) -> float:
     """Distance covered along one axis in `ticks` ticks from a launch velocity."""
     if ticks <= 0:
         return 0.0
     # The first tick moves by the launch velocity, before any cap.
     gain = gravity * TICK_SEC
-    capped = _cap(velocity + gain)
+    capped = _cap(velocity + gain, cap)
     remaining = ticks - 1
     # The velocity grows for `ramp` ticks until gravity brings it to the cap,
-    # and stays at MAX_AXIS_SPEED for the rest. Without gravity it never grows.
+    # and stays at the cap for the rest. Without gravity it never grows.
     ramp = remaining
     if gain > 0:
-        ramp = min(remaining, int((MAX_AXIS_SPEED - capped) / gain) + 1)
+        ramp = min(remaining, int((cap - capped) / gain) + 1)
     ramp_sum = ramp * capped + gain * ramp * (ramp - 1) / 2
-    return TICK_SEC * (velocity + ramp_sum + (remaining - ramp) * MAX_AXIS_SPEED)
+    return TICK_SEC * (velocity + ramp_sum + (remaining - ramp) * cap)
 
 
 def _launch_velocity(
     distance: float, ticks: int, gravity: float, max_speed: float
 ) -> float | None:
-    """The launch velocity on one axis that covers `distance` in `ticks` ticks.
+    """An arrow's launch velocity on one axis to cover `distance` in `ticks` ticks.
 
     Returns None if no velocity within `max_speed` does.
     """
@@ -105,18 +108,21 @@ def _launch_velocity(
     # no tick after the first one runs into the cap.
     uncapped = distance / (ticks * TICK_SEC) - gain * (ticks - 1) / 2
     if ticks == 1 or (
-        abs(uncapped + gain) <= MAX_AXIS_SPEED
-        and uncapped + gain * (ticks - 1) <= MAX_AXIS_SPEED
+        abs(uncapped + gain) <= ARROW_MAX_AXIS_SPEED
+        and uncapped + gain * (ticks - 1) <= ARROW_MAX_AXIS_SPEED
     ):
         return uncapped if abs(uncapped) <= max_speed else None
 
     # With the cap, bisect: the distance only grows with the launch velocity.
+    def travel(velocity: float) -> float:
+        return _travel(velocity, ticks, gravity, ARROW_MAX_AXIS_SPEED)
+
     low, high = -max_speed, max_speed
-    if not _travel(low, ticks, gravity) <= distance <= _travel(high, ticks, gravity):
+    if not travel(low) <= distance <= travel(high):
         return None
     for _ in range(_BISECTION_STEPS):
         middle = (low + high) / 2
-        if _travel(middle, ticks, gravity) < distance:
+        if travel(middle) < distance:
             low = middle
         else:
             high = middle
@@ -150,10 +156,12 @@ class Target:
 
     def after(self, ticks: int) -> tuple[float, float]:
         """The displacement from the shooter's firing position after `ticks` ticks."""
-        x = self.dx + _travel(self.velocity_x, ticks, 0.0)
+        x = self.dx + _travel(self.velocity_x, ticks, 0.0, PLAYER_MAX_AXIS_SPEED)
         if not self.airborne:
             return x, self.dy
-        fall = _travel(self.velocity_y, ticks, PLAYER_GRAVITY_PX_PER_SEC2)
+        fall = _travel(
+            self.velocity_y, ticks, PLAYER_GRAVITY_PX_PER_SEC2, PLAYER_MAX_AXIS_SPEED
+        )
         return x, self.dy + fall
 
 
@@ -232,7 +240,8 @@ def arc_is_clear(
         flown_y += vy * TICK_SEC
         x = _wrap(x + vx * TICK_SEC, state.canvas_size_x)
         y = _wrap(y + vy * TICK_SEC, state.canvas_size_y)
-        vx, vy = _cap(vx), _cap(vy + ARROW_GRAVITY_PX_PER_SEC2 * TICK_SEC)
+        vx = _cap(vx, ARROW_MAX_AXIS_SPEED)
+        vy = _cap(vy + ARROW_GRAVITY_PX_PER_SEC2 * TICK_SEC, ARROW_MAX_AXIS_SPEED)
         head_x, head_y = unit_vector(vx, vy)
         head_x *= GAME_CONSTANTS.ARROW_LENGTH_PX
         head_y *= GAME_CONSTANTS.ARROW_LENGTH_PX

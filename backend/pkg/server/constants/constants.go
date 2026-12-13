@@ -5,7 +5,7 @@ import "math"
 // Physics constants
 const (
 	AccelerationDueToGravityMetersPerSec2 = 20.0 // for arrows; players have PlayerGravityMetersPerSec2
-	MaxVelocityMetersPerSec               = 30.0
+	MaxVelocityMetersPerSec               = 30.0 // on each axis; arrows have ArrowMaxVelocityMetersPerSec
 	PxPerMeter                            = 20.0
 	CollisionAngleThreshold               = math.Pi * 0.2
 )
@@ -80,17 +80,18 @@ const (
 
 // Arrow constants
 const (
-	ArrowMaxPowerNewton        = 100.0
-	ArrowMaxPowerTimeSec       = 2.0
-	ArrowOverchargeBreakSec    = 1.0 // a shot held this long past full charge breaks
-	ArrowBreakCooldownSec      = 1.0 // after a break, a new shot cannot start for this long
-	ArrowMassKg                = 0.1
-	ArrowLengthMeters          = 1.0
-	ArrowLengthPx              = ArrowLengthMeters * PxPerMeter
-	ArrowDestroyDistanceMeters = 5.0
-	ArrowDestroyDistancePx     = ArrowDestroyDistanceMeters * PxPerMeter
-	ArrowGroundedRadiusMeters  = 0.5
-	ArrowGroundedRadiusPx      = ArrowGroundedRadiusMeters * PxPerMeter
+	ArrowMaxPowerNewton          = 100.0
+	ArrowMaxPowerTimeSec         = 2.0
+	ArrowOverchargeBreakSec      = 1.0 // a shot held this long past full charge breaks
+	ArrowBreakCooldownSec        = 1.0 // after a break, a new shot cannot start for this long
+	ArrowMassKg                  = 0.1
+	ArrowMaxVelocityMetersPerSec = 40.0 // on each axis
+	ArrowLengthMeters            = 1.0
+	ArrowLengthPx                = ArrowLengthMeters * PxPerMeter
+	ArrowDestroyDistanceMeters   = 5.0
+	ArrowDestroyDistancePx       = ArrowDestroyDistanceMeters * PxPerMeter
+	ArrowGroundedRadiusMeters    = 0.5
+	ArrowGroundedRadiusPx        = ArrowGroundedRadiusMeters * PxPerMeter
 )
 
 // Block constants

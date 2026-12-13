@@ -138,14 +138,6 @@ func TestPlayerClick_ManualClockChargeOneSecond_HalfPower(t *testing.T) {
 	if math.Abs(powerRatio-0.5) > 1e-9 {
 		t.Errorf("power ratio = %v, want 0.5", powerRatio)
 	}
-
-	// The first tick caps each axis at the maximum velocity, as before.
-	clock.Advance(20 * time.Millisecond)
-	arrow.Handle(tickEvent(), []GameObject{arrow})
-	cappedDx, _ := arrow.GetStateValue(constants.StateDx)
-	if maxV := constants.MaxVelocityMetersPerSec * constants.PxPerMeter; cappedDx.(float64) != maxV {
-		t.Errorf("arrow dx after first tick = %v, want %v", cappedDx, maxV)
-	}
 }
 
 func rectPoints(x0, y0, x1, y1 float64) []*geo.Point {

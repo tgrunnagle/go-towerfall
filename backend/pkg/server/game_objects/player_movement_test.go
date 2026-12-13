@@ -346,3 +346,18 @@ func TestPlayerGetState_RestingBetweenTicks_IsNotFalling(t *testing.T) {
 		t.Errorf("reset in the air: dy = %v, want > 0", dy)
 	}
 }
+
+// Arrows have a higher cap than players.
+func TestPlayerFall_KeepsPlayerCap(t *testing.T) {
+	t.Parallel()
+	const maxDy = 600.0 // 30 m/s
+	const tick = 20 * time.Millisecond
+	gravityDy := constants.PlayerGravityMetersPerSec2 * constants.PxPerMeter * tick.Seconds()
+	clock := simclock.NewManualClock()
+	player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 400, 100)
+	for i := 1; i <= 100; i++ {
+		clock.Advance(tick)
+		player.Handle(tickEvent(), []GameObject{player})
+		assertNear(t, "dy", playerValue(t, player, constants.StateDy), math.Min(float64(i)*gravityDy, maxDy))
+	}
+}

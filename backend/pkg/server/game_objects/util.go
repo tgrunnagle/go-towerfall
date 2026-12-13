@@ -38,17 +38,12 @@ func GetExtrapolatedPosition(p GameObject, now time.Time) (float64, float64, flo
 
 	// Cap velocity
 	// TODO cap velocity vector magnitude, rather than each direction
-	if nextDy > 0 {
-		nextDy = math.Min(nextDy, constants.MaxVelocityMetersPerSec*constants.PxPerMeter)
-	} else if nextDy < 0 {
-		nextDy = math.Max(nextDy, -constants.MaxVelocityMetersPerSec*constants.PxPerMeter)
+	maxSpeed := constants.MaxVelocityMetersPerSec * constants.PxPerMeter
+	if p.GetObjectType() == constants.ObjectTypeArrow {
+		maxSpeed = constants.ArrowMaxVelocityMetersPerSec * constants.PxPerMeter
 	}
-	nextDx := dx.(float64)
-	if nextDx > 0 {
-		nextDx = math.Min(nextDx, constants.MaxVelocityMetersPerSec*constants.PxPerMeter)
-	} else if nextDx < 0 {
-		nextDx = math.Max(nextDx, -constants.MaxVelocityMetersPerSec*constants.PxPerMeter)
-	}
+	nextDy = math.Max(-maxSpeed, math.Min(nextDy, maxSpeed))
+	nextDx := math.Max(-maxSpeed, math.Min(dx.(float64), maxSpeed))
 
 	x, exists := p.GetStateValue(constants.StateX)
 	if !exists {

@@ -191,10 +191,10 @@ All game entities implement this interface.
 | Item | Location |
 |------|----------|
 | `ArrowGameObject` | [arrow_game_object.go](../../backend/pkg/server/game_objects/arrow_game_object.go) |
-| Arrow constants | [constants.go:82-94](../../backend/pkg/server/constants/constants.go#L82-L94) |
+| Arrow constants | [constants.go:82-95](../../backend/pkg/server/constants/constants.go#L82-L95) |
 
 **States:**
-- Flying: Line-segment collision, affected by arrow gravity (20 m/s²)
+- Flying: Line-segment collision, affected by arrow gravity (20 m/s²). Each tick's move is checked against the blocks in steps of at most the arrow's length, so a long tick cannot carry it through a wall, and the arrow lands at the first step that touches one
 - Grounded (`ag=true`): Circle collision (10px radius), can be picked up
 - Destroyed (`d=true`): Removed from game
 
@@ -346,7 +346,7 @@ Response:
 
 **Key values:**
 - Gravity: 35 m/s² for players (`PlayerGravityMetersPerSec2`), 20 m/s² for arrows (`AccelerationDueToGravityMetersPerSec2`); both heavier than real
-- Max velocity: 30 m/s on each axis, for both
+- Max velocity on each axis: 30 m/s for players (`MaxVelocityMetersPerSec`), 40 m/s for arrows (`ArrowMaxVelocityMetersPerSec`)
 - Pixels per meter: 20
 - Room size: 800x800 px (40x40 m)
 - World wrap: 2m beyond edges
@@ -382,8 +382,8 @@ Position and velocity are extrapolated from the time since an object's last loca
 Each tick:
 1. Update position: `pos += velocity * deltaTime`
 2. Apply gravity: `dy += gravity * deltaTime`, with the player's or the arrow's gravity
-3. Cap velocity to max
-4. Check collisions (players: the move from step 1 is made in short steps, and a contact cancels the velocity from steps 2-3; see Collision Detection)
+3. Cap velocity to the player's or the arrow's max on each axis
+4. Check collisions (the move from step 1 is made in short steps; a contact cancels a player's velocity from steps 2-3, see Collision Detection, and grounds an arrow)
 5. Apply world wrapping (players: unless a block is in the way)
 
 ## Training Mode

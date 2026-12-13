@@ -227,8 +227,8 @@ class TestRuleBasedBotShooting:
 
     def test_full_charge_takes_a_longer_arc(self) -> None:
         """Past the reach of a 0.5 s flight, a full charge still hits."""
-        target = Target(dx=400.0, dy=100.0)
-        state = bot_state(bot=charging(), enemy={"x": 600.0, "y": 400.0})
+        target = Target(dx=420.0, dy=100.0)
+        state = bot_state(bot=charging(), enemy={"x": 620.0, "y": 400.0})
         bot = RuleBasedBot("bot")
         assert clicks(bot, state, START_SEC + 1.96) == []
         [(_, pressed, x, y)] = clicks(bot, state, START_SEC + 2.0)

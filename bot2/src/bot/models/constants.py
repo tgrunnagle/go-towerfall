@@ -22,7 +22,7 @@ class GameConstants(BaseModel):
 
     # Physics constants
     GRAVITY_METERS_PER_SEC2: float = 20.0  # Arrows
-    MAX_VELOCITY_METERS_PER_SEC: float = 30.0
+    MAX_VELOCITY_METERS_PER_SEC: float = 30.0  # On each axis; arrows have their own
     PX_PER_METER: float = 20.0
 
     # Room constants
@@ -55,6 +55,7 @@ class GameConstants(BaseModel):
     ARROW_OVERCHARGE_BREAK_SEC: float = 1.0  # Hold past full charge that breaks a shot
     ARROW_BREAK_COOLDOWN_SEC: float = 1.0  # Shot cooldown a break starts
     ARROW_MASS_KG: float = 0.1
+    ARROW_MAX_VELOCITY_METERS_PER_SEC: float = 40.0  # On each axis
     ARROW_LENGTH_METERS: float = 1.0
     ARROW_LENGTH_PX: float = 20.0  # ARROW_LENGTH_METERS * PX_PER_METER
     ARROW_DESTROY_DISTANCE_METERS: float = 5.0

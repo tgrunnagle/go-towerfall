@@ -146,12 +146,10 @@ func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects []GameObj
 		return NewGameObjectHandleEventResult(false, nil)
 	}
 
-	// Check if arrow is out of bounds
-	if nextX < -1*constants.ArrowDestroyDistancePx ||
-		nextX > constants.RoomSizePixelsX+constants.ArrowDestroyDistancePx ||
-		nextY < -1*constants.ArrowDestroyDistancePx ||
-		nextY > constants.RoomSizePixelsY+constants.ArrowDestroyDistancePx {
+	// Move there, up to the first solid object in the way
+	nextX, nextY, grounded := a.flyTo(nextX, nextY, nextDx, nextDy, roomObjects)
 
+	if !grounded && isPastDestroyDistance(nextX, nextY) {
 		a.SetState(constants.StateDestroyed, true)
 		a.SetState(constants.StateDestroyedAtX, nextX)
 		a.SetState(constants.StateDestroyedAtY, nextY)
@@ -169,31 +167,6 @@ func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects []GameObj
 		return NewGameObjectHandleEventResult(true, events)
 	}
 
-	// Check for collisions with other objects
-	// Use the next location and direction for the bounding shape
-	shape := a.getBoundingShapeFor(nextX, nextY, nextDx, nextDy)
-	grounded := false
-	for _, object := range roomObjects {
-		if object == a {
-			continue
-		}
-		isSolid, exists := object.GetProperty(GameObjectPropertyIsSolid)
-		if !exists || !isSolid.(bool) {
-			continue
-		}
-
-		otherShape := object.GetBoundingShape()
-		if otherShape == nil {
-			continue
-		}
-		collides, _ := shape.CollidesWith(otherShape)
-		if collides {
-			grounded = true
-			// TODO: set nextX, nextY to the collision point closest to the current x, y
-			break
-		}
-	}
-
 	if grounded {
 		a.SetState(constants.StateArrowGrounded, true)
 		nextDx = 0.0
@@ -209,6 +182,55 @@ func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects []GameObj
 	a.SetState(constants.StateLastLocUpdateTime, now)
 
 	return NewGameObjectHandleEventResult(true, nil)
+}
+
+// flyTo moves the arrow in a straight line to (nextX, nextY), where its velocity
+// becomes (nextDx, nextDy). It returns the position the arrow reaches, and whether
+// a solid object among roomObjects stopped it there. It does not change the
+// arrow's state.
+//
+// The line is checked in steps of at most the arrow's length, so that a long tick
+// cannot carry the arrow through a wall. Before the last step the arrow points
+// along the line rather than along its next velocity: each step's shape then
+// reaches the next step, with no gap between them.
+func (a *ArrowGameObject) flyTo(nextX, nextY, nextDx, nextDy float64, roomObjects []GameObject) (float64, float64, bool) {
+	// GetExtrapolatedPosition has checked that x and y exist
+	startX, _ := a.GetStateValue(constants.StateX)
+	startY, _ := a.GetStateValue(constants.StateY)
+	moveX, moveY := nextX-startX.(float64), nextY-startY.(float64)
+	solids := solidPolygons(roomObjects)
+
+	steps := max(1, int(math.Ceil(math.Hypot(moveX, moveY)/constants.ArrowLengthPx)))
+	for step := 1; step < steps; step++ {
+		part := float64(step) / float64(steps)
+		x, y := startX.(float64)+part*moveX, startY.(float64)+part*moveY
+		if isPastDestroyDistance(x, y) {
+			return x, y, false
+		}
+		if touchesAny(a.getBoundingShapeFor(x, y, moveX, moveY), solids) {
+			return x, y, true
+		}
+	}
+	return nextX, nextY, touchesAny(a.getBoundingShapeFor(nextX, nextY, nextDx, nextDy), solids)
+}
+
+// touchesAny reports whether shape collides with any of solids.
+func touchesAny(shape geo.Shape, solids []*geo.Polygon) bool {
+	for _, solid := range solids {
+		if collides, _ := shape.CollidesWith(solid); collides {
+			return true
+		}
+	}
+	return false
+}
+
+// isPastDestroyDistance reports whether (x, y) is so far outside the room that an
+// arrow there is destroyed.
+func isPastDestroyDistance(x, y float64) bool {
+	return x < -1*constants.ArrowDestroyDistancePx ||
+		x > constants.RoomSizePixelsX+constants.ArrowDestroyDistancePx ||
+		y < -1*constants.ArrowDestroyDistancePx ||
+		y > constants.RoomSizePixelsY+constants.ArrowDestroyDistancePx
 }
 
 func (a *ArrowGameObject) ReportCollision(source GameObject, collidedAtX float64, collidedAtY float64) {

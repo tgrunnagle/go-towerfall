@@ -7,7 +7,8 @@ from bot.bots.shooting_utils import Target, calculate_arrow_speed
 TICK_SEC = 0.02
 ARROW_GRAVITY = 400.0
 PLAYER_GRAVITY = 700.0
-VELOCITY_CAP = 600.0
+ARROW_CAP = 800.0
+PLAYER_CAP = 600.0
 PLAYER_RADIUS = 20.0
 FULL_CHARGE_SEC = 2.0
 
@@ -16,17 +17,17 @@ class _Body:
     """An object the server moves: old velocity first, then gravity and the cap."""
 
     def __init__(
-        self, x: float, y: float, dx: float, dy: float, gravity: float
+        self, x: float, y: float, dx: float, dy: float, gravity: float, cap: float
     ) -> None:
         self.x, self.y, self.dx, self.dy = x, y, dx, dy
-        self.gravity = gravity
+        self.gravity, self.cap = gravity, cap
 
     def tick(self) -> None:
         self.x += self.dx * TICK_SEC
         self.y += self.dy * TICK_SEC
         self.dy += self.gravity * TICK_SEC
-        self.dx = max(-VELOCITY_CAP, min(VELOCITY_CAP, self.dx))
-        self.dy = max(-VELOCITY_CAP, min(VELOCITY_CAP, self.dy))
+        self.dx = max(-self.cap, min(self.cap, self.dx))
+        self.dy = max(-self.cap, min(self.cap, self.dy))
 
 
 def closest_pass(
@@ -34,13 +35,16 @@ def closest_pass(
 ) -> float:
     """How near the fired arrow's position comes to the target, at whole ticks."""
     speed = calculate_arrow_speed(charge_sec / FULL_CHARGE_SEC)
-    arrow = _Body(0.0, 0.0, direction[0] * speed, direction[1] * speed, ARROW_GRAVITY)
+    arrow = _Body(
+        0.0, 0.0, direction[0] * speed, direction[1] * speed, ARROW_GRAVITY, ARROW_CAP
+    )
     body = _Body(
         target.dx,
         target.dy,
         target.velocity_x,
         target.velocity_y if target.airborne else 0.0,
         PLAYER_GRAVITY if target.airborne else 0.0,
+        PLAYER_CAP,
     )
     nearest = math.inf
     for _ in range(round(flight_sec / TICK_SEC)):
