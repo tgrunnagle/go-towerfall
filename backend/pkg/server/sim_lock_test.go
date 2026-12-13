@@ -133,36 +133,42 @@ func addRoomWithoutTicks(t *testing.T, s *Server) (*GameRoom, *ConnectedPlayer) 
 	return room, player
 }
 
-func TestSendGameUpdate_StalledConnection_RoomGoesOn(t *testing.T) {
-	t.Parallel()
+// roomWithStalledConnection starts a server and connects the player of a new room to it
+// on a connection that then stalls. It returns the server, its URL and the room once a
+// write to that connection is blocked.
+func roomWithStalledConnection(t *testing.T) (*Server, string, *GameRoom) {
+	t.Helper()
 	s := NewServer()
-	room, stalledPlayer := addRoomWithoutTicks(t, s)
-	otherRoom, otherPlayer := addRoomWithoutTicks(t, s)
-	neighbour, err := AddPlayerToGame(room, "neighbour", room.Password, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := AddPlayerToGame(room, "spectator", room.Password, true); err != nil {
-		t.Fatal(err)
-	}
+	room, player := addRoomWithoutTicks(t, s)
 
 	httpServer := httptest.NewUnstartedServer(http.HandlerFunc(s.HandleWebSocket))
+	// Room for the connections of a test, so that Accept never waits
 	listener := &stallableListener{Listener: httpServer.Listener, accepted: make(chan *stallableConn, 3)}
 	httpServer.Listener = listener
 	httpServer.Start()
 	t.Cleanup(httpServer.Close)
 
-	connectPlayer(t, httpServer.URL, room, stalledPlayer)
-	stalled := <-listener.accepted
-	t.Cleanup(func() { _ = stalled.Close() })
-	stalled.stalled.Store(true)
+	connectPlayer(t, httpServer.URL, room, player)
+	conn := <-listener.accepted
+	t.Cleanup(func() { _ = conn.Close() })
+	conn.stalled.Store(true)
 	s.processEvent(room, roomTick(room))
 	select {
-	case <-stalled.blocked:
+	case <-conn.blocked:
 	case <-time.After(10 * time.Second):
 		t.Fatal("no write to the stalled connection within 10 s")
 	}
+	return s, httpServer.URL, room
+}
+
+func TestSendGameUpdate_StalledConnection_RoomGoesOn(t *testing.T) {
+	t.Parallel()
+	s, url, room := roomWithStalledConnection(t)
+	neighbour, err := AddPlayerToGame(room, "neighbour", room.Password, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherRoom, otherPlayer := addRoomWithoutTicks(t, s)
 
 	for _, tt := range []struct {
 		name   string
@@ -172,7 +178,7 @@ func TestSendGameUpdate_StalledConnection_RoomGoesOn(t *testing.T) {
 		{name: "same room", room: room, player: neighbour},
 		{name: "other room", room: otherRoom, player: otherPlayer},
 	} {
-		client := connectPlayer(t, httpServer.URL, tt.room, tt.player)
+		client := connectPlayer(t, url, tt.room, tt.player)
 		// The player turns to another direction in each event, so each of its updates
 		// can be told apart. None may be held up by the stalled connection.
 		const updates = 30
@@ -183,28 +189,16 @@ func TestSendGameUpdate_StalledConnection_RoomGoesOn(t *testing.T) {
 		if err := client.ws.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
 			t.Fatal(err)
 		}
-		// The room with the spectator sends as many spectator lists. Several, since a
-		// single one may reach the client before it comes to the stalled connection.
-		wantLists := 0
-		if tt.room.GetSpectatorCount() > 0 {
-			wantLists = updates
-		}
-		for range wantLists {
-			s.spectatorUpdateQueue <- SpectatorUpdateQueueItem{RoomID: tt.room.ID}
-		}
-		received, lists := map[float64]bool{}, 0
-		for len(received) < updates || lists < wantLists {
+		received := map[float64]bool{}
+		for len(received) < updates {
 			var msg types.Message
 			if err := client.ws.ReadJSON(&msg); err != nil {
-				t.Fatalf("%s: %d of %d updates and %d of %d spectator lists received: %v", tt.name, len(received), updates, lists, wantLists, err)
+				t.Fatalf("%s: %d of %d updates received: %v", tt.name, len(received), updates, err)
 			}
-			if msg.Type == "Spectators" {
-				lists++
-			}
-			var update types.GameUpdate
 			if msg.Type != "GameState" {
 				continue
 			}
+			var update types.GameUpdate
 			if err := json.Unmarshal(msg.Payload, &update); err != nil {
 				t.Fatal(err)
 			}
@@ -213,6 +207,39 @@ func TestSendGameUpdate_StalledConnection_RoomGoesOn(t *testing.T) {
 					received[dir] = true
 				}
 			}
+		}
+	}
+}
+
+func TestSendSpectatorUpdate_StalledConnection_ReachesOthers(t *testing.T) {
+	t.Parallel()
+	s, url, room := roomWithStalledConnection(t)
+	neighbour, err := AddPlayerToGame(room, "neighbour", room.Password, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := connectPlayer(t, url, room, neighbour)
+	// Only a room with a spectator sends the list
+	if _, err := AddPlayerToGame(room, "spectator", room.Password, true); err != nil {
+		t.Fatal(err)
+	}
+
+	// Several lists, since a single one may go to the neighbour before the stalled
+	// connection.
+	const lists = 30
+	for range lists {
+		s.spectatorUpdateQueue <- SpectatorUpdateQueueItem{RoomID: room.ID}
+	}
+	if err := client.ws.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	for received := 0; received < lists; {
+		var msg types.Message
+		if err := client.ws.ReadJSON(&msg); err != nil {
+			t.Fatalf("%d of %d spectator lists received: %v", received, lists, err)
+		}
+		if msg.Type == "Spectators" {
+			received++
 		}
 	}
 }

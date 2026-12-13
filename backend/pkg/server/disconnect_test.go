@@ -146,6 +146,13 @@ func TestHandleDisconnect_PlayerOnAnotherConnection_KeepsKeys(t *testing.T) {
 	oldConn := &Connection{ID: "old", RoomID: room.ID, PlayerID: player.ID}
 	newConn := &Connection{ID: "new", RoomID: room.ID, PlayerID: player.ID}
 	s.connectionsByRoom[room.ID] = map[string]*Connection{oldConn.ID: oldConn, newConn.ID: newConn}
+	// They have no WebSocket, so the server's periodic full update must not find them
+	// when other tests keep the process running
+	t.Cleanup(func() {
+		s.serverLock.Lock()
+		defer s.serverLock.Unlock()
+		delete(s.connectionsByRoom, room.ID)
+	})
 	object := roomPlayer(t, room, player.ID)
 	press := game_objects.NewGameEvent(room.ID, game_objects.EventPlayerKeyInput,
 		map[string]interface{}{"playerId": player.ID, "key": "D", "isDown": true}, 1, nil)
