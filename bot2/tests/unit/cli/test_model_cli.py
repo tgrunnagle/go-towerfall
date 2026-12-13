@@ -143,7 +143,7 @@ class TestModelEvaluate:
         real_env = model_cli.SteppedVecEnv
 
         def env_on_fake_server(*args: object, **kwargs: object) -> object:
-            return real_env(*args, transport=server.transport, **kwargs)  # type: ignore[arg-type]
+            return real_env(*args, transport=server.transport, **kwargs)  # ty: ignore[invalid-argument-type]
 
         monkeypatch.setattr(model_cli, "SteppedVecEnv", env_on_fake_server)
 
@@ -188,7 +188,7 @@ class TestModelEvaluate:
         real_env = model_cli.SteppedVecEnv
 
         def env_on_fake_server(*args: object, **kwargs: object) -> object:
-            return real_env(*args, transport=server.transport, **kwargs)  # type: ignore[arg-type]
+            return real_env(*args, transport=server.transport, **kwargs)  # ty: ignore[invalid-argument-type]
 
         monkeypatch.setattr(model_cli, "SteppedVecEnv", env_on_fake_server)
 
@@ -228,7 +228,7 @@ class TestModelEvaluate:
             return make_opponent(stage, seed)
 
         def env_on_fake_server(*args: object, **kwargs: object) -> object:
-            env = real_env(*args, transport=server.transport, **kwargs)  # type: ignore[arg-type]
+            env = real_env(*args, transport=server.transport, **kwargs)  # ty: ignore[invalid-argument-type]
             envs.append(env)
             return env
 

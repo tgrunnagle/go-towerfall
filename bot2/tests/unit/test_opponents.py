@@ -255,7 +255,7 @@ class TestMakeOpponent:
         with pytest.raises(
             ValueError, match="stationary, rule_based, rule_based_varied"
         ) as excinfo:
-            make_opponent("ppo_gen_000")  # type: ignore[arg-type]
+            make_opponent("ppo_gen_000")  # ty: ignore[invalid-argument-type]
         # The same message the config and the CLI give.
         assert str(excinfo.value) == unknown_opponent_message("ppo_gen_000")
 

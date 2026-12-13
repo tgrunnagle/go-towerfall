@@ -67,12 +67,18 @@ select = ["E4", "E7", "E9", "F", "S"]
 [tool.ty.src]
 exclude = ["examples/"]
 
+# conftest.py sets the event loop policy (deprecated in Python 3.14) on Windows only,
+# so an inline suppression would be reported as unused on Linux.
+[[tool.ty.overrides]]
+include = ["tests/conftest.py"]
+rules = { deprecated = "ignore" }
+
 [dependency-groups]
 dev = [
     "pytest>=7.4.0",
     "pytest-asyncio>=1.5.0",
     "ruff>=0.17.6",
-    "ty>=0.0.4",
+    "ty>=1.2.0",
     "hatchling>=1.33.0",
     "pytest-cov>=7.1.0",
 ]
