@@ -7,6 +7,7 @@ whose outcomes depend on the opponent evaluated against.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -30,10 +31,10 @@ from bot.training.registry import (
     ModelRegistry,
 )
 from bot.training.self_play import SelfPlayTrainer
+from tests.unit.capturing_metrics_logger import CapturingMetricsLogger
 from tests.unit.fake_training_server import FakeTrainingServer, player_state
 from tests.unit.registry_models import add_sb3_model
 from tests.unit.scripted_episode_env import ScriptedEpisode, ScriptedEpisodeEnv
-from tests.unit.training.test_orchestrator import CapturingMetricsLogger
 
 NUM_ENVS = 4
 ROLLOUT = 400
@@ -391,8 +392,52 @@ class TestSelfPlayTrainer:
             restored = weights(second.model.policy)
             await second.train()
         assert same(update_starts[0], restored)
+        assert [
+            (m.model_id, m.training_metrics.total_timesteps)
+            for m in registry.list_models()
+        ] == [(model_id, 1200)]
+
+        # The snapshot has the deleted model's ID, but is not taken for it.
+        resumed = replace(second.config, total_timesteps=1600)
+        async with SelfPlayTrainer(resumed, FakeRooms()) as third:
+            third.load_checkpoint(str(tmp_path / "checkpoints/checkpoint_1200.zip"))
+            await third.train()
+        assert len(registry.list_models()) == 1
+
+    async def test_training_again_continues_the_learner(
+        self, tmp_path: Path, update_starts: list[StateDict]
+    ) -> None:
+        """Only the first call starts from the given model's weights."""
+        model_id = add_sb3_model(ModelRegistry(tmp_path / "registry"), seed=7)
+        config = make_config(tmp_path, init_model_id=model_id, total_timesteps=400)
+        async with SelfPlayTrainer(config, FakeRooms()) as trainer:
+            await trainer.train()
+            assert trainer.model is not None
+            learned = weights(trainer.model.policy)
+            config.total_timesteps = 800
+            await trainer.train()
+        assert same(update_starts[1], learned)
+        assert not same(update_starts[0], learned)
+
+    async def test_resume_from_before_the_latest_snapshot(self, tmp_path: Path) -> None:
+        """A snapshot past the checkpoint's step is not the one it owes."""
+        config = make_config(tmp_path, log_interval=1100)
+        async with SelfPlayTrainer(config, FakeRooms()) as first:
+            first.register_callback(lambda e: e["type"] == "progress" and first.stop())
+            await first.train()
+            stopped_at = first.total_timesteps
+        registry = ModelRegistry(config.registry_path)
+        add_sb3_model(registry, total_timesteps=1200)
+
+        config = make_config(tmp_path, total_timesteps=1600)
+        async with SelfPlayTrainer(config, FakeRooms()) as second:
+            second.load_checkpoint(
+                str(tmp_path / f"checkpoints/checkpoint_{stopped_at}.zip")
+            )
+            await second.train()
         assert [m.training_metrics.total_timesteps for m in registry.list_models()] == [
-            1200
+            1200,
+            stopped_at,
         ]
 
     async def test_stop_within_a_rollout_leaves_the_snapshot_due(

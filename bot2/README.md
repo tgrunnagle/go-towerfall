@@ -97,13 +97,14 @@ uv run python -m bot.cli model evaluate ppo_gen_010 --opponent ppo_gen_000 \
 Only snapshots are registered. A run that ends or is stopped saves a checkpoint with
 the steps since the last one. Resume a stopped or failed run with
 `train resume --run-id <run-id>`, which keeps its registry. To go on from a checkpoint
-file, for example to train a completed run further, name the registry again: without
-`--registry`, `train resume --checkpoint` uses the config's `registry_path`.
+file, for example to train a completed run further, name the registry and the
+checkpoint directory again: without `--registry` and `--checkpoint-dir`,
+`train resume --checkpoint` uses the config's `registry_path` and `checkpoint_dir`.
 
 ```bash
 uv run python -m bot.cli train resume --checkpoint self_play_checkpoints/checkpoint_<steps>.zip \
     --config config/training.yaml --opponent self_play --registry ./self_play_registry \
-    --timesteps 10000000
+    --checkpoint-dir ./self_play_checkpoints --timesteps 10000000
 ```
 
 ### Resuming

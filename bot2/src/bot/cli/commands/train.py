@@ -315,6 +315,11 @@ def _make_orchestrator(config: OrchestratorConfig) -> TrainingOrchestrator:
     return TrainingOrchestrator(config)
 
 
+def _generation_text(run: TrainingRun) -> str:
+    """A run's generation for display ("-" while it has none)."""
+    return "-" if run.generation is None else str(run.generation)
+
+
 def _finish_run(
     run: TrainingRun, tracker: RunTracker, orchestrator: TrainingOrchestrator
 ) -> None:
@@ -430,6 +435,7 @@ def _with_overrides(
     total_timesteps: int | None,
     server_url: str | None,
     registry_path: str | None = None,
+    checkpoint_dir: str | None = None,
 ) -> OrchestratorConfig:
     """The configuration with the given command-line options applied.
 
@@ -447,6 +453,8 @@ def _with_overrides(
         config_dict["game_server_url"] = server_url
     if registry_path is not None:
         config_dict["registry_path"] = registry_path
+    if checkpoint_dir is not None:
+        config_dict["checkpoint_dir"] = checkpoint_dir
     return OrchestratorConfig.from_dict(config_dict)
 
 
@@ -454,8 +462,8 @@ def _refuse_nothing_to_train(checkpoint: Path, config: OrchestratorConfig) -> No
     """Exit when a checkpoint is already at the configuration's total steps.
 
     Resuming it would register its unchanged weights as a newly trained model.
-    A self-play checkpoint is refused too, though it would register nothing
-    more than a snapshot it missed; a larger --timesteps also takes that one.
+    A self-play checkpoint is refused too. If its last snapshot was missed,
+    resuming with a larger --timesteps takes it.
     """
     try:
         steps = checkpoint_timesteps(checkpoint)
@@ -539,6 +547,14 @@ def resume(
             "config's registry_path); --run-id keeps the run's own",
         ),
     ] = None,
+    checkpoint_dir: Annotated[
+        str | None,
+        typer.Option(
+            "--checkpoint-dir",
+            help="Directory for new checkpoints, with --checkpoint (default: the "
+            "config's checkpoint_dir); --run-id keeps the run's own",
+        ),
+    ] = None,
 ) -> None:
     """Resume a paused or stopped training run.
 
@@ -559,16 +575,17 @@ def resume(
             --config config/training.yaml --opponent rule_based --timesteps 12000000
         uv run python -m bot.cli train resume --checkpoint model.zip \\
             --config config/training.yaml --opponent self_play \\
-            --registry ./self_play_registry --timesteps 10000000
+            --registry ./self_play_registry \\
+            --checkpoint-dir ./self_play_checkpoints --timesteps 10000000
     """
     tracker = get_tracker()
     if run_id is not None and config_file is not None:
         print_error("--config applies only with --checkpoint")
         raise typer.Exit(1)
-    if run_id is not None and registry_path is not None:
+    if run_id is not None and not (registry_path is None and checkpoint_dir is None):
         print_error(
-            "--registry applies only with --checkpoint; a run resumed by its ID "
-            "keeps its registry"
+            "--registry and --checkpoint-dir apply only with --checkpoint; a run "
+            "resumed by its ID keeps its own"
         )
         raise typer.Exit(1)
 
@@ -624,7 +641,12 @@ def resume(
         config = _load_config(config_file)
         try:
             config = _with_overrides(
-                config, opponent, total_timesteps, server_url, registry_path
+                config,
+                opponent,
+                total_timesteps,
+                server_url,
+                registry_path,
+                checkpoint_dir,
             )
         except ValueError as e:
             print_error(f"Invalid configuration: {e}")
@@ -674,6 +696,9 @@ async def _resume_training(
         async with orchestrator:
             orchestrator.register_callback(_progress_callback(display, run, tracker))
             replaced = orchestrator.load_checkpoint(str(checkpoint_path))
+            # Loading can drop a starting model that has been deleted.
+            run.config_snapshot = orchestrator.config.to_dict()
+            tracker.save_run(run)
             if run.config_path and replaced:
                 print_warning(
                     "Keeping the checkpoint's PPO hyperparameters, which differ "
@@ -753,7 +778,7 @@ def status(
         "state": run.state,
         "timesteps": run.timesteps,
         "total_timesteps": run.total_timesteps,
-        "generation": run.generation,
+        "generation": _generation_text(run),
         "start_time": datetime.fromisoformat(run.start_time)
         if run.start_time
         else None,
@@ -877,7 +902,7 @@ def running() -> None:
         console.print(
             f"  Progress: {run.timesteps:,} / {run.total_timesteps:,} ({progress_pct:.1f}%)"
         )
-        console.print(f"  Generation: {run.generation}")
+        console.print(f"  Generation: {_generation_text(run)}")
         console.print(f"  Elapsed: {format_duration(elapsed)}")
         console.print(f"  Speed: {fps:.1f} steps/sec")
         if run.pid:
@@ -967,7 +992,7 @@ def list_runs(
             run.run_id,
             state_display,
             progress,
-            str(run.generation),
+            _generation_text(run),
             started,
             duration,
         )

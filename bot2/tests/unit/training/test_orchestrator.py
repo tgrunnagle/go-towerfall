@@ -33,10 +33,8 @@ from bot.gym import (
 )
 from bot.gym.stepped_env import SteppedEnvError
 from bot.training.metrics import (
-    EpisodeMetrics,
     MetricsLogger,
     MetricsWriter,
-    TrainingStepMetrics,
 )
 from bot.training.orchestrator import (
     EnvSpec,
@@ -53,6 +51,7 @@ from bot.training.registry import (
     ModelRegistry,
     ModelSpaceMismatchError,
 )
+from tests.unit.capturing_metrics_logger import CapturingMetricsLogger
 from tests.unit.fake_game_env import EPISODE_LENGTH, FakeGameEnv
 from tests.unit.fixed_spaces_env import OLD_SPACES, FixedSpacesEnv
 from tests.unit.scripted_episode_env import ScriptedEpisode, ScriptedEpisodeEnv
@@ -104,35 +103,6 @@ class ClosingVecEnv(VecEnvWrapper):
     def close(self) -> None:
         self.closed = True
         self.venv.close()
-
-
-class CapturingMetricsLogger:
-    """Stands in for MetricsLogger and keeps what it was given."""
-
-    def __init__(self) -> None:
-        self.training_steps: list[TrainingStepMetrics] = []
-        self.episodes: list[EpisodeMetrics] = []
-        self.scalars: list[tuple[str, float, int]] = []
-
-    @property
-    def episode_count(self) -> int:
-        return len(self.episodes)
-
-    def log_training_step(self, step_data: TrainingStepMetrics) -> None:
-        self.training_steps.append(step_data)
-
-    def log_episode(self, episode_data: EpisodeMetrics) -> None:
-        self.episodes.append(episode_data)
-
-    def log_scalar(self, tag: str, value: float, step: int) -> None:
-        self.scalars.append((tag, value, step))
-
-    def log_scalars(self, main_tag: str, values: dict[str, float], step: int) -> None:
-        for tag, value in values.items():
-            self.scalars.append((f"{main_tag}/{tag}", value, step))
-
-    def close(self) -> None:
-        pass
 
 
 def fake_env_factory(fail_after: int | None = None):

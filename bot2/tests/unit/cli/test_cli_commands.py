@@ -1182,6 +1182,12 @@ class TestTrainResumeRun:
         assert f"train resume --run-id {run.run_id}" in output
         assert "No snapshot was taken in this session" in output
         assert run.last_checkpoint == str(tmp_path / "ck" / "checkpoint_64.zip")
+        # It has registered nothing, so no generation is shown as its own.
+        assert run.generation is None
+        status = runner.invoke(app, ["train", "status", "--run-id", run.run_id])
+        assert "Generation: -" in strip_ansi(status.output)
+        listed = runner.invoke(app, ["train", "list"])
+        assert listed.exit_code == 0
 
         resumed = runner.invoke(app, ["train", "resume", "--run-id", run.run_id])
 
@@ -1241,12 +1247,14 @@ class TestTrainResumeRun:
         assert saved.timesteps == 768
         assert saved.generation == 2
 
-    def test_registry_option_with_a_checkpoint(
+    def test_run_directories_with_a_checkpoint(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """It sets the pool a self-play run resumes with, and is recorded."""
+        """The options set where a resumed run keeps its models and checkpoints,
+        and are recorded."""
         resumed = self._stub_resume(monkeypatch)
         registry = str(tmp_path / "self_play_registry")
+        checkpoints = str(tmp_path / "self_play_checkpoints")
         result = runner.invoke(
             app,
             [
@@ -1258,17 +1266,26 @@ class TestTrainResumeRun:
                 "self_play",
                 "--registry",
                 registry,
+                "--checkpoint-dir",
+                checkpoints,
             ],
         )
         assert result.exit_code == 0, result.output
-        assert [c.registry_path for c in resumed] == [registry]
+        assert [(c.registry_path, c.checkpoint_dir) for c in resumed] == [
+            (registry, checkpoints)
+        ]
+        [run] = self._runs(tmp_path)
+        assert (run.registry_path, run.checkpoint_dir) == (registry, checkpoints)
+        assert run.config_snapshot["registry_path"] == registry
+        assert run.config_snapshot["checkpoint_dir"] == checkpoints
         assert "self_play_registry" in "".join(strip_ansi(result.output).split())
-        result = runner.invoke(
-            app, ["train", "resume", "--run-id", "abc", "--registry", registry]
-        )
-        assert result.exit_code == 1
-        output = " ".join(strip_ansi(result.output).split())
-        assert "--registry applies only with --checkpoint" in output
+        for option in (["--registry", registry], ["--checkpoint-dir", checkpoints]):
+            result = runner.invoke(
+                app, ["train", "resume", "--run-id", run.run_id, *option]
+            )
+            assert result.exit_code == 1
+            output = " ".join(strip_ansi(result.output).split())
+            assert "--checkpoint-dir apply only with --checkpoint" in output
 
     def test_init_model_id_reaches_the_run(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

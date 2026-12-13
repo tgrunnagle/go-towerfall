@@ -11,6 +11,7 @@ models and the rule-based bot (`OpponentPool`).
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 
 from bot.gym.model_opponent import ModelOpponent
 from bot.gym.opponents import Opponent, VariedRuleBasedOpponent
@@ -32,7 +33,7 @@ class SelfPlayTrainer(TrainingOrchestrator):
     The run's results are its snapshots: nothing more is registered when it
     ends. A checkpoint is saved then, so the steps since the last snapshot
     are kept and the run can be resumed. `train` returns the last snapshot
-    taken in this process, or None if none was due.
+    taken in this process, or None if it took none.
 
     Attributes:
         pool: The opponents training episodes are drawn from
@@ -48,7 +49,8 @@ class SelfPlayTrainer(TrainingOrchestrator):
         self._last_snapshot: ModelMetadata | None = None
         # Multiples of snapshot_interval whose snapshot has been taken.
         self._multiples_done = 0
-        self._resumed = False
+        # Set once the learner holds the weights it starts from.
+        self._learner_ready = False
 
     @property
     def finished(self) -> bool:
@@ -75,8 +77,9 @@ class SelfPlayTrainer(TrainingOrchestrator):
             ModelNotFoundError: If `init_model_id` is not in the registry
             ValueError: If that model's network differs from the configured one
         """
-        if self.config.init_model_id is not None and not self._resumed:
+        if self.config.init_model_id is not None and not self._learner_ready:
             self._init_learner(self.config.init_model_id)
+        self._learner_ready = True
         return await super().train()
 
     def _init_learner(self, model_id: str) -> None:
@@ -129,18 +132,25 @@ class SelfPlayTrainer(TrainingOrchestrator):
         tells whether the latest snapshot due by the checkpoint's step was
         taken; if not (its evaluation failed, or the run stopped within a
         rollout), it is taken at the first update boundary.
+
+        If the starting model is no longer in the registry, `init_model_id` is
+        cleared from `config`: a new snapshot can get that model's ID, and
+        would be taken for it when the run resumes again.
         """
         replaced = super().load_checkpoint(checkpoint_path)
-        self._resumed = True
+        self._learner_ready = True
         if self.registry is None:
             raise RuntimeError("Must call setup() before load_checkpoint()")
+        models = self.registry.list_models()
+        if self.config.init_model_id not in [m.model_id for m in models]:
+            self.config = replace(self.config, init_model_id=None)
         step = self.total_timesteps
         reached = self._multiples_reached
         taken = any(
             reached * self.config.snapshot_interval
             <= m.training_metrics.total_timesteps
             <= step
-            for m in self.registry.list_models()
+            for m in models
             # The starting model's step count is from another run.
             if m.model_id != self.config.init_model_id
         )
