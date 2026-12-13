@@ -81,6 +81,17 @@ test('aim follows the player when the pointer is still', () => {
     assertClose(shownAim(manager), Math.PI / 2);
 });
 
+test('aim starts from where a moving player is drawn', () => {
+    const manager = managerWithPlayer();
+    manager.handleGameStateUpdate(playerUpdate({ dy: 400 }));
+    manager.handleMouseMove(200, 100);
+
+    // 250 ms after the update the player is drawn 100 px below its last position
+    const { lastUpdateFromServer } = manager.gameObjects[PLAYER_ID].clientState;
+    manager.updateAim(lastUpdateFromServer + 250);
+    assertClose(shownAim(manager), -Math.PI / 4);
+});
+
 test('aim starts at a pointer that moved before the player appeared', () => {
     const manager = new GameStateManager();
     manager.setCurrentPlayerObjectId(PLAYER_ID);
@@ -148,7 +159,8 @@ test('no send when the server aim matches', () => {
 });
 
 // Imports the game client with fakes for the browser globals it uses, and
-// returns it with a socket that records what it is sent
+// returns it with a socket that records what it is sent. The module exports one
+// shared game, so the state a test leaves in it is reset here.
 const loadGame = async () => {
     globalThis.window = {};
     globalThis.requestAnimationFrame = () => 0;
@@ -164,6 +176,9 @@ const loadGame = async () => {
     game.gameStateManager.render = () => {};
     game.updateCanvasScale = () => {};
     game.isRunning = true;
+    game.lastAimSentMs = null;
+    game.socket.sent = [];
+    game.socket.readyState = WebSocket.OPEN;
     return game;
 };
 
@@ -178,6 +193,8 @@ test('no send without a live player, a pointer and an open socket', async (t) =>
         return game.socket.sent;
     };
 
+    // A rejoining player's aim on the server is not the client's default
+    manager.handleGameStateUpdate(playerUpdate({ dir: 1 }));
     assert.deepEqual(sentInAFrame(), [], 'pointer has not moved');
 
     manager.handleMouseMove(200, 100);
@@ -205,8 +222,6 @@ test('no send without a live player, a pointer and an open socket', async (t) =>
 
 test('the game client waits 50 ms between sends', async () => {
     const game = await loadGame();
-    game.lastAimSentMs = null;
-    game.socket.sent = [];
     game.gameStateManager.handleMouseMove(200, 100);
 
     // The server has not answered yet, so its aim stays different
