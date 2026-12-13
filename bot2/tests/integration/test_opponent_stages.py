@@ -2,7 +2,8 @@
 
 The server must run with TRAINING_STEP_API_ENABLED=true (`task compose`
 sets it). An idle or a random agent plays one-life episodes in stepped rooms
-against each stage, so an agent's loss is the opponent's win. AC numbers refer to issue #168.
+against each stage, so an agent's loss is the opponent's win. AC numbers refer to
+issue #168 unless they name another.
 """
 
 from collections import Counter
@@ -20,6 +21,7 @@ NUM_ENVS = 10
 EPISODES_PER_ENV = 10
 EPISODES = NUM_ENVS * EPISODES_PER_ENV
 MAX_EPISODE_STEPS = 750
+SEED = 125
 
 Agent = Literal["idle", "random"]
 
@@ -30,10 +32,16 @@ def agent_actions(agent: Agent, env: SteppedVecEnv) -> np.ndarray:
     return np.stack([env.action_space.sample() for _ in range(env.num_envs)])
 
 
-def agent_outcomes(
+def count_outcomes(episodes: list[list[tuple[str, int]]]) -> Counter[str]:
+    outcomes = Counter(outcome for env in episodes for outcome, _ in env)
+    assert outcomes.total() == EPISODES
+    return outcomes
+
+
+def agent_episodes(
     server_url: str, stage: OpponentStage, agent: Agent, map_type: str = "default"
-) -> Counter[str]:
-    """Outcomes of each env's first EPISODES_PER_ENV one-life episodes.
+) -> list[list[tuple[str, int]]]:
+    """Outcome and length of each env's first EPISODES_PER_ENV one-life episodes.
 
     Every env counts the same number: kills end episodes early, so counting
     the first episodes to finish anywhere would leave out draws.
@@ -41,28 +49,33 @@ def agent_outcomes(
     env = SteppedVecEnv(
         num_envs=NUM_ENVS,
         http_url=server_url,
-        seed=125,
+        seed=SEED,
         map_type=map_type,
-        opponent=make_opponent(stage),
+        opponent=make_opponent(stage, SEED),
         termination_config=TerminationConfig.one_life(MAX_EPISODE_STEPS),
         room_name_prefix="OpponentStages",
     )
-    env.action_space.seed(125)
-    outcomes: Counter[str] = Counter()
-    counted = [0] * NUM_ENVS
+    env.action_space.seed(SEED)
+    episodes: list[list[tuple[str, int]]] = [[] for _ in range(NUM_ENVS)]
     try:
         env.reset()
-        while min(counted) < EPISODES_PER_ENV:
+        while min(map(len, episodes)) < EPISODES_PER_ENV:
             _, _, dones, infos = env.step(agent_actions(agent, env))
-            for i, (done, info) in enumerate(zip(dones, infos, strict=True)):
-                if done and counted[i] < EPISODES_PER_ENV:
-                    counted[i] += 1
-                    outcomes[info["episode"]["outcome"]] += 1
+            for counted, done, info in zip(episodes, dones, infos, strict=True):
+                if done and len(counted) < EPISODES_PER_ENV:
+                    counted.append((info["episode"]["outcome"], info["episode"]["l"]))
     finally:
         env.close()
-    assert outcomes.total() == EPISODES
-    print(f"{stage} on {map_type} against {agent}: {dict(outcomes)}")
-    return outcomes
+    outcomes = dict(count_outcomes(episodes))
+    print(f"{stage} on {map_type} against {agent}: {outcomes}")
+    return episodes
+
+
+def agent_outcomes(
+    server_url: str, stage: OpponentStage, agent: Agent, map_type: str = "default"
+) -> Counter[str]:
+    """Outcomes of the episodes `agent_episodes` plays."""
+    return count_outcomes(agent_episodes(server_url, stage, agent, map_type))
 
 
 class TestOpponentStages:
@@ -91,6 +104,14 @@ class TestOpponentStages:
         """
         outcomes = agent_outcomes(server_url, "rule_based", "idle", map_type)
         assert outcomes["loss"] >= 30, outcomes
+
+    @requires_server
+    def test_varied_beats_idle_agent_and_repeats(self, server_url: str) -> None:
+        """AC1.4 of #169: it mostly wins, and the seed decides every episode."""
+        episodes = agent_episodes(server_url, "rule_based_varied", "idle")
+        outcomes = count_outcomes(episodes)
+        assert outcomes["loss"] >= 80, outcomes
+        assert agent_episodes(server_url, "rule_based_varied", "idle") == episodes
 
     @requires_server
     def test_stationary_never_beats_random_agent(self, server_url: str) -> None:
