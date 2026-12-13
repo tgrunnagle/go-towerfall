@@ -50,7 +50,7 @@ class TestWebSocketBotClientInit:
             player_name="TestBot",
             timeout=60.0,
         )
-        client = WebSocketBotClient(runner=runner, config=config)  # type: ignore[arg-type]
+        client = WebSocketBotClient(runner=runner, config=config)  # ty: ignore[invalid-argument-type]
 
         assert client.runner is runner
         assert client.config is config
@@ -62,7 +62,7 @@ class TestWebSocketBotClientInit:
     def test_init_with_default_config(self) -> None:
         """Initialize without config uses defaults."""
         runner = MockBotRunner()
-        client = WebSocketBotClient(runner=runner)  # type: ignore[arg-type]
+        client = WebSocketBotClient(runner=runner)  # ty: ignore[invalid-argument-type]
 
         assert client.runner is runner
         assert client.config.http_url == "http://localhost:4000"
@@ -73,7 +73,7 @@ class TestWebSocketBotClientInit:
     def test_init_state(self) -> None:
         """Initialize with correct internal state."""
         runner = MockBotRunner()
-        client = WebSocketBotClient(runner=runner)  # type: ignore[arg-type]
+        client = WebSocketBotClient(runner=runner)  # ty: ignore[invalid-argument-type]
 
         assert client._client is None
         assert client._running is False
@@ -96,7 +96,7 @@ class TestWebSocketBotClientStart:
             http_url="http://example.com",
             ws_url="ws://example.com/ws",
         )
-        bot_client = WebSocketBotClient(runner=runner, config=config)  # type: ignore[arg-type]
+        bot_client = WebSocketBotClient(runner=runner, config=config)  # ty: ignore[invalid-argument-type]
 
         await bot_client.start(room_code="ROOM123", room_password="secret")
 
@@ -117,7 +117,7 @@ class TestWebSocketBotClientStart:
         mock_game_client_class.return_value = mock_client
 
         runner = MockBotRunner()
-        bot_client = WebSocketBotClient(runner=runner)  # type: ignore[arg-type]
+        bot_client = WebSocketBotClient(runner=runner)  # ty: ignore[invalid-argument-type]
 
         await bot_client.start(room_code="ROOM123", room_password="secret")
 
@@ -140,7 +140,7 @@ class TestWebSocketBotClientStart:
         mock_game_client_class.return_value = mock_client
 
         runner = MockBotRunner()
-        bot_client = WebSocketBotClient(runner=runner)  # type: ignore[arg-type]
+        bot_client = WebSocketBotClient(runner=runner)  # ty: ignore[invalid-argument-type]
 
         await bot_client.start(room_code="ROOM123")
 
@@ -157,7 +157,7 @@ class TestWebSocketBotClientStart:
         mock_game_client_class.return_value = mock_client
 
         runner = MockBotRunner()
-        bot_client = WebSocketBotClient(runner=runner)  # type: ignore[arg-type]
+        bot_client = WebSocketBotClient(runner=runner)  # ty: ignore[invalid-argument-type]
 
         assert bot_client._running is False
         await bot_client.start(room_code="ROOM123")
@@ -173,7 +173,7 @@ class TestWebSocketBotClientStart:
         mock_game_client_class.return_value = mock_client
 
         runner = MockBotRunner()
-        bot_client = WebSocketBotClient(runner=runner)  # type: ignore[arg-type]
+        bot_client = WebSocketBotClient(runner=runner)  # ty: ignore[invalid-argument-type]
 
         assert runner.client is None
         await bot_client.start(room_code="ROOM123")
@@ -189,7 +189,7 @@ class TestWebSocketBotClientStart:
         mock_game_client_class.return_value = mock_client
 
         runner = MockBotRunner()
-        bot_client = WebSocketBotClient(runner=runner)  # type: ignore[arg-type]
+        bot_client = WebSocketBotClient(runner=runner)  # ty: ignore[invalid-argument-type]
 
         await bot_client.start(room_code="ROOM123")
 
@@ -209,7 +209,7 @@ class TestWebSocketBotClientStop:
         mock_game_client_class.return_value = mock_client
 
         runner = MockBotRunner()
-        bot_client = WebSocketBotClient(runner=runner)  # type: ignore[arg-type]
+        bot_client = WebSocketBotClient(runner=runner)  # ty: ignore[invalid-argument-type]
 
         await bot_client.start(room_code="ROOM123")
         await bot_client.stop()
@@ -226,7 +226,7 @@ class TestWebSocketBotClientStop:
         mock_game_client_class.return_value = mock_client
 
         runner = MockBotRunner()
-        bot_client = WebSocketBotClient(runner=runner)  # type: ignore[arg-type]
+        bot_client = WebSocketBotClient(runner=runner)  # ty: ignore[invalid-argument-type]
 
         await bot_client.start(room_code="ROOM123")
         assert bot_client._running is True
@@ -238,7 +238,7 @@ class TestWebSocketBotClientStop:
     async def test_stop_safe_without_start(self) -> None:
         """stop() is safe to call without start()."""
         runner = MockBotRunner()
-        bot_client = WebSocketBotClient(runner=runner)  # type: ignore[arg-type]
+        bot_client = WebSocketBotClient(runner=runner)  # ty: ignore[invalid-argument-type]
 
         # Should not raise
         await bot_client.stop()
@@ -253,7 +253,7 @@ class TestWebSocketBotClientStop:
         mock_game_client_class.return_value = mock_client
 
         runner = MockBotRunner()
-        bot_client = WebSocketBotClient(runner=runner)  # type: ignore[arg-type]
+        bot_client = WebSocketBotClient(runner=runner)  # ty: ignore[invalid-argument-type]
 
         await bot_client.start(room_code="ROOM123")
         await bot_client.stop()
@@ -269,7 +269,7 @@ class TestWebSocketBotClientReset:
     def test_reset_delegates_to_runner(self) -> None:
         """reset() calls runner.reset()."""
         runner = MockBotRunner()
-        bot_client = WebSocketBotClient(runner=runner)  # type: ignore[arg-type]
+        bot_client = WebSocketBotClient(runner=runner)  # ty: ignore[invalid-argument-type]
 
         bot_client.reset()
 
@@ -278,7 +278,7 @@ class TestWebSocketBotClientReset:
     def test_reset_safe_before_start(self) -> None:
         """reset() is safe to call before start()."""
         runner = MockBotRunner()
-        bot_client = WebSocketBotClient(runner=runner)  # type: ignore[arg-type]
+        bot_client = WebSocketBotClient(runner=runner)  # ty: ignore[invalid-argument-type]
 
         # Should not raise
         bot_client.reset()
@@ -299,7 +299,7 @@ class TestWebSocketBotClientMessageHandling:
         mock_game_client_class.return_value = mock_client
 
         runner = MockBotRunner()
-        bot_client = WebSocketBotClient(runner=runner)  # type: ignore[arg-type]
+        bot_client = WebSocketBotClient(runner=runner)  # ty: ignore[invalid-argument-type]
 
         await bot_client.start(room_code="ROOM123")
 
@@ -324,7 +324,7 @@ class TestWebSocketBotClientMessageHandling:
         mock_game_client_class.return_value = mock_client
 
         runner = MockBotRunner()
-        bot_client = WebSocketBotClient(runner=runner)  # type: ignore[arg-type]
+        bot_client = WebSocketBotClient(runner=runner)  # ty: ignore[invalid-argument-type]
 
         await bot_client.start(room_code="ROOM123")
 
@@ -349,7 +349,7 @@ class TestWebSocketBotClientMessageHandling:
         mock_game_client_class.return_value = mock_client
 
         runner = MockBotRunner()
-        bot_client = WebSocketBotClient(runner=runner)  # type: ignore[arg-type]
+        bot_client = WebSocketBotClient(runner=runner)  # ty: ignore[invalid-argument-type]
 
         await bot_client.start(room_code="ROOM123")
 
@@ -379,7 +379,7 @@ class TestWebSocketBotClientMessageHandling:
         # Make runner raise an error
         runner.on_game_state.side_effect = ValueError("Test error")
 
-        bot_client = WebSocketBotClient(runner=runner)  # type: ignore[arg-type]
+        bot_client = WebSocketBotClient(runner=runner)  # ty: ignore[invalid-argument-type]
 
         await bot_client.start(room_code="ROOM123")
 
@@ -403,7 +403,7 @@ class TestWebSocketBotClientMessageHandling:
         mock_game_client_class.return_value = mock_client
 
         runner = MockBotRunner()
-        bot_client = WebSocketBotClient(runner=runner)  # type: ignore[arg-type]
+        bot_client = WebSocketBotClient(runner=runner)  # ty: ignore[invalid-argument-type]
 
         await bot_client.start(room_code="ROOM123")
 
@@ -431,7 +431,7 @@ class TestWebSocketBotClientMessageHandling:
         mock_game_client_class.return_value = mock_client
 
         runner = MockBotRunner()
-        bot_client = WebSocketBotClient(runner=runner)  # type: ignore[arg-type]
+        bot_client = WebSocketBotClient(runner=runner)  # ty: ignore[invalid-argument-type]
 
         await bot_client.start(room_code="ROOM123")
 
@@ -460,7 +460,7 @@ class TestWebSocketBotClientProperties:
         mock_game_client_class.return_value = mock_client
 
         runner = MockBotRunner()
-        bot_client = WebSocketBotClient(runner=runner)  # type: ignore[arg-type]
+        bot_client = WebSocketBotClient(runner=runner)  # ty: ignore[invalid-argument-type]
 
         await bot_client.start(room_code="ROOM123")
 
@@ -469,7 +469,7 @@ class TestWebSocketBotClientProperties:
     def test_player_id_property_none_before_start(self) -> None:
         """player_id property returns None before start()."""
         runner = MockBotRunner()
-        bot_client = WebSocketBotClient(runner=runner)  # type: ignore[arg-type]
+        bot_client = WebSocketBotClient(runner=runner)  # ty: ignore[invalid-argument-type]
 
         assert bot_client.player_id is None
 
@@ -483,7 +483,7 @@ class TestWebSocketBotClientProperties:
         mock_game_client_class.return_value = mock_client
 
         runner = MockBotRunner()
-        bot_client = WebSocketBotClient(runner=runner)  # type: ignore[arg-type]
+        bot_client = WebSocketBotClient(runner=runner)  # ty: ignore[invalid-argument-type]
 
         await bot_client.start(room_code="ROOM123")
 
@@ -492,7 +492,7 @@ class TestWebSocketBotClientProperties:
     def test_is_connected_false_before_start(self) -> None:
         """is_connected is False before start()."""
         runner = MockBotRunner()
-        bot_client = WebSocketBotClient(runner=runner)  # type: ignore[arg-type]
+        bot_client = WebSocketBotClient(runner=runner)  # ty: ignore[invalid-argument-type]
 
         assert bot_client.is_connected is False
 
@@ -506,7 +506,7 @@ class TestWebSocketBotClientProperties:
         mock_game_client_class.return_value = mock_client
 
         runner = MockBotRunner()
-        bot_client = WebSocketBotClient(runner=runner)  # type: ignore[arg-type]
+        bot_client = WebSocketBotClient(runner=runner)  # ty: ignore[invalid-argument-type]
 
         await bot_client.start(room_code="ROOM123")
         await bot_client.stop()
