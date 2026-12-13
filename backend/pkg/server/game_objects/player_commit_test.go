@@ -306,40 +306,61 @@ func TestPlayerCommit_Respawn_ClearsMovement(t *testing.T) {
 			player.Reset(testSpawnX, testSpawnY)
 		}},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			clock := simclock.NewManualClock()
-			player := newTestPlayer(t, clock, tt.respawnTimeSec, testSpawnX, testSpawnY)
-			killer := newTestPlayer(t, clock, tt.respawnTimeSec, 700, 700)
-			objects := []GameObject{player}
+	// What the player does before that
+	befores := map[string]func(t *testing.T, player *PlayerGameObject, clock *simclock.ManualClock){
+		"committed and dashing": func(t *testing.T, player *PlayerGameObject, _ *simclock.ManualClock) {
 			for _, key := range []string{"D", "W", "SPACE"} {
-				pressKey(player, key, objects)
+				pressKey(player, key, []GameObject{player})
 			}
 			if jumpCount(t, player) != constants.PlayerMaxJumps || !isDashing(t, player) {
-				t.Fatal("player is not committed and dashing before its death")
+				t.Fatal("player is not committed and dashing")
 			}
+		},
+		"resting on the ground": func(t *testing.T, player *PlayerGameObject, clock *simclock.ManualClock) {
+			player.SetState(constants.StateX, 400.0)
+			player.SetState(constants.StateY, 480.0)
+			tickFor(player, clock, []GameObject{player, NewBlockGameObject("floor", rectPoints(0, 500, 800, 520))}, 20*time.Millisecond)
+			if !player.onGround {
+				t.Fatal("player is not on the ground")
+			}
+		},
+	}
+	for _, tt := range tests {
+		for before, prepare := range befores {
+			t.Run(tt.name+"/"+before, func(t *testing.T) {
+				t.Parallel()
+				clock := simclock.NewManualClock()
+				player := newTestPlayer(t, clock, tt.respawnTimeSec, testSpawnX, testSpawnY)
+				killer := newTestPlayer(t, clock, tt.respawnTimeSec, 700, 700)
+				objects := []GameObject{player}
+				prepare(t, player, clock)
 
-			tt.revive(t, player, killer, clock)
-			assertRespawned(t, player)
-			state := player.GetState()
-			if state[constants.StateDx] != 0.0 || state[constants.StateDy] != 0.0 {
-				t.Errorf("velocity = (%v, %v), want none", state[constants.StateDx], state[constants.StateDy])
-			}
-			if count := jumpCount(t, player); count != 0 {
-				t.Errorf("jump count = %d, want 0", count)
-			}
-			if state[constants.StateDashing] != false {
-				t.Error("dashing after the respawn")
-			}
-			if player.held != (heldKeys{}) {
-				t.Errorf("held keys = %+v, want none", player.held)
-			}
-			pressKey(player, "SPACE", objects)
-			if !isDashing(t, player) {
-				t.Error("a dash cooldown outlived the respawn")
-			}
-		})
+				tt.revive(t, player, killer, clock)
+				assertRespawned(t, player)
+				state := player.GetState()
+				if state[constants.StateDx] != 0.0 || state[constants.StateDy] != 0.0 {
+					t.Errorf("velocity = (%v, %v), want none", state[constants.StateDx], state[constants.StateDy])
+				}
+				if count := jumpCount(t, player); count != 0 {
+					t.Errorf("jump count = %d, want 0", count)
+				}
+				if state[constants.StateDashing] != false {
+					t.Error("dashing after the respawn")
+				}
+				if player.held != (heldKeys{}) {
+					t.Errorf("held keys = %+v, want none", player.held)
+				}
+				// Nothing holds it up in the air: a dash or ground left over would
+				const fallSec = 0.02
+				clock.Advance(20 * time.Millisecond)
+				assertNear(t, "dy 20 ms later", stateFloat(t, player.GetState(), constants.StateDy),
+					constants.PlayerGravityMetersPerSec2*constants.PxPerMeter*fallSec)
+				pressKey(player, "SPACE", objects)
+				if !isDashing(t, player) {
+					t.Error("a dash cooldown outlived the respawn")
+				}
+			})
+		}
 	}
 }
 

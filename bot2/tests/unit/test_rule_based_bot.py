@@ -383,6 +383,15 @@ class TestRuleBasedBotHorizontalMovement:
         assert sent(speed, {"x": 300.0}) == [("d", False)]
         assert sent(0.0, {"x": 300.0}) == []
 
+    def test_turning_back_presses_before_the_velocity_catches_up(self) -> None:
+        """The observed velocity still comes from a key released since."""
+        bot = RuleBasedBot("bot")
+        still_left = {"x": 300.0, "dx": -300.0}
+        state = bot_state(bot=still_left, enemy={"x": 600.0})
+        assert keys(bot, state) == [("d", True)]
+        state = bot_state(bot=still_left, enemy={"x": 40.0})
+        assert keys(bot, state) == [("d", False), ("a", True)]
+
     @pytest.mark.parametrize("dx", [300.0, 0.0, -300.0])
     @pytest.mark.parametrize(
         "locked",

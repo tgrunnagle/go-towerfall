@@ -257,10 +257,11 @@ class RuleBasedBot(BaseBot):
         events: list[BotAction] = []
         # Whether this decision lets go of the old key. The observed velocity still
         # comes from that key, so it says nothing about the new one.
-        turned = self._held_move_key is not None and self._held_move_key != direction
-        if self._held_move_key is not None and turned:
+        released = False
+        if self._held_move_key is not None and self._held_move_key != direction:
             events.append((self._held_move_key, False))
             self._held_move_key = None
+            released = True
 
         if not self._can_steer(own):
             if direction is not None and self._held_move_key is None:
@@ -272,10 +273,10 @@ class RuleBasedBot(BaseBot):
         if own.dx != 0:
             moving = "a" if own.dx < 0 else "d"
         if direction is None:
-            if moving is not None and not turned:
+            if moving is not None and not released:
                 # Still walking: the server holds a key this bot does not know of
                 events.append((moving, False))
-        elif moving != direction or turned:
+        elif moving != direction or released:
             events.append((direction, True))
             self._held_move_key = direction
         return events
