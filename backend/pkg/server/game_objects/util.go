@@ -8,7 +8,8 @@ import (
 )
 
 // GetExtrapolatedPosition returns the position and velocity of p at now, a reading of
-// the room's sim clock, extrapolated from p's last location update.
+// the room's sim clock, extrapolated from p's last location update. It is for arrows and
+// bullets: a player moves under its own gravity and dashes, see PlayerGameObject.moveTo.
 func GetExtrapolatedPosition(p GameObject, now time.Time) (float64, float64, float64, float64, error) {
 	lastUpdateTime, exists := p.GetStateValue(constants.StateLastLocUpdateTime)
 	if !exists {
@@ -29,26 +30,12 @@ func GetExtrapolatedPosition(p GameObject, now time.Time) (float64, float64, flo
 	nextDy := dy.(float64)
 	if exists {
 		// Apply gravity
-		gravity := constants.AccelerationDueToGravityMetersPerSec2
-		if p.GetObjectType() == constants.ObjectTypePlayer {
-			gravity = constants.PlayerGravityMetersPerSec2
-		}
-		nextDy += deltaTime * gravity * constants.PxPerMeter
+		nextDy += deltaTime * constants.AccelerationDueToGravityMetersPerSec2 * constants.PxPerMeter
 	}
 
 	// Cap velocity
-	// TODO cap velocity vector magnitude, rather than each direction
-	if nextDy > 0 {
-		nextDy = math.Min(nextDy, constants.MaxVelocityMetersPerSec*constants.PxPerMeter)
-	} else if nextDy < 0 {
-		nextDy = math.Max(nextDy, -constants.MaxVelocityMetersPerSec*constants.PxPerMeter)
-	}
-	nextDx := dx.(float64)
-	if nextDx > 0 {
-		nextDx = math.Min(nextDx, constants.MaxVelocityMetersPerSec*constants.PxPerMeter)
-	} else if nextDx < 0 {
-		nextDx = math.Max(nextDx, -constants.MaxVelocityMetersPerSec*constants.PxPerMeter)
-	}
+	nextDy = capVelocity(nextDy)
+	nextDx := capVelocity(dx.(float64))
 
 	x, exists := p.GetStateValue(constants.StateX)
 	if !exists {
@@ -62,4 +49,11 @@ func GetExtrapolatedPosition(p GameObject, now time.Time) (float64, float64, flo
 	nextX := x.(float64) + float64(dx.(float64))*deltaTime
 	nextY := y.(float64) + float64(dy.(float64))*deltaTime
 	return nextX, nextY, nextDx, nextDy, nil
+}
+
+// capVelocity limits a velocity on one axis to the maximum.
+// TODO cap velocity vector magnitude, rather than each direction
+func capVelocity(velocity float64) float64 {
+	const limit = constants.MaxVelocityMetersPerSec * constants.PxPerMeter
+	return math.Max(-limit, math.Min(velocity, limit))
 }

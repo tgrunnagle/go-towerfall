@@ -61,7 +61,7 @@ type RejoinGameResponse struct {
 }
 
 type KeyStatusRequest struct {
-	Key    string `json:"key"`    // Key that changed (W, A, S, D)
+	Key    string `json:"key"`    // Key that changed (W, A, S, D, SPACE)
 	IsDown bool   `json:"isDown"` // True when pressed, false when released
 }
 
@@ -119,7 +119,7 @@ type ErrorMessage struct {
 // BotAction represents a single bot action (key, click, or direction)
 type BotAction struct {
 	Type      string  `json:"type"`                // "key", "click", or "direction"
-	Key       string  `json:"key,omitempty"`       // For key actions: W/A/S/D
+	Key       string  `json:"key,omitempty"`       // For key actions: W/A/S/D/SPACE
 	IsDown    bool    `json:"isDown,omitempty"`    // For key/click actions
 	X         float64 `json:"x,omitempty"`         // For click actions
 	Y         float64 `json:"y,omitempty"`         // For click actions

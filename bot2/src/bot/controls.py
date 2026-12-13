@@ -5,10 +5,12 @@ A policy chooses **controls**: what a player is holding this step. The
 player's observed state into the key, click and direction events that make
 the game match what is wanted.
 
-The server keeps no held-key state: horizontal velocity is set on the
-key-down edge and zeroed by a wall, a death or a respawn, and input for a
-dead player, a click outside the room, a shot with no arrows or a press during
-a shot cooldown is dropped.
+The server tracks which move keys a player holds: each key-down sets the
+horizontal velocity again, and the held key takes over when a dash or a
+commitment (both air moves used) ends, during which keys steer nothing. A wall
+still zeroes the velocity until the next key-down. A death, a respawn or a lost
+connection releases every key. Input for a dead player, a click outside the
+room, a shot with no arrows or a press during a shot cooldown is dropped.
 So the mapping reconciles against the observed player instead of trusting
 what it last sent:
 
@@ -276,7 +278,7 @@ def map_controls(
     events: list[BotAction] = []
 
     # Move: release the old direction on release or flip, and press the held
-    # direction every step, since a wall, death or respawn zeroes velocity.
+    # direction every step, since a wall zeroes velocity until the next press.
     if previous.move != Move.NONE and previous.move != wanted.move:
         events.append((_MOVE_KEYS[previous.move], False))
     if wanted.move != Move.NONE:

@@ -18,8 +18,9 @@ export class PlayerGameObject extends GameObjectWithPosition {
         this.getPlayerColor = this.getPlayerColor.bind(this);
         this.render = this.render.bind(this);
         this.dead = false;
-        // The shot indicator in progress: null, { phase: 'charging', startMs }
-        // or { phase: 'broken', startMs }, timed with performance.now(). The
+        // The shot indicator in progress: null, { phase: 'broken', startMs } or
+        // { phase: 'charging', startMs, isFullChargeTaken } (see
+        // takeFullCharge()), timed with performance.now(). The
         // first state seen only sets a baseline, so a player seen mid-charge or
         // mid-cooldown shows nothing until its next transition.
         this.shotIndicator = null;
@@ -49,7 +50,7 @@ export class PlayerGameObject extends GameObjectWithPosition {
         if (next.dead) {
             this.shotIndicator = null;
         } else if (!wasShooting && isShooting) {
-            this.shotIndicator = { phase: 'charging', startMs: performance.now() };
+            this.shotIndicator = { phase: 'charging', startMs: performance.now(), isFullChargeTaken: false };
         } else if (wasShooting && !isShooting) {
             this.shotIndicator = PlayerGameObject.isShotBreak(prev, next)
                 ? { phase: 'broken', startMs: performance.now() }
@@ -72,6 +73,35 @@ export class PlayerGameObject extends GameObjectWithPosition {
             + Constants.SHOT_OVERCHARGE_BREAK_SEC
             + Constants.SHOT_BREAK_COOLDOWN_SEC) * 1000;
         return next.shcd - prev.shts >= minBreakCooldownEndMs;
+    }
+
+    changeSounds(prev, next) {
+        const sounds = [];
+        if (prev.sht && !next.sht) {
+            if (next.ac < prev.ac) {
+                sounds.push('shot');
+            } else if (!next.dead && PlayerGameObject.isShotBreak(prev, next)) {
+                sounds.push('break');
+            }
+        }
+        // A room reset refills the arrows too, but it also moves shcd
+        if (!prev.dead && !next.dead && next.ac > prev.ac && next.shcd === prev.shcd) {
+            sounds.push('pickup');
+        }
+        return sounds;
+    }
+
+    // Returns true once per charge, on the first call after it reaches full
+    // charge. False if that call comes only after the break, as when the page
+    // was hidden.
+    takeFullCharge(timestamp) {
+        const indicator = this.shotIndicator;
+        if (indicator?.phase !== 'charging' || indicator.isFullChargeTaken) return false;
+
+        const elapsedSec = (timestamp - indicator.startMs) / 1000;
+        if (elapsedSec < Constants.SHOT_FULL_CHARGE_SEC) return false;
+        indicator.isFullChargeTaken = true;
+        return elapsedSec < Constants.SHOT_FULL_CHARGE_SEC + Constants.SHOT_OVERCHARGE_BREAK_SEC;
     }
 
     // Utility functions
