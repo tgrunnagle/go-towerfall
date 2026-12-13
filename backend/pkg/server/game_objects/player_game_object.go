@@ -5,7 +5,6 @@ import (
 	"math"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"go-ws-server/pkg/server/constants"
@@ -19,20 +18,29 @@ type PlayerGameObject struct {
 	*BaseGameObject
 	Name  string
 	Token string
+	// eventMutex makes the player handle one event at a time: the ticks and keys of a
+	// wall-clock room arrive on overlapping goroutines. Handle, GetState and Reset
+	// hold it from start to end, so no event works on a state another one is halfway
+	// through writing. It guards the fields below it. A holder must not call GetState
+	// of this or any other player, and must not take the room's LockObject.
+	eventMutex sync.Mutex
 	// respawnDeadline is the sim time at or after which a dead player respawns,
 	// on the first game tick that sees it. respawnPending says whether it is set.
-	// Wall-clock rooms handle ticks on overlapping goroutines, so both are guarded
-	// by respawnMutex to keep two ticks from both respawning the player.
-	respawnDeadline    time.Time
-	respawnPending     bool
-	respawnMutex       sync.Mutex
+	respawnDeadline time.Time
+	respawnPending  bool
+	// held is the movement keys the player holds down
+	held heldKeys
+	// onGround says that the player's stored location is at rest on a solid, so it
+	// is not falling between ticks.
+	onGround bool
+	// dashing says that the player dashes until dashEnd, or did when its last event ended
+	dashing bool
+	dashEnd time.Time
+
 	getRespawnLocation func() (float64, float64)
 	wrapPosition       func(float64, float64) (float64, float64)
 	respawnTimeSec     float64
 	clock              Clock
-	// onGround says that the player's stored location is at rest on a solid, so it
-	// is not falling between ticks. State reads are concurrent with ticks.
-	onGround atomic.Bool
 }
 
 // NewPlayerGameObject creates a new PlayerGameObject with default respawn time
@@ -75,7 +83,7 @@ func NewPlayerGameObjectWithRespawnTime(
 	player.SetState(constants.StateY, respawnY)      // Starting Y position
 	player.SetState(constants.StateDx, 0.0)          // X velocity
 	player.SetState(constants.StateDy, 0.0)          // Y velocity
-	player.SetState(constants.StateDir, math.Pi*3/2) // Point downward
+	player.SetState(constants.StateDir, math.Pi*3/2) // Point upward
 	player.SetState(constants.StateLastLocUpdateTime, clock.Now())
 	player.SetState(constants.StateRadius, constants.PlayerRadius)         // Player radius
 	player.SetState(constants.StateHealth, constants.PlayerStartingHealth) // Player health
@@ -85,12 +93,16 @@ func NewPlayerGameObjectWithRespawnTime(
 	player.SetState(constants.StateArrowCount, constants.PlayerStartingArrows) // Starting arrows
 	// A cooldown that ends now: no shot cooldown is active
 	player.SetState(constants.StateShotCooldownUntil, float64(clock.Now().UnixMilli()))
+	player.SetState(constants.StateDashCooldownUntil, float64(clock.Now().UnixMilli()))
 
 	return player
 }
 
 // Handle processes events for the player
 func (p *PlayerGameObject) Handle(event *GameEvent, roomObjects []GameObject) *GameObjectHandleEventResult {
+	p.eventMutex.Lock()
+	defer p.eventMutex.Unlock()
+
 	// A dead player respawns on the first game tick at or after its respawn deadline.
 	// This check comes before the dead-player early return below.
 	if event.EventType == EventGameTick && p.respawnIfDue() {
@@ -109,6 +121,8 @@ func (p *PlayerGameObject) Handle(event *GameEvent, roomObjects []GameObject) *G
 	switch event.EventType {
 	case EventPlayerKeyInput:
 		stateChanged, raisedEvents = p.handlePlayerKeyInput(event, roomObjects)
+	case EventPlayerKeysReleased:
+		stateChanged, raisedEvents = p.handlePlayerKeysReleased(event, roomObjects)
 	case EventPlayerClickInput:
 		stateChanged, raisedEvents = p.handlePlayerClickInput(event)
 	case EventPlayerDirection:
@@ -122,22 +136,32 @@ func (p *PlayerGameObject) Handle(event *GameEvent, roomObjects []GameObject) *G
 
 // GetState returns the current state of the game object
 func (p *PlayerGameObject) GetState() map[string]interface{} {
-	result := p.BaseGameObject.GetState() // Extrapolate position without updating state
-	nextX, nextY, nextDx, nextDy, err := GetExtrapolatedPosition(p, p.clock.Now())
-	if err != nil {
-		log.Printf("Failed to extrapolate player position: %v", err)
-		return result
-	}
-	result[constants.StateX] = nextX
-	result[constants.StateY] = nextY
-	result[constants.StateDx] = nextDx
-	result[constants.StateDy] = nextDy
-	if p.onGround.Load() {
+	p.eventMutex.Lock()
+	defer p.eventMutex.Unlock()
+
+	result := p.BaseGameObject.GetState()
+	// Extrapolate without updating state, and without solids: the next tick stops at those
+	motion := p.moveTo(p.clock.Now(), nil)
+	result[constants.StateX] = motion.x
+	result[constants.StateY] = motion.y
+	result[constants.StateDx] = motion.dx
+	result[constants.StateDy] = motion.dy
+	result[constants.StateDashing] = motion.dashing
+	if p.onGround {
 		// The ground holds the player up. Clients keep extrapolating from this state
 		// until the next update, so a trace of gravity would draw it in the floor.
 		result[constants.StateDy] = 0.0
 	}
 	return result
+}
+
+// Location returns the player's stored position, as of its last event, and whether it
+// is alive. Unlike GetState it does not wait for the event the player is handling, so
+// a player that is handling one itself may call it.
+func (p *PlayerGameObject) Location() (x, y float64, alive bool) {
+	p.Mutex.RLock()
+	defer p.Mutex.RUnlock()
+	return p.State[constants.StateX].(float64), p.State[constants.StateY].(float64), !p.State[constants.StateDead].(bool)
 }
 
 // handlePlayerKeyInput processes player key input events
@@ -162,63 +186,67 @@ func (p *PlayerGameObject) handlePlayerKeyInput(event *GameEvent, roomObjects []
 
 	// Move the player up to now before changing its velocity, stopping at walls
 	now := p.clock.Now()
-	motion, err := p.moveTo(now, roomObjects)
-	if err != nil {
-		log.Printf("Failed to move player: %v", err)
-		return false, nil
-	}
+	motion := p.moveTo(now, roomObjects)
 	// The next tick starts from this position and may not see this landing
-	if motion.onGround {
-		p.SetState(constants.StateJumpCount, 0)
-	}
+	p.settle(motion)
 
-	p.wrap(motion)
+	key = strings.ToUpper(key)
+	steeredBefore := p.held.directionX()
+	p.held.set(key, isDown)
 
 	// Update velocity based on key event
-	key = strings.ToUpper(key)
-	if isDown {
-		switch key {
-		case "W": // Jump
-			// Only allow jumping if we haven't exceeded max jumps
-			jumpCount, exists := p.GetStateValue(constants.StateJumpCount)
-			if !exists || jumpCount.(int) < constants.PlayerMaxJumps {
-				motion.dy = -1.0 * constants.PlayerJumpSpeedMetersPerSec * constants.PxPerMeter
-				if exists {
-					p.SetState(constants.StateJumpCount, jumpCount.(int)+1)
-				} else {
-					p.SetState(constants.StateJumpCount, 1)
-				}
+	switch key {
+	case "W": // Jump
+		// Only allow jumping with an air move left. A jump cancels a dash
+		if isDown && !motion.committed() {
+			if motion.dashing {
+				motion.endDash()
 			}
-		case "S": // Dive
-			// Only allow diving if we haven't exceeded max jumps
-			jumpCount, exists := p.GetStateValue(constants.StateJumpCount)
-			if !exists || jumpCount.(int) < constants.PlayerMaxJumps {
-				motion.dy = 1.0 * constants.PlayerJumpSpeedMetersPerSec * constants.PxPerMeter
-				if exists {
-					p.SetState(constants.StateJumpCount, jumpCount.(int)+1)
-				} else {
-					p.SetState(constants.StateJumpCount, 1)
-				}
-			}
-		case "A": // Left
-			motion.dx = -1.0 * constants.PlayerSpeedXMetersPerSec * constants.PxPerMeter
-		case "D": // Right
-			motion.dx = 1.0 * constants.PlayerSpeedXMetersPerSec * constants.PxPerMeter
+			motion.dy = -1.0 * constants.PlayerJumpSpeedMetersPerSec * constants.PxPerMeter
+			motion.jumpCount++
 		}
-	} else {
-		// On key release, stop movement in that direction if we were moving that way
-		switch key {
-		case "A":
-			if motion.dx < 0 {
-				motion.dx = 0
-			}
-		case "D":
-			if motion.dx > 0 {
-				motion.dx = 0
-			}
+	case "S": // Fast-fall
+		// Never slows a faster fall, and costs no air move
+		if isDown && !motion.dashing && !motion.resting() {
+			motion.dy = math.Max(motion.dy, constants.PlayerJumpSpeedMetersPerSec*constants.PxPerMeter)
+		}
+	case "A", "D": // Left and right
+		// A repeated press sets the velocity again: a wall may have stopped the player
+		if motion.steerable() && (isDown || p.held.directionX() != steeredBefore) {
+			motion.dx = p.walkVelocity()
+		}
+	case "SPACE": // Dash
+		if isDown {
+			p.startDash(motion, now)
 		}
 	}
 
+	p.storeMotion(motion, now)
+
+	return true, p.collisionEvents(event.RoomID, motion)
+}
+
+// walkVelocity returns the horizontal velocity the held keys give a player that can steer.
+func (p *PlayerGameObject) walkVelocity() float64 {
+	return p.held.directionX() * constants.PlayerSpeedXMetersPerSec * constants.PxPerMeter
+}
+
+// handlePlayerKeysReleased releases every key the player holds. A player that can steer
+// stops walking.
+func (p *PlayerGameObject) handlePlayerKeysReleased(event *GameEvent, roomObjects []GameObject) (bool, []*GameEvent) {
+	// Check if this event is for this player
+	playerID, ok := event.Data["playerId"].(string)
+	if !ok || playerID != p.GetID() {
+		return false, nil
+	}
+
+	now := p.clock.Now()
+	motion := p.moveTo(now, roomObjects)
+	p.settle(motion)
+	p.held = heldKeys{}
+	if motion.steerable() {
+		motion.dx = p.walkVelocity()
+	}
 	p.storeMotion(motion, now)
 
 	return true, p.collisionEvents(event.RoomID, motion)
@@ -354,11 +382,7 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 	stateChanged := false
 
 	now := p.clock.Now()
-	motion, err := p.moveTo(now, roomObjects)
-	if err != nil {
-		log.Printf("Failed to move player: %v", err)
-		return false, nil
-	}
+	motion := p.moveTo(now, roomObjects)
 	raisedEvents := p.collisionEvents(event.RoomID, motion)
 	playerShape := p.getBoundingShapeFor(motion.x, motion.y)
 
@@ -482,12 +506,11 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 		// Report a resting player too: live bots decide only when a state update
 		// arrives, so a room where everyone stands still must keep sending them.
 		stateChanged = true
-		p.SetState(constants.StateJumpCount, 0)
 	}
 
 	// Update location state
 	if !died {
-		p.wrap(motion)
+		p.settle(motion)
 		p.storeMotion(motion, now)
 	}
 
@@ -539,6 +562,8 @@ func (p *PlayerGameObject) shotCooldownActive() bool {
 
 func (p *PlayerGameObject) handleDeath() {
 	p.SetState(constants.StateDead, true)
+	p.held = heldKeys{}
+	p.dashing = false
 	// A shot held through death is gone: no arrow, no arrow loss, no cooldown
 	p.SetState(constants.StateShooting, false)
 	p.SetState(constants.StateDx, 0.0)
@@ -553,19 +578,14 @@ func (p *PlayerGameObject) handleDeath() {
 	}
 
 	// Record a respawn deadline on the sim clock; a later tick respawns the player
-	p.respawnMutex.Lock()
 	p.respawnDeadline = p.clock.Now().Add(time.Duration(respawnTime * float64(time.Second)))
 	p.respawnPending = true
-	p.respawnMutex.Unlock()
 }
 
 // respawnIfDue respawns the player if a respawn is pending and the sim clock has
-// reached its deadline. It reports whether the player respawned. The check and the
-// respawn happen under respawnMutex, so concurrent ticks respawn the player once.
+// reached its deadline. It reports whether the player respawned. The caller holds
+// eventMutex, so concurrent ticks respawn the player once.
 func (p *PlayerGameObject) respawnIfDue() bool {
-	p.respawnMutex.Lock()
-	defer p.respawnMutex.Unlock()
-
 	if !p.respawnPending || p.clock.Now().Before(p.respawnDeadline) {
 		return false
 	}
@@ -574,40 +594,50 @@ func (p *PlayerGameObject) respawnIfDue() bool {
 	return true
 }
 
-// doRespawn revives the player at a respawn location with full health.
-func (p *PlayerGameObject) doRespawn() {
-	p.SetState(constants.StateDead, false)
-	p.SetState(constants.StateHealth, constants.PlayerStartingHealth)
-	respawnX, respawnY := p.getRespawnLocation()
-	p.SetState(constants.StateX, respawnX)
-	p.SetState(constants.StateY, respawnY)
-	p.SetState(constants.StateDx, 0.0)
-	p.SetState(constants.StateDy, 0.0)
-	p.onGround.Store(false)
-	p.SetState(constants.StateDir, math.Pi*3/2)
-	p.SetState(constants.StateLastLocUpdateTime, p.clock.Now())
+// clearMovement forgets how the player moved before it was placed somewhere new: the keys
+// it held, its dash and the ground under it.
+func (p *PlayerGameObject) clearMovement() {
+	p.held = heldKeys{}
+	p.dashing = false
+	p.onGround = false
 }
 
-// CancelRespawnTimer clears any pending respawn deadline
-func (p *PlayerGameObject) CancelRespawnTimer() {
-	p.respawnMutex.Lock()
-	defer p.respawnMutex.Unlock()
-	p.respawnPending = false
-	p.respawnDeadline = time.Time{}
+// doRespawn revives the player at a respawn location with full health.
+func (p *PlayerGameObject) doRespawn() {
+	respawnX, respawnY := p.getRespawnLocation()
+	p.clearMovement()
+	p.setStates(map[string]interface{}{
+		constants.StateDead:              false,
+		constants.StateHealth:            constants.PlayerStartingHealth,
+		constants.StateX:                 respawnX,
+		constants.StateY:                 respawnY,
+		constants.StateDx:                0.0,
+		constants.StateDy:                0.0,
+		constants.StateDir:               math.Pi * 3 / 2,
+		constants.StateJumpCount:         0,
+		constants.StateDashCooldownUntil: float64(p.clock.Now().UnixMilli()),
+		constants.StateLastLocUpdateTime: p.clock.Now(),
+	})
 }
 
 // RespawnPending reports whether the player is dead and waiting for its respawn deadline.
 func (p *PlayerGameObject) RespawnPending() bool {
-	p.respawnMutex.Lock()
-	defer p.respawnMutex.Unlock()
+	p.eventMutex.Lock()
+	defer p.eventMutex.Unlock()
 	return p.respawnPending
 }
 
 // Reset resets the player to initial state at (x, y), the spawn location the room chose.
 // This clears any pending respawn and resets all player state
 func (p *PlayerGameObject) Reset(x, y float64) {
+	p.eventMutex.Lock()
+	defer p.eventMutex.Unlock()
+
 	// Clear any pending respawn
-	p.CancelRespawnTimer()
+	p.respawnPending = false
+	p.respawnDeadline = time.Time{}
+
+	p.clearMovement()
 
 	// Reset position to the spawn location
 	p.SetState(constants.StateX, x)
@@ -616,9 +646,8 @@ func (p *PlayerGameObject) Reset(x, y float64) {
 	// Reset velocity
 	p.SetState(constants.StateDx, 0.0)
 	p.SetState(constants.StateDy, 0.0)
-	p.onGround.Store(false)
 
-	// Reset direction (pointing downward)
+	// Reset direction (pointing upward)
 	p.SetState(constants.StateDir, math.Pi*3/2)
 
 	// Reset health
@@ -630,6 +659,7 @@ func (p *PlayerGameObject) Reset(x, y float64) {
 	// Reset shooting state and end any shot cooldown
 	p.SetState(constants.StateShooting, false)
 	p.SetState(constants.StateShotCooldownUntil, float64(p.clock.Now().UnixMilli()))
+	p.SetState(constants.StateDashCooldownUntil, float64(p.clock.Now().UnixMilli()))
 
 	// Reset jump count
 	p.SetState(constants.StateJumpCount, 0)
@@ -655,6 +685,7 @@ func (p *PlayerGameObject) GetProperty(key GameObjectProperty) (interface{}, boo
 func (p *PlayerGameObject) GetEventTypes() []EventType {
 	return []EventType{
 		EventPlayerKeyInput,
+		EventPlayerKeysReleased,
 		EventPlayerClickInput,
 		EventPlayerDirection,
 		EventGameTick,
