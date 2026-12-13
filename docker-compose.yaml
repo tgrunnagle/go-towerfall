@@ -35,3 +35,4 @@ configs:
         "BACKEND_WS_URL": "ws://localhost:${BACKEND_PUBLIC_PORT:-4000}",
         "BACKEND_API_URL": "http://localhost:${BACKEND_PUBLIC_PORT:-4000}"
       };
+# demo
