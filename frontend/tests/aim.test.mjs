@@ -162,7 +162,8 @@ test('no send when the server aim matches', () => {
 // returns it with a socket that records what it is sent. The module exports one
 // shared game, so the state a test leaves in it is reset here.
 const loadGame = async () => {
-    globalThis.window = {};
+    globalThis.window = { removeEventListener: () => {} };
+    globalThis.document = { removeEventListener: () => {} };
     globalThis.requestAnimationFrame = () => 0;
     globalThis.WebSocket = class {
         static OPEN = 1;
@@ -177,6 +178,7 @@ const loadGame = async () => {
     game.updateCanvasScale = () => {};
     game.isRunning = true;
     game.lastAimSentMs = null;
+    game.mousePosition = null;
     game.socket.sent = [];
     game.socket.readyState = WebSocket.OPEN;
     return game;
@@ -231,4 +233,39 @@ test('the game client waits 50 ms between sends', async () => {
         return game.socket.sent.length;
     });
     assert.deepEqual(sentCounts, [1, 1, 1, 2, 2, 3]);
+});
+
+test('aim stays on a still mouse when the canvas is resized, and cleanup forgets the mouse', async () => {
+    const game = await loadGame();
+    let nowMs = 0;
+    const frame = () => {
+        game.animate(nowMs += 1000);
+        return shownAim(game.gameStateManager);
+    };
+    const canvasAt = (left, top, clientWidth, clientHeight) => ({
+        clientLeft: 0, clientTop: 0, clientWidth, clientHeight,
+        getBoundingClientRect: () => ({ left, top }),
+    });
+    game.canvasSizeX = 800;
+    game.canvasSizeY = 600;
+
+    // The player is at (100, 100) in game coordinates
+    game.canvas = canvasAt(0, 0, 800, 600);
+    game.handleCanvasMouseMove({ clientX: 200, clientY: 100 });
+    assertClose(frame(), 0);
+
+    // At twice the size the mouse is over (100, 50), above the player
+    game.canvas = canvasAt(0, 0, 1600, 1200);
+    assertClose(frame(), -Math.PI / 2);
+
+    // With the canvas moved right and up by 100 pixels it is over (50, 100), left of the player
+    game.canvas = canvasAt(100, -100, 1600, 1200);
+    assertClose(Math.abs(frame()), Math.PI);
+
+    game.cleanupGame();
+    const manager = managerWithPlayer();
+    manager.render = () => {};
+    game.gameStateManager = manager;
+    game.isRunning = true;
+    assertClose(frame(), 3 * Math.PI / 2);
 });

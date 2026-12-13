@@ -37,6 +37,10 @@ class Game {
     this.roomInfo = null;
     this.keysPressed = new Set();
     this.lastAimSentMs = null;
+    // Last mouse position in the window as {clientX, clientY}, null until the
+    // mouse moves. Converted to game coordinates each frame, since the canvas
+    // can be resized or moved under a still mouse.
+    this.mousePosition = null;
     this.gameStateManager = new GameStateManager();
 
     // Animation
@@ -168,6 +172,7 @@ class Game {
     this.playerInfo = null;
     this.roomInfo = null;
     this.keysPressed.clear();
+    this.mousePosition = null;
     this.gameStateManager.reset();
 
     // Reset animation
@@ -432,8 +437,8 @@ class Game {
     }
   }
 
-  // Converts a mouse event's position to game coordinates, which differ from
-  // page pixels because the canvas is scaled to fit the window
+  // Converts a mouse position in the window ({clientX, clientY}, such as a mouse
+  // event) to game coordinates, which differ from page pixels because the canvas is scaled to fit the window
   toGameCoordinates(e) {
     const rect = this.canvas.getBoundingClientRect();
     return {
@@ -443,8 +448,7 @@ class Game {
   }
 
   handleCanvasMouseMove(e) {
-    const { x, y } = this.toGameCoordinates(e);
-    this.gameStateManager.handleMouseMove(x, y);
+    this.mousePosition = { clientX: e.clientX, clientY: e.clientY };
   }
 
   handleCanvasMouseDown(e) {
@@ -502,6 +506,10 @@ class Game {
   animate(timestamp) {
     if (!this.isRunning) return;
 
+    if (this.mousePosition) {
+      const { x, y } = this.toGameCoordinates(this.mousePosition);
+      this.gameStateManager.handleMouseMove(x, y);
+    }
     this.gameStateManager.updateAim(timestamp);
     this.sendDirection(timestamp);
     this.updateCanvasScale();
