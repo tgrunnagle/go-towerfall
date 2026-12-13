@@ -129,7 +129,7 @@ export class GameStateManager {
         }
 
         if (payload.events) {
-            payload.events.forEach(event => { // one that names an object not held here is ignored
+            payload.events.forEach(event => { // An event that names an object the client does not hold is ignored; later events still apply
                 switch (event.type) {
                     case "object_created":
                         const createdId = event.data["objectID"];

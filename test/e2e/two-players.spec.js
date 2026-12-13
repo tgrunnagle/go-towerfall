@@ -76,11 +76,13 @@ async function expectPlayers(page, names) {
 
 const playerX = async (page, name) => (await heldPlayers(page)).find(player => player.name === name)?.x;
 
-// For each player, what the canvas shows where it is drawn: the alpha of the
-// pixel at its centre, and whether the area around that differs from the
-// backdrop and blocks alone, which are opaque and cover the whole canvas
+// Reports, for each player, whether the canvas is opaque at its centre and
+// whether the area around it differs from the backdrop and blocks alone. The
+// backdrop is opaque everywhere, so the first check alone would pass with no
+// player drawn.
 const drawnPlayers = (page) => page.evaluate(() => new Promise((resolve) => {
-  // Runs after the game has drawn the same frame, which asked for it earlier
+  // The game requested its callback for this frame first, so it has already
+  // drawn when this one runs
   requestAnimationFrame((timestamp) => {
     const { canvas, ctx, canvasSizeX, canvasSizeY, gameStateManager } = window.gameInstance;
     const objects = Object.values(gameStateManager.gameObjects);

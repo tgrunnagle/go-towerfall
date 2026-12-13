@@ -32,13 +32,16 @@ test('later frames move a fifth of the way to the server position', () => {
     assertPosition(object.interpPosition(updateMs), [100, -50]);
 });
 
-test('velocity moves the object between updates, by the time since the last one', () => {
+test('velocity moves the object between updates, by the time since the last one', (t) => {
     const object = updatedObject(0, { dx: 200, dy: -80 });
     assertPosition(object.interpPosition(updateMs), [100, -50]);
     assertPosition(object.interpPosition(updateMs + 250), [150, -70]);
     assertPosition(object.interpPosition(updateMs + 500), [200, -90]);
 
     // The next update starts the prediction over from its position
-    object.setServerState({ x: 205, y: -95, dx: 0, dy: 0 });
+    object.setClientState(5, 'rendersSinceUpdate');
+    t.mock.method(performance, 'now', () => updateMs + 750);
+    object.setServerState({ x: 205, y: -95, dx: 200, dy: -80 });
     assertPosition(object.interpPosition(updateMs + 750), [205, -95]);
+    assertPosition(object.interpPosition(updateMs + 1000), [255, -115]);
 });
