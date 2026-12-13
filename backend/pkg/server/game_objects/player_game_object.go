@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go-ws-server/pkg/server/constants"
@@ -29,6 +30,9 @@ type PlayerGameObject struct {
 	wrapPosition       func(float64, float64) (float64, float64)
 	respawnTimeSec     float64
 	clock              Clock
+	// onGround says that the player's stored location is at rest on a solid, so it
+	// is not falling between ticks. State reads are concurrent with ticks.
+	onGround atomic.Bool
 }
 
 // NewPlayerGameObject creates a new PlayerGameObject with default respawn time
@@ -128,6 +132,11 @@ func (p *PlayerGameObject) GetState() map[string]interface{} {
 	result[constants.StateY] = nextY
 	result[constants.StateDx] = nextDx
 	result[constants.StateDy] = nextDy
+	if p.onGround.Load() {
+		// The ground holds the player up. Clients keep extrapolating from this state
+		// until the next update, so a trace of gravity would sink them into the floor.
+		result[constants.StateDy] = 0.0
+	}
 	return result
 }
 
@@ -163,10 +172,9 @@ func (p *PlayerGameObject) handlePlayerKeyInput(event *GameEvent, roomObjects []
 		p.SetState(constants.StateJumpCount, 0)
 	}
 
-	// Update velocity based on key event
-	dx := motion.dx
-	dy := motion.dy
+	p.wrap(motion)
 
+	// Update velocity based on key event
 	key = strings.ToUpper(key)
 	if isDown {
 		switch key {
@@ -174,7 +182,7 @@ func (p *PlayerGameObject) handlePlayerKeyInput(event *GameEvent, roomObjects []
 			// Only allow jumping if we haven't exceeded max jumps
 			jumpCount, exists := p.GetStateValue(constants.StateJumpCount)
 			if !exists || jumpCount.(int) < constants.PlayerMaxJumps {
-				dy = -1.0 * constants.PlayerJumpSpeedMetersPerSec * constants.PxPerMeter
+				motion.dy = -1.0 * constants.PlayerJumpSpeedMetersPerSec * constants.PxPerMeter
 				if exists {
 					p.SetState(constants.StateJumpCount, jumpCount.(int)+1)
 				} else {
@@ -185,7 +193,7 @@ func (p *PlayerGameObject) handlePlayerKeyInput(event *GameEvent, roomObjects []
 			// Only allow diving if we haven't exceeded max jumps
 			jumpCount, exists := p.GetStateValue(constants.StateJumpCount)
 			if !exists || jumpCount.(int) < constants.PlayerMaxJumps {
-				dy = 1.0 * constants.PlayerJumpSpeedMetersPerSec * constants.PxPerMeter
+				motion.dy = 1.0 * constants.PlayerJumpSpeedMetersPerSec * constants.PxPerMeter
 				if exists {
 					p.SetState(constants.StateJumpCount, jumpCount.(int)+1)
 				} else {
@@ -193,29 +201,25 @@ func (p *PlayerGameObject) handlePlayerKeyInput(event *GameEvent, roomObjects []
 				}
 			}
 		case "A": // Left
-			dx = -1.0 * constants.PlayerSpeedXMetersPerSec * constants.PxPerMeter
+			motion.dx = -1.0 * constants.PlayerSpeedXMetersPerSec * constants.PxPerMeter
 		case "D": // Right
-			dx = 1.0 * constants.PlayerSpeedXMetersPerSec * constants.PxPerMeter
+			motion.dx = 1.0 * constants.PlayerSpeedXMetersPerSec * constants.PxPerMeter
 		}
 	} else {
 		// On key release, stop movement in that direction if we were moving that way
 		switch key {
 		case "A":
-			if dx < 0 {
-				dx = 0
+			if motion.dx < 0 {
+				motion.dx = 0
 			}
 		case "D":
-			if dx > 0 {
-				dx = 0
+			if motion.dx > 0 {
+				motion.dx = 0
 			}
 		}
 	}
 
-	p.SetState(constants.StateX, motion.x)
-	p.SetState(constants.StateY, motion.y)
-	p.SetState(constants.StateDx, dx)
-	p.SetState(constants.StateDy, dy)
-	p.SetState(constants.StateLastLocUpdateTime, now)
+	p.storeMotion(motion, now)
 
 	return true, p.collisionEvents(event.RoomID, motion)
 }
@@ -484,13 +488,8 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 
 	// Update location state
 	if !died {
-		p.wrap(motion, x.(float64), y.(float64), solidPolygons(roomObjects))
-
-		p.SetState(constants.StateX, motion.x)
-		p.SetState(constants.StateY, motion.y)
-		p.SetState(constants.StateDx, motion.dx)
-		p.SetState(constants.StateDy, motion.dy)
-		p.SetState(constants.StateLastLocUpdateTime, now)
+		p.wrap(motion)
+		p.storeMotion(motion, now)
 	}
 
 	if p.breakOverchargedShot(now) {
@@ -585,6 +584,7 @@ func (p *PlayerGameObject) doRespawn() {
 	p.SetState(constants.StateY, respawnY)
 	p.SetState(constants.StateDx, 0.0)
 	p.SetState(constants.StateDy, 0.0)
+	p.onGround.Store(false)
 	p.SetState(constants.StateDir, math.Pi*3/2)
 	p.SetState(constants.StateLastLocUpdateTime, p.clock.Now())
 }
@@ -617,6 +617,7 @@ func (p *PlayerGameObject) Reset(x, y float64) {
 	// Reset velocity
 	p.SetState(constants.StateDx, 0.0)
 	p.SetState(constants.StateDy, 0.0)
+	p.onGround.Store(false)
 
 	// Reset direction (pointing downward)
 	p.SetState(constants.StateDir, math.Pi*3/2)

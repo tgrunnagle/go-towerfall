@@ -181,3 +181,36 @@ func TestNearestBoundaryPoint_InsideAndOutside(t *testing.T) {
 		}
 	}
 }
+
+// Clients extrapolate from the last state they were sent, and a resting player's
+// ticks send none, so a state read between ticks must not show the player falling.
+func TestPlayerGetState_RestingBetweenTicks_IsNotFalling(t *testing.T) {
+	t.Parallel()
+	clock := simclock.NewManualClock()
+	player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 300, 250)
+	objects := []GameObject{player, NewBlockGameObject("floor", rectPoints(200, 300, 400, 320))}
+	tickFor(player, clock, objects, time.Second)
+
+	restY := playerValue(t, player, constants.StateY)
+	clock.Advance(15 * time.Millisecond)
+	state := player.GetState()
+	if dy := stateFloat(t, state, constants.StateDy); dy != 0 {
+		t.Errorf("resting: dy = %v, want 0", dy)
+	}
+	if y := stateFloat(t, state, constants.StateY); y != restY {
+		t.Errorf("resting: y = %v, want %v", y, restY)
+	}
+
+	// Off the ground, gravity shows between ticks again
+	pressKey(player, "W", objects)
+	clock.Advance(10 * time.Millisecond)
+	jumpDy := -constants.PlayerJumpSpeedMetersPerSec * constants.PxPerMeter
+	if dy := stateFloat(t, player.GetState(), constants.StateDy); dy <= jumpDy || dy >= 0 {
+		t.Errorf("jumping: dy = %v, want between %v and 0", dy, jumpDy)
+	}
+	player.Reset(300, 100)
+	clock.Advance(10 * time.Millisecond)
+	if dy := stateFloat(t, player.GetState(), constants.StateDy); dy <= 0 {
+		t.Errorf("reset in the air: dy = %v, want > 0", dy)
+	}
+}

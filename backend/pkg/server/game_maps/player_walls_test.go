@@ -91,3 +91,42 @@ func playRandomly(t *testing.T, gameMap *BaseMap, seed int64, tick time.Duration
 		check(step, "a tick")
 	}
 }
+
+// A key pressed while the player is past the wrap line above the Gauntlet's roof,
+// where the wrap is blocked, must not leave the player hovering there.
+func TestPlayer_KeyPastBlockedWrapLine_LandsBackOnRoof(t *testing.T) {
+	t.Parallel()
+	gameMap, err := CreateMap("meta/gauntlet.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const roofY = -constants.PlayerRadius // the roof's top is y=0
+	const tick = 20 * time.Millisecond
+	clock := simclock.NewManualClock()
+	player := game_objects.NewPlayerGameObject("p", "p", "t",
+		func() (float64, float64) { return 400, roofY }, gameMap.WrapPosition, clock)
+	objects := append(append([]game_objects.GameObject{}, gameMap.GetOrderedObjects()...), player)
+	handle := func(eventType game_objects.EventType, data map[string]interface{}) {
+		player.Handle(game_objects.NewGameEvent("r", eventType, data, 1, nil), objects)
+	}
+	jump := map[string]interface{}{"playerId": "p", "key": "W", "isDown": true}
+
+	handle(game_objects.EventPlayerKeyInput, jump)
+	for range 2 {
+		clock.Advance(tick)
+		handle(game_objects.EventGameTick, nil)
+	}
+	clock.Advance(15 * time.Millisecond) // 55 ms after the jump, past y=-40
+	handle(game_objects.EventPlayerKeyInput, jump)
+	if y, _ := player.GetStateValue(constants.StateY); y.(float64) < -constants.RoomWrapDistancePx {
+		t.Errorf("y = %v after the key, want no further up than the wrap line", y)
+	}
+	clock.Advance(5 * time.Millisecond)
+	for range 100 {
+		handle(game_objects.EventGameTick, nil)
+		clock.Advance(tick)
+	}
+	if y, _ := player.GetStateValue(constants.StateY); math.Abs(y.(float64)-roofY) > 1e-3 {
+		t.Errorf("y = %v after 2 s, want %v (back on the roof)", y, roofY)
+	}
+}

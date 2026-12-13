@@ -36,7 +36,10 @@ type contact struct {
 // playerMotion is a player's position and velocity while it is being moved.
 type playerMotion struct {
 	x, y, dx, dy float64
-	onGround     bool
+	// startX and startY are the position the motion began at
+	startX, startY float64
+	onGround       bool
+	solids         []*geo.Polygon
 	// hits holds the contact points that stopped the player on an axis
 	hits []*geo.Point
 }
@@ -173,8 +176,12 @@ func (p *PlayerGameObject) moveTo(now time.Time, roomObjects []GameObject) (*pla
 	// GetExtrapolatedPosition has checked that x and y exist
 	startX, _ := p.GetStateValue(constants.StateX)
 	startY, _ := p.GetStateValue(constants.StateY)
-	m := &playerMotion{x: startX.(float64), y: startY.(float64), dx: dx, dy: dy}
 	solids := solidPolygons(roomObjects)
+	m := &playerMotion{
+		x: startX.(float64), y: startY.(float64), dx: dx, dy: dy,
+		startX: startX.(float64), startY: startY.(float64),
+		solids: solids,
+	}
 
 	moveX, moveY := targetX-m.x, targetY-m.y
 	steps := max(1, int(math.Ceil(math.Hypot(moveX, moveY)/maxMoveStepPx)))
@@ -203,9 +210,11 @@ func (p *PlayerGameObject) moveTo(now time.Time, roomObjects []GameObject) (*pla
 }
 
 // wrap applies the room wrap to the player. A wrap that would land inside a solid
-// is blocked: the player keeps its pre-tick coordinate on the wrapped axis and stops
-// on it, as if the room's edge were a wall there.
-func (p *PlayerGameObject) wrap(m *playerMotion, preTickX, preTickY float64, solids []*geo.Polygon) {
+// is blocked: the player goes back to its starting coordinate on the wrapped axis and
+// stops on it, as if the wrap line were a wall there. Every stored position must have
+// been wrapped, or that starting coordinate could itself be past the wrap line and
+// the player would hang there.
+func (p *PlayerGameObject) wrap(m *playerMotion) {
 	wrappedX, wrappedY := p.wrapPosition(m.x, m.y)
 	if wrappedX == m.x && wrappedY == m.y {
 		return
@@ -213,18 +222,29 @@ func (p *PlayerGameObject) wrap(m *playerMotion, preTickX, preTickY float64, sol
 
 	landed := *m
 	landed.x, landed.y = wrappedX, wrappedY
-	if landed.pushOut(solids) && math.Hypot(landed.x-wrappedX, landed.y-wrappedY) <= maxWrapPushPx {
+	if landed.pushOut(m.solids) && math.Hypot(landed.x-wrappedX, landed.y-wrappedY) <= maxWrapPushPx {
 		*m = landed
 		return
 	}
 
 	if wrappedX != m.x {
-		m.x = preTickX
+		m.x = m.startX
 		m.dx = 0
 	}
 	if wrappedY != m.y {
-		m.y = preTickY
+		m.y = m.startY
 		m.dy = 0
 	}
-	m.pushOut(solids)
+	m.pushOut(m.solids)
+}
+
+// storeMotion makes m, with any change of velocity since moveTo, the player's
+// location at now.
+func (p *PlayerGameObject) storeMotion(m *playerMotion, now time.Time) {
+	p.SetState(constants.StateX, m.x)
+	p.SetState(constants.StateY, m.y)
+	p.SetState(constants.StateDx, m.dx)
+	p.SetState(constants.StateDy, m.dy)
+	p.SetState(constants.StateLastLocUpdateTime, now)
+	p.onGround.Store(m.onGround && m.dy == 0)
 }
