@@ -27,6 +27,7 @@ from bot.gym.opponents import (
     OpponentStage,
     RuleBasedOpponent,
     StationaryOpponent,
+    VariedRuleBasedOpponent,
     make_opponent,
     stationary_opponent,
 )
@@ -46,6 +47,7 @@ __all__ = [
     "OpponentStage",
     "RuleBasedOpponent",
     "StationaryOpponent",
+    "VariedRuleBasedOpponent",
     "make_opponent",
     "RoomStepError",
     "SimTimeMismatchError",

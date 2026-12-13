@@ -253,7 +253,7 @@ def evaluate_model(
     ] = DEFAULT_TICKS_PER_STEP,
     seed: Annotated[
         int | None,
-        typer.Option("--seed", min=0, help="Run seed for the evaluation rooms"),
+        typer.Option("--seed", min=0, help="Run seed for the rooms and the opponent"),
     ] = None,
     opponent: Annotated[
         str,
@@ -327,7 +327,7 @@ def evaluate_model(
         ticks_per_step=ticks_per_step,
         max_episode_steps=max_steps,
         termination_config=TerminationConfig.one_life(max_steps),
-        opponent=make_opponent(cast(OpponentStage, opponent)),
+        opponent=make_opponent(cast(OpponentStage, opponent), seed),
         room_name_prefix="Evaluation",
         player_name="EvalBot",
     )

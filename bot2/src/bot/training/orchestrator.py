@@ -86,7 +86,7 @@ def stepped_env_factory(config: OrchestratorConfig, spec: EnvSpec) -> VecEnv:
         max_episode_steps=spec.max_episode_steps,
         disable_respawn_timer=config.game_config.disable_respawn_timer,
         termination_config=TerminationConfig.one_life(spec.max_episode_steps),
-        opponent=make_opponent(config.opponent),
+        opponent=make_opponent(config.opponent, spec.seed),
         room_name_prefix=prefix,
         player_name=f"{prefix}Bot",
     )

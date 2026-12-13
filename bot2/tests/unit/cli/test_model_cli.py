@@ -11,7 +11,7 @@ from typer.testing import CliRunner
 
 from bot.cli.commands import model as model_cli
 from bot.cli.main import app
-from bot.gym import RuleBasedOpponent
+from bot.gym import Opponent, OpponentStage, SteppedVecEnv, make_opponent
 from bot.training.registry import ModelRegistry, TrainingMetrics
 from tests.unit.fake_game_env import FakeGameEnv
 from tests.unit.fake_training_server import FakeTrainingServer
@@ -211,21 +211,28 @@ class TestModelEvaluate:
         table = result.stdout.split("Evaluation Results")[1]
         assert _row(table, "Episodes").split()[-2] == "2"
 
+    @pytest.mark.parametrize("stage", ["rule_based", "rule_based_varied"])
     def test_evaluate_plays_the_chosen_opponent(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stage: OpponentStage
     ) -> None:
         checkpoint = tmp_path / "checkpoint_0.zip"
         PPO("MlpPolicy", DummyVecEnv([FakeGameEnv]), device="cpu").save(checkpoint)
         server = FakeTrainingServer()
         real_env = model_cli.SteppedVecEnv
-        opponents: list[object] = []
+        envs: list[SteppedVecEnv] = []
+        seeds: list[int | None] = []
+
+        def recording_make_opponent(stage: OpponentStage, seed: int | None) -> Opponent:
+            seeds.append(seed)
+            return make_opponent(stage, seed)
 
         def env_on_fake_server(*args: object, **kwargs: object) -> object:
             env = real_env(*args, transport=server.transport, **kwargs)  # type: ignore[arg-type]
-            opponents.append(env.opponent)
+            envs.append(env)
             return env
 
         monkeypatch.setattr(model_cli, "SteppedVecEnv", env_on_fake_server)
+        monkeypatch.setattr(model_cli, "make_opponent", recording_make_opponent)
         result = runner.invoke(
             app,
             [
@@ -233,7 +240,9 @@ class TestModelEvaluate:
                 "evaluate",
                 str(checkpoint),
                 "--opponent",
-                "rule_based",
+                stage,
+                "--seed",
+                "3",
                 "--episodes",
                 "1",
                 "--max-steps",
@@ -242,9 +251,10 @@ class TestModelEvaluate:
         )
 
         assert result.exit_code == 0, result.stdout
-        assert "Opponent: rule_based" in result.stdout
-        [opponent] = opponents
-        assert isinstance(opponent, RuleBasedOpponent)
+        assert f"Opponent: {stage}\n" in result.stdout
+        [env] = envs
+        assert type(env.opponent) is type(make_opponent(stage))
+        assert [env.run_seed] == seeds == [3]
 
     @pytest.mark.parametrize("name", ["checkpoints/nope.zip", "nope.zip", "runs/nope"])
     def test_evaluate_missing_checkpoint_fails(self, tmp_path: Path, name: str) -> None:
