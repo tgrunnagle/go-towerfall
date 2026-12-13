@@ -466,7 +466,7 @@ def resume(
     or specify a checkpoint file directly. The options after them change the
     configuration the training continues with; the checkpoint's step count
     is kept, so --timesteps counts the steps already trained. The checkpoint's
-    PPO hyperparameters are kept too.
+    PPO hyperparameters are kept too, but not its seed.
 
     A checkpoint already at the total has nothing left to train and is
     refused, except on a plain --run-id resume, which evaluates and registers

@@ -131,8 +131,8 @@ One environment, built on the server's stepped rooms. The server must run with `
 | Reference | Description |
 |-----------|-------------|
 | [stepped_env.py:285](../../bot2/src/bot/gym/stepped_env.py#L285) | `SteppedVecEnv` - SB3 `VecEnv` over stepped rooms |
-| [stepped_env.py:413](../../bot2/src/bot/gym/stepped_env.py#L413) | `reset()` - Create rooms on first use, then one reset step |
-| [stepped_env.py:433](../../bot2/src/bot/gym/stepped_env.py#L433) | `step_wait()` - One step request, then one reset request for ended envs |
+| [stepped_env.py:409](../../bot2/src/bot/gym/stepped_env.py#L409) | `reset()` - Create rooms on first use, then one reset step |
+| [stepped_env.py:429](../../bot2/src/bot/gym/stepped_env.py#L429) | `step_wait()` - One step request, then one reset request for ended envs |
 | [opponents.py](../../bot2/src/bot/gym/opponents.py) | `Opponent` Protocol, `StationaryOpponent`, `RuleBasedOpponent`, `VariedRuleBasedOpponent`, `make_opponent()`, `evaluation_stage()` |
 | [stepped_env.py:98](../../bot2/src/bot/gym/stepped_env.py#L98) | `SteppedEnvError` and its subclasses `TrainingStepAPIDisabledError`, `RoomStepError`, `SimTimeMismatchError` |
 | [stepped_env.py:215](../../bot2/src/bot/gym/stepped_env.py#L215) | `CoalescingTransport` - Sends each request in one write |
@@ -181,11 +181,11 @@ The reward is unchanged (+1 per kill, -1 per death, -0.001 per step), so a win a
 
 | Reference | Description |
 |-----------|-------------|
-| [opponents.py:65](../../bot2/src/bot/gym/opponents.py#L65) | `Opponent` Protocol; `unknown_opponent_message()` |
-| [opponents.py:88](../../bot2/src/bot/gym/opponents.py#L88) | `StationaryOpponent`, `stationary_opponent` |
-| [opponents.py:107](../../bot2/src/bot/gym/opponents.py#L107) | `RuleBasedOpponent` - One `RuleBasedBot` per env |
-| [opponents.py:149](../../bot2/src/bot/gym/opponents.py#L149) | `VariedRuleBasedOpponent` - The same, with settings drawn per episode |
-| [opponents.py:189](../../bot2/src/bot/gym/opponents.py#L189) | `make_opponent(stage, seed)` |
+| [opponents.py:72](../../bot2/src/bot/gym/opponents.py#L72) | `Opponent` Protocol; `unknown_opponent_message()` |
+| [opponents.py:95](../../bot2/src/bot/gym/opponents.py#L95) | `StationaryOpponent`, `stationary_opponent` |
+| [opponents.py:114](../../bot2/src/bot/gym/opponents.py#L114) | `RuleBasedOpponent` - One `RuleBasedBot` per env |
+| [opponents.py:155](../../bot2/src/bot/gym/opponents.py#L155) | `VariedRuleBasedOpponent` - The same, with settings drawn per episode |
+| [opponents.py:191](../../bot2/src/bot/gym/opponents.py#L191) | `make_opponent(stage, seed)` |
 | [opponents.py:56](../../bot2/src/bot/gym/opponents.py#L56) | `evaluation_stage(stage)` - The stage a training run is evaluated against |
 
 The opponent is passed to `SteppedVecEnv`. It is a callable from the batch of game states, each room's opponent player ID and each room's sim time (ms) to one list of events per room, and it has `reset(env_indices)`, which the environment calls for the envs whose episode ended (and for every env on `reset()`). Its events go in the same step request as the agent's, so the environment still makes one request per step.
@@ -202,7 +202,7 @@ A **stage** is the opponent the agent currently trains against, chosen with `Orc
   | `aim_error_deg` (aim error) | 0 to 12 |
   | `standoff_px` (standoff) | 60 to 280, inside the 300 px or so an arrow covers in the bot's 0.5 s flight limit |
 
-  An episode's settings and its bot's aim error come from a generator seeded with `make_opponent`'s seed, the env index and the episode number, so they do not depend on the order in which envs end. The orchestrator and `bot model evaluate` pass the seed they give the environment; without one the draws are random. A resumed run counts episodes from 0 again, so it meets its first bots again, as it does its first room seeds.
+  An episode's settings and its bot's aim error come from a generator seeded with `make_opponent`'s seed, the env index and the episode number, so they do not depend on the order in which envs end. The orchestrator and `bot model evaluate` pass the seed they give the environment; without one the draws are random. A resumed run counts episodes from 0 again, so with the same configured seed it meets its first bots again, as it does its first room seeds.
 
 A run trained on the varied stage is evaluated against `rule_based` (`evaluation_stage()`), because a win rate against drawn settings would move with the draws. The other stages are evaluated against themselves.
 
@@ -270,7 +270,7 @@ High-level training coordination and multi-generation self-play.
 - **Checkpoints**: every `checkpoint_interval` steps, `PPO.save` writes `checkpoint_<steps>.zip`.
 - **Evaluation**: every `eval_interval` steps, `eval_episodes` (default 100) one-life episodes against the configured stage, or against `rule_based` when training on `rule_based_varied`, sampling actions from the policy (`deterministic=False`) as in training. Each evaluation builds its own environment (`min(num_envs, eval_episodes)` rooms, seeded from `seed + 1`) and closes it, so the training rooms are neither stepped nor reset. The episodes are shared evenly between the evaluation rooms, each room counting its first ones to end, so short episodes do not crowd out draws. It reports wins, losses, draws, the win rate and its 95% Wilson interval (`wilson_interval()` in `policy_rollout.py`) in an `evaluation` callback event, a log line and one `eval/*` record in the metrics files at the step it measured.
 
-`bot train resume` loads a checkpoint with `PPO.load` and continues to `total_timesteps` with the step count preserved. `--config`, `--opponent`, `--timesteps` and `--server` change what it continues with, such as moving a stationary-stage model on to `rule_based`. The checkpoint's PPO hyperparameters are kept, apart from the device: when a `--config` file's `ppo_config` differs, the CLI warns and lists the fields, and the registered metadata records the values the model trained with. A checkpoint already at `total_timesteps` has nothing to train and is refused, except on a plain `--run-id` resume, which evaluates and registers a run whose final evaluation failed. A resumed run records its new checkpoints, so it can be resumed again. A file that is not an SB3 archive (such as a checkpoint written by the in-repo PPO this replaced) is refused with an error saying it predates the SB3 format. When training stops on an error, an environment error included, the orchestrator saves a checkpoint, logs the error once and re-raises it, and the CLI exits non-zero. At the end of training the model is evaluated and registered as an SB3 model: its `TrainingMetrics.win_rate` is the final evaluation's, `total_episodes` counts the training episodes completed, and `ModelMetadata.evaluations` holds the final evaluation (the stage evaluated against, episodes, wins, losses, draws, win rate and interval).
+`bot train resume` loads a checkpoint with `PPO.load` and continues to `total_timesteps` with the step count preserved. `--config`, `--opponent`, `--timesteps` and `--server` change what it continues with, such as moving a stationary-stage model on to `rule_based`. The seed is the configuration's (random if unset), not the checkpoint's, for the rooms, the opponent and PPO. The checkpoint's PPO hyperparameters are kept, apart from the device: when a `--config` file's `ppo_config` differs, the CLI warns and lists the fields, and the registered metadata records the values the model trained with. A checkpoint already at `total_timesteps` has nothing to train and is refused, except on a plain `--run-id` resume, which evaluates and registers a run whose final evaluation failed. A resumed run records its new checkpoints, so it can be resumed again. A file that is not an SB3 archive (such as a checkpoint written by the in-repo PPO this replaced) is refused with an error saying it predates the SB3 format. When training stops on an error, an environment error included, the orchestrator saves a checkpoint, logs the error once and re-raises it, and the CLI exits non-zero. At the end of training the model is evaluated and registered as an SB3 model: its `TrainingMetrics.win_rate` is the final evaluation's, `total_episodes` counts the training episodes completed, and `ModelMetadata.evaluations` holds the final evaluation (the stage evaluated against, episodes, wins, losses, draws, win rate and interval).
 
 #### Configuration (`training/orchestrator_config.py`)
 
@@ -279,7 +279,7 @@ High-level training coordination and multi-generation self-play.
 | [orchestrator_config.py:39](../../bot2/src/bot/training/orchestrator_config.py#L39) | `MetricsLoggerConfig` |
 | [orchestrator_config.py:76](../../bot2/src/bot/training/orchestrator_config.py#L76) | `OrchestratorConfig` - Full training config |
 
-`ticks_per_step` (default 4) sets the environment's step length. The episode's time limit is `game_config.max_game_duration_sec` of sim time (`max_episode_steps`, 750 steps with the defaults); the stepped environment also reads `game_config.map_type` and `disable_respawn_timer`, and a config that sets `tick_multiplier` or `max_kills` (fields `GameServerManager` still uses) is rejected. `opponent` (`stationary`, `rule_based` or `rule_based_varied`) is the stage trained against, and evaluated against except for the varied stage, which is evaluated against `rule_based`. A config with `opponent_model_id` set fails at startup: model opponents are not supported until self-play.
+`ticks_per_step` (default 4) sets the environment's step length. The episode's time limit is `game_config.max_game_duration_sec` of sim time (`max_episode_steps`, 750 steps with the defaults); the stepped environment also reads `game_config.map_type` and `disable_respawn_timer`, and a config that sets `tick_multiplier` or `max_kills` (fields `GameServerManager` still uses) is rejected. `opponent` (`stationary`, `rule_based` or `rule_based_varied`) is the stage trained against; see Opponents for the stage each is evaluated against. A config with `opponent_model_id` set fails at startup: model opponents are not supported until self-play.
 
 #### Successive Training (`training/successive_trainer.py`)
 

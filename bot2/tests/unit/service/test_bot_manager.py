@@ -219,7 +219,7 @@ class TestBotManagerSpawnBot:
         opponent = make_opponent("rule_based")
         assert isinstance(opponent, RuleBasedOpponent)
         opponent([GameState()], ["player"], [0])
-        assert opponent.bots[0].config == RuleBasedBotConfig()
+        assert opponent._bots[0].config == RuleBasedBotConfig()
         await manager.shutdown()
 
     @pytest.mark.asyncio

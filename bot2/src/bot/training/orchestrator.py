@@ -297,7 +297,8 @@ class TrainingOrchestrator:
 
         The checkpoint's model, hyperparameters and step count replace the
         ones built in `setup`; `train` then continues to the configured
-        total timesteps. Only the device comes from the configuration.
+        total timesteps. Only the device and the seed come from the
+        configuration, so a configured seed holds for rooms and opponent alike.
 
         Args:
             checkpoint_path: Path to an SB3 checkpoint archive
@@ -319,7 +320,13 @@ class TrainingOrchestrator:
                 f"be resumed; start a new run with `bot train start`"
             )
 
-        self.model = PPO.load(checkpoint_path, env=self.env, device=self.model.device)
+        self.model = PPO.load(
+            checkpoint_path,
+            env=self.env,
+            device=self.model.device,
+            # Loading seeds the rooms; the opponent was seeded in setup.
+            seed=self.config.seed,
+        )
         self._last_checkpoint_step = self.total_timesteps
         self._last_log_step = self.total_timesteps
         self._last_eval_step = self.total_timesteps

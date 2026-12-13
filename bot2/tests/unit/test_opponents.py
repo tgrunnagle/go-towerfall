@@ -154,7 +154,7 @@ def episode_configs(
         }
     )
     opponent([state] * num_envs, ["me"] * num_envs, [1000] * num_envs)
-    return [opponent.bots[i].config for i in range(num_envs)]
+    return [opponent._bots[i].config for i in range(num_envs)]
 
 
 def varied(seed: int | None) -> VariedRuleBasedOpponent:
@@ -219,7 +219,7 @@ class TestVariedOpponent:
                 for i, config in enumerate(episode_configs(opponent, 3)):
                     if (i, episodes[i]) not in drawn:
                         # The aim error's generator is seeded with the draws.
-                        noise = opponent.bots[i]._rng.normal()
+                        noise = opponent._bots[i]._rng.normal()
                         drawn[i, episodes[i]] = (config, noise)
             return drawn
 

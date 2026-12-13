@@ -62,6 +62,13 @@ def evaluation_stage(stage: OpponentStage) -> OpponentStage:
     return "rule_based" if stage == "rule_based_varied" else stage
 
 
+def seed_or_random(seed: int | None) -> int:
+    """The seed itself, or a random one if None."""
+    if seed is not None:
+        return seed
+    return int(np.random.SeedSequence().generate_state(1, dtype=np.uint32)[0])
+
+
 class Opponent(Protocol):
     """Chooses the opponent's events for every room in one step."""
 
@@ -113,12 +120,11 @@ class RuleBasedOpponent:
 
     Attributes:
         config: The bots' config (the reference config if None)
-        bots: Each env's bot, from its first decision in an episode on
     """
 
     def __init__(self, config: RuleBasedBotConfig | None = None) -> None:
         self.config = config
-        self.bots: dict[int, RuleBasedBot] = {}
+        self._bots: dict[int, RuleBasedBot] = {}
 
     def __call__(
         self,
@@ -130,16 +136,16 @@ class RuleBasedOpponent:
         for i, (state, player_id, sim_time_ms) in enumerate(
             zip(states, player_ids, sim_times_ms, strict=True)
         ):
-            bot = self.bots.get(i)
+            bot = self._bots.get(i)
             if bot is None or bot.player_id != player_id:
-                bot = self.bots[i] = self._build_bot(i, player_id)
+                bot = self._bots[i] = self._build_bot(i, player_id)
             bot.update_state(state)
             events.append(bot.decide(sim_time_ms / 1000.0))
         return events
 
     def reset(self, env_indices: Sequence[int]) -> None:
         for i in env_indices:
-            self.bots.pop(i, None)
+            self._bots.pop(i, None)
 
     def _build_bot(self, env_index: int, player_id: str) -> RuleBasedBot:
         """The bot one env plays until its episode ends."""
@@ -162,11 +168,7 @@ class VariedRuleBasedOpponent(RuleBasedOpponent):
             seed: Seed of the draws (random if None)
         """
         super().__init__()
-        self.seed = (
-            seed
-            if seed is not None
-            else int(np.random.SeedSequence().generate_state(1, dtype=np.uint32)[0])
-        )
+        self.seed = seed_or_random(seed)
         self._episodes: dict[int, int] = {}
 
     def reset(self, env_indices: Sequence[int]) -> None:

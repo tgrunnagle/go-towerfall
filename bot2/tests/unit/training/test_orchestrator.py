@@ -305,6 +305,29 @@ class TestOrchestrator:
         assert [m.model_id for m in models] == [metadata.model_id]
         assert metadata.training_metrics.total_timesteps == 8192
 
+    @pytest.mark.parametrize("seed", [5, None])
+    async def test_resume_uses_configured_seed(
+        self, tmp_path: Path, seed: int | None
+    ) -> None:
+        """The rooms are not reseeded from a checkpoint saved with another seed."""
+        checkpoint = tmp_path / "other_seed.zip"
+        PPO("MlpPolicy", DummyVecEnv([FakeGameEnv]), seed=0, device="cpu").save(
+            checkpoint
+        )
+        config = make_config(tmp_path, seed=seed, opponent="rule_based_varied")
+        # The stepped environment makes no request before its first reset.
+        async with TrainingOrchestrator(config) as orchestrator:
+            env = orchestrator.env
+            assert isinstance(env, SteppedVecEnv)
+            assert isinstance(env.opponent, VariedRuleBasedOpponent)
+            seeds = (env.run_seed, env.opponent.seed)
+            orchestrator.load_checkpoint(str(checkpoint))
+            assert (env.run_seed, env.opponent.seed) == seeds
+            assert orchestrator.model is not None
+            assert orchestrator.model.seed == seed
+            if seed is not None:
+                assert seeds == (seed, seed)
+
     async def test_legacy_checkpoint_rejected(self, tmp_path: Path) -> None:
         """AC3.6: a checkpoint from the in-repo PPO predates the SB3 format."""
         legacy = tmp_path / "checkpoint_50000.pt"

@@ -55,7 +55,7 @@ from stable_baselines3.common.vec_env.base_vec_env import (
 
 from bot.bots.base_bot import BotAction
 from bot.controls import CONTROL_DIMS, Controls, controls_in_effect, map_controls
-from bot.gym.opponents import Opponent, stationary_opponent
+from bot.gym.opponents import Opponent, seed_or_random, stationary_opponent
 from bot.gym.reward import RewardConfig, StandardRewardFunction
 from bot.gym.termination import (
     TerminationConfig,
@@ -361,11 +361,7 @@ class SteppedVecEnv(VecEnv):
         self.opponent_name = opponent_name
         self.setup_retries = setup_retries
         self.render_mode: str | None = None
-        self.run_seed = (
-            seed
-            if seed is not None
-            else int(np.random.SeedSequence().generate_state(1, dtype=np.uint32)[0])
-        )
+        self.run_seed = seed_or_random(seed)
 
         self._observation_builder = EgocentricObservationBuilder(observation_config)
         self._termination_config = termination_config or TerminationConfig(
