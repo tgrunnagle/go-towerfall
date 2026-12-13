@@ -1,4 +1,6 @@
 
+import { wrapAngle } from '../Aim.js';
+
 export const defaultClientState = () => {
     return {
         isCurrentPlayer: false,
@@ -113,14 +115,22 @@ export class GameObjectWithPosition extends GameObject {
             return this.clientState.dir;
         }
 
-        const diff = this.serverState.dir - this.clientState.dir;
+        // Some updates carry no direction, such as a landed arrow's
+        if (this.serverState.dir == null) {
+            return this.clientState.dir;
+        }
+
+        // Turn the short way round
+        const diff = wrapAngle(this.serverState.dir - this.clientState.dir);
         if (diff === 0.0) {
             return this.clientState.dir;
         }
 
         // Update interpolated direction
         const shouldInterp = this.clientState.rendersSinceUpdate >= (1. / this.directionInterpolationSpeed);
-        this.clientState.dir += diff * (shouldInterp ? this.directionInterpolationSpeed : 1);
+        this.clientState.dir = wrapAngle(
+            this.clientState.dir + diff * (shouldInterp ? this.directionInterpolationSpeed : 1)
+        );
         return this.clientState.dir;
     }
 }
