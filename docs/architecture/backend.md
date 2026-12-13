@@ -454,7 +454,8 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 | Scope | Lock | Location | Protects |
 |-------|------|----------|----------|
 | Server | `serverLock` | [server.go:70](../../backend/pkg/server/server.go#L70) | Connection maps, activity tracking |
-| Room | `LockObject` | [game_room.go:86](../../backend/pkg/server/game_room.go#L86) | Room state modifications, training start time |
+| Room | `simLock` | [game_room.go:86](../../backend/pkg/server/game_room.go#L86) | The room's simulation: one event, reset, join, leave or state read at a time |
+| Room | `LockObject` | [game_room.go:86](../../backend/pkg/server/game_room.go#L86) | Player list, stats, kill count, episode and training start time |
 | Stepped room | `stepLock` | [game_room.go](../../backend/pkg/server/game_room.go) | One step at a time per stepped room |
 | Room spawn random | `lockedRand.mu` | [game_room.go:141](../../backend/pkg/server/game_room.go#L141) | Per-room random source (`*rand.Rand` is not concurrency-safe) |
 | Connection | `WriteMutex` | [server.go:51](../../backend/pkg/server/server.go#L51) | Concurrent WebSocket writes |
@@ -463,7 +464,16 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 | ObjectManager | `Mutex` | [object_manager.go:24](../../backend/pkg/server/object_manager.go#L24) | Object collection and its insertion order |
 | EventManager | `mutex` | [event_manager.go:27](../../backend/pkg/server/event_manager.go#L27) | Subscription lists |
 
-**One event at a time per player:** the ticks and keys of a wall-clock room run on separate goroutines, and the room has no lock around them. So `Handle`, `GetState` and `Reset` of a player hold its `eventMutex` from start to end: a tick cannot write its position and velocity over a key that came in between, and no read sees a half-written state. `Mutex` still guards each state value for readers that do not wait, such as another object's collision check. Lock order: a player inside an event may take the ObjectManager's `Mutex` (a respawn looks for a free spawn location), so `GetState` is never called with that held, and an event never takes `LockObject` or calls a player's `GetState`. A respawn reads the other players through `Location()` instead.
+**Simulation lock:** a lock per room (`simLock`). Its holder is the only one that advances or changes the room's simulation. The ticks and inputs of a wall-clock room arrive on separate goroutines, and these hold the lock from start to end:
+- Handling an event with everything it raises and counts (`applyEvent` in [message_handlers.go](../../backend/pkg/server/message_handlers.go)), so two ticks never work on the same arrow.
+- A reset (`reset`), a join (`AddPlayer`) and a leave (`RemovePlayer`). An event is applied before a reset or after it, never across it, so no arrow from before a reset survives it.
+- Reading the states that go into an update: `eventUpdate` applies an event and reads the states it changed in one hold, `fullUpdate` reads all of them. `/state` and `/api/training/step` read theirs under it too.
+
+When ticks fall behind, the waiting ones run one after another. Each moves the room to the sim clock's time by then, so a late one does little.
+
+**Lock order:** `stepLock`, then `simLock`, then `LockObject`, then a player's `eventMutex`, then the ObjectManager's `Mutex`. Nothing that holds one of the later ones waits for `simLock`. No connection is written to while it is held: an update is queued after its release, and each connection is written to on a goroutine of its own (`writeToRoomConnection`), so one that stopped reading holds up only itself.
+
+**One event at a time per player:** `Handle`, `GetState` and `Reset` of a player hold its `eventMutex` from start to end, so a read that does not take the simulation lock sees no half-written state either. `Mutex` still guards each state value for readers that do not wait, such as another object's collision check. A player inside an event may take the ObjectManager's `Mutex` (a respawn looks for a free spawn location), so `GetState` is never called with that held, and an event never takes `simLock` or `LockObject` or calls a player's `GetState`. A respawn reads the other players through `Location()` instead.
 
 **Pattern:** Per-room tick goroutine (none for stepped rooms, which advance on the request goroutine of `/api/training/step`) + per-connection read goroutine + worker goroutines for update queues.
 
