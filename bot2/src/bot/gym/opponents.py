@@ -14,6 +14,9 @@ Three stages ship:
 - `rule_based_varied`: the same, with each bot's settings drawn anew for its
   episode, so that the agent cannot learn one bot's habits.
 
+A registry model can be the opponent too (`bot.gym.model_opponent`), alone or
+drawn from a pool for each episode (`self_play`, see `bot.training.self_play`).
+
 Usage:
     from bot.gym import SteppedVecEnv
     from bot.gym.opponents import make_opponent
@@ -37,6 +40,14 @@ OpponentStage = Literal["stationary", "rule_based", "rule_based_varied"]
 
 OPPONENT_STAGES: tuple[str, ...] = get_args(OpponentStage)
 
+TrainingOpponent = OpponentStage | Literal["self_play"]
+"""What a run's `opponent` setting may name: a stage, or self-play."""
+
+SELF_PLAY = "self_play"
+"""Train against the opponent pool: past snapshots and the rule-based bot."""
+
+TRAINING_OPPONENTS: tuple[str, ...] = (*OPPONENT_STAGES, SELF_PLAY)
+
 # Ranges the `rule_based_varied` stage draws each episode's settings from.
 VARIED_MIN_CHARGE_SEC = (0.1, 0.8)
 VARIED_AIM_ERROR_DEG = (0.0, 12.0)
@@ -45,21 +56,23 @@ VARIED_STANDOFF_PX = (60.0, 280.0)
 
 
 def unknown_opponent_message(opponent: object) -> str:
-    """The error for an opponent that names no stage (a model ID, say)."""
+    """The error for a training opponent that is neither a stage nor self-play."""
     return (
         f"Unknown opponent {opponent!r}: choose one of "
-        f"{', '.join(OPPONENT_STAGES)} (model opponents are not supported until "
-        "self-play, #126)"
+        f"{', '.join(TRAINING_OPPONENTS)} (to train against one registry model, "
+        "set opponent_model_id in the config)"
     )
 
 
-def evaluation_stage(stage: OpponentStage) -> OpponentStage:
-    """The stage a run training on `stage` is evaluated against.
+def evaluation_stage(opponent: TrainingOpponent) -> OpponentStage:
+    """The stage a run training against `opponent` is evaluated against.
 
-    The varied stage is evaluated against the fixed bot, since a win rate
-    against drawn settings would move with the draws.
+    The varied stage and self-play are evaluated against the fixed bot, since
+    a win rate against drawn opponents would move with the draws.
     """
-    return "rule_based" if stage == "rule_based_varied" else stage
+    if opponent == "rule_based_varied" or opponent == "self_play":
+        return "rule_based"
+    return opponent
 
 
 def seed_or_random(seed: int | None) -> int:
@@ -132,16 +145,22 @@ class RuleBasedOpponent:
         player_ids: Sequence[str],
         sim_times_ms: Sequence[int],
     ) -> list[list[BotAction]]:
-        events: list[list[BotAction]] = []
-        for i, (state, player_id, sim_time_ms) in enumerate(
-            zip(states, player_ids, sim_times_ms, strict=True)
-        ):
-            bot = self._bots.get(i)
-            if bot is None or bot.player_id != player_id:
-                bot = self._bots[i] = self._build_bot(i, player_id)
-            bot.update_state(state)
-            events.append(bot.decide(sim_time_ms / 1000.0))
-        return events
+        return [
+            self.decide(i, state, player_id, sim_time_ms)
+            for i, (state, player_id, sim_time_ms) in enumerate(
+                zip(states, player_ids, sim_times_ms, strict=True)
+            )
+        ]
+
+    def decide(
+        self, env_index: int, state: GameState, player_id: str, sim_time_ms: int
+    ) -> list[BotAction]:
+        """One env's events this step, from that env's bot."""
+        bot = self._bots.get(env_index)
+        if bot is None or bot.player_id != player_id:
+            bot = self._bots[env_index] = self._build_bot(env_index, player_id)
+        bot.update_state(state)
+        return bot.decide(sim_time_ms / 1000.0)
 
     def reset(self, env_indices: Sequence[int]) -> None:
         for i in env_indices:
@@ -188,11 +207,11 @@ class VariedRuleBasedOpponent(RuleBasedOpponent):
         return RuleBasedBot(player_id, config, rng)
 
 
-def make_opponent(stage: OpponentStage, seed: int | None = None) -> Opponent:
+def make_opponent(stage: str, seed: int | None = None) -> Opponent:
     """The opponent for a stage.
 
     Args:
-        stage: The stage
+        stage: The stage, one of OPPONENT_STAGES
         seed: Seed of everything random in the opponent (random if None).
             Only `rule_based_varied` draws anything
 
@@ -205,4 +224,6 @@ def make_opponent(stage: OpponentStage, seed: int | None = None) -> Opponent:
         return RuleBasedOpponent()
     if stage == "rule_based_varied":
         return VariedRuleBasedOpponent(seed)
-    raise ValueError(unknown_opponent_message(stage))
+    raise ValueError(
+        f"Unknown opponent stage {stage!r}: choose one of {', '.join(OPPONENT_STAGES)}"
+    )

@@ -19,7 +19,6 @@ from bot.gym.opponents import (
     VARIED_AIM_ERROR_DEG,
     VARIED_MIN_CHARGE_SEC,
     VARIED_STANDOFF_PX,
-    unknown_opponent_message,
 )
 from bot.models import GameState, PlayerState
 from tests.unit.fake_training_server import FakeTrainingServer, player_state
@@ -255,9 +254,8 @@ class TestMakeOpponent:
         with pytest.raises(
             ValueError, match="stationary, rule_based, rule_based_varied"
         ) as excinfo:
-            make_opponent("ppo_gen_000")  # type: ignore[arg-type]
-        # The same message the config and the CLI give.
-        assert str(excinfo.value) == unknown_opponent_message("ppo_gen_000")
+            make_opponent("ppo_gen_000")
+        assert "'ppo_gen_000'" in str(excinfo.value)
 
     def test_stationary_sends_nothing(self) -> None:
         server = FakeTrainingServer()
