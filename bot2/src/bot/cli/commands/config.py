@@ -95,6 +95,15 @@ def validate(
             "no evaluations will run during training"
         )
 
+    if (
+        config.opponent == "self_play"
+        and config.snapshot_interval > config.total_timesteps
+    ):
+        warnings.append(
+            "snapshot_interval is greater than total_timesteps - "
+            "a self-play run will register no model"
+        )
+
     # Check PPO config reasonableness
     ppo = config.ppo_config.core
     if ppo.learning_rate > 0.01:

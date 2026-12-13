@@ -62,8 +62,19 @@ registry_path: "./model_registry"     # Where to store trained models
 # Stages: stationary, rule_based, or rule_based_varied (the rule-based bot with
 # settings drawn per episode). Evaluation plays the same stage, except that
 # rule_based_varied is evaluated against rule_based.
-opponent: stationary                  # Stage trained against
-opponent_model_id: null               # Must be null: model opponents arrive with self-play (#126)
+# self_play trains one learner against a pool of its own snapshots, and is
+# evaluated against rule_based. The pool is every matching model in the registry,
+# so give a self-play run a registry directory of its own (--registry).
+opponent: stationary                  # Stage trained against, or self_play
+opponent_model_id: null               # Registry model to train against instead of the stage (not with self_play)
+
+# Self-play settings (used only with opponent: self_play)
+# init_model_id: ppo_gen_000          # Registry model the learner starts from (default: a new network)
+snapshot_interval: 500000             # Steps between snapshots, each taken at the next PPO update boundary
+opponent_sampling:                    # Share of episodes per kind of opponent; must sum to 1
+  latest: 0.5                         # The latest model in the registry
+  earlier: 0.3                        # A random earlier model
+  rule_based: 0.2                     # The rule-based bot, settings drawn per episode
 
 # Logging
 log_interval: 2048                    # Steps between log outputs

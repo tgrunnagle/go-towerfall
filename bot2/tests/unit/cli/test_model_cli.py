@@ -3,6 +3,7 @@
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from stable_baselines3 import PPO
@@ -12,12 +13,14 @@ from typer.testing import CliRunner
 from bot.cli.commands import model as model_cli
 from bot.cli.main import app
 from bot.gym import Opponent, OpponentStage, SteppedVecEnv, make_opponent
+from bot.gym.model_opponent import ModelOpponent
 from bot.training.registry import ModelRegistry, TrainingMetrics
 from tests.unit.fake_game_env import FakeGameEnv
 from tests.unit.fake_training_server import FakeTrainingServer
 from tests.unit.fixed_spaces_env import OLD_SPACES, FixedSpacesEnv
 from tests.unit.multi_choice_env import MultiChoiceTargetEnv
 from tests.unit.native_registry_entry import add_native_entry
+from tests.unit.registry_models import add_sb3_model
 
 runner = CliRunner()
 
@@ -172,7 +175,11 @@ class TestModelEvaluate:
         assert _row(table, "│ Deaths").split()[-2] == "0"
         assert _row(table, "│ Draws").split()[-2] == "3"
         assert _row(table, "│ Wins").split()[-2] == "0"
-        assert _row(table, "Win Rate 95% CI").split()[-4:-1] == ["0.000", "to", "0.561"]
+        assert _row(table, "│ Win Rate 95% CI").split()[-4:-1] == [
+            "0.000",
+            "to",
+            "0.561",
+        ]
         # Three 5-step episodes, one per room: one reset, five steps, one reset.
         assert len(server.step_requests()) == 1 + 5 + 1
 
@@ -306,12 +313,85 @@ class TestModelEvaluate:
                 "--registry",
                 str(mixed_registry),
                 "--opponent",
-                "ppo_gen_000",
+                "ppo_gen_042",
             ],
         )
         assert result.exit_code == 1
         output = " ".join(result.stdout.split())
         assert "choose one of stationary, rule_based" in output
+        assert "ID of a model in the registry" in output
+
+    def test_evaluate_against_unloadable_model_fails(
+        self, mixed_registry: Path
+    ) -> None:
+        result = runner.invoke(
+            app,
+            [
+                "model",
+                "evaluate",
+                "ppo_gen_001",
+                "--registry",
+                str(mixed_registry),
+                "--opponent",
+                "ppo_gen_000",
+            ],
+        )
+        assert result.exit_code == 1
+        output = " ".join(result.stdout.split())
+        assert "Failed to load opponent 'ppo_gen_000'" in output
+        assert "predates the SB3 format" in output
+
+    def test_evaluate_against_a_registry_model(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The model named by --opponent plays, and draws are left out of the
+        decisive win rate."""
+        registry = ModelRegistry(tmp_path / "registry")
+        for seed in range(2):
+            add_sb3_model(registry, seed=seed)
+        server = FakeTrainingServer()
+        real_env = model_cli.SteppedVecEnv
+        envs: list[SteppedVecEnv] = []
+
+        class KillingEnv(real_env):  # type: ignore[misc, valid-type]
+            def step_wait(self) -> Any:
+                # Room 0 wins its only episode; the others reach the limit.
+                if len(server.step_requests()) == 2:
+                    server.kill_opponent(0)
+                return super().step_wait()
+
+        def env_on_fake_server(*args: Any, **kwargs: Any) -> object:
+            envs.append(KillingEnv(*args, transport=server.transport, **kwargs))
+            return envs[0]
+
+        monkeypatch.setattr(model_cli, "SteppedVecEnv", env_on_fake_server)
+        result = runner.invoke(
+            app,
+            [
+                "model",
+                "evaluate",
+                "ppo_gen_001",
+                "--opponent",
+                "ppo_gen_000",
+                "--registry",
+                str(registry.registry_path),
+                "--episodes",
+                "3",
+                "--max-steps",
+                "5",
+            ],
+        )
+
+        assert result.exit_code == 0, result.stdout
+        assert "Opponent: ppo_gen_000\n" in result.stdout
+        table = result.stdout.split("Evaluation Results")[1]
+        assert _row(table, "│ Win Rate  ").split()[-2] == "0.333"
+        assert _row(table, "│ Decisive Win Rate  ").split()[-2] == "1.000"
+        interval = _row(table, "│ Decisive Win Rate 95% CI").split()
+        assert interval[-4:-1] == ["0.207", "to", "1.000"]
+        opponent = envs[0].opponent
+        assert isinstance(opponent, ModelOpponent)
+        assert opponent.model_id(0) == "ppo_gen_000"
 
     def test_evaluate_native_model_fails(self, mixed_registry: Path) -> None:
         result = runner.invoke(

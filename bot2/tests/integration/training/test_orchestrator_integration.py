@@ -83,6 +83,7 @@ class TestOrchestratorTraining:
         async with TrainingOrchestrator(config) as orchestrator:
             orchestrator.register_callback(events.append)
             metadata = await orchestrator.train()
+            assert metadata is not None
 
         assert metadata.format == ModelFormat.SB3
         assert metadata.training_metrics.total_timesteps == 2 * ROLLOUT
@@ -109,6 +110,7 @@ class TestOrchestratorTraining:
             second.load_checkpoint(str(checkpoint))
             assert second.total_timesteps == ROLLOUT
             metadata = await second.train()
+            assert metadata is not None
         assert metadata.training_metrics.total_timesteps == 2 * ROLLOUT
         assert metadata.generation == 1
 
@@ -123,4 +125,5 @@ class TestOrchestratorTraining:
 
             orchestrator.register_callback(stop_on_progress)
             metadata = await orchestrator.train()
+            assert metadata is not None
         assert metadata.training_metrics.total_timesteps == ROLLOUT

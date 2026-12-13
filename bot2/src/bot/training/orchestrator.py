@@ -22,13 +22,21 @@ import numpy as np
 from stable_baselines3 import PPO
 from stable_baselines3.common.callbacks import BaseCallback
 from stable_baselines3.common.save_util import load_from_zip_file
+from stable_baselines3.common.utils import get_device
 from stable_baselines3.common.vec_env import VecEnv
 
 from bot.config.ppo_config import model_hyperparameters
-from bot.gym.opponents import OpponentStage, evaluation_stage, make_opponent
+from bot.gym.model_opponent import ModelOpponent
+from bot.gym.opponents import (
+    OPPONENT_STAGES,
+    Opponent,
+    evaluation_stage,
+    make_opponent,
+)
 from bot.gym.stepped_env import SteppedVecEnv
 from bot.gym.termination import TerminationConfig
 from bot.training.metrics import EpisodeMetrics, MetricsLogger, TrainingStepMetrics
+from bot.training.opponent_pool import FrozenPolicies
 from bot.training.orchestrator_config import OrchestratorConfig
 from bot.training.policy_rollout import run_policy_episodes
 from bot.training.registry import (
@@ -58,14 +66,18 @@ class EnvSpec:
         num_envs: Number of envs in the vector environment
         seed: Run seed of the environment (None for a random one)
         max_episode_steps: Steps before an episode is truncated
-        opponent: Stage of the environment's opponent
+        opponent: Name of the environment's opponent: a stage, "self_play" or
+            a registry model's ID
+        model_opponent: The opponent itself when it plays registry models;
+            None for a stage, which `make_opponent` builds
     """
 
     role: EnvRole
     num_envs: int
     seed: int | None
     max_episode_steps: int
-    opponent: OpponentStage
+    opponent: str
+    model_opponent: Opponent | None = None
 
 
 EnvFactory = Callable[[OrchestratorConfig, EnvSpec], VecEnv]
@@ -89,7 +101,7 @@ def stepped_env_factory(config: OrchestratorConfig, spec: EnvSpec) -> VecEnv:
         max_episode_steps=spec.max_episode_steps,
         disable_respawn_timer=config.game_config.disable_respawn_timer,
         termination_config=TerminationConfig.one_life(spec.max_episode_steps),
-        opponent=make_opponent(spec.opponent, spec.seed),
+        opponent=spec.model_opponent or make_opponent(spec.opponent, spec.seed),
         room_name_prefix=prefix,
         player_name=f"{prefix}Bot",
     )
@@ -139,6 +151,7 @@ class _TrainingCallback(BaseCallback):
 
     def _on_rollout_start(self) -> None:
         self._log_update()
+        self._orchestrator.on_update_boundary()
 
     def _on_step(self) -> bool:
         self._orchestrator.on_env_step(self.locals.get("infos", []))
@@ -146,6 +159,9 @@ class _TrainingCallback(BaseCallback):
 
     def _on_training_end(self) -> None:
         self._log_update()
+        # A run told to stop ends within a rollout, not at an update boundary.
+        if self._orchestrator.is_running:
+            self._orchestrator.on_update_boundary()
 
     def _log_update(self) -> None:
         if self.model._n_updates == self._logged_n_updates:
@@ -185,7 +201,8 @@ class TrainingOrchestrator:
         registry: Model registry instance
         num_updates: Number of PPO updates performed in this process
         completed_episodes: Training episodes completed in this process
-        current_generation: Generation the final model is registered as
+        policies: Frozen policies of the registry's models, for opponents
+        current_generation: Generation the next model is registered as
         is_running: Whether training is in progress
         logged_error: The error train() stopped on and logged, if any
     """
@@ -209,6 +226,7 @@ class TrainingOrchestrator:
         self.model: PPO | None = None
         self.metrics_logger: MetricsLogger | None = None
         self.registry: ModelRegistry | None = None
+        self.policies: FrozenPolicies | None = None
 
         # Training state
         self.num_updates = 0
@@ -241,11 +259,18 @@ class TrainingOrchestrator:
     async def setup(self) -> None:
         """Initialize all training components.
 
-        Builds the training environment, the SB3 model, the metrics logger
-        and the model registry. Environments create their rooms on their
-        first reset, inside `train`.
+        Opens the model registry, then builds the training environment with
+        its opponent, the SB3 model and the metrics logger. Environments
+        create their rooms on their first reset, inside `train`.
         """
         logger.info("Setting up training orchestrator...")
+
+        Path(self.config.registry_path).mkdir(parents=True, exist_ok=True)
+        self.registry = ModelRegistry(registry_path=self.config.registry_path)
+        self.current_generation = self.registry.get_next_generation()
+        self.policies = FrozenPolicies(
+            self.registry, get_device(self.config.ppo_config.training.device)
+        )
 
         self.env = self._env_factory(
             self.config,
@@ -254,7 +279,8 @@ class TrainingOrchestrator:
                 num_envs=self.config.num_envs,
                 seed=self.config.seed,
                 max_episode_steps=self.config.max_episode_steps,
-                opponent=self.config.opponent,
+                opponent=self.config.opponent_model_id or self.config.opponent,
+                model_opponent=self._training_opponent(),
             ),
         )
         self.model = PPO(
@@ -279,10 +305,6 @@ class TrainingOrchestrator:
             )
             logger.info("Metrics logger initialized: %s", metrics_log_dir)
 
-        Path(self.config.registry_path).mkdir(parents=True, exist_ok=True)
-        self.registry = ModelRegistry(registry_path=self.config.registry_path)
-        self.current_generation = self.registry.get_next_generation()
-
         Path(self.config.checkpoint_dir).mkdir(parents=True, exist_ok=True)
 
         logger.info(
@@ -292,6 +314,22 @@ class TrainingOrchestrator:
         )
         logger.info("Training on device: %s", self.model.device)
         logger.info("Current generation: %d", self.current_generation)
+
+    def _training_opponent(self) -> Opponent | None:
+        """The training env's opponent if it plays registry models, else None."""
+        if self.config.opponent_model_id is None:
+            return None
+        return self._fixed_opponent(self.config.opponent_model_id)
+
+    def _fixed_opponent(self, model_id: str) -> Opponent:
+        """One registry model as the opponent of every episode.
+
+        The model is loaded here, so a bad ID fails before any room is made.
+        """
+        if self.policies is None:
+            raise RuntimeError("Must call setup() first")
+        self.policies(model_id)
+        return ModelOpponent(self.policies, lambda env_index, episode: model_id)
 
     def load_checkpoint(self, checkpoint_path: str) -> list[str]:
         """Load a training checkpoint to resume training.
@@ -355,7 +393,7 @@ class TrainingOrchestrator:
             raise RuntimeError("Must call setup() first")
         return model_hyperparameters(self.model, self.config.ppo_config.training.device)
 
-    async def train(self) -> ModelMetadata:
+    async def train(self) -> ModelMetadata | None:
         """Train until the configured total timesteps, then register the model.
 
         Runs SB3's `learn` synchronously; it blocks the event loop until
@@ -365,7 +403,8 @@ class TrainingOrchestrator:
         re-raised, and no model is registered.
 
         Returns:
-            Metadata of the final trained model registered in the registry
+            Metadata of the final trained model registered in the registry;
+            None only in self-play (see `SelfPlayTrainer`)
 
         Raises:
             RuntimeError: If setup() was not called before train()
@@ -390,6 +429,8 @@ class TrainingOrchestrator:
                     callback=_TrainingCallback(self),
                     reset_num_timesteps=False,
                 )
+            else:
+                self.on_update_boundary()
         except KeyboardInterrupt:
             logger.info("Training interrupted by user")
         except Exception as e:
@@ -399,7 +440,7 @@ class TrainingOrchestrator:
             self.is_running = False
 
         try:
-            return await self._register_final_model()
+            return await self._finish_training()
         except Exception as e:
             self._stop_on_error(e)
             raise
@@ -432,6 +473,12 @@ class TrainingOrchestrator:
             eval_metrics = self._run_evaluation()
             self._invoke_callbacks({"type": "evaluation", "metrics": eval_metrics})
             self._last_eval_step = step
+
+    def on_update_boundary(self) -> None:
+        """Handle a point between updates, where the weights are settled.
+
+        Called before each rollout and when training reaches its total steps.
+        """
 
     def _record_episode(self, episode: dict[str, Any]) -> None:
         """Log one completed training episode, once, from its `infos` entry."""
@@ -572,8 +619,14 @@ class TrainingOrchestrator:
         self._invoke_callbacks({"type": "checkpoint", "path": str(checkpoint_path)})
         return checkpoint_path
 
-    def _run_evaluation(self) -> dict[str, Any]:
-        """Play evaluation episodes against the training stage's evaluation stage.
+    def _evaluation_opponent(self) -> str:
+        """What the run is evaluated against: its fixed model, or a stage."""
+        return self.config.opponent_model_id or evaluation_stage(self.config.opponent)
+
+    def _run_evaluation(
+        self, opponent: str | None = None, tag: str = "eval"
+    ) -> dict[str, Any]:
+        """Play evaluation episodes against one opponent.
 
         Plays `eval_episodes` one-life episodes on an evaluation environment
         of its own, sampling actions from the policy as training does, and
@@ -584,13 +637,18 @@ class TrainingOrchestrator:
         left idle for 10 minutes, so a room kept between evaluations could
         be gone by the next one. The training environment is not touched.
 
+        Args:
+            opponent: A stage or a registry model's ID (the run's evaluation
+                opponent if None)
+            tag: Tag of the evaluation's metrics record
+
         Returns:
             Dictionary of evaluation metrics
         """
         if self.model is None:
-            return {}
+            raise RuntimeError("Must call setup() first")
         eval_seed = None if self.config.seed is None else self.config.seed + 1
-        opponent = evaluation_stage(self.config.opponent)
+        opponent = opponent or self._evaluation_opponent()
         eval_env = self._env_factory(
             self.config,
             EnvSpec(
@@ -602,6 +660,11 @@ class TrainingOrchestrator:
                     self.config.max_eval_episode_steps,
                 ),
                 opponent=opponent,
+                model_opponent=(
+                    None
+                    if opponent in OPPONENT_STAGES
+                    else self._fixed_opponent(opponent)
+                ),
             ),
         )
         logger.info(
@@ -631,11 +694,11 @@ class TrainingOrchestrator:
             "eval_avg_deaths": summary["avg_deaths"],
             "eval_kd_ratio": summary["kd_ratio"],
         }
-        self._log_evaluation(metrics)
+        self._log_evaluation(metrics, tag)
         return metrics
 
-    def _log_evaluation(self, metrics: dict[str, Any]) -> None:
-        """Log an evaluation's results and write its one `eval` metrics record."""
+    def _log_evaluation(self, metrics: dict[str, Any], tag: str) -> None:
+        """Log an evaluation's results and write its one metrics record."""
         logger.info(
             "Evaluation vs %s at %s steps: %d episodes, %d wins, %d losses, "
             "%d draws, win rate %.3f (95%% CI %.3f to %.3f), avg reward %.3f, "
@@ -655,7 +718,7 @@ class TrainingOrchestrator:
         if self.metrics_logger is not None:
             # One record per evaluation, at the training step it measured.
             self.metrics_logger.log_scalars(
-                "eval",
+                tag,
                 {
                     "episodes": float(metrics["eval_episodes"]),
                     "wins": float(metrics["eval_wins"]),
@@ -670,11 +733,23 @@ class TrainingOrchestrator:
                 self.total_timesteps,
             )
 
-    async def _register_final_model(self) -> ModelMetadata:
-        """Evaluate the final model and register it as an SB3 model.
+    async def _finish_training(self) -> ModelMetadata | None:
+        """Evaluate the final model and register it as an SB3 model."""
+        logger.info("Registering final model...")
+        return self._register_model(
+            [self._run_evaluation()], self.config.opponent_model_id
+        )
 
-        The metadata's win rate and its `evaluations` entry are the final
-        evaluation's; its episode count is the training episodes completed.
+    def _register_model(
+        self, evaluations: list[dict[str, Any]], opponent_model_id: str | None
+    ) -> ModelMetadata:
+        """Register the model as it is now, as `current_generation`.
+
+        Args:
+            evaluations: Its evaluations' metrics, at least one. The
+                metadata's training metrics are the first one's, except the
+                episode count, which is the training episodes completed
+            opponent_model_id: The model it trained against, if any
 
         Returns:
             Metadata of the registered model
@@ -682,51 +757,49 @@ class TrainingOrchestrator:
         if self.model is None or self.registry is None:
             raise RuntimeError("Components not initialized")
 
-        logger.info("Registering final model...")
-        eval_metrics = self._run_evaluation()
+        eval_metrics = evaluations[0]
         training_duration = time.monotonic() - self._training_start_monotonic
 
         training_metrics = TrainingMetrics(
             total_episodes=self.completed_episodes,
             total_timesteps=self.total_timesteps,
-            average_reward=eval_metrics.get("eval_avg_reward", 0.0),
-            average_episode_length=eval_metrics.get("eval_avg_length", 0.0),
-            win_rate=eval_metrics.get("eval_win_rate", 0.0),
-            average_kills=eval_metrics.get("eval_avg_kills", 0.0),
-            average_deaths=eval_metrics.get("eval_avg_deaths", 0.0),
-            kills_deaths_ratio=eval_metrics.get("eval_kd_ratio", 0.0),
+            average_reward=eval_metrics["eval_avg_reward"],
+            average_episode_length=eval_metrics["eval_avg_length"],
+            win_rate=eval_metrics["eval_win_rate"],
+            average_kills=eval_metrics["eval_avg_kills"],
+            average_deaths=eval_metrics["eval_avg_deaths"],
+            kills_deaths_ratio=eval_metrics["eval_kd_ratio"],
         )
-        evaluations: list[OpponentEvaluation] = []
-        if "eval_wins" in eval_metrics:
-            evaluations.append(
-                OpponentEvaluation(
-                    opponent=eval_metrics["eval_opponent"],
-                    episodes=eval_metrics["eval_episodes"],
-                    wins=eval_metrics["eval_wins"],
-                    losses=eval_metrics["eval_losses"],
-                    draws=eval_metrics["eval_draws"],
-                    win_rate=eval_metrics["eval_win_rate"],
-                    win_rate_low=eval_metrics["eval_win_rate_low"],
-                    win_rate_high=eval_metrics["eval_win_rate_high"],
-                )
-            )
         model_id = self.registry.register_sb3_model(
             model=self.model,
             generation=self.current_generation,
-            opponent_model_id=None,
+            opponent_model_id=opponent_model_id,
             training_metrics=training_metrics,
             hyperparameters=self._hyperparameters(),
             training_duration_seconds=training_duration,
-            evaluations=evaluations,
+            evaluations=[
+                OpponentEvaluation(
+                    opponent=metrics["eval_opponent"],
+                    episodes=metrics["eval_episodes"],
+                    wins=metrics["eval_wins"],
+                    losses=metrics["eval_losses"],
+                    draws=metrics["eval_draws"],
+                    win_rate=metrics["eval_win_rate"],
+                    win_rate_low=metrics["eval_win_rate_low"],
+                    win_rate_high=metrics["eval_win_rate_high"],
+                )
+                for metrics in evaluations
+            ],
         )
-        logger.info("Training complete. Model registered as: %s", model_id)
+        logger.info("Model registered as: %s", model_id)
         return self.registry.get_metadata(model_id)
 
     def register_callback(self, callback: Callable[[dict[str, Any]], None]) -> None:
         """Register a callback for training events.
 
         Callbacks receive dictionaries with:
-        - "type": Event type ("progress", "evaluation", "checkpoint")
+        - "type": Event type ("progress", "evaluation", "checkpoint", and
+          "snapshot" in self-play)
         - "metrics": Relevant metrics for the event ("path" for checkpoints)
 
         Args:
@@ -744,7 +817,8 @@ class TrainingOrchestrator:
     def stop(self) -> None:
         """Signal the training loop to stop after the current step.
 
-        The model trained so far is still registered.
+        The model trained so far is still registered; in self-play it is
+        saved as a checkpoint instead.
         """
         logger.info("Stopping training...")
         self.is_running = False

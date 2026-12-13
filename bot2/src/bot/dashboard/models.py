@@ -13,10 +13,10 @@ class GenerationMetrics(BaseModel):
     """Aggregated metrics for a single model generation.
 
     These metrics summarize training performance for one generation in the
-    successive training pipeline, enabling comparison across generations.
+    model registry, enabling comparison across generations.
 
     Attributes:
-        generation_id: Generation number in the successive training pipeline
+        generation_id: Generation number in the model registry
         model_version: Model ID from the registry (e.g., "ppo_gen_003")
         opponent_type: Description of opponent trained against
         total_episodes: Number of training episodes completed

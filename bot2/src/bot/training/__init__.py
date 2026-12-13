@@ -52,8 +52,9 @@ from bot.training.metrics import (
     TensorBoardWriter,
     TrainingStepMetrics,
 )
+from bot.training.opponent_pool import OpponentPool
 from bot.training.orchestrator import TrainingOrchestrator
-from bot.training.orchestrator_config import OrchestratorConfig
+from bot.training.orchestrator_config import OpponentSampling, OrchestratorConfig
 from bot.training.registry import (
     ModelAlreadyExistsError,
     ModelMetadata,
@@ -64,6 +65,7 @@ from bot.training.registry import (
     StorageBackend,
     TrainingMetrics,
 )
+from bot.training.self_play import SelfPlayTrainer
 from bot.training.server_manager import (
     GameInstance,
     GameServerManager,
@@ -76,6 +78,10 @@ __all__ = [
     # Orchestrator
     "TrainingOrchestrator",
     "OrchestratorConfig",
+    # Self-play
+    "SelfPlayTrainer",
+    "OpponentPool",
+    "OpponentSampling",
     # Successive training
     "SuccessiveTrainer",
     "SuccessiveTrainingConfig",

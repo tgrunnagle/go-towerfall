@@ -26,7 +26,7 @@ from bot.cli.utils.output import (
     print_warning,
 )
 from bot.cli.utils.progress import TrainingProgressDisplay
-from bot.gym.opponents import OPPONENT_STAGES
+from bot.gym.opponents import SELF_PLAY, TRAINING_OPPONENTS
 from bot.training.orchestrator import (
     TrainingOrchestrator,
     checkpoint_timesteps,
@@ -34,6 +34,7 @@ from bot.training.orchestrator import (
 )
 from bot.training.orchestrator_config import OrchestratorConfig
 from bot.training.registry import ModelMetadata
+from bot.training.self_play import SelfPlayTrainer
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -124,9 +125,16 @@ def start(
             "--opponent",
             "-o",
             help=(
-                f"Opponent stage: {' or '.join(OPPONENT_STAGES)} (model "
-                "opponents arrive with self-play, #126)"
+                f"Opponent: {' or '.join(TRAINING_OPPONENTS)}; replaces the "
+                "config's opponent_model_id"
             ),
+        ),
+    ] = None,
+    init_model_id: Annotated[
+        str | None,
+        typer.Option(
+            "--init-model-id",
+            help="Registry model a self_play run starts from",
         ),
     ] = None,
     checkpoint_dir: Annotated[
@@ -155,6 +163,8 @@ def start(
         uv run python -m bot.cli train start --config config/training.yaml
         uv run python -m bot.cli train start --timesteps 500000 --num-envs 4
         uv run python -m bot.cli train start --config config/training.yaml --opponent rule_based
+        uv run python -m bot.cli train start --opponent self_play \\
+            --registry ./self_play_registry --init-model-id ppo_gen_000
     """
     # Load configuration
     orch_config = _load_config(config)
@@ -169,7 +179,9 @@ def start(
     if server_url is not None:
         config_dict["game_server_url"] = server_url
     if opponent is not None:
-        config_dict["opponent"] = opponent
+        _set_opponent(config_dict, opponent)
+    if init_model_id is not None:
+        config_dict["init_model_id"] = init_model_id
     if seed is not None:
         config_dict["seed"] = seed
 
@@ -196,7 +208,10 @@ def start(
     console.print(f"\n[bold]Training Run:[/bold] {run.run_id}")
     console.print(f"[bold]Timesteps:[/bold] {orch_config.total_timesteps:,}")
     console.print(f"[bold]Environments:[/bold] {orch_config.num_envs}")
-    console.print(f"[bold]Opponent:[/bold] {orch_config.opponent}")
+    console.print(
+        f"[bold]Opponent:[/bold] "
+        f"{orch_config.opponent_model_id or orch_config.opponent}"
+    )
     console.print(f"[bold]Server:[/bold] {orch_config.game_server_url}")
     console.print()
 
@@ -271,6 +286,12 @@ def _progress_callback(
             )
             tracker.save_run(run)
 
+        elif event_type == "snapshot":
+            run.update_progress(
+                timesteps=metrics["timesteps"], generation=metrics["generation"]
+            )
+            tracker.save_run(run)
+
         elif event_type == "evaluation" and display is not None:
             display.show_evaluation(metrics)
 
@@ -283,10 +304,46 @@ def _progress_callback(
     return on_event
 
 
-def _print_completion(metadata: ModelMetadata) -> None:
-    """Report a finished run's registered model and its final evaluation."""
+def _make_orchestrator(config: OrchestratorConfig) -> TrainingOrchestrator:
+    """The orchestrator a configuration calls for."""
+    if config.opponent == SELF_PLAY:
+        return SelfPlayTrainer(config)
+    return TrainingOrchestrator(config)
+
+
+def _finish_run(
+    run: TrainingRun, tracker: RunTracker, config: OrchestratorConfig, steps: int
+) -> None:
+    """Record how a run ended.
+
+    A self-play run told to stop before its total steps leaves a checkpoint
+    rather than a final model, so it is recorded as stopped, which `train
+    resume --run-id` accepts.
+    """
+    if config.opponent == SELF_PLAY and steps < config.total_timesteps:
+        run.stop()
+    else:
+        run.complete()
+    tracker.save_run(run)
+
+
+def _print_completion(metadata: ModelMetadata | None, run: TrainingRun) -> None:
+    """Report a finished run's last registered model and its evaluations."""
     console.print()
-    print_success(f"Training completed! Model: [cyan]{metadata.model_id}[/cyan]")
+    if run.state == "stopped":
+        print_warning(
+            f"Training stopped; continue with `train resume --run-id {run.run_id}`"
+        )
+    if metadata is None:
+        print_warning(
+            "No snapshot was due, so no model was registered; the learner is in "
+            f"{run.last_checkpoint}"
+        )
+        return
+    if run.state == "stopped":
+        console.print(f"Last snapshot: [cyan]{metadata.model_id}[/cyan]")
+    else:
+        print_success(f"Training completed! Model: [cyan]{metadata.model_id}[/cyan]")
     console.print(f"  Generation: {metadata.generation}")
     console.print(f"  K/D Ratio: {metadata.training_metrics.kills_deaths_ratio:.2f}")
     console.print(f"  Avg Reward: {metadata.training_metrics.average_reward:.2f}")
@@ -310,7 +367,7 @@ async def _run_training(
 
     # Built before the try (its constructor does no I/O) so the signal handler
     # and the failure report below can reach it.
-    orchestrator = TrainingOrchestrator(config)
+    orchestrator = _make_orchestrator(config)
 
     # Setup signal handler for graceful shutdown
     shutdown_requested = False
@@ -338,11 +395,9 @@ async def _run_training(
             with display:
                 metadata = await orchestrator.train()
 
-        # Training completed successfully
-        run.complete()
-        tracker.save_run(run)
+        _finish_run(run, tracker, config, orchestrator.total_timesteps)
 
-        _print_completion(metadata)
+        _print_completion(metadata, run)
 
     except Exception as e:
         run.fail(str(e))
@@ -357,6 +412,14 @@ async def _run_training(
             signal.signal(signal.SIGTERM, original_sigterm)
 
 
+def _set_opponent(config_dict: dict[str, Any], opponent: str) -> None:
+    """Set the opponent, dropping the settings the new one does not use."""
+    config_dict["opponent"] = opponent
+    config_dict["opponent_model_id"] = None
+    if opponent != SELF_PLAY:
+        config_dict["init_model_id"] = None
+
+
 def _with_overrides(
     config: OrchestratorConfig,
     opponent: str | None,
@@ -365,12 +428,14 @@ def _with_overrides(
 ) -> OrchestratorConfig:
     """The configuration with the given command-line options applied.
 
+    An opponent given on the command line replaces a fixed model opponent.
+
     Raises:
         ValueError: If the result is not a valid configuration
     """
     config_dict = config.to_dict()
     if opponent is not None:
-        config_dict["opponent"] = opponent
+        _set_opponent(config_dict, opponent)
     if total_timesteps is not None:
         config_dict["total_timesteps"] = total_timesteps
     if server_url is not None:
@@ -442,9 +507,7 @@ def resume(
         typer.Option(
             "--opponent",
             "-o",
-            help=(
-                f"Opponent stage to continue against: {' or '.join(OPPONENT_STAGES)}"
-            ),
+            help=(f"Opponent to continue against: {' or '.join(TRAINING_OPPONENTS)}"),
         ),
     ] = None,
     total_timesteps: Annotated[
@@ -573,7 +636,7 @@ async def _resume_training(
     """Resume training from a checkpoint."""
     run.resume()
     tracker.save_run(run)
-    orchestrator = TrainingOrchestrator(config)
+    orchestrator = _make_orchestrator(config)
 
     try:
         display = TrainingProgressDisplay(config.total_timesteps, console)
@@ -595,10 +658,9 @@ async def _resume_training(
                 display.update_progress(orchestrator.total_timesteps)
                 metadata = await orchestrator.train()
 
-        run.complete()
-        tracker.save_run(run)
+        _finish_run(run, tracker, config, orchestrator.total_timesteps)
 
-        _print_completion(metadata)
+        _print_completion(metadata, run)
 
     except Exception as e:
         run.fail(str(e))
@@ -928,7 +990,7 @@ async def _run_training_background(
     tracker: RunTracker,
 ) -> None:
     """Run training in background mode (no console output)."""
-    orchestrator = TrainingOrchestrator(config)
+    orchestrator = _make_orchestrator(config)
     shutdown_requested = False
 
     def handle_signal(signum: int, frame: Any) -> None:
@@ -947,9 +1009,7 @@ async def _run_training_background(
             orchestrator.register_callback(_progress_callback(None, run, tracker))
             await orchestrator.train()
 
-        # Training completed successfully
-        run.complete()
-        tracker.save_run(run)
+        _finish_run(run, tracker, config, orchestrator.total_timesteps)
 
     except Exception as e:
         run.fail(str(e))
