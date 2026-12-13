@@ -769,7 +769,7 @@ class TestTrainResumeOptions:
             config: OrchestratorConfig, checkpoint: Path, run: object, tracker: object
         ) -> None:
             seen.append(config)
-            tracker.save_run(run)  # type: ignore[attr-defined]
+            tracker.save_run(run)  # ty: ignore[missing-attribute]
 
         monkeypatch.setattr("bot.cli.commands.train._resume_training", fake_resume)
 

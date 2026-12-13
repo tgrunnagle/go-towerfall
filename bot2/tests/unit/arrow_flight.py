@@ -39,8 +39,8 @@ def closest_pass(
         target.dx,
         target.dy,
         target.velocity_x,
-        target.velocity_y if target.airborne else 0.0,
-        PLAYER_GRAVITY if target.airborne else 0.0,
+        target.velocity_y if target.airborne or target.dashing else 0.0,
+        PLAYER_GRAVITY if target.airborne and not target.dashing else 0.0,
     )
     nearest = math.inf
     for _ in range(round(flight_sec / TICK_SEC)):

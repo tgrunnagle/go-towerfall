@@ -433,6 +433,36 @@ docker exec -it towerfall-control-plane kubectl get nodes
     +-------------------------------------------+
 ```
 
+## Container Security
+
+Every container runs as a non-root user with a read-only root filesystem, no capabilities, and no way to gain privileges. Every pod uses the `RuntimeDefault` seccomp profile and mounts no service account token. `task k8s:lint` (run by CI) fails on a template that leaves one of these out; accept a finding in [.kube-linter.yaml](.kube-linter.yaml) (for every manifest) or with an `ignore-check.kube-linter.io/<check>` annotation in the object's own `metadata.annotations`, not the pod template's (for one object), each with a reason.
+
+| Deployment | User | Writable paths |
+|------------|------|----------------|
+| `backend` | 10001 | none |
+| `frontend` | 101 (`nginx` in the base image) | `/var/cache/nginx`, `/run` |
+| `bot2` | 10001 | `/tmp` |
+| `cloudflared` | 65532 (`nonroot` in its image) | none |
+
+The manifests set the user as a number even though the images do too. Images released before they named a user would otherwise be refused after a rollback, and `cloudflared`'s image names its user, which Kubernetes cannot verify is not root.
+
+### Adding a writable path
+
+A process that writes anywhere else fails with "Read-only file system". Mount an `emptyDir` at the directory it writes to, rather than making the root filesystem writable:
+
+```yaml
+      containers:
+        - name: backend
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+```
+
+An `emptyDir` hides what the image has at that path, and its contents are lost when the pod is replaced. If the image must also run under docker compose, where no volume is mounted, make the directory writable for the image's user in its Dockerfile too, as `frontend/Dockerfile` does.
+
 ## Training Step API Must Stay Off
 
 Leave `TRAINING_STEP_API_ENABLED` unset on the backend Deployment. It enables stepped rooms and `POST /api/training/step`, which have no authentication beyond the player token that the unauthenticated `POST /api/createGame` hands out: anyone who can reach the backend could create up to 256 stepped rooms and keep the server busy stepping them. With the Cloudflare tunnel deployed, the public API hostname routes every path to the backend (`templates/tunnel/configmap.yaml`), so enabling it here would expose it to the internet. In-cluster training needs a backend that is not publicly routed first.
