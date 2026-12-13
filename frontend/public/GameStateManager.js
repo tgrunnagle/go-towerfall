@@ -7,6 +7,7 @@ import { BlockLayer } from './BlockLayer.js';
 import { isDevMode } from './DevMode.js';
 import { Constants } from './Constants.js';
 import { createBurstAnimation, Impact, isReducedMotion } from './KillEffects.js';
+import { KillFeed } from './KillFeed.js';
 import { SoundPlayer } from './Sounds.js';
 import { ART_SCALE, FRAMES, sprites } from './Sprites.js';
 
@@ -31,6 +32,7 @@ export class GameStateManager {
         this.animationManager = new AnimationsManager();
         this.blockLayer = new BlockLayer();
         this.sounds = new SoundPlayer();
+        this.killFeed = new KillFeed();
         this.impact = new Impact();
         // The picture of the world shown during a hit-pause, and the start of
         // the hit-pause it was drawn for
@@ -53,6 +55,7 @@ export class GameStateManager {
         this.trainingInfo = null;
         this.animationManager.reset();
         this.impact.reset();
+        this.killFeed.reset();
         sprites.reset();
     }
 
@@ -182,11 +185,20 @@ export class GameStateManager {
             this.animationManager.registerAnimation(createBurstAnimation(x, y, victim.getPlayerColor()));
         }
 
+        this.killFeed.add(this.describePlayer(killerId), this.describePlayer(victimId));
         this.sounds.play('kill', this.isCurrentPlayer(killerId));
 
         if (!isReducedMotion()) {
             this.impact.start(performance.now(), this.isCurrentPlayer(killerId) || this.isCurrentPlayer(victimId));
         }
+    }
+
+    // A player's name and colour for the kill feed, or null for one not held
+    describePlayer(objectId) {
+        const player = this.gameObjects[objectId];
+        return player instanceof PlayerGameObject
+            ? { name: player.serverState.name, color: player.getPlayerColor() }
+            : null;
     }
 
     isCurrentPlayer(objectId) {
@@ -203,7 +215,9 @@ export class GameStateManager {
         this.playFullChargeSounds(timestamp);
         this.renderWorld(canvasCtx, timestamp);
         this.drawSpectators(canvasCtx);
-        this.drawTrainingInfo(canvasCtx);
+        const trainingInfoBottom = this.drawTrainingInfo(canvasCtx);
+        this.killFeed.render(canvasCtx, timestamp, this.canvasSizeX - Constants.OVERLAY_MARGIN_PX,
+            trainingInfoBottom + Constants.OVERLAY_MARGIN_PX);
         this.drawReticle(canvasCtx);
     }
 
@@ -275,8 +289,9 @@ export class GameStateManager {
         });
     }
 
+    // Draws the training box, if there is one, and returns where it ends
     drawTrainingInfo(canvasCtx) {
-        if (!this.trainingInfo) return;
+        if (!this.trainingInfo) return 0;
 
         const padding = Constants.TRAINING_TEXT_PADDING;
         const lineHeight = Constants.TRAINING_TEXT_LINE_HEIGHT;
@@ -296,8 +311,8 @@ export class GameStateManager {
         const boxHeight = lines.length * lineHeight + padding * 2;
 
         // Position in top-right corner
-        const boxX = this.canvasSizeX - boxWidth - 10;
-        const boxY = 10;
+        const boxX = this.canvasSizeX - boxWidth - Constants.OVERLAY_MARGIN_PX;
+        const boxY = Constants.OVERLAY_MARGIN_PX;
 
         // Draw background
         canvasCtx.fillStyle = Constants.TRAINING_TEXT_BG_COLOR;
@@ -315,6 +330,8 @@ export class GameStateManager {
                 boxY + padding + index * lineHeight
             );
         });
+
+        return boxY + boxHeight;
     }
 
     handleMouseMove(x, y) {

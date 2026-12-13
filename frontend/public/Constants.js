@@ -89,6 +89,20 @@ export class Constants {
     static TRAINING_TEXT_PADDING = 10;
     static TRAINING_TEXT_LINE_HEIGHT = 22;
 
+    // Space between the overlays at the top right and the edges of the canvas
+    static OVERLAY_MARGIN_PX = 10;
+
+    // Kill feed (see KillFeed.js)
+    static KILL_FEED_MAX_LINES = 4;
+    static KILL_FEED_TIME_MS = 4000;
+    static KILL_FEED_NAME_LENGTH = 16;
+    static KILL_FEED_FONT = 'bold 14px Arial';
+    static KILL_FEED_TEXT_COLOR = '#FFFFFF';
+    static KILL_FEED_BG_COLOR = 'rgba(0, 0, 0, 0.7)';
+    static KILL_FEED_PADDING_PX = 8;
+    static KILL_FEED_LINE_HEIGHT_PX = 24;
+    static KILL_FEED_LINE_GAP_PX = 4;
+
     // Plain reticle, drawn until its sprite is loaded
     static RETICLE_RADIUS_PX = 9;
     static RETICLE_TICK_PX = 4; // how far each tick reaches in and out of the ring
