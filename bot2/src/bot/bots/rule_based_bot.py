@@ -26,8 +26,11 @@ MAX_FLIGHT_AT_FULL_CHARGE_SEC = 1.5
 # Distance of the release point from the bot. Far, so that the few pixels the
 # bot moves before the server handles the click barely turn the shot.
 RELEASE_DISTANCE_PX = 1000.0
-# The bot jumps at a target this far above it.
+# The bot jumps at an enemy this far above it.
 JUMP_HEIGHT_PX = 60.0
+# It jumps for an arrow this far above it: touching one takes 30 px or less, and
+# from the ground only a jump brings it closer.
+ARROW_JUMP_HEIGHT_PX = GAME_CONSTANTS.PLAYER_RADIUS
 # The bot does not walk toward a target this close horizontally.
 DEAD_ZONE_PX = 20.0
 CENTER_DEAD_ZONE_PX = 50.0
@@ -170,7 +173,7 @@ class RuleBasedBot(BaseBot):
             dy=dy,
             velocity_x=enemy.dx,
             velocity_y=enemy.dy,
-            falling=enemy.jump_count > 0 or abs(enemy.dy) > GROUNDED_MAX_SPEED,
+            airborne=enemy.jump_count > 0 or abs(enemy.dy) > GROUNDED_MAX_SPEED,
         )
 
     # ------------------------------------------------------------------
@@ -198,7 +201,7 @@ class RuleBasedBot(BaseBot):
         arrow = self._nearest_grounded_arrow(state, own)
         if own.arrow_count <= 0 and arrow is not None:
             dx, dy = self._displacement(state, own, arrow)
-            return self._direction(dx, DEAD_ZONE_PX), dy < -JUMP_HEIGHT_PX
+            return self._direction(dx, DEAD_ZONE_PX), dy < -ARROW_JUMP_HEIGHT_PX
         if target is None:
             return self._direction(
                 state.canvas_size_x / 2 - own.x, CENTER_DEAD_ZONE_PX

@@ -1,5 +1,9 @@
-"""Unit tests for the rule-based bot's shooting."""
+"""Unit tests for the rule-based bot's shooting.
 
+AC numbers refer to issue #168.
+"""
+
+import math
 from typing import Any
 
 import numpy as np
@@ -65,7 +69,7 @@ class TestRuleBasedBotShooting:
         assert clicks(RuleBasedBot("bot"), state, START_SEC) == []
 
     def test_blocked_shot_waits_for_full_charge(self) -> None:
-        """AC1.6"""
+        """AC1.6: a block holds the shot back, but never into the break."""
         bot = RuleBasedBot("bot")
         wall = tuple((280.0, 40.0 * row) for row in range(15))
         clear, blocked = (
@@ -92,7 +96,7 @@ class TestRuleBasedBotShooting:
         assert x > 200.0 and y < 560.0
 
     def test_releases_when_enemy_dies(self) -> None:
-        """AC1.7"""
+        """AC1.7: the arrow goes down, where it can be picked up."""
         bot = RuleBasedBot("bot")
         dead = {"dead": True}
         [(_, pressed, x, y)] = clicks(
@@ -104,14 +108,14 @@ class TestRuleBasedBotShooting:
         assert [c[1] for c in clicks(bot, bot_state(), START_SEC + 5.0)] == [True]
 
     def test_aims_across_the_edge(self) -> None:
-        """AC1.8"""
+        """AC1.8: 140 px to the left across the edge, against 740 px directly."""
         state = bot_state(bot=charging(x=20.0), enemy={"x": 760.0})
         [(_, pressed, x, _y)] = clicks(RuleBasedBot("bot"), state, START_SEC + 1.0)
         assert pressed is False
         assert x < 20.0
 
     def test_aim_error_is_seeded(self) -> None:
-        """AC1.9"""
+        """AC1.9: the generator decides the error, and nothing without one."""
 
         def events(aim_error_deg: float, seed: int) -> list[list[BotAction]]:
             bot = RuleBasedBot(
@@ -137,6 +141,22 @@ class TestRuleBasedBotShooting:
         # Each shot draws its own error.
         assert first[1] != first[2]
 
+    def test_aim_error_is_in_degrees(self) -> None:
+        """The setting is the standard deviation of the shots' rotation."""
+        state = bot_state(bot=charging())
+
+        def angle(bot: RuleBasedBot) -> float:
+            [(_, _, x, y)] = clicks(bot, state, START_SEC + 1.0)
+            return math.degrees(math.atan2(y - 300.0, x - 200.0))
+
+        exact = angle(RuleBasedBot("bot"))
+        bot = RuleBasedBot(
+            "bot", RuleBasedBotConfig(aim_error_deg=6.0), np.random.default_rng(0)
+        )
+        errors = [angle(bot) - exact for _ in range(500)]
+        assert np.std(errors) == pytest.approx(6.0, rel=0.15)
+        assert np.mean(errors) == pytest.approx(0.0, abs=1.0)
+
     @pytest.mark.parametrize(
         ("enemy", "target"),
         [
@@ -153,17 +173,17 @@ class TestRuleBasedBotShooting:
             ),
             pytest.param(
                 {"dy": -200.0, "jump_count": 1},
-                Target(200.0, 0.0, velocity_y=-200.0, falling=True),
+                Target(200.0, 0.0, velocity_y=-200.0, airborne=True),
                 id="jumping",
             ),
             pytest.param(
                 {"dy": 0.0, "jump_count": 1},
-                Target(200.0, 0.0, falling=True),
+                Target(200.0, 0.0, airborne=True),
                 id="at the top of a jump",
             ),
             pytest.param(
                 {"dy": 200.0},
-                Target(200.0, 0.0, velocity_y=200.0, falling=True),
+                Target(200.0, 0.0, velocity_y=200.0, airborne=True),
                 id="walked off a ledge",
             ),
             pytest.param({"dy": 8.0}, Target(200.0, 0.0), id="on the ground"),

@@ -80,6 +80,8 @@ def _travel(velocity: float, ticks: int, gravity: float) -> float:
     gain = gravity * TICK_SEC
     capped = _cap(velocity + gain)
     remaining = ticks - 1
+    # The velocity grows for `ramp` ticks until gravity brings it to the cap,
+    # and stays at MAX_AXIS_SPEED for the rest. Without gravity it never grows.
     ramp = remaining
     if gain > 0:
         ramp = min(remaining, int((MAX_AXIS_SPEED - capped) / gain) + 1)
@@ -95,6 +97,8 @@ def _launch_velocity(
     Returns None if no velocity within `max_speed` does.
     """
     gain = gravity * TICK_SEC
+    # The sum over the ticks solved for the launch velocity. It holds only if
+    # no tick after the first one runs into the cap.
     uncapped = distance / (ticks * TICK_SEC) - gain * (ticks - 1) / 2
     if ticks == 1 or (
         abs(uncapped + gain) <= MAX_AXIS_SPEED
@@ -102,6 +106,7 @@ def _launch_velocity(
     ):
         return uncapped if abs(uncapped) <= max_speed else None
 
+    # With the cap, bisect: the distance only grows with the launch velocity.
     low, high = -max_speed, max_speed
     if not _travel(low, ticks, gravity) <= distance <= _travel(high, ticks, gravity):
         return None
@@ -128,8 +133,8 @@ class Target:
         dx: Horizontal displacement from the shooter
         dy: Vertical displacement from the shooter
         velocity_x: Horizontal velocity
-        velocity_y: Vertical velocity; counts only while falling
-        falling: Whether the target is airborne, so gravity moves it. A
+        velocity_y: Vertical velocity; counts only while airborne
+        airborne: Whether the target is airborne, so gravity moves it. A
             target that is not stands on something and moves only sideways.
     """
 
@@ -137,12 +142,12 @@ class Target:
     dy: float
     velocity_x: float = 0.0
     velocity_y: float = 0.0
-    falling: bool = False
+    airborne: bool = False
 
     def after(self, ticks: int) -> tuple[float, float]:
         """The displacement from the shooter's firing position after `ticks` ticks."""
         x = self.dx + _travel(self.velocity_x, ticks, 0.0)
-        if not self.falling:
+        if not self.airborne:
             return x, self.dy
         return x, self.dy + _travel(self.velocity_y, ticks, GRAVITY_PX_PER_SEC2)
 
@@ -195,7 +200,10 @@ def arc_is_clear(
     charge_sec: float,
     max_flight_sec: float,
 ) -> bool:
-    """Whether an arrow meets its target before any block.
+    """Whether no block stops an arrow before it meets its target.
+
+    Also true when the flight limit passes with neither met, so it does not
+    say that the arrow hits; `solve_aim` answers that.
 
     Steps the arrow from the shooter's position, wrapped at the room edges as
     the server wraps it. The arrow is a line of its length ahead of its

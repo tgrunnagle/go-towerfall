@@ -1,4 +1,7 @@
-"""Unit tests for the rule-based bot's aiming, against the server's arrow flight."""
+"""Unit tests for the rule-based bot's aiming, against the server's arrow flight.
+
+AC numbers refer to issue #168.
+"""
 
 import math
 
@@ -65,7 +68,7 @@ class TestSolveAim:
     @pytest.mark.parametrize("distance", [100.0, 200.0, 280.0])
     @pytest.mark.parametrize("side", [-1, 1])
     def test_hits_still_target(self, distance: float, side: int) -> None:
-        """AC1.1"""
+        """AC1.1: at every charge with an answer."""
         found = passes(Target(dx=side * distance, dy=0.0))
         assert found
         assert max(found) <= PLAYER_RADIUS
@@ -80,12 +83,12 @@ class TestSolveAim:
                 Target(200.0, 0.0, velocity_x=-300.0), 0.5, id="running closer"
             ),
             pytest.param(
-                Target(200.0, 0.0, velocity_y=100.0, falling=True), 0.5, id="free fall"
+                Target(200.0, 0.0, velocity_y=100.0, airborne=True), 0.5, id="free fall"
             ),
         ],
     )
     def test_leads_moving_target(self, target: Target, flight_sec: float) -> None:
-        """AC1.2"""
+        """AC1.2: the arrow meets the target where it will be."""
         found = passes(target, flight_sec)
         assert found
         assert max(found) <= PLAYER_RADIUS
@@ -97,7 +100,7 @@ class TestSolveAim:
             pytest.param(Target(0.0, 290.0), id="below"),
             pytest.param(Target(150.0, 280.0), id="below and aside"),
             pytest.param(
-                Target(50.0, -250.0, velocity_y=500.0, falling=True), id="falling fast"
+                Target(50.0, -250.0, velocity_y=500.0, airborne=True), id="falling fast"
             ),
         ],
     )
@@ -129,29 +132,52 @@ class TestArcIsClear:
     """A block counts only if the arrow touches it before the target."""
 
     @staticmethod
-    def _clear(origin_x: float, target: Target, *blocks: tuple[float, float]) -> bool:
+    def _clear(
+        target: Target,
+        *blocks: tuple[float, float],
+        origin: tuple[float, float] = (200.0, 300.0),
+        charge_sec: float = FULL_CHARGE_SEC,
+    ) -> bool:
         state = GameState(
             blocks=make_blocks(*blocks),
             canvas_size_x=800,
             canvas_size_y=600,
         )
-        direction = solve_aim(target, FULL_CHARGE_SEC, 0.5)
+        direction = solve_aim(target, charge_sec, 0.5)
         assert direction is not None
-        return arc_is_clear(
-            state, (origin_x, 300.0), direction, target, FULL_CHARGE_SEC, 0.5
-        )
+        return arc_is_clear(state, origin, direction, target, charge_sec, 0.5)
 
     def test_block_between(self) -> None:
         target = Target(dx=200.0, dy=0.0)
-        assert self._clear(200.0, target)
-        assert not self._clear(200.0, target, (280.0, 280.0))
+        assert self._clear(target)
+        assert not self._clear(target, (280.0, 280.0))
 
     def test_block_behind_the_target_or_off_the_arc(self) -> None:
         target = Target(dx=200.0, dy=0.0)
-        assert self._clear(200.0, target, (440.0, 280.0), (280.0, 360.0))
+        assert self._clear(target, (440.0, 280.0), (280.0, 360.0))
 
-    def test_block_past_the_edge(self) -> None:
+    def test_block_under_a_curved_arc(self) -> None:
+        """A slow shot rises over the straight line and comes down on it again."""
+        target = Target(dx=150.0, dy=0.0)
+        # The arrow comes down into the first block, and passes below the second.
+        # Without gravity it would pass over the first and hit the second.
+        assert not self._clear(target, (280.0, 280.0), charge_sec=0.25)
+        assert self._clear(target, (280.0, 235.0), charge_sec=0.25)
+
+    def test_moving_target_meets_the_arrow_before_the_block(self) -> None:
+        """The target starts behind the block and has run past it by then."""
+        block = (350.0, 280.0)
+        assert not self._clear(Target(dx=200.0, dy=0.0), block)
+        assert self._clear(Target(dx=200.0, dy=0.0, velocity_x=-300.0), block)
+
+    def test_block_past_the_side_edge(self) -> None:
         """The arc leaves on the left and comes back in on the right."""
         target = Target(dx=-200.0, dy=0.0)
-        assert self._clear(20.0, target)
-        assert not self._clear(20.0, target, (770.0, 280.0))
+        assert self._clear(target, origin=(20.0, 300.0))
+        assert not self._clear(target, (770.0, 280.0), origin=(20.0, 300.0))
+
+    def test_block_past_the_top_edge(self) -> None:
+        """The arc leaves at the top and comes back in at the bottom."""
+        target = Target(dx=0.0, dy=-200.0)
+        assert self._clear(target, origin=(200.0, 20.0))
+        assert not self._clear(target, (180.0, 550.0), origin=(200.0, 20.0))

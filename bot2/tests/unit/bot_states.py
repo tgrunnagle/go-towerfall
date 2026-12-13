@@ -25,12 +25,14 @@ def bot_state(
     enemy: dict[str, Any] | None = None,
     with_enemy: bool = True,
     blocks: tuple[tuple[float, float], ...] = (),
-    grounded_arrow_x: float | None = None,
+    more_enemies: tuple[dict[str, Any], ...] = (),
+    arrows: tuple[dict[str, Any], ...] = (),
 ) -> GameState:
     """A room of 800 x 600 px with the bot ("bot") and, by default, one "enemy".
 
     Both stand still at y 300, the bot at x 200 and the enemy at x 400.
-    `bot` and `enemy` override arguments of `player_state`.
+    `bot`, `enemy` and `more_enemies` override arguments of `player_state`.
+    `arrows` override the state of an arrow grounded at (400, 300).
     """
     own = dict(bot or {})
     own.setdefault("x", 200.0)
@@ -39,22 +41,25 @@ def bot_state(
         theirs = dict(enemy or {})
         theirs.setdefault("x", 400.0)
         players["enemy"] = player_state("enemy", **theirs)
-    arrows = {}
-    if grounded_arrow_x is not None:
-        arrows["arrow"] = ArrowState.model_validate(
-            {
-                "id": "arrow",
-                "objectType": "arrow",
-                "x": grounded_arrow_x,
-                "y": 300.0,
-                "dx": 0.0,
-                "dy": 0.0,
-                "ag": True,
-            }
-        )
+    for i, fields in enumerate(more_enemies):
+        players[f"enemy-{i}"] = player_state(f"enemy-{i}", **fields)
     return GameState(
         players={k: PlayerState.model_validate(v) for k, v in players.items()},
-        arrows=arrows,
+        arrows={
+            f"arrow-{i}": ArrowState.model_validate(
+                {
+                    "id": f"arrow-{i}",
+                    "objectType": "arrow",
+                    "x": 400.0,
+                    "y": 300.0,
+                    "dx": 0.0,
+                    "dy": 0.0,
+                    "ag": True,
+                }
+                | fields
+            )
+            for i, fields in enumerate(arrows)
+        },
         blocks=make_blocks(*blocks),
         canvas_size_x=800,
         canvas_size_y=600,

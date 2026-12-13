@@ -1,4 +1,7 @@
-"""Unit tests for rule-based bot movement behaviors."""
+"""Unit tests for rule-based bot movement behaviors.
+
+AC numbers refer to issue #168.
+"""
 
 from typing import Any
 from unittest.mock import AsyncMock
@@ -320,7 +323,7 @@ class TestRuleBasedBotHorizontalMovement:
         assert keys(RuleBasedBot("bot"), state) == [(key, True)]
 
     def test_takes_shorter_way_around(self) -> None:
-        """AC2.1"""
+        """AC2.1: the way past the edge counts, and the edge itself is no reason to turn."""
         state = bot_state(bot={"x": 100.0}, enemy={"x": 700.0})
         assert keys(RuleBasedBot("bot"), state) == [("a", True)]
         # Already walking left, it keeps going past the edge.
@@ -335,7 +338,7 @@ class TestRuleBasedBotHorizontalMovement:
     def test_presses_again_only_when_stopped(
         self, dx: float, expected: list[Any]
     ) -> None:
-        """AC2.2"""
+        """AC2.2: the observed velocity decides, not the key sent before."""
         bot = RuleBasedBot("bot")
         state = bot_state(bot={"x": 100.0, "dx": dx}, enemy={"x": 500.0})
         assert keys(bot, state) == expected
@@ -354,18 +357,49 @@ class TestRuleBasedBotHorizontalMovement:
         assert keys(bot, bot_state(enemy=near)) == []
 
     def test_fetches_arrow_when_empty(self) -> None:
-        """AC2.4"""
+        """AC2.4: without arrows, the nearest one matters more than the enemy."""
         empty = {"x": 400.0, "arrow_count": 0}
         enemy = {"x": 700.0}
-        state = bot_state(bot=empty, enemy=enemy, grounded_arrow_x=100.0)
+        state = bot_state(bot=empty, enemy=enemy, arrows=({"x": 100.0},))
         assert keys(RuleBasedBot("bot"), state) == [("a", True)]
         # With an arrow left it goes for the enemy.
-        state = bot_state(bot={"x": 400.0}, enemy=enemy, grounded_arrow_x=100.0)
+        state = bot_state(bot={"x": 400.0}, enemy=enemy, arrows=({"x": 100.0},))
         assert keys(RuleBasedBot("bot"), state) == [("d", True)]
 
     def test_fetches_arrow_across_the_edge(self) -> None:
-        state = bot_state(bot={"x": 50.0, "arrow_count": 0}, grounded_arrow_x=750.0)
+        state = bot_state(bot={"x": 50.0, "arrow_count": 0}, arrows=({"x": 750.0},))
         assert keys(RuleBasedBot("bot"), state) == [("a", True)]
+
+    @pytest.mark.parametrize(
+        ("bot_x", "arrows"),
+        [
+            pytest.param(
+                400.0, ({"x": 450.0, "ag": False}, {"x": 250.0}), id="one in flight"
+            ),
+            # 280 px wrapped against 400 px.
+            pytest.param(100.0, ({"x": 500.0}, {"x": 700.0}), id="across the edge"),
+            pytest.param(400.0, ({"x": 600.0}, {"x": 300.0}), id="nearest"),
+        ],
+    )
+    def test_fetches_nearest_grounded_arrow(
+        self, bot_x: float, arrows: tuple[dict[str, Any], ...]
+    ) -> None:
+        """Each time, the arrow to fetch is to the left."""
+        for order in (arrows, arrows[::-1]):
+            state = bot_state(bot={"x": bot_x, "arrow_count": 0}, arrows=order)
+            assert keys(RuleBasedBot("bot"), state) == [("a", True)]
+
+    def test_goes_for_the_enemy_nearest_across_the_edge(self) -> None:
+        """280 px wrapped against 400 px."""
+        state = bot_state(
+            bot={"x": 100.0}, enemy={"x": 500.0}, more_enemies=({"x": 700.0},)
+        )
+        assert keys(RuleBasedBot("bot"), state) == [("a", True)]
+
+    def test_approaches_inside_the_standoff_without_a_clear_shot(self) -> None:
+        wall = tuple((280.0, 40.0 * row) for row in range(15))
+        assert keys(RuleBasedBot("bot"), bot_state(blocks=wall)) == [("d", True)]
+        assert keys(RuleBasedBot("bot"), bot_state()) == []
 
     @pytest.mark.parametrize(
         ("x", "expected"), [(100.0, [("d", True)]), (390.0, []), (700.0, [("a", True)])]
@@ -383,10 +417,10 @@ class TestRuleBasedBotHorizontalMovement:
 
 
 class TestRuleBasedBotJumping:
-    """The server jumps on the key-down edge, so each jump needs its own press."""
+    """The server jumps on every key-down it gets while a jump is left."""
 
     def test_jumps_twice_in_one_flight(self) -> None:
-        """AC2.3"""
+        """AC2.3: the second jump waits until the first stops rising."""
         bot = RuleBasedBot("bot")
         flight = [(0, 0.0)]  # on the ground
         flight += [(1, -368.0 + 32 * i) for i in range(12)]  # up to the top
@@ -404,6 +438,18 @@ class TestRuleBasedBotJumping:
 
     def test_no_jump_for_an_enemy_slightly_above(self) -> None:
         state = bot_state(bot={"y": 350.0}, enemy={"y": 300.0})
+        assert keys(RuleBasedBot("bot"), state) == []
+
+    @pytest.mark.parametrize("dy", [-25.0, -45.0, -100.0])
+    def test_jumps_for_an_arrow_out_of_reach(self, dy: float) -> None:
+        """An arrow stuck in a wall stays there, so an empty bot has to jump."""
+        state = bot_state(
+            bot={"arrow_count": 0}, arrows=({"x": 205.0, "y": 300.0 + dy},)
+        )
+        assert keys(RuleBasedBot("bot"), state) == [("w", True)]
+
+    def test_no_jump_for_an_arrow_on_the_ground(self) -> None:
+        state = bot_state(bot={"arrow_count": 0}, arrows=({"x": 205.0, "y": 315.0},))
         assert keys(RuleBasedBot("bot"), state) == []
 
     def test_jumps_when_blocked(self) -> None:
@@ -425,7 +471,7 @@ class TestRuleBasedBotDecideActions:
     """The whole decision: movement and shooting together."""
 
     def test_resumes_after_respawn(self) -> None:
-        """AC2.5"""
+        """AC2.5: nothing is sent while dead, and nothing is remembered from before."""
         bot = RuleBasedBot("bot")
         far = {"x": 500.0, "y": 200.0}
         alive = bot_state(bot={"x": 100.0}, enemy=far)
@@ -557,6 +603,18 @@ class TestRuleBasedBotRunner:
         clock[0] = START_SEC + GAME_CONSTANTS.ARROW_MAX_POWER_TIME_SEC
         await runner.on_game_state(bot_state(bot=charging()))
         assert clicks() == [True, False]
+
+    async def test_bot_plays_the_runners_config(self, clock: list[float]) -> None:
+        """The reference config would release at 0.3 s."""
+        client = AsyncMock(player_id="bot")
+        runner = RuleBasedBotRunner(client, RuleBasedBotConfig(min_charge_sec=0.6))
+        state = bot_state(bot=charging(), enemy={"x": 240.0})
+        clock[0] = START_SEC + 0.3
+        await runner.on_game_state(state)
+        client.send_mouse_input.assert_not_awaited()
+        clock[0] = START_SEC + 0.6
+        await runner.on_game_state(state)
+        client.send_mouse_input.assert_awaited_once()
 
     async def test_forwards_repeated_keys(self, clock: list[float]) -> None:
         """No change filter: a key pressed again at a wall is sent again."""
