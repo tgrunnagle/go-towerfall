@@ -218,6 +218,22 @@ class TestSelfPlayTrainer:
         with pytest.raises(ModelNotFoundError, match="ppo_gen_042"):
             await run(make_config(tmp_path, init_model_id="ppo_gen_042"))
 
+    async def test_init_from_model_with_another_activation_raises(
+        self, tmp_path: Path
+    ) -> None:
+        """Its weights would load, and compute something else."""
+        model_id = add_sb3_model(ModelRegistry(tmp_path / "registry"))
+        config = make_config(tmp_path, init_model_id=model_id)
+        config.ppo_config = PPOConfig(
+            core=config.ppo_config.core,
+            network=NetworkConfig(hidden_sizes=[16], activation="relu"),
+            training=config.ppo_config.training,
+        )
+        with pytest.raises(
+            ValueError, match=f"'{model_id}': its activation Tanh differs from .* ReLU"
+        ):
+            await run(config)
+
     async def test_learner_continues_from_snapshot(
         self, tmp_path: Path, update_starts: list[StateDict]
     ) -> None:

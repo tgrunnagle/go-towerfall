@@ -66,6 +66,16 @@ class SelfPlayTrainer(TrainingOrchestrator):
         if self.model is None or self.policies is None:
             raise RuntimeError("Must call setup() first")
         source = self.policies(model_id)
+        # The weights say nothing of the activation, so loading them into a
+        # network with another one would succeed and change what it computes.
+        theirs = getattr(source, "activation_fn", None)
+        ours = getattr(self.model.policy, "activation_fn", None)
+        if theirs is not ours:
+            raise ValueError(
+                f"Cannot start from model '{model_id}': its activation "
+                f"{getattr(theirs, '__name__', theirs)} differs from "
+                f"ppo_config.network's {getattr(ours, '__name__', ours)}"
+            )
         try:
             self.model.policy.load_state_dict(source.state_dict())
         except RuntimeError as e:
