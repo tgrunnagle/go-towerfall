@@ -19,6 +19,9 @@ COPY --from=build /app/main ./main
 # binary (runtime.Caller), so the files keep the path they had in the build stage.
 COPY --from=build /app/pkg/server/game_maps/meta ./pkg/server/game_maps/meta
 
+# Numeric, so that Kubernetes can tell it is not root
+USER 10001:10001
+
 EXPOSE 4000
 
 CMD ["./main"]

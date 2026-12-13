@@ -2,6 +2,7 @@ package game_objects
 
 import (
 	"go-ws-server/pkg/server/geo"
+	"maps"
 	"sync"
 )
 
@@ -118,6 +119,14 @@ func (g *BaseGameObject) SetState(key string, value interface{}) {
 	defer g.Mutex.Unlock()
 
 	g.State[key] = value
+}
+
+// setStates sets several state values at once, so that no reader sees only some of them.
+func (g *BaseGameObject) setStates(values map[string]interface{}) {
+	g.Mutex.Lock()
+	defer g.Mutex.Unlock()
+
+	maps.Copy(g.State, values)
 }
 
 // GetStateValue gets a state value from the game object
