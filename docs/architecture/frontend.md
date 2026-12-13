@@ -16,7 +16,8 @@ Hybrid web client combining React for UI/routing with a vanilla JavaScript game 
 frontend/
 ├── public/                         # Game engine (vanilla JS)
 │   ├── index.html                  # Entry HTML, loads config + game module
-│   ├── config.js                   # Generated from .env (backend URLs)
+│   ├── config.js                   # Generated from .env (backend URLs, DEV_MODE)
+│   ├── DevMode.js                  # Reads DEV_MODE from config.js
 │   ├── GameModule.js               # WebSocket, input handling, animation loop
 │   ├── GameStateManager.js         # Object lifecycle, canvas rendering
 │   ├── AnimationsManager.js        # Short-lived visual effects
@@ -119,23 +120,23 @@ Singleton `Game` class exposed as `window.gameInstance`. Manages WebSocket conne
 |--------|----------|---------|
 | `initConnection()` | L86-89 | Opens WebSocket to backend |
 | `initGame()` | L92-155 | Binds canvas, sets up input handlers, starts render loop |
-| `connect()` | L222-271 | WebSocket connection with auto-reconnect (2s backoff) |
-| `handleMessage()` | L303-328 | Routes incoming messages by type |
-| `animate()` | L508-520 | requestAnimationFrame render loop |
-| `exitGame()` | L273-279 | Cleanup and disconnect |
-| `rejoinGame()` | L400-419 | Send RejoinGame message to server |
+| `connect()` | L223-272 | WebSocket connection with auto-reconnect (2s backoff) |
+| `handleMessage()` | L304-329 | Routes incoming messages by type |
+| `animate()` | L515-528 | requestAnimationFrame render loop |
+| `exitGame()` | L274-280 | Cleanup and disconnect |
+| `rejoinGame()` | L401-420 | Send RejoinGame message to server |
 
-**Input handling** (lines 421-493):
-- `handleKeyDown/Up` (L422-440) - WASD keys -> `Key` WebSocket message
-- `handleCanvasMouseMove` (L452-454) - Stores the mouse position in the window (`mousePosition`)
-- `handleCanvasMouseDown/Up` (L456-471) - `Click` WebSocket message with position and button
-- `sendDirection` (L482-493) - Current player's aim -> `ClientState` WebSocket message, called each frame (see Aim below)
+**Input handling** (lines 422-494):
+- `handleKeyDown/Up` (L423-441) - WASD keys -> `Key` WebSocket message
+- `handleCanvasMouseMove` (L453-455) - Stores the mouse position in the window (`mousePosition`)
+- `handleCanvasMouseDown/Up` (L457-472) - `Click` WebSocket message with position and button
+- `sendDirection` (L483-494) - Current player's aim -> `ClientState` WebSocket message, called each frame (see Aim below)
 
 ### GameStateManager ([GameStateManager.js](../../frontend/public/GameStateManager.js))
 
 Manages game object instances, processes server updates, and renders to canvas.
 
-**Key properties** (lines 10-33):
+**Key properties** (lines 11-34):
 - `gameObjects` - Map of objectId -> GameObject instance
 - `spectators` - List of spectator names
 - `trainingInfo` - Training mode overlay data
@@ -148,20 +149,22 @@ Manages game object instances, processes server updates, and renders to canvas.
 
 | Method | Location | Purpose |
 |--------|----------|---------|
-| `handleGameStateUpdate()` | L56-160 | Processes full/partial state updates, creates/updates/destroys objects |
-| `render()` | L168-180 | Draws the cached backdrop and blocks, then objects and overlays |
-| `handleMouseMove()` | L240-242 | Stores the pointer position |
-| `updateAim()` | L246-253 | Points the current player at the pointer, each frame |
-| `getAimState()` | L257-266 | Current player's aim, the server's aim for it, and whether it is alive |
-| `drawSpectators()` | L182-196 | Renders spectator list (top-left) |
-| `drawTrainingInfo()` | L198-238 | Renders training mode overlay (top-right) |
+| `handleGameStateUpdate()` | L57-162 | Processes full/partial state updates, creates/updates/destroys objects |
+| `render()` | L170-183 | Draws the cached backdrop and blocks, then objects and overlays |
+| `handleMouseMove()` | L243-245 | Stores the pointer position |
+| `updateAim()` | L249-256 | Points the current player at the pointer, each frame |
+| `getAimState()` | L260-269 | Current player's aim, the server's aim for it, and whether it is alive |
+| `drawSpectators()` | L185-199 | Renders spectator list (top-left) |
+| `drawTrainingInfo()` | L201-241 | Renders training mode overlay (top-right) |
+| `isReticleShown()` | L278-280 | Whether there is a pointer position and a current player to aim |
+| `drawReticle()` | L283-293 | Draws the reticle at the pointer, or a plain ring until `items.png` loads (`drawPlainReticle()`, L296-316) |
 
-**State update flow** (`handleGameStateUpdate`, L56-160):
-1. For `fullUpdate`: Remove objects not in payload (L59-65)
-2. Create new `GameObject` instances by `objectType` (L68-107)
-3. Update existing objects with `setServerState()` (L108-114)
-4. Process events: object_created, object_destroyed, player_died, collision (L130-154)
-5. Store training info for overlay (L156-159)
+**State update flow** (`handleGameStateUpdate`, L57-162):
+1. For `fullUpdate`: Remove objects not in payload (L60-66)
+2. Create new `GameObject` instances by `objectType` (L69-108)
+3. Update existing objects with `setServerState()` (L109-115)
+4. Process events: object_created, object_destroyed, player_died, collision (L131-156)
+5. Store training info for overlay (L158-161)
 
 ### Aim ([Aim.js](../../frontend/public/Aim.js))
 
@@ -170,7 +173,7 @@ The current player's aim is the angle in radians from where the player is drawn 
 1. `handleMouseMove()` stores the pointer, converted from the last mouse position in the window to game coordinates (`toGameCoordinates()`), so a resized or moved canvas does not leave it off the cursor.
 2. `updateAim()` computes the aim from the stored pointer, so it stays on the pointer while the player runs or falls under a still mouse.
 3. `sendDirection()` sends it as `ClientState` when `shouldSendAim()` (Aim.js L13-17) allows: the pointer position is known, the player exists and is alive, the socket is open, the aim differs from the server's by more than `AIM_SEND_TOLERANCE_RAD` the short way round, and `AIM_SEND_INTERVAL_MS` has passed since the last send.
-4. `updateCanvasScale()` and `render()` draw the frame.
+4. `updateCanvasScale()` and `render()` draw the frame. `drawReticle()` marks the stored pointer, so the reticle shows exactly where the aim points. While it shows, `updateCursor()` hides the system cursor over the canvas. Spectators get no reticle and keep the cursor.
 
 Comparing with the `dir` last received, rather than sending on mouse moves, restores the aim after a spawn or respawn, when the server resets it to straight up.
 
@@ -183,7 +186,7 @@ Manages short-lived animations using a callback pattern.
 | Method | Location | Purpose |
 |--------|----------|---------|
 | `registerAnimation()` | L17-20 | Add animation function to active set |
-| `createCollisionAnimation()` | L22-37 | Creates collision effect at position |
+| `createCollisionAnimation()` | L22-37 | Creates collision effect at position, only used with `DEV_MODE` on |
 | `createBlinkAnimation()` | L45-70 | Creates blinking effect for object |
 | `render()` | L76-85 | Renders active animations, removes completed ones |
 
@@ -229,19 +232,19 @@ GameObject                        # Server/client state separation (L12-63)
 
 ### Sprites ([Sprites.js](../../frontend/public/Sprites.js))
 
-The art is three PNG sheets in `frontend/public/sprites/`, at one image pixel per **art pixel**, with every pixel fully opaque or fully transparent. An art pixel is drawn as 2×2 canvas pixels in game coordinates (`ART_SCALE`), without smoothing. `FRAMES` (L16-40) names each sprite's rectangle in its sheet.
+The art is three PNG sheets in `frontend/public/sprites/`, at one image pixel per **art pixel**, with every pixel fully opaque or fully transparent. An art pixel is drawn as 2×2 canvas pixels in game coordinates (`ART_SCALE`), without smoothing. `FRAMES` (L16-41) names each sprite's rectangle in its sheet.
 
 The shared `sprites` instance:
 
 | Method | Location | Purpose |
 |--------|----------|---------|
-| `load()` | L51-60 | Starts loading the sheets, once, from `Game.initGame()`. A sheet that fails logs one error |
-| `isLoaded()` | L62-64 | Whether the named sheets can be drawn |
-| `draw()` | L68-86 | Draws a frame, optionally mirrored or tinted |
-| `tintedFrame()` | L88-107 | A frame multiplied by a colour, cached per frame and colour |
-| `reset()` | L110-112 | Drops the tinted frames, from `GameStateManager.reset()` |
+| `load()` | L52-61 | Starts loading the sheets, once, from `Game.initGame()`. A sheet that fails logs one error |
+| `isLoaded()` | L63-65 | Whether the named sheets can be drawn |
+| `draw()` | L69-87 | Draws a frame, optionally mirrored or tinted |
+| `tintedFrame()` | L89-108 | A frame multiplied by a colour, cached per frame and colour |
+| `reset()` | L111-113 | Drops the tinted frames, from `GameStateManager.reset()` |
 
-**Plain-shape fallback.** The game never waits for art. Until a sheet loads, or if it fails, whatever needs it draws a plain shape: a circle with velocity and aim lines for a player (which needs both `player.png` and `items.png`), a triangle or 'X' for an arrow, a flat green polygon for a block.
+**Plain-shape fallback.** The game never waits for art. Until a sheet loads, or if it fails, whatever needs it draws a plain shape: a circle with velocity and aim lines for a player (which needs both `player.png` and `items.png`), a triangle or 'X' for an arrow, a ring with ticks for the reticle, a flat green polygon for a block.
 
 `nginx.conf` serves `.png` with `Cache-Control: no-cache`, so browsers check for a new sheet on each load and new code does not draw an old sheet.
 
@@ -294,6 +297,7 @@ Game timing and rendering constants:
 - Aim sending (L53-55): `AIM_SEND_INTERVAL_MS = 50`, `AIM_SEND_TOLERANCE_RAD = 0.01`
 - Spectator text settings (L57-61)
 - Training overlay settings (L63-68)
+- Plain reticle settings (L70-76): size, line and outline widths, colours
 
 ## React Application
 
@@ -370,21 +374,21 @@ Axios instance with 5s timeout. Base URL from `window.APP_CONFIG.BACKEND_API_URL
 
 | Type | Payload | Location |
 |------|---------|----------|
-| `RejoinGame` | `{roomId, playerId, playerToken}` | GameModule.js:414-418 |
-| `Key` | `{key: "W"/"A"/"S"/"D", isDown: bool}` | GameModule.js:425-428 |
-| `Click` | `{x, y, isDown, button}` (0=left, 2=right) | GameModule.js:462, 470 |
-| `ClientState` | `{dir}` (aim in radians), while the server's aim for the living player differs, at most every 50 ms (see Aim) | GameModule.js:492 |
-| `ExitGame` | `{}` | GameModule.js:276 |
+| `RejoinGame` | `{roomId, playerId, playerToken}` | GameModule.js:415-419 |
+| `Key` | `{key: "W"/"A"/"S"/"D", isDown: bool}` | GameModule.js:426-429 |
+| `Click` | `{x, y, isDown, button}` (0=left, 2=right) | GameModule.js:463, 471 |
+| `ClientState` | `{dir}` (aim in radians), while the server's aim for the living player differs, at most every 50 ms (see Aim) | GameModule.js:493 |
+| `ExitGame` | `{}` | GameModule.js:277 |
 
 **Server -> Client:**
 
 | Type | Handler | Purpose |
 |------|---------|---------|
-| `RejoinGameResponse` | L330-362 | Auth confirmation, room/player info |
-| `GameState` | L364-366 | Object states + events + training info |
-| `Spectators` | L368-370 | Spectator list update |
-| `ExitGameResponse` | L372-374 | Exit confirmation |
-| `Error` | L376-382 | Error message |
+| `RejoinGameResponse` | L331-363 | Auth confirmation, room/player info |
+| `GameState` | L365-367 | Object states + events + training info |
+| `Spectators` | L369-371 | Spectator list update |
+| `ExitGameResponse` | L373-375 | Exit confirmation |
+| `Error` | L377-383 | Error message |
 
 ### Session State via URL
 
@@ -400,7 +404,7 @@ Game session data passed as query parameters (survives page refresh):
 
 ### Render Loop
 
-60 FPS via `requestAnimationFrame` ([GameModule.js:508-520](../../frontend/public/GameModule.js#L508-L520)):
+60 FPS via `requestAnimationFrame` ([GameModule.js:515-528](../../frontend/public/GameModule.js#L515-L528)):
 
 ```javascript
 animate(timestamp) {
@@ -412,18 +416,20 @@ animate(timestamp) {
     this.gameStateManager.updateAim(timestamp);
     this.sendDirection(timestamp);
     this.updateCanvasScale();
+    this.updateCursor();
     this.gameStateManager.render(this.ctx, timestamp);
     this.animationFrame = requestAnimationFrame(this.animate);
 }
 ```
 
-### Render Order ([GameStateManager.js:168-180](../../frontend/public/GameStateManager.js#L168-L180))
+### Render Order ([GameStateManager.js:170-183](../../frontend/public/GameStateManager.js#L170-L183))
 
-1. Copy the cached backdrop and block layer (L170-171), which covers the whole canvas
-2. Render all other game objects (L173-175)
-3. Render animations (L176)
-4. Draw spectator list - top-left (L178)
-5. Draw training info overlay - top-right (L179)
+1. Copy the cached backdrop and block layer (L172-173), which covers the whole canvas
+2. Render all other game objects (L175-177)
+3. Render animations (L178)
+4. Draw spectator list - top-left (L180)
+5. Draw training info overlay - top-right (L181)
+6. Draw the reticle at the pointer (L182), over everything else
 
 ## Build Configuration
 
@@ -449,9 +455,12 @@ import Api from '@/Api';  // resolves to src/Api.js
 ```javascript
 window.APP_CONFIG = {
     BACKEND_API_URL: "http://localhost:4000",
-    BACKEND_WS_URL: "ws://localhost:4000"
+    BACKEND_WS_URL: "ws://localhost:4000",
+    DEV_MODE: "false"
 };
 ```
+
+`DEV_MODE` is the string `"true"` or `"false"` (default), read by `isDevMode()` ([DevMode.js](../../frontend/public/DevMode.js)). When true, the client draws `collision` events, the points where blocks stop players. `docker-compose.yaml` writes its own `config.js`, with the value from `task compose DEV_MODE=...`. The k8s manifests leave it out, so it is off there.
 
 ## Quick Reference
 
@@ -460,11 +469,11 @@ window.APP_CONFIG = {
 | Area | File | Lines | Notes |
 |------|------|-------|-------|
 | Game singleton | GameModule.js | 19-84 | Constructor, properties |
-| WebSocket connect | GameModule.js | 222-271 | Connection with auto-reconnect |
-| Message routing | GameModule.js | 303-328 | handleMessage switch |
-| State updates | GameStateManager.js | 56-160 | handleGameStateUpdate |
-| Canvas rendering | GameStateManager.js | 168-180 | render method |
-| Sprite frames and drawing | Sprites.js | 16-116 | FRAMES, sprites |
+| WebSocket connect | GameModule.js | 223-272 | Connection with auto-reconnect |
+| Message routing | GameModule.js | 304-329 | handleMessage switch |
+| State updates | GameStateManager.js | 57-162 | handleGameStateUpdate |
+| Canvas rendering | GameStateManager.js | 170-183 | render method |
+| Sprite frames and drawing | Sprites.js | 16-117 | FRAMES, sprites |
 | Player pose rule | PlayerPose.js | 14-30 | nextPose |
 | Backdrop and blocks | BlockLayer.js | 43-84 | BlockLayer |
 | Position interp | GameObject.js | 84-103 | interpPosition |
@@ -479,8 +488,8 @@ window.APP_CONFIG = {
 
 | To add... | Modify |
 |-----------|--------|
-| New game object type | Create class in `public/game_objects/`, add case in GameStateManager.js:74-106 |
-| New WebSocket message | Add case in GameModule.js:handleMessage (L306-324), add handler method |
+| New game object type | Create class in `public/game_objects/`, add case in GameStateManager.js:75-107 |
+| New WebSocket message | Add case in GameModule.js:handleMessage (L307-325), add handler method |
 | New REST endpoint | Add function to src/Api.js |
 | New page/route | Add component to src/pages/, add Route in App.js:11-14 |
 | Game constants | Update public/Constants.js |

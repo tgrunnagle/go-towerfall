@@ -487,6 +487,42 @@ test('only the current player gets the marker and the exact aim line', () => {
     assert.ok(callsTo(current, 'fillRect').length > 0);
 });
 
+test('contact points are drawn only in dev mode', (t) => {
+    t.after(() => { delete globalThis.window; });
+    const contactPoints = (config) => {
+        globalThis.window = { APP_CONFIG: config };
+        const manager = new GameStateManager();
+        manager.handleGameStateUpdate({ objectStates: {}, events: [{ type: 'collision', data: { x: 30, y: 40 } }] });
+        const ctx = recordingContext();
+        manager.animationManager.render(ctx, performance.now());
+        return callsTo(ctx, 'arc').map(([, x, y]) => [x, y]);
+    };
+
+    assert.deepEqual(contactPoints({ DEV_MODE: 'true' }), [[30, 40]]);
+    assert.deepEqual(contactPoints({ DEV_MODE: 'false' }), []);
+    assert.deepEqual(contactPoints({}), []);
+    assert.deepEqual(contactPoints(undefined), []);
+});
+
+test('the reticle sprite is centred on the pointer', () => {
+    const manager = new GameStateManager();
+    manager.setCurrentPlayerObjectId('player-1');
+    manager.handleGameStateUpdate({ objectStates: { 'player-1': { id: 'player-1', objectType: 'player', x: 100, y: 100 } } });
+    manager.handleMouseMove(200, 150);
+
+    const plain = recordingContext();
+    manager.drawReticle(plain);
+    assert.deepEqual(framesDrawn(plain), []);
+    assert.equal(callsTo(plain, 'arc').length, 1, 'a plain ring until the sheet loads');
+
+    loadSheets('items');
+    const ctx = recordingContext();
+    manager.drawReticle(ctx);
+    assert.deepEqual(framesDrawn(ctx), ['reticle']);
+    assert.deepEqual(destinations(ctx), [[185, 135, 30, 30]]);
+    assert.equal(callsTo(ctx, 'arc').length, 0);
+});
+
 test('player colour varies only in hue', () => {
     const colour = (id) => new PlayerGameObject({ ...PLAYER_STATE, id }).getPlayerColor();
     const hues = new Set();

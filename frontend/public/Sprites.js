@@ -34,6 +34,7 @@ export const FRAMES = {
     arrow: { sheet: 'items', x: 0, y: 16, w: 10, h: 5 },
     arrowIcon: { sheet: 'items', x: 12, y: 16, w: 5, h: 7 },
     marker: { sheet: 'items', x: 20, y: 16, w: 7, h: 5 },
+    reticle: { sheet: 'items', x: 28, y: 16, w: 15, h: 15 },
 
     stone: { sheet: 'tiles', x: 0, y: 0, w: 10, h: 10 },
     stoneGrass: { sheet: 'tiles', x: 10, y: 0, w: 10, h: 10 },

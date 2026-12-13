@@ -167,6 +167,7 @@ class Game {
     document.removeEventListener('mouseup', this.handleCanvasMouseUp);
 
     // Reset canvas
+    if (this.canvas) this.canvas.style.cursor = '';
     this.canvas = null;
     this.ctx = null;
 
@@ -505,6 +506,12 @@ class Game {
     this.ctx.setTransform(width / this.canvasSizeX, 0, 0, height / this.canvasSizeY, 0, 0);
   }
 
+  // Hides the system cursor over the canvas while the reticle stands in for it
+  updateCursor() {
+    const cursor = this.gameStateManager.isReticleShown() ? 'none' : '';
+    if (this.canvas.style.cursor !== cursor) this.canvas.style.cursor = cursor;
+  }
+
   animate(timestamp) {
     if (!this.isRunning) return;
 
@@ -515,6 +522,7 @@ class Game {
     this.gameStateManager.updateAim(timestamp);
     this.sendDirection(timestamp);
     this.updateCanvasScale();
+    this.updateCursor();
     this.gameStateManager.render(this.ctx, timestamp);
     this.animationFrame = requestAnimationFrame(this.animate);
   }

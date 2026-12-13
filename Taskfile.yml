@@ -7,6 +7,9 @@ vars:
   # Characters replaced with "-" in a DEPLOY_NAME=... given on the command line.
   DEPLOY_NAME_INVALID: '[^a-z0-9-]+'
   COMPOSE_FIXED_PROJECT: towerfall-fixed
+  # Host ports a FIXED=true deployment uses.
+  COMPOSE_FIXED_BACKEND_PORT: "24000"
+  COMPOSE_FIXED_FRONTEND_PORT: "24001"
   K8S_FIXED_CLUSTER: towerfall
   # Records the docker compose deployment made from this checkout so that
   # compose:down knows what to remove. Gitignored.
@@ -29,17 +32,22 @@ tasks:
   # docker compose (local deployment) tasks
   #
   # Parameters: DEPLOY_NAME=... names the deployment (default: towerfall-<dir>-<hash>),
-  # FIXED=true uses the shared towerfall-fixed project on 4000/4001, and
-  # BACKEND_PORT=/FRONTEND_PORT= pin host ports.
+  # FIXED=true uses the shared towerfall-fixed project on COMPOSE_FIXED_*_PORT, and
+  # BACKEND_PORT=/FRONTEND_PORT= pin host ports. DEV_MODE=true shows debugging aids.
   #
   compose:
     desc: >-
       Deploy backend and frontend with docker compose. Default is a parallel-safe
       deployment named after this checkout on free ports (DEPLOY_NAME=... to rename,
-      BACKEND_PORT=/FRONTEND_PORT= to pin ports). FIXED=true deploys on 4000/4001.
+      BACKEND_PORT=/FRONTEND_PORT= to pin ports). FIXED=true deploys on {{.COMPOSE_FIXED_BACKEND_PORT}}/{{.COMPOSE_FIXED_FRONTEND_PORT}}.
+      DEV_MODE=true shows debugging aids in the game client.
       Replaces any deployment previously made from this checkout.
     vars: &compose_vars
       FIXED: '{{.FIXED | default "false"}}'
+      DEV_MODE: '{{.DEV_MODE | default "false"}}'
+      # Requested host ports; 0 lets Docker pick a free one.
+      BACKEND_PORT: '{{.BACKEND_PORT | default (eq .FIXED "true" | ternary .COMPOSE_FIXED_BACKEND_PORT "0")}}'
+      FRONTEND_PORT: '{{.FRONTEND_PORT | default (eq .FIXED "true" | ternary .COMPOSE_FIXED_FRONTEND_PORT "0")}}'
       PROJECT: '{{if eq .FIXED "true"}}{{.COMPOSE_FIXED_PROJECT}}{{else if .DEPLOY_NAME}}towerfall-{{regexReplaceAll .DEPLOY_NAME_INVALID (lower .DEPLOY_NAME) "-"}}{{else}}{{.DEFAULT_DEPLOY_NAME}}{{end}}'
     silent: true
     cmds:
@@ -65,10 +73,11 @@ tasks:
         # Tag the game-server image with this deployment's name (docker-compose.yaml
         # defaults to :ci), so another checkout's build never retags it.
         export GAME_SERVER_IMAGE_TAG={{.PROJECT}}
+        export DEV_MODE={{.DEV_MODE}}
 
         # Port 0 lets Docker pick a free host port. Docker picks again on every
         # restart, so once a port is known the container is recreated with it pinned.
-        be_req={{.BACKEND_PORT | default (eq .FIXED "true" | ternary "4000" "0")}}
+        be_req={{.BACKEND_PORT}}
         BACKEND_HOST_PORT=$be_req docker compose -p {{.PROJECT}} up --build -d game-server
         be=$(docker compose -p {{.PROJECT}} port game-server 4000)
         be=${be##*:}
@@ -77,7 +86,7 @@ tasks:
         fi
 
         # --no-deps leaves the running game-server untouched.
-        fe_req={{.FRONTEND_PORT | default (eq .FIXED "true" | ternary "4001" "0")}}
+        fe_req={{.FRONTEND_PORT}}
         BACKEND_PUBLIC_PORT=$be FRONTEND_HOST_PORT=$fe_req \
           docker compose -p {{.PROJECT}} up --build -d --no-deps frontend
         fe=$(docker compose -p {{.PROJECT}} port frontend 4001)
