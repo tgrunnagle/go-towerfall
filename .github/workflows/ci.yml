@@ -32,6 +32,7 @@ jobs:
       backend: ${{ steps.select.outputs.backend }}
       bot2: ${{ steps.select.outputs.bot2 }}
       frontend: ${{ steps.select.outputs.frontend }}
+      frontend-e2e: ${{ steps.select.outputs.frontend-e2e }}
       integration: ${{ steps.select.outputs.integration }}
       k8s: ${{ steps.select.outputs.k8s }}
       workflows: ${{ steps.select.outputs.workflows }}
@@ -69,6 +70,7 @@ jobs:
           component backend backend/
           component bot2 bot2/
           component frontend frontend/
+          component frontend-e2e frontend/ backend/ test/e2e/ docker-compose.yaml
           component integration backend/ bot2/ docker-compose.yaml
           component k8s k8s/
           component workflows .github/workflows/
@@ -88,6 +90,11 @@ jobs:
     if: needs.changes.outputs.frontend == 'true'
     uses: ./.github/workflows/frontend.yml
 
+  frontend-e2e:
+    needs: changes
+    if: needs.changes.outputs.frontend-e2e == 'true'
+    uses: ./.github/workflows/frontend-e2e.yml
+
   integration:
     needs: changes
     if: needs.changes.outputs.integration == 'true'
@@ -104,7 +111,7 @@ jobs:
     uses: ./.github/workflows/workflows.yml
 
   gate:
-    needs: [changes, backend, bot2, frontend, integration, k8s, workflows]
+    needs: [changes, backend, bot2, frontend, frontend-e2e, integration, k8s, workflows]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -114,7 +121,7 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
           DRAFT: ${{ github.event.pull_request.draft }}
           # Workflows whose jobs all skip on drafts, separated by spaces
-          SKIPPED_ON_DRAFTS: integration
+          SKIPPED_ON_DRAFTS: frontend-e2e integration
         run: |
           set -euo pipefail
           changes=$(jq -r '.changes.result' <<< "$NEEDS")
