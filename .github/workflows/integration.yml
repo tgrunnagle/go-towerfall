@@ -1,21 +1,12 @@
 name: Integration
 
+# PRs run this through ci.yml, which holds its path list; releases run it
+# through release.yml.
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - "backend/**"
-      - "bot2/**"
-      - "docker-compose.yaml"
-      - "Taskfile.yml"
-      - ".github/workflows/integration.yml"
+  workflow_call:
 
 permissions:
   contents: read
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   bot2-integration:
