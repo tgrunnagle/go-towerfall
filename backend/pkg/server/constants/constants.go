@@ -86,7 +86,7 @@ const (
 	ArrowOverchargeBreakSec         = 1.0  // a shot held this long past full charge breaks
 	ArrowBreakCooldownSec           = 1.0  // after a break, a new shot cannot start for this long
 	ArrowMassKg                     = 0.1
-	ArrowMaxVelocityMetersPerSec    = 40.0 // on each axis; a lower cap would turn the fastest shots off their aim
+	ArrowMaxVelocityMetersPerSec    = ArrowMaxLaunchSpeedMetersPerSec // on each axis; a lower cap would turn the fastest shots off their aim
 	ArrowLengthMeters               = 1.0
 	ArrowLengthPx                   = ArrowLengthMeters * PxPerMeter
 	ArrowDestroyDistanceMeters      = 5.0

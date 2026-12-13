@@ -194,7 +194,7 @@ All game entities implement this interface.
 | Arrow constants | [constants.go:82-96](../../backend/pkg/server/constants/constants.go#L82-L96) |
 
 **States:**
-- Flying: Line-segment collision, affected by arrow gravity (20 m/s²). Each tick's move is checked against the blocks in steps of at most the arrow's length, so a long tick cannot carry it through a wall, and the arrow lands at the first step that touches one
+- Flying: Line-segment collision, affected by arrow gravity (20 m/s²). Each tick's move is checked against the blocks in steps of at most the arrow's length, so a long tick cannot carry it through a wall, and the arrow lands at the first step that touches one. A tick that moves the arrow further than its length also hits another player anywhere along that move, even if the arrow has landed by the end of it, so a late tick cannot carry it past one
 - Grounded (`ag=true`): Circle collision (10px radius), can be picked up
 - Destroyed (`d=true`): Removed from game
 

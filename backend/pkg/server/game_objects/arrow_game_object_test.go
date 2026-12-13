@@ -169,27 +169,50 @@ func TestArrowFlight_FullCharge_KeepsItsAim(t *testing.T) {
 	}
 }
 
+// flyIntoWall places a flying arrow at (start, start) with velocity (dx, dy), ticks
+// it for half a second, and returns it. It fails the test if the arrow did not land.
+func flyIntoWall(t *testing.T, start, dx, dy float64, tick time.Duration, wall GameObject) *ArrowGameObject {
+	t.Helper()
+	clock := simclock.NewManualClock()
+	shooter := newTestPlayer(t, clock, 0, 400, 200)
+	arrow := NewArrowGameObject("arrow-1", shooter, 500, 200, 1, func(x, y float64) (float64, float64) { return x, y }, clock)
+	arrow.SetState(constants.StateX, start)
+	arrow.SetState(constants.StateY, start)
+	arrow.SetState(constants.StateDx, dx)
+	arrow.SetState(constants.StateDy, dy)
+	for elapsed := time.Duration(0); elapsed < 500*time.Millisecond; elapsed += tick {
+		clock.Advance(tick)
+		arrow.Handle(tickEvent(), []GameObject{shooter, arrow, wall})
+	}
+	if grounded, _ := arrow.GetStateValue(constants.StateArrowGrounded); !grounded.(bool) {
+		t.Fatalf("arrow from (%v, %v) flew through the wall", start, start)
+	}
+	return arrow
+}
+
 func TestArrowTick_FastestArrow_DoesNotSkipThinWall(t *testing.T) {
 	t.Parallel()
 
-	const cell = constants.BlockSizeUnitPixels
 	const maxSpeed = constants.ArrowMaxVelocityMetersPerSec * constants.PxPerMeter
-	// One cell thick and crossing at the middle of the room
-	vertical := rectPoints(400, -1000, 400+cell, 2000)
-	horizontal := rectPoints(-1000, 400, 2000, 400+cell)
+	const length = constants.ArrowLengthPx
+	// The walls are one cell thick and cross in the middle of the room
+	const wallStart, wallEnd = 400.0, 400.0 + constants.BlockSizeUnitPixels
+	vertical := rectPoints(wallStart, -1000, wallEnd, 2000)
+	horizontal := rectPoints(-1000, wallStart, 2000, wallEnd)
 
 	tests := []struct {
 		name   string
 		dx, dy float64
 		wall   []*geo.Point
+		axis   string // the state key of the coordinate across the wall
 	}{
-		{name: "down right into a vertical wall", dx: maxSpeed, dy: maxSpeed, wall: vertical},
-		{name: "down right into a horizontal wall", dx: maxSpeed, dy: maxSpeed, wall: horizontal},
-		{name: "up left into a vertical wall", dx: -maxSpeed, dy: -maxSpeed, wall: vertical},
-		{name: "up left into a horizontal wall", dx: -maxSpeed, dy: -maxSpeed, wall: horizontal},
+		{name: "down right into a vertical wall", dx: maxSpeed, dy: maxSpeed, wall: vertical, axis: constants.StateX},
+		{name: "down right into a horizontal wall", dx: maxSpeed, dy: maxSpeed, wall: horizontal, axis: constants.StateY},
+		{name: "up left into a vertical wall", dx: -maxSpeed, dy: -maxSpeed, wall: vertical, axis: constants.StateX},
+		{name: "up left into a horizontal wall", dx: -maxSpeed, dy: -maxSpeed, wall: horizontal, axis: constants.StateY},
 		// Gravity turns a level arrow within the tick, so that its shape at the end
 		// of the tick reaches a little less far along x than its length
-		{name: "level into a vertical wall", dx: maxSpeed, dy: 0, wall: vertical},
+		{name: "level into a vertical wall", dx: maxSpeed, dy: 0, wall: vertical, axis: constants.StateX},
 	}
 
 	for _, tt := range tests {
@@ -197,39 +220,18 @@ func TestArrowTick_FastestArrow_DoesNotSkipThinWall(t *testing.T) {
 			t.Run(tt.name+" at "+tick.String()+" ticks", func(t *testing.T) {
 				t.Parallel()
 				wall := NewBlockGameObject("wall", tt.wall)
-				// The start runs back over one tick's travel, from where the arrow's tip
-				// first touches the wall, on the diagonal through the room's middle
-				const offsetStep = 0.02
-				for offset := 0.0; offset <= maxSpeed*tick.Seconds(); offset += offsetStep {
-					clock := simclock.NewManualClock()
-					shooter := newTestPlayer(t, clock, 0, 400, 200)
-					arrow := NewArrowGameObject("arrow-1", shooter, 500, 200, 1, func(x, y float64) (float64, float64) { return x, y }, clock)
-					start := 400 - constants.ArrowLengthPx - offset
+				// Start where the arrow's tip first touches the wall, and from there back
+				// over one tick's travel
+				for offset := 0.0; offset <= maxSpeed*tick.Seconds(); offset += 0.02 {
+					start := wallStart - length - offset
 					if tt.dx < 0 {
-						start = 400 + cell + constants.ArrowLengthPx + offset
+						start = wallEnd + length + offset
 					}
-					arrow.SetState(constants.StateX, start)
-					arrow.SetState(constants.StateY, start)
-					arrow.SetState(constants.StateDx, tt.dx)
-					arrow.SetState(constants.StateDy, tt.dy)
-
-					for elapsed := time.Duration(0); elapsed < 500*time.Millisecond; elapsed += tick {
-						clock.Advance(tick)
-						arrow.Handle(tickEvent(), []GameObject{shooter, arrow, wall})
-					}
-
-					grounded, _ := arrow.GetStateValue(constants.StateArrowGrounded)
-					if !grounded.(bool) {
-						t.Fatalf("arrow from (%v, %v) flew through the wall", start, start)
-					}
+					arrow := flyIntoWall(t, start, tt.dx, tt.dy, tick, wall)
 					// Its tail comes to rest in the wall or at most its length before it
-					key := constants.StateX
-					if tt.wall[0].X != 400 {
-						key = constants.StateY
-					}
-					at := stateFloat(t, arrow.GetState(), key)
-					if at < 400-constants.ArrowLengthPx-1e-9 || at > 400+cell+constants.ArrowLengthPx+1e-9 {
-						t.Fatalf("arrow from (%v, %v) landed at %s = %v, want at the wall", start, start, key, at)
+					at := arrowValue(t, arrow, tt.axis)
+					if at < wallStart-length-1e-9 || at > wallEnd+length+1e-9 {
+						t.Fatalf("arrow from (%v, %v) landed at %s = %v, want at the wall", start, start, tt.axis, at)
 					}
 				}
 			})
@@ -254,4 +256,117 @@ func TestArrowTick_LongTickOutOfTheRoom_IsDestroyed(t *testing.T) {
 	if x <= limit || x > limit+constants.ArrowLengthPx {
 		t.Errorf("arrow destroyed at x = %v, want just past %v", x, limit)
 	}
+}
+
+// hitTarget ticks a full-charge level arrow from (startX, y) towards target, pinned
+// in place, and reports whether the target died within half a second.
+func hitTarget(t *testing.T, startX, y float64, tick time.Duration, targetFirst bool, blocks ...GameObject) bool {
+	t.Helper()
+	clock := simclock.NewManualClock()
+	shooter := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, startX, y)
+	target := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 400, 300)
+	arrow := NewArrowGameObject("arrow-1", shooter, startX+100, y, 1, func(x, y float64) (float64, float64) { return x, y }, clock)
+	roomObjects := append([]GameObject{arrow, target}, blocks...)
+	for elapsed := time.Duration(0); elapsed < 500*time.Millisecond; elapsed += tick {
+		clock.Advance(tick)
+		pinInPlace(target, clock)
+		if targetFirst {
+			target.Handle(tickEvent(), roomObjects)
+			arrow.Handle(tickEvent(), roomObjects)
+		} else {
+			arrow.Handle(tickEvent(), roomObjects)
+			target.Handle(tickEvent(), roomObjects)
+		}
+		if isDead(t, target) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestArrowTick_FastArrow_DoesNotSkipPlayer(t *testing.T) {
+	t.Parallel()
+
+	const speed = constants.ArrowMaxLaunchSpeedMetersPerSec * constants.PxPerMeter
+	// One cell thick, behind the target as the arrow flies
+	wall := NewBlockGameObject("wall", rectPoints(425, 0, 445, 600))
+
+	for _, tick := range []time.Duration{20 * time.Millisecond, 42 * time.Millisecond, 100 * time.Millisecond} {
+		for _, tt := range []struct {
+			name        string
+			targetFirst bool
+			blocks      []GameObject
+		}{
+			{name: "target ticks first", targetFirst: true},
+			{name: "arrow ticks first", targetFirst: false},
+			{name: "target in front of a wall", targetFirst: true, blocks: []GameObject{wall}},
+		} {
+			t.Run(tt.name+" at "+tick.String()+" ticks", func(t *testing.T) {
+				t.Parallel()
+				for _, y := range []float64{290, 300} {
+					for offset := 0.0; offset <= speed*tick.Seconds(); offset += 0.1 {
+						if !hitTarget(t, 350-offset, y, tick, tt.targetFirst, tt.blocks...) {
+							t.Fatalf("arrow from (%v, %v) flew through the player", 350-offset, y)
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestArrowTick_LongTick_MissesAndLandings(t *testing.T) {
+	t.Parallel()
+
+	const tick = 100 * time.Millisecond
+	t.Run("passes above a player", func(t *testing.T) {
+		t.Parallel()
+		if hitTarget(t, 340, 250, tick, true) {
+			t.Error("arrow killed a player 50 px below its path")
+		}
+	})
+	t.Run("a wall in front shields the player", func(t *testing.T) {
+		t.Parallel()
+		wall := NewBlockGameObject("wall", rectPoints(350, 0, 370, 600))
+		if hitTarget(t, 280, 300, tick, true, wall) {
+			t.Error("arrow killed a player behind a wall")
+		}
+	})
+	t.Run("a landed arrow is picked up where it flew", func(t *testing.T) {
+		t.Parallel()
+		clock := simclock.NewManualClock()
+		shooter := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 340, 300)
+		arrow := NewArrowGameObject("arrow-1", shooter, 440, 300, 1, func(x, y float64) (float64, float64) { return x, y }, clock)
+		roomObjects := []GameObject{arrow, NewBlockGameObject("wall", rectPoints(430, 0, 450, 600))}
+		for range 2 { // the first tick lands the arrow
+			clock.Advance(tick)
+			arrow.Handle(tickEvent(), roomObjects)
+		}
+		player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 400, 300)
+		player.SetState(constants.StateArrowCount, 0)
+		player.Handle(tickEvent(), roomObjects)
+		if isDead(t, player) {
+			t.Error("a landed arrow killed a player who walked up to it")
+		}
+		if got := arrowCount(t, player); got != 1 {
+			t.Errorf("arrow count = %d, want 1 (picked up)", got)
+		}
+	})
+	t.Run("one arrow kills one player it passed", func(t *testing.T) {
+		t.Parallel()
+		clock := simclock.NewManualClock()
+		shooter := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 340, 300)
+		arrow := NewArrowGameObject("arrow-1", shooter, 440, 300, 1, func(x, y float64) (float64, float64) { return x, y }, clock)
+		first := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 385, 300)
+		second := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 395, 300)
+		clock.Advance(tick)
+		pinInPlace(first, clock)
+		pinInPlace(second, clock)
+		arrow.Handle(tickEvent(), nil)
+		first.Handle(tickEvent(), []GameObject{arrow})
+		second.Handle(tickEvent(), []GameObject{arrow})
+		if !isDead(t, first) || isDead(t, second) {
+			t.Errorf("dead: first %v, second %v; want only the first", isDead(t, first), isDead(t, second))
+		}
+	})
 }

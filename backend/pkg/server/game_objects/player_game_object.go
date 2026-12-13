@@ -401,7 +401,15 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 		}
 
 		collides, collisionPoints := otherShape.CollidesWith(playerShape)
-		if !collides {
+		// Another player's arrow also hits on its way, even if it has landed since
+		passed := false
+		if arrow, ok := obj.(*ArrowGameObject); ok && arrow.SourcePlayer != p {
+			var points []*geo.Point
+			if passed, points = arrow.passedThrough(playerShape); passed {
+				collisionPoints = points
+			}
+		}
+		if !collides && !passed {
 			continue
 		}
 
@@ -410,7 +418,7 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 		switch objType {
 		case constants.ObjectTypeArrow:
 			// Check if arrow is grounded
-			if grounded, exists := obj.GetStateValue(constants.StateArrowGrounded); exists && grounded.(bool) {
+			if grounded, exists := obj.GetStateValue(constants.StateArrowGrounded); exists && grounded.(bool) && !passed {
 				// Pick up arrow if we have room
 				if arrowCount, exists := p.GetStateValue(constants.StateArrowCount); exists && arrowCount.(int) < constants.PlayerMaxArrows {
 					p.SetState(constants.StateArrowCount, arrowCount.(int)+1)
