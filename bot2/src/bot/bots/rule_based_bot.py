@@ -67,7 +67,8 @@ class RuleBasedBot(BaseBot):
         super().__init__(player_id)
         self.config = config or RuleBasedBotConfig()
 
-        # Shooting state
+        # Shooting state. The charge follows the observed player's `shooting`:
+        # decide() drops it as soon as the player is seen not shooting.
         self._shooting_start_time: float | None = None
         # None indicates no shot has been fired yet (no cooldown applies)
         self._last_shot_time: float | None = None
@@ -249,6 +250,13 @@ class RuleBasedBot(BaseBot):
         actions: list[BotAction] = []
 
         own_player = self.get_own_player()
+        if own_player is None or not own_player.shooting:
+            # No charge to release: the server dropped the press, or the shot
+            # broke, was fired or ended with the player's death.
+            self._shooting_start_time = None
+        elif self._shooting_start_time is None:
+            self._shooting_start_time = now_sec
+
         if own_player is None or own_player.dead:
             # Release all keys and shooting if dead or not spawned
             return self._release_all_controls()
@@ -356,7 +364,7 @@ class RuleBasedBot(BaseBot):
             # Continue charging (no action needed, maintain current aim)
         else:
             # Not shooting - should we start?
-            if should_shoot(own_player, target, shooting_config):
+            if should_shoot(own_player, target, current_time, shooting_config):
                 # Start charging
                 actions.append(("mouse_left", True, aim_x, aim_y))
                 self._shooting_start_time = current_time
@@ -393,7 +401,7 @@ class RuleBasedBotRunner:
     """Runs a rule-based bot connected to a game server.
 
     This class handles the integration between the RuleBasedBot and the GameClient,
-    managing state updates and sending only changed key presses and mouse inputs.
+    managing state updates and sending the bot's clicks and only changed key presses.
     """
 
     def __init__(
@@ -411,7 +419,6 @@ class RuleBasedBotRunner:
         self.config = config
         self.bot: RuleBasedBot | None = None
         self._previous_keyboard_actions: dict[str, bool] = {}
-        self._previous_mouse_state: bool = False
 
     async def on_game_state(self, state: GameState) -> None:
         """Handle incoming game state updates.
@@ -440,12 +447,12 @@ class RuleBasedBotRunner:
 
         for action in actions:
             if len(action) == 4:
-                # Mouse action: ("mouse_left", pressed, aim_x, aim_y)
+                # Mouse action: ("mouse_left", pressed, aim_x, aim_y). The bot
+                # clicks only against the observed player, so every click goes
+                # out: one the server dropped has to be sent again.
                 mouse_action: MouseAction = action  # type: ignore[assignment]
                 _, pressed, aim_x, aim_y = mouse_action
-                if self._previous_mouse_state != pressed:
-                    await self.client.send_mouse_input("left", pressed, aim_x, aim_y)
-                    self._previous_mouse_state = pressed
+                await self.client.send_mouse_input("left", pressed, aim_x, aim_y)
             else:
                 # Keyboard action: (key, pressed)
                 keyboard_action: KeyboardAction = action  # type: ignore[assignment]
@@ -457,6 +464,5 @@ class RuleBasedBotRunner:
     def reset(self) -> None:
         """Reset the bot runner state for a new game/episode."""
         self._previous_keyboard_actions = {}
-        self._previous_mouse_state = False
         if self.bot is not None:
             self.bot.reset_shooting_state()

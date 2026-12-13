@@ -232,6 +232,7 @@ class ShootingConfig:
 def should_shoot(
     own_player: PlayerState,
     target: PlayerState,
+    current_time: float,
     config: ShootingConfig,
 ) -> bool:
     """Decide whether the bot should attempt to shoot.
@@ -240,11 +241,13 @@ def should_shoot(
     1. Target is within shooting range
     2. Bot has arrows available
     3. Bot is not currently shooting (charging)
-    4. Target is alive
+    4. No shot cooldown is active (the server would drop the press)
+    5. Target is alive
 
     Args:
         own_player: Bot current state.
         target: Target player state.
+        current_time: Current time (seconds), on the server's time base.
         config: Shooting configuration.
 
     Returns:
@@ -256,6 +259,13 @@ def should_shoot(
 
     # Check if already shooting
     if own_player.shooting:
+        return False
+
+    # Check the shot cooldown, which the server reports in milliseconds
+    if (
+        own_player.shot_cooldown_until is not None
+        and current_time * 1000.0 < own_player.shot_cooldown_until
+    ):
         return False
 
     # Check if target is alive

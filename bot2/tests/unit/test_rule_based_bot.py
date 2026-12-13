@@ -1090,8 +1090,16 @@ class TestRuleBasedBotImports:
         assert issubclass(RuleBasedBot, BaseBot)
 
 
-def _two_player_state(distance: float = 200.0) -> GameState:
-    """The bot (player-1) and one enemy in shooting range on the same level."""
+def _two_player_state(
+    distance: float = 200.0,
+    *,
+    shooting: bool = False,
+    shot_cooldown_until: float | None = None,
+) -> GameState:
+    """The bot (player-1) and one enemy in shooting range on the same level.
+
+    shooting and shot_cooldown_until are the bot's.
+    """
 
     def player(player_id: str, x: float) -> dict[str, object]:
         return {
@@ -1121,7 +1129,10 @@ def _two_player_state(distance: float = 200.0) -> GameState:
             "events": [],
         }
     )
-    return GameState.from_update(update)
+    state = GameState.from_update(update)
+    state.players["player-1"].shooting = shooting
+    state.players["player-1"].shot_cooldown_until = shot_cooldown_until
+    return state
 
 
 class TestRuleBasedBot:
@@ -1149,6 +1160,7 @@ class TestRuleBasedBot:
 
         start = 1_700_000_000.0
         assert self._clicks(bot.decide(start)) == [True]
+        bot.update_state(_two_player_state(shooting=True))
         # Many decisions, at whatever wall-clock speed, short of the duration.
         for i in range(1, 10):
             assert self._clicks(bot.decide(start + charge_sec * i / 10)) == []
@@ -1162,24 +1174,69 @@ class TestRuleBasedBot:
         monkeypatch.setattr("bot.bots.rule_based_bot.time.time", lambda: clock[0])
         client = AsyncMock(player_id="player-1")
         runner = RuleBasedBotRunner(client)
-        state = _two_player_state()
+        charging = _two_player_state(shooting=True)
 
         def clicks() -> list[bool]:
             return [c.args[1] for c in client.send_mouse_input.await_args_list]
 
-        await runner.on_game_state(state)
+        await runner.on_game_state(_two_player_state())
         assert clicks() == [True]
-        await runner.on_game_state(state)
+        await runner.on_game_state(charging)
         assert clicks() == [True]
         clock[0] += GAME_CONSTANTS.ARROW_MAX_POWER_TIME_SEC
-        await runner.on_game_state(state)
+        await runner.on_game_state(charging)
         assert clicks() == [True, False]
+
+    async def test_live_runner_sends_dropped_press_again(self) -> None:
+        """The runner does not take a press the server dropped for a held button."""
+        client = AsyncMock(player_id="player-1")
+        runner = RuleBasedBotRunner(client)
+        for _ in range(2):
+            await runner.on_game_state(_two_player_state())
+        assert [c.args[1] for c in client.send_mouse_input.await_args_list] == [
+            True,
+            True,
+        ]
+
+    def test_dropped_press_is_not_tracked(self) -> None:
+        """AC4.2: a dropped press is never released, and may be pressed again."""
+        bot = RuleBasedBot("player-1")
+        bot.update_state(_two_player_state())
+        assert self._clicks(bot.decide(100.0)) == [True]
+
+        # The press was dropped: the player has a cooldown until 101.0 s. Long
+        # enough after the press for a release, nothing is sent.
+        bot.update_state(_two_player_state(shot_cooldown_until=101_000.0))
+        assert self._clicks(bot.decide(100.9)) == []
+        assert self._clicks(bot.decide(101.0)) == [True]
+
+        # This press is accepted, and its charge runs from here.
+        bot.update_state(_two_player_state(shooting=True))
+        assert self._clicks(bot.decide(101.1)) == []
+        assert self._clicks(bot.decide(103.0)) == [False]
+
+    @pytest.mark.parametrize("change", ["no_enemy", "dead"])
+    def test_charge_is_released_only_while_shooting(self, change: str) -> None:
+        """Losing the enemy or dying releases a charge only if there is one."""
+        for shooting in (True, False):
+            bot = RuleBasedBot("player-1")
+            bot.update_state(_two_player_state())
+            assert self._clicks(bot.decide(100.0)) == [True]
+            state = _two_player_state(shooting=shooting)
+            if change == "no_enemy":
+                state.players["player-2"].dead = True
+            else:
+                state.players["player-1"].dead = True
+            bot.update_state(state)
+            assert self._clicks(bot.decide(100.1)) == ([False] if shooting else [])
 
     def test_cooldown_uses_supplied_time(self) -> None:
         bot = RuleBasedBot("player-1")
         bot.update_state(_two_player_state())
         cooldown = bot.config.shooting.shot_cooldown_sec
         assert self._clicks(bot.decide(100.0)) == [True]
+        bot.update_state(_two_player_state(shooting=True))
         assert self._clicks(bot.decide(103.0)) == [False]
+        bot.update_state(_two_player_state())
         assert self._clicks(bot.decide(103.0 + cooldown / 2)) == []
         assert self._clicks(bot.decide(103.0 + cooldown)) == [True]

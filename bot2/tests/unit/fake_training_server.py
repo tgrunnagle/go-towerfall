@@ -122,6 +122,7 @@ class FakeTrainingServer:
             next createGame/joinGame requests
         setup_error: Answer the next createGame with this HTTP 500 error text
         agent_state: Extra agent state fields reported on every result
+        opponent_state: Extra opponent state fields reported on every result
         malform_next_step: Break the next step response: "non_json",
             "drop_room", "no_sim_time" or "no_opponent"
     """
@@ -139,6 +140,7 @@ class FakeTrainingServer:
         self.fail_setup_transport = 0
         self.setup_error: str | None = None
         self.agent_state: dict[str, Any] = {}
+        self.opponent_state: dict[str, Any] = {}
         self.malform_next_step: str | None = None
         self._pending_agent_deaths: Counter[int] = Counter()
         self._pending_opponent_deaths: Counter[int] = Counter()
@@ -366,7 +368,10 @@ class FakeTrainingServer:
                 **self.agent_state,
             }
             if room.opponent_id:
-                states[room.opponent_id] = player_state(room.opponent_id, x=600.0)
+                states[room.opponent_id] = {
+                    **player_state(room.opponent_id, x=600.0),
+                    **self.opponent_state,
+                }
         if include_blocks:
             for i in range(20):
                 states[f"block-{i}"] = block_state(f"block-{i}", i * 40.0, 560.0, 40.0)

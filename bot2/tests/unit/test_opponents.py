@@ -84,6 +84,8 @@ class TestRuleBasedOpponent:
             server, num_envs=1, opponent=RuleBasedOpponent(config), ticks_per_step=5
         )
         env.reset()
+        # The server accepts the first step's press.
+        server.opponent_state = {"sht": True}
         step_sec = 5 * 0.02
         charge_steps = round(0.5 * GAME_CONSTANTS.ARROW_MAX_POWER_TIME_SEC / step_sec)
         for _ in range(charge_steps + 1):
@@ -95,6 +97,20 @@ class TestRuleBasedOpponent:
             if e["type"] == "click"
         ]
         assert clicks == [(0, True), (charge_steps, False)]
+        env.close()
+
+    def test_dropped_press_is_sent_again(self) -> None:
+        """A press the server dropped is repeated, never followed by a release."""
+        server = FakeTrainingServer()
+        env = make_env(server, num_envs=1, opponent=make_opponent("rule_based"))
+        env.reset()
+        for _ in range(3):
+            env.step(idle(1))
+        clicks = [
+            [e["isDown"] for e in opponent_events(body, 0) if e["type"] == "click"]
+            for body in server.step_requests()[1:]
+        ]
+        assert clicks == [[True], [True], [True]]
         env.close()
 
     def test_reset_when_episode_ends(self) -> None:

@@ -18,6 +18,9 @@ from bot.bots.shooting_utils import (
 )
 from bot.models import GAME_CONSTANTS, GameState, GameUpdate, PlayerState
 
+NOW_SEC = 100.0
+"""The time, in seconds, the shooting decisions are made at."""
+
 
 class TestCalculateMaxArrowSpeed:
     """Tests for calculate_max_arrow_speed function."""
@@ -314,7 +317,7 @@ class TestShouldShoot:
     ) -> None:
         """Should shoot when target is in optimal range."""
         # Distance is 200px, within default range (50-500)
-        assert should_shoot(own_player, target_player, default_config) is True
+        assert should_shoot(own_player, target_player, NOW_SEC, default_config) is True
 
     def test_should_not_shoot_no_arrows(
         self,
@@ -324,7 +327,7 @@ class TestShouldShoot:
     ) -> None:
         """Should not shoot when out of arrows."""
         own_player.arrow_count = 0
-        assert should_shoot(own_player, target_player, default_config) is False
+        assert should_shoot(own_player, target_player, NOW_SEC, default_config) is False
 
     def test_should_not_shoot_already_shooting(
         self,
@@ -334,7 +337,7 @@ class TestShouldShoot:
     ) -> None:
         """Should not shoot when already shooting."""
         own_player.shooting = True
-        assert should_shoot(own_player, target_player, default_config) is False
+        assert should_shoot(own_player, target_player, NOW_SEC, default_config) is False
 
     def test_should_not_shoot_target_dead(
         self,
@@ -344,7 +347,7 @@ class TestShouldShoot:
     ) -> None:
         """Should not shoot at dead target."""
         target_player.dead = True
-        assert should_shoot(own_player, target_player, default_config) is False
+        assert should_shoot(own_player, target_player, NOW_SEC, default_config) is False
 
     def test_should_not_shoot_too_close(
         self,
@@ -354,7 +357,7 @@ class TestShouldShoot:
     ) -> None:
         """Should not shoot when target is too close."""
         target_player.x = 130.0  # 30px away, less than min_shooting_range (50)
-        assert should_shoot(own_player, target_player, default_config) is False
+        assert should_shoot(own_player, target_player, NOW_SEC, default_config) is False
 
     def test_should_not_shoot_too_far(
         self,
@@ -364,7 +367,34 @@ class TestShouldShoot:
     ) -> None:
         """Should not shoot when target is too far."""
         target_player.x = 700.0  # 600px away, more than max_shooting_range (500)
-        assert should_shoot(own_player, target_player, default_config) is False
+        assert should_shoot(own_player, target_player, NOW_SEC, default_config) is False
+
+    @pytest.mark.parametrize(
+        ("cooldown_until_ms", "expected"),
+        [
+            (None, True),
+            (NOW_SEC * 1000.0 + 1.0, False),
+            (NOW_SEC * 1000.0 + 1000.0, False),
+            (NOW_SEC * 1000.0, True),
+            (NOW_SEC * 1000.0 - 1000.0, True),
+        ],
+    )
+    def test_false_during_cooldown(
+        self,
+        own_player: PlayerState,
+        target_player: PlayerState,
+        default_config: ShootingConfig,
+        cooldown_until_ms: float | None,
+        expected: bool,
+    ) -> None:
+        """AC4.1: no shot while the cooldown ends later than the supplied time."""
+        own_player.shot_cooldown_until = cooldown_until_ms
+        assert (
+            should_shoot(own_player, target_player, NOW_SEC, default_config) is expected
+        )
+        # The usual answer still applies once the cooldown is over.
+        own_player.arrow_count = 0
+        assert should_shoot(own_player, target_player, NOW_SEC, default_config) is False
 
 
 class TestShouldReleaseShot:
@@ -668,6 +698,7 @@ class TestRuleBasedBotShooting:
             mouse_actions1 = [a for a in actions1 if a[0] == "mouse_left"]
             assert len(mouse_actions1) == 1
             assert mouse_actions1[0][1] is True  # Start charging
+        game_state_with_enemy_in_range.players["player-1"].shooting = True
 
         # Second call - after enough time, release (1s later for sufficient power)
         with patch("bot.bots.rule_based_bot.time.time", return_value=2.0):
@@ -687,9 +718,11 @@ class TestRuleBasedBotShooting:
         # Start and complete a shot (time=1.0 to bypass initial cooldown)
         with patch("bot.bots.rule_based_bot.time.time", return_value=1.0):
             await bot.decide_actions()  # Start charging
+        game_state_with_enemy_in_range.players["player-1"].shooting = True
 
         with patch("bot.bots.rule_based_bot.time.time", return_value=2.0):
             await bot.decide_actions()  # Release at time=2.0
+        game_state_with_enemy_in_range.players["player-1"].shooting = False
 
         # Immediately after, should not start new shot (cooldown)
         with patch("bot.bots.rule_based_bot.time.time", return_value=2.1):
@@ -708,7 +741,7 @@ class TestRuleBasedBotShooting:
     async def test_bot_releases_controls_when_dead(
         self, game_state_with_enemy_in_range: GameState
     ) -> None:
-        """Bot should release all controls including shooting when dead."""
+        """Bot should release its keys when dead; death has ended its shot."""
         bot = RuleBasedBot("player-1")
         bot.update_state(game_state_with_enemy_in_range)
 
@@ -730,10 +763,8 @@ class TestRuleBasedBotShooting:
             assert keyboard_dict.get("a") is False
             assert keyboard_dict.get("d") is False
 
-            # Check mouse release
-            mouse_actions = [a for a in actions if a[0] == "mouse_left"]
-            assert len(mouse_actions) == 1
-            assert mouse_actions[0][1] is False  # Released
+            # The server cleared the shot, so there is none to release
+            assert [a for a in actions if a[0] == "mouse_left"] == []
 
     @pytest.mark.asyncio
     async def test_aim_point_leads_moving_target(

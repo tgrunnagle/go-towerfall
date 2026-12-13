@@ -91,24 +91,21 @@ class _RuleBasedSeat:
     def __init__(self, player_id: str, config: RuleBasedBotConfig | None) -> None:
         self.bot = RuleBasedBot(player_id, config)
         self.keys: dict[str, bool] = {}
-        self.mouse_down = False
 
     def changed(self, actions: list[BotAction]) -> list[BotAction]:
-        """The actions to send: changed controls, and the held direction.
+        """The actions to send: clicks, changed keys, and the held direction.
 
         The bot repeats its whole intent every decision. A repeated jump
         press would jump again, so only changes are sent, except that a held
         left or right is pressed every step: the server sets horizontal
-        velocity on the press and zeroes it at a wall. The agent's control
-        mapping (`map_controls`) does the same.
+        velocity on the press and zeroes it at a wall. Every click is sent:
+        the bot clicks only against the observed player, so a repeated press
+        is one the server dropped. The agent's control mapping
+        (`map_controls`) does the same.
         """
         changed: list[BotAction] = []
         for action in actions:
-            if action[0] == "mouse_left":
-                if action[1] != self.mouse_down:
-                    self.mouse_down = bool(action[1])
-                    changed.append(action)
-            elif action[0] == "direction":
+            if action[0] in ("mouse_left", "direction"):
                 changed.append(action)
             elif self.keys.get(action[0]) != action[1] or (
                 action[1] and action[0] in ("a", "d")
@@ -122,7 +119,7 @@ class RuleBasedOpponent:
     """`RuleBasedBot` as the opponent, one bot per env.
 
     Each step, each env's bot sees its room's state and decides at the
-    room's sim time; only changed controls and the held direction are sent.
+    room's sim time; its clicks, changed keys and the held direction are sent.
     An env's bot is reset (no shot charging, no cooldown, no held controls)
     when its episode ends.
     """
