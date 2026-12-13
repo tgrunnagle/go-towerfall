@@ -8,8 +8,8 @@ version: 2
 # frontend/Dockerfile has no entry. Dependabot would change only the FROM line:
 # - Go: also bump go-version in backend.yml and toolchain in backend/go.mod, or
 #   CI tests one version and ships another.
-# - Node: also bump node-version in frontend.yml. The two already differ: the
-#   image builds on Node 16 and CI uses 20.
+# - Node: also bump node-version in frontend.yml and frontend-e2e.yml, for the
+#   same reason.
 #
 # Two other Dockerfile images are left out: CI never builds bot2/Dockerfile, so
 # an update would be untested, and nginx:alpine has no version to bump.
@@ -52,7 +52,7 @@ updates:
       prefix: build
 
   - package-ecosystem: npm
-    directory: /frontend
+    directories: [/frontend, /test/e2e]
     schedule:
       interval: monthly
     # Each major update is its own PR, and nine were due when this was added. At
