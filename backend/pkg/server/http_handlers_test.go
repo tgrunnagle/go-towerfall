@@ -287,6 +287,62 @@ func TestHandleCreateGame_TrainingModeResponse(t *testing.T) {
 	}
 }
 
+// The dismissed go/path-injection alerts on game_maps/map_maker.go rely on this
+// handler rejecting any map type that does not name a file in the map directory.
+func TestHandleCreateGame_MapTypeOutsideMapDirectory_Rejected(t *testing.T) {
+	tests := []struct {
+		name    string
+		mapType string
+	}{
+		{name: "parent directory", mapType: "../default"},
+		{name: "two parents up", mapType: "../../go"},
+		// These two resolve to the real default map, so only the name check stops them
+		{name: "out and back to a real map", mapType: "../meta/default"},
+		{name: "current directory prefix on a real map", mapType: "./default"},
+		{name: "backslash separators", mapType: `..\meta\default`},
+		{name: "absolute path", mapType: "/etc/passwd"},
+		{name: "file name with extension", mapType: "default.json"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := NewServer()
+
+			body, err := json.Marshal(CreateGameHTTPRequest{
+				PlayerName: "TestPlayer",
+				RoomName:   "TestRoom",
+				MapType:    tt.mapType,
+			})
+			if err != nil {
+				t.Fatalf("Failed to marshal request: %v", err)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/api/createGame", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			rr := httptest.NewRecorder()
+
+			server.HandleCreateGame(rr, req)
+
+			if rr.Code != http.StatusBadRequest {
+				t.Errorf("HandleCreateGame() status = %v, want %v", rr.Code, http.StatusBadRequest)
+			}
+
+			var response CreateGameHTTPResponse
+			if err := json.NewDecoder(rr.Body).Decode(&response); err != nil {
+				t.Fatalf("Failed to decode response: %v", err)
+			}
+			if response.Success {
+				t.Error("HandleCreateGame() success = true, want false")
+			}
+			if !strings.Contains(response.Error, "invalid mapType") {
+				t.Errorf("HandleCreateGame() error = %q, want it to contain %q", response.Error, "invalid mapType")
+			}
+			if ids := server.roomManager.GetGameRoomIDs(); len(ids) != 0 {
+				t.Errorf("rooms after a rejected request = %v, want none", ids)
+			}
+		})
+	}
+}
+
 func TestHandleGetRoomState(t *testing.T) {
 	server := NewServer()
 

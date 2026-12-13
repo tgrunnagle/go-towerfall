@@ -235,7 +235,7 @@ tasks:
 
   bot2:test:unit:slow:
     dir: bot2
-    desc: Run only the slow bot2 unit tests (SB3 learning tests, not run in CI)
+    desc: Run only the slow bot2 unit tests (SB3 learning tests; run daily in CI, not on PRs)
     cmds:
       - uv run pytest tests/unit/ -v -m "slow"
     deps:
