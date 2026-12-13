@@ -3,7 +3,9 @@ import { BulletGameObject } from './game_objects/BulletGameObject.js';
 import { BlockGameObject } from './game_objects/BlockGameObject.js';
 import { ArrowGameObject } from './game_objects/ArrowGameObject.js';
 import { AnimationsManager } from './AnimationsManager.js';
+import { BlockLayer } from './BlockLayer.js';
 import { Constants } from './Constants.js';
+import { sprites } from './Sprites.js';
 
 export class GameStateManager {
     constructor() {
@@ -24,6 +26,7 @@ export class GameStateManager {
         this.drawSpectators = this.drawSpectators.bind(this);
         this.drawTrainingInfo = this.drawTrainingInfo.bind(this);
         this.animationManager = new AnimationsManager();
+        this.blockLayer = new BlockLayer();
 
         this.canvasSizeX = 0;
         this.canvasSizeY = 0;
@@ -40,6 +43,7 @@ export class GameStateManager {
         this.pointer = null;
         this.trainingInfo = null;
         this.animationManager.reset();
+        sprites.reset();
     }
 
     setCurrentPlayerObjectId(id) {
@@ -162,28 +166,9 @@ export class GameStateManager {
     }
 
     render(canvasCtx, timestamp) {
-        // Clear canvas
-        canvasCtx.clearRect(0, 0, this.canvasSizeX, this.canvasSizeY);
-
-        // Draw grid lines
-        canvasCtx.strokeStyle = '#e0e0e0';
-        canvasCtx.lineWidth = 1;
-
-        // Draw vertical grid lines
-        for (let x = 0; x <= this.canvasSizeX; x += 64) {
-            canvasCtx.beginPath();
-            canvasCtx.moveTo(x, 0);
-            canvasCtx.lineTo(x, this.canvasSizeY);
-            canvasCtx.stroke();
-        }
-
-        // Draw horizontal grid lines
-        for (let y = 0; y <= this.canvasSizeY; y += 64) {
-            canvasCtx.beginPath();
-            canvasCtx.moveTo(0, y);
-            canvasCtx.lineTo(this.canvasSizeX, y);
-            canvasCtx.stroke();
-        }
+        // The backdrop covers the whole canvas, so there is no need to clear it
+        const blocks = Object.values(this.gameObjects).filter(gameObject => gameObject instanceof BlockGameObject);
+        this.blockLayer.render(canvasCtx, blocks, this.canvasSizeX, this.canvasSizeY);
 
         Object.values(this.gameObjects).forEach(gameObject => {
             gameObject.render(canvasCtx, timestamp);

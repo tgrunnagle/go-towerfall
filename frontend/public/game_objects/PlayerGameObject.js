@@ -1,5 +1,16 @@
 import { GameObjectWithPosition } from "./GameObject.js";
 import { Constants } from "../Constants.js";
+import { bodySide, bowPullStep, legsFrame, nextPose, snapAim } from "../PlayerPose.js";
+import { ART_SCALE, FRAMES, sprites } from "../Sprites.js";
+
+// Art pixel column of the bow frames that sits on the player's position
+const BOW_PIVOT_X = 3;
+
+// Above a player are its name, then its arrow icons, then the current player's
+// marker. These are the distances from the top of the player's circle up to the
+// top of the icons and of the marker, leaving a small gap between each.
+const ARROW_ICONS_OFFSET_PX = 32;
+const MARKER_OFFSET_PX = 46;
 
 export class PlayerGameObject extends GameObjectWithPosition {
     constructor(serverState, clientState) {
@@ -12,11 +23,19 @@ export class PlayerGameObject extends GameObjectWithPosition {
         // first state seen only sets a baseline, so a player seen mid-charge or
         // mid-cooldown shows nothing until its next transition.
         this.shotIndicator = null;
+        // What the sprite shows, carried from frame to frame (see PlayerPose.js)
+        this.pose = null;
+        this.bodySide = 1;
     }
 
     setServerState(state, key = null) {
         if (!key) {
             this.updateShotIndicator(this.serverState, state || {});
+            if (state?.dead) {
+                // A full update gives a dead player the speed of a fall since its
+                // death, though it stays in place: drawn so, it would leave the screen
+                state = { ...state, dx: 0, dy: 0 };
+            }
         }
         super.setServerState(state, key);
     }
@@ -57,23 +76,16 @@ export class PlayerGameObject extends GameObjectWithPosition {
 
     // Utility functions
     getPlayerColor() {
-        const id = this.serverState['id']
-        if (!id) return '#3498db'; // Default blue
+        const id = this.serverState['id'] ?? '';
 
-        // Simple hash function to generate a color from player ID
+        // Simple hash function to choose a hue from the player ID
         let hash = 0;
         for (let i = 0; i < id.length; i++) {
-            hash = id.charCodeAt(i) + ((hash << 5) - hash);
+            hash = id.charCodeAt(i) + ((hash << 5) - hash) | 0;
         }
 
-        // Convert to hex color
-        let color = '#';
-        for (let i = 0; i < 3; i++) {
-            const value = (hash >> (i * 8)) & 0xFF;
-            color += ('00' + value.toString(16)).slice(-2);
-        }
-
-        return color;
+        const hue = Math.abs(hash) % 360;
+        return `hsl(${hue}, ${Constants.PLAYER_COLOR_SATURATION_PCT}%, ${Constants.PLAYER_COLOR_LIGHTNESS_PCT}%)`;
     }
 
     render(canvasCtx, timestamp) {
@@ -85,33 +97,116 @@ export class PlayerGameObject extends GameObjectWithPosition {
     }
 
     renderInternal(canvasCtx, timestamp) {
-        // Interpolate object position
+        // Interpolate object position and direction
         const { predictedX, predictedY } = this.interpPosition(timestamp);
+        const dir = this.interpDirection();
 
         const playerRadius = this.serverState.rad || 20.0;
+        // The body and the bow are in different sheets, so the archer needs both
+        const hasSprites = sprites.isLoaded('player', 'items');
 
-        // Draw a player as a circle
-        canvasCtx.beginPath();
-        canvasCtx.arc(predictedX, predictedY, playerRadius, 0, Math.PI * 2);
-        canvasCtx.fillStyle = this.getPlayerColor();
-        canvasCtx.fill();
+        if (hasSprites) {
+            this.drawArcher(canvasCtx, timestamp, predictedX, predictedY, dir);
+        } else {
+            this.drawPlainBody(canvasCtx, predictedX, predictedY, playerRadius);
+        }
 
         // Drawn before the name and arrow count so they stay readable over it
         this.renderShotIndicator(canvasCtx, timestamp, predictedX, predictedY, playerRadius);
+
+        const { isCurrentPlayer } = this.clientState;
+        if (hasSprites && isCurrentPlayer) {
+            this.drawAimLine(canvasCtx, predictedX, predictedY, dir);
+        }
 
         // Draw player name
         canvasCtx.fillStyle = '#000';
         canvasCtx.font = '12px Arial';
         canvasCtx.textAlign = 'center';
+        // The spectator list and training overlay leave this at 'top', which
+        // would put the name on the player's head
+        canvasCtx.textBaseline = 'alphabetic';
         canvasCtx.fillText(this.serverState.name, predictedX, predictedY - playerRadius - 5);
 
+        if (hasSprites) {
+            this.drawArrowIcons(canvasCtx, predictedX, predictedY - playerRadius);
+            if (isCurrentPlayer) {
+                sprites.draw(canvasCtx, 'marker', predictedX - FRAMES.marker.w * ART_SCALE / 2,
+                    predictedY - playerRadius - MARKER_OFFSET_PX);
+            }
+        } else {
+            this.drawPlainDetails(canvasCtx, predictedX, predictedY, playerRadius, dir);
+        }
+
+        this.clientState.rendersSinceUpdate++;
+    }
+
+    // Legs show how the player moves; head, torso and bow show where it aims
+    drawArcher(canvasCtx, timestamp, x, y, dir) {
+        const now = timestamp ?? performance.now();
+        this.pose = nextPose(this.pose, this.serverState, now);
+        this.bodySide = bodySide(this.bodySide, dir);
+        const legsSide = Math.sign(this.serverState.dx ?? 0) || this.bodySide;
+
+        const left = x - FRAMES.body.w * ART_SCALE / 2;
+        const top = y - FRAMES.body.h * ART_SCALE / 2;
+        const flip = this.bodySide < 0;
+        sprites.draw(canvasCtx, legsFrame(this.pose.legs, now), left, top, { flip: legsSide < 0 });
+        sprites.draw(canvasCtx, 'bodyTint', left, top, { flip, tint: this.getPlayerColor() });
+        sprites.draw(canvasCtx, 'body', left, top, { flip });
+
+        // The bow turns around the player's position, where arrows start. Mirrored
+        // top to bottom on the left side, so that the arm stays below the arrow.
+        canvasCtx.save();
+        canvasCtx.translate(x, y);
+        canvasCtx.rotate(snapAim(dir));
+        canvasCtx.scale(1, this.bodySide);
+        sprites.draw(canvasCtx, `bow${bowPullStep(this.shotIndicator, now)}`,
+            -BOW_PIVOT_X * ART_SCALE, -FRAMES.bow0.h * ART_SCALE / 2);
+        canvasCtx.restore();
+    }
+
+    // Draws an icon for each arrow in a centred row above the name. playerTop is
+    // the top of the player's circle.
+    drawArrowIcons(canvasCtx, x, playerTop) {
+        const arrowCount = this.serverState.ac || 0;
+        const spacing = (FRAMES.arrowIcon.w + 1) * ART_SCALE;
+        const left = x - (arrowCount * spacing - ART_SCALE) / 2;
+        for (let i = 0; i < arrowCount; i++) {
+            sprites.draw(canvasCtx, 'arrowIcon', left + i * spacing, playerTop - ARROW_ICONS_OFFSET_PX);
+        }
+    }
+
+    // Draws a dotted line from the bow at the exact aim, for the current player
+    drawAimLine(canvasCtx, x, y, dir) {
+        const dot = Constants.AIM_LINE_DOT_PX;
+        canvasCtx.save();
+        canvasCtx.translate(x, y);
+        canvasCtx.rotate(dir);
+        canvasCtx.fillStyle = Constants.AIM_LINE_COLOR;
+        for (let d = Constants.AIM_LINE_START_PX; d < Constants.AIM_LINE_END_PX; d += Constants.AIM_LINE_SPACING_PX) {
+            canvasCtx.fillRect(d, -dot / 2, dot, dot);
+        }
+        canvasCtx.restore();
+    }
+
+    // The plain player, drawn until the sprites are loaded: the body here, and
+    // everything over the shot indicator in drawPlainDetails
+    drawPlainBody(canvasCtx, x, y, playerRadius) {
+        canvasCtx.beginPath();
+        canvasCtx.arc(x, y, playerRadius, 0, Math.PI * 2);
+        canvasCtx.fillStyle = this.getPlayerColor();
+        canvasCtx.fill();
+    }
+
+    drawPlainDetails(canvasCtx, x, y, playerRadius, dir) {
         // Draw arrow count
         const arrowCount = this.serverState.ac || 0;
         const arrowSpacing = 8;
         for (let i = 0; i < arrowCount; i++) {
             canvasCtx.beginPath();
-            canvasCtx.moveTo(predictedX - playerRadius + i * arrowSpacing, predictedY - playerRadius - 15);
-            canvasCtx.lineTo(predictedX - playerRadius + i * arrowSpacing + 4, predictedY - playerRadius - 20);
+            canvasCtx.moveTo(x - playerRadius + i * arrowSpacing, y - playerRadius - 15);
+            canvasCtx.lineTo(x - playerRadius + i * arrowSpacing + 4, y - playerRadius - 20);
             canvasCtx.strokeStyle = '#000';
             canvasCtx.lineWidth = 2;
             canvasCtx.stroke();
@@ -120,10 +215,10 @@ export class PlayerGameObject extends GameObjectWithPosition {
         // Draw velocity indicator
         if (this.serverState.dx !== 0 || this.serverState.dy !== 0) {
             canvasCtx.beginPath();
-            canvasCtx.moveTo(predictedX, predictedY);
+            canvasCtx.moveTo(x, y);
             canvasCtx.lineTo(
-                predictedX + this.serverState.dx / 10,
-                predictedY + this.serverState.dy / 10,
+                x + this.serverState.dx / 10,
+                y + this.serverState.dy / 10,
             ); // Scale down for better visualization
             canvasCtx.strokeStyle = '#FF0000';
             canvasCtx.lineWidth = 2;
@@ -131,29 +226,24 @@ export class PlayerGameObject extends GameObjectWithPosition {
         }
 
         // Draw direction indicator
-        const dir = this.interpDirection();
-        if (dir != null) {
-            canvasCtx.beginPath();
-            canvasCtx.moveTo(predictedX, predictedY);
-            canvasCtx.lineTo(
-                predictedX + Math.cos(dir) * (playerRadius + 4),
-                predictedY + Math.sin(dir) * (playerRadius + 4)
-            );
-            canvasCtx.strokeStyle = '#0000FF';
-            canvasCtx.lineWidth = 2;
-            canvasCtx.stroke();
-        }
+        canvasCtx.beginPath();
+        canvasCtx.moveTo(x, y);
+        canvasCtx.lineTo(
+            x + Math.cos(dir) * (playerRadius + 4),
+            y + Math.sin(dir) * (playerRadius + 4)
+        );
+        canvasCtx.strokeStyle = '#0000FF';
+        canvasCtx.lineWidth = 2;
+        canvasCtx.stroke();
 
         // Highlight current player
         if (this.clientState.isCurrentPlayer) {
             canvasCtx.beginPath();
-            canvasCtx.arc(predictedX, predictedY, playerRadius + 4, 0, Math.PI * 2);
+            canvasCtx.arc(x, y, playerRadius + 4, 0, Math.PI * 2);
             canvasCtx.strokeStyle = '#00FF00';
             canvasCtx.lineWidth = 2;
             canvasCtx.stroke();
         }
-
-        this.clientState.rendersSinceUpdate++;
     }
 
     // Draws the shot indicator: an arc that fills while the shot charges, turns

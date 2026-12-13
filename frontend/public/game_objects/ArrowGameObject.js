@@ -1,10 +1,19 @@
 import { GameObjectWithPosition } from './GameObject.js';
 import { Constants } from '../Constants.js';
+import { ART_SCALE, FRAMES, sprites } from '../Sprites.js';
 
 export class ArrowGameObject extends GameObjectWithPosition {
     constructor(serverState, clientState) {
         super(serverState, clientState);
         this.render = this.render.bind(this);
+        // Last direction the server sent, kept once the arrow lands and its state
+        // has none. Straight down for an arrow first seen already landed.
+        this.flightDir = this.serverState.dir ?? Math.PI / 2;
+    }
+
+    setServerState(state, key = null) {
+        super.setServerState(state, key);
+        this.flightDir = this.serverState.dir ?? this.flightDir;
     }
 
     render(canvasCtx, timestamp) {
@@ -13,8 +22,28 @@ export class ArrowGameObject extends GameObjectWithPosition {
             return;
         }
 
-        // Interpolate position and direction based on server state
         const { predictedX, predictedY } = this.interpPosition(timestamp);
+        if (sprites.isLoaded('items')) {
+            this.drawSprite(canvasCtx, predictedX, predictedY);
+        } else {
+            this.drawPlain(canvasCtx, predictedX, predictedY);
+        }
+
+        this.clientState.rendersSinceUpdate++;
+    }
+
+    // The tail is at the arrow's position and the tip ahead of it, like the
+    // server's hitbox
+    drawSprite(canvasCtx, x, y) {
+        canvasCtx.save();
+        canvasCtx.translate(x, y);
+        canvasCtx.rotate(this.flightDir);
+        sprites.draw(canvasCtx, 'arrow', 0, -FRAMES.arrow.h * ART_SCALE / 2);
+        canvasCtx.restore();
+    }
+
+    // Drawn until the sprites are loaded
+    drawPlain(canvasCtx, predictedX, predictedY) {
         const dir = this.interpDirection();
 
         // Check if arrow is grounded
@@ -56,8 +85,6 @@ export class ArrowGameObject extends GameObjectWithPosition {
             
             canvasCtx.restore();
         }
-
-        this.clientState.rendersSinceUpdate++;
     }
 
     onDestroyAnimation(eventData) {
