@@ -186,6 +186,7 @@ const unlockedPlayer = () => {
 test('every sound can be played, and is quieter from another player', (t) => {
     const clock = fakeClock(t);
     const { player, started } = unlockedPlayer();
+    const { currentTime } = player.audioCtx;
     for (const [name, layers] of Object.entries(SOUNDS)) {
         started.length = 0;
         player.play(name, true);
@@ -197,8 +198,8 @@ test('every sound can be played, and is quieter from another player', (t) => {
         const [own, others] = [started.slice(0, layers.length), started.slice(layers.length)];
         others.forEach(({ peak }, i) => assert.ok(peak > 0 && peak < own[i].peak, name));
         layers.forEach(({ at = 0, sec }, i) => {
-            assert.equal(own[i].start, 5 + at, name);
-            assert.equal(own[i].stop, 5 + at + sec, name);
+            assert.equal(own[i].start, currentTime + at, name);
+            assert.equal(own[i].stop, currentTime + at + sec, name);
         });
     }
 });
