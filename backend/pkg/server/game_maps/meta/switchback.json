@@ -1,0 +1,18 @@
+{
+  "map_name": "Switchback",
+  "layout_file": "switchback_layout.txt",
+  "origin_index": {
+    "x": 0,
+    "y": 0
+  },
+  "spawn_indices": [
+    {"x": 8, "y": 6},
+    {"x": 32, "y": 13},
+    {"x": 8, "y": 20},
+    {"x": 32, "y": 27}
+  ],
+  "view_size": {
+    "x": 40,
+    "y": 30
+  }
+}
