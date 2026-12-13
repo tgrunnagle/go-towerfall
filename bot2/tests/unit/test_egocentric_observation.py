@@ -32,6 +32,7 @@ def make_player(
     dy: float = 0.0,
     shooting: bool = False,
     shooting_start_time: float | None = None,
+    shot_cooldown_until: float | None = None,
     dead: bool = False,
     jump_count: int = 0,
     arrow_count: int = 4,
@@ -50,6 +51,7 @@ def make_player(
         dead=dead,
         sht=shooting,
         shooting_start_time=shooting_start_time,
+        shot_cooldown_until=shot_cooldown_until,
         jc=jump_count,
         ac=arrow_count,
     )
@@ -203,6 +205,58 @@ class TestEgocentricObservation:
         obs = builder.build(make_state([idle]), "me", 2000.0)
         assert layout.own(obs, "charge") == 0.0
 
+    @pytest.mark.parametrize(
+        ("now_ms", "charge", "overcharge"),
+        [
+            (1000.0, 0.5, 0.0),
+            (2000.0, 1.0, 0.0),
+            (2500.0, 1.0, 0.5),
+            (3000.0, 1.0, 1.0),
+            (4000.0, 1.0, 1.0),
+        ],
+    )
+    def test_overcharge_feature(
+        self,
+        builder: EgocentricObservationBuilder,
+        layout: Layout,
+        now_ms: float,
+        charge: float,
+        overcharge: float,
+    ) -> None:
+        """AC2.1: overcharge runs from full charge to the break."""
+        me = make_player("me", 400, 400, shooting=True, shooting_start_time=0.0)
+        obs = builder.build(make_state([me]), "me", now_ms)
+        assert layout.own(obs, "charge") == pytest.approx(charge)
+        assert layout.own(obs, "overcharge") == pytest.approx(overcharge)
+        # Not shooting: no over-charge, whatever the time.
+        idle = make_player("me", 400, 400, shooting_start_time=0.0)
+        obs = builder.build(make_state([idle]), "me", now_ms)
+        assert layout.own(obs, "overcharge") == 0.0
+
+    @pytest.mark.parametrize(
+        ("until", "now_ms", "cooldown"),
+        [
+            (5000.0, 3000.0, 1.0),
+            (5000.0, 4000.0, 1.0),
+            (5000.0, 4750.0, 0.25),
+            (5000.0, 5000.0, 0.0),
+            (5000.0, 6000.0, 0.0),
+            (None, 4000.0, 0.0),
+        ],
+    )
+    def test_cooldown_feature(
+        self,
+        builder: EgocentricObservationBuilder,
+        layout: Layout,
+        until: float | None,
+        now_ms: float,
+        cooldown: float,
+    ) -> None:
+        """AC2.2: cooldown is the time left until a new shot, as a fraction."""
+        me = make_player("me", 400, 400, shot_cooldown_until=until)
+        obs = builder.build(make_state([me]), "me", now_ms)
+        assert layout.own(obs, "cooldown") == pytest.approx(cooldown)
+
     @pytest.mark.parametrize("y", [300.0, 700.0])
     def test_local_patch_covers_full_room_height(
         self, builder: EgocentricObservationBuilder, layout: Layout, y: float
@@ -277,8 +331,9 @@ class TestEgocentricObservation:
             builder.build(state, "B", 1500.0), builder.build(exchanged, "A", 1500.0)
         )
 
-    def test_values_bounded(self, builder: EgocentricObservationBuilder) -> None:
-        """AC2.6: every value of 1,000 random valid states is finite, in [-1, 1]."""
+    def test_layout_and_bounds(self, builder: EgocentricObservationBuilder) -> None:
+        """AC2.3: 250 values, finite and in [-1, 1], for 1,000 random valid states."""
+        assert EgocentricObservationConfig().total_size == 250
         rng = random.Random(123)  # noqa: S311  seeded test data, not security-sensitive
         for n in range(1000):
             now_ms = rng.uniform(0, 1e7)
@@ -293,6 +348,9 @@ class TestEgocentricObservation:
                     shooting=rng.random() < 0.5,
                     shooting_start_time=rng.choice(
                         [None, now_ms - rng.uniform(-1000, 10000)]
+                    ),
+                    shot_cooldown_until=rng.choice(
+                        [None, now_ms + rng.uniform(-5000, 5000)]
                     ),
                     dead=rng.random() < 0.2,
                     jump_count=rng.randint(0, 2),
@@ -333,6 +391,7 @@ class TestEgocentricObservation:
             state = make_state(players, arrows, blocks)
             viewer = rng.choice(players).id
             obs = builder.build(state, viewer, now_ms, previous)
+            assert obs.shape == (250,)
             assert np.isfinite(obs).all()
             assert obs.min() >= -1.0
             assert obs.max() <= 1.0
