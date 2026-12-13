@@ -25,6 +25,11 @@ export class PlayerGameObject extends GameObjectWithPosition {
     setServerState(state, key = null) {
         if (!key) {
             this.updateShotIndicator(this.serverState, state || {});
+            if (state?.dead) {
+                // A full update gives a dead player the speed of a fall since its
+                // death, though it stays in place: drawn so, it would leave the screen
+                state = { ...state, dx: 0, dy: 0 };
+            }
         }
         super.setServerState(state, key);
     }

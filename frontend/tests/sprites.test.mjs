@@ -315,6 +315,32 @@ test('a player keeps its plain shape while a sheet it needs is missing', () => {
     assert.equal(callsTo(ctx, 'drawImage').length, 0);
 });
 
+test('a killed player blinks where it died for 3 s', (t) => {
+    loadSheets('player', 'items');
+    t.mock.method(performance, 'now', () => 1000);
+    const player = new PlayerGameObject(PLAYER_STATE);
+    player.setServerState({ ...PLAYER_STATE, dead: true });
+    const blink = player.onDiedAnimation({});
+    // The server's periodic full update
+    player.setServerState({ ...PLAYER_STATE, dead: true, dy: 571 });
+
+    let visibleFrames = 0;
+    for (let ms = 1000; ms < 4000; ms += 100) {
+        const ctx = recordingContext();
+        assert.equal(blink(ctx, ms), true);
+        const body = callsTo(ctx, 'drawImage')[2];
+        if (!body) continue;
+        visibleFrames++;
+        assert.deepEqual(body.slice(-4), [80, 80, 40, 40], `the body at ${ms} ms`);
+    }
+    assert.ok(visibleFrames > 10 && visibleFrames < 20, `visible in ${visibleFrames} of 30 frames`);
+
+    const after = recordingContext();
+    assert.equal(blink(after, 4000), false);
+    player.render(after, 4000);
+    assert.equal(after.calls.length, 0);
+});
+
 test('only the current player gets the marker and the exact aim line', () => {
     loadSheets('player', 'items');
     const dir = 0.15; // the bow snaps to 0.196
