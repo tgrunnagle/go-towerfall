@@ -25,7 +25,7 @@ dependencies = [
 
 [build-system]
 requires = ["hatchling"]
-build-backend = "hatchling*"
+build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/bot"]
@@ -56,8 +56,9 @@ mypy_path = "src"
 src = ["src"]
 
 [tool.ruff.lint]
-# Add the flake8-bandit security rules (S) to ruff's default rule set.
-extend-select = ["S"]
+# Listed rather than inherited, because ruff releases widen the default rule set:
+# pycodestyle (E4, E7, E9), Pyflakes (F), and the flake8-bandit security rules (S).
+select = ["E4", "E7", "E9", "F", "S"]
 
 [tool.ruff.lint.per-file-ignores]
 # Tests check with assert (S101) and use fake hosts, passwords and tokens as fixtures (S104-S106).
