@@ -28,8 +28,9 @@ MAX_FLIGHT_AT_FULL_CHARGE_SEC = 1.5
 RELEASE_DISTANCE_PX = 1000.0
 # The bot jumps at an enemy this far above it.
 JUMP_HEIGHT_PX = 60.0
-# It jumps for an arrow this far above it: touching one takes 30 px or less, and
-# from the ground only a jump brings it closer.
+# It jumps for an arrow this far above it. Touching one takes 30 px or less, but
+# the bot stops walking up to DEAD_ZONE_PX to the side, where an arrow little
+# more than 20 px above can be out of reach.
 ARROW_JUMP_HEIGHT_PX = GAME_CONSTANTS.PLAYER_RADIUS
 # The bot does not walk toward a target this close horizontally.
 DEAD_ZONE_PX = 20.0

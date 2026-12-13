@@ -442,9 +442,13 @@ class TestRuleBasedBotJumping:
 
     @pytest.mark.parametrize("dy", [-25.0, -45.0, -100.0])
     def test_jumps_for_an_arrow_out_of_reach(self, dy: float) -> None:
-        """An arrow stuck in a wall stays there, so an empty bot has to jump."""
+        """An arrow stuck in a wall stays there, so an empty bot has to jump.
+
+        The bot does not walk closer than 20 px to the side, where even 25 px
+        above is 32 px away, and touching an arrow takes 30 px.
+        """
         state = bot_state(
-            bot={"arrow_count": 0}, arrows=({"x": 205.0, "y": 300.0 + dy},)
+            bot={"arrow_count": 0}, arrows=({"x": 220.0, "y": 300.0 + dy},)
         )
         assert keys(RuleBasedBot("bot"), state) == [("w", True)]
 

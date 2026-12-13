@@ -115,7 +115,7 @@ class TestRuleBasedBotShooting:
         assert x < 20.0
 
     def test_aim_error_is_seeded(self) -> None:
-        """AC1.9: the generator decides the error, and nothing without one."""
+        """AC1.9: the seed decides the error, and changes nothing when there is none."""
 
         def events(aim_error_deg: float, seed: int) -> list[list[BotAction]]:
             bot = RuleBasedBot(
