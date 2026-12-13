@@ -14,9 +14,9 @@ from dataclasses import dataclass
 from bot.models import GAME_CONSTANTS, GameState
 
 TICK_SEC = GAME_CONSTANTS.BASE_TICK_DURATION_SEC
-GRAVITY_PX_PER_SEC2 = (
+ARROW_GRAVITY_PX_PER_SEC2 = (
     GAME_CONSTANTS.GRAVITY_METERS_PER_SEC2 * GAME_CONSTANTS.PX_PER_METER
-)  # 400 px/s^2, for arrows
+)  # 400 px/s^2
 PLAYER_GRAVITY_PX_PER_SEC2 = (
     GAME_CONSTANTS.PLAYER_GRAVITY_METERS_PER_SEC2 * GAME_CONSTANTS.PX_PER_METER
 )  # 700 px/s^2
@@ -183,7 +183,7 @@ def solve_aim(
     for ticks in range(1, round(max_flight_sec / TICK_SEC) + 1):
         x, y = target.after(ticks)
         vx = _launch_velocity(x, ticks, 0.0, speed)
-        vy = _launch_velocity(y, ticks, GRAVITY_PX_PER_SEC2, speed)
+        vy = _launch_velocity(y, ticks, ARROW_GRAVITY_PX_PER_SEC2, speed)
         if vx is None or vy is None or math.hypot(vx, vy) > speed:
             continue
         # The arrow is a little faster than it needs to be. Spend the surplus
@@ -232,7 +232,7 @@ def arc_is_clear(
         flown_y += vy * TICK_SEC
         x = _wrap(x + vx * TICK_SEC, state.canvas_size_x)
         y = _wrap(y + vy * TICK_SEC, state.canvas_size_y)
-        vx, vy = _cap(vx), _cap(vy + GRAVITY_PX_PER_SEC2 * TICK_SEC)
+        vx, vy = _cap(vx), _cap(vy + ARROW_GRAVITY_PX_PER_SEC2 * TICK_SEC)
         head_x, head_y = unit_vector(vx, vy)
         head_x *= GAME_CONSTANTS.ARROW_LENGTH_PX
         head_y *= GAME_CONSTANTS.ARROW_LENGTH_PX

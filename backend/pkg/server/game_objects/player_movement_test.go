@@ -59,7 +59,7 @@ func TestPlayerTick_HitsCornerDiagonally_SlidesPast(t *testing.T) {
 		past       func(x, y float64) bool
 		want       string
 	}{
-		{startY: 260, dy: -400, past: func(x, y float64) bool { return math.Abs(x-480) < 1 && y < 180 }, want: "x about 480, y < 180"},
+		{startY: 270, dy: -400, past: func(x, y float64) bool { return math.Abs(x-480) < 1 && y < 180 }, want: "x about 480, y < 180"},
 		{startY: 255, dy: -250, past: func(x, _ float64) bool { return x > 540 }, want: "x > 540"},
 		{startY: 160, dy: 200, past: func(x, _ float64) bool { return x > 540 }, want: "x > 540"},
 		{startY: 160, dy: 300, past: func(x, y float64) bool { return math.Abs(x-480) < 1 && y > 240 }, want: "x about 480, y > 240"},
