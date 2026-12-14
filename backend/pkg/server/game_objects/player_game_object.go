@@ -98,6 +98,7 @@ func NewPlayerGameObjectWithRespawnTime(
 	player.SetState(constants.StateShooting, false)                        // Player is not shooting
 	player.SetState(constants.StateJumpCount, 0)
 	player.SetState(constants.StateArrowCount, constants.PlayerStartingArrows) // Starting arrows
+	player.SetState(constants.StateItem, "")                                   // No item
 	// A cooldown that ends now: no shot cooldown is active
 	player.SetState(constants.StateShotCooldownUntil, float64(clock.Now().UnixMilli()))
 	player.SetState(constants.StateDashCooldownUntil, float64(clock.Now().UnixMilli()))
@@ -503,6 +504,11 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 					stateChanged = true
 				}
 			}
+		case constants.ObjectTypeItem:
+			if taken := p.takeItem(event.RoomID, obj.(*ItemGameObject)); taken != nil {
+				raisedEvents = append(raisedEvents, taken)
+				stateChanged = true
+			}
 		}
 	}
 
@@ -624,6 +630,7 @@ func (p *PlayerGameObject) handleDeath() {
 	p.clearCatch()
 	// A shot held through death is gone: no arrow, no arrow loss, no cooldown
 	p.SetState(constants.StateShooting, false)
+	p.SetState(constants.StateItem, "")
 	p.SetState(constants.StateDx, 0.0)
 	p.SetState(constants.StateDy, 0.0)
 	p.SetState(constants.StateLastLocUpdateTime, p.clock.Now())
@@ -728,6 +735,9 @@ func (p *PlayerGameObject) Reset(x, y float64) {
 
 	// Reset arrow count
 	p.SetState(constants.StateArrowCount, constants.PlayerStartingArrows)
+
+	// Lose any item
+	p.SetState(constants.StateItem, "")
 
 	// Update last location update time
 	p.SetState(constants.StateLastLocUpdateTime, p.clock.Now())

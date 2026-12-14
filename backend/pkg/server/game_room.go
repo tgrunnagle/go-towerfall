@@ -139,6 +139,9 @@ type GameRoom struct {
 	// may be reseeded by a seeded reset.
 	spawnRand *lockedRand
 
+	// itemDrops is when items appear, and nil in a room without item drops
+	itemDrops *itemDrops
+
 	// stepClock is the manual clock of a stepped room, and nil for every other
 	// room. A stepped room has no tick goroutine; it advances only when stepped.
 	stepClock *simclock.ManualClock
@@ -177,6 +180,7 @@ type roomConfig struct {
 	stepClock *simclock.ManualClock
 	seed      int64
 	hasSeed   bool
+	itemDrops bool
 }
 
 // RoomOption customizes a GameRoom at construction.
@@ -204,6 +208,13 @@ func WithSeed(seed int64) RoomOption {
 	return func(c *roomConfig) {
 		c.seed = seed
 		c.hasSeed = true
+	}
+}
+
+// WithItemDrops makes items appear in the room during play. A training room refuses it.
+func WithItemDrops() RoomOption {
+	return func(c *roomConfig) {
+		c.itemDrops = true
 	}
 }
 
@@ -236,6 +247,9 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 	}
 	if config.clock == nil {
 		return nil, errors.New("room clock must not be nil")
+	}
+	if config.itemDrops && trainingOptions != nil && trainingOptions.Enabled {
+		return nil, errors.New("a training room cannot have item drops")
 	}
 	if !config.hasSeed {
 		config.seed = rand.Int63() //nolint:gosec // G404: gameplay randomness, not security-sensitive
@@ -299,6 +313,10 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 		clock:              config.clock,
 		spawnRand:          newLockedRand(config.seed),
 		stepClock:          config.stepClock,
+	}
+	if config.itemDrops {
+		room.itemDrops = &itemDrops{}
+		room.itemDrops.restart(config.clock.Now())
 	}
 
 	// Initialize map objects
@@ -415,6 +433,9 @@ func (r *GameRoom) Handle(events []*game_objects.GameEvent) *HandleEventResult {
 			result.UpdatedObjects[player.GetID()] = player
 		}
 		result.Events = append(result.Events, stompEvents...)
+		if drop := r.nextItemDrop(); drop != nil {
+			result.Events = append(result.Events, drop)
+		}
 	}
 
 	// Handle object related (e.g. created/destroyed) events
@@ -731,6 +752,9 @@ func (r *GameRoom) reset(seed *int64) {
 	// Clear all non-player objects (arrows, bullets, etc.) and drop their subscriptions
 	for _, id := range r.ObjectManager.ClearNonPlayerObjects() {
 		r.EventManager.UnsubscribeAll(id)
+	}
+	if r.itemDrops != nil {
+		r.itemDrops.restart(r.clock.Now())
 	}
 
 	// Reset all player states, in the order the players joined so that a seeded

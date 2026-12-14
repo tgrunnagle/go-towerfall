@@ -110,6 +110,9 @@ type CreateGameHTTPRequest struct {
 	Stepped bool `json:"stepped,omitempty"`
 	// Seed seeds the room's random source; without it the room seeds itself from real entropy.
 	Seed *int64 `json:"seed,omitempty"`
+	// ItemDrops makes items appear during play. It cannot be combined with trainingMode,
+	// nor with seed, which would tell whoever picked it where the next item drops.
+	ItemDrops bool `json:"itemDrops,omitempty"`
 }
 
 // CreateGameResponse represents the response to a create game request
@@ -272,6 +275,15 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.ItemDrops && (req.TrainingMode || req.Seed != nil) {
+		w.WriteHeader(http.StatusBadRequest)
+		writeJSON(w, CreateGameHTTPResponse{
+			Success: false,
+			Error:   "itemDrops cannot be combined with trainingMode or seed",
+		})
+		return
+	}
+
 	// Build training options if training mode is enabled
 	var trainingOptions *TrainingOptions
 	if req.TrainingMode {
@@ -349,6 +361,9 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Seed != nil {
 		roomOptions = append(roomOptions, WithSeed(*req.Seed))
+	}
+	if req.ItemDrops {
+		roomOptions = append(roomOptions, WithItemDrops())
 	}
 	room, player, err := NewGameWithPlayerAndTrainingConfig(req.RoomName, req.PlayerName, mapType, nil, trainingOptions, roomOptions...)
 	if err != nil {
