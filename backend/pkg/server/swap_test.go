@@ -44,99 +44,134 @@ func assertAt(t *testing.T, room *GameRoom, id string, want [2]float64) {
 	}
 }
 
-// Each case runs in a second room without the arrow too. There the players end up where they
-// would be without a swap, and as fast.
-func TestSwapArrow_Hit_TradesPlaces(t *testing.T) {
-	t.Parallel()
+const swapShooterX, swapShooterY = 300.0, 100.0
+
+// startSwap builds a room where the killer flies left with a key held and the victim dashes
+// up, and returns it with a function that runs one tick of it. With withArrow a swap arrow of
+// the killer hits the victim in the first tick; arrowFirst says that it handles ticks before
+// the victim.
+func startSwap(t *testing.T, withArrow, arrowFirst bool) (*GameRoom, func() *types.GameUpdate) {
+	t.Helper()
+	room, clock := newManualClockRoom(t, nil)
+	room.RemovePlayer("victim")
+	if withArrow && arrowFirst {
+		placeSwapArrow(t, room, "swap", "killer", openX, openY)
+	}
+	joinAt(t, room, "victim", openX, openY)
+	if withArrow && !arrowFirst {
+		placeSwapArrow(t, room, "swap", "killer", openX, openY)
+	}
+	placePlayer(room, roomPlayer(t, room, "killer"), swapShooterX, swapShooterY)
+	pressKey(room, "killer", "W")
+	pressKey(room, "killer", "A")
+	dash(room, "victim", "W")
+	return room, func() *types.GameUpdate { return tickUpdate(t, room, clock) }
+}
+
+// forEachSwapOrder runs a test with the arrow before and after the player it hits.
+func forEachSwapOrder(t *testing.T, test func(t *testing.T, arrowFirst bool)) {
 	for name, arrowFirst := range map[string]bool{"players first": false, "arrow first": true} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			const shooterX, shooterY = 300.0, 100.0
-			run := func(withArrow bool) (*GameRoom, *types.GameUpdate, func() *types.GameUpdate) {
-				room, clock := newManualClockRoom(t, nil)
-				room.RemovePlayer("victim")
-				addArrow := func() {
-					if withArrow {
-						placeSwapArrow(t, room, "swap", "killer", openX, openY)
-					}
-				}
-				if arrowFirst {
-					addArrow()
-				}
-				joinAt(t, room, "victim", openX, openY)
-				if !arrowFirst {
-					addArrow()
-				}
-				// The shooter flies left with a key held, the target dashes up
-				placePlayer(room, roomPlayer(t, room, "killer"), shooterX, shooterY)
-				pressKey(room, "killer", "W")
-				pressKey(room, "killer", "A")
-				dash(room, "victim", "W")
-				tick := func() *types.GameUpdate { return tickUpdate(t, room, clock) }
-				return room, tick(), tick
-			}
-			control, _, _ := run(false)
-			room, update, tick := run(true)
-
-			shooterPlace, targetPlace := storedXY(t, control, "killer"), storedXY(t, control, "victim")
-			assertAt(t, room, "killer", targetPlace)
-			assertAt(t, room, "victim", shooterPlace)
-			for _, id := range []string{"killer", "victim"} {
-				want := roomPlayer(t, control, id)
-				assertVelocity(t, room, id, storedFloat(t, want, constants.StateDx), storedFloat(t, want, constants.StateDy))
-			}
-			assertAir(t, room, "killer", false, 1)
-			assertAir(t, room, "victim", true, 2)
-
-			swaps := swapsIn(update)
-			if len(swaps) != 1 {
-				t.Fatalf("%d swap events, want 1", len(swaps))
-			}
-			if s := swaps[0]; s["x1"] != shooterPlace[0] || s["y1"] != shooterPlace[1] || s["x2"] != targetPlace[0] || s["y2"] != targetPlace[1] {
-				t.Errorf("swap event %v, want the places %v and %v", s, shooterPlace, targetPlace)
-			}
-			// The clients learn the new places at once
-			for id, place := range map[string][2]float64{"killer": targetPlace, "victim": shooterPlace} {
-				if state := update.ObjectStates[id]; state[constants.StateX] != place[0] || state[constants.StateY] != place[1] {
-					t.Errorf("the update has %s at (%v, %v), want %v", id, state[constants.StateX], state[constants.StateY], place)
-				}
-			}
-			// The arrow is used up, and an ordinary one lies where it hit
-			if flying, grounded := usableArrows(room); flying != 0 || grounded != 1 {
-				t.Errorf("%d arrows flying and %d landed, want 0 and 1", flying, grounded)
-			}
-			for id, state := range update.ObjectStates {
-				if state["objectType"] != constants.ObjectTypeArrow || state[constants.StateArrowGrounded] != true {
-					continue
-				}
-				if state[constants.StateKind] != "" || state[constants.StateX] != openX || state[constants.StateY] != openY {
-					t.Errorf("arrow %s has state %v, want an ordinary one at (%v, %v)", id, state, openX, openY)
-				}
-			}
-
-			// The held key still steers the shooter, and nothing swaps or dies later
-			for range 5 {
-				update := tick()
-				if len(swapsIn(update)) != 0 || len(deathsInUpdate(update)) != 0 {
-					t.Error("the arrow swapped again or killed")
-				}
-			}
-			if x := storedXY(t, room, "killer")[0]; x >= targetPlace[0] {
-				t.Errorf("the shooter is at x = %v, want it left of %v", x, targetPlace[0])
-			}
-			for _, id := range []string{"killer", "victim"} {
-				if playerDead(t, roomPlayer(t, room, id)) {
-					t.Errorf("%s is dead", id)
-				}
-				if stats, _ := room.GetPlayerStats(id); stats.Kills != 0 || stats.Deaths != 0 {
-					t.Errorf("stats of %s = %+v, want no kill and no death", id, *stats)
-				}
-			}
-			if obj, _ := room.ObjectManager.GetObject("swap"); obj != nil {
-				t.Error("the swap arrow is still in the room")
-			}
+			test(t, arrowFirst)
 		})
 	}
+}
+
+// A second room without the arrow shows where the players would be without a swap, and how fast.
+func TestSwapArrow_Hit_TradesPlaces(t *testing.T) {
+	t.Parallel()
+	forEachSwapOrder(t, func(t *testing.T, arrowFirst bool) {
+		control, controlTick := startSwap(t, false, arrowFirst)
+		controlTick()
+		room, tick := startSwap(t, true, arrowFirst)
+		update := tick()
+
+		shooterPlace, targetPlace := storedXY(t, control, "killer"), storedXY(t, control, "victim")
+		assertAt(t, room, "killer", targetPlace)
+		assertAt(t, room, "victim", shooterPlace)
+		for _, id := range []string{"killer", "victim"} {
+			want := roomPlayer(t, control, id)
+			assertVelocity(t, room, id, storedFloat(t, want, constants.StateDx), storedFloat(t, want, constants.StateDy))
+		}
+		assertAir(t, room, "killer", false, 1)
+		assertAir(t, room, "victim", true, 2)
+		if deaths := deathsInUpdate(update); len(deaths) != 0 {
+			t.Errorf("deaths = %v, want none", deaths)
+		}
+
+		swaps := swapsIn(update)
+		if len(swaps) != 1 {
+			t.Fatalf("%d swap events, want 1", len(swaps))
+		}
+		if s := swaps[0]; s["x1"] != shooterPlace[0] || s["y1"] != shooterPlace[1] || s["x2"] != targetPlace[0] || s["y2"] != targetPlace[1] {
+			t.Errorf("swap event %v, want the places %v and %v", s, shooterPlace, targetPlace)
+		}
+		// The clients learn the new places at once
+		for id, place := range map[string][2]float64{"killer": targetPlace, "victim": shooterPlace} {
+			if state := update.ObjectStates[id]; state[constants.StateX] != place[0] || state[constants.StateY] != place[1] {
+				t.Errorf("the update has %s at (%v, %v), want %v", id, state[constants.StateX], state[constants.StateY], place)
+			}
+		}
+	})
+}
+
+// The arrow is used up, and an ordinary one lies where it hit.
+func TestSwapArrow_Hit_LeavesOrdinaryArrow(t *testing.T) {
+	t.Parallel()
+	forEachSwapOrder(t, func(t *testing.T, arrowFirst bool) {
+		room, tick := startSwap(t, true, arrowFirst)
+		update := tick()
+
+		if flying, grounded := usableArrows(room); flying != 0 || grounded != 1 {
+			t.Errorf("%d arrows flying and %d landed, want 0 and 1", flying, grounded)
+		}
+		dropped := 0
+		for id, state := range update.ObjectStates {
+			if state["objectType"] != constants.ObjectTypeArrow || state[constants.StateArrowGrounded] != true {
+				continue
+			}
+			dropped++
+			if state[constants.StateKind] != "" || state[constants.StateX] != openX || state[constants.StateY] != openY {
+				t.Errorf("arrow %s has state %v, want an ordinary one at (%v, %v)", id, state, openX, openY)
+			}
+		}
+		if dropped != 1 {
+			t.Errorf("the update has %d landed arrows, want 1", dropped)
+		}
+	})
+}
+
+// After the swap the arrow does nothing more, and the key held before it still steers.
+func TestSwapArrow_Hit_SwapsOnce(t *testing.T) {
+	t.Parallel()
+	forEachSwapOrder(t, func(t *testing.T, arrowFirst bool) {
+		room, tick := startSwap(t, true, arrowFirst)
+		tick()
+		startX := storedXY(t, room, "killer")[0]
+
+		for range 5 {
+			update := tick()
+			if len(swapsIn(update)) != 0 || len(deathsInUpdate(update)) != 0 {
+				t.Error("the arrow swapped again or killed")
+			}
+		}
+
+		if x := storedXY(t, room, "killer")[0]; x >= startX {
+			t.Errorf("the shooter is at x = %v, want it left of %v", x, startX)
+		}
+		for _, id := range []string{"killer", "victim"} {
+			if playerDead(t, roomPlayer(t, room, id)) {
+				t.Errorf("%s is dead", id)
+			}
+			if stats, _ := room.GetPlayerStats(id); stats.Kills != 0 || stats.Deaths != 0 {
+				t.Errorf("stats of %s = %+v, want no kill and no death", id, *stats)
+			}
+		}
+		if obj, _ := room.ObjectManager.GetObject("swap"); obj != nil {
+			t.Error("the swap arrow is still in the room")
+		}
+	})
 }
 
 // The shooter swaps down, past a third player, and the target up.
@@ -205,34 +240,43 @@ func TestSwapArrow_DeadShooter_NoSwap(t *testing.T) {
 	}
 }
 
-// A death of the same tick counts, whichever comes first.
+// A death of the same tick counts, whatever causes it.
 func TestSwapArrow_DiesInSameTick_NoSwap(t *testing.T) {
 	t.Parallel()
+	shooter := stompPlayer{id: "killer", x: openX, y: 100}
+	target := stompPlayer{id: "victim", x: openX, y: openY}
+	bystander := stompPlayer{id: "third", x: 600, y: 100}
+	// fallingOn is the third player about to land on another one
+	fallingOn := func(below stompPlayer) stompPlayer {
+		return stompPlayer{id: "third", x: below.x, y: below.y - 41, dy: fastestFall}
+	}
 	tests := []struct {
-		name string
-		dies string
-		kill func(*testing.T, *GameRoom)
+		name           string
+		shooter, third stompPlayer
+		addArrow       func(*testing.T, *GameRoom)
+		dies           string
 	}{
-		{name: "target, by an arrow", dies: "victim", kill: func(t *testing.T, room *GameRoom) {
+		{name: "target, by an arrow", shooter: shooter, third: bystander, dies: "victim", addArrow: func(t *testing.T, room *GameRoom) {
 			placeArrow(room, "arrow", roomPlayer(t, room, "third"), openX-35, openY, false)
 		}},
-		{name: "shooter, by an arrow", dies: "killer", kill: func(t *testing.T, room *GameRoom) {
+		{name: "shooter, by an arrow", shooter: shooter, third: bystander, dies: "killer", addArrow: func(t *testing.T, room *GameRoom) {
 			placeArrow(room, "arrow", roomPlayer(t, room, "third"), openX-35, 100, false)
 		}},
-		{name: "shooter, in a blast", dies: "killer", kill: func(t *testing.T, room *GameRoom) {
-			placePlayer(room, roomPlayer(t, room, "killer"), openX, 520)
-			dropBombArrowOf(t, room, "bomb", "third", openX)
-		}},
+		// In reach of the blast, but out of the arrow's way
+		{name: "shooter, in a blast", shooter: stompPlayer{id: "killer", x: openX + 60, y: 520}, third: bystander, dies: "killer",
+			addArrow: func(t *testing.T, room *GameRoom) { dropBombArrowOf(t, room, "bomb", "third", openX) }},
+		{name: "target, by a stomp", shooter: shooter, third: fallingOn(target), dies: "victim"},
+		{name: "shooter, by a stomp", shooter: shooter, third: fallingOn(shooter), dies: "killer"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			room, clock := newManualClockRoom(t, nil)
-			joinAt(t, room, "third", 600, 100)
-			placePlayer(room, roomPlayer(t, room, "killer"), openX, 100)
-			placePlayer(room, roomPlayer(t, room, "victim"), openX, openY)
+			startStomp(t, room, tt.shooter, target, tt.third)
 			placeSwapArrow(t, room, "swap", "killer", openX, openY)
-			tt.kill(t, room)
+			if tt.addArrow != nil {
+				tt.addArrow(t, room)
+			}
 
 			update := tickUpdate(t, room, clock)
 
@@ -242,6 +286,7 @@ func TestSwapArrow_DiesInSameTick_NoSwap(t *testing.T) {
 			if deaths := deathsInUpdate(update); len(deaths) != 1 || deaths[tt.dies] != 1 {
 				t.Errorf("deaths = %v, want one of %s", deaths, tt.dies)
 			}
+			assertAt(t, room, "killer", [2]float64{tt.shooter.x, tt.shooter.y})
 			assertAt(t, room, "victim", [2]float64{openX, openY})
 		})
 	}
@@ -310,33 +355,59 @@ func TestSwapArrow_Caught_MovesToCatcher(t *testing.T) {
 }
 
 // In a late tick an arrow can fly through a player that has handled the tick before it, and
-// land behind. That player finds out one tick later, and is swapped, not killed.
-func TestSwapArrow_LongMove_PlayerOnItStillSwaps(t *testing.T) {
+// land behind. That player finds out one tick later, and is swapped, not killed. If there was
+// none, the arrow is an ordinary one then.
+func TestSwapArrow_LongMove_PlayerOnItStillDecides(t *testing.T) {
 	t.Parallel()
 	const victimY = 300.0
-	room, clock := newManualClockRoom(t, nil)
-	placePlayer(room, roomPlayer(t, room, "killer"), 200, 100)
-	arrow := placeSwapArrow(t, room, "swap", "killer", openX+35, 250)
-	arrow.SetState(constants.StateDx, 0.0)
-	arrow.SetState(constants.StateDy, 800.0)
-	clock.Advance(400 * time.Millisecond)
-	placePlayer(room, roomPlayer(t, room, "killer"), 200, 100)
-	placePlayer(room, roomPlayer(t, room, "victim"), openX, victimY)
+	for name, tt := range map[string]struct {
+		aside     float64 // how far to the side of the arrow's way the player is
+		wantSwaps int
+	}{
+		"hit":    {wantSwaps: 1},
+		"missed": {aside: 100},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			room, clock := newManualClockRoom(t, nil)
+			shooterPlace, victimPlace := [2]float64{200, 100}, [2]float64{openX + tt.aside, victimY}
+			place := func() {
+				placePlayer(room, roomPlayer(t, room, "killer"), shooterPlace[0], shooterPlace[1])
+				placePlayer(room, roomPlayer(t, room, "victim"), victimPlace[0], victimPlace[1])
+			}
+			arrow := placeSwapArrow(t, room, "swap", "killer", openX+35, 250)
+			arrow.SetState(constants.StateDx, 0.0)
+			arrow.SetState(constants.StateDy, 800.0)
+			// Too late for the arrow, which has not moved since, to come down in short moves
+			clock.Advance(400 * time.Millisecond)
+			place()
 
-	late := tickUpdate(t, room, clock)
-	if arrow.GetState()[constants.StateArrowGrounded] != true || arrowKind(arrow) != constants.ItemKindSwap {
-		t.Fatal("the arrow did not land in the late tick, or did not wait for the player")
-	}
-	if len(swapsIn(late)) != 0 {
-		t.Fatal("the swap came too early")
-	}
-	placePlayer(room, roomPlayer(t, room, "killer"), 200, 100)
-	placePlayer(room, roomPlayer(t, room, "victim"), openX, victimY)
-	next := tickUpdate(t, room, clock)
+			late := tickUpdate(t, room, clock)
+			if arrow.GetState()[constants.StateArrowGrounded] != true || arrowKind(arrow) != constants.ItemKindSwap {
+				t.Fatal("the arrow did not land in the late tick, or did not wait for the player")
+			}
+			if len(swapsIn(late)) != 0 {
+				t.Fatal("the swap came too early")
+			}
+			place()
+			next := tickUpdate(t, room, clock)
 
-	if len(swapsIn(next)) != 1 || len(deathsInUpdate(next)) != 0 {
-		t.Errorf("%d swaps and deaths %v, want 1 and none", len(swapsIn(next)), deathsInUpdate(next))
+			if len(swapsIn(next)) != tt.wantSwaps || len(deathsInUpdate(next)) != 0 {
+				t.Errorf("%d swaps and deaths %v, want %d and none", len(swapsIn(next)), deathsInUpdate(next), tt.wantSwaps)
+			}
+			if tt.wantSwaps == 1 {
+				assertAt(t, room, "killer", victimPlace)
+				assertAt(t, room, "victim", shooterPlace)
+				return
+			}
+			assertAt(t, room, "killer", shooterPlace)
+			assertAt(t, room, "victim", victimPlace)
+			// The arrow's own tick changed nothing, but clients must learn that it is no swap
+			// arrow any more
+			state, sent := next.ObjectStates["swap"]
+			if !sent || state[constants.StateKind] != "" || state[constants.StateArrowGrounded] != true {
+				t.Errorf("the update has state %v for the arrow (sent: %v), want an ordinary landed one", state, sent)
+			}
+		})
 	}
-	assertAt(t, room, "killer", [2]float64{openX, victimY})
-	assertAt(t, room, "victim", [2]float64{200, 100})
 }

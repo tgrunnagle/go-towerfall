@@ -115,9 +115,9 @@ Each room runs an independent tick loop with its own game state, except a steppe
 | `NewGameRoomWithTrainingConfig()` | [game_room.go:262-353](../../backend/pkg/server/game_room.go#L262-L353) |
 | `WithClock()` / `AsStepped()` / `WithSeed()` / `WithItemDrops()` / `WithRounds()` room options | [game_room.go:202-241](../../backend/pkg/server/game_room.go#L202-L241) |
 | Item drops | [item_drops.go](../../backend/pkg/server/item_drops.go) |
-| `StartTickLoop()` | [game_room.go:596-625](../../backend/pkg/server/game_room.go#L596-L625) |
-| `Handle()` (event processing) | [game_room.go:449-498](../../backend/pkg/server/game_room.go#L449-L498) |
-| `Reset()` (training episode reset) | [game_room.go:785-849](../../backend/pkg/server/game_room.go#L785-L849) |
+| `StartTickLoop()` | [game_room.go:602-631](../../backend/pkg/server/game_room.go#L602-L631) |
+| `Handle()` (event processing) | [game_room.go:449-504](../../backend/pkg/server/game_room.go#L449-L504) |
+| `Reset()` (training episode reset) | [game_room.go:791-855](../../backend/pkg/server/game_room.go#L791-L855) |
 | `TrainingOptions` struct | [game_room.go:63-74](../../backend/pkg/server/game_room.go#L63-L74) |
 
 **Tick configuration:**
@@ -158,7 +158,7 @@ A room created with `roundsToWin` plays rounds. The last one standing scores, an
 | `match_over` | After 6 s | A new match, round 1, or `waiting` with fewer than two players |
 
 - **Score**: the one living player wins the round. If nobody lives, or the 60 s ran out with several alive, the round is a draw and nobody scores. The limit keeps players who hide, or whose connection is lost, from holding everyone else dead. Kills after the round change no wins.
-- **Starting a round** places every player, alive, at a spawn location with 4 arrows and no key held, and leaves no arrows on the map, nor an [item](#item) or a bomb with anybody. Starting a match also clears the wins and the player stats (kills, deaths and action counts). The stats otherwise add up over the match.
+- **Starting a round** places every player, alive, at a spawn location with 4 arrows and no key held, and leaves no arrows on the map, nor an [item](#item) or an arrow item in anybody's slot. Starting a match also clears the wins and the player stats (kills, deaths and action counts). The stats otherwise add up over the match.
 - **Entering `waiting`** clears the wins and places the player that is left the same way.
 - **Respawn**: a death sets no respawn deadline, except while `waiting`, where the player respawns after 5 s.
 - **Joining** in any phase but `waiting`, a player is dead until the next round.
@@ -175,8 +175,8 @@ Subscription-based event model with priority queue processing.
 | `GameEventManager` struct | [event_manager.go:24-28](../../backend/pkg/server/event_manager.go#L24-L28) |
 | `Handle()` (event dispatch) | [event_manager.go:123-196](../../backend/pkg/server/event_manager.go#L123-L196) |
 | `Subscribe()` | [event_manager.go:47-64](../../backend/pkg/server/event_manager.go#L47-L64) |
-| Event types | [game_event.go:7-24](../../backend/pkg/server/game_objects/game_event.go#L7-L24) |
-| `GameEvent` struct | [game_event.go:27-33](../../backend/pkg/server/game_objects/game_event.go#L27-L33) |
+| Event types | [game_event.go:7-25](../../backend/pkg/server/game_objects/game_event.go#L7-L25) |
+| `GameEvent` struct | [game_event.go:28-34](../../backend/pkg/server/game_objects/game_event.go#L28-L34) |
 
 **Event types:**
 | Event | Purpose |
@@ -259,7 +259,7 @@ All game entities implement this interface.
 
 **Stomp:** a kill by landing on another player from above. After each game tick the room looks at how every two players that lived through it moved relative to each other since the last check, as a straight line (`ResolveStomps` in [player_stomp.go](../../backend/pkg/server/game_objects/player_stomp.go)). The first moment at which their centres are 40 px apart decides, not where the tick ends, since two players can close 24 px in a tick.
 - **Conditions**: B stomps A when, at that moment, B's centre is at least 28 px above A's (`PlayerStompMinHeightPx`, so within about 45° of straight up) and B moves down relative to A, and B itself moved down at 5 m/s or more since the last check (`PlayerStompMinFallMetersPerSec`). Every other contact does nothing. "Relative to A" compares their speeds and leaves some slack for two players that fall together (8 px/s at a 20 ms tick): 1 px/s because in a wall-clock room each player reads the clock on its own, plus half of what gravity adds to the speed since the last check, because an input between ticks, or the end of the 0.2 s after a wall jump, splits that player's move into shorter steps, which cover a little more. The slack stays below 5 m/s, so a fall that fast onto a standing player stomps at any tick length.
-- **Excluded**: players that overlapped at the last check already, and a player that respawned or crossed the room's edge since then, which neither stomps nor is stomped in that check. Only the direct distance counts, not the one around the edge.
+- **Excluded**: players that overlapped at the last check already, and a player that respawned, crossed the room's edge or was moved by a swap (see [Item](#item)) since then, which neither stomps nor is stomped in that check. Only the direct distance counts, not the one around the edge.
 - **Death**: A dies as from an arrow, also while it dashes, is committed or has its catch window open, and B gets the kill. If two players stomp A at once it dies once, and the one that joined first gets the kill. A drops one arrow if it has any, out of its own count: an arrow that kills is used up and the dropped one replaces it, but a stomp uses up none.
 - **Bounce**: B's `dy` becomes 20 m/s up (`PlayerStompBounceMetersPerSec`), which lifts it about 114 px. A player that stomps two others at once bounces once. One that died in the same tick does not bounce, also when it respawned at once; if a stomp killed it, its own stomp still counts.
 - **Counts as a landing**: B's `jc` becomes 0, and the side of its last wall jump is forgotten. A commitment, or the 0.2 s without steering after a wall jump, ends, and `dx` follows the held A or D, or is 0. A dash ends by its end rule. In every other case `dx` stays.
@@ -569,8 +569,8 @@ Each tick:
 | Item | Location |
 |------|----------|
 | `TrainingOptions` struct | [game_room.go:63-74](../../backend/pkg/server/game_room.go#L63-L74) |
-| `IsTrainingComplete()` | [game_room.go:663-687](../../backend/pkg/server/game_room.go#L663-L687) |
-| Spectator throttling | [game_room.go:864-875](../../backend/pkg/server/game_room.go#L864-L875) |
+| `IsTrainingComplete()` | [game_room.go:669-693](../../backend/pkg/server/game_room.go#L669-L693) |
+| Spectator throttling | [game_room.go:870-881](../../backend/pkg/server/game_room.go#L870-L881) |
 
 **Options:**
 - `TickMultiplier` (1.0-20.0x) - Raises tick frequency (a 20ms tick becomes 20ms / multiplier). It does not change game speed: objects still move by velocity times sim-clock time elapsed, so in a wall-clock room a game runs at real-time speed whatever the multiplier; more ticks only sample it more often.
@@ -599,7 +599,7 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 | Item | Location |
 |------|----------|
 | `SpectatorThrottler` struct | [game_room.go:78-82](../../backend/pkg/server/game_room.go#L78-L82) |
-| `ShouldThrottleSpectatorUpdate()` | [game_room.go:864-875](../../backend/pkg/server/game_room.go#L864-L875) |
+| `ShouldThrottleSpectatorUpdate()` | [game_room.go:870-881](../../backend/pkg/server/game_room.go#L870-L881) |
 
 ## Concurrency Model
 

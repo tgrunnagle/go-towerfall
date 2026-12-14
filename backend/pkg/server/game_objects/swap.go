@@ -61,7 +61,8 @@ func ResolveSwaps(roomID string, roomObjects []GameObject) ([]GameObject, []*Gam
 	return changed, events
 }
 
-// isSwap reports whether the arrow is a swap arrow that has neither swapped nor landed yet.
+// isSwap reports whether the arrow still has the power to swap. ResolveSwaps takes it away once
+// the arrow has hit a player or landed for good.
 func (a *ArrowGameObject) isSwap() bool {
 	kind, _ := a.GetStateValue(constants.StateKind)
 	return kind == constants.ItemKindSwap

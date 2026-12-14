@@ -490,10 +490,10 @@ func TestHandleGetItems(t *testing.T) {
 	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
 		t.Fatalf("Failed to decode response: %v", err)
 	}
-	types := make(map[string]string)
+	typeOf := make(map[string]string)
 	var listed []string
 	for _, item := range response.Items {
-		types[item["kind"]] = item["type"]
+		typeOf[item["kind"]] = item["type"]
 		listed = append(listed, item["kind"])
 		if item["name"] == "" || item["description"] == "" {
 			t.Errorf("item %v has no name or no description", item)
@@ -503,8 +503,8 @@ func TestHandleGetItems(t *testing.T) {
 		}
 	}
 	for _, kind := range []string{"bomb", "swap"} {
-		if types[kind] != "arrow" {
-			t.Errorf("%s has type %q, want an arrow item", kind, types[kind])
+		if typeOf[kind] != "arrow" {
+			t.Errorf("%s has type %q, want an arrow item", kind, typeOf[kind])
 		}
 	}
 	room, _ := newManualClockRoom(t, nil, WithItemDrops())
