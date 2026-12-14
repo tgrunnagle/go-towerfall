@@ -60,6 +60,7 @@ backend/
     │   │   ├── player_shield.go      # Shields: how one saves its holder
     │   │   ├── swap.go               # Swaps of swap arrows: the check after a tick
     │   │   ├── bouncy.go             # Flight of bouncy arrows: where they meet a block, the bounce
+    │   │   ├── ghost.go              # Flight of ghost arrows: through blocks, until the time is up
     │   │   ├── bullet_game_object.go # Fast bullet projectile
     │   │   ├── block_game_object.go  # Static collision geometry
     │   │   ├── game_event.go         # Event type definitions
@@ -293,7 +294,7 @@ All game entities implement this interface.
 | Arrow constants | [constants.go:110-124](../../backend/pkg/server/constants/constants.go#L110-L124) |
 
 **States:**
-- Flying: Line-segment collision, affected by arrow gravity (20 m/s²). Each tick's move is checked against the blocks in steps of at most the arrow's length, so a long tick cannot carry it through a wall, and the arrow lands at the first step that touches one. A tick that moves the arrow further than its length also hits another player anywhere along that move, even if the arrow has landed by the end of it, so a late tick cannot carry it past one
+- Flying: Line-segment collision, affected by arrow gravity (20 m/s²). Each tick's move is checked against the blocks in steps of at most the arrow's length, so a long tick cannot carry it through a wall, and the arrow lands at the first step that touches one. A [ghost arrow](#item) passes through them for a while. A tick that moves the arrow further than its length also hits another player anywhere along that move, even if the arrow has landed by the end of it, so a late tick cannot carry it past one
 - Grounded (`ag=true`): Circle collision (10px radius), can be picked up
 - Destroyed (`d=true`): used up, or too far outside the room. Removed from the game on its own next tick at the latest
 
@@ -303,7 +304,7 @@ All game entities implement this interface.
 
 **Dropped arrow:** a player killed with arrows left drops one where it died. It is grounded and at rest from the start. So is the one that replaces an arrow that a [shield](#item) absorbed, or a swap arrow that hit.
 
-**Special arrow:** an arrow fired by a player that held an [arrow item](#item) has that item's kind as its `kind`. With `bomb` it is a **bomb arrow**, which explodes once, with `swap` a **swap arrow**, which trades places once, and with `bouncy` a **bouncy arrow**, which bounces before it lands. The `kind` of every other arrow, of a bomb arrow that has exploded and of a swap or bouncy arrow that has landed is empty.
+**Special arrow:** an arrow fired by a player that held an [arrow item](#item) has that item's kind as its `kind`. With `bomb` it is a **bomb arrow**, which explodes once, with `swap` a **swap arrow**, which trades places once, with `bouncy` a **bouncy arrow**, which bounces before it lands, and with `ghost` a **ghost arrow**, which passes through blocks. The `kind` of every other arrow, of a bomb arrow that has exploded, of a swap or bouncy arrow that has landed and of a ghost arrow that has turned solid is empty.
 
 ### Item
 
@@ -315,7 +316,8 @@ All game entities implement this interface.
 | `absorbDeath()` | [player_shield.go](../../backend/pkg/server/game_objects/player_shield.go) |
 | `ResolveSwaps()` | [swap.go](../../backend/pkg/server/game_objects/swap.go) |
 | `flyBouncy()` | [bouncy.go](../../backend/pkg/server/game_objects/bouncy.go) |
-| Item constants | [constants.go:127-133](../../backend/pkg/server/constants/constants.go#L127-L133) |
+| `flyGhost()` | [ghost.go](../../backend/pkg/server/game_objects/ghost.go) |
+| Item constants | [constants.go:127-135](../../backend/pkg/server/constants/constants.go#L127-L135) |
 
 - **Item**: an object (`item`) a player takes by touching it. Its **kind** says what it does. It does not move: `x`, `y`, `rad` (12 px, `ItemRadius`) and `kind` never change. [GameRoom](#gameroom) says when one appears. `ItemKinds()` lists every kind that can drop, with its type, a display name and a one-line description. A kind is in the list once it works.
 - **Types**: the type of a kind says when it acts, and on what.
@@ -329,6 +331,7 @@ All game entities implement this interface.
 - **Shield** (`shield`): a player item without a time limit. It saves its holder from one death.
 - **Swap arrow** (`swap`): an arrow item. It makes the arrow a **swap arrow**.
 - **Bouncy arrow** (`bouncy`): an arrow item. It makes the arrow a **bouncy arrow**.
+- **Ghost arrow** (`ghost`): an arrow item. It makes the arrow a **ghost arrow**.
 
 **Explosion:** a bomb arrow explodes once, when it lands on a block or hits a player that does not catch it.
 - **Blast**: the kill zone of a bomb arrow, 80 px (`BombBlastRadiusPx`) around the arrow's `x`, `y` once it has landed, or around the centre of the player it hit. It kills every living player whose centre is that close, through walls too, also one whose catch window is open. Only the direct distance counts, not the one around the room's edge.
@@ -361,6 +364,10 @@ All game entities implement this interface.
 - **State**: `bnc` is the number of bounces so far. It is missing before the first one, and on every other arrow.
 - **Landed** it is an ordinary arrow: `kind` is empty, and anybody can pick it up. Its state keeps a `dir`, unlike that of other landed arrows, since it can have bounced in the tick it landed. After a late tick it keeps its `kind` for one more tick, for the same reason as a bomb arrow waits.
 - **Caught**: the catcher gets the item, with all three bounces, if its slot is empty (see Catching above).
+
+**Ghost:** blocks do not stop a ghost arrow. It flies as any arrow otherwise: it wraps at the room's edges, hits and is caught like one, and spares its shooter.
+- **Turning solid**: 2 s after the shot (`GhostArrowDurationSec`), on the room's sim clock, it turns into an ordinary arrow in flight (`kind` empty) at the first place on its way where it touches no block, neither crossing a side of one nor lying inside it. Until then it stays a ghost. Its way in a tick is checked in steps of at most its length, so on a late tick it can turn solid and land within that tick.
+- **Caught** while a ghost, it gives the catcher the item if its slot is empty (see Catching above).
 
 ### Block
 

@@ -61,6 +61,9 @@ export const FRAMES = {
     bouncyArrow: { sheet: 'items', x: 28, y: 32, w: 10, h: 7 },
     bouncy: { sheet: 'items', x: 40, y: 32, w: 12, h: 12 },
     bouncyIcon: { sheet: 'items', x: 54, y: 32, w: 5, h: 7 },
+    ghostArrow: { sheet: 'items', x: 0, y: 48, w: 10, h: 7 },
+    ghost: { sheet: 'items', x: 12, y: 48, w: 12, h: 12 },
+    ghostIcon: { sheet: 'items', x: 26, y: 48, w: 5, h: 7 },
 
     ...Object.fromEntries(tileFrames),
 };

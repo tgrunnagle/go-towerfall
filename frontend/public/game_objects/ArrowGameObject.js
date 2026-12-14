@@ -40,6 +40,11 @@ export class ArrowGameObject extends GameObjectWithPosition {
         return Boolean(this.serverState.kind);
     }
 
+    // How opaque it is drawn
+    alpha() {
+        return (this.isSpecial() && itemKind(this.serverState.kind).arrowAlpha) || 1;
+    }
+
     // Whoever shot it
     soundPlayerId() {
         return this.serverState.own;
@@ -66,6 +71,7 @@ export class ArrowGameObject extends GameObjectWithPosition {
     drawSprite(canvasCtx, timestamp, x, y) {
         const frame = this.isSpecial() ? itemKind(this.serverState.kind).arrowFrame : 'arrow';
         canvasCtx.save();
+        canvasCtx.globalAlpha = this.alpha();
         canvasCtx.translate(x, y);
         canvasCtx.rotate(this.flightDir);
         const quiver = this.quiverAngle(timestamp);
@@ -118,6 +124,7 @@ export class ArrowGameObject extends GameObjectWithPosition {
             const arrowWidth = 4;
 
             canvasCtx.save();
+            canvasCtx.globalAlpha = this.alpha();
             canvasCtx.translate(predictedX, predictedY);
             canvasCtx.rotate(dir);
 
