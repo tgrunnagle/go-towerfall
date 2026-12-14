@@ -183,7 +183,7 @@ All game entities implement this interface.
 
 **Moving:** the server tracks which of W, A, S and D each player holds, and nothing about other keys.
 - **Steering**: A and D set `dx` to 15 m/s left or right, and releasing them sets it to 0. With both held the one pressed last wins, and releasing it gives the other one back. A repeated key-down of a held key sets `dx` again (a wall may have zeroed it) but does not make it the last pressed.
-- **Air move**: a jump (W) or a dash (SPACE). A player has `PlayerMaxJumps` (2) of them until it next touches ground. `jc` counts them. Touching ground resets it to 0 at once, also during a dash, and a wall jump sets it to 1 (see below). So a dash along the ground followed by a jump leaves one.
+- **Air move**: a jump (W) or a dash (SPACE). A player has `PlayerMaxJumps` (2) of them until it next touches ground. `jc` counts them. Touching ground resets it to 0 at once, also during a dash, so a dash along the ground followed by a jump leaves one. A wall jump sets it to 1 (see below).
 - **Dash**: a short burst at a fixed velocity with no gravity: 30 m/s for 0.15 s (`PlayerDashDurationSec`), so 90 px. SPACE starts one if the player has an air move left and no dash cooldown is active; otherwise the press is dropped. Its release does nothing.
   - The direction comes from the held keys: the winning one of A and D, plus W for up and S for down, scaled to unit length. When they give none, it is the player's aim (`dir`).
   - The **dash cooldown** lasts 0.5 s from the start of the dash (`PlayerDashCooldownSec`): `dcd` is its end.

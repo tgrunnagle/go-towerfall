@@ -85,9 +85,9 @@ Pydantic v2 models for type-safe game state serialization. All models use `model
 
 | Reference | Description |
 |-----------|-------------|
-| [game_objects.py:18-46](../../bot2/src/bot/models/game_objects.py#L18-L46) | `PlayerState` - Player character state |
-| [game_objects.py:49-66](../../bot2/src/bot/models/game_objects.py#L49-L66) | `ArrowState` - Arrow projectile state |
-| [game_objects.py:69-103](../../bot2/src/bot/models/game_objects.py#L69-L103) | `BlockState` - Static platform with bounds |
+| [game_objects.py:18-49](../../bot2/src/bot/models/game_objects.py#L18-L49) | `PlayerState` - Player character state |
+| [game_objects.py:52-69](../../bot2/src/bot/models/game_objects.py#L52-L69) | `ArrowState` - Arrow projectile state |
+| [game_objects.py:72-106](../../bot2/src/bot/models/game_objects.py#L72-L106) | `BlockState` - Static platform with bounds |
 
 #### Game State (`models/game_state.py`)
 
@@ -387,7 +387,7 @@ The bot service gives live bots `LIVE_RULE_BASED_CONFIG`, which people can beat.
 
 - **Shooting**: with a living enemy and an arrow it presses whenever it is neither shooting nor in a shot cooldown, at its own position clamped into the room. `solve_aim()` steps the arrow as the server does (per-axis cap of 800 px/s, 20 m/s² gravity) against the target's wrapped displacement and motion (an airborne target falls at the players' 35 m/s², up to their cap of 600 px/s, and a dashing one keeps its velocity with no gravity), with the charge held now. The bot releases once the minimum charge has passed, the solver has an answer with a flight of at most 0.5 s, and no block cuts the arc (`arc_is_clear()`). At full charge it releases anyway: along an arc of up to 1.5 s, else straight at the enemy. So a shot never reaches the break. When no enemy is alive it releases straight down, where the arrow can be picked up.
 - **Moving**: it walks along the wrapped displacement, across the room's edges, until it is within the standoff and has a clear shot, meaning that a fully charged arrow would reach the enemy within 0.5 s. With no arrows it walks to the nearest grounded one, and with no enemy to the room's centre.
-- **Jumping**: it jumps when the enemy is more than 60 px above, when the arrow it fetches is more than 20 px above (it can be out of reach from the ground), or when it is blocked (still standing after a decision to walk, whatever it walks toward; while committed or dashing, standing still does not count as blocked). The server jumps once per key-down it receives, while a jump is left, and holding `w` does nothing more. Beside a wall it also makes a wall jump with none left, which the bot does not plan for (see [backend.md](backend.md#player)). So the bot presses `w` again only when it is no longer rising and has a jump left, and it releases the key on the decision after each press.
+- **Jumping**: it jumps when the enemy is more than 60 px above, when the arrow it fetches is more than 20 px above (it can be out of reach from the ground), or when it is blocked (still standing after a decision to walk, whatever it walks toward; while committed or dashing, standing still does not count as blocked). The server jumps once per key-down it receives, while a jump is left, and holding `w` does nothing more. So the bot presses `w` again only when it is no longer rising and has a jump left, and it releases the key on the decision after each press. The bot does not plan wall jumps, but a press beside a wall in the air can make one (see [backend.md](backend.md#player)).
 
 It does not find a way around platforms, dodge arrows or dash.
 

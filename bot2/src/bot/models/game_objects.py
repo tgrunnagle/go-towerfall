@@ -37,7 +37,7 @@ class PlayerState(BaseObjectState):
     shot_cooldown_until: float | None = Field(default=None, alias="shcd")
     dashing: bool = Field(default=False, alias="dsh")
     dash_cooldown_until: float | None = Field(default=None, alias="dcd")
-    jump_count: int = Field(alias="jc")  # Air moves made, dashes too
+    jump_count: int = Field(alias="jc")  # Air moves used; a wall jump sets it to 1
     arrow_count: int = Field(alias="ac")
 
     @property
