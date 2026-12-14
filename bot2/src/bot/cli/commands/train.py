@@ -12,8 +12,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Any
 
+import torch
 import typer
 from rich.table import Table
+from stable_baselines3.common.utils import get_device
 
 from bot.cli.run_tracker import RunTracker, TrainingRun
 from bot.cli.utils.output import (
@@ -42,6 +44,13 @@ app = typer.Typer(no_args_is_help=True)
 DEFAULT_RUNS_DIR = "./.training_runs"
 DEFAULT_CHECKPOINT_DIR = "./checkpoints"
 DEFAULT_REGISTRY_PATH = "./model_registry"
+
+# PyTorch threads of a training process whose model is on the CPU. The default
+# network is too small to gain from more: one 8,192-step iteration on a 24-thread
+# machine took 9.8 s with 1 thread and 13.8 s with PyTorch's 24, and three runs at
+# once took 9.7 s and 17.0 s each (issue #307). Revisit if the network grows: at
+# 256x256, four threads were about 8% faster than one.
+CPU_TRAINING_THREADS = 1
 
 
 def get_tracker() -> RunTracker:
@@ -309,7 +318,13 @@ def _progress_callback(
 
 
 def _make_orchestrator(config: OrchestratorConfig) -> TrainingOrchestrator:
-    """The orchestrator a configuration calls for."""
+    """The orchestrator a configuration calls for.
+
+    Every CLI training run is made here, so this also limits PyTorch's threads
+    when the run's model will be on the CPU.
+    """
+    if get_device(config.ppo_config.training.device).type == "cpu":
+        torch.set_num_threads(CPU_TRAINING_THREADS)
     if config.opponent == SELF_PLAY:
         return SelfPlayTrainer(config)
     return TrainingOrchestrator(config)

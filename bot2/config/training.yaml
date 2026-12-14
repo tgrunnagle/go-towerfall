@@ -42,7 +42,7 @@ ppo_config:
     activation: tanh                  # tanh, relu or elu
     ortho_init: true                  # Orthogonal weight initialization
   training:
-    device: auto                      # auto, cpu or cuda
+    device: cpu                       # cpu, cuda or auto; the CPU is faster for this network
     normalize_advantage: true         # Normalize advantages per minibatch
     target_kl: null                   # Early-stop an update past this KL (null = off)
 

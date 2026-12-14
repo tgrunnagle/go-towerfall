@@ -2,17 +2,25 @@
 
 import re
 import tempfile
+from collections.abc import Iterator
+from functools import partial
 from pathlib import Path
+from typing import Literal
 from unittest.mock import patch
 
 import pytest
+import torch
+from stable_baselines3.common.vec_env import DummyVecEnv, VecEnv
 from typer.testing import CliRunner
 
+from bot.cli.commands.train import _make_orchestrator
 from bot.cli.main import app
 from bot.cli.run_tracker import RunTracker, TrainingRun
 from bot.config import PPOConfig, PPOCoreConfig, TrainingConfig
+from bot.training.orchestrator import EnvSpec, TrainingOrchestrator
 from bot.training.orchestrator_config import OrchestratorConfig
 from bot.training.registry import ModelRegistry
+from tests.unit.fake_game_env import FakeGameEnv
 
 runner = CliRunner()
 
@@ -1367,3 +1375,67 @@ class TestTrainResumeRun:
         assert result.exit_code == 1
         assert isinstance(result.exception, SystemExit)
         assert "Failed to load config" in strip_ansi(result.output)
+
+
+class TestTrainThreads:
+    """A CPU training run uses one PyTorch thread."""
+
+    @pytest.fixture(autouse=True)
+    def _restore_threads(self) -> Iterator[None]:
+        threads = torch.get_num_threads()
+        torch.set_num_threads(3)
+        yield
+        torch.set_num_threads(threads)
+
+    def test_one_thread_on_cpu(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """AC3.2: a run started from the CLI trains with one thread."""
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", str(tmp_path))
+        threads: list[int] = []
+
+        def env_factory(config: OrchestratorConfig, spec: EnvSpec) -> VecEnv:
+            threads.append(torch.get_num_threads())
+            return DummyVecEnv([FakeGameEnv for _ in range(spec.num_envs)])
+
+        monkeypatch.setattr(
+            "bot.cli.commands.train.TrainingOrchestrator",
+            partial(TrainingOrchestrator, env_factory=env_factory),
+        )
+        config_file = tmp_path / "training.yaml"
+        OrchestratorConfig(
+            num_envs=2,
+            total_timesteps=64,
+            eval_episodes=2,
+            ppo_config=PPOConfig(
+                core=PPOCoreConfig(n_steps=32, batch_size=64, n_epochs=1)
+            ),
+        ).to_yaml(config_file)
+
+        result = runner.invoke(app, ["train", "start", "--config", str(config_file)])
+
+        assert result.exit_code == 0, result.output
+        # The training env and the final evaluation's.
+        assert threads == [1, 1]
+
+    @pytest.mark.parametrize(
+        ("device", "has_cuda", "expected"),
+        [("cuda", True, 3), ("auto", True, 3), ("auto", False, 1), ("cpu", True, 1)],
+    )
+    def test_threads_follow_the_models_device(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        device: Literal["cpu", "cuda", "auto"],
+        has_cuda: bool,
+        expected: int,
+    ) -> None:
+        """AC3.2: a run whose model is on the GPU keeps PyTorch's thread count."""
+        monkeypatch.setattr(torch.cuda, "is_available", lambda: has_cuda)
+        config = OrchestratorConfig(
+            ppo_config=PPOConfig(training=TrainingConfig(device=device))
+        )
+
+        _make_orchestrator(config)
+
+        assert torch.get_num_threads() == expected

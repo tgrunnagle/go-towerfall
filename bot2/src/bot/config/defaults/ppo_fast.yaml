@@ -20,6 +20,6 @@ network:
   ortho_init: true
 
 training:
-  device: auto
+  device: cpu
   normalize_advantage: true
   target_kl: null

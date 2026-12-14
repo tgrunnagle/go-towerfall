@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import zipfile
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -57,6 +58,7 @@ from bot.training.registry import (
 from tests.unit.capturing_metrics_logger import CapturingMetricsLogger
 from tests.unit.fake_game_env import EPISODE_LENGTH, FakeGameEnv
 from tests.unit.fixed_spaces_env import OLD_SPACES, FixedSpacesEnv
+from tests.unit.registry_models import add_sb3_model
 from tests.unit.scripted_episode_env import ScriptedEpisode, ScriptedEpisodeEnv
 
 NUM_ENVS = 4
@@ -199,6 +201,25 @@ class TestSteppedEnvFactory:
 
 class TestOrchestrator:
     """Training, checkpoints, resume and errors."""
+
+    async def test_default_device_is_cpu(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """AC3.1: with no device configured, the learner and its frozen opponent
+        are on the CPU although the machine reports CUDA."""
+        monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+        config = make_config(
+            tmp_path,
+            ppo_config=PPOConfig(network=NetworkConfig(hidden_sizes=[16])),
+        )
+        model_id = add_sb3_model(ModelRegistry(config.registry_path))
+        config = replace(config, opponent_model_id=model_id)
+
+        async with TrainingOrchestrator(config, fake_env_factory()) as orchestrator:
+            assert orchestrator.model is not None
+            assert orchestrator.policies is not None
+            assert orchestrator.model.device.type == "cpu"
+            assert orchestrator.policies(model_id).device.type == "cpu"
 
     async def test_train_registers_sb3_model(self, tmp_path: Path) -> None:
         config = make_config(tmp_path, total_timesteps=2 * ROLLOUT)
