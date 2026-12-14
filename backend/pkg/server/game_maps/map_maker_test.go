@@ -356,6 +356,25 @@ func TestCreateMapFromFile_ShippedMaps_MergedBlockCounts(t *testing.T) {
 	}
 }
 
+// A theme that the client does not know is drawn as its default one, so a typo
+// in a map's file would go unnoticed
+func TestGetAllMapsMetadata_ShippedMaps_ThemeIsKnownToClient(t *testing.T) {
+	t.Parallel()
+	client, err := os.ReadFile("../../../../frontend/public/RoomThemes.js")
+	if err != nil {
+		t.Skipf("the game client is not next to the backend: %v", err)
+	}
+	maps, err := GetAllMapsMetadata()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, md := range maps {
+		if md.Theme == "" || !strings.Contains(string(client), "\n    "+md.Theme+": {") {
+			t.Errorf("map %q has theme %q, which is not a key of ROOM_THEMES", md.MapName, md.Theme)
+		}
+	}
+}
+
 func TestCreateMapFromFile_ShippedMaps_SolidAreaUnchanged(t *testing.T) {
 	t.Parallel()
 

@@ -57,6 +57,7 @@ export class GameStateManager {
         this.currentPlayerObjectId = null;
         this.pointer = null;
         this.trainingInfo = null;
+        this.blockLayer.reset();
         this.animationManager.reset();
         this.impact.reset();
         this.heldPauseStartMs = null;
@@ -336,7 +337,7 @@ export class GameStateManager {
         canvasCtx.save();
         if (shake.x || shake.y) {
             // The moved block layer leaves a strip at the edges uncovered
-            canvasCtx.fillStyle = Constants.BACKDROP_COLOR;
+            canvasCtx.fillStyle = this.blockLayer.backdropColor;
             canvasCtx.fillRect(0, 0, this.canvasSizeX, this.canvasSizeY);
             canvasCtx.translate(shake.x, shake.y);
         }

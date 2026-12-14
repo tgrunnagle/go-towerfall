@@ -35,8 +35,9 @@ func connectPlayer(t *testing.T, url string, room *GameRoom, player *ConnectedPl
 	return c
 }
 
-// rejoin joins room as player on the connection and waits for the server to accept it.
-func (c *playerClient) rejoin(room *GameRoom, player *ConnectedPlayer) {
+// rejoin joins room as player on the connection, waits for the server to accept it, and
+// returns its reply.
+func (c *playerClient) rejoin(room *GameRoom, player *ConnectedPlayer) types.RejoinGameResponse {
 	c.t.Helper()
 	c.send("RejoinGame", types.RejoinGameRequest{RoomID: room.ID, PlayerID: player.ID, PlayerToken: player.Token})
 	for {
@@ -45,8 +46,29 @@ func (c *playerClient) rejoin(room *GameRoom, player *ConnectedPlayer) {
 			c.t.Fatalf("waiting for RejoinGameResponse: %v", err)
 		}
 		if msg.Type == "RejoinGameResponse" {
-			return
+			var response types.RejoinGameResponse
+			if err := json.Unmarshal(msg.Payload, &response); err != nil {
+				c.t.Fatalf("RejoinGameResponse: %v", err)
+			}
+			return response
 		}
+	}
+}
+
+func TestHandleRejoinGame_Response_HasThemeOfMap(t *testing.T) {
+	t.Parallel()
+	s := NewServer()
+	room, player, err := NewGameWithPlayer("room", "player", "meta/hourglass.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.roomManager.AddGameRoom(room)
+	httpServer := httptest.NewServer(http.HandlerFunc(s.HandleWebSocket))
+	t.Cleanup(httpServer.Close)
+
+	client := connectPlayer(t, httpServer.URL, room, player)
+	if response := client.rejoin(room, player); !response.Success || response.MapTheme != "desert" {
+		t.Errorf("rejoin reply has success %v and theme %q, want true and %q", response.Success, response.MapTheme, "desert")
 	}
 }
 

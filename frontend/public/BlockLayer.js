@@ -1,5 +1,6 @@
 import { Constants } from './Constants.js';
-import { sprites } from './Sprites.js';
+import { DEFAULT_THEME, ROOM_THEMES } from './RoomThemes.js';
+import { backdropSheet, sprites } from './Sprites.js';
 
 // The grid cells, as [column, row], of a block's polygon, or null if it is not a
 // rectangle whose sides lie on the grid
@@ -26,16 +27,35 @@ export function gridCells(points) {
     return cells;
 }
 
-// The tile for each cell, as {column, row, frame}, given the cells of every
-// block: grass on top where no block has the cell above
-export function tileCells(cells) {
+// A number from 0 to 99 that looks random but is the same for a cell every time,
+// so that a room looks the same to every player and after every redraw
+function cellNumber(column, row) {
+    const mixed = Math.imul(column * 73856093 ^ row * 19349663, 0x5bd1e995);
+    return ((mixed ^ mixed >>> 15) >>> 0) % 100;
+}
+
+// The tiles of a theme that show blocks, as {column, row, frame}, given the cells
+// of every block: one per cell, and decorations in some of the free cells above
+// and below them
+export function tileCells(cells, theme) {
     const key = (column, row) => `${column},${row}`;
     const filled = new Set(cells.map(([column, row]) => key(column, row)));
-    return cells.map(([column, row]) => ({
-        column,
-        row,
-        frame: filled.has(key(column, row - 1)) ? 'stone' : 'stoneGrass',
-    }));
+    const tiles = [];
+    const decorations = [];
+    cells.forEach(([column, row]) => {
+        const number = cellNumber(column, row);
+        if (filled.has(key(column, row - 1))) {
+            const fill = number < 82 ? 'Fill0' : number < 93 ? 'Fill1' : 'Fill2';
+            tiles.push({ column, row, frame: theme + fill });
+        } else {
+            tiles.push({ column, row, frame: theme + (number % 2 ? 'Top1' : 'Top0') });
+            if (number < 16) decorations.push({ column, row: row - 1, frame: theme + (number < 8 ? 'Plant0' : 'Plant1') });
+        }
+        if (!filled.has(key(column, row + 1)) && number >= 80) {
+            decorations.push({ column, row: row + 1, frame: `${theme}Hang` });
+        }
+    });
+    return [...decorations, ...tiles];
 }
 
 // The backdrop and the blocks, which rarely change, drawn once to an offscreen
@@ -44,12 +64,35 @@ export class BlockLayer {
     constructor() {
         this.canvas = null;
         this.drawnKey = null;
+        this.reset();
+    }
+
+    // Forgets the theme: the next room may have another
+    reset() {
+        this.theme = null;
+    }
+
+    // Sets the art to draw the room with, the default for a name this client does not know
+    setTheme(name) {
+        this.theme = Object.hasOwn(ROOM_THEMES, name ?? '') ? name : DEFAULT_THEME;
+    }
+
+    // A plain colour close to the backdrop
+    get backdropColor() {
+        return ROOM_THEMES[this.theme]?.backdropColor ?? Constants.BACKDROP_COLOR;
+    }
+
+    isBackdropLoaded() {
+        return this.theme !== null && sprites.isLoaded(backdropSheet(this.theme));
     }
 
     render(canvasCtx, blocks, width, height) {
         // What the canvas shows. Not the block objects or IDs: a full update
         // replaces every block's state, usually with the same points.
-        const key = JSON.stringify([width, height, sprites.isLoaded('tiles'), blocks.map(block => block.serverState.pts)]);
+        const key = JSON.stringify([
+            width, height, this.theme, sprites.isLoaded('tiles'), this.isBackdropLoaded(),
+            blocks.map(block => block.serverState.pts),
+        ]);
         if (key !== this.drawnKey) {
             this.redraw(blocks, width, height);
             this.drawnKey = key;
@@ -65,8 +108,12 @@ export class BlockLayer {
         this.canvas.height = height;
         const ctx = this.canvas.getContext('2d');
 
-        ctx.fillStyle = Constants.BACKDROP_COLOR;
+        ctx.fillStyle = this.backdropColor;
         ctx.fillRect(0, 0, width, height);
+        if (this.isBackdropLoaded()) {
+            ctx.imageSmoothingEnabled = false;
+            ctx.drawImage(sprites.images[backdropSheet(this.theme)], 0, 0, width, height);
+        }
 
         const cells = [];
         blocks.forEach(block => {
@@ -77,7 +124,7 @@ export class BlockLayer {
                 block.drawFlat(ctx);
             }
         });
-        tileCells(cells).forEach(({ column, row, frame }) => {
+        tileCells(cells, this.theme ?? DEFAULT_THEME).forEach(({ column, row, frame }) => {
             sprites.draw(ctx, frame, column * Constants.BLOCK_CELL_PX, row * Constants.BLOCK_CELL_PX);
         });
     }
