@@ -167,6 +167,11 @@ test('a pad dash sends the direction or the newest aim first', async (t) => {
     padFrame({}, 1020);
     sent();
 
+    padFrame({ axes: { 1: -1 }, buttons: { 4: 1 } }, 1030);
+    assert.deepEqual(sent(), [keyMessage('W', true), keyMessage('SPACE', true)], 'the stick up');
+    padFrame({}, 1040);
+    sent();
+
     padFrame({ axes: aimStick(0) }, 1100);
     assert.deepEqual(sent(), [aimMessage(0)]);
     // Sooner after that than the aim is sent without a dash

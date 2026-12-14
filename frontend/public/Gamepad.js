@@ -26,21 +26,22 @@ const trigger = (index, does) => ({
 const CONTROLS = [
     stick((pad) => -axis(pad, 0), Constants.PAD_WALK_PRESS, Constants.PAD_WALK_RELEASE, { key: 'A' }),
     stick((pad) => axis(pad, 0), Constants.PAD_WALK_PRESS, Constants.PAD_WALK_RELEASE, { key: 'D' }),
-    stick((pad) => axis(pad, 1), Constants.PAD_FALL_PRESS, Constants.PAD_FALL_RELEASE, { key: 'S' }),
+    stick((pad) => -axis(pad, 1), Constants.PAD_VERTICAL_PRESS, Constants.PAD_VERTICAL_RELEASE, { key: 'W' }),
+    stick((pad) => axis(pad, 1), Constants.PAD_VERTICAL_PRESS, Constants.PAD_VERTICAL_RELEASE, { key: 'S' }),
     stick((pad) => Math.hypot(axis(pad, 2), axis(pad, 3)), Constants.PAD_AIM_PRESS, Constants.PAD_AIM_PRESS, { aims: true }),
     button(0, { key: 'W' }), // A
     button(1, { catches: true }), // B
     button(2, { key: 'SPACE' }), // X
     button(3), // Y
     button(4, { key: 'SPACE' }), // LB
-    button(5, { key: 'W' }), // RB
+    button(5), // RB
     trigger(6, { catches: true }), // LT
     trigger(7, { draws: true }), // RT
     button(8), // View
     button(9), // Menu
     button(10), // left stick, pressed
     button(11), // right stick, pressed
-    button(12), // D-pad up
+    button(12, { key: 'W' }), // D-pad up
     button(13, { key: 'S' }), // D-pad down
     button(14, { key: 'A' }), // D-pad left
     button(15, { key: 'D' }), // D-pad right

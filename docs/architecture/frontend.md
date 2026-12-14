@@ -173,7 +173,7 @@ Singleton `Game` class exposed as `window.gameInstance`. Manages WebSocket conne
 
 1. `updatePad()` takes the first connected controller with the standard mapping (`findPad()`), and only while the canvas is on the page, the client has a current player and the window has focus. `readPad()` (Gamepad.js) compares it with the last frame. The left stick and the triggers are pressed at one level and released below a lower one (the `PAD_*` constants), so one that wavers sends nothing more. The right stick has a single threshold, `PAD_AIM_PRESS`. The `CONTROLS` table in Gamepad.js says what each control does.
 2. The aim is updated and sent, at once if the frame presses a dash (see Aim below).
-3. `sendPadChanges()` sends the rest of what changed: key releases, then A, D and S, W, Space, and clicks last. A dash therefore follows the direction pushed in the same frame.
+3. `sendPadChanges()` sends the rest of what changed: key releases, then A, D and S, W, Space, and clicks last. A dash therefore follows the direction pushed in the same frame. The left stick pushed up is `W`, so a dash with it jumps first, as on the keyboard.
 
 A control that is held when the reading starts counts only after it has been released. That covers the window getting focus back, a reconnect, and the press that first makes the browser report the controller.
 

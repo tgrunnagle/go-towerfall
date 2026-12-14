@@ -155,7 +155,7 @@ task release:verify VERSION=X.Y.Z
 - Press M, or use the button below the game, to mute or unmute the sound
 - With an Xbox controller (press any button on it to connect it, on HTTPS or `localhost`):
   - Left stick or D-pad left and right to move, down to fall fast
-  - RB or A to jump
+  - Left stick or D-pad up, or A, to jump
   - LB or X to dash towards the held direction, or along your aim with none held
   - Right stick to aim
   - Hold RT to draw, and release to shoot

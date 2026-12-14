@@ -136,8 +136,8 @@ export class Constants {
     // level, and as released below its RELEASE level, both of at most 1.
     static PAD_WALK_PRESS = 0.35; // left stick, to the side
     static PAD_WALK_RELEASE = 0.25;
-    static PAD_FALL_PRESS = 0.6; // left stick, down
-    static PAD_FALL_RELEASE = 0.45;
+    static PAD_VERTICAL_PRESS = 0.6; // left stick, up to jump and down to fall fast
+    static PAD_VERTICAL_RELEASE = 0.45;
     static PAD_TRIGGER_PRESS = 0.35;
     static PAD_TRIGGER_RELEASE = 0.2;
     static PAD_AIM_PRESS = 0.3; // right stick, the length of both axes; released below the same

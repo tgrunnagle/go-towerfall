@@ -23,19 +23,20 @@ const key = (name) => [keyMessage(name, true), keyMessage(name, false)];
 const CONTROLS = [
     { name: 'left stick left', held: { axes: { 0: -1 } }, messages: key('A') },
     { name: 'left stick right', held: { axes: { 0: 1 } }, messages: key('D') },
+    { name: 'left stick up', held: { axes: { 1: -1 } }, messages: key('W') },
     { name: 'left stick down', held: { axes: { 1: 1 } }, messages: key('S') },
     { name: 'D-pad left', held: { buttons: { 14: 1 } }, messages: key('A') },
     { name: 'D-pad right', held: { buttons: { 15: 1 } }, messages: key('D') },
+    { name: 'D-pad up', held: { buttons: { 12: 1 } }, messages: key('W') },
     { name: 'D-pad down', held: { buttons: { 13: 1 } }, messages: key('S') },
     { name: 'A', held: { buttons: { 0: 1 } }, messages: key('W') },
-    { name: 'RB', held: { buttons: { 5: 1 } }, messages: key('W') },
     { name: 'X', held: { buttons: { 2: 1 } }, messages: key('SPACE') },
     { name: 'LB', held: { buttons: { 4: 1 } }, messages: key('SPACE') },
     { name: 'RT', held: { buttons: { 7: 1 } }, messages: [padDraw, shoot] },
     { name: 'LT', held: { buttons: { 6: 1 } }, messages: [padCatchOrCancel] },
     { name: 'B', held: { buttons: { 1: 1 } }, messages: [padCatchOrCancel] },
     { name: 'Y, which does nothing', held: { buttons: { 3: 1 } }, messages: [] },
-    { name: 'D-pad up, which does nothing', held: { buttons: { 12: 1 } }, messages: [] },
+    { name: 'RB, which does nothing', held: { buttons: { 5: 1 } }, messages: [] },
 ];
 
 test('each control sends one press and one release', async (t) => {
@@ -57,6 +58,7 @@ test('a wavering stick sends one press', async (t) => {
     const { padFrame, sent } = await loadGameWithInput(t);
     const wavering = [
         { name: 'walk', held: (level) => ({ axes: { 0: level } }), levels: [0.35, 0.26, 0.34, 0.25, 0.36], below: 0.24, press: keyMessage('D', true) },
+        { name: 'jump', held: (level) => ({ axes: { 1: -level } }), levels: [0.6, 0.46, 0.59, 0.45, 0.61], below: 0.44, press: keyMessage('W', true) },
         { name: 'fall', held: (level) => ({ axes: { 1: level } }), levels: [0.6, 0.46, 0.59, 0.45, 0.61], below: 0.44, press: keyMessage('S', true) },
         { name: 'trigger', held: (level) => ({ buttons: { 7: level } }), levels: [0.35, 0.21, 0.34, 0.2, 0.36], below: 0.19, press: padDraw },
     ];
@@ -105,10 +107,13 @@ test('stick directions', () => {
     assert.deepEqual(keysAt(1, 0), ['D']);
     assert.deepEqual(keysAt(-1, 0), ['A']);
     assert.deepEqual(keysAt(0, 1), ['S']);
-    assert.deepEqual(keysAt(0, -1), [], 'up');
+    assert.deepEqual(keysAt(0, -1), ['W']);
     assert.deepEqual(keysAt(DIAGONAL, DIAGONAL), ['D', 'S']);
     assert.deepEqual(keysAt(-DIAGONAL, DIAGONAL), ['A', 'S']);
-    assert.deepEqual(keysAt(0.9, 0.5), ['D'], 'a walk with a slight tilt');
+    assert.deepEqual(keysAt(DIAGONAL, -DIAGONAL), ['D', 'W']);
+    assert.deepEqual(keysAt(-DIAGONAL, -DIAGONAL), ['A', 'W']);
+    assert.deepEqual(keysAt(0.9, 0.5), ['D'], 'a walk with a slight tilt down');
+    assert.deepEqual(keysAt(0.9, -0.5), ['D'], 'a walk with a slight tilt up');
 });
 
 test('keys pressed at once are ordered with the dash last', () => {

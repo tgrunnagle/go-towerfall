@@ -67,7 +67,7 @@ test('the game page tells a player how to use an Xbox controller', async ({ newP
   const instructions = alice.locator('.instructions');
   await instructions.getByText('Controls', { exact: true }).click();
   for (const text of [
-    'Left stick or D-pad to move, and down to fall fast', 'RB or A to jump, LB or X to dash',
+    'Left stick or D-pad to move, up to jump, and down to fall fast', 'A also jumps, LB or X to dash',
     'Right stick to aim, hold and release RT to shoot arrows', 'LT or B catches an arrow, or cancels a shot while drawing',
   ]) {
     await expect(instructions.getByText(text)).toBeVisible();

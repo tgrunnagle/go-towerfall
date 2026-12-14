@@ -95,8 +95,8 @@ const GamePage = () => {
               <p>Take a bouncy arrow, and your next arrow bounces off blocks three times: it can then hit you too</p>
               <p>Press <strong>M</strong> to mute or unmute the sound</p>
               <p>With an Xbox controller:</p>
-              <p><strong>Left stick</strong> or <strong>D-pad</strong> to move, and down to fall fast</p>
-              <p><strong>RB</strong> or <strong>A</strong> to jump, <strong>LB</strong> or <strong>X</strong> to dash</p>
+              <p><strong>Left stick</strong> or <strong>D-pad</strong> to move, up to jump, and down to fall fast</p>
+              <p><strong>A</strong> also jumps, <strong>LB</strong> or <strong>X</strong> to dash</p>
               <p><strong>Right stick</strong> to aim, hold and release <strong>RT</strong> to shoot arrows</p>
               <p><strong>LT</strong> or <strong>B</strong> catches an arrow, or cancels a shot while drawing</p>
             </details>
