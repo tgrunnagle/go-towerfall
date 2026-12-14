@@ -1,4 +1,4 @@
-"""Aiming for the rule-based bot: pure functions over the server's arrow flight.
+"""Aiming for the rule-based bot, and the server's movement steps `dodging` shares.
 
 The server moves an object once per 20 ms tick: first by the velocity it had,
 then it adds gravity and caps the velocity on each axis. Players fall under a
