@@ -31,6 +31,7 @@ frontend/
 │   ├── Gamepad.js                  # Turns an Xbox controller's state into held controls
 │   ├── Sprites.js                  # Sprite sheets: frame names, loading, drawing, tinting
 │   ├── ItemKinds.js                # How each kind of item is drawn
+│   ├── ItemIcon.js                 # A picture of an item, for the lobby
 │   ├── PlayerPose.js               # What a player's sprite shows, from its state
 │   ├── RoomThemes.js               # The room themes and a plain colour for each
 │   ├── BlockLayer.js               # Cached backdrop and tiled blocks, in the room's theme
@@ -486,13 +487,13 @@ Simple two-route setup using BrowserRouter (L9-16):
 
 Game lobby with create/join forms.
 
-**State** (L29-43): activeOption, roomName, roomCode, playerName, roomPassword, isSpectator, error, isLoading, maps, selectedMap, roundsToWin, itemChoice, items, itemsFailed, untickedKinds
+**State** (L33-48): activeOption, roomName, roomCode, playerName, roomPassword, isSpectator, error, isLoading, maps, selectedMap, roundsToWin, itemChoice, items, itemsFailed, untickedKinds, itemsDialogOpen
 
 **Key functions:**
-- `loadMaps()` (L48-64) - Fetches available maps on mount
-- `loadItems()` (L67-75) - Fetches the kinds of items on mount
-- `handleCreateGame()` (L83-110) - Validates fields, calls API, navigates to /game with query params
-- `handleJoinGame()` (L112-146) - Validates fields, calls API, includes training mode params if applicable
+- `loadMaps()` (L53-69) - Fetches available maps on mount
+- `loadItems()` (L71-83) - Fetches the kinds of items on mount
+- `handleCreateGame()` (L93-120) - Validates fields, calls API, navigates to /game with query params
+- `handleJoinGame()` (L122-156) - Validates fields, calls API, includes training mode params if applicable
 
 **Form fields:**
 
@@ -512,9 +513,11 @@ Game lobby with create/join forms.
 |--------|---------|
 | All items (preselected) | `itemDrops: true` alone, so that kinds added to the server later drop too |
 | No items | `itemDrops: false` |
-| Select items | `itemDrops: true` and `itemKinds`, the ticked kinds |
+| Select items | `itemDrops: true` and `itemKinds`, the kinds that are on |
 
-"Select items" shows a checkbox for each kind from `getItems()`, with its name and description, all ticked at first. The ticks stay while another option is chosen. With none ticked, "Start Game" is disabled and a hint says why. The option is disabled until the list is there. If the list cannot be loaded a note says so, and the other two options still work.
+"Select items" opens [ItemsDialog](../../frontend/src/components/ItemsDialog.js), a `<dialog>` with a grid of a card per kind from `getItems()`: its picture, name and description. A click turns the card on or off, which shades it. All are on at first. The X or Escape closes the window. The field then reads "Selected items (n of m)", so that picking "Select items" again is a change, which opens the window again. The choices stay while the window is closed or another option is chosen. With every item off, "Start Game" is disabled and a hint says why. The option is disabled until the list is there. If the list cannot be loaded a note says so, and the other two options still work.
+
+A card's picture is drawn by `drawItemIcon()` of [ItemIcon.js](../../frontend/public/ItemIcon.js), which `GameModule.js` puts on `window`: the item's sprite, or its plain shape until the sheet loads and for a kind without a frame.
 
 ### GamePage ([pages/GamePage.js](../../frontend/src/pages/GamePage.js))
 
@@ -684,15 +687,15 @@ window.APP_CONFIG = {
 | Kill feed | KillFeed.js | 9-50 | KillFeed |
 | Match score | MatchScore.js | 7-44 | isRoundStart, drawMatchScore |
 | Sounds and mute | Sounds.js | 8-144 | SOUNDS, SoundPlayer |
-| Sprite frames and drawing | Sprites.js | 32-144 | FRAMES, sprites |
+| Sprite frames and drawing | Sprites.js | 32-153 | FRAMES, sprites |
 | Player pose rule | PlayerPose.js | 16-39 | nextPose |
 | Backdrop and blocks | BlockLayer.js | 63-131 | BlockLayer |
 | Position interp | GameObject.js | 95-114 | interpPosition |
 | Direction interp | GameObject.js | 116-146 | interpDirection |
 | Aim send decision | Aim.js | 14-19 | shouldSendAim |
 | React-game bridge | GameWrapper.js | 21-59 | useEffect init |
-| Create game form | LandingPage.js | 83-110 | handleCreateGame |
-| Join game form | LandingPage.js | 112-146 | handleJoinGame |
+| Create game form | LandingPage.js | 93-120 | handleCreateGame |
+| Join game form | LandingPage.js | 122-156 | handleJoinGame |
 | URL param extraction | GamePage.js | 14-25 | Query params parsing |
 
 ### Extension Points
