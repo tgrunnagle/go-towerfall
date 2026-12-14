@@ -4,18 +4,33 @@
 
 import { Constants } from './Constants.js';
 
-// An animation of a ring that grows from (x, y) and fades, for a caught arrow
-export function createCatchFlash(x, y) {
+// The flash of a caught arrow
+export const createCatchFlash = (x, y) => createFadingRing(x, y, {
+    timeSec: Constants.CATCH_FLASH_TIME_SEC,
+    minRadius: Constants.CATCH_FLASH_MIN_RADIUS_PX,
+    maxRadius: Constants.CATCH_FLASH_MAX_RADIUS_PX,
+    color: Constants.CATCH_FLASH_COLOR,
+});
+
+// The pop of a shield: its bubble, as it bursts
+export const createShieldPop = (x, y) => createFadingRing(x, y, {
+    timeSec: Constants.SHIELD_POP_TIME_SEC,
+    minRadius: Constants.SHIELD_POP_MIN_RADIUS_PX,
+    maxRadius: Constants.SHIELD_POP_MAX_RADIUS_PX,
+    color: Constants.SHIELD_BUBBLE_COLOR,
+});
+
+// An animation of a ring that grows around (x, y) and fades
+function createFadingRing(x, y, { timeSec, minRadius, maxRadius, color }) {
     const startMs = performance.now();
-    const { CATCH_FLASH_MIN_RADIUS_PX: minRadius, CATCH_FLASH_MAX_RADIUS_PX: maxRadius } = Constants;
 
     return (canvasCtx, timestamp) => {
-        const progress = Math.max(0, timestamp - startMs) / 1000 / Constants.CATCH_FLASH_TIME_SEC;
+        const progress = Math.max(0, timestamp - startMs) / 1000 / timeSec;
         if (progress >= 1) return false;
 
         canvasCtx.save();
         canvasCtx.globalAlpha = 1 - progress;
-        canvasCtx.strokeStyle = Constants.CATCH_FLASH_COLOR;
+        canvasCtx.strokeStyle = color;
         canvasCtx.lineWidth = 5;
         canvasCtx.beginPath();
         canvasCtx.arc(x, y, minRadius + progress * (maxRadius - minRadius), 0, Math.PI * 2);

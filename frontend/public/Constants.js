@@ -98,7 +98,7 @@ export class Constants {
     static CATCH_FLASH_MAX_RADIUS_PX = 32;
     static CATCH_FLASH_COLOR = '#f1c40f';
 
-    // Items, and what a bomb does
+    // Items, and what a bomb and a shield do
     static ITEM_BOB_PX = 3; // up and down from its place
     static ITEM_BOB_HZ = 0.8;
     static BOMB_PLAIN_COLOR = '#2b2233';
@@ -106,6 +106,15 @@ export class Constants {
     static UNKNOWN_ITEM_COLOR = '#f5f0e1'; // of a kind this client does not know
     static UNKNOWN_ITEM_RIM_COLOR = '#2b2233';
     static SPECIAL_ARROW_PLAIN_COLOR = '#ffd23e';
+    static SHIELD_PLAIN_COLOR = '#3b7fc4';
+    static SHIELD_PLAIN_RIM_COLOR = '#ffd23e';
+    static SHIELD_BUBBLE_OFFSET_PX = 14; // outside the player radius, and the shot indicator
+    static SHIELD_BUBBLE_LINE_WIDTH = 2;
+    static SHIELD_BUBBLE_COLOR = '#3b7fc4';
+    static SHIELD_BUBBLE_FILL_COLOR = 'rgba(143, 208, 242, 0.3)';
+    static SHIELD_POP_TIME_SEC = 0.3;
+    static SHIELD_POP_MIN_RADIUS_PX = 34; // the bubble around a player
+    static SHIELD_POP_MAX_RADIUS_PX = 60;
     static EXPLOSION_TIME_SEC = 0.3;
     static EXPLOSION_GROW_SEC = 0.12; // time until the ring has its full size
     static EXPLOSION_LINE_WIDTH = 5;

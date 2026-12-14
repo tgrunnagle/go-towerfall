@@ -48,14 +48,21 @@ func (p *PlayerGameObject) heldItem() string {
 
 // takeItem gives the player an item it touches and returns the event that removes the item
 // from the room. An arrow item goes into the player's slot; if that is full, the item stays
-// where it is and takeItem returns nil. Items of the other types do not use the slot.
+// where it is and takeItem returns nil. Items of the other types do not use the slot. A
+// player that has a shield leaves another one where it is too.
 // A taken item is marked destroyed at once, so that nobody else takes it in the same tick.
 func (p *PlayerGameObject) takeItem(roomID string, item *ItemGameObject) *GameEvent {
-	if item.itemType == ItemTypeArrow {
+	switch {
+	case item.itemType == ItemTypeArrow:
 		if p.heldItem() != "" {
 			return nil
 		}
 		p.SetState(constants.StateItem, item.Kind())
+	case item.Kind() == constants.ItemKindShield:
+		if p.hasShield() {
+			return nil
+		}
+		p.startShield()
 	}
 	item.SetState(constants.StateDestroyed, true)
 	x, _ := item.GetStateValue(constants.StateX)
