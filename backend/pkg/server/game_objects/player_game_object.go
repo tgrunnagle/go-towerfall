@@ -459,7 +459,7 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 			continue
 		}
 
-		// Handle collisions with arrows
+		// Use or be hit by an arrow, or take an item
 		objType := obj.GetObjectType()
 		switch objType {
 		case constants.ObjectTypeArrow:

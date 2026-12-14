@@ -23,7 +23,8 @@ type ArrowGameObject struct {
 	// overlap the arrow's.
 	longMove atomic.Pointer[geo.Line]
 	// hitPlayerAt is the centre of the player the arrow hit, and nil if it has hit none.
-	// Like longMove it can be written by player ticks that overlap
+	// Player ticks write it, and they can overlap when they do not go through the room.
+	// ResolveBlasts reads it
 	hitPlayerAt atomic.Pointer[geo.Point]
 }
 

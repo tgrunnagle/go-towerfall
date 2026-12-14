@@ -422,12 +422,12 @@ Simple two-route setup using BrowserRouter (L9-16):
 
 Game lobby with create/join forms.
 
-**State** (L11-21): activeOption, roomName, roomCode, playerName, roomPassword, isSpectator, error, isLoading, maps, selectedMap, itemDrops
+**State** (L12-22): activeOption, roomName, roomCode, playerName, roomPassword, isSpectator, error, isLoading, maps, selectedMap, itemDrops
 
 **Key functions:**
-- `loadMaps()` (L21-36) - Fetches available maps on mount
-- `handleCreateGame()` (L38-63) - Validates fields, calls API, navigates to /game with query params
-- `handleJoinGame()` (L65-99) - Validates fields, calls API, includes training mode params if applicable
+- `loadMaps()` (L25-37) - Fetches available maps on mount
+- `handleCreateGame()` (L42-67) - Validates fields, calls API, navigates to /game with query params
+- `handleJoinGame()` (L69-103) - Validates fields, calls API, includes training mode params if applicable
 
 **Form fields:**
 
@@ -593,8 +593,8 @@ window.APP_CONFIG = {
 | Game singleton | GameModule.js | 27-99 | Constructor, properties |
 | WebSocket connect | GameModule.js | 242-291 | Connection with auto-reconnect |
 | Message routing | GameModule.js | 323-348 | handleMessage switch |
-| State updates | GameStateManager.js | 110-234 | handleGameStateUpdate |
-| Canvas rendering | GameStateManager.js | 270-333 | render, renderWorld, drawWorld |
+| State updates | GameStateManager.js | 110-237 | handleGameStateUpdate |
+| Canvas rendering | GameStateManager.js | 273-336 | render, renderWorld, drawWorld |
 | Kill effects | KillEffects.js | 5-70 | createBurstAnimation, Impact |
 | Kill feed | KillFeed.js | 11-52 | KillFeed |
 | Sounds and mute | Sounds.js | 8-139 | SOUNDS, SoundPlayer |
@@ -605,8 +605,8 @@ window.APP_CONFIG = {
 | Direction interp | GameObject.js | 116-146 | interpDirection |
 | Aim send decision | Aim.js | 14-19 | shouldSendAim |
 | React-game bridge | GameWrapper.js | 21-59 | useEffect init |
-| Create game form | LandingPage.js | 38-63 | handleCreateGame |
-| Join game form | LandingPage.js | 65-99 | handleJoinGame |
+| Create game form | LandingPage.js | 42-67 | handleCreateGame |
+| Join game form | LandingPage.js | 69-103 | handleJoinGame |
 | URL param extraction | GamePage.js | 14-25 | Query params parsing |
 
 ### Extension Points

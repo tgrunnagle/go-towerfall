@@ -125,7 +125,7 @@ Each room runs an independent tick loop with its own game state, except a steppe
 - **Occupied location**: a spawn location within 100 px (`SpawnOccupiedDistancePx`) of a living player other than the one spawning. The distance is direct and ignores the room wrap; positions are those of the players' last handled events.
 - During a reset only the players that reset has already placed occupy a location, so after a seeded reset the spawn locations depend only on the seed, not on where players stood before it.
 
-**Item drops:** in a room with item drops an [item](#item) appears 10 s (`ItemDropIntervalSec`) after the room was created, and then 10 s after the last one was taken, on the sim clock. At most one lies in the room, and it stays until a player takes it. At the end of each game tick, after every death of that tick, `nextItemDrop()` puts one that is due at a spawn location drawn as for a respawn, with the living players as occupants. `Reset()` removes the item and starts the 10 s again. Rooms have no item drops unless they are created with them (`itemDrops` on `POST /api/createGame`), and training rooms never do, so a training room draws the same spawn locations as ever.
+**Item drops:** in a room with item drops an [item](#item) appears 10 s (`ItemDropIntervalSec`) after the room was created, and then 10 s after the last one was taken, on the sim clock. At most one lies in the room, and it stays until a player takes it. At the end of each game tick, after every death of that tick, `nextItemDrop()` puts one that is due at a spawn location drawn as for a respawn, with the living players as occupants. `Reset()` removes the item and starts the 10 s again. Rooms have no item drops unless they are created with them (`itemDrops` on `POST /api/createGame`), and training rooms never do, so in a training room only spawns draw from the random source.
 
 ### Event System
 
@@ -318,7 +318,7 @@ Handlers: [http_handlers.go](../../backend/pkg/server/http_handlers.go)
 
 **Item drops:** `POST /api/createGame` accepts `itemDrops` (bool, default false), which makes items appear during play (see [GameRoom](#gameroom), Item drops). Together with `trainingMode` or `seed` it is refused with 400: whoever picked the seed could work out where the next bomb drops.
 
-**Request/Response types:** [http_handlers.go:88-174](../../backend/pkg/server/http_handlers.go#L88-L174)
+**Request/Response types:** [http_handlers.go:98-172](../../backend/pkg/server/http_handlers.go#L98-L172)
 
 ## WebSocket Protocol
 

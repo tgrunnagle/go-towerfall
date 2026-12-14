@@ -75,8 +75,14 @@ func storedArrow(t *testing.T, room *GameRoom, id string) *game_objects.ArrowGam
 // the next tick.
 func dropBombArrow(t *testing.T, room *GameRoom) {
 	t.Helper()
-	placeArrow(room, "bomb", roomPlayer(t, room, "killer"), openX, bombStartY, false)
-	arrow := storedArrow(t, room, "bomb")
+	dropBombArrowOf(t, room, "bomb", "killer", openX)
+}
+
+// dropBombArrowOf is dropBombArrow for an arrow with a given ID, shooter and x.
+func dropBombArrowOf(t *testing.T, room *GameRoom, id, shooter string, x float64) {
+	t.Helper()
+	placeArrow(room, id, roomPlayer(t, room, shooter), x, bombStartY, false)
+	arrow := storedArrow(t, room, id)
 	arrow.SetState(constants.StateKind, constants.ItemKindBomb)
 	arrow.SetState(constants.StateDx, 0.0)
 	arrow.SetState(constants.StateDy, 500.0)
@@ -246,6 +252,36 @@ func TestBombArrow_HitsPlayer_ExplodesOnce(t *testing.T) {
 					t.Error("the arrow exploded or killed again")
 				}
 			}
+		})
+	}
+}
+
+func TestBombArrow_TwoBlastsAtOnce_FirstArrowKills(t *testing.T) {
+	t.Parallel()
+	for _, shooters := range [][2]string{{"killer", "second"}, {"second", "killer"}} {
+		t.Run(shooters[0]+" first", func(t *testing.T) {
+			t.Parallel()
+			room, clock := newManualClockRoom(t, nil)
+			joinAt(t, room, "second", openX, 100)
+			victim := roomPlayer(t, room, "victim")
+			placePlayer(room, victim, openX, 520)
+			dropBombArrowOf(t, room, "first", shooters[0], openX-50)
+			dropBombArrowOf(t, room, "later", shooters[1], openX+50)
+
+			update := tickUpdate(t, room, clock)
+
+			if got := len(explosionsIn(update)); got != 2 {
+				t.Errorf("%d explosions, want 2", got)
+			}
+			if deaths := deathsInUpdate(update); len(deaths) != 1 || deaths["victim"] != 1 {
+				t.Errorf("deaths = %v, want one of the victim", deaths)
+			}
+			if got := storedArrowCount(t, victim); got != constants.PlayerStartingArrows-1 {
+				t.Errorf("the victim has %d arrows, want %d", got, constants.PlayerStartingArrows-1)
+			}
+			assertStats(t, room, "victim", PlayerStats{Deaths: 1})
+			assertStats(t, room, shooters[0], PlayerStats{Kills: 1})
+			assertStats(t, room, shooters[1], PlayerStats{})
 		})
 	}
 }
@@ -443,6 +479,12 @@ func TestBombArrow_LongMove_PlayerOnItStillDecides(t *testing.T) {
 				assertExplosion(t, next, openX, victimY)
 			default:
 				assertExplosion(t, next, openX, arrow.GetState()[constants.StateY].(float64))
+				// The arrow's own tick changed nothing, but clients must learn that it is
+				// no bomb any more
+				state, sent := next.ObjectStates["bomb"]
+				if !sent || state[constants.StateKind] != "" || state[constants.StateArrowGrounded] != true {
+					t.Errorf("the update has state %v for the arrow (sent: %v), want an ordinary landed one", state, sent)
+				}
 			}
 		})
 	}

@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"testing"
 	"time"
@@ -86,8 +87,7 @@ func TestItemDrops_Timing_OneAtATime(t *testing.T) {
 	// However long it lay there, the wait starts when it is taken
 	x, y := itemXY(t, item)
 	placePlayer(room, roomPlayer(t, room, "victim"), x, y)
-	clock.Advance(testTickInterval)
-	update := eventUpdate(room, roomTick(room))
+	update := tickUpdate(t, room, clock)
 	assertHolds(t, room, "victim", constants.ItemKindBomb)
 	if state, sent := update.ObjectStates[item.GetID()]; !sent || state != nil {
 		t.Errorf("the update has state %v for the taken item (sent: %v), want it removed", state, sent)
@@ -102,8 +102,7 @@ func TestItemDrops_Item_AppearsAtFreeSpawnLocation(t *testing.T) {
 		runTicks(room, clock, 10*time.Second-testTickInterval)
 		occupied := room.Map.GetRespawnLocations()[0]
 		placePlayer(room, roomPlayer(t, room, "victim"), occupied.X, occupied.Y)
-		clock.Advance(testTickInterval)
-		update := eventUpdate(room, roomTick(room))
+		update := tickUpdate(t, room, clock)
 
 		item := onlyItem(t, room)
 		x, y := itemXY(t, item)
@@ -144,25 +143,25 @@ func TestItemDrops_OffByDefault(t *testing.T) {
 		}
 	})
 
-	seed := int64(7)
+	// Raw fields rather than the request struct, to check the names clients send
 	requests := []struct {
 		name      string
-		change    func(*CreateGameHTTPRequest)
+		fields    map[string]any
 		wantCode  int
 		wantDrops bool
 	}{
-		{name: "left out", change: func(*CreateGameHTTPRequest) {}, wantCode: http.StatusOK},
-		{name: "itemDrops", change: func(r *CreateGameHTTPRequest) { r.ItemDrops = true }, wantCode: http.StatusOK, wantDrops: true},
-		{name: "itemDrops with trainingMode", change: func(r *CreateGameHTTPRequest) { r.ItemDrops, r.TrainingMode = true, true }, wantCode: http.StatusBadRequest},
-		{name: "itemDrops with seed", change: func(r *CreateGameHTTPRequest) { r.ItemDrops, r.Seed = true, &seed }, wantCode: http.StatusBadRequest},
-		{name: "seed alone", change: func(r *CreateGameHTTPRequest) { r.Seed = &seed }, wantCode: http.StatusOK},
+		{name: "left out", wantCode: http.StatusOK},
+		{name: "itemDrops", fields: map[string]any{"itemDrops": true}, wantCode: http.StatusOK, wantDrops: true},
+		{name: "itemDrops false", fields: map[string]any{"itemDrops": false, "seed": 7}, wantCode: http.StatusOK},
+		{name: "itemDrops with trainingMode", fields: map[string]any{"itemDrops": true, "trainingMode": true}, wantCode: http.StatusBadRequest},
+		{name: "itemDrops with seed", fields: map[string]any{"itemDrops": true, "seed": 7}, wantCode: http.StatusBadRequest},
 	}
 	s := NewServer()
 	for _, tt := range requests {
 		t.Run("request: "+tt.name, func(t *testing.T) {
 			t.Parallel()
-			request := CreateGameHTTPRequest{PlayerName: "player", RoomName: "room", MapType: "default"}
-			tt.change(&request)
+			request := map[string]any{"playerName": "player", "roomName": "room", "mapType": "default"}
+			maps.Copy(request, tt.fields)
 			recorder := doJSON(t, s.HandleCreateGame, http.MethodPost, "/api/createGame", request, nil)
 			if recorder.Code != tt.wantCode {
 				t.Fatalf("status %d, want %d: %s", recorder.Code, tt.wantCode, recorder.Body)
@@ -191,8 +190,7 @@ func TestItem_TwoPlayers_TakenOnce(t *testing.T) {
 	placeItem(room, openX, openY)
 
 	for range 2 {
-		clock.Advance(testTickInterval)
-		applyEvent(room, roomTick(room))
+		runTicks(room, clock, testTickInterval)
 		assertHolds(t, room, "killer", constants.ItemKindBomb)
 		assertHolds(t, room, "victim", "")
 		if items := roomItems(room); len(items) != 0 {
@@ -209,8 +207,7 @@ func TestItem_HolderPassesBy(t *testing.T) {
 	placePlayer(room, holder, openX, openY)
 	item := placeItem(room, openX, openY)
 
-	clock.Advance(testTickInterval)
-	applyEvent(room, roomTick(room))
+	runTicks(room, clock, testTickInterval)
 	if onlyItem(t, room) != item || item.Taken() {
 		t.Error("the holder took the item")
 	}
@@ -218,8 +215,7 @@ func TestItem_HolderPassesBy(t *testing.T) {
 
 	// It is still there for somebody else
 	placePlayer(room, roomPlayer(t, room, "killer"), openX, openY)
-	clock.Advance(testTickInterval)
-	applyEvent(room, roomTick(room))
+	runTicks(room, clock, testTickInterval)
 	assertHolds(t, room, "killer", constants.ItemKindBomb)
 }
 
@@ -229,8 +225,7 @@ func TestItem_DeadPlayer_TakesAndKeepsNone(t *testing.T) {
 	victim := roomPlayer(t, room, "victim")
 	victim.SetState(constants.StateItem, constants.ItemKindBomb)
 	placeArrowOnVictim(t, room, roomPlayer(t, room, "killer"), victim)
-	clock.Advance(testTickInterval)
-	applyEvent(room, roomTick(room))
+	runTicks(room, clock, testTickInterval)
 	if !playerDead(t, victim) {
 		t.Fatal("the victim is alive")
 	}
@@ -238,8 +233,7 @@ func TestItem_DeadPlayer_TakesAndKeepsNone(t *testing.T) {
 
 	x, y := playerXY(t, victim)
 	item := placeItem(room, x, y)
-	clock.Advance(testTickInterval)
-	applyEvent(room, roomTick(room))
+	runTicks(room, clock, testTickInterval)
 	if item.Taken() {
 		t.Error("a dead player took the item")
 	}

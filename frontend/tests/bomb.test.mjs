@@ -35,8 +35,8 @@ const frameDrawn = (drawn, frame) => drawn
     .filter(({ name, args }) => name === 'drawImage' && args[0] === sprites.images.items
         && args[1] === FRAMES[frame].x && args[2] === FRAMES[frame].y)
     .map(({ x, y }) => [x, y]);
-// Discs of the plain bomb's colour, as [x, y, radius]
-const plainBombs = (drawn) => drawn.filter(({ name }) => name === 'arc')
+// Every arc drawn, as [x, y, radius]
+const arcs = (drawn) => drawn.filter(({ name }) => name === 'arc')
     .map(({ args }) => args.slice(0, 3));
 
 test('items and bombs are drawn', async (t) => {
@@ -83,13 +83,13 @@ test('items and bombs are drawn', async (t) => {
         manager.reset();
         manager.setCurrentPlayerObjectId('me');
         update(me, other, itemState());
-        assert.deepEqual(plainBombs(draw()).filter(([x]) => x === 300).map(([, , radius]) => radius), [12]);
-        const before = draw().filter(({ name }) => name === 'arc').length;
+        assert.deepEqual(arcs(draw()).filter(([x]) => x === 300).map(([, , radius]) => radius), [12]);
+        const before = arcs(draw()).length;
 
         update({ ...me, itm: 'bomb' }, { ...other, itm: 'bomb' });
-        const arcs = plainBombs(draw());
-        assert.equal(arcs.length, before + 2, 'one small bomb for each holder');
-        assert.equal(arcs.filter(([, , radius]) => radius === 4).length, 2);
+        const withBombs = arcs(draw());
+        assert.equal(withBombs.length, before + 2, 'one small bomb for each holder');
+        assert.equal(withBombs.filter(([, , radius]) => radius === 4).length, 2);
 
         const fills = [];
         const fill = t.mock.method(canvas.ctx, 'fill', () => fills.push(canvas.ctx.fillStyle));
