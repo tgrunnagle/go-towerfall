@@ -147,6 +147,7 @@ task release:verify VERSION=X.Y.Z
 - Land on another player from above to kill it and bounce off
 - Click, hold, and release left mouse button to shoot arrows
 - Right click catches an arrow, or cancels a shot while drawing
+- Take a bomb when one drops into the arena: your next arrow explodes where it lands or hits, so stay clear of it
 - Press M, or use the button below the game, to mute or unmute the sound
 - Create a new game room or join an existing one from the landing page
 - View room information and other players in the game view
