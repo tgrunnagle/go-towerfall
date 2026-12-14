@@ -426,13 +426,18 @@ func (r *GameRoom) Handle(events []*game_objects.GameEvent) *HandleEventResult {
 	// Add raised events
 	result.Events = append(result.Events, handleResults.Events...)
 
-	// Once every player has moved, check them against each other
+	// Once every object has moved, check the players against each other and set off bombs
 	if slices.ContainsFunc(events, func(e *game_objects.GameEvent) bool { return e.EventType == game_objects.EventGameTick }) {
 		players, stompEvents := game_objects.ResolveStomps(r.ID, roomObjects)
 		for _, player := range players {
 			result.UpdatedObjects[player.GetID()] = player
 		}
 		result.Events = append(result.Events, stompEvents...)
+		blasted, blastEvents := game_objects.ResolveBlasts(r.ID, roomObjects)
+		for _, object := range blasted {
+			result.UpdatedObjects[object.GetID()] = object
+		}
+		result.Events = append(result.Events, blastEvents...)
 		if drop := r.nextItemDrop(); drop != nil {
 			result.Events = append(result.Events, drop)
 		}
