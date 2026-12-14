@@ -52,7 +52,7 @@ class Game {
     // The held keys, in the order they were pressed: key -> Set of the devices that hold it
     this.keysPressed = new Map();
     // What the controller did in the last frame (see readPad in Gamepad.js), null while it is not read
-    this.pad = null;
+    this.padState = null;
     this.lastAimSentMs = null;
     this.lastSentAim = null;
     // Last mouse position in the window as {clientX, clientY}, null until the
@@ -202,7 +202,7 @@ class Game {
     this.playerInfo = null;
     this.roomInfo = null;
     this.keysPressed.clear();
-    this.pad = null;
+    this.padState = null;
     this.mousePosition = null;
     this.lastSentAim = null;
     this.gameStateManager.reset();
@@ -562,7 +562,7 @@ class Game {
 
   aimWithMouse({ clientX, clientY }) {
     this.mousePosition = { clientX, clientY };
-    this.gameStateManager.aimAngle = null;
+    this.gameStateManager.endPadAim();
   }
 
   handleCanvasMouseDown(e) {
@@ -610,16 +610,17 @@ class Game {
     return Boolean(this.canvas?.isConnected) && this.gameStateManager.hasCurrentPlayer() && document.hasFocus();
   }
 
-  // Reads the controller and lets it aim, and returns what it did in the last frame and
-  // does now as { before, now }. Null without a controller, or when the reading starts.
-  readPad() {
+  // Reads the controller into padState, lets go of what a lost one held, and lets it aim.
+  // Returns what it did in the last frame and does now as { before, now }, or null without
+  // a controller and when the reading starts.
+  updatePad() {
     const pad = this.isPadRead() ? findPad() : null;
-    if (!pad || pad.index !== this.pad?.index) this.losePad();
+    if (!pad || pad.index !== this.padState?.index) this.losePad();
     if (!pad) return null;
 
-    const before = this.pad;
+    const before = this.padState;
     const now = readPad(pad, before);
-    this.pad = now;
+    this.padState = now;
     if (now.isButtonPressed) this.unlockSounds();
     if (now.isButtonPressed || now.aimAngle != null) this.gameStateManager.handlePadAim(now.aimAngle);
     return before && { before, now };
@@ -641,8 +642,8 @@ class Game {
   // cancelled, since its release would shoot.
   losePad() {
     this.releaseKeys(PAD);
-    if (this.pad?.isDrawing) this.catchOrCancel(this.roomCentre());
-    this.pad = null;
+    if (this.padState?.isDrawing) this.catchOrCancel(this.roomCentre());
+    this.padState = null;
   }
 
   // A point inside the room wherever the player is
@@ -707,7 +708,7 @@ class Game {
   animate(timestamp) {
     if (!this.isRunning) return;
 
-    const padChanges = this.readPad();
+    const padChanges = this.updatePad();
     this.updateAim(timestamp);
     // A dash may follow the aim, so the server needs the newest before it
     const isPadDash = padChanges?.now.keys.includes('SPACE') && !padChanges.before.keys.includes('SPACE');

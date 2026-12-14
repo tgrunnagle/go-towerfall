@@ -1,3 +1,6 @@
+import assert from 'node:assert/strict';
+
+import { wrapAngle } from '../public/Aim.js';
 import { GameStateManager } from '../public/GameStateManager.js';
 import { sprites } from '../public/Sprites.js';
 import { fakePad } from './fake-browser.mjs';
@@ -38,7 +41,7 @@ export const loadGame = async () => {
     game.canvas = { style: {}, isConnected: true };
     game.isRunning = true;
     game.keysPressed.clear();
-    game.pad = null;
+    game.padState = null;
     game.lastAimSentMs = null;
     game.lastSentAim = null;
     game.mousePosition = null;
@@ -92,6 +95,19 @@ export const loadGameWithInput = async (t) => {
     };
 };
 
+// Throws unless two angles in radians are the same direction
+export const assertSameAngle = (actual, expected, message) => {
+    assert.ok(Math.abs(wrapAngle(actual - expected)) < 1e-9, `${message}: ${actual} is not ${expected}`);
+};
+
+// The right stick pushed at an angle, as axes for fakePad
+export const aimStick = (angle, length = 1) => ({ 2: length * Math.cos(angle), 3: length * Math.sin(angle) });
+
 export const keyMessage = (key, isDown) => ({ type: 'Key', payload: { key, isDown } });
 export const aimMessage = (dir) => ({ type: 'ClientState', payload: { dir } });
 export const clickMessage = (button, isDown, { x, y }) => ({ type: 'Click', payload: { x, y, isDown, button } });
+
+// What a controller sends to draw and to catch or cancel: the middle of the room of loadGameWithInput
+const ROOM_CENTRE = { x: 400, y: 300 };
+export const padDraw = clickMessage(0, true, ROOM_CENTRE);
+export const padCatchOrCancel = clickMessage(2, true, ROOM_CENTRE);

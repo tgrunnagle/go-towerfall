@@ -133,7 +133,7 @@ Singleton `Game` class exposed as `window.gameInstance`. Manages WebSocket conne
 - `canvas`, `ctx` - Canvas element and 2D context
 - `gameStateManager` - GameStateManager instance
 - `keysPressed` - Map of the held keys, by the names sent to the server (`W`, `A`, `S`, `D`, `SPACE`), to the devices that hold each one (keyboard, pad), in the order they were pressed
-- `pad` - What the controller did in the last frame, null while it is not read
+- `padState` - What the controller did in the last frame, null while it is not read
 - `socket`, `wsConnected` - WebSocket connection state
 - `playerInfo`, `roomInfo` - Current session data
 
@@ -145,23 +145,23 @@ Singleton `Game` class exposed as `window.gameInstance`. Manages WebSocket conne
 | `initGame()` | L116-181 | Binds canvas, sets up input handlers, starts render loop |
 | `connect()` | L252-301 | WebSocket connection with auto-reconnect (2s backoff) |
 | `handleMessage()` | L333-358 | Routes incoming messages by type |
-| `animate()` | L707-720 | requestAnimationFrame render loop |
+| `animate()` | L708-721 | requestAnimationFrame render loop |
 | `exitGame()` | L303-309 | Cleanup and disconnect |
 | `rejoinGame()` | L435-454 | Send RejoinGame message to server |
 
-**Input handling** (lines 472-686):
+**Input handling** (lines 472-687):
 - `handleKeyDown/Up` (L480-509) - W, A, S, D and Space (sent as `SPACE`) -> one `Key` WebSocket message per press and per release, without auto-repeat. Space neither scrolls the page nor presses a focused button. These presses are ignored once the canvas has left the page. M mutes or unmutes (see Sounds below)
 - `pressKey/releaseKey` (L519-532) - Press or release a key for one device. The server holds one state per key, so a key is sent as pressed by the first device that holds it, and as released once none does
 - `handleBlur` (L513-516) - When the window loses focus, releases every key of the keyboard and loses the pad (see Controller below). The key-ups would otherwise be lost, and the server steers by the keys it believes are held
 - `resendMoveKeys` (L541-545) - When a round starts, sends a key-down for A and D if any device holds them (see Match score below)
 - `handleCanvasMouseMove` (L557-561) - Stores the mouse position in the window (`mousePosition`) and makes the mouse the aim device (`aimWithMouse()`, L563-566)
 - `handleCanvasMouseDown/Up` (L568-587) - `Click` WebSocket message with position and button, through `startDraw()`, `releaseDraw()` and `catchOrCancel()` (L590-602), which the pad calls too
-- `readPad` (L615-626), `sendPadChanges` (L629-638), `losePad` (L642-646) - Controller input (see Controller below)
-- `sendDirection` (L672-686) - Current player's aim -> `ClientState` WebSocket message, called each frame and before each Space press (see Aim below)
+- `updatePad` (L616-627), `sendPadChanges` (L630-639), `losePad` (L643-647) - Controller input (see Controller below)
+- `sendDirection` (L673-687) - Current player's aim -> `ClientState` WebSocket message, called each frame and before each Space press (see Aim below)
 
 **Controller** ([Gamepad.js](../../frontend/public/Gamepad.js)). The client sends the same messages for a controller as for the keyboard and the mouse, so the server does not know of it. `animate()` runs these each frame:
 
-1. `readPad()` (GameModule.js) takes the first connected controller with the standard mapping (`findPad()`), and only while the canvas is on the page, the client has a current player and the window has focus. `readPad()` of Gamepad.js compares it with the last frame: each control is pressed at one level and released below a lower one (the `PAD_*` constants), so a stick that wavers sends nothing. Its `CONTROLS` table says what each control does.
+1. `updatePad()` takes the first connected controller with the standard mapping (`findPad()`), and only while the canvas is on the page, the client has a current player and the window has focus. `readPad()` (Gamepad.js) compares it with the last frame. The left stick and the triggers are pressed at one level and released below a lower one (the `PAD_*` constants), so one that wavers sends nothing more. The right stick has a single threshold, `PAD_AIM_PRESS`. The `CONTROLS` table in Gamepad.js says what each control does.
 2. The aim is updated and sent, at once if the frame presses a dash (see Aim below).
 3. `sendPadChanges()` sends the rest of what changed: key releases, then A, D and S, W, Space, and clicks last. A dash therefore follows the direction pushed in the same frame.
 
@@ -201,13 +201,14 @@ Manages game object instances, processes server updates, and renders to canvas.
 | `drawWorld()` | L341-360 | Draws the cached backdrop and blocks, then objects and animations, all moved by the shake |
 | `handleMouseMove()` | L423-426 | Stores the pointer position and lets the mouse aim |
 | `handlePadAim()` | L434-438 | Lets the controller aim, at an angle or at the aim the player has |
-| `updateAim()` | L443-456 | Points the current player at the pointer or along the controller's angle, each frame |
-| `pointAlongAim()` | L460-466 | The point at a distance from the player along its aim |
-| `getAimState()` | L470-479 | Current player's aim, the server's aim for it, and whether it is alive |
+| `endPadAim()` | L441-443 | Lets the mouse aim again, called by `aimWithMouse()` when the mouse moves or a button of it is pressed |
+| `updateAim()` | L448-461 | Points the current player at the pointer or along the controller's angle, each frame |
+| `pointAlongAim()` | L465-471 | The point at a distance from the player along its aim |
+| `getAimState()` | L475-484 | Current player's aim, the server's aim for it, and whether it is alive |
 | `drawSpectators()` | L362-376 | Renders spectator list (top-left) |
 | `drawTrainingInfo()` | L379-421 | Renders training mode overlay (top-right) and returns where it ends, so that the kill feed starts below it |
-| `isReticleShown()` | L488-490 | Whether there is a pointer position and a current player to aim |
-| `drawReticle()` | L493-503 | Draws the reticle at the pointer, or a plain ring until `items.png` loads (`drawPlainReticle()`, L505-525) |
+| `isReticleShown()` | L493-495 | Whether there is a pointer position and a current player to aim |
+| `drawReticle()` | L498-508 | Draws the reticle at the pointer, or a plain ring until `items.png` loads (`drawPlainReticle()`, L510-530) |
 
 **State update flow** (`handleGameStateUpdate`, L122-258):
 Steps 1 to 3, and the removal by `object_destroyed` in step 5, skip an object that a newer message has been applied to, and step 6 skips training info or a match older than the one shown (see [Order of updates](#order-of-updates)).
@@ -531,7 +532,7 @@ Axios instance with 5s timeout. Base URL from `window.APP_CONFIG.BACKEND_API_URL
 | `RejoinGame` | `{roomId, playerId, playerToken}` | GameModule.js:449-453 |
 | `Key` | `{key: "W"/"A"/"S"/"D"/"SPACE", isDown: bool}` | GameModule.js:523, 531, 544 |
 | `Click` | `{x, y, isDown, button}` (0=left, 2=right) | GameModule.js:605 |
-| `ClientState` | `{dir}` (aim in radians), while the server's aim for the living player differs, at most every 50 ms, or at once before a Space press (see Aim) | GameModule.js:685 |
+| `ClientState` | `{dir}` (aim in radians), while the server's aim for the living player differs, at most every 50 ms, or at once before a Space press (see Aim) | GameModule.js:686 |
 | `ExitGame` | `{}` | GameModule.js:306 |
 
 **Server -> Client:**
@@ -570,12 +571,12 @@ Game session data passed as query parameters (survives page refresh):
 
 ### Render Loop
 
-60 FPS via `requestAnimationFrame` ([GameModule.js:707-720](../../frontend/public/GameModule.js#L707-L720)):
+60 FPS via `requestAnimationFrame` ([GameModule.js:708-721](../../frontend/public/GameModule.js#L708-L721)):
 
 ```javascript
 animate(timestamp) {
     if (!this.isRunning) return;
-    const padChanges = this.readPad();
+    const padChanges = this.updatePad();
     this.updateAim(timestamp);
     // isPadDash: whether the pad pressed a dash in this frame
     this.sendDirection(timestamp, { immediately: isPadDash });

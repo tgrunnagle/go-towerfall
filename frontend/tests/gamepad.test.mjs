@@ -3,7 +3,9 @@ import { test } from 'node:test';
 
 import { readPad } from '../public/Gamepad.js';
 import { fakePad } from './fake-browser.mjs';
-import { clickMessage, keyMessage, loadGameWithInput, PLAYER_ID, playerUpdate } from './fake-game.mjs';
+import {
+    aimStick, assertSameAngle, clickMessage, keyMessage, loadGameWithInput, padCatchOrCancel, padDraw, PLAYER_ID, playerUpdate,
+} from './fake-game.mjs';
 
 // Reads a pad that was at rest, frame by frame
 const readFrames = (...frames) => {
@@ -12,13 +14,10 @@ const readFrames = (...frames) => {
 };
 
 const STRAIGHT_UP = 3 * Math.PI / 2;
-const ROOM_CENTRE = { x: 400, y: 300 };
 // 100,000 px from the player at (100, 100)
 const farPoint = (angle) => ({ x: 100 + 100_000 * Math.cos(angle), y: 100 + 100_000 * Math.sin(angle) });
 
-const draw = clickMessage(0, true, ROOM_CENTRE);
 const shoot = clickMessage(0, false, farPoint(STRAIGHT_UP));
-const catchOrCancel = clickMessage(2, true, ROOM_CENTRE);
 const key = (name) => [keyMessage(name, true), keyMessage(name, false)];
 
 const CONTROLS = [
@@ -32,9 +31,9 @@ const CONTROLS = [
     { name: 'RB', held: { buttons: { 5: 1 } }, messages: key('W') },
     { name: 'X', held: { buttons: { 2: 1 } }, messages: key('SPACE') },
     { name: 'LB', held: { buttons: { 4: 1 } }, messages: key('SPACE') },
-    { name: 'RT', held: { buttons: { 7: 1 } }, messages: [draw, shoot] },
-    { name: 'LT', held: { buttons: { 6: 1 } }, messages: [catchOrCancel] },
-    { name: 'B', held: { buttons: { 1: 1 } }, messages: [catchOrCancel] },
+    { name: 'RT', held: { buttons: { 7: 1 } }, messages: [padDraw, shoot] },
+    { name: 'LT', held: { buttons: { 6: 1 } }, messages: [padCatchOrCancel] },
+    { name: 'B', held: { buttons: { 1: 1 } }, messages: [padCatchOrCancel] },
     { name: 'Y, which does nothing', held: { buttons: { 3: 1 } }, messages: [] },
     { name: 'D-pad up, which does nothing', held: { buttons: { 12: 1 } }, messages: [] },
 ];
@@ -59,7 +58,7 @@ test('a wavering stick sends one press', async (t) => {
     const wavering = [
         { name: 'walk', held: (level) => ({ axes: { 0: level } }), levels: [0.35, 0.26, 0.34, 0.25, 0.36], below: 0.24, press: keyMessage('D', true) },
         { name: 'fall', held: (level) => ({ axes: { 1: level } }), levels: [0.6, 0.46, 0.59, 0.45, 0.61], below: 0.44, press: keyMessage('S', true) },
-        { name: 'trigger', held: (level) => ({ buttons: { 7: level } }), levels: [0.35, 0.21, 0.34, 0.2, 0.36], below: 0.19, press: draw },
+        { name: 'trigger', held: (level) => ({ buttons: { 7: level } }), levels: [0.35, 0.21, 0.34, 0.2, 0.36], below: 0.19, press: padDraw },
     ];
     padFrame({});
     for (const { name, held, levels, below, press } of wavering) {
@@ -75,10 +74,9 @@ test('a wavering stick sends one press', async (t) => {
 test('the right stick sets the aim, and letting go keeps it', async (t) => {
     const { game, padFrame } = await loadGameWithInput(t);
     const manager = game.gameStateManager;
-    const aim = () => manager.gameObjects[PLAYER_ID].interpDirection();
-    const stick = (angle, length = 1) => ({ axes: { 2: length * Math.cos(angle), 3: length * Math.sin(angle) } });
+    const stick = (angle, length) => ({ axes: aimStick(angle, length) });
     const assertAim = (expected, message) =>
-        assert.ok(Math.abs(Math.sin((aim() - expected) / 2)) < 1e-9, `${message}: ${aim()} is not ${expected}`);
+        assertSameAngle(manager.gameObjects[PLAYER_ID].interpDirection(), expected, message);
 
     padFrame({});
     padFrame(stick(1, 0.29));

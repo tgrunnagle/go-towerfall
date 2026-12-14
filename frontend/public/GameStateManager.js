@@ -422,19 +422,24 @@ export class GameStateManager {
 
     handleMouseMove(x, y) {
         this.pointer = { x, y };
-        this.aimAngle = null;
+        this.endPadAim();
     }
 
     hasCurrentPlayer() {
         return this.currentPlayerObjectId in this.gameObjects;
     }
 
-    // Aims at an angle instead of at the mouse, until handleMouseMove(). Without an angle
+    // Aims at an angle instead of at the mouse, until endPadAim(). Without an angle
     // the aim stays where it is, which before any aim is the one the server has.
     handlePadAim(angle = null) {
         const player = this.gameObjects[this.currentPlayerObjectId];
         if (!player) return;
         this.aimAngle = angle ?? (this.pointer ? player.clientState.dir : player.serverState.dir);
+    }
+
+    // Lets the mouse aim again
+    endPadAim() {
+        this.aimAngle = null;
     }
 
     // Points the current player at the pointer, or the pointer along the angle a
