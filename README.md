@@ -144,6 +144,7 @@ task release:verify VERSION=X.Y.Z
 
 - A and D to move, W to jump, S to fall fast
 - Space to dash towards the held keys, or along your aim with none held
+- Land on another player from above to kill it and bounce off
 - Click, hold, and release left mouse button to shoot arrows
 - Right click catches an arrow, or cancels a shot while drawing
 - Press M, or use the button below the game, to mute or unmute the sound

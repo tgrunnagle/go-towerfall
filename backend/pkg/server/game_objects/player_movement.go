@@ -39,7 +39,7 @@ type playerMotion struct {
 	// startX and startY are the position the motion began at
 	startX, startY float64
 	onGround       bool
-	// jumpCount is the air moves, jumps and dashes, made since the player last touched ground
+	// jumpCount is the air moves, jumps and dashes, made since the player last touched ground or stomped
 	jumpCount int
 	// dashing says that the player dashes until dashEnd
 	dashing bool
@@ -174,7 +174,7 @@ func overlapsAny(x, y float64, solids []*geo.Polygon) bool {
 }
 
 // committed reports whether the player has used its last air move, so that it cannot
-// steer until it touches ground.
+// steer until it lands, on the ground or on another player.
 func (m *playerMotion) committed() bool {
 	return m.jumpCount >= constants.PlayerMaxJumps
 }
@@ -296,7 +296,8 @@ func (m *playerMotion) travel(moveX, moveY float64) float64 {
 // is blocked: the player goes back to its starting coordinate on the wrapped axis and
 // stops on it, as if the wrap line were a wall there. Every stored position must have
 // been wrapped, or that starting coordinate could itself be past the wrap line and
-// the player would hang there.
+// the player would hang there. A wrap that is not blocked also drops the player's last
+// stomp check.
 func (p *PlayerGameObject) wrap(m *playerMotion) {
 	wrappedX, wrappedY := p.wrapPosition(m.x, m.y)
 	if wrappedX == m.x && wrappedY == m.y {
@@ -307,6 +308,9 @@ func (p *PlayerGameObject) wrap(m *playerMotion) {
 	landed.x, landed.y = wrappedX, wrappedY
 	if landed.pushOut(m.solids) && math.Hypot(landed.x-wrappedX, landed.y-wrappedY) <= maxWrapPushPx {
 		*m = landed
+		// The next stomp check takes the player's way as a straight line, which this was
+		// not, so it must skip the player
+		p.stompCheck = nil
 		return
 	}
 
@@ -326,14 +330,20 @@ func (p *PlayerGameObject) wrap(m *playerMotion) {
 func (p *PlayerGameObject) settle(m *playerMotion) {
 	p.wrap(m)
 	if m.onGround {
-		if m.committed() && !m.dashing {
-			m.dx = m.walkDx
-		}
-		m.jumpCount = 0
+		m.land()
 	}
 	if m.dashing && m.stopped() {
 		m.endDash()
 	}
+}
+
+// land gives the player its air moves back, which ends a commitment: dx then follows the
+// held keys. During a dash the end rule does that instead.
+func (m *playerMotion) land() {
+	if m.committed() && !m.dashing {
+		m.dx = m.walkDx
+	}
+	m.jumpCount = 0
 }
 
 // storeMotion makes m, with any change of velocity since moveTo, the player's

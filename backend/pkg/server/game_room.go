@@ -399,13 +399,23 @@ func (r *GameRoom) Handle(events []*game_objects.GameEvent) *HandleEventResult {
 		UpdatedObjects: make(map[string]game_objects.GameObject),
 		Events:         make([]*game_objects.GameEvent, 0),
 	}
-	handleResults := r.EventManager.Handle(events, r.ObjectManager.GetAllObjects())
+	roomObjects := r.ObjectManager.GetAllObjects()
+	handleResults := r.EventManager.Handle(events, roomObjects)
 
 	// Add updated objects
 	maps.Copy(result.UpdatedObjects, handleResults.UpdatedObjects)
 
 	// Add raised events
 	result.Events = append(result.Events, handleResults.Events...)
+
+	// Once every player has moved, check them against each other
+	if slices.ContainsFunc(events, func(e *game_objects.GameEvent) bool { return e.EventType == game_objects.EventGameTick }) {
+		players, stompEvents := game_objects.ResolveStomps(r.ID, roomObjects)
+		for _, player := range players {
+			result.UpdatedObjects[player.GetID()] = player
+		}
+		result.Events = append(result.Events, stompEvents...)
+	}
 
 	// Handle object related (e.g. created/destroyed) events
 	for _, e := range result.Events {

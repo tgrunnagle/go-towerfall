@@ -42,10 +42,10 @@ Each environment step advances every room by `ticks_per_step` 20 ms ticks
 (`ticks_per_step` in `config/training.yaml`).
 
 Episodes are **one-life**: each ends at the first death on either side, with an
-outcome: a **win** when the agent's arrow kills the opponent, a **loss** when the
-agent dies (both dying on one step is a loss), and a **draw** at the episode limit
-(`game_config.max_game_duration_sec`, 60 s of sim time). Training logs each
-episode and a rolling win rate over the last 100 episodes; each evaluation plays
+outcome: a **win** when the agent kills the opponent, with an arrow or a stomp, a
+**loss** when the agent dies (both dying on one step is a loss), and a **draw** at
+the episode limit (`game_config.max_game_duration_sec`, 60 s of sim time). Training
+logs each episode and a rolling win rate over the last 100 episodes; each evaluation plays
 `eval_episodes` (default 100) episodes and reports the win rate with a 95% Wilson
 interval, which the registered model's metadata keeps.
 

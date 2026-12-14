@@ -18,12 +18,12 @@ type PlayerGameObject struct {
 	*BaseGameObject
 	Name  string
 	Token string
-	// eventMutex makes the player handle one event at a time. Handle, GetState and Reset
-	// hold it from start to end, so nothing works on a state an event is halfway
-	// through writing. The room's simulation lock already keeps its events apart; this
-	// also covers reads that do not take that lock. It guards the fields below it. A
-	// holder must not call GetState of this or any other player, and must not take the
-	// room's simulation lock or its LockObject.
+	// eventMutex makes the player handle one event at a time. Handle, GetState, Reset and
+	// the steps of ResolveStomps hold it from start to end, so nothing works on a state
+	// an event is halfway through writing. The room's simulation lock already keeps its
+	// events apart; this also covers reads that do not take that lock. It guards the
+	// fields below it. A holder must not call GetState of this or any other player, and
+	// must not take the room's simulation lock or its LockObject.
 	eventMutex sync.Mutex
 	// respawnDeadline is the sim time at or after which a dead player respawns,
 	// on the first game tick that sees it. respawnPending says whether it is set.
@@ -40,6 +40,9 @@ type PlayerGameObject struct {
 	// catching says that the catch window is open until catchEnd, or was when the last tick ended
 	catching bool
 	catchEnd time.Time
+	// stompCheck is where the player was at the room's last stomp check (ResolveStomps).
+	// It is nil if the player was dead then, or has been moved to another place since.
+	stompCheck *stompCheckpoint
 
 	getRespawnLocation func() (float64, float64)
 	wrapPosition       func(float64, float64) (float64, float64)
@@ -482,17 +485,7 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 
 					// Create a grounded arrow if the player has any
 					if arrowCount, exists := p.GetStateValue(constants.StateArrowCount); exists && arrowCount.(int) > 0 {
-						dropped := newDroppedArrowGameObject(uuid.New().String(), p, p.wrapPosition, p.clock)
-						raisedEvents = append(raisedEvents, NewGameEvent(
-							event.RoomID,
-							EventObjectCreated,
-							map[string]interface{}{
-								"type":   constants.ObjectTypeArrow,
-								"object": dropped,
-							},
-							1,
-							p,
-						))
+						raisedEvents = append(raisedEvents, p.dropArrow(event.RoomID))
 					}
 
 					// Mark arrow as destroyed
@@ -506,18 +499,7 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 						killerID = arrow.SourcePlayer.GetID()
 					}
 
-					raisedEvents = append(raisedEvents, NewGameEvent(
-						event.RoomID,
-						EventPlayerDied,
-						map[string]interface{}{
-							"objectID": p.GetID(),
-							"killerID": killerID,
-							"x":        playerShape.GetCenter().X,
-							"y":        playerShape.GetCenter().Y,
-						},
-						10,
-						p,
-					))
+					raisedEvents = append(raisedEvents, p.diedEvent(event.RoomID, killerID, motion.x, motion.y))
 					stateChanged = true
 				}
 			}
@@ -604,6 +586,37 @@ func (p *PlayerGameObject) passedBy(obj GameObject, shape geo.Shape) (bool, []*g
 	return arrow.passedThrough(shape)
 }
 
+// dropArrow returns the event that puts an arrow on the ground at the player's stored
+// location. It does not change the player's arrow count.
+func (p *PlayerGameObject) dropArrow(roomID string) *GameEvent {
+	return NewGameEvent(
+		roomID,
+		EventObjectCreated,
+		map[string]interface{}{
+			"type":   constants.ObjectTypeArrow,
+			"object": newDroppedArrowGameObject(uuid.New().String(), p, p.wrapPosition, p.clock),
+		},
+		1,
+		p,
+	)
+}
+
+// diedEvent returns the event that says that the player died at (x, y).
+func (p *PlayerGameObject) diedEvent(roomID, killerID string, x, y float64) *GameEvent {
+	return NewGameEvent(
+		roomID,
+		EventPlayerDied,
+		map[string]interface{}{
+			"objectID": p.GetID(),
+			"killerID": killerID,
+			"x":        x,
+			"y":        y,
+		},
+		10,
+		p,
+	)
+}
+
 func (p *PlayerGameObject) handleDeath() {
 	p.SetState(constants.StateDead, true)
 	p.held = heldKeys{}
@@ -640,8 +653,9 @@ func (p *PlayerGameObject) respawnIfDue() bool {
 }
 
 // clearMovement forgets how the player moved before it was placed somewhere new: the keys
-// it held, its dash and the ground under it.
+// it held, its dash, the ground under it and its last stomp check.
 func (p *PlayerGameObject) clearMovement() {
+	p.stompCheck = nil
 	p.held = heldKeys{}
 	p.dashing = false
 	p.onGround = false
