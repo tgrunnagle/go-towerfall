@@ -333,6 +333,7 @@ class TestGameUpdateModel:
         assert "block-1" in update.object_states
         assert len(update.events) == 1
         assert update.events[0].type == "GameStart"
+        assert update.sim_time_ms is None  # the sample has none
 
     def test_game_update_with_destroyed_object(self) -> None:
         """Test game update with destroyed object (null value)."""
@@ -449,6 +450,12 @@ class TestGameStateModel:
         assert isinstance(arrow1, ArrowState)
         assert arrow1.dx == 20.0
 
+    def test_game_state_without_sim_time(self, game_update: GameUpdate) -> None:
+        state = GameState.from_update(game_update)
+        assert state.sim_time_ms is None
+        with pytest.raises(ValueError, match="no sim time"):
+            state.require_sim_time_ms()
+
     def test_game_state_incremental_update(self, game_update: GameUpdate) -> None:
         """Test incremental update merges with existing state."""
         initial_state = GameState.from_update(game_update)
@@ -476,6 +483,7 @@ class TestGameStateModel:
                     },
                     "arrow-1": None,  # Destroyed
                 },
+                "simTimeMs": 1520,
                 "events": [],
             }
         )
@@ -491,6 +499,9 @@ class TestGameStateModel:
 
         # Arrow removed
         assert "arrow-1" not in new_state.arrows
+
+        # The state is as of the update
+        assert new_state.require_sim_time_ms() == 1520
 
         # Block still exists
         assert "block-1" in new_state.blocks

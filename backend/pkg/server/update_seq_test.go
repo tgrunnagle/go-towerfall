@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"go-ws-server/pkg/server/constants"
+	"go-ws-server/pkg/server/game_objects"
 	"go-ws-server/pkg/server/types"
 )
 
@@ -132,5 +133,74 @@ func TestGameUpdate_TrainingInfo_OnlyInTrainingMode(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A client that times shots and cooldowns needs the time the states in an update were
+// read at, on the clock their own times are on.
+func TestGameUpdate_SimTime_IsTheRoomsClock(t *testing.T) {
+	t.Parallel()
+
+	builders := map[string]func(room *GameRoom) *types.GameUpdate{
+		"event update": func(room *GameRoom) *types.GameUpdate {
+			return eventUpdate(room, game_objects.NewGameEvent(room.ID, game_objects.EventPlayerClickInput, map[string]interface{}{
+				"playerId": "killer", "x": 400.0, "y": 200.0, "isDown": true, "button": 0,
+			}, 1, nil))
+		},
+		"full update": fullUpdate,
+	}
+	for name, build := range builders {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			room, clock := newManualClockRoom(t, nil)
+			clock.Advance(1500 * time.Millisecond)
+
+			update := build(room)
+			if update == nil {
+				t.Fatal("no update")
+			}
+			if update.SimTimeMs != 1500 {
+				t.Errorf("SimTimeMs = %d, want 1500", update.SimTimeMs)
+			}
+			if update.FullUpdate {
+				return
+			}
+			if started := update.ObjectStates["killer"][constants.StateShootingStartTime]; started != float64(update.SimTimeMs) {
+				t.Errorf("a draw at %d ms started at %v", update.SimTimeMs, started)
+			}
+		})
+	}
+}
+
+func TestHandleGetRoomState_SimTime_IsTheRoomsClock(t *testing.T) {
+	t.Parallel()
+
+	s := NewServer()
+	room, clock := newManualClockRoom(t, nil)
+	s.roomManager.AddGameRoom(room)
+	clock.Advance(1500 * time.Millisecond)
+
+	for _, tt := range []struct {
+		name  string
+		token string
+		want  *int64
+	}{
+		{name: "player of the room", token: "killer-token", want: new(int64(1500))},
+		{name: "refused request", token: "unknown", want: nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/rooms/"+room.ID+"/state", nil)
+			req.Header.Set("X-Player-Token", tt.token)
+			rr := httptest.NewRecorder()
+			s.HandleGetRoomState(rr, req)
+
+			var response GetRoomStateResponse
+			if err := json.NewDecoder(rr.Body).Decode(&response); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(response.SimTimeMs, tt.want) {
+				t.Errorf("simTimeMs = %v, want %v", response.SimTimeMs, tt.want)
+			}
+		})
 	}
 }

@@ -29,6 +29,7 @@ class GameUpdate(BaseModel):
 
     full_update: bool = Field(alias="fullUpdate")
     object_states: dict[str, dict[str, Any] | None] = Field(alias="objectStates")
+    sim_time_ms: int | None = Field(default=None, alias="simTimeMs")
     events: list[GameUpdateEvent] = Field(default_factory=list)
     training_complete: bool = Field(default=False, alias="trainingComplete")
 
@@ -44,6 +45,10 @@ class GameState(BaseModel):
 
     This model provides typed access to all game objects organized by type.
     Use the `from_update` class method to parse a GameUpdate into this typed structure.
+
+    `sim_time_ms` is the room's sim clock when the server read the state, the time
+    base of the players' shot and cooldown times. It can be apart from any wall
+    clock. It is None for a state built without it, as a stepped room's is.
     """
 
     model_config = ConfigDict(populate_by_name=True)
@@ -55,6 +60,7 @@ class GameState(BaseModel):
     canvas_size_x: int = Field(default=800)
     canvas_size_y: int = Field(default=800)
     is_game_over: bool = Field(default=False)
+    sim_time_ms: int | None = Field(default=None)
 
     # Object type constants matching Go server
     OBJECT_TYPE_PLAYER: ClassVar[str] = "player"
@@ -123,7 +129,18 @@ class GameState(BaseModel):
             canvas_size_x=canvas_size_x,
             canvas_size_y=canvas_size_y,
             is_game_over=update.training_complete,
+            sim_time_ms=update.sim_time_ms,
         )
+
+    def require_sim_time_ms(self) -> int:
+        """The sim time of a state that must have one.
+
+        Raises:
+            ValueError: If the state has no sim time
+        """
+        if self.sim_time_ms is None:
+            raise ValueError("The game state has no sim time (simTimeMs)")
+        return self.sim_time_ms
 
     def get_player_by_name(self, name: str) -> PlayerState | None:
         """Find a player by their name."""

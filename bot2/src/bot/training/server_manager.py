@@ -312,6 +312,7 @@ class GameServerManager:
             update = GameUpdate.model_validate(
                 {
                     "fullUpdate": True,
+                    "simTimeMs": state_response.sim_time_ms,
                     "objectStates": state_response.object_states or {},
                     "trainingComplete": state_response.training_complete,
                 }

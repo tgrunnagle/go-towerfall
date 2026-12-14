@@ -431,6 +431,15 @@ func (r *GameRoom) GetAllGameObjectStates() map[string]map[string]interface{} {
 	return r.ObjectManager.GetAllStates()
 }
 
+// getTimedObjectStates is GetAllGameObjectStates with the sim time, in milliseconds, at
+// which the states were read.
+func (r *GameRoom) getTimedObjectStates() (map[string]map[string]interface{}, int64) {
+	r.simLock.Lock()
+	defer r.simLock.Unlock()
+
+	return r.ObjectManager.GetAllStates(), r.SimTimeMs()
+}
+
 // IsPlayerTokenValid checks if the given token belongs to a player in this room (thread-safe)
 func (r *GameRoom) IsPlayerTokenValid(token string) bool {
 	r.LockObject.Lock()

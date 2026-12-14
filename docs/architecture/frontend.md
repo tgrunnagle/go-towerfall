@@ -372,7 +372,7 @@ Every player, the current one and every other, draws an arc around its body that
 | Full charge | The arc turns the warning colour and drains over `SHOT_OVERCHARGE_BREAK_SEC`, counting down to the break |
 | Broken | A solid ring and cross for `SHOT_INDICATOR_BROKEN_FLASH_SEC`, then a muted cooldown arc that drains until `SHOT_BREAK_COOLDOWN_SEC` after the break |
 
-**Timed from observed transitions.** `shts` and `shcd` are server milliseconds and the client has no reading of the server's clock, so the indicator times each state from when the client sees the transition (`performance.now()`), off by network latency. `setServerState()` (L54-66) hands each update to `updateShotIndicator()` (L70-83): `sht` going true starts the charging state, and `sht` going false starts the broken state when `isShotBreak()` (L117-125) recognises a break (its comment gives the rule, including the room-reset guard); any other end of the shot removes the indicator. The first state seen for a player only sets a baseline, so a player seen mid-charge or mid-cooldown shows nothing until its next transition.
+**Timed from observed transitions.** `shts` and `shcd` are server milliseconds (on the sim clock each update carries as `simTimeMs`, which the client does not use), so the indicator times each state from when the client sees the transition (`performance.now()`), off by network latency. `setServerState()` (L54-66) hands each update to `updateShotIndicator()` (L70-83): `sht` going true starts the charging state, and `sht` going false starts the broken state when `isShotBreak()` (L117-125) recognises a break (its comment gives the rule, including the room-reset guard); any other end of the shot removes the indicator. The first state seen for a player only sets a baseline, so a player seen mid-charge or mid-cooldown shows nothing until its next transition.
 
 `renderShotIndicator()` (L415-450) draws the current state each frame, before the name and arrow count, with `drawIndicatorArc()` (L454-469) and `drawBrokenFlash()` (L472-487). It is not an `AnimationsManager` effect because a break has no server event to start one.
 
@@ -578,7 +578,7 @@ Axios instance with 5s timeout. Base URL from `window.APP_CONFIG.BACKEND_API_URL
 | Type | Handler | Purpose |
 |------|---------|---------|
 | `RejoinGameResponse` | L360-396 | Auth confirmation, room/player info, `mapTheme` (see Blocks and backdrop) |
-| `GameState` | L398-402 | Object states + events + training info or match, numbered by `seq` (see Order of updates) |
+| `GameState` | L398-402 | Object states + events + training info or match, numbered by `seq` (see Order of updates). Also carries `simTimeMs`, which the client ignores |
 | `Spectators` | L404-406 | Spectator list update |
 | `ExitGameResponse` | L408-410 | Exit confirmation |
 | `Error` | L412-418 | Error message |

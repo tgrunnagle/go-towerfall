@@ -201,7 +201,7 @@ class TestStateConsistency:
             await client.send_keyboard_input("D", True)
             for _ in range(10):
                 state = await client.get_game_state()
-                obs = builder.build(state, player_id, now_ms=time.time() * 1000.0)
+                obs = builder.build(state, player_id, state.require_sim_time_ms())
 
                 assert obs.shape == (builder.size,)
                 assert np.isfinite(obs).all()

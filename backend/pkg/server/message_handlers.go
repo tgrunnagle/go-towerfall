@@ -262,6 +262,7 @@ func eventUpdate(room *GameRoom, event *game_objects.GameEvent) *types.GameUpdat
 	default:
 		updates = &types.GameUpdate{
 			Seq:          room.nextUpdateSeq(),
+			SimTimeMs:    room.SimTimeMs(),
 			FullUpdate:   false,
 			ObjectStates: make(map[string]map[string]interface{}),
 			TrainingInfo: room.trainingInfo(),
@@ -307,6 +308,7 @@ func fullUpdateLocked(room *GameRoom) *types.GameUpdate {
 	}
 	return &types.GameUpdate{
 		Seq:          room.nextUpdateSeq(),
+		SimTimeMs:    room.SimTimeMs(),
 		FullUpdate:   true,
 		ObjectStates: room.ObjectManager.GetAllStates(),
 		TrainingInfo: room.trainingInfo(),

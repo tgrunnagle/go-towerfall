@@ -158,6 +158,7 @@ class GetGameStateResponse(BaseModel):
     The server returns game state data directly at the top level:
     - objectStates: dict of object ID -> object state
     - timestamp: server timestamp
+    - simTimeMs: the room's sim clock in milliseconds when the states were read
     - trainingComplete: whether training episode is complete (optional)
     """
 
@@ -166,6 +167,7 @@ class GetGameStateResponse(BaseModel):
     success: bool
     room_id: str | None = Field(default=None, alias="roomId")
     timestamp: str | None = None
+    sim_time_ms: int | None = Field(default=None, alias="simTimeMs")
     object_states: dict[str, dict[str, Any] | None] | None = Field(
         default=None, alias="objectStates"
     )
