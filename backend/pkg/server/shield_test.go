@@ -284,6 +284,8 @@ func TestShield_Reset_EndsGrace(t *testing.T) {
 func TestShield_Item_TakenOnceAndLasts(t *testing.T) {
 	t.Parallel()
 	room, clock := newManualClockRoom(t, nil, WithItemDrops(constants.ItemKindShield))
+	// It could land on the victim during the long waits, and pop the shield
+	room.RemovePlayer("killer")
 	victim := roomPlayer(t, room, "victim")
 	victim.SetState(constants.StateItem, constants.ItemKindBomb)
 	// take puts the victim on the next item of the room
