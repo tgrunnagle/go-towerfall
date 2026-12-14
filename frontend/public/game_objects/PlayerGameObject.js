@@ -1,4 +1,5 @@
 import { GameObjectWithPosition } from "./GameObject.js";
+import { drawPlainBomb } from "./ItemGameObject.js";
 import { Constants } from "../Constants.js";
 import { bodySide, bowPullStep, legsFrame, nextPose, snapAim } from "../PlayerPose.js";
 import { ART_SCALE, FRAMES, sprites } from "../Sprites.js";
@@ -277,14 +278,22 @@ export class PlayerGameObject extends GameObjectWithPosition {
         this.dashTrail = [...this.dashTrail, { figure, atMs: now }].slice(-Constants.DASH_TRAIL_COPIES);
     }
 
-    // Draws an icon for each arrow in a centred row above the name. playerTop is
-    // the top of the player's circle.
+    holdsBomb() {
+        return this.serverState.itm === 'bomb';
+    }
+
+    // Draws an icon for each arrow, and then one for a bomb it holds, in a centred row
+    // above the name. playerTop is the top of the player's circle.
     drawArrowIcons(canvasCtx, x, playerTop) {
         const arrowCount = this.serverState.ac || 0;
         const spacing = (FRAMES.arrowIcon.w + 1) * ART_SCALE;
-        const left = x - (arrowCount * spacing - ART_SCALE) / 2;
+        const iconCount = arrowCount + (this.holdsBomb() ? 1 : 0);
+        const left = x - (iconCount * spacing - ART_SCALE) / 2;
         for (let i = 0; i < arrowCount; i++) {
             sprites.draw(canvasCtx, 'arrowIcon', left + i * spacing, playerTop - ARROW_ICONS_OFFSET_PX);
+        }
+        if (this.holdsBomb()) {
+            sprites.draw(canvasCtx, 'bombIcon', left + arrowCount * spacing, playerTop - ARROW_ICONS_OFFSET_PX);
         }
     }
 
@@ -321,6 +330,9 @@ export class PlayerGameObject extends GameObjectWithPosition {
             canvasCtx.strokeStyle = '#000';
             canvasCtx.lineWidth = 2;
             canvasCtx.stroke();
+        }
+        if (this.holdsBomb()) {
+            drawPlainBomb(canvasCtx, x - playerRadius + arrowCount * arrowSpacing + 4, y - playerRadius - 17, 4);
         }
 
         // Draw velocity indicator
