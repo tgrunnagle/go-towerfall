@@ -403,6 +403,7 @@ func TestHandleCreateGame_ItemKinds(t *testing.T) {
 	}{
 		"left out": {fields: map[string]any{"itemDrops": true}, want: listedKinds()},
 		"bomb":     {fields: map[string]any{"itemDrops": true, "itemKinds": []string{"bomb"}}, want: []string{"bomb"}},
+		"shield":   {fields: map[string]any{"itemDrops": true, "itemKinds": []string{"shield"}}, want: []string{"shield"}},
 		"swap":     {fields: map[string]any{"itemDrops": true, "itemKinds": []string{"swap"}}, want: []string{"swap"}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -426,8 +427,8 @@ func TestHandleCreateGame_ItemKinds(t *testing.T) {
 	}
 }
 
-// This checks the step from the request to the room with kinds that are not listed, so that
-// it does not depend on those that are.
+// Checks the step from the request to the room with kinds that are not listed, so that it
+// needs none that work.
 func TestItemDropOptions_ItemKinds_ReachRoom(t *testing.T) {
 	t.Parallel()
 	for name, tt := range map[string]struct {
@@ -490,10 +491,8 @@ func TestHandleGetItems(t *testing.T) {
 	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
 		t.Fatalf("Failed to decode response: %v", err)
 	}
-	typeOf := make(map[string]string)
 	var listed []string
 	for _, item := range response.Items {
-		typeOf[item["kind"]] = item["type"]
 		listed = append(listed, item["kind"])
 		if item["name"] == "" || item["description"] == "" {
 			t.Errorf("item %v has no name or no description", item)
@@ -502,9 +501,13 @@ func TestHandleGetItems(t *testing.T) {
 			t.Errorf("item %v has an unknown type", item)
 		}
 	}
-	for _, kind := range []string{"bomb", "swap"} {
-		if typeOf[kind] != "arrow" {
-			t.Errorf("%s has type %q, want an arrow item", kind, typeOf[kind])
+	// Each kind with its type, as clients know them
+	for kind, wantType := range map[string]string{"bomb": "arrow", "shield": "player", "swap": "arrow"} {
+		at := slices.Index(listed, kind)
+		if at < 0 {
+			t.Errorf("the list has no %s", kind)
+		} else if got := response.Items[at]["type"]; got != wantType {
+			t.Errorf("the %s has type %q, want %q", kind, got, wantType)
 		}
 	}
 	room, _ := newManualClockRoom(t, nil, WithItemDrops())

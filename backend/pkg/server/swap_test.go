@@ -411,3 +411,44 @@ func TestSwapArrow_LongMove_PlayerOnItStillDecides(t *testing.T) {
 		})
 	}
 }
+
+// A swap is no death: it neither pops a shield nor is stopped by one, also by one that popped
+// earlier in the same tick. Each player keeps its own.
+func TestSwapArrow_Shield_SwapsAndKeepsIt(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		holder   string
+		stomped  bool // a third player lands on the target in the tick of the hit
+		wantPops int
+	}{
+		"target has one":                       {holder: "victim"},
+		"shooter has one":                      {holder: "killer"},
+		"target's saves it from a stomp first": {holder: "victim", stomped: true, wantPops: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			room, clock := newManualClockRoom(t, nil)
+			third := stompPlayer{id: "third", x: 600, y: 100}
+			if tt.stomped {
+				third = stompPlayer{id: "third", x: openX, y: openY - 41, dy: fastestFall}
+			}
+			startStomp(t, room, stompPlayer{id: "killer", x: 300, y: 100}, stompPlayer{id: "victim", x: openX, y: openY}, third)
+			giveShield(t, room, tt.holder)
+			placeSwapArrow(t, room, "swap", "killer", openX, openY)
+
+			update := tickUpdate(t, room, clock)
+
+			if swaps, pops := swapsIn(update), popsIn(update); len(swaps) != 1 || len(pops) != tt.wantPops {
+				t.Errorf("%d swaps and %d pops, want 1 and %d", len(swaps), len(pops), tt.wantPops)
+			}
+			if deaths := deathsInUpdate(update); len(deaths) != 0 {
+				t.Errorf("deaths = %v, want none", deaths)
+			}
+			assertAt(t, room, "killer", [2]float64{openX, openY})
+			assertAt(t, room, "victim", [2]float64{300, 100})
+			for _, id := range []string{"killer", "victim"} {
+				assertShield(t, room, id, id == tt.holder && !tt.stomped)
+			}
+		})
+	}
+}

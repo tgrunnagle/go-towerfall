@@ -4,27 +4,32 @@
 
 import { Constants } from './Constants.js';
 
-// An animation of a ring that grows from (x, y) and fades, for a caught arrow
-export function createCatchFlash(x, y) {
-    return createRing(x, y, {
-        fromRadius: Constants.CATCH_FLASH_MIN_RADIUS_PX,
-        toRadius: Constants.CATCH_FLASH_MAX_RADIUS_PX,
-        timeSec: Constants.CATCH_FLASH_TIME_SEC,
-        color: Constants.CATCH_FLASH_COLOR,
-    });
-}
+// The flash of a caught arrow
+export const createCatchFlash = (x, y) => createFadingRing(x, y, {
+    timeSec: Constants.CATCH_FLASH_TIME_SEC,
+    fromRadius: Constants.CATCH_FLASH_MIN_RADIUS_PX,
+    toRadius: Constants.CATCH_FLASH_MAX_RADIUS_PX,
+    color: Constants.CATCH_FLASH_COLOR,
+});
 
-// An animation of a ring that closes in on (x, y) and fades, for a player that a swap put there
-export function createSwapRing(x, y) {
-    return createRing(x, y, {
-        fromRadius: Constants.SWAP_RING_MAX_RADIUS_PX,
-        toRadius: Constants.SWAP_RING_MIN_RADIUS_PX,
-        timeSec: Constants.SWAP_RING_TIME_SEC,
-        color: Constants.SWAP_COLOR,
-    });
-}
+// The pop of a shield: its bubble, as it bursts
+export const createShieldPop = (x, y) => createFadingRing(x, y, {
+    timeSec: Constants.SHIELD_POP_TIME_SEC,
+    fromRadius: Constants.SHIELD_POP_MIN_RADIUS_PX,
+    toRadius: Constants.SHIELD_POP_MAX_RADIUS_PX,
+    color: Constants.SHIELD_BUBBLE_COLOR,
+});
 
-function createRing(x, y, { fromRadius, toRadius, timeSec, color }) {
+// A ring that closes in on a player that a swap put at (x, y)
+export const createSwapRing = (x, y) => createFadingRing(x, y, {
+    timeSec: Constants.SWAP_RING_TIME_SEC,
+    fromRadius: Constants.SWAP_RING_MAX_RADIUS_PX,
+    toRadius: Constants.SWAP_RING_MIN_RADIUS_PX,
+    color: Constants.SWAP_COLOR,
+});
+
+// An animation of a ring around (x, y) that grows or closes in, and fades
+function createFadingRing(x, y, { timeSec, fromRadius, toRadius, color }) {
     const startMs = performance.now();
 
     return (canvasCtx, timestamp) => {

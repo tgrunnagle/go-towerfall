@@ -3,7 +3,7 @@ import { BulletGameObject } from './game_objects/BulletGameObject.js';
 import { BlockGameObject } from './game_objects/BlockGameObject.js';
 import { ArrowGameObject } from './game_objects/ArrowGameObject.js';
 import { ItemGameObject } from './game_objects/ItemGameObject.js';
-import { AnimationsManager, createCatchFlash, createExplosionRing, createSwapRing } from './AnimationsManager.js';
+import { AnimationsManager, createCatchFlash, createExplosionRing, createShieldPop, createSwapRing } from './AnimationsManager.js';
 import { BlockLayer } from './BlockLayer.js';
 import { isDevMode } from './DevMode.js';
 import { Constants } from './Constants.js';
@@ -225,6 +225,10 @@ export class GameStateManager {
                         break;
                     case "explosion":
                         this.animationManager.registerAnimation(createExplosionRing(event.data.x, event.data.y, event.data.radius));
+                        break;
+                    case "shield_popped":
+                        this.animationManager.registerAnimation(createShieldPop(event.data.x, event.data.y));
+                        this.sounds.play('shieldPop', this.isCurrentPlayer(event.data.objectID));
                         break;
                     case "swap":
                         this.animationManager.registerAnimation(createSwapRing(event.data.x1, event.data.y1));

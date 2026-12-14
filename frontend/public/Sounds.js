@@ -30,6 +30,11 @@ export const SOUNDS = {
         { wave: 'square', from: 660, to: 660, sec: 0.07, gain: 0.2 },
         { wave: 'square', from: 990, to: 990, sec: 0.14, gain: 0.2, at: 0.05 },
     ],
+    // A bubble that bursts: a quick rising chirp and a hiss
+    shieldPop: [
+        { wave: 'sine', from: 400, to: 1500, sec: 0.12, gain: 0.7 },
+        { noise: 'bandpass', from: 2600, to: 900, sec: 0.22, gain: 0.6, at: 0.06 },
+    ],
     // A long, deep crash
     kill: [
         { wave: 'square', from: 240, to: 40, sec: 0.8, gain: 0.5 },

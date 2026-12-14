@@ -149,6 +149,7 @@ task release:verify VERSION=X.Y.Z
 - Click, hold, and release left mouse button to shoot arrows
 - Right click catches an arrow, or cancels a shot while drawing
 - Take a bomb when one drops into the arena: your next arrow explodes where it lands or hits, so stay clear of it
+- Take a shield when one drops: it saves you from one death, whatever the cause, and then pops
 - Take a swap arrow when one drops: your next arrow trades your place with the player it hits, and kills nobody
 - Press M, or use the button below the game, to mute or unmute the sound
 - Create a new game room or join an existing one from the landing page

@@ -39,7 +39,8 @@ export const FRAMES = {
     reticle: { sheet: 'items', x: 28, y: 16, w: 15, h: 15 },
     bomb: { sheet: 'items', x: 44, y: 15, w: 12, h: 16 },
     bombIcon: { sheet: 'items', x: 58, y: 16, w: 5, h: 7 },
-    swap: { sheet: 'items', x: 0, y: 32, w: 12, h: 13 },
+    shield: { sheet: 'items', x: 0, y: 32, w: 12, h: 14 },
+    swap: { sheet: 'items', x: 14, y: 32, w: 12, h: 13 },
     swapIcon: { sheet: 'items', x: 58, y: 24, w: 5, h: 7 },
 
     stone: { sheet: 'tiles', x: 0, y: 0, w: 10, h: 10 },
