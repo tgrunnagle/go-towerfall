@@ -7,8 +7,10 @@ import (
 	"go-ws-server/pkg/server/types"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestHandleCreateGame_TrainingModeValidation(t *testing.T) {
@@ -222,6 +224,112 @@ func TestHandleCreateGame_TrainingModeValidation(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestHandleCreateGame_RoundsToWin(t *testing.T) {
+	t.Parallel()
+	server := NewServer()
+
+	longestName := strings.Repeat("é", MaxPlayerNameLength)
+	tests := []struct {
+		name        string
+		playerName  string
+		roundsToWin int
+		training    bool
+		wantError   string
+	}{
+		{name: "absent", playerName: "player"},
+		{name: "fewest", playerName: "player", roundsToWin: 1},
+		{name: "most", playerName: "player", roundsToWin: 10},
+		{name: "negative", playerName: "player", roundsToWin: -1, wantError: "roundsToWin must be between 0 and 10"},
+		{name: "too many", playerName: "player", roundsToWin: 11, wantError: "roundsToWin must be between 0 and 10"},
+		{name: "in training mode", playerName: "player", roundsToWin: 3, training: true, wantError: "roundsToWin cannot be combined with trainingMode"},
+		{name: "longest player name", playerName: longestName},
+		{name: "player name too long", playerName: longestName + "x", wantError: "PlayerName must have at most 64 characters"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			rr := doJSON(t, server.HandleCreateGame, http.MethodPost, "/api/createGame", CreateGameHTTPRequest{
+				PlayerName: tt.playerName, RoomName: "room", MapType: "default", TrainingMode: tt.training, RoundsToWin: tt.roundsToWin,
+			}, nil)
+			var resp CreateGameHTTPResponse
+			if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+				t.Fatal(err)
+			}
+			if tt.wantError != "" {
+				if rr.Code != http.StatusBadRequest || resp.Error != tt.wantError {
+					t.Errorf("status %d, error %q, want 400 and %q", rr.Code, resp.Error, tt.wantError)
+				}
+				return
+			}
+			if rr.Code != http.StatusOK {
+				t.Fatalf("status %d, want 200; body %s", rr.Code, rr.Body.String())
+			}
+			room := mustRoom(t, server, resp.RoomID)
+			if got := room.IsMatchRoom(); got != (tt.roundsToWin > 0) {
+				t.Errorf("match room = %v with roundsToWin %d", got, tt.roundsToWin)
+			}
+			if room.IsMatchRoom() && room.match.roundsToWin != tt.roundsToWin {
+				t.Errorf("match to %d rounds, want %d", room.match.roundsToWin, tt.roundsToWin)
+			}
+		})
+	}
+
+	t.Run("a join with a player name too long", func(t *testing.T) {
+		t.Parallel()
+		room, _ := addRoomWithoutTicks(t, server)
+		for name, wantStatus := range map[string]int{longestName: http.StatusOK, longestName + "x": http.StatusBadRequest} {
+			rr := doJSON(t, server.HandleJoinGame, http.MethodPost, "/api/joinGame", JoinGameHTTPRequest{
+				PlayerName: name, RoomCode: room.RoomCode, RoomPassword: room.Password,
+			}, nil)
+			if rr.Code != wantStatus {
+				t.Errorf("a name of %d characters: status %d, want %d", len([]rune(name)), rr.Code, wantStatus)
+			}
+		}
+	})
+
+	t.Run("free play", func(t *testing.T) {
+		t.Parallel()
+		room, clock := newManualClockRoom(t, nil)
+		m := &matchTest{t: t, room: room, clock: clock}
+		m.kill("killer", "victim")
+		m.tick(constants.PlayerRespawnTimeSec*time.Second - time.Millisecond)
+		m.assertDead("victim", true)
+		m.tick(time.Millisecond)
+		m.assertDead("victim", false)
+		for _, update := range []*types.GameUpdate{eventUpdate(room, roomTick(room)), fullUpdate(room)} {
+			if message, err := json.Marshal(update); err != nil || strings.Contains(string(message), `"match"`) {
+				t.Errorf("update %s (%v), want one without a match", message, err)
+			}
+		}
+	})
+}
+
+func TestHandleResetGame_MatchRoom_Conflict(t *testing.T) {
+	t.Parallel()
+	server := NewServer()
+	room, _ := newManualClockRoom(t, nil, WithRounds(2))
+	server.roomManager.AddGameRoom(room) // no tick loop: the test sends every event
+	applyEvent(room, roomTick(room))
+	m := &matchTest{t: t, room: room}
+	m.shoot("killer", "victim")
+	applyEvent(room, roomTick(room))
+	m.assertPhase(types.MatchPhaseRoundOver, 1)
+	before := room.GetAllGameObjectStates()
+
+	rr := doJSON(t, server.HandleResetGame, http.MethodPost, "/api/rooms/"+room.ID+"/reset", ResetGameHTTPRequest{},
+		map[string]string{"X-Player-Token": "victim-token"})
+
+	if rr.Code != http.StatusConflict {
+		t.Errorf("status %d, want 409; body %s", rr.Code, rr.Body.String())
+	}
+	m.assertPhase(types.MatchPhaseRoundOver, 1)
+	m.assertWins(map[string]int{"killer": 1})
+	assertStats(t, room, "killer", PlayerStats{Kills: 1})
+	if after := room.GetAllGameObjectStates(); !reflect.DeepEqual(after, before) {
+		t.Errorf("the reset request changed the states from %v to %v", before, after)
 	}
 }
 
@@ -1974,6 +2082,31 @@ func TestHandleAddBot(t *testing.T) {
 			wantStatusCode: http.StatusBadRequest,
 			wantSuccess:    false,
 			wantError:      "Invalid botType",
+		},
+		{
+			name:          "Longest player name",
+			url:           "/api/rooms/" + roomID + "/bots",
+			token:         playerToken,
+			tokenLocation: "header",
+			request: AddBotRequest{
+				BotType:    "rule_based",
+				PlayerName: strings.Repeat("é", MaxPlayerNameLength),
+			},
+			wantStatusCode: http.StatusOK,
+			wantSuccess:    true,
+		},
+		{
+			name:          "Player name too long",
+			url:           "/api/rooms/" + roomID + "/bots",
+			token:         playerToken,
+			tokenLocation: "header",
+			request: AddBotRequest{
+				BotType:    "rule_based",
+				PlayerName: strings.Repeat("é", MaxPlayerNameLength+1),
+			},
+			wantStatusCode: http.StatusBadRequest,
+			wantSuccess:    false,
+			wantError:      "PlayerName must have at most 64 characters",
 		},
 		{
 			name:           "Invalid URL format",

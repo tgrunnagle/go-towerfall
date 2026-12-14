@@ -115,13 +115,20 @@ export class Constants {
     static TRAINING_TEXT_PADDING = 10;
     static TRAINING_TEXT_LINE_HEIGHT = 22;
 
-    // Space between the overlays at the top right and the edges of the canvas
+    // Space between the overlays at the top and the edges of the canvas
     static OVERLAY_MARGIN_PX = 10;
+    static OVERLAY_NAME_LENGTH = 16; // characters of a player's name shown in the kill feed and the score
+
+    // Score of a match (see MatchScore.js)
+    static MATCH_SCORE_FONT = 'bold 16px Arial';
+    static MATCH_SCORE_BG_COLOR = 'rgba(0, 0, 0, 0.7)';
+    static MATCH_STATUS_COLOR = '#FFFFFF';
+    static MATCH_SCORE_PADDING_PX = 6;
+    static MATCH_SCORE_LINE_HEIGHT_PX = 22;
 
     // Kill feed (see KillFeed.js)
     static KILL_FEED_MAX_LINES = 4;
     static KILL_FEED_TIME_MS = 4000;
-    static KILL_FEED_NAME_LENGTH = 16;
     static KILL_FEED_FONT = 'bold 14px Arial';
     static KILL_FEED_TEXT_COLOR = '#FFFFFF';
     static KILL_FEED_BG_COLOR = 'rgba(0, 0, 0, 0.7)';

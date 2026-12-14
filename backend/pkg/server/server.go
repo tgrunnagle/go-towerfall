@@ -34,6 +34,8 @@ var upgrader = websocket.Upgrader{
 // GameUpdateQueueItem represents a request to update a game room
 type GameUpdateQueueItem struct {
 	RoomID string
+	// Update is sent as it is, unless it is a full update without a Seq: that one asks
+	// for the states at the time it is sent
 	Update *types.GameUpdate
 }
 
@@ -276,9 +278,9 @@ func (s *Server) sendGameUpdate(update GameUpdateQueueItem) error {
 		return nil
 	}
 
-	// Read the states now if this is a full update; a partial one carries its own
+	// Read the states now if this only asks for a full update; others carry their own
 	updateMessage := update.Update
-	if update.Update.FullUpdate {
+	if update.Update.FullUpdate && update.Update.Seq == 0 {
 		updateMessage = fullUpdate(room)
 	}
 

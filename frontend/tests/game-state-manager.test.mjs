@@ -87,6 +87,16 @@ for (const type of ['object_created', 'object_destroyed', 'player_died']) {
     });
 }
 
+test('a full update animates an arrow it reports as destroyed, and then removes it', () => {
+    const manager = managerWith(player('p1'), arrow('a1'), arrow('a2'));
+    manager.handleGameStateUpdate({
+        seq: 2, fullUpdate: true, objectStates: { p1: player('p1') },
+        events: [{ type: 'object_destroyed', data: { objectID: 'a1', x: 50, y: 50 } }],
+    });
+    assert.equal(manager.animationManager.animations.size, 1);
+    assert.deepEqual(heldIds(manager), ['p1']);
+});
+
 // Updates in the order they arrive. States tell them apart by x
 const apply = (manager, ...updates) => updates.forEach(([seq, objectStates, rest]) =>
     manager.handleGameStateUpdate({ seq, objectStates, events: [], ...rest }));
