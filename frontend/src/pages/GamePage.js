@@ -46,7 +46,7 @@ const GamePage = () => {
   }
   
   return (
-    <div className="game-container container">
+    <div className="game-container">
       <div className="game-info">
         <div>
           <h2>Game Room: {roomName ? roomName : 'Loading...'}</h2>
@@ -78,7 +78,8 @@ const GamePage = () => {
       
       <div className="controls">
         {!queryIsSpectator && (
-          <div className="instructions">
+          <details className="instructions">
+            <summary>Controls</summary>
             <p><strong>A</strong> and <strong>D</strong> to move, <strong>W</strong> to jump, <strong>S</strong> to fall fast</p>
             <p><strong>Space</strong> to dash towards the held keys, or along your aim with none held</p>
             <p><strong>W</strong> in the air beside a wall to kick off it, also after your last jump or dash, but not twice in a row on the same side</p>
@@ -88,7 +89,7 @@ const GamePage = () => {
             <p>Don't forget to pick up grounded arrows if you run out</p>
             <p>Take a bomb, and your next arrow explodes where it lands or hits: stay clear of it</p>
             <p>Press <strong>M</strong> to mute or unmute the sound</p>
-          </div>
+          </details>
         )}
         {queryIsSpectator && (
           <div className="spectator-instructions">

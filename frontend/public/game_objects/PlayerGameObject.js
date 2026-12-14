@@ -204,7 +204,7 @@ export class PlayerGameObject extends GameObjectWithPosition {
 
         // Draw player name
         canvasCtx.fillStyle = '#000';
-        canvasCtx.font = '12px Arial';
+        canvasCtx.font = '16px VT323, Arial';
         canvasCtx.textAlign = 'center';
         // The spectator list and training overlay leave this at 'top', which
         // would put the name on the player's head

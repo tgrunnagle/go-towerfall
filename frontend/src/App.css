@@ -2,27 +2,36 @@
   text-align: center;
 }
 
-.App-header {
-  background-color: #282c34;
-  min-height: 10vh;
+.game-container {
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  font-size: calc(10px + 2vmin);
-  color: white;
-  margin-bottom: 2rem;
+  min-height: 100vh;
+  padding: 0.5rem 1rem;
+  background: url('./assets/wall.png');
+  background-size: calc(128 * var(--art-px)) calc(96 * var(--art-px));
+  image-rendering: pixelated;
+  color: var(--parchment);
 }
 
-/* Both classes, to override the width and padding of .container */
-.game-container.container {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  margin: 0 auto;
-  max-width: none;
-  padding: 0.5rem 1rem;
+/* Banners and torches hang in the margins beside the canvas, in windows wide enough to
+   have them there */
+@media (min-width: 1200px) {
+  .game-container {
+    background:
+      url('./assets/banner.png') no-repeat left 1.5rem top 5rem,
+      url('./assets/banner.png') no-repeat right 1.5rem top 5rem,
+      url('./assets/torch.png') no-repeat left 1.5rem top 22rem,
+      url('./assets/torch.png') no-repeat right 1.5rem top 22rem,
+      url('./assets/wall.png');
+    background-size:
+      calc(32 * var(--art-px)) calc(72 * var(--art-px)),
+      calc(32 * var(--art-px)) calc(72 * var(--art-px)),
+      calc(32 * var(--art-px)) calc(48 * var(--art-px)),
+      calc(32 * var(--art-px)) calc(48 * var(--art-px)),
+      calc(128 * var(--art-px)) calc(96 * var(--art-px));
+  }
 }
 
 /* One compact row, to leave the window's height to the canvas */
@@ -33,11 +42,32 @@
   justify-content: center;
   column-gap: 1.5rem;
   margin-bottom: 0.5rem;
+  text-shadow: 2px 2px 0 #120f20;
 }
 
 .game-info h2,
 .game-info p {
   margin: 0;
+}
+
+.game-info h2 {
+  font-size: 1.6rem;
+}
+
+/* The text font has no bold, and browsers would smear one */
+.game-info h2,
+.game-container strong {
+  font-weight: normal;
+}
+
+.game-info h2,
+.game-info strong {
+  color: var(--gold);
+}
+
+.game-info strong {
+  font-family: var(--code-font);
+  font-size: 1.1rem;
 }
 
 .game-wrapper {
@@ -53,59 +83,92 @@
   margin: 0 auto;
   width: min(100%, max(800px, calc((100vh - 7rem) * var(--canvas-aspect))));
   aspect-ratio: var(--canvas-aspect);
-  border: 2px solid #333;
+  border: 2px solid #120f20;
   background-color: #fff;
-  box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
+  box-shadow: 0 0 0 var(--art-px) #85809a, 0 0 0 calc(2 * var(--art-px)) #120f20;
+}
+
+.game-controls {
+  display: flex;
+  justify-content: center;
+  gap: 1rem;
+  margin-top: 0.9rem;
+}
+
+.mute-button {
+  border-image-source: url('./assets/button-stone.png');
+  color: #17132a;
+}
+
+.mute-button:active {
+  border-image-source: url('./assets/button-stone-pressed.png');
+}
+
+.exit-button {
+  border-image-source: url('./assets/button-red.png');
+  color: #fff6e0;
+}
+
+.exit-button:active {
+  border-image-source: url('./assets/button-red-pressed.png');
 }
 
 .controls {
   margin-top: 1rem;
-  display: flex;
-  gap: 1rem;
 }
 
-.landing-container {
+.instructions,
+.spectator-instructions,
+.connection-status,
+.error-message {
+  padding: 0 0.5rem;
+  border: calc(5 * var(--art-px)) solid transparent;
+  border-image: url('./assets/plaque.png') 5 fill;
+  image-rendering: pixelated;
+}
+
+.connection-status,
+.error-message {
+  width: fit-content;
+  margin: 0 auto 0.5rem;
+}
+
+.error-message {
+  color: #ff9d8c;
+}
+
+.instructions p,
+.spectator-instructions p {
+  margin: 0.5rem 0;
+}
+
+.instructions p strong,
+.spectator-instructions p strong {
+  color: var(--gold);
+}
+
+.instructions summary {
   display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  min-height: 80vh;
+  gap: 0.6rem;
+  font-family: var(--title-font);
+  font-weight: bold;
+  cursor: pointer;
 }
 
-.options {
-  display: flex;
-  gap: 2rem;
-  margin-top: 2rem;
+.instructions summary::-webkit-details-marker {
+  display: none;
 }
 
-.option-card {
-  background-color: white;
-  border-radius: 8px;
-  padding: 2rem;
-  box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
-  width: 300px;
-  transition: transform 0.3s;
+.instructions summary::before {
+  content: '';
+  width: calc(4 * var(--art-px));
+  height: calc(7 * var(--art-px));
+  background: url('./assets/arrow-right.png') no-repeat;
+  background-size: 100% 100%;
 }
 
-.option-card:hover {
-  transform: translateY(-5px);
-}
-
-.form {
-  display: flex;
-  flex-direction: column;
-  width: 100%;
-}
-
-.mute-button {
-  margin: 1rem 1rem 0 0;
-}
-
-.exit-button {
-  background-color: #f44336;
-  margin-top: 1rem;
-}
-
-.exit-button:hover {
-  background-color: #d32f2f;
+.instructions[open] summary::before {
+  transform: rotate(90deg);
 }
