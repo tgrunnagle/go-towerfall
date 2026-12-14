@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 
 from bot.bots import RuleBasedBot, RuleBasedBotConfig
+from bot.bots.dodging import Dodge, _path
 from bot.models import GameState
 from tests.unit.arrow_flight import FlyingArrow, KeyedPlayer
 from tests.unit.bot_states import START_SEC, bot_state
@@ -53,11 +54,14 @@ def keys(bot: RuleBasedBot, state: GameState, now_sec: float = START_SEC) -> lis
 
 
 def flies_into_bot(
-    arrow: dict[str, Any], ticks_per_decision: int, dodges: bool
+    arrow: dict[str, Any],
+    ticks_per_decision: int,
+    dodges: bool,
+    start: dict[str, Any] | None = None,
 ) -> tuple[bool, KeyedPlayer]:
     """Whether the arrow hits a bot that decides every few ticks for 0.5 s."""
     bot = RuleBasedBot("bot", RuleBasedBotConfig(dodges=dodges))
-    player = KeyedPlayer(BOT_X, BOT_Y)
+    player = KeyedPlayer(BOT_X, BOT_Y, **(start or {}))
     flight = FlyingArrow(arrow["x"], arrow["y"], arrow["dx"], arrow["dy"])
     for tick in range(25):
         if tick % ticks_per_decision == 0:
@@ -80,6 +84,42 @@ def flies_into_bot(
         if flight.touches_after_tick(player):
             return True, player
     return False, player
+
+
+def assert_path_follows_server(
+    start: dict[str, Any], held: str | None, dodge: Dodge | None
+) -> None:
+    """The simulated path of a move is the one the server's rules give."""
+    player = KeyedPlayer(BOT_X, BOT_Y, **start)
+    if held is not None:
+        player.send(held, True)
+    # A dash is tried without its cooldown, which is not the path's business.
+    own = scene(
+        bot={
+            "x": player.x,
+            "y": player.y,
+            "dx": player.dx,
+            "dy": player.dy,
+            "jump_count": player.air_moves,
+            "dashing": player.dash_end_sec is not None,
+            "dash_cooldown_until": player.cooldown_until_sec * 1000.0,
+        }
+    )
+    player.cooldown_until_sec = 0.0
+    boxes = [block.bounds for block in own.blocks.values()]
+    walk_dx = 300.0 if held else 0.0
+    path = _path(own, own.players["bot"], 0.0, walk_dx, boxes, dodge)
+
+    if dodge is Dodge.JUMP:
+        player.send("w", True)
+    elif dodge is not None:
+        player.send("a", False)
+        player.send("d", False)
+        player.send("a" if dodge is Dodge.DASH_LEFT else "d", True)
+        player.send("space", True)
+    for x, y in path:
+        player.tick()
+        assert (x, y) == pytest.approx((player.x, player.y), abs=1.0)
 
 
 class TestDodging:
@@ -112,8 +152,132 @@ class TestDodging:
         assert not hit
         assert player.dash_presses in ([], [{"a"}], [{"d"}])
 
+    @pytest.mark.parametrize("ticks_per_decision", [1, 4], ids=["live", "training"])
+    @pytest.mark.parametrize(
+        ("start", "arrow"),
+        [
+            pytest.param(
+                {"height": 60.0, "dy": 50.0, "air_moves": 1},
+                arrow_at(0.0, -200.0, 0.0, 600.0),
+                id="a dash that commits it",
+            ),
+            pytest.param(
+                {"dx": 600.0, "dash_left_sec": 0.05},
+                arrow_at(-200.0, -5.0, 800.0, 0.0),
+                id="a dash in progress",
+            ),
+        ],
+    )
+    def test_dodges_on_the_move(
+        self, start: dict[str, Any], arrow: dict[str, Any], ticks_per_decision: int
+    ) -> None:
+        assert flies_into_bot(arrow, ticks_per_decision, False, start)[0]
+        assert not flies_into_bot(arrow, ticks_per_decision, True, start)[0]
+
+    @pytest.mark.parametrize("dodge", [None, *Dodge])
+    @pytest.mark.parametrize("held", [None, "d"])
+    @pytest.mark.parametrize(
+        "start",
+        [
+            pytest.param({}, id="on the floor"),
+            pytest.param({"height": 60.0, "dy": -100.0, "air_moves": 1}, id="rising"),
+            pytest.param({"height": 20.0, "dy": 200.0, "air_moves": 1}, id="landing"),
+            pytest.param({"dx": 600.0, "dash_left_sec": 0.05}, id="dashing"),
+            pytest.param(
+                {"height": 60.0, "dx": 600.0, "dash_left_sec": 0.05, "air_moves": 1},
+                id="dashing in the air",
+            ),
+        ],
+    )
+    def test_simulated_moves_follow_the_server(
+        self, start: dict[str, Any], held: str | None, dodge: Dodge | None
+    ) -> None:
+        """Every move from every start leads where the server's rules take it."""
+        assert_path_follows_server(start, held, dodge)
+
+    @pytest.mark.parametrize("held", [None, "d"])
+    def test_simulated_landing_gives_the_steering_back(self, held: str | None) -> None:
+        """A committed player keeps its speed until it lands, then walks by its keys."""
+        committed = {"height": 20.0, "dx": -300.0, "dy": 200.0, "air_moves": 2}
+        assert_path_follows_server(committed, held, None)
+
+    @pytest.mark.parametrize(("side", "key"), [(-1.0, "d"), (1.0, "a")])
+    def test_takes_the_move_that_leads_furthest_away(
+        self, side: float, key: str
+    ) -> None:
+        """Every move clears this arrow: a jump by 38 px, the dashes by 64 and 107."""
+        arrow = arrow_at(side * 100.0, -120.0, -side * 400.0, 400.0)
+        sent = keys(RuleBasedBot("bot"), scene(arrow))
+        assert sent[-2:] == [(key, True), ("space", True)]
+
+    @pytest.mark.parametrize(("gap", "is_open"), [(89.0, False), (91.0, True)])
+    @pytest.mark.parametrize(("side", "key"), [(-1.0, "d"), (1.0, "a")])
+    def test_dash_needs_90_px_of_room(
+        self, side: float, key: str, gap: float, is_open: bool
+    ) -> None:
+        """The dash towards the wall is the best move, if it is open."""
+        arrow = arrow_at(side * 100.0, -120.0, -side * 400.0, 400.0)
+        left = BOT_X + 20.0 + gap if key == "d" else BOT_X - 20.0 - gap - 40.0
+        sent = keys(RuleBasedBot("bot"), scene(arrow, blocks=((left, BOT_Y - 20.0),)))
+        assert ((key, True) in sent) is is_open
+
+    @pytest.mark.parametrize(
+        ("arrows", "expected"),
+        [
+            pytest.param(
+                (arrow_at(-150.0, -70.0, 800.0, 0.0), LEVEL),
+                ("w", True),
+                id="after a harmless one",
+            ),
+            pytest.param(
+                (
+                    arrow_at(-45.0, -5.0, 800.0, 0.0),
+                    arrow_at(0.0, -180.0, 0.0, 600.0),
+                ),
+                ("space", True),
+                id="after one no move helps against",
+            ),
+        ],
+    )
+    def test_dodges_a_later_arrow(
+        self, arrows: tuple[dict[str, Any], ...], expected: tuple[str, bool]
+    ) -> None:
+        assert expected in keys(RuleBasedBot("bot"), scene(*arrows))
+
+    @pytest.mark.parametrize(
+        ("arrow", "expected"),
+        [
+            pytest.param(
+                arrow_at(-150.0, -33.0, 800.0, 0.0), [("w", True)], id="27 px"
+            ),
+            pytest.param(arrow_at(35.0, -180.0, 0.0, 600.0), [], id="35 px"),
+        ],
+    )
+    def test_dodges_what_comes_within_30_px(
+        self, arrow: dict[str, Any], expected: list[Any]
+    ) -> None:
+        assert keys(RuleBasedBot("bot"), scene(arrow)) == expected
+
+    @pytest.mark.parametrize(
+        ("after_sec", "arrow", "walks"),
+        [
+            pytest.param(0.1, LEVEL, False, id="during the dodge"),
+            pytest.param(0.6, LEVEL, True, id="after it"),
+            pytest.param(0.1, LEVEL | {"ag": True}, True, id="arrow landed"),
+            pytest.param(0.1, LEVEL | {"d": True}, True, id="arrow destroyed"),
+        ],
+    )
+    def test_walks_again_after_a_dodge(
+        self, after_sec: float, arrow: dict[str, Any], walks: bool
+    ) -> None:
+        bot = RuleBasedBot("bot")
+        far = {"x": BOT_X + 350.0}
+        assert keys(bot, scene(LEVEL, enemy=far)) == [("w", True)]
+        sent = keys(bot, scene(arrow, enemy=far), START_SEC + after_sec)
+        assert (("d", True) in sent) is walks
+
     def test_jumps_over_a_level_arrow_and_dashes_from_a_steep_one(self) -> None:
-        """A dash cannot outrun a level arrow."""
+        """A dash cannot outrun a level arrow this fast."""
         assert keys(RuleBasedBot("bot"), scene(LEVEL)) == [("w", True)]
         steep = arrow_at(-40.0, -180.0, 150.0, 600.0)
         assert ("space", True) in keys(RuleBasedBot("bot"), scene(steep))
@@ -152,7 +316,7 @@ class TestDodging:
 
     @pytest.mark.parametrize(("wall_x", "key"), [(80.0, "a"), (-120.0, "d")])
     def test_dashes_away_from_a_near_block(self, wall_x: float, key: str) -> None:
-        """Less than 90 px of room on one side closes the dash there."""
+        """A wall on one side leaves the other."""
         steep = arrow_at(0.0, -180.0, 0.0, 600.0)
         state = scene(steep, blocks=((BOT_X + wall_x, BOT_Y - 20.0),))
         assert (key, True) in keys(RuleBasedBot("bot"), state)

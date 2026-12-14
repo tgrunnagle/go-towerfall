@@ -1,4 +1,5 @@
-"""The server's arrow flight, written out separately from the code under test."""
+"""The server's arrow flight and player movement, written out separately from the
+code under test."""
 
 import math
 
@@ -13,6 +14,12 @@ PLAYER_RADIUS = 20.0
 FULL_CHARGE_SEC = 0.8
 MIN_LAUNCH_SPEED = 300.0
 MAX_LAUNCH_SPEED = 800.0
+WALK_SPEED = 300.0
+JUMP_SPEED = 530.0
+DASH_SPEED = 600.0
+DASH_SEC = 0.15
+DASH_COOLDOWN_SEC = 0.5
+ARROW_LENGTH = 20.0
 
 
 class _Body:
@@ -57,25 +64,33 @@ def closest_pass(
     return nearest
 
 
-WALK_SPEED = 300.0
-JUMP_SPEED = 530.0
-DASH_SPEED = 600.0
-DASH_SEC = 0.15
-DASH_COOLDOWN_SEC = 0.5
-ARROW_LENGTH = 20.0
-
-
 class KeyedPlayer(_Body):
-    """A player on a floor without walls, moved by the key events it is sent."""
+    """A player over a floor without walls, moved by the key events it is sent.
 
-    def __init__(self, x: float, floor_y: float) -> None:
-        super().__init__(x, floor_y, 0.0, 0.0, PLAYER_GRAVITY, PLAYER_CAP)
+    It starts at rest on the floor unless told otherwise: `height` px above it, or
+    `dash_left_sec` before the end of a dash.
+    """
+
+    def __init__(
+        self,
+        x: float,
+        floor_y: float,
+        *,
+        height: float = 0.0,
+        dx: float = 0.0,
+        dy: float = 0.0,
+        air_moves: int = 0,
+        dash_left_sec: float | None = None,
+    ) -> None:
+        super().__init__(x, floor_y - height, dx, dy, PLAYER_GRAVITY, PLAYER_CAP)
         self.floor_y = floor_y
         self.now_sec = 0.0
         self.held: set[str] = set()
-        self.air_moves = 0
-        self.dash_end_sec: float | None = None
+        self.air_moves = air_moves
+        self.dash_end_sec = dash_left_sec
         self.cooldown_until_sec = 0.0
+        if dash_left_sec is not None:
+            self.cooldown_until_sec = dash_left_sec - DASH_SEC + DASH_COOLDOWN_SEC
         self.dash_presses: list[set[str]] = []
 
     def send(self, key: str, pressed: bool) -> None:
@@ -87,7 +102,7 @@ class KeyedPlayer(_Body):
             if self.air_moves < 2 and self.now_sec >= self.cooldown_until_sec:
                 # Only level dashes: the bot must hold one move key and no other.
                 assert len(self.held) == 1
-                self.dx, self.dy = self._walk() * 2, 0.0
+                self.dx, self.dy = math.copysign(DASH_SPEED, self._walk()), 0.0
                 self.dash_end_sec = self.now_sec + DASH_SEC
                 self.cooldown_until_sec = self.now_sec + DASH_COOLDOWN_SEC
                 self.air_moves += 1
@@ -95,7 +110,10 @@ class KeyedPlayer(_Body):
         else:
             self.held.add(key)
             if key == "w" and self.air_moves < 2:
-                self.dash_end_sec = None
+                if self.dash_end_sec is not None:
+                    # The end rule: a player with an air move left can steer.
+                    self.dash_end_sec = None
+                    self.dx = self._walk()
                 self.dy = -JUMP_SPEED
                 self.air_moves += 1
         if key in "ad" and self.dash_end_sec is None and self.air_moves < 2:
