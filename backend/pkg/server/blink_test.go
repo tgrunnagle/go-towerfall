@@ -87,25 +87,28 @@ func blinkRoom(t *testing.T) (*GameRoom, func() *types.GameUpdate) {
 func TestBlinkArrow_Lands_ShooterFits(t *testing.T) {
 	t.Parallel()
 	for name, tt := range map[string]struct {
-		blocks         [][4]float64
-		x, y, dx, dy   float64
-		minX, maxX     float64
-		minY, maxY     float64
-		wantSameHeight bool
+		blocks       [][4]float64
+		x, y, dx, dy float64
+		minX, maxX   float64
+		minY, maxY   float64
+		shortOfArrow bool // no player fits near where the arrow lies
 	}{
-		"floor":            {x: 400, y: 500, dy: 500, minX: 399, maxX: 401, minY: 535, maxY: 540},
-		"floor at a slant": {x: 300, y: 450, dx: 500, dy: 500, minX: 320, maxX: 400, minY: 530, maxY: 540},
-		// The arrow comes down far ahead of the last place above the floor on its way
-		"floor at a graze":     {x: 300, y: 530, dx: 800, dy: 20, minX: 430, maxX: 470, minY: 535, maxY: 540},
-		"wall on the right":    {blocks: [][4]float64{{600, 100, 620, 400}}, x: 450, y: 250, dx: 800, minX: 560, maxX: 580, minY: 240, maxY: 280},
-		"wall on the left":     {blocks: [][4]float64{{200, 100, 220, 400}}, x: 350, y: 250, dx: -800, minX: 240, maxX: 260, minY: 240, maxY: 280},
-		"ceiling":              {blocks: [][4]float64{{200, 100, 600, 120}}, x: 400, y: 250, dy: -800, minX: 399, maxX: 401, minY: 140, maxY: 160},
-		"corner":               {blocks: [][4]float64{{600, 100, 620, 560}}, x: 500, y: 460, dx: 600, dy: 600, minX: 540, maxX: 580, minY: 500, maxY: 540},
-		"past the room's edge": {blocks: [][4]float64{{40, 100, 60, 400}}, x: 800, y: 250, dx: 800, minX: -40, maxX: 20, minY: 240, maxY: 280},
+		"floor":            {x: 400, y: 500, dy: 500, minX: 399, maxX: 401, minY: 539, maxY: 540},
+		"floor at a slant": {x: 300, y: 450, dx: 500, dy: 500, minX: 340, maxX: 420, minY: 539, maxY: 540},
+		"floor at a graze": {x: 300, y: 530, dx: 800, dy: 20, minX: 540, maxX: 600, minY: 539, maxY: 540},
+		// Shots of a player that stands on the floor, whose arrow starts no higher than it does
+		"level from the floor": {x: 100, y: 540, dx: 400, minX: 190, maxX: 250, minY: 539, maxY: 540},
+		"down from the floor":  {x: 100, y: 540, dx: 394, dy: 69, minX: 140, maxX: 190, minY: 539, maxY: 540},
+		"up from the floor":    {x: 100, y: 540, dx: 398, dy: -35, minX: 230, maxX: 290, minY: 539, maxY: 540},
+		"wall on the right":    {blocks: [][4]float64{{600, 100, 620, 400}}, x: 450, y: 250, dx: 800, minX: 579, maxX: 580, minY: 240, maxY: 280},
+		"wall on the left":     {blocks: [][4]float64{{200, 100, 220, 400}}, x: 350, y: 250, dx: -800, minX: 240, maxX: 241, minY: 240, maxY: 280},
+		"ceiling":              {blocks: [][4]float64{{200, 100, 600, 120}}, x: 400, y: 250, dy: -800, minX: 399, maxX: 401, minY: 140, maxY: 141},
+		"corner":               {blocks: [][4]float64{{600, 100, 620, 560}}, x: 500, y: 460, dx: 600, dy: 600, minX: 560, maxX: 580, minY: 520, maxY: 540},
+		"past the room's edge": {blocks: [][4]float64{{40, 100, 60, 400}}, x: 800, y: 250, dx: 800, minX: -1, maxX: 20, minY: 240, maxY: 280},
 		// Too low for a player: the first place back along the way that fits is at its mouth
 		"end of a slot": {
 			blocks: [][4]float64{{500, 265, 600, 285}, {500, 315, 600, 335}, {600, 240, 620, 360}},
-			x:      350, y: 298, dx: 800, minX: 470, maxX: 490, minY: 290, maxY: 312,
+			x:      350, y: 298, dx: 800, minX: 470, maxX: 490, minY: 290, maxY: 312, shortOfArrow: true,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -127,6 +130,11 @@ func TestBlinkArrow_Lands_ShooterFits(t *testing.T) {
 				t.Errorf("the shooter is at %v, want x in [%v, %v] and y in [%v, %v]", at, tt.minX, tt.maxX, tt.minY, tt.maxY)
 			}
 			assertClearOfBlocks(t, room, "killer")
+			x, _ := arrow.GetStateValue(constants.StateX)
+			y, _ := arrow.GetStateValue(constants.StateY)
+			if distance := math.Hypot(at[0]-x.(float64), at[1]-y.(float64)); !tt.shortOfArrow && distance > constants.BlinkArrowMaxPushPx+1e-3 {
+				t.Errorf("the shooter is %v px from the arrow, want it beside the arrow", distance)
+			}
 			b := blinks[0]
 			if b["x2"] != at[0] || b["y2"] != at[1] || b["x1"] == at[0] && b["y1"] == at[1] {
 				t.Errorf("blink event %v, want one from the old place to %v", b, at)

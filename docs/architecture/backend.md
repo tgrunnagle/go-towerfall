@@ -320,7 +320,7 @@ All game entities implement this interface.
 | `ResolveSwaps()` | [swap.go](../../backend/pkg/server/game_objects/swap.go) |
 | `flyBouncy()` | [bouncy.go](../../backend/pkg/server/game_objects/bouncy.go) |
 | `ResolveBlinks()` | [blink.go](../../backend/pkg/server/game_objects/blink.go) |
-| Item constants | [constants.go:128-135](../../backend/pkg/server/constants/constants.go#L128-L135) |
+| Item constants | [constants.go:128-136](../../backend/pkg/server/constants/constants.go#L128-L136) |
 
 - **Item**: an object (`item`) a player takes by touching it. Its **kind** says what it does. It does not move: `x`, `y`, `rad` (12 px, `ItemRadius`) and `kind` never change. [GameRoom](#gameroom) says when one appears. `ItemKinds()` lists every kind that can drop, with its type, a display name and a one-line description. A kind is in the list once it works.
 - **Types**: the type of a kind says when it acts, and on what.
@@ -369,7 +369,8 @@ All game entities implement this interface.
 - **Caught**: the catcher gets the item, with all three bounces, if its slot is empty (see Catching above).
 
 **Blink:** a blink arrow teleports its shooter to where it lands on a block, or to the player it hits.
-- **Landing**: the shooter goes to the nearest place on the arrow's way where a player fits among the blocks. The server tries where the arrow lies, and then places back along the way it flew, 1 px apart (`BlinkArrowStepPx`), across room wraps too. It keeps the way of the last 500 ticks. A shot that grazes a surface can so put the shooter well short of the arrow.
+- **Landing**: the shooter goes to the nearest place on the arrow's way where a player fits among the blocks. The server tries where the arrow lies, and then places back along the way it flew, 1 px apart (`BlinkArrowStepPx`), across room wraps too. It keeps the way of the last 500 ticks.
+- **Fits**: a player fits at a place if pushing it out of the blocks there by at most 20 px (`BlinkArrowMaxPushPx`, a player's radius) leaves it clear, and it goes to the pushed place. An arrow lies closer to a floor, wall or ceiling than that, so the shooter appears beside it, also after a level shot from a floor. Where no push fits, as in a gap lower than a player, it goes further back.
 - **Hit**: the player that it hit dies as from any arrow, and the shooter goes to where that player was. A [shield](#item) that saves the player does not stop the teleport.
 - **The shooter** stops there: its velocity is zero, and its dash and wall jump lock end. It keeps its air moves, the keys it holds, its shot and its catch window. A held A or D does not walk it on until pressed again. The next stomp check skips it, as after a room wrap. Other players can overlap it.
 - **No teleport**: if the shooter is dead at the end of the tick or has left the room, nobody moves.

@@ -86,9 +86,11 @@ func (a *ArrowGameObject) recordWay(toX, toY float64) {
 	}
 }
 
-// blinkPlace returns where the arrow's shooter goes: the first place where a player fits
-// among solids, of hit, the centre of the player the arrow hit, unless it is nil, then where
-// the arrow is, and then back along the way it flew. It returns nil if a player fits at none.
+// blinkPlace returns where the arrow's shooter goes. It tries hit, the centre of the player the
+// arrow hit, unless it is nil, then where the arrow is, and then back along the way it flew. A
+// player fits at a place if pushing it out of solids by at most BlinkArrowMaxPushPx clears it,
+// and the pushed place is returned: an arrow lies closer to a surface than a player's radius. It
+// returns nil if a player fits at none.
 func (a *ArrowGameObject) blinkPlace(
 	hit *geo.Point,
 	solids []*geo.Polygon,
@@ -97,10 +99,15 @@ func (a *ArrowGameObject) blinkPlace(
 	// fits returns the place a player at (x, y) is stored at, or nil if it does not fit there
 	fits := func(x, y float64) *geo.Point {
 		x, y = wrapPosition(x, y)
-		if overlapsAny(x, y, solids) {
+		m := &playerMotion{x: x, y: y}
+		if !m.pushOut(solids) || math.Hypot(m.x-x, m.y-y) > constants.BlinkArrowMaxPushPx {
 			return nil
 		}
-		return geo.NewPoint(x, y)
+		// A push past the room's edge would leave a place that no player is stored at
+		if wrappedX, wrappedY := wrapPosition(m.x, m.y); wrappedX != m.x || wrappedY != m.y {
+			return nil
+		}
+		return geo.NewPoint(m.x, m.y)
 	}
 
 	if hit != nil {
