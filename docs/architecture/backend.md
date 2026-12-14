@@ -45,6 +45,7 @@ backend/
     │   │   ├── player_game_object.go # Player entity with input/combat
     │   │   ├── player_movement.go    # Player movement, wall push-out, room wrap
     │   │   ├── player_dash.go        # Dash: start, direction, end rule
+    │   │   ├── player_catch.go       # Arrow catch: window, cooldown
     │   │   ├── player_keys.go        # Held movement keys
     │   │   ├── arrow_game_object.go  # Arrow projectile with physics
     │   │   ├── bullet_game_object.go # Fast bullet projectile
@@ -128,8 +129,8 @@ Subscription-based event model with priority queue processing.
 | `GameEventManager` struct | [event_manager.go:24-28](../../backend/pkg/server/event_manager.go#L24-L28) |
 | `Handle()` (event dispatch) | [event_manager.go:123-196](../../backend/pkg/server/event_manager.go#L123-L196) |
 | `Subscribe()` | [event_manager.go:47-64](../../backend/pkg/server/event_manager.go#L47-L64) |
-| Event types | [game_event.go:7-22](../../backend/pkg/server/game_objects/game_event.go#L7-L22) |
-| `GameEvent` struct | [game_event.go:25-31](../../backend/pkg/server/game_objects/game_event.go#L25-L31) |
+| Event types | [game_event.go:7-23](../../backend/pkg/server/game_objects/game_event.go#L7-L23) |
+| `GameEvent` struct | [game_event.go:26-32](../../backend/pkg/server/game_objects/game_event.go#L26-L32) |
 
 **Event types:**
 | Event | Purpose |
@@ -137,11 +138,12 @@ Subscription-based event model with priority queue processing.
 | `game_tick` | Physics simulation step (fired by room tick loop) |
 | `player_key_input` | Key press/release: W, A, S, D or SPACE |
 | `player_keys_released` | Release of every key a player holds, when its connection closes or it rejoins |
-| `player_click_input` | Mouse click for shooting |
+| `player_click_input` | Mouse click for shooting and catching |
 | `player_direction` | Aim direction update |
 | `collision` | Object collision detected |
 | `object_created` / `object_destroyed` | Lifecycle events |
 | `player_died` | Player death (triggers respawn, stats update) |
+| `arrow_caught` | A player caught another player's arrow. `objectID` is the player; `x` and `y` are where the arrow touched it |
 
 ### Object Management
 
@@ -168,7 +170,7 @@ All game entities implement this interface.
 | Item | Location |
 |------|----------|
 | `PlayerGameObject` | [player_game_object.go](../../backend/pkg/server/game_objects/player_game_object.go) |
-| Player constants | [constants.go:63-78](../../backend/pkg/server/constants/constants.go#L63-L78) |
+| Player constants | [constants.go:65-82](../../backend/pkg/server/constants/constants.go#L65-L82) |
 
 **Properties:**
 - Speed: 15 m/s (300 px/s) horizontal, 26.5 m/s (530 px/s) jump and fast-fall, 30 m/s (600 px/s) dash
@@ -177,7 +179,7 @@ All game entities implement this interface.
 - Starting arrows: 4 (max 4)
 - Respawn time: 5s (0 in training with instant respawn)
 - Respawn: death records a respawn deadline on the room's sim clock (death time + respawn time); the player respawns on the first game tick at or after it. There is no timer: a dead player stays dead until a tick sees the deadline. A respawn time of 0 respawns the player within the tick that killed them. `Reset()` clears a pending deadline. The respawn location avoids living players when the map has a free one (see [GameRoom](#gameroom), Spawn locations).
-- Death: an arrow in flight shot by another player kills on contact. A player dies at most once per tick: the first arrow that touches it, in the order the arrows entered the room, gets the kill, and the player takes no further part in that tick, also when it respawned at once. Other arrows that touch it fly on.
+- Death: an arrow in flight shot by another player kills on contact, unless the player catches it (see Catching below). A player dies at most once per tick: the first arrow that touches it, in the order the arrows entered the room, gets the kill, and the player takes no further part in that tick, also when it respawned at once. Other arrows that touch it fly on.
 - Bounding shape: Circle (radius 20px)
 
 **Moving:** the server tracks which of W, A, S and D each player holds, and nothing about other keys.
@@ -198,24 +200,32 @@ All game entities implement this interface.
 - **Over-charge**: the time a shot is held past full charge.
 - **Break**: when over-charge reaches `ArrowOverchargeBreakSec` (1.0 s), so 1.8 s after the press, the first game tick at or after that time ends the charge: `sht` goes false, no arrow is created, and the arrow count is unchanged. The tick reports the state as changed, so clients see it in the next broadcast. A release that reaches the server before that tick fires an arrow at full charge.
 - **Shot cooldown**: a break starts a cooldown of `ArrowBreakCooldownSec` (1.0 s): `shcd` becomes the break tick's time plus 1,000 ms, and a left-click press is dropped while the sim clock reads earlier than `shcd`. A new player and `Reset()` set `shcd` to the clock's reading, so no cooldown is active.
-- **Cancel**: a right-click while shooting ends the charge with no arrow, no arrow loss and no cooldown. Only the press counts: the right button's release does nothing. A right-click while not shooting changes nothing.
+- **Cancel**: a right-click while shooting ends the charge with no arrow, no arrow loss and no cooldown. It does not also start a catch.
 - **Death** ends a charge the same way: a shot held through death is gone, with no break or cooldown on respawn.
 
-**State keys:** `x`, `y`, `dx`, `dy`, `dir`, `h` (health), `dead`, `sht` (shooting), `shts` (shooting start time, sim ms), `shcd` (shot cooldown end, sim ms, same unit as `shts`), `ac` (arrow count), `jc` (jump count: the air moves made since the player last touched ground), `dsh` (dashing, worked out at the time of the read), `dcd` (dash cooldown end, sim ms, same unit as `shcd`)
+**Catching** ([player_catch.go](../../backend/pkg/server/game_objects/player_catch.go)): a right-click press while the player is alive and not shooting opens the catch window, unless one is open or a catch cooldown is active; then the press is dropped. The right button's release never does anything. Times are on the room's sim clock.
+- **Catch window**: the 0.15 s (`PlayerCatchWindowSec`) after a right click in which the player catches an arrow that touches it. `cth` is true while it is open.
+- **A catch**: on a tick inside the window, another player's flying arrow that touches the player is destroyed instead of killing it, from whatever direction it comes, and raises one `arrow_caught` event. The player gets the arrow if it has fewer than 4; at 4 the catch still saves it and the arrow is lost. One window can catch several arrows. The player's own arrows pass through it as always.
+- **Catch cooldown**: the time after a missed catch in which a new one cannot start. The press sets its end, `ccd`, to 0.75 s later (`PlayerCatchCooldownSec`), and a catch sets `ccd` to the time of the catch. So a window with a catch leaves no cooldown, and clicking without pause covers a fifth of the time.
+- A left-click press that starts a shot ends the window, so an arrow then kills. The cooldown still applies.
+- Catching works on the ground, in the air, while committed, during a dash and during a shot cooldown.
+- A death and `Reset()` end the window and the cooldown, so neither outlives a respawn.
+
+**State keys:** `x`, `y`, `dx`, `dy`, `dir`, `h` (health), `dead`, `sht` (shooting), `shts` (shooting start time, sim ms), `shcd` (shot cooldown end, sim ms, same unit as `shts`), `ac` (arrow count), `jc` (jump count: the air moves made since the player last touched ground), `dsh` (dashing, worked out at the time of the read), `dcd` (dash cooldown end, sim ms, same unit as `shcd`), `cth` (catch window open, worked out at the time of the read), `ccd` (catch cooldown end, sim ms, same unit as `shcd`)
 
 ### Arrow
 
 | Item | Location |
 |------|----------|
 | `ArrowGameObject` | [arrow_game_object.go](../../backend/pkg/server/game_objects/arrow_game_object.go) |
-| Arrow constants | [constants.go:87-101](../../backend/pkg/server/constants/constants.go#L87-L101) |
+| Arrow constants | [constants.go:91-105](../../backend/pkg/server/constants/constants.go#L91-L105) |
 
 **States:**
 - Flying: Line-segment collision, affected by arrow gravity (20 m/s²). Each tick's move is checked against the blocks in steps of at most the arrow's length, so a long tick cannot carry it through a wall, and the arrow lands at the first step that touches one. A tick that moves the arrow further than its length also hits another player anywhere along that move, even if the arrow has landed by the end of it, so a late tick cannot carry it past one
 - Grounded (`ag=true`): Circle collision (10px radius), can be picked up
 - Destroyed (`d=true`): used up, or too far outside the room. Removed from the game on its own next tick at the latest
 
-**One use:** a player that picks up an arrow or dies to it marks it destroyed at once, and a destroyed arrow touches nobody. So one arrow gives one pickup or one death, also while it is still in the room.
+**One use:** a player that picks up an arrow, catches it or dies to it marks it destroyed at once, and a destroyed arrow touches nobody. So one arrow gives one pickup, one catch or one death, also while it is still in the room.
 
 **Launch speed:** the speed an arrow has when it is fired. It grows evenly with the charge time, from 15 m/s (300 px/s, `ArrowMinLaunchSpeedMetersPerSec`) for a shot released at the press time to 40 m/s (800 px/s, `ArrowMaxLaunchSpeedMetersPerSec`) at full charge, 0.8 s after the press. An arrow's velocity cap equals the fastest launch, so it never turns a shot off its aim; it only limits how fast an arrow falls. A shot aimed at the shooter's own position has no direction, so its arrow starts at rest. For the over-charge and the break, see [Player](#player).
 
@@ -234,7 +244,7 @@ Static geometry from the map layout: each block is one axis-aligned rectangle me
 | Item | Location |
 |------|----------|
 | `BulletGameObject` | [bullet_game_object.go](../../backend/pkg/server/game_objects/bullet_game_object.go) |
-| Bullet constants | [constants.go:81-84](../../backend/pkg/server/constants/constants.go#L81-L84) |
+| Bullet constants | [constants.go:85-88](../../backend/pkg/server/constants/constants.go#L85-L88) |
 
 Fast projectile with short lifetime (0.1s, 1024px range).
 
@@ -273,7 +283,7 @@ Message handlers: [message_handlers.go](../../backend/pkg/server/message_handler
 | `RejoinGame` | `handleRejoinGame` | Reconnect to room |
 | `Key` | `handleKeyStatus` | Movement input: `W`, `A`, `S`, `D` or `SPACE`, in any case |
 | `ClientState` | `handleClientState` | Aim direction (radians) |
-| `Click` | `handlePlayerClick` | Mouse input for shooting |
+| `Click` | `handlePlayerClick` | Mouse input for shooting and catching |
 | `ExitGame` | `handleExitGame` | Leave room |
 
 **Server -> Client:**
@@ -353,7 +363,7 @@ Response:
 2. With `reset: true`, reset the room for a new episode (reseeding its random source with `seed` when given) and advance no ticks.
 3. Otherwise apply each player's actions through the same event path as `HandleBotAction`, players in the order they joined, then `ticksPerStep` times advance the room's manual clock 20 ms and handle one game tick. Kills and deaths are recorded by the same code as for wall-clock rooms (`applyEvent` in [message_handlers.go](../../backend/pkg/server/message_handlers.go)), so `playerStats` covers everything that happened in the step.
 
-**Response entries:** `simTimeMs` is the room's manual clock in milliseconds. It only increases, and a reset does not rewind it, so it shares a time base with the `shts`, `shcd` and `dcd` values in player state. `objectStates` carries players and arrows on every step, and the map's blocks only on a reset step, since blocks never change. `error` and `errorCode` are omitted on success; `errorCode` is one of `not_found`, `forbidden`, `invalid`. A room entry error still returns HTTP 200 with `success: true`.
+**Response entries:** `simTimeMs` is the room's manual clock in milliseconds. It only increases, and a reset does not rewind it, so it shares a time base with the `shts`, `shcd`, `dcd` and `ccd` values in player state. `objectStates` carries players and arrows on every step, and the map's blocks only on a reset step, since blocks never change. `error` and `errorCode` are omitted on success; `errorCode` is one of `not_found`, `forbidden`, `invalid`. A room entry error still returns HTTP 200 with `success: true`.
 
 **Request limits** (400 with `{"success": false, "error": "…"}`, and no room is stepped): `ticksPerStep` 1 to 50, 1 to 256 rooms, no room listed twice, body at most 1 MiB, malformed JSON. Methods other than POST get 405. If the response cannot be encoded as JSON (a room's state holds a NaN), the handler returns 500 with `{"success": false, "error": "…"}` naming the rooms whose state could not be encoded and the rooms whose entries failed validation; every other room in the request was stepped all the same.
 
@@ -369,7 +379,7 @@ Response:
 |----------|----------|
 | All physics constants | [constants.go:6-11](../../backend/pkg/server/constants/constants.go#L6-L11) |
 | Room constants | [constants.go:14-21](../../backend/pkg/server/constants/constants.go#L14-L21) |
-| Object state keys | [constants.go:33-60](../../backend/pkg/server/constants/constants.go#L33-L60) |
+| Object state keys | [constants.go:33-62](../../backend/pkg/server/constants/constants.go#L33-L62) |
 
 **Key values:**
 - Gravity: 35 m/s² for players (`PlayerGravityMetersPerSec2`), 20 m/s² for arrows (`AccelerationDueToGravityMetersPerSec2`); both heavier than real
@@ -404,7 +414,7 @@ Physics utilities: [game_objects/util.go](../../backend/pkg/server/game_objects/
 
 Position and velocity are extrapolated from the time since an object's last location update. That `deltaTime` comes from the room's **sim clock**, never from `time.Now` directly:
 
-- **Sim clock**: the per-room source of "now" for the simulation ([`Clock`](../../backend/pkg/server/game_objects/clock.go), `Now() time.Time`). Every game object in a room reads the same one, for movement, gravity, arrow charge, the over-charge break and shot cooldown, the dash end and dash cooldown, respawn deadlines and training episode duration. Room bookkeeping that is not simulation (activity tracking, spectator throttling, room age, response timestamps) keeps using real time.
+- **Sim clock**: the per-room source of "now" for the simulation ([`Clock`](../../backend/pkg/server/game_objects/clock.go), `Now() time.Time`). Every game object in a room reads the same one, for movement, gravity, arrow charge, the over-charge break and shot cooldown, the dash end and dash cooldown, the catch window and catch cooldown, respawn deadlines and training episode duration. Room bookkeeping that is not simulation (activity tracking, spectator throttling, room age, response timestamps) keeps using real time.
 - **Wall-clock room**: a room whose sim clock follows real time ([`simclock.WallClock`](../../backend/pkg/server/simclock/simclock.go)). Every room the server creates today is one.
 - **Manual clock**: a sim clock that only moves when it is told to advance by a duration ([`simclock.ManualClock`](../../backend/pkg/server/simclock/simclock.go), `Advance(d)`). It starts at the Unix epoch, so its `UnixMilli()` is milliseconds of sim time since the room was built; a player's shooting start time (`shts`), shot cooldown end (`shcd`) and dash cooldown end (`dcd`) are reported in that unit in a manually clocked room.
 

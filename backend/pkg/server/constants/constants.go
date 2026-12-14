@@ -31,32 +31,34 @@ const (
 // Object state keys
 // Note these are sent to the client, so short names are preferred
 const (
-	StateID                = "id"
-	StateName              = "name"
-	StateX                 = "x"
-	StateY                 = "y"
-	StateWidth             = "w"
-	StateHeight            = "h"
-	StateDx                = "dx"
-	StateDy                = "dy"
-	StateLastLocUpdateTime = "llut"
-	StateDir               = "dir"  // direction in radians, 0 is right
-	StateRadius            = "rad"  // radius of the object bounding circle
-	StatePoints            = "pts"  // array of points for polygon objects
-	StateHealth            = "h"    // health of the object
-	StateDestroyed         = "d"    // destroyed state (boolean)
-	StateDestroyedAtX      = "dAtX" // x position when destroyed
-	StateDestroyedAtY      = "dAtY" // y position when destroyed
-	StateDead              = "dead" // dead state (boolean)
-	StateArrowGrounded     = "ag"   // arrow grounded state (boolean)
-	StateShooting          = "sht"  // shooting state (boolean)
-	StateShootingStartTime = "shts" // shooting start time (float64)
-	StateJumpCount         = "jc"   // air moves, jumps and dashes, made since the player last touched ground (int)
-	StateArrowCount        = "ac"   // arrow count (int)
-	StateArrowOwner        = "own"  // arrow owner player ID (string)
-	StateDashing           = "dsh"  // dashing state (boolean), worked out when the state is read
-	StateDashCooldownUntil = "dcd"  // sim time in ms, same unit as shcd, at which the current or last dash cooldown ends (float64)
-	StateShotCooldownUntil = "shcd" // sim time in ms, same unit as shts, at which the current or last shot cooldown ends (float64)
+	StateID                 = "id"
+	StateName               = "name"
+	StateX                  = "x"
+	StateY                  = "y"
+	StateWidth              = "w"
+	StateHeight             = "h"
+	StateDx                 = "dx"
+	StateDy                 = "dy"
+	StateLastLocUpdateTime  = "llut"
+	StateDir                = "dir"  // direction in radians, 0 is right
+	StateRadius             = "rad"  // radius of the object bounding circle
+	StatePoints             = "pts"  // array of points for polygon objects
+	StateHealth             = "h"    // health of the object
+	StateDestroyed          = "d"    // destroyed state (boolean)
+	StateDestroyedAtX       = "dAtX" // x position when destroyed
+	StateDestroyedAtY       = "dAtY" // y position when destroyed
+	StateDead               = "dead" // dead state (boolean)
+	StateArrowGrounded      = "ag"   // arrow grounded state (boolean)
+	StateShooting           = "sht"  // shooting state (boolean)
+	StateShootingStartTime  = "shts" // shooting start time (float64)
+	StateJumpCount          = "jc"   // air moves, jumps and dashes, made since the player last touched ground (int)
+	StateArrowCount         = "ac"   // arrow count (int)
+	StateArrowOwner         = "own"  // arrow owner player ID (string)
+	StateDashing            = "dsh"  // dashing state (boolean), worked out when the state is read
+	StateDashCooldownUntil  = "dcd"  // sim time in ms, same unit as shcd, at which the current or last dash cooldown ends (float64)
+	StateCatching           = "cth"  // whether the catch window is open (boolean), worked out when the state is read
+	StateCatchCooldownUntil = "ccd"  // sim time in ms, same unit as shcd, at which the current or last catch cooldown ends (float64)
+	StateShotCooldownUntil  = "shcd" // sim time in ms, same unit as shts, at which the current or last shot cooldown ends (float64)
 )
 
 // Player constants
@@ -67,7 +69,9 @@ const (
 	PlayerGravityMetersPerSec2  = 35.0
 	PlayerDashSpeedMetersPerSec = 30.0
 	PlayerDashDurationSec       = 0.15
-	PlayerDashCooldownSec       = 0.5 // from the start of the dash
+	PlayerDashCooldownSec       = 0.5  // from the start of the dash
+	PlayerCatchWindowSec        = 0.15 // from the right click
+	PlayerCatchCooldownSec      = 0.75 // from the right click, after a window without a catch
 	PlayerStartingHealth        = 100
 	PlayerMaxJumps              = 2 // air moves, a jump or a dash each, before the player must touch ground
 	PlayerRespawnTimeSec        = 5.0

@@ -37,6 +37,9 @@ type PlayerGameObject struct {
 	// dashing says that the player dashes until dashEnd, or did when its last event ended
 	dashing bool
 	dashEnd time.Time
+	// catching says that the catch window is open until catchEnd, or was when the last tick ended
+	catching bool
+	catchEnd time.Time
 
 	getRespawnLocation func() (float64, float64)
 	wrapPosition       func(float64, float64) (float64, float64)
@@ -95,6 +98,7 @@ func NewPlayerGameObjectWithRespawnTime(
 	// A cooldown that ends now: no shot cooldown is active
 	player.SetState(constants.StateShotCooldownUntil, float64(clock.Now().UnixMilli()))
 	player.SetState(constants.StateDashCooldownUntil, float64(clock.Now().UnixMilli()))
+	player.SetState(constants.StateCatchCooldownUntil, float64(clock.Now().UnixMilli()))
 
 	return player
 }
@@ -142,12 +146,14 @@ func (p *PlayerGameObject) GetState() map[string]interface{} {
 
 	result := p.BaseGameObject.GetState()
 	// Extrapolate without updating state, and without solids: the next tick stops at those
-	motion := p.moveTo(p.clock.Now(), nil)
+	now := p.clock.Now()
+	motion := p.moveTo(now, nil)
 	result[constants.StateX] = motion.x
 	result[constants.StateY] = motion.y
 	result[constants.StateDx] = motion.dx
 	result[constants.StateDy] = motion.dy
 	result[constants.StateDashing] = motion.dashing
+	result[constants.StateCatching] = p.catchOpen(now)
 	if p.onGround {
 		// The ground holds the player up. Clients keep extrapolating from this state
 		// until the next update, so a trace of gravity would draw it in the floor.
@@ -305,7 +311,8 @@ func (p *PlayerGameObject) handlePlayerClickInput(event *GameEvent) (bool, []*Ga
 			return false, nil
 		}
 
-		// Start shooting
+		// Start shooting, which ends a catch window but not its cooldown
+		p.catching = false
 		p.SetState(constants.StateShooting, true)
 		p.SetState(constants.StateShootingStartTime, float64(p.clock.Now().UnixMilli()))
 		return true, nil
@@ -357,7 +364,8 @@ func (p *PlayerGameObject) handlePlayerClickInput(event *GameEvent) (bool, []*Ga
 			p.SetState(constants.StateShooting, false)
 			return true, nil
 		}
-		return false, nil
+		// otherwise, catch arrows
+		return p.startCatch(p.clock.Now()), nil
 	}
 	return false, nil
 }
@@ -461,7 +469,13 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 				}
 			} else {
 				// Check if the arrow was shot by another player
-				if obj.(*ArrowGameObject).SourcePlayer != p {
+				if arrow := obj.(*ArrowGameObject); arrow.SourcePlayer != p {
+					if p.catchOpen(now) {
+						raisedEvents = append(raisedEvents, p.catchArrow(event.RoomID, arrow, collisionPoints[0], now))
+						stateChanged = true
+						continue
+					}
+
 					// Handle regular arrow collision (damage)
 					p.handleDeath()
 					died = true
@@ -528,6 +542,11 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 		p.storeMotion(motion, now)
 	}
 
+	if p.catching && !p.catchOpen(now) {
+		p.catching = false
+		stateChanged = true
+	}
+
 	if p.breakOverchargedShot(now) {
 		stateChanged = true
 	}
@@ -589,6 +608,7 @@ func (p *PlayerGameObject) handleDeath() {
 	p.SetState(constants.StateDead, true)
 	p.held = heldKeys{}
 	p.dashing = false
+	p.clearCatch()
 	// A shot held through death is gone: no arrow, no arrow loss, no cooldown
 	p.SetState(constants.StateShooting, false)
 	p.SetState(constants.StateDx, 0.0)
@@ -685,6 +705,9 @@ func (p *PlayerGameObject) Reset(x, y float64) {
 	p.SetState(constants.StateShooting, false)
 	p.SetState(constants.StateShotCooldownUntil, float64(p.clock.Now().UnixMilli()))
 	p.SetState(constants.StateDashCooldownUntil, float64(p.clock.Now().UnixMilli()))
+
+	// End any catch window and catch cooldown
+	p.clearCatch()
 
 	// Reset jump count
 	p.SetState(constants.StateJumpCount, 0)

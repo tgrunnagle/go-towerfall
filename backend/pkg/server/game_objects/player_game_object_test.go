@@ -506,34 +506,23 @@ func TestPlayerGameObject_DeathWhileCharging_ClearsCharge(t *testing.T) {
 	}
 }
 
-func TestPlayerGameObject_RightClickIdle_NoChange(t *testing.T) {
+func TestPlayerGameObject_RightReleaseIdle_NoChange(t *testing.T) {
 	t.Parallel()
 
-	tests := []struct {
-		name   string
-		isDown bool
-	}{
-		{name: "right press", isDown: true},
-		{name: "right release", isDown: false},
+	clock := simclock.NewManualClock()
+	player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 400, 400)
+	clock.Advance(100 * time.Millisecond)
+	before := player.BaseGameObject.GetState()
+
+	result := player.Handle(rightClickEvent(player.GetID(), false), []GameObject{player})
+	if result.StateChanged || len(result.RaisedEvents) != 0 {
+		t.Errorf("right release while idle returned changed=%v events=%v, want no change", result.StateChanged, result.RaisedEvents)
 	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			clock := simclock.NewManualClock()
-			player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 400, 400)
-			roomObjects := []GameObject{player}
-			clock.Advance(100 * time.Millisecond)
-			before := player.BaseGameObject.GetState()
-
-			result := player.Handle(rightClickEvent(player.GetID(), tt.isDown), roomObjects)
-			if result.StateChanged || len(result.RaisedEvents) != 0 {
-				t.Errorf("right-click while idle returned changed=%v events=%v, want no change", result.StateChanged, result.RaisedEvents)
-			}
-			if after := player.BaseGameObject.GetState(); !reflect.DeepEqual(before, after) {
-				t.Errorf("state changed from %v to %v", before, after)
-			}
-		})
+	if after := player.BaseGameObject.GetState(); !reflect.DeepEqual(before, after) {
+		t.Errorf("state changed from %v to %v", before, after)
+	}
+	if isCatching(t, player) {
+		t.Error("the release opened a catch window")
 	}
 }
 
@@ -773,7 +762,7 @@ func TestPlayerGameObject_Break_ReportsStateChange(t *testing.T) {
 	t.Fatal("held shot never broke")
 }
 
-func TestPlayerGameObject_RightClickDuringCooldown_NoChange(t *testing.T) {
+func TestPlayerGameObject_RightClickDuringCooldown_OnlyStartsCatch(t *testing.T) {
 	t.Parallel()
 
 	clock := simclock.NewManualClock()
@@ -781,16 +770,14 @@ func TestPlayerGameObject_RightClickDuringCooldown_NoChange(t *testing.T) {
 	roomObjects := []GameObject{player}
 	breakHeldShot(t, player, clock, roomObjects)
 	clock.Advance(300 * time.Millisecond)
-	before := player.BaseGameObject.GetState()
+	cooldownBefore := shotCooldownUntil(t, player)
 
-	for _, isDown := range []bool{true, false} {
-		result := player.Handle(rightClickEvent(player.GetID(), isDown), roomObjects)
-		if result.StateChanged || len(result.RaisedEvents) != 0 {
-			t.Errorf("right-click (isDown=%v) during a cooldown returned changed=%v events=%v, want no change", isDown, result.StateChanged, result.RaisedEvents)
-		}
+	result := player.Handle(rightClickEvent(player.GetID(), true), roomObjects)
+	if !result.StateChanged || !isCatching(t, player) {
+		t.Errorf("right-click during a shot cooldown: changed=%v catching=%v, want both", result.StateChanged, isCatching(t, player))
 	}
-	if after := player.BaseGameObject.GetState(); !reflect.DeepEqual(before, after) {
-		t.Errorf("state changed from %v to %v", before, after)
+	if got := shotCooldownUntil(t, player); got != cooldownBefore {
+		t.Errorf("shcd = %v, want %v (unchanged)", got, cooldownBefore)
 	}
 }
 
