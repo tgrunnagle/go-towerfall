@@ -49,7 +49,8 @@ type PlayerGameObject struct {
 	catching bool
 	catchEnd time.Time
 	// stompCheck is where the player was at the room's last stomp check (ResolveStomps).
-	// It is nil if the player was dead then, or has been moved to another place since.
+	// It is nil if the player was dead then, or has been moved to another place since, as by
+	// a respawn, a room wrap or a swap.
 	stompCheck *stompCheckpoint
 	// actionCounts is what the player has done since the room last cleared its stats
 	actionCounts ActionCounts
@@ -492,6 +493,12 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 				if arrow := obj.(*ArrowGameObject); arrow.SourcePlayer != p {
 					if p.catchOpen(now) {
 						raisedEvents = append(raisedEvents, p.catchArrow(event.RoomID, arrow, collisionPoints[0], now))
+						stateChanged = true
+						continue
+					}
+
+					if arrow.isSwap() {
+						raisedEvents = append(raisedEvents, p.hitBySwapArrow(event.RoomID, arrow, collisionPoints[0]))
 						stateChanged = true
 						continue
 					}

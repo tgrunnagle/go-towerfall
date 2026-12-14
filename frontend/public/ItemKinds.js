@@ -18,6 +18,14 @@ const ITEM_KINDS = {
         arrowFrame: 'specialArrow',
         arrowPlainColor: Constants.SPECIAL_ARROW_PLAIN_COLOR,
     },
+    swap: {
+        itemFrame: 'swap',
+        itemCentreY: 6.5, // the middle of the frame
+        iconFrame: 'swapIcon',
+        drawPlain: drawPlainSwap,
+        arrowFrame: 'swapArrow',
+        arrowPlainColor: Constants.SWAP_COLOR,
+    },
 };
 
 // A kind that a newer server sends and this client does not know
@@ -41,6 +49,19 @@ function drawPlainBomb(canvasCtx, x, y, radius) {
     canvasCtx.strokeStyle = Constants.BOMB_PLAIN_FUSE_COLOR;
     canvasCtx.lineWidth = 2;
     canvasCtx.stroke();
+}
+
+// Two triangles that point opposite ways, one above the other
+function drawPlainSwap(canvasCtx, x, y, radius) {
+    [[1, Constants.SWAP_COLOR], [-1, Constants.SWAP_BACK_COLOR]].forEach(([side, color]) => {
+        canvasCtx.beginPath();
+        canvasCtx.moveTo(x - side * radius, y - side * radius);
+        canvasCtx.lineTo(x + side * radius, y - side * radius / 2);
+        canvasCtx.lineTo(x - side * radius, y);
+        canvasCtx.closePath();
+        canvasCtx.fillStyle = color;
+        canvasCtx.fill();
+    });
 }
 
 // A disc with a rim

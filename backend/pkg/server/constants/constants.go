@@ -32,6 +32,7 @@ const (
 // Item kinds. game_objects.ItemKinds lists those that can drop
 const (
 	ItemKindBomb = "bomb" // turns the next arrow its holder fires into a bomb arrow
+	ItemKindSwap = "swap" // turns the next arrow its holder fires into a swap arrow
 )
 
 // Object state keys
