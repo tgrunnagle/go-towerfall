@@ -1,4 +1,9 @@
+import assert from 'node:assert/strict';
+
+import { wrapAngle } from '../public/Aim.js';
 import { GameStateManager } from '../public/GameStateManager.js';
+import { sprites } from '../public/Sprites.js';
+import { fakePad } from './fake-browser.mjs';
 
 export const PLAYER_ID = 'player-1';
 
@@ -20,7 +25,7 @@ export const managerWithPlayer = () => {
 // shared game, so the state a test leaves in it is reset here.
 export const loadGame = async () => {
     globalThis.window = new EventTarget();
-    globalThis.document = new EventTarget();
+    globalThis.document = Object.assign(new EventTarget(), { hasFocus: () => true });
     globalThis.requestAnimationFrame = () => 0;
     globalThis.WebSocket = class {
         static OPEN = 1;
@@ -36,6 +41,7 @@ export const loadGame = async () => {
     game.canvas = { style: {}, isConnected: true };
     game.isRunning = true;
     game.keysPressed.clear();
+    game.padState = null;
     game.lastAimSentMs = null;
     game.lastSentAim = null;
     game.mousePosition = null;
@@ -43,3 +49,65 @@ export const loadGame = async () => {
     game.socket.readyState = WebSocket.OPEN;
     return game;
 };
+
+// The game on an 800x600 canvas shown at its own size, listening to the window.
+// press and release return whether the browser's own reaction was prevented.
+export const loadGameWithInput = async (t) => {
+    const game = await loadGame();
+    const page = { hasFocus: true };
+    document.hasFocus = () => page.hasFocus;
+    t.mock.method(console, 'log', () => {});
+    t.mock.method(game, 'subscribeToConnectionReadyStateOpen', () => {});
+    sprites.requested = true; // nothing to load here
+    game.gameInitialized = false;
+    const canvas = Object.assign(new EventTarget(), {
+        style: {}, isConnected: true, getContext: () => ({}),
+        clientLeft: 0, clientTop: 0, clientWidth: 800, clientHeight: 600,
+        getBoundingClientRect: () => ({ left: 0, top: 0 }),
+    });
+    game.initGame(canvas, 'room-1', 'player-1', 'token', 800, 600);
+    t.after(() => {
+        delete navigator.getGamepads;
+        game.cleanupGame();
+    });
+
+    const keyEvent = (type) => (key, { repeat = false } = {}) => {
+        const event = Object.assign(new Event(type, { cancelable: true }), { key, repeat });
+        window.dispatchEvent(event);
+        return event.defaultPrevented;
+    };
+    return {
+        game,
+        canvas,
+        press: keyEvent('keydown'),
+        release: keyEvent('keyup'),
+        blur: () => {
+            page.hasFocus = false;
+            window.dispatchEvent(new Event('blur'));
+        },
+        focus: () => { page.hasFocus = true; },
+        // Draws a frame with this held on the controller (see fakePad), none without it
+        padFrame: (held, timestamp = performance.now()) => {
+            navigator.getGamepads = () => [held ? fakePad(held) : null];
+            game.animate(timestamp);
+        },
+        sent: () => game.socket.sent.splice(0),
+    };
+};
+
+// Throws unless two angles in radians are the same direction
+export const assertSameAngle = (actual, expected, message) => {
+    assert.ok(Math.abs(wrapAngle(actual - expected)) < 1e-9, `${message}: ${actual} is not ${expected}`);
+};
+
+// The right stick pushed at an angle, as axes for fakePad
+export const aimStick = (angle, length = 1) => ({ 2: length * Math.cos(angle), 3: length * Math.sin(angle) });
+
+export const keyMessage = (key, isDown) => ({ type: 'Key', payload: { key, isDown } });
+export const aimMessage = (dir) => ({ type: 'ClientState', payload: { dir } });
+export const clickMessage = (button, isDown, { x, y }) => ({ type: 'Click', payload: { x, y, isDown, button } });
+
+// What a controller sends to draw and to catch or cancel: the middle of the room of loadGameWithInput
+const ROOM_CENTRE = { x: 400, y: 300 };
+export const padDraw = clickMessage(0, true, ROOM_CENTRE);
+export const padCatchOrCancel = clickMessage(2, true, ROOM_CENTRE);
