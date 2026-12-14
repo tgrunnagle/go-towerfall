@@ -63,7 +63,7 @@ func placeArrowOnVictim(t *testing.T, room *GameRoom, killer, victim *game_objec
 	const victimX, victimY = 400.0, 200.0
 	victim.SetState(constants.StateX, victimX)
 	victim.SetState(constants.StateY, victimY)
-	arrow := game_objects.NewArrowGameObject("arrow-on-victim", killer, victimX+100, victimY, 0.5, room.Map.WrapPosition, room.Clock())
+	arrow := game_objects.NewArrowGameObject("arrow-on-"+victim.GetID(), killer, victimX+100, victimY, 0.5, room.Map.WrapPosition, room.Clock())
 	arrow.SetState(constants.StateX, victimX)
 	arrow.SetState(constants.StateY, victimY)
 	room.addObject(arrow)

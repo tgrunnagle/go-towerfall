@@ -7,6 +7,7 @@ import (
 	"go-ws-server/pkg/server/game_maps"
 	"go-ws-server/pkg/server/game_objects"
 	"go-ws-server/pkg/server/simclock"
+	"go-ws-server/pkg/server/types"
 	"go-ws-server/pkg/util"
 	"slices"
 	"strings"
@@ -83,6 +84,16 @@ type GameRoom struct {
 	Password string `json:"password"`
 	RoomCode string `json:"roomCode"`
 
+	// simLock is the simulation lock: its holder is the only one that advances or
+	// changes the room's simulation. Handling an event with everything it raises and
+	// counts, a reset, a join, a leave, and reading the states that go into an update
+	// hold it from start to end. It comes before LockObject and any player's
+	// eventMutex: a holder of one of those must not wait for it. Nothing writes to a
+	// connection while holding it.
+	simLock sync.Mutex
+	// updateSeq is the number of the room's last update. It is guarded by simLock
+	updateSeq int64
+	// LockObject guards the room's players, stats and training state
 	LockObject sync.Mutex
 	// Event manager for this room
 	EventManager *GameEventManager
@@ -135,8 +146,8 @@ type GameRoom struct {
 	stepLock sync.Mutex
 }
 
-// lockedRand is a random source guarded by a mutex: *rand.Rand is not safe for the
-// concurrent ticks a wall-clock room runs.
+// lockedRand is a random source guarded by a mutex: *rand.Rand is not safe for
+// concurrent use.
 type lockedRand struct {
 	mu   sync.Mutex
 	rand *rand.Rand
@@ -300,6 +311,8 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 
 // AddPlayer adds a connected player to the game room
 func (r *GameRoom) AddPlayer(playerID string, player *ConnectedPlayer) bool {
+	r.simLock.Lock()
+	defer r.simLock.Unlock()
 	r.LockObject.Lock()
 	defer r.LockObject.Unlock()
 
@@ -344,6 +357,8 @@ func (r *GameRoom) GetPlayer(playerID string) (*ConnectedPlayer, bool) {
 
 // RemovePlayer removes a player from the game room
 func (r *GameRoom) RemovePlayer(playerID string) {
+	r.simLock.Lock()
+	defer r.simLock.Unlock()
 
 	// Remove player's GameObject from the object manager if it exists
 	playerObject, exists := r.ObjectManager.GetObject(playerID)
@@ -358,8 +373,8 @@ func (r *GameRoom) RemovePlayer(playerID string) {
 
 // GetAllGameObjectStates returns the state of all game objects in the room
 func (r *GameRoom) GetAllGameObjectStates() map[string]map[string]interface{} {
-	r.LockObject.Lock()
-	defer r.LockObject.Unlock()
+	r.simLock.Lock()
+	defer r.simLock.Unlock()
 
 	return r.ObjectManager.GetAllStates()
 }
@@ -377,7 +392,8 @@ func (r *GameRoom) IsPlayerTokenValid(token string) bool {
 	return false
 }
 
-// Handle processes a batch of events and returns the game objects whose state has changed
+// Handle processes a batch of events and returns the game objects whose state has changed.
+// The caller must hold simLock; applyEvent does, and also counts what the events raise.
 func (r *GameRoom) Handle(events []*game_objects.GameEvent) *HandleEventResult {
 	result := &HandleEventResult{
 		UpdatedObjects: make(map[string]game_objects.GameObject),
@@ -693,6 +709,8 @@ func (r *GameRoom) Reset() {
 // the spawn random source is reseeded first, so the episode's spawn locations
 // depend only on the seed.
 func (r *GameRoom) reset(seed *int64) {
+	r.simLock.Lock()
+	defer r.simLock.Unlock()
 	r.LockObject.Lock()
 	defer r.LockObject.Unlock()
 
@@ -793,6 +811,27 @@ func (r *GameRoom) GetTrainingEpisode() int {
 	return r.trainingEpisode
 }
 
+// nextUpdateSeq returns the number of the next update of the room. The caller must hold
+// simLock, and must read the states the update carries in the same hold.
+func (r *GameRoom) nextUpdateSeq() int64 {
+	r.updateSeq++
+	return r.updateSeq
+}
+
+// trainingInfo returns the training state that goes into an update, or nil for a room
+// that is not in training mode.
+func (r *GameRoom) trainingInfo() *types.TrainingStateInfo {
+	if !r.IsTrainingMode() {
+		return nil
+	}
+	return &types.TrainingStateInfo{
+		Episode:        r.GetTrainingEpisode(),
+		TotalKills:     r.GetKillCount(),
+		ElapsedTime:    r.GetTrainingElapsedSeconds(),
+		TickMultiplier: r.TickMultiplier,
+	}
+}
+
 // GetSpectatorCount returns the number of spectators in the room.
 func (r *GameRoom) GetSpectatorCount() int {
 	r.LockObject.Lock()
@@ -881,8 +920,8 @@ func (r *GameRoom) SimTimeMs() int64 {
 // GetDynamicObjectStates returns the states of the room's players, arrows and other
 // dynamic objects, leaving out the map's blocks, which never change.
 func (r *GameRoom) GetDynamicObjectStates() map[string]map[string]interface{} {
-	r.LockObject.Lock()
-	defer r.LockObject.Unlock()
+	r.simLock.Lock()
+	defer r.simLock.Unlock()
 
 	return r.ObjectManager.GetDynamicStates()
 }

@@ -135,21 +135,21 @@ Singleton `Game` class exposed as `window.gameInstance`. Manages WebSocket conne
 | `initGame()` | L99-163 | Binds canvas, sets up input handlers, starts render loop |
 | `connect()` | L231-280 | WebSocket connection with auto-reconnect (2s backoff) |
 | `handleMessage()` | L312-337 | Routes incoming messages by type |
-| `animate()` | L548-561 | requestAnimationFrame render loop |
+| `animate()` | L551-564 | requestAnimationFrame render loop |
 | `exitGame()` | L282-288 | Cleanup and disconnect |
-| `rejoinGame()` | L409-428 | Send RejoinGame message to server |
+| `rejoinGame()` | L412-431 | Send RejoinGame message to server |
 
-**Input handling** (lines 446-527):
-- `handleKeyDown/Up` (L454-474) - WASD keys -> `Key` WebSocket message. M mutes or unmutes (see Sounds below)
-- `handleCanvasMouseMove` (L486-488) - Stores the mouse position in the window (`mousePosition`)
-- `handleCanvasMouseDown/Up` (L490-505) - `Click` WebSocket message with position and button
-- `sendDirection` (L516-527) - Current player's aim -> `ClientState` WebSocket message, called each frame (see Aim below)
+**Input handling** (lines 449-530):
+- `handleKeyDown/Up` (L457-477) - WASD keys -> `Key` WebSocket message. M mutes or unmutes (see Sounds below)
+- `handleCanvasMouseMove` (L489-491) - Stores the mouse position in the window (`mousePosition`)
+- `handleCanvasMouseDown/Up` (L493-508) - `Click` WebSocket message with position and button
+- `sendDirection` (L519-530) - Current player's aim -> `ClientState` WebSocket message, called each frame (see Aim below)
 
 ### GameStateManager ([GameStateManager.js](../../frontend/public/GameStateManager.js))
 
 Manages game object instances, processes server updates, and renders to canvas.
 
-**Key properties** (lines 14-44):
+**Key properties** (lines 14-46):
 - `gameObjects` - Map of objectId -> GameObject instance
 - `spectators` - List of spectator names
 - `trainingInfo` - Training mode overlay data
@@ -165,25 +165,28 @@ Manages game object instances, processes server updates, and renders to canvas.
 
 | Method | Location | Purpose |
 |--------|----------|---------|
-| `handleGameStateUpdate()` | L70-179 | Processes full/partial state updates, creates/updates/destroys objects |
-| `handlePlayerDied()` | L181-195 | Starts everything that shows a kill: the blink, the particles, the kill feed line, the sound, the shake and the hit-pause |
-| `render()` | L215-223 | Draws the world, then the overlays and the reticle. Also plays the full charge sounds that are due (`playFullChargeSounds()`, L226-232) |
-| `renderWorld()` | L236-256 | Draws the world, or the picture held during a hit-pause |
-| `drawWorld()` | L259-278 | Draws the cached backdrop and blocks, then objects and animations, all moved by the shake |
-| `handleMouseMove()` | L341-343 | Stores the pointer position |
-| `updateAim()` | L347-354 | Points the current player at the pointer, each frame |
-| `getAimState()` | L358-367 | Current player's aim, the server's aim for it, and whether it is alive |
-| `drawSpectators()` | L280-294 | Renders spectator list (top-left) |
-| `drawTrainingInfo()` | L297-339 | Renders training mode overlay (top-right) and returns where it ends, so that the kill feed starts below it |
-| `isReticleShown()` | L376-378 | Whether there is a pointer position and a current player to aim |
-| `drawReticle()` | L381-391 | Draws the reticle at the pointer, or a plain ring until `items.png` loads (`drawPlainReticle()`, L393-413) |
+| `handleGameStateUpdate()` | L109-223 | Processes full/partial state updates, creates/updates/destroys objects |
+| `handlePlayerDied()` | L225-239 | Starts everything that shows a kill: the blink, the particles, the kill feed line, the sound, the shake and the hit-pause |
+| `render()` | L259-267 | Draws the world, then the overlays and the reticle. Also plays the full charge sounds that are due (`playFullChargeSounds()`, L270-276) |
+| `renderWorld()` | L280-300 | Draws the world, or the picture held during a hit-pause |
+| `drawWorld()` | L303-322 | Draws the cached backdrop and blocks, then objects and animations, all moved by the shake |
+| `handleMouseMove()` | L385-387 | Stores the pointer position |
+| `updateAim()` | L391-398 | Points the current player at the pointer, each frame |
+| `getAimState()` | L402-411 | Current player's aim, the server's aim for it, and whether it is alive |
+| `drawSpectators()` | L324-338 | Renders spectator list (top-left) |
+| `drawTrainingInfo()` | L341-383 | Renders training mode overlay (top-right) and returns where it ends, so that the kill feed starts below it |
+| `isReticleShown()` | L420-422 | Whether there is a pointer position and a current player to aim |
+| `drawReticle()` | L425-435 | Draws the reticle at the pointer, or a plain ring until `items.png` loads (`drawPlainReticle()`, L437-457) |
 
-**State update flow** (`handleGameStateUpdate`, L70-179):
-1. For `fullUpdate`: Remove objects not in payload (L73-79)
-2. Create new `GameObject` instances by `objectType` (L82-121)
-3. Update existing objects with `setServerState()`, and play the sounds of the change (L122-133)
-4. Process events: object_created, object_destroyed, player_died, collision (L149-173). One that names an object the client does not hold is ignored, except that a kill of an unknown player still gets its line, sound, shake and hit-pause
-5. Store training info for overlay (L175-178)
+**State update flow** (`handleGameStateUpdate`, L109-223):
+Steps 1 to 3, and the removal by `object_destroyed` in step 5, skip an object that a newer message has been applied to, and step 6 skips training info older than the one shown (see [Order of updates](#order-of-updates)).
+
+1. For `fullUpdate`: Remove objects not in payload (L112-118)
+2. Create new `GameObject` instances by `objectType` (L121-162)
+3. Update existing objects with `setServerState()`, and play the sounds of the change (L163-174)
+4. Record the message's `seq` (`recordUpdateOrder()`, L190)
+5. Process events: object_created, object_destroyed, player_died, collision (L192-216). One that names an object the client does not hold is ignored, except that a kill of an unknown player still gets its line, sound, shake and hit-pause
+6. Store training info for overlay (L218-222)
 
 ### Aim ([Aim.js](../../frontend/public/Aim.js))
 
@@ -336,7 +339,7 @@ The sounds come from the change between an object's old and new server state, li
 - The same sound does not start twice within `SOUND_REPEAT_MS` (50 ms).
 - Browsers allow sound only after a click or a key, so `unlock()` (L52-63) runs on each one on the page, the lobby included. Until then, and in a browser without Web Audio, `play()` (L66-76) does nothing.
 
-**Mute.** M and the button below the canvas call `Game.toggleMuted()` (GameModule.js L439-444), which tells React through the `onMutedChange` callback. The choice is kept in `localStorage` under `towerfall.muted`. If it cannot be stored, it holds until the page closes.
+**Mute.** M and the button below the canvas call `Game.toggleMuted()` (GameModule.js L442-447), which tells React through the `onMutedChange` callback. The choice is kept in `localStorage` under `towerfall.muted`. If it cannot be stored, it holds until the page closes.
 
 ### Constants ([Constants.js](../../frontend/public/Constants.js))
 
@@ -435,21 +438,33 @@ Axios instance with 5s timeout. Base URL from `window.APP_CONFIG.BACKEND_API_URL
 
 | Type | Payload | Location |
 |------|---------|----------|
-| `RejoinGame` | `{roomId, playerId, playerToken}` | GameModule.js:423-427 |
-| `Key` | `{key: "W"/"A"/"S"/"D", isDown: bool}` | GameModule.js:459-462 |
-| `Click` | `{x, y, isDown, button}` (0=left, 2=right) | GameModule.js:496, 504 |
-| `ClientState` | `{dir}` (aim in radians), while the server's aim for the living player differs, at most every 50 ms (see Aim) | GameModule.js:526 |
+| `RejoinGame` | `{roomId, playerId, playerToken}` | GameModule.js:426-430 |
+| `Key` | `{key: "W"/"A"/"S"/"D", isDown: bool}` | GameModule.js:462-465 |
+| `Click` | `{x, y, isDown, button}` (0=left, 2=right) | GameModule.js:499, 507 |
+| `ClientState` | `{dir}` (aim in radians), while the server's aim for the living player differs, at most every 50 ms (see Aim) | GameModule.js:529 |
 | `ExitGame` | `{}` | GameModule.js:285 |
 
 **Server -> Client:**
 
 | Type | Handler | Purpose |
 |------|---------|---------|
-| `RejoinGameResponse` | L339-371 | Auth confirmation, room/player info |
-| `GameState` | L373-375 | Object states + events + training info |
-| `Spectators` | L377-379 | Spectator list update |
-| `ExitGameResponse` | L381-383 | Exit confirmation |
-| `Error` | L385-391 | Error message |
+| `RejoinGameResponse` | L339-374 | Auth confirmation, room/player info |
+| `GameState` | L376-378 | Object states + events + training info, numbered by `seq` (see Order of updates) |
+| `Spectators` | L380-382 | Spectator list update |
+| `ExitGameResponse` | L384-386 | Exit confirmation |
+| `Error` | L388-394 | Error message |
+
+### Order of updates
+
+The server sends updates in parallel, so two of them can arrive in the wrong order. Every `GameState` message carries `seq`, which grows with each update of the room in the order the server read the states. `GameStateManager` never goes back to an older state:
+
+- What a message says about an object is dropped if a message with a higher `seq` about that object has been applied (`isOutdated()`). The rest of the message still applies, and its events still play.
+- A full update says something about every object: one it leaves out is gone. So neither a removed object nor one missing from a newer full update comes back, and an older full update does not remove an object a newer message added.
+- `trainingInfo` follows the newest message that carried it.
+- A successful `RejoinGameResponse` and `reset()` start over (`startUpdateOrder()`), since another room counts from 1 again. The server sends no update of the room before after that response.
+- A message without `seq` always applies.
+
+`objectSeqs` holds the `seq` of the newest message about an object only until a newer full update covers it, so it does not grow.
 
 ### Session State via URL
 
@@ -465,7 +480,7 @@ Game session data passed as query parameters (survives page refresh):
 
 ### Render Loop
 
-60 FPS via `requestAnimationFrame` ([GameModule.js:548-561](../../frontend/public/GameModule.js#L548-L561)):
+60 FPS via `requestAnimationFrame` ([GameModule.js:551-564](../../frontend/public/GameModule.js#L551-L564)):
 
 ```javascript
 animate(timestamp) {
@@ -483,16 +498,16 @@ animate(timestamp) {
 }
 ```
 
-### Render Order ([GameStateManager.js:215-278](../../frontend/public/GameStateManager.js#L215-L278))
+### Render Order ([GameStateManager.js:259-322](../../frontend/public/GameStateManager.js#L259-L322))
 
 Steps 1 to 3 are the world, which a kill can shake, and hold still as one picture (see Kill effects above).
 
-1. Copy the cached backdrop and block layer (L270-271), which covers the whole canvas
-2. Render all other game objects (L273-275)
-3. Render animations (L276)
-4. Draw spectator list - top-left (L218)
-5. Draw training info overlay, then the kill feed below it - top-right (L219-221)
-6. Draw the reticle at the pointer (L222), over everything else
+1. Copy the cached backdrop and block layer (L314-315), which covers the whole canvas
+2. Render all other game objects (L317-319)
+3. Render animations (L320)
+4. Draw spectator list - top-left (L262)
+5. Draw training info overlay, then the kill feed below it - top-right (L263-265)
+6. Draw the reticle at the pointer (L266), over everything else
 
 ## Build Configuration
 
@@ -534,8 +549,8 @@ window.APP_CONFIG = {
 | Game singleton | GameModule.js | 20-91 | Constructor, properties |
 | WebSocket connect | GameModule.js | 231-280 | Connection with auto-reconnect |
 | Message routing | GameModule.js | 312-337 | handleMessage switch |
-| State updates | GameStateManager.js | 70-179 | handleGameStateUpdate |
-| Canvas rendering | GameStateManager.js | 215-278 | render, renderWorld, drawWorld |
+| State updates | GameStateManager.js | 109-223 | handleGameStateUpdate |
+| Canvas rendering | GameStateManager.js | 259-322 | render, renderWorld, drawWorld |
 | Kill effects | KillEffects.js | 5-70 | createBurstAnimation, Impact |
 | Kill feed | KillFeed.js | 11-52 | KillFeed |
 | Sounds and mute | Sounds.js | 8-139 | SOUNDS, SoundPlayer |
@@ -554,7 +569,7 @@ window.APP_CONFIG = {
 
 | To add... | Modify |
 |-----------|--------|
-| New game object type | Create class in `public/game_objects/`, add case in GameStateManager.js:88-120 |
+| New game object type | Create class in `public/game_objects/`, add case in GameStateManager.js:129-161 |
 | New WebSocket message | Add case in GameModule.js:handleMessage (L315-333), add handler method |
 | New REST endpoint | Add function to src/Api.js |
 | New page/route | Add component to src/pages/, add Route in App.js:11-14 |

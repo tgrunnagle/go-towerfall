@@ -1261,10 +1261,18 @@ func (s *Server) stepRoom(entry TrainingStepRoomRequest, ticks int) TrainingStep
 		applyEvent(room, event)
 	}
 	for range ticks {
-		room.stepClock.Advance(DefaultTickInterval)
-		applyEvent(room, game_objects.NewGameEvent(room.ID, game_objects.EventGameTick, nil, 1, nil))
+		stepTick(room)
 	}
 	return steppedRoomResult(room, room.GetDynamicObjectStates())
+}
+
+// stepTick advances a stepped room by one tick. Its clock moves with the simulation
+// lock held too, so that nobody reads the room at a time it has not been ticked to.
+func stepTick(room *GameRoom) {
+	room.simLock.Lock()
+	defer room.simLock.Unlock()
+	room.stepClock.Advance(DefaultTickInterval)
+	applyEventLocked(room, game_objects.NewGameEvent(room.ID, game_objects.EventGameTick, nil, 1, nil))
 }
 
 // steppedRoomResult builds the response entry of a room that was stepped.
