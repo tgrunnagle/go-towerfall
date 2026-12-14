@@ -79,7 +79,7 @@ def agent_outcomes(
 
 
 class TestOpponentStages:
-    """The rule-based stage wins when it should; the stationary one never does."""
+    """The rule-based stage wins when it should; the stationary one rarely does."""
 
     @requires_server
     @pytest.mark.parametrize(("agent", "wins"), [("idle", 95), ("random", 50)])
@@ -115,6 +115,18 @@ class TestOpponentStages:
         assert agent_episodes(server_url, "rule_based_varied", "idle") == episodes
 
     @requires_server
-    def test_stationary_never_beats_random_agent(self, server_url: str) -> None:
-        outcomes = agent_outcomes(server_url, "stationary", "random")
-        assert outcomes["loss"] == 0, outcomes
+    def test_stationary_rarely_beats_random_agent(self, server_url: str) -> None:
+        """The stationary opponent wins only by falling on the agent from its spawn.
+
+        It sends no input, but it spawns in the air, and landing on a player
+        kills it (#273). It won 81 of 4,000 episodes (2.0%), all on step 10, the
+        step that ends its fall. At that rate more than 6 losses in 100 episodes
+        have a chance of 0.4%, and a later loss has another cause.
+        """
+        episodes = agent_episodes(server_url, "stationary", "random")
+        outcomes = count_outcomes(episodes)
+        assert outcomes["loss"] <= 6, outcomes
+        loss_steps = [
+            steps for env in episodes for outcome, steps in env if outcome == "loss"
+        ]
+        assert all(steps <= 10 for steps in loss_steps), loss_steps
