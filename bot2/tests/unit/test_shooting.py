@@ -213,8 +213,15 @@ class TestRuleBasedBotShooting:
             ),
             pytest.param({"dy": 28.0}, Target(200.0, 0.0), id="on the ground"),
             pytest.param(
-                {"dx": -424.0, "dy": -424.0, "jump_count": 1, "dashing": True},
-                Target(200.0, 0.0, velocity_x=-424.0, velocity_y=-424.0, dashing=True),
+                # Far enough away that gravity, which a dash has none of, matters.
+                {
+                    "x": 480.0,
+                    "dx": -424.0,
+                    "dy": -424.0,
+                    "jump_count": 1,
+                    "dashing": True,
+                },
+                Target(280.0, 0.0, velocity_x=-424.0, velocity_y=-424.0, dashing=True),
                 id="dashing",
             ),
         ],
