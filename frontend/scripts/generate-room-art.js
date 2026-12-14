@@ -17,7 +17,8 @@ const HEIGHT = 300;
 // several of them are dark. Every backdrop colour has to be at least this bright (of 255).
 const MIN_BRIGHTNESS = 160;
 
-let { random, randomInt, pick } = createRandom(1);
+// Set for each theme before it is drawn, at the end of this file
+let random, randomInt, pick;
 
 // --------------------------------------------------------------------- shared
 

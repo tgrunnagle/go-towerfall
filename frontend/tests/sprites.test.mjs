@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { beforeEach, test } from 'node:test';
 
 import { BlockLayer, gridCells, tileCells } from '../public/BlockLayer.js';
@@ -95,6 +95,17 @@ test('every room theme has a backdrop the size of a room and a row of tiles', ()
         TILES.forEach(tile => assert.equal(FRAMES[theme + tile]?.sheet, 'tiles', theme + tile));
     });
     assert.deepEqual(sizes.tiles, { width: TILES.length * 10, height: themes.length * 10 });
+});
+
+// CI runs only this component's tests when only the client's themes change
+test('every map of the server names a theme', () => {
+    const maps = new URL('../../backend/pkg/server/game_maps/meta/', import.meta.url);
+    const files = readdirSync(maps).filter(file => file.endsWith('.json'));
+    assert.ok(files.length > 0);
+    files.forEach((file) => {
+        const { theme } = JSON.parse(readFileSync(new URL(file, maps), 'utf8'));
+        assert.ok(Object.hasOwn(ROOM_THEMES, theme), `${file}: ${theme}`);
+    });
 });
 
 test('sheets load once, and a failed one logs one error', (t) => {

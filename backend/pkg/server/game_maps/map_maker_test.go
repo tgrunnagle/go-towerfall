@@ -1,6 +1,8 @@
 package game_maps
 
 import (
+	"errors"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
@@ -360,9 +362,12 @@ func TestCreateMapFromFile_ShippedMaps_MergedBlockCounts(t *testing.T) {
 // in a map's file would go unnoticed
 func TestGetAllMapsMetadata_ShippedMaps_ThemeIsKnownToClient(t *testing.T) {
 	t.Parallel()
+	if _, err := os.Stat("../../../../frontend"); errors.Is(err, fs.ErrNotExist) {
+		t.Skip("the game client is not next to the backend")
+	}
 	client, err := os.ReadFile("../../../../frontend/public/RoomThemes.js")
 	if err != nil {
-		t.Skipf("the game client is not next to the backend: %v", err)
+		t.Fatal(err)
 	}
 	maps, err := GetAllMapsMetadata()
 	if err != nil {
