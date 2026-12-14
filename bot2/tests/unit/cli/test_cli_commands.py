@@ -2,7 +2,6 @@
 
 import re
 import tempfile
-from collections.abc import Iterator
 from functools import partial
 from pathlib import Path
 from typing import Literal
@@ -1488,11 +1487,9 @@ class TestTrainThreads:
     """A CPU training run uses one PyTorch thread."""
 
     @pytest.fixture(autouse=True)
-    def _restore_threads(self) -> Iterator[None]:
-        threads = torch.get_num_threads()
+    def _more_threads(self) -> None:
+        # The CLI tests' conftest restores the count after each test.
         torch.set_num_threads(3)
-        yield
-        torch.set_num_threads(threads)
 
     def test_one_thread_on_cpu(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

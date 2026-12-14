@@ -340,6 +340,52 @@ class TestRunTracker:
         assert saved is not None
         assert saved.timesteps == 7
 
+    def test_read_waits_for_a_file_in_use(
+        self, tracker: RunTracker, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Windows refuses to open a file while another process replaces it."""
+        run = tracker.create_run()
+        read_text = Path.read_text
+        refusals = [PermissionError("in use")] * 3
+
+        def busy_read(path: Path, *args: object, **kwargs: object) -> str:
+            if refusals:
+                raise refusals.pop()
+            return read_text(path, *args, **kwargs)  # ty: ignore[invalid-argument-type]
+
+        monkeypatch.setattr(Path, "read_text", busy_read)
+
+        saved = tracker.get_run(run.run_id)
+
+        assert refusals == []
+        assert saved is not None
+        assert saved.run_id == run.run_id
+
+    def test_cleanup_fails_only_runs_whose_process_is_gone(
+        self, tracker: RunTracker, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Only the dead process's run is failed; no real pid is probed."""
+        gone, alive = tracker.create_run(), tracker.create_run()
+        for run, pid in ((gone, 111), (alive, 222)):
+            run.start(pid=pid)
+            tracker.save_run(run)
+
+        def kill(pid: int, signal: int) -> None:
+            assert signal == 0
+            if pid == 111:
+                raise ProcessLookupError(pid)
+
+        monkeypatch.setattr(os, "kill", kill)
+
+        assert tracker.cleanup_stale_runs() == 1
+
+        failed = tracker.get_run(gone.run_id)
+        still_running = tracker.get_run(alive.run_id)
+        assert failed is not None and still_running is not None
+        assert failed.state == "failed"
+        assert failed.error_message == "Process terminated unexpectedly"
+        assert still_running.state == "running"
+
     def test_save_gives_up_on_a_file_that_stays_in_use(
         self, tracker: RunTracker, monkeypatch: pytest.MonkeyPatch
     ) -> None:

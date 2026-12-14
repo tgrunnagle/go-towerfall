@@ -24,8 +24,10 @@ N_STEPS = 64
 ROLLOUT = NUM_ENVS * N_STEPS
 """Env steps per PPO update, and between checkpoints."""
 
-# Each run's total differs, so that everything it writes says whose it is.
-TOTAL_TIMESTEPS = (2 * ROLLOUT, 3 * ROLLOUT)
+# Each run's total differs, so that everything it writes says whose it is. Both
+# are many rollouts, so that training dwarfs any skew between the processes'
+# starts and the runs overlap.
+TOTAL_TIMESTEPS = (6 * ROLLOUT, 8 * ROLLOUT)
 RUN_TIMEOUT_SECONDS = 300
 
 
