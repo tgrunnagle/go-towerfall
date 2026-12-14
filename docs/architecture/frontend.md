@@ -529,12 +529,12 @@ animate(timestamp) {
 
 Steps 1 to 3 are the world, which a kill can shake, and hold still as one picture (see Kill effects above).
 
-1. Copy the cached backdrop and block layer (L314-315), which covers the whole canvas
-2. Render all other game objects (L317-319)
-3. Render animations (L320)
-4. Draw spectator list - top-left (L262)
-5. Draw training info overlay, then the kill feed below it - top-right (L263-265)
-6. Draw the reticle at the pointer (L266), over everything else
+1. Copy the cached backdrop and block layer (L317-318), which covers the whole canvas
+2. Render all other game objects (L320-322)
+3. Render animations (L323)
+4. Draw spectator list - top-left (L265)
+5. Draw training info overlay, then the kill feed below it - top-right (L266-268)
+6. Draw the reticle at the pointer (L269), over everything else
 
 ## Build Configuration
 

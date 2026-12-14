@@ -108,8 +108,17 @@ func TestPlayerCatch_AnyMovement_Catches(t *testing.T) {
 	tests := []struct {
 		name    string
 		prepare func(player *PlayerGameObject, clock *simclock.ManualClock, objects []GameObject)
+		blocks  []GameObject
 		arrowDx float64
 	}{
+		{name: "on the ground", arrowDx: 800, blocks: []GameObject{
+			NewBlockGameObject("floor", rectPoints(300, 420, 500, 440)),
+		}, prepare: func(player *PlayerGameObject, clock *simclock.ManualClock, objects []GameObject) {
+			clock.Advance(20 * time.Millisecond)
+			if player.Handle(tickEvent(), objects); !player.onGround {
+				t.Error("setup: the player is not resting on the floor")
+			}
+		}},
 		{name: "in the air, arrow from the left", arrowDx: 800},
 		{name: "in the air, arrow from the right", arrowDx: -800},
 		{name: "dashing", arrowDx: 800, prepare: func(player *PlayerGameObject, _ *simclock.ManualClock, objects []GameObject) {
@@ -128,7 +137,7 @@ func TestPlayerCatch_AnyMovement_Catches(t *testing.T) {
 			t.Parallel()
 			clock := simclock.NewManualClock()
 			player, shooter := newCatchTest(t, clock, 1)
-			objects := []GameObject{player}
+			objects := append([]GameObject{player}, tt.blocks...)
 			if tt.prepare != nil {
 				tt.prepare(player, clock, objects)
 			}

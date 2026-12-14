@@ -1,6 +1,7 @@
 package server
 
 import (
+	"math"
 	"testing"
 
 	"go-ws-server/pkg/server/constants"
@@ -34,12 +35,13 @@ func TestPlayerCatch_SendsOneEvent(t *testing.T) {
 				if event.Data["objectID"] != "victim" {
 					t.Errorf("objectID = %v, want victim", event.Data["objectID"])
 				}
-				for _, key := range []string{"x", "y"} {
-					if _, ok := event.Data[key].(float64); !ok {
-						t.Errorf("%s = %v, want a number", key, event.Data[key])
-					}
+				state := update.ObjectStates["victim"]
+				x, y := event.Data["x"].(float64), event.Data["y"].(float64)
+				playerX, playerY := state[constants.StateX].(float64), state[constants.StateY].(float64)
+				if distance := math.Hypot(x-playerX, y-playerY); distance > constants.PlayerRadius+1 {
+					t.Errorf("caught at (%v, %v), %v px from the player, want a point that touches it", x, y, distance)
 				}
-				if state := update.ObjectStates["victim"]; state[constants.StateArrowCount] != 3 {
+				if state[constants.StateArrowCount] != 3 {
 					t.Errorf("the update has %v arrows for the player, want 3", state[constants.StateArrowCount])
 				}
 			case game_objects.EventPlayerDied:

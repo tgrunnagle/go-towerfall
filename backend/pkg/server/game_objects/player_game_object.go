@@ -482,13 +482,13 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 
 					// Create a grounded arrow if the player has any
 					if arrowCount, exists := p.GetStateValue(constants.StateArrowCount); exists && arrowCount.(int) > 0 {
-						arrow := newDroppedArrowGameObject(uuid.New().String(), p, p.wrapPosition, p.clock)
+						dropped := newDroppedArrowGameObject(uuid.New().String(), p, p.wrapPosition, p.clock)
 						raisedEvents = append(raisedEvents, NewGameEvent(
 							event.RoomID,
 							EventObjectCreated,
 							map[string]interface{}{
 								"type":   constants.ObjectTypeArrow,
-								"object": arrow,
+								"object": dropped,
 							},
 							1,
 							p,
@@ -502,7 +502,7 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 
 					// Get the killer's player ID from the arrow source
 					killerID := ""
-					if arrow, ok := obj.(*ArrowGameObject); ok && arrow.SourcePlayer != nil {
+					if arrow.SourcePlayer != nil {
 						killerID = arrow.SourcePlayer.GetID()
 					}
 
