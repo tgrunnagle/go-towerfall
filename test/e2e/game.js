@@ -3,6 +3,17 @@ import { test as base, expect } from '@playwright/test';
 // Its spawn points all have open ground towards the middle of the map
 const DEFAULT_MAP_TYPE = 'tower_1';
 
+// Flat ground with nothing on it, and a spawn point at each end
+export const OPEN_MAP_TYPE = 'default';
+
+// The server's arrow at full charge, in game pixels and seconds
+const ARROW_SPEED = 800;
+const ARROW_GRAVITY = 400;
+const FULL_CHARGE_MS = 800;
+
+// How long to draw for a shot at full charge, well before it breaks
+export const DRAW_MS = FULL_CHARGE_MS + 200;
+
 export const test = base.extend({
   // Opens a page for another player, in a browser context of its own. Playwright
   // does not close such contexts, and an open one would keep its game running
@@ -84,5 +95,42 @@ export const heldPlayers = (page) => page.evaluate(() =>
 export async function expectPlayers(page, names) {
   await expect.poll(async () => (await heldPlayers(page)).map(player => player.name)).toEqual(names);
 }
+
+// The players of the open map spawn in the air
+export async function expectOnGround(page) {
+  await expect.poll(async () => (await heldPlayers(page)).map(({ y }) => Math.round(y))).toEqual([540, 540]);
+}
+
+// Where shooter stands, and the angle at which its arrow at full charge hits target:
+// as high above it as the arrow falls on its way. Both stand on the ground.
+export async function aimAt(page, shooter, target) {
+  const held = await heldPlayers(page);
+  const [from, to] = [shooter, target].map(name => held.find(player => player.name === name));
+  const distance = Math.abs(to.x - from.x);
+  const elevation = Math.asin(distance * ARROW_GRAVITY / ARROW_SPEED ** 2) / 2;
+  return { from, angle: Math.atan2(-Math.sin(elevation), Math.sign(to.x - from.x) * Math.cos(elevation)) };
+}
+
+// The texts the game draws in one frame
+export const shownTexts = (page) => page.evaluate(() => new Promise((resolve) => {
+  const { ctx } = window.gameInstance;
+  const texts = [];
+  // The game has requested its callback for this frame and the next one before these run
+  requestAnimationFrame(() => {
+    ctx.fillText = function (text, ...args) {
+      texts.push(text);
+      CanvasRenderingContext2D.prototype.fillText.call(this, text, ...args);
+    };
+    requestAnimationFrame(() => {
+      delete ctx.fillText;
+      resolve(texts);
+    });
+  });
+}));
+
+// Both pages show the texts. They are checked at once, since the result of a round is
+// shown for 2 s only
+export const expectShown = (pages, ...texts) => Promise.all(pages.map(page =>
+  expect.poll(() => shownTexts(page), { intervals: [100] }).toEqual(expect.arrayContaining(texts))));
 
 export { expect };
