@@ -51,7 +51,7 @@ const (
 	StateArrowGrounded     = "ag"   // arrow grounded state (boolean)
 	StateShooting          = "sht"  // shooting state (boolean)
 	StateShootingStartTime = "shts" // shooting start time (float64)
-	StateJumpCount         = "jc"   // air moves, jumps and dashes, made since the player last touched ground (int)
+	StateJumpCount         = "jc"   // air moves, jumps and dashes, made since the player last touched ground or stomped (int)
 	StateArrowCount        = "ac"   // arrow count (int)
 	StateArrowOwner        = "own"  // arrow owner player ID (string)
 	StateDashing           = "dsh"  // dashing state (boolean), worked out when the state is read
@@ -61,20 +61,23 @@ const (
 
 // Player constants
 const (
-	PlayerRadius                = 20.0
-	PlayerSpeedXMetersPerSec    = 15.0
-	PlayerJumpSpeedMetersPerSec = 26.5
-	PlayerGravityMetersPerSec2  = 35.0
-	PlayerDashSpeedMetersPerSec = 30.0
-	PlayerDashDurationSec       = 0.15
-	PlayerDashCooldownSec       = 0.5 // from the start of the dash
-	PlayerStartingHealth        = 100
-	PlayerMaxJumps              = 2 // air moves, a jump or a dash each, before the player must touch ground
-	PlayerRespawnTimeSec        = 5.0
-	PlayerMassKg                = 50.0
-	PlayerStartingArrows        = 4
-	PlayerMaxArrows             = 4
-	SpawnOccupiedDistancePx     = 100.0 // a living player this close to a spawn location occupies it
+	PlayerRadius                   = 20.0
+	PlayerSpeedXMetersPerSec       = 15.0
+	PlayerJumpSpeedMetersPerSec    = 26.5
+	PlayerGravityMetersPerSec2     = 35.0
+	PlayerDashSpeedMetersPerSec    = 30.0
+	PlayerDashDurationSec          = 0.15
+	PlayerDashCooldownSec          = 0.5 // from the start of the dash
+	PlayerStartingHealth           = 100
+	PlayerMaxJumps                 = 2    // air moves, a jump or a dash each, before the player must touch ground
+	PlayerStompMinHeightPx         = 28.0 // how far above the victim a stomper is at first contact, within about 45 degrees of straight up
+	PlayerStompMinFallMetersPerSec = 5.0  // the slowest fall that stomps
+	PlayerStompBounceMetersPerSec  = 20.0 // up, after a stomp
+	PlayerRespawnTimeSec           = 5.0
+	PlayerMassKg                   = 50.0
+	PlayerStartingArrows           = 4
+	PlayerMaxArrows                = 4
+	SpawnOccupiedDistancePx        = 100.0 // a living player this close to a spawn location occupies it
 )
 
 // Bullet constants

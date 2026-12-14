@@ -307,6 +307,8 @@ func (p *PlayerGameObject) wrap(m *playerMotion) {
 	landed.x, landed.y = wrappedX, wrappedY
 	if landed.pushOut(m.solids) && math.Hypot(landed.x-wrappedX, landed.y-wrappedY) <= maxWrapPushPx {
 		*m = landed
+		// The player did not move there in a straight line
+		p.stompCheck = nil
 		return
 	}
 
@@ -326,14 +328,20 @@ func (p *PlayerGameObject) wrap(m *playerMotion) {
 func (p *PlayerGameObject) settle(m *playerMotion) {
 	p.wrap(m)
 	if m.onGround {
-		if m.committed() && !m.dashing {
-			m.dx = m.walkDx
-		}
-		m.jumpCount = 0
+		m.land()
 	}
 	if m.dashing && m.stopped() {
 		m.endDash()
 	}
+}
+
+// land gives the player its air moves back, which ends a commitment: dx then follows the
+// held keys. During a dash the end rule does that instead.
+func (m *playerMotion) land() {
+	if m.committed() && !m.dashing {
+		m.dx = m.walkDx
+	}
+	m.jumpCount = 0
 }
 
 // storeMotion makes m, with any change of velocity since moveTo, the player's

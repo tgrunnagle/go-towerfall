@@ -46,6 +46,7 @@ backend/
     │   │   ├── player_movement.go    # Player movement, wall push-out, room wrap
     │   │   ├── player_dash.go        # Dash: start, direction, end rule
     │   │   ├── player_keys.go        # Held movement keys
+    │   │   ├── player_stomp.go       # Stomps: the check after a tick, death, bounce
     │   │   ├── arrow_game_object.go  # Arrow projectile with physics
     │   │   ├── bullet_game_object.go # Fast bullet projectile
     │   │   ├── block_game_object.go  # Static collision geometry
@@ -103,9 +104,9 @@ Each room runs an independent tick loop with its own game state, except a steppe
 | `GameRoom` struct | [game_room.go:81-147](../../backend/pkg/server/game_room.go#L81-L147) |
 | `NewGameRoomWithTrainingConfig()` | [game_room.go:229-310](../../backend/pkg/server/game_room.go#L229-L310) |
 | `WithClock()` / `AsStepped()` / `WithSeed()` room options | [game_room.go:186-208](../../backend/pkg/server/game_room.go#L186-L208) |
-| `StartTickLoop()` | [game_room.go:526-555](../../backend/pkg/server/game_room.go#L526-L555) |
-| `Handle()` (event processing) | [game_room.go:397-428](../../backend/pkg/server/game_room.go#L397-L428) |
-| `Reset()` (training episode reset) | [game_room.go:703-767](../../backend/pkg/server/game_room.go#L703-L767) |
+| `StartTickLoop()` | [game_room.go:536-565](../../backend/pkg/server/game_room.go#L536-L565) |
+| `Handle()` (event processing) | [game_room.go:397-438](../../backend/pkg/server/game_room.go#L397-L438) |
+| `Reset()` (training episode reset) | [game_room.go:713-777](../../backend/pkg/server/game_room.go#L713-L777) |
 | `TrainingOptions` struct | [game_room.go:59-70](../../backend/pkg/server/game_room.go#L59-L70) |
 
 **Tick configuration:**
@@ -143,6 +144,8 @@ Subscription-based event model with priority queue processing.
 | `object_created` / `object_destroyed` | Lifecycle events |
 | `player_died` | Player death (triggers respawn, stats update) |
 
+**Stomps after a tick:** objects handle a tick one after another, in the order they subscribed, so a check inside a player's own handler would compare a player that has moved with one that has not. So the room checks players against each other itself: once every object has handled a `game_tick`, `GameRoom.Handle()` calls `ResolveStomps`. It finds every stomp first, then kills the victims in the order they joined, then bounces the stompers that are still alive. The `player_died` and `object_created` events it returns join those of the tick, so stats and updates treat a stomp like any other kill. [Player](#player) has the rule.
+
 ### Object Management
 
 | Item | Location |
@@ -168,7 +171,7 @@ All game entities implement this interface.
 | Item | Location |
 |------|----------|
 | `PlayerGameObject` | [player_game_object.go](../../backend/pkg/server/game_objects/player_game_object.go) |
-| Player constants | [constants.go:63-78](../../backend/pkg/server/constants/constants.go#L63-L78) |
+| Player constants | [constants.go:63-81](../../backend/pkg/server/constants/constants.go#L63-L81) |
 
 **Properties:**
 - Speed: 15 m/s (300 px/s) horizontal, 26.5 m/s (530 px/s) jump and fast-fall, 30 m/s (600 px/s) dash
@@ -177,12 +180,12 @@ All game entities implement this interface.
 - Starting arrows: 4 (max 4)
 - Respawn time: 5s (0 in training with instant respawn)
 - Respawn: death records a respawn deadline on the room's sim clock (death time + respawn time); the player respawns on the first game tick at or after it. There is no timer: a dead player stays dead until a tick sees the deadline. A respawn time of 0 respawns the player within the tick that killed them. `Reset()` clears a pending deadline. The respawn location avoids living players when the map has a free one (see [GameRoom](#gameroom), Spawn locations).
-- Death: an arrow in flight shot by another player kills on contact. A player dies at most once per tick: the first arrow that touches it, in the order the arrows entered the room, gets the kill, and the player takes no further part in that tick, also when it respawned at once. Other arrows that touch it fly on.
-- Bounding shape: Circle (radius 20px)
+- Death: an arrow in flight shot by another player kills on contact, and so does a stomp (below). A player dies at most once per tick: the first arrow that touches it, in the order the arrows entered the room, gets the kill, and the player takes no further part in that tick, also when it respawned at once. Other arrows that touch it fly on.
+- Bounding shape: Circle (radius 20px). Players pass through each other, except for a stomp
 
 **Moving:** the server tracks which of W, A, S and D each player holds, and nothing about other keys.
 - **Steering**: A and D set `dx` to 15 m/s left or right, and releasing them sets it to 0. With both held the one pressed last wins, and releasing it gives the other one back. A repeated key-down of a held key sets `dx` again (a wall may have zeroed it) but does not make it the last pressed.
-- **Air move**: a jump (W) or a dash (SPACE). A player has `PlayerMaxJumps` (2) of them until it next touches ground. `jc` counts them, and touching ground resets it at once, also during a dash. So a dash along the ground followed by a jump leaves one.
+- **Air move**: a jump (W) or a dash (SPACE). A player has `PlayerMaxJumps` (2) of them until it next touches ground. `jc` counts them, and touching ground resets it at once, also during a dash. So a dash along the ground followed by a jump leaves one. A stomp resets it too.
 - **Dash**: a short burst at a fixed velocity with no gravity: 30 m/s for 0.15 s (`PlayerDashDurationSec`), so 90 px. SPACE starts one if the player has an air move left and no dash cooldown is active; otherwise the press is dropped. Its release does nothing.
   - The direction comes from the held keys: the winning one of A and D, plus W for up and S for down, scaled to unit length. When they give none, it is the player's aim (`dir`).
   - The **dash cooldown** lasts 0.5 s from the start of the dash (`PlayerDashCooldownSec`): `dcd` is its end.
@@ -193,6 +196,13 @@ All game entities implement this interface.
 - **Fast-fall**: S in the air sets `dy` to at least 26.5 m/s down. It uses no air move and works while committed. On the ground it does nothing. The bots' control for it is called dive.
 - **Releasing the keys**: a death, a respawn, `Reset()`, the close of the player's last connection and a rejoin release every held key. The last two also set `dx` to 0 if the player can steer. In a stepped room connections release nothing. Respawn and `Reset()` also clear `jc`, the dash and its cooldown.
 
+**Stomp:** a kill by landing on another player from above. After each game tick the room looks at how every two players that lived through it moved relative to each other since the last check, as a straight line (`ResolveStomps` in [player_stomp.go](../../backend/pkg/server/game_objects/player_stomp.go)). The first moment at which their centres are 40 px apart decides, not where the tick ends, since two players can close 24 px in a tick.
+- **Conditions**: B stomps A when, at that moment, B's centre is at least 28 px above A's (`PlayerStompMinHeightPx`, so within about 45° of straight up) and B moves down relative to A, and B itself moved down at 5 m/s or more since the last check (`PlayerStompMinFallMetersPerSec`). Every other contact does nothing.
+- **Excluded**: players that overlapped at the last check already, and a player that respawned or crossed the room's edge since then, which neither stomps nor is stomped in that check. Only the direct distance counts, not the one around the edge.
+- **Death**: A dies as from an arrow, also while it dashes or is committed, and B gets the kill. If two players stomp A at once it dies once, and the one that joined first gets the kill. A drops one arrow if it has any, out of its own count: an arrow that kills is used up and the dropped one replaces it, but a stomp uses up none.
+- **Bounce**: B's `dy` becomes 20 m/s up (`PlayerStompBounceMetersPerSec`), which lifts it about 114 px. A player that stomps two others at once bounces once. One that died in the same tick does not bounce, also when it respawned at once; if a stomp killed it, its own stomp still counts.
+- **Counts as a landing**: B's `jc` becomes 0. A commitment ends, and `dx` follows the held A or D, or is 0. A dash ends by its end rule. In every other case `dx` stays.
+
 **Shooting:** a left-click press starts a charge (`sht` true, `shts` the press time) if the player has an arrow and no shot cooldown is active; the release fires an arrow whose launch speed grows with the charge time (see [Arrow](#arrow)). All times are on the room's sim clock, in milliseconds.
 - **Full charge**: a shot held for at least `ArrowMaxPowerTimeSec` (0.8 s). Holding longer adds no speed.
 - **Over-charge**: the time a shot is held past full charge.
@@ -201,14 +211,14 @@ All game entities implement this interface.
 - **Cancel**: a right-click while shooting ends the charge with no arrow, no arrow loss and no cooldown. A right-click while not shooting changes nothing.
 - **Death** ends a charge the same way: a shot held through death is gone, with no break or cooldown on respawn.
 
-**State keys:** `x`, `y`, `dx`, `dy`, `dir`, `h` (health), `dead`, `sht` (shooting), `shts` (shooting start time, sim ms), `shcd` (shot cooldown end, sim ms, same unit as `shts`), `ac` (arrow count), `jc` (jump count: the air moves made since the player last touched ground), `dsh` (dashing, worked out at the time of the read), `dcd` (dash cooldown end, sim ms, same unit as `shcd`)
+**State keys:** `x`, `y`, `dx`, `dy`, `dir`, `h` (health), `dead`, `sht` (shooting), `shts` (shooting start time, sim ms), `shcd` (shot cooldown end, sim ms, same unit as `shts`), `ac` (arrow count), `jc` (jump count: the air moves made since the player last touched ground or stomped), `dsh` (dashing, worked out at the time of the read), `dcd` (dash cooldown end, sim ms, same unit as `shcd`)
 
 ### Arrow
 
 | Item | Location |
 |------|----------|
 | `ArrowGameObject` | [arrow_game_object.go](../../backend/pkg/server/game_objects/arrow_game_object.go) |
-| Arrow constants | [constants.go:87-101](../../backend/pkg/server/constants/constants.go#L87-L101) |
+| Arrow constants | [constants.go:90-104](../../backend/pkg/server/constants/constants.go#L90-L104) |
 
 **States:**
 - Flying: Line-segment collision, affected by arrow gravity (20 m/s²). Each tick's move is checked against the blocks in steps of at most the arrow's length, so a long tick cannot carry it through a wall, and the arrow lands at the first step that touches one. A tick that moves the arrow further than its length also hits another player anywhere along that move, even if the arrow has landed by the end of it, so a late tick cannot carry it past one
@@ -234,7 +244,7 @@ Static geometry from the map layout: each block is one axis-aligned rectangle me
 | Item | Location |
 |------|----------|
 | `BulletGameObject` | [bullet_game_object.go](../../backend/pkg/server/game_objects/bullet_game_object.go) |
-| Bullet constants | [constants.go:81-84](../../backend/pkg/server/constants/constants.go#L81-L84) |
+| Bullet constants | [constants.go:84-87](../../backend/pkg/server/constants/constants.go#L84-L87) |
 
 Fast projectile with short lifetime (0.1s, 1024px range).
 
@@ -424,8 +434,8 @@ Each tick:
 | Item | Location |
 |------|----------|
 | `TrainingOptions` struct | [game_room.go:59-70](../../backend/pkg/server/game_room.go#L59-L70) |
-| `IsTrainingComplete()` | [game_room.go:593-617](../../backend/pkg/server/game_room.go#L593-L617) |
-| Spectator throttling | [game_room.go:782-793](../../backend/pkg/server/game_room.go#L782-L793) |
+| `IsTrainingComplete()` | [game_room.go:603-627](../../backend/pkg/server/game_room.go#L603-L627) |
+| Spectator throttling | [game_room.go:792-803](../../backend/pkg/server/game_room.go#L792-L803) |
 
 **Options:**
 - `TickMultiplier` (1.0-20.0x) - Raises tick frequency (a 20ms tick becomes 20ms / multiplier). It does not change game speed: objects still move by velocity times sim-clock time elapsed, so in a wall-clock room a game runs at real-time speed whatever the multiplier; more ticks only sample it more often.
@@ -454,7 +464,7 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 | Item | Location |
 |------|----------|
 | `SpectatorThrottler` struct | [game_room.go:74-78](../../backend/pkg/server/game_room.go#L74-L78) |
-| `ShouldThrottleSpectatorUpdate()` | [game_room.go:782-793](../../backend/pkg/server/game_room.go#L782-L793) |
+| `ShouldThrottleSpectatorUpdate()` | [game_room.go:792-803](../../backend/pkg/server/game_room.go#L792-L803) |
 
 ## Concurrency Model
 
@@ -480,7 +490,7 @@ When ticks fall behind, the waiting ones run one after another. Each moves the r
 
 **Lock order:** `stepLock`, then `simLock`, then `LockObject`, then a player's `eventMutex`, then the ObjectManager's `Mutex`. Nothing that holds one of the later ones waits for `simLock`. No connection is written to while it is held: an update is queued after its release, and each connection is written to on a goroutine of its own (`writeToRoomConnection`), so one that stopped reading holds up only itself. A connection's `WriteMutex` comes before `serverLock`: `writeToRoomConnection` checks, holding both, that the connection is still in the room. So never write to a connection, or wait for its `WriteMutex`, while holding `serverLock`.
 
-**One event at a time per player:** `Handle`, `GetState` and `Reset` of a player hold its `eventMutex` from start to end, so a read that does not take the simulation lock sees no half-written state either. `Mutex` still guards each state value for readers that do not wait, such as another object's collision check. A player inside an event may take the ObjectManager's `Mutex` (a respawn looks for a free spawn location), so `GetState` is never called with that held, and an event never takes `simLock` or `LockObject` or calls a player's `GetState`. A respawn reads the other players through `Location()` instead.
+**One event at a time per player:** `Handle`, `GetState` and `Reset` of a player, and each step of the stomp check on it, hold its `eventMutex` from start to end, so a read that does not take the simulation lock sees no half-written state either. `Mutex` still guards each state value for readers that do not wait, such as another object's collision check. A player inside an event may take the ObjectManager's `Mutex` (a respawn looks for a free spawn location), so `GetState` is never called with that held, and an event never takes `simLock` or `LockObject` or calls a player's `GetState`. A respawn reads the other players through `Location()` instead. The stomp check after a tick takes one player's `eventMutex` at a time.
 
 **Pattern:** Per-room tick goroutine (none for stepped rooms, which advance on the request goroutine of `/api/training/step`) + per-connection read goroutine + worker goroutines for update queues.
 
