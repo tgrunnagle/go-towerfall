@@ -114,6 +114,20 @@ export class Constants {
     static AIM_SEND_INTERVAL_MS = 50; // minimum time between sends
     static AIM_SEND_TOLERANCE_RAD = 0.01; // difference from the server's aim that is not sent
 
+    // Reading a controller (see Gamepad.js). A control counts as pressed from its PRESS
+    // level, and as released below its RELEASE level, both of at most 1.
+    static PAD_WALK_PRESS = 0.35; // left stick, to the side
+    static PAD_WALK_RELEASE = 0.25;
+    static PAD_FALL_PRESS = 0.6; // left stick, down
+    static PAD_FALL_RELEASE = 0.45;
+    static PAD_TRIGGER_PRESS = 0.35;
+    static PAD_TRIGGER_RELEASE = 0.2;
+    static PAD_AIM_PRESS = 0.3; // right stick, the length of both axes; released below the same
+    static PAD_RETICLE_DISTANCE_PX = 120; // from the player, while a controller aims
+    // From the player to the point a controller shoots at. Far, because the server shoots
+    // from its own position of the player, which differs from the drawn one.
+    static PAD_SHOT_DISTANCE_PX = 2000;
+
     static SPECTATOR_TEXT_FONT = '20px Arial';
     static SPECTATOR_TEXT_COLOR = '#000000';
     static SPECTATOR_TEXT_OFFSET_X = 20;

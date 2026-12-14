@@ -90,6 +90,15 @@ export function installFakeBrowser() {
     };
 }
 
+// A controller as a browser reports it. Set axes and buttons to what is held, as in
+// fakePad({ axes: { 0: 1 }, buttons: { 7: 0.5 } }) for the left stick and half a right trigger.
+export const fakePad = ({ axes = {}, buttons = {}, ...state } = {}) => ({
+    index: 0, connected: true, mapping: 'standard',
+    axes: Array.from({ length: 4 }, (_, i) => axes[i] ?? 0),
+    buttons: Array.from({ length: 17 }, (_, i) => ({ value: buttons[i] ?? 0, pressed: (buttons[i] ?? 0) > 0 })),
+    ...state,
+});
+
 // A Web Audio API that starts suspended, as before the first click or key, and
 // lists every oscillator and noise source it started, with the peak of its gain
 // and the times it starts and stops at
