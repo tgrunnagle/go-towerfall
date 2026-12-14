@@ -1,5 +1,6 @@
 import { GameObjectWithPosition } from './GameObject.js';
 import { Constants } from '../Constants.js';
+import { itemKind } from '../ItemKinds.js';
 import { ART_SCALE, FRAMES, sprites } from '../Sprites.js';
 
 export class ArrowGameObject extends GameObjectWithPosition {
@@ -59,7 +60,7 @@ export class ArrowGameObject extends GameObjectWithPosition {
     // The tail is at the arrow's position and the tip ahead of it, like the
     // server's hitbox
     drawSprite(canvasCtx, timestamp, x, y) {
-        const frame = this.isSpecial() ? 'specialArrow' : 'arrow';
+        const frame = this.isSpecial() ? itemKind(this.serverState.kind).arrowFrame : 'arrow';
         canvasCtx.save();
         canvasCtx.translate(x, y);
         canvasCtx.rotate(this.flightDir);
@@ -122,7 +123,7 @@ export class ArrowGameObject extends GameObjectWithPosition {
             canvasCtx.lineTo(-arrowLength, -arrowWidth); // bottom left
             canvasCtx.closePath();
 
-            canvasCtx.fillStyle = this.isSpecial() ? Constants.SPECIAL_ARROW_PLAIN_COLOR : '#000000';
+            canvasCtx.fillStyle = this.isSpecial() ? itemKind(this.serverState.kind).arrowPlainColor : '#000000';
             canvasCtx.fill();
             
             canvasCtx.restore();

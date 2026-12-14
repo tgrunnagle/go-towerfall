@@ -540,6 +540,26 @@ class TestGameStateModel:
         assert state.players["player-1"].arrow_count == 3
         assert state.arrows["arrow-1"].grounded
 
+    @pytest.mark.parametrize("kind", ["bomb", "swap", "a kind of the future"])
+    @pytest.mark.parametrize("effects", [{}, {"boots": 12500.0, "shield": 0}])
+    def test_any_item_kind_and_effects_parse(
+        self, game_update: GameUpdate, kind: str, effects: dict[str, float]
+    ) -> None:
+        """Bots read states with any kind of item and with active player items."""
+        player = game_update.object_states["player-1"]
+        arrow = game_update.object_states["arrow-1"]
+        assert player is not None and arrow is not None
+        player |= {"itm": kind, "fx": effects}
+        arrow |= {"kind": kind}
+        item = {"id": "item-1", "objectType": "item", "x": 1.0, "y": 2.0, "rad": 12.0}
+        game_update.object_states["item-1"] = {**item, "kind": kind}
+
+        state = GameState.from_update(game_update)
+        assert set(state.players) == {"player-1", "player-2"}
+        assert set(state.arrows) == {"arrow-1"}
+        assert state.players["player-1"].x == player["x"]
+        assert state.arrows["arrow-1"].x == arrow["x"]
+
     def test_get_player_by_name(self, game_update: GameUpdate) -> None:
         """Test finding player by name."""
         state = GameState.from_update(game_update)

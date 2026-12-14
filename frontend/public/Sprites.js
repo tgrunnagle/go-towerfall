@@ -54,6 +54,7 @@ export const FRAMES = {
     reticle: { sheet: 'items', x: 28, y: 16, w: 15, h: 15 },
     bomb: { sheet: 'items', x: 44, y: 15, w: 12, h: 16 },
     bombIcon: { sheet: 'items', x: 58, y: 16, w: 5, h: 7 },
+    shield: { sheet: 'items', x: 0, y: 32, w: 12, h: 14 },
 
     ...Object.fromEntries(tileFrames),
 };

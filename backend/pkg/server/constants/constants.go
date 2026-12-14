@@ -29,9 +29,10 @@ const (
 	ObjectTypeItem   = "item"
 )
 
-// Item kinds
+// Item kinds. game_objects.ItemKinds lists those that can drop
 const (
-	ItemKindBomb = "bomb" // turns the next arrow its holder fires into a bomb arrow
+	ItemKindBomb   = "bomb"   // turns the next arrow its holder fires into a bomb arrow
+	ItemKindShield = "shield" // saves its holder from one death
 )
 
 // Object state keys
@@ -65,7 +66,8 @@ const (
 	StateCatching           = "cth"  // whether the catch window is open (boolean), worked out when the state is read
 	StateCatchCooldownUntil = "ccd"  // sim time in ms, same unit as shcd, at which the current or last catch cooldown ends (float64)
 	StateItem               = "itm"  // kind of the item the player holds, or "" (string)
-	StateKind               = "kind" // what an item is; of an arrow, "bomb" for a bomb arrow until it explodes, otherwise "" (string)
+	StateEffects            = "fx"   // the player items that act on the player: kind -> sim time in ms, same unit as shcd, at which it ends, or 0 without an end (map[string]float64)
+	StateKind               = "kind" // what an item is; of an arrow, the arrow item whose power it has, until that is used up, otherwise "" (string)
 	StateShotCooldownUntil  = "shcd" // sim time in ms, same unit as shts, at which the current or last shot cooldown ends (float64)
 )
 
@@ -88,6 +90,7 @@ const (
 	PlayerStompMinFallMetersPerSec = 5.0  // the slowest fall that stomps
 	PlayerStompBounceMetersPerSec  = 20.0 // up, after a stomp
 	PlayerRespawnTimeSec           = 5.0
+	PlayerShieldGraceSec           = 0.5 // after its shield popped, a player cannot die for this long
 	PlayerMassKg                   = 50.0
 	PlayerStartingArrows           = 4
 	PlayerMaxArrows                = 4

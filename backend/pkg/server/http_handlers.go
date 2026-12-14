@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -100,6 +101,37 @@ func (s *Server) HandleGetMaps(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// GetItemsResponse represents the response to a request for the item kinds
+type GetItemsResponse struct {
+	Items []game_objects.ItemKind `json:"items"`
+}
+
+// HandleGetItems handles HTTP requests to get the kinds of items that can drop
+func (s *Server) HandleGetItems(w http.ResponseWriter, r *http.Request) {
+	// Set response headers
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+
+	// Handle preflight requests
+	if r.Method == "OPTIONS" {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+
+	// Only allow GET requests
+	if r.Method != "GET" {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		writeJSON(w, map[string]interface{}{
+			"error": "Method not allowed",
+		})
+		return
+	}
+
+	writeJSON(w, GetItemsResponse{Items: game_objects.ItemKinds()})
+}
+
 // CreateGameRequest represents the request to create a new game
 type CreateGameHTTPRequest struct {
 	PlayerName string `json:"playerName"`
@@ -119,6 +151,9 @@ type CreateGameHTTPRequest struct {
 	// ItemDrops makes items appear during play. It cannot be combined with trainingMode,
 	// nor with seed, which would tell whoever picked it where the next item drops.
 	ItemDrops bool `json:"itemDrops,omitempty"`
+	// ItemKinds are the kinds of items that drop, from GET /api/items; without it every kind
+	// does. It requires itemDrops.
+	ItemKinds []string `json:"itemKinds,omitempty"`
 	// RoundsToWin makes a match room, where the first player to win that many rounds wins
 	// the match. 0 is free play. It cannot be combined with trainingMode.
 	RoundsToWin int `json:"roundsToWin,omitempty"`
@@ -258,6 +293,39 @@ func validateRounds(req *CreateGameHTTPRequest) error {
 	return nil
 }
 
+// validateItemDrops checks the item drops that a request to create a game asks for.
+func validateItemDrops(req *CreateGameHTTPRequest) error {
+	if req.ItemDrops && (req.TrainingMode || req.Seed != nil) {
+		return errors.New("itemDrops cannot be combined with trainingMode or seed")
+	}
+	if req.ItemKinds == nil {
+		return nil
+	}
+	if !req.ItemDrops {
+		return errors.New("itemKinds requires itemDrops")
+	}
+	if len(req.ItemKinds) == 0 {
+		return errors.New("itemKinds must name at least one kind")
+	}
+	for i, kind := range req.ItemKinds {
+		if !slices.ContainsFunc(game_objects.ItemKinds(), func(k game_objects.ItemKind) bool { return k.Kind == kind }) {
+			return fmt.Errorf("itemKinds has an unknown kind %q", kind)
+		}
+		if slices.Contains(req.ItemKinds[:i], kind) {
+			return fmt.Errorf("itemKinds has the kind %q more than once", kind)
+		}
+	}
+	return nil
+}
+
+// itemDropOptions returns the room options for the item drops that a valid request asks for.
+func itemDropOptions(req *CreateGameHTTPRequest) []RoomOption {
+	if !req.ItemDrops {
+		return nil
+	}
+	return []RoomOption{WithItemDrops(req.ItemKinds...)}
+}
+
 // HandleCreateGame handles HTTP requests to create a new game
 func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 	// Set response headers
@@ -302,20 +370,11 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if err := cmp.Or(validatePlayerName(req.PlayerName), validateRounds(&req)); err != nil {
+	if err := cmp.Or(validatePlayerName(req.PlayerName), validateRounds(&req), validateItemDrops(&req)); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		writeJSON(w, CreateGameHTTPResponse{
 			Success: false,
 			Error:   err.Error(),
-		})
-		return
-	}
-
-	if req.ItemDrops && (req.TrainingMode || req.Seed != nil) {
-		w.WriteHeader(http.StatusBadRequest)
-		writeJSON(w, CreateGameHTTPResponse{
-			Success: false,
-			Error:   "itemDrops cannot be combined with trainingMode or seed",
 		})
 		return
 	}
@@ -398,9 +457,7 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 	if req.Seed != nil {
 		roomOptions = append(roomOptions, WithSeed(*req.Seed))
 	}
-	if req.ItemDrops {
-		roomOptions = append(roomOptions, WithItemDrops())
-	}
+	roomOptions = append(roomOptions, itemDropOptions(&req)...)
 	if req.RoundsToWin > 0 {
 		roomOptions = append(roomOptions, WithRounds(req.RoundsToWin))
 	}

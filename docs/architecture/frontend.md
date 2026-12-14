@@ -29,18 +29,19 @@ frontend/
 │   ├── Constants.js                # Game timing/rendering constants
 │   ├── Aim.js                      # Angle wrapping, when to send the aim
 │   ├── Sprites.js                  # Sprite sheets: frame names, loading, drawing, tinting
+│   ├── ItemKinds.js                # How each kind of item is drawn
 │   ├── PlayerPose.js               # What a player's sprite shows, from its state
 │   ├── BlockLayer.js               # Cached backdrop and tiled blocks
 │   ├── sprites/                    # Sprite sheets, the art's only source
 │   │   ├── player.png              # Legs, head and torso, tinted hood and tunic
-│   │   ├── items.png               # Bow, arrow, special arrow, arrow icon, marker, reticle, bomb, bomb icon
+│   │   ├── items.png               # Bow, arrow, special arrow, arrow icon, marker, reticle, bomb, bomb icon, shield
 │   │   └── tiles.png               # Stone, stone with grass
 │   └── game_objects/
 │       ├── GameObject.js           # Base class with state management
 │       ├── PlayerGameObject.js     # Player rendering + interpolation
 │       ├── BulletGameObject.js     # Bullet projectiles
 │       ├── ArrowGameObject.js      # Collectable arrows
-│       ├── ItemGameObject.js       # Items: the bomb
+│       ├── ItemGameObject.js       # Items that lie in the arena
 │       └── BlockGameObject.js      # Static platforms
 │
 ├── src/                            # React application
@@ -68,6 +69,7 @@ frontend/
 │   ├── kill-feed.test.mjs
 │   ├── match-score.test.mjs
 │   ├── player-game-object.test.mjs
+│   ├── shield.test.mjs
 │   ├── sounds.test.mjs
 │   └── sprites.test.mjs
 │
@@ -175,28 +177,28 @@ Manages game object instances, processes server updates, and renders to canvas.
 
 | Method | Location | Purpose |
 |--------|----------|---------|
-| `handleGameStateUpdate()` | L115-251 | Processes full/partial state updates, creates/updates/destroys objects |
-| `handlePlayerDied()` | L253-267 | Starts everything that shows a kill: the blink, the particles, the kill feed line, the sound, the shake and the hit-pause |
-| `render()` | L287-298 | Draws the world, then the overlays and the reticle. Also plays the full charge sounds that are due (`playFullChargeSounds()`, L301-307) |
-| `renderWorld()` | L311-331 | Draws the world, or the picture held during a hit-pause |
-| `drawWorld()` | L334-353 | Draws the cached backdrop and blocks, then objects and animations, all moved by the shake |
-| `handleMouseMove()` | L416-418 | Stores the pointer position |
-| `updateAim()` | L422-429 | Points the current player at the pointer, each frame |
-| `getAimState()` | L433-442 | Current player's aim, the server's aim for it, and whether it is alive |
-| `drawSpectators()` | L355-369 | Renders spectator list (top-left) |
-| `drawTrainingInfo()` | L372-414 | Renders training mode overlay (top-right) and returns where it ends, so that the kill feed starts below it |
-| `isReticleShown()` | L451-453 | Whether there is a pointer position and a current player to aim |
-| `drawReticle()` | L456-466 | Draws the reticle at the pointer, or a plain ring until `items.png` loads (`drawPlainReticle()`, L468-488) |
+| `handleGameStateUpdate()` | L115-255 | Processes full/partial state updates, creates/updates/destroys objects |
+| `handlePlayerDied()` | L257-271 | Starts everything that shows a kill: the blink, the particles, the kill feed line, the sound, the shake and the hit-pause |
+| `render()` | L291-302 | Draws the world, then the overlays and the reticle. Also plays the full charge sounds that are due (`playFullChargeSounds()`, L305-311) |
+| `renderWorld()` | L315-335 | Draws the world, or the picture held during a hit-pause |
+| `drawWorld()` | L338-357 | Draws the cached backdrop and blocks, then objects and animations, all moved by the shake |
+| `handleMouseMove()` | L420-422 | Stores the pointer position |
+| `updateAim()` | L426-433 | Points the current player at the pointer, each frame |
+| `getAimState()` | L437-446 | Current player's aim, the server's aim for it, and whether it is alive |
+| `drawSpectators()` | L359-373 | Renders spectator list (top-left) |
+| `drawTrainingInfo()` | L376-418 | Renders training mode overlay (top-right) and returns where it ends, so that the kill feed starts below it |
+| `isReticleShown()` | L455-457 | Whether there is a pointer position and a current player to aim |
+| `drawReticle()` | L460-470 | Draws the reticle at the pointer, or a plain ring until `items.png` loads (`drawPlainReticle()`, L472-492) |
 
-**State update flow** (`handleGameStateUpdate`, L115-251):
+**State update flow** (`handleGameStateUpdate`, L115-255):
 Steps 1 to 3, and the removal by `object_destroyed` in step 5, skip an object that a newer message has been applied to, and step 6 skips training info or a match older than the one shown (see [Order of updates](#order-of-updates)).
 
 1. For `fullUpdate`: Remove objects not in payload, except those that an `object_destroyed` event of the same message names, which step 5 removes (L118-127)
 2. Create new `GameObject` instances by `objectType` (L130-178)
 3. Update existing objects with `setServerState()`, and play the sounds of the change (L179-190)
 4. Record the message's `seq` (`recordUpdateOrder()`, L206)
-5. Process events: object_created, object_destroyed, player_died, arrow_caught, explosion, collision (L208-238). One that names an object the client does not hold is ignored, except that a kill of an unknown player still gets its line, sound, shake and hit-pause, and a catch by an unknown player its flash. An explosion names no object
-6. Store training info for overlay (L240-244), and how the match stands for the score (L246-250)
+5. Process events: object_created, object_destroyed, player_died, arrow_caught, explosion, shield_popped, collision (L208-242). One that names an object the client does not hold is ignored, except that a kill of an unknown player still gets its line, sound, shake and hit-pause, and a catch or a shield pop of an unknown player its ring. An explosion names no object
+6. Store training info for overlay (L244-248), and how the match stands for the score (L250-254)
 
 ### Aim ([Aim.js](../../frontend/public/Aim.js))
 
@@ -219,12 +221,13 @@ Holds short effects, as callbacks that draw a frame and return whether they go o
 
 | Method | Location | Purpose |
 |--------|----------|---------|
-| `createCatchFlash()` | L8-26 | Returns the flash of a caught arrow, see Catch ring and flash below. A function of the module |
-| `createExplosionRing()` | L30-51 | Returns the ring of an explosion, see Bombs below. A function of the module |
-| `registerAnimation()` | L63-66 | Add animation function to active set |
-| `createCollisionAnimation()` | L68-83 | Creates collision effect at position, only used with `DEV_MODE` on |
-| `createBlinkAnimation()` | L91-116 | Creates blinking effect for object |
-| `render()` | L122-131 | Renders active animations, removes completed ones |
+| `createCatchFlash()` | L8-13 | Returns the flash of a caught arrow, see Catch ring and flash below. A function of the module |
+| `createShieldPop()` | L16-21 | Returns the ring of a shield that pops, see Items below. A function of the module |
+| `createExplosionRing()` | L45-66 | Returns the ring of an explosion, see Items below. A function of the module |
+| `registerAnimation()` | L78-81 | Add animation function to active set |
+| `createCollisionAnimation()` | L83-98 | Creates collision effect at position, only used with `DEV_MODE` on |
+| `createBlinkAnimation()` | L106-131 | Creates blinking effect for object |
+| `render()` | L137-146 | Renders active animations, removes completed ones |
 
 ### GameObject Classes ([game_objects/](../../frontend/public/game_objects/))
 
@@ -263,27 +266,27 @@ GameObject                        # Server/client state separation (L12-74)
 
 | Class | File | Purpose |
 |-------|------|---------|
-| **PlayerGameObject** | [PlayerGameObject.js](../../frontend/public/game_objects/PlayerGameObject.js) | Renders as an archer (`drawArcher()`, L225-253, see Player sprite below) tinted by `getPlayerColor()` (L159-161), which turns the player ID into a hue at a fixed saturation and lightness, or with most of that colour gone while it is committed (see Dash and commitment below). Around and above it: the shot indicator (see below), the name, and an icon per arrow (L290-301). Only the current player gets a marker above its name and a short dotted line from the bow at the exact aim (L304-314). Death animation with blinking where the player died, for 3 s or until the player lives again (L472-499): `setServerState()` ignores the velocity of a dead player, which a full update reports as falling. |
+| **PlayerGameObject** | [PlayerGameObject.js](../../frontend/public/game_objects/PlayerGameObject.js) | Renders as an archer (`drawArcher()`, L229-257, see Player sprite below) tinted by `getPlayerColor()` (L162-164), which turns the player ID into a hue at a fixed saturation and lightness, or with most of that colour gone while it is committed (see Dash and commitment below). Around and above it: the shot indicator (see below), the name, and an icon per arrow (L290-310). Only the current player gets a marker above its name and a short dotted line from the bow at the exact aim (L320-330). Death animation with blinking where the player died, for 3 s or until the player lives again (L489-516): `setServerState()` ignores the velocity of a dead player, which a full update reports as falling. |
 | **BulletGameObject** | [BulletGameObject.js](../../frontend/public/game_objects/BulletGameObject.js) | Create animation shows predicted trajectory (L6-24). Destroy animation shows expanding red circle (L26-44). |
-| **ArrowGameObject** | [ArrowGameObject.js](../../frontend/public/game_objects/ArrowGameObject.js) | Renders as a sprite with its tail at the position and its tip 20 px ahead (L59-76), like the server's hitbox, turned to the last `dir` the server sent. A landed arrow's state has no `dir`, so it keeps that angle, and one first seen landed points straight down (L9-11, kept by `setServerState()`, L17-23). One seen landing **quivers**: `quiverAngle()` (L80-85) turns it by up to `ARROW_QUIVER_MAX_RAD` (8 degrees) around its tip, settling within `ARROW_QUIVER_TIME_SEC` (0.25 s). Destroy animation shows an expanding 'X' for `ARROW_DESTROY_ANIMATION_TIME` (L132-159). |
-| **ItemGameObject** | [ItemGameObject.js](../../frontend/public/game_objects/ItemGameObject.js) | An item that lies in the arena, drawn as a bomb (see Bombs below). No animations. |
+| **ArrowGameObject** | [ArrowGameObject.js](../../frontend/public/game_objects/ArrowGameObject.js) | Renders as a sprite with its tail at the position and its tip 20 px ahead (L60-77), like the server's hitbox, turned to the last `dir` the server sent. A landed arrow's state has no `dir`, so it keeps that angle, and one first seen landed points straight down (L10-12, kept by `setServerState()`, L18-24). One seen landing **quivers**: `quiverAngle()` (L81-86) turns it by up to `ARROW_QUIVER_MAX_RAD` (8 degrees) around its tip, settling within `ARROW_QUIVER_TIME_SEC` (0.25 s). Destroy animation shows an expanding 'X' for `ARROW_DESTROY_ANIMATION_TIME` (L133-160). |
+| **ItemGameObject** | [ItemGameObject.js](../../frontend/public/game_objects/ItemGameObject.js) | An item that lies in the arena, drawn by its kind (see Items below). No animations. |
 | **BlockGameObject** | [BlockGameObject.js](../../frontend/public/game_objects/BlockGameObject.js) | Static polygon from a points array. Keeps the base class's empty `render()`: `BlockLayer` tiles it, or calls `drawFlat()` (L6-18) for a flat green fill. No animations. |
 
 ### Sprites ([Sprites.js](../../frontend/public/Sprites.js))
 
-The art is three PNG sheets in `frontend/public/sprites/`, at one image pixel per **art pixel**, with every pixel fully opaque or fully transparent. An art pixel is drawn as 2×2 canvas pixels in game coordinates (`ART_SCALE`), without smoothing. `FRAMES` (L16-44) names each sprite's rectangle in its sheet.
+The art is three PNG sheets in `frontend/public/sprites/`, at one image pixel per **art pixel**, with every pixel fully opaque or fully transparent. An art pixel is drawn as 2×2 canvas pixels in game coordinates (`ART_SCALE`), without smoothing. `FRAMES` (L16-45) names each sprite's rectangle in its sheet.
 
 The shared `sprites` instance:
 
 | Method | Location | Purpose |
 |--------|----------|---------|
-| `load()` | L55-64 | Starts loading the sheets, once, from `Game.initGame()`. A sheet that fails logs one error |
-| `isLoaded()` | L66-68 | Whether the named sheets can be drawn |
-| `draw()` | L72-90 | Draws a frame, optionally mirrored or tinted |
-| `tintedFrame()` | L92-111 | A frame multiplied by a colour, cached per frame and colour |
-| `reset()` | L114-116 | Drops the tinted frames, from `GameStateManager.reset()` |
+| `load()` | L56-65 | Starts loading the sheets, once, from `Game.initGame()`. A sheet that fails logs one error |
+| `isLoaded()` | L67-69 | Whether the named sheets can be drawn |
+| `draw()` | L73-91 | Draws a frame, optionally mirrored or tinted |
+| `tintedFrame()` | L93-112 | A frame multiplied by a colour, cached per frame and colour |
+| `reset()` | L115-117 | Drops the tinted frames, from `GameStateManager.reset()` |
 
-**Plain-shape fallback.** The game never waits for art. Until a sheet loads, or if it fails, whatever needs it draws a plain shape: a circle with velocity and aim lines for a player (which needs both `player.png` and `items.png`), a triangle or 'X' for an arrow, a ring with ticks for the reticle, a disc with a fuse for a bomb, a flat green polygon for a block.
+**Plain-shape fallback.** The game never waits for art. Until a sheet loads, or if it fails, whatever needs it draws a plain shape: a circle with velocity and aim lines for a player (which needs both `player.png` and `items.png`), a triangle or 'X' for an arrow, a ring with ticks for the reticle, a disc with a fuse for a bomb, a blue shape with a point at the bottom for a shield, a disc with a rim for an item of an unknown kind (also once the sheets are loaded), a flat green polygon for a block.
 
 `nginx.conf` serves `.png` with `Cache-Control: no-cache`, so browsers check for a new sheet on each load and new code does not draw an old sheet.
 
@@ -308,8 +311,8 @@ A state without `dsh` counts as not dashing, and one without `jc` as 0.
 
 The server decides both (see [backend.md](backend.md#player)); every client draws them for every player from its state.
 
-- **Dash trail.** While `dsh` is true, `recordDashTrail()` (L277-282) keeps the figure just drawn (legs, head and torso, without the bow) at most every `DASH_TRAIL_INTERVAL_MS` (40), the last `DASH_TRAIL_COPIES` (3) of them. `drawDashTrail()` (L265-273) draws them under the player, each fading out over `DASH_TRAIL_FADE_MS` (200) from when it was kept, so the trail is gone 0.2 s after the dash. Copies stand only where the player was drawn, so a move across the room's wrap line leaves none in between. A death clears them.
-- **Faded tint.** A player is committed while `jc` is at least `PLAYER_MAX_AIR_MOVES` (2), the server's `PlayerMaxJumps`: it cannot steer until it lands or kicks off a wall. Meanwhile `getBodyColor()` (L164-168) tints it in its own hue at `PLAYER_COMMITTED_SATURATION_PCT`, one more tinted frame per player in the sprite cache. Its name, arrow icons and shot indicator do not change.
+- **Dash trail.** While `dsh` is true, `recordDashTrail()` (L281-286) keeps the figure just drawn (legs, head and torso, without the bow) at most every `DASH_TRAIL_INTERVAL_MS` (40), the last `DASH_TRAIL_COPIES` (3) of them. `drawDashTrail()` (L269-277) draws them under the player, each fading out over `DASH_TRAIL_FADE_MS` (200) from when it was kept, so the trail is gone 0.2 s after the dash. Copies stand only where the player was drawn, so a move across the room's wrap line leaves none in between. A death clears them.
+- **Faded tint.** A player is committed while `jc` is at least `PLAYER_MAX_AIR_MOVES` (2), the server's `PlayerMaxJumps`: it cannot steer until it lands or kicks off a wall. Meanwhile `getBodyColor()` (L167-171) tints it in its own hue at `PLAYER_COMMITTED_SATURATION_PCT`, one more tinted frame per player in the sprite cache. Its name, arrow icons and shot indicator do not change.
 
 Until the sprites load, the plain circle has the same tint and no trail.
 
@@ -329,28 +332,31 @@ Every player, the current one and every other, draws an arc around its body that
 | Full charge | The arc turns the warning colour and drains over `SHOT_OVERCHARGE_BREAK_SEC`, counting down to the break |
 | Broken | A solid ring and cross for `SHOT_INDICATOR_BROKEN_FLASH_SEC`, then a muted cooldown arc that drains until `SHOT_BREAK_COOLDOWN_SEC` after the break |
 
-**Timed from observed transitions.** `shts` and `shcd` are server milliseconds and the client has no reading of the server's clock, so the indicator times each state from when the client sees the transition (`performance.now()`), off by network latency. `setServerState()` (L51-63) hands each update to `updateShotIndicator()` (L67-80): `sht` going true starts the charging state, and `sht` going false starts the broken state when `isShotBreak()` (L114-122) recognises a break (its comment gives the rule, including the room-reset guard); any other end of the shot removes the indicator. The first state seen for a player only sets a baseline, so a player seen mid-charge or mid-cooldown shows nothing until its next transition.
+**Timed from observed transitions.** `shts` and `shcd` are server milliseconds and the client has no reading of the server's clock, so the indicator times each state from when the client sees the transition (`performance.now()`), off by network latency. `setServerState()` (L54-66) hands each update to `updateShotIndicator()` (L70-83): `sht` going true starts the charging state, and `sht` going false starts the broken state when `isShotBreak()` (L117-125) recognises a break (its comment gives the rule, including the room-reset guard); any other end of the shot removes the indicator. The first state seen for a player only sets a baseline, so a player seen mid-charge or mid-cooldown shows nothing until its next transition.
 
-`renderShotIndicator()` (L398-433) draws the current state each frame, before the name and arrow count, with `drawIndicatorArc()` (L437-452) and `drawBrokenFlash()` (L455-470). It is not an `AnimationsManager` effect because a break has no server event to start one.
+`renderShotIndicator()` (L415-450) draws the current state each frame, before the name and arrow count, with `drawIndicatorArc()` (L454-469) and `drawBrokenFlash()` (L472-487). It is not an `AnimationsManager` effect because a break has no server event to start one.
 
 ### Catch ring and flash ([PlayerGameObject.js](../../frontend/public/game_objects/PlayerGameObject.js))
 
 A right click while not drawing opens the server's catch window (see [backend.md](backend.md#player), Catching). The client draws what the state says, `cth` (window open) and `ccd` (cooldown end):
 
-- **Ring.** While `cth` is true, a player shows a full ring `CATCH_RING_OFFSET` px outside its body, inside the shot indicator's, for every viewer. `renderCatchRing()` (L377-393) draws it.
-- **Cooldown.** After a miss, the current player's ring drains in a muted colour until the cooldown ends. Like the shot indicator it is timed from what the client sees, in `updateCatchIndicator()` (L85-105): it starts when the window closes and ends `CATCH_COOLDOWN_SEC` (0.75 s) after the window opened, so a window that a shot cut short drains for longer. The press sets `ccd` to the cooldown's end and a catch sets it back to the time of the catch, so a window that closes with the `ccd` it opened with was a miss, also with a full quiver. A window already open in the first state seen of a player leaves no cooldown ring.
-- **Flash.** An `arrow_caught` event draws a ring that grows from the event's position and fades in `CATCH_FLASH_TIME_SEC` (0.25 s), `createCatchFlash()` in [AnimationsManager.js](../../frontend/public/AnimationsManager.js) (L8-26). It needs no player, so it also shows for one the client does not hold.
+- **Ring.** While `cth` is true, a player shows a full ring `CATCH_RING_OFFSET` px outside its body, inside the shot indicator's, for every viewer. `renderCatchRing()` (L394-410) draws it.
+- **Cooldown.** After a miss, the current player's ring drains in a muted colour until the cooldown ends. Like the shot indicator it is timed from what the client sees, in `updateCatchIndicator()` (L88-108): it starts when the window closes and ends `CATCH_COOLDOWN_SEC` (0.75 s) after the window opened, so a window that a shot cut short drains for longer. The press sets `ccd` to the cooldown's end and a catch sets it back to the time of the catch, so a window that closes with the `ccd` it opened with was a miss, also with a full quiver. A window already open in the first state seen of a player leaves no cooldown ring.
+- **Flash.** An `arrow_caught` event draws a ring that grows from the event's position and fades in `CATCH_FLASH_TIME_SEC` (0.25 s), `createCatchFlash()` in [AnimationsManager.js](../../frontend/public/AnimationsManager.js) (L8-13). It needs no player, so it also shows for one the client does not hold.
 
 A catch that gains an arrow plays the `pickup` sound, like any arrow gained.
 
-### Bombs
+### Items
 
-The server decides everything about items and bombs (see [backend.md](backend.md#item)). Every client draws them for every player:
+The server decides everything about items (see [backend.md](backend.md#item)). Every client draws them for every player.
 
-- **Item.** `ItemGameObject` draws a bomb that bobs by `ITEM_BOB_PX` (3 px) around its place, which does not move.
-- **Holder.** While a player's `itm` is `bomb`, `drawArrowIcons()` (L290-301) adds a small bomb after its arrow icons, also when it has none.
-- **Bomb arrow.** While an arrow has a `kind`, it is drawn with the `specialArrow` frame, a glowing head on red fletching (`ArrowGameObject.isSpecial()`). The one frame stands for every item's arrow, so a new kind needs no art here. Until the sprites load, its triangle is `SPECIAL_ARROW_PLAIN_COLOR`, a yellow. Once it has exploded it looks like any other.
-- **Explosion.** An `explosion` event draws a ring, faintly filled, that grows to exactly the event's `radius` in `EXPLOSION_GROW_SEC` (0.12 s), so that players learn its reach, and fades until `EXPLOSION_TIME_SEC` (0.3 s). It is `createExplosionRing()` in [AnimationsManager.js](../../frontend/public/AnimationsManager.js) (L30-51).
+`ITEM_KINDS` in [ItemKinds.js](../../frontend/public/ItemKinds.js) has an entry per kind: the frames for the item, for the icon over its holder and for an arrow with its power, what is drawn without sprites, and what a player item draws while it acts on a player. An arrow item has the icon and the arrow, a player item the last one. `itemKind(kind)` looks one up. A kind it does not have, from a newer server, gets a plain marker, a light disc with a rim.
+
+- **Item.** `ItemGameObject` draws the item, which bobs by `ITEM_BOB_PX` (3 px) around its place, which does not move.
+- **Holder.** While a player's `itm` is not empty, `drawArrowIcons()` (L290-310) adds a small icon of that kind after its arrow icons, also when it has none.
+- **Special arrow.** While an arrow has a `kind`, it is drawn with that kind's `arrowFrame` (`ArrowGameObject.isSpecial()`). A bomb arrow, and one of an unknown kind, has the `specialArrow` frame, a glowing head on red fletching. Another kind can use it too, so it needs no arrow art of its own. Until the sprites load, its triangle is the kind's `arrowPlainColor`, for a bomb `SPECIAL_ARROW_PLAIN_COLOR`, a yellow. Once a bomb arrow has exploded it looks like any other.
+- **Explosion.** An `explosion` event draws a ring, faintly filled, that grows to exactly the event's `radius` in `EXPLOSION_GROW_SEC` (0.12 s), so that players learn its reach, and fades until `EXPLOSION_TIME_SEC` (0.3 s). It is `createExplosionRing()` in [AnimationsManager.js](../../frontend/public/AnimationsManager.js) (L45-66).
+- **Shield.** While a player's `fx` has a `shield`, `drawEffects()` (L313-317) draws a bubble around it, `SHIELD_BUBBLE_OFFSET_PX` (14 px) outside its body and so outside the catch ring and the shot indicator. It is the same with and without sprites. A `shield_popped` event draws a ring that starts as the bubble, grows and fades in `SHIELD_POP_TIME_SEC` (0.3 s), `createShieldPop()` in [AnimationsManager.js](../../frontend/public/AnimationsManager.js) (L16-21), and plays the `shieldPop` sound. The pop has an event because a room reset and a new round take the shield away without one. Nothing shows the 0.5 s after the pop in which the player cannot die.
 
 An explosion and a taken item have no sound of their own; the kills of a blast sound like any other.
 
@@ -378,21 +384,22 @@ In a match room every `GameState` message carries `match` (see [backend.md](back
 
 ### Sounds ([Sounds.js](../../frontend/public/Sounds.js))
 
-The sounds come from the change between an object's old and new server state, like the shot indicator, so the server sends nothing for them. `SOUNDS` (L8-38) describes each as layers of tones and filtered noise, which `SoundPlayer` makes with the Web Audio API. There are no sound files.
+The sounds come from the change between an object's old and new server state, like the shot indicator, so the server sends nothing for them, except for a kill and the pop of a shield, which have events. `SOUNDS` (L8-43) describes each as layers of tones and filtered noise, which `SoundPlayer` makes with the Web Audio API. There are no sound files.
 
 | Sound | When | Found by |
 |-------|------|----------|
-| `shot` | `sht` ends and `ac` drops | `PlayerGameObject.changeSounds()` (L123-137) |
-| `fullCharge` | A player's shot indicator reaches full charge | `PlayerGameObject.takeFullCharge()` (L142-150), asked each frame |
+| `shot` | `sht` ends and `ac` drops | `PlayerGameObject.changeSounds()` (L127-141) |
+| `fullCharge` | A player's shot indicator reaches full charge | `PlayerGameObject.takeFullCharge()` (L146-154), asked each frame |
 | `break` | The shot indicator sees a break (`isShotBreak()`) | `PlayerGameObject.changeSounds()` |
-| `landing` | An arrow's `ag` becomes true | `ArrowGameObject.changeSounds()` (L29-31) |
+| `landing` | An arrow's `ag` becomes true | `ArrowGameObject.changeSounds()` (L30-32) |
 | `pickup` | `ac` grows on a player that lives and lived before, and `shcd` did not change (a room reset refills the arrows too, but it also moves `shcd`) | `PlayerGameObject.changeSounds()` |
 | `kill` | `player_died` | `GameStateManager.handlePlayerDied()` |
+| `shieldPop` | `shield_popped` | `GameStateManager.handleGameStateUpdate()` |
 
-- Every player's sounds play. Those that another player causes are quieter (`SOUND_OTHERS_VOLUME_RATIO`): an arrow's landing is caused by its owner, and a kill by the killer.
+- Every player's sounds play. Those that another player causes are quieter (`SOUND_OTHERS_VOLUME_RATIO`): an arrow's landing is caused by its owner, a kill by the killer, and the pop of a shield by its holder.
 - The first state seen of an object makes no sound, so joining a game is silent.
 - The same sound does not start twice within `SOUND_REPEAT_MS` (50 ms).
-- Browsers allow sound only after a click or a key, so `unlock()` (L52-63) runs on each one on the page, the lobby included. Until then, and in a browser without Web Audio, `play()` (L66-76) does nothing.
+- Browsers allow sound only after a click or a key, so `unlock()` (L57-68) runs on each one on the page, the lobby included. Until then, and in a browser without Web Audio, `play()` (L71-81) does nothing.
 
 **Mute.** M and the button below the canvas call `Game.toggleMuted()` (GameModule.js L456-461), which tells React through the `onMutedChange` callback. The choice is kept in `localStorage` under `towerfall.muted`. If it cannot be stored, it holds until the page closes.
 
@@ -414,14 +421,14 @@ Game timing and rendering constants:
 - Shot timing (L68-74): `SHOT_FULL_CHARGE_SEC = 0.8`, `SHOT_OVERCHARGE_BREAK_SEC = 1.0`, `SHOT_BREAK_COOLDOWN_SEC = 1.0`, mirroring the server's `ArrowMaxPowerTimeSec`, `ArrowOverchargeBreakSec` and `ArrowBreakCooldownSec`
 - Shot indicator settings (L76-84): ring offset and width, colours, broken flash time
 - Catch settings (L86-99): `CATCH_COOLDOWN_SEC = 0.75`, mirroring the server's `PlayerCatchCooldownSec`, ring offset and colours, flash time, sizes and colour
-- Item and explosion settings (L101-111): bob, plain shapes, colour of a bomb arrow, times and colours of the ring
-- Aim sending (L113-115): `AIM_SEND_INTERVAL_MS = 50`, `AIM_SEND_TOLERANCE_RAD = 0.01`
-- Spectator text settings (L117-121)
-- Training overlay settings (L123-128)
-- Overlay margin and name length (L130-132)
-- Match score settings (L134-139)
-- Kill feed settings (L141-149)
-- Plain reticle settings (L151-157): size, line and outline widths, colours
+- Item and explosion settings (L101-122): bob, plain shapes, also of an unknown kind, colour of a bomb arrow, bubble and pop of a shield, times and colours of the explosion's ring
+- Aim sending (L124-126): `AIM_SEND_INTERVAL_MS = 50`, `AIM_SEND_TOLERANCE_RAD = 0.01`
+- Spectator text settings (L128-132)
+- Training overlay settings (L134-139)
+- Overlay margin and name length (L141-143)
+- Match score settings (L145-150)
+- Kill feed settings (L152-160)
+- Plain reticle settings (L162-168): size, line and outline widths, colours
 
 ## React Application
 
@@ -435,12 +442,13 @@ Simple two-route setup using BrowserRouter (L9-16):
 
 Game lobby with create/join forms.
 
-**State** (L24-35): activeOption, roomName, roomCode, playerName, roomPassword, isSpectator, error, isLoading, maps, selectedMap, roundsToWin, itemDrops
+**State** (L29-43): activeOption, roomName, roomCode, playerName, roomPassword, isSpectator, error, isLoading, maps, selectedMap, roundsToWin, itemChoice, items, itemsFailed, untickedKinds
 
 **Key functions:**
-- `loadMaps()` (L37-53) - Fetches available maps on mount
-- `handleCreateGame()` (L55-81) - Validates fields, calls API, navigates to /game with query params
-- `handleJoinGame()` (L83-117) - Validates fields, calls API, includes training mode params if applicable
+- `loadMaps()` (L48-64) - Fetches available maps on mount
+- `loadItems()` (L67-75) - Fetches the kinds of items on mount
+- `handleCreateGame()` (L83-110) - Validates fields, calls API, navigates to /game with query params
+- `handleJoinGame()` (L112-146) - Validates fields, calls API, includes training mode params if applicable
 
 **Form fields:**
 
@@ -450,9 +458,19 @@ Game lobby with create/join forms.
 | Player Name | Room Password |
 | Map Selection | Player Name |
 | First to | Join as Spectator checkbox |
-| Item drops checkbox, checked by default | |
+| Items | |
 
 **First to** is the number of round wins that wins a match: 3, 5 (preselected) or 10, or free play, which is sent as `roundsToWin: 0`. The name fields take at most 64 characters, the server's limit.
+
+**Items** says which items drop:
+
+| Option | Request |
+|--------|---------|
+| All items (preselected) | `itemDrops: true` alone, so that kinds added to the server later drop too |
+| No items | `itemDrops: false` |
+| Select items | `itemDrops: true` and `itemKinds`, the ticked kinds |
+
+"Select items" shows a checkbox for each kind from `getItems()`, with its name and description, all ticked at first. The ticks stay while another option is chosen. With none ticked, "Start Game" is disabled and a hint says why. The option is disabled until the list is there. If the list cannot be loaded a note says so, and the other two options still work.
 
 ### GamePage ([pages/GamePage.js](../../frontend/src/pages/GamePage.js))
 
@@ -490,7 +508,8 @@ Axios instance with 5s timeout. Base URL from `window.APP_CONFIG.BACKEND_API_URL
 | Function | Endpoint | Request | Response |
 |----------|----------|---------|----------|
 | `getMaps()` | GET `/api/maps` | - | `{maps: [{type, name}]}` |
-| `createGame()` | POST `/api/createGame` | `{playerName, roomName, mapType, roundsToWin, itemDrops}` | `{roomId, playerId, playerToken, roomCode, canvasSizeX, canvasSizeY}` |
+| `getItems()` | GET `/api/items` | - | `{items: [{kind, type, name, description}]}` |
+| `createGame()` | POST `/api/createGame` | `{playerName, roomName, mapType, roundsToWin, itemDrops, itemKinds?}` | `{roomId, playerId, playerToken, roomCode, canvasSizeX, canvasSizeY}` |
 | `joinGame()` | POST `/api/joinGame` | `{playerName, roomCode, roomPassword, isSpectator}` | `{roomId, playerId, playerToken, roomCode, isSpectator, canvasSizeX, canvasSizeY, trainingMode?, tickMultiplier?, maxGameDurationSec?, maxKills?}` |
 | `getTrainingSessions()` | GET `/api/training/sessions` | - | `{sessions: [...]}` |
 
@@ -558,17 +577,17 @@ animate(timestamp) {
 }
 ```
 
-### Render Order ([GameStateManager.js:287-353](../../frontend/public/GameStateManager.js#L287-L353))
+### Render Order ([GameStateManager.js:291-357](../../frontend/public/GameStateManager.js#L291-L357))
 
 Steps 1 to 3 are the world, which a kill can shake, and hold still as one picture (see Kill effects above).
 
-1. Copy the cached backdrop and block layer (L345-346), which covers the whole canvas
-2. Render all other game objects (L348-350)
-3. Render animations (L351)
-4. Draw spectator list - top-left (L290)
-5. Draw the match score - top centre (L291-293)
-6. Draw training info overlay, then the kill feed below it - top-right (L294-296)
-7. Draw the reticle at the pointer (L297), over everything else
+1. Copy the cached backdrop and block layer (L349-350), which covers the whole canvas
+2. Render all other game objects (L352-354)
+3. Render animations (L355)
+4. Draw spectator list - top-left (L294)
+5. Draw the match score - top centre (L295-297)
+6. Draw training info overlay, then the kill feed below it - top-right (L298-300)
+7. Draw the reticle at the pointer (L301), over everything else
 
 ## Build Configuration
 
@@ -610,21 +629,21 @@ window.APP_CONFIG = {
 | Game singleton | GameModule.js | 28-100 | Constructor, properties |
 | WebSocket connect | GameModule.js | 243-292 | Connection with auto-reconnect |
 | Message routing | GameModule.js | 324-349 | handleMessage switch |
-| State updates | GameStateManager.js | 115-251 | handleGameStateUpdate |
-| Canvas rendering | GameStateManager.js | 287-353 | render, renderWorld, drawWorld |
+| State updates | GameStateManager.js | 115-255 | handleGameStateUpdate |
+| Canvas rendering | GameStateManager.js | 291-357 | render, renderWorld, drawWorld |
 | Kill effects | KillEffects.js | 5-70 | createBurstAnimation, Impact |
 | Kill feed | KillFeed.js | 9-50 | KillFeed |
 | Match score | MatchScore.js | 7-44 | isRoundStart, drawMatchScore |
-| Sounds and mute | Sounds.js | 8-139 | SOUNDS, SoundPlayer |
-| Sprite frames and drawing | Sprites.js | 16-120 | FRAMES, sprites |
+| Sounds and mute | Sounds.js | 8-144 | SOUNDS, SoundPlayer |
+| Sprite frames and drawing | Sprites.js | 16-121 | FRAMES, sprites |
 | Player pose rule | PlayerPose.js | 16-39 | nextPose |
 | Backdrop and blocks | BlockLayer.js | 43-84 | BlockLayer |
 | Position interp | GameObject.js | 95-114 | interpPosition |
 | Direction interp | GameObject.js | 116-146 | interpDirection |
 | Aim send decision | Aim.js | 14-19 | shouldSendAim |
 | React-game bridge | GameWrapper.js | 21-59 | useEffect init |
-| Create game form | LandingPage.js | 55-81 | handleCreateGame |
-| Join game form | LandingPage.js | 83-117 | handleJoinGame |
+| Create game form | LandingPage.js | 83-110 | handleCreateGame |
+| Join game form | LandingPage.js | 112-146 | handleJoinGame |
 | URL param extraction | GamePage.js | 14-25 | Query params parsing |
 
 ### Extension Points
@@ -636,7 +655,8 @@ window.APP_CONFIG = {
 | New REST endpoint | Add function to src/Api.js |
 | New page/route | Add component to src/pages/, add Route in App.js:11-14 |
 | Game constants | Update public/Constants.js |
+| New kind of item | Add an entry to `ITEM_KINDS` in public/ItemKinds.js, with its frames in Sprites.js, and `drawEffect` for a player item |
 | New animation type | Add method to AnimationsManager.js |
-| New sound | Add its layers to `SOUNDS` (Sounds.js:8-38), and play it by that name: from `changeSounds()` for a change of an object's state, or with `sounds.play()` |
+| New sound | Add its layers to `SOUNDS` (Sounds.js:8-43), and play it by that name: from `changeSounds()` for a change of an object's state, or with `sounds.play()` |
 | Sprite art | Edit the sheet in `public/sprites/` with a pixel-art tool. Keep one image pixel per art pixel, with no partly transparent pixels, and draw things facing right |
-| New sprite frame | Draw it in a free area of a sheet (or enlarge the sheet), name its rectangle in `FRAMES` (Sprites.js:16-44), and draw it with `sprites.draw()`. `task fe:test:unit` checks that it fits the sheet |
+| New sprite frame | Draw it in a free area of a sheet (or enlarge the sheet), name its rectangle in `FRAMES` (Sprites.js:16-45), and draw it with `sprites.draw()`. `task fe:test:unit` checks that it fits the sheet |

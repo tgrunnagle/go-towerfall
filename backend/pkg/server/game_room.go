@@ -139,11 +139,11 @@ type GameRoom struct {
 	// clock is the room's sim clock. Every game object the room creates reads
 	// simulation time from it. It is set once during construction.
 	clock game_objects.Clock
-	// spawnRand chooses spawn locations. It is seeded during construction and
+	// spawnRand chooses spawn locations and the kinds of items. It is seeded during construction and
 	// may be reseeded by a seeded reset.
 	spawnRand *lockedRand
 
-	// itemDrops is when items appear, and nil in a room without item drops
+	// itemDrops is which items appear and when, and nil in a room without item drops
 	itemDrops *itemDrops
 
 	// stepClock is the manual clock of a stepped room, and nil for every other
@@ -189,6 +189,8 @@ type roomConfig struct {
 	seed      int64
 	hasSeed   bool
 	itemDrops bool
+	// itemKinds are the kinds that drop, or every one if it is empty
+	itemKinds []string
 	// roundsToWin makes a match room, unless it is 0
 	roundsToWin int
 }
@@ -221,10 +223,12 @@ func WithSeed(seed int64) RoomOption {
 	}
 }
 
-// WithItemDrops makes items appear in the room during play. A training room refuses it.
-func WithItemDrops() RoomOption {
+// WithItemDrops makes items of the given kinds appear in the room during play, or of every
+// kind if none is given. It does not check the kinds. A training room refuses it.
+func WithItemDrops(kinds ...string) RoomOption {
 	return func(c *roomConfig) {
 		c.itemDrops = true
+		c.itemKinds = kinds
 	}
 }
 
@@ -333,8 +337,7 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 		stepClock:          config.stepClock,
 	}
 	if config.itemDrops {
-		room.itemDrops = &itemDrops{}
-		room.itemDrops.restart(config.clock.Now())
+		room.itemDrops = newItemDrops(config.itemKinds, config.clock.Now())
 	}
 
 	if config.roundsToWin > 0 {

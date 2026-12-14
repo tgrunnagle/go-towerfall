@@ -9,6 +9,7 @@ import (
 // move. Its kind says what it does for the player.
 type ItemGameObject struct {
 	*BaseGameObject
+	itemType ItemType
 }
 
 // NewItemGameObject creates an item of a kind, such as constants.ItemKindBomb, at (x, y).
@@ -18,7 +19,7 @@ func NewItemGameObject(id, kind string, x, y float64) *ItemGameObject {
 	base.SetState(constants.StateY, y)
 	base.SetState(constants.StateRadius, constants.ItemRadius)
 	base.SetState(constants.StateKind, kind)
-	return &ItemGameObject{BaseGameObject: base}
+	return &ItemGameObject{BaseGameObject: base, itemType: itemTypeOf(kind)}
 }
 
 // Kind returns the item's kind.
@@ -39,20 +40,30 @@ func (i *ItemGameObject) GetBoundingShape() geo.Shape {
 	return geo.NewCircle(geo.NewPoint(x.(float64), y.(float64)), constants.ItemRadius)
 }
 
-// heldItem returns the kind of the item the player holds, or "" if it holds none.
+// heldItem returns the kind of the arrow item the player holds, or "" if it holds none.
 func (p *PlayerGameObject) heldItem() string {
 	kind, _ := p.GetStateValue(constants.StateItem)
 	return kind.(string)
 }
 
 // takeItem gives the player an item it touches and returns the event that removes the item
-// from the room. It returns nil if the player holds an item already: the new one stays.
+// from the room. An arrow item goes into the player's slot; if that is full, the item stays
+// where it is and takeItem returns nil. Items of the other types do not use the slot. A
+// player that has a shield leaves another one where it is too.
 // A taken item is marked destroyed at once, so that nobody else takes it in the same tick.
 func (p *PlayerGameObject) takeItem(roomID string, item *ItemGameObject) *GameEvent {
-	if p.heldItem() != "" {
-		return nil
+	switch {
+	case item.itemType == ItemTypeArrow:
+		if p.heldItem() != "" {
+			return nil
+		}
+		p.SetState(constants.StateItem, item.Kind())
+	case item.Kind() == constants.ItemKindShield:
+		if p.hasShield() {
+			return nil
+		}
+		p.startShield()
 	}
-	p.SetState(constants.StateItem, item.Kind())
 	item.SetState(constants.StateDestroyed, true)
 	x, _ := item.GetStateValue(constants.StateX)
 	y, _ := item.GetStateValue(constants.StateY)
