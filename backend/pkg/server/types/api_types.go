@@ -93,6 +93,16 @@ type GameUpdate struct {
 	TrainingInfo     *TrainingStateInfo `json:"trainingInfo,omitempty"`     // Training metadata for spectators
 }
 
+// MatchPhase says what a match room is doing
+type MatchPhase string
+
+const (
+	MatchPhaseWaiting   MatchPhase = "waiting"    // For a second player
+	MatchPhasePlaying   MatchPhase = "playing"    // A round: a dead player stays dead
+	MatchPhaseRoundOver MatchPhase = "round_over" // The result of a round, before the next one
+	MatchPhaseMatchOver MatchPhase = "match_over" // The result of the match, before a new one
+)
+
 // TrainingStateInfo contains training-specific information for spectators
 type TrainingStateInfo struct {
 	Episode        int     `json:"episode"`        // Current training episode

@@ -328,6 +328,9 @@ func applyEventLocked(room *GameRoom, event *game_objects.GameEvent) *HandleEven
 			room.IncrementKillCount()
 		}
 	}
+	if event.EventType == game_objects.EventGameTick {
+		room.advanceMatch()
+	}
 	return result
 }
 

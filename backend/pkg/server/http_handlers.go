@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // writeJSON writes a JSON response to the http.ResponseWriter. It encodes before
@@ -36,6 +37,12 @@ func writeJSON(w http.ResponseWriter, v interface{}) {
 
 // errSteppedRoomInput is the error the legacy input endpoints return for a stepped room.
 const errSteppedRoomInput = "room is a stepped room; send its input through POST /api/training/step"
+
+// MaxPlayerNameLength is the most characters a player name may have. The score of a match
+// repeats the names in every update.
+const MaxPlayerNameLength = 64
+
+var errPlayerNameTooLong = fmt.Sprintf("PlayerName must have at most %d characters", MaxPlayerNameLength)
 
 // HandleGetMaps handles HTTP requests to get available maps
 func (s *Server) HandleGetMaps(w http.ResponseWriter, r *http.Request) {
@@ -110,6 +117,9 @@ type CreateGameHTTPRequest struct {
 	Stepped bool `json:"stepped,omitempty"`
 	// Seed seeds the room's random source; without it the room seeds itself from real entropy.
 	Seed *int64 `json:"seed,omitempty"`
+	// RoundsToWin makes a match room, where the first player to win that many rounds wins
+	// the match. 0 is free play. It cannot be combined with trainingMode.
+	RoundsToWin int `json:"roundsToWin,omitempty"`
 }
 
 // CreateGameResponse represents the response to a create game request
@@ -271,6 +281,31 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	if utf8.RuneCountInString(req.PlayerName) > MaxPlayerNameLength {
+		w.WriteHeader(http.StatusBadRequest)
+		writeJSON(w, CreateGameHTTPResponse{
+			Success: false,
+			Error:   errPlayerNameTooLong,
+		})
+		return
+	}
+
+	if req.RoundsToWin < 0 || req.RoundsToWin > MaxRoundsToWin {
+		w.WriteHeader(http.StatusBadRequest)
+		writeJSON(w, CreateGameHTTPResponse{
+			Success: false,
+			Error:   fmt.Sprintf("roundsToWin must be between 0 and %d", MaxRoundsToWin),
+		})
+		return
+	}
+	if req.RoundsToWin > 0 && req.TrainingMode {
+		w.WriteHeader(http.StatusBadRequest)
+		writeJSON(w, CreateGameHTTPResponse{
+			Success: false,
+			Error:   "roundsToWin cannot be combined with trainingMode",
+		})
+		return
+	}
 
 	// Build training options if training mode is enabled
 	var trainingOptions *TrainingOptions
@@ -349,6 +384,9 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Seed != nil {
 		roomOptions = append(roomOptions, WithSeed(*req.Seed))
+	}
+	if req.RoundsToWin > 0 {
+		roomOptions = append(roomOptions, WithRounds(req.RoundsToWin))
 	}
 	room, player, err := NewGameWithPlayerAndTrainingConfig(req.RoomName, req.PlayerName, mapType, nil, trainingOptions, roomOptions...)
 	if err != nil {
@@ -452,6 +490,14 @@ func (s *Server) HandleJoinGame(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, JoinGameHTTPResponse{
 			Success: false,
 			Error:   "PlayerName, RoomCode, and RoomPassword are required",
+		})
+		return
+	}
+	if utf8.RuneCountInString(req.PlayerName) > MaxPlayerNameLength {
+		w.WriteHeader(http.StatusBadRequest)
+		writeJSON(w, JoinGameHTTPResponse{
+			Success: false,
+			Error:   errPlayerNameTooLong,
 		})
 		return
 	}
@@ -706,6 +752,16 @@ func (s *Server) HandleResetGame(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, ResetGameHTTPResponse{
 			Success: false,
 			Error:   errSteppedRoomInput,
+		})
+		return
+	}
+
+	// Any player may ask for a reset, and in a match it would undo a lost round
+	if room.IsMatchRoom() {
+		w.WriteHeader(http.StatusConflict)
+		writeJSON(w, ResetGameHTTPResponse{
+			Success: false,
+			Error:   "a room with rounds cannot be reset",
 		})
 		return
 	}

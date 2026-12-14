@@ -1,0 +1,177 @@
+package server
+
+import (
+	"log"
+	"time"
+
+	"go-ws-server/pkg/server/game_objects"
+	"go-ws-server/pkg/server/types"
+)
+
+const (
+	// MaxRoundsToWin is the most round wins a match can ask for.
+	MaxRoundsToWin = 10
+
+	matchMinPlayers = 2
+	roundTimeLimit  = 60 * time.Second
+	roundOverTime   = 2 * time.Second
+	matchOverTime   = 6 * time.Second
+)
+
+// match is the state of the rounds played in a match room. The room's simulation lock
+// guards it.
+type match struct {
+	roundsToWin int
+	phase       types.MatchPhase
+	// phaseStart is the sim time at which the phase began
+	phaseStart time.Time
+	// round is the number of the current or last round, from 1, and 0 while waiting
+	round int
+	// wins maps a player ID to the rounds that player has won in this match
+	wins map[string]int
+	// winnerID and winnerName name the player who won the round or match that is over.
+	// They are empty in a draw and in the other phases.
+	winnerID, winnerName string
+}
+
+func newMatch(roundsToWin int) *match {
+	return &match{roundsToWin: roundsToWin, phase: types.MatchPhaseWaiting, wins: make(map[string]int)}
+}
+
+// enter starts a phase, with nobody as the winner.
+func (m *match) enter(phase types.MatchPhase, now time.Time) {
+	m.phase = phase
+	m.phaseStart = now
+	m.winnerID, m.winnerName = "", ""
+}
+
+// waiting reports whether the match waits for a second player.
+func (m *match) waiting() bool {
+	return m.phase == types.MatchPhaseWaiting
+}
+
+// IsMatchRoom reports whether the room plays rounds.
+func (r *GameRoom) IsMatchRoom() bool {
+	return r.match != nil
+}
+
+// advanceMatch moves a match room on to its next phase if the current one has ended. It
+// follows every game tick, after all deaths of that tick. The caller must hold simLock.
+func (r *GameRoom) advanceMatch() {
+	m := r.match
+	if m == nil {
+		return
+	}
+	now := r.clock.Now()
+	elapsed := now.Sub(m.phaseStart)
+	players := r.playerObjects()
+
+	switch m.phase {
+	case types.MatchPhaseWaiting:
+		if len(players) >= matchMinPlayers {
+			r.startMatch(now)
+		}
+	case types.MatchPhasePlaying:
+		var living []*game_objects.PlayerGameObject
+		for _, player := range players {
+			if _, _, alive := player.Location(); alive {
+				living = append(living, player)
+			}
+		}
+		if len(living) == 1 {
+			r.winRound(living[0], now)
+		} else if len(living) == 0 || elapsed >= roundTimeLimit {
+			m.enter(types.MatchPhaseRoundOver, now)
+		}
+	case types.MatchPhaseRoundOver:
+		if elapsed >= roundOverTime {
+			r.startRound(now)
+		}
+	case types.MatchPhaseMatchOver:
+		if elapsed < matchOverTime {
+			return
+		}
+		if len(players) >= matchMinPlayers {
+			r.startMatch(now)
+		} else {
+			r.waitForPlayers(now)
+		}
+	}
+}
+
+// startMatch starts round 1 of a new match. The caller must hold simLock.
+func (r *GameRoom) startMatch(now time.Time) {
+	r.match.round = 0
+	clear(r.match.wins)
+	r.LockObject.Lock()
+	r.clearPlayerStats()
+	r.LockObject.Unlock()
+	r.startRound(now)
+}
+
+// startRound starts the next round of the match. The caller must hold simLock.
+func (r *GameRoom) startRound(now time.Time) {
+	r.match.round++
+	r.match.enter(types.MatchPhasePlaying, now)
+	r.restartPlayers()
+}
+
+// waitForPlayers ends the match for good, with the player that is left, if any, alive.
+// The caller must hold simLock.
+func (r *GameRoom) waitForPlayers(now time.Time) {
+	r.match.round = 0
+	clear(r.match.wins)
+	r.match.enter(types.MatchPhaseWaiting, now)
+	r.restartPlayers()
+}
+
+// winRound gives the round to winner, and the match too if that was the last win it
+// needed. The caller must hold simLock.
+func (r *GameRoom) winRound(winner *game_objects.PlayerGameObject, now time.Time) {
+	m := r.match
+	m.wins[winner.GetID()]++
+	if m.wins[winner.GetID()] >= m.roundsToWin {
+		r.winMatch(winner, now)
+		return
+	}
+	m.enter(types.MatchPhaseRoundOver, now)
+	m.winnerID, m.winnerName = winner.GetID(), winner.Name
+}
+
+// winMatch ends the match with winner as its winner. The caller must hold simLock.
+func (r *GameRoom) winMatch(winner *game_objects.PlayerGameObject, now time.Time) {
+	m := r.match
+	m.enter(types.MatchPhaseMatchOver, now)
+	m.winnerID, m.winnerName = winner.GetID(), winner.Name
+	log.Printf("Player %s won the match in room %s after %d rounds", winner.GetID(), r.ID, m.round)
+}
+
+// playerLeftMatch gives the match to the last player left, dead or alive, when a leave
+// ends it. That happens before anyone can join: leaving must not save a player from
+// losing. The caller must hold simLock.
+func (r *GameRoom) playerLeftMatch(playerID string) {
+	m := r.match
+	if m == nil {
+		return
+	}
+	delete(m.wins, playerID)
+	if m.phase != types.MatchPhasePlaying && m.phase != types.MatchPhaseRoundOver {
+		return
+	}
+	if players := r.playerObjects(); len(players) == 1 {
+		r.winMatch(players[0], r.clock.Now())
+	}
+}
+
+// playerObjects returns the room's players in the order they joined. Spectators have no
+// object.
+func (r *GameRoom) playerObjects() []*game_objects.PlayerGameObject {
+	var players []*game_objects.PlayerGameObject
+	for _, id := range r.ObjectManager.GetPlayerIDs() {
+		obj, _ := r.ObjectManager.GetObject(id)
+		if player, ok := obj.(*game_objects.PlayerGameObject); ok {
+			players = append(players, player)
+		}
+	}
+	return players
+}
