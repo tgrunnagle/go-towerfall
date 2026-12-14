@@ -1,9 +1,13 @@
 """Unit tests for storing and loading SB3 models in the model registry."""
 
+import multiprocessing
 import shutil
 import subprocess
 import tempfile
+import threading
+import time
 from collections.abc import Iterator
+from multiprocessing.synchronize import Barrier
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
@@ -19,6 +23,8 @@ from bot.training.registry import (
     ModelFormat,
     ModelNotFoundError,
     ModelRegistry,
+    RegistryIndex,
+    StorageBackend,
     TrainingMetrics,
     checkout_commit,
 )
@@ -58,7 +64,7 @@ def registry() -> Iterator[ModelRegistry]:
 def _register_sb3(
     registry: ModelRegistry,
     model: PPO,
-    generation: int,
+    generation: int | None,
     metrics: TrainingMetrics,
 ) -> str:
     return registry.register_sb3_model(
@@ -69,6 +75,34 @@ def _register_sb3(
         hyperparameters={"n_steps": model.n_steps},
         training_duration_seconds=1.0,
     )
+
+
+CONCURRENT_REGISTRATIONS = 8
+
+
+def _register_in_process(
+    registry_path: Path,
+    metrics: TrainingMetrics,
+    barrier: Barrier,
+    creation_delay: float,
+) -> None:
+    """Open the registry and register, at the same moment as the other processes.
+
+    Writing an empty index takes `creation_delay` here, so that a process which
+    creates one without the lock does so over entries already registered.
+    """
+    write_index = StorageBackend._write_index
+
+    def slow_creation(backend: StorageBackend, index: RegistryIndex) -> None:
+        if not index.models:
+            time.sleep(creation_delay)
+        write_index(backend, index)
+
+    # Patched for good: this is the spawned process's own class.
+    StorageBackend._write_index = slow_creation  # ty: ignore[invalid-assignment]
+    model = PPO("MlpPolicy", MultiChoiceTargetEnv(), device="cpu")
+    barrier.wait(timeout=120)
+    _register_sb3(ModelRegistry(registry_path), model, None, metrics)
 
 
 @pytest.fixture
@@ -329,3 +363,111 @@ class TestModelRegistrySb3:
         """An unknown ID raises ModelNotFoundError, not a format error."""
         with pytest.raises(ModelNotFoundError, match="ppo_gen_042"):
             registry.get_sb3_model("ppo_gen_042")
+
+    def test_concurrent_registrations_get_distinct_generations(
+        self, registry: ModelRegistry, metrics: TrainingMetrics
+    ) -> None:
+        """AC2.1: eight registrations at once, each through a registry of its own."""
+        barrier = threading.Barrier(CONCURRENT_REGISTRATIONS)
+        registered: list[str] = []
+        errors: list[Exception] = []
+
+        def register() -> None:
+            own = ModelRegistry(registry.registry_path)
+            model = PPO("MlpPolicy", MultiChoiceTargetEnv(), device="cpu")
+            save = model.save
+
+            def slow_save(path: Path) -> None:
+                # Long enough for every thread to choose a number meanwhile.
+                time.sleep(0.05)
+                save(path)
+
+            vars(model)["save"] = slow_save
+            try:
+                barrier.wait(timeout=60)
+                registered.append(_register_sb3(own, model, None, metrics))
+            except Exception as e:
+                errors.append(e)
+
+        threads = [
+            threading.Thread(target=register) for _ in range(CONCURRENT_REGISTRATIONS)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=120)
+
+        assert errors == []
+        listed = registry.list_models()
+        assert [m.generation for m in listed] == list(range(CONCURRENT_REGISTRATIONS))
+        assert sorted(registered) == [m.model_id for m in listed]
+
+    def test_failed_write_frees_the_generation(
+        self,
+        registry: ModelRegistry,
+        metrics: TrainingMetrics,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """AC2.3: an archive write that fails leaves nothing behind."""
+        model = PPO("MlpPolicy", MultiChoiceTargetEnv(), device="cpu")
+
+        def fail_midway(path: Path) -> None:
+            path.write_bytes(b"half an archive")
+            raise OSError("disk full")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(model, "save", fail_midway)
+            with pytest.raises(OSError, match="disk full"):
+                _register_sb3(registry, model, None, metrics)
+
+        assert registry.list_models() == []
+        assert not registry._backend.get_model_dir("ppo_gen_000").exists()
+        model_id = _register_sb3(registry, model, None, metrics)
+        assert registry.get_metadata(model_id).generation == 0
+
+    def test_leftover_directory_is_skipped(
+        self, registry: ModelRegistry, metrics: TrainingMetrics
+    ) -> None:
+        """AC2.4: a trainer killed between writing the archive and the index."""
+        model = PPO("MlpPolicy", MultiChoiceTargetEnv(), device="cpu")
+        _register_sb3(registry, model, None, metrics)
+        leftover = registry._backend.get_sb3_checkpoint_path("ppo_gen_001")
+        leftover.parent.mkdir()
+        model.save(leftover)
+
+        model_id = _register_sb3(registry, model, None, metrics)
+
+        assert model_id == "ppo_gen_002"
+        assert [m.model_id for m in registry.list_models()] == [
+            "ppo_gen_000",
+            "ppo_gen_002",
+        ]
+        assert registry.get_next_generation() == 3
+
+    def test_concurrent_creation_keeps_entries(
+        self, tmp_path: Path, metrics: TrainingMetrics
+    ) -> None:
+        """AC2.5: eight processes open one new registry and register at once."""
+        registry_path = tmp_path / "registry"
+        context = multiprocessing.get_context("spawn")
+        barrier = context.Barrier(CONCURRENT_REGISTRATIONS)
+        processes = [
+            context.Process(
+                target=_register_in_process,
+                args=(registry_path, metrics, barrier, 0.2 * number),
+            )
+            for number in range(CONCURRENT_REGISTRATIONS)
+        ]
+        for process in processes:
+            process.start()
+        try:
+            for process in processes:
+                process.join(timeout=180)
+            assert [p.exitcode for p in processes] == [0] * CONCURRENT_REGISTRATIONS
+        finally:
+            for process in processes:
+                if process.is_alive():
+                    process.terminate()
+
+        listed = ModelRegistry(registry_path).list_models()
+        assert [m.generation for m in listed] == list(range(CONCURRENT_REGISTRATIONS))

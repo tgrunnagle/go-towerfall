@@ -279,11 +279,10 @@ def _progress_callback(
 ) -> Callable[[dict[str, Any]], None]:
     """The callback that records training events on the run and shows them.
 
-    A background run has no display. The progress events name the generation
-    the next model gets. A self-play run registers several, so its record takes
-    the generation from each snapshot instead.
+    A background run has no display. A self-play run's record takes its
+    generation from each snapshot; any other run's gets it from the model
+    registered at the end (`_finish_run`).
     """
-    self_play = run.config_snapshot.get("opponent") == SELF_PLAY
 
     def on_event(event: dict[str, Any]) -> None:
         event_type = event.get("type")
@@ -293,10 +292,7 @@ def _progress_callback(
             timesteps = metrics.get("timesteps", 0)
             if display is not None:
                 display.update_progress(timesteps, metrics)
-            run.update_progress(
-                timesteps=timesteps,
-                generation=None if self_play else metrics.get("generation"),
-            )
+            run.update_progress(timesteps=timesteps)
             tracker.save_run(run)
 
         elif event_type == "snapshot":
@@ -336,14 +332,19 @@ def _generation_text(run: TrainingRun) -> str:
 
 
 def _finish_run(
-    run: TrainingRun, tracker: RunTracker, orchestrator: TrainingOrchestrator
+    run: TrainingRun,
+    tracker: RunTracker,
+    orchestrator: TrainingOrchestrator,
+    metadata: ModelMetadata | None,
 ) -> None:
-    """Record how a run ended.
+    """Record how a run ended, and the generation of the last model it registered.
 
     A self-play run stopped with steps or a snapshot left leaves a checkpoint
     rather than a final model, so it is recorded as stopped, which `train
     resume --run-id` accepts.
     """
+    if metadata is not None:
+        run.generation = metadata.generation
     if orchestrator.finished:
         run.complete()
     else:
@@ -421,7 +422,7 @@ async def _run_training(
             with display:
                 metadata = await orchestrator.train()
 
-        _finish_run(run, tracker, orchestrator)
+        _finish_run(run, tracker, orchestrator, metadata)
 
         _print_completion(metadata, run)
 
@@ -730,7 +731,7 @@ async def _resume_training(
                 display.update_progress(orchestrator.total_timesteps)
                 metadata = await orchestrator.train()
 
-        _finish_run(run, tracker, orchestrator)
+        _finish_run(run, tracker, orchestrator, metadata)
 
         _print_completion(metadata, run)
 
@@ -1079,9 +1080,9 @@ async def _run_training_background(
     try:
         async with orchestrator:
             orchestrator.register_callback(_progress_callback(None, run, tracker))
-            await orchestrator.train()
+            metadata = await orchestrator.train()
 
-        _finish_run(run, tracker, orchestrator)
+        _finish_run(run, tracker, orchestrator, metadata)
 
     except Exception as e:
         run.fail(str(e))

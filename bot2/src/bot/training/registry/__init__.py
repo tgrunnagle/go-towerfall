@@ -24,7 +24,6 @@ Usage:
     # Register a trained Stable-Baselines3 PPO model
     model_id = registry.register_sb3_model(
         model=ppo,
-        generation=0,
         opponent_model_id=None,
         training_metrics=metrics,
         hyperparameters=config.model_dump(),

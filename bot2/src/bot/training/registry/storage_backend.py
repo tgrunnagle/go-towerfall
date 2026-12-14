@@ -5,12 +5,14 @@ model checkpoints and metadata with proper indexing for fast queries.
 """
 
 import json
+import re
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
 import filelock
 
+from bot.atomic_file import read_text, replace_text
 from bot.training.registry.model_metadata import ModelMetadata
 
 
@@ -85,7 +87,9 @@ class StorageBackend:
     MODEL_FILENAME = "model.pt"
     SB3_MODEL_FILENAME = "model.zip"
     METADATA_FILENAME = "metadata.json"
-    LOCK_TIMEOUT = 10.0  # seconds
+    MODEL_DIR_PATTERN = re.compile(r"ppo_gen_(\d+)")
+    """A model directory's name; the digits are its generation."""
+    LOCK_TIMEOUT = 60.0  # seconds; a registration holds it while it saves a model
 
     def __init__(self, registry_path: str | Path):
         """Initialize storage backend.
@@ -99,6 +103,15 @@ class StorageBackend:
         self._lock_path = self.registry_path / f"{self.INDEX_FILENAME}.lock"
         self._lock = filelock.FileLock(str(self._lock_path), timeout=self.LOCK_TIMEOUT)
 
+    @property
+    def lock(self) -> filelock.BaseFileLock:
+        """The registry's file lock, which every change to the index holds.
+
+        It is reentrant, so a caller holding it can call the methods that take
+        it themselves.
+        """
+        return self._lock
+
     def initialize(self) -> None:
         """Initialize the storage directory structure.
 
@@ -109,7 +122,11 @@ class StorageBackend:
         self._models_dir.mkdir(exist_ok=True)
 
         if not self._index_path.exists():
-            self._write_index(RegistryIndex())
+            # Checked again under the lock, so that a process that found no
+            # index cannot replace one that another has since written to.
+            with self._lock:
+                if not self._index_path.exists():
+                    self._write_index(RegistryIndex())
 
     def _read_index(self) -> RegistryIndex:
         """Read the registry index from disk.
@@ -123,19 +140,16 @@ class StorageBackend:
         if not self._index_path.exists():
             return RegistryIndex()
 
-        with open(self._index_path, encoding="utf-8") as f:
-            data = json.load(f)
-        return RegistryIndex.from_dict(data)
+        return RegistryIndex.from_dict(json.loads(read_text(self._index_path)))
 
     def _write_index(self, index: RegistryIndex) -> None:
-        """Write the registry index to disk.
+        """Replace the registry index on disk, whole.
 
         Args:
             index: RegistryIndex to write
         """
         index.last_updated = datetime.now(timezone.utc)
-        with open(self._index_path, "w", encoding="utf-8") as f:
-            json.dump(index.to_dict(), f, indent=2)
+        replace_text(self._index_path, json.dumps(index.to_dict(), indent=2))
 
     def get_model_dir(self, model_id: str) -> Path:
         """Get the directory path for a model.
@@ -281,14 +295,21 @@ class StorageBackend:
     def get_next_generation(self) -> int:
         """Get the next available generation number.
 
+        Above every indexed model and every model directory on disk: a process
+        killed between writing a model and indexing it leaves a directory with
+        no entry, whose number must not be picked again.
+
         Returns:
             Next generation number (0 if no models registered)
         """
         with self._lock:
             index = self._read_index()
+            taken = [meta.generation for meta in index.models.values()]
+            if self._models_dir.is_dir():
+                taken += [
+                    int(match[1])
+                    for path in self._models_dir.iterdir()
+                    if (match := self.MODEL_DIR_PATTERN.fullmatch(path.name))
+                ]
 
-        if not index.models:
-            return 0
-
-        max_gen = max(meta.generation for meta in index.models.values())
-        return max_gen + 1
+        return max(taken, default=-1) + 1
