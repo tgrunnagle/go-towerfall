@@ -91,6 +91,8 @@ type GameUpdate struct {
 	// Training mode state (only included when training mode is enabled)
 	TrainingComplete bool               `json:"trainingComplete,omitempty"` // True when training completion conditions are met
 	TrainingInfo     *TrainingStateInfo `json:"trainingInfo,omitempty"`     // Training metadata for spectators
+	// Match is the score, in every update of a match room and in no other
+	Match *MatchStateInfo `json:"match,omitempty"`
 }
 
 // MatchPhase says what a match room is doing
@@ -102,6 +104,25 @@ const (
 	MatchPhaseRoundOver MatchPhase = "round_over" // The result of a round, before the next one
 	MatchPhaseMatchOver MatchPhase = "match_over" // The result of the match, before a new one
 )
+
+// MatchStateInfo says how the match of a match room stands
+type MatchStateInfo struct {
+	Phase       MatchPhase `json:"phase"`
+	Round       int        `json:"round"` // From 1, and 0 while waiting
+	RoundsToWin int        `json:"roundsToWin"`
+	// The winner of the round or match that is over, also after it left. Empty in a draw
+	// and in the other phases
+	WinnerID   string       `json:"winnerId"`
+	WinnerName string       `json:"winnerName"`
+	Scores     []MatchScore `json:"scores"` // Of the players in the room, in join order
+}
+
+// MatchScore is one player's rounds won in the match
+type MatchScore struct {
+	PlayerID string `json:"playerId"`
+	Name     string `json:"name"`
+	Wins     int    `json:"wins"`
+}
 
 // TrainingStateInfo contains training-specific information for spectators
 type TrainingStateInfo struct {

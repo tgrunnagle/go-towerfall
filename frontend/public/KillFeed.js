@@ -4,7 +4,7 @@ const UNKNOWN_PLAYER = { name: '?', color: Constants.KILL_FEED_TEXT_COLOR };
 const ARROW = { name: ' \u2192 ', color: Constants.KILL_FEED_TEXT_COLOR };
 
 // Cut by character, not by UTF-16 unit, which could split an emoji
-const shorten = (name) => Array.from(name).slice(0, Constants.KILL_FEED_NAME_LENGTH).join('');
+export const shorten = (name) => Array.from(name).slice(0, Constants.OVERLAY_NAME_LENGTH).join('');
 
 // The last few kills, newest first. A line keeps the names and colours from the
 // time of the kill, so a player who leaves later stays named.

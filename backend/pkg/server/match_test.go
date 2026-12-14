@@ -1,8 +1,12 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -459,5 +463,115 @@ func TestMatch_ConcurrentTicks_ScoreOnce(t *testing.T) {
 			t.Fatalf("phase %s, want the next round", room.match.phase)
 		}
 		m.assertPlaced("killer", "victim")
+	}
+}
+
+func TestMatch_PhaseChange_AlwaysSent(t *testing.T) {
+	t.Parallel()
+	// The objects of a room with everybody dead do not change
+	m := newMatchTest(t, 1)
+	m.shoot("killer", "victim")
+	m.shoot("victim", "killer")
+	// tick returns the update the server sends for one tick, d later
+	tick := func(d time.Duration) *types.GameUpdate {
+		m.clock.Advance(d)
+		return eventUpdate(m.room, roomTick(m.room))
+	}
+	assertSent := func(update *types.GameUpdate, want types.MatchStateInfo) {
+		t.Helper()
+		if update == nil {
+			t.Fatalf("no update for phase %s", want.Phase)
+		}
+		if !update.FullUpdate || update.Seq == 0 || len(update.ObjectStates) <= len(want.Scores) {
+			t.Errorf("full update = %v, seq %d, with %d objects, want a full one with the map too", update.FullUpdate, update.Seq, len(update.ObjectStates))
+		}
+		if !reflect.DeepEqual(update.Match, &want) {
+			t.Errorf("match = %+v, want %+v", update.Match, want)
+		}
+	}
+	scores := func(killer, victim int) []types.MatchScore {
+		return []types.MatchScore{{PlayerID: "killer", Name: "killer", Wins: killer}, {PlayerID: "victim", Name: "victim", Wins: victim}}
+	}
+
+	draw := tick(testTickInterval)
+	assertSent(draw, types.MatchStateInfo{Phase: types.MatchPhaseRoundOver, Round: 1, RoundsToWin: 1, Scores: scores(0, 0)})
+	deaths := 0
+	for _, event := range draw.Events {
+		if event.Type == "player_died" {
+			deaths++
+		}
+	}
+	if deaths != 2 {
+		t.Errorf("%d deaths in the update of the draw, want 2", deaths)
+	}
+
+	// The arrows that were used leave, and the dropped ones stay
+	tick(testTickInterval)
+	for range 3 {
+		if update := tick(testTickInterval); update != nil {
+			t.Errorf("an update with nothing to say: %+v", update)
+		}
+	}
+
+	assertSent(tick(roundOverTime), types.MatchStateInfo{Phase: types.MatchPhasePlaying, Round: 2, RoundsToWin: 1, Scores: scores(0, 0)})
+	m.shoot("killer", "victim")
+	assertSent(tick(testTickInterval), types.MatchStateInfo{
+		Phase: types.MatchPhaseMatchOver, Round: 2, RoundsToWin: 1, WinnerID: "killer", WinnerName: "killer", Scores: scores(1, 0),
+	})
+	if update := tick(testTickInterval); update == nil || update.FullUpdate {
+		t.Errorf("the update after a phase change = %+v, want a partial one", update)
+	}
+
+	// A leave changes the phase outside of a tick
+	assertSent(tick(matchOverTime), types.MatchStateInfo{Phase: types.MatchPhasePlaying, Round: 1, RoundsToWin: 1, Scores: scores(0, 0)})
+	m.room.RemovePlayer("killer")
+	victimScore := scores(0, 0)[1:]
+	assertSent(tick(testTickInterval), types.MatchStateInfo{
+		Phase: types.MatchPhaseMatchOver, Round: 1, RoundsToWin: 1, WinnerID: "victim", WinnerName: "victim", Scores: victimScore,
+	})
+	assertSent(tick(matchOverTime), types.MatchStateInfo{Phase: types.MatchPhaseWaiting, RoundsToWin: 1, Scores: victimScore})
+}
+
+// Clients get the full update of a phase change as it was built, with the events of its
+// tick. Building it again at the time it is sent would lose them.
+func TestMatch_PhaseChange_ReachesClientWithEvents(t *testing.T) {
+	t.Parallel()
+	s := NewServer()
+	m := newMatchTest(t, 2)
+	s.roomManager.AddGameRoom(m.room) // no tick loop: the test sends every event
+	httpServer := httptest.NewServer(http.HandlerFunc(s.HandleWebSocket))
+	t.Cleanup(httpServer.Close)
+	player, _ := m.room.GetPlayer("victim")
+	client := connectPlayer(t, httpServer.URL, m.room, player)
+
+	m.shoot("killer", "victim")
+	s.processEvent(m.room, roomTick(m.room))
+
+	if err := client.ws.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		var msg types.Message
+		if err := client.ws.ReadJSON(&msg); err != nil {
+			t.Fatalf("waiting for the end of the round: %v", err)
+		}
+		if msg.Type != "GameState" {
+			continue
+		}
+		var update types.GameUpdate
+		if err := json.Unmarshal(msg.Payload, &update); err != nil {
+			t.Fatal(err)
+		}
+		if update.Match == nil {
+			t.Fatal("an update without the match")
+		}
+		// The rejoin asked for a full update too, which may be read after the tick
+		if !slices.ContainsFunc(update.Events, func(e types.GameUpdateEvent) bool { return e.Type == "player_died" }) {
+			continue
+		}
+		if !update.FullUpdate || update.Match.Phase != types.MatchPhaseRoundOver || update.Match.WinnerID != "killer" {
+			t.Errorf("full update = %v with match %+v, want a full one with the win", update.FullUpdate, update.Match)
+		}
+		return
 	}
 }

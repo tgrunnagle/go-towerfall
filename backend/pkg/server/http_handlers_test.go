@@ -299,6 +299,11 @@ func TestHandleCreateGame_RoundsToWin(t *testing.T) {
 		m.assertDead("victim", true)
 		m.tick(time.Millisecond)
 		m.assertDead("victim", false)
+		for _, update := range []*types.GameUpdate{eventUpdate(room, roomTick(room)), fullUpdate(room)} {
+			if message, err := json.Marshal(update); err != nil || strings.Contains(string(message), `"match"`) {
+				t.Errorf("update %s (%v), want one without a match", message, err)
+			}
+		}
 	})
 }
 

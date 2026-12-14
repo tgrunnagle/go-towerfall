@@ -8,6 +8,7 @@ import { isDevMode } from './DevMode.js';
 import { Constants } from './Constants.js';
 import { createBurstAnimation, Impact, isReducedMotion } from './KillEffects.js';
 import { KillFeed } from './KillFeed.js';
+import { drawMatchScore } from './MatchScore.js';
 import { SoundPlayer } from './Sounds.js';
 import { ART_SCALE, FRAMES, sprites } from './Sprites.js';
 
@@ -74,6 +75,10 @@ export class GameStateManager {
         this.objectSeqs = new Map();
         // seq of the update that trainingInfo came from
         this.trainingInfoSeq = 0;
+        // How the match stands, null in free play. The next room may be in free play
+        this.match = null;
+        // seq of the update that match came from
+        this.matchSeq = 0;
     }
 
     // Whether a newer update than seq has been applied to the object. Never for an
@@ -220,6 +225,12 @@ export class GameStateManager {
             this.trainingInfo = payload.trainingInfo;
             this.trainingInfoSeq = payload.seq ?? this.trainingInfoSeq;
         }
+
+        // Store how the match stands for the score
+        if (payload.match && !(payload.seq < this.matchSeq)) {
+            this.match = payload.match;
+            this.matchSeq = payload.seq ?? this.matchSeq;
+        }
     }
 
     handlePlayerDied(data) {
@@ -260,6 +271,9 @@ export class GameStateManager {
         this.playFullChargeSounds(timestamp);
         this.renderWorld(canvasCtx, timestamp);
         this.drawSpectators(canvasCtx);
+        if (this.match) {
+            drawMatchScore(canvasCtx, this.match, this.canvasSizeX / 2, Constants.OVERLAY_MARGIN_PX);
+        }
         const trainingInfoBottom = this.drawTrainingInfo(canvasCtx);
         this.killFeed.render(canvasCtx, timestamp, this.canvasSizeX - Constants.OVERLAY_MARGIN_PX,
             trainingInfoBottom + Constants.OVERLAY_MARGIN_PX);

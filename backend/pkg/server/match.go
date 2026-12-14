@@ -32,6 +32,8 @@ type match struct {
 	// winnerID and winnerName name the player who won the round or match that is over.
 	// They are empty in a draw and in the other phases.
 	winnerID, winnerName string
+	// unsent says that no update has carried the phase yet
+	unsent bool
 }
 
 func newMatch(roundsToWin int) *match {
@@ -43,6 +45,7 @@ func (m *match) enter(phase types.MatchPhase, now time.Time) {
 	m.phase = phase
 	m.phaseStart = now
 	m.winnerID, m.winnerName = "", ""
+	m.unsent = true
 }
 
 // waiting reports whether the match waits for a second player.
@@ -161,6 +164,33 @@ func (r *GameRoom) playerLeftMatch(playerID string) {
 	if players := r.playerObjects(); len(players) == 1 {
 		r.winMatch(players[0], r.clock.Now())
 	}
+}
+
+// matchPhaseUnsent reports whether the match entered a phase that no update has carried
+// yet. The caller must hold simLock.
+func (r *GameRoom) matchPhaseUnsent() bool {
+	return r.match != nil && r.match.unsent
+}
+
+// matchInfo returns the match state that goes into an update, or nil for a room in free
+// play. The caller must hold simLock.
+func (r *GameRoom) matchInfo() *types.MatchStateInfo {
+	m := r.match
+	if m == nil {
+		return nil
+	}
+	info := &types.MatchStateInfo{
+		Phase:       m.phase,
+		Round:       m.round,
+		RoundsToWin: m.roundsToWin,
+		WinnerID:    m.winnerID,
+		WinnerName:  m.winnerName,
+		Scores:      []types.MatchScore{},
+	}
+	for _, player := range r.playerObjects() {
+		info.Scores = append(info.Scores, types.MatchScore{PlayerID: player.GetID(), Name: player.Name, Wins: m.wins[player.GetID()]})
+	}
+	return info
 }
 
 // playerObjects returns the room's players in the order they joined. Spectators have no
