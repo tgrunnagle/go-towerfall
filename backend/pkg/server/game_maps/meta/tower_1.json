@@ -1,5 +1,6 @@
 {
   "map_name": "Tower 1",
+  "theme": "frost",
   "layout_file": "tower_1_layout.txt",
   "origin_index": {
     "x": 0,

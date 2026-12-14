@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { beforeEach, test } from 'node:test';
 
 import { BlockLayer, gridCells, tileCells } from '../public/BlockLayer.js';
 import { Constants } from '../public/Constants.js';
 import { GameStateManager } from '../public/GameStateManager.js';
 import { bodySide, bowPullStep, legsFrame, nextPose, snapAim } from '../public/PlayerPose.js';
-import { FRAMES, SHEETS, sprites } from '../public/Sprites.js';
+import { DEFAULT_THEME, ROOM_THEMES } from '../public/RoomThemes.js';
+import { backdropSheet, FRAMES, SHEETS, sprites, TILES } from '../public/Sprites.js';
 import { ArrowGameObject } from '../public/game_objects/ArrowGameObject.js';
 import { BlockGameObject } from '../public/game_objects/BlockGameObject.js';
 import { PlayerGameObject } from '../public/game_objects/PlayerGameObject.js';
@@ -68,18 +69,42 @@ beforeEach(() => {
     sprites.reset();
 });
 
+// The size of each sheet's file
+const sheetSizes = () => Object.fromEntries(Object.entries(SHEETS).map(([sheet, file]) => {
+    const png = readFileSync(new URL(`../public/sprites/${file}`, import.meta.url));
+    assert.equal(png.toString('latin1', 1, 4), 'PNG', file);
+    assert.equal(png.toString('latin1', 12, 16), 'IHDR', file);
+    return [sheet, { width: png.readUInt32BE(16), height: png.readUInt32BE(20) }];
+}));
+
 test('every frame fits its sheet', () => {
-    const sizes = Object.fromEntries(Object.entries(SHEETS).map(([sheet, file]) => {
-        const png = readFileSync(new URL(`../public/sprites/${file}`, import.meta.url));
-        assert.equal(png.toString('latin1', 1, 4), 'PNG', file);
-        assert.equal(png.toString('latin1', 12, 16), 'IHDR', file);
-        return [sheet, { width: png.readUInt32BE(16), height: png.readUInt32BE(20) }];
-    }));
+    const sizes = sheetSizes();
 
     Object.entries(FRAMES).forEach(([name, { sheet, x, y, w, h }]) => {
         assert.ok(sizes[sheet], `${name} names a known sheet`);
         assert.ok(x >= 0 && y >= 0 && w > 0 && h > 0, name);
         assert.ok(x + w <= sizes[sheet].width && y + h <= sizes[sheet].height, `${name} is inside ${sheet}`);
+    });
+});
+
+test('every room theme has a backdrop the size of a room and a row of tiles', () => {
+    const sizes = sheetSizes();
+    const themes = Object.keys(ROOM_THEMES);
+    themes.forEach((theme) => {
+        assert.deepEqual(sizes[backdropSheet(theme)], { width: 400, height: 300 }, theme);
+        TILES.forEach(tile => assert.equal(FRAMES[theme + tile]?.sheet, 'tiles', theme + tile));
+    });
+    assert.deepEqual(sizes.tiles, { width: TILES.length * 10, height: themes.length * 10 });
+});
+
+// CI runs only this component's tests when only the client's themes change
+test('every map of the server names a theme', () => {
+    const maps = new URL('../../backend/pkg/server/game_maps/meta/', import.meta.url);
+    const files = readdirSync(maps).filter(file => file.endsWith('.json'));
+    assert.ok(files.length > 0);
+    files.forEach((file) => {
+        const { theme } = JSON.parse(readFileSync(new URL(file, maps), 'utf8'));
+        assert.ok(Object.hasOwn(ROOM_THEMES, theme), `${file}: ${theme}`);
     });
 });
 
@@ -90,7 +115,7 @@ test('sheets load once, and a failed one logs one error', (t) => {
 
     sprites.load();
     sprites.load();
-    assert.equal(images.length, 3);
+    assert.equal(images.length, Object.keys(SHEETS).length);
 
     images.forEach(image => (image.src.endsWith('/sprites/player.png') ? image.onerror() : image.onload()));
     assert.ok(sprites.isLoaded('items', 'tiles'));
@@ -107,15 +132,30 @@ const block = (column, row, width, height) => {
     });
 };
 
-test('grass only on exposed cells across blocks', () => {
+test('tops only on exposed cells across blocks', () => {
     // Four cells wide, with a narrower block on its middle two
     const blocks = [block(2, 5, 4, 2), block(3, 4, 2, 1)];
-    const tiles = tileCells(blocks.flatMap(({ serverState }) => gridCells(serverState.pts)));
+    const tiles = tileCells(blocks.flatMap(({ serverState }) => gridCells(serverState.pts)), 'frost');
 
-    assert.equal(tiles.length, 10);
-    const grass = tiles.filter(({ frame }) => frame === 'stoneGrass').map(({ column, row }) => [column, row]);
-    assert.deepEqual(grass, [[2, 5], [5, 5], [3, 4], [4, 4]]);
-    assert.ok(tiles.every(({ frame }) => ['stone', 'stoneGrass'].includes(frame)));
+    const cellsOf = (pattern) => tiles.filter(({ frame }) => pattern.test(frame)).map(({ column, row }) => [column, row]);
+    assert.deepEqual(cellsOf(/^frostTop[01]$/), [[2, 5], [5, 5], [3, 4], [4, 4]]);
+    assert.equal(cellsOf(/^frostFill[012]$/).length, 6);
+});
+
+test('decorations stand on and hang from blocks, in free cells only, the same every time', () => {
+    // A floor, a ceiling, and a pillar between them
+    const cells = [block(0, 29, 40, 1), block(0, 0, 40, 1), block(10, 1, 2, 28)].flatMap(({ serverState }) => gridCells(serverState.pts));
+    const tiles = tileCells(cells, 'cavern');
+    const filled = new Set(cells.map(String));
+    const isFilled = (column, row) => filled.has(String([column, row]));
+
+    const plants = tiles.filter(({ frame }) => /Plant[01]$/.test(frame));
+    const hanging = tiles.filter(({ frame }) => /Hang$/.test(frame));
+    assert.ok(plants.length > 0 && hanging.length > 0);
+    plants.forEach(({ column, row }) => assert.ok(!isFilled(column, row) && isFilled(column, row + 1)));
+    hanging.forEach(({ column, row }) => assert.ok(!isFilled(column, row) && isFilled(column, row - 1)));
+    assert.equal(tiles.length, cells.length + plants.length + hanging.length);
+    assert.deepEqual(tileCells(cells, 'cavern'), tiles);
 });
 
 test('the block layer redraws only when blocks change', () => {
@@ -139,7 +179,44 @@ test('the block layer redraws only when blocks change', () => {
     loadSheets('tiles');
     assert.equal(redraw({ blocks: [ground], width: 1000 }), true, 'the tile sheet loaded');
     assert.equal(redraw({ blocks: [ground], width: 1000 }), false);
+    layer.setTheme('desert');
+    assert.equal(redraw({ blocks: [ground], width: 1000 }), true, 'a new theme');
+    loadSheets(backdropSheet('castle'));
+    assert.equal(redraw({ blocks: [ground], width: 1000 }), false, 'the backdrop of another theme loaded');
+    loadSheets(backdropSheet('desert'));
+    assert.equal(redraw({ blocks: [ground], width: 1000 }), true, 'the backdrop loaded');
     assert.equal(canvases.length, 1);
+});
+
+test('a room is drawn with the backdrop and tiles of its theme', () => {
+    const themes = Object.keys(ROOM_THEMES);
+    loadSheets('tiles', ...themes.map(backdropSheet));
+    const draw = (name) => {
+        canvases = [];
+        const layer = new BlockLayer();
+        if (name !== null) layer.setTheme(name);
+        layer.render(recordingContext(), [block(0, 29, 40, 1)], 800, 600);
+        const { ctx } = canvases[0];
+        return {
+            fill: ctx.fillStyles[0],
+            backdrops: callsTo(ctx, 'drawImage').filter(([, image]) => image.sheet !== 'tiles'),
+            tiles: framesDrawn(ctx).filter(Boolean),
+        };
+    };
+
+    themes.forEach((theme) => {
+        const { fill, backdrops, tiles } = draw(theme);
+        assert.equal(fill, ROOM_THEMES[theme].backdropColor);
+        assert.deepEqual(backdrops, [['drawImage', { sheet: backdropSheet(theme) }, 0, 0, 800, 600]]);
+        assert.ok(tiles.length >= 40 && tiles.every(frame => frame.startsWith(theme)), theme);
+    });
+    // From a server with other themes, or with none
+    ['volcano', 'toString', undefined].forEach((name) => {
+        assert.equal(draw(name).backdrops[0][1].sheet, backdropSheet(DEFAULT_THEME), String(name));
+    });
+    const unknownYet = draw(null);
+    assert.equal(unknownYet.fill, Constants.BACKDROP_COLOR);
+    assert.deepEqual(unknownYet.backdrops, [], 'no backdrop that the theme would replace a moment later');
 });
 
 test('a block on the grid has a flat fill until the tile sheet loads', () => {
@@ -167,7 +244,7 @@ test('an off-grid block falls back to a flat fill', () => {
         assert.equal(callsTo(ctx, 'fill').length, 1, `${name} is filled`);
         const [{ X, Y }] = shape.serverState.pts;
         assert.deepEqual(callsTo(ctx, 'moveTo'), [['moveTo', X, Y]], name);
-        assert.deepEqual(framesDrawn(ctx), ['stoneGrass'], 'the block on the grid is tiled');
+        assert.match(framesDrawn(ctx).at(-1), /^meadowTop/, 'the block on the grid is tiled');
     });
 });
 
@@ -241,8 +318,8 @@ test('the game draws its blocks through the cached layer, behind the rest', () =
 
     manager.handleGameStateUpdate({ fullUpdate: true, objectStates });
     assert.deepEqual(render(), [canvases[0], { sheet: 'items' }]);
-    assert.deepEqual(framesDrawn(canvases[0].ctx), ['stoneGrass', 'stoneGrass']);
-    assert.deepEqual(destinations(canvases[0].ctx), [[0, 580, 20, 20], [20, 580, 20, 20]]);
+    framesDrawn(canvases[0].ctx).slice(-2).forEach(frame => assert.match(frame, /^meadowTop/));
+    assert.deepEqual(destinations(canvases[0].ctx).slice(-2), [[0, 580, 20, 20], [20, 580, 20, 20]]);
 
     const drawn = canvases[0].ctx.calls.length;
     manager.handleGameStateUpdate({ fullUpdate: true, objectStates: structuredClone(objectStates) });

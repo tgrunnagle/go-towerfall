@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 
 import { Constants } from '../public/Constants.js';
+import { ROOM_THEMES } from '../public/RoomThemes.js';
 import { sprites } from '../public/Sprites.js';
 import { ArrowGameObject } from '../public/game_objects/ArrowGameObject.js';
 import {
@@ -129,6 +130,21 @@ test('a shake moves the world and not the aim', (t) => {
     assert.ok(moved > 20, 'the world shook');
     assert.ok(shaken.aims.length > 0);
     assert.deepEqual(shaken.aims, still.aims);
+});
+
+test('the edges a shake uncovers have the colour of the theme', (t) => {
+    const clock = fakeClock(t);
+    const canvas = startGame('p3');
+    game.gameStateManager.blockLayer.setTheme('desert');
+    kill(playerDied('p2', 'p1'));
+
+    const drawn = frame(canvas, clock, clock.now + 20);
+    const { x, y } = blockLayer(drawn);
+    assert.ok(x !== 0 || y !== 0, 'the world shakes');
+    const [first] = drawn;
+    assert.equal(first.name, 'fillRect');
+    assert.deepEqual(first.args, [0, 0, 800, 800]);
+    assert.equal(first.fillStyle, ROOM_THEMES.desert.backdropColor);
 });
 
 test('a second kill restarts the shake and does not add to it', (t) => {

@@ -32,11 +32,11 @@ type stompPath struct {
 }
 
 // ResolveStomps finds the players that landed on another one's head since the last call,
-// kills the ones below and bounces the ones above. It returns the players it changed and
-// the events that raises. The room calls it after all its players have handled a tick, so
-// the result does not depend on which of them moved first. roomObjects holds the room's
-// objects in the order they entered it: of two players that stomp the same one, the first
-// gets the kill.
+// kills the ones below, unless a shield saves them, and bounces the ones above. It returns
+// the players it changed and the events that raises. The room calls it after all its players
+// have handled a tick, so the result does not depend on which of them moved first.
+// roomObjects holds the room's objects in the order they entered it: of two players that
+// stomp the same one, the first gets the kill.
 func ResolveStomps(roomID string, roomObjects []GameObject) ([]*PlayerGameObject, []*GameEvent) {
 	var players []*PlayerGameObject
 	var paths []*stompPath
@@ -70,16 +70,21 @@ func ResolveStomps(roomID string, roomObjects []GameObject) ([]*PlayerGameObject
 	}
 
 	var events []*GameEvent
+	died := make(map[*PlayerGameObject]bool)
 	for _, player := range players {
 		if killer := killers[player]; killer != nil {
-			events = append(events, player.dieAndDropArrow(roomID, killer.GetID())...)
-			killer.countStompKill()
+			playerDied, deathEvents := player.dieAndDropArrow(roomID, killer.GetID())
+			events = append(events, deathEvents...)
+			if playerDied {
+				died[player] = true
+				killer.countStompKill()
+			}
 			changed = append(changed, player)
 		}
 	}
 	for _, player := range stompers {
 		// A player that died does not bounce, also when it has respawned already
-		if killers[player] == nil {
+		if !died[player] {
 			player.bounce()
 			changed = append(changed, player)
 		}
@@ -192,23 +197,27 @@ func (p *PlayerGameObject) stompPosition() *stompCheckpoint {
 	return &stompCheckpoint{x: x, y: y, at: at.(time.Time)}
 }
 
-// dieAndDropArrow kills the player by a stomp or a blast and returns the events that
-// raises. It drops one of its arrows if it has any. An arrow that kills is used up and the
-// dropped one replaces it; a stomp or a blast uses up none, so the dropped one comes out of
-// the player's own count.
-func (p *PlayerGameObject) dieAndDropArrow(roomID, killerID string) []*GameEvent {
+// dieAndDropArrow kills the player by a stomp or a blast, unless its shield saves it. It
+// reports whether the player died, and returns the events that raises. One that dies drops
+// one of its arrows if it has any. An arrow that kills is used up and the dropped one
+// replaces it; a stomp or a blast uses up none, so the dropped one comes out of the player's
+// own count.
+func (p *PlayerGameObject) dieAndDropArrow(roomID, killerID string) (bool, []*GameEvent) {
 	p.eventMutex.Lock()
 	defer p.eventMutex.Unlock()
 
 	// Before the death, which can move the player to a spawn location at once
 	x, y, _ := p.Location()
+	if absorbed, popEvents := p.absorbDeath(roomID, x, y, p.clock.Now()); absorbed {
+		return false, popEvents
+	}
 	var events []*GameEvent
 	if arrowCount, exists := p.GetStateValue(constants.StateArrowCount); exists && arrowCount.(int) > 0 {
 		events = append(events, p.dropArrow(roomID))
 		p.SetState(constants.StateArrowCount, arrowCount.(int)-1)
 	}
 	p.handleDeath()
-	return append(events, p.diedEvent(roomID, killerID, x, y))
+	return true, append(events, p.diedEvent(roomID, killerID, x, y))
 }
 
 // bounce sends the player up after a stomp, which counts as a landing: it gets its air

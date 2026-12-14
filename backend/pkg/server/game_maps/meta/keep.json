@@ -1,5 +1,6 @@
 {
   "map_name": "The Keep",
+  "theme": "castle",
   "layout_file": "keep_layout.txt",
   "origin_index": {
     "x": 0,

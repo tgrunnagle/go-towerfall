@@ -1,5 +1,6 @@
 {
   "map_name": "Ready player one",
+  "theme": "meadow",
   "layout_file": "default_layout.txt",
   "origin_index": {
     "x": 0,

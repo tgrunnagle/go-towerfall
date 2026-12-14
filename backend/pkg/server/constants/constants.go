@@ -31,7 +31,10 @@ const (
 
 // Item kinds. game_objects.ItemKinds lists those that can drop
 const (
-	ItemKindBomb = "bomb" // turns the next arrow its holder fires into a bomb arrow
+	ItemKindBomb   = "bomb"   // turns the next arrow its holder fires into a bomb arrow
+	ItemKindShield = "shield" // saves its holder from one death
+	ItemKindSwap   = "swap"   // turns the next arrow its holder fires into a swap arrow
+	ItemKindBouncy = "bouncy" // turns the next arrow its holder fires into a bouncy arrow
 )
 
 // Object state keys
@@ -67,6 +70,7 @@ const (
 	StateItem               = "itm"  // kind of the item the player holds, or "" (string)
 	StateEffects            = "fx"   // the player items that act on the player: kind -> sim time in ms, same unit as shcd, at which it ends, or 0 without an end (map[string]float64)
 	StateKind               = "kind" // what an item is; of an arrow, the arrow item whose power it has, until that is used up, otherwise "" (string)
+	StateBounces            = "bnc"  // how often a bouncy arrow has bounced; other arrows have none (int)
 	StateShotCooldownUntil  = "shcd" // sim time in ms, same unit as shts, at which the current or last shot cooldown ends (float64)
 )
 
@@ -89,6 +93,7 @@ const (
 	PlayerStompMinFallMetersPerSec = 5.0  // the slowest fall that stomps
 	PlayerStompBounceMetersPerSec  = 20.0 // up, after a stomp
 	PlayerRespawnTimeSec           = 5.0
+	PlayerShieldGraceSec           = 0.5 // after its shield popped, a player cannot die for this long
 	PlayerMassKg                   = 50.0
 	PlayerStartingArrows           = 4
 	PlayerMaxArrows                = 4
@@ -120,9 +125,11 @@ const (
 
 // Item constants
 const (
-	ItemRadius          = 12.0
-	ItemDropIntervalSec = 10.0 // from the start of the room, or from when the last item was taken
-	BombBlastRadiusPx   = 80.0 // from the centre of a blast to the centre of a player it kills
+	ItemRadius            = 12.0
+	ItemDropIntervalSec   = 10.0 // from the start of the room, or from when the last item was taken
+	BombBlastRadiusPx     = 80.0 // from the centre of a blast to the centre of a player it kills
+	BouncyArrowBounces    = 3    // contacts with a block that a bouncy arrow bounces off; the next one lands it
+	BouncyArrowSpeedRatio = 0.9  // the part of its speed that a bouncy arrow keeps at each bounce
 )
 
 // Block constants
