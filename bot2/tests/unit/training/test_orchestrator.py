@@ -50,6 +50,7 @@ from bot.training.registry import (
     ModelMetadata,
     ModelRegistry,
     ModelSpaceMismatchError,
+    PlayCounts,
 )
 from tests.unit.capturing_metrics_logger import CapturingMetricsLogger
 from tests.unit.fake_game_env import EPISODE_LENGTH, FakeGameEnv
@@ -474,7 +475,7 @@ class TestOrchestrator:
             ScriptedEpisode(3, "win"),
             ScriptedEpisode(2, "loss"),
             ScriptedEpisode(4, "draw"),
-            ScriptedEpisode(5, "win"),
+            ScriptedEpisode(5, "win", "stomp", catches=1, shots=2, dashes=4),
         ]
         train = fake_env_factory()
         evaluated: list[dict[str, Any]] = []
@@ -513,6 +514,16 @@ class TestOrchestrator:
         assert evaluation.win_rate == 0.5
         assert (evaluation.win_rate_low, evaluation.win_rate_high) == pytest.approx(
             wilson_interval(2, 4)
+        )
+        assert evaluation.play == PlayCounts(
+            wins_by_arrow=1,
+            wins_by_stomp=1,
+            losses_by_arrow=1,
+            losses_by_stomp=0,
+            trades=0,
+            avg_catches=0.25,
+            avg_shots=0.5,
+            avg_dashes=1.0,
         )
         # The registry round-trips the evaluation.
         stored = ModelRegistry(config.registry_path).get_metadata(metadata.model_id)
@@ -813,9 +824,9 @@ class TestOrchestratorMetrics:
     async def test_logs_each_completed_episode_once(self, tmp_path: Path) -> None:
         """AC3.1: three completed episodes, three EpisodeMetrics, one win."""
         script = [
-            ScriptedEpisode(100, "win"),  # 1 - 0.1 = 0.9
-            ScriptedEpisode(50, "loss"),  # -1 - 0.05 = -1.05
-            ScriptedEpisode(500, "draw"),  # -0.5
+            ScriptedEpisode(100, "win", "stomp", dashes=2),  # 1 - 0.1 = 0.9
+            ScriptedEpisode(50, "loss", trade=True, catches=1),  # -1 - 0.05 = -1.05
+            ScriptedEpisode(500, "draw", shots=3),  # -0.5
         ]
         config = scripted_config(tmp_path, num_envs=1, n_steps=650, total_timesteps=650)
         capture = CapturingMetricsLogger()
@@ -835,6 +846,13 @@ class TestOrchestratorMetrics:
         assert [e.length for e in capture.episodes] == [100, 50, 500]
         assert [e.win for e in capture.episodes] == [True, False, False]
         assert [e.episode_id for e in capture.episodes] == [0, 1, 2]
+        assert [e.win_by_stomp for e in capture.episodes] == [True, False, False]
+        assert [e.loss_by_arrow for e in capture.episodes] == [False, True, False]
+        assert not any(e.win_by_arrow or e.loss_by_stomp for e in capture.episodes)
+        assert [e.trade for e in capture.episodes] == [False, True, False]
+        assert [e.catches for e in capture.episodes] == [0, 1, 0]
+        assert [e.shots for e in capture.episodes] == [0, 0, 3]
+        assert [e.dashes for e in capture.episodes] == [2, 0, 0]
         progress = [e["metrics"] for e in events if e["type"] == "progress"]
         assert progress[-1]["win_rate"] == pytest.approx(1 / 3)
         assert progress[-1]["draw_rate"] == pytest.approx(1 / 3)

@@ -13,8 +13,8 @@ from bot.bots.shooting_utils import (
     arc_is_clear,
     calculate_arrow_speed,
     solve_aim,
-    wrapped_displacement,
 )
+from bot.geometry import wrapped_displacement
 from bot.models import GameState
 from tests.unit.arrow_flight import FULL_CHARGE_SEC, PLAYER_RADIUS, closest_pass
 from tests.unit.bot_states import make_blocks

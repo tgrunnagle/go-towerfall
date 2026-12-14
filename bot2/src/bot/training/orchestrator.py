@@ -43,6 +43,7 @@ from bot.training.registry import (
     OpponentEvaluation,
     TrainingMetrics,
     check_checkpoint_spaces,
+    checkout_commit,
 )
 
 if TYPE_CHECKING:
@@ -272,7 +273,12 @@ class TrainingOrchestrator:
         its opponent, the SB3 model and the metrics logger. Environments
         create their rooms on their first reset, inside `train`.
         """
-        logger.info("Setting up training orchestrator...")
+        # Read now: the code loaded at the start trains the models, whatever is
+        # checked out when they are registered.
+        logger.info(
+            "Setting up training orchestrator at commit %s...",
+            checkout_commit() or "unknown",
+        )
 
         Path(self.config.registry_path).mkdir(parents=True, exist_ok=True)
         self.registry = ModelRegistry(registry_path=self.config.registry_path)
@@ -494,6 +500,7 @@ class TrainingOrchestrator:
         kills = int(episode.get("kills", 0))
         deaths = int(episode.get("deaths", 0))
         outcome = episode.get("outcome")
+        decided = (outcome, episode.get("cause"))
         self.completed_episodes += 1
         self._episode_rewards.append(reward)
         self._episode_lengths.append(length)
@@ -510,6 +517,14 @@ class TrainingOrchestrator:
                     kills=kills,
                     deaths=deaths,
                     win=outcome == "win",
+                    win_by_arrow=decided == ("win", "arrow"),
+                    win_by_stomp=decided == ("win", "stomp"),
+                    loss_by_arrow=decided == ("loss", "arrow"),
+                    loss_by_stomp=decided == ("loss", "stomp"),
+                    trade=bool(episode.get("trade", False)),
+                    catches=int(episode.get("catches", 0)),
+                    shots=int(episode.get("shots", 0)),
+                    dashes=int(episode.get("dashes", 0)),
                 )
             )
 
@@ -677,11 +692,12 @@ class TrainingOrchestrator:
             opponent,
         )
         try:
-            summary = run_policy_episodes(
+            result = run_policy_episodes(
                 self.model, eval_env, self.config.eval_episodes
-            ).summary()
+            )
         finally:
             eval_env.close()
+        summary = result.summary()
         metrics: dict[str, Any] = {
             "eval_opponent": opponent,
             "eval_episodes": summary["episodes"],
@@ -697,6 +713,7 @@ class TrainingOrchestrator:
             "eval_avg_kills": summary["avg_kills"],
             "eval_avg_deaths": summary["avg_deaths"],
             "eval_kd_ratio": summary["kd_ratio"],
+            "eval_play": result.play_counts(),
         }
         self._log_evaluation(metrics, tag)
         return metrics
@@ -706,7 +723,7 @@ class TrainingOrchestrator:
         logger.info(
             "Evaluation vs %s at %s steps: %d episodes, %d wins, %d losses, "
             "%d draws, win rate %.3f (95%% CI %.3f to %.3f), avg reward %.3f, "
-            "avg length %.1f",
+            "avg length %.1f; %s",
             metrics["eval_opponent"],
             f"{self.total_timesteps:,}",
             metrics["eval_episodes"],
@@ -718,6 +735,7 @@ class TrainingOrchestrator:
             metrics["eval_win_rate_high"],
             metrics["eval_avg_reward"],
             metrics["eval_avg_length"],
+            metrics["eval_play"].describe(),
         )
         if self.metrics_logger is not None:
             # One record per evaluation, at the training step it measured.
@@ -733,6 +751,10 @@ class TrainingOrchestrator:
                     "win_rate_high": metrics["eval_win_rate_high"],
                     "avg_reward": metrics["eval_avg_reward"],
                     "avg_length": metrics["eval_avg_length"],
+                    **{
+                        name: float(value)
+                        for name, value in metrics["eval_play"].model_dump().items()
+                    },
                 },
                 self.total_timesteps,
             )
@@ -791,6 +813,7 @@ class TrainingOrchestrator:
                     win_rate=metrics["eval_win_rate"],
                     win_rate_low=metrics["eval_win_rate_low"],
                     win_rate_high=metrics["eval_win_rate_high"],
+                    play=metrics["eval_play"],
                 )
                 for metrics in evaluations
             ],

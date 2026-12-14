@@ -301,7 +301,9 @@ def evaluate_model(
 
     Plays one-life episodes, sampling actions from the policy. Prints the
     wins, losses and draws, the win rate and the decisive win rate (draws left
-    out) with their 95% Wilson intervals, and kills, deaths and rewards.
+    out) with their 95% Wilson intervals, the wins and losses by arrow and by
+    stomp, the trades, the agent's shots, catches and dashes per episode, and
+    kills, deaths and rewards.
 
     Examples:
         uv run python -m bot.cli model evaluate ppo_gen_003 --episodes 100
@@ -365,6 +367,7 @@ def evaluate_model(
         env.close()
 
     metrics = result.summary()
+    play = result.play_counts()
 
     from rich.table import Table
 
@@ -387,6 +390,14 @@ def evaluate_model(
         f"{metrics['decisive_win_rate_low']:.3f} to "
         f"{metrics['decisive_win_rate_high']:.3f}",
     )
+    table.add_row("Wins by Arrow", str(play.wins_by_arrow))
+    table.add_row("Wins by Stomp", str(play.wins_by_stomp))
+    table.add_row("Losses by Arrow", str(play.losses_by_arrow))
+    table.add_row("Losses by Stomp", str(play.losses_by_stomp))
+    table.add_row("Trades", str(play.trades))
+    table.add_row("Avg Shots", f"{play.avg_shots:.2f}")
+    table.add_row("Avg Catches", f"{play.avg_catches:.2f}")
+    table.add_row("Avg Dashes", f"{play.avg_dashes:.2f}")
     table.add_row("Kills", str(metrics["total_kills"]))
     table.add_row("Deaths", str(metrics["total_deaths"]))
     table.add_row("Avg Kills", f"{metrics['avg_kills']:.2f}")

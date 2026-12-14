@@ -84,6 +84,8 @@ class OpponentPool:
     ) -> None:
         """Read the pool from the registry, logging each model left out once.
 
+        Warns if the models were trained at different commits.
+
         Args:
             registry: The registry whose models are the pool
             sampling: Share of the episodes each kind of opponent plays
@@ -95,6 +97,7 @@ class OpponentPool:
         self._excluded: set[str] = set()
         self.model_ids: list[str] = []
         self.refresh()
+        self._warn_of_different_commits()
 
     @property
     def latest(self) -> str | None:
@@ -114,6 +117,24 @@ class OpponentPool:
                     "does not match the learner's",
                     metadata.model_id,
                 )
+
+    def _warn_of_different_commits(self) -> None:
+        """Warn if the pool's models were trained at more than one known commit.
+
+        The game's physics can differ between commits without changing the
+        observation size, so such a model stays in the pool.
+        """
+        models: dict[str, list[str]] = {}
+        for model_id in self.model_ids:
+            commit = self._registry.get_metadata(model_id).git_commit
+            if commit is not None:
+                models.setdefault(commit, []).append(model_id)
+        if len(models) > 1:
+            logger.warning(
+                "The opponent pool's models were trained at different commits, so "
+                "the game may have changed between them: %s",
+                "; ".join(f"{', '.join(ids)} at {c[:12]}" for c, ids in models.items()),
+            )
 
     def draw(self, env_index: int, episode: int) -> str | None:
         """The opponent of one env's episode.

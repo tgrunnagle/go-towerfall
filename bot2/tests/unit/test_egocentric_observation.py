@@ -357,6 +357,84 @@ class TestEgocentricObservation:
         assert layout.own(obs, "catching") == 1.0
         assert layout.player(obs, 0, "catching") == 0.0
 
+    def test_opponent_slot_matches_its_own_state(
+        self, builder: EgocentricObservationBuilder, layout: Layout
+    ) -> None:
+        """AC1.1 of #280: an opponent's draw, arrows, cooldowns and air moves show
+        as they do in its own view."""
+        now_ms = 10_000.0
+        opponent = make_player(
+            "op",
+            500,
+            400,
+            shooting=True,
+            shooting_start_time=now_ms - 400,
+            shot_cooldown_until=now_ms + 250,
+            catch_cooldown_until=now_ms + 300,
+            dash_cooldown_until=now_ms + 375,
+            jump_count=1,
+            arrow_count=2,
+        )
+        state = make_state([make_player("me", 400, 400), opponent])
+        seen = builder.build(state, "me", now_ms)
+        own = builder.build(state, "op", now_ms)
+
+        expected = {
+            "charge": 0.5,
+            "arrow_count": 0.5,
+            "cooldown": 0.25,
+            "catch_cooldown": 0.4,
+            "dash_cooldown": 0.75,
+            "jump_count": 0.5,
+        }
+        for name, value in expected.items():
+            assert layout.player(seen, 0, name) == pytest.approx(value), name
+            assert layout.player(seen, 0, name) == layout.own(own, name), name
+        # The player's own features stay its own.
+        assert layout.own(seen, "charge") == 0.0
+        assert layout.own(seen, "arrow_count") == 1.0
+
+    @pytest.mark.parametrize("axis", ["x", "y"])
+    @pytest.mark.parametrize("at_far_edge", [False, True])
+    def test_positions_wrap_around_the_edge(
+        self,
+        builder: EgocentricObservationBuilder,
+        layout: Layout,
+        axis: str,
+        at_far_edge: bool,
+    ) -> None:
+        """AC1.2 of #280: what is just across the edge is near, towards that edge.
+
+        The room wraps 40 px past each edge, so 20 px inside one edge is 120 px
+        from 20 px inside the other.
+        """
+
+        def at(along: float, across: float) -> tuple[float, float]:
+            if at_far_edge:
+                along = ROOM - along
+            return (along, across) if axis == "x" else (across, along)
+
+        towards_edge = 1.0 if at_far_edge else -1.0
+        me = make_player("me", *at(20, 400))
+        across_edge = make_player("across", *at(ROOM - 20, 400))
+        inside = make_player("inside", *at(220, 400))
+        arrows = [
+            make_arrow("inside", *at(220, 400), 0.0, 100.0, "inside"),
+            make_arrow("across", *at(ROOM - 20, 400), 0.0, 100.0, "me"),
+        ]
+        obs = builder.build(make_state([me, inside, across_edge], arrows), "me", 0.0)
+
+        other_axis = "y" if axis == "x" else "x"
+        diagonal = math.hypot(ROOM, ROOM)
+        for read in (layout.player, layout.arrow):
+            near, far = read(obs, 0, f"rel_{axis}"), read(obs, 1, f"rel_{axis}")
+            assert near == pytest.approx(towards_edge * 120 / ROOM)
+            assert far == pytest.approx(-towards_edge * 200 / ROOM)
+            assert read(obs, 0, f"rel_{other_axis}") == pytest.approx(0.0)
+            assert read(obs, 0, "distance") == pytest.approx(120 / diagonal)
+            assert read(obs, 1, "distance") == pytest.approx(200 / diagonal)
+        assert layout.arrow(obs, 0, "own") == 1.0
+
     @pytest.mark.parametrize("y", [300.0, 700.0])
     def test_local_patch_covers_full_room_height(
         self, builder: EgocentricObservationBuilder, layout: Layout, y: float
@@ -432,16 +510,19 @@ class TestEgocentricObservation:
         )
 
     def test_layout_and_bounds(self, builder: EgocentricObservationBuilder) -> None:
-        """AC2.3: 264 values, finite and in [-1, 1], for 1,000 random valid states."""
-        assert EgocentricObservationConfig().total_size == 264
+        """AC1.3 of #280: 282 values in [-1, 1] for 1,000 random valid states, and
+        zeros in every slot that nothing fills."""
+        config = EgocentricObservationConfig()
+        assert config.total_size == 282
+        layout = Layout(config)
         rng = random.Random(123)  # noqa: S311  seeded test data, not security-sensitive
         for n in range(1000):
             now_ms = rng.uniform(0, 1e7)
             players = [
                 make_player(
                     f"p{i}",
-                    rng.uniform(0, ROOM),
-                    rng.uniform(0, ROOM),
+                    rng.uniform(-40, ROOM + 40),
+                    rng.uniform(-40, ROOM + 40),
                     direction=rng.uniform(-2 * math.pi, 4 * math.pi),
                     dx=rng.uniform(-1500, 1500),
                     dy=rng.uniform(-1500, 1500),
@@ -500,10 +581,16 @@ class TestEgocentricObservation:
             state = make_state(players, arrows, blocks)
             viewer = rng.choice(players).id
             obs = builder.build(state, viewer, now_ms, previous)
-            assert obs.shape == (264,)
+            assert obs.shape == (282,)
             assert np.isfinite(obs).all()
             assert obs.min() >= -1.0
             assert obs.max() <= 1.0
+            filled = min(len(players) - 1, config.max_other_players)
+            rest = layout.players + filled * config.per_player_size
+            assert not obs[rest : layout.arrows].any()
+            filled = min(len(arrows), config.max_tracked_arrows)
+            rest = layout.arrows + filled * config.per_arrow_size
+            assert not obs[rest : layout.map].any()
 
     def test_previous_controls_encoded(
         self, builder: EgocentricObservationBuilder, layout: Layout

@@ -621,6 +621,7 @@ class TestOneLifeEpisode:
         for info in infos:
             assert info["TimeLimit.truncated"] is True
             assert info["episode"]["outcome"] == "draw"
+            assert info["episode"]["cause"] is None
             assert info["episode"]["l"] == 5
             assert info["terminal_observation"].shape == env.observation_space.shape
         env.close()
@@ -638,6 +639,64 @@ class TestOneLifeEpisode:
         assert infos[0]["episode"]["kills"] == 1
         assert infos[0]["episode"]["deaths"] == 1
         assert infos[0]["episode"]["outcome"] == "loss"
+        assert infos[0]["episode"]["cause"] == "arrow"
+        assert infos[0]["episode"]["trade"] is True
+        env.close()
+
+    @pytest.mark.parametrize("stomp", [True, False])
+    def test_episode_reports_what_decided_it(self, stomp: bool) -> None:
+        """AC2.2 of #280: a win and a loss each carry what killed the loser."""
+        server = FakeTrainingServer()
+        env = self.make_one_life_env(server)
+        env.reset()
+        server.kill_opponent(0, stomp=stomp)
+        server.kill_agent(1, stomp=stomp)
+        _, _, _, infos = env.step(idle_actions(2))
+        cause = "stomp" if stomp else "arrow"
+        for info, outcome in zip(infos, ("win", "loss"), strict=True):
+            assert info["episode"]["outcome"] == outcome
+            assert info["episode"]["cause"] == cause
+            assert info["episode"]["trade"] is False
+        # The stomp is not counted again in the next episode.
+        server.kill_opponent(0)
+        server.kill_agent(1)
+        _, _, _, infos = env.step(idle_actions(2))
+        assert [info["episode"]["cause"] for info in infos] == ["arrow", "arrow"]
+        env.close()
+
+    def test_trade_takes_the_cause_of_the_agents_death(self) -> None:
+        """The agent's stomp does not make its death by an arrow a stomp."""
+        server = FakeTrainingServer()
+        env = self.make_one_life_env(server)
+        env.reset()
+        server.kill_opponent(0, stomp=True)
+        server.kill_agent(0)
+        server.kill_opponent(1)
+        server.kill_agent(1, stomp=True)
+        _, _, _, infos = env.step(idle_actions(2))
+        episodes = [info["episode"] for info in infos]
+        assert [e["outcome"] for e in episodes] == ["loss", "loss"]
+        assert [e["cause"] for e in episodes] == ["arrow", "stomp"]
+        assert all(e["trade"] for e in episodes)
+        env.close()
+
+    def test_episode_counts_the_agents_actions(self) -> None:
+        """Catches, shots and dashes are the episode's, and start again at zero."""
+        server = FakeTrainingServer()
+        env = self.make_one_life_env(server)
+        env.reset()
+        for name in ("catches", "arrowsShot", "arrowsShot", "dashes"):
+            server.count_agent_action(0, name)
+        env.step(idle_actions(2))
+        server.count_agent_action(0, "dashes")
+        server.kill_opponent(0)
+        _, _, _, infos = env.step(idle_actions(2))
+        episode = infos[0]["episode"]
+        assert (episode["catches"], episode["shots"], episode["dashes"]) == (1, 2, 2)
+        server.kill_opponent(0)
+        _, _, _, infos = env.step(idle_actions(2))
+        episode = infos[0]["episode"]
+        assert (episode["catches"], episode["shots"], episode["dashes"]) == (0, 0, 0)
         env.close()
 
     def test_kills_after_the_first_in_its_last_step_earn_nothing(self) -> None:

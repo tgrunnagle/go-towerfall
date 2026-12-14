@@ -39,11 +39,13 @@ before it, still list; loading one raises LegacyModelError. Loading a model
 built for another observation or action space raises ModelSpaceMismatchError.
 """
 
+from bot.training.registry.code_version import checkout_commit
 from bot.training.registry.model_metadata import (
     ModelFormat,
     ModelMetadata,
     NetworkArchitecture,
     OpponentEvaluation,
+    PlayCounts,
     TrainingMetrics,
 )
 from bot.training.registry.model_registry import (
@@ -65,6 +67,7 @@ __all__ = [
     "ModelFormat",
     "NetworkArchitecture",
     "OpponentEvaluation",
+    "PlayCounts",
     # Storage
     "StorageBackend",
     "RegistryIndex",
@@ -76,4 +79,6 @@ __all__ = [
     "ModelSpaceMismatchError",
     # Checks
     "check_checkpoint_spaces",
+    # Code version
+    "checkout_commit",
 ]

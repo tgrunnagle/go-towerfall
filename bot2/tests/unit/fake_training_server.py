@@ -53,6 +53,8 @@ class _FakeRoom:
     sim_time_ms: int = START_SIM_TIME_MS
     kills: dict[str, int] = field(default_factory=dict)
     deaths: dict[str, int] = field(default_factory=dict)
+    stomp_kills: Counter[str] = field(default_factory=Counter)
+    agent_actions: Counter[str] = field(default_factory=Counter)
     opponent_state: dict[str, Any] = field(default_factory=dict)
     received_actions: list[dict[str, list[dict[str, Any]]]] = field(
         default_factory=list
@@ -158,6 +160,8 @@ class FakeTrainingServer:
         self.malform_next_step: str | None = None
         self._pending_agent_deaths: Counter[int] = Counter()
         self._pending_opponent_deaths: Counter[int] = Counter()
+        self._pending_stomps: list[tuple[int, str]] = []
+        self._pending_agent_actions: list[tuple[int, str]] = []
         self._rng = np.random.default_rng(seed)
         self.transport = httpx.MockTransport(self._handle)
 
@@ -165,20 +169,29 @@ class FakeTrainingServer:
     # Scripting
     # ------------------------------------------------------------------
 
-    def kill_agent(self, room_index: int) -> None:
+    def kill_agent(self, room_index: int, *, stomp: bool = False) -> None:
         """Count one more death for the room's agent on its next step.
 
         Calls add up: a step can count several deaths, as a multi-tick step
         with instant respawn can.
         """
         self._pending_agent_deaths[room_index] += 1
+        if stomp:
+            self._pending_stomps.append((room_index, "opponent"))
 
-    def kill_opponent(self, room_index: int) -> None:
+    def kill_opponent(self, room_index: int, *, stomp: bool = False) -> None:
         """Count one more agent kill (an opponent death) on the room's next step.
 
         Calls add up, like kill_agent.
         """
         self._pending_opponent_deaths[room_index] += 1
+        if stomp:
+            self._pending_stomps.append((room_index, "agent"))
+
+    def count_agent_action(self, room_index: int, name: str) -> None:
+        """Count one more "catches", "arrowsShot" or "dashes" for the room's
+        agent on its next step."""
+        self._pending_agent_actions.append((room_index, name))
 
     def step_requests(self) -> list[dict[str, Any]]:
         """Bodies of the training step requests received, in order."""
@@ -301,6 +314,8 @@ class FakeTrainingServer:
                 for player_id in room.kills:
                     room.kills[player_id] = 0
                     room.deaths[player_id] = 0
+                room.stomp_kills.clear()
+                room.agent_actions.clear()
                 room.opponent_state = {}
                 results.append(self._result(room, include_blocks=True))
                 continue
@@ -314,6 +329,16 @@ class FakeTrainingServer:
             opponent_deaths = self._pending_opponent_deaths.pop(index, 0)
             room.deaths[room.opponent_id] += opponent_deaths
             room.kills[room.agent_id] += opponent_deaths
+            for i, stomper in self._pending_stomps:
+                if i == index:
+                    room.stomp_kills[getattr(room, f"{stomper}_id")] += 1
+            self._pending_stomps = [p for p in self._pending_stomps if p[0] != index]
+            for i, name in self._pending_agent_actions:
+                if i == index:
+                    room.agent_actions[name] += 1
+            self._pending_agent_actions = [
+                p for p in self._pending_agent_actions if p[0] != index
+            ]
             results.append(self._result(room, include_blocks=False))
         return self._respond(results)
 
@@ -416,6 +441,13 @@ class FakeTrainingServer:
                 player_id: {
                     "kills": room.kills[player_id],
                     "deaths": room.deaths[player_id],
+                    "stompKills": room.stomp_kills[player_id],
+                    **{
+                        name: room.agent_actions[name]
+                        if player_id == room.agent_id
+                        else 0
+                        for name in ("catches", "arrowsShot", "dashes")
+                    },
                 }
                 for player_id in room.kills
             },

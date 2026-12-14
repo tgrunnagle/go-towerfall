@@ -1,5 +1,6 @@
 """Tests for `bot model` commands on a registry holding both model formats."""
 
+import json
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -14,7 +15,11 @@ from bot.cli.commands import model as model_cli
 from bot.cli.main import app
 from bot.gym import Opponent, OpponentStage, SteppedVecEnv, make_opponent
 from bot.gym.model_opponent import ModelOpponent
-from bot.training.registry import ModelRegistry, TrainingMetrics
+from bot.training.registry import (
+    ModelRegistry,
+    OpponentEvaluation,
+    TrainingMetrics,
+)
 from tests.unit.fake_game_env import FakeGameEnv
 from tests.unit.fake_training_server import FakeTrainingServer
 from tests.unit.fixed_spaces_env import OLD_SPACES, FixedSpacesEnv
@@ -117,6 +122,96 @@ class TestModelCli:
         assert "Hidden Size: 16" in result.stdout
 
 
+def _without_new_fields(entry: dict[str, Any]) -> dict[str, Any]:
+    """A registry entry as it was written before #280."""
+    old = {name: value for name, value in entry.items() if name != "git_commit"}
+    old["evaluations"] = [
+        {name: value for name, value in evaluation.items() if name != "play"}
+        for evaluation in entry["evaluations"]
+    ]
+    return old
+
+
+class TestOldEntry:
+    """An SB3 entry written before kill causes and commits were recorded."""
+
+    @pytest.fixture
+    def old_registry(self, tmp_path: Path) -> Path:
+        path = tmp_path / "registry"
+        registry = ModelRegistry(path)
+        metrics = TrainingMetrics(
+            total_episodes=10,
+            total_timesteps=2048,
+            average_reward=1.0,
+            average_episode_length=32.0,
+            win_rate=0.75,
+            average_kills=0.75,
+            average_deaths=0.25,
+            kills_deaths_ratio=3.0,
+        )
+        model_id = registry.register_sb3_model(
+            model=PPO("MlpPolicy", FixedSpacesEnv(), device="cpu"),
+            generation=0,
+            opponent_model_id=None,
+            training_metrics=metrics,
+            hyperparameters={},
+            training_duration_seconds=1.0,
+            evaluations=[
+                OpponentEvaluation(
+                    opponent="rule_based",
+                    episodes=4,
+                    wins=3,
+                    losses=1,
+                    draws=0,
+                    win_rate=0.75,
+                    win_rate_low=0.3,
+                    win_rate_high=0.95,
+                )
+            ],
+        )
+        for file in (path / "index.json", path / "models" / model_id / "metadata.json"):
+            data = json.loads(file.read_text())
+            if "models" in data:
+                data["models"][model_id] = _without_new_fields(data["models"][model_id])
+            else:
+                data = _without_new_fields(data)
+            text = json.dumps(data)
+            assert "git_commit" not in text
+            assert "play" not in text
+            file.write_text(text)
+        return path
+
+    def test_loads_and_shows(self, old_registry: Path) -> None:
+        """AC2.4 of #280: the entry loads, with neither counts nor a commit."""
+        registry = ModelRegistry(old_registry)
+        [listed] = registry.list_models()
+        _, loaded = registry.get_sb3_model("ppo_gen_000", device="cpu")
+        for metadata in (listed, loaded):
+            assert metadata.git_commit is None
+            assert [e.play for e in metadata.evaluations] == [None]
+
+        result = runner.invoke(
+            app, ["model", "show", "ppo_gen_000", "--registry", str(old_registry)]
+        )
+        assert result.exit_code == 0, result.stdout
+        assert "3/1/0 W/L/D" in result.stdout
+        assert "Code Commit: unknown" in result.stdout
+
+    def test_shows_in_the_dashboard(self, old_registry: Path, tmp_path: Path) -> None:
+        """AC2.4 of #280: `bot dashboard` reads the entry."""
+        result = runner.invoke(app, ["dashboard", "summary", "-r", str(old_registry)])
+        assert result.exit_code == 0, result.stdout
+        assert "3.00" in result.stdout  # K/D
+
+        output = tmp_path / "reports"
+        result = runner.invoke(
+            app, ["dashboard", "generate", "-r", str(old_registry), "-o", str(output)]
+        )
+        assert result.exit_code == 0, result.stdout
+        pages = [page.read_text(encoding="utf-8") for page in output.glob("*.html")]
+        assert any("ppo_gen_000" in page for page in pages)
+
+
 class TestModelEvaluate:
     """`bot model evaluate` plays episodes on the stepped environment."""
 
@@ -174,7 +269,7 @@ class TestModelEvaluate:
         assert _row(table, "│ Kills").split()[-2] == "0"
         assert _row(table, "│ Deaths").split()[-2] == "0"
         assert _row(table, "│ Draws").split()[-2] == "3"
-        assert _row(table, "│ Wins").split()[-2] == "0"
+        assert _row(table, "│ Wins  ").split()[-2] == "0"
         assert _row(table, "│ Win Rate 95% CI").split()[-4:-1] == [
             "0.000",
             "to",
@@ -433,6 +528,61 @@ class TestModelEvaluate:
         opponent = envs[0].opponent
         assert isinstance(opponent, ModelOpponent)
         assert opponent.model_id(0) == "ppo_gen_000"
+
+    def test_evaluate_prints_how_episodes_were_decided(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """AC2.4 of #280: wins and losses by cause, trades, and what the agent did."""
+        registry = ModelRegistry(tmp_path / "registry")
+        add_sb3_model(registry)
+        server = FakeTrainingServer()
+        real_env = model_cli.SteppedVecEnv
+
+        class DecidingEnv(real_env):
+            """Rooms 0 to 2 win, the first with an arrow; room 3 loses in a trade."""
+
+            def step_wait(self) -> Any:
+                for room in range(3):
+                    server.kill_opponent(room, stomp=room > 0)
+                server.kill_agent(3, stomp=True)
+                server.kill_opponent(3)
+                server.count_agent_action(0, "arrowsShot")
+                for _ in range(2):
+                    server.count_agent_action(1, "dashes")
+                    server.count_agent_action(2, "dashes")
+                return super().step_wait()
+
+        def env_on_fake_server(*args: Any, **kwargs: Any) -> object:
+            return DecidingEnv(*args, transport=server.transport, **kwargs)
+
+        monkeypatch.setattr(model_cli, "SteppedVecEnv", env_on_fake_server)
+        result = runner.invoke(
+            app,
+            [
+                "model",
+                "evaluate",
+                "ppo_gen_000",
+                "--registry",
+                str(registry.registry_path),
+                "--episodes",
+                "4",
+            ],
+        )
+
+        assert result.exit_code == 0, result.stdout
+        table = result.stdout.split("Evaluation Results")[1]
+        expected = {
+            "Wins by Arrow": "1",
+            "Wins by Stomp": "2",
+            "Losses by Arrow": "0",
+            "Losses by Stomp": "1",
+            "Trades": "1",
+            "Avg Shots": "0.25",
+            "Avg Catches": "0.00",
+            "Avg Dashes": "1.00",
+        }
+        for name, value in expected.items():
+            assert _row(table, f"│ {name}").split()[-2] == value, name
 
     def test_evaluate_native_model_fails(self, mixed_registry: Path) -> None:
         result = runner.invoke(

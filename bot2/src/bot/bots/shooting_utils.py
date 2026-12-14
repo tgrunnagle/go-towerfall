@@ -48,27 +48,6 @@ def calculate_arrow_speed(power_ratio: float) -> float:
     return (slowest + power_ratio * (fastest - slowest)) * GAME_CONSTANTS.PX_PER_METER
 
 
-def wrapped_displacement(
-    from_x: float,
-    from_y: float,
-    to_x: float,
-    to_y: float,
-    canvas_size_x: float,
-    canvas_size_y: float,
-) -> tuple[float, float]:
-    """The shorter of the direct and the around-the-edge vector, on each axis.
-
-    The server wraps a position at 40 px past each edge, so the wrap period is
-    the room size plus 80 px.
-    """
-
-    def shorter(delta: float, canvas_size: float) -> float:
-        period = canvas_size + 2 * GAME_CONSTANTS.ROOM_WRAP_DISTANCE_PX
-        return delta - period * round(delta / period)
-
-    return shorter(to_x - from_x, canvas_size_x), shorter(to_y - from_y, canvas_size_y)
-
-
 def cap_velocity(velocity: float, cap: float) -> float:
     """A velocity along one axis, limited to a speed."""
     return max(-cap, min(cap, velocity))

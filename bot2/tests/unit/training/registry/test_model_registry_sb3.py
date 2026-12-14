@@ -1,6 +1,7 @@
 """Unit tests for storing and loading SB3 models in the model registry."""
 
 import shutil
+import subprocess
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -19,7 +20,9 @@ from bot.training.registry import (
     ModelNotFoundError,
     ModelRegistry,
     TrainingMetrics,
+    checkout_commit,
 )
+from bot.training.registry.code_version import read_commit
 from tests.unit.fixed_spaces_env import (
     GAME_ACTION_DIMS,
     GAME_OBSERVATION_SIZE,
@@ -66,6 +69,80 @@ def _register_sb3(
         hyperparameters={"n_steps": model.n_steps},
         training_duration_seconds=1.0,
     )
+
+
+@pytest.fixture
+def fresh_commit() -> Iterator[None]:
+    """Let the test read the commit anew, and the tests after it too."""
+    checkout_commit.cache_clear()
+    yield
+    checkout_commit.cache_clear()
+
+
+class TestCodeCommit:
+    """A model says which commit its trainer ran from."""
+
+    COMMIT = "0123456789abcdef0123456789abcdef01234567"
+
+    @pytest.mark.usefixtures("fresh_commit")
+    def test_registered_model_carries_the_commit(
+        self,
+        registry: ModelRegistry,
+        metrics: TrainingMetrics,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """AC3.1 of #280: what git says is checked out where the code is."""
+        calls: list[tuple[list[str], Path]] = []
+
+        def fake_run(
+            argv: list[str], *, cwd: Path, **kwargs: object
+        ) -> subprocess.CompletedProcess[str]:
+            calls.append((argv[1:], cwd))
+            return subprocess.CompletedProcess(argv, 0, stdout=f"{self.COMMIT}\n")
+
+        monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+        monkeypatch.setattr(subprocess, "run", fake_run)
+        model = PPO("MlpPolicy", FixedSpacesEnv(), device="cpu")
+        ids = [_register_sb3(registry, model, n, metrics) for n in range(2)]
+
+        assert [registry.get_metadata(i).git_commit for i in ids] == [self.COMMIT] * 2
+        assert [m.git_commit for m in registry.list_models()] == [self.COMMIT] * 2
+        # Read once, from the code's own directory rather than the caller's.
+        [(arguments, directory)] = calls
+        assert arguments == ["rev-parse", "--verify", "HEAD"]
+        assert directory.name == "registry"
+        assert (directory / "code_version.py").is_file()
+
+    @pytest.mark.usefixtures("fresh_commit")
+    def test_registers_without_git(
+        self,
+        registry: ModelRegistry,
+        metrics: TrainingMetrics,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """AC3.1 of #280: no git, no commit, and the model is registered."""
+        monkeypatch.setattr(shutil, "which", lambda name: None)
+        model = PPO("MlpPolicy", FixedSpacesEnv(), device="cpu")
+        model_id = _register_sb3(registry, model, 0, metrics)
+        assert registry.get_metadata(model_id).git_commit is None
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            OSError("cannot run"),
+            subprocess.CalledProcessError(128, "git"),
+            subprocess.TimeoutExpired("git", 10),
+        ],
+    )
+    def test_git_failure_gives_none(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: Exception
+    ) -> None:
+        def failing_run(*args: object, **kwargs: object) -> None:
+            raise error
+
+        monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
+        monkeypatch.setattr(subprocess, "run", failing_run)
+        assert read_commit(tmp_path) is None
 
 
 class TestModelRegistrySb3:

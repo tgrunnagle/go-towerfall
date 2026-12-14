@@ -858,6 +858,7 @@ class TestTrainStartReport:
             ModelMetadata,
             NetworkArchitecture,
             OpponentEvaluation,
+            PlayCounts,
             TrainingMetrics,
         )
 
@@ -888,6 +889,16 @@ class TestTrainStartReport:
                     win_rate=0.6,
                     win_rate_low=0.502,
                     win_rate_high=0.6906,
+                    play=PlayCounts(
+                        wins_by_arrow=45,
+                        wins_by_stomp=15,
+                        losses_by_arrow=28,
+                        losses_by_stomp=2,
+                        trades=3,
+                        avg_catches=0.1,
+                        avg_shots=2.5,
+                        avg_dashes=1.25,
+                    ),
                 )
             ],
         )
@@ -929,6 +940,10 @@ class TestTrainStartReport:
         assert (
             "Win rate vs rule_based: 0.600 (95% CI 0.502 to 0.691; 60 wins, "
             "30 losses, 10 draws)" in output
+        )
+        assert (
+            "wins 45 by arrow and 15 by stomp, losses 28 by arrow and 2 by stomp, "
+            "3 trades; per episode 2.50 shots, 0.10 catches, 1.25 dashes" in output
         )
 
 

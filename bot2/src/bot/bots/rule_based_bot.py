@@ -14,9 +14,9 @@ from bot.bots.shooting_utils import (
     arc_is_clear,
     solve_aim,
     unit_vector,
-    wrapped_displacement,
 )
 from bot.client import GameClient
+from bot.geometry import wrapped_displacement
 from bot.models import GAME_CONSTANTS, ArrowState, GameState, PlayerState
 
 FULL_CHARGE_SEC = GAME_CONSTANTS.ARROW_MAX_POWER_TIME_SEC

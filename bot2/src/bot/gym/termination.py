@@ -42,6 +42,9 @@ from typing import Literal
 Outcome = Literal["win", "loss", "draw"]
 """How an episode ended for the agent."""
 
+KillCause = Literal["arrow", "stomp"]
+"""What killed a player: an arrow, or another player landing on it."""
+
 
 def episode_outcome(kills: int, deaths: int) -> Outcome:
     """The outcome of an ended episode, from the agent's kills and deaths in it.
@@ -153,6 +156,9 @@ class TerminationTracker:
         self._episode_deaths: int = 0
         self._episode_kills: int = 0
         self._episode_opponent_deaths: int = 0
+        self._last_kill_cause: KillCause | None = None
+        self._last_death_cause: KillCause | None = None
+        self._episode_trade: bool = False
 
     def reset(self) -> None:
         """Reset all counters for a new episode."""
@@ -160,6 +166,9 @@ class TerminationTracker:
         self._episode_deaths = 0
         self._episode_kills = 0
         self._episode_opponent_deaths = 0
+        self._last_kill_cause = None
+        self._last_death_cause = None
+        self._episode_trade = False
 
     def increment_timestep(self) -> None:
         """Increment the timestep counter."""
@@ -173,8 +182,13 @@ class TerminationTracker:
         prev_deaths: int,
         current_opponent_deaths: int = 0,
         prev_opponent_deaths: int = 0,
+        new_stomp_kills: int = 0,
+        new_stomp_deaths: int = 0,
     ) -> None:
         """Update episode statistics from kill/death counts.
+
+        The kills of one step count as a stomp if any of them was one, since
+        their order within the step is unknown. The same goes for deaths.
 
         Args:
             current_kills: Agent's current total kills.
@@ -183,6 +197,8 @@ class TerminationTracker:
             prev_deaths: Agent's deaths at previous step.
             current_opponent_deaths: Sum of opponent deaths (current).
             prev_opponent_deaths: Sum of opponent deaths (previous).
+            new_stomp_kills: Agent's kills by stomp since the previous step.
+            new_stomp_deaths: Agent's deaths by stomp since the previous step.
         """
         # Calculate deltas
         new_kills = current_kills - prev_kills
@@ -193,6 +209,12 @@ class TerminationTracker:
         self._episode_kills += new_kills
         self._episode_deaths += new_deaths
         self._episode_opponent_deaths += new_opponent_deaths
+        if new_kills > 0:
+            self._last_kill_cause = "stomp" if new_stomp_kills > 0 else "arrow"
+        if new_deaths > 0:
+            self._last_death_cause = "stomp" if new_stomp_deaths > 0 else "arrow"
+        if new_deaths > 0 and new_opponent_deaths > 0:
+            self._episode_trade = True
 
     def check_termination(self, is_game_over: bool = False) -> tuple[bool, bool]:
         """Check if episode should terminate.
@@ -273,6 +295,23 @@ class TerminationTracker:
     def episode_opponent_deaths(self) -> int:
         """Get current episode opponent death count."""
         return self._episode_opponent_deaths
+
+    @property
+    def episode_cause(self) -> KillCause | None:
+        """What decided the episode: the agent's last kill in a win, its last
+        death in a loss, and None in a draw."""
+        match episode_outcome(self._episode_kills, self._episode_deaths):
+            case "win":
+                return self._last_kill_cause
+            case "loss":
+                return self._last_death_cause
+            case "draw":
+                return None
+
+    @property
+    def episode_trade(self) -> bool:
+        """Whether the agent and an opponent died in the same step."""
+        return self._episode_trade
 
     def get_episode_stats(self) -> dict[str, int]:
         """Get all episode statistics as a dictionary.

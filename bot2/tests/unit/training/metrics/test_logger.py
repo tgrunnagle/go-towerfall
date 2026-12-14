@@ -107,6 +107,10 @@ class TestMetricsLogger:
             kills=3,
             deaths=1,
             win=True,
+            win_by_stomp=True,
+            catches=2,
+            shots=4,
+            dashes=5,
         )
         logger.log_episode(episode)
 
@@ -121,6 +125,13 @@ class TestMetricsLogger:
         assert metrics["kills"] == 3.0
         assert metrics["deaths"] == 1.0
         assert metrics["win"] == 1.0
+        assert metrics["win_by_stomp"] == 1.0
+        assert metrics["win_by_arrow"] == 0.0
+        assert metrics["loss_by_arrow"] == metrics["loss_by_stomp"] == 0.0
+        assert metrics["trade"] == 0.0
+        assert metrics["catches"] == 2.0
+        assert metrics["shots"] == 4.0
+        assert metrics["dashes"] == 5.0
 
         logger.close()
 

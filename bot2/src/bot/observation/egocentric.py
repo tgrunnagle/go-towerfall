@@ -10,6 +10,9 @@ server reports, so training on a simulated clock and live play on the wall
 clock compute the same charge, over-charge, shot cooldown, catch cooldown and
 dash cooldown.
 
+Players and arrows are placed by `wrapped_displacement`: on each axis, the
+shorter of the way across the room and the way around its edge.
+
 Layout, in order (sizes derive from `EgocentricObservationConfig`):
 
 - Own state, one value per name in `OWN_FEATURES`
@@ -29,6 +32,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from bot.controls import Controls, Move, Shoot
+from bot.geometry import wrapped_displacement
 from bot.models import ArrowState, GameState, PlayerState
 from bot.observation.map_encoder import MapEncoder, MapEncodingConfig
 from bot.observation.normalizer import NORMALIZATION_CONSTANTS, NormalizationConstants
@@ -86,11 +90,18 @@ PLAYER_FEATURES: tuple[str, ...] = (
     "catching",
     "dashing",
     "committed",
+    "charge",
+    "arrow_count",
+    "cooldown",
+    "catch_cooldown",
+    "dash_cooldown",
+    "jump_count",
     "distance",
 )
-"""One other player. rel_x and rel_y are divided by the room width and
-height; distance by the room diagonal. committed is 1 for a player that has
-used both air moves and cannot steer until it lands."""
+"""One other player. rel_x and rel_y are the wrapped displacement divided by the
+room width and height; distance is its length over the room diagonal. committed
+is 1 for a player that has used both air moves and cannot steer until it lands.
+The charge, the counts and the cooldowns are scaled as in `OWN_FEATURES`."""
 
 ARROW_FEATURES: tuple[str, ...] = (
     "present",
@@ -179,6 +190,13 @@ def _fraction(value: float, maximum: float) -> float:
     return max(0.0, min(1.0, value / maximum))
 
 
+def _displacement(
+    own: PlayerState, other: PlayerState | ArrowState, width: float, height: float
+) -> tuple[float, float]:
+    """The wrapped displacement from the player to another object."""
+    return wrapped_displacement(own.x, own.y, other.x, other.y, width, height)
+
+
 class EgocentricObservationBuilder:
     """Builds the egocentric observation vector from a game state."""
 
@@ -244,17 +262,17 @@ class EgocentricObservationBuilder:
         )
 
         others = [p for pid, p in game_state.players.items() if pid != player_id]
-        others.sort(key=lambda p: math.hypot(p.x - own.x, p.y - own.y))
+        others.sort(key=lambda p: math.hypot(*_displacement(own, p, width, height)))
         for i in range(self.config.max_other_players):
             if i < len(others):
                 values.extend(
-                    self._other_player(others[i], own, width, height, diagonal)
+                    self._other_player(others[i], own, now_ms, width, height, diagonal)
                 )
             else:
                 values.extend([0.0] * self.config.per_player_size)
 
         arrows = [a for a in game_state.arrows.values() if not a.destroyed]
-        arrows.sort(key=lambda a: math.hypot(a.x - own.x, a.y - own.y))
+        arrows.sort(key=lambda a: math.hypot(*_displacement(own, a, width, height)))
         for i in range(self.config.max_tracked_arrows):
             if i < len(arrows):
                 values.extend(
@@ -269,6 +287,33 @@ class EgocentricObservationBuilder:
         obs[head:] = self._map_patch(game_state, own, width, height)
         return obs
 
+    def _shared_features(self, player: PlayerState, now_ms: float) -> dict[str, float]:
+        """The features scaled alike in the own state and an other-player slot."""
+        c = self.constants
+
+        def time_left(until: float | None, whole_sec: float) -> float:
+            if until is None:
+                return 0.0
+            return _fraction(until - now_ms, whole_sec * 1000.0)
+
+        charge = 0.0
+        if player.shooting and player.shooting_start_time is not None:
+            charge = _fraction(
+                now_ms - player.shooting_start_time, c.MAX_ARROW_POWER_TIME * 1000.0
+            )
+        return {
+            "charge": charge,
+            "arrow_count": _fraction(player.arrow_count, c.MAX_ARROWS),
+            "cooldown": time_left(
+                player.shot_cooldown_until, c.ARROW_BREAK_COOLDOWN_SEC
+            ),
+            "catch_cooldown": time_left(
+                player.catch_cooldown_until, c.CATCH_COOLDOWN_SEC
+            ),
+            "dash_cooldown": time_left(player.dash_cooldown_until, c.DASH_COOLDOWN_SEC),
+            "jump_count": _fraction(player.jump_count, c.MAX_JUMPS),
+        }
+
     def _own_state(
         self,
         player: PlayerState,
@@ -278,25 +323,12 @@ class EgocentricObservationBuilder:
         height: float,
     ) -> list[float]:
         c = self.constants
-        charge = overcharge = cooldown = catch_cooldown = dash_cooldown = 0.0
+        overcharge = 0.0
         if player.shooting and player.shooting_start_time is not None:
             held_ms = now_ms - player.shooting_start_time
-            full_charge_ms = c.MAX_ARROW_POWER_TIME * 1000.0
-            charge = _fraction(held_ms, full_charge_ms)
             overcharge = _fraction(
-                held_ms - full_charge_ms, c.ARROW_OVERCHARGE_BREAK_SEC * 1000.0
-            )
-        if player.shot_cooldown_until is not None:
-            cooldown = _fraction(
-                player.shot_cooldown_until - now_ms, c.ARROW_BREAK_COOLDOWN_SEC * 1000.0
-            )
-        if player.catch_cooldown_until is not None:
-            catch_cooldown = _fraction(
-                player.catch_cooldown_until - now_ms, c.CATCH_COOLDOWN_SEC * 1000.0
-            )
-        if player.dash_cooldown_until is not None:
-            dash_cooldown = _fraction(
-                player.dash_cooldown_until - now_ms, c.DASH_COOLDOWN_SEC * 1000.0
+                held_ms - c.MAX_ARROW_POWER_TIME * 1000.0,
+                c.ARROW_OVERCHARGE_BREAK_SEC * 1000.0,
             )
         prev_move = {Move.NONE: 0.0, Move.LEFT: -1.0, Move.RIGHT: 1.0}[previous.move]
         prev_shoot = {Shoot.RELEASE: 0.0, Shoot.HOLD: 1.0, Shoot.CANCEL: -1.0}[
@@ -312,15 +344,10 @@ class EgocentricObservationBuilder:
             "aim_cos": math.cos(player.direction),
             "dead": float(player.dead),
             "shooting": float(player.shooting),
-            "charge": charge,
             "overcharge": overcharge,
-            "cooldown": cooldown,
             "catching": float(player.catching),
-            "catch_cooldown": catch_cooldown,
-            "jump_count": _fraction(player.jump_count, c.MAX_JUMPS),
             "dashing": float(player.dashing),
-            "dash_cooldown": dash_cooldown,
-            "arrow_count": _fraction(player.arrow_count, c.MAX_ARROWS),
+            **self._shared_features(player, now_ms),
             "prev_move": prev_move,
             "prev_jump": float(previous.jump),
             "prev_dive": float(previous.dive),
@@ -335,15 +362,17 @@ class EgocentricObservationBuilder:
         self,
         player: PlayerState,
         own: PlayerState,
+        now_ms: float,
         width: float,
         height: float,
         diagonal: float,
     ) -> list[float]:
         c = self.constants
+        rel_x, rel_y = _displacement(own, player, width, height)
         features = {
             "present": 1.0,
-            "rel_x": _clip((player.x - own.x) / width),
-            "rel_y": _clip((player.y - own.y) / height),
+            "rel_x": _clip(rel_x / width),
+            "rel_y": _clip(rel_y / height),
             "vx": _clip(player.dx / c.MAX_PLAYER_VELOCITY),
             "vy": _clip(player.dy / c.MAX_PLAYER_VELOCITY),
             "aim_sin": math.sin(player.direction),
@@ -353,9 +382,8 @@ class EgocentricObservationBuilder:
             "catching": float(player.catching),
             "dashing": float(player.dashing),
             "committed": float(player.committed),
-            "distance": _fraction(
-                math.hypot(player.x - own.x, player.y - own.y), diagonal
-            ),
+            **self._shared_features(player, now_ms),
+            "distance": _fraction(math.hypot(rel_x, rel_y), diagonal),
         }
         return [features[name] for name in PLAYER_FEATURES]
 
@@ -376,19 +404,18 @@ class EgocentricObservationBuilder:
             dir_sin, dir_cos = math.sin(angle), math.cos(angle)
         else:
             dir_sin, dir_cos = 0.0, 0.0
+        rel_x, rel_y = _displacement(own, arrow, width, height)
         features = {
             "present": 1.0,
-            "rel_x": _clip((arrow.x - own.x) / width),
-            "rel_y": _clip((arrow.y - own.y) / height),
+            "rel_x": _clip(rel_x / width),
+            "rel_y": _clip(rel_y / height),
             "vx": _clip(arrow.dx / c.MAX_ARROW_VELOCITY),
             "vy": _clip(arrow.dy / c.MAX_ARROW_VELOCITY),
             "dir_sin": dir_sin,
             "dir_cos": dir_cos,
             "grounded": float(arrow.grounded),
             "own": float(arrow.owner_id == own_id),
-            "distance": _fraction(
-                math.hypot(arrow.x - own.x, arrow.y - own.y), diagonal
-            ),
+            "distance": _fraction(math.hypot(rel_x, rel_y), diagonal),
         }
         return [features[name] for name in ARROW_FEATURES]
 

@@ -13,6 +13,7 @@ import torch
 
 from bot.controls import CONTROL_DIMS
 from bot.observation.egocentric import EgocentricObservationConfig
+from bot.training.registry.code_version import checkout_commit
 from bot.training.registry.model_metadata import (
     ModelFormat,
     ModelMetadata,
@@ -225,7 +226,7 @@ class ModelRegistry:
 
         Writes the `PPO.save` archive under the model's directory and records
         `format: sb3`, the observation size and the action dims read from the
-        model's spaces. Generation numbering, model IDs and the already-exists
+        model's spaces, and the checkout's git commit. Generation numbering, model IDs and the already-exists
         error are shared with native models.
 
         Args:
@@ -276,6 +277,7 @@ class ModelRegistry:
             notes=notes,
             format=ModelFormat.SB3,
             evaluations=evaluations or [],
+            git_commit=checkout_commit(),
         )
 
         # Metadata is validated above, before anything is written. If writing

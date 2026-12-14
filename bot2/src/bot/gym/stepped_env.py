@@ -15,8 +15,9 @@ only the ended rooms. The returned observation is the new episode's first;
 `infos[i]["terminal_observation"]` holds the ended episode's last and
 `infos[i]["TimeLimit.truncated"]` says whether it was cut off by the time
 limit rather than terminated. `infos[i]["episode"]` holds the ended episode's
-return (`r`), length in steps (`l`), kills, deaths and outcome (`win`, `loss`
-or `draw`, see `episode_outcome`).
+return (`r`), length in steps (`l`), kills, deaths, outcome (`win`, `loss` or
+`draw`, see `episode_outcome`) and its cause (`arrow`, `stomp` or None), whether
+it was a trade, and the agent's catches, shots and dashes.
 
 Errors stop the run. A step is not idempotent (replaying one advances the
 room twice), so a step request is sent exactly once and any failure, room
@@ -282,6 +283,10 @@ class _Room:
     previous_controls: Controls = field(default_factory=Controls)
     chosen_controls: Controls = field(default_factory=Controls)
     opponent_deaths: int = 0
+    opponent_stomp_kills: int = 0
+    # The agent's counts as last reported. A reset clears them on the server, so
+    # they are the current episode's.
+    agent_stats: PlayerStatsDTO | None = None
 
 
 class SteppedVecEnv(VecEnv):
@@ -568,6 +573,7 @@ class SteppedVecEnv(VecEnv):
         """The info of a step that ended an episode, in SB3's convention."""
         room = self._rooms[env_index]
         tracker = self._trackers[env_index]
+        stats = room.agent_stats
         return {
             "terminal_observation": terminal_observation,
             "TimeLimit.truncated": bool(truncated and not terminated),
@@ -581,6 +587,11 @@ class SteppedVecEnv(VecEnv):
                 "outcome": episode_outcome(
                     tracker.episode_kills, tracker.episode_deaths
                 ),
+                "cause": tracker.episode_cause,
+                "trade": tracker.episode_trade,
+                "catches": stats.catches if stats else 0,
+                "shots": stats.arrows_shot if stats else 0,
+                "dashes": stats.dashes if stats else 0,
             },
         }
 
@@ -736,8 +747,9 @@ class SteppedVecEnv(VecEnv):
             room.previous_controls = Controls()
             room.chosen_controls = Controls()
             room.opponent_deaths = 0
-            stats = result.get("playerStats") or {}
-            self._reward_fns[i].reset(self._agent_stats(room, stats))
+            room.opponent_stomp_kills = 0
+            room.agent_stats = self._agent_stats(room, result.get("playerStats") or {})
+            self._reward_fns[i].reset(room.agent_stats)
             self._trackers[i].reset()
         self.opponent.reset(indices)
 
@@ -853,10 +865,11 @@ class SteppedVecEnv(VecEnv):
             return None
         return PlayerStatsDTO.model_validate(
             {
+                "kills": 0,
+                "deaths": 0,
+                **entry,
                 "playerId": room.agent_id,
                 "playerName": "",
-                "kills": int(entry.get("kills", 0)),
-                "deaths": int(entry.get("deaths", 0)),
             }
         )
 
@@ -866,18 +879,18 @@ class SteppedVecEnv(VecEnv):
         """Reward and termination for one room's step, from its player stats."""
         reward_fn = self._reward_fns[env_index]
         previous = reward_fn.get_episode_stats()
-        current = self._credited_stats(
-            env_index, self._agent_stats(room, stats), previous
-        )
+        reported = self._agent_stats(room, stats)
+        current = self._credited_stats(env_index, reported, previous)
         reward = reward_fn.calculate(current)
 
         tracker = self._trackers[env_index]
         tracker.increment_timestep()
-        opponent_deaths = sum(
-            int(entry.get("deaths", 0))
-            for player_id, entry in stats.items()
-            if player_id != room.agent_id
+        opponents = [s for player_id, s in stats.items() if player_id != room.agent_id]
+        opponent_deaths = sum(int(entry.get("deaths", 0)) for entry in opponents)
+        opponent_stomp_kills = sum(
+            int(entry.get("stompKills", 0)) for entry in opponents
         )
+        stomp_kills_before = room.agent_stats.stomp_kills if room.agent_stats else 0
         if current is not None:
             tracker.update_from_stats(
                 current_kills=current.kills,
@@ -886,8 +899,14 @@ class SteppedVecEnv(VecEnv):
                 prev_deaths=previous["prev_deaths"],
                 current_opponent_deaths=opponent_deaths,
                 prev_opponent_deaths=room.opponent_deaths,
+                new_stomp_kills=current.stomp_kills - stomp_kills_before,
+                # The room holds two players: whom the opponent lands on is
+                # the agent.
+                new_stomp_deaths=opponent_stomp_kills - room.opponent_stomp_kills,
             )
+            room.agent_stats = reported
         room.opponent_deaths = opponent_deaths
+        room.opponent_stomp_kills = opponent_stomp_kills
         terminated, truncated = tracker.check_termination(is_game_over=False)
         reason = tracker.get_termination_reason(terminated, truncated)
         return reward, terminated, truncated, reason

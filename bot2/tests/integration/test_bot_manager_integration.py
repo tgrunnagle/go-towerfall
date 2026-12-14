@@ -21,8 +21,8 @@ from typing import Any
 import pytest
 
 from bot.bots import LIVE_RULE_BASED_CONFIG, RuleBasedBot
-from bot.bots.shooting_utils import wrapped_displacement
 from bot.client import ClientMode, GameClient
+from bot.geometry import wrapped_displacement
 from bot.models import GameState
 from bot.service.bot_manager import (
     BotConfig,

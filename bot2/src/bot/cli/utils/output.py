@@ -98,6 +98,7 @@ def create_model_detail_panel(model: Any) -> Panel:
 [bold]Created:[/bold] {format_timestamp(model.created_at)}
 [bold]Training Duration:[/bold] {format_duration(model.training_duration_seconds)}
 [bold]Opponent:[/bold] {model.opponent_model_id or "None (no model opponent)"}
+[bold]Code Commit:[/bold] {model.git_commit or "unknown"}
 
 [bold cyan]Performance Metrics[/bold cyan]
   K/D Ratio: {metrics.kills_deaths_ratio:.3f}
@@ -133,6 +134,8 @@ def create_model_detail_panel(model: Any) -> Panel:
                 f"{evaluation.losses}/{evaluation.draws} W/L/D over "
                 f"{evaluation.episodes} episodes"
             )
+            if evaluation.play is not None:
+                content += f"\n    {evaluation.play.describe()}"
 
     if model.notes:
         content += f"\n\n[bold]Notes:[/bold] {model.notes}"
