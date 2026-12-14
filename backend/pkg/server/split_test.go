@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"math"
 	"testing"
 	"time"
@@ -204,25 +205,28 @@ func TestSplitArrow_AllThreeCanBePickedUp(t *testing.T) {
 func TestSplitArrow_OnlyMiddlePassesItOn(t *testing.T) {
 	t.Parallel()
 	for i, want := range []string{constants.ItemKindSplit, "", ""} {
-		room, clock := newManualClockRoom(t, nil)
-		arrows := shootSplit(t, room, "killer", openX-100, openY)
-		placePlayer(room, roomPlayer(t, room, "killer"), 100, groundY)
-		catcher := roomPlayer(t, room, "victim")
-		catcher.SetState(constants.StateArrowCount, 0)
-		placePlayer(room, catcher, openX, openY)
-		for other, arrow := range arrows {
-			if other != i {
-				room.removeObject(arrow)
+		t.Run(fmt.Sprintf("arrow %d", i), func(t *testing.T) {
+			t.Parallel()
+			room, clock := newManualClockRoom(t, nil)
+			arrows := shootSplit(t, room, "killer", openX-100, openY)
+			placePlayer(room, roomPlayer(t, room, "killer"), 100, groundY)
+			catcher := roomPlayer(t, room, "victim")
+			catcher.SetState(constants.StateArrowCount, 0)
+			placePlayer(room, catcher, openX, openY)
+			for other, arrow := range arrows {
+				if other != i {
+					room.removeObject(arrow)
+				}
 			}
-		}
-		sendFlying(room, arrows[i])
-		click(room, "victim", 2, true, openX, openY)
-		clock.Advance(testTickInterval)
-		applyEvent(room, roomTick(room))
-		if got := storedArrowCount(t, catcher); got != 1 {
-			t.Fatalf("arrow %d: the catcher has %d arrows, want 1", i, got)
-		}
-		assertHolds(t, room, "victim", want)
+			sendFlying(room, arrows[i])
+			click(room, "victim", 2, true, openX, openY)
+			clock.Advance(testTickInterval)
+			applyEvent(room, roomTick(room))
+			if got := storedArrowCount(t, catcher); got != 1 {
+				t.Fatalf("arrow %d: the catcher has %d arrows, want 1", i, got)
+			}
+			assertHolds(t, room, "victim", want)
+		})
 	}
 }
 

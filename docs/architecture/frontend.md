@@ -437,14 +437,14 @@ Game timing and rendering constants:
 - Shot timing (L68-74): `SHOT_FULL_CHARGE_SEC = 0.8`, `SHOT_OVERCHARGE_BREAK_SEC = 1.0`, `SHOT_BREAK_COOLDOWN_SEC = 1.0`, mirroring the server's `ArrowMaxPowerTimeSec`, `ArrowOverchargeBreakSec` and `ArrowBreakCooldownSec`
 - Shot indicator settings (L76-84): ring offset and width, colours, broken flash time
 - Catch settings (L86-99): `CATCH_COOLDOWN_SEC = 0.75`, mirroring the server's `PlayerCatchCooldownSec`, ring offset and colours, flash time, sizes and colour
-- Item, explosion, shield and swap settings (L101-131): bob, plain shapes, also of an unknown kind, colours of special arrows, bubble and pop of a shield, times, sizes and colours of the rings of an explosion and a swap
-- Aim sending (L131-133): `AIM_SEND_INTERVAL_MS = 50`, `AIM_SEND_TOLERANCE_RAD = 0.01`
-- Spectator text settings (L135-139)
-- Training overlay settings (L141-146)
-- Overlay margin and name length (L148-150)
-- Match score settings (L152-157)
-- Kill feed settings (L159-167)
-- Plain reticle settings (L169-175): size, line and outline widths, colours
+- Item, explosion, shield and swap settings (L101-130): bob, plain shapes, also of an unknown kind, colours of special arrows, bubble and pop of a shield, times, sizes and colours of the rings of an explosion and a swap
+- Aim sending (L132-134): `AIM_SEND_INTERVAL_MS = 50`, `AIM_SEND_TOLERANCE_RAD = 0.01`
+- Spectator text settings (L136-140)
+- Training overlay settings (L142-147)
+- Overlay margin and name length (L149-151)
+- Match score settings (L153-158)
+- Kill feed settings (L160-168)
+- Plain reticle settings (L170-176): size, line and outline widths, colours
 
 ## React Application
 

@@ -48,7 +48,7 @@ func (a *ArrowGameObject) expired() bool {
 // player. In the place of an extra arrow of a split shot lies another extra one, so that a
 // hit does not make a lasting arrow out of it.
 func (p *PlayerGameObject) replaceArrow(roomID string, used *ArrowGameObject) *GameEvent {
-	event := p.dropArrow(roomID)
-	event.Data["object"].(*ArrowGameObject).extra = used.extra
-	return event
+	arrow := newDroppedArrowGameObject(uuid.New().String(), p, p.wrapPosition, p.clock)
+	arrow.extra = used.extra
+	return p.arrowCreated(roomID, arrow)
 }

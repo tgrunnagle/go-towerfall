@@ -296,7 +296,7 @@ All game entities implement this interface.
 **States:**
 - Flying: Line-segment collision, affected by arrow gravity (20 m/s²). Each tick's move is checked against the blocks in steps of at most the arrow's length, so a long tick cannot carry it through a wall, and the arrow lands at the first step that touches one. A tick that moves the arrow further than its length also hits another player anywhere along that move, even if the arrow has landed by the end of it, so a late tick cannot carry it past one
 - Grounded (`ag=true`): Circle collision (10px radius), can be picked up
-- Destroyed (`d=true`): used up, or too far outside the room. Removed from the game on its own next tick at the latest
+- Destroyed (`d=true`): used up, too far outside the room, or an extra arrow of a [split shot](#item), or one in its place, that lay too long. Removed from the game on its own next tick at the latest
 
 **One use:** a player that picks up an arrow, catches it or is hit by it, also if a shield saves it, marks it destroyed at once, and a destroyed arrow touches nobody. So one arrow gives one pickup, one catch or one hit, also while it is still in the room.
 
