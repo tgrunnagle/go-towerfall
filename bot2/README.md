@@ -64,7 +64,8 @@ checkpoint against `rule_based` (`--timesteps` counts the steps already trained)
 
 ```bash
 uv run python -m bot.cli train start --config config/training.yaml
-uv run python -m bot.cli train resume --checkpoint checkpoints/checkpoint_<steps>.zip \
+uv run python -m bot.cli train resume \
+    --checkpoint .training_runs/<run-id>/checkpoints/checkpoint_<steps>.zip \
     --config config/training.yaml --opponent rule_based --timesteps 12000000
 uv run python -m bot.cli model evaluate <model-id> --opponent rule_based --episodes 200
 ```
@@ -82,13 +83,12 @@ weights.
 
 **A self-play run needs a registry directory of its own**: every model in the registry
 with the same observation and action spaces is in the pool. The `--registry` option
-sets it (`train start` does not read `registry_path` from the config). Train the first
-model into that registry, then start self-play from it:
+or the config's `registry_path` sets it. Train the first model into that registry,
+then start self-play from it:
 
 ```bash
 uv run python -m bot.cli train start --config config/training.yaml --registry ./self_play_registry
 uv run python -m bot.cli train start --config config/training.yaml --registry ./self_play_registry \
-    --checkpoint-dir ./self_play_checkpoints \
     --opponent self_play --init-model-id ppo_gen_000 --timesteps 5000000
 uv run python -m bot.cli model evaluate ppo_gen_010 --opponent ppo_gen_000 \
     --registry ./self_play_registry --episodes 200
@@ -96,15 +96,16 @@ uv run python -m bot.cli model evaluate ppo_gen_010 --opponent ppo_gen_000 \
 
 Only snapshots are registered. A run that ends or is stopped saves a checkpoint with
 the steps since the last one. Resume a stopped or failed run with
-`train resume --run-id <run-id>`, which keeps its registry. To go on from a checkpoint
-file, for example to train a completed run further, name the registry and the
-checkpoint directory again: without `--registry` and `--checkpoint-dir`,
-`train resume --checkpoint` uses the config's `registry_path` and `checkpoint_dir`.
+`train resume --run-id <run-id>`, which keeps its registry and checkpoint directory.
+To go on from a checkpoint file, for example to train a completed run further, name
+the registry again: without `--registry`, `train resume --checkpoint` uses the
+config's `registry_path`, else `./model_registry`.
 
 ```bash
-uv run python -m bot.cli train resume --checkpoint self_play_checkpoints/checkpoint_<steps>.zip \
+uv run python -m bot.cli train resume \
+    --checkpoint .training_runs/<run-id>/checkpoints/checkpoint_<steps>.zip \
     --config config/training.yaml --opponent self_play --registry ./self_play_registry \
-    --checkpoint-dir ./self_play_checkpoints --timesteps 10000000
+    --timesteps 10000000
 ```
 
 ### Resuming
@@ -133,6 +134,27 @@ uv run python -m bot.cli train status
 # Stop training gracefully
 uv run python -m bot.cli train stop --run-id <run-id>
 ```
+
+Each run keeps its record, checkpoints and metrics in `.training_runs/<run-id>/`
+(under the directory `train` is run from), so several runs can go side by side:
+
+```
+.training_runs/<run-id>/
+├── run.json                      # The run's record, which `train status` reads
+└── checkpoints/
+    ├── checkpoint_<steps>.zip
+    └── metrics/                  # TensorBoard and JSON metrics
+```
+
+`checkpoint_dir` (or `--checkpoint-dir`) puts the checkpoints and metrics elsewhere;
+two runs given the same directory overwrite each other's files. `train status
+--verbose` shows where a run's are. Delete a run's directory to discard it. Runs
+may share a registry, except self-play runs: generations are numbered in the order
+models are registered.
+
+Training uses the CPU by default, with one PyTorch thread per run, which is faster
+than the GPU for this network. Set `ppo_config.training.device` to `cuda` or `auto`
+to use a GPU.
 
 ### Running Tests
 
@@ -187,7 +209,7 @@ uv run python -m bot.cli model show <model-id>          # Show model details
 uv run python -m bot.cli model compare <id1> <id2>      # Compare models
 uv run python -m bot.cli model evaluate <id>            # Win rate (95% CI), and wins by arrow and by stomp, over 100 one-life episodes vs stationary
 uv run python -m bot.cli model evaluate <id> --opponent rule_based --episodes 200  # vs the rule-based stage
-uv run python -m bot.cli model evaluate checkpoints/checkpoint_2000000.zip --episodes 200  # Evaluate a checkpoint
+uv run python -m bot.cli model evaluate .training_runs/<run-id>/checkpoints/checkpoint_2000000.zip --episodes 200  # Evaluate a checkpoint
 uv run python -m bot.cli model evaluate <id> --opponent <other-id> --episodes 200  # vs another registry model
 uv run python -m bot.cli model export <id> --output model.zip  # Export model
 ```
