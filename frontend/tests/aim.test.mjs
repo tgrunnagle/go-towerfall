@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { shouldSendAim } from '../public/Aim.js';
 import { GameStateManager } from '../public/GameStateManager.js';
 import { GameObjectWithPosition } from '../public/game_objects/GameObject.js';
+import { loadGame, managerWithPlayer, PLAYER_ID, playerUpdate } from './fake-game.mjs';
 
 const assertClose = (actual, expected, tolerance = 1e-9) => {
     assert.ok(
@@ -52,21 +53,6 @@ test('a huge direction is wrapped in constant time', () => {
         assert.ok(Math.abs(dir) <= Math.PI / 10, `one step moved the angle by ${dir}`);
     }
 });
-
-const PLAYER_ID = 'player-1';
-
-const playerUpdate = (state) => ({
-    objectStates: {
-        [PLAYER_ID]: { id: PLAYER_ID, objectType: 'player', x: 100, y: 100, dx: 0, dy: 0, dead: false, dir: 3 * Math.PI / 2, ...state },
-    },
-});
-
-const managerWithPlayer = () => {
-    const manager = new GameStateManager();
-    manager.setCurrentPlayerObjectId(PLAYER_ID);
-    manager.handleGameStateUpdate(playerUpdate());
-    return manager;
-};
 
 const shownAim = (manager) => manager.gameObjects[PLAYER_ID].interpDirection();
 
@@ -179,33 +165,6 @@ test('no send when the server aim matches', () => {
     assert.equal(sends(1, 1.011), true);
     assert.equal(sends(3.1, -3.1), true);
 });
-
-// Imports the game client with fakes for the browser globals it uses, and
-// returns it with a socket that records what it is sent. The module exports one
-// shared game, so the state a test leaves in it is reset here.
-const loadGame = async () => {
-    globalThis.window = { addEventListener: () => {}, removeEventListener: () => {} };
-    globalThis.document = { addEventListener: () => {}, removeEventListener: () => {} };
-    globalThis.requestAnimationFrame = () => 0;
-    globalThis.WebSocket = class {
-        static OPEN = 1;
-        static CLOSED = 3;
-        readyState = 1;
-        sent = [];
-        send(message) { this.sent.push(JSON.parse(message)); }
-    };
-    const { default: game } = await import('../public/GameModule.js');
-    game.gameStateManager = managerWithPlayer();
-    game.gameStateManager.render = () => {};
-    game.updateCanvasScale = () => {};
-    game.canvas = { style: {} };
-    game.isRunning = true;
-    game.lastAimSentMs = null;
-    game.mousePosition = null;
-    game.socket.sent = [];
-    game.socket.readyState = WebSocket.OPEN;
-    return game;
-};
 
 test('no send without a live player, a pointer and an open socket', async (t) => {
     const game = await loadGame();

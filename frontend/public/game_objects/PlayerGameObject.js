@@ -27,6 +27,8 @@ export class PlayerGameObject extends GameObjectWithPosition {
         // What the sprite shows, carried from frame to frame (see PlayerPose.js)
         this.pose = null;
         this.bodySide = 1;
+        // Figures drawn during the last dash, oldest first, as { figure, atMs }
+        this.dashTrail = [];
     }
 
     setServerState(state, key = null) {
@@ -36,6 +38,7 @@ export class PlayerGameObject extends GameObjectWithPosition {
                 // A full update gives a dead player the speed of a fall since its
                 // death, though it stays in place: drawn so, it would leave the screen
                 state = { ...state, dx: 0, dy: 0 };
+                this.dashTrail = [];
             }
         }
         super.setServerState(state, key);
@@ -104,8 +107,13 @@ export class PlayerGameObject extends GameObjectWithPosition {
         return elapsedSec < Constants.SHOT_FULL_CHARGE_SEC + Constants.SHOT_OVERCHARGE_BREAK_SEC;
     }
 
+    // A committed player used its last air move and cannot steer until it lands
+    isCommitted() {
+        return (this.serverState.jc ?? 0) >= Constants.PLAYER_MAX_AIR_MOVES;
+    }
+
     // Utility functions
-    getPlayerColor() {
+    getPlayerColor(saturationPct = Constants.PLAYER_COLOR_SATURATION_PCT) {
         const id = this.serverState['id'] ?? '';
 
         // Simple hash function to choose a hue from the player ID
@@ -115,7 +123,14 @@ export class PlayerGameObject extends GameObjectWithPosition {
         }
 
         const hue = Math.abs(hash) % 360;
-        return `hsl(${hue}, ${Constants.PLAYER_COLOR_SATURATION_PCT}%, ${Constants.PLAYER_COLOR_LIGHTNESS_PCT}%)`;
+        return `hsl(${hue}, ${saturationPct}%, ${Constants.PLAYER_COLOR_LIGHTNESS_PCT}%)`;
+    }
+
+    // The player's colour, with most of it gone while the player is committed
+    getBodyColor() {
+        return this.isCommitted()
+            ? this.getPlayerColor(Constants.PLAYER_COMMITTED_SATURATION_PCT)
+            : this.getPlayerColor();
     }
 
     render(canvasCtx, timestamp) {
@@ -178,12 +193,18 @@ export class PlayerGameObject extends GameObjectWithPosition {
         this.bodySide = bodySide(this.bodySide, dir);
         const legsSide = Math.sign(this.serverState.dx ?? 0) || this.bodySide;
 
-        const left = x - FRAMES.body.w * ART_SCALE / 2;
-        const top = y - FRAMES.body.h * ART_SCALE / 2;
-        const flip = this.bodySide < 0;
-        sprites.draw(canvasCtx, legsFrame(this.pose.legs, now), left, top, { flip: legsSide < 0 });
-        sprites.draw(canvasCtx, 'bodyTint', left, top, { flip, tint: this.getPlayerColor() });
-        sprites.draw(canvasCtx, 'body', left, top, { flip });
+        const figure = {
+            x,
+            y,
+            legs: legsFrame(this.pose.legs, now),
+            flipLegs: legsSide < 0,
+            flipBody: this.bodySide < 0,
+            tint: this.getBodyColor(),
+        };
+
+        this.drawDashTrail(canvasCtx, now);
+        this.drawFigure(canvasCtx, figure);
+        this.recordDashTrail(figure, now);
 
         // The bow turns around the player's position, where arrows start. Mirrored
         // top to bottom on the left side, so that the arm stays below the arrow.
@@ -194,6 +215,35 @@ export class PlayerGameObject extends GameObjectWithPosition {
         sprites.draw(canvasCtx, `bow${bowPullStep(this.shotIndicator, now)}`,
             -BOW_PIVOT_X * ART_SCALE, -FRAMES.bow0.h * ART_SCALE / 2);
         canvasCtx.restore();
+    }
+
+    // The archer without its bow
+    drawFigure(canvasCtx, { x, y, legs, flipLegs, flipBody, tint }) {
+        const left = x - FRAMES.body.w * ART_SCALE / 2;
+        const top = y - FRAMES.body.h * ART_SCALE / 2;
+        sprites.draw(canvasCtx, legs, left, top, { flip: flipLegs });
+        sprites.draw(canvasCtx, 'bodyTint', left, top, { flip: flipBody, tint });
+        sprites.draw(canvasCtx, 'body', left, top, { flip: flipBody });
+    }
+
+    // Draws the copies a dash left behind, each fading from when it was recorded
+    drawDashTrail(canvasCtx, now) {
+        this.dashTrail = this.dashTrail.filter(({ atMs }) => now - atMs < Constants.DASH_TRAIL_FADE_MS);
+        this.dashTrail.forEach(({ figure, atMs }) => {
+            canvasCtx.save();
+            canvasCtx.globalAlpha = Constants.DASH_TRAIL_ALPHA * (1 - (now - atMs) / Constants.DASH_TRAIL_FADE_MS);
+            this.drawFigure(canvasCtx, figure);
+            canvasCtx.restore();
+        });
+    }
+
+    // Keeps the figure just drawn for the trail. Only positions the player was
+    // drawn at are kept, so a move across the room's wrap line leaves none in between.
+    recordDashTrail(figure, now) {
+        if (!this.serverState.dsh || this.serverState.dead) return;
+        const last = this.dashTrail.at(-1);
+        if (last && now - last.atMs < Constants.DASH_TRAIL_INTERVAL_MS) return;
+        this.dashTrail = [...this.dashTrail, { figure, atMs: now }].slice(-Constants.DASH_TRAIL_COPIES);
     }
 
     // Draws an icon for each arrow in a centred row above the name. playerTop is
@@ -225,7 +275,7 @@ export class PlayerGameObject extends GameObjectWithPosition {
     drawPlainBody(canvasCtx, x, y, playerRadius) {
         canvasCtx.beginPath();
         canvasCtx.arc(x, y, playerRadius, 0, Math.PI * 2);
-        canvasCtx.fillStyle = this.getPlayerColor();
+        canvasCtx.fillStyle = this.getBodyColor();
         canvasCtx.fill();
     }
 

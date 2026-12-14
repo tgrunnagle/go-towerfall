@@ -57,6 +57,7 @@ export class FakeCanvas {
     constructor(width = 800, height = 800) {
         Object.assign(this, { width, height, clientWidth: width, clientHeight: height, clientLeft: 0, clientTop: 0 });
         this.style = {};
+        this.isConnected = true;
         this.ctx = new FakeContext(this);
     }
 
