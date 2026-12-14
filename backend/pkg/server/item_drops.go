@@ -25,6 +25,19 @@ type itemDrops struct {
 	nextAt time.Time
 }
 
+// newItemDrops returns item drops of the given kinds, or of every kind if none is given, that
+// start the wait for the first item at now.
+func newItemDrops(kinds []string, now time.Time) *itemDrops {
+	if len(kinds) == 0 {
+		for _, k := range game_objects.ItemKinds() {
+			kinds = append(kinds, k.Kind)
+		}
+	}
+	d := &itemDrops{kinds: kinds}
+	d.restart(now)
+	return d
+}
+
 // restart forgets the item in the room and starts the wait for the next one at now.
 func (d *itemDrops) restart(now time.Time) {
 	d.item = nil

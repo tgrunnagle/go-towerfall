@@ -424,6 +424,32 @@ func TestHandleCreateGame_ItemKinds(t *testing.T) {
 	}
 }
 
+// The bomb is the only kind the handler accepts, so this checks the step from the request to
+// the room with kinds that are not listed.
+func TestItemDropOptions_ItemKinds_ReachRoom(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		request CreateGameHTTPRequest
+		want    []string // nil for a room without item drops
+	}{
+		"chosen":   {request: CreateGameHTTPRequest{ItemDrops: true, ItemKinds: []string{"a", "b"}}, want: []string{"a", "b"}},
+		"left out": {request: CreateGameHTTPRequest{ItemDrops: true}, want: listedKinds()},
+		"no drops": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			room, _ := newManualClockRoom(t, nil, itemDropOptions(&tt.request)...)
+			var got []string
+			if room.itemDrops != nil {
+				got = room.itemDrops.kinds
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("the room drops %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestHandleCreateGame_ItemKinds_Invalid(t *testing.T) {
 	t.Parallel()
 	s := NewServer()
@@ -479,46 +505,5 @@ func TestHandleGetItems(t *testing.T) {
 
 	if recorder := doJSON(t, mux.ServeHTTP, http.MethodPost, "/api/items", nil, nil); recorder.Code != http.StatusMethodNotAllowed {
 		t.Errorf("POST gets status %d, want 405", recorder.Code)
-	}
-}
-
-func TestPlayerEffects_Cleared(t *testing.T) {
-	t.Parallel()
-	for name, end := range map[string]func(m *matchTest){
-		"death": func(m *matchTest) { m.kill("killer", "victim") },
-		"reset": func(m *matchTest) { m.room.Reset() },
-		"new round": func(m *matchTest) {
-			m.kill("victim", "killer")
-			runTicks(m.room, m.clock, 2*time.Second)
-			m.assertPhase(types.MatchPhasePlaying, 2)
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			var opts []RoomOption
-			if name != "reset" {
-				opts = append(opts, WithRounds(3))
-			}
-			room, clock := newManualClockRoom(t, nil, opts...)
-			victim := roomPlayer(t, room, "victim")
-			effects := func() map[string]float64 {
-				return victim.GetState()[constants.StateEffects].(map[string]float64)
-			}
-			if got := effects(); got == nil || len(got) != 0 {
-				t.Errorf("a new player has effects %v, want an empty map", got)
-			}
-
-			// The first tick starts the match, which resets the players
-			runTicks(room, clock, testTickInterval)
-			victim.SetState(constants.StateEffects, map[string]float64{"a": 0, "b": 1e15})
-			runTicks(room, clock, testTickInterval)
-			if got := effects(); len(got) != 2 {
-				t.Errorf("effects %v after a tick, want both", got)
-			}
-			end(&matchTest{t: t, room: room, clock: clock})
-			if got := effects(); got == nil || len(got) != 0 {
-				t.Errorf("effects %v, want an empty map", got)
-			}
-		})
 	}
 }

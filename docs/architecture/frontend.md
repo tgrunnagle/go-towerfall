@@ -385,8 +385,8 @@ The sounds come from the change between an object's old and new server state, li
 
 | Sound | When | Found by |
 |-------|------|----------|
-| `shot` | `sht` ends and `ac` drops | `PlayerGameObject.changeSounds()` (L126-140) |
-| `fullCharge` | A player's shot indicator reaches full charge | `PlayerGameObject.takeFullCharge()` (L145-153), asked each frame |
+| `shot` | `sht` ends and `ac` drops | `PlayerGameObject.changeSounds()` (L127-141) |
+| `fullCharge` | A player's shot indicator reaches full charge | `PlayerGameObject.takeFullCharge()` (L146-154), asked each frame |
 | `break` | The shot indicator sees a break (`isShotBreak()`) | `PlayerGameObject.changeSounds()` |
 | `landing` | An arrow's `ag` becomes true | `ArrowGameObject.changeSounds()` (L30-32) |
 | `pickup` | `ac` grows on a player that lives and lived before, and `shcd` did not change (a room reset refills the arrows too, but it also moves `shcd`) | `PlayerGameObject.changeSounds()` |

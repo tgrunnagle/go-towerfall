@@ -337,14 +337,7 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 		stepClock:          config.stepClock,
 	}
 	if config.itemDrops {
-		kinds := config.itemKinds
-		if len(kinds) == 0 {
-			for _, k := range game_objects.ItemKinds() {
-				kinds = append(kinds, k.Kind)
-			}
-		}
-		room.itemDrops = &itemDrops{kinds: kinds}
-		room.itemDrops.restart(config.clock.Now())
+		room.itemDrops = newItemDrops(config.itemKinds, config.clock.Now())
 	}
 
 	if config.roundsToWin > 0 {

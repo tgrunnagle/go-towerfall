@@ -694,6 +694,9 @@ func (p *PlayerGameObject) clearMovement() {
 }
 
 // clearEffects ends every player item that acts on the player.
+//
+// To change the effects, always store a new map, as here. Never change the stored one: those
+// who read the state share it, so that would be a data race.
 func (p *PlayerGameObject) clearEffects() {
 	p.SetState(constants.StateEffects, map[string]float64{})
 }

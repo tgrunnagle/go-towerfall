@@ -614,3 +614,44 @@ func TestMatch_PhaseChange_ReachesClientWithEvents(t *testing.T) {
 		return
 	}
 }
+
+func TestPlayerEffects_Cleared(t *testing.T) {
+	t.Parallel()
+	match := []RoomOption{WithRounds(3)}
+	for name, tt := range map[string]struct {
+		opts []RoomOption
+		end  func(m *matchTest)
+	}{
+		"death": {opts: match, end: func(m *matchTest) { m.kill("killer", "victim") }},
+		"reset": {end: func(m *matchTest) { m.room.Reset() }},
+		"new round": {opts: match, end: func(m *matchTest) {
+			m.kill("victim", "killer")
+			runTicks(m.room, m.clock, 2*time.Second)
+			m.assertPhase(types.MatchPhasePlaying, 2)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			room, clock := newManualClockRoom(t, nil, tt.opts...)
+			victim := roomPlayer(t, room, "victim")
+			effects := func() map[string]float64 {
+				return victim.GetState()[constants.StateEffects].(map[string]float64)
+			}
+			if got := effects(); got == nil || len(got) != 0 {
+				t.Errorf("a new player has effects %v, want an empty map", got)
+			}
+
+			// The first tick starts a match, which resets the players
+			runTicks(room, clock, testTickInterval)
+			victim.SetState(constants.StateEffects, map[string]float64{"a": 0, "b": 1e15})
+			runTicks(room, clock, testTickInterval)
+			if got := effects(); len(got) != 2 {
+				t.Errorf("effects %v after a tick, want both", got)
+			}
+			tt.end(&matchTest{t: t, room: room, clock: clock})
+			if got := effects(); got == nil || len(got) != 0 {
+				t.Errorf("effects %v, want an empty map", got)
+			}
+		})
+	}
+}

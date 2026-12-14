@@ -318,6 +318,14 @@ func validateItemDrops(req *CreateGameHTTPRequest) error {
 	return nil
 }
 
+// itemDropOptions returns the room options for the item drops that a valid request asks for.
+func itemDropOptions(req *CreateGameHTTPRequest) []RoomOption {
+	if !req.ItemDrops {
+		return nil
+	}
+	return []RoomOption{WithItemDrops(req.ItemKinds...)}
+}
+
 // HandleCreateGame handles HTTP requests to create a new game
 func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 	// Set response headers
@@ -449,9 +457,7 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 	if req.Seed != nil {
 		roomOptions = append(roomOptions, WithSeed(*req.Seed))
 	}
-	if req.ItemDrops {
-		roomOptions = append(roomOptions, WithItemDrops(req.ItemKinds...))
-	}
+	roomOptions = append(roomOptions, itemDropOptions(&req)...)
 	if req.RoundsToWin > 0 {
 		roomOptions = append(roomOptions, WithRounds(req.RoundsToWin))
 	}

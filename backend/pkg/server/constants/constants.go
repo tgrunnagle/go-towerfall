@@ -65,7 +65,7 @@ const (
 	StateCatching           = "cth"  // whether the catch window is open (boolean), worked out when the state is read
 	StateCatchCooldownUntil = "ccd"  // sim time in ms, same unit as shcd, at which the current or last catch cooldown ends (float64)
 	StateItem               = "itm"  // kind of the item the player holds, or "" (string)
-	StateEffects            = "fx"   // the player items that act on the player: kind -> sim time in ms, same unit as shcd, at which it ends, or 0 without an end (map[string]float64). Replace the map, never change it: readers share it
+	StateEffects            = "fx"   // the player items that act on the player: kind -> sim time in ms, same unit as shcd, at which it ends, or 0 without an end (map[string]float64)
 	StateKind               = "kind" // what an item is; of an arrow, the arrow item whose power it has, until that is used up, otherwise "" (string)
 	StateShotCooldownUntil  = "shcd" // sim time in ms, same unit as shts, at which the current or last shot cooldown ends (float64)
 )

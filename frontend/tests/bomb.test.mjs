@@ -116,20 +116,28 @@ test('an item of an unknown kind is drawn as a plain marker', async (t) => {
     // 'constructor' is a property of every object, so a careless lookup would find it
     for (const kind of ['other', 'constructor']) {
         for (const images of [sheets, {}]) {
-            await t.test(`${kind}, ${images === sheets ? 'with' : 'without'} sprites`, () => {
+            await t.test(`${kind}, ${images === sheets ? 'with' : 'without'} sprites`, (t) => {
                 manager.reset();
                 manager.setCurrentPlayerObjectId('me');
                 sprites.images = images;
+                // Also tells the marker from the plain bomb, which is as large
+                const fills = [];
+                t.mock.method(canvas.ctx, 'fill', () => fills.push(canvas.ctx.fillStyle));
+                const markersDrawn = () => fills.filter(colour => colour === Constants.UNKNOWN_ITEM_COLOR).length;
                 update(playerState('me', { x: 100, ac: 2 }), playerState('holder', { x: 500, ac: 0 }), itemState({ kind }));
                 let drawn = draw();
                 assert.deepEqual(arcs(drawn).filter(([x]) => x === 300).map(([, , radius]) => radius), [12]);
                 assert.equal(frameDrawn(drawn, 'bomb').length, 0);
+                assert.equal(markersDrawn(), 1);
                 const iconsBefore = arcs(drawn).filter(([, , radius]) => radius === 4).length;
+                fills.length = 0;
 
                 update(playerState('holder', { x: 500, ac: 0, itm: kind }));
                 drawn = draw();
                 assert.equal(arcs(drawn).filter(([, , radius]) => radius === 4).length, iconsBefore + 1);
                 assert.equal(frameDrawn(drawn, 'bombIcon').length, 0);
+                assert.equal(markersDrawn(), 2, 'the item and the icon');
+                assert.ok(!fills.includes(Constants.BOMB_PLAIN_COLOR));
             });
         }
     }
