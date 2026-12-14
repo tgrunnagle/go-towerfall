@@ -62,7 +62,7 @@ export class Constants {
     static AIM_LINE_SPACING_PX = 8;
     static AIM_LINE_COLOR = '#2b2233';
 
-    static BACKDROP_COLOR = '#e9eff5';
+    static BACKDROP_COLOR = '#e9eff5'; // until the room's theme is known
     static BLOCK_CELL_PX = 20; // side of a block grid cell, BlockSizeUnitPixels on the server
 
     // Shot timing, mirroring ArrowMaxPowerTimeSec, ArrowOverchargeBreakSec and

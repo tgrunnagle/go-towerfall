@@ -1,5 +1,6 @@
 {
   "map_name": "Sky Islands",
+  "theme": "sky",
   "layout_file": "sky_islands_layout.txt",
   "origin_index": {
     "x": 0,

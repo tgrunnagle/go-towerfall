@@ -95,7 +95,7 @@ func TestGameObjectManagerGetAllObjects_WithMap_MapObjectsFirstInBuildOrder(t *t
 		game_objects.NewBaseGameObject("block-a", constants.ObjectTypeBlock),
 		game_objects.NewBaseGameObject("block-m", constants.ObjectTypeBlock),
 	}
-	gameMap := game_maps.NewBaseMap("test", blocks, []*game_maps.Coords{{X: 1, Y: 1}}, 800, 600, &game_maps.Coords{})
+	gameMap := game_maps.NewBaseMap("test", "meadow", blocks, []*game_maps.Coords{{X: 1, Y: 1}}, 800, 600, &game_maps.Coords{})
 	if ids := objectIDs(gameMap.GetOrderedObjects()); !slices.Equal(ids, []string{"block-z", "block-a", "block-m"}) {
 		t.Fatalf("GetOrderedObjects() = %v, want the order the map was built in", ids)
 	}
