@@ -51,6 +51,8 @@ type PlayerGameObject struct {
 	// stompCheck is where the player was at the room's last stomp check (ResolveStomps).
 	// It is nil if the player was dead then, or has been moved to another place since.
 	stompCheck *stompCheckpoint
+	// shieldGraceEnd is the sim time until which the player cannot die, after its shield popped
+	shieldGraceEnd time.Time
 	// actionCounts is what the player has done since the room last cleared its stats
 	actionCounts ActionCounts
 
@@ -498,6 +500,15 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 
 					// Handle regular arrow collision (damage)
 					arrow.hitPlayerAt.Store(geo.NewPoint(motion.x, motion.y))
+					if absorbed, popEvents := p.absorbDeath(event.RoomID, motion.x, motion.y, now); absorbed {
+						// The arrow is used up as by a kill. An ordinary one replaces it, not
+						// out of the player's own count, so that no arrow is lost
+						arrow.ReportCollision(p, collisionPoints[0].X, collisionPoints[0].Y)
+						raisedEvents = append(raisedEvents, popEvents...)
+						raisedEvents = append(raisedEvents, p.dropArrow(event.RoomID))
+						stateChanged = true
+						continue
+					}
 					p.handleDeath()
 					died = true
 
@@ -693,12 +704,13 @@ func (p *PlayerGameObject) clearMovement() {
 	p.onGround = false
 }
 
-// clearEffects ends every player item that acts on the player.
+// clearEffects ends every player item that acts on the player, and the grace after a shield.
 //
 // To change the effects, always store a new map, as here. Never change the stored one: those
 // who read the state share it, so that would be a data race.
 func (p *PlayerGameObject) clearEffects() {
 	p.SetState(constants.StateEffects, map[string]float64{})
+	p.shieldGraceEnd = time.Time{}
 }
 
 // doRespawn revives the player at a respawn location with full health.

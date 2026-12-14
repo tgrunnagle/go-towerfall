@@ -31,7 +31,8 @@ const (
 
 // Item kinds. game_objects.ItemKinds lists those that can drop
 const (
-	ItemKindBomb = "bomb" // turns the next arrow its holder fires into a bomb arrow
+	ItemKindBomb   = "bomb"   // turns the next arrow its holder fires into a bomb arrow
+	ItemKindShield = "shield" // saves its holder from one death
 )
 
 // Object state keys
@@ -89,6 +90,7 @@ const (
 	PlayerStompMinFallMetersPerSec = 5.0  // the slowest fall that stomps
 	PlayerStompBounceMetersPerSec  = 20.0 // up, after a stomp
 	PlayerRespawnTimeSec           = 5.0
+	PlayerShieldGraceSec           = 0.5 // after its shield popped, a player cannot die for this long
 	PlayerMassKg                   = 50.0
 	PlayerStartingArrows           = 4
 	PlayerMaxArrows                = 4

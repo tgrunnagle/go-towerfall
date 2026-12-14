@@ -35,6 +35,12 @@ var itemKinds = []ItemKind{
 		Name:        "Bomb",
 		Description: "Your next arrow explodes where it lands or hits.",
 	},
+	{
+		Kind:        constants.ItemKindShield,
+		Type:        ItemTypePlayer,
+		Name:        "Shield",
+		Description: "It saves you from one death, then pops.",
+	},
 }
 
 // ItemKinds returns every kind of item that can drop.
