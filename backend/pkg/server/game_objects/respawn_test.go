@@ -148,7 +148,8 @@ func TestPlayerRespawn_ConcurrentTicks_RespawnsOnce(t *testing.T) {
 	clock.Advance(5*time.Second + time.Millisecond)
 	callsBefore := respawnLocationCalls.Load()
 
-	// Release all ticks at once, as overlapping tick goroutines do in a wall-clock room.
+	// Release all ticks at once. A room runs its ticks one at a time, but eventMutex
+	// keeps them apart for the player by itself too.
 	start := make(chan struct{})
 	var wg sync.WaitGroup
 	for range tickCount {

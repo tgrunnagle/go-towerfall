@@ -18,11 +18,12 @@ type PlayerGameObject struct {
 	*BaseGameObject
 	Name  string
 	Token string
-	// eventMutex makes the player handle one event at a time: the ticks and keys of a
-	// wall-clock room arrive on overlapping goroutines. Handle, GetState and Reset
-	// hold it from start to end, so no event works on a state another one is halfway
-	// through writing. It guards the fields below it. A holder must not call GetState
-	// of this or any other player, and must not take the room's LockObject.
+	// eventMutex makes the player handle one event at a time. Handle, GetState and Reset
+	// hold it from start to end, so nothing works on a state an event is halfway
+	// through writing. The room's simulation lock already keeps its events apart; this
+	// also covers reads that do not take that lock. It guards the fields below it. A
+	// holder must not call GetState of this or any other player, and must not take the
+	// room's simulation lock or its LockObject.
 	eventMutex sync.Mutex
 	// respawnDeadline is the sim time at or after which a dead player respawns,
 	// on the first game tick that sees it. respawnPending says whether it is set.
@@ -411,11 +412,21 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 
 	// Check for collisions with other objects (moveTo has handled the solid ones)
 	for _, obj := range roomObjects {
+		if died {
+			// One death per tick, also when the player has respawned already
+			break
+		}
+
 		if obj.GetID() == p.GetID() {
 			continue
 		}
 
 		if isSolid, exists := obj.GetProperty(GameObjectPropertyIsSolid); exists && isSolid.(bool) {
+			continue
+		}
+
+		// An arrow that has been used stays in the room until its next tick
+		if destroyed, exists := obj.GetStateValue(constants.StateDestroyed); exists && destroyed.(bool) {
 			continue
 		}
 
@@ -583,8 +594,8 @@ func (p *PlayerGameObject) handleDeath() {
 }
 
 // respawnIfDue respawns the player if a respawn is pending and the sim clock has
-// reached its deadline. It reports whether the player respawned. The caller holds
-// eventMutex, so concurrent ticks respawn the player once.
+// reached its deadline. It reports whether the player respawned. The caller must hold
+// eventMutex.
 func (p *PlayerGameObject) respawnIfDue() bool {
 	if !p.respawnPending || p.clock.Now().Before(p.respawnDeadline) {
 		return false

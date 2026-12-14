@@ -238,15 +238,29 @@ func (s *Server) handlePlayerClick(conn *Connection, req types.PlayerClickReques
 // processEvent applies an event to a room and queues the resulting update for the
 // room's WebSocket connections.
 func (s *Server) processEvent(room *GameRoom, event *game_objects.GameEvent) {
-	roomHandleResult := applyEvent(room, event)
+	if update := eventUpdate(room, event); update != nil {
+		s.gameStateUpdateQueue <- GameUpdateQueueItem{RoomID: room.ID, Update: update}
+	}
+}
+
+// eventUpdate applies an event to a room and returns the update to send for it, or nil
+// when nothing changed. The room's simulation lock is held throughout, so the states
+// are the ones the event left behind.
+func eventUpdate(room *GameRoom, event *game_objects.GameEvent) *types.GameUpdate {
+	room.simLock.Lock()
+	defer room.simLock.Unlock()
+
+	roomHandleResult := applyEventLocked(room, event)
 	if len(roomHandleResult.UpdatedObjects) == 0 && len(roomHandleResult.Events) == 0 {
-		return
+		return nil
 	}
 
 	updates := &types.GameUpdate{
+		Seq:          room.nextUpdateSeq(),
 		FullUpdate:   false,
 		ObjectStates: make(map[string]map[string]interface{}),
 		Events:       make([]types.GameUpdateEvent, 0),
+		TrainingInfo: room.trainingInfo(),
 	}
 	for objectID, obj := range roomHandleResult.UpdatedObjects {
 		if obj == nil {
@@ -267,12 +281,33 @@ func (s *Server) processEvent(room *GameRoom, event *game_objects.GameEvent) {
 		updates.TrainingComplete = room.IsTrainingComplete()
 	}
 
-	s.gameStateUpdateQueue <- GameUpdateQueueItem{RoomID: room.ID, Update: updates}
+	return updates
+}
+
+// fullUpdate returns an update with the state of every object in a room.
+func fullUpdate(room *GameRoom) *types.GameUpdate {
+	room.simLock.Lock()
+	defer room.simLock.Unlock()
+
+	return &types.GameUpdate{
+		Seq:          room.nextUpdateSeq(),
+		FullUpdate:   true,
+		ObjectStates: room.ObjectManager.GetAllStates(),
+		TrainingInfo: room.trainingInfo(),
+	}
 }
 
 // applyEvent runs an event through the room and records the kills and deaths it
-// caused. Every path that advances a room's simulation goes through it.
+// caused, with the room's simulation lock held.
 func applyEvent(room *GameRoom, event *game_objects.GameEvent) *HandleEventResult {
+	room.simLock.Lock()
+	defer room.simLock.Unlock()
+	return applyEventLocked(room, event)
+}
+
+// applyEventLocked is applyEvent for a caller that holds the room's simulation lock.
+// Every path that advances a room's simulation goes through it.
+func applyEventLocked(room *GameRoom, event *game_objects.GameEvent) *HandleEventResult {
 	result := room.Handle([]*game_objects.GameEvent{event})
 	for _, raised := range result.Events {
 		if raised.EventType != game_objects.EventPlayerDied {
