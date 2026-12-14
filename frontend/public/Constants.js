@@ -114,14 +114,14 @@ export class Constants {
     static AIM_SEND_INTERVAL_MS = 50; // minimum time between sends
     static AIM_SEND_TOLERANCE_RAD = 0.01; // difference from the server's aim that is not sent
 
-    static SPECTATOR_TEXT_FONT = '20px Arial';
+    static SPECTATOR_TEXT_FONT = '24px VT323, Arial';
     static SPECTATOR_TEXT_COLOR = '#000000';
     static SPECTATOR_TEXT_OFFSET_X = 20;
     static SPECTATOR_TEXT_OFFSET_Y = 20;
     static SPECTATOR_TEXT_LINE_HEIGHT = 30;
 
     // Training mode overlay constants
-    static TRAINING_TEXT_FONT = '16px Arial';
+    static TRAINING_TEXT_FONT = '20px VT323, Arial';
     static TRAINING_TEXT_COLOR = '#FFFFFF';
     static TRAINING_TEXT_BG_COLOR = 'rgba(0, 0, 0, 0.7)';
     static TRAINING_TEXT_PADDING = 10;
@@ -132,7 +132,7 @@ export class Constants {
     static OVERLAY_NAME_LENGTH = 16; // characters of a player's name shown in the kill feed and the score
 
     // Score of a match (see MatchScore.js)
-    static MATCH_SCORE_FONT = 'bold 16px Arial';
+    static MATCH_SCORE_FONT = '20px VT323, Arial';
     static MATCH_SCORE_BG_COLOR = 'rgba(0, 0, 0, 0.7)';
     static MATCH_STATUS_COLOR = '#FFFFFF';
     static MATCH_SCORE_PADDING_PX = 6;
@@ -141,7 +141,7 @@ export class Constants {
     // Kill feed (see KillFeed.js)
     static KILL_FEED_MAX_LINES = 4;
     static KILL_FEED_TIME_MS = 4000;
-    static KILL_FEED_FONT = 'bold 14px Arial';
+    static KILL_FEED_FONT = '18px VT323, Arial';
     static KILL_FEED_TEXT_COLOR = '#FFFFFF';
     static KILL_FEED_BG_COLOR = 'rgba(0, 0, 0, 0.7)';
     static KILL_FEED_PADDING_PX = 8;

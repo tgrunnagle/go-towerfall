@@ -1,148 +1,99 @@
 /* LandingPage.css */
 
+/* The castle keeps whole screen pixels per art pixel, and stands at the bottom of the
+   window. Its picture is 640x360. */
 .landing-page {
-  display: flex;
-  flex-direction: column;
+  --castle-px: 3px;
+  box-sizing: border-box;
   min-height: 100vh;
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: 2rem;
+  padding: 1rem 2rem 2rem;
+  background: #1a1735 url('../assets/castle.png') no-repeat fixed center bottom;
+  background-size: calc(640 * var(--castle-px)) calc(360 * var(--castle-px));
+  image-rendering: pixelated;
   text-align: center;
 }
 
+@media (min-width: 1921px), (min-height: 1081px) {
+  .landing-page {
+    --castle-px: 4px;
+  }
+}
+
+@media (min-width: 2561px), (min-height: 1441px) {
+  .landing-page {
+    --castle-px: 6px;
+  }
+}
+
 .landing-header {
-  height: 150px; /* Fixed height for header */
   margin-bottom: 2rem;
+  color: var(--parchment);
+  text-shadow: 2px 2px 0 #1a1735;
+}
+
+.landing-header h1,
+.option-card h2 {
+  font-family: var(--title-font);
 }
 
 .landing-header h1 {
-  font-size: 2.5rem;
-  margin-bottom: 0.5rem;
-  color: #333;
+  margin: 0.5rem 0;
+  color: var(--gold);
+  font-size: 3.5rem;
+  line-height: 1;
+  text-shadow: 0 3px 0 #a8641f, 0 6px 0 #2a1a1c;
 }
 
 .landing-header p {
-  font-size: 1.2rem;
-  color: #666;
-  margin-bottom: 1rem;
-}
-
-.landing-content {
-  flex: 1;
+  margin: 0;
+  font-size: 1.6rem;
 }
 
 .options-container {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
-  gap: 2rem;
   align-items: flex-start; /* Align items at the top */
+  gap: 2rem;
 }
 
 .option-card {
+  box-sizing: border-box;
   flex: 1;
+  min-width: min(300px, 100%);
   max-width: 400px;
-  min-width: 300px;
-  padding: 2rem;
-  border-radius: 8px;
-  box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
-  background-color: #fff;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  height: auto;
-  min-height: 300px;
-  align-self: flex-start; /* Ensure card aligns at the top */
+  padding: 0.75rem 1rem 1rem;
+  border: calc(8 * var(--art-px)) solid transparent;
+  border-image: url('../assets/panel.png') 8 fill;
+  image-rendering: pixelated;
 }
 
 .option-card h2 {
-  margin-top: 0; /* Remove top margin from card headings */
+  margin: 0;
+  color: #8c2f45;
+  font-size: 1.8rem;
 }
 
-.form {
-  width: 100%;
-  margin-top: 1rem;
-  max-width: 90%; /* Limit form width */
+.option-card > p {
+  margin: 0.5rem 0 1rem;
 }
 
 .form-group {
-  margin-bottom: 1rem;
+  margin-bottom: 0.75rem;
   text-align: left;
-  width: 100%;
-}
-
-.form-group label {
-  display: block;
-  margin-bottom: 0.5rem;
-  font-weight: bold;
-}
-
-.form-group input {
-  width: 100%;
-  padding: 0.75rem;
-  border: 1px solid #ccc;
-  border-radius: 4px;
-  font-size: 1rem;
-  box-sizing: border-box; /* Ensure padding doesn't add to width */
-}
-
-.btn {
-  padding: 0.75rem 1.5rem;
-  background-color: #4a90e2;
-  color: white;
-  border: none;
-  border-radius: 4px;
-  cursor: pointer;
-  font-size: 1rem;
-  transition: background-color 0.3s;
-}
-
-.btn:hover {
-  background-color: #357abd;
 }
 
 .checkbox-label {
-  display: flex !important;
+  display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.6rem;
   cursor: pointer;
-}
-
-.checkbox-label input[type="checkbox"] {
-  width: auto !important;
-  margin: 0;
-  cursor: pointer;
-}
-
-.btn:disabled {
-  background-color: #ccc;
-  cursor: not-allowed;
-}
-
-.btn-secondary {
-  background-color: #6c757d;
-}
-
-.btn-secondary:hover {
-  background-color: #5a6268;
 }
 
 .error {
-  color: #dc3545;
-  margin: 1rem 0;
+  margin: 0.75rem 0;
   padding: 0.5rem;
-  border: 1px solid #dc3545;
-  border-radius: 4px;
-  background-color: #f8d7da;
-}
-
-/* Media query to ensure cards stay side by side on most screens */
-@media (max-width: 768px) {
-  .options-container {
-    flex-direction: row;
-    flex-wrap: nowrap;
-  }
-  
-  .option-card {
-    min-width: 250px;
-  }
+  border: var(--art-px) solid #a02f48;
+  background-color: #f6cfc0;
+  color: #7d1f35;
 }
