@@ -58,6 +58,7 @@ type RejoinGameResponse struct {
 	RoomPassword string `json:"roomPassword"`
 	PlayerName   string `json:"playerName"`
 	PlayerID     string `json:"playerId"`
+	MapTheme     string `json:"mapTheme"` // Art to draw the room with
 }
 
 type KeyStatusRequest struct {

@@ -418,7 +418,7 @@ Message handlers: [message_handlers.go](../../backend/pkg/server/message_handler
 |------|---------|
 | `GameState` | Object states + events + training info or match, numbered by `seq` |
 | `Spectators` | Spectator list update |
-| `RejoinGameResponse` | Reconnection confirmation |
+| `RejoinGameResponse` | Reconnection confirmation, with the room and player info and `mapTheme`, the theme of the room's map (see [Maps](#maps)) |
 | `ErrorMessage` | Error notification |
 
 **Order of updates:** each update is sent on goroutines of its own, so a slow client does not hold up the others, and two updates can arrive in the wrong order. Every `GameState` message carries `seq`, an integer that grows with each update of its room, from 1. It is taken in the same hold of the simulation lock as the states the message carries (`eventUpdate` and `fullUpdate`), so of two updates the one whose states were read later has the higher `seq`. A client may miss numbers, such as those of updates throttled for spectators. The game client drops what a message says about an object when it has applied a newer message about it (see [frontend.md](frontend.md#order-of-updates)). bot2 ignores `seq`.
@@ -440,7 +440,7 @@ Message handlers: [message_handlers.go](../../backend/pkg/server/message_handler
 
 An update is written to a connection only while that connection is in the room. So after a `RejoinGameResponse` a client gets no update of the room it was in before, whose `seq` would be unrelated.
 
-**Event processing flow:** [message_handlers.go:240-353](../../backend/pkg/server/message_handlers.go#L240-L353)
+**Event processing flow:** [message_handlers.go:241-354](../../backend/pkg/server/message_handlers.go#L241-L354)
 
 ## Bot Action API
 
@@ -652,6 +652,8 @@ When ticks fall behind, the waiting ones run one after another. Each moves the r
 
 Maps are defined as JSON metadata + ASCII layout files. Layout format: 'B' = block, '.' or space = empty.
 
+The `theme` of the metadata names the art the game client draws the map with, a key of `ROOM_THEMES` in [RoomThemes.js](../../frontend/public/RoomThemes.js) (see [frontend.md](frontend.md#blocks-and-backdrop-blocklayerjs)). It changes nothing in the game. The client draws a theme it does not know as its default one, so a test on each side checks that every map names a known theme.
+
 `CreateMapFromFile` merges `B` cells into rectangles with a greedy row-major scan (extend right, then down) and creates one block per rectangle, in scan order. Rectangles match bot2's `MapEncoder`, which reads each block as its bounding box.
 
 ## Extension Points
@@ -663,5 +665,5 @@ Maps are defined as JSON metadata + ASCII layout files. Layout format: 'B' = blo
 | New HTTP endpoint | Add handler in `http_handlers.go`, register in `main.go` |
 | New WebSocket message | Add type to `types/api_types.go`, handler in `message_handlers.go` |
 | New event type | Add to `game_event.go`, subscribe in relevant objects, and add it to `isExternalEvent()` if clients need it |
-| New map | Add JSON + layout file to `game_maps/meta/` |
+| New map | Add JSON + layout file to `game_maps/meta/`, with a `theme` from `ROOM_THEMES` |
 | New physics constant | Add to `constants/constants.go` |

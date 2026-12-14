@@ -1,5 +1,6 @@
 {
   "map_name": "Switchback",
+  "theme": "cavern",
   "layout_file": "switchback_layout.txt",
   "origin_index": {
     "x": 0,

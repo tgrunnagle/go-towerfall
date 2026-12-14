@@ -1,5 +1,6 @@
 {
   "map_name": "Hourglass",
+  "theme": "desert",
   "layout_file": "hourglass_layout.txt",
   "origin_index": {
     "x": 0,

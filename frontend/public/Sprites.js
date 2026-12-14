@@ -1,15 +1,31 @@
+import { ROOM_THEMES } from './RoomThemes.js';
+
 // Canvas pixels (in game coordinates) per art pixel, each way
 export const ART_SCALE = 2;
+
+// Name of the sheet with a room theme's backdrop
+export function backdropSheet(theme) {
+    return `backdrop-${theme}`;
+}
 
 // File in sprites/ for each sheet, at one image pixel per art pixel
 export const SHEETS = {
     player: 'player.png',
     items: 'items.png',
     tiles: 'tiles.png',
+    // The backdrop of each room theme, the size of a room. Drawn whole, so without frames
+    ...Object.fromEntries(Object.keys(ROOM_THEMES).map(theme => [backdropSheet(theme), `${backdropSheet(theme)}.png`])),
 };
 
 const playerFrame = (column, row) => ({ sheet: 'player', x: column * 20, y: row * 20, w: 20, h: 20 });
 const bowFrame = (column) => ({ sheet: 'items', x: column * 16, y: 0, w: 16, h: 15 });
+
+// The tiles of a room theme, in the order of their columns in the tile sheet,
+// which has a row per theme: inside a block, on top of one, standing on one, and
+// hanging from one
+export const TILES = ['Fill0', 'Fill1', 'Fill2', 'Top0', 'Top1', 'Plant0', 'Plant1', 'Hang'];
+const tileFrames = Object.keys(ROOM_THEMES).flatMap((theme, row) => TILES.map(
+    (tile, column) => [theme + tile, { sheet: 'tiles', x: column * 10, y: row * 10, w: 10, h: 10 }]));
 
 // Each named sprite's rectangle in its sheet, in art pixels. Everything with a
 // direction is drawn facing right, except the arrow icon.
@@ -43,8 +59,7 @@ export const FRAMES = {
     swap: { sheet: 'items', x: 14, y: 32, w: 12, h: 13 },
     swapIcon: { sheet: 'items', x: 58, y: 24, w: 5, h: 7 },
 
-    stone: { sheet: 'tiles', x: 0, y: 0, w: 10, h: 10 },
-    stoneGrass: { sheet: 'tiles', x: 10, y: 0, w: 10, h: 10 },
+    ...Object.fromEntries(tileFrames),
 };
 
 export class Sprites {

@@ -22,6 +22,7 @@ type ViewSize struct {
 
 type MapMetadata struct {
 	MapName        string        `json:"map_name"`
+	Theme          string        `json:"theme"` // Art the client draws the map with: a key of ROOM_THEMES in frontend/public/RoomThemes.js
 	LayoutFile     string        `json:"layout_file"`
 	Origin         LayoutIndex   `json:"origin_index"`
 	SpawnLocations []LayoutIndex `json:"spawn_indices"`
