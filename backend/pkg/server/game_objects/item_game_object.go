@@ -1,0 +1,70 @@
+package game_objects
+
+import (
+	"go-ws-server/pkg/server/constants"
+	"go-ws-server/pkg/server/geo"
+)
+
+// ItemGameObject is an item: an object that a player takes by touching it. It does not
+// move. Its kind says what it does for the player.
+type ItemGameObject struct {
+	*BaseGameObject
+}
+
+// NewItemGameObject creates an item of a kind, such as constants.ItemKindBomb, at (x, y).
+func NewItemGameObject(id, kind string, x, y float64) *ItemGameObject {
+	base := NewBaseGameObject(id, constants.ObjectTypeItem)
+	base.SetState(constants.StateX, x)
+	base.SetState(constants.StateY, y)
+	base.SetState(constants.StateRadius, constants.ItemRadius)
+	base.SetState(constants.StateKind, kind)
+	return &ItemGameObject{BaseGameObject: base}
+}
+
+// Kind returns the item's kind.
+func (i *ItemGameObject) Kind() string {
+	kind, _ := i.GetStateValue(constants.StateKind)
+	return kind.(string)
+}
+
+// Taken reports whether a player has taken the item.
+func (i *ItemGameObject) Taken() bool {
+	destroyed, exists := i.GetStateValue(constants.StateDestroyed)
+	return exists && destroyed.(bool)
+}
+
+func (i *ItemGameObject) GetBoundingShape() geo.Shape {
+	x, _ := i.GetStateValue(constants.StateX)
+	y, _ := i.GetStateValue(constants.StateY)
+	return geo.NewCircle(geo.NewPoint(x.(float64), y.(float64)), constants.ItemRadius)
+}
+
+// heldItem returns the kind of the item the player holds, or "" if it holds none.
+func (p *PlayerGameObject) heldItem() string {
+	kind, _ := p.GetStateValue(constants.StateItem)
+	return kind.(string)
+}
+
+// takeItem gives the player an item it touches and returns the event that removes the item
+// from the room. It returns nil if the player holds an item already: the new one stays.
+// A taken item is marked destroyed at once, so that nobody else takes it in the same tick.
+func (p *PlayerGameObject) takeItem(roomID string, item *ItemGameObject) *GameEvent {
+	if p.heldItem() != "" {
+		return nil
+	}
+	p.SetState(constants.StateItem, item.Kind())
+	item.SetState(constants.StateDestroyed, true)
+	x, _ := item.GetStateValue(constants.StateX)
+	y, _ := item.GetStateValue(constants.StateY)
+	return NewGameEvent(
+		roomID,
+		EventObjectDestroyed,
+		map[string]interface{}{
+			"objectID": item.GetID(),
+			"x":        x,
+			"y":        y,
+		},
+		10,
+		item,
+	)
+}

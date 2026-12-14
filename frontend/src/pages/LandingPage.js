@@ -32,6 +32,7 @@ const LandingPage = () => {
   const [maps, setMaps] = useState([]);
   const [selectedMap, setSelectedMap] = useState('');
   const [roundsToWin, setRoundsToWin] = useState(PRESELECTED_ROUNDS_TO_WIN);
+  const [itemDrops, setItemDrops] = useState(true);
 
   useEffect(() => {
     const loadMaps = async () => {
@@ -66,7 +67,8 @@ const LandingPage = () => {
         playerName,
         roomName,
         mapType: selectedMap,
-        roundsToWin
+        roundsToWin,
+        itemDrops
       });
       
       // Navigate to game page with game info as query parameters
@@ -76,7 +78,7 @@ const LandingPage = () => {
       setError('Failed to connect to server');
       setIsLoading(false);
     }
-  }, [navigate, playerName, roomName, selectedMap, roundsToWin]);
+  }, [navigate, playerName, roomName, selectedMap, roundsToWin, itemDrops]);
 
   const handleJoinGame = useCallback(async (e) => {
     e.preventDefault();
@@ -195,6 +197,18 @@ const LandingPage = () => {
                       </option>
                     ))}
                   </select>
+                </div>
+
+                <div className="form-group">
+                  <label className="checkbox-label">
+                    <input
+                      type="checkbox"
+                      checked={itemDrops}
+                      onChange={(e) => setItemDrops(e.target.checked)}
+                      disabled={isLoading}
+                    />
+                    Item drops
+                  </label>
                 </div>
                 
                 {error && <div className="error">{error}</div>}

@@ -26,6 +26,12 @@ const (
 	ObjectTypeBullet = "bullet"
 	ObjectTypeBlock  = "block"
 	ObjectTypeArrow  = "arrow"
+	ObjectTypeItem   = "item"
+)
+
+// Item kinds
+const (
+	ItemKindBomb = "bomb" // turns the next arrow its holder fires into a bomb arrow
 )
 
 // Object state keys
@@ -58,6 +64,8 @@ const (
 	StateDashCooldownUntil  = "dcd"  // sim time in ms, same unit as shcd, at which the current or last dash cooldown ends (float64)
 	StateCatching           = "cth"  // whether the catch window is open (boolean), worked out when the state is read
 	StateCatchCooldownUntil = "ccd"  // sim time in ms, same unit as shcd, at which the current or last catch cooldown ends (float64)
+	StateItem               = "itm"  // kind of the item the player holds, or "" (string)
+	StateKind               = "kind" // what an item is; of an arrow, "bomb" for a bomb arrow until it explodes, otherwise "" (string)
 	StateShotCooldownUntil  = "shcd" // sim time in ms, same unit as shts, at which the current or last shot cooldown ends (float64)
 )
 
@@ -107,6 +115,13 @@ const (
 	ArrowDestroyDistancePx          = ArrowDestroyDistanceMeters * PxPerMeter
 	ArrowGroundedRadiusMeters       = 0.5
 	ArrowGroundedRadiusPx           = ArrowGroundedRadiusMeters * PxPerMeter
+)
+
+// Item constants
+const (
+	ItemRadius          = 12.0
+	ItemDropIntervalSec = 10.0 // from the start of the room, or from when the last item was taken
+	BombBlastRadiusPx   = 80.0 // from the centre of a blast to the centre of a player it kills
 )
 
 // Block constants

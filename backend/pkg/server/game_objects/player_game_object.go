@@ -106,6 +106,7 @@ func NewPlayerGameObjectWithRespawnTime(
 	player.SetState(constants.StateShooting, false)                        // Player is not shooting
 	player.SetState(constants.StateJumpCount, 0)
 	player.SetState(constants.StateArrowCount, constants.PlayerStartingArrows) // Starting arrows
+	player.SetState(constants.StateItem, "")                                   // No item
 	// A cooldown that ends now: no shot cooldown is active
 	player.SetState(constants.StateShotCooldownUntil, float64(clock.Now().UnixMilli()))
 	player.SetState(constants.StateDashCooldownUntil, float64(clock.Now().UnixMilli()))
@@ -349,6 +350,9 @@ func (p *PlayerGameObject) handlePlayerClickInput(event *GameEvent) (bool, []*Ga
 			xClick := event.Data["x"].(float64)
 			yClick := event.Data["y"].(float64)
 			arrow := NewArrowGameObject(uuid.New().String(), p, xClick, yClick, powerRatio, p.wrapPosition, p.clock)
+			// The bomb a player holds makes it a bomb arrow
+			arrow.SetState(constants.StateKind, p.heldItem())
+			p.SetState(constants.StateItem, "")
 			return true, []*GameEvent{NewGameEvent(
 				"",
 				EventObjectCreated,
@@ -458,12 +462,16 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 			continue
 		}
 
-		// Handle collisions with arrows
+		// Use or be hit by an arrow, or take an item
 		objType := obj.GetObjectType()
 		switch objType {
 		case constants.ObjectTypeArrow:
 			// A landed arrow is picked up, unless it flew through the player on its way
 			if grounded, exists := obj.GetStateValue(constants.StateArrowGrounded); exists && grounded.(bool) && !passed {
+				// A bomb arrow explodes before anyone can pick it up
+				if obj.(*ArrowGameObject).isBomb() {
+					continue
+				}
 				// Pick up arrow if we have room
 				if arrowCount, exists := p.GetStateValue(constants.StateArrowCount); exists && arrowCount.(int) < constants.PlayerMaxArrows {
 					p.SetState(constants.StateArrowCount, arrowCount.(int)+1)
@@ -483,6 +491,7 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 					}
 
 					// Handle regular arrow collision (damage)
+					arrow.hitPlayerAt.Store(geo.NewPoint(motion.x, motion.y))
 					p.handleDeath()
 					died = true
 
@@ -505,6 +514,11 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 					raisedEvents = append(raisedEvents, p.diedEvent(event.RoomID, killerID, motion.x, motion.y))
 					stateChanged = true
 				}
+			}
+		case constants.ObjectTypeItem:
+			if taken := p.takeItem(event.RoomID, obj.(*ItemGameObject)); taken != nil {
+				raisedEvents = append(raisedEvents, taken)
+				stateChanged = true
 			}
 		}
 	}
@@ -628,6 +642,7 @@ func (p *PlayerGameObject) handleDeath() {
 	p.clearCatch()
 	// A shot held through death is gone: no arrow, no arrow loss, no cooldown
 	p.SetState(constants.StateShooting, false)
+	p.SetState(constants.StateItem, "")
 	p.SetState(constants.StateDx, 0.0)
 	p.SetState(constants.StateDy, 0.0)
 	p.SetState(constants.StateLastLocUpdateTime, p.clock.Now())
@@ -749,6 +764,9 @@ func (p *PlayerGameObject) Reset(x, y float64) {
 
 	// Reset arrow count
 	p.SetState(constants.StateArrowCount, constants.PlayerStartingArrows)
+
+	// Lose any item
+	p.SetState(constants.StateItem, "")
 
 	// Update last location update time
 	p.SetState(constants.StateLastLocUpdateTime, p.clock.Now())

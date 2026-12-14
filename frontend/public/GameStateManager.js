@@ -2,7 +2,8 @@ import { PlayerGameObject } from './game_objects/PlayerGameObject.js';
 import { BulletGameObject } from './game_objects/BulletGameObject.js';
 import { BlockGameObject } from './game_objects/BlockGameObject.js';
 import { ArrowGameObject } from './game_objects/ArrowGameObject.js';
-import { AnimationsManager, createCatchFlash } from './AnimationsManager.js';
+import { ItemGameObject } from './game_objects/ItemGameObject.js';
+import { AnimationsManager, createCatchFlash, createExplosionRing } from './AnimationsManager.js';
 import { BlockLayer } from './BlockLayer.js';
 import { isDevMode } from './DevMode.js';
 import { Constants } from './Constants.js';
@@ -163,6 +164,13 @@ export class GameStateManager {
                                 },
                             );
                             break;
+                        case 'item':
+                            this.gameObjects[objectId] = new ItemGameObject(
+                                {
+                                    ...payload.objectStates[objectId],
+                                },
+                            );
+                            break;
                         default:
                             console.error('Unknown object type: ' + payload.objectStates[objectId].objectType);
                             return;
@@ -214,6 +222,9 @@ export class GameStateManager {
                         break;
                     case "arrow_caught":
                         this.animationManager.registerAnimation(createCatchFlash(event.data.x, event.data.y));
+                        break;
+                    case "explosion":
+                        this.animationManager.registerAnimation(createExplosionRing(event.data.x, event.data.y, event.data.radius));
                         break;
                     case "collision":
                         // Where a block stopped a player, a debugging aid

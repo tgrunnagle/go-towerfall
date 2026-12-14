@@ -30,6 +30,11 @@ export class ArrowGameObject extends GameObjectWithPosition {
         return ArrowGameObject.isLanding(prev, next) ? ['landing'] : [];
     }
 
+    // Whether it will explode. One that has landed and exploded is an ordinary arrow
+    isBomb() {
+        return this.serverState.kind === 'bomb';
+    }
+
     // Whoever shot it
     soundPlayerId() {
         return this.serverState.own;
@@ -65,7 +70,8 @@ export class ArrowGameObject extends GameObjectWithPosition {
             canvasCtx.rotate(quiver);
             canvasCtx.translate(-length, 0);
         }
-        sprites.draw(canvasCtx, 'arrow', 0, -FRAMES.arrow.h * ART_SCALE / 2);
+        sprites.draw(canvasCtx, 'arrow', 0, -FRAMES.arrow.h * ART_SCALE / 2,
+            { tint: this.isBomb() ? Constants.BOMB_ARROW_COLOR : null });
         canvasCtx.restore();
     }
 
@@ -116,7 +122,7 @@ export class ArrowGameObject extends GameObjectWithPosition {
             canvasCtx.lineTo(-arrowLength, -arrowWidth); // bottom left
             canvasCtx.closePath();
 
-            canvasCtx.fillStyle = '#000000';
+            canvasCtx.fillStyle = this.isBomb() ? Constants.BOMB_ARROW_COLOR : '#000000';
             canvasCtx.fill();
             
             canvasCtx.restore();

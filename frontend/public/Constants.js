@@ -98,6 +98,18 @@ export class Constants {
     static CATCH_FLASH_MAX_RADIUS_PX = 32;
     static CATCH_FLASH_COLOR = '#f1c40f';
 
+    // Items, and what a bomb does
+    static ITEM_BOB_PX = 3; // up and down from its place
+    static ITEM_BOB_HZ = 0.8;
+    static BOMB_PLAIN_COLOR = '#2b2233';
+    static BOMB_PLAIN_FUSE_COLOR = '#d64545';
+    static BOMB_ARROW_COLOR = '#ff4d4d';
+    static EXPLOSION_TIME_SEC = 0.3;
+    static EXPLOSION_GROW_SEC = 0.12; // time until the ring has its full size
+    static EXPLOSION_LINE_WIDTH = 5;
+    static EXPLOSION_COLOR = '#e8590c';
+    static EXPLOSION_FILL_ALPHA = 0.3; // of the area inside the ring, relative to the ring
+
     // Sending the current player's aim to the server
     static AIM_SEND_INTERVAL_MS = 50; // minimum time between sends
     static AIM_SEND_TOLERANCE_RAD = 0.01; // difference from the server's aim that is not sent

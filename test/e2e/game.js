@@ -31,7 +31,10 @@ export async function createGame(page, playerName, { mapType = DEFAULT_MAP_TYPE,
   await page.getByLabel('Your Name').fill(playerName);
   await page.getByLabel('Select Map').selectOption(mapType);
   if (firstTo) await page.getByLabel('First to').selectOption(firstTo);
+  await expect(page.getByLabel('Item drops')).toBeChecked();
+  const request = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/api/createGame'));
   await page.getByRole('button', { name: 'Start Game' }).click();
+  expect((await request).postDataJSON().itemDrops).toBe(true);
 
   await expectInGame(page, playerName);
   return {

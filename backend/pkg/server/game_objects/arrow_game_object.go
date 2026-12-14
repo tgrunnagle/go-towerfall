@@ -22,6 +22,10 @@ type ArrowGameObject struct {
 	// shape nor its new one. Player ticks read it, and in a wall-clock room they can
 	// overlap the arrow's.
 	longMove atomic.Pointer[geo.Line]
+	// hitPlayerAt is the centre of the player the arrow hit, and nil if it has hit none.
+	// Player ticks write it, and they can overlap when they do not go through the room.
+	// ResolveBlasts reads it
+	hitPlayerAt atomic.Pointer[geo.Point]
 }
 
 // NewArrowGameObject creates an arrow shot from source's position towards (toX, toY).
@@ -74,6 +78,7 @@ func NewArrowGameObject(
 	now := clock.Now()
 	base.SetState(constants.StateLastLocUpdateTime, now)
 	base.SetState(constants.StateArrowGrounded, false)
+	base.SetState(constants.StateKind, "")
 
 	return &ArrowGameObject{
 		BaseGameObject: base,

@@ -495,6 +495,51 @@ class TestGameStateModel:
         # Block still exists
         assert "block-1" in new_state.blocks
 
+    def test_item_drops_updates_parse(self, game_update: GameUpdate) -> None:
+        """A room with item drops sends items and bomb states, which bots ignore."""
+        item = {
+            "id": "item-1",
+            "objectType": "item",
+            "x": 100.0,
+            "y": 300.0,
+            "rad": 12.0,
+            "kind": "bomb",
+        }
+        game_update.object_states["item-1"] = item
+        state = GameState.from_update(game_update)
+        assert set(state.players) == {"player-1", "player-2"}
+        assert set(state.arrows) == {"arrow-1"}
+        assert set(state.blocks) == {"block-1"}
+
+        player = game_update.object_states["player-1"]
+        arrow = game_update.object_states["arrow-1"]
+        assert player is not None and arrow is not None
+        updates = [
+            {"item-1": item},
+            {"item-1": None, "player-1": {**player, "itm": "bomb"}},
+            {
+                "player-1": {**player, "itm": "", "ac": 3},
+                "arrow-1": {**arrow, "kind": "bomb"},
+            },
+            {"arrow-1": {**arrow, "kind": "", "ag": True}},
+        ]
+        for object_states in updates:
+            update = GameUpdate.model_validate(
+                {
+                    "fullUpdate": False,
+                    "objectStates": object_states,
+                    "events": [
+                        {
+                            "type": "explosion",
+                            "data": {"x": 400.0, "y": 200.0, "radius": 80.0},
+                        }
+                    ],
+                }
+            )
+            state = GameState.from_update(update, existing_state=state)
+        assert state.players["player-1"].arrow_count == 3
+        assert state.arrows["arrow-1"].grounded
+
     def test_get_player_by_name(self, game_update: GameUpdate) -> None:
         """Test finding player by name."""
         state = GameState.from_update(game_update)

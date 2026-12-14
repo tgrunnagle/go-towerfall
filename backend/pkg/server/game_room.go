@@ -139,6 +139,9 @@ type GameRoom struct {
 	// may be reseeded by a seeded reset.
 	spawnRand *lockedRand
 
+	// itemDrops is when items appear, and nil in a room without item drops
+	itemDrops *itemDrops
+
 	// stepClock is the manual clock of a stepped room, and nil for every other
 	// room. A stepped room has no tick goroutine; it advances only when stepped.
 	stepClock *simclock.ManualClock
@@ -181,6 +184,7 @@ type roomConfig struct {
 	stepClock *simclock.ManualClock
 	seed      int64
 	hasSeed   bool
+	itemDrops bool
 	// roundsToWin makes a match room, unless it is 0
 	roundsToWin int
 }
@@ -210,6 +214,13 @@ func WithSeed(seed int64) RoomOption {
 	return func(c *roomConfig) {
 		c.seed = seed
 		c.hasSeed = true
+	}
+}
+
+// WithItemDrops makes items appear in the room during play. A training room refuses it.
+func WithItemDrops() RoomOption {
+	return func(c *roomConfig) {
+		c.itemDrops = true
 	}
 }
 
@@ -250,6 +261,9 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 	}
 	if config.clock == nil {
 		return nil, errors.New("room clock must not be nil")
+	}
+	if config.itemDrops && trainingOptions != nil && trainingOptions.Enabled {
+		return nil, errors.New("a training room cannot have item drops")
 	}
 	if !config.hasSeed {
 		config.seed = rand.Int63() //nolint:gosec // G404: gameplay randomness, not security-sensitive
@@ -313,6 +327,10 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 		clock:              config.clock,
 		spawnRand:          newLockedRand(config.seed),
 		stepClock:          config.stepClock,
+	}
+	if config.itemDrops {
+		room.itemDrops = &itemDrops{}
+		room.itemDrops.restart(config.clock.Now())
 	}
 
 	if config.roundsToWin > 0 {
@@ -435,13 +453,21 @@ func (r *GameRoom) Handle(events []*game_objects.GameEvent) *HandleEventResult {
 	// Add raised events
 	result.Events = append(result.Events, handleResults.Events...)
 
-	// Once every player has moved, check them against each other
+	// Once every object has moved, check the players against each other and set off bombs
 	if slices.ContainsFunc(events, func(e *game_objects.GameEvent) bool { return e.EventType == game_objects.EventGameTick }) {
 		players, stompEvents := game_objects.ResolveStomps(r.ID, roomObjects)
 		for _, player := range players {
 			result.UpdatedObjects[player.GetID()] = player
 		}
 		result.Events = append(result.Events, stompEvents...)
+		blasted, blastEvents := game_objects.ResolveBlasts(r.ID, roomObjects)
+		for _, object := range blasted {
+			result.UpdatedObjects[object.GetID()] = object
+		}
+		result.Events = append(result.Events, blastEvents...)
+		if drop := r.nextItemDrop(); drop != nil {
+			result.Events = append(result.Events, drop)
+		}
 	}
 
 	// Handle object related (e.g. created/destroyed) events
@@ -776,13 +802,16 @@ func (r *GameRoom) clearPlayerStats() {
 	}
 }
 
-// restartPlayers clears the arrows and everything else that is not a player, and puts
-// each player, alive and in its initial state, at a spawn location. The caller must hold
-// simLock.
+// restartPlayers clears the arrows and everything else that is not a player, starts the
+// wait for the next item again, and puts each player, alive and in its initial state, at a
+// spawn location. The caller must hold simLock.
 func (r *GameRoom) restartPlayers() {
 	// Clear all non-player objects (arrows, bullets, etc.) and drop their subscriptions
 	for _, id := range r.ObjectManager.ClearNonPlayerObjects() {
 		r.EventManager.UnsubscribeAll(id)
+	}
+	if r.itemDrops != nil {
+		r.itemDrops.restart(r.clock.Now())
 	}
 
 	// Place the players in the order they joined, so that a seeded reset hands out the
