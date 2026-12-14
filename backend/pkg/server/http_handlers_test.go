@@ -2084,6 +2084,31 @@ func TestHandleAddBot(t *testing.T) {
 			wantError:      "Invalid botType",
 		},
 		{
+			name:          "Longest player name",
+			url:           "/api/rooms/" + roomID + "/bots",
+			token:         playerToken,
+			tokenLocation: "header",
+			request: AddBotRequest{
+				BotType:    "rule_based",
+				PlayerName: strings.Repeat("é", MaxPlayerNameLength),
+			},
+			wantStatusCode: http.StatusOK,
+			wantSuccess:    true,
+		},
+		{
+			name:          "Player name too long",
+			url:           "/api/rooms/" + roomID + "/bots",
+			token:         playerToken,
+			tokenLocation: "header",
+			request: AddBotRequest{
+				BotType:    "rule_based",
+				PlayerName: strings.Repeat("é", MaxPlayerNameLength+1),
+			},
+			wantStatusCode: http.StatusBadRequest,
+			wantSuccess:    false,
+			wantError:      "PlayerName must have at most 64 characters",
+		},
+		{
 			name:           "Invalid URL format",
 			url:            "/api/rooms/" + roomID,
 			token:          playerToken,

@@ -247,6 +247,35 @@ func TestMatch_JoinMidRound_WaitsForNextRound(t *testing.T) {
 	m.assertPlaced("killer", "victim", "third", "fourth")
 }
 
+func TestMatch_Spectator_IsNoPlayer(t *testing.T) {
+	t.Parallel()
+	room, clock := newManualClockRoom(t, nil, WithRounds(2))
+	m := &matchTest{t: t, room: room, clock: clock}
+	m.room.RemovePlayer("victim")
+	if _, err := AddPlayerToGame(room, "spectator", room.Password, true); err != nil {
+		t.Fatal(err)
+	}
+	m.tick(testTickInterval)
+	m.assertPhase(types.MatchPhaseWaiting, 0)
+
+	m.join("victim")
+	m.tick(testTickInterval)
+	m.assertPhase(types.MatchPhasePlaying, 1)
+	var scored []string
+	for _, score := range room.matchInfo().Scores {
+		scored = append(scored, score.PlayerID)
+	}
+	if want := []string{"killer", "victim"}; !slices.Equal(scored, want) {
+		t.Errorf("scores of %v, want %v", scored, want)
+	}
+
+	m.room.RemovePlayer("victim")
+	m.assertPhase(types.MatchPhaseMatchOver, 1)
+	m.assertWinner("killer")
+	m.tick(matchOverTime)
+	m.assertPhase(types.MatchPhaseWaiting, 0)
+}
+
 func TestMatch_PlayerLeaves_EndsOrWaits(t *testing.T) {
 	t.Parallel()
 
@@ -293,6 +322,12 @@ func TestMatch_PlayerLeaves_EndsOrWaits(t *testing.T) {
 				stays:   "victim",
 			},
 			{
+				name:    "between rounds, the one that won stays",
+				prepare: func(m *matchTest) { m.kill("killer", "victim") },
+				leaver:  "victim",
+				stays:   "killer",
+			},
+			{
 				name: "in the round, the dead one stays",
 				prepare: func(m *matchTest) {
 					// Alone, the killer has won the round only at the end of a tick
@@ -312,6 +347,7 @@ func TestMatch_PlayerLeaves_EndsOrWaits(t *testing.T) {
 				m.assertPhase(types.MatchPhaseMatchOver, 1)
 				m.assertWinner(tt.stays)
 				m.join("again")
+				m.assertDead("again", true)
 				m.tick(testTickInterval)
 				m.assertPhase(types.MatchPhaseMatchOver, 1)
 				m.room.RemovePlayer("again")

@@ -290,14 +290,16 @@ func eventUpdate(room *GameRoom, event *game_objects.GameEvent) *types.GameUpdat
 	return updates
 }
 
-// fullUpdate returns an update with the state of every object in a room.
+// fullUpdate returns an update with the state of every object in a room. It counts as the
+// update that carries the phase of the room's match, so the caller must send it to the room.
 func fullUpdate(room *GameRoom) *types.GameUpdate {
 	room.simLock.Lock()
 	defer room.simLock.Unlock()
 	return fullUpdateLocked(room)
 }
 
-// fullUpdateLocked is fullUpdate for a caller that holds the room's simulation lock.
+// fullUpdateLocked is fullUpdate for a caller that holds the room's simulation lock. That
+// caller, too, must send the update to the room.
 func fullUpdateLocked(room *GameRoom) *types.GameUpdate {
 	if room.match != nil {
 		room.match.unsent = false

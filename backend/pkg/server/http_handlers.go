@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -41,8 +42,6 @@ const errSteppedRoomInput = "room is a stepped room; send its input through POST
 // MaxPlayerNameLength is the most characters a player name may have. The score of a match
 // repeats the names in every update.
 const MaxPlayerNameLength = 64
-
-var errPlayerNameTooLong = fmt.Sprintf("PlayerName must have at most %d characters", MaxPlayerNameLength)
 
 // HandleGetMaps handles HTTP requests to get available maps
 func (s *Server) HandleGetMaps(w http.ResponseWriter, r *http.Request) {
@@ -237,6 +236,25 @@ type botServiceRemoveResponse struct {
 	Error   string `json:"error,omitempty"`
 }
 
+// validatePlayerName checks the length of a player name.
+func validatePlayerName(name string) error {
+	if utf8.RuneCountInString(name) > MaxPlayerNameLength {
+		return fmt.Errorf("PlayerName must have at most %d characters", MaxPlayerNameLength)
+	}
+	return nil
+}
+
+// validateRounds checks the rounds that a request to create a game asks for.
+func validateRounds(req *CreateGameHTTPRequest) error {
+	if req.RoundsToWin < 0 || req.RoundsToWin > MaxRoundsToWin {
+		return fmt.Errorf("roundsToWin must be between 0 and %d", MaxRoundsToWin)
+	}
+	if req.RoundsToWin > 0 && req.TrainingMode {
+		return errors.New("roundsToWin cannot be combined with trainingMode")
+	}
+	return nil
+}
+
 // HandleCreateGame handles HTTP requests to create a new game
 func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 	// Set response headers
@@ -281,28 +299,11 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if utf8.RuneCountInString(req.PlayerName) > MaxPlayerNameLength {
+	if err := cmp.Or(validatePlayerName(req.PlayerName), validateRounds(&req)); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		writeJSON(w, CreateGameHTTPResponse{
 			Success: false,
-			Error:   errPlayerNameTooLong,
-		})
-		return
-	}
-
-	if req.RoundsToWin < 0 || req.RoundsToWin > MaxRoundsToWin {
-		w.WriteHeader(http.StatusBadRequest)
-		writeJSON(w, CreateGameHTTPResponse{
-			Success: false,
-			Error:   fmt.Sprintf("roundsToWin must be between 0 and %d", MaxRoundsToWin),
-		})
-		return
-	}
-	if req.RoundsToWin > 0 && req.TrainingMode {
-		w.WriteHeader(http.StatusBadRequest)
-		writeJSON(w, CreateGameHTTPResponse{
-			Success: false,
-			Error:   "roundsToWin cannot be combined with trainingMode",
+			Error:   err.Error(),
 		})
 		return
 	}
@@ -493,11 +494,11 @@ func (s *Server) HandleJoinGame(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if utf8.RuneCountInString(req.PlayerName) > MaxPlayerNameLength {
+	if err := validatePlayerName(req.PlayerName); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		writeJSON(w, JoinGameHTTPResponse{
 			Success: false,
-			Error:   errPlayerNameTooLong,
+			Error:   err.Error(),
 		})
 		return
 	}
@@ -1536,6 +1537,17 @@ func (s *Server) HandleAddBot(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, AddBotResponse{
 			Success: false,
 			Error:   "Invalid botType. Must be 'rule_based' or 'neural_network'",
+		})
+		return
+	}
+
+	// The bot joins under this name only after the Bot Service has answered, too late for
+	// the caller to learn that the join was refused
+	if err := validatePlayerName(req.PlayerName); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		writeJSON(w, AddBotResponse{
+			Success: false,
+			Error:   err.Error(),
 		})
 		return
 	}

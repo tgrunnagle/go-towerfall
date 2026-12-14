@@ -298,9 +298,9 @@ Handlers: [http_handlers.go](../../backend/pkg/server/http_handlers.go)
 
 **Rounds:** `POST /api/createGame` accepts `roundsToWin`: 0 or absent is free play, and 1 to 10 makes a match room (see [Matches](#matches)). Any other value gets 400, and so does one above 0 together with `trainingMode`. `/api/rooms/{id}/reset` returns 409 for a match room.
 
-**Player names** have at most 64 characters (`MaxPlayerNameLength`). `/api/createGame` and `/api/joinGame` return 400 for a longer one, as for an empty one.
+**Player names** have at most 64 characters (`MaxPlayerNameLength`). `/api/createGame`, `/api/joinGame` and `POST /api/rooms/{id}/bots` return 400 for a longer one. The first two do so for an empty one too, while a bot without a name is called "Bot".
 
-**Request/Response types:** [http_handlers.go:95-181](../../backend/pkg/server/http_handlers.go#L95-L181)
+**Request/Response types:** [http_handlers.go:103-237](../../backend/pkg/server/http_handlers.go#L103-L237)
 
 ## WebSocket Protocol
 
@@ -342,7 +342,7 @@ Message handlers: [message_handlers.go](../../backend/pkg/server/message_handler
 
 An update is written to a connection only while that connection is in the room. So after a `RejoinGameResponse` a client gets no update of the room it was in before, whose `seq` would be unrelated.
 
-**Event processing flow:** [message_handlers.go:240-349](../../backend/pkg/server/message_handlers.go#L240-L349)
+**Event processing flow:** [message_handlers.go:240-351](../../backend/pkg/server/message_handlers.go#L240-L351)
 
 ## Bot Action API
 
