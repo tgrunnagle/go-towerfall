@@ -88,6 +88,7 @@ const GamePage = () => {
             <p>Right click catches an arrow, or cancels a shot while drawing</p>
             <p>Don't forget to pick up grounded arrows if you run out</p>
             <p>Take a bomb, and your next arrow explodes where it lands or hits: stay clear of it</p>
+            <p>Take a sticky mine, and your next arrow becomes a mine where it lands: when its light blinks it explodes as anyone comes near, you too</p>
             <p>Press <strong>M</strong> to mute or unmute the sound</p>
           </details>
         )}

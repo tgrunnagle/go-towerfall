@@ -336,7 +336,7 @@ func applyEventLocked(room *GameRoom, event *game_objects.GameEvent) *HandleEven
 		}
 
 		// Record kill for the player who killed (if any). One that died in the blast of its
-		// own bomb arrow gets no kill for that
+		// own bomb arrow or mine gets no kill for that
 		if killerID, ok := raised.Data["killerID"].(string); ok && killerID != "" && killerID != victimID {
 			room.RecordKill(killerID)
 		}

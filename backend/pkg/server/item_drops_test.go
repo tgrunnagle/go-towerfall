@@ -79,7 +79,7 @@ func placeItem(room *GameRoom, x, y float64) *game_objects.ItemGameObject {
 
 func TestItemDrops_Timing_OneAtATime(t *testing.T) {
 	t.Parallel()
-	room, clock := newManualClockRoom(t, nil, WithItemDrops())
+	room, clock := newManualClockRoom(t, nil, WithItemDrops(constants.ItemKindBomb))
 
 	expectNextItem(t, room, clock, 10*time.Second)
 	item := onlyItem(t, room)
@@ -102,7 +102,7 @@ func TestItemDrops_Timing_OneAtATime(t *testing.T) {
 func TestItemDrops_Item_AppearsAtFreeSpawnLocation(t *testing.T) {
 	t.Parallel()
 	for seed := range int64(20) {
-		room, clock := newManualClockRoom(t, nil, WithItemDrops(), WithSeed(seed))
+		room, clock := newManualClockRoom(t, nil, WithItemDrops(constants.ItemKindBomb), WithSeed(seed))
 		runTicks(room, clock, 10*time.Second-testTickInterval)
 		occupied := room.Map.GetRespawnLocations()[0]
 		placePlayer(room, roomPlayer(t, room, "victim"), occupied.X, occupied.Y)
@@ -257,7 +257,7 @@ func TestItemDrops_Reset_StartsOver(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			room, clock := newManualClockRoom(t, nil, WithItemDrops())
+			room, clock := newManualClockRoom(t, nil, WithItemDrops(constants.ItemKindBomb))
 			runTicks(room, clock, tt.before)
 			if tt.take {
 				x, y := itemXY(t, onlyItem(t, room))
@@ -281,7 +281,7 @@ func TestItemDrops_NewRound_StartsOver(t *testing.T) {
 	for name, take := range map[string]bool{"while an item lies there": false, "while a player holds it": true} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			room, clock := newManualClockRoom(t, nil, WithRounds(3), WithItemDrops())
+			room, clock := newManualClockRoom(t, nil, WithRounds(3), WithItemDrops(constants.ItemKindBomb))
 			m := &matchTest{t: t, room: room, clock: clock}
 			runTicks(room, clock, 11*time.Second)
 			m.assertPhase(types.MatchPhasePlaying, 1)
@@ -496,6 +496,11 @@ func TestHandleGetItems(t *testing.T) {
 		}
 		if !slices.Contains([]string{"arrow", "player", "room"}, item["type"]) {
 			t.Errorf("item %v has an unknown type", item)
+		}
+	}
+	for _, kind := range []string{constants.ItemKindBomb, constants.ItemKindMine} {
+		if !slices.Contains(listed, kind) {
+			t.Errorf("the list has %v, want %q in it", listed, kind)
 		}
 	}
 	room, _ := newManualClockRoom(t, nil, WithItemDrops())

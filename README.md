@@ -149,6 +149,7 @@ task release:verify VERSION=X.Y.Z
 - Click, hold, and release left mouse button to shoot arrows
 - Right click catches an arrow, or cancels a shot while drawing
 - Take a bomb when one drops into the arena: your next arrow explodes where it lands or hits, so stay clear of it
+- Take a sticky mine when one drops into the arena: your next arrow becomes a mine where it lands. Its light blinks once it is armed, and then it explodes as soon as anyone comes near, you too
 - Press M, or use the button below the game, to mute or unmute the sound
 - Create a new game room or join an existing one from the landing page
 - A game is played in rounds: a killed player stays out until the next round, and the last one standing wins the round. If nobody is left, or 60 seconds pass, it is a draw. The first to win the number of rounds chosen when the game was created wins the match, and a new match starts by itself

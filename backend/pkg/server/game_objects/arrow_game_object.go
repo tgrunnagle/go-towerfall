@@ -26,6 +26,9 @@ type ArrowGameObject struct {
 	// Player ticks write it, and they can overlap when they do not go through the room.
 	// ResolveBlasts reads it
 	hitPlayerAt atomic.Pointer[geo.Point]
+	// mineSince is when the arrow became a mine, and zero if it has not. Only ResolveBlasts
+	// uses it
+	mineSince time.Time
 }
 
 // NewArrowGameObject creates an arrow shot from source's position towards (toX, toY).
@@ -79,6 +82,7 @@ func NewArrowGameObject(
 	base.SetState(constants.StateLastLocUpdateTime, now)
 	base.SetState(constants.StateArrowGrounded, false)
 	base.SetState(constants.StateKind, "")
+	base.SetState(constants.StateArmed, false)
 
 	return &ArrowGameObject{
 		BaseGameObject: base,

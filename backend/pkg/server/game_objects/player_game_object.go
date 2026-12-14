@@ -474,8 +474,8 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 		case constants.ObjectTypeArrow:
 			// A landed arrow is picked up, unless it flew through the player on its way
 			if grounded, exists := obj.GetStateValue(constants.StateArrowGrounded); exists && grounded.(bool) && !passed {
-				// A bomb arrow explodes before anyone can pick it up
-				if obj.(*ArrowGameObject).isBomb() {
+				// A bomb arrow explodes before anyone can pick it up, and nobody can pick up a mine
+				if arrow := obj.(*ArrowGameObject); arrow.isBomb() || arrow.isMine() {
 					continue
 				}
 				// Pick up arrow if we have room

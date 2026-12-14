@@ -8,11 +8,12 @@ import (
 )
 
 // ResolveBlasts sets off the bomb arrows that landed on a block or hit a player since the
-// last call, and kills every living player whose centre is within the blast radius, through
-// walls too. It returns the objects it changed and the events that raises. The room calls it
-// after all its objects have handled a tick, so the result does not depend on which of them
-// moved first. roomObjects holds the room's objects in the order they entered it: of two
-// blasts that reach the same player, the one of the first arrow gets the kill.
+// last call, and the mines that a player came near. Each blast kills every living player
+// whose centre is within the blast radius, through walls too. It also arms mines, and ends
+// those whose time is up. It returns the objects it changed and the events that raises. The
+// room calls it after all its objects have handled a tick, so the result does not depend on
+// which of them moved first. roomObjects holds the room's objects in the order they entered
+// it: of two blasts that reach the same player, the one of the first arrow gets the kill.
 func ResolveBlasts(roomID string, roomObjects []GameObject) ([]GameObject, []*GameEvent) {
 	var changed []GameObject
 	var events []*GameEvent
@@ -21,11 +22,20 @@ func ResolveBlasts(roomID string, roomObjects []GameObject) ([]GameObject, []*Ga
 		if !ok {
 			continue
 		}
-		center := arrow.explode()
+		var center *geo.Point
+		var arrowChanged bool
+		if arrow.isMine() {
+			center, arrowChanged = arrow.updateMine(roomObjects)
+		} else {
+			center = arrow.explode()
+			arrowChanged = center != nil
+		}
+		if arrowChanged {
+			changed = append(changed, arrow)
+		}
 		if center == nil {
 			continue
 		}
-		changed = append(changed, arrow)
 		events = append(events, NewGameEvent(
 			roomID,
 			EventExplosion,

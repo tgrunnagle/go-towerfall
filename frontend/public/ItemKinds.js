@@ -9,6 +9,8 @@ import { Constants } from './Constants.js';
 //   arrowFrame               frame of an arrow with the item's power, as long as the
 //                            ordinary arrow
 //   arrowPlainColor          colour of that arrow until the sprites are loaded
+//   drawOnLanded             for a kind that keeps its power in a landed arrow: draws what
+//                            shows that, over the arrow, with and without sprites
 const ITEM_KINDS = {
     bomb: {
         itemFrame: 'bomb',
@@ -17,6 +19,15 @@ const ITEM_KINDS = {
         drawPlain: drawPlainBomb,
         arrowFrame: 'specialArrow',
         arrowPlainColor: Constants.SPECIAL_ARROW_PLAIN_COLOR,
+    },
+    mine: {
+        itemFrame: 'mine',
+        itemCentreY: 5,
+        iconFrame: 'mineIcon',
+        drawPlain: drawPlainMine,
+        arrowFrame: 'specialArrow',
+        arrowPlainColor: Constants.SPECIAL_ARROW_PLAIN_COLOR,
+        drawOnLanded: drawMineLight,
     },
 };
 
@@ -39,6 +50,28 @@ function drawPlainBomb(canvasCtx, x, y, radius) {
     canvasCtx.moveTo(x, y - radius);
     canvasCtx.lineTo(x + radius / 2, y - radius * 1.5);
     canvasCtx.strokeStyle = Constants.BOMB_PLAIN_FUSE_COLOR;
+    canvasCtx.lineWidth = 2;
+    canvasCtx.stroke();
+}
+
+// The upper half of a disc on a striped base
+function drawPlainMine(canvasCtx, x, y, radius) {
+    canvasCtx.beginPath();
+    canvasCtx.arc(x, y, radius, Math.PI, Math.PI * 2);
+    canvasCtx.fillStyle = Constants.MINE_PLAIN_COLOR;
+    canvasCtx.fill();
+    canvasCtx.fillStyle = Constants.MINE_PLAIN_STRIPE_COLOR;
+    canvasCtx.fillRect(x - radius, y, radius * 2, radius / 3);
+}
+
+// The light of a mine at (x, y): steady until it is armed, and blinking from then on
+function drawMineLight(canvasCtx, x, y, armed, timestamp) {
+    const isOn = !armed || Math.floor(timestamp / Constants.MINE_BLINK_MS) % 2 === 0;
+    canvasCtx.beginPath();
+    canvasCtx.arc(x, y, Constants.MINE_LIGHT_RADIUS_PX, 0, Math.PI * 2);
+    canvasCtx.fillStyle = isOn ? Constants.MINE_LIGHT_COLOR : Constants.MINE_LIGHT_OFF_COLOR;
+    canvasCtx.fill();
+    canvasCtx.strokeStyle = Constants.MINE_LIGHT_RIM_COLOR;
     canvasCtx.lineWidth = 2;
     canvasCtx.stroke();
 }
