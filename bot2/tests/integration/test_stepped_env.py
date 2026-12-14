@@ -50,7 +50,7 @@ class AimedShooter:
     the kills that follow a wall stop.
     """
 
-    def __init__(self, hold_steps: int = 25) -> None:
+    def __init__(self, hold_steps: int = 10) -> None:
         self.hold_steps = hold_steps
         self._step = 0
         self._started = False
@@ -329,7 +329,7 @@ class TestSteppedEnvBehaviour:
 
     @requires_server
     def test_held_shot_breaks_and_cools_down(self, server_url: str) -> None:
-        """AC3.4: a shot held 45 steps breaks, and presses drop until cooldown is 0."""
+        """AC3.4: a shot held 30 steps breaks, and presses drop until cooldown is 0."""
 
         def cooldown(obs: Any) -> float:
             return float(np.asarray(obs)[0][OWN_FEATURES.index("cooldown")])
@@ -340,14 +340,14 @@ class TestSteppedEnvBehaviour:
             arrow_count = _agent(env).arrow_count
             assert cooldown(obs) == 0.0
             held: list[tuple[bool, float]] = []
-            for _ in range(45):
+            for _ in range(30):
                 obs, _, _, _ = env.step(HOLD_SHOOT)
                 held.append((_agent(env).shooting, cooldown(obs)))
             charging = [shooting for shooting, _ in held]
             broke_at = charging.index(False)
-            # The press lands at the start of step 0. Step 37 covers 2,960 to
-            # 3,040 ms of hold, so the break at 3,000 ms shows there.
-            assert broke_at == 37
+            # The press lands at the start of step 0. Step 22 covers 1,760 to
+            # 1,840 ms of hold, so the break at 1,800 ms shows there.
+            assert broke_at == 22
             assert not any(charging[broke_at:]), charging
             assert all(left == 0.0 for _, left in held[:broke_at])
             assert all(left > 0.0 for _, left in held[broke_at:]), held

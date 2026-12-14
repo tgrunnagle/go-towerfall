@@ -34,8 +34,12 @@ func GetExtrapolatedPosition(p GameObject, now time.Time) (float64, float64, flo
 	}
 
 	// Cap velocity
-	nextDy = capVelocity(nextDy)
-	nextDx := capVelocity(dx.(float64))
+	maxSpeed := constants.MaxVelocityMetersPerSec * constants.PxPerMeter
+	if p.GetObjectType() == constants.ObjectTypeArrow {
+		maxSpeed = constants.ArrowMaxVelocityMetersPerSec * constants.PxPerMeter
+	}
+	nextDy = capVelocity(nextDy, maxSpeed)
+	nextDx := capVelocity(dx.(float64), maxSpeed)
 
 	x, exists := p.GetStateValue(constants.StateX)
 	if !exists {
@@ -51,9 +55,8 @@ func GetExtrapolatedPosition(p GameObject, now time.Time) (float64, float64, flo
 	return nextX, nextY, nextDx, nextDy, nil
 }
 
-// capVelocity limits a velocity on one axis to the maximum.
+// capVelocity limits a velocity on one axis to limit, in either direction.
 // TODO cap velocity vector magnitude, rather than each direction
-func capVelocity(velocity float64) float64 {
-	const limit = constants.MaxVelocityMetersPerSec * constants.PxPerMeter
+func capVelocity(velocity, limit float64) float64 {
 	return math.Max(-limit, math.Min(velocity, limit))
 }

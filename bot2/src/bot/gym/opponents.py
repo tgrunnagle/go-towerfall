@@ -40,7 +40,7 @@ OPPONENT_STAGES: tuple[str, ...] = get_args(OpponentStage)
 # Ranges the `rule_based_varied` stage draws each episode's settings from.
 VARIED_MIN_CHARGE_SEC = (0.1, 0.8)
 VARIED_AIM_ERROR_DEG = (0.0, 12.0)
-# Inside the 300 px or so an arrow covers in the bot's 0.5 s flight limit.
+# Inside the 400 px a full-charge arrow covers level in the bot's 0.5 s flight limit.
 VARIED_STANDOFF_PX = (60.0, 280.0)
 
 

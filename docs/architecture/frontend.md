@@ -354,7 +354,7 @@ Game timing and rendering constants:
 - Arrow quiver settings (L31-34)
 - Player sprite settings (L36-52): pose rule, bow angles, colour saturation and lightness, aim line
 - Backdrop colour and block cell size (L54-55)
-- Shot timing (L57-63): `SHOT_FULL_CHARGE_SEC = 2.0`, `SHOT_OVERCHARGE_BREAK_SEC = 1.0`, `SHOT_BREAK_COOLDOWN_SEC = 1.0`, mirroring the server's `ArrowMaxPowerTimeSec`, `ArrowOverchargeBreakSec` and `ArrowBreakCooldownSec`
+- Shot timing (L57-63): `SHOT_FULL_CHARGE_SEC = 0.8`, `SHOT_OVERCHARGE_BREAK_SEC = 1.0`, `SHOT_BREAK_COOLDOWN_SEC = 1.0`, mirroring the server's `ArrowMaxPowerTimeSec`, `ArrowOverchargeBreakSec` and `ArrowBreakCooldownSec`
 - Shot indicator settings (L65-73): ring offset and width, colours, broken flash time
 - Aim sending (L75-77): `AIM_SEND_INTERVAL_MS = 50`, `AIM_SEND_TOLERANCE_RAD = 0.01`
 - Spectator text settings (L79-83)

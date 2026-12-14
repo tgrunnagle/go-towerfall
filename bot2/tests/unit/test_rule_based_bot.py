@@ -370,11 +370,11 @@ class TestRuleBasedBotHorizontalMovement:
         right, left = {"x": 500.0}, {"x": 100.0}
         speed = 300.0 if walks else 0.0
         # Rising, so that it does not jump.
-        rising = state | {"x": 300.0, "dy": -100.0}
+        rising = state | {"x": 300.0, "y": 330.0, "dy": -100.0}
 
         def sent(dx: float, enemy: dict[str, Any]) -> list[Any]:
             # Too far above for a shot from a distance, so the bot walks under it.
-            enemy = enemy | {"y": 40.0}
+            enemy = enemy | {"y": 0.0}
             return keys(bot, bot_state(bot=rising | {"dx": dx}, enemy=enemy))
 
         assert sent(0.0, right) == [("d", True)]
@@ -641,7 +641,7 @@ class TestRuleBasedBot:
     def _clicks(actions: list) -> list[bool]:
         return [a[1] for a in actions if a[0] == "mouse_left"]
 
-    @pytest.mark.parametrize("min_charge_sec", [0.25, 1.0])
+    @pytest.mark.parametrize("min_charge_sec", [0.25, 0.7])
     def test_charge_duration_uses_supplied_time(
         self, monkeypatch: pytest.MonkeyPatch, min_charge_sec: float
     ) -> None:

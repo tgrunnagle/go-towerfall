@@ -73,10 +73,10 @@ Pydantic v2 models for type-safe game state serialization. All models use `model
 
 | Reference | Description |
 |-----------|-------------|
-| [constants.py:12-74](../../bot2/src/bot/models/constants.py#L12-L74) | `GameConstants` - Physics and game parameters |
-| [constants.py:78](../../bot2/src/bot/models/constants.py#L78) | `GAME_CONSTANTS` - Module-level instance |
-| [constants.py:82-88](../../bot2/src/bot/models/constants.py#L82-L88) | `ObjectTypes` - Type constants |
-| [constants.py:92-119](../../bot2/src/bot/models/constants.py#L92-L119) | `StateKeys` - Short names from server |
+| [constants.py:12-76](../../bot2/src/bot/models/constants.py#L12-L76) | `GameConstants` - Physics and game parameters |
+| [constants.py:80](../../bot2/src/bot/models/constants.py#L80) | `GAME_CONSTANTS` - Module-level instance |
+| [constants.py:84-90](../../bot2/src/bot/models/constants.py#L84-L90) | `ObjectTypes` - Type constants |
+| [constants.py:94-121](../../bot2/src/bot/models/constants.py#L94-L121) | `StateKeys` - Short names from server |
 | [constants.py](../../bot2/src/bot/models/constants.py) | `TICK_MS`, `DEFAULT_TICKS_PER_STEP` - Length of a training step, shared by training and live bots |
 
 **Key constants:** Tick rate 50 Hz, gravity 35 m/s² for players and 20 m/s² for arrows, player speed 15 m/s, jump speed 26.5 m/s, max 4 arrows, room 800×800 px
@@ -201,13 +201,13 @@ A **stage** is the opponent the agent currently trains against, chosen with `Orc
   |---|---|
   | `min_charge_sec` (minimum charge) | 0.1 to 0.8 |
   | `aim_error_deg` (aim error) | 0 to 12 |
-  | `standoff_px` (standoff) | 60 to 280, inside the 300 px or so an arrow covers in the bot's 0.5 s flight limit |
+  | `standoff_px` (standoff) | 60 to 280, inside the 400 px a full-charge arrow covers level in the bot's 0.5 s flight limit |
 
   An episode's settings and its bot's aim error come from a generator seeded with `make_opponent`'s seed, the env index and the episode number, so they do not depend on the order in which envs end. The orchestrator and `bot model evaluate` pass the seed they give the environment; without one the draws are random. A resumed run counts episodes from 0 again, so with the same configured seed it meets its first bots again, as it does its first room seeds.
 
 A run trained on the varied stage is evaluated against `rule_based` (`evaluation_stage()`), because a win rate against drawn settings would move with the draws. The other stages are evaluated against themselves.
 
-Win rates against `rule_based` recorded before the bot aimed ballistically and wrapped around edges (#168) cannot be compared with later ones: the earlier bot never killed a player who stood still on the default map. Nothing in the metadata marks them.
+Win rates against `rule_based` recorded before the bot aimed ballistically and wrapped around edges (#168) cannot be compared with later ones: the earlier bot never killed a player who stood still on the default map. Neither can win rates recorded before the 0.8 s full charge and the 15 to 40 m/s launch speed (#262); models trained before that still load, but they learned the old shot physics. Nothing in the metadata marks either.
 
 Stages are switched by config; there is no automatic advancement. Model opponents arrive with self-play (#126): `opponent_model_id` is still rejected at startup.
 
@@ -238,8 +238,8 @@ Flags and presence are 0 or 1, and an empty slot is all zeros. Every value lies 
 
 **Supplied time:** the builder never reads a clock. The caller passes the current time in milliseconds on the same time base as the `shts` (shooting start time) and `shcd` (shot cooldown end) the server reports. Three own-state features use it, each clamped to [0, 1]:
 
-- `charge`: `(now_ms - shts) / 2000` while shooting, 0 otherwise. 1 is a full charge.
-- `overcharge`: `(now_ms - shts - 2000) / 1000` while shooting, 0 otherwise. At 1 the shot breaks.
+- `charge`: `(now_ms - shts) / 800` while shooting, 0 otherwise. 1 is a full charge.
+- `overcharge`: `(now_ms - shts - 800) / 1000` while shooting, 0 otherwise. At 1 the shot breaks.
 - `cooldown`: `(shcd - now_ms) / 1000`, and 0 when the player has no `shcd`. Presses are dropped while it is above 0.
 
 Training passes the simulated clock; the live bot passes the wall clock.
@@ -385,7 +385,7 @@ Terms:
 
 The bot service gives live bots `LIVE_RULE_BASED_CONFIG`, which people can beat. The aim error is drawn from the generator passed to the bot (`rng`), which nothing else uses.
 
-- **Shooting**: with a living enemy and an arrow it presses whenever it is neither shooting nor in a shot cooldown, at its own position clamped into the room. `solve_aim()` steps the arrow as the server does (per-axis cap of 600 px/s, 20 m/s² gravity) against the target's wrapped displacement and motion (an airborne target falls at the players' 35 m/s², and a dashing one keeps its velocity with no gravity), with the charge held now. The bot releases once the minimum charge has passed, the solver has an answer with a flight of at most 0.5 s, and no block cuts the arc (`arc_is_clear()`). At full charge it releases anyway: along an arc of up to 1.5 s, else straight at the enemy. So a shot never reaches the break. When no enemy is alive it releases straight down, where the arrow can be picked up.
+- **Shooting**: with a living enemy and an arrow it presses whenever it is neither shooting nor in a shot cooldown, at its own position clamped into the room. `solve_aim()` steps the arrow as the server does (per-axis cap of 800 px/s, 20 m/s² gravity) against the target's wrapped displacement and motion (an airborne target falls at the players' 35 m/s², up to their cap of 600 px/s, and a dashing one keeps its velocity with no gravity), with the charge held now. The bot releases once the minimum charge has passed, the solver has an answer with a flight of at most 0.5 s, and no block cuts the arc (`arc_is_clear()`). At full charge it releases anyway: along an arc of up to 1.5 s, else straight at the enemy. So a shot never reaches the break. When no enemy is alive it releases straight down, where the arrow can be picked up.
 - **Moving**: it walks along the wrapped displacement, across the room's edges, until it is within the standoff and has a clear shot, meaning that a fully charged arrow would reach the enemy within 0.5 s. With no arrows it walks to the nearest grounded one, and with no enemy to the room's centre.
 - **Jumping**: it jumps when the enemy is more than 60 px above, when the arrow it fetches is more than 20 px above (it can be out of reach from the ground), or when it is blocked (still standing after a decision to walk, whatever it walks toward; while committed or dashing, standing still does not count as blocked). The server jumps once per key-down it receives, while a jump is left, and holding `w` does nothing more. So the bot presses `w` again only when it is no longer rising and has a jump left, and it releases the key on the decision after each press.
 
