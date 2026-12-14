@@ -62,7 +62,7 @@ export class Constants {
     static AIM_LINE_SPACING_PX = 8;
     static AIM_LINE_COLOR = '#2b2233';
 
-    static BACKDROP_COLOR = '#e9eff5';
+    static BACKDROP_COLOR = '#e9eff5'; // until the room's theme is known
     static BLOCK_CELL_PX = 20; // side of a block grid cell, BlockSizeUnitPixels on the server
 
     // Shot timing, mirroring ArrowMaxPowerTimeSec, ArrowOverchargeBreakSec and
@@ -98,14 +98,25 @@ export class Constants {
     static CATCH_FLASH_MAX_RADIUS_PX = 32;
     static CATCH_FLASH_COLOR = '#f1c40f';
 
-    // Items, and what a bomb and a mine do
+    // Items, and what a bomb, a shield, a swap arrow and a mine do
     static ITEM_BOB_PX = 3; // up and down from its place
     static ITEM_BOB_HZ = 0.8;
     static BOMB_PLAIN_COLOR = '#2b2233';
     static BOMB_PLAIN_FUSE_COLOR = '#d64545';
+    static BOUNCY_PLAIN_COLOR = '#2fae66'; // of the item and of an arrow with its power
+    static BOUNCY_PLAIN_BAND_COLOR = '#f4f1e6';
     static UNKNOWN_ITEM_COLOR = '#f5f0e1'; // of a kind this client does not know
     static UNKNOWN_ITEM_RIM_COLOR = '#2b2233';
     static SPECIAL_ARROW_PLAIN_COLOR = '#ffd23e';
+    static SHIELD_PLAIN_COLOR = '#3b7fc4';
+    static SHIELD_PLAIN_RIM_COLOR = '#ffd23e';
+    static SHIELD_BUBBLE_OFFSET_PX = 14; // outside the player radius, and the shot indicator
+    static SHIELD_BUBBLE_LINE_WIDTH = 2;
+    static SHIELD_BUBBLE_COLOR = '#3b7fc4';
+    static SHIELD_BUBBLE_FILL_COLOR = 'rgba(143, 208, 242, 0.3)';
+    static SHIELD_POP_TIME_SEC = 0.3;
+    static SHIELD_POP_MIN_RADIUS_PX = 34; // the bubble around a player
+    static SHIELD_POP_MAX_RADIUS_PX = 60;
     static MINE_PLAIN_COLOR = '#4a5264';
     static MINE_PLAIN_STRIPE_COLOR = '#ffd23e';
     static MINE_LIGHT_RADIUS_PX = 4;
@@ -118,6 +129,11 @@ export class Constants {
     static EXPLOSION_LINE_WIDTH = 5;
     static EXPLOSION_COLOR = '#e8590c';
     static EXPLOSION_FILL_ALPHA = 0.3; // of the area inside the ring, relative to the ring
+    static SWAP_COLOR = '#22b8cf';
+    static SWAP_BACK_COLOR = '#9b5de5'; // of the arrow that points back
+    static SWAP_RING_TIME_SEC = 0.4;
+    static SWAP_RING_MIN_RADIUS_PX = 20;
+    static SWAP_RING_MAX_RADIUS_PX = 56;
 
     // Sending the current player's aim to the server
     static AIM_SEND_INTERVAL_MS = 50; // minimum time between sends

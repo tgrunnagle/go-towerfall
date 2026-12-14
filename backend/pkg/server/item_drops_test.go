@@ -92,7 +92,7 @@ func TestItemDrops_Timing_OneAtATime(t *testing.T) {
 	x, y := itemXY(t, item)
 	placePlayer(room, roomPlayer(t, room, "victim"), x, y)
 	update := tickUpdate(t, room, clock)
-	assertHolds(t, room, "victim", constants.ItemKindBomb)
+	assertHolds(t, room, "victim", item.Kind())
 	if state, sent := update.ObjectStates[item.GetID()]; !sent || state != nil {
 		t.Errorf("the update has state %v for the taken item (sent: %v), want it removed", state, sent)
 	}
@@ -114,7 +114,7 @@ func TestItemDrops_Item_AppearsAtFreeSpawnLocation(t *testing.T) {
 			t.Errorf("seed %d: the item is at (%v, %v), want the free spawn location", seed, x, y)
 		}
 		state := update.ObjectStates[item.GetID()]
-		if state["objectType"] != "item" || state["kind"] != "bomb" || state["rad"] != 12.0 {
+		if state["objectType"] != "item" || state["kind"] != item.Kind() || state["rad"] != 12.0 {
 			t.Errorf("seed %d: the update has state %v for the item", seed, state)
 		}
 	}
@@ -260,10 +260,11 @@ func TestItemDrops_Reset_StartsOver(t *testing.T) {
 			room, clock := newManualClockRoom(t, nil, WithItemDrops(constants.ItemKindBomb))
 			runTicks(room, clock, tt.before)
 			if tt.take {
-				x, y := itemXY(t, onlyItem(t, room))
+				item := onlyItem(t, room)
+				x, y := itemXY(t, item)
 				placePlayer(room, roomPlayer(t, room, "victim"), x, y)
 				runTicks(room, clock, testTickInterval)
-				assertHolds(t, room, "victim", constants.ItemKindBomb)
+				assertHolds(t, room, "victim", item.Kind())
 			}
 
 			room.Reset()
@@ -290,7 +291,7 @@ func TestItemDrops_NewRound_StartsOver(t *testing.T) {
 				x, y := itemXY(t, item)
 				placePlayer(room, roomPlayer(t, room, "killer"), x, y)
 				runTicks(room, clock, testTickInterval)
-				assertHolds(t, room, "killer", constants.ItemKindBomb)
+				assertHolds(t, room, "killer", item.Kind())
 			}
 
 			m.kill("killer", "victim")
@@ -341,6 +342,7 @@ func TestItemDrops_OnlyChosenKinds(t *testing.T) {
 	for name, tt := range map[string]struct{ chosen, want []string }{
 		"one":            {chosen: []string{"a"}, want: []string{"a"}},
 		"three":          {chosen: []string{"a", "b", "c"}, want: []string{"a", "b", "c"}},
+		"swap":           {chosen: []string{constants.ItemKindSwap}, want: []string{"swap"}},
 		"without a list": {want: all},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -401,7 +403,9 @@ func TestHandleCreateGame_ItemKinds(t *testing.T) {
 		want   []string
 	}{
 		"left out": {fields: map[string]any{"itemDrops": true}, want: listedKinds()},
-		"chosen":   {fields: map[string]any{"itemDrops": true, "itemKinds": []string{"bomb"}}, want: []string{"bomb"}},
+		"bomb":     {fields: map[string]any{"itemDrops": true, "itemKinds": []string{"bomb"}}, want: []string{"bomb"}},
+		"shield":   {fields: map[string]any{"itemDrops": true, "itemKinds": []string{"shield"}}, want: []string{"shield"}},
+		"swap":     {fields: map[string]any{"itemDrops": true, "itemKinds": []string{"swap"}}, want: []string{"swap"}},
 		"mine":     {fields: map[string]any{"itemDrops": true, "itemKinds": []string{"mine"}}, want: []string{"mine"}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -425,8 +429,8 @@ func TestHandleCreateGame_ItemKinds(t *testing.T) {
 	}
 }
 
-// The handler accepts only listed kinds. This checks the step from the request to the room on
-// its own, with kinds that are not listed.
+// Checks the step from the request to the room with kinds that are not listed, so that it
+// needs none that work.
 func TestItemDropOptions_ItemKinds_ReachRoom(t *testing.T) {
 	t.Parallel()
 	for name, tt := range map[string]struct {
@@ -499,9 +503,13 @@ func TestHandleGetItems(t *testing.T) {
 			t.Errorf("item %v has an unknown type", item)
 		}
 	}
-	for _, kind := range []string{constants.ItemKindBomb, constants.ItemKindMine} {
-		if !slices.Contains(listed, kind) {
-			t.Errorf("the list has %v, want %q in it", listed, kind)
+	// Each kind with its type, as clients know them
+	for kind, wantType := range map[string]string{"bomb": "arrow", "shield": "player", "swap": "arrow", "bouncy": "arrow", "mine": "arrow"} {
+		at := slices.Index(listed, kind)
+		if at < 0 {
+			t.Errorf("the list has no %s", kind)
+		} else if got := response.Items[at]["type"]; got != wantType {
+			t.Errorf("the %s has type %q, want %q", kind, got, wantType)
 		}
 	}
 	room, _ := newManualClockRoom(t, nil, WithItemDrops())

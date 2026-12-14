@@ -194,6 +194,7 @@ export class PlayerGameObject extends GameObjectWithPosition {
         }
 
         // Drawn before the name and arrow count so they stay readable over it
+        this.drawEffects(canvasCtx, predictedX, predictedY, playerRadius);
         this.renderCatchRing(canvasCtx, timestamp, predictedX, predictedY, playerRadius);
         this.renderShotIndicator(canvasCtx, timestamp, predictedX, predictedY, playerRadius);
 
@@ -306,6 +307,13 @@ export class PlayerGameObject extends GameObjectWithPosition {
             const { w, h } = FRAMES.arrowIcon;
             drawPlain(canvasCtx, itemLeft + w * ART_SCALE / 2, top + h * ART_SCALE / 2, PLAIN_ITEM_ICON_RADIUS_PX);
         }
+    }
+
+    // Draws the player items that act on the player, such as a shield
+    drawEffects(canvasCtx, x, y, playerRadius) {
+        Object.keys(this.serverState.fx ?? {}).forEach(kind => {
+            itemKind(kind).drawEffect?.(canvasCtx, x, y, playerRadius);
+        });
     }
 
     // Draws a dotted line from the bow at the exact aim, for the current player

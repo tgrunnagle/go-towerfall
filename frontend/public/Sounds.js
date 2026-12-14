@@ -25,10 +25,19 @@ export const SOUNDS = {
         { wave: 'sine', from: 190, to: 70, sec: 0.18, gain: 0.8 },
         { noise: 'lowpass', from: 1200, to: 300, sec: 0.08, gain: 0.5 },
     ],
+    // A short, rising boing
+    bounce: [
+        { wave: 'triangle', from: 260, to: 620, sec: 0.12, gain: 0.6 },
+    ],
     // Two quick, high blips
     pickup: [
         { wave: 'square', from: 660, to: 660, sec: 0.07, gain: 0.2 },
         { wave: 'square', from: 990, to: 990, sec: 0.14, gain: 0.2, at: 0.05 },
+    ],
+    // A bubble that bursts: a quick rising chirp and a hiss
+    shieldPop: [
+        { wave: 'sine', from: 400, to: 1500, sec: 0.12, gain: 0.7 },
+        { noise: 'bandpass', from: 2600, to: 900, sec: 0.22, gain: 0.6, at: 0.06 },
     ],
     // A long, deep crash
     kill: [

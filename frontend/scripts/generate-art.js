@@ -2,72 +2,12 @@
 // checked in; run `node scripts/generate-art.js` from frontend/ after changing this file.
 const fs = require('fs');
 const path = require('path');
-const zlib = require('zlib');
+
+const { BAYER, Picture, createRandom } = require('./pixel-art');
 
 const OUT_DIR = path.join(__dirname, '../src/assets');
 
-// The same picture on every run
-let seed = 7;
-const random = () => {
-    seed = (seed * 1103515245 + 12345) % 2147483648;
-    return seed / 2147483648;
-};
-const randomInt = (min, max) => min + Math.floor(random() * (max - min + 1));
-const pick = (list) => list[randomInt(0, list.length - 1)];
-
-const rgb = (hex) => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
-
-class Picture {
-    constructor(width, height) {
-        this.width = width;
-        this.height = height;
-        this.data = Buffer.alloc(width * height * 4);
-    }
-
-    set(x, y, color) {
-        if (x < 0 || y < 0 || x >= this.width || y >= this.height) return;
-        this.data.set([...rgb(color), 255], (y * this.width + x) * 4);
-    }
-
-    rect(x, y, w, h, color) {
-        for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) this.set(i, j, color);
-    }
-
-    // Rows of text, one character per pixel. Characters missing from colors stay clear
-    stamp(x, y, rows, colors) {
-        rows.forEach((row, j) => [...row].forEach((c, i) => {
-            if (colors[c]) this.set(x + i, y + j, colors[c]);
-        }));
-    }
-
-    save(name) {
-        const chunk = (type, body) => {
-            const typed = Buffer.concat([Buffer.from(type), body]);
-            const out = Buffer.alloc(typed.length + 8);
-            out.writeUInt32BE(body.length, 0);
-            typed.copy(out, 4);
-            out.writeUInt32BE(zlib.crc32(typed), typed.length + 4);
-            return out;
-        };
-        const header = Buffer.alloc(13);
-        header.writeUInt32BE(this.width, 0);
-        header.writeUInt32BE(this.height, 4);
-        header.set([8, 6, 0, 0, 0], 8); // 8 bits per channel, RGBA
-        const stride = this.width * 4;
-        const rows = [];
-        for (let y = 0; y < this.height; y++) {
-            rows.push(Buffer.from([0]), this.data.subarray(y * stride, (y + 1) * stride));
-        }
-        fs.writeFileSync(path.join(OUT_DIR, name), Buffer.concat([
-            Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-            chunk('IHDR', header),
-            chunk('IDAT', zlib.deflateSync(Buffer.concat(rows), { level: 9 })),
-            chunk('IEND', Buffer.alloc(0)),
-        ]));
-    }
-}
-
-const BAYER = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];
+const { random, randomInt, pick } = createRandom(7);
 
 // ---------------------------------------------------------------- landing page
 
@@ -278,7 +218,7 @@ function drawLandingScene() {
     for (let x = 2; x < p.width; x += randomInt(7, 15)) {
         if (Math.abs(x - 320) > 75) drawPine(p, x, randomInt(338, 356), randomInt(26, Math.abs(x - 320) > 205 ? 58 : 32), '#171229', '#33274d');
     }
-    p.save('castle.png');
+    p.save(path.join(OUT_DIR, 'castle.png'));
 }
 
 // ------------------------------------------------------------------- game page
@@ -312,7 +252,7 @@ function drawWall() {
             }
         }
     }
-    p.save('wall.png');
+    p.save(path.join(OUT_DIR, 'wall.png'));
 }
 
 function drawBanner() {
@@ -348,7 +288,7 @@ function drawBanner() {
         '##############',
         '--------------',
     ], { '#': '#ffd23e', '-': '#c98a2f' });
-    p.save('banner.png');
+    p.save(path.join(OUT_DIR, 'banner.png'));
 }
 
 function drawTorch() {
@@ -381,7 +321,7 @@ function drawTorch() {
     p.rect(11, 29, 10, 3, '#6f6a80');
     p.rect(11, 29, 10, 1, '#a39eb5');
     p.rect(14, 39, 4, 2, '#4d2e1c');
-    p.save('torch.png');
+    p.save(path.join(OUT_DIR, 'torch.png'));
 }
 
 // -------------------------------------------------------------------- controls
@@ -397,7 +337,7 @@ function drawFrame(name, { outline, light, base, dark, pressed = false }) {
     p.rect(1, 1, 1, 13, top);
     p.rect(1, pressed ? 14 : 13, 14, pressed ? 1 : 2, bottom);
     p.rect(14, 2, 1, 13, bottom);
-    p.save(name);
+    p.save(path.join(OUT_DIR, name));
 }
 
 // 24x24, of which the outer 8 pixels are the border: wood with iron corners around parchment
@@ -420,7 +360,7 @@ function drawPanel() {
         p.rect(x + 1, y + 5, 5, 1, '#5b566f');
         p.rect(x + 3, y + 3, 1, 1, '#2a1a1c');
     }));
-    p.save('panel.png');
+    p.save(path.join(OUT_DIR, 'panel.png'));
 }
 
 function drawFormMarks() {
@@ -433,7 +373,7 @@ function drawFormMarks() {
         '..###....',
         '...#.....',
     ], { '#': '#8c2f45' });
-    tick.save('tick.png');
+    tick.save(path.join(OUT_DIR, 'tick.png'));
 
     // Points right for a closed list of controls, down for a select
     const down = new Picture(7, 4);
@@ -442,8 +382,8 @@ function drawFormMarks() {
         down.rect(i, i, 7 - 2 * i, 1, '#5f3a24');
         right.rect(i, i, 1, 7 - 2 * i, '#ffd23e');
     }
-    down.save('arrow-down.png');
-    right.save('arrow-right.png');
+    down.save(path.join(OUT_DIR, 'arrow-down.png'));
+    right.save(path.join(OUT_DIR, 'arrow-right.png'));
 }
 
 fs.mkdirSync(OUT_DIR, { recursive: true });

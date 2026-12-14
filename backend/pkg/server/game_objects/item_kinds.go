@@ -36,6 +36,24 @@ var itemKinds = []ItemKind{
 		Description: "Your next arrow explodes where it lands or hits.",
 	},
 	{
+		Kind:        constants.ItemKindShield,
+		Type:        ItemTypePlayer,
+		Name:        "Shield",
+		Description: "It saves you from one death, then pops.",
+	},
+	{
+		Kind:        constants.ItemKindSwap,
+		Type:        ItemTypeArrow,
+		Name:        "Swap arrow",
+		Description: "Your next arrow trades your place with the player it hits. It kills nobody.",
+	},
+	{
+		Kind:        constants.ItemKindBouncy,
+		Type:        ItemTypeArrow,
+		Name:        "Bouncy arrow",
+		Description: "Your next arrow bounces off blocks three times, and can then hit you too.",
+	},
+	{
 		Kind:        constants.ItemKindMine,
 		Type:        ItemTypeArrow,
 		Name:        "Sticky mine",

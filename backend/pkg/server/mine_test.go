@@ -274,3 +274,24 @@ func TestMine_OccupiesSpawnLocation(t *testing.T) {
 		})
 	}
 }
+
+func TestMine_Shield_SavesFromBlast(t *testing.T) {
+	t.Parallel()
+	room, clock := newManualClockRoom(t, nil)
+	victim := roomPlayer(t, room, "victim")
+	giveShield(t, room, "victim")
+	landMine(t, room, clock)
+	quietTicks(t, room, clock, time.Second)
+	placePlayer(room, victim, besideMine(49), besideMineY)
+
+	update := tickUpdate(t, room, clock)
+
+	assertExplosion(t, update, openX, bombLandY)
+	assertOrdinaryLanded(t, update.ObjectStates["mine"])
+	if playerDead(t, victim) || len(deathsInUpdate(update)) != 0 {
+		t.Error("the shield did not save the player")
+	}
+	assertStats(t, room, "killer", PlayerStats{})
+	// The mine is used up, so the player without its shield is safe there
+	quietTicks(t, room, clock, 2*time.Second)
+}
