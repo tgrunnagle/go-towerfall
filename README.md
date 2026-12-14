@@ -13,7 +13,7 @@ A Go-based WebSocket server with a React frontend designed for multiplayer onlin
 - Real-time game state broadcasting
 - Position interpolation for smooth movement
 - React-based frontend with canvas rendering
-- Keyboard controls for player movement
+- Keyboard and mouse, or Xbox controller
 - Shoot arrows by holding left-click to power up and releasing
 - Right click catches an arrow, or cancels a shot while drawing
 
@@ -150,6 +150,13 @@ task release:verify VERSION=X.Y.Z
 - Right click catches an arrow, or cancels a shot while drawing
 - Take a bomb when one drops into the arena: your next arrow explodes where it lands or hits, so stay clear of it
 - Press M, or use the button below the game, to mute or unmute the sound
+- With an Xbox controller (press any button on it to connect it, on HTTPS or `localhost`):
+  - Left stick or D-pad left and right to move, down to fall fast
+  - A to jump
+  - X or LB to dash towards the held direction, or along your aim with none held
+  - Right stick to aim
+  - Hold RT or RB to draw, and release to shoot
+  - LT or B to catch an arrow, or cancel a shot while drawing
 - Create a new game room or join an existing one from the landing page
 - A game is played in rounds: a killed player stays out until the next round, and the last one standing wins the round. If nobody is left, or 60 seconds pass, it is a draw. The first to win the number of rounds chosen when the game was created wins the match, and a new match starts by itself
 - With "Free play" chosen there are no rounds, and a killed player comes back after 5 seconds

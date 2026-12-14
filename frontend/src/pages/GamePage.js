@@ -88,6 +88,13 @@ const GamePage = () => {
             <p>Don't forget to pick up grounded arrows if you run out</p>
             <p>Take a bomb, and your next arrow explodes where it lands or hits: stay clear of it</p>
             <p>Press <strong>M</strong> to mute or unmute the sound</p>
+            <div className="pad-instructions">
+              <p>To play with an Xbox controller, press any button on it to connect it</p>
+              <p><strong>Left stick</strong> or <strong>D-pad</strong> to move, and down to fall fast</p>
+              <p><strong>A</strong> to jump, <strong>X</strong> or <strong>LB</strong> to dash</p>
+              <p><strong>Right stick</strong> to aim, hold and release <strong>RT</strong> or <strong>RB</strong> to shoot arrows</p>
+              <p><strong>LT</strong> or <strong>B</strong> catches an arrow, or cancels a shot while drawing</p>
+            </div>
           </div>
         )}
         {queryIsSpectator && (
