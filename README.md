@@ -152,6 +152,7 @@ task release:verify VERSION=X.Y.Z
 - Take a shield when one drops: it saves you from one death, whatever the cause, and then pops
 - Take a swap arrow when one drops: your next arrow trades your place with the player it hits, and kills nobody
 - Take a bouncy arrow when one drops: your next arrow bounces off blocks three times before it lands, and from its first bounce on it can hit you too
+- Take a sticky mine when one drops into the arena: your next arrow becomes a mine where it lands. Its light blinks once it is armed, and then it explodes as soon as anyone comes near, you too
 - Take a split arrow when one drops: your next shot fires three arrows in a fan and costs one. The two outer ones vanish if nobody picks them up within 10 s of landing
 - Press M, or use the button below the game, to mute or unmute the sound
 - Create a new game room or join an existing one from the landing page

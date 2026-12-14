@@ -264,7 +264,9 @@ func TestSwapArrow_DiesInSameTick_NoSwap(t *testing.T) {
 		}},
 		// In reach of the blast, but out of the arrow's way
 		{name: "shooter, in a blast", shooter: stompPlayer{id: "killer", x: openX + 60, y: 520}, third: bystander, dies: "killer",
-			addArrow: func(t *testing.T, room *GameRoom) { dropBombArrowOf(t, room, "bomb", "third", openX) }},
+			addArrow: func(t *testing.T, room *GameRoom) {
+				dropArrowOf(t, room, "bomb", "third", constants.ItemKindBomb, openX)
+			}},
 		{name: "target, by a stomp", shooter: shooter, third: fallingOn(target), dies: "victim"},
 		{name: "shooter, by a stomp", shooter: shooter, third: fallingOn(shooter), dies: "killer"},
 	}

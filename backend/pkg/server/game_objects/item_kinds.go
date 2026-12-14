@@ -54,6 +54,12 @@ var itemKinds = []ItemKind{
 		Description: "Your next arrow bounces off blocks three times, and can then hit you too.",
 	},
 	{
+		Kind:        constants.ItemKindMine,
+		Type:        ItemTypeArrow,
+		Name:        "Sticky mine",
+		Description: "Your next arrow becomes a mine where it lands, and explodes when anyone comes near.",
+	},
+	{
 		Kind:        constants.ItemKindSplit,
 		Type:        ItemTypeArrow,
 		Name:        "Split arrow",
