@@ -466,12 +466,12 @@ class TestSteppedVecEnvSetupAndResponses:
         env.close()
 
 
-class TestServerWithoutKillCauses:
-    """A server from before #280 is refused, not read as all arrow kills."""
+class TestServerWithOldPlayerStats:
+    """A server from before #280 is refused, not read as no stomps and no actions."""
 
     def test_reset_raises(self) -> None:
         server = FakeTrainingServer()
-        server.malform_next_step = "no_kill_causes"
+        server.malform_next_step = "old_player_stats"
         env = make_env(server, num_envs=2)
         with pytest.raises(SteppedEnvError, match="room-0.*stompKills.*predates"):
             env.reset()
@@ -481,7 +481,7 @@ class TestServerWithoutKillCauses:
         server = FakeTrainingServer()
         env = make_env(server, num_envs=2)
         env.reset()
-        server.malform_next_step = "no_kill_causes"
+        server.malform_next_step = "old_player_stats"
         with pytest.raises(SteppedEnvError, match="room-0.*stompKills.*predates"):
             env.step(idle_actions(2))
         env.close()

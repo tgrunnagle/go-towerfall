@@ -90,8 +90,14 @@ DEFAULT_MAX_EPISODE_STEPS: int = 750
 SETUP_RETRY_BACKOFF_SEC: float = 0.1
 """First backoff between setup retries; it doubles on each attempt."""
 
-KILL_CAUSE_STATS: tuple[str, ...] = ("stompKills", "catches", "arrowsShot", "dashes")
-"""Player stats a server from before kill causes were recorded does not send."""
+REQUIRED_PLAYER_STATS: tuple[str, ...] = (
+    "stompKills",
+    "catches",
+    "arrowsShot",
+    "dashes",
+)
+"""Player stats every training step must report: the stomp kills behind an episode's
+cause, and the agent's action counts."""
 
 TRAINING_STEP_API_FLAG: str = "TRAINING_STEP_API_ENABLED"
 """Server environment variable that enables stepped rooms and the step API."""
@@ -866,17 +872,18 @@ class SteppedVecEnv(VecEnv):
         """A room's stats by player ID.
 
         Raises:
-            SteppedEnvError: If an entry lacks one of `KILL_CAUSE_STATS`.
-                Reading it as 0 would record every stomp as an arrow kill
+            SteppedEnvError: If an entry lacks one of `REQUIRED_PLAYER_STATS`.
+                Reading them as 0 would record stomps as arrow kills, and the
+                agent's actions as none
         """
         stats = result.get("playerStats") or {}
         for entry in stats.values():
-            missing = [name for name in KILL_CAUSE_STATS if name not in entry]
+            missing = [name for name in REQUIRED_PLAYER_STATS if name not in entry]
             if missing:
                 raise SteppedEnvError(
                     f"Room {result.get('roomId')} returned player stats without "
-                    f"{', '.join(missing)}: the game server predates the kill-cause "
-                    "stats; rebuild it from this checkout"
+                    f"{', '.join(missing)}: the game server predates them; "
+                    "rebuild it from this checkout"
                 )
         return stats
 

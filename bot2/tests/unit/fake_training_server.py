@@ -141,7 +141,7 @@ class FakeTrainingServer:
         setup_error: Answer the next createGame with this HTTP 500 error text
         agent_state: Extra agent state fields reported on every result
         malform_next_step: Break the next step response: "non_json",
-            "drop_room", "no_sim_time", "no_opponent" or "no_kill_causes" (the
+            "drop_room", "no_sim_time", "no_opponent" or "old_player_stats" (the
             stats of a server from before #280)
     """
 
@@ -417,7 +417,7 @@ class FakeTrainingServer:
         elif malform == "no_opponent":
             room = self.rooms[self.room_index(results[0]["roomId"])]
             results[0]["objectStates"].pop(room.opponent_id, None)
-        elif malform == "no_kill_causes":
+        elif malform == "old_player_stats":
             for stats in results[0]["playerStats"].values():
                 for name in ("stompKills", "catches", "arrowsShot", "dashes"):
                     del stats[name]

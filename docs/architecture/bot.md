@@ -134,12 +134,12 @@ One environment, built on the server's stepped rooms. The server must run with `
 
 | Reference | Description |
 |-----------|-------------|
-| [stepped_env.py:295](../../bot2/src/bot/gym/stepped_env.py#L295) | `SteppedVecEnv` - SB3 `VecEnv` over stepped rooms |
-| [stepped_env.py:419](../../bot2/src/bot/gym/stepped_env.py#L419) | `reset()` - Create rooms on first use, then one reset step |
-| [stepped_env.py:439](../../bot2/src/bot/gym/stepped_env.py#L439) | `step_wait()` - One step request, then one reset request for ended envs |
+| [stepped_env.py:301](../../bot2/src/bot/gym/stepped_env.py#L301) | `SteppedVecEnv` - SB3 `VecEnv` over stepped rooms |
+| [stepped_env.py:425](../../bot2/src/bot/gym/stepped_env.py#L425) | `reset()` - Create rooms on first use, then one reset step |
+| [stepped_env.py:445](../../bot2/src/bot/gym/stepped_env.py#L445) | `step_wait()` - One step request, then one reset request for ended envs |
 | [opponents.py](../../bot2/src/bot/gym/opponents.py) | `Opponent` Protocol, `StationaryOpponent`, `RuleBasedOpponent`, `VariedRuleBasedOpponent`, `make_opponent()`, `evaluation_stage()` |
-| [stepped_env.py:102](../../bot2/src/bot/gym/stepped_env.py#L102) | `SteppedEnvError` and its subclasses `TrainingStepAPIDisabledError`, `RoomStepError`, `SimTimeMismatchError` |
-| [stepped_env.py:219](../../bot2/src/bot/gym/stepped_env.py#L219) | `CoalescingTransport` - Sends each request in one write |
+| [stepped_env.py:108](../../bot2/src/bot/gym/stepped_env.py#L108) | `SteppedEnvError` and its subclasses `TrainingStepAPIDisabledError`, `RoomStepError`, `SimTimeMismatchError` |
+| [stepped_env.py:225](../../bot2/src/bot/gym/stepped_env.py#L225) | `CoalescingTransport` - Sends each request in one write |
 
 **Spaces:** `action_space = MultiDiscrete(CONTROL_DIMS)` = `MultiDiscrete([3, 2, 2, 2, 3, 16])`; `observation_space = Box([-1, 1], shape=(EgocentricObservationConfig().total_size,))`, 282 with the defaults.
 
@@ -149,7 +149,7 @@ One environment, built on the server's stepped rooms. The server must run with `
 
 **Auto-reset.** An env whose episode ended is reset within the same step, in SB3's convention: one more request resets only the ended rooms; the returned observation is the new episode's first; `infos[i]["terminal_observation"]` holds the ended episode's last; `infos[i]["TimeLimit.truncated"]` is true when the time limit cut it off rather than a termination rule; and `infos[i]["episode"]` holds its return (`r`, the sum of its rewards), length in steps (`l`), kills, deaths, outcome (`win`, `loss` or `draw`) and its `cause` (`arrow`, `stomp`, or `None` for a draw), whether it was a `trade` (see [Termination](#termination-gymterminationpy)), and the agent's `catches`, `shots` and `dashes`. The opponent is reset for the ended envs.
 
-**Errors stop the run.** A step is not idempotent (replaying one advances the room twice), so it is sent exactly once. A transport failure, a non-200 response, a room entry with an `errorCode`, or a `simTimeMs` that did not rise by exactly 20 ms × `ticks_per_step` raises a `SteppedEnvError` naming the room and the values; no observation is returned. So do player stats without the counts behind the causes (`stompKills`, `catches`, `arrowsShot`, `dashes`): the server predates them, and its stomps would be recorded as arrow kills. A server without the step API fails at reset with `TrainingStepAPIDisabledError`, whose message names `TRAINING_STEP_API_ENABLED`.
+**Errors stop the run.** A step is not idempotent (replaying one advances the room twice), so it is sent exactly once. A transport failure, a non-200 response, a room entry with an `errorCode`, or a `simTimeMs` that did not rise by exactly 20 ms × `ticks_per_step` raises a `SteppedEnvError` naming the room and the values; no observation is returned. So do player stats without `stompKills`, `catches`, `arrowsShot` or `dashes`: the server predates them, and reading them as 0 would record its stomps as arrow kills and the agent's actions as none. A server without the step API fails at reset with `TrainingStepAPIDisabledError`, whose message names `TRAINING_STEP_API_ENABLED`.
 
 **Throughput.** Against a local server, 8 envs with random actions run at well over the 1,000 env-steps per second floor (`tests/integration/test_stepped_env.py::TestThroughput`, slow). httpx writes a request's headers and body separately; behind Docker Desktop's port proxy the second write waited for a delayed ACK, about 40 ms per request, so `CoalescingTransport` buffers a request's writes and sends them together.
 
