@@ -83,6 +83,21 @@ export class Constants {
     static SHOT_INDICATOR_COOLDOWN_COLOR = '#95a5a6';
     static SHOT_INDICATOR_BROKEN_FLASH_SEC = 0.3; // part of the cooldown, before its arc
 
+    // Catch timing, mirroring PlayerCatchCooldownSec in
+    // backend/pkg/server/constants/constants.go. Only to show the cooldown.
+    static CATCH_COOLDOWN_SEC = 0.75; // from the right click
+
+    // Catch ring: an arc around each player, inside the shot indicator's
+    static CATCH_RING_OFFSET = 3; // pixels outside the player radius
+    static CATCH_RING_COLOR = '#1abc9c';
+    static CATCH_RING_COOLDOWN_COLOR = '#95a5a6';
+
+    // Flash where an arrow is caught
+    static CATCH_FLASH_TIME_SEC = 0.25;
+    static CATCH_FLASH_MIN_RADIUS_PX = 8;
+    static CATCH_FLASH_MAX_RADIUS_PX = 32;
+    static CATCH_FLASH_COLOR = '#f1c40f';
+
     // Sending the current player's aim to the server
     static AIM_SEND_INTERVAL_MS = 50; // minimum time between sends
     static AIM_SEND_TOLERANCE_RAD = 0.01; // difference from the server's aim that is not sent

@@ -511,6 +511,7 @@ class SteppedVecEnv(VecEnv):
                 agent,
                 room.canvas_size_x,
                 room.canvas_size_y,
+                room.sim_time_ms,
             )
             room.previous_controls = controls_in_effect(wanted, agent)
             room.chosen_controls = wanted

@@ -11,6 +11,7 @@ const (
 	EventPlayerClickInput   EventType = "player_click_input"
 	EventPlayerDirection    EventType = "player_direction"
 	EventPlayerDied         EventType = "player_died"
+	EventArrowCaught        EventType = "arrow_caught"
 	EventPlayerJoin         EventType = "player_join"
 	EventPlayerLeave        EventType = "player_leave"
 	EventGameStart          EventType = "game_start"

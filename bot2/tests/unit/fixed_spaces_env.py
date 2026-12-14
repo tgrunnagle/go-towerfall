@@ -13,12 +13,14 @@ GAME_OBSERVATION_SIZE: int = EgocentricObservationConfig().total_size
 GAME_ACTION_DIMS: list[int] = list(CONTROL_DIMS)
 
 OLD_SPACES: list[tuple[int, list[int]]] = [
+    (250, GAME_ACTION_DIMS),
     (248, GAME_ACTION_DIMS),
     (GAME_OBSERVATION_SIZE, [3, 2, 2, 2, 16]),
     (248, [3, 2, 2, 2, 16]),
 ]
-"""(observation size, action dims) of models built before the shoot control's
-cancel and the over-charge features, the last pair being the one that existed."""
+"""(observation size, action dims) of earlier models: before the catch features,
+and before the shoot control's cancel and the over-charge features, of which
+the last pair is the one that existed."""
 
 
 class FixedSpacesEnv(gym.Env[np.ndarray, np.ndarray]):
