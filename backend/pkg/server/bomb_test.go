@@ -321,6 +321,26 @@ func TestBombArrow_OwnBlast_NoKillCredit(t *testing.T) {
 	})
 }
 
+// A round counts its living players only after the blasts of the tick.
+func TestBombArrow_LastTwoInOneBlast_RoundIsDraw(t *testing.T) {
+	t.Parallel()
+	room, clock := newManualClockRoom(t, nil, WithRounds(3))
+	m := &matchTest{t: t, room: room, clock: clock}
+	m.tick(0)
+	m.assertPhase(types.MatchPhasePlaying, 1)
+	placePlayer(room, roomPlayer(t, room, "killer"), openX-50, 520)
+	placePlayer(room, roomPlayer(t, room, "victim"), openX+50, 520)
+	dropBombArrow(t, room)
+
+	update := tickUpdate(t, room, clock)
+
+	m.assertPhase(types.MatchPhaseRoundOver, 1)
+	m.assertWinner("")
+	m.assertWins(map[string]int{})
+	// The full update of the new phase carries the explosion too
+	assertExplosion(t, update, openX, bombLandY)
+}
+
 func TestBomb_OneShotOnly(t *testing.T) {
 	t.Parallel()
 	room, clock := newManualClockRoom(t, nil)

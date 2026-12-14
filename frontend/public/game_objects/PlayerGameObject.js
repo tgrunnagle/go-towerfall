@@ -13,6 +13,18 @@ const BOW_PIVOT_X = 3;
 const ARROW_ICONS_OFFSET_PX = 32;
 const MARKER_OFFSET_PX = 46;
 
+// The colour of the player with this ID. Players differ only in hue.
+export function playerColor(id, saturationPct = Constants.PLAYER_COLOR_SATURATION_PCT) {
+    // Simple hash function to choose a hue from the player ID
+    let hash = 0;
+    for (let i = 0; i < id.length; i++) {
+        hash = id.charCodeAt(i) + ((hash << 5) - hash) | 0;
+    }
+
+    const hue = Math.abs(hash) % 360;
+    return `hsl(${hue}, ${saturationPct}%, ${Constants.PLAYER_COLOR_LIGHTNESS_PCT}%)`;
+}
+
 export class PlayerGameObject extends GameObjectWithPosition {
     constructor(serverState, clientState) {
         super(serverState, clientState);
@@ -138,23 +150,14 @@ export class PlayerGameObject extends GameObjectWithPosition {
         return elapsedSec < Constants.SHOT_FULL_CHARGE_SEC + Constants.SHOT_OVERCHARGE_BREAK_SEC;
     }
 
-    // A committed player used its last air move and cannot steer until it lands
+    // A committed player used its last air move and cannot steer until it lands or kicks off a wall
     isCommitted() {
         return (this.serverState.jc ?? 0) >= Constants.PLAYER_MAX_AIR_MOVES;
     }
 
     // Utility functions
-    getPlayerColor(saturationPct = Constants.PLAYER_COLOR_SATURATION_PCT) {
-        const id = this.serverState['id'] ?? '';
-
-        // Simple hash function to choose a hue from the player ID
-        let hash = 0;
-        for (let i = 0; i < id.length; i++) {
-            hash = id.charCodeAt(i) + ((hash << 5) - hash) | 0;
-        }
-
-        const hue = Math.abs(hash) % 360;
-        return `hsl(${hue}, ${saturationPct}%, ${Constants.PLAYER_COLOR_LIGHTNESS_PCT}%)`;
+    getPlayerColor(saturationPct) {
+        return playerColor(this.serverState.id ?? '', saturationPct);
     }
 
     // The player's colour, with most of it gone while the player is committed
@@ -473,6 +476,8 @@ export class PlayerGameObject extends GameObjectWithPosition {
         let lastToggle = startTime;
 
         const blinkAnimation = (canvasCtx, timestamp) => {
+            // A new round can start before the time is up
+            if (!this.serverState.dead) return false;
             if ((timestamp - startTime) / 1000.0 >= Constants.PLAYER_DIED_ANIMATION_TIME_SEC) {
                 return false; // Animation complete
             }

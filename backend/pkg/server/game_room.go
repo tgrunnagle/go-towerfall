@@ -147,6 +147,10 @@ type GameRoom struct {
 	stepClock *simclock.ManualClock
 	// stepLock serialises the steps of a stepped room.
 	stepLock sync.Mutex
+
+	// match is the state of the rounds of a match room, and nil in free play. It is
+	// guarded by simLock, and only the pointer, set once during construction, is not
+	match *match
 }
 
 // lockedRand is a random source guarded by a mutex: *rand.Rand is not safe for
@@ -181,6 +185,8 @@ type roomConfig struct {
 	seed      int64
 	hasSeed   bool
 	itemDrops bool
+	// roundsToWin makes a match room, unless it is 0
+	roundsToWin int
 }
 
 // RoomOption customizes a GameRoom at construction.
@@ -215,6 +221,14 @@ func WithSeed(seed int64) RoomOption {
 func WithItemDrops() RoomOption {
 	return func(c *roomConfig) {
 		c.itemDrops = true
+	}
+}
+
+// WithRounds makes the room a match room, where the first player to win roundsToWin
+// rounds wins the match. With 0 the room is in free play.
+func WithRounds(roundsToWin int) RoomOption {
+	return func(c *roomConfig) {
+		c.roundsToWin = roundsToWin
 	}
 }
 
@@ -319,6 +333,10 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 		room.itemDrops.restart(config.clock.Now())
 	}
 
+	if config.roundsToWin > 0 {
+		room.match = newMatch(config.roundsToWin)
+	}
+
 	// Initialize map objects
 	for _, object := range baseMap.GetOrderedObjects() {
 		room.EventManager.SubscribeToAll(object)
@@ -354,6 +372,14 @@ func (r *GameRoom) AddPlayer(playerID string, player *ConnectedPlayer) bool {
 			return r.spawnLocation(r.livingPlayerPositions(player.ID))
 		}
 		gameObject := game_objects.NewPlayerGameObjectWithRespawnTime(player.ID, player.Name, player.Token, getRespawnLocation, r.Map.WrapPosition, respawnTime, r.clock)
+		if r.match != nil {
+			// In a match a dead player stays dead until the next round, and a player
+			// who joins during one waits for it too
+			gameObject.SetRespawnCondition(r.match.waiting)
+			if !r.match.waiting() {
+				gameObject.StartDead()
+			}
+		}
 
 		// Add player's GameObject to the object manager if it exists
 		r.addObject(gameObject)
@@ -382,6 +408,7 @@ func (r *GameRoom) RemovePlayer(playerID string) {
 	playerObject, exists := r.ObjectManager.GetObject(playerID)
 	if exists {
 		r.removeObject(playerObject)
+		r.playerLeftMatch(playerID)
 	}
 
 	r.LockObject.Lock()
@@ -754,41 +781,7 @@ func (r *GameRoom) reset(seed *int64) {
 		r.spawnRand.Seed(*seed)
 	}
 
-	// Clear all non-player objects (arrows, bullets, etc.) and drop their subscriptions
-	for _, id := range r.ObjectManager.ClearNonPlayerObjects() {
-		r.EventManager.UnsubscribeAll(id)
-	}
-	if r.itemDrops != nil {
-		r.itemDrops.restart(r.clock.Now())
-	}
-
-	// Reset all player states, in the order the players joined so that a seeded
-	// reset hands out the same spawn locations every time. Only the players this
-	// reset has placed occupy a location: where the others stood before it must
-	// not affect the draw.
-	var placed []game_maps.Coords
-	for _, playerID := range r.ObjectManager.GetPlayerIDs() {
-		player, exists := r.Players[playerID]
-		if !exists || player.IsSpectator {
-			continue
-		}
-
-		// Get the player's game object
-		obj, exists := r.ObjectManager.GetObject(playerID)
-		if !exists {
-			continue
-		}
-
-		playerObj, ok := obj.(*game_objects.PlayerGameObject)
-		if !ok {
-			continue
-		}
-
-		// Reset the player state
-		x, y := r.spawnLocation(placed)
-		playerObj.Reset(x, y)
-		placed = append(placed, game_maps.Coords{X: x, Y: y})
-	}
+	r.restartPlayers()
 
 	// Reset training kill count if in training mode
 	r.trainingKillCount = 0
@@ -799,9 +792,36 @@ func (r *GameRoom) reset(seed *int64) {
 	// Reset training start time for a new episode
 	r.trainingStartTime = r.clock.Now()
 
-	// Reset player stats
+	r.clearPlayerStats()
+}
+
+// clearPlayerStats sets every kill and death count to 0. The caller must hold LockObject.
+func (r *GameRoom) clearPlayerStats() {
 	for playerID := range r.PlayerStats {
 		r.PlayerStats[playerID] = &PlayerStats{Kills: 0, Deaths: 0}
+	}
+}
+
+// restartPlayers clears the arrows and everything else that is not a player, starts the
+// wait for the next item again, and puts each player, alive and in its initial state, at a
+// spawn location. The caller must hold simLock.
+func (r *GameRoom) restartPlayers() {
+	// Clear all non-player objects (arrows, bullets, etc.) and drop their subscriptions
+	for _, id := range r.ObjectManager.ClearNonPlayerObjects() {
+		r.EventManager.UnsubscribeAll(id)
+	}
+	if r.itemDrops != nil {
+		r.itemDrops.restart(r.clock.Now())
+	}
+
+	// Place the players in the order they joined, so that a seeded reset hands out the
+	// same spawn locations every time. Only the players placed here occupy a location:
+	// where the others stood before must not affect the draw.
+	var placed []game_maps.Coords
+	for _, player := range r.playerObjects() {
+		x, y := r.spawnLocation(placed)
+		player.Reset(x, y)
+		placed = append(placed, game_maps.Coords{X: x, Y: y})
 	}
 }
 

@@ -27,6 +27,7 @@ func (p *PlayerGameObject) startDash(m *playerMotion, now time.Time) {
 	}
 	m.jumpCount++
 	m.dashing = true
+	m.kicking = false
 	m.dashEnd = now.Add(dashDuration)
 	m.dx, m.dy = p.dashVelocity()
 	p.SetState(constants.StateDashCooldownUntil, float64(nowMs+dashCooldownMs))

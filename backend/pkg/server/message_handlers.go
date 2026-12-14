@@ -244,31 +244,37 @@ func (s *Server) processEvent(room *GameRoom, event *game_objects.GameEvent) {
 }
 
 // eventUpdate applies an event to a room and returns the update to send for it, or nil
-// when nothing changed. The room's simulation lock is held throughout, so the states
-// are the ones the event left behind.
+// when nothing changed. When a match has entered a new phase the update is a full one, also
+// if nothing else changed. The room's simulation lock is held throughout, so the states are
+// the ones the event left behind.
 func eventUpdate(room *GameRoom, event *game_objects.GameEvent) *types.GameUpdate {
 	room.simLock.Lock()
 	defer room.simLock.Unlock()
 
 	roomHandleResult := applyEventLocked(room, event)
-	if len(roomHandleResult.UpdatedObjects) == 0 && len(roomHandleResult.Events) == 0 {
+	var updates *types.GameUpdate
+	switch {
+	case room.matchPhaseUnsent():
+		updates = fullUpdateLocked(room)
+	case len(roomHandleResult.UpdatedObjects) == 0 && len(roomHandleResult.Events) == 0:
 		return nil
-	}
-
-	updates := &types.GameUpdate{
-		Seq:          room.nextUpdateSeq(),
-		FullUpdate:   false,
-		ObjectStates: make(map[string]map[string]interface{}),
-		Events:       make([]types.GameUpdateEvent, 0),
-		TrainingInfo: room.trainingInfo(),
-	}
-	for objectID, obj := range roomHandleResult.UpdatedObjects {
-		if obj == nil {
-			updates.ObjectStates[objectID] = nil
-		} else {
-			updates.ObjectStates[objectID] = obj.GetState()
+	default:
+		updates = &types.GameUpdate{
+			Seq:          room.nextUpdateSeq(),
+			FullUpdate:   false,
+			ObjectStates: make(map[string]map[string]interface{}),
+			TrainingInfo: room.trainingInfo(),
+			Match:        room.matchInfo(),
+		}
+		for objectID, obj := range roomHandleResult.UpdatedObjects {
+			if obj == nil {
+				updates.ObjectStates[objectID] = nil
+			} else {
+				updates.ObjectStates[objectID] = obj.GetState()
+			}
 		}
 	}
+	updates.Events = make([]types.GameUpdateEvent, 0, len(roomHandleResult.Events))
 	for _, event := range roomHandleResult.Events {
 		updates.Events = append(updates.Events, types.GameUpdateEvent{
 			Type: event.EventType,
@@ -284,16 +290,26 @@ func eventUpdate(room *GameRoom, event *game_objects.GameEvent) *types.GameUpdat
 	return updates
 }
 
-// fullUpdate returns an update with the state of every object in a room.
+// fullUpdate returns an update with the state of every object in a room. It counts as the
+// update that carries the phase of the room's match, so the caller must send it to the room.
 func fullUpdate(room *GameRoom) *types.GameUpdate {
 	room.simLock.Lock()
 	defer room.simLock.Unlock()
+	return fullUpdateLocked(room)
+}
 
+// fullUpdateLocked is fullUpdate for a caller that holds the room's simulation lock. That
+// caller, too, must send the update to the room.
+func fullUpdateLocked(room *GameRoom) *types.GameUpdate {
+	if room.match != nil {
+		room.match.unsent = false
+	}
 	return &types.GameUpdate{
 		Seq:          room.nextUpdateSeq(),
 		FullUpdate:   true,
 		ObjectStates: room.ObjectManager.GetAllStates(),
 		TrainingInfo: room.trainingInfo(),
+		Match:        room.matchInfo(),
 	}
 }
 
@@ -329,6 +345,9 @@ func applyEventLocked(room *GameRoom, event *game_objects.GameEvent) *HandleEven
 		if room.IsTrainingMode() {
 			room.IncrementKillCount()
 		}
+	}
+	if event.EventType == game_objects.EventGameTick {
+		room.advanceMatch()
 	}
 	return result
 }

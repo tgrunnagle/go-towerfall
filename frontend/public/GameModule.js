@@ -1,6 +1,7 @@
 import GameStateManager from './GameStateManager.js';
 import { Constants } from './Constants.js';
 import { shouldSendAim } from './Aim.js';
+import { isRoundStart } from './MatchScore.js';
 import { sprites } from './Sprites.js';
 
 const defaultOptions = () => {
@@ -385,7 +386,9 @@ class Game {
   }
 
   handleGameStateUpdate(payload) {
+    const previousMatch = this.gameStateManager.match;
     this.gameStateManager.handleGameStateUpdate(payload);
+    if (isRoundStart(previousMatch, this.gameStateManager.match)) this.resendMoveKeys();
   }
 
   handleSpectatorsUpdate(payload) {
@@ -506,6 +509,15 @@ class Game {
   // steering by the keys it believes are held
   releaseKeys() {
     [...this.keysPressed].forEach(key => this.releaseKey(key));
+  }
+
+  // The server forgets the held keys when it places the players for a round. Only the
+  // keys to walk are pressed again, in the order they were pressed: W, S and Space
+  // would act at once.
+  resendMoveKeys() {
+    [...this.keysPressed]
+      .filter(key => key === 'A' || key === 'D')
+      .forEach(key => this.sendMessage('Key', { key, isDown: true }));
   }
 
   // Converts a mouse position in the window ({clientX, clientY}, such as a mouse

@@ -6,19 +6,23 @@ Tests cover:
 - Multiple bots in the same or different rooms
 - Error handling for invalid room codes and configurations
 - Rule-based bots fighting in a live room: firing, and their input rate
+- Rule-based bots fighting on from round to round in a room with rounds
 - Graceful shutdown of BotManager with active bots
 
-AC numbers refer to issue #168.
+AC numbers refer to issue #168, except where a test names another.
 """
 
 import asyncio
+import json
 import time
 from collections import Counter
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
+import httpx
 import pytest
+import websockets
 
 from bot.bots import LIVE_RULE_BASED_CONFIG, RuleBasedBot
 from bot.bots.shooting_utils import wrapped_displacement
@@ -662,6 +666,99 @@ class TestRuleBasedBotFights:
             a.x, a.y, b.x, b.y, state.canvas_size_x, state.canvas_size_y
         )
         return a.dx * dx > 0 and b.dx * dx < 0
+
+
+@dataclass
+class FightLog:
+    """Who shot and who died in each round, from the messages to a spectator."""
+
+    shooters: dict[int, set[str]] = field(default_factory=dict)
+    killers: dict[int, set[str]] = field(default_factory=dict)
+
+    async def on_message(self, message: dict[str, Any]) -> None:
+        if message.get("type") != "GameState":
+            return
+        payload = message["payload"]
+        match = payload["match"]
+        if match["phase"] == "playing":
+            for state in payload["objectStates"].values():
+                # A dead player's dropped arrow is grounded from the start
+                if state and state["objectType"] == "arrow" and not state["ag"]:
+                    self.shooters.setdefault(match["round"], set()).add(state["own"])
+        for event in payload["events"] or []:
+            if event["type"] == "player_died" and match["phase"] == "round_over":
+                killer = event["data"]["killerID"]
+                self.killers.setdefault(match["round"], set()).add(killer)
+
+
+@pytest.mark.integration
+class TestRuleBasedBotRounds:
+    """Rule-based bots in a room with rounds (issue #263)."""
+
+    @requires_server
+    async def test_bots_fight_again_after_a_round(self, server_url: str) -> None:
+        """AC2.5: the server forgets the keys a bot holds when a round starts,
+        and the bots go on fighting."""
+        ws_url = server_url.replace("http://", "ws://") + "/ws"
+        async with httpx.AsyncClient(base_url=server_url) as http:
+            response = await http.post(
+                "/api/createGame",
+                json={
+                    "playerName": HOST_NAME,
+                    "roomName": unique_room_name("BotRounds"),
+                    "mapType": "default",
+                    "roundsToWin": 10,
+                },
+            )
+            room = response.raise_for_status().json()
+
+        manager = BotManager(registry=None, http_url=server_url, ws_url=ws_url)
+        log = FightLog()
+        try:
+            async with GameClient(http_url=server_url, ws_url=ws_url) as watcher:
+                watcher.register_message_handler(log.on_message)
+                await watcher.join_game(
+                    "Watcher", room["roomCode"], room["roomPassword"], is_spectator=True
+                )
+                bot_ids = set()
+                for name in ("One", "Two"):
+                    spawned = await manager.spawn_bot(
+                        SpawnBotRequest(
+                            room_code=room["roomCode"],
+                            room_password=room["roomPassword"],
+                            bot_config=BotConfig(
+                                bot_type="rule_based", player_name=name
+                            ),
+                        )
+                    )
+                    assert spawned.bot_id is not None
+                    await manager.await_pending_tasks()
+                    bot_ids.add(manager._bots[spawned.bot_id].client.player_id)
+                await self._leave(ws_url, room)
+
+                def fought_again() -> bool:
+                    """Two rounds ended in a kill, and both bots shot in a later one."""
+                    later = [ids for round_, ids in log.shooters.items() if round_ > 1]
+                    return len(log.killers) >= 2 and bot_ids <= set().union(*later)
+
+                deadline = time.monotonic() + 150.0
+                while not fought_again() and time.monotonic() < deadline:
+                    await asyncio.sleep(0.1)
+                assert fought_again(), log
+        finally:
+            await manager.shutdown()
+
+    @staticmethod
+    async def _leave(ws_url: str, room: dict[str, Any]) -> None:
+        """Take the player who created the room out of it, so the bots are alone."""
+        credentials = {key: room[key] for key in ("roomId", "playerId", "playerToken")}
+        async with websockets.connect(ws_url) as ws:
+            await ws.send(json.dumps({"type": "RejoinGame", "payload": credentials}))
+            await ws.send(json.dumps({"type": "ExitGame", "payload": {}}))
+            async with asyncio.timeout(10.0):
+                async for message in ws:
+                    if json.loads(message)["type"] == "ExitGameResponse":
+                        return
 
 
 @pytest.mark.integration

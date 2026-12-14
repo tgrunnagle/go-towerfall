@@ -68,32 +68,34 @@ class TestControls:
     """Controls and the policy's action space."""
 
     def test_control_dims_order(self) -> None:
-        """The action space is MultiDiscrete([3, 2, 2, 3, 16]) in field order."""
-        assert CONTROL_DIMS == (3, 2, 2, 3, 16)
+        """The action space is MultiDiscrete([3, 2, 2, 2, 3, 16]) in field order."""
+        assert CONTROL_DIMS == (3, 2, 2, 2, 3, 16)
 
     def test_round_trip_through_action(self) -> None:
         controls = Controls(
-            move=Move.RIGHT, jump=True, dive=False, shoot=Shoot.HOLD, aim=9
+            move=Move.RIGHT, jump=False, dive=False, dash=True, shoot=Shoot.HOLD, aim=9
         )
-        assert controls.to_action() == (2, 1, 0, 1, 9)
-        assert Controls.from_action([2, 1, 0, 1, 9]) == controls
+        assert controls.to_action() == (2, 0, 0, 1, 1, 9)
+        assert Controls.from_action([2, 0, 0, 1, 1, 9]) == controls
 
     def test_three_valued_shoot(self) -> None:
         """AC3.2: shoot is release, hold or cancel; every value round-trips."""
         for value, shoot in enumerate((Shoot.RELEASE, Shoot.HOLD, Shoot.CANCEL)):
-            controls = Controls.from_action([0, 0, 0, value, 5])
+            controls = Controls.from_action([0, 0, 0, 0, value, 5])
             assert controls.shoot is shoot
-            assert controls.to_action() == (0, 0, 0, value, 5)
+            assert controls.to_action() == (0, 0, 0, 0, value, 5)
         with pytest.raises(ValueError, match="out of range"):
-            Controls.from_action([0, 0, 0, 3, 0])
+            Controls.from_action([0, 0, 0, 0, 3, 0])
 
     def test_from_action_rejects_bad_values(self) -> None:
-        with pytest.raises(ValueError, match="Expected 5"):
-            Controls.from_action([0, 0, 0, 0])
+        with pytest.raises(ValueError, match="Expected 6"):
+            Controls.from_action([0, 0, 0, 0, 0])
         with pytest.raises(ValueError, match="out of range"):
-            Controls.from_action([3, 0, 0, 0, 0])
+            Controls.from_action([3, 0, 0, 0, 0, 0])
         with pytest.raises(ValueError, match="out of range"):
-            Controls.from_action([0, 0, 0, 0, 16])
+            Controls.from_action([0, 0, 0, 2, 0, 0])
+        with pytest.raises(ValueError, match="out of range"):
+            Controls.from_action([0, 0, 0, 0, 0, 16])
 
     def test_aim_buckets(self) -> None:
         """Bucket 0 points along +x and bucket 4 along +y, 22.5 degrees each."""
@@ -104,7 +106,7 @@ class TestControls:
         assert NUM_AIM_BUCKETS == 16
 
     def test_neutral_defaults(self) -> None:
-        assert Controls().to_action() == (0, 0, 0, 0, 0)
+        assert Controls().to_action() == (0, 0, 0, 0, 0, 0)
 
 
 class TestControlMapping:
@@ -166,7 +168,9 @@ class TestControlMapping:
         assert x == pytest.approx(800.0)
         assert y == pytest.approx(400.0)
 
-        wanted = Controls(move=Move.LEFT, jump=True, dive=True, shoot=Shoot.HOLD, aim=5)
+        wanted = Controls(
+            move=Move.LEFT, jump=True, dive=True, dash=True, shoot=Shoot.HOLD, aim=5
+        )
         dead = make_player(dead=True)
         assert mapped(Controls(), wanted, dead) == []
         assert mapped(wanted, Controls(), dead) == []
@@ -177,6 +181,30 @@ class TestControlMapping:
         assert mapped(Controls(), down, player) == [("w", True), ("s", True)]
         assert mapped(down, down, player) == []
         assert mapped(down, Controls(), player) == [("w", False), ("s", False)]
+
+    def test_dash_sends_edges_only(self) -> None:
+        """AC1.1 of #225: one key-down for a dash held three steps, one key-up after."""
+        held = Controls(dash=True)
+        previous = Controls()
+        sent = []
+        for wanted in (held, held, held, Controls(), Controls()):
+            sent.append(mapped(previous, wanted, make_player()))
+            previous = controls_in_effect(wanted, make_player())
+        assert sent == [[("space", True)], [], [], [("space", False)], []]
+
+    def test_dash_follows_keys_and_aim(self) -> None:
+        """AC1.2 of #225: the server dashes by the keys and the aim it has then."""
+        wanted = Controls(move=Move.RIGHT, aim=4, dash=True)
+        events = mapped(Controls(move=Move.LEFT), wanted, make_player())
+        assert events == [
+            ("a", False),
+            ("d", True),
+            ("direction", pytest.approx(math.pi / 2)),
+            ("space", True),
+        ]
+        wanted = Controls(jump=True, dive=True, aim=4, dash=True, shoot=Shoot.HOLD)
+        events = mapped(Controls(), wanted, make_player())
+        assert [e[0] for e in events] == ["w", "s", "direction", "space", "mouse_left"]
 
     def test_aim_change_sends_direction(self) -> None:
         player = make_player()
@@ -224,14 +252,18 @@ class TestControlMapping:
         assert clicks(events) == [("mouse_left", False, 900.0, 400.0)]
 
     def test_jump_held_through_death_is_pressed_on_respawn(self) -> None:
-        """Jump and dive count as released while dead, so respawn re-presses them."""
-        held = Controls(jump=True, dive=True, aim=0)
+        """Jump, dive and dash count as released while dead: respawn re-presses them."""
+        held = Controls(jump=True, dive=True, dash=True, aim=0)
         dead = make_player(dead=True)
         assert mapped(held, held, dead) == []
         previous = controls_in_effect(held, dead)
         assert previous == Controls(aim=0)
         alive = make_player()
-        assert mapped(previous, held, alive) == [("w", True), ("s", True)]
+        assert mapped(previous, held, alive) == [
+            ("w", True),
+            ("s", True),
+            ("space", True),
+        ]
         # While alive, the wanted controls are the ones in effect.
         assert controls_in_effect(held, alive) == held
 

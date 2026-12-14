@@ -6,6 +6,18 @@ import './LandingPage.css';
 // Map preselected when creating a game, if the server offers it
 const PRESELECTED_MAP_TYPE = 'tower_1';
 
+// Round wins that win a match, offered when creating a game. 0 is free play, with no rounds
+const ROUNDS_TO_WIN_OPTIONS = [
+  { value: 3, label: '3 rounds' },
+  { value: 5, label: '5 rounds' },
+  { value: 10, label: '10 rounds' },
+  { value: 0, label: 'Free play (no rounds)' },
+];
+const PRESELECTED_ROUNDS_TO_WIN = 5;
+
+// The server refuses a longer player name
+const MAX_PLAYER_NAME_LENGTH = 64;
+
 const LandingPage = () => {
   const navigate = useNavigate();
   
@@ -19,6 +31,7 @@ const LandingPage = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [maps, setMaps] = useState([]);
   const [selectedMap, setSelectedMap] = useState('');
+  const [roundsToWin, setRoundsToWin] = useState(PRESELECTED_ROUNDS_TO_WIN);
   const [itemDrops, setItemDrops] = useState(true);
 
   useEffect(() => {
@@ -54,6 +67,7 @@ const LandingPage = () => {
         playerName,
         roomName,
         mapType: selectedMap,
+        roundsToWin,
         itemDrops
       });
       
@@ -64,7 +78,7 @@ const LandingPage = () => {
       setError('Failed to connect to server');
       setIsLoading(false);
     }
-  }, [navigate, playerName, roomName, selectedMap, itemDrops]);
+  }, [navigate, playerName, roomName, selectedMap, roundsToWin, itemDrops]);
 
   const handleJoinGame = useCallback(async (e) => {
     e.preventDefault();
@@ -146,6 +160,7 @@ const LandingPage = () => {
                     value={playerName}
                     onChange={(e) => setPlayerName(e.target.value)}
                     placeholder="Enter your name"
+                    maxLength={MAX_PLAYER_NAME_LENGTH}
                     required
                     disabled={isLoading}
                   />
@@ -163,6 +178,22 @@ const LandingPage = () => {
                     {maps.map(map => (
                       <option key={map.type} value={map.type}>
                         {map.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="form-group">
+                  <label htmlFor="rounds-select">First to</label>
+                  <select
+                    id="rounds-select"
+                    value={roundsToWin}
+                    onChange={(e) => setRoundsToWin(Number(e.target.value))}
+                    disabled={isLoading}
+                  >
+                    {ROUNDS_TO_WIN_OPTIONS.map(({ value, label }) => (
+                      <option key={value} value={value}>
+                        {label}
                       </option>
                     ))}
                   </select>
@@ -239,6 +270,7 @@ const LandingPage = () => {
                     value={playerName}
                     onChange={(e) => setPlayerName(e.target.value)}
                     placeholder="Enter your name"
+                    maxLength={MAX_PLAYER_NAME_LENGTH}
                     required
                     disabled={isLoading}
                   />

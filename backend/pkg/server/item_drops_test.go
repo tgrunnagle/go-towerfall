@@ -10,6 +10,7 @@ import (
 	"go-ws-server/pkg/server/constants"
 	"go-ws-server/pkg/server/game_objects"
 	"go-ws-server/pkg/server/simclock"
+	"go-ws-server/pkg/server/types"
 )
 
 // roomItems returns the items that lie in the room.
@@ -267,6 +268,37 @@ func TestItemDrops_Reset_StartsOver(t *testing.T) {
 				t.Errorf("%d items in the room after the reset, want none", len(items))
 			}
 			assertHolds(t, room, "victim", "")
+			expectNextItem(t, room, clock, 10*time.Second)
+		})
+	}
+}
+
+func TestItemDrops_NewRound_StartsOver(t *testing.T) {
+	t.Parallel()
+	for name, take := range map[string]bool{"while an item lies there": false, "while a player holds it": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			room, clock := newManualClockRoom(t, nil, WithRounds(3), WithItemDrops())
+			m := &matchTest{t: t, room: room, clock: clock}
+			runTicks(room, clock, 11*time.Second)
+			m.assertPhase(types.MatchPhasePlaying, 1)
+			item := onlyItem(t, room)
+			if take {
+				x, y := itemXY(t, item)
+				placePlayer(room, roomPlayer(t, room, "killer"), x, y)
+				runTicks(room, clock, testTickInterval)
+				assertHolds(t, room, "killer", constants.ItemKindBomb)
+			}
+
+			m.kill("killer", "victim")
+			m.assertPhase(types.MatchPhaseRoundOver, 1)
+			runTicks(room, clock, 2*time.Second)
+
+			m.assertPhase(types.MatchPhasePlaying, 2)
+			if items := roomItems(room); len(items) != 0 {
+				t.Errorf("%d items in the room at the start of the round, want none", len(items))
+			}
+			assertHolds(t, room, "killer", "")
 			expectNextItem(t, room, clock, 10*time.Second)
 		})
 	}

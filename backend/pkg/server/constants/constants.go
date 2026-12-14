@@ -57,7 +57,7 @@ const (
 	StateArrowGrounded      = "ag"   // arrow grounded state (boolean)
 	StateShooting           = "sht"  // shooting state (boolean)
 	StateShootingStartTime  = "shts" // shooting start time (float64)
-	StateJumpCount          = "jc"   // air moves, jumps and dashes, made since the player last touched ground or stomped (int)
+	StateJumpCount          = "jc"   // air moves used, jumps and dashes; touching ground or a stomp resets it to 0 and a wall jump sets it to 1 (int)
 	StateArrowCount         = "ac"   // arrow count (int)
 	StateArrowOwner         = "own"  // arrow owner player ID (string)
 	StateDashing            = "dsh"  // dashing state (boolean), worked out when the state is read
@@ -78,10 +78,12 @@ const (
 	PlayerDashSpeedMetersPerSec    = 30.0
 	PlayerDashDurationSec          = 0.15
 	PlayerDashCooldownSec          = 0.5  // from the start of the dash
+	PlayerWallJumpReachPx          = 4.0  // the widest gap between a player's side and a wall it can kick off
+	PlayerWallJumpLockSec          = 0.2  // after a wall jump, A and D do not steer for this long
 	PlayerCatchWindowSec           = 0.15 // from the right click
 	PlayerCatchCooldownSec         = 0.75 // from the right click, after a window without a catch
 	PlayerStartingHealth           = 100
-	PlayerMaxJumps                 = 2    // air moves, a jump or a dash each, before the player must land, on the ground or on another player
+	PlayerMaxJumps                 = 2    // air moves, a jump or a dash each, before the player must land, on the ground or on another player, or kick off a wall
 	PlayerStompMinHeightPx         = 28.0 // how far above the victim a stomper is at first contact, within about 45 degrees of straight up
 	PlayerStompMinFallMetersPerSec = 5.0  // the slowest fall that stomps
 	PlayerStompBounceMetersPerSec  = 20.0 // up, after a stomp

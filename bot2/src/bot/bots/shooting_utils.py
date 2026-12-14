@@ -1,4 +1,4 @@
-"""Aiming for the rule-based bot: pure functions over the server's arrow flight.
+"""Aiming for the rule-based bot, and the server's movement steps `dodging` shares.
 
 The server moves an object once per 20 ms tick: first by the velocity it had,
 then it adds gravity and caps the velocity on each axis. Players fall under a
@@ -69,7 +69,8 @@ def wrapped_displacement(
     return shorter(to_x - from_x, canvas_size_x), shorter(to_y - from_y, canvas_size_y)
 
 
-def _cap(velocity: float, cap: float) -> float:
+def cap_velocity(velocity: float, cap: float) -> float:
+    """A velocity along one axis, limited to a speed."""
     return max(-cap, min(cap, velocity))
 
 
@@ -79,7 +80,7 @@ def _travel(velocity: float, ticks: int, gravity: float, cap: float) -> float:
         return 0.0
     # The first tick moves by the launch velocity, before any cap.
     gain = gravity * TICK_SEC
-    capped = _cap(velocity + gain, cap)
+    capped = cap_velocity(velocity + gain, cap)
     remaining = ticks - 1
     # The velocity grows for `ramp` ticks until gravity brings it to the cap,
     # and stays at the cap for the rest. Without gravity it never grows.
@@ -232,21 +233,23 @@ def arc_is_clear(
     for ticks in range(1, round(max_flight_sec / TICK_SEC) + 1):
         flown_x += vx * TICK_SEC
         flown_y += vy * TICK_SEC
-        x = _wrap(x + vx * TICK_SEC, state.canvas_size_x)
-        y = _wrap(y + vy * TICK_SEC, state.canvas_size_y)
-        vx = _cap(vx, ARROW_MAX_AXIS_SPEED)
-        vy = _cap(vy + ARROW_GRAVITY_PX_PER_SEC2 * TICK_SEC, ARROW_MAX_AXIS_SPEED)
+        x = wrap_position(x + vx * TICK_SEC, state.canvas_size_x)
+        y = wrap_position(y + vy * TICK_SEC, state.canvas_size_y)
+        vx = cap_velocity(vx, ARROW_MAX_AXIS_SPEED)
+        vy = cap_velocity(
+            vy + ARROW_GRAVITY_PX_PER_SEC2 * TICK_SEC, ARROW_MAX_AXIS_SPEED
+        )
         head_x, head_y = unit_vector(vx, vy)
         head_x *= GAME_CONSTANTS.ARROW_LENGTH_PX
         head_y *= GAME_CONSTANTS.ARROW_LENGTH_PX
 
         target_x, target_y = target.after(ticks)
-        miss = _distance_to_segment(
+        miss = distance_to_segment(
             target_x - flown_x, target_y - flown_y, head_x, head_y
         )
         if miss <= GAME_CONSTANTS.PLAYER_RADIUS:
             return True
-        if any(_segment_meets_box(x, y, head_x, head_y, box) for box in boxes):
+        if any(segment_meets_box(x, y, head_x, head_y, box) for box in boxes):
             return False
     return True
 
@@ -255,7 +258,8 @@ def _charged_speed(charge_sec: float) -> float:
     return calculate_arrow_speed(charge_sec / GAME_CONSTANTS.ARROW_MAX_POWER_TIME_SEC)
 
 
-def _wrap(position: float, canvas_size: float) -> float:
+def wrap_position(position: float, canvas_size: float) -> float:
+    """A position along one axis after the server's wrap at the room's edges."""
     margin = GAME_CONSTANTS.ROOM_WRAP_DISTANCE_PX
     if position < -margin:
         return canvas_size + margin
@@ -264,13 +268,16 @@ def _wrap(position: float, canvas_size: float) -> float:
     return position
 
 
-def _distance_to_segment(px: float, py: float, sx: float, sy: float) -> float:
+def distance_to_segment(px: float, py: float, sx: float, sy: float) -> float:
     """Distance from a point to the segment from the origin to (sx, sy)."""
-    along = max(0.0, min(1.0, (px * sx + py * sy) / (sx * sx + sy * sy)))
+    length_squared = sx * sx + sy * sy
+    if length_squared == 0:
+        return math.hypot(px, py)
+    along = max(0.0, min(1.0, (px * sx + py * sy) / length_squared))
     return math.hypot(px - along * sx, py - along * sy)
 
 
-def _segment_meets_box(
+def segment_meets_box(
     x: float,
     y: float,
     sx: float,

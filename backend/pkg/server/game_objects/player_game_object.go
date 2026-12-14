@@ -29,6 +29,8 @@ type PlayerGameObject struct {
 	// on the first game tick that sees it. respawnPending says whether it is set.
 	respawnDeadline time.Time
 	respawnPending  bool
+	// respawns says whether a death now leads to a respawn. With nil it always does
+	respawns func() bool
 	// held is the movement keys the player holds down
 	held heldKeys
 	// onGround says that the player's stored location is at rest on a solid, so it
@@ -37,6 +39,12 @@ type PlayerGameObject struct {
 	// dashing says that the player dashes until dashEnd, or did when its last event ended
 	dashing bool
 	dashEnd time.Time
+	// kicking says that the player cannot steer until kickEnd after a wall jump, or could
+	// not when its last event ended
+	kicking bool
+	kickEnd time.Time
+	// lastWall is the side of the wall the player last kicked off since it landed
+	lastWall wallSide
 	// catching says that the catch window is open until catchEnd, or was when the last tick ended
 	catching bool
 	catchEnd time.Time
@@ -208,13 +216,8 @@ func (p *PlayerGameObject) handlePlayerKeyInput(event *GameEvent, roomObjects []
 	// Update velocity based on key event
 	switch key {
 	case "W": // Jump
-		// Only allow jumping with an air move left. A jump cancels a dash
-		if isDown && !motion.committed() {
-			if motion.dashing {
-				motion.endDash()
-			}
-			motion.dy = -1.0 * constants.PlayerJumpSpeedMetersPerSec * constants.PxPerMeter
-			motion.jumpCount++
+		if isDown {
+			motion.jump(now)
 		}
 	case "S": // Fast-fall
 		// Never slows a faster fall, and costs no air move
@@ -635,6 +638,7 @@ func (p *PlayerGameObject) handleDeath() {
 	p.SetState(constants.StateDead, true)
 	p.held = heldKeys{}
 	p.dashing = false
+	p.kicking = false
 	p.clearCatch()
 	// A shot held through death is gone: no arrow, no arrow loss, no cooldown
 	p.SetState(constants.StateShooting, false)
@@ -642,6 +646,10 @@ func (p *PlayerGameObject) handleDeath() {
 	p.SetState(constants.StateDx, 0.0)
 	p.SetState(constants.StateDy, 0.0)
 	p.SetState(constants.StateLastLocUpdateTime, p.clock.Now())
+
+	if p.respawns != nil && !p.respawns() {
+		return
+	}
 
 	// Use configured respawn time (0 = instant respawn within this tick)
 	respawnTime := p.respawnTimeSec
@@ -668,11 +676,13 @@ func (p *PlayerGameObject) respawnIfDue() bool {
 }
 
 // clearMovement forgets how the player moved before it was placed somewhere new: the keys
-// it held, its dash, the ground under it and its last stomp check.
+// it held, its dash, its wall jumps, the ground under it and its last stomp check.
 func (p *PlayerGameObject) clearMovement() {
 	p.stompCheck = nil
 	p.held = heldKeys{}
 	p.dashing = false
+	p.kicking = false
+	p.lastWall = noWall
 	p.onGround = false
 }
 
@@ -692,6 +702,17 @@ func (p *PlayerGameObject) doRespawn() {
 		constants.StateDashCooldownUntil: float64(p.clock.Now().UnixMilli()),
 		constants.StateLastLocUpdateTime: p.clock.Now(),
 	})
+}
+
+// SetRespawnCondition makes the player respawn only from deaths at which respawns returns
+// true. From any other it stays dead until Reset. Call it before the player gets events.
+func (p *PlayerGameObject) SetRespawnCondition(respawns func() bool) {
+	p.respawns = respawns
+}
+
+// StartDead makes a new player dead, with no respawn: it waits for Reset.
+func (p *PlayerGameObject) StartDead() {
+	p.SetState(constants.StateDead, true)
 }
 
 // RespawnPending reports whether the player is dead and waiting for its respawn deadline.

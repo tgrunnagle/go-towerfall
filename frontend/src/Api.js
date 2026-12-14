@@ -13,11 +13,12 @@ export const getMaps = async () => {
   return response.data.maps;
 };
 
-export const createGame = async ({ playerName, roomName, mapType, itemDrops }) => {
+export const createGame = async ({ playerName, roomName, mapType, roundsToWin, itemDrops }) => {
   const response = await api.post('/api/createGame', {
     playerName,
     roomName,
     mapType,
+    roundsToWin,
     itemDrops
   });
   return response.data;
