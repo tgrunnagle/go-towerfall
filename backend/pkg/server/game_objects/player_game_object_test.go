@@ -440,6 +440,26 @@ func TestPlayerGameObject_RightClick_CancelsWithoutCost(t *testing.T) {
 	}
 }
 
+// The button that canceled a shot is often released only after the next one started.
+func TestPlayerGameObject_RightRelease_KeepsShot(t *testing.T) {
+	t.Parallel()
+
+	clock := simclock.NewManualClock()
+	player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 400, 400)
+	roomObjects := []GameObject{player}
+	pressShot(player, roomObjects)
+	player.Handle(rightClickEvent(player.GetID(), true), roomObjects)
+	pressShot(player, roomObjects)
+
+	result := player.Handle(rightClickEvent(player.GetID(), false), roomObjects)
+	if result.StateChanged || len(result.RaisedEvents) != 0 {
+		t.Errorf("right release returned changed=%v events=%v, want no change", result.StateChanged, result.RaisedEvents)
+	}
+	if !isShooting(t, player) {
+		t.Error("the right release ended the shot")
+	}
+}
+
 func TestPlayerGameObject_DeathWhileCharging_ClearsCharge(t *testing.T) {
 	t.Parallel()
 

@@ -350,8 +350,8 @@ func (p *PlayerGameObject) handlePlayerClickInput(event *GameEvent) (bool, []*Ga
 		return false, nil
 	}
 
-	// right click
-	if event.Data["button"].(int) == 2 {
+	// right click; its release does nothing
+	if event.Data["isDown"].(bool) && event.Data["button"].(int) == 2 {
 		// if right click, stop shooting
 		if shooting, exists := p.GetStateValue(constants.StateShooting); exists && shooting.(bool) {
 			p.SetState(constants.StateShooting, false)

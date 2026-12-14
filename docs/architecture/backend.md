@@ -198,7 +198,7 @@ All game entities implement this interface.
 - **Over-charge**: the time a shot is held past full charge.
 - **Break**: when over-charge reaches `ArrowOverchargeBreakSec` (1.0 s), so 1.8 s after the press, the first game tick at or after that time ends the charge: `sht` goes false, no arrow is created, and the arrow count is unchanged. The tick reports the state as changed, so clients see it in the next broadcast. A release that reaches the server before that tick fires an arrow at full charge.
 - **Shot cooldown**: a break starts a cooldown of `ArrowBreakCooldownSec` (1.0 s): `shcd` becomes the break tick's time plus 1,000 ms, and a left-click press is dropped while the sim clock reads earlier than `shcd`. A new player and `Reset()` set `shcd` to the clock's reading, so no cooldown is active.
-- **Cancel**: a right-click while shooting ends the charge with no arrow, no arrow loss and no cooldown. A right-click while not shooting changes nothing.
+- **Cancel**: a right-click while shooting ends the charge with no arrow, no arrow loss and no cooldown. Only the press counts: the right button's release does nothing. A right-click while not shooting changes nothing.
 - **Death** ends a charge the same way: a shot held through death is gone, with no break or cooldown on respawn.
 
 **State keys:** `x`, `y`, `dx`, `dy`, `dir`, `h` (health), `dead`, `sht` (shooting), `shts` (shooting start time, sim ms), `shcd` (shot cooldown end, sim ms, same unit as `shts`), `ac` (arrow count), `jc` (jump count: the air moves made since the player last touched ground), `dsh` (dashing, worked out at the time of the read), `dcd` (dash cooldown end, sim ms, same unit as `shcd`)
