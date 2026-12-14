@@ -1,4 +1,4 @@
-import { expect, expectPlayers, heldPlayers, startTwoPlayerGame, test } from './game.js';
+import { expect, expectPlayers, heldPlayers, openCreateForm, startTwoPlayerGame, test } from './game.js';
 
 // Flat ground with nothing on it, and a spawn point at each end
 const OPEN_MAP_TYPE = 'default';
@@ -55,6 +55,13 @@ async function shoot(page, shooter, target) {
   await page.waitForTimeout(FULL_CHARGE_MS + 200); // well before the shot breaks
   await page.mouse.up();
 }
+
+test('the lobby offers a match to 3, 5 or 10 rounds or free play, and preselects 5', async ({ page }) => {
+  await openCreateForm(page);
+  const firstTo = page.getByLabel('First to');
+  await expect(firstTo).toHaveValue('5');
+  await expect(firstTo.getByRole('option')).toHaveText(['3 rounds', '5 rounds', '10 rounds', 'Free play (no rounds)']);
+});
 
 test('two players play a round, and both see the score', async ({ newPlayerPage }) => {
   const { alice, bob } = await startTwoPlayerGame(newPlayerPage, { mapType: OPEN_MAP_TYPE, firstTo: '3 rounds' });

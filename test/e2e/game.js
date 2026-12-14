@@ -18,11 +18,15 @@ export const test = base.extend({
   },
 });
 
+export async function openCreateForm(page) {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Create New Game' }).click();
+}
+
 // Creates a game in the lobby and returns the room code and password it displays. firstTo
 // is the label of an option of that field, which is left alone without one
 export async function createGame(page, playerName, { mapType = DEFAULT_MAP_TYPE, firstTo } = {}) {
-  await page.goto('/');
-  await page.getByRole('button', { name: 'Create New Game' }).click();
+  await openCreateForm(page);
   await page.getByLabel('Room Name').fill('Browser test');
   await page.getByLabel('Your Name').fill(playerName);
   await page.getByLabel('Select Map').selectOption(mapType);

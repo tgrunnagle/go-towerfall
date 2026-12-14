@@ -1,6 +1,6 @@
 import { Constants } from './Constants.js';
 import { playerColor } from './game_objects/PlayerGameObject.js';
-import { shorten } from './KillFeed.js';
+import { shortenName } from './PlayerName.js';
 
 // Whether a round has started between two match states, each null without a match.
 // Messages can be missed, so a new round counts also if its start was not seen.
@@ -11,7 +11,7 @@ export function isRoundStart(previous, next) {
 
 // The line below the scores: what the game waits for, or how the round or match ended
 function statusText({ phase, winnerName }) {
-    const winner = shorten(winnerName);
+    const winner = shortenName(winnerName);
     switch (phase) {
         case 'waiting': return 'Waiting for a second player';
         case 'round_over': return winner ? `${winner} wins the round` : 'Draw';
@@ -24,7 +24,7 @@ function statusText({ phase, winnerName }) {
 // below them
 export function drawMatchScore(canvasCtx, match, centerX, top) {
     const lines = match.scores.map(({ playerId, name, wins }) =>
-        ({ text: `${shorten(name)}  ${wins}`, color: playerColor(playerId) }));
+        ({ text: `${shortenName(name)}  ${wins}`, color: playerColor(playerId) }));
     const status = statusText(match);
     if (status) lines.push({ text: status, color: Constants.MATCH_STATUS_COLOR });
 

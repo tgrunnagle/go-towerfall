@@ -1,10 +1,8 @@
 import { Constants } from './Constants.js';
+import { shortenName } from './PlayerName.js';
 
 const UNKNOWN_PLAYER = { name: '?', color: Constants.KILL_FEED_TEXT_COLOR };
 const ARROW = { name: ' \u2192 ', color: Constants.KILL_FEED_TEXT_COLOR };
-
-// Cut by character, not by UTF-16 unit, which could split an emoji
-export const shorten = (name) => Array.from(name).slice(0, Constants.OVERLAY_NAME_LENGTH).join('');
 
 // The last few kills, newest first. A line keeps the names and colours from the
 // time of the kill, so a player who leaves later stays named.
@@ -20,7 +18,7 @@ export class KillFeed {
     // Adds a line. killer and victim are {name, color}, or null if unknown.
     add(killer, victim) {
         const [from, to] = [killer, victim].map(player =>
-            player?.name ? { name: shorten(player.name), color: player.color } : UNKNOWN_PLAYER);
+            player?.name ? { name: shortenName(player.name), color: player.color } : UNKNOWN_PLAYER);
         this.lines.unshift({ startMs: performance.now(), parts: [from, ARROW, to] });
         this.lines.length = Math.min(this.lines.length, Constants.KILL_FEED_MAX_LINES);
     }

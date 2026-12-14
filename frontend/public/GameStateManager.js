@@ -113,10 +113,13 @@ export class GameStateManager {
     // Applies an update, except to the objects a newer one has been applied to
     handleGameStateUpdate(payload) {
         if (payload.objectStates) {
-            // Remove items not in the payload if this is a full update
+            // Remove items not in the payload if this is a full update. One that this payload
+            // reports as destroyed stays until that event below, which draws its animation
             if (payload.fullUpdate) {
+                const destroyedIds = new Set(payload.events
+                    ?.filter(({ type }) => type === 'object_destroyed').map(({ data }) => data.objectID));
                 Object.keys(this.gameObjects).forEach(function (objectId) {
-                    if (!(objectId in payload.objectStates) && !this.isOutdated(objectId, payload.seq)) {
+                    if (!(objectId in payload.objectStates) && !destroyedIds.has(objectId) && !this.isOutdated(objectId, payload.seq)) {
                         delete this.gameObjects[objectId];
                     }
                 }, this);
