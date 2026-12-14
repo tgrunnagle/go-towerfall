@@ -89,6 +89,45 @@ test('keys belong to the page once the canvas is gone', async (t) => {
     assert.deepEqual(sent(), []);
 });
 
+test('a new round presses the held move keys again', async (t) => {
+    const { game, press, release, sent } = await loadGameWithInput(t);
+    let seq = 0;
+    const receive = (phase, round, messageSeq = ++seq) => {
+        const payload = { seq: messageSeq, objectStates: {}, match: { phase, round, roundsToWin: 3, winnerId: '', winnerName: '', scores: [] } };
+        game.handleMessage({ data: JSON.stringify({ type: 'GameState', payload }) });
+        return sent();
+    };
+    const playing = (round) => receive('playing', round);
+
+    receive('waiting', 0);
+    press('d');
+    press('w');
+    press('s');
+    press(' ');
+    sent();
+    assert.deepEqual(playing(1), [keyMessage('D', true)], 'W, S and Space would act at once');
+    assert.deepEqual(playing(1), [], 'only as the round starts');
+    assert.deepEqual(receive('round_over', 1), []);
+
+    press('a');
+    sent();
+    assert.deepEqual(playing(2), [keyMessage('D', true), keyMessage('A', true)], 'the last pressed one last');
+    release('d');
+    press('d');
+    sent();
+    assert.deepEqual(playing(3), [keyMessage('A', true), keyMessage('D', true)], 'also if the end of the round was missed');
+    assert.deepEqual(receive('playing', 2, seq - 1), [], 'a late message starts no round');
+
+    release('a');
+    release('d');
+    sent();
+    receive('match_over', 3);
+    assert.deepEqual(playing(1), [], 'W, S and Space alone send nothing');
+
+    game.handleMessage({ data: JSON.stringify({ type: 'GameState', payload: { seq: ++seq, objectStates: {} } }) });
+    assert.deepEqual(sent(), []);
+});
+
 test('space sends the newest aim first', async (t) => {
     let nowMs = 1000;
     t.mock.method(performance, 'now', () => nowMs);

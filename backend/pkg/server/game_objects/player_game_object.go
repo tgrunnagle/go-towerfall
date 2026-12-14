@@ -29,6 +29,8 @@ type PlayerGameObject struct {
 	// on the first game tick that sees it. respawnPending says whether it is set.
 	respawnDeadline time.Time
 	respawnPending  bool
+	// respawns says whether a death now leads to a respawn. With nil it always does
+	respawns func() bool
 	// held is the movement keys the player holds down
 	held heldKeys
 	// onGround says that the player's stored location is at rest on a solid, so it
@@ -49,7 +51,7 @@ type PlayerGameObject struct {
 	// stompCheck is where the player was at the room's last stomp check (ResolveStomps).
 	// It is nil if the player was dead then, or has been moved to another place since.
 	stompCheck *stompCheckpoint
-	// actionCounts is what the player has done since the room's last reset
+	// actionCounts is what the player has done since the room last cleared its stats
 	actionCounts ActionCounts
 
 	getRespawnLocation func() (float64, float64)
@@ -633,6 +635,10 @@ func (p *PlayerGameObject) handleDeath() {
 	p.SetState(constants.StateDy, 0.0)
 	p.SetState(constants.StateLastLocUpdateTime, p.clock.Now())
 
+	if p.respawns != nil && !p.respawns() {
+		return
+	}
+
 	// Use configured respawn time (0 = instant respawn within this tick)
 	respawnTime := p.respawnTimeSec
 	if respawnTime <= 0 {
@@ -686,6 +692,17 @@ func (p *PlayerGameObject) doRespawn() {
 	})
 }
 
+// SetRespawnCondition makes the player respawn only from deaths at which respawns returns
+// true. From any other it stays dead until Reset. Call it before the player gets events.
+func (p *PlayerGameObject) SetRespawnCondition(respawns func() bool) {
+	p.respawns = respawns
+}
+
+// StartDead makes a new player dead, with no respawn: it waits for Reset.
+func (p *PlayerGameObject) StartDead() {
+	p.SetState(constants.StateDead, true)
+}
+
 // RespawnPending reports whether the player is dead and waiting for its respawn deadline.
 func (p *PlayerGameObject) RespawnPending() bool {
 	p.eventMutex.Lock()
@@ -704,7 +721,6 @@ func (p *PlayerGameObject) Reset(x, y float64) {
 	p.respawnDeadline = time.Time{}
 
 	p.clearMovement()
-	p.actionCounts = ActionCounts{}
 
 	// Reset position to the spawn location
 	p.SetState(constants.StateX, x)
