@@ -4,6 +4,27 @@
 
 import { Constants } from './Constants.js';
 
+// An animation of a ring that grows from (x, y) and fades, for a caught arrow
+export function createCatchFlash(x, y) {
+    const startMs = performance.now();
+    const { CATCH_FLASH_MIN_RADIUS_PX: minRadius, CATCH_FLASH_MAX_RADIUS_PX: maxRadius } = Constants;
+
+    return (canvasCtx, timestamp) => {
+        const progress = Math.max(0, timestamp - startMs) / 1000 / Constants.CATCH_FLASH_TIME_SEC;
+        if (progress >= 1) return false;
+
+        canvasCtx.save();
+        canvasCtx.globalAlpha = 1 - progress;
+        canvasCtx.strokeStyle = Constants.CATCH_FLASH_COLOR;
+        canvasCtx.lineWidth = 5;
+        canvasCtx.beginPath();
+        canvasCtx.arc(x, y, minRadius + progress * (maxRadius - minRadius), 0, Math.PI * 2);
+        canvasCtx.stroke();
+        canvasCtx.restore();
+        return true;
+    };
+}
+
 export class AnimationsManager {
     constructor() {
         this.animations = new Set();

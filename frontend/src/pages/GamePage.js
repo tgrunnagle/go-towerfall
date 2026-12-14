@@ -81,7 +81,9 @@ const GamePage = () => {
           <div className="instructions">
             <p><strong>A</strong> and <strong>D</strong> to move, <strong>W</strong> to jump, <strong>S</strong> to fall fast</p>
             <p><strong>Space</strong> to dash towards the held keys, or along your aim with none held</p>
-            <p>Click, hold, and release left mouse button to shoot arrows, right mouse button to cancel</p>
+            <p>Land on another player from above to kill it and bounce off</p>
+            <p>Click, hold, and release left mouse button to shoot arrows</p>
+            <p>Right click catches an arrow, or cancels a shot while drawing</p>
             <p>Don't forget to pick up grounded arrows if you run out</p>
             <p>Press <strong>M</strong> to mute or unmute the sound</p>
           </div>

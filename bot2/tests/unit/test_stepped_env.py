@@ -319,6 +319,23 @@ class TestSteppedVecEnv:
         assert own(np.asarray(env.reset())[0], "prev_shoot") == 0.0
         env.close()
 
+    def test_catch_waits_for_cooldown_on_sim_time(self) -> None:
+        """Cancel starts a catch once the room's sim time reaches the cooldown's end."""
+        server = FakeTrainingServer()
+        # The first step is sent at the start time, the second one step later.
+        server.agent_state = {"ccd": float(START_SIM_TIME_MS + 80)}
+        env = make_env(server, num_envs=1)
+        env.reset()
+        cancel = np.array([Controls(shoot=Shoot.CANCEL).to_action()], dtype=np.int64)
+        buttons = []
+        for _ in range(2):
+            env.step(cancel)
+            actions = server.step_requests()[-1]["rooms"][0].get("actions", {})
+            events = actions.get(env.agent_id(0), [])
+            buttons.append([e["button"] for e in events if e["type"] == "click"])
+        assert buttons == [[], [2]]
+        env.close()
+
     @pytest.mark.parametrize(
         ("kwargs", "match"),
         [
