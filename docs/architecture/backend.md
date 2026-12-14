@@ -8,6 +8,7 @@ The backend is a multiplayer game server that:
 - Manages game rooms with independent tick loops (default 50 Hz)
 - Processes player inputs via WebSocket and HTTP (for bots)
 - Runs physics simulation with gravity, collision detection, and screen wrapping
+- Runs matches of rounds, where the last one standing scores, in rooms created with them
 - Supports training mode with higher tick frequencies (up to 20x) for ML bot training
 - Tracks player statistics (kills/deaths) per session
 
@@ -29,6 +30,7 @@ backend/
     ├── server/
     │   ├── server.go                 # WebSocket server, update queues, connection mgmt
     │   ├── game_room.go              # Room lifecycle, tick loop, training mode
+    │   ├── match.go                  # Phases, rounds and score of a match room
     │   ├── http_handlers.go          # REST API endpoint implementations
     │   ├── http_types.go             # HTTP request/response DTOs
     │   ├── routes.go                 # HTTP route registration (RegisterRoutes)
@@ -76,11 +78,11 @@ Central coordinator managing WebSocket connections and game state broadcasting.
 
 | Item | Location |
 |------|----------|
-| `Server` struct | [server.go:55-77](../../backend/pkg/server/server.go#L55-L77) |
-| `NewServer()` | [server.go:98-125](../../backend/pkg/server/server.go#L98-L125) |
-| `HandleWebSocket()` | [server.go:128-145](../../backend/pkg/server/server.go#L128-L145) |
-| WebSocket message routing | [server.go:172-215](../../backend/pkg/server/server.go#L172-L215) |
-| `sendGameUpdate()` | [server.go:262-313](../../backend/pkg/server/server.go#L262-L313) |
+| `Server` struct | [server.go:57-79](../../backend/pkg/server/server.go#L57-L79) |
+| `NewServer()` | [server.go:100-127](../../backend/pkg/server/server.go#L100-L127) |
+| `HandleWebSocket()` | [server.go:130-147](../../backend/pkg/server/server.go#L130-L147) |
+| WebSocket message routing | [server.go:174-217](../../backend/pkg/server/server.go#L174-L217) |
+| `sendGameUpdate()` | [server.go:264-315](../../backend/pkg/server/server.go#L264-L315) |
 
 **Background goroutines** (started on `NewServer()`):
 - `runProcessGameUpdateQueue()` - Broadcasts game state to room connections
@@ -100,12 +102,12 @@ Each room runs an independent tick loop with its own game state, except a steppe
 
 | Item | Location |
 |------|----------|
-| `GameRoom` struct | [game_room.go:81-147](../../backend/pkg/server/game_room.go#L81-L147) |
-| `NewGameRoomWithTrainingConfig()` | [game_room.go:229-310](../../backend/pkg/server/game_room.go#L229-L310) |
-| `WithClock()` / `AsStepped()` / `WithSeed()` room options | [game_room.go:186-208](../../backend/pkg/server/game_room.go#L186-L208) |
-| `StartTickLoop()` | [game_room.go:526-555](../../backend/pkg/server/game_room.go#L526-L555) |
-| `Handle()` (event processing) | [game_room.go:397-428](../../backend/pkg/server/game_room.go#L397-L428) |
-| `Reset()` (training episode reset) | [game_room.go:703-767](../../backend/pkg/server/game_room.go#L703-L767) |
+| `GameRoom` struct | [game_room.go:81-151](../../backend/pkg/server/game_room.go#L81-L151) |
+| `NewGameRoomWithTrainingConfig()` | [game_room.go:243-328](../../backend/pkg/server/game_room.go#L243-L328) |
+| `WithClock()` / `AsStepped()` / `WithSeed()` / `WithRounds()` room options | [game_room.go:192-222](../../backend/pkg/server/game_room.go#L192-L222) |
+| `StartTickLoop()` | [game_room.go:553-582](../../backend/pkg/server/game_room.go#L553-L582) |
+| `Handle()` (event processing) | [game_room.go:424-455](../../backend/pkg/server/game_room.go#L424-L455) |
+| `Reset()` (training episode reset) | [game_room.go:730-787](../../backend/pkg/server/game_room.go#L730-L787) |
 | `TrainingOptions` struct | [game_room.go:59-70](../../backend/pkg/server/game_room.go#L59-L70) |
 
 **Tick configuration:**
@@ -113,11 +115,44 @@ Each room runs an independent tick loop with its own game state, except a steppe
 - Min: 1ms (1000 Hz) - the highest tick frequency, used by `TickMultiplier` 20x
 - Max: 1000ms (1 Hz)
 
-**Construction options:** `NewGameRoom`, `NewGameRoomWithTickConfig` and `NewGameRoomWithTrainingConfig` build wall-clock rooms. `WithClock(clock)` runs the room on a different sim clock (see [Extrapolation](#extrapolation)). `WithSeed(seed)` seeds the room's random source, which picks spawn locations; without it the room seeds itself from real entropy. `AsStepped()` makes a stepped room on a new manual clock. Within a tick, objects are visited in insertion order, so two rooms with the same seed, map and manual clock, fed the same inputs at the same ticks, play out the same game.
+**Construction options:** `NewGameRoom`, `NewGameRoomWithTickConfig` and `NewGameRoomWithTrainingConfig` build wall-clock rooms. `WithClock(clock)` runs the room on a different sim clock (see [Extrapolation](#extrapolation)). `WithSeed(seed)` seeds the room's random source, which picks spawn locations; without it the room seeds itself from real entropy. `AsStepped()` makes a stepped room on a new manual clock. `WithRounds(n)` makes a match room (see [Matches](#matches)). Within a tick, objects are visited in insertion order, so two rooms with the same seed, map and manual clock, fed the same inputs at the same ticks, play out the same game.
 
-**Spawn locations:** a join, a respawn and a reset each draw a spawn location with the room's random source, uniformly among the map's unoccupied locations, or among all of them when every one is occupied.
+**Spawn locations:** a join, a respawn, a reset and the start of a round each draw a spawn location with the room's random source, uniformly among the map's unoccupied locations, or among all of them when every one is occupied.
 - **Occupied location**: a spawn location within 100 px (`SpawnOccupiedDistancePx`) of a living player other than the one spawning. The distance is direct and ignores the room wrap; positions are those of the players' last handled events.
-- During a reset only the players that reset has already placed occupy a location, so after a seeded reset the spawn locations depend only on the seed, not on where players stood before it.
+- During a reset or the start of a round (`restartPlayers()`) only the players it has already placed occupy a location, so after a seeded reset the spawn locations depend only on the seed, not on where players stood before it.
+
+### Matches
+
+A room created with `roundsToWin` plays rounds. The last one standing scores, and the first to `roundsToWin` wins the match. The next match starts by itself. In this section a player is one that is not a spectator.
+
+- **Free play**: a room with no rounds. Dead players respawn after 5 s, and nothing below applies.
+- **Round**: a fight in which a dead player stays dead. It ends when at most one player lives.
+- **Match**: rounds until one player has won the set number of them.
+- **Match room**: a room created with rounds. A training room cannot be one.
+
+| Item | Location |
+|------|----------|
+| `match` struct, `advanceMatch()`, times | [match.go](../../backend/pkg/server/match.go) |
+| `restartPlayers()` (clears the arrows, places the players) | [game_room.go](../../backend/pkg/server/game_room.go) |
+| `MatchStateInfo` (the state clients get) | [api_types.go](../../backend/pkg/server/types/api_types.go) |
+
+`applyEvent` calls `advanceMatch()` after every game tick, when all deaths of that tick have happened. It works out the phase from the players and the sim clock:
+
+| Phase | Ends | Then |
+|---|---|---|
+| `waiting` | Two players are in the room | A new match, round 1 |
+| `playing` | At most one player lives, or 60 s have passed | `round_over`, or `match_over` if that win was the last one needed |
+| `round_over` | After 2 s | The next round |
+| `match_over` | After 6 s | A new match, round 1, or `waiting` with fewer than two players |
+
+- **Score**: the one living player wins the round. If nobody lives, or the 60 s ran out with several alive, the round is a draw and nobody scores. The limit keeps players who hide, or whose connection is lost, from holding everyone else dead. Kills after the round change no wins.
+- **Starting a round** places every player, alive, at a spawn location with 4 arrows and no key held, and leaves no arrows on the map. Starting a match also clears the wins, kills and deaths. Kills and deaths otherwise add up over the match.
+- **Entering `waiting`** clears the wins and places the player that is left the same way.
+- **Respawn**: a death sets no respawn deadline, except while `waiting`, where the player respawns after 5 s.
+- **Joining** in any phase but `waiting`, a player is dead until the next round.
+- **Leaving**: while players remain, the round goes on or ends by who lives. A leave that brings a match in `playing` or `round_over` down to one player makes that player, dead or alive, the winner of the match at once, in `RemovePlayer`. So nobody escapes a loss by leaving and joining again. It adds no round win.
+- **Reset**: `POST /api/rooms/{id}/reset` is refused, since any player may call it and it would undo a lost round.
+- The server writes one log line per finished match, and none per round.
 
 ### Event System
 
@@ -176,7 +211,7 @@ All game entities implement this interface.
 - Air moves: 2 (`PlayerMaxJumps`), each a jump or a dash
 - Starting arrows: 4 (max 4)
 - Respawn time: 5s (0 in training with instant respawn)
-- Respawn: death records a respawn deadline on the room's sim clock (death time + respawn time); the player respawns on the first game tick at or after it. There is no timer: a dead player stays dead until a tick sees the deadline. A respawn time of 0 respawns the player within the tick that killed them. `Reset()` clears a pending deadline. The respawn location avoids living players when the map has a free one (see [GameRoom](#gameroom), Spawn locations).
+- Respawn (for a match room see [Matches](#matches)): death records a respawn deadline on the room's sim clock (death time + respawn time); the player respawns on the first game tick at or after it. There is no timer: a dead player stays dead until a tick sees the deadline. A respawn time of 0 respawns the player within the tick that killed them. `Reset()` clears a pending deadline. The respawn location avoids living players when the map has a free one (see [GameRoom](#gameroom), Spawn locations).
 - Death: an arrow in flight shot by another player kills on contact. A player dies at most once per tick: the first arrow that touches it, in the order the arrows entered the room, gets the kill, and the player takes no further part in that tick, also when it respawned at once. Other arrows that touch it fly on.
 - Bounding shape: Circle (radius 20px)
 
@@ -261,7 +296,11 @@ Handlers: [http_handlers.go](../../backend/pkg/server/http_handlers.go)
 
 **Stepped rooms:** `POST /api/createGame` accepts `stepped` (bool) and `seed` (optional int64). `seed` seeds the room's random source (spawn locations); without it the room seeds itself from real entropy. `stepped: true` requires `trainingMode: true` and a server started with `TRAINING_STEP_API_ENABLED=true` (400 otherwise), and at most 256 stepped rooms may exist at once (429 beyond that). A stepped room accepts simulation input only through `/api/training/step`: `/api/rooms/{id}/players/{pid}/action` and `/api/rooms/{id}/reset` return 409 for it, and WebSocket `Key`, `Click` and `ClientState` messages for it are dropped. `/api/joinGame`, `/state` and `/stats` work as for any room.
 
-**Request/Response types:** [http_handlers.go:88-171](../../backend/pkg/server/http_handlers.go#L88-L171)
+**Rounds:** `POST /api/createGame` accepts `roundsToWin`: 0 or absent is free play, and 1 to 10 makes a match room (see [Matches](#matches)). Any other value gets 400, and so does one above 0 together with `trainingMode`. `/api/rooms/{id}/reset` returns 409 for a match room.
+
+**Player names** have at most 64 characters (`MaxPlayerNameLength`). `/api/createGame` and `/api/joinGame` return 400 for a longer one, as for an empty one.
+
+**Request/Response types:** [http_handlers.go:95-181](../../backend/pkg/server/http_handlers.go#L95-L181)
 
 ## WebSocket Protocol
 
@@ -279,16 +318,31 @@ Message handlers: [message_handlers.go](../../backend/pkg/server/message_handler
 **Server -> Client:**
 | Type | Purpose |
 |------|---------|
-| `GameState` | Object states + events + training info, numbered by `seq` |
+| `GameState` | Object states + events + training info or match, numbered by `seq` |
 | `Spectators` | Spectator list update |
 | `RejoinGameResponse` | Reconnection confirmation |
 | `ErrorMessage` | Error notification |
 
 **Order of updates:** each update is sent on goroutines of its own, so a slow client does not hold up the others, and two updates can arrive in the wrong order. Every `GameState` message carries `seq`, an integer that grows with each update of its room, from 1. It is taken in the same hold of the simulation lock as the states the message carries (`eventUpdate` and `fullUpdate`), so of two updates the one whose states were read later has the higher `seq`. A client may miss numbers, such as those of updates throttled for spectators. The game client drops what a message says about an object when it has applied a newer message about it (see [frontend.md](frontend.md#order-of-updates)). bot2 ignores `seq`.
 
+**Match state:** every `GameState` message of a match room carries `match`, and no other room's does:
+
+```json
+{
+  "phase": "round_over",
+  "round": 2,
+  "roundsToWin": 3,
+  "winnerId": "<playerId>",
+  "winnerName": "Ann",
+  "scores": [ { "playerId": "<playerId>", "name": "Ann", "wins": 1 } ]
+}
+```
+
+`round` counts from 1, and is 0 while `waiting`. `winnerId` and `winnerName` name the winner of the round or match that is over, also after it left; they are empty in a draw, while `waiting` and while `playing`. `scores` lists the players in the room in join order. A change of the phase always sends an update, also in a tick that changed no object, as when everybody is dead. It is a full one, and carries the events of its tick.
+
 An update is written to a connection only while that connection is in the room. So after a `RejoinGameResponse` a client gets no update of the room it was in before, whose `seq` would be unrelated.
 
-**Event processing flow:** [message_handlers.go:240-332](../../backend/pkg/server/message_handlers.go#L240-L332)
+**Event processing flow:** [message_handlers.go:240-349](../../backend/pkg/server/message_handlers.go#L240-L349)
 
 ## Bot Action API
 
@@ -424,8 +478,8 @@ Each tick:
 | Item | Location |
 |------|----------|
 | `TrainingOptions` struct | [game_room.go:59-70](../../backend/pkg/server/game_room.go#L59-L70) |
-| `IsTrainingComplete()` | [game_room.go:593-617](../../backend/pkg/server/game_room.go#L593-L617) |
-| Spectator throttling | [game_room.go:782-793](../../backend/pkg/server/game_room.go#L782-L793) |
+| `IsTrainingComplete()` | [game_room.go:620-644](../../backend/pkg/server/game_room.go#L620-L644) |
+| Spectator throttling | [game_room.go:802-813](../../backend/pkg/server/game_room.go#L802-L813) |
 
 **Options:**
 - `TickMultiplier` (1.0-20.0x) - Raises tick frequency (a 20ms tick becomes 20ms / multiplier). It does not change game speed: objects still move by velocity times sim-clock time elapsed, so in a wall-clock room a game runs at real-time speed whatever the multiplier; more ticks only sample it more often.
@@ -454,26 +508,26 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 | Item | Location |
 |------|----------|
 | `SpectatorThrottler` struct | [game_room.go:74-78](../../backend/pkg/server/game_room.go#L74-L78) |
-| `ShouldThrottleSpectatorUpdate()` | [game_room.go:782-793](../../backend/pkg/server/game_room.go#L782-L793) |
+| `ShouldThrottleSpectatorUpdate()` | [game_room.go:802-813](../../backend/pkg/server/game_room.go#L802-L813) |
 
 ## Concurrency Model
 
 | Scope | Lock | Location | Protects |
 |-------|------|----------|----------|
-| Server | `serverLock` | [server.go:70](../../backend/pkg/server/server.go#L70) | Connection maps, activity tracking |
-| Room | `simLock` | [game_room.go:93](../../backend/pkg/server/game_room.go#L93) | The room's simulation: one event, reset, join, leave or state read at a time |
+| Server | `serverLock` | [server.go:72](../../backend/pkg/server/server.go#L72) | Connection maps, activity tracking |
+| Room | `simLock` | [game_room.go:93](../../backend/pkg/server/game_room.go#L93) | The room's simulation: one event, reset, join, leave or state read at a time. Also the state of its match |
 | Room | `LockObject` | [game_room.go:97](../../backend/pkg/server/game_room.go#L97) | Player list, stats, kill count, episode and training start time |
 | Stepped room | `stepLock` | [game_room.go](../../backend/pkg/server/game_room.go) | One step at a time per stepped room |
-| Room spawn random | `lockedRand.mu` | [game_room.go:152](../../backend/pkg/server/game_room.go#L152) | Per-room random source (`*rand.Rand` is not concurrency-safe) |
-| Connection | `WriteMutex` | [server.go:51](../../backend/pkg/server/server.go#L51) | Concurrent WebSocket writes |
+| Room spawn random | `lockedRand.mu` | [game_room.go:156](../../backend/pkg/server/game_room.go#L156) | Per-room random source (`*rand.Rand` is not concurrency-safe) |
+| Connection | `WriteMutex` | [server.go:53](../../backend/pkg/server/server.go#L53) | Concurrent WebSocket writes |
 | GameObject | `Mutex` | [base_game_object.go:69](../../backend/pkg/server/game_objects/base_game_object.go#L69) | State read/write |
 | Player | `eventMutex` | [player_game_object.go](../../backend/pkg/server/game_objects/player_game_object.go) | One event at a time per player: held keys, dash, respawn deadline, and the state as a whole |
 | ObjectManager | `Mutex` | [object_manager.go:24](../../backend/pkg/server/object_manager.go#L24) | Object collection and its insertion order |
 | EventManager | `mutex` | [event_manager.go:27](../../backend/pkg/server/event_manager.go#L27) | Subscription lists |
 
 **Simulation lock:** a lock per room (`simLock`). Its holder is the only one that advances or changes the room's simulation. The ticks and inputs of a wall-clock room arrive on separate goroutines, and these hold the lock from start to end:
-- Handling an event with everything it raises and counts (`applyEvent` in [message_handlers.go](../../backend/pkg/server/message_handlers.go)), so two ticks never work on the same arrow.
-- A reset (`reset`), a join (`AddPlayer`) and a leave (`RemovePlayer`). An event is applied before a reset or after it, never across it, so no arrow from before a reset survives it.
+- Handling an event with everything it raises and counts (`applyEvent` in [message_handlers.go](../../backend/pkg/server/message_handlers.go)), so two ticks never work on the same arrow. In a match room the change of phase that follows a tick belongs to it, so a round ends once and no arrow outlives it.
+- A reset (`reset`), a join (`AddPlayer`) and a leave (`RemovePlayer`), with the win it may give in a match. An event is applied before a reset or after it, never across it, so no arrow from before a reset survives it.
 - Reading the states that go into an update and taking its `seq`: `eventUpdate` applies an event and reads the states it changed in one hold, `fullUpdate` reads all of them. `/state` and `/api/training/step` read theirs under it too.
 
 When ticks fall behind, the waiting ones run one after another. Each moves the room to the sim clock's time by then, so a late one does little.

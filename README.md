@@ -92,7 +92,7 @@ The frontend will be available at `http://localhost:4001`
 
 The browser tests (`test/e2e/`) play a two-player game in headless Chromium with
 [Playwright](https://playwright.dev/): one player creates a game, another joins it, and
-one moves. They need Node and run against the deployment that `task compose` made from
+they move and play a round. They need Node and run against the deployment that `task compose` made from
 this checkout:
 
 ```bash
@@ -146,4 +146,6 @@ task release:verify VERSION=X.Y.Z
 - Click, hold, and release left mouse button to shoot arrows, right mouse button to cancel
 - Press M, or use the button below the game, to mute or unmute the sound
 - Create a new game room or join an existing one from the landing page
+- A game is played in rounds: a killed player stays out until the next round, and the last one standing wins the round. If nobody is left, or 60 seconds pass, it is a draw. The first to win the number of rounds chosen when the game was created wins the match, and a new match starts by itself
+- With "Free play" chosen there are no rounds, and a killed player comes back after 5 seconds
 - View room information and other players in the game view
