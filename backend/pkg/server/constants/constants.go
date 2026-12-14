@@ -69,7 +69,7 @@ const (
 	PlayerDashDurationSec          = 0.15
 	PlayerDashCooldownSec          = 0.5 // from the start of the dash
 	PlayerStartingHealth           = 100
-	PlayerMaxJumps                 = 2    // air moves, a jump or a dash each, before the player must touch ground
+	PlayerMaxJumps                 = 2    // air moves, a jump or a dash each, before the player must land, on the ground or on another player
 	PlayerStompMinHeightPx         = 28.0 // how far above the victim a stomper is at first contact, within about 45 degrees of straight up
 	PlayerStompMinFallMetersPerSec = 5.0  // the slowest fall that stomps
 	PlayerStompBounceMetersPerSec  = 20.0 // up, after a stomp

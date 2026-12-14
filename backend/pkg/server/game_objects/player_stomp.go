@@ -11,6 +11,12 @@ import (
 // stompContactPx is how far apart the centers of two players that touch are.
 const stompContactPx = 2 * constants.PlayerRadius
 
+// stompSpeedSlopPxPerSec is how much faster than another player one must come down to
+// count as coming down on it. On a wall clock each player handles a tick at a slightly
+// different time, so two that fall together differ a little in the way they cover and in
+// the speed they have.
+const stompSpeedSlopPxPerSec = 1.0
+
 // stompCheckpoint is where and when a stomp check saw a player.
 type stompCheckpoint struct {
 	x, y float64
@@ -86,10 +92,11 @@ func ResolveStomps(roomID string, roomObjects []GameObject) ([]*PlayerGameObject
 // first moment they touch, it is far enough above, and it is coming down on the other one
 // fast enough.
 func (s *stompPath) stomps(other *stompPath) bool {
-	// A player that another one rises into has not landed on it
-	fallen := s.to.y - s.from.y
+	// A player that another one rises into has not landed on it, and neither has one that
+	// falls together with it
 	const minSpeed = constants.PlayerStompMinFallMetersPerSec * constants.PxPerMeter
-	if fallen <= 0 || fallen < minSpeed*s.to.at.Sub(s.from.at).Seconds() {
+	speed := s.fallSpeed()
+	if speed < minSpeed || speed <= other.fallSpeed()+stompSpeedSlopPxPerSec {
 		return false
 	}
 
@@ -97,12 +104,21 @@ func (s *stompPath) stomps(other *stompPath) bool {
 	startX, startY := s.from.x-other.from.x, s.from.y-other.from.y
 	endX, endY := s.to.x-other.to.x, s.to.y-other.to.y
 	moveX, moveY := endX-startX, endY-startY
-	if moveY <= contactSlopPx {
-		// Not coming closer from above, apart from the rounding of two equal falls
+	if moveY <= 0 {
 		return false
 	}
 	at, touches := firstContact(startX, startY, moveX, moveY)
 	return touches && startY+at*moveY <= -constants.PlayerStompMinHeightPx
+}
+
+// fallSpeed returns how fast the player moved down over the path, in px/s: below 0 if it
+// rose, and 0 if no time passed.
+func (s *stompPath) fallSpeed() float64 {
+	elapsed := s.to.at.Sub(s.from.at).Seconds()
+	if elapsed <= 0 {
+		return 0
+	}
+	return (s.to.y - s.from.y) / elapsed
 }
 
 // firstContact returns the part of a relative move, from 0 to 1, after which two players
@@ -185,13 +201,14 @@ func (p *PlayerGameObject) bounce() {
 	p.eventMutex.Lock()
 	defer p.eventMutex.Unlock()
 
-	lastUpdate, _ := p.GetStateValue(constants.StateLastLocUpdateTime)
-	now := lastUpdate.(time.Time)
-	motion := p.moveTo(now, nil)
+	value, _ := p.GetStateValue(constants.StateLastLocUpdateTime)
+	lastUpdate := value.(time.Time)
+	// A move of no time: it only reads the stored motion, so it needs no solids
+	motion := p.moveTo(lastUpdate, nil)
 	motion.land()
 	if motion.dashing {
 		motion.endDash()
 	}
 	motion.dy = -constants.PlayerStompBounceMetersPerSec * constants.PxPerMeter
-	p.storeMotion(motion, now)
+	p.storeMotion(motion, lastUpdate)
 }

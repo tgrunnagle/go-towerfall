@@ -4,9 +4,11 @@ import (
 	"fmt"
 	"math"
 	"testing"
+	"time"
 
 	"go-ws-server/pkg/server/constants"
 	"go-ws-server/pkg/server/game_objects"
+	"go-ws-server/pkg/server/simclock"
 )
 
 const (
@@ -17,6 +19,8 @@ const (
 	fastestFallTick = 12.0
 	jumpPxPerSec    = constants.PlayerJumpSpeedMetersPerSec * constants.PxPerMeter
 	walkPxPerSec    = constants.PlayerSpeedXMetersPerSec * constants.PxPerMeter
+	// How far apart the centres of two players that touch are
+	contactPx = 2 * constants.PlayerRadius
 	// The velocity of a stomper after its stomp
 	bounceDy = -400.0
 )
@@ -172,6 +176,8 @@ func TestPlayerStomp_OtherContacts_NobodyDies(t *testing.T) {
 			a: stompPlayer{x: 400, y: groundY - 39, dy: fastestFall}, b: stompPlayer{x: 400, y: groundY}},
 		{name: "fall past at the side",
 			a: stompPlayer{x: 441, y: 200, dy: fastestFall}, b: stompPlayer{x: 400, y: 241}},
+		{name: "fall while moving apart",
+			a: stompPlayer{x: 370, y: 200, dx: -walkPxPerSec, dy: 101}, b: stompPlayer{x: 400, y: 230}},
 		// The straight line from one edge to the other passes over b
 		{name: "cross the room's edge",
 			a: stompPlayer{x: 835, y: 180, dx: walkPxPerSec, dy: fastestFall}, b: stompPlayer{x: 400, y: 218}},
@@ -181,8 +187,8 @@ func TestPlayerStomp_OtherContacts_NobodyDies(t *testing.T) {
 			t.Run(fmt.Sprintf("%s, a joins first %v", tt.name, aFirst), func(t *testing.T) {
 				t.Parallel()
 				room, tick := newStompRoom(t, nil)
-				tt.a.id, tt.b.id = "a", "b"
 				players := []stompPlayer{tt.a, tt.b}
+				players[0].id, players[1].id = "a", "b"
 				if !aFirst {
 					players[0], players[1] = players[1], players[0]
 				}
@@ -197,48 +203,50 @@ func TestPlayerStomp_OtherContacts_NobodyDies(t *testing.T) {
 	}
 }
 
+// playFall resets the room, puts a stomper that falls at the fastest speed gap px before
+// its contact with victim, offset px to the side, and returns their stats after 4 ticks.
+func playFall(t *testing.T, room *GameRoom, tick func() *HandleEventResult, victim stompPlayer, offset, gap float64, stomperFirst bool) (stomperStats, victimStats PlayerStats) {
+	t.Helper()
+	room.Reset()
+	contactHeight := math.Sqrt(contactPx*contactPx - offset*offset)
+	stomper := stompPlayer{id: "stomper", x: victim.x + offset, y: victim.y - contactHeight - gap, dy: fastestFall}
+	if stomperFirst {
+		startStomp(t, room, stomper, victim)
+	} else {
+		startStomp(t, room, victim, stomper)
+	}
+	for range 4 {
+		tick()
+	}
+	stats := room.GetAllPlayerStats()
+	return *stats["stomper"], *stats["victim"]
+}
+
 func TestPlayerStomp_OffCentreAndOrder_SameResult(t *testing.T) {
 	t.Parallel()
 	victims := []struct {
-		name  string
-		y, dy float64
+		name   string
+		player stompPlayer
 	}{
-		{name: "standing", y: groundY},
-		{name: "rising", y: 300, dy: -jumpPxPerSec},
+		{name: "standing", player: stompPlayer{id: "victim", x: openX, y: groundY}},
+		{name: "rising", player: stompPlayer{id: "victim", x: openX, y: 300, dy: -jumpPxPerSec}},
 	}
-	for _, offset := range []float64{0, 14, 20, 27, 30} {
+	for _, offset := range []float64{0, 14, 20, 27, 30, -14, -20, -27, -30} {
+		wantKills := 1
+		if math.Abs(offset) == 30 {
+			wantKills = 0
+		}
 		for _, victim := range victims {
 			for _, stomperFirst := range []bool{true, false} {
 				t.Run(fmt.Sprintf("%v px, %s, stomper joins first %v", offset, victim.name, stomperFirst), func(t *testing.T) {
 					t.Parallel()
 					room, tick := newStompRoom(t, nil)
-					// How far above the victim the stomper is when they touch
-					contact := math.Sqrt(1600 - offset*offset)
-					// How far they close in on each other in a tick
-					travel := fastestFallTick - victim.dy*testTickInterval.Seconds()
-					for _, side := range []float64{-1, 1} {
-						for gap := 0.1; gap <= travel+0.1; gap += 0.5 {
-							room.Reset()
-							players := []stompPlayer{
-								{id: "stomper", x: openX + side*offset, y: victim.y - contact - gap, dy: fastestFall},
-								{id: "victim", x: openX, y: victim.y, dy: victim.dy},
-							}
-							if !stomperFirst {
-								players[0], players[1] = players[1], players[0]
-							}
-							startStomp(t, room, players...)
-							for range 4 {
-								tick()
-							}
-							want := 1
-							if offset == 30 {
-								want = 0
-							}
-							stomper, _ := room.GetPlayerStats("stomper")
-							victim, _ := room.GetPlayerStats("victim")
-							if stomper.Kills != want || stomper.Deaths != 0 || victim.Deaths != want || victim.Kills != 0 {
-								t.Errorf("side %v, %v px before contact: stomper %+v, victim %+v, want %d kills", side, gap, *stomper, *victim, want)
-							}
+					// How far the two close in on each other in a tick
+					travel := fastestFallTick - victim.player.dy*testTickInterval.Seconds()
+					for gap := 0.1; gap <= travel+0.1; gap += 0.5 {
+						stomperStats, victimStats := playFall(t, room, tick, victim.player, offset, gap, stomperFirst)
+						if stomperStats != (PlayerStats{Kills: wantKills}) || victimStats != (PlayerStats{Deaths: wantKills}) {
+							t.Errorf("%v px before contact: stomper %+v, victim %+v, want %d kills", gap, stomperStats, victimStats, wantKills)
 						}
 					}
 				})
@@ -247,67 +255,165 @@ func TestPlayerStomp_OffCentreAndOrder_SameResult(t *testing.T) {
 	}
 }
 
+// unevenClock moves on by a few microseconds on each read, not always the same, as a wall
+// clock does while the players of a room handle a tick one after another.
+type unevenClock struct {
+	*simclock.ManualClock
+	reads int
+}
+
+func (c *unevenClock) Now() time.Time {
+	c.reads++
+	c.Advance(time.Duration(c.reads*c.reads%7) * time.Microsecond)
+	return c.ManualClock.Now()
+}
+
+func TestPlayerStomp_FallTogetherOnUnevenClock_NobodyDies(t *testing.T) {
+	t.Parallel()
+	for _, dy := range []float64{300, fastestFall} {
+		for _, upperFirst := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%v px/s, upper joins first %v", dy, upperFirst), func(t *testing.T) {
+				t.Parallel()
+				for reads := range 14 {
+					clock := &unevenClock{ManualClock: simclock.NewManualClock(), reads: reads}
+					room, _ := newManualClockRoom(t, nil, WithClock(clock))
+					room.RemovePlayer("killer")
+					room.RemovePlayer("victim")
+					// They close in on each other sideways, and touch with the upper one 32 px higher
+					upper := stompPlayer{id: "upper", x: 380, y: 120, dy: dy}
+					lower := stompPlayer{id: "lower", x: 440, y: 152, dx: -walkPxPerSec, dy: dy}
+					if upperFirst {
+						startStomp(t, room, upper, lower)
+					} else {
+						startStomp(t, room, lower, upper)
+					}
+					for range 10 {
+						clock.Advance(testTickInterval)
+						if deaths := deathsIn(t, applyEvent(room, roomTick(room))); len(deaths) != 0 {
+							t.Fatalf("from read %d: deaths = %v, want none", reads, deaths)
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestPlayerStomp_InputBetweenTicks_StompsAtTheTick(t *testing.T) {
+	t.Parallel()
+	for _, gap := range []float64{1, 3, 6, 9, 11.5} {
+		t.Run(fmt.Sprintf("%v px before contact", gap), func(t *testing.T) {
+			t.Parallel()
+			room, clock := newManualClockRoom(t, nil)
+			startStomp(t, room,
+				stompPlayer{id: "killer", x: openX, y: groundY - contactPx - gap, dy: fastestFall},
+				stompPlayer{id: "victim", x: openX, y: groundY})
+
+			// The input moves the stomper, past the contact or not, and checks nobody
+			clock.Advance(testTickInterval / 2)
+			if deaths := deathsIn(t, pressKey(room, "killer", "D")); len(deaths) != 0 {
+				t.Errorf("deaths on the key press = %v, want none before the tick", deaths)
+			}
+			clock.Advance(testTickInterval / 2)
+			if deaths := deathsIn(t, applyEvent(room, roomTick(room))); len(deaths) != 1 || deaths["victim"] != "killer" {
+				t.Errorf("deaths in the tick = %v, want the victim stomped", deaths)
+			}
+		})
+	}
+}
+
+func sendKey(room *GameRoom, id, key string, isDown bool) *HandleEventResult {
+	return applyEvent(room, game_objects.NewGameEvent(room.ID, game_objects.EventPlayerKeyInput,
+		map[string]interface{}{"playerId": id, "key": key, "isDown": isDown}, 1, nil))
+}
+
+func pressKey(room *GameRoom, id, key string) *HandleEventResult {
+	return sendKey(room, id, key, true)
+}
+
+func releaseKey(room *GameRoom, id, key string) {
+	sendKey(room, id, key, false)
+}
+
+// jump makes a player that has not joined yet join at (x, y) and jump n times there.
+func jump(t *testing.T, room *GameRoom, id string, x, y float64, n int) {
+	t.Helper()
+	joinAt(t, room, id, x, y)
+	for range n {
+		pressKey(room, id, "W")
+		releaseKey(room, id, "W")
+	}
+}
+
+// dash starts a dash of the player towards the held keys, or along its aim with none.
+func dash(t *testing.T, room *GameRoom, id string, held ...string) {
+	t.Helper()
+	for _, key := range held {
+		pressKey(room, id, key)
+	}
+	pressKey(room, id, "SPACE")
+	for _, key := range held {
+		releaseKey(room, id, key)
+	}
+	assertAir(t, room, id, true, -1)
+}
+
+// assertAir checks whether a player dashes, and how many air moves it has made unless
+// wantMoves is negative.
+func assertAir(t *testing.T, room *GameRoom, id string, wantDashing bool, wantMoves int) {
+	t.Helper()
+	state := roomPlayer(t, room, id).GetState()
+	if state[constants.StateDashing] != wantDashing {
+		t.Fatalf("%s dashing = %v, want %v", id, state[constants.StateDashing], wantDashing)
+	}
+	if wantMoves >= 0 && state[constants.StateJumpCount] != wantMoves {
+		t.Fatalf("%s has made %v air moves, want %d", id, state[constants.StateJumpCount], wantMoves)
+	}
+}
+
 func TestPlayerStomp_CountsAsLanding(t *testing.T) {
 	t.Parallel()
-	press := func(room *GameRoom, key string, isDown bool) {
-		applyEvent(room, game_objects.NewGameEvent(room.ID, game_objects.EventPlayerKeyInput,
-			map[string]interface{}{"playerId": "stomper", "key": key, "isDown": isDown}, 1, nil))
+	victim := stompPlayer{id: "victim", x: openX, y: openY}
+	// fall starts a fall onto the victim after some jumps
+	fall := func(jumps int, dx float64) func(*testing.T, *GameRoom) {
+		return func(t *testing.T, room *GameRoom) {
+			t.Helper()
+			jump(t, room, "stomper", openX, openY-41, jumps)
+			startStomp(t, room, stompPlayer{id: "stomper", x: openX, y: openY - 41, dx: dx, dy: fastestFall}, victim)
+			assertAir(t, room, "stomper", false, jumps)
+		}
+	}
+	// dashDown starts a dash down and to the right onto the victim after some jumps
+	dashDown := func(jumps int) func(*testing.T, *GameRoom) {
+		return func(t *testing.T, room *GameRoom) {
+			t.Helper()
+			jump(t, room, "stomper", openX-25, openY-35, jumps)
+			startStomp(t, room, stompPlayer{id: "stomper", x: openX - 25, y: openY - 35}, victim)
+			dash(t, room, "stomper", "S", "D")
+			assertAir(t, room, "stomper", true, jumps+1)
+		}
 	}
 	tests := []struct {
-		name string
-		// before are the keys pressed before the stomper gets its place, held those that
-		// stay down at the stomp. A dash goes down and to the right.
-		before []string
-		held   string
-		dash   bool
-		dx     float64 // of a stomper that does not dash
+		name   string
+		start  func(*testing.T, *GameRoom)
+		held   string // at the stomp
 		wantDx float64
 	}{
-		{name: "committed, D held", before: []string{"W", "W"}, held: "D", dx: -50, wantDx: walkPxPerSec},
-		{name: "committed, A held", before: []string{"W", "W"}, held: "A", dx: 50, wantDx: -walkPxPerSec},
-		{name: "committed, no key held", before: []string{"W", "W"}, dx: 50, wantDx: 0},
-		{name: "one air move made", before: []string{"W"}, dx: 50, wantDx: 50},
-		{name: "dash, D held", dash: true, held: "D", wantDx: walkPxPerSec},
-		{name: "dash, no key held", dash: true, wantDx: 0},
-		{name: "dash as the second air move, D held", before: []string{"W"}, dash: true, held: "D", wantDx: walkPxPerSec},
+		{name: "committed, D held", start: fall(2, -50), held: "D", wantDx: walkPxPerSec},
+		{name: "committed, A held", start: fall(2, 50), held: "A", wantDx: -walkPxPerSec},
+		{name: "committed, no key held", start: fall(2, 50), wantDx: 0},
+		{name: "one air move made", start: fall(1, 50), wantDx: 50},
+		{name: "dash, D held", start: dashDown(0), held: "D", wantDx: walkPxPerSec},
+		{name: "dash, no key held", start: dashDown(0), wantDx: 0},
+		{name: "dash as the second air move, D held", start: dashDown(1), held: "D", wantDx: walkPxPerSec},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			room, tick := newStompRoom(t, nil)
-			// In a dash the stomper comes in from the upper left, so that it lands in the first tick
-			start := stompPlayer{id: "stomper", x: openX, y: openY - 41, dx: tt.dx, dy: fastestFall}
-			if tt.dash {
-				start.x, start.y = openX-25, openY-35
-			}
-			joinAt(t, room, "stomper", start.x, start.y)
-			for _, key := range tt.before {
-				press(room, key, true)
-				press(room, key, false)
-			}
-			startStomp(t, room, start, stompPlayer{id: "victim", x: openX, y: openY})
-			if tt.dash {
-				press(room, "S", true)
-				press(room, "D", true)
-				press(room, "SPACE", true)
-				press(room, "S", false)
-				press(room, "D", false)
-			}
+			tt.start(t, room)
 			if tt.held != "" {
-				press(room, tt.held, true)
-			}
-			stomper := roomPlayer(t, room, "stomper")
-			if !tt.dash {
-				stomper.SetState(constants.StateDx, tt.dx)
-			} else if dashing := stomper.GetState()[constants.StateDashing]; dashing != true {
-				t.Fatalf("dashing = %v before the stomp, want true", dashing)
-			}
-			wantMoves := len(tt.before)
-			if tt.dash {
-				wantMoves++
-			}
-			if moves, _ := stomper.GetStateValue(constants.StateJumpCount); moves != wantMoves {
-				t.Fatalf("air moves before the stomp = %v, want %d", moves, wantMoves)
+				pressKey(room, "stomper", tt.held)
 			}
 
 			if deaths := deathsIn(t, tick()); deaths["victim"] != "stomper" {
@@ -315,17 +421,45 @@ func TestPlayerStomp_CountsAsLanding(t *testing.T) {
 			}
 
 			assertVelocity(t, room, "stomper", tt.wantDx, bounceDy)
-			if moves, _ := stomper.GetStateValue(constants.StateJumpCount); moves != 0 {
-				t.Errorf("air moves after the stomp = %v, want 0", moves)
-			}
-			if dashing := stomper.GetState()[constants.StateDashing]; dashing != false {
-				t.Errorf("dashing = %v after the stomp, want false", dashing)
-			}
+			assertAir(t, room, "stomper", false, 0)
 			// The stomper can steer again
-			press(room, "A", false)
-			press(room, "D", false)
-			press(room, "A", true)
+			releaseKey(room, "stomper", "A")
+			releaseKey(room, "stomper", "D")
+			pressKey(room, "stomper", "A")
 			assertVelocity(t, room, "stomper", -walkPxPerSec, bounceDy)
+		})
+	}
+}
+
+func TestPlayerStomp_DashingOrCommittedVictim_Dies(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name  string
+		jumps int
+		dash  bool
+	}{
+		{name: "committed", jumps: 2},
+		{name: "dashing", dash: true},
+		{name: "dashing and committed", jumps: 1, dash: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			room, tick := newStompRoom(t, nil)
+			jump(t, room, "victim", openX, openY, tt.jumps)
+			startStomp(t, room,
+				stompPlayer{id: "victim", x: openX, y: openY},
+				stompPlayer{id: "stomper", x: openX, y: openY - 41, dy: fastestFall})
+			moves := tt.jumps
+			if tt.dash {
+				dash(t, room, "victim") // up, along its aim
+				moves++
+			}
+			assertAir(t, room, "victim", tt.dash, moves)
+
+			if deaths := deathsIn(t, tick()); len(deaths) != 1 || deaths["victim"] != "stomper" {
+				t.Errorf("deaths = %v, want the victim killed by the stomper", deaths)
+			}
 		})
 	}
 }

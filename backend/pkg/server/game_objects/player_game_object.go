@@ -19,11 +19,11 @@ type PlayerGameObject struct {
 	Name  string
 	Token string
 	// eventMutex makes the player handle one event at a time. Handle, GetState, Reset and
-	// the steps of ResolveStomps hold it from start to end, so nothing works on a state an event is halfway
-	// through writing. The room's simulation lock already keeps its events apart; this
-	// also covers reads that do not take that lock. It guards the fields below it. A
-	// holder must not call GetState of this or any other player, and must not take the
-	// room's simulation lock or its LockObject.
+	// the steps of ResolveStomps hold it from start to end, so nothing works on a state
+	// an event is halfway through writing. The room's simulation lock already keeps its
+	// events apart; this also covers reads that do not take that lock. It guards the
+	// fields below it. A holder must not call GetState of this or any other player, and
+	// must not take the room's simulation lock or its LockObject.
 	eventMutex sync.Mutex
 	// respawnDeadline is the sim time at or after which a dead player respawns,
 	// on the first game tick that sees it. respawnPending says whether it is set.
