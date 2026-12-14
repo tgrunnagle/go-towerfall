@@ -52,7 +52,7 @@ interval, which the registered model's metadata keeps.
 The opponent is a **stage**, set with `opponent` in the config or `--opponent`:
 
 - `stationary` (default): stands where it spawns. Learn this stage first.
-- `rule_based`: the rule-based bot, which walks toward the agent and shoots.
+- `rule_based`: the rule-based bot, which walks toward the agent, shoots and dodges arrows.
 - `rule_based_varied`: the rule-based bot with its minimum charge, aim error and
   standoff drawn anew for each episode, so the agent cannot learn one bot's habits.
   Training on it is evaluated against `rule_based`, so win rates stay comparable.

@@ -6,7 +6,7 @@ from typing import Literal, TypeAlias
 from bot.models import GameState, PlayerState
 
 # Valid keyboard keys for bot actions
-KeyboardKey = Literal["w", "a", "s", "d"]
+KeyboardKey = Literal["w", "a", "s", "d", "space"]
 
 # Valid mouse buttons for bot actions
 MouseButton = Literal["mouse_left", "mouse_right"]
@@ -56,7 +56,8 @@ class BaseBot(ABC):
             - KeyboardAction: (key, is_pressed) for keyboard inputs
             - MouseAction: (button, is_pressed, aim_x, aim_y) for mouse inputs
             - DirectionAction: ("direction", radians) for aim direction updates
-            Valid keyboard keys are: "w" (jump), "a" (left), "s" (dive), "d" (right).
+            Valid keyboard keys are: "w" (jump), "a" (left), "s" (dive), "d" (right),
+            "space" (dash).
             Valid mouse buttons are: "mouse_left" (shoot), "mouse_right" (cancel a shot or
             catch).
         """

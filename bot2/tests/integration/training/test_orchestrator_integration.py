@@ -7,14 +7,22 @@ Tests cover:
 - Setup and cleanup
 - A short training run that registers an SB3 model
 - Checkpoints, resume and graceful stop
+- The registered model playing in a live room
 """
 
+import asyncio
+import math
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from bot.bots.neural_net_bot import NeuralNetBotConfig, NeuralNetBotRunner
+from bot.client import ClientMode, GameClient
 from bot.config import NetworkConfig, PPOConfig, PPOCoreConfig, TrainingConfig
+from bot.controls import RADIANS_PER_AIM_BUCKET
+from bot.service.websocket_bot import WebSocketBotClient, WebSocketBotClientConfig
 from bot.training import (
     ModelRegistry,
     OrchestratorConfig,
@@ -24,7 +32,7 @@ from bot.training import (
 from bot.training.orchestrator import is_sb3_checkpoint
 from bot.training.orchestrator_config import MetricsLoggerConfig
 from bot.training.registry import ModelFormat
-from tests.conftest import requires_server
+from tests.conftest import requires_server, unique_room_name
 
 ROLLOUT = 2 * 64
 """Env steps per update: 2 envs x 64 steps."""
@@ -95,6 +103,51 @@ class TestOrchestratorTraining:
         assert all(is_sb3_checkpoint(path) for path in checkpoints)
         progress = [e["metrics"] for e in events if e["type"] == "progress"]
         assert [p["timesteps"] for p in progress] == [ROLLOUT, 2 * ROLLOUT]
+
+    @requires_server
+    async def test_trained_model_plays_in_a_live_room(
+        self, config: OrchestratorConfig
+    ) -> None:
+        """AC3.1 of #225: a trained model loads into the live bot, whose aim moves."""
+        async with TrainingOrchestrator(config) as orchestrator:
+            metadata = await orchestrator.train()
+        model, _ = ModelRegistry(config.registry_path).get_sb3_model(metadata.model_id)
+
+        server_url = config.game_server_url
+        host = GameClient(http_url=server_url, mode=ClientMode.REST)
+        async with host:
+            created = await host.create_game(
+                player_name="Host",
+                room_name=unique_room_name("TrainedModel"),
+                map_type="default",
+            )
+            assert created.room_code is not None
+            # Sampled, so that a barely trained policy does not repeat one choice.
+            bot_client = WebSocketBotClient(
+                runner=NeuralNetBotRunner(
+                    model=model, config=NeuralNetBotConfig(deterministic=False)
+                ),
+                config=WebSocketBotClientConfig(
+                    http_url=server_url,
+                    ws_url=server_url.replace("http://", "ws://") + "/ws",
+                    player_name="TrainedBot",
+                ),
+            )
+            await bot_client.start(created.room_code, created.room_password)
+            aims: set[int] = set()
+            try:
+                deadline = time.monotonic() + 10.0
+                while len(aims) < 3 and time.monotonic() < deadline:
+                    state = await host.get_game_state()
+                    player = state.players.get(bot_client.player_id or "")
+                    if player is not None:
+                        bucket = player.direction / RADIANS_PER_AIM_BUCKET
+                        assert math.isclose(bucket, round(bucket), abs_tol=1e-6)
+                        aims.add(round(bucket))
+                    await asyncio.sleep(0.05)
+            finally:
+                await bot_client.stop()
+        assert len(aims) >= 3, aims
 
     @requires_server
     async def test_resume_from_checkpoint(self, config: OrchestratorConfig) -> None:

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from bot.bots.base_bot import BaseBot, BotAction, KeyboardKey
+from bot.bots.dodging import MOVE_SEC, WALK_SPEED, Dodge, choose_dodge
 from bot.bots.neural_net_bot import send_bot_action
 from bot.bots.shooting_utils import (
     Target,
@@ -57,11 +58,13 @@ class RuleBasedBotConfig:
             applied to each shot
         standoff_px: Horizontal distance at which the bot stops approaching an
             enemy it has a clear shot at
+        dodges: Whether the bot dodges enemy arrows
     """
 
     min_charge_sec: float = 0.25
     aim_error_deg: float = 0.0
     standoff_px: float = 250.0
+    dodges: bool = True
 
 
 LIVE_RULE_BASED_CONFIG = RuleBasedBotConfig(
@@ -72,7 +75,7 @@ the reference config, so that people can beat it."""
 
 
 class RuleBasedBot(BaseBot):
-    """Rule-based bot that closes in on the nearest enemy and keeps shooting.
+    """Rule-based bot that closes in on the nearest enemy, shoots and dodges arrows.
 
     Every decision starts from the observed state, not from what the bot sent
     before: the server drops some input (a click outside the room, a jump with
@@ -107,6 +110,12 @@ class RuleBasedBot(BaseBot):
         # never released would take over again later.
         self._held_move_key: KeyboardKey | None = None
         self._jump_held = False
+        self._dash_held = False
+        # Arrows dodged already: each is dodged at most once.
+        self._dodged: set[str] = set()
+        # The arrow of the last dodge, and when that move has done its work.
+        self._dodging: str | None = None
+        self._dodge_until_sec = 0.0
 
     async def decide_actions(self) -> list[BotAction]:
         """Decide actions at the current wall-clock time.
@@ -143,8 +152,16 @@ class RuleBasedBot(BaseBot):
 
         enemy = self._find_nearest_enemy(state, own)
         target = None if enemy is None else self._target(state, own, enemy)
+        dash_release = self._release_dash()
+        movement = self._decide_dodge(state, own, now_sec)
+        if not movement:
+            if self._is_dodging(state, now_sec):
+                movement = self._jump_events(own, wanted=False)
+            else:
+                movement = self._decide_movement(state, own, target)
         return [
-            *self._decide_movement(state, own, target),
+            *dash_release,
+            *movement,
             *self._decide_shooting(state, own, target, now_sec),
         ]
 
@@ -291,6 +308,67 @@ class RuleBasedBot(BaseBot):
             self._jump_held = True
             return [("w", True)]
         return []
+
+    # ------------------------------------------------------------------
+    # Dodging
+    # ------------------------------------------------------------------
+
+    def _release_dash(self) -> list[BotAction]:
+        """Release the dash key on the decision after its press."""
+        if not self._dash_held:
+            return []
+        self._dash_held = False
+        return [("space", False)]
+
+    def _is_dodging(self, state: GameState, now_sec: float) -> bool:
+        """Whether the last dodge still needs its keys held.
+
+        The move was chosen for where it leads with them held. The usual walk
+        could turn the bot back into the arrow.
+        """
+        arrow = None if self._dodging is None else state.arrows.get(self._dodging)
+        return (
+            arrow is not None
+            and not arrow.grounded
+            and not arrow.destroyed
+            and now_sec < self._dodge_until_sec
+        )
+
+    def _decide_dodge(
+        self, state: GameState, own: PlayerState, now_sec: float
+    ) -> list[BotAction]:
+        """The key events of a dodge, in place of the usual ones, if one is called for."""
+        if not self.config.dodges:
+            return []
+        # An arrow that is gone cannot come back.
+        self._dodged.intersection_update(state.arrows)
+        walk_dx = {None: 0.0, "a": -WALK_SPEED, "d": WALK_SPEED}[self._held_move_key]
+        choice = choose_dodge(state, own, now_sec, walk_dx, self._dodged)
+        if choice is None:
+            return []
+        dodge, arrow_id = choice
+        self._dodged.add(arrow_id)
+        self._dodging = arrow_id
+        self._dodge_until_sec = now_sec + MOVE_SEC
+        if dodge is Dodge.JUMP:
+            events: list[BotAction] = [("w", False)] if self._jump_held else []
+            self._jump_held = True
+            return [*events, ("w", True)]
+
+        # The server dashes towards all the keys it holds, so only the chosen one
+        # may be down. Releasing a key that is not changes nothing.
+        key: KeyboardKey = "a" if dodge is Dodge.DASH_LEFT else "d"
+        other: KeyboardKey = "d" if dodge is Dodge.DASH_LEFT else "a"
+        self._jump_held = False
+        self._held_move_key = self._last_direction = key
+        self._dash_held = True
+        return [
+            ("w", False),
+            ("s", False),
+            (other, False),
+            (key, True),
+            ("space", True),
+        ]
 
     # ------------------------------------------------------------------
     # Shooting
