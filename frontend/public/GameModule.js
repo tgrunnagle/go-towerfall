@@ -375,6 +375,7 @@ class Game {
     };
 
     this.gameStateManager.setCurrentPlayerObjectId(payload.playerId);
+    this.gameStateManager.blockLayer.setTheme(payload.mapTheme);
 
     // Notify game info change
     if (this.options.onGameInfoChange) {

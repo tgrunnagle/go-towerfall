@@ -26,6 +26,9 @@ type ArrowGameObject struct {
 	// Player ticks write it, and they can overlap when they do not go through the room.
 	// ResolveBlasts reads it
 	hitPlayerAt atomic.Pointer[geo.Point]
+	// swapTarget is the player that a swap arrow hit, and nil if it has hit none. It is
+	// written like hitPlayerAt, and ResolveSwaps reads it
+	swapTarget atomic.Pointer[PlayerGameObject]
 }
 
 // flightLeg is a straight part of the way an arrow flew in one tick.
@@ -317,6 +320,18 @@ func (a *ArrowGameObject) passedThrough(player *PlayerGameObject, shape geo.Shap
 		}
 	}
 	return false, nil
+}
+
+// landedForGood reports whether the arrow lies on a block and can no longer turn out to have
+// hit or been caught by a player on its way there. Players that handle a tick before the
+// arrow see a long move one tick later.
+func (a *ArrowGameObject) landedForGood() bool {
+	// One that hit a player, was caught or left the room
+	if destroyed, exists := a.GetStateValue(constants.StateDestroyed); exists && destroyed.(bool) {
+		return false
+	}
+	grounded, _ := a.GetStateValue(constants.StateArrowGrounded)
+	return grounded.(bool) && a.longMove.Load() == nil
 }
 
 // touchesAny reports whether shape collides with any of solids.

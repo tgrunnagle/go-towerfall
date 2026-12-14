@@ -9,10 +9,11 @@ import (
 
 // ResolveBlasts sets off the bomb arrows that landed on a block or hit a player since the
 // last call, and kills every living player whose centre is within the blast radius, through
-// walls too. It returns the objects it changed and the events that raises. The room calls it
-// after all its objects have handled a tick, so the result does not depend on which of them
-// moved first. roomObjects holds the room's objects in the order they entered it: of two
-// blasts that reach the same player, the one of the first arrow gets the kill.
+// walls too, unless a shield saves it. It returns the objects it changed and the events that
+// raises. The room calls it after all its objects have handled a tick, so the result does not
+// depend on which of them moved first. roomObjects holds the room's objects in the order they
+// entered it: of two blasts that reach the same player, the one of the first arrow gets the
+// kill.
 func ResolveBlasts(roomID string, roomObjects []GameObject) ([]GameObject, []*GameEvent) {
 	var changed []GameObject
 	var events []*GameEvent
@@ -43,12 +44,14 @@ func ResolveBlasts(roomID string, roomObjects []GameObject) ([]GameObject, []*Ga
 			if !ok {
 				continue
 			}
-			// The player that the arrow hit is dead already
+			// The player that the arrow hit is dead already, unless its shield saved it: then
+			// the blast cannot kill it either
 			x, y, alive := player.Location()
 			if !alive || math.Hypot(x-center.X, y-center.Y) > constants.BombBlastRadiusPx {
 				continue
 			}
-			events = append(events, player.dieAndDropArrow(roomID, arrow.SourcePlayer.GetID())...)
+			_, deathEvents := player.dieAndDropArrow(roomID, arrow.SourcePlayer.GetID())
+			events = append(events, deathEvents...)
 			changed = append(changed, player)
 		}
 	}
@@ -69,16 +72,7 @@ func (a *ArrowGameObject) explode() *geo.Point {
 	}
 	center := a.hitPlayerAt.Load()
 	if center == nil {
-		// One that was caught or left the room does not explode
-		if destroyed, exists := a.GetStateValue(constants.StateDestroyed); exists && destroyed.(bool) {
-			return nil
-		}
-		if grounded, _ := a.GetStateValue(constants.StateArrowGrounded); !grounded.(bool) {
-			return nil
-		}
-		// Players that handle a tick before the arrow see a long move one tick later.
-		// Until then it can still hit one of them, or be caught
-		if a.longMove.Load() != nil {
+		if !a.landedForGood() {
 			return nil
 		}
 		x, _ := a.GetStateValue(constants.StateX)

@@ -174,6 +174,7 @@ func CreateMapFromFile(filePath string) (*BaseMap, error) {
 
 	return NewBaseMap(
 		metadata.MapName,
+		metadata.Theme,
 		objects,
 		spawnLocations,
 		int32(float64(metadata.ViewSize.X)*float64(constants.BlockSizeUnitPixels)),

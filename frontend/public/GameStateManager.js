@@ -3,7 +3,7 @@ import { BulletGameObject } from './game_objects/BulletGameObject.js';
 import { BlockGameObject } from './game_objects/BlockGameObject.js';
 import { ArrowGameObject } from './game_objects/ArrowGameObject.js';
 import { ItemGameObject } from './game_objects/ItemGameObject.js';
-import { AnimationsManager, createCatchFlash, createExplosionRing } from './AnimationsManager.js';
+import { AnimationsManager, createCatchFlash, createExplosionRing, createShieldPop, createSwapRing } from './AnimationsManager.js';
 import { BlockLayer } from './BlockLayer.js';
 import { isDevMode } from './DevMode.js';
 import { Constants } from './Constants.js';
@@ -57,6 +57,7 @@ export class GameStateManager {
         this.currentPlayerObjectId = null;
         this.pointer = null;
         this.trainingInfo = null;
+        this.blockLayer.reset();
         this.animationManager.reset();
         this.impact.reset();
         this.heldPauseStartMs = null;
@@ -226,6 +227,14 @@ export class GameStateManager {
                     case "explosion":
                         this.animationManager.registerAnimation(createExplosionRing(event.data.x, event.data.y, event.data.radius));
                         break;
+                    case "shield_popped":
+                        this.animationManager.registerAnimation(createShieldPop(event.data.x, event.data.y));
+                        this.sounds.play('shieldPop', this.isCurrentPlayer(event.data.objectID));
+                        break;
+                    case "swap":
+                        this.animationManager.registerAnimation(createSwapRing(event.data.x1, event.data.y1));
+                        this.animationManager.registerAnimation(createSwapRing(event.data.x2, event.data.y2));
+                        break;
                     case "collision":
                         // Where a block stopped a player, a debugging aid
                         if (isDevMode()) this.animationManager.registerAnimation(this.animationManager.createCollisionAnimation(event.data));
@@ -336,7 +345,7 @@ export class GameStateManager {
         canvasCtx.save();
         if (shake.x || shake.y) {
             // The moved block layer leaves a strip at the edges uncovered
-            canvasCtx.fillStyle = Constants.BACKDROP_COLOR;
+            canvasCtx.fillStyle = this.blockLayer.backdropColor;
             canvasCtx.fillRect(0, 0, this.canvasSizeX, this.canvasSizeY);
             canvasCtx.translate(shake.x, shake.y);
         }

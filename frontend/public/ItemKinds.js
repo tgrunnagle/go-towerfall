@@ -9,6 +9,9 @@ import { Constants } from './Constants.js';
 //   arrowFrame               frame of an arrow with the item's power, as long as the
 //                            ordinary arrow
 //   arrowPlainColor          colour of that arrow until the sprites are loaded
+//   drawEffect               draws a player item that acts on the player at (x, y), whose
+//                            circle has the radius playerRadius
+// The icon and the arrow are for arrow items only, and the effect for player items.
 const ITEM_KINDS = {
     bomb: {
         itemFrame: 'bomb',
@@ -17,6 +20,20 @@ const ITEM_KINDS = {
         drawPlain: drawPlainBomb,
         arrowFrame: 'specialArrow',
         arrowPlainColor: Constants.SPECIAL_ARROW_PLAIN_COLOR,
+    },
+    shield: {
+        itemFrame: 'shield',
+        itemCentreY: 7,
+        drawPlain: drawPlainShield,
+        drawEffect: drawShieldBubble,
+    },
+    swap: {
+        itemFrame: 'swap',
+        itemCentreY: 6.5, // the middle of the frame
+        iconFrame: 'swapIcon',
+        drawPlain: drawPlainSwap,
+        arrowFrame: 'swapArrow',
+        arrowPlainColor: Constants.SWAP_COLOR,
     },
     bouncy: {
         itemFrame: 'bouncy',
@@ -49,6 +66,46 @@ function drawPlainBomb(canvasCtx, x, y, radius) {
     canvasCtx.strokeStyle = Constants.BOMB_PLAIN_FUSE_COLOR;
     canvasCtx.lineWidth = 2;
     canvasCtx.stroke();
+}
+
+// A shield: flat at the top, with a point at the bottom
+function drawPlainShield(canvasCtx, x, y, radius) {
+    canvasCtx.beginPath();
+    canvasCtx.moveTo(x - radius, y - radius);
+    canvasCtx.lineTo(x + radius, y - radius);
+    canvasCtx.lineTo(x + radius, y);
+    canvasCtx.lineTo(x, y + radius);
+    canvasCtx.lineTo(x - radius, y);
+    canvasCtx.closePath();
+    canvasCtx.fillStyle = Constants.SHIELD_PLAIN_COLOR;
+    canvasCtx.fill();
+    canvasCtx.strokeStyle = Constants.SHIELD_PLAIN_RIM_COLOR;
+    canvasCtx.lineWidth = 2;
+    canvasCtx.stroke();
+}
+
+// A bubble around the player
+function drawShieldBubble(canvasCtx, x, y, playerRadius) {
+    canvasCtx.beginPath();
+    canvasCtx.arc(x, y, playerRadius + Constants.SHIELD_BUBBLE_OFFSET_PX, 0, Math.PI * 2);
+    canvasCtx.fillStyle = Constants.SHIELD_BUBBLE_FILL_COLOR;
+    canvasCtx.fill();
+    canvasCtx.strokeStyle = Constants.SHIELD_BUBBLE_COLOR;
+    canvasCtx.lineWidth = Constants.SHIELD_BUBBLE_LINE_WIDTH;
+    canvasCtx.stroke();
+}
+
+// Two triangles that point opposite ways, one above the other
+function drawPlainSwap(canvasCtx, x, y, radius) {
+    [[1, Constants.SWAP_COLOR], [-1, Constants.SWAP_BACK_COLOR]].forEach(([side, color]) => {
+        canvasCtx.beginPath();
+        canvasCtx.moveTo(x - side * radius, y - side * radius);
+        canvasCtx.lineTo(x + side * radius, y - side * radius / 2);
+        canvasCtx.lineTo(x - side * radius, y);
+        canvasCtx.closePath();
+        canvasCtx.fillStyle = color;
+        canvasCtx.fill();
+    });
 }
 
 // A disc with a band across it

@@ -13,6 +13,8 @@ type Coords struct {
 type Map interface {
 	// Returns the name of the map
 	GetName() string
+	// Returns the name of the art the client draws the map with
+	GetTheme() string
 	// Returns a map of game objects that should be placed on the map, keyed by object ID
 	GetObjects() map[string]game_objects.GameObject
 	// Returns the map's game objects in a fixed order (the order the map was built in)
@@ -29,6 +31,7 @@ type Map interface {
 
 type BaseMap struct {
 	Name              string
+	Theme             string
 	Objects           map[string]game_objects.GameObject
 	orderedObjects    []game_objects.GameObject
 	RespawnLocations  []*Coords
@@ -37,7 +40,7 @@ type BaseMap struct {
 	OriginCoordinates *Coords
 }
 
-func NewBaseMap(name string, objects []game_objects.GameObject, respawnLocations []*Coords, canvasSizeX int32, canvasSizeY int32, originCoordinates *Coords) *BaseMap {
+func NewBaseMap(name string, theme string, objects []game_objects.GameObject, respawnLocations []*Coords, canvasSizeX int32, canvasSizeY int32, originCoordinates *Coords) *BaseMap {
 	// Convert slice of objects to map keyed by object ID
 	objectMap := make(map[string]game_objects.GameObject)
 	for _, obj := range objects {
@@ -46,6 +49,7 @@ func NewBaseMap(name string, objects []game_objects.GameObject, respawnLocations
 
 	return &BaseMap{
 		Name:              name,
+		Theme:             theme,
 		Objects:           objectMap,
 		orderedObjects:    append([]game_objects.GameObject(nil), objects...),
 		RespawnLocations:  respawnLocations,
@@ -57,6 +61,10 @@ func NewBaseMap(name string, objects []game_objects.GameObject, respawnLocations
 
 func (m *BaseMap) GetName() string {
 	return m.Name
+}
+
+func (m *BaseMap) GetTheme() string {
+	return m.Theme
 }
 
 func (m *BaseMap) GetObjects() map[string]game_objects.GameObject {
