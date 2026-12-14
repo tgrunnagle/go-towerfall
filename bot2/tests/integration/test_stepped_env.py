@@ -308,6 +308,41 @@ class TestSteppedEnvBehaviour:
             env.close()
 
     @requires_server
+    def test_dash_control_moves_at_dash_speed(self, server_url: str) -> None:
+        """AC1.4 of #225: a jump, then a dash to the right at 600 px/s."""
+
+        def seen(obs: Any, name: str) -> float:
+            return float(np.asarray(obs)[0][OWN_FEATURES.index(name)])
+
+        def act(**controls: Any) -> np.ndarray:
+            return np.array([Controls(**controls).to_action()], dtype=np.int64)
+
+        env = SteppedVecEnv(num_envs=1, http_url=server_url, seed=0, ticks_per_step=4)
+        try:
+            env.reset()
+            for _ in range(30):  # fall to the floor
+                obs, _, _, _ = env.step(act())
+            assert seen(obs, "jump_count") == 0.0
+            assert seen(obs, "dash_cooldown") == 0.0
+
+            obs, _, _, _ = env.step(act(jump=True))
+            assert seen(obs, "jump_count") == 0.5
+            before = _agent(env)
+            # 80 ms into a dash of 150 ms towards the held key, not the aim. A jump
+            # still held would turn it diagonal.
+            obs, _, _, _ = env.step(act(move=Move.RIGHT, dash=True, aim=8))
+            dashing = _agent(env)
+            assert dashing.dashing
+            assert (dashing.dx, dashing.dy) == (600.0, pytest.approx(0.0))
+            assert dashing.x - before.x == pytest.approx(48.0)
+            assert seen(obs, "jump_count") == 1.0
+            assert seen(obs, "dashing") == 1.0
+            assert seen(obs, "dash_cooldown") == pytest.approx(0.84)
+            assert seen(obs, "prev_dash") == 1.0
+        finally:
+            env.close()
+
+    @requires_server
     def test_cancel_stops_charge_at_no_cost(self, server_url: str) -> None:
         """AC3.3: 10 steps of hold, then cancel: no shot, no arrow, none lost."""
         env = SteppedVecEnv(num_envs=1, http_url=server_url, seed=0)

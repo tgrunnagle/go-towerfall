@@ -29,6 +29,7 @@ class NormalizationConstants:
     MAX_HEALTH: float = 100.0
     MAX_ARROWS: int = 4
     MAX_JUMPS: int = 2
+    DASH_COOLDOWN_SEC: float = 0.5  # from the start of a dash
 
     # Arrow constants
     MAX_ARROW_POWER_TIME: float = 0.8  # seconds to reach max power
