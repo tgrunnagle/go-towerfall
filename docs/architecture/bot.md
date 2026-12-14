@@ -209,7 +209,7 @@ A **stage** is the opponent the agent currently trains against, chosen with `Orc
 
 A run trained on the varied stage is evaluated against `rule_based` (`evaluation_stage()`), because a win rate against drawn settings would move with the draws. The other stages are evaluated against themselves.
 
-Win rates against `rule_based` recorded before the bot aimed ballistically and wrapped around edges (#168) cannot be compared with later ones: the earlier bot never killed a player who stood still on the default map. Neither can win rates recorded before the 0.8 s full charge and the 15 to 40 m/s launch speed (#262), or before the bot dodged arrows (#225). Nothing in the metadata marks any of these. Models trained before #225 no longer load, since their spaces differ.
+Win rates against `rule_based` recorded before the bot aimed ballistically and wrapped around edges (#168) cannot be compared with later ones: the earlier bot never killed a player who stood still on the default map. Neither can win rates recorded before the 0.8 s full charge and the 15 to 40 m/s launch speed (#262), or before the bot dodged arrows (#225). Nothing in the metadata marks the first two. Models trained before #225 no longer load, since their observation size and action dims differ.
 
 Stages are switched by config; there is no automatic advancement. Model opponents arrive with self-play (#126): `opponent_model_id` is still rejected at startup.
 
