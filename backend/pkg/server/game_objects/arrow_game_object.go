@@ -29,6 +29,11 @@ type ArrowGameObject struct {
 	// swapTarget is the player that a swap arrow hit, and nil if it has hit none. It is
 	// written like hitPlayerAt, and ResolveSwaps reads it
 	swapTarget atomic.Pointer[PlayerGameObject]
+	// extra says that the arrow is one of the two that a split shot fires besides its
+	// middle arrow, or lies in the place of one. It is set before the arrow enters the room
+	extra bool
+	// landedAt is the sim time at which the arrow landed, if it has
+	landedAt time.Time
 }
 
 // flightLeg is a straight part of the way an arrow flew in one tick.
@@ -115,6 +120,7 @@ func newDroppedArrowGameObject(
 	arrow.SetState(constants.StateDx, 0.0)
 	arrow.SetState(constants.StateDy, 0.0)
 	arrow.SetState(constants.StateArrowGrounded, true)
+	arrow.landedAt = arrow.CreatedAt
 	return arrow
 }
 
@@ -152,6 +158,10 @@ func (a *ArrowGameObject) Handle(event *GameEvent, roomObjects []GameObject) *Ga
 }
 
 func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects []GameObject) *GameObjectHandleEventResult {
+	// Nobody picked it up in time
+	if a.expired() {
+		a.SetState(constants.StateDestroyed, true)
+	}
 
 	// Check if arrow is destroyed (e.g. from hitting a player)
 	if destroyed, exists := a.GetStateValue(constants.StateDestroyed); exists && destroyed.(bool) {
@@ -180,7 +190,7 @@ func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects []GameObj
 	// Check if arrow is grounded (e.g. from hitting a solid object)
 	if grounded, exists := a.GetStateValue(constants.StateArrowGrounded); exists && grounded.(bool) {
 		a.longMove.Store(nil)
-		return NewGameObjectHandleEventResult(a.endBouncy(), nil)
+		return NewGameObjectHandleEventResult(a.spendOnLanding(), nil)
 	}
 
 	// Calculate the next location
@@ -225,6 +235,7 @@ func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects []GameObj
 	a.recordMove(legs)
 
 	if grounded {
+		a.landedAt = now
 		a.SetState(constants.StateArrowGrounded, true)
 		if a.isBouncy() {
 			// It may have turned since the last direction that clients got
@@ -246,10 +257,22 @@ func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects []GameObj
 		a.SetState(constants.StateBounces, bounces)
 	}
 	if grounded && a.longMove.Load() == nil {
-		a.endBouncy()
+		a.spendOnLanding()
 	}
 
 	return NewGameObjectHandleEventResult(true, nil)
+}
+
+// spendOnLanding makes a bouncy or split arrow that has landed an ordinary one, and reports
+// whether it was one of those. After a long move that waits for the next tick: until then a
+// player that handles a tick before the arrow can still catch it on its way.
+func (a *ArrowGameObject) spendOnLanding() bool {
+	kind, _ := a.GetStateValue(constants.StateKind)
+	if kind != constants.ItemKindBouncy && kind != constants.ItemKindSplit {
+		return false
+	}
+	a.SetState(constants.StateKind, "")
+	return true
 }
 
 // sweepTo returns the position the arrow reaches on a straight line to

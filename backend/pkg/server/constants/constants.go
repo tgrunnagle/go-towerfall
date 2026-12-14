@@ -35,6 +35,7 @@ const (
 	ItemKindShield = "shield" // saves its holder from one death
 	ItemKindSwap   = "swap"   // turns the next arrow its holder fires into a swap arrow
 	ItemKindBouncy = "bouncy" // turns the next arrow its holder fires into a bouncy arrow
+	ItemKindSplit  = "split"  // makes the next shot of its holder fire three arrows
 )
 
 // Object state keys
@@ -130,6 +131,9 @@ const (
 	BombBlastRadiusPx     = 80.0 // from the centre of a blast to the centre of a player it kills
 	BouncyArrowBounces    = 3    // contacts with a block that a bouncy arrow bounces off; the next one lands it
 	BouncyArrowSpeedRatio = 0.9  // the part of its speed that a bouncy arrow keeps at each bounce
+
+	SplitArrowAngleDeg         = 12.0 // from the middle arrow of a split shot to each of the other two
+	SplitArrowExtraLifetimeSec = 10.0 // how long those two lie before they vanish
 )
 
 // Block constants

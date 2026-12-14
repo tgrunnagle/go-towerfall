@@ -60,6 +60,7 @@ backend/
     │   │   ├── player_shield.go      # Shields: how one saves its holder
     │   │   ├── swap.go               # Swaps of swap arrows: the check after a tick
     │   │   ├── bouncy.go             # Flight of bouncy arrows: where they meet a block, the bounce
+    │   │   ├── split.go              # The extra arrows of split shots: how they start and vanish
     │   │   ├── bullet_game_object.go # Fast bullet projectile
     │   │   ├── block_game_object.go  # Static collision geometry
     │   │   ├── game_event.go         # Event type definitions
@@ -231,7 +232,7 @@ All game entities implement this interface.
 | Item | Location |
 |------|----------|
 | `PlayerGameObject` | [player_game_object.go](../../backend/pkg/server/game_objects/player_game_object.go) |
-| Player constants | [constants.go:78-101](../../backend/pkg/server/constants/constants.go#L78-L101) |
+| Player constants | [constants.go:78-102](../../backend/pkg/server/constants/constants.go#L78-L102) |
 
 **Properties:**
 - Speed: 15 m/s (300 px/s) horizontal, 26.5 m/s (530 px/s) jump and fast-fall, 30 m/s (600 px/s) dash
@@ -290,7 +291,7 @@ All game entities implement this interface.
 | Item | Location |
 |------|----------|
 | `ArrowGameObject` | [arrow_game_object.go](../../backend/pkg/server/game_objects/arrow_game_object.go) |
-| Arrow constants | [constants.go:110-124](../../backend/pkg/server/constants/constants.go#L110-L124) |
+| Arrow constants | [constants.go:110-125](../../backend/pkg/server/constants/constants.go#L110-L125) |
 
 **States:**
 - Flying: Line-segment collision, affected by arrow gravity (20 m/s²). Each tick's move is checked against the blocks in steps of at most the arrow's length, so a long tick cannot carry it through a wall, and the arrow lands at the first step that touches one. A tick that moves the arrow further than its length also hits another player anywhere along that move, even if the arrow has landed by the end of it, so a late tick cannot carry it past one
@@ -301,9 +302,9 @@ All game entities implement this interface.
 
 **Launch speed:** the speed an arrow has when it is fired. It grows evenly with the charge time, from 15 m/s (300 px/s, `ArrowMinLaunchSpeedMetersPerSec`) for a shot released at the press time to 40 m/s (800 px/s, `ArrowMaxLaunchSpeedMetersPerSec`) at full charge, 0.8 s after the press. An arrow's velocity cap equals the fastest launch, so it never turns a shot off its aim; it only limits how fast an arrow falls. A shot aimed at the shooter's own position has no direction, so its arrow starts at rest. For the over-charge and the break, see [Player](#player).
 
-**Dropped arrow:** a player killed with arrows left drops one where it died. It is grounded and at rest from the start. So is the one that replaces an arrow that a [shield](#item) absorbed, or a swap arrow that hit.
+**Dropped arrow:** a player killed with arrows left drops one where it died. It is grounded and at rest from the start. So is the one that replaces an arrow that a [shield](#item) absorbed, or a swap arrow that hit. One that stands in for an extra arrow of a [split shot](#item) vanishes as that one would.
 
-**Special arrow:** an arrow fired by a player that held an [arrow item](#item) has that item's kind as its `kind`. With `bomb` it is a **bomb arrow**, which explodes once, with `swap` a **swap arrow**, which trades places once, and with `bouncy` a **bouncy arrow**, which bounces before it lands. The `kind` of every other arrow, of a bomb arrow that has exploded and of a swap or bouncy arrow that has landed is empty.
+**Special arrow:** an arrow fired by a player that held an [arrow item](#item) has that item's kind as its `kind`. With `bomb` it is a **bomb arrow**, which explodes once, with `swap` a **swap arrow**, which trades places once, with `bouncy` a **bouncy arrow**, which bounces before it lands, and with `split` the middle arrow of a **split shot**, whose other two arrows have none. The `kind` of every other arrow, of a bomb arrow that has exploded and of a swap, bouncy or split arrow that has landed is empty.
 
 ### Item
 
@@ -315,7 +316,8 @@ All game entities implement this interface.
 | `absorbDeath()` | [player_shield.go](../../backend/pkg/server/game_objects/player_shield.go) |
 | `ResolveSwaps()` | [swap.go](../../backend/pkg/server/game_objects/swap.go) |
 | `flyBouncy()` | [bouncy.go](../../backend/pkg/server/game_objects/bouncy.go) |
-| Item constants | [constants.go:127-133](../../backend/pkg/server/constants/constants.go#L127-L133) |
+| `splitExtras()`, `expired()`, `replaceArrow()` | [split.go](../../backend/pkg/server/game_objects/split.go) |
+| Item constants | [constants.go:127-137](../../backend/pkg/server/constants/constants.go#L127-L137) |
 
 - **Item**: an object (`item`) a player takes by touching it. Its **kind** says what it does. It does not move: `x`, `y`, `rad` (12 px, `ItemRadius`) and `kind` never change. [GameRoom](#gameroom) says when one appears. `ItemKinds()` lists every kind that can drop, with its type, a display name and a one-line description. A kind is in the list once it works.
 - **Types**: the type of a kind says when it acts, and on what.
@@ -329,6 +331,7 @@ All game entities implement this interface.
 - **Shield** (`shield`): a player item without a time limit. It saves its holder from one death.
 - **Swap arrow** (`swap`): an arrow item. It makes the arrow a **swap arrow**.
 - **Bouncy arrow** (`bouncy`): an arrow item. It makes the arrow a **bouncy arrow**.
+- **Split arrow** (`split`): an arrow item. It makes the shot a **split shot** of three arrows.
 
 **Explosion:** a bomb arrow explodes once, when it lands on a block or hits a player that does not catch it.
 - **Blast**: the kill zone of a bomb arrow, 80 px (`BombBlastRadiusPx`) around the arrow's `x`, `y` once it has landed, or around the centre of the player it hit. It kills every living player whose centre is that close, through walls too, also one whose catch window is open. Only the direct distance counts, not the one around the room's edge.
@@ -362,6 +365,11 @@ All game entities implement this interface.
 - **Landed** it is an ordinary arrow: `kind` is empty, and anybody can pick it up. Its state keeps a `dir`, unlike that of other landed arrows, since it can have bounced in the tick it landed. After a late tick it keeps its `kind` for one more tick, for the same reason as a bomb arrow waits.
 - **Caught**: the catcher gets the item, with all three bounces, if its slot is empty (see Catching above).
 
+**Split shot:** a player that holds a split arrow fires three arrows at once, for one arrow of its own.
+- **Where they fly**: the middle one where the player aimed, and one 12 degrees to each side (`SplitArrowAngleDeg`), all from the same place at the same speed. Each is an arrow of its own: it hits, is caught, lands and is picked up like any other. A player that several of them touch in one tick dies once, and a [shield](#item) absorbs them all.
+- **The item** is on the middle arrow only (`kind`), so only a catch of that one passes it on. Once it has landed it is an ordinary arrow, after a late tick one tick later.
+- **The other two** vanish 10 s of sim time after they landed (`SplitArrowExtraLifetimeSec`), with an `object_destroyed` event, if nobody took them, so that a long game does not fill up with arrows. The arrow that takes the place of one that hit a player (see Dropped arrow above) vanishes in the same way.
+
 ### Block
 
 | Item | Location |
@@ -375,7 +383,7 @@ Static geometry from the map layout: each block is one axis-aligned rectangle me
 | Item | Location |
 |------|----------|
 | `BulletGameObject` | [bullet_game_object.go](../../backend/pkg/server/game_objects/bullet_game_object.go) |
-| Bullet constants | [constants.go:104-107](../../backend/pkg/server/constants/constants.go#L104-L107) |
+| Bullet constants | [constants.go:104-108](../../backend/pkg/server/constants/constants.go#L104-L108) |
 
 Fast projectile with short lifetime (0.1s, 1024px range).
 
@@ -536,7 +544,7 @@ Response:
 |----------|----------|
 | All physics constants | [constants.go:6-11](../../backend/pkg/server/constants/constants.go#L6-L11) |
 | Room constants | [constants.go:14-21](../../backend/pkg/server/constants/constants.go#L14-L21) |
-| Object state keys | [constants.go:42-75](../../backend/pkg/server/constants/constants.go#L42-L75) |
+| Object state keys | [constants.go:41-76](../../backend/pkg/server/constants/constants.go#L41-L76) |
 
 **Key values:**
 - Gravity: 35 m/s² for players (`PlayerGravityMetersPerSec2`), 20 m/s² for arrows (`AccelerationDueToGravityMetersPerSec2`); both heavier than real

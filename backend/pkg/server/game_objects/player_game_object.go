@@ -357,21 +357,20 @@ func (p *PlayerGameObject) handlePlayerClickInput(event *GameEvent) (bool, []*Ga
 			yClick := event.Data["y"].(float64)
 			arrow := NewArrowGameObject(uuid.New().String(), p, xClick, yClick, powerRatio, p.wrapPosition, p.clock)
 			// The arrow item a player holds gives the arrow its power
+			arrows := []*ArrowGameObject{arrow}
 			if held := p.heldItem(); itemTypeOf(held) == ItemTypeArrow {
 				arrow.SetState(constants.StateKind, held)
 				p.SetState(constants.StateItem, "")
+				if held == constants.ItemKindSplit {
+					arrows = append(arrows, splitExtras(arrow)...)
+				}
 			}
 			p.actionCounts.ArrowsShot++
-			return true, []*GameEvent{NewGameEvent(
-				"",
-				EventObjectCreated,
-				map[string]interface{}{
-					"type":   constants.ObjectTypeArrow,
-					"object": arrow,
-				},
-				1,
-				p,
-			)}
+			var created []*GameEvent
+			for _, shot := range arrows {
+				created = append(created, p.arrowCreated("", shot))
+			}
+			return true, created
 		}
 		return false, nil
 	}
@@ -517,7 +516,7 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 
 					// Create a grounded arrow if the player has any
 					if arrowCount, exists := p.GetStateValue(constants.StateArrowCount); exists && arrowCount.(int) > 0 {
-						raisedEvents = append(raisedEvents, p.dropArrow(event.RoomID))
+						raisedEvents = append(raisedEvents, p.replaceArrow(event.RoomID, arrow))
 					}
 
 					// Mark arrow as destroyed
@@ -627,12 +626,17 @@ func (p *PlayerGameObject) passedBy(obj GameObject, shape geo.Shape) (bool, []*g
 // dropArrow returns the event that puts an arrow on the ground at the player's stored
 // location. It does not change the player's arrow count.
 func (p *PlayerGameObject) dropArrow(roomID string) *GameEvent {
+	return p.arrowCreated(roomID, newDroppedArrowGameObject(uuid.New().String(), p, p.wrapPosition, p.clock))
+}
+
+// arrowCreated returns the event that puts an arrow of the player into the room.
+func (p *PlayerGameObject) arrowCreated(roomID string, arrow *ArrowGameObject) *GameEvent {
 	return NewGameEvent(
 		roomID,
 		EventObjectCreated,
 		map[string]interface{}{
 			"type":   constants.ObjectTypeArrow,
-			"object": newDroppedArrowGameObject(uuid.New().String(), p, p.wrapPosition, p.clock),
+			"object": arrow,
 		},
 		1,
 		p,

@@ -91,6 +91,7 @@ const GamePage = () => {
             <p>Take a shield, and it saves you from one death, then pops</p>
             <p>Take a swap arrow, and your next arrow trades your place with the player it hits, and kills nobody</p>
             <p>Take a bouncy arrow, and your next arrow bounces off blocks three times: it can then hit you too</p>
+            <p>Take a split arrow, and your next shot fires three arrows in a fan for the price of one</p>
             <p>Press <strong>M</strong> to mute or unmute the sound</p>
           </details>
         )}
