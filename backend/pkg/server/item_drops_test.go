@@ -2,8 +2,11 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
+	"math"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -300,6 +303,222 @@ func TestItemDrops_NewRound_StartsOver(t *testing.T) {
 			}
 			assertHolds(t, room, "killer", "")
 			expectNextItem(t, room, clock, 10*time.Second)
+		})
+	}
+}
+
+// listedKinds returns every kind that can drop, in the order of the list.
+func listedKinds() []string {
+	var kinds []string
+	for _, kind := range game_objects.ItemKinds() {
+		kinds = append(kinds, kind.Kind)
+	}
+	return kinds
+}
+
+// dropKinds returns the kinds of the next n items that drop in the room, each taken away as
+// soon as it appears.
+func dropKinds(t *testing.T, room *GameRoom, clock *simclock.ManualClock, n int) []string {
+	t.Helper()
+	kinds := make([]string, 0, n)
+	for range n {
+		runTicks(room, clock, 10*time.Second)
+		item := onlyItem(t, room)
+		kinds = append(kinds, item.Kind())
+		item.SetState(constants.StateDestroyed, true)
+		room.removeObject(item)
+		runTicks(room, clock, testTickInterval)
+	}
+	return kinds
+}
+
+func TestItemDrops_OnlyChosenKinds(t *testing.T) {
+	t.Parallel()
+	all := listedKinds()
+	slices.Sort(all)
+
+	// The room does not check the kinds, so the test needs none that work
+	for name, tt := range map[string]struct{ chosen, want []string }{
+		"one":            {chosen: []string{"a"}, want: []string{"a"}},
+		"three":          {chosen: []string{"a", "b", "c"}, want: []string{"a", "b", "c"}},
+		"without a list": {want: all},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			room, clock := newManualClockRoom(t, nil, WithItemDrops(tt.chosen...), WithSeed(1))
+			got := dropKinds(t, room, clock, 30*len(tt.want))
+			slices.Sort(got)
+			if got = slices.Compact(got); !slices.Equal(got, tt.want) {
+				t.Errorf("kinds %v dropped, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestItemDrops_NoRepeat(t *testing.T) {
+	t.Parallel()
+	for _, kinds := range [][]string{{"a", "b"}, {"a", "b", "c", "d"}} {
+		t.Run(fmt.Sprintf("%d kinds", len(kinds)), func(t *testing.T) {
+			t.Parallel()
+			const drops = 4000
+			d := &itemDrops{kinds: kinds}
+			random := newLockedRand(1)
+			counts := make(map[string]int)
+			last := ""
+			for range drops {
+				kind := d.nextKind(random)
+				if kind == last {
+					t.Fatalf("%q dropped twice in a row", kind)
+				}
+				last = kind
+				counts[kind]++
+			}
+			for _, kind := range kinds {
+				if share := float64(counts[kind]) / drops; math.Abs(share-1/float64(len(kinds))) > 0.03 {
+					t.Errorf("%q is %.2f of the drops, want all %d kinds equally often", kind, share, len(kinds))
+				}
+			}
+		})
+	}
+
+	t.Run("in a room, also after a reset", func(t *testing.T) {
+		t.Parallel()
+		room, clock := newManualClockRoom(t, nil, WithItemDrops("a", "b"), WithSeed(1))
+		got := dropKinds(t, room, clock, 5)
+		room.Reset()
+		got = append(got, dropKinds(t, room, clock, 5)...)
+		if len(slices.Compact(slices.Clone(got))) != len(got) {
+			t.Errorf("kinds %v dropped, want none twice in a row", got)
+		}
+	})
+}
+
+func TestHandleCreateGame_ItemKinds(t *testing.T) {
+	t.Parallel()
+	s := NewServer()
+	for name, tt := range map[string]struct {
+		fields map[string]any
+		want   []string
+	}{
+		"left out": {fields: map[string]any{"itemDrops": true}, want: listedKinds()},
+		"chosen":   {fields: map[string]any{"itemDrops": true, "itemKinds": []string{"bomb"}}, want: []string{"bomb"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			request := map[string]any{"playerName": "player", "roomName": "room", "mapType": "default"}
+			maps.Copy(request, tt.fields)
+			recorder := doJSON(t, s.HandleCreateGame, http.MethodPost, "/api/createGame", request, nil)
+			if recorder.Code != http.StatusOK {
+				t.Fatalf("status %d, want 200: %s", recorder.Code, recorder.Body)
+			}
+			var created CreateGameHTTPResponse
+			if err := json.Unmarshal(recorder.Body.Bytes(), &created); err != nil {
+				t.Fatalf("Failed to decode create response: %v", err)
+			}
+			room := mustRoom(t, s, created.RoomID)
+			t.Cleanup(room.StopTickLoop)
+			if got := room.itemDrops.kinds; !slices.Equal(got, tt.want) {
+				t.Errorf("the room drops %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestHandleCreateGame_ItemKinds_Invalid(t *testing.T) {
+	t.Parallel()
+	s := NewServer()
+	for name, fields := range map[string]map[string]any{
+		"unknown kind":            {"itemDrops": true, "itemKinds": []string{"bomb", "teapot"}},
+		"repeated kind":           {"itemDrops": true, "itemKinds": []string{"bomb", "bomb"}},
+		"empty list":              {"itemDrops": true, "itemKinds": []string{}},
+		"without itemDrops":       {"itemKinds": []string{"bomb"}},
+		"with itemDrops false":    {"itemDrops": false, "itemKinds": []string{"bomb"}},
+		"itemDrops, trainingMode": {"itemDrops": true, "itemKinds": []string{"bomb"}, "trainingMode": true},
+		"itemDrops, seed":         {"itemDrops": true, "itemKinds": []string{"bomb"}, "seed": 7},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			request := map[string]any{"playerName": "player", "roomName": "room", "mapType": "default"}
+			maps.Copy(request, fields)
+			recorder := doJSON(t, s.HandleCreateGame, http.MethodPost, "/api/createGame", request, nil)
+			if recorder.Code != http.StatusBadRequest {
+				t.Errorf("status %d, want 400: %s", recorder.Code, recorder.Body)
+			}
+		})
+	}
+}
+
+func TestHandleGetItems(t *testing.T) {
+	t.Parallel()
+	mux := http.NewServeMux()
+	NewServer().RegisterRoutes(mux)
+
+	recorder := doJSON(t, mux.ServeHTTP, http.MethodGet, "/api/items", nil, nil)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("status %d, want 200: %s", recorder.Code, recorder.Body)
+	}
+	// Raw fields rather than the response struct, to check the names clients read
+	var response struct{ Items []map[string]string }
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil {
+		t.Fatalf("Failed to decode response: %v", err)
+	}
+	var listed []string
+	for _, item := range response.Items {
+		listed = append(listed, item["kind"])
+		if item["name"] == "" || item["description"] == "" {
+			t.Errorf("item %v has no name or no description", item)
+		}
+		if !slices.Contains([]string{"arrow", "player", "room"}, item["type"]) {
+			t.Errorf("item %v has an unknown type", item)
+		}
+	}
+	room, _ := newManualClockRoom(t, nil, WithItemDrops())
+	if len(listed) == 0 || !slices.Equal(listed, room.itemDrops.kinds) {
+		t.Errorf("the list has %v, want the kinds that drop, %v", listed, room.itemDrops.kinds)
+	}
+
+	if recorder := doJSON(t, mux.ServeHTTP, http.MethodPost, "/api/items", nil, nil); recorder.Code != http.StatusMethodNotAllowed {
+		t.Errorf("POST gets status %d, want 405", recorder.Code)
+	}
+}
+
+func TestPlayerEffects_Cleared(t *testing.T) {
+	t.Parallel()
+	for name, end := range map[string]func(m *matchTest){
+		"death": func(m *matchTest) { m.kill("killer", "victim") },
+		"reset": func(m *matchTest) { m.room.Reset() },
+		"new round": func(m *matchTest) {
+			m.kill("victim", "killer")
+			runTicks(m.room, m.clock, 2*time.Second)
+			m.assertPhase(types.MatchPhasePlaying, 2)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var opts []RoomOption
+			if name != "reset" {
+				opts = append(opts, WithRounds(3))
+			}
+			room, clock := newManualClockRoom(t, nil, opts...)
+			victim := roomPlayer(t, room, "victim")
+			effects := func() map[string]float64 {
+				return victim.GetState()[constants.StateEffects].(map[string]float64)
+			}
+			if got := effects(); got == nil || len(got) != 0 {
+				t.Errorf("a new player has effects %v, want an empty map", got)
+			}
+
+			// The first tick starts the match, which resets the players
+			runTicks(room, clock, testTickInterval)
+			victim.SetState(constants.StateEffects, map[string]float64{"a": 0, "b": 1e15})
+			runTicks(room, clock, testTickInterval)
+			if got := effects(); len(got) != 2 {
+				t.Errorf("effects %v after a tick, want both", got)
+			}
+			end(&matchTest{t: t, room: room, clock: clock})
+			if got := effects(); got == nil || len(got) != 0 {
+				t.Errorf("effects %v, want an empty map", got)
+			}
 		})
 	}
 }

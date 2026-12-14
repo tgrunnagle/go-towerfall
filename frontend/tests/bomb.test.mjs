@@ -111,6 +111,31 @@ test('items and bombs are drawn', async (t) => {
     assert.equal(error.mock.callCount(), 0);
 });
 
+test('an item of an unknown kind is drawn as a plain marker', async (t) => {
+    const sheets = { items: { width: 64, height: 32 }, player: { width: 100, height: 40 } };
+    // 'constructor' is a property of every object, so a careless lookup would find it
+    for (const kind of ['other', 'constructor']) {
+        for (const images of [sheets, {}]) {
+            await t.test(`${kind}, ${images === sheets ? 'with' : 'without'} sprites`, () => {
+                manager.reset();
+                manager.setCurrentPlayerObjectId('me');
+                sprites.images = images;
+                update(playerState('me', { x: 100, ac: 2 }), playerState('holder', { x: 500, ac: 0 }), itemState({ kind }));
+                let drawn = draw();
+                assert.deepEqual(arcs(drawn).filter(([x]) => x === 300).map(([, , radius]) => radius), [12]);
+                assert.equal(frameDrawn(drawn, 'bomb').length, 0);
+                const iconsBefore = arcs(drawn).filter(([, , radius]) => radius === 4).length;
+
+                update(playerState('holder', { x: 500, ac: 0, itm: kind }));
+                drawn = draw();
+                assert.equal(arcs(drawn).filter(([, , radius]) => radius === 4).length, iconsBefore + 1);
+                assert.equal(frameDrawn(drawn, 'bombIcon').length, 0);
+            });
+        }
+    }
+    assert.equal(error.mock.callCount(), 0);
+});
+
 test('a taken item disappears', () => {
     update(itemState());
     manager.handleGameStateUpdate({

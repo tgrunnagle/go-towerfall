@@ -1,5 +1,5 @@
 import { GameObjectWithPosition } from "./GameObject.js";
-import { drawPlainBomb } from "./ItemGameObject.js";
+import { itemKind } from "../ItemKinds.js";
 import { Constants } from "../Constants.js";
 import { bodySide, bowPullStep, legsFrame, nextPose, snapAim } from "../PlayerPose.js";
 import { ART_SCALE, FRAMES, sprites } from "../Sprites.js";
@@ -12,6 +12,9 @@ const BOW_PIVOT_X = 3;
 // top of the icons and of the marker, leaving a small gap between each.
 const ARROW_ICONS_OFFSET_PX = 32;
 const MARKER_OFFSET_PX = 46;
+
+// Radius of the icon of a held item where it is drawn without a sprite
+const PLAIN_ITEM_ICON_RADIUS_PX = 4;
 
 // The colour of the player with this ID. Players differ only in hue.
 export function playerColor(id, saturationPct = Constants.PLAYER_COLOR_SATURATION_PCT) {
@@ -281,22 +284,27 @@ export class PlayerGameObject extends GameObjectWithPosition {
         this.dashTrail = [...this.dashTrail, { figure, atMs: now }].slice(-Constants.DASH_TRAIL_COPIES);
     }
 
-    holdsBomb() {
-        return this.serverState.itm === 'bomb';
-    }
-
-    // Draws an icon for each arrow, and then one for a bomb it holds, in a centred row
+    // Draws an icon for each arrow, and then one for the item it holds, in a centred row
     // above the name. playerTop is the top of the player's circle.
     drawArrowIcons(canvasCtx, x, playerTop) {
-        const arrowCount = this.serverState.ac || 0;
+        const { ac, itm } = this.serverState;
+        const arrowCount = ac || 0;
         const spacing = (FRAMES.arrowIcon.w + 1) * ART_SCALE;
-        const iconCount = arrowCount + (this.holdsBomb() ? 1 : 0);
+        const iconCount = arrowCount + (itm ? 1 : 0);
         const left = x - (iconCount * spacing - ART_SCALE) / 2;
         for (let i = 0; i < arrowCount; i++) {
             sprites.draw(canvasCtx, 'arrowIcon', left + i * spacing, playerTop - ARROW_ICONS_OFFSET_PX);
         }
-        if (this.holdsBomb()) {
-            sprites.draw(canvasCtx, 'bombIcon', left + arrowCount * spacing, playerTop - ARROW_ICONS_OFFSET_PX);
+        if (!itm) return;
+        const { iconFrame, drawPlain } = itemKind(itm);
+        const itemLeft = left + arrowCount * spacing;
+        const top = playerTop - ARROW_ICONS_OFFSET_PX;
+        if (iconFrame) {
+            sprites.draw(canvasCtx, iconFrame, itemLeft, top);
+        } else {
+            // In the middle of where the icon of a known kind is
+            const { w, h } = FRAMES.arrowIcon;
+            drawPlain(canvasCtx, itemLeft + w * ART_SCALE / 2, top + h * ART_SCALE / 2, PLAIN_ITEM_ICON_RADIUS_PX);
         }
     }
 
@@ -334,8 +342,9 @@ export class PlayerGameObject extends GameObjectWithPosition {
             canvasCtx.lineWidth = 2;
             canvasCtx.stroke();
         }
-        if (this.holdsBomb()) {
-            drawPlainBomb(canvasCtx, x - playerRadius + arrowCount * arrowSpacing + 4, y - playerRadius - 17, 4);
+        const { itm } = this.serverState;
+        if (itm) {
+            itemKind(itm).drawPlain(canvasCtx, x - playerRadius + arrowCount * arrowSpacing + 4, y - playerRadius - 17, PLAIN_ITEM_ICON_RADIUS_PX);
         }
 
         // Draw velocity indicator

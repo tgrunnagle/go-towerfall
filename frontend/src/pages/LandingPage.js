@@ -1,6 +1,6 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { getMaps, createGame, joinGame } from '../Api';
+import { getMaps, getItems, createGame, joinGame } from '../Api';
 import './LandingPage.css';
 
 // Map preselected when creating a game, if the server offers it
@@ -14,6 +14,11 @@ const ROUNDS_TO_WIN_OPTIONS = [
   { value: 0, label: 'Free play (no rounds)' },
 ];
 const PRESELECTED_ROUNDS_TO_WIN = 5;
+
+// Which items drop, offered when creating a game
+const ALL_ITEMS = 'all';
+const NO_ITEMS = 'none';
+const SELECTED_ITEMS = 'selected';
 
 // The server refuses a longer player name
 const MAX_PLAYER_NAME_LENGTH = 64;
@@ -32,7 +37,13 @@ const LandingPage = () => {
   const [maps, setMaps] = useState([]);
   const [selectedMap, setSelectedMap] = useState('');
   const [roundsToWin, setRoundsToWin] = useState(PRESELECTED_ROUNDS_TO_WIN);
-  const [itemDrops, setItemDrops] = useState(true);
+  const [itemChoice, setItemChoice] = useState(ALL_ITEMS);
+  const [items, setItems] = useState([]);
+  const [itemsFailed, setItemsFailed] = useState(false);
+  const [untickedKinds, setUntickedKinds] = useState([]);
+
+  const tickedKinds = items.map(item => item.kind).filter(kind => !untickedKinds.includes(kind));
+  const noItemTicked = itemChoice === SELECTED_ITEMS && tickedKinds.length === 0;
 
   useEffect(() => {
     const loadMaps = async () => {
@@ -52,7 +63,24 @@ const LandingPage = () => {
     loadMaps();
   }, []);
 
-  const handleCreateGame = useCallback(async (e) => {
+  useEffect(() => {
+    const loadItems = async () => {
+      try {
+        setItems(await getItems());
+      } catch (error) {
+        // All items and no items work without the list
+        console.error('Error loading items:', error);
+        setItemsFailed(true);
+      }
+    };
+
+    loadItems();
+  }, []);
+
+  const toggleKind = (kind) => setUntickedKinds(unticked =>
+    unticked.includes(kind) ? unticked.filter(other => other !== kind) : [...unticked, kind]);
+
+  const handleCreateGame = async (e) => {
     e.preventDefault();
     if (!roomName || !playerName || !selectedMap) {
       setError('Please fill in all fields');
@@ -68,7 +96,8 @@ const LandingPage = () => {
         roomName,
         mapType: selectedMap,
         roundsToWin,
-        itemDrops
+        itemDrops: itemChoice !== NO_ITEMS,
+        ...(itemChoice === SELECTED_ITEMS && { itemKinds: tickedKinds })
       });
       
       // Navigate to game page with game info as query parameters
@@ -78,7 +107,7 @@ const LandingPage = () => {
       setError('Failed to connect to server');
       setIsLoading(false);
     }
-  }, [navigate, playerName, roomName, selectedMap, roundsToWin, itemDrops]);
+  };
 
   const handleJoinGame = useCallback(async (e) => {
     e.preventDefault();
@@ -200,20 +229,43 @@ const LandingPage = () => {
                 </div>
 
                 <div className="form-group">
-                  <label className="checkbox-label">
-                    <input
-                      type="checkbox"
-                      checked={itemDrops}
-                      onChange={(e) => setItemDrops(e.target.checked)}
-                      disabled={isLoading}
-                    />
-                    Item drops
-                  </label>
+                  <label htmlFor="items-select">Items</label>
+                  <select
+                    id="items-select"
+                    value={itemChoice}
+                    onChange={(e) => setItemChoice(e.target.value)}
+                    disabled={isLoading}
+                  >
+                    <option value={ALL_ITEMS}>All items</option>
+                    <option value={NO_ITEMS}>No items</option>
+                    <option value={SELECTED_ITEMS} disabled={items.length === 0}>Select items</option>
+                  </select>
+                  {itemsFailed && <p className="hint">The list of items could not be loaded, so you cannot select from it</p>}
                 </div>
+
+                {itemChoice === SELECTED_ITEMS && (
+                  <div className="form-group" role="group" aria-label="Items that drop">
+                    {items.map(({ kind, name, description }) => (
+                      <label key={kind} className="checkbox-label">
+                        <input
+                          type="checkbox"
+                          checked={tickedKinds.includes(kind)}
+                          onChange={() => toggleKind(kind)}
+                          disabled={isLoading}
+                        />
+                        <span>
+                          {name}
+                          <span className="item-description">{description}</span>
+                        </span>
+                      </label>
+                    ))}
+                    {noItemTicked && <p className="hint">Pick at least one item, or choose "No items"</p>}
+                  </div>
+                )}
                 
                 {error && <div className="error">{error}</div>}
                 
-                <button type="submit" className="btn" disabled={isLoading}>
+                <button type="submit" className="btn" disabled={isLoading || noItemTicked}>
                   {isLoading ? 'Creating...' : 'Start Game'}
                 </button>
               </form>

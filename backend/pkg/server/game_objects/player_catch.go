@@ -35,16 +35,17 @@ func (p *PlayerGameObject) catchOpen(now time.Time) bool {
 }
 
 // catchArrow uses up an arrow that touched the player at point during the catch window:
-// the player keeps it if it has room, and the bomb of a bomb arrow either way. The window
-// stays open, and will leave no cooldown.
+// the player keeps it if it has room, and takes over the arrow's item, whether it kept the
+// arrow or not, unless it holds one already. The window stays open, and will leave no cooldown.
 func (p *PlayerGameObject) catchArrow(roomID string, arrow *ArrowGameObject, point *geo.Point, now time.Time) *GameEvent {
 	arrow.ReportCollision(p, point.X, point.Y)
 	p.actionCounts.Catches++
 	if arrowCount, exists := p.GetStateValue(constants.StateArrowCount); exists && arrowCount.(int) < constants.PlayerMaxArrows {
 		p.SetState(constants.StateArrowCount, arrowCount.(int)+1)
 	}
-	if arrow.isBomb() {
-		p.SetState(constants.StateItem, constants.ItemKindBomb)
+	if p.heldItem() == "" {
+		kind, _ := arrow.GetStateValue(constants.StateKind)
+		p.SetState(constants.StateItem, kind)
 	}
 	p.SetState(constants.StateCatchCooldownUntil, float64(now.UnixMilli()))
 	return NewGameEvent(
