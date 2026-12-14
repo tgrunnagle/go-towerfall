@@ -465,7 +465,8 @@ class ModelRegistry:
         Generations are numbered in order of registration.
 
         Returns:
-            Next generation number (0 if registry is empty)
+            Next generation number (0 only if no model is indexed and no model
+            directory exists)
         """
         return self._backend.get_next_generation()
 

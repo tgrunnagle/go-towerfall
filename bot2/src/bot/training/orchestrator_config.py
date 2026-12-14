@@ -124,7 +124,7 @@ class OrchestratorConfig:
         checkpoint_interval: Timesteps between saving checkpoints
         checkpoint_dir: Directory to save training checkpoints. None means
             the run directory's `checkpoints` from the CLI, and
-            `DEFAULT_CHECKPOINT_DIR` without it (see `checkpoint_path`)
+            `DEFAULT_CHECKPOINT_DIR` without it (see `resolved_checkpoint_dir`)
         registry_path: Path to the model registry storage
         opponent: The stage trained against: "stationary" (an opponent that
             stands still), "rule_based" (`RuleBasedBot`) or
@@ -231,7 +231,7 @@ class OrchestratorConfig:
             raise ValueError("max_eval_episode_steps must be at least 1")
 
     @property
-    def checkpoint_path(self) -> Path:
+    def resolved_checkpoint_dir(self) -> Path:
         """The directory checkpoints, and relative metrics, are written to."""
         return Path(self.checkpoint_dir or DEFAULT_CHECKPOINT_DIR)
 

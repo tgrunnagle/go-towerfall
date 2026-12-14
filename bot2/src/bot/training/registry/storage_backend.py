@@ -300,7 +300,8 @@ class StorageBackend:
         no entry, whose number must not be picked again.
 
         Returns:
-            Next generation number (0 if no models registered)
+            Next generation number (0 only if no model is indexed and no model
+            directory exists)
         """
         with self._lock:
             index = self._read_index()

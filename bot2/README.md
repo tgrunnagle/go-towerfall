@@ -149,8 +149,8 @@ Each run keeps its record, checkpoints and metrics in `.training_runs/<run-id>/`
 `checkpoint_dir` (or `--checkpoint-dir`) puts the checkpoints and metrics elsewhere;
 two runs given the same directory overwrite each other's files. `train status
 --verbose` shows where a run's are. Delete a run's directory to discard it. Runs
-may share a registry, except self-play runs: generations are numbered in the order
-models are registered.
+may share a registry, since generations are numbered in the order models are
+registered. Self-play runs are the exception: each needs a registry of its own.
 
 Training uses the CPU by default, with one PyTorch thread per run, which is faster
 than the GPU for this network. Set `ppo_config.training.device` to `cuda` or `auto`

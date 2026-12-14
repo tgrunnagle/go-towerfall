@@ -250,7 +250,7 @@ class TestOrchestrator:
 
         assert str(excinfo.value) == ERROR_TEXT
         assert orchestrator.logged_error is excinfo.value
-        checkpoints = list(config.checkpoint_path.glob("checkpoint_*.zip"))
+        checkpoints = list(config.resolved_checkpoint_dir.glob("checkpoint_*.zip"))
         assert [p.name for p in checkpoints] == [f"checkpoint_{300 * NUM_ENVS}.zip"]
         assert is_sb3_checkpoint(checkpoints[0])
         assert sum(ERROR_TEXT in record.getMessage() for record in caplog.records) == 1
@@ -275,7 +275,7 @@ class TestOrchestrator:
             await orchestrator.train()
         await orchestrator.cleanup()
 
-        checkpoints = list(config.checkpoint_path.glob("checkpoint_*.zip"))
+        checkpoints = list(config.resolved_checkpoint_dir.glob("checkpoint_*.zip"))
         assert [p.name for p in checkpoints] == [f"checkpoint_{ROLLOUT}.zip"]
         assert isinstance(orchestrator.logged_error, SteppedEnvError)
         assert sum("room-9" in record.getMessage() for record in caplog.records) == 1
@@ -292,7 +292,7 @@ class TestOrchestrator:
         with pytest.raises(SteppedEnvError):
             await first.train()
         await first.cleanup()
-        checkpoint = config.checkpoint_path / "checkpoint_4096.zip"
+        checkpoint = config.resolved_checkpoint_dir / "checkpoint_4096.zip"
         assert checkpoint.exists()
 
         async with TrainingOrchestrator(config, fake_env_factory()) as second:
@@ -675,7 +675,7 @@ class TestOrchestrator:
         config = make_config(tmp_path, checkpoint_interval=ROLLOUT)
         async with TrainingOrchestrator(config, fake_env_factory()) as first:
             await first.train()
-        checkpoint = config.checkpoint_path / f"checkpoint_{ROLLOUT}.zip"
+        checkpoint = config.resolved_checkpoint_dir / f"checkpoint_{ROLLOUT}.zip"
 
         async with TrainingOrchestrator(config, fake_env_factory()) as second:
             second.load_checkpoint(str(checkpoint))
@@ -698,7 +698,7 @@ class TestOrchestrator:
         async with TrainingOrchestrator(config, fake_env_factory()) as orchestrator:
             assert orchestrator.metrics_logger is not None
             await orchestrator.train()
-        metrics_dir = config.checkpoint_path / "run-metrics"
+        metrics_dir = config.resolved_checkpoint_dir / "run-metrics"
         metrics_file = metrics_dir / "files" / "metrics.jsonl"
         assert metrics_file.is_file()
         text = metrics_file.read_text()

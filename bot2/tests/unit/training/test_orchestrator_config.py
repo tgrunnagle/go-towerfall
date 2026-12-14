@@ -132,7 +132,7 @@ class TestOrchestratorConfigDefaults:
         assert config.total_timesteps == 1_000_000
         assert config.checkpoint_interval == 10_000
         assert config.checkpoint_dir is None
-        assert config.checkpoint_path == Path("./checkpoints")
+        assert config.resolved_checkpoint_dir == Path("./checkpoints")
         assert config.registry_path == "./model_registry"
         assert config.opponent_model_id is None
         assert config.ticks_per_step == 4

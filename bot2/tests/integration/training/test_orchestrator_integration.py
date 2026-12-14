@@ -156,7 +156,7 @@ class TestOrchestratorTraining:
         config.total_timesteps = ROLLOUT
         async with TrainingOrchestrator(config) as first:
             await first.train()
-        checkpoint = config.checkpoint_path / f"checkpoint_{ROLLOUT}.zip"
+        checkpoint = config.resolved_checkpoint_dir / f"checkpoint_{ROLLOUT}.zip"
         assert checkpoint.exists()
 
         config.total_timesteps = 2 * ROLLOUT

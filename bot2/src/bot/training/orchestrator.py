@@ -307,7 +307,7 @@ class TrainingOrchestrator:
             metrics_log_dir = Path(self.config.metrics_config.log_dir)
             if not metrics_log_dir.is_absolute():
                 # Make relative paths relative to checkpoint_dir
-                metrics_log_dir = self.config.checkpoint_path / metrics_log_dir
+                metrics_log_dir = self.config.resolved_checkpoint_dir / metrics_log_dir
             self.metrics_logger = MetricsLogger(
                 log_dir=metrics_log_dir,
                 enable_tensorboard=self.config.metrics_config.enable_tensorboard,
@@ -317,7 +317,7 @@ class TrainingOrchestrator:
             )
             logger.info("Metrics logger initialized: %s", metrics_log_dir)
 
-        self.config.checkpoint_path.mkdir(parents=True, exist_ok=True)
+        self.config.resolved_checkpoint_dir.mkdir(parents=True, exist_ok=True)
 
         logger.info(
             "Setup complete. Observation space: %s, action space: %s",
@@ -627,7 +627,8 @@ class TrainingOrchestrator:
         if self.model is None:
             return None
         checkpoint_path = (
-            self.config.checkpoint_path / f"checkpoint_{self.total_timesteps}.zip"
+            self.config.resolved_checkpoint_dir
+            / f"checkpoint_{self.total_timesteps}.zip"
         )
         self.model.save(checkpoint_path)
         logger.info("Saved checkpoint: %s", checkpoint_path)
