@@ -144,6 +144,7 @@ task release:verify VERSION=X.Y.Z
 
 - A and D to move, W to jump, S to fall fast
 - Space to dash towards the held keys, or along your aim with none held
+- W in the air beside a wall to kick off it, also after your last jump or dash. The same side does not work twice in a row
 - Land on another player from above to kill it and bounce off
 - Click, hold, and release left mouse button to shoot arrows
 - Right click catches an arrow, or cancels a shot while drawing

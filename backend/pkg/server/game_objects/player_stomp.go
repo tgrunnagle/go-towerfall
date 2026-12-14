@@ -124,8 +124,9 @@ func (s *stompPath) fallSpeed() float64 {
 
 // speedSlack returns how much faster than another player, in px/s, the player of s must
 // come down to count as coming down on it. A player moves by the speed it had at the start
-// of a step, so inputs that split its tick into shorter steps make it cover more than one
-// that falls together with it: up to half of what gravity adds to the speed over the path.
+// of a step, so inputs that split its tick into shorter steps, or a wall jump's lock that
+// ends in it, make it cover more than one that falls together with it: up to half of what
+// gravity adds to the speed over the path.
 // The slack stays below the slowest fall that stomps, so that such a fall onto a standing
 // player always does, however long the tick.
 func (s *stompPath) speedSlack() float64 {
