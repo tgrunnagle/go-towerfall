@@ -47,10 +47,10 @@ def episode_outcome(kills: int, deaths: int) -> Outcome:
     """The outcome of an ended episode, from the agent's kills and deaths in it.
 
     In a one-life episode this is: a loss when the agent died (a step in
-    which both players die included), a win when its arrow killed the
-    opponent, and a draw otherwise (the step limit, or an opponent death
-    the agent did not cause). With several lives, the agent won when it
-    killed more often than it died.
+    which both players die included), a win when it killed the opponent,
+    with an arrow or a stomp, and a draw otherwise (the step limit, or an
+    opponent death the agent did not cause). With several lives, the agent
+    won when it killed more often than it died.
     """
     if kills > deaths:
         return "win"

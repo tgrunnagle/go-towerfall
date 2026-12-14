@@ -10,20 +10,8 @@ For detailed architecture information, see [docs/architecture/backend.md](../doc
 
 - Go 1.27+
 - Task (task runner)
-- golangci-lint (for linting)
 
-Install golangci-lint:
-
-```bash
-# macOS
-brew install golangci-lint
-
-# Windows
-go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest
-
-# Linux
-curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh | sh -s -- -b $(go env GOPATH)/bin
-```
+`task be:lint` builds its own pinned golangci-lint, so there is nothing to install for linting. The first run is slow.
 
 ### Installation
 

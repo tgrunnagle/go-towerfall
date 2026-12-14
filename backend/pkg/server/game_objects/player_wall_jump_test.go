@@ -299,6 +299,10 @@ func TestPlayerWallJump_InputDuringDelay_OnlyMovesAndLandingEndIt(t *testing.T) 
 			player.SetState(constants.StateDy, 300.0)
 			tickFor(player, clock, append(objects, NewBlockGameObject("floor", rectPoints(0, 500, 800, 520))), 20*time.Millisecond)
 		}, wantDx: -walkPxPerSec, wantLater: -walkPxPerSec, wantJumps: 0},
+		{name: "stomp", act: func(player *PlayerGameObject, _ *simclock.ManualClock, objects []GameObject) {
+			pressKey(player, "A", objects)
+			player.bounce()
+		}, wantDx: -walkPxPerSec, wantLater: -walkPxPerSec, wantJumps: 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -363,6 +367,9 @@ func TestPlayerWallJump_LastSide_Forgotten(t *testing.T) {
 		{name: "landing", forget: func(_ *testing.T, player *PlayerGameObject, clock *simclock.ManualClock) {
 			placeInAir(player, 400, 478, 300, 1)
 			tickFor(player, clock, []GameObject{player, NewBlockGameObject("floor", rectPoints(0, 500, 800, 520))}, 20*time.Millisecond)
+		}},
+		{name: "stomp, which counts as a landing", forget: func(_ *testing.T, player *PlayerGameObject, _ *simclock.ManualClock) {
+			player.bounce()
 		}},
 		{name: "respawn", forget: func(t *testing.T, player *PlayerGameObject, clock *simclock.ManualClock) {
 			t.Helper()

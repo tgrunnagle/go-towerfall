@@ -89,16 +89,16 @@ class TestNeuralNetBot:
         wanted = Controls(move=Move.RIGHT, jump=True, shoot=Shoot.HOLD, aim=6)
         player = make_player(x=300, y=500)
         state = make_state(player, make_player("enemy", 600, 500))
-        bot = NeuralNetBot("player-1", StubModel(wanted))
+        bot = NeuralNetBot("player-1", StubModel(wanted), clock_ms=lambda: 0.0)
         bot.update_state(state)
 
         events = await bot.decide_actions()
 
-        assert events == map_controls(Controls(), wanted, player, 800, 800)
+        assert events == map_controls(Controls(), wanted, player, 800, 800, 0.0)
         assert events  # the stub's controls produce events
         # On the next step the previous controls are the ones just chosen.
         assert await bot.decide_actions() == map_controls(
-            wanted, wanted, player, 800, 800
+            wanted, wanted, player, 800, 800, 0.0
         )
 
     async def test_observation_uses_supplied_clock_and_previous_controls(
@@ -134,6 +134,20 @@ class TestNeuralNetBot:
 
         prev_shoot = OWN_FEATURES.index("prev_shoot")
         assert [obs[prev_shoot] for obs in model.observations] == [0.0, -1.0, 0.0]
+
+    async def test_catch_waits_for_cooldown_on_supplied_clock(self) -> None:
+        """The mapping gets the same clock as the observation."""
+        now = [749.0]
+        bot = NeuralNetBot(
+            "player-1", StubModel(Controls(shoot=Shoot.CANCEL)), clock_ms=lambda: now[0]
+        )
+        player = make_player().model_copy(
+            update={"catch_cooldown_until": 750.0, "direction": 0.0}
+        )
+        bot.update_state(make_state(player))
+        assert await bot.decide_actions() == []
+        now[0] = 750.0
+        assert await bot.decide_actions() == [("mouse_right", True, player.x, player.y)]
 
     async def test_deterministic_by_default_and_configurable(self) -> None:
         model = StubModel(Controls())

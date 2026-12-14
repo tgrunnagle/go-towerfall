@@ -368,8 +368,10 @@ tasks:
   be:lint:
     dir: backend
     desc: Run backend linting with golangci-lint
+    # golangci-lint refuses to run when built with an older Go than go.mod targets, so build
+    # it with this module's toolchain. Keep the version the same as in backend.yml.
     cmds:
-      - golangci-lint run
+      - GOTOOLCHAIN="$(go env GOVERSION)" go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run
 
   be:format:
     dir: backend
@@ -413,6 +415,7 @@ tasks:
     cmds:
       - task: be:build
       - task: be:vet
+      - task: be:test
 
   be:run:
     dir: backend

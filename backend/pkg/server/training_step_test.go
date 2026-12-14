@@ -168,6 +168,45 @@ func TestHandleTrainingStep_Kill_StatsAndEventInSameResponse(t *testing.T) {
 	}
 }
 
+func TestHandleTrainingStep_Stomp_CountsOnce(t *testing.T) {
+	t.Parallel()
+
+	s := newSteppedServer(t)
+	rr := doJSON(t, s.HandleCreateGame, http.MethodPost, "/api/createGame", CreateGameHTTPRequest{
+		PlayerName:          "first",
+		RoomName:            "stepped",
+		MapType:             "default",
+		TrainingMode:        true,
+		Stepped:             true,
+		DisableRespawnTimer: true,
+	}, nil)
+	var created CreateGameHTTPResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &created); err != nil || rr.Code != http.StatusOK {
+		t.Fatalf("create stepped room: status %d, error %v, body %s", rr.Code, err, rr.Body.String())
+	}
+	victimID := joinRoom(t, s, created, "second", false).PlayerID
+	room := mustRoom(t, s, created.RoomID)
+	stomper := roomPlayer(t, room, created.PlayerID)
+	placePlayer(room, stomper, openX, groundY-60)
+	stomper.SetState(constants.StateDy, fastestFall)
+	placePlayer(room, roomPlayer(t, room, victimID), openX, groundY)
+
+	// The first tick checks where they are, the second one brings them together, and the
+	// rest must not count it again
+	results := mustStep(t, s, 10, TrainingStepRoomRequest{RoomID: room.ID, PlayerToken: created.PlayerToken})
+
+	want := map[string]PlayerStats{created.PlayerID: {Kills: 1}, victimID: {Deaths: 1}}
+	if stats := results[0].PlayerStats; !reflect.DeepEqual(stats, want) {
+		t.Errorf("stats = %+v, want %+v", stats, want)
+	}
+	if stateBool(t, results[0].ObjectStates, victimID, constants.StateDead) {
+		t.Error("the victim is dead after the step, want it respawned at once")
+	}
+	if kills := room.GetKillCount(); kills != 1 {
+		t.Errorf("training kill count = %d, want 1", kills)
+	}
+}
+
 func TestHandleTrainingStep_Reset_ReturnsFullInitialState(t *testing.T) {
 	t.Parallel()
 

@@ -18,12 +18,12 @@ type PlayerGameObject struct {
 	*BaseGameObject
 	Name  string
 	Token string
-	// eventMutex makes the player handle one event at a time. Handle, GetState and Reset
-	// hold it from start to end, so nothing works on a state an event is halfway
-	// through writing. The room's simulation lock already keeps its events apart; this
-	// also covers reads that do not take that lock. It guards the fields below it. A
-	// holder must not call GetState of this or any other player, and must not take the
-	// room's simulation lock or its LockObject.
+	// eventMutex makes the player handle one event at a time. Handle, GetState, Reset and
+	// the steps of ResolveStomps hold it from start to end, so nothing works on a state
+	// an event is halfway through writing. The room's simulation lock already keeps its
+	// events apart; this also covers reads that do not take that lock. It guards the
+	// fields below it. A holder must not call GetState of this or any other player, and
+	// must not take the room's simulation lock or its LockObject.
 	eventMutex sync.Mutex
 	// respawnDeadline is the sim time at or after which a dead player respawns,
 	// on the first game tick that sees it. respawnPending says whether it is set.
@@ -41,8 +41,14 @@ type PlayerGameObject struct {
 	// not when its last event ended
 	kicking bool
 	kickEnd time.Time
-	// lastWall is the side of the wall the player last kicked off since it touched ground
+	// lastWall is the side of the wall the player last kicked off since it landed
 	lastWall wallSide
+	// catching says that the catch window is open until catchEnd, or was when the last tick ended
+	catching bool
+	catchEnd time.Time
+	// stompCheck is where the player was at the room's last stomp check (ResolveStomps).
+	// It is nil if the player was dead then, or has been moved to another place since.
+	stompCheck *stompCheckpoint
 
 	getRespawnLocation func() (float64, float64)
 	wrapPosition       func(float64, float64) (float64, float64)
@@ -101,6 +107,7 @@ func NewPlayerGameObjectWithRespawnTime(
 	// A cooldown that ends now: no shot cooldown is active
 	player.SetState(constants.StateShotCooldownUntil, float64(clock.Now().UnixMilli()))
 	player.SetState(constants.StateDashCooldownUntil, float64(clock.Now().UnixMilli()))
+	player.SetState(constants.StateCatchCooldownUntil, float64(clock.Now().UnixMilli()))
 
 	return player
 }
@@ -148,12 +155,14 @@ func (p *PlayerGameObject) GetState() map[string]interface{} {
 
 	result := p.BaseGameObject.GetState()
 	// Extrapolate without updating state, and without solids: the next tick stops at those
-	motion := p.moveTo(p.clock.Now(), nil)
+	now := p.clock.Now()
+	motion := p.moveTo(now, nil)
 	result[constants.StateX] = motion.x
 	result[constants.StateY] = motion.y
 	result[constants.StateDx] = motion.dx
 	result[constants.StateDy] = motion.dy
 	result[constants.StateDashing] = motion.dashing
+	result[constants.StateCatching] = p.catchOpen(now)
 	if p.onGround {
 		// The ground holds the player up. Clients keep extrapolating from this state
 		// until the next update, so a trace of gravity would draw it in the floor.
@@ -306,7 +315,8 @@ func (p *PlayerGameObject) handlePlayerClickInput(event *GameEvent) (bool, []*Ga
 			return false, nil
 		}
 
-		// Start shooting
+		// Start shooting, which ends a catch window but not its cooldown
+		p.catching = false
 		p.SetState(constants.StateShooting, true)
 		p.SetState(constants.StateShootingStartTime, float64(p.clock.Now().UnixMilli()))
 		return true, nil
@@ -351,14 +361,15 @@ func (p *PlayerGameObject) handlePlayerClickInput(event *GameEvent) (bool, []*Ga
 		return false, nil
 	}
 
-	// right click
-	if event.Data["button"].(int) == 2 {
+	// right click; its release does nothing
+	if event.Data["isDown"].(bool) && event.Data["button"].(int) == 2 {
 		// if right click, stop shooting
 		if shooting, exists := p.GetStateValue(constants.StateShooting); exists && shooting.(bool) {
 			p.SetState(constants.StateShooting, false)
 			return true, nil
 		}
-		return false, nil
+		// otherwise, catch arrows
+		return p.startCatch(p.clock.Now()), nil
 	}
 	return false, nil
 }
@@ -462,24 +473,20 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 				}
 			} else {
 				// Check if the arrow was shot by another player
-				if obj.(*ArrowGameObject).SourcePlayer != p {
+				if arrow := obj.(*ArrowGameObject); arrow.SourcePlayer != p {
+					if p.catchOpen(now) {
+						raisedEvents = append(raisedEvents, p.catchArrow(event.RoomID, arrow, collisionPoints[0], now))
+						stateChanged = true
+						continue
+					}
+
 					// Handle regular arrow collision (damage)
 					p.handleDeath()
 					died = true
 
 					// Create a grounded arrow if the player has any
 					if arrowCount, exists := p.GetStateValue(constants.StateArrowCount); exists && arrowCount.(int) > 0 {
-						arrow := newDroppedArrowGameObject(uuid.New().String(), p, p.wrapPosition, p.clock)
-						raisedEvents = append(raisedEvents, NewGameEvent(
-							event.RoomID,
-							EventObjectCreated,
-							map[string]interface{}{
-								"type":   constants.ObjectTypeArrow,
-								"object": arrow,
-							},
-							1,
-							p,
-						))
+						raisedEvents = append(raisedEvents, p.dropArrow(event.RoomID))
 					}
 
 					// Mark arrow as destroyed
@@ -489,22 +496,11 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 
 					// Get the killer's player ID from the arrow source
 					killerID := ""
-					if arrow, ok := obj.(*ArrowGameObject); ok && arrow.SourcePlayer != nil {
+					if arrow.SourcePlayer != nil {
 						killerID = arrow.SourcePlayer.GetID()
 					}
 
-					raisedEvents = append(raisedEvents, NewGameEvent(
-						event.RoomID,
-						EventPlayerDied,
-						map[string]interface{}{
-							"objectID": p.GetID(),
-							"killerID": killerID,
-							"x":        playerShape.GetCenter().X,
-							"y":        playerShape.GetCenter().Y,
-						},
-						10,
-						p,
-					))
+					raisedEvents = append(raisedEvents, p.diedEvent(event.RoomID, killerID, motion.x, motion.y))
 					stateChanged = true
 				}
 			}
@@ -527,6 +523,11 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 	if !died {
 		p.settle(motion)
 		p.storeMotion(motion, now)
+	}
+
+	if p.catching && !p.catchOpen(now) {
+		p.catching = false
+		stateChanged = true
 	}
 
 	if p.breakOverchargedShot(now) {
@@ -586,11 +587,43 @@ func (p *PlayerGameObject) passedBy(obj GameObject, shape geo.Shape) (bool, []*g
 	return arrow.passedThrough(shape)
 }
 
+// dropArrow returns the event that puts an arrow on the ground at the player's stored
+// location. It does not change the player's arrow count.
+func (p *PlayerGameObject) dropArrow(roomID string) *GameEvent {
+	return NewGameEvent(
+		roomID,
+		EventObjectCreated,
+		map[string]interface{}{
+			"type":   constants.ObjectTypeArrow,
+			"object": newDroppedArrowGameObject(uuid.New().String(), p, p.wrapPosition, p.clock),
+		},
+		1,
+		p,
+	)
+}
+
+// diedEvent returns the event that says that the player died at (x, y).
+func (p *PlayerGameObject) diedEvent(roomID, killerID string, x, y float64) *GameEvent {
+	return NewGameEvent(
+		roomID,
+		EventPlayerDied,
+		map[string]interface{}{
+			"objectID": p.GetID(),
+			"killerID": killerID,
+			"x":        x,
+			"y":        y,
+		},
+		10,
+		p,
+	)
+}
+
 func (p *PlayerGameObject) handleDeath() {
 	p.SetState(constants.StateDead, true)
 	p.held = heldKeys{}
 	p.dashing = false
 	p.kicking = false
+	p.clearCatch()
 	// A shot held through death is gone: no arrow, no arrow loss, no cooldown
 	p.SetState(constants.StateShooting, false)
 	p.SetState(constants.StateDx, 0.0)
@@ -622,8 +655,9 @@ func (p *PlayerGameObject) respawnIfDue() bool {
 }
 
 // clearMovement forgets how the player moved before it was placed somewhere new: the keys
-// it held, its dash, its wall jumps and the ground under it.
+// it held, its dash, its wall jumps, the ground under it and its last stomp check.
 func (p *PlayerGameObject) clearMovement() {
+	p.stompCheck = nil
 	p.held = heldKeys{}
 	p.dashing = false
 	p.kicking = false
@@ -689,6 +723,9 @@ func (p *PlayerGameObject) Reset(x, y float64) {
 	p.SetState(constants.StateShooting, false)
 	p.SetState(constants.StateShotCooldownUntil, float64(p.clock.Now().UnixMilli()))
 	p.SetState(constants.StateDashCooldownUntil, float64(p.clock.Now().UnixMilli()))
+
+	// End any catch window and catch cooldown
+	p.clearCatch()
 
 	// Reset jump count
 	p.SetState(constants.StateJumpCount, 0)

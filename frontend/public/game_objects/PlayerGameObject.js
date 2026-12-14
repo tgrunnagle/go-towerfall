@@ -24,6 +24,10 @@ export class PlayerGameObject extends GameObjectWithPosition {
         // first state seen only sets a baseline, so a player seen mid-charge or
         // mid-cooldown shows nothing until its next transition.
         this.shotIndicator = null;
+        // The catch indicator in progress: null, { phase: 'open', startMs, ccd } or
+        // { phase: 'missed', startMs, endMs, ccd }, timed and started like the
+        // shot indicator. ccd is the one the press set.
+        this.catchIndicator = null;
         // What the sprite shows, carried from frame to frame (see PlayerPose.js)
         this.pose = null;
         this.bodySide = 1;
@@ -34,6 +38,7 @@ export class PlayerGameObject extends GameObjectWithPosition {
     setServerState(state, key = null) {
         if (!key) {
             this.updateShotIndicator(this.serverState, state || {});
+            this.updateCatchIndicator(this.serverState, state || {});
             if (state?.dead) {
                 // A full update gives a dead player the speed of a fall since its
                 // death, though it stays in place: drawn so, it would leave the screen
@@ -58,6 +63,31 @@ export class PlayerGameObject extends GameObjectWithPosition {
             this.shotIndicator = PlayerGameObject.isShotBreak(prev, next)
                 ? { phase: 'broken', startMs: performance.now() }
                 : null;
+        }
+    }
+
+    // A press sets ccd to the end of a cooldown, and a catch sets it back to the
+    // time of the catch. So a window that closes with the ccd it opened with was a
+    // miss, and a later ccd than that is the press of another window.
+    updateCatchIndicator(prev, next) {
+        const indicator = this.catchIndicator;
+        const now = performance.now();
+
+        if (next.dead) {
+            this.catchIndicator = null;
+        } else if (next.cth) {
+            if (!prev.cth || (indicator && next.ccd > indicator.ccd)) {
+                this.catchIndicator = { phase: 'open', startMs: now, ccd: next.ccd };
+            }
+        } else if (indicator && next.ccd !== indicator.ccd) {
+            this.catchIndicator = null; // a catch, or a room reset
+        } else if (indicator?.phase === 'open') {
+            this.catchIndicator = {
+                phase: 'missed',
+                startMs: now,
+                endMs: indicator.startMs + Constants.CATCH_COOLDOWN_SEC * 1000,
+                ccd: indicator.ccd,
+            };
         }
     }
 
@@ -157,6 +187,7 @@ export class PlayerGameObject extends GameObjectWithPosition {
         }
 
         // Drawn before the name and arrow count so they stay readable over it
+        this.renderCatchRing(canvasCtx, timestamp, predictedX, predictedY, playerRadius);
         this.renderShotIndicator(canvasCtx, timestamp, predictedX, predictedY, playerRadius);
 
         const { isCurrentPlayer } = this.clientState;
@@ -324,6 +355,26 @@ export class PlayerGameObject extends GameObjectWithPosition {
             canvasCtx.lineWidth = 2;
             canvasCtx.stroke();
         }
+    }
+
+    // Draws the catch ring: a full one while the player catches arrows, and for the
+    // current player one that drains after a miss until the cooldown ends.
+    renderCatchRing(canvasCtx, timestamp, x, y, playerRadius) {
+        const ringRadius = playerRadius + Constants.CATCH_RING_OFFSET;
+        if (this.serverState.cth) {
+            this.drawIndicatorArc(canvasCtx, x, y, ringRadius, 1, Constants.CATCH_RING_COLOR);
+            return;
+        }
+        if (this.catchIndicator?.phase !== 'missed' || !this.clientState.isCurrentPlayer) return;
+
+        const { startMs, endMs } = this.catchIndicator;
+        const leftMs = endMs - (timestamp ?? performance.now());
+        if (leftMs <= 0) {
+            this.catchIndicator = null;
+            return;
+        }
+        this.drawIndicatorArc(canvasCtx, x, y, ringRadius, leftMs / (endMs - startMs),
+            Constants.CATCH_RING_COOLDOWN_COLOR);
     }
 
     // Draws the shot indicator: an arc that fills while the shot charges, turns
