@@ -30,9 +30,9 @@ export class ArrowGameObject extends GameObjectWithPosition {
         return ArrowGameObject.isLanding(prev, next) ? ['landing'] : [];
     }
 
-    // Whether it will explode. One that has landed and exploded is an ordinary arrow
-    isBomb() {
-        return this.serverState.kind === 'bomb';
+    // Whether an item gave it a power, of any kind. A used-up one is an ordinary arrow
+    isSpecial() {
+        return Boolean(this.serverState.kind);
     }
 
     // Whoever shot it
@@ -59,19 +59,19 @@ export class ArrowGameObject extends GameObjectWithPosition {
     // The tail is at the arrow's position and the tip ahead of it, like the
     // server's hitbox
     drawSprite(canvasCtx, timestamp, x, y) {
+        const frame = this.isSpecial() ? 'specialArrow' : 'arrow';
         canvasCtx.save();
         canvasCtx.translate(x, y);
         canvasCtx.rotate(this.flightDir);
         const quiver = this.quiverAngle(timestamp);
         if (quiver) {
             // The tip is stuck in the wall, so the quiver turns around it
-            const length = FRAMES.arrow.w * ART_SCALE;
+            const length = FRAMES[frame].w * ART_SCALE;
             canvasCtx.translate(length, 0);
             canvasCtx.rotate(quiver);
             canvasCtx.translate(-length, 0);
         }
-        sprites.draw(canvasCtx, 'arrow', 0, -FRAMES.arrow.h * ART_SCALE / 2,
-            { tint: this.isBomb() ? Constants.BOMB_ARROW_COLOR : null });
+        sprites.draw(canvasCtx, frame, 0, -FRAMES[frame].h * ART_SCALE / 2);
         canvasCtx.restore();
     }
 
@@ -122,7 +122,7 @@ export class ArrowGameObject extends GameObjectWithPosition {
             canvasCtx.lineTo(-arrowLength, -arrowWidth); // bottom left
             canvasCtx.closePath();
 
-            canvasCtx.fillStyle = this.isBomb() ? Constants.BOMB_ARROW_COLOR : '#000000';
+            canvasCtx.fillStyle = this.isSpecial() ? Constants.SPECIAL_ARROW_PLAIN_COLOR : '#000000';
             canvasCtx.fill();
             
             canvasCtx.restore();
