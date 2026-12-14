@@ -466,6 +466,27 @@ class TestSteppedVecEnvSetupAndResponses:
         env.close()
 
 
+class TestServerWithoutKillCauses:
+    """A server from before #280 is refused, not read as all arrow kills."""
+
+    def test_reset_raises(self) -> None:
+        server = FakeTrainingServer()
+        server.malform_next_step = "no_kill_causes"
+        env = make_env(server, num_envs=2)
+        with pytest.raises(SteppedEnvError, match="room-0.*stompKills.*predates"):
+            env.reset()
+        env.close()
+
+    def test_step_raises(self) -> None:
+        server = FakeTrainingServer()
+        env = make_env(server, num_envs=2)
+        env.reset()
+        server.malform_next_step = "no_kill_causes"
+        with pytest.raises(SteppedEnvError, match="room-0.*stompKills.*predates"):
+            env.step(idle_actions(2))
+        env.close()
+
+
 class TestSteppedVecEnvRewards:
     """Rewards and episode counts come from the step's player stats."""
 

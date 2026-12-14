@@ -18,6 +18,7 @@ This module provides infrastructure for training neural network agents to play T
 ```
 bot2/src/bot/
 ├── controls.py             # Controls and the control mapping (training and live bots)
+├── geometry.py             # Displacement in a room whose edges wrap (bots and observation)
 ├── bots/                   # Bot implementations (rule-based, trained)
 ├── cli/                    # Typer CLI commands
 ├── client/                 # Game server communication (HTTP/WebSocket)
@@ -133,12 +134,12 @@ One environment, built on the server's stepped rooms. The server must run with `
 
 | Reference | Description |
 |-----------|-------------|
-| [stepped_env.py:292](../../bot2/src/bot/gym/stepped_env.py#L292) | `SteppedVecEnv` - SB3 `VecEnv` over stepped rooms |
-| [stepped_env.py:416](../../bot2/src/bot/gym/stepped_env.py#L416) | `reset()` - Create rooms on first use, then one reset step |
-| [stepped_env.py:436](../../bot2/src/bot/gym/stepped_env.py#L436) | `step_wait()` - One step request, then one reset request for ended envs |
+| [stepped_env.py:295](../../bot2/src/bot/gym/stepped_env.py#L295) | `SteppedVecEnv` - SB3 `VecEnv` over stepped rooms |
+| [stepped_env.py:419](../../bot2/src/bot/gym/stepped_env.py#L419) | `reset()` - Create rooms on first use, then one reset step |
+| [stepped_env.py:439](../../bot2/src/bot/gym/stepped_env.py#L439) | `step_wait()` - One step request, then one reset request for ended envs |
 | [opponents.py](../../bot2/src/bot/gym/opponents.py) | `Opponent` Protocol, `StationaryOpponent`, `RuleBasedOpponent`, `VariedRuleBasedOpponent`, `make_opponent()`, `evaluation_stage()` |
-| [stepped_env.py:99](../../bot2/src/bot/gym/stepped_env.py#L99) | `SteppedEnvError` and its subclasses `TrainingStepAPIDisabledError`, `RoomStepError`, `SimTimeMismatchError` |
-| [stepped_env.py:216](../../bot2/src/bot/gym/stepped_env.py#L216) | `CoalescingTransport` - Sends each request in one write |
+| [stepped_env.py:102](../../bot2/src/bot/gym/stepped_env.py#L102) | `SteppedEnvError` and its subclasses `TrainingStepAPIDisabledError`, `RoomStepError`, `SimTimeMismatchError` |
+| [stepped_env.py:219](../../bot2/src/bot/gym/stepped_env.py#L219) | `CoalescingTransport` - Sends each request in one write |
 
 **Spaces:** `action_space = MultiDiscrete(CONTROL_DIMS)` = `MultiDiscrete([3, 2, 2, 2, 3, 16])`; `observation_space = Box([-1, 1], shape=(EgocentricObservationConfig().total_size,))`, 282 with the defaults.
 
@@ -148,7 +149,7 @@ One environment, built on the server's stepped rooms. The server must run with `
 
 **Auto-reset.** An env whose episode ended is reset within the same step, in SB3's convention: one more request resets only the ended rooms; the returned observation is the new episode's first; `infos[i]["terminal_observation"]` holds the ended episode's last; `infos[i]["TimeLimit.truncated"]` is true when the time limit cut it off rather than a termination rule; and `infos[i]["episode"]` holds its return (`r`, the sum of its rewards), length in steps (`l`), kills, deaths, outcome (`win`, `loss` or `draw`) and its `cause` (`arrow`, `stomp`, or `None` for a draw), whether it was a `trade` (see [Termination](#termination-gymterminationpy)), and the agent's `catches`, `shots` and `dashes`. The opponent is reset for the ended envs.
 
-**Errors stop the run.** A step is not idempotent (replaying one advances the room twice), so it is sent exactly once. A transport failure, a non-200 response, a room entry with an `errorCode`, or a `simTimeMs` that did not rise by exactly 20 ms × `ticks_per_step` raises a `SteppedEnvError` naming the room and the values; no observation is returned. A server without the step API fails at reset with `TrainingStepAPIDisabledError`, whose message names `TRAINING_STEP_API_ENABLED`.
+**Errors stop the run.** A step is not idempotent (replaying one advances the room twice), so it is sent exactly once. A transport failure, a non-200 response, a room entry with an `errorCode`, or a `simTimeMs` that did not rise by exactly 20 ms × `ticks_per_step` raises a `SteppedEnvError` naming the room and the values; no observation is returned. So do player stats without the counts behind the causes (`stompKills`, `catches`, `arrowsShot`, `dashes`): the server predates them, and its stomps would be recorded as arrow kills. A server without the step API fails at reset with `TrainingStepAPIDisabledError`, whose message names `TRAINING_STEP_API_ENABLED`.
 
 **Throughput.** Against a local server, 8 envs with random actions run at well over the 1,000 env-steps per second floor (`tests/integration/test_stepped_env.py::TestThroughput`, slow). httpx writes a request's headers and body separately; behind Docker Desktop's port proxy the second write waited for a delayed ACK, about 40 ms per request, so `CoalescingTransport` buffers a request's writes and sends them together.
 
@@ -282,7 +283,7 @@ High-level training coordination and self-play.
 | [orchestrator.py:134](../../bot2/src/bot/training/orchestrator.py#L134) | `_TrainingCallback` - SB3 callback feeding the orchestrator |
 | [orchestrator.py:61](../../bot2/src/bot/training/orchestrator.py#L61) | `EnvSpec`, `EnvFactory`, `stepped_env_factory` - How the environments are built |
 | [orchestrator.py:347](../../bot2/src/bot/training/orchestrator.py#L347) | `load_checkpoint()` - Resume from an SB3 archive |
-| [policy_rollout.py:192](../../bot2/src/bot/training/policy_rollout.py#L192) | `run_policy_episodes()` - Play whole episodes with a policy; `wilson_interval()` |
+| [policy_rollout.py:193](../../bot2/src/bot/training/policy_rollout.py#L193) | `run_policy_episodes()` - Play whole episodes with a policy; `wilson_interval()` |
 
 **Key methods:** `setup()`, `train()`, `load_checkpoint()`, `register_callback()`, `stop()`, `cleanup()`
 
@@ -319,7 +320,7 @@ High-level training coordination and self-play.
 
 **Snapshots.** The learner's weights change only at update boundaries, so a snapshot is taken at the first update boundary at or after each multiple of `snapshot_interval` env steps. Every snapshot is registered, whatever its strength. Before it is registered it plays `eval_episodes` episodes against `rule_based`, and as many against the pool's latest model if there is one. Both results go in the metadata's `evaluations` (the second under that model's ID) and in the metrics files, as `snapshot/vs_rule_based/*` and `snapshot/vs_previous/*`. `TrainingMetrics`, K/D ratio included, comes from the `rule_based` evaluation, so it compares across generations. `opponent_model_id` records the pool's latest model when the snapshot was taken.
 
-**The pool is the registry.** It holds every SB3 model whose observation size and `action_dims` match the learner's; a model left out is logged once. Nothing else records membership, so a self-play run needs a registry directory of its own: unrelated models of the same architecture would be drawn too. At the start of an env's episode its opponent is the latest model with probability 0.5, a uniformly random earlier model with 0.3, and the rule-based bot, with settings drawn as in the varied stage, with 0.2 (`opponent_sampling`). With an empty pool it is always the rule-based bot, and with one model the earlier share goes to that model. A draw depends only on the seed, the env index, the episode number and the pool. If the pool's models were trained at different commits, the run warns once at startup and names them: the game's physics may have changed between them without changing the observation size. None is refused, and a model whose commit is unknown does not count as different.
+**The pool is the registry.** It holds every SB3 model whose observation size and `action_dims` match the learner's; a model left out is logged once. Nothing else records membership, so a self-play run needs a registry directory of its own: unrelated models of the same architecture would be drawn too. At the start of an env's episode its opponent is the latest model with probability 0.5, a uniformly random earlier model with 0.3, and the rule-based bot, with settings drawn as in the varied stage, with 0.2 (`opponent_sampling`). With an empty pool it is always the rule-based bot, and with one model the earlier share goes to that model. A draw depends only on the seed, the env index, the episode number and the pool. If the pool's models were trained at different commits, the run warns once at startup and names them: the game's physics may have changed between them without changing the observation size. None is refused, and a model whose commit is unknown does not count as different. Only the models already registered are compared, not the commit the run trains at, which the run logs at startup.
 
 **Starting and resuming.** `init_model_id` copies a registry model's weights into the learner (the optimiser and the step count start afresh); the model is in the pool like any other. `bot train resume` restores the learner, its optimiser and the step count from the SB3 checkpoint, and the pool from the registry. If the last snapshot due by the checkpoint's step is not in the registry, because its evaluation failed or the run stopped within a rollout, it is taken before training continues. A resumed run does not read `init_model_id`'s weights, so that model may have been deleted since. `--run-id` keeps the run's registry and checkpoint directory; `--checkpoint` uses the config's `registry_path` and `checkpoint_dir` unless `--registry` and `--checkpoint-dir` name others. Starting or resuming fails if any registry entry's model file is missing, naming the model.
 

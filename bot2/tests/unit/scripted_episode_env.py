@@ -4,8 +4,9 @@ Each scripted episode has a length and an outcome; rewards follow the default
 reward function (+1 on the killing step of a win, -1 on the dying step of a
 loss, -0.001 every step), and the episode's last step reports its return,
 length, kills, deaths, outcome, its cause and the agent's action counts in
-`info["episode"]`, as the stepped environment does. A trade is a loss. A draw is truncated at its length; a win or loss
-terminates. The script repeats once played through.
+`info["episode"]`, as the stepped environment does. A trade is a loss. A draw is
+truncated at its length; a win or loss terminates. The script repeats once played
+through.
 """
 
 from dataclasses import dataclass

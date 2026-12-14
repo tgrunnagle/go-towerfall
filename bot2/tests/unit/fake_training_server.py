@@ -24,7 +24,7 @@ the integration tests against the real server.
 
 import json
 import math
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -141,7 +141,8 @@ class FakeTrainingServer:
         setup_error: Answer the next createGame with this HTTP 500 error text
         agent_state: Extra agent state fields reported on every result
         malform_next_step: Break the next step response: "non_json",
-            "drop_room", "no_sim_time" or "no_opponent"
+            "drop_room", "no_sim_time", "no_opponent" or "no_kill_causes" (the
+            stats of a server from before #280)
     """
 
     def __init__(self, seed: int = 0) -> None:
@@ -160,8 +161,11 @@ class FakeTrainingServer:
         self.malform_next_step: str | None = None
         self._pending_agent_deaths: Counter[int] = Counter()
         self._pending_opponent_deaths: Counter[int] = Counter()
-        self._pending_stomps: list[tuple[int, str]] = []
-        self._pending_agent_actions: list[tuple[int, str]] = []
+        self._pending_agent_stomp_kills: Counter[int] = Counter()
+        self._pending_opponent_stomp_kills: Counter[int] = Counter()
+        self._pending_agent_actions: defaultdict[int, Counter[str]] = defaultdict(
+            Counter
+        )
         self._rng = np.random.default_rng(seed)
         self.transport = httpx.MockTransport(self._handle)
 
@@ -177,7 +181,7 @@ class FakeTrainingServer:
         """
         self._pending_agent_deaths[room_index] += 1
         if stomp:
-            self._pending_stomps.append((room_index, "opponent"))
+            self._pending_opponent_stomp_kills[room_index] += 1
 
     def kill_opponent(self, room_index: int, *, stomp: bool = False) -> None:
         """Count one more agent kill (an opponent death) on the room's next step.
@@ -186,12 +190,12 @@ class FakeTrainingServer:
         """
         self._pending_opponent_deaths[room_index] += 1
         if stomp:
-            self._pending_stomps.append((room_index, "agent"))
+            self._pending_agent_stomp_kills[room_index] += 1
 
     def count_agent_action(self, room_index: int, name: str) -> None:
         """Count one more "catches", "arrowsShot" or "dashes" for the room's
         agent on its next step."""
-        self._pending_agent_actions.append((room_index, name))
+        self._pending_agent_actions[room_index][name] += 1
 
     def step_requests(self) -> list[dict[str, Any]]:
         """Bodies of the training step requests received, in order."""
@@ -323,24 +327,23 @@ class FakeTrainingServer:
             for event in entry.get("actions", {}).get(room.opponent_id, []):
                 self._apply_opponent_event(room, event)
             room.sim_time_ms += ticks * TICK_MS + self.sim_time_skew_ms.pop(index, 0)
-            agent_deaths = self._pending_agent_deaths.pop(index, 0)
-            room.deaths[room.agent_id] += agent_deaths
-            room.kills[room.opponent_id] += agent_deaths
-            opponent_deaths = self._pending_opponent_deaths.pop(index, 0)
-            room.deaths[room.opponent_id] += opponent_deaths
-            room.kills[room.agent_id] += opponent_deaths
-            for i, stomper in self._pending_stomps:
-                if i == index:
-                    room.stomp_kills[getattr(room, f"{stomper}_id")] += 1
-            self._pending_stomps = [p for p in self._pending_stomps if p[0] != index]
-            for i, name in self._pending_agent_actions:
-                if i == index:
-                    room.agent_actions[name] += 1
-            self._pending_agent_actions = [
-                p for p in self._pending_agent_actions if p[0] != index
-            ]
+            self._count_pending(index, room)
             results.append(self._result(room, include_blocks=False))
         return self._respond(results)
+
+    def _count_pending(self, index: int, room: _FakeRoom) -> None:
+        """Add what the test scripted for the room's next step to its stats."""
+        agent_deaths = self._pending_agent_deaths.pop(index, 0)
+        room.deaths[room.agent_id] += agent_deaths
+        room.kills[room.opponent_id] += agent_deaths
+        opponent_deaths = self._pending_opponent_deaths.pop(index, 0)
+        room.deaths[room.opponent_id] += opponent_deaths
+        room.kills[room.agent_id] += opponent_deaths
+        room.stomp_kills[room.agent_id] += self._pending_agent_stomp_kills.pop(index, 0)
+        room.stomp_kills[room.opponent_id] += self._pending_opponent_stomp_kills.pop(
+            index, 0
+        )
+        room.agent_actions.update(self._pending_agent_actions.pop(index, {}))
 
     @staticmethod
     def _apply_opponent_event(room: _FakeRoom, event: dict[str, Any]) -> None:
@@ -414,6 +417,10 @@ class FakeTrainingServer:
         elif malform == "no_opponent":
             room = self.rooms[self.room_index(results[0]["roomId"])]
             results[0]["objectStates"].pop(room.opponent_id, None)
+        elif malform == "no_kill_causes":
+            for stats in results[0]["playerStats"].values():
+                for name in ("stompKills", "catches", "arrowsShot", "dashes"):
+                    del stats[name]
         return httpx.Response(200, json={"success": True, "rooms": results})
 
     def _result(self, room: _FakeRoom, include_blocks: bool) -> dict[str, Any]:

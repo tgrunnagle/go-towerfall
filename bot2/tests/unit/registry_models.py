@@ -2,7 +2,7 @@
 
 from stable_baselines3 import PPO
 
-from bot.training.registry import ModelRegistry, TrainingMetrics
+from bot.training.registry import ModelRegistry, OpponentEvaluation, TrainingMetrics
 from tests.unit.fixed_spaces_env import FixedSpacesEnv
 
 
@@ -13,6 +13,7 @@ def add_sb3_model(
     hidden_sizes: tuple[int, ...] = (16,),
     total_timesteps: int = 0,
     env: FixedSpacesEnv | None = None,
+    evaluations: list[OpponentEvaluation] | None = None,
 ) -> str:
     """Register an untrained model as the next generation and return its ID."""
     model = PPO(
@@ -40,4 +41,5 @@ def add_sb3_model(
         ),
         hyperparameters={},
         training_duration_seconds=0.0,
+        evaluations=evaluations,
     )

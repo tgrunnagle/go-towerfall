@@ -226,8 +226,8 @@ class ModelRegistry:
 
         Writes the `PPO.save` archive under the model's directory and records
         `format: sb3`, the observation size and the action dims read from the
-        model's spaces, and the checkout's git commit. Generation numbering, model IDs and the already-exists
-        error are shared with native models.
+        model's spaces, and the checkout's git commit. Generation numbering,
+        model IDs and the already-exists error are shared with native models.
 
         Args:
             model: Trained SB3 PPO model to register

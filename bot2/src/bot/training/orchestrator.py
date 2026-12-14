@@ -275,9 +275,9 @@ class TrainingOrchestrator:
         """
         # Read now: the code loaded at the start trains the models, whatever is
         # checked out when they are registered.
+        commit = checkout_commit()
         logger.info(
-            "Setting up training orchestrator at commit %s...",
-            checkout_commit() or "unknown",
+            "Setting up training orchestrator at commit %s...", commit or "unknown"
         )
 
         Path(self.config.registry_path).mkdir(parents=True, exist_ok=True)

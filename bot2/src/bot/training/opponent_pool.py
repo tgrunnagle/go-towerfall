@@ -122,7 +122,8 @@ class OpponentPool:
         """Warn if the pool's models were trained at more than one known commit.
 
         The game's physics can differ between commits without changing the
-        observation size, so such a model stays in the pool.
+        observation size, so such a model stays in the pool. Only the models
+        already registered are compared, not the commit this run trains at.
         """
         models: dict[str, list[str]] = {}
         for model_id in self.model_ids:

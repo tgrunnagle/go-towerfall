@@ -14,7 +14,6 @@ from bot.bots.shooting_utils import (
     calculate_arrow_speed,
     solve_aim,
 )
-from bot.geometry import wrapped_displacement
 from bot.models import GameState
 from tests.unit.arrow_flight import FULL_CHARGE_SEC, PLAYER_RADIUS, closest_pass
 from tests.unit.bot_states import make_blocks
@@ -40,27 +39,6 @@ class TestArrowSpeed:
     def test_power_is_clamped(self) -> None:
         assert calculate_arrow_speed(1.5) == calculate_arrow_speed(1.0)
         assert calculate_arrow_speed(-0.5) == calculate_arrow_speed(0.0)
-
-
-class TestWrappedDisplacement:
-    """The wrap period is the room size plus 80 px on each axis."""
-
-    @pytest.mark.parametrize(
-        ("start", "end", "expected"),
-        [
-            ((100, 100), (300, 150), (200, 50)),
-            ((20, 300), (760, 300), (-140, 0)),
-            ((760, 300), (20, 300), (140, 0)),
-            ((400, 20), (400, 580), (0, -120)),
-        ],
-    )
-    def test_takes_the_shorter_way_on_each_axis(
-        self,
-        start: tuple[float, float],
-        end: tuple[float, float],
-        expected: tuple[float, float],
-    ) -> None:
-        assert wrapped_displacement(*start, *end, 800, 600) == pytest.approx(expected)
 
 
 class TestSolveAim:

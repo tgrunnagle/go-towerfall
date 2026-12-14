@@ -18,7 +18,9 @@ from bot.gym.model_opponent import ModelOpponent
 from bot.training.registry import (
     ModelRegistry,
     OpponentEvaluation,
+    PlayCounts,
     TrainingMetrics,
+    model_registry,
 )
 from tests.unit.fake_game_env import FakeGameEnv
 from tests.unit.fake_training_server import FakeTrainingServer
@@ -210,6 +212,48 @@ class TestOldEntry:
         assert result.exit_code == 0, result.stdout
         pages = [page.read_text(encoding="utf-8") for page in output.glob("*.html")]
         assert any("ppo_gen_000" in page for page in pages)
+
+
+class TestNewEntry:
+    """An entry that holds a commit and the play counts."""
+
+    def test_show_prints_commit_and_play_counts(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(model_registry, "checkout_commit", lambda: "c0ffee" * 6)
+        registry = ModelRegistry(tmp_path / "registry")
+        play = PlayCounts(
+            wins_by_arrow=2,
+            wins_by_stomp=1,
+            losses_by_arrow=0,
+            losses_by_stomp=1,
+            trades=1,
+            avg_catches=0.25,
+            avg_shots=1.5,
+            avg_dashes=2.75,
+        )
+        evaluation = OpponentEvaluation(
+            opponent="rule_based",
+            episodes=4,
+            wins=3,
+            losses=1,
+            draws=0,
+            win_rate=0.75,
+            win_rate_low=0.3,
+            win_rate_high=0.95,
+            play=play,
+        )
+        model_id = add_sb3_model(registry, evaluations=[evaluation])
+
+        result = runner.invoke(
+            app, ["model", "show", model_id, "--registry", str(registry.registry_path)]
+        )
+
+        assert result.exit_code == 0, result.stdout
+        # The panel wraps long lines and frames each one.
+        text = " ".join(result.stdout.replace("│", " ").split())
+        assert f"Code Commit: {'c0ffee' * 6}" in text
+        assert play.describe() in text
 
 
 class TestModelEvaluate:

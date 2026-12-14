@@ -3,7 +3,8 @@
 Used by the orchestrator's periodic evaluation and by `bot model evaluate`.
 Episode results come from the `infos[i]["episode"]` entry the stepped
 environment writes when an episode ends (return, length, kills, deaths,
-outcome and its cause, trade, catches, shots and dashes). The win rate is reported with a 95% Wilson score interval.
+outcome and its cause, trade, catches, shots and dashes). The win rate is
+reported with a 95% Wilson score interval.
 """
 
 from __future__ import annotations

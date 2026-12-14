@@ -90,6 +90,9 @@ DEFAULT_MAX_EPISODE_STEPS: int = 750
 SETUP_RETRY_BACKOFF_SEC: float = 0.1
 """First backoff between setup retries; it doubles on each attempt."""
 
+KILL_CAUSE_STATS: tuple[str, ...] = ("stompKills", "catches", "arrowsShot", "dashes")
+"""Player stats a server from before kill causes were recorded does not send."""
+
 TRAINING_STEP_API_FLAG: str = "TRAINING_STEP_API_ENABLED"
 """Server environment variable that enables stepped rooms and the step API."""
 
@@ -556,7 +559,7 @@ class SteppedVecEnv(VecEnv):
             raise SimTimeMismatchError(room.room_id, expected, actual)
         room.sim_time_ms = actual
         room.state = self._parse_state(room, result)
-        stats = result.get("playerStats") or {}
+        stats = self._player_stats(result)
         reward, terminated, truncated, reason = self._score(env_index, room, stats)
         room.episode_steps += 1
         room.episode_return += reward
@@ -748,7 +751,7 @@ class SteppedVecEnv(VecEnv):
             room.chosen_controls = Controls()
             room.opponent_deaths = 0
             room.opponent_stomp_kills = 0
-            room.agent_stats = self._agent_stats(room, result.get("playerStats") or {})
+            room.agent_stats = self._agent_stats(room, self._player_stats(result))
             self._reward_fns[i].reset(room.agent_stats)
             self._trackers[i].reset()
         self.opponent.reset(indices)
@@ -859,6 +862,25 @@ class SteppedVecEnv(VecEnv):
         return room.state
 
     @staticmethod
+    def _player_stats(result: dict[str, Any]) -> dict[str, Any]:
+        """A room's stats by player ID.
+
+        Raises:
+            SteppedEnvError: If an entry lacks one of `KILL_CAUSE_STATS`.
+                Reading it as 0 would record every stomp as an arrow kill
+        """
+        stats = result.get("playerStats") or {}
+        for entry in stats.values():
+            missing = [name for name in KILL_CAUSE_STATS if name not in entry]
+            if missing:
+                raise SteppedEnvError(
+                    f"Room {result.get('roomId')} returned player stats without "
+                    f"{', '.join(missing)}: the game server predates the kill-cause "
+                    "stats; rebuild it from this checkout"
+                )
+        return stats
+
+    @staticmethod
     def _agent_stats(room: _Room, stats: dict[str, Any]) -> PlayerStatsDTO | None:
         entry = stats.get(room.agent_id)
         if entry is None:
@@ -887,9 +909,7 @@ class SteppedVecEnv(VecEnv):
         tracker.increment_timestep()
         opponents = [s for player_id, s in stats.items() if player_id != room.agent_id]
         opponent_deaths = sum(int(entry.get("deaths", 0)) for entry in opponents)
-        opponent_stomp_kills = sum(
-            int(entry.get("stompKills", 0)) for entry in opponents
-        )
+        opponent_stomp_kills = sum(int(entry["stompKills"]) for entry in opponents)
         stomp_kills_before = room.agent_stats.stomp_kills if room.agent_stats else 0
         if current is not None:
             tracker.update_from_stats(

@@ -51,6 +51,8 @@ from bot.training.registry import (
     ModelRegistry,
     ModelSpaceMismatchError,
     PlayCounts,
+    checkout_commit,
+    code_version,
 )
 from tests.unit.capturing_metrics_logger import CapturingMetricsLogger
 from tests.unit.fake_game_env import EPISODE_LENGTH, FakeGameEnv
@@ -528,6 +530,57 @@ class TestOrchestrator:
         # The registry round-trips the evaluation.
         stored = ModelRegistry(config.registry_path).get_metadata(metadata.model_id)
         assert stored.evaluations == metadata.evaluations
+
+    async def test_evaluation_writes_play_counts_to_metrics(
+        self, tmp_path: Path
+    ) -> None:
+        """The evaluation's metrics record holds how its episodes were decided."""
+        eval_script = [
+            ScriptedEpisode(2, "win", catches=7, shots=21, dashes=35),
+            *[ScriptedEpisode(2, "win")] * 3,
+            *[ScriptedEpisode(2, "win", "stomp")] * 3,
+            *[ScriptedEpisode(2, "loss")] * 2,
+            ScriptedEpisode(2, "loss", "stomp", trade=True),
+            *[ScriptedEpisode(2, "loss", "stomp")] * 4,
+        ]
+        config = make_config(tmp_path, num_envs=1, eval_episodes=14)
+        capture = CapturingMetricsLogger()
+        async with TrainingOrchestrator(
+            config, scripted_env_factory(eval_script)
+        ) as orchestrator:
+            orchestrator.metrics_logger = capture  # ty: ignore[invalid-assignment]
+            orchestrator._run_evaluation()
+
+        logged = {tag: value for tag, value, _ in capture.scalars}
+        expected = {
+            "eval/wins_by_arrow": 4.0,
+            "eval/wins_by_stomp": 3.0,
+            "eval/losses_by_arrow": 2.0,
+            "eval/losses_by_stomp": 5.0,
+            "eval/trades": 1.0,
+            "eval/avg_catches": 0.5,
+            "eval/avg_shots": 1.5,
+            "eval/avg_dashes": 2.5,
+        }
+        assert {tag: logged.get(tag) for tag in expected} == expected
+
+    async def test_model_carries_the_commit_training_started_at(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A checkout that moves on during the run does not relabel its model."""
+        checked_out = "started"
+        monkeypatch.setattr(code_version, "read_commit", lambda directory: checked_out)
+        checkout_commit.cache_clear()
+        try:
+            async with TrainingOrchestrator(
+                make_config(tmp_path), fake_env_factory()
+            ) as orchestrator:
+                checked_out = "moved on"
+                metadata = await orchestrator.train()
+        finally:
+            checkout_commit.cache_clear()
+        assert metadata is not None
+        assert metadata.git_commit == "started"
 
     async def test_eval_leaves_training_envs_untouched(self, tmp_path: Path) -> None:
         """AC4.3: an evaluation neither steps nor resets the training rooms."""
