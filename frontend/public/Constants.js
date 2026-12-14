@@ -103,7 +103,7 @@ export class Constants {
     static ITEM_BOB_HZ = 0.8;
     static BOMB_PLAIN_COLOR = '#2b2233';
     static BOMB_PLAIN_FUSE_COLOR = '#d64545';
-    static BOMB_ARROW_COLOR = '#ff4d4d';
+    static SPECIAL_ARROW_PLAIN_COLOR = '#ffd23e';
     static EXPLOSION_TIME_SEC = 0.3;
     static EXPLOSION_GROW_SEC = 0.12; // time until the ring has its full size
     static EXPLOSION_LINE_WIDTH = 5;

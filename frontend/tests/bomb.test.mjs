@@ -59,9 +59,9 @@ test('items and bombs are drawn', async (t) => {
 
         let drawn = draw();
         assert.equal(frameDrawn(drawn, 'bombIcon').length, 0, 'nobody holds one');
-        assert.equal(frameDrawn(drawn, 'arrow').length, 1, 'the ordinary arrow has its own colours');
-        assert.ok(sprites.tinted.has(`arrow ${Constants.BOMB_ARROW_COLOR}`), 'the bomb arrow is tinted');
-        assert.ok(drawn.some(({ args }) => args[0] === sprites.tintedFrame('arrow', Constants.BOMB_ARROW_COLOR)));
+        assert.equal(frameDrawn(drawn, 'arrow').length, 1, 'the ordinary arrow');
+        assert.equal(frameDrawn(drawn, 'specialArrow').length, 1, 'the bomb arrow');
+        assert.equal(FRAMES.specialArrow.w, FRAMES.arrow.w, 'as long as the hitbox');
 
         // Holders, also one without an arrow; the viewer and another player alike
         update({ ...me, itm: 'bomb' }, { ...other, itm: 'bomb', ac: 0 });
@@ -75,7 +75,13 @@ test('items and bombs are drawn', async (t) => {
 
         // It explodes and lies there as an ordinary arrow
         update({ ...arrowState('bomb', { kind: '', ag: true }) });
-        assert.equal(frameDrawn(draw(), 'arrow').length, 2);
+        drawn = draw();
+        assert.equal(frameDrawn(drawn, 'arrow').length, 2);
+        assert.equal(frameDrawn(drawn, 'specialArrow').length, 0);
+
+        // The sprite stands for every kind, also one the client does not know
+        update(arrowState('bomb', { kind: 'other' }));
+        assert.equal(frameDrawn(draw(), 'specialArrow').length, 1);
     });
 
     await t.test('without sprites', () => {
@@ -95,11 +101,11 @@ test('items and bombs are drawn', async (t) => {
         const fill = t.mock.method(canvas.ctx, 'fill', () => fills.push(canvas.ctx.fillStyle));
         update(arrowState('bomb', { kind: 'bomb' }));
         draw();
-        assert.ok(fills.includes(Constants.BOMB_ARROW_COLOR));
+        assert.ok(fills.includes(Constants.SPECIAL_ARROW_PLAIN_COLOR));
         fills.length = 0;
         update(arrowState('bomb', { kind: '' }));
         draw();
-        assert.ok(!fills.includes(Constants.BOMB_ARROW_COLOR));
+        assert.ok(!fills.includes(Constants.SPECIAL_ARROW_PLAIN_COLOR));
         fill.mock.restore();
     });
     assert.equal(error.mock.callCount(), 0);

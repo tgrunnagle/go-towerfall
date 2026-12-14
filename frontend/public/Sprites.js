@@ -32,6 +32,7 @@ export const FRAMES = {
     bow2: bowFrame(2),
     bow3: bowFrame(3),
     arrow: { sheet: 'items', x: 0, y: 16, w: 10, h: 5 },
+    specialArrow: { sheet: 'items', x: 0, y: 24, w: 10, h: 7 }, // any arrow with an item's power
     arrowIcon: { sheet: 'items', x: 12, y: 16, w: 5, h: 7 },
     marker: { sheet: 'items', x: 20, y: 16, w: 7, h: 5 },
     reticle: { sheet: 'items', x: 28, y: 16, w: 15, h: 15 },

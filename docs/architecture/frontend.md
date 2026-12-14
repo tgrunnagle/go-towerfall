@@ -33,7 +33,7 @@ frontend/
 │   ├── BlockLayer.js               # Cached backdrop and tiled blocks
 │   ├── sprites/                    # Sprite sheets, the art's only source
 │   │   ├── player.png              # Legs, head and torso, tinted hood and tunic
-│   │   ├── items.png               # Bow, arrow, arrow icon, marker, reticle, bomb, bomb icon
+│   │   ├── items.png               # Bow, arrow, special arrow, arrow icon, marker, reticle, bomb, bomb icon
 │   │   └── tiles.png               # Stone, stone with grass
 │   └── game_objects/
 │       ├── GameObject.js           # Base class with state management
@@ -271,17 +271,17 @@ GameObject                        # Server/client state separation (L12-74)
 
 ### Sprites ([Sprites.js](../../frontend/public/Sprites.js))
 
-The art is three PNG sheets in `frontend/public/sprites/`, at one image pixel per **art pixel**, with every pixel fully opaque or fully transparent. An art pixel is drawn as 2×2 canvas pixels in game coordinates (`ART_SCALE`), without smoothing. `FRAMES` (L16-43) names each sprite's rectangle in its sheet.
+The art is three PNG sheets in `frontend/public/sprites/`, at one image pixel per **art pixel**, with every pixel fully opaque or fully transparent. An art pixel is drawn as 2×2 canvas pixels in game coordinates (`ART_SCALE`), without smoothing. `FRAMES` (L16-44) names each sprite's rectangle in its sheet.
 
 The shared `sprites` instance:
 
 | Method | Location | Purpose |
 |--------|----------|---------|
-| `load()` | L54-63 | Starts loading the sheets, once, from `Game.initGame()`. A sheet that fails logs one error |
-| `isLoaded()` | L65-67 | Whether the named sheets can be drawn |
-| `draw()` | L71-89 | Draws a frame, optionally mirrored or tinted |
-| `tintedFrame()` | L91-110 | A frame multiplied by a colour, cached per frame and colour |
-| `reset()` | L113-115 | Drops the tinted frames, from `GameStateManager.reset()` |
+| `load()` | L55-64 | Starts loading the sheets, once, from `Game.initGame()`. A sheet that fails logs one error |
+| `isLoaded()` | L66-68 | Whether the named sheets can be drawn |
+| `draw()` | L72-90 | Draws a frame, optionally mirrored or tinted |
+| `tintedFrame()` | L92-111 | A frame multiplied by a colour, cached per frame and colour |
+| `reset()` | L114-116 | Drops the tinted frames, from `GameStateManager.reset()` |
 
 **Plain-shape fallback.** The game never waits for art. Until a sheet loads, or if it fails, whatever needs it draws a plain shape: a circle with velocity and aim lines for a player (which needs both `player.png` and `items.png`), a triangle or 'X' for an arrow, a ring with ticks for the reticle, a disc with a fuse for a bomb, a flat green polygon for a block.
 
@@ -349,7 +349,7 @@ The server decides everything about items and bombs (see [backend.md](backend.md
 
 - **Item.** `ItemGameObject` draws a bomb that bobs by `ITEM_BOB_PX` (3 px) around its place, which does not move.
 - **Holder.** While a player's `itm` is `bomb`, `drawArrowIcons()` (L290-301) adds a small bomb after its arrow icons, also when it has none.
-- **Bomb arrow.** While an arrow's `kind` is `bomb`, it is tinted `BOMB_ARROW_COLOR`, a red (`ArrowGameObject.isBomb()`). Once it has exploded it looks like any other.
+- **Bomb arrow.** While an arrow has a `kind`, it is drawn with the `specialArrow` frame, a glowing head on red fletching (`ArrowGameObject.isSpecial()`). The one frame stands for every item's arrow, so a new kind needs no art here. Until the sprites load, its triangle is `SPECIAL_ARROW_PLAIN_COLOR`, a yellow. Once it has exploded it looks like any other.
 - **Explosion.** An `explosion` event draws a ring, faintly filled, that grows to exactly the event's `radius` in `EXPLOSION_GROW_SEC` (0.12 s), so that players learn its reach, and fades until `EXPLOSION_TIME_SEC` (0.3 s). It is `createExplosionRing()` in [AnimationsManager.js](../../frontend/public/AnimationsManager.js) (L30-51).
 
 An explosion and a taken item have no sound of their own; the kills of a blast sound like any other.
@@ -616,7 +616,7 @@ window.APP_CONFIG = {
 | Kill feed | KillFeed.js | 9-50 | KillFeed |
 | Match score | MatchScore.js | 7-44 | isRoundStart, drawMatchScore |
 | Sounds and mute | Sounds.js | 8-139 | SOUNDS, SoundPlayer |
-| Sprite frames and drawing | Sprites.js | 16-119 | FRAMES, sprites |
+| Sprite frames and drawing | Sprites.js | 16-120 | FRAMES, sprites |
 | Player pose rule | PlayerPose.js | 16-39 | nextPose |
 | Backdrop and blocks | BlockLayer.js | 43-84 | BlockLayer |
 | Position interp | GameObject.js | 95-114 | interpPosition |
@@ -639,4 +639,4 @@ window.APP_CONFIG = {
 | New animation type | Add method to AnimationsManager.js |
 | New sound | Add its layers to `SOUNDS` (Sounds.js:8-38), and play it by that name: from `changeSounds()` for a change of an object's state, or with `sounds.play()` |
 | Sprite art | Edit the sheet in `public/sprites/` with a pixel-art tool. Keep one image pixel per art pixel, with no partly transparent pixels, and draw things facing right |
-| New sprite frame | Draw it in a free area of a sheet (or enlarge the sheet), name its rectangle in `FRAMES` (Sprites.js:16-43), and draw it with `sprites.draw()`. `task fe:test:unit` checks that it fits the sheet |
+| New sprite frame | Draw it in a free area of a sheet (or enlarge the sheet), name its rectangle in `FRAMES` (Sprites.js:16-44), and draw it with `sprites.draw()`. `task fe:test:unit` checks that it fits the sheet |
