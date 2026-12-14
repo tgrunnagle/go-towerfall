@@ -247,8 +247,11 @@ test('a pad shot leaves along the aim', async (t) => {
             padFrame({ axes: aimStick(aim) });
             const [{ payload: target }] = sent().filter(({ type }) => type === 'Click');
             assert.equal(target.isDown, false);
-            for (let side = 0; side < 2 * Math.PI; side += Math.PI / 8) {
-                const serverPosition = { x: x + 30 * Math.cos(side), y: y + 30 * Math.sin(side) };
+            const serverOffsets = Array.from({ length: 16 }, (_, i) => [30 * Math.cos(i * Math.PI / 8), 30 * Math.sin(i * Math.PI / 8)]);
+            // The server moved the player across the room, and the client still draws it on the old side
+            const wrapOffsets = [[880, 0], [-880, 0], [0, 680], [0, -680]];
+            for (const [dx, dy] of [...serverOffsets, ...wrapOffsets]) {
+                const serverPosition = { x: x + dx, y: y + dy };
                 const error = angleBetween(serverPosition, target) - aim;
                 const degrees = Math.abs(Math.asin(Math.sin(error))) * 180 / Math.PI;
                 assert.ok(Math.cos(error) > 0 && degrees < 1, `${degrees} degrees off`);
@@ -262,7 +265,7 @@ test('a pad shot leaves along the aim', async (t) => {
     sent();
     game.handleCanvasMouseMove({ clientX: 200, clientY: 100 });
     padFrame({});
-    assert.deepEqual(sent().at(-1), clickMessage(0, false, { x: 2100, y: 100 }));
+    assert.deepEqual(sent().at(-1), clickMessage(0, false, { x: 100_100, y: 100 }));
 });
 
 test('the last device used aims', async (t) => {

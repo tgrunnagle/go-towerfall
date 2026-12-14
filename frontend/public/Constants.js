@@ -124,9 +124,9 @@ export class Constants {
     static PAD_TRIGGER_RELEASE = 0.2;
     static PAD_AIM_PRESS = 0.3; // right stick, the length of both axes; released below the same
     static PAD_RETICLE_DISTANCE_PX = 120; // from the player, while a controller aims
-    // From the player to the point a controller shoots at. Far, because the server shoots
-    // from its own position of the player, which differs from the drawn one.
-    static PAD_SHOT_DISTANCE_PX = 2000;
+    // From the player to the point a controller shoots at. Far, because the server shoots from
+    // its own position of the player, which can be across the room just after a wrap.
+    static PAD_SHOT_DISTANCE_PX = 100000;
 
     static SPECTATOR_TEXT_FONT = '20px Arial';
     static SPECTATOR_TEXT_COLOR = '#000000';

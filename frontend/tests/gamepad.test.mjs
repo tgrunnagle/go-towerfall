@@ -13,8 +13,8 @@ const readFrames = (...frames) => {
 
 const STRAIGHT_UP = 3 * Math.PI / 2;
 const ROOM_CENTRE = { x: 400, y: 300 };
-// 2000 px from the player at (100, 100)
-const farPoint = (angle) => ({ x: 100 + 2000 * Math.cos(angle), y: 100 + 2000 * Math.sin(angle) });
+// 100,000 px from the player at (100, 100)
+const farPoint = (angle) => ({ x: 100 + 100_000 * Math.cos(angle), y: 100 + 100_000 * Math.sin(angle) });
 
 const draw = clickMessage(0, true, ROOM_CENTRE);
 const shoot = clickMessage(0, false, farPoint(STRAIGHT_UP));
