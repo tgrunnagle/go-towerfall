@@ -31,6 +31,14 @@ training config that sets one is rejected rather than silently ignored.
 """
 
 
+DEFAULT_CHECKPOINT_DIR = "./checkpoints"
+"""Where checkpoints go when no `checkpoint_dir` is set.
+
+The CLI sets one for each run, `<run directory>/checkpoints`, so this is used
+only by an orchestrator built without the CLI.
+"""
+
+
 @dataclass(frozen=True)
 class OpponentSampling:
     """Share of a self-play run's episodes each kind of opponent plays.
@@ -114,7 +122,9 @@ class OrchestratorConfig:
         metrics_config: Configuration for training metrics logging
         total_timesteps: Total training timesteps before completion
         checkpoint_interval: Timesteps between saving checkpoints
-        checkpoint_dir: Directory to save training checkpoints
+        checkpoint_dir: Directory to save training checkpoints. None means
+            the run directory's `checkpoints` from the CLI, and
+            `DEFAULT_CHECKPOINT_DIR` without it (see `checkpoint_path`)
         registry_path: Path to the model registry storage
         opponent: The stage trained against: "stationary" (an opponent that
             stands still), "rule_based" (`RuleBasedBot`) or
@@ -162,7 +172,7 @@ class OrchestratorConfig:
 
     # Checkpointing
     checkpoint_interval: int = 10_000
-    checkpoint_dir: str = "./checkpoints"
+    checkpoint_dir: str | None = None
 
     # Model registry
     registry_path: str = "./model_registry"
@@ -219,6 +229,11 @@ class OrchestratorConfig:
             raise ValueError("eval_episodes must be at least 1")
         if self.max_eval_episode_steps < 1:
             raise ValueError("max_eval_episode_steps must be at least 1")
+
+    @property
+    def checkpoint_path(self) -> Path:
+        """The directory checkpoints, and relative metrics, are written to."""
+        return Path(self.checkpoint_dir or DEFAULT_CHECKPOINT_DIR)
 
     @property
     def steps_per_rollout(self) -> int:
@@ -279,6 +294,8 @@ class OrchestratorConfig:
     def to_yaml(self, path: str | Path) -> None:
         """Save configuration to a YAML file.
 
+        An unset `checkpoint_dir` is left out of the file.
+
         Args:
             path: Path to the output YAML file.
 
@@ -288,8 +305,11 @@ class OrchestratorConfig:
         """
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
+        data = self.to_dict()
+        if data["checkpoint_dir"] is None:
+            del data["checkpoint_dir"]
         with open(path, "w") as f:
-            yaml.dump(self.to_dict(), f, default_flow_style=False, sort_keys=False)
+            yaml.dump(data, f, default_flow_style=False, sort_keys=False)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "OrchestratorConfig":

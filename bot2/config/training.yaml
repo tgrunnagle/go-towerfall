@@ -51,7 +51,7 @@ total_timesteps: 1000000              # Total environment steps to train
 
 # Checkpointing
 checkpoint_interval: 50000            # Steps between checkpoints
-checkpoint_dir: "./checkpoints"       # Where to save checkpoints
+# checkpoint_dir: "./checkpoints"     # Default: .training_runs/<run-id>/checkpoints, one per run
 
 # Model registry
 registry_path: "./model_registry"     # Where to store trained models

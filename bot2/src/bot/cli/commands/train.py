@@ -8,6 +8,7 @@ import signal
 import subprocess
 import sys
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Any
@@ -40,10 +41,7 @@ from bot.training.self_play import SelfPlayTrainer
 
 app = typer.Typer(no_args_is_help=True)
 
-# Default paths
 DEFAULT_RUNS_DIR = "./.training_runs"
-DEFAULT_CHECKPOINT_DIR = "./checkpoints"
-DEFAULT_REGISTRY_PATH = "./model_registry"
 
 # PyTorch threads of a training process whose model is on the CPU. The default
 # network is too small to gain from more: one 8,192-step iteration on a 24-thread
@@ -147,13 +145,21 @@ def start(
         ),
     ] = None,
     checkpoint_dir: Annotated[
-        str,
-        typer.Option("--checkpoint-dir", help="Directory for checkpoints"),
-    ] = DEFAULT_CHECKPOINT_DIR,
+        str | None,
+        typer.Option(
+            "--checkpoint-dir",
+            help="Directory for checkpoints (default: the config's "
+            "checkpoint_dir, else the run directory's checkpoints)",
+        ),
+    ] = None,
     registry_path: Annotated[
-        str,
-        typer.Option("--registry", help="Path to model registry"),
-    ] = DEFAULT_REGISTRY_PATH,
+        str | None,
+        typer.Option(
+            "--registry",
+            help="Path to model registry (default: the config's registry_path, "
+            "else ./model_registry)",
+        ),
+    ] = None,
     seed: Annotated[
         int | None,
         typer.Option("--seed", help="Random seed for reproducibility"),
@@ -167,6 +173,9 @@ def start(
 
     Load configuration from a YAML file and/or override with command-line options.
     CLI options take precedence over config file values.
+
+    The run keeps its record, and by default its checkpoints and metrics, in
+    .training_runs/<run-id>/.
 
     Examples:
         uv run python -m bot.cli train start --config config/training.yaml
@@ -194,9 +203,10 @@ def start(
     if seed is not None:
         config_dict["seed"] = seed
 
-    # Update paths
-    config_dict["checkpoint_dir"] = checkpoint_dir
-    config_dict["registry_path"] = registry_path
+    if checkpoint_dir is not None:
+        config_dict["checkpoint_dir"] = checkpoint_dir
+    if registry_path is not None:
+        config_dict["registry_path"] = registry_path
 
     try:
         orch_config = OrchestratorConfig.from_dict(config_dict)
@@ -206,13 +216,7 @@ def start(
 
     # Create run tracking
     tracker = get_tracker()
-    run = tracker.create_run(
-        config_path=str(config) if config else None,
-        config_snapshot=orch_config.to_dict(),
-        checkpoint_dir=checkpoint_dir,
-        registry_path=registry_path,
-        total_timesteps=orch_config.total_timesteps,
-    )
+    orch_config, run = _create_run(tracker, orch_config, config)
 
     console.print(f"\n[bold]Training Run:[/bold] {run.run_id}")
     console.print(f"[bold]Timesteps:[/bold] {orch_config.total_timesteps:,}")
@@ -476,6 +480,25 @@ def _with_overrides(
     return OrchestratorConfig.from_dict(config_dict)
 
 
+def _create_run(
+    tracker: RunTracker, config: OrchestratorConfig, config_file: Path | None
+) -> tuple[OrchestratorConfig, TrainingRun]:
+    """Record a new run of a configuration.
+
+    Returns:
+        The configuration the run trains with, which names the run directory's
+        checkpoints if it set no `checkpoint_dir`, and the run's record
+    """
+    run = tracker.create_run(
+        config_path=str(config_file) if config_file else None,
+        config_snapshot=config.to_dict(),
+        checkpoint_dir=config.checkpoint_dir,
+        registry_path=config.registry_path,
+        total_timesteps=config.total_timesteps,
+    )
+    return replace(config, checkpoint_dir=run.checkpoint_dir), run
+
+
 def _refuse_nothing_to_train(checkpoint: Path, config: OrchestratorConfig) -> None:
     """Exit when a checkpoint is already at the configuration's total steps.
 
@@ -562,7 +585,8 @@ def resume(
         typer.Option(
             "--registry",
             help="Path to model registry, with --checkpoint (default: the "
-            "config's registry_path); --run-id keeps the run's own",
+            "config's registry_path, else ./model_registry); --run-id keeps the "
+            "run's own",
         ),
     ] = None,
     checkpoint_dir: Annotated[
@@ -570,7 +594,8 @@ def resume(
         typer.Option(
             "--checkpoint-dir",
             help="Directory for new checkpoints, with --checkpoint (default: the "
-            "config's checkpoint_dir); --run-id keeps the run's own",
+            "config's checkpoint_dir, else the new run directory's checkpoints); "
+            "--run-id keeps the run's own",
         ),
     ] = None,
 ) -> None:
@@ -588,7 +613,8 @@ def resume(
 
     Examples:
         uv run python -m bot.cli train resume --run-id abc123
-        uv run python -m bot.cli train resume --checkpoint checkpoints/checkpoint_50000.zip
+        uv run python -m bot.cli train resume \\
+            --checkpoint .training_runs/abc123/checkpoints/checkpoint_50000.zip
         uv run python -m bot.cli train resume --checkpoint model.zip \\
             --config config/training.yaml --opponent rule_based --timesteps 12000000
         uv run python -m bot.cli train resume --checkpoint model.zip \\
@@ -670,13 +696,7 @@ def resume(
             print_error(f"Invalid configuration: {e}")
             raise typer.Exit(1)
         _refuse_nothing_to_train(checkpoint_path, config)
-        run = tracker.create_run(
-            config_path=str(config_file) if config_file else None,
-            config_snapshot=config.to_dict(),
-            checkpoint_dir=config.checkpoint_dir,
-            registry_path=config.registry_path,
-            total_timesteps=config.total_timesteps,
-        )
+        config, run = _create_run(tracker, config, config_file)
         # Until it writes a checkpoint of its own, the run resumes from this one.
         run.last_checkpoint = str(checkpoint_path)
 
