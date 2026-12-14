@@ -103,6 +103,8 @@ export class Constants {
     static ITEM_BOB_HZ = 0.8;
     static BOMB_PLAIN_COLOR = '#2b2233';
     static BOMB_PLAIN_FUSE_COLOR = '#d64545';
+    static BOUNCY_PLAIN_COLOR = '#2fae66'; // of the item and of an arrow with its power
+    static BOUNCY_PLAIN_BAND_COLOR = '#f4f1e6';
     static UNKNOWN_ITEM_COLOR = '#f5f0e1'; // of a kind this client does not know
     static UNKNOWN_ITEM_RIM_COLOR = '#2b2233';
     static SPECIAL_ARROW_PLAIN_COLOR = '#ffd23e';

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go-ws-server/pkg/server/constants"
+	"go-ws-server/pkg/server/geo"
 	"go-ws-server/pkg/server/simclock"
 )
 
@@ -176,7 +177,7 @@ func TestPlayerCatch_ArrowPassedInOneTick_IsCaught(t *testing.T) {
 	clock.Advance(100 * time.Millisecond)
 	arrow := arrowAt(player, shooter, clock)
 	arrow.SetState(constants.StateX, 350.0)
-	arrow.recordMove(450, 400)
+	arrow.recordMove([]flightLeg{{line: geo.NewLine(arrow.position(), geo.NewPoint(450, 400))}})
 	arrow.SetState(constants.StateX, 450.0)
 	arrow.SetState(constants.StateArrowGrounded, true)
 	pinInPlace(player, clock)

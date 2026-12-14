@@ -151,6 +151,7 @@ task release:verify VERSION=X.Y.Z
 - Take a bomb when one drops into the arena: your next arrow explodes where it lands or hits, so stay clear of it
 - Take a shield when one drops: it saves you from one death, whatever the cause, and then pops
 - Take a swap arrow when one drops: your next arrow trades your place with the player it hits, and kills nobody
+- Take a bouncy arrow when one drops: your next arrow bounces off blocks three times before it lands, and from its first bounce on it can hit you too
 - Press M, or use the button below the game, to mute or unmute the sound
 - Create a new game room or join an existing one from the landing page
 - A game is played in rounds: a killed player stays out until the next round, and the last one standing wins the round. If nobody is left, or 60 seconds pass, it is a draw. The first to win the number of rounds chosen when the game was created wins the match, and a new match starts by itself

@@ -47,6 +47,12 @@ var itemKinds = []ItemKind{
 		Name:        "Swap arrow",
 		Description: "Your next arrow trades your place with the player it hits. It kills nobody.",
 	},
+	{
+		Kind:        constants.ItemKindBouncy,
+		Type:        ItemTypeArrow,
+		Name:        "Bouncy arrow",
+		Description: "Your next arrow bounces off blocks three times, and can then hit you too.",
+	},
 }
 
 // ItemKinds returns every kind of item that can drop.

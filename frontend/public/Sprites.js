@@ -58,6 +58,9 @@ export const FRAMES = {
     shield: { sheet: 'items', x: 0, y: 32, w: 12, h: 14 },
     swap: { sheet: 'items', x: 14, y: 32, w: 12, h: 13 },
     swapIcon: { sheet: 'items', x: 58, y: 24, w: 5, h: 7 },
+    bouncyArrow: { sheet: 'items', x: 28, y: 32, w: 10, h: 7 },
+    bouncy: { sheet: 'items', x: 40, y: 32, w: 12, h: 12 },
+    bouncyIcon: { sheet: 'items', x: 54, y: 32, w: 5, h: 7 },
 
     ...Object.fromEntries(tileFrames),
 };
