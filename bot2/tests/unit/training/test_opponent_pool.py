@@ -8,7 +8,7 @@ import pytest
 
 from bot.training.opponent_pool import OpponentPool
 from bot.training.orchestrator_config import OpponentSampling
-from bot.training.registry import ModelRegistry, TrainingMetrics
+from bot.training.registry import ModelRegistry, TrainingMetrics, model_registry
 from tests.unit.fixed_spaces_env import OLD_SPACES, FixedSpacesEnv
 from tests.unit.native_registry_entry import add_native_entry
 from tests.unit.registry_models import add_sb3_model
@@ -25,6 +25,14 @@ def registry(tmp_path: Path) -> ModelRegistry:
 def draw_all(pool: OpponentPool) -> Counter[str | None]:
     """Draws of 10,000 episode starts."""
     return Counter(pool.draw(i, n) for i in range(ENVS) for n in range(EPISODES))
+
+
+def add_model_at(
+    registry: ModelRegistry, commit: str | None, monkeypatch: pytest.MonkeyPatch
+) -> str:
+    """Register a model as a trainer running from a commit does."""
+    monkeypatch.setattr(model_registry, "checkout_commit", lambda: commit)
+    return add_sb3_model(registry)
 
 
 class TestOpponentPool:
@@ -87,6 +95,42 @@ class TestOpponentPool:
         messages = [record.getMessage() for record in caplog.records]
         assert [sum(i in m for m in messages) for i in excluded] == [1] * len(excluded)
         assert not any(model_id in m for m in messages)
+
+    def test_different_commits_warn_once(
+        self,
+        registry: ModelRegistry,
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """AC3.2 of #280: one warning names the models of each commit."""
+        commits = ["a" * 40, "b" * 40, "a" * 40, None]
+        ids = [add_model_at(registry, commit, monkeypatch) for commit in commits]
+        with caplog.at_level(logging.WARNING):
+            pool = OpponentPool(registry, seed=0)
+            pool.refresh()
+        # None of the models is refused.
+        assert pool.model_ids == ids
+        [record] = caplog.records
+        message = record.getMessage()
+        assert f"{ids[0]}, {ids[2]} at {'a' * 12}" in message
+        assert f"{ids[1]} at {'b' * 12}" in message
+
+    @pytest.mark.parametrize(
+        "commits", [[], ["a" * 40], ["a" * 40] * 2, ["a" * 40, None], [None, None]]
+    )
+    def test_one_commit_does_not_warn(
+        self,
+        registry: ModelRegistry,
+        caplog: pytest.LogCaptureFixture,
+        monkeypatch: pytest.MonkeyPatch,
+        commits: list[str | None],
+    ) -> None:
+        """AC3.2 of #280: a model of unknown commit is not a second one."""
+        for commit in commits:
+            add_model_at(registry, commit, monkeypatch)
+        with caplog.at_level(logging.WARNING):
+            OpponentPool(registry, seed=0)
+        assert caplog.records == []
 
     def test_refresh_adds_new_models(self, registry: ModelRegistry) -> None:
         pool = OpponentPool(registry, seed=0)

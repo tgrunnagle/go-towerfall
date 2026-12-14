@@ -57,7 +57,7 @@ func usableArrows(room *GameRoom) (flying, grounded int) {
 	return flying, grounded
 }
 
-// assertStats checks the kills and deaths recorded for a player.
+// assertStats checks the statistics recorded for a player.
 func assertStats(t *testing.T, room *GameRoom, id string, want PlayerStats) {
 	t.Helper()
 	stats, exists := room.GetPlayerStats(id)

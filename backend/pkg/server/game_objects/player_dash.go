@@ -31,6 +31,7 @@ func (p *PlayerGameObject) startDash(m *playerMotion, now time.Time) {
 	m.dashEnd = now.Add(dashDuration)
 	m.dx, m.dy = p.dashVelocity()
 	p.SetState(constants.StateDashCooldownUntil, float64(nowMs+dashCooldownMs))
+	p.actionCounts.Dashes++
 }
 
 // dashVelocity returns the velocity of a dash started now: towards the held keys, or

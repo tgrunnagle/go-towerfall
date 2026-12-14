@@ -51,6 +51,8 @@ type PlayerGameObject struct {
 	// stompCheck is where the player was at the room's last stomp check (ResolveStomps).
 	// It is nil if the player was dead then, or has been moved to another place since.
 	stompCheck *stompCheckpoint
+	// actionCounts is what the player has done since the room last cleared its stats
+	actionCounts ActionCounts
 
 	getRespawnLocation func() (float64, float64)
 	wrapPosition       func(float64, float64) (float64, float64)
@@ -353,6 +355,7 @@ func (p *PlayerGameObject) handlePlayerClickInput(event *GameEvent) (bool, []*Ga
 			// The bomb a player holds makes it a bomb arrow
 			arrow.SetState(constants.StateKind, p.heldItem())
 			p.SetState(constants.StateItem, "")
+			p.actionCounts.ArrowsShot++
 			return true, []*GameEvent{NewGameEvent(
 				"",
 				EventObjectCreated,

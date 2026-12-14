@@ -56,6 +56,45 @@ class TrainingMetrics(BaseModel):
     )
 
 
+class PlayCounts(BaseModel):
+    """How an evaluation's episodes were decided, and what the agent did in them.
+
+    wins_by_arrow and wins_by_stomp sum to the evaluation's wins, and
+    losses_by_arrow and losses_by_stomp to its losses.
+
+    Attributes:
+        wins_by_arrow: Episodes won with an arrow
+        wins_by_stomp: Episodes won by landing on the opponent
+        losses_by_arrow: Episodes lost to an arrow
+        losses_by_stomp: Episodes lost to the opponent landing on the agent
+        trades: Episodes in which both players died in the same step; they
+            are losses too
+        avg_catches: Arrows the agent caught per episode
+        avg_shots: Arrows the agent shot per episode
+        avg_dashes: Dashes the agent started per episode
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    wins_by_arrow: int = Field(ge=0, description="Episodes won with an arrow")
+    wins_by_stomp: int = Field(ge=0, description="Episodes won with a stomp")
+    losses_by_arrow: int = Field(ge=0, description="Episodes lost to an arrow")
+    losses_by_stomp: int = Field(ge=0, description="Episodes lost to a stomp")
+    trades: int = Field(ge=0, description="Episodes both players died in at once")
+    avg_catches: float = Field(ge=0, description="Arrows caught per episode")
+    avg_shots: float = Field(ge=0, description="Arrows shot per episode")
+    avg_dashes: float = Field(ge=0, description="Dashes started per episode")
+
+    def describe(self) -> str:
+        """The counts in one line."""
+        return (
+            f"wins {self.wins_by_arrow} by arrow and {self.wins_by_stomp} by stomp, "
+            f"losses {self.losses_by_arrow} by arrow and {self.losses_by_stomp} by "
+            f"stomp, {self.trades} trades; per episode {self.avg_shots:.2f} shots, "
+            f"{self.avg_catches:.2f} catches, {self.avg_dashes:.2f} dashes"
+        )
+
+
 class OpponentEvaluation(BaseModel):
     """A model's measured win rate against one opponent.
 
@@ -74,6 +113,8 @@ class OpponentEvaluation(BaseModel):
         win_rate: wins / episodes
         win_rate_low: Lower bound of the 95% Wilson interval
         win_rate_high: Upper bound of the 95% Wilson interval
+        play: How the episodes were decided; None in metadata written before
+            it existed
     """
 
     model_config = ConfigDict(frozen=True)
@@ -86,6 +127,9 @@ class OpponentEvaluation(BaseModel):
     win_rate: float = Field(ge=0.0, le=1.0, description="Wins over episodes")
     win_rate_low: float = Field(ge=0.0, le=1.0, description="95% Wilson lower bound")
     win_rate_high: float = Field(ge=0.0, le=1.0, description="95% Wilson upper bound")
+    play: PlayCounts | None = Field(
+        default=None, description="How the episodes were decided"
+    )
 
 
 class NetworkArchitecture(BaseModel):
@@ -141,6 +185,8 @@ class ModelMetadata(BaseModel):
         notes: Optional human-readable notes about this model
         evaluations: Measured win rates against opponents, first the one
             training_metrics comes from; empty in metadata written before it existed
+        git_commit: Commit of the checkout that trained the model; None when it
+            could not be read, and in metadata written before it existed
     """
 
     model_config = ConfigDict(frozen=True)
@@ -166,4 +212,7 @@ class ModelMetadata(BaseModel):
     notes: str | None = Field(default=None, description="Optional notes about model")
     evaluations: list[OpponentEvaluation] = Field(
         default_factory=list, description="Measured win rates against opponents"
+    )
+    git_commit: str | None = Field(
+        default=None, description="Commit of the checkout that trained the model"
     )

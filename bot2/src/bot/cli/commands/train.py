@@ -363,6 +363,8 @@ def _print_completion(metadata: ModelMetadata | None, run: TrainingRun) -> None:
             f"{evaluation.win_rate_high:.3f}; {evaluation.wins} wins, "
             f"{evaluation.losses} losses, {evaluation.draws} draws)"
         )
+        if evaluation.play is not None:
+            console.print(f"    {evaluation.play.describe()}")
 
 
 async def _run_training(

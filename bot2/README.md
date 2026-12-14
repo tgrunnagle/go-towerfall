@@ -185,7 +185,7 @@ uv run python -m bot.cli train list                                 # List all r
 uv run python -m bot.cli model list                     # List all models
 uv run python -m bot.cli model show <model-id>          # Show model details
 uv run python -m bot.cli model compare <id1> <id2>      # Compare models
-uv run python -m bot.cli model evaluate <id>            # Win rate (95% CI) over 100 one-life episodes vs stationary
+uv run python -m bot.cli model evaluate <id>            # Win rate (95% CI), and wins by arrow and by stomp, over 100 one-life episodes vs stationary
 uv run python -m bot.cli model evaluate <id> --opponent rule_based --episodes 200  # vs the rule-based stage
 uv run python -m bot.cli model evaluate checkpoints/checkpoint_2000000.zip --episodes 200  # Evaluate a checkpoint
 uv run python -m bot.cli model evaluate <id> --opponent <other-id> --episodes 200  # vs another registry model

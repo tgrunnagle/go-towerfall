@@ -2,8 +2,9 @@
 
 Used by the orchestrator's periodic evaluation and by `bot model evaluate`.
 Episode results come from the `infos[i]["episode"]` entry the stepped
-environment writes when an episode ends (return, length, kills, deaths and
-outcome). The win rate is reported with a 95% Wilson score interval.
+environment writes when an episode ends (return, length, kills, deaths,
+outcome and its cause, trade, catches, shots and dashes). The win rate is
+reported with a 95% Wilson score interval.
 """
 
 from __future__ import annotations
@@ -14,6 +15,8 @@ from typing import Any, Protocol
 
 import numpy as np
 from stable_baselines3.common.vec_env import VecEnv
+
+from bot.training.registry.model_metadata import PlayCounts
 
 Z_95 = 1.959963984540054
 """Standard normal quantile of a two-sided 95% interval."""
@@ -71,6 +74,12 @@ class PolicyEvaluation:
         deaths: Agent deaths in each episode
         outcomes: Outcome of each episode ("win", "loss" or "draw"; None
             when the env did not report one)
+        causes: What decided each episode ("arrow" or "stomp"; None for a
+            draw)
+        trades: Whether both players died in the same step of each episode
+        catches: Arrows the agent caught in each episode
+        shots: Arrows the agent shot in each episode
+        dashes: Dashes the agent started in each episode
     """
 
     rewards: list[float] = field(default_factory=list)
@@ -78,6 +87,11 @@ class PolicyEvaluation:
     kills: list[int] = field(default_factory=list)
     deaths: list[int] = field(default_factory=list)
     outcomes: list[str | None] = field(default_factory=list)
+    causes: list[str | None] = field(default_factory=list)
+    trades: list[bool] = field(default_factory=list)
+    catches: list[int] = field(default_factory=list)
+    shots: list[int] = field(default_factory=list)
+    dashes: list[int] = field(default_factory=list)
 
     @property
     def episodes(self) -> int:
@@ -114,6 +128,21 @@ class PolicyEvaluation:
     def decisive_win_rate_interval(self) -> tuple[float, float]:
         """95% Wilson interval of the decisive win rate."""
         return wilson_interval(self.wins, self.wins + self.losses)
+
+    def play_counts(self) -> PlayCounts:
+        """How the episodes were decided, and what the agent did in them."""
+        decided = list(zip(self.outcomes, self.causes, strict=True))
+        episodes = max(self.episodes, 1)
+        return PlayCounts(
+            wins_by_arrow=decided.count(("win", "arrow")),
+            wins_by_stomp=decided.count(("win", "stomp")),
+            losses_by_arrow=decided.count(("loss", "arrow")),
+            losses_by_stomp=decided.count(("loss", "stomp")),
+            trades=sum(self.trades),
+            avg_catches=sum(self.catches) / episodes,
+            avg_shots=sum(self.shots) / episodes,
+            avg_dashes=sum(self.dashes) / episodes,
+        )
 
     def summary(self) -> dict[str, float]:
         """Aggregate metrics over the episodes (zeros when there are none)."""
@@ -206,4 +235,9 @@ def run_policy_episodes(
             result.deaths.append(int(episode.get("deaths", 0)))
             outcome = episode.get("outcome")
             result.outcomes.append(None if outcome is None else str(outcome))
+            result.causes.append(episode.get("cause"))
+            result.trades.append(bool(episode.get("trade", False)))
+            result.catches.append(int(episode.get("catches", 0)))
+            result.shots.append(int(episode.get("shots", 0)))
+            result.dashes.append(int(episode.get("dashes", 0)))
     return result

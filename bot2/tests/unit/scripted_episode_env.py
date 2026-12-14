@@ -3,9 +3,10 @@
 Each scripted episode has a length and an outcome; rewards follow the default
 reward function (+1 on the killing step of a win, -1 on the dying step of a
 loss, -0.001 every step), and the episode's last step reports its return,
-length, kills, deaths and outcome in `info["episode"]`, as the stepped
-environment does. A draw is truncated at its length; a win or loss
-terminates. The script repeats once played through.
+length, kills, deaths, outcome, its cause and the agent's action counts in
+`info["episode"]`, as the stepped environment does. A trade is a loss. A draw is
+truncated at its length; a win or loss terminates. The script repeats once played
+through.
 """
 
 from dataclasses import dataclass
@@ -25,6 +26,11 @@ STEP_PENALTY = -0.001
 class ScriptedEpisode:
     length: int
     outcome: str
+    cause: str = "arrow"
+    trade: bool = False
+    catches: int = 0
+    shots: int = 0
+    dashes: int = 0
 
     @property
     def episode_return(self) -> float:
@@ -79,9 +85,14 @@ class ScriptedEpisodeEnv(gym.Env[np.ndarray, np.ndarray]):
             info["episode"] = {
                 "r": self._return,
                 "l": self._steps,
-                "kills": int(episode.outcome == "win"),
+                "kills": int(episode.outcome == "win" or episode.trade),
                 "deaths": int(episode.outcome == "loss"),
                 "outcome": episode.outcome,
+                "cause": None if episode.outcome == "draw" else episode.cause,
+                "trade": episode.trade,
+                "catches": episode.catches,
+                "shots": episode.shots,
+                "dashes": episode.dashes,
             }
         terminated = ended and episode.outcome != "draw"
         truncated = ended and episode.outcome == "draw"

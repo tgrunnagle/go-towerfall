@@ -23,8 +23,8 @@ from bot.bots.shooting_utils import (
     segment_meets_box,
     unit_vector,
     wrap_position,
-    wrapped_displacement,
 )
+from bot.geometry import wrapped_displacement
 from bot.models import GAME_CONSTANTS, ArrowState, GameState, PlayerState
 
 # An arrow that comes closer than this is dodged. It touches a player at 20 px.

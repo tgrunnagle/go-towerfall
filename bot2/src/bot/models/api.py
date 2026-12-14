@@ -116,7 +116,11 @@ class JoinGameResponse(BaseModel):
 
 
 class PlayerStatsDTO(BaseModel):
-    """Kill/death statistics for a player."""
+    """Statistics for a player since the room's last reset.
+
+    The fields that default to 0 come only with a training step; the room
+    stats endpoint reports kills and deaths.
+    """
 
     model_config = ConfigDict(populate_by_name=True)
 
@@ -124,6 +128,10 @@ class PlayerStatsDTO(BaseModel):
     player_name: str = Field(alias="playerName")
     kills: int
     deaths: int
+    stomp_kills: int = Field(default=0, alias="stompKills")
+    catches: int = 0
+    arrows_shot: int = Field(default=0, alias="arrowsShot")
+    dashes: int = 0
 
 
 class GetRoomStatsResponse(BaseModel):

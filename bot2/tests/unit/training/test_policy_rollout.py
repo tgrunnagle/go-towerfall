@@ -6,12 +6,14 @@ import numpy as np
 import pytest
 from stable_baselines3.common.vec_env import DummyVecEnv
 
+from bot.gym import SteppedVecEnv, TerminationConfig
 from bot.training.policy_rollout import (
     PolicyEvaluation,
     run_policy_episodes,
     wilson_interval,
 )
 from tests.unit.fake_game_env import EPISODE_LENGTH, FakeGameEnv
+from tests.unit.fake_training_server import FakeTrainingServer
 from tests.unit.scripted_episode_env import ScriptedEpisode, ScriptedEpisodeEnv
 
 
@@ -83,6 +85,71 @@ class TestRunPolicyEpisodes:
         assert result.rewards == [0.0, 0.0]
         assert result.lengths == [0, 0]
         assert result.kills == [0, 0]
+
+
+class DecidingPolicy(RecordingPolicy):
+    """Ends a one-room episode on each step, as its script says."""
+
+    def __init__(self, server: FakeTrainingServer, script: list[list[str]]) -> None:
+        super().__init__()
+        self.server = server
+        self.script = iter(script)
+
+    def predict(self, observation: Any, *args: Any, **kwargs: Any) -> tuple[Any, Any]:
+        for event in next(self.script):
+            match event.split():
+                case ["win", cause]:
+                    self.server.kill_opponent(0, stomp=cause == "stomp")
+                case ["loss", cause]:
+                    self.server.kill_agent(0, stomp=cause == "stomp")
+                case _:
+                    self.server.count_agent_action(0, event)
+        return np.zeros((len(observation), 6), dtype=np.int64), None
+
+
+class TestPlayCounts:
+    """An evaluation counts how its episodes were decided."""
+
+    def test_causes_sum_to_wins_and_losses(self) -> None:
+        """AC2.2 of #280: against a fake server, through the environment."""
+        script = [
+            ["win arrow", "arrowsShot"],
+            ["win arrow", "arrowsShot", "arrowsShot"],
+            ["win stomp", "dashes"],
+            # Killed again after respawning in the same step: one win, a stomp.
+            ["win arrow", "win stomp"],
+            ["loss arrow", "catches"],
+            ["loss stomp"],
+            ["loss stomp"],
+            # A trade is a loss, by what killed the agent.
+            ["loss arrow", "win stomp"],
+        ]
+        server = FakeTrainingServer()
+        env = SteppedVecEnv(
+            num_envs=1,
+            http_url="http://fake",
+            transport=server.transport,
+            termination_config=TerminationConfig.one_life(max_timesteps=1),
+        )
+        # An episode with no event is a draw.
+        result = run_policy_episodes(
+            DecidingPolicy(server, [*script, [], []]), env, episodes=10
+        )
+        env.close()
+        counts = result.play_counts()
+
+        assert (result.wins, result.losses, result.draws) == (4, 4, 2)
+        assert (counts.wins_by_arrow, counts.wins_by_stomp) == (2, 2)
+        assert (counts.losses_by_arrow, counts.losses_by_stomp) == (2, 2)
+        assert counts.wins_by_arrow + counts.wins_by_stomp == result.wins
+        assert counts.losses_by_arrow + counts.losses_by_stomp == result.losses
+        assert counts.trades == 1
+        assert counts.avg_shots == pytest.approx(0.3)
+        assert counts.avg_dashes == pytest.approx(0.1)
+        assert counts.avg_catches == pytest.approx(0.1)
+
+    def test_no_episodes(self) -> None:
+        assert set(PolicyEvaluation().play_counts().model_dump().values()) == {0}
 
 
 class TestPolicyEvaluation:

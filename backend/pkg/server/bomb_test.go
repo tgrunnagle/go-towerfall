@@ -383,6 +383,8 @@ func TestBomb_OneShotOnly(t *testing.T) {
 	if kind := arrowKind(shoot(t, room, "killer", openX+100, openY)); kind != "" {
 		t.Errorf("the second arrow has kind %q, want an ordinary one", kind)
 	}
+	// Each counts as one shot, and the cancelled and the broken one as none
+	assertStats(t, room, "killer", PlayerStats{ActionCounts: game_objects.ActionCounts{ArrowsShot: 2}})
 }
 
 func TestBombArrow_Caught_MovesToCatcher(t *testing.T) {
@@ -419,6 +421,7 @@ func TestBombArrow_Caught_MovesToCatcher(t *testing.T) {
 			if explosions != 1 {
 				t.Errorf("%d explosions after the catcher's shot, want 1", explosions)
 			}
+			assertStats(t, room, "victim", PlayerStats{ActionCounts: game_objects.ActionCounts{Catches: 1, ArrowsShot: 1}})
 		})
 	}
 }

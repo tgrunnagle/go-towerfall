@@ -47,6 +47,7 @@ backend/
     │   │   ├── base_game_object.go   # GameObject interface + base implementation
     │   │   ├── player_game_object.go # Player entity with input/combat
     │   │   ├── player_movement.go    # Player movement, wall push-out, room wrap
+    │   │   ├── action_counts.go      # Stomp kills, catches, shots and dashes per player
     │   │   ├── player_dash.go        # Dash: start, direction, end rule
     │   │   ├── player_jump.go        # Jump and wall jump
     │   │   ├── player_catch.go       # Arrow catch: window, cooldown
@@ -108,14 +109,14 @@ Each room runs an independent tick loop with its own game state, except a steppe
 
 | Item | Location |
 |------|----------|
-| `GameRoom` struct | [game_room.go:81-154](../../backend/pkg/server/game_room.go#L81-L154) |
-| `NewGameRoomWithTrainingConfig()` | [game_room.go:254-346](../../backend/pkg/server/game_room.go#L254-L346) |
-| `WithClock()` / `AsStepped()` / `WithSeed()` / `WithItemDrops()` / `WithRounds()` room options | [game_room.go:196-233](../../backend/pkg/server/game_room.go#L196-L233) |
+| `GameRoom` struct | [game_room.go:85-158](../../backend/pkg/server/game_room.go#L85-L158) |
+| `NewGameRoomWithTrainingConfig()` | [game_room.go:258-350](../../backend/pkg/server/game_room.go#L258-L350) |
+| `WithClock()` / `AsStepped()` / `WithSeed()` / `WithItemDrops()` / `WithRounds()` room options | [game_room.go:200-237](../../backend/pkg/server/game_room.go#L200-L237) |
 | Item drops | [item_drops.go](../../backend/pkg/server/item_drops.go) |
-| `StartTickLoop()` | [game_room.go:589-618](../../backend/pkg/server/game_room.go#L589-L618) |
-| `Handle()` (event processing) | [game_room.go:442-491](../../backend/pkg/server/game_room.go#L442-L491) |
-| `Reset()` (training episode reset) | [game_room.go:766-826](../../backend/pkg/server/game_room.go#L766-L826) |
-| `TrainingOptions` struct | [game_room.go:59-70](../../backend/pkg/server/game_room.go#L59-L70) |
+| `StartTickLoop()` | [game_room.go:593-622](../../backend/pkg/server/game_room.go#L593-L622) |
+| `Handle()` (event processing) | [game_room.go:446-495](../../backend/pkg/server/game_room.go#L446-L495) |
+| `Reset()` (training episode reset) | [game_room.go:782-846](../../backend/pkg/server/game_room.go#L782-L846) |
+| `TrainingOptions` struct | [game_room.go:63-74](../../backend/pkg/server/game_room.go#L63-L74) |
 
 **Tick configuration:**
 - Default: 20ms (50 Hz)
@@ -155,7 +156,7 @@ A room created with `roundsToWin` plays rounds. The last one standing scores, an
 | `match_over` | After 6 s | A new match, round 1, or `waiting` with fewer than two players |
 
 - **Score**: the one living player wins the round. If nobody lives, or the 60 s ran out with several alive, the round is a draw and nobody scores. The limit keeps players who hide, or whose connection is lost, from holding everyone else dead. Kills after the round change no wins.
-- **Starting a round** places every player, alive, at a spawn location with 4 arrows and no key held, and leaves no arrows on the map, nor an [item](#item) or a bomb with anybody. Starting a match also clears the wins, kills and deaths. Kills and deaths otherwise add up over the match.
+- **Starting a round** places every player, alive, at a spawn location with 4 arrows and no key held, and leaves no arrows on the map, nor an [item](#item) or a bomb with anybody. Starting a match also clears the wins and the player stats (kills, deaths and action counts). The stats otherwise add up over the match.
 - **Entering `waiting`** clears the wins and places the player that is left the same way.
 - **Respawn**: a death sets no respawn deadline, except while `waiting`, where the player respawns after 5 s.
 - **Joining** in any phase but `waiting`, a player is dead until the next round.
@@ -457,7 +458,9 @@ Response:
       "roomId": "…",
       "simTimeMs": 1280,
       "objectStates": { "<objectId>": { } },
-      "playerStats": { "<playerId>": { "kills": 0, "deaths": 0 } }
+      "playerStats": {
+        "<playerId>": { "kills": 0, "deaths": 0, "stompKills": 0, "catches": 0, "arrowsShot": 0, "dashes": 0 }
+      }
     },
     { "roomId": "…", "errorCode": "not_found", "error": "room not found" }
   ]
@@ -468,6 +471,8 @@ Response:
 1. Validate everything before changing anything. The room must exist (`not_found`). `playerToken` must belong to a non-spectator player of the room (`forbidden`). The room must be a stepped room; every key of `actions` must be a non-spectator player of the room; every action must be a valid `key`, `click` or `direction` action (the [Bot Action API](#bot-action-api) shapes); each player may send at most 16 actions; `actions` is not allowed with `reset`, and `seed` only with `reset` (all `invalid`). A room that fails gets an entry with `errorCode` and `error` and is not changed.
 2. With `reset: true`, reset the room for a new episode (reseeding its random source with `seed` when given) and advance no ticks.
 3. Otherwise apply each player's actions through the same event path as `HandleBotAction`, players in the order they joined, then `ticksPerStep` times advance the room's manual clock 20 ms and handle one game tick. Kills and deaths are recorded by the same code as for wall-clock rooms (`applyEvent` in [message_handlers.go](../../backend/pkg/server/message_handlers.go)), so `playerStats` covers everything that happened in the step.
+
+**Player stats:** totals since the room's last reset, which clears them. In a match room the start of a match clears them too. A death or a new round does not. `kills` and `deaths` count `player_died` events. The player's game object counts the rest ([action_counts.go](../../backend/pkg/server/game_objects/action_counts.go)), each once, where the server applies the action: `stompKills` (the kills that were stomps; a kill by a [bomb](#item) is not one), `catches` (arrows caught, also when the player had no room for them), `arrowsShot` (arrows fired, bomb arrows included; a cancelled or broken shot fires none, and a dropped arrow is not shot) and `dashes` (dashes started; a refused one is not). `/api/rooms/{id}/stats` reports only `kills` and `deaths`.
 
 **Response entries:** `simTimeMs` is the room's manual clock in milliseconds. It only increases, and a reset does not rewind it, so it shares a time base with the `shts`, `shcd`, `dcd` and `ccd` values in player state. `objectStates` carries players and arrows on every step, and the map's blocks only on a reset step, since blocks never change. `error` and `errorCode` are omitted on success; `errorCode` is one of `not_found`, `forbidden`, `invalid`. A room entry error still returns HTTP 200 with `success: true`.
 
@@ -540,9 +545,9 @@ Each tick:
 
 | Item | Location |
 |------|----------|
-| `TrainingOptions` struct | [game_room.go:59-70](../../backend/pkg/server/game_room.go#L59-L70) |
-| `IsTrainingComplete()` | [game_room.go:656-680](../../backend/pkg/server/game_room.go#L656-L680) |
-| Spectator throttling | [game_room.go:841-852](../../backend/pkg/server/game_room.go#L841-L852) |
+| `TrainingOptions` struct | [game_room.go:63-74](../../backend/pkg/server/game_room.go#L63-L74) |
+| `IsTrainingComplete()` | [game_room.go:660-684](../../backend/pkg/server/game_room.go#L660-L684) |
+| Spectator throttling | [game_room.go:861-872](../../backend/pkg/server/game_room.go#L861-L872) |
 
 **Options:**
 - `TickMultiplier` (1.0-20.0x) - Raises tick frequency (a 20ms tick becomes 20ms / multiplier). It does not change game speed: objects still move by velocity times sim-clock time elapsed, so in a wall-clock room a game runs at real-time speed whatever the multiplier; more ticks only sample it more often.
@@ -570,18 +575,18 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 
 | Item | Location |
 |------|----------|
-| `SpectatorThrottler` struct | [game_room.go:74-78](../../backend/pkg/server/game_room.go#L74-L78) |
-| `ShouldThrottleSpectatorUpdate()` | [game_room.go:841-852](../../backend/pkg/server/game_room.go#L841-L852) |
+| `SpectatorThrottler` struct | [game_room.go:78-82](../../backend/pkg/server/game_room.go#L78-L82) |
+| `ShouldThrottleSpectatorUpdate()` | [game_room.go:861-872](../../backend/pkg/server/game_room.go#L861-L872) |
 
 ## Concurrency Model
 
 | Scope | Lock | Location | Protects |
 |-------|------|----------|----------|
 | Server | `serverLock` | [server.go:72](../../backend/pkg/server/server.go#L72) | Connection maps, activity tracking |
-| Room | `simLock` | [game_room.go:93](../../backend/pkg/server/game_room.go#L93) | The room's simulation: one event, reset, join, leave or state read at a time. Also the state of its match |
-| Room | `LockObject` | [game_room.go:97](../../backend/pkg/server/game_room.go#L97) | Player list, stats, kill count, episode and training start time |
+| Room | `simLock` | [game_room.go:97](../../backend/pkg/server/game_room.go#L97) | The room's simulation: one event, reset, join, leave or state read at a time. Also the state of its match |
+| Room | `LockObject` | [game_room.go:101](../../backend/pkg/server/game_room.go#L101) | Player list, stats, kill count, episode and training start time |
 | Stepped room | `stepLock` | [game_room.go](../../backend/pkg/server/game_room.go) | One step at a time per stepped room |
-| Room spawn random | `lockedRand.mu` | [game_room.go:159](../../backend/pkg/server/game_room.go#L159) | Per-room random source (`*rand.Rand` is not concurrency-safe) |
+| Room spawn random | `lockedRand.mu` | [game_room.go:163](../../backend/pkg/server/game_room.go#L163) | Per-room random source (`*rand.Rand` is not concurrency-safe) |
 | Connection | `WriteMutex` | [server.go:53](../../backend/pkg/server/server.go#L53) | Concurrent WebSocket writes |
 | GameObject | `Mutex` | [base_game_object.go:69](../../backend/pkg/server/game_objects/base_game_object.go#L69) | State read/write |
 | Player | `eventMutex` | [player_game_object.go](../../backend/pkg/server/game_objects/player_game_object.go) | One event at a time per player: held keys, dash, wall jump, respawn deadline, and the state as a whole |

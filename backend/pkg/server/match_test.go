@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"go-ws-server/pkg/server/constants"
+	"go-ws-server/pkg/server/game_objects"
 	"go-ws-server/pkg/server/simclock"
 	"go-ws-server/pkg/server/types"
 )
@@ -142,14 +143,16 @@ func TestMatch_RoundWon_ScoresAndRestarts(t *testing.T) {
 func TestMatch_LastRoundWon_StartsNewMatch(t *testing.T) {
 	t.Parallel()
 	m := newMatchTest(t, 2)
+	dash(m.room, "killer")
 	m.kill("killer", "victim")
 	m.tick(roundOverTime)
+	dash(m.room, "killer")
 	m.kill("killer", "victim")
 	m.assertPhase(types.MatchPhaseMatchOver, 2)
 	m.assertWinner("killer")
 	m.assertWins(map[string]int{"killer": 2})
 	// They add up over the match
-	assertStats(t, m.room, "killer", PlayerStats{Kills: 2})
+	assertStats(t, m.room, "killer", PlayerStats{Kills: 2, ActionCounts: game_objects.ActionCounts{Dashes: 2}})
 	assertStats(t, m.room, "victim", PlayerStats{Deaths: 2})
 
 	m.tick(matchOverTime - time.Millisecond)

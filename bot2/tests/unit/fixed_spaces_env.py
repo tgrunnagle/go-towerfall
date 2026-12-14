@@ -13,6 +13,7 @@ GAME_OBSERVATION_SIZE: int = EgocentricObservationConfig().total_size
 GAME_ACTION_DIMS: list[int] = list(CONTROL_DIMS)
 
 OLD_SPACES: list[tuple[int, list[int]]] = [
+    (264, GAME_ACTION_DIMS),
     (255, GAME_ACTION_DIMS),
     (GAME_OBSERVATION_SIZE, [3, 2, 2, 3, 16]),
     (255, [3, 2, 2, 3, 16]),
@@ -21,7 +22,8 @@ OLD_SPACES: list[tuple[int, list[int]]] = [
     (GAME_OBSERVATION_SIZE, [3, 2, 2, 2, 16]),
     (248, [3, 2, 2, 2, 16]),
 ]
-"""(observation size, action dims) of earlier models: 255 is from before the dash
+"""(observation size, action dims) of earlier models: 264 is from before the other
+players' charge, counts and cooldowns, 255 from before the dash
 control and the dash and commitment features, 250 from before the catch features
 too, and 248 from before the shoot control's cancel and the over-charge features.
 The pairs with a current size or dims never existed; they differ in one space."""

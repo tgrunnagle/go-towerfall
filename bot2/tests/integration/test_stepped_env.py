@@ -25,6 +25,7 @@ from bot.controls import (
     controls_in_effect,
     map_controls,
 )
+from bot.geometry import wrapped_displacement
 from bot.gym.stepped_env import SteppedVecEnv, bot_action_to_json
 from bot.gym.termination import TerminationConfig
 from bot.models import GAME_CONSTANTS, ArrowState, GameState, PlayerState
@@ -36,6 +37,9 @@ THROUGHPUT_ENVS = 8
 THROUGHPUT_STEPS = 5_000
 THROUGHPUT_FLOOR = 1_000
 """Env-steps per second the environment must sustain (AC1.4)."""
+
+STOMP_JUMP_PX = 150.0
+"""How near along x the stomping agent jumps: less than it walks in a jump."""
 
 HOLD_SHOOT = np.array([Controls(shoot=Shoot.HOLD).to_action()], dtype=np.int64)
 CANCEL_SHOOT = np.array([Controls(shoot=Shoot.CANCEL).to_action()], dtype=np.int64)
@@ -449,6 +453,59 @@ class TestSteppedEnvBehaviour:
                 env.close()
 
 
+def _stomping_controls(me: PlayerState, target: PlayerState) -> Controls:
+    """Walk up to the target, jump, and steer onto its head on the way down."""
+    dx, _ = wrapped_displacement(
+        me.x,
+        me.y,
+        target.x,
+        target.y,
+        GAME_CONSTANTS.ROOM_SIZE_PIXELS_X,
+        GAME_CONSTANTS.ROOM_SIZE_PIXELS_Y,
+    )
+    move = Move.NONE
+    if abs(dx) > GAME_CONSTANTS.PLAYER_RADIUS / 2:
+        move = Move.RIGHT if dx > 0 else Move.LEFT
+    standing = me.dy == 0 and me.jump_count == 0
+    return Controls(move=move, jump=standing and abs(dx) < STOMP_JUMP_PX)
+
+
+@pytest.mark.integration
+class TestKillCause:
+    """What an episode says about the kill that decided it."""
+
+    @requires_server
+    def test_falling_on_the_opponent_is_a_stomp_win(self, server_url: str) -> None:
+        """AC2.3 of #280: the agent dashes once, shoots nothing, and lands on a
+        stationary opponent."""
+        env = SteppedVecEnv(
+            num_envs=1,
+            http_url=server_url,
+            seed=0,
+            termination_config=TerminationConfig.one_life(max_timesteps=750),
+        )
+        try:
+            env.reset()
+            wanted = Controls(dash=True)
+            while True:
+                action = np.array([wanted.to_action()], dtype=np.int64)
+                _, _, dones, infos = env.step(action)
+                if dones[0]:
+                    break
+                players = env.game_state(0).players
+                wanted = _stomping_controls(
+                    players[env.agent_id(0)], players[env.opponent_id(0)]
+                )
+        finally:
+            env.close()
+
+        episode = infos[0]["episode"]
+        assert episode["outcome"] == "win", episode
+        assert episode["cause"] == "stomp"
+        assert episode["trade"] is False
+        assert (episode["catches"], episode["shots"], episode["dashes"]) == (0, 0, 1)
+
+
 @pytest.mark.integration
 @pytest.mark.slow
 class TestThroughput:
@@ -583,6 +640,9 @@ class TestSteppedRoomCatch:
             agent = PlayerState.model_validate(state["objectStates"][agent_id])
             assert agent.dead != lives
             assert state["playerStats"][agent_id]["deaths"] == (0 if lives else 1)
+            assert state["playerStats"][agent_id]["catches"] == (1 if lives else 0)
+            assert state["playerStats"][shooter_id]["arrowsShot"] == 1
+            assert state["playerStats"][shooter_id]["stompKills"] == 0
             flying = [
                 obj
                 for obj in state["objectStates"].values()
