@@ -3,6 +3,7 @@ import { Constants } from './Constants.js';
 import { shouldSendAim } from './Aim.js';
 import { isRoundStart } from './MatchScore.js';
 import { sprites } from './Sprites.js';
+import { drawItemIcon } from './ItemIcon.js';
 
 const defaultOptions = () => {
   return {
@@ -623,5 +624,7 @@ const gameInstance = new Game();
 console.log("Game instance created");
 gameInstance.initConnection();
 window.gameInstance = gameInstance;
+// For the lobby, which is React's and cannot import from here
+window.drawItemIcon = drawItemIcon;
 
 export default gameInstance;
