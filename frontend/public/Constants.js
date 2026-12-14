@@ -69,7 +69,7 @@ export class Constants {
     // ArrowBreakCooldownSec in backend/pkg/server/constants/constants.go. The
     // server decides when a shot breaks; the client uses these only to show the
     // charge and to time its sounds.
-    static SHOT_FULL_CHARGE_SEC = 2.0;
+    static SHOT_FULL_CHARGE_SEC = 0.8;
     static SHOT_OVERCHARGE_BREAK_SEC = 1.0;
     static SHOT_BREAK_COOLDOWN_SEC = 1.0;
 

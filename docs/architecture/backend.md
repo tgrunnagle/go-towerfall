@@ -193,10 +193,10 @@ All game entities implement this interface.
 - **Fast-fall**: S in the air sets `dy` to at least 26.5 m/s down. It uses no air move and works while committed. On the ground it does nothing. The bots' control for it is called dive.
 - **Releasing the keys**: a death, a respawn, `Reset()`, the close of the player's last connection and a rejoin release every held key. The last two also set `dx` to 0 if the player can steer. In a stepped room connections release nothing. Respawn and `Reset()` also clear `jc`, the dash and its cooldown.
 
-**Shooting:** a left-click press starts a charge (`sht` true, `shts` the press time) if the player has an arrow and no shot cooldown is active; the release fires an arrow whose power grows with the charge time. All times are on the room's sim clock, in milliseconds.
-- **Full charge**: a shot held for at least `ArrowMaxPowerTimeSec` (2.0 s). Holding longer adds no power.
+**Shooting:** a left-click press starts a charge (`sht` true, `shts` the press time) if the player has an arrow and no shot cooldown is active; the release fires an arrow whose launch speed grows with the charge time (see [Arrow](#arrow)). All times are on the room's sim clock, in milliseconds.
+- **Full charge**: a shot held for at least `ArrowMaxPowerTimeSec` (0.8 s). Holding longer adds no speed.
 - **Over-charge**: the time a shot is held past full charge.
-- **Break**: when over-charge reaches `ArrowOverchargeBreakSec` (1.0 s), so 3.0 s after the press, the first game tick at or after that time ends the charge: `sht` goes false, no arrow is created, and the arrow count is unchanged. The tick reports the state as changed, so clients see it in the next broadcast. A release that reaches the server before that tick fires a full-power arrow.
+- **Break**: when over-charge reaches `ArrowOverchargeBreakSec` (1.0 s), so 1.8 s after the press, the first game tick at or after that time ends the charge: `sht` goes false, no arrow is created, and the arrow count is unchanged. The tick reports the state as changed, so clients see it in the next broadcast. A release that reaches the server before that tick fires an arrow at full charge.
 - **Shot cooldown**: a break starts a cooldown of `ArrowBreakCooldownSec` (1.0 s): `shcd` becomes the break tick's time plus 1,000 ms, and a left-click press is dropped while the sim clock reads earlier than `shcd`. A new player and `Reset()` set `shcd` to the clock's reading, so no cooldown is active.
 - **Cancel**: a right-click while shooting ends the charge with no arrow, no arrow loss and no cooldown. A right-click while not shooting changes nothing.
 - **Death** ends a charge the same way: a shot held through death is gone, with no break or cooldown on respawn.
@@ -208,16 +208,18 @@ All game entities implement this interface.
 | Item | Location |
 |------|----------|
 | `ArrowGameObject` | [arrow_game_object.go](../../backend/pkg/server/game_objects/arrow_game_object.go) |
-| Arrow constants | [constants.go:87-99](../../backend/pkg/server/constants/constants.go#L87-L99) |
+| Arrow constants | [constants.go:87-101](../../backend/pkg/server/constants/constants.go#L87-L101) |
 
 **States:**
-- Flying: Line-segment collision, affected by arrow gravity (20 m/s²)
+- Flying: Line-segment collision, affected by arrow gravity (20 m/s²). Each tick's move is checked against the blocks in steps of at most the arrow's length, so a long tick cannot carry it through a wall, and the arrow lands at the first step that touches one. A tick that moves the arrow further than its length also hits another player anywhere along that move, even if the arrow has landed by the end of it, so a late tick cannot carry it past one
 - Grounded (`ag=true`): Circle collision (10px radius), can be picked up
 - Destroyed (`d=true`): used up, or too far outside the room. Removed from the game on its own next tick at the latest
 
 **One use:** a player that picks up an arrow or dies to it marks it destroyed at once, and a destroyed arrow touches nobody. So one arrow gives one pickup or one death, also while it is still in the room.
 
-**Physics:** Power-based velocity from charge time (max 2 seconds, `ArrowMaxPowerTimeSec`; 100N max power). A charge held `ArrowOverchargeBreakSec` (1 second) past full power breaks with no arrow fired, and starts a shot cooldown of `ArrowBreakCooldownSec` (1 second); see [Player](#player).
+**Launch speed:** the speed an arrow has when it is fired. It grows evenly with the charge time, from 15 m/s (300 px/s, `ArrowMinLaunchSpeedMetersPerSec`) for a shot released at the press time to 40 m/s (800 px/s, `ArrowMaxLaunchSpeedMetersPerSec`) at full charge, 0.8 s after the press. An arrow's velocity cap equals the fastest launch, so it never turns a shot off its aim; it only limits how fast an arrow falls. A shot aimed at the shooter's own position has no direction, so its arrow starts at rest. For the over-charge and the break, see [Player](#player).
+
+**Dropped arrow:** a player killed with arrows left drops one where it died. It is grounded and at rest from the start.
 
 ### Block
 
@@ -371,11 +373,12 @@ Response:
 
 **Key values:**
 - Gravity: 35 m/s² for players (`PlayerGravityMetersPerSec2`), 20 m/s² for arrows (`AccelerationDueToGravityMetersPerSec2`); both heavier than real
-- Max velocity: 30 m/s on each axis, for both. A dash moves at that speed, also on a diagonal
+- Max velocity on each axis: 30 m/s for players (`MaxVelocityMetersPerSec`), 40 m/s for arrows (`ArrowMaxVelocityMetersPerSec`). A dash moves at 30 m/s, also on a diagonal
 - Pixels per meter: 20
 - Room size: 800x800 px (40x40 m)
 - World wrap: 2m beyond edges
-- Arrow charge: full power after 2 s (`ArrowMaxPowerTimeSec`); a charge held 1 s past full power breaks (`ArrowOverchargeBreakSec`) and starts a 1 s shot cooldown (`ArrowBreakCooldownSec`)
+- Arrow launch speed: 15 m/s for a tap (`ArrowMinLaunchSpeedMetersPerSec`) to 40 m/s at full charge (`ArrowMaxLaunchSpeedMetersPerSec`)
+- Arrow charge: full after 0.8 s (`ArrowMaxPowerTimeSec`); a charge held 1 s past full breaks (`ArrowOverchargeBreakSec`) and starts a 1 s shot cooldown (`ArrowBreakCooldownSec`)
 
 ### Collision Detection
 
@@ -410,8 +413,8 @@ Position and velocity are extrapolated from the time since an object's last loca
 Each tick:
 1. Update position: `pos += velocity * deltaTime`
 2. Apply gravity: `dy += gravity * deltaTime`, with the player's or the arrow's gravity (none for a player while it dashes; see Dash end under [Collision Detection](#collision-detection))
-3. Cap velocity to max
-4. Check collisions (players: the move from step 1 is made in short steps, and a contact cancels the velocity from steps 2-3; see Collision Detection)
+3. Cap velocity to the player's or the arrow's max on each axis
+4. Check collisions (the move from step 1 is made in short steps; a contact cancels a player's velocity from steps 2-3, see Collision Detection, and grounds an arrow)
 5. Apply world wrapping (players: unless a block is in the way)
 
 ## Training Mode

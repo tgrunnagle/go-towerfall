@@ -198,21 +198,21 @@ class TestEgocentricObservation:
         me = make_player("me", 400, 400, shooting=True, shooting_start_time=1000.0)
         state = make_state([me])
         with patch.object(time, "time", return_value=1e9):
-            obs = builder.build(state, "me", 2000.0)
+            obs = builder.build(state, "me", 1400.0)
         assert layout.own(obs, "charge") == pytest.approx(0.5)
         # Not shooting: no charge, whatever the time.
         idle = make_player("me", 400, 400, shooting_start_time=1000.0)
-        obs = builder.build(make_state([idle]), "me", 2000.0)
+        obs = builder.build(make_state([idle]), "me", 1400.0)
         assert layout.own(obs, "charge") == 0.0
 
     @pytest.mark.parametrize(
         ("now_ms", "charge", "overcharge"),
         [
-            (1000.0, 0.5, 0.0),
-            (2000.0, 1.0, 0.0),
-            (2500.0, 1.0, 0.5),
-            (3000.0, 1.0, 1.0),
-            (4000.0, 1.0, 1.0),
+            (400.0, 0.5, 0.0),
+            (800.0, 1.0, 0.0),
+            (1300.0, 1.0, 0.5),
+            (1800.0, 1.0, 1.0),
+            (2800.0, 1.0, 1.0),
         ],
     )
     def test_overcharge_feature(

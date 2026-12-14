@@ -253,9 +253,10 @@ func (m *playerMotion) dashTo(from, now time.Time) time.Time {
 // gravity then changes.
 func (m *playerMotion) fall(elapsedSec float64) {
 	const gravity = constants.PlayerGravityMetersPerSec2 * constants.PxPerMeter
+	const maxSpeed = constants.MaxVelocityMetersPerSec * constants.PxPerMeter
 	moveX, moveY := m.dx*elapsedSec, m.dy*elapsedSec
-	m.dx = capVelocity(m.dx)
-	m.dy = capVelocity(m.dy + gravity*elapsedSec)
+	m.dx = capVelocity(m.dx, maxSpeed)
+	m.dy = capVelocity(m.dy+gravity*elapsedSec, maxSpeed)
 	m.travel(moveX, moveY)
 }
 

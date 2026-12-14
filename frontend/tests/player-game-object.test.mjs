@@ -3,10 +3,10 @@ import { test } from 'node:test';
 
 import { PlayerGameObject } from '../public/game_objects/PlayerGameObject.js';
 
-// Server times in ms. A shot started at SHOT_START breaks after 2 s of charge
+// Server times in ms. A shot started at SHOT_START breaks after 0.8 s of charge
 // and 1 s of over-charge, which sets a cooldown of 1 s.
 const SHOT_START = 10_000;
-const BREAK_COOLDOWN_END = SHOT_START + 4000;
+const BREAK_COOLDOWN_END = SHOT_START + 2800;
 
 // The player's state while it holds a shot, and after the shot ended
 const held = { sht: true, shts: SHOT_START, shcd: 5000, ac: 3 };
@@ -20,7 +20,7 @@ const cases = [
     { name: 'no cooldown in the state', next: { ac: 3 }, isBreak: false },
     // A reset moves the cooldown to the reset time and refills the arrows
     { name: 'room reset', next: { shcd: SHOT_START + 1500, ac: 4 }, isBreak: false },
-    { name: 'room reset just before the break', next: { shcd: SHOT_START + 2999, ac: 4 }, isBreak: false },
+    { name: 'room reset just before the break', next: { shcd: SHOT_START + 1799, ac: 4 }, isBreak: false },
     { name: 'room reset with full arrows', prev: { ac: 4 }, next: { shcd: SHOT_START + 1500, ac: 4 }, isBreak: false },
 ];
 

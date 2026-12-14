@@ -31,7 +31,7 @@ class NormalizationConstants:
     MAX_JUMPS: int = 2
 
     # Arrow constants
-    MAX_ARROW_POWER_TIME: float = 2.0  # seconds to reach max power
+    MAX_ARROW_POWER_TIME: float = 0.8  # seconds to reach max power
     ARROW_OVERCHARGE_BREAK_SEC: float = 1.0  # seconds past max power to a break
     ARROW_BREAK_COOLDOWN_SEC: float = 1.0  # shot cooldown a break starts
 

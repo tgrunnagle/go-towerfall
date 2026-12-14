@@ -3,6 +3,7 @@ package game_objects
 import (
 	"log"
 	"math"
+	"sync/atomic"
 	"time"
 
 	"go-ws-server/pkg/server/constants"
@@ -16,8 +17,15 @@ type ArrowGameObject struct {
 	CreatedAt    time.Time
 	wrapPosition func(float64, float64) (float64, float64)
 	clock        Clock
+	// longMove is the line the arrow flew in its last tick if that was longer than
+	// the arrow, and nil otherwise. Players on it may touch neither the arrow's old
+	// shape nor its new one. Player ticks read it, and in a wall-clock room they can
+	// overlap the arrow's.
+	longMove atomic.Pointer[geo.Line]
 }
 
+// NewArrowGameObject creates an arrow shot from source's position towards (toX, toY).
+// powerRatio, from 0 to 1, sets its launch speed.
 func NewArrowGameObject(
 	id string,
 	source GameObject,
@@ -44,19 +52,21 @@ func NewArrowGameObject(
 
 	// Clamp the power ratio to [0, 1]. The shooter measures it from wall-clock
 	// timestamps, and a clock stepped backward between press and release (e.g. a
-	// VM time sync) gives a negative ratio, whose square root below is NaN.
+	// VM time sync) gives a negative ratio, below the minimum launch speed.
 	powerRatio = math.Max(0, math.Min(powerRatio, 1))
 
-	// calculate initial velocity based on power ratio, E = 0.5*m*v^2
-	initialVelocityPxPerSec := math.Sqrt(2*powerRatio*constants.ArrowMaxPowerNewton/constants.ArrowMassKg) * constants.PxPerMeter
+	// The launch speed grows evenly with the power ratio
+	const minSpeed = constants.ArrowMinLaunchSpeedMetersPerSec * constants.PxPerMeter
+	const maxSpeed = constants.ArrowMaxLaunchSpeedMetersPerSec * constants.PxPerMeter
+	launchSpeed := minSpeed + powerRatio*(maxSpeed-minSpeed)
 	distanceX := toX - x.(float64)
 	distanceY := toY - y.(float64)
 	dx, dy := 0.0, 0.0
 	// An arrow aimed at the shooter's own position has no direction; it starts at
 	// rest rather than with a NaN velocity
 	if distance := math.Sqrt(distanceX*distanceX + distanceY*distanceY); distance > 0 {
-		dx = distanceX / distance * initialVelocityPxPerSec
-		dy = distanceY / distance * initialVelocityPxPerSec
+		dx = distanceX / distance * launchSpeed
+		dy = distanceY / distance * launchSpeed
 	}
 
 	base.SetState(constants.StateDx, dx)
@@ -74,6 +84,25 @@ func NewArrowGameObject(
 	}
 }
 
+// newDroppedArrowGameObject creates an arrow lying at rest at source's position,
+// ready to be picked up.
+func newDroppedArrowGameObject(
+	id string,
+	source GameObject,
+	wrapPosition func(float64, float64) (float64, float64),
+	clock Clock,
+) *ArrowGameObject {
+	arrow := NewArrowGameObject(id, source, 0, 0, 0, wrapPosition, clock)
+	if arrow == nil {
+		return nil
+	}
+	// Without the velocity of a shot
+	arrow.SetState(constants.StateDx, 0.0)
+	arrow.SetState(constants.StateDy, 0.0)
+	arrow.SetState(constants.StateArrowGrounded, true)
+	return arrow
+}
+
 func (a *ArrowGameObject) GetState() map[string]interface{} {
 	state := a.BaseGameObject.GetState()
 
@@ -86,8 +115,8 @@ func (a *ArrowGameObject) GetState() map[string]interface{} {
 		return state
 	}
 
-	// supplement with 'dir' based on dx, dy; an arrow at rest (shot with no power,
-	// before its first tick) has no direction, and a NaN would make the state
+	// supplement with 'dir' based on dx, dy; an arrow at rest (aimed at the
+	// shooter's own position, before its first tick) has no direction, and a NaN would make the state
 	// impossible to encode as JSON
 	dx := state[constants.StateDx].(float64)
 	dy := state[constants.StateDy].(float64)
@@ -135,6 +164,7 @@ func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects []GameObj
 
 	// Check if arrow is grounded (e.g. from hitting a solid object)
 	if grounded, exists := a.GetStateValue(constants.StateArrowGrounded); exists && grounded.(bool) {
+		a.longMove.Store(nil)
 		return NewGameObjectHandleEventResult(false, nil)
 	}
 
@@ -146,12 +176,10 @@ func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects []GameObj
 		return NewGameObjectHandleEventResult(false, nil)
 	}
 
-	// Check if arrow is out of bounds
-	if nextX < -1*constants.ArrowDestroyDistancePx ||
-		nextX > constants.RoomSizePixelsX+constants.ArrowDestroyDistancePx ||
-		nextY < -1*constants.ArrowDestroyDistancePx ||
-		nextY > constants.RoomSizePixelsY+constants.ArrowDestroyDistancePx {
+	// Stop at the first solid object in the way
+	nextX, nextY, grounded := a.sweepTo(nextX, nextY, nextDx, nextDy, roomObjects)
 
+	if !grounded && isPastDestroyDistance(nextX, nextY) {
 		a.SetState(constants.StateDestroyed, true)
 		a.SetState(constants.StateDestroyedAtX, nextX)
 		a.SetState(constants.StateDestroyedAtY, nextY)
@@ -169,30 +197,7 @@ func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects []GameObj
 		return NewGameObjectHandleEventResult(true, events)
 	}
 
-	// Check for collisions with other objects
-	// Use the next location and direction for the bounding shape
-	shape := a.getBoundingShapeFor(nextX, nextY, nextDx, nextDy)
-	grounded := false
-	for _, object := range roomObjects {
-		if object == a {
-			continue
-		}
-		isSolid, exists := object.GetProperty(GameObjectPropertyIsSolid)
-		if !exists || !isSolid.(bool) {
-			continue
-		}
-
-		otherShape := object.GetBoundingShape()
-		if otherShape == nil {
-			continue
-		}
-		collides, _ := shape.CollidesWith(otherShape)
-		if collides {
-			grounded = true
-			// TODO: set nextX, nextY to the collision point closest to the current x, y
-			break
-		}
-	}
+	a.recordMove(nextX, nextY)
 
 	if grounded {
 		a.SetState(constants.StateArrowGrounded, true)
@@ -209,6 +214,81 @@ func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects []GameObj
 	a.SetState(constants.StateLastLocUpdateTime, now)
 
 	return NewGameObjectHandleEventResult(true, nil)
+}
+
+// sweepTo returns the position the arrow reaches on a straight line to
+// (nextX, nextY), where its velocity becomes (nextDx, nextDy), and whether a solid
+// object among roomObjects stopped it there.
+//
+// The line is checked in steps of at most the arrow's length, so that a long tick
+// cannot carry the arrow through a wall. Before the last step the arrow points
+// along the line rather than along its next velocity: each step's shape then
+// reaches the next step, with no gap between them.
+func (a *ArrowGameObject) sweepTo(nextX, nextY, nextDx, nextDy float64, roomObjects []GameObject) (float64, float64, bool) {
+	// GetExtrapolatedPosition has checked that x and y exist
+	startX, _ := a.GetStateValue(constants.StateX)
+	startY, _ := a.GetStateValue(constants.StateY)
+	moveX, moveY := nextX-startX.(float64), nextY-startY.(float64)
+	solids := solidPolygons(roomObjects)
+
+	steps := max(1, int(math.Ceil(math.Hypot(moveX, moveY)/constants.ArrowLengthPx)))
+	for step := 1; step < steps; step++ {
+		part := float64(step) / float64(steps)
+		x, y := startX.(float64)+part*moveX, startY.(float64)+part*moveY
+		if isPastDestroyDistance(x, y) {
+			return x, y, false
+		}
+		if touchesAny(a.getBoundingShapeFor(x, y, moveX, moveY), solids) {
+			return x, y, true
+		}
+	}
+	return nextX, nextY, touchesAny(a.getBoundingShapeFor(nextX, nextY, nextDx, nextDy), solids)
+}
+
+// recordMove sets longMove for a flight from the arrow's stored position to
+// (toX, toY), before the room wrap.
+func (a *ArrowGameObject) recordMove(toX, toY float64) {
+	// GetExtrapolatedPosition has checked that x and y exist
+	fromX, _ := a.GetStateValue(constants.StateX)
+	fromY, _ := a.GetStateValue(constants.StateY)
+	if math.Hypot(toX-fromX.(float64), toY-fromY.(float64)) <= constants.ArrowLengthPx {
+		a.longMove.Store(nil)
+		return
+	}
+	a.longMove.Store(geo.NewLine(geo.NewPoint(fromX.(float64), fromY.(float64)), geo.NewPoint(toX, toY)))
+}
+
+// passedThrough reports whether the arrow's last move, if it was longer than the
+// arrow, crossed shape, and where. It is false for a destroyed arrow, which has
+// already hit something.
+func (a *ArrowGameObject) passedThrough(shape geo.Shape) (bool, []*geo.Point) {
+	move := a.longMove.Load()
+	if move == nil {
+		return false, nil
+	}
+	if destroyed, exists := a.GetStateValue(constants.StateDestroyed); exists && destroyed.(bool) {
+		return false, nil
+	}
+	return move.CollidesWith(shape)
+}
+
+// touchesAny reports whether shape collides with any of solids.
+func touchesAny(shape geo.Shape, solids []*geo.Polygon) bool {
+	for _, solid := range solids {
+		if collides, _ := shape.CollidesWith(solid); collides {
+			return true
+		}
+	}
+	return false
+}
+
+// isPastDestroyDistance reports whether (x, y) is so far outside the room that an
+// arrow there is destroyed.
+func isPastDestroyDistance(x, y float64) bool {
+	return x < -1*constants.ArrowDestroyDistancePx ||
+		x > constants.RoomSizePixelsX+constants.ArrowDestroyDistancePx ||
+		y < -1*constants.ArrowDestroyDistancePx ||
+		y > constants.RoomSizePixelsY+constants.ArrowDestroyDistancePx
 }
 
 func (a *ArrowGameObject) ReportCollision(source GameObject, collidedAtX float64, collidedAtY float64) {

@@ -45,7 +45,7 @@ const changes = [
     { name: 'shot with the last arrow', sound: 'shot', from: { ...charging, ac: 1 }, to: { sht: false, ac: 0 } },
     { name: 'cancelled shot', sound: null, from: charging, to: { sht: false, ac: 3 } },
     { name: 'charge that starts', sound: null, from: { ac: 3 }, to: charging },
-    { name: 'break', sound: 'break', from: charging, to: { sht: false, ac: 3, shcd: SHOT_START + 4000 } },
+    { name: 'break', sound: 'break', from: charging, to: { sht: false, ac: 3, shcd: SHOT_START + 2800 } },
     { name: 'pickup', sound: 'pickup', from: { ac: 2 }, to: { ac: 3 } },
     { name: 'pickup while charging', sound: 'pickup', from: charging, to: { ...charging, ac: 4 } },
     { name: 'death while charging', sound: null, from: charging, to: { sht: false, dead: true, ac: 3 } },
@@ -105,11 +105,11 @@ test('a shot that ends before full charge, or is seen again only after the break
     const chargeAt = clock.now;
     manager.handleGameStateUpdate({ objectStates: statesById(playerState('p1', charging)) });
     manager.handleGameStateUpdate({ objectStates: statesById(playerState('p1', { ac: 3 })) });
-    manager.render(ctx, chargeAt + 2100);
+    manager.render(ctx, chargeAt + 900);
     assert.deepEqual(played, []);
 
     manager.handleGameStateUpdate({ objectStates: statesById(playerState('p1', charging)) });
-    manager.render(ctx, chargeAt + 3000);
+    manager.render(ctx, chargeAt + 1800);
     assert.deepEqual(played, []);
 });
 
