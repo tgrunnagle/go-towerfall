@@ -199,7 +199,9 @@ func TestHandleGetRoomState_SimTime_IsTheRoomsClock(t *testing.T) {
 				t.Fatal(err)
 			}
 			if !reflect.DeepEqual(response.SimTimeMs, tt.want) {
-				t.Errorf("simTimeMs = %v, want %v", response.SimTimeMs, tt.want)
+				got, _ := json.Marshal(response.SimTimeMs)
+				want, _ := json.Marshal(tt.want)
+				t.Errorf("simTimeMs = %s, want %s", got, want)
 			}
 		})
 	}

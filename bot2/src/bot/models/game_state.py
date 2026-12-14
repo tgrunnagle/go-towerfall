@@ -48,7 +48,8 @@ class GameState(BaseModel):
 
     `sim_time_ms` is the room's sim clock when the server read the state, the time
     base of the players' shot and cooldown times. It can be apart from any wall
-    clock. It is None for a state built without it, as a stepped room's is.
+    clock. It is None for a state built without it, as the stepped training
+    environment's are.
     """
 
     model_config = ConfigDict(populate_by_name=True)
