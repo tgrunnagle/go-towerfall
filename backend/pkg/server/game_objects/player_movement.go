@@ -39,7 +39,8 @@ type playerMotion struct {
 	// startX and startY are the position the motion began at
 	startX, startY float64
 	onGround       bool
-	// jumpCount is the air moves, jumps and dashes, made since the player last touched ground
+	// jumpCount is the air moves used, jumps and dashes. Touching ground resets it to 0
+	// and a wall jump sets it to 1
 	jumpCount int
 	// dashing says that the player dashes until dashEnd
 	dashing bool
@@ -179,7 +180,7 @@ func overlapsAny(x, y float64, solids []*geo.Polygon) bool {
 }
 
 // committed reports whether the player has used its last air move, so that it cannot
-// steer until it touches ground.
+// steer until it touches ground or kicks off a wall.
 func (m *playerMotion) committed() bool {
 	return m.jumpCount >= constants.PlayerMaxJumps
 }
@@ -201,8 +202,8 @@ func (m *playerMotion) resting() bool {
 }
 
 // moveTo moves the player to now, stopping at the solid objects among roomObjects. A
-// dash or a wall jump's lock that ends on the way splits the move at its end time. It reads the player's state
-// but does not change it.
+// dash or a wall jump's lock that ends on the way splits the move at its end time. It
+// reads the player's state but does not change it.
 func (p *PlayerGameObject) moveTo(now time.Time, roomObjects []GameObject) *playerMotion {
 	number := func(key string) float64 {
 		value, _ := p.GetStateValue(key)

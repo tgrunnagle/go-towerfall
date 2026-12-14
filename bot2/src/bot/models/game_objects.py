@@ -42,7 +42,10 @@ class PlayerState(BaseObjectState):
 
     @property
     def committed(self) -> bool:
-        """Whether the last air move is used, so it cannot steer until it lands."""
+        """Whether the last air move is used.
+
+        Such a player cannot steer until it lands or kicks off a wall.
+        """
         return self.jump_count >= GAME_CONSTANTS.PLAYER_MAX_JUMPS
 
 

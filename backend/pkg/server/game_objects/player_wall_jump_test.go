@@ -219,51 +219,53 @@ func TestPlayerWallJump_HeldKey_SteersAfterDelay(t *testing.T) {
 			for _, kickAt := range []time.Duration{0, 13 * time.Millisecond} {
 				t.Run(tt.name+"/"+tick.String()+"/kick at "+kickAt.String(), func(t *testing.T) {
 					t.Parallel()
-					const startX = 402.0
-					clock := simclock.NewManualClock()
-					player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, startX, 300)
-					objects := []GameObject{player, wallOn(wallLeft, startX-constants.PlayerRadius)}
-					if tt.key != "" {
-						// No wall yet, and no time passes, so the player does not move
-						pressKey(player, tt.key, []GameObject{player})
-					}
-					pressKey(player, "W", objects)
-					assertKicked(t, player, wallLeft)
-
-					// Where the player is at a time after the kick
-					wantX := func(at time.Duration) float64 {
-						away := min(at, wallLock)
-						return startX + walkPxPerSec*away.Seconds() + tt.wantDx*(at-away).Seconds()
-					}
-					const step = time.Millisecond
-					for at := step; at <= 350*time.Millisecond; at += step {
-						clock.Advance(step)
-						if tt.resend > 0 && at%tt.resend == 0 {
-							pressKey(player, tt.key, objects)
-						}
-						if (at+kickAt)%tick == 0 {
-							player.Handle(tickEvent(), objects)
-						}
-						wantDx := walkPxPerSec
-						if at >= wallLock {
-							wantDx = tt.wantDx
-						}
-						state := player.GetState()
-						assertNear(t, "x "+at.String()+" after the kick", stateFloat(t, state, constants.StateX), wantX(at))
-						assertNear(t, "dx "+at.String()+" after the kick", stateFloat(t, state, constants.StateDx), wantDx)
-						if t.Failed() {
-							return
-						}
-					}
+					checkSteeringAfterKick(t, tt.key, tt.resend, tt.wantDx, tick, kickAt)
 				})
 			}
 		}
 	}
 }
 
+// checkSteeringAfterKick kicks a player that holds key, if any, off a wall on its left,
+// kickAt after a tick. It checks the player's position and dx every millisecond: away from
+// the wall for the delay, then at wantDx. The key-down is sent again every resend, if set.
+func checkSteeringAfterKick(t *testing.T, key string, resend time.Duration, wantDx float64, tick, kickAt time.Duration) {
+	t.Helper()
+	const startX = 402.0
+	const step = time.Millisecond
+	clock := simclock.NewManualClock()
+	player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, startX, 300)
+	objects := []GameObject{player, wallOn(wallLeft, startX-constants.PlayerRadius)}
+	if key != "" {
+		// No wall yet, and no time passes, so the player does not move
+		pressKey(player, key, []GameObject{player})
+	}
+	pressKey(player, "W", objects)
+	assertKicked(t, player, wallLeft)
+
+	for at := step; at <= 350*time.Millisecond && !t.Failed(); at += step {
+		clock.Advance(step)
+		if resend > 0 && at%resend == 0 {
+			pressKey(player, key, objects)
+		}
+		if (at+kickAt)%tick == 0 {
+			player.Handle(tickEvent(), objects)
+		}
+		away := min(at, wallLock)
+		x := startX + walkPxPerSec*away.Seconds() + wantDx*(at-away).Seconds()
+		dx := walkPxPerSec
+		if at >= wallLock {
+			dx = wantDx
+		}
+		state := player.GetState()
+		assertNear(t, "x "+at.String()+" after the kick", stateFloat(t, state, constants.StateX), x)
+		assertNear(t, "dx "+at.String()+" after the kick", stateFloat(t, state, constants.StateDx), dx)
+	}
+}
+
 // During the delay A, D and a lost connection change only the held keys. A dash, a jump
 // or a landing ends it early.
-func TestPlayerWallJump_DuringDelay_EndsEarly(t *testing.T) {
+func TestPlayerWallJump_InputDuringDelay_OnlyMovesAndLandingEndIt(t *testing.T) {
 	t.Parallel()
 	const at = 50 * time.Millisecond
 	tests := []struct {
@@ -288,6 +290,8 @@ func TestPlayerWallJump_DuringDelay_EndsEarly(t *testing.T) {
 		{name: "dash", act: func(player *PlayerGameObject, _ *simclock.ManualClock, objects []GameObject) {
 			pressKey(player, "A", objects)
 			pressKey(player, "SPACE", objects)
+			// The held D would now steer right if the delay ran on
+			releaseKey(player, "A", objects)
 		}, wantDx: -dashPxPerSec, wantLater: -dashPxPerSec / 2, wantJumps: 2},
 		{name: "landing", act: func(player *PlayerGameObject, clock *simclock.ManualClock, objects []GameObject) {
 			pressKey(player, "A", objects)
@@ -354,22 +358,18 @@ func TestPlayerWallJump_LastSide_Forgotten(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name   string
-		forget func(player, killer *PlayerGameObject, clock *simclock.ManualClock)
+		forget func(t *testing.T, player *PlayerGameObject, clock *simclock.ManualClock)
 	}{
-		{name: "landing", forget: func(player, _ *PlayerGameObject, clock *simclock.ManualClock) {
+		{name: "landing", forget: func(_ *testing.T, player *PlayerGameObject, clock *simclock.ManualClock) {
 			placeInAir(player, 400, 478, 300, 1)
 			tickFor(player, clock, []GameObject{player, NewBlockGameObject("floor", rectPoints(0, 500, 800, 520))}, 20*time.Millisecond)
 		}},
-		{name: "respawn", forget: func(player, killer *PlayerGameObject, clock *simclock.ManualClock) {
-			x, _ := player.GetStateValue(constants.StateX)
-			y, _ := player.GetStateValue(constants.StateY)
-			arrow := NewArrowGameObject("arrow", killer, x.(float64), y.(float64), 0, player.wrapPosition, clock)
-			arrow.SetState(constants.StateX, x)
-			arrow.SetState(constants.StateY, y)
-			player.Handle(tickEvent(), []GameObject{player, arrow})
+		{name: "respawn", forget: func(t *testing.T, player *PlayerGameObject, clock *simclock.ManualClock) {
+			t.Helper()
+			killTestPlayer(t, player)
 			tickFor(player, clock, []GameObject{player}, 100*time.Millisecond)
 		}},
-		{name: "reset", forget: func(player, _ *PlayerGameObject, _ *simclock.ManualClock) {
+		{name: "reset", forget: func(_ *testing.T, player *PlayerGameObject, _ *simclock.ManualClock) {
 			player.Reset(400, 300)
 		}},
 	}
@@ -379,11 +379,10 @@ func TestPlayerWallJump_LastSide_Forgotten(t *testing.T) {
 				t.Parallel()
 				clock := simclock.NewManualClock()
 				player := newTestPlayer(t, clock, 0.1, 400, 300)
-				killer := newTestPlayer(t, clock, 0.1, 700, 700)
 				pressKey(player, "W", []GameObject{player, wallOn(wallLeft, 380)})
 				assertKicked(t, player, wallLeft)
 
-				tt.forget(player, killer, clock)
+				tt.forget(t, player, clock)
 				if count := jumpCount(t, player); count != 0 {
 					t.Fatalf("jump count = %d, want 0", count)
 				}

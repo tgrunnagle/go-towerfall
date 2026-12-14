@@ -51,7 +51,7 @@ const (
 	StateArrowGrounded     = "ag"   // arrow grounded state (boolean)
 	StateShooting          = "sht"  // shooting state (boolean)
 	StateShootingStartTime = "shts" // shooting start time (float64)
-	StateJumpCount         = "jc"   // air moves, jumps and dashes, made since the player last touched ground (int)
+	StateJumpCount         = "jc"   // air moves used, jumps and dashes; touching ground resets it to 0 and a wall jump sets it to 1 (int)
 	StateArrowCount        = "ac"   // arrow count (int)
 	StateArrowOwner        = "own"  // arrow owner player ID (string)
 	StateDashing           = "dsh"  // dashing state (boolean), worked out when the state is read
@@ -71,7 +71,7 @@ const (
 	PlayerWallJumpReachPx       = 4.0 // the widest gap between a player's side and a wall it can kick off
 	PlayerWallJumpLockSec       = 0.2 // after a wall jump, A and D do not steer for this long
 	PlayerStartingHealth        = 100
-	PlayerMaxJumps              = 2 // air moves, a jump or a dash each, before the player must touch ground
+	PlayerMaxJumps              = 2 // air moves, a jump or a dash each, before the player must touch ground or kick off a wall
 	PlayerRespawnTimeSec        = 5.0
 	PlayerMassKg                = 50.0
 	PlayerStartingArrows        = 4
