@@ -30,10 +30,13 @@ type ConnectedPlayer struct {
 	IsSpectator bool
 }
 
-// PlayerStats tracks kill/death statistics for a player
+// PlayerStats holds the statistics of a player since the room's last reset
 type PlayerStats struct {
 	Kills  int `json:"kills"`
 	Deaths int `json:"deaths"`
+	// ActionCounts is kept by the player's game object. It is zero in the room's own
+	// PlayerStats; GetPlayerStats and GetAllPlayerStats fill it in
+	game_objects.ActionCounts
 }
 
 // Default tick interval constants
@@ -103,7 +106,7 @@ type GameRoom struct {
 	LastUpdateTime time.Time
 	// Map of player ID -> player
 	Players map[string]*ConnectedPlayer
-	// Map of player ID -> stats (kills/deaths)
+	// Map of player ID -> stats (kills/deaths, without the action counts)
 	PlayerStats map[string]*PlayerStats
 	Map         game_maps.Map
 
@@ -659,10 +662,22 @@ func (r *GameRoom) GetPlayerStats(playerID string) (*PlayerStats, bool) {
 	defer r.LockObject.Unlock()
 
 	if stats, exists := r.PlayerStats[playerID]; exists {
-		// Return a copy to prevent external modification
-		return &PlayerStats{Kills: stats.Kills, Deaths: stats.Deaths}, true
+		return r.copyStats(playerID, stats), true
 	}
 	return nil, false
+}
+
+// copyStats returns a copy of a player's entry in PlayerStats with the action counts of
+// its game object, which are zero once the player has left the room. The caller must hold
+// LockObject.
+func (r *GameRoom) copyStats(playerID string, stats *PlayerStats) *PlayerStats {
+	result := *stats
+	if obj, exists := r.ObjectManager.GetObject(playerID); exists {
+		if player, ok := obj.(*game_objects.PlayerGameObject); ok {
+			result.ActionCounts = player.ActionCounts()
+		}
+	}
+	return &result
 }
 
 // GetAllPlayerStats returns a copy of all player stats (thread-safe).
@@ -672,7 +687,7 @@ func (r *GameRoom) GetAllPlayerStats() map[string]*PlayerStats {
 
 	result := make(map[string]*PlayerStats, len(r.PlayerStats))
 	for playerID, stats := range r.PlayerStats {
-		result[playerID] = &PlayerStats{Kills: stats.Kills, Deaths: stats.Deaths}
+		result[playerID] = r.copyStats(playerID, stats)
 	}
 	return result
 }

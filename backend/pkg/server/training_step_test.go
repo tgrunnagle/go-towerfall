@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"go-ws-server/pkg/server/constants"
+	"go-ws-server/pkg/server/game_objects"
 	"go-ws-server/pkg/server/types"
 )
 
@@ -195,7 +196,7 @@ func TestHandleTrainingStep_Stomp_CountsOnce(t *testing.T) {
 	// rest must not count it again
 	results := mustStep(t, s, 10, TrainingStepRoomRequest{RoomID: room.ID, PlayerToken: created.PlayerToken})
 
-	want := map[string]PlayerStats{created.PlayerID: {Kills: 1}, victimID: {Deaths: 1}}
+	want := map[string]PlayerStats{created.PlayerID: stompStats(1), victimID: {Deaths: 1}}
 	if stats := results[0].PlayerStats; !reflect.DeepEqual(stats, want) {
 		t.Errorf("stats = %+v, want %+v", stats, want)
 	}
@@ -204,6 +205,116 @@ func TestHandleTrainingStep_Stomp_CountsOnce(t *testing.T) {
 	}
 	if kills := room.GetKillCount(); kills != 1 {
 		t.Errorf("training kill count = %d, want 1", kills)
+	}
+}
+
+func TestHandleTrainingStep_ActionCounts_CountEachActionOnce(t *testing.T) {
+	t.Parallel()
+
+	rightClick := types.BotAction{Type: "click", IsDown: true, Button: 2, X: 400, Y: 400}
+	// A step takes 1 s, and a held shot breaks in the second one
+	const stepTicks = 50
+	press := func(key string) []types.BotAction {
+		return []types.BotAction{keyAction(key, true), keyAction(key, false)}
+	}
+	tests := []struct {
+		name string
+		// prepare changes the room before the first step
+		prepare func(t *testing.T, pair steppedPair)
+		// steps holds the first player's actions in each step
+		steps [][]types.BotAction
+		want  game_objects.ActionCounts
+	}{
+		{name: "nothing", steps: [][]types.BotAction{nil}},
+		{name: "drawing a shot", steps: [][]types.BotAction{{clickAction(true)}}},
+		{name: "shot", steps: [][]types.BotAction{{clickAction(true)}, {clickAction(false)}, nil},
+			want: game_objects.ActionCounts{ArrowsShot: 1}},
+		{name: "cancelled shot", steps: [][]types.BotAction{{clickAction(true)}, {rightClick, clickAction(false)}, nil}},
+		{name: "broken shot", steps: [][]types.BotAction{{clickAction(true)}, nil, {clickAction(false)}, nil}},
+		{name: "dash", steps: [][]types.BotAction{press("SPACE"), nil},
+			want: game_objects.ActionCounts{Dashes: 1}},
+		{name: "second dash during the cooldown", steps: [][]types.BotAction{append(press("SPACE"), press("SPACE")...), nil},
+			want: game_objects.ActionCounts{Dashes: 1}},
+		{name: "dash with no air move left", steps: [][]types.BotAction{append(append(press("W"), press("W")...), press("SPACE")...), nil}},
+		{name: "catch", steps: [][]types.BotAction{{rightClick}, nil},
+			prepare: func(t *testing.T, pair steppedPair) {
+				placeArrowOnVictim(t, pair.room, roomPlayer(t, pair.room, pair.secondID), roomPlayer(t, pair.room, pair.firstID))
+			},
+			want: game_objects.ActionCounts{Catches: 1}},
+		{name: "catch window with no arrow", steps: [][]types.BotAction{{rightClick}, nil}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			s := newSteppedServer(t)
+			pair := newSteppedPair(t, s, nil)
+			placePlayer(pair.room, roomPlayer(t, pair.room, pair.firstID), openX, openY)
+			placePlayer(pair.room, roomPlayer(t, pair.room, pair.secondID), openX-200, groundY)
+			if tt.prepare != nil {
+				tt.prepare(t, pair)
+			}
+
+			var stats map[string]PlayerStats
+			for _, actions := range tt.steps {
+				stats = mustStep(t, s, stepTicks, pair.entry(map[string][]types.BotAction{pair.firstID: actions}))[0].PlayerStats
+			}
+
+			want := map[string]PlayerStats{pair.firstID: {ActionCounts: tt.want}, pair.secondID: {}}
+			if !reflect.DeepEqual(stats, want) {
+				t.Errorf("stats = %+v, want %+v", stats, want)
+			}
+
+			// A reset clears every count
+			reset := TrainingStepRoomRequest{RoomID: pair.room.ID, PlayerToken: pair.firstToken, Reset: true}
+			want = map[string]PlayerStats{pair.firstID: {}, pair.secondID: {}}
+			if stats := mustStep(t, s, 1, reset)[0].PlayerStats; !reflect.DeepEqual(stats, want) {
+				t.Errorf("stats after a reset = %+v, want %+v", stats, want)
+			}
+		})
+	}
+}
+
+func TestHandleTrainingStep_ActionCounts_OutliveDeath(t *testing.T) {
+	t.Parallel()
+
+	s := newSteppedServer(t)
+	pair := newSteppedPair(t, s, nil)
+	shooter, dasher := roomPlayer(t, pair.room, pair.firstID), roomPlayer(t, pair.room, pair.secondID)
+	placePlayer(pair.room, dasher, openX, openY)
+	mustStep(t, s, 1, pair.entry(map[string][]types.BotAction{pair.secondID: {keyAction("SPACE", true)}}))
+	// Let the dash end, then hold the player still for the arrow
+	mustStep(t, s, 20, pair.entry(nil))
+	placePlayer(pair.room, dasher, openX, openY)
+	placeArrowOnVictim(t, pair.room, shooter, dasher)
+
+	stats := mustStep(t, s, 1, pair.entry(nil))[0].PlayerStats
+
+	// The arrow was put in the room, not shot, and its kill is no stomp
+	want := map[string]PlayerStats{
+		pair.firstID:  {Kills: 1},
+		pair.secondID: {Deaths: 1, ActionCounts: game_objects.ActionCounts{Dashes: 1}},
+	}
+	if !reflect.DeepEqual(stats, want) {
+		t.Errorf("stats = %+v, want %+v", stats, want)
+	}
+}
+
+func TestHandleTrainingStep_StompKill_ClearedByReset(t *testing.T) {
+	t.Parallel()
+
+	s := newSteppedServer(t)
+	pair := newSteppedPair(t, s, nil)
+	stomper := roomPlayer(t, pair.room, pair.firstID)
+	placePlayer(pair.room, stomper, openX, groundY-60)
+	stomper.SetState(constants.StateDy, fastestFall)
+	placePlayer(pair.room, roomPlayer(t, pair.room, pair.secondID), openX, groundY)
+
+	if got := mustStep(t, s, 10, pair.entry(nil))[0].PlayerStats[pair.firstID]; got != stompStats(1) {
+		t.Errorf("stomper stats = %+v, want %+v", got, stompStats(1))
+	}
+	reset := TrainingStepRoomRequest{RoomID: pair.room.ID, PlayerToken: pair.firstToken, Reset: true}
+	if got := mustStep(t, s, 1, reset)[0].PlayerStats[pair.firstID]; got != (PlayerStats{}) {
+		t.Errorf("stomper stats after a reset = %+v, want zeros", got)
 	}
 }
 

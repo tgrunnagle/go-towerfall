@@ -49,6 +49,8 @@ type PlayerGameObject struct {
 	// stompCheck is where the player was at the room's last stomp check (ResolveStomps).
 	// It is nil if the player was dead then, or has been moved to another place since.
 	stompCheck *stompCheckpoint
+	// actionCounts is what the player has done since the room's last reset
+	actionCounts ActionCounts
 
 	getRespawnLocation func() (float64, float64)
 	wrapPosition       func(float64, float64) (float64, float64)
@@ -347,6 +349,7 @@ func (p *PlayerGameObject) handlePlayerClickInput(event *GameEvent) (bool, []*Ga
 			xClick := event.Data["x"].(float64)
 			yClick := event.Data["y"].(float64)
 			arrow := NewArrowGameObject(uuid.New().String(), p, xClick, yClick, powerRatio, p.wrapPosition, p.clock)
+			p.actionCounts.ArrowsShot++
 			return true, []*GameEvent{NewGameEvent(
 				"",
 				EventObjectCreated,
@@ -701,6 +704,7 @@ func (p *PlayerGameObject) Reset(x, y float64) {
 	p.respawnDeadline = time.Time{}
 
 	p.clearMovement()
+	p.actionCounts = ActionCounts{}
 
 	// Reset position to the spawn location
 	p.SetState(constants.StateX, x)

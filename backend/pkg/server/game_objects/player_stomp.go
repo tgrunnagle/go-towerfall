@@ -73,6 +73,7 @@ func ResolveStomps(roomID string, roomObjects []GameObject) ([]*PlayerGameObject
 	for _, player := range players {
 		if killer := killers[player]; killer != nil {
 			events = append(events, player.dieStomped(roomID, killer.GetID())...)
+			killer.countStompKill()
 			changed = append(changed, player)
 		}
 	}

@@ -98,6 +98,11 @@ func deathsIn(t *testing.T, result *HandleEventResult) map[string]string {
 	return killers
 }
 
+// stompStats returns the statistics of a player that did nothing but kill by stomping.
+func stompStats(kills int) PlayerStats {
+	return PlayerStats{Kills: kills, ActionCounts: game_objects.ActionCounts{StompKills: kills}}
+}
+
 var stompRespawns = []struct {
 	name    string
 	options *TrainingOptions
@@ -129,7 +134,7 @@ func TestPlayerStomp_FromAbove_KillsAndBounces(t *testing.T) {
 			if deaths := deathsIn(t, result); len(deaths) != 1 || deaths["victim"] != "stomper" {
 				t.Errorf("deaths = %v, want the victim killed by the stomper", deaths)
 			}
-			assertStats(t, room, "stomper", PlayerStats{Kills: 1})
+			assertStats(t, room, "stomper", stompStats(1))
 			assertStats(t, room, "victim", PlayerStats{Deaths: 1})
 			if !playerDead(t, roomPlayer(t, room, "victim")) || playerDead(t, roomPlayer(t, room, "stomper")) {
 				t.Error("want the victim dead and the stomper alive")
@@ -245,7 +250,7 @@ func TestPlayerStomp_OffCentreAndOrder_SameResult(t *testing.T) {
 					travel := fastestFallTick - victim.player.dy*testTickInterval.Seconds()
 					for gap := 0.1; gap <= travel+0.1; gap += 0.5 {
 						stomperStats, victimStats := playFall(t, room, tick, victim.player, offset, gap, stomperFirst)
-						if stomperStats != (PlayerStats{Kills: wantKills}) || victimStats != (PlayerStats{Deaths: wantKills}) {
+						if stomperStats != stompStats(wantKills) || victimStats != (PlayerStats{Deaths: wantKills}) {
 							t.Errorf("%v px before contact: stomper %+v, victim %+v, want %d kills", gap, stomperStats, victimStats, wantKills)
 						}
 					}
@@ -625,7 +630,7 @@ func TestPlayerStomp_TwoVictims_OneBounce(t *testing.T) {
 	if deaths := deathsIn(t, tick()); len(deaths) != 2 || deaths["left"] != "stomper" || deaths["right"] != "stomper" {
 		t.Errorf("deaths = %v, want both killed by the stomper", deaths)
 	}
-	assertStats(t, room, "stomper", PlayerStats{Kills: 2})
+	assertStats(t, room, "stomper", stompStats(2))
 	assertVelocity(t, room, "stomper", 50, bounceDy)
 
 	// The bounce goes on under gravity alone: no second one follows
@@ -677,7 +682,11 @@ func TestPlayerStomp_OneDeathOneArrow(t *testing.T) {
 					t.Errorf("deaths = %v, want the victim killed by %s", deaths, tt.wantKiller)
 				}
 				assertStats(t, room, "victim", PlayerStats{Deaths: 1})
-				assertStats(t, room, tt.wantKiller, PlayerStats{Kills: 1})
+				wantStats := stompStats(1)
+				if tt.arrow {
+					wantStats = PlayerStats{Kills: 1}
+				}
+				assertStats(t, room, tt.wantKiller, wantStats)
 				if got := storedArrowCount(t, victim); got != tt.wantArrows {
 					t.Errorf("victim has %d arrows, want %d", got, tt.wantArrows)
 				}

@@ -38,6 +38,7 @@ func (p *PlayerGameObject) catchOpen(now time.Time) bool {
 // the player keeps it if it has room. The window stays open, and will leave no cooldown.
 func (p *PlayerGameObject) catchArrow(roomID string, arrow *ArrowGameObject, point *geo.Point, now time.Time) *GameEvent {
 	arrow.ReportCollision(p, point.X, point.Y)
+	p.actionCounts.Catches++
 	if arrowCount, exists := p.GetStateValue(constants.StateArrowCount); exists && arrowCount.(int) < constants.PlayerMaxArrows {
 		p.SetState(constants.StateArrowCount, arrowCount.(int)+1)
 	}
