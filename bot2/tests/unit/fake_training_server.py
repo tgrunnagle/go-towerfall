@@ -75,6 +75,8 @@ def player_state(
     arrow_count: int = 4,
     dashing: bool = False,
     dash_cooldown_until: float = 0.0,
+    catching: bool = False,
+    catch_cooldown_until: float = 0.0,
 ) -> dict[str, Any]:
     """A player's state as the server serialises it."""
     state: dict[str, Any] = {
@@ -94,6 +96,8 @@ def player_state(
         "ac": arrow_count,
         "dsh": dashing,
         "dcd": dash_cooldown_until,
+        "cth": catching,
+        "ccd": catch_cooldown_until,
     }
     if shooting_start_time is not None:
         state["shts"] = shooting_start_time

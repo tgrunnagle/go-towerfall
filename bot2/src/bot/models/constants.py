@@ -41,6 +41,8 @@ class GameConstants(BaseModel):
     PLAYER_DASH_SPEED_METERS_PER_SEC: float = 30.0
     PLAYER_DASH_DURATION_SEC: float = 0.15
     PLAYER_DASH_COOLDOWN_SEC: float = 0.5  # From the start of the dash
+    PLAYER_CATCH_WINDOW_SEC: float = 0.15  # From the right click
+    PLAYER_CATCH_COOLDOWN_SEC: float = 0.75  # From the right click, after a miss
     PLAYER_STARTING_HEALTH: int = 100
     PLAYER_MAX_JUMPS: int = 2  # Air moves, a jump or a dash each
     PLAYER_RESPAWN_TIME_SEC: float = 5.0
@@ -117,6 +119,8 @@ class StateKeys:
     SHOT_COOLDOWN_UNTIL = "shcd"
     DASHING = "dsh"
     DASH_COOLDOWN_UNTIL = "dcd"
+    CATCHING = "cth"
+    CATCH_COOLDOWN_UNTIL = "ccd"
     JUMP_COUNT = "jc"
     ARROW_COUNT = "ac"
 

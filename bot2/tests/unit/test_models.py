@@ -142,6 +142,17 @@ class TestPlayerStateModel:
 class TestPlayerState:
     """The over-charge rule's state, as the server reports it."""
 
+    def test_parses_catch_state(self) -> None:
+        """`cth` and `ccd` parse; absent, there is no window or cooldown."""
+        data = player_state("p1", catching=True, catch_cooldown_until=750.0)
+        player = PlayerState.model_validate(data)
+        assert player.catching
+        assert player.catch_cooldown_until == 750.0
+        del data["cth"], data["ccd"]
+        player = PlayerState.model_validate(data)
+        assert not player.catching
+        assert player.catch_cooldown_until is None
+
     def test_parses_shot_cooldown_until(self) -> None:
         """AC1.1: `shcd` parses into shot_cooldown_until; absent, it is None."""
         data = {
