@@ -633,7 +633,7 @@ window.APP_CONFIG = {
 | Kill feed | KillFeed.js | 9-50 | KillFeed |
 | Match score | MatchScore.js | 7-44 | isRoundStart, drawMatchScore |
 | Sounds and mute | Sounds.js | 8-139 | SOUNDS, SoundPlayer |
-| Sprite frames and drawing | Sprites.js | 16-120 | FRAMES, sprites |
+| Sprite frames and drawing | Sprites.js | 16-122 | FRAMES, sprites |
 | Player pose rule | PlayerPose.js | 16-39 | nextPose |
 | Backdrop and blocks | BlockLayer.js | 43-84 | BlockLayer |
 | Position interp | GameObject.js | 95-114 | interpPosition |
@@ -657,4 +657,4 @@ window.APP_CONFIG = {
 | New animation type | Add method to AnimationsManager.js |
 | New sound | Add its layers to `SOUNDS` (Sounds.js:8-38), and play it by that name: from `changeSounds()` for a change of an object's state, or with `sounds.play()` |
 | Sprite art | Edit the sheet in `public/sprites/` with a pixel-art tool. Keep one image pixel per art pixel, with no partly transparent pixels, and draw things facing right |
-| New sprite frame | Draw it in a free area of a sheet (or enlarge the sheet), name its rectangle in `FRAMES` (Sprites.js:16-44), and draw it with `sprites.draw()`. `task fe:test:unit` checks that it fits the sheet |
+| New sprite frame | Draw it in a free area of a sheet (or enlarge the sheet), name its rectangle in `FRAMES` (Sprites.js:16-46), and draw it with `sprites.draw()`. `task fe:test:unit` checks that it fits the sheet |

@@ -1,7 +1,6 @@
 package game_objects
 
 import (
-	"math"
 	"time"
 
 	"go-ws-server/pkg/server/constants"
@@ -21,16 +20,25 @@ func (a *ArrowGameObject) isMine() bool {
 	return kind == constants.ItemKindMine
 }
 
+// LandedMine returns where the arrow lies if it is a mine, armed or not, and whether it is.
+func (a *ArrowGameObject) LandedMine() (x, y float64, ok bool) {
+	a.Mutex.RLock()
+	defer a.Mutex.RUnlock()
+	// One that hit a player, was caught or left the room leaves no mine
+	destroyed, _ := a.State[constants.StateDestroyed].(bool)
+	if a.State[constants.StateKind] != constants.ItemKindMine || a.State[constants.StateArrowGrounded] != true || destroyed {
+		return 0, 0, false
+	}
+	return a.State[constants.StateX].(float64), a.State[constants.StateY].(float64), true
+}
+
 // updateMine moves a mine on at the end of a tick: a landed arrow becomes one, arms, and
 // goes off when a living player is near it. It returns the centre of the mine's blast if it
 // goes off now, and nil otherwise, and whether the arrow's state changed. A mine that went
 // off or is too old is an ordinary arrow afterwards. Call it only if isMine.
 func (a *ArrowGameObject) updateMine(roomObjects []GameObject) (center *geo.Point, changed bool) {
-	// One that hit a player, was caught or left the room leaves no mine
-	if destroyed, exists := a.GetStateValue(constants.StateDestroyed); exists && destroyed.(bool) {
-		return nil, false
-	}
-	if grounded, _ := a.GetStateValue(constants.StateArrowGrounded); !grounded.(bool) {
+	x, y, landed := a.LandedMine()
+	if !landed {
 		return nil, false
 	}
 
@@ -47,10 +55,8 @@ func (a *ArrowGameObject) updateMine(roomObjects []GameObject) (center *geo.Poin
 		return nil, false
 	}
 
-	x, _ := a.GetStateValue(constants.StateX)
-	y, _ := a.GetStateValue(constants.StateY)
-	center = geo.NewPoint(x.(float64), y.(float64))
-	if livingPlayerWithin(roomObjects, center, constants.MineTriggerRadiusPx) {
+	center = geo.NewPoint(x, y)
+	if len(livingPlayersWithin(roomObjects, center, constants.MineTriggerRadiusPx)) > 0 {
 		a.endMine()
 		return center, true
 	}
@@ -65,19 +71,4 @@ func (a *ArrowGameObject) endMine() {
 		constants.StateKind:  "",
 		constants.StateArmed: false,
 	})
-}
-
-// livingPlayerWithin reports whether the centre of a living player is at most distance
-// from point.
-func livingPlayerWithin(roomObjects []GameObject, point *geo.Point, distance float64) bool {
-	for _, obj := range roomObjects {
-		player, ok := obj.(*PlayerGameObject)
-		if !ok {
-			continue
-		}
-		if x, y, alive := player.Location(); alive && math.Hypot(x-point.X, y-point.Y) <= distance {
-			return true
-		}
-	}
-	return false
 }

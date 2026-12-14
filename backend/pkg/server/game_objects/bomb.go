@@ -48,21 +48,29 @@ func ResolveBlasts(roomID string, roomObjects []GameObject) ([]GameObject, []*Ga
 			arrow,
 		))
 
-		for _, other := range roomObjects {
-			player, ok := other.(*PlayerGameObject)
-			if !ok {
-				continue
-			}
-			// The player that the arrow hit is dead already
-			x, y, alive := player.Location()
-			if !alive || math.Hypot(x-center.X, y-center.Y) > constants.BombBlastRadiusPx {
-				continue
-			}
+		// The player that the arrow hit is dead already
+		for _, player := range livingPlayersWithin(roomObjects, center, constants.BombBlastRadiusPx) {
 			events = append(events, player.dieAndDropArrow(roomID, arrow.SourcePlayer.GetID())...)
 			changed = append(changed, player)
 		}
 	}
 	return changed, events
+}
+
+// livingPlayersWithin returns the living players whose centre is at most distance from
+// point, in the order of roomObjects.
+func livingPlayersWithin(roomObjects []GameObject, point *geo.Point, distance float64) []*PlayerGameObject {
+	var players []*PlayerGameObject
+	for _, obj := range roomObjects {
+		player, ok := obj.(*PlayerGameObject)
+		if !ok {
+			continue
+		}
+		if x, y, alive := player.Location(); alive && math.Hypot(x-point.X, y-point.Y) <= distance {
+			players = append(players, player)
+		}
+	}
+	return players
 }
 
 // isBomb reports whether the arrow is a bomb arrow that has not exploded yet.

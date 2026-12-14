@@ -23,9 +23,8 @@ func besideMine(distance float64) float64 {
 // landMine makes an arrow of the killer land as a mine at (openX, bombLandY), in one tick.
 func landMine(t *testing.T, room *GameRoom, clock *simclock.ManualClock) *game_objects.ArrowGameObject {
 	t.Helper()
-	dropBombArrowOf(t, room, "mine", "killer", openX)
+	dropArrowOf(t, room, "mine", "killer", constants.ItemKindMine, openX)
 	arrow := storedArrow(t, room, "mine")
-	arrow.SetState(constants.StateKind, constants.ItemKindMine)
 	tickUpdate(t, room, clock)
 	assertMine(t, arrow.GetState(), false)
 	return arrow
@@ -105,7 +104,7 @@ func TestMine_ArmsThenExplodes(t *testing.T) {
 		// In reach of the blast, but not near enough to set it off
 		placePlayer(room, victim, besideMine(51), besideMineY)
 
-		// The change that clients must learn of is not the arrow's own
+		// ResolveBlasts arms the mine, not the arrow's own tick handler, so check that the update has it
 		assertMine(t, quietTicks(t, room, clock, time.Second).ObjectStates["mine"], true)
 		if state, sent := quietTicks(t, room, clock, 5*time.Second).ObjectStates["mine"]; sent {
 			t.Errorf("state %v is sent for a mine that did not change", state)
@@ -236,6 +235,42 @@ func TestMine_ResetOrNewRound_Removed(t *testing.T) {
 			}
 			placePlayer(room, roomPlayer(t, room, "victim"), besideMine(30), besideMineY)
 			quietTicks(t, room, clock, time.Second)
+		})
+	}
+}
+
+func TestMine_OccupiesSpawnLocation(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		kind     string
+		grounded bool
+		occupies bool
+	}{
+		"mine":                 {kind: constants.ItemKindMine, grounded: true, occupies: true},
+		"mine arrow in flight": {kind: constants.ItemKindMine},
+		"ordinary arrow":       {grounded: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			room, _ := newManualClockRoom(t, nil, WithSeed(1))
+			killer := roomPlayer(t, room, "killer")
+			placePlayer(room, killer, openX, openY)
+			placePlayer(room, roomPlayer(t, room, "victim"), openX, openY)
+			mined := *room.Map.GetRespawnLocations()[0]
+			placeArrow(room, "arrow", killer, mined.X+60, mined.Y+80, tt.grounded)
+			storedArrow(t, room, "arrow").SetState(constants.StateKind, tt.kind)
+
+			spawns := 0
+			for range spawnTestSeeds {
+				room.AddPlayer("joiner", &ConnectedPlayer{ID: "joiner", Name: "joiner", Token: "joiner-token"})
+				if playerSpawn(t, room, "joiner") == mined {
+					spawns++
+				}
+				room.RemovePlayer("joiner")
+			}
+			if (spawns == 0) != tt.occupies {
+				t.Errorf("%d of %d joins spawned at the location by the arrow, want it occupied = %v", spawns, spawnTestSeeds, tt.occupies)
+			}
 		})
 	}
 }

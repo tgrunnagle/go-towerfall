@@ -402,6 +402,7 @@ func TestHandleCreateGame_ItemKinds(t *testing.T) {
 	}{
 		"left out": {fields: map[string]any{"itemDrops": true}, want: listedKinds()},
 		"chosen":   {fields: map[string]any{"itemDrops": true, "itemKinds": []string{"bomb"}}, want: []string{"bomb"}},
+		"mine":     {fields: map[string]any{"itemDrops": true, "itemKinds": []string{"mine"}}, want: []string{"mine"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -424,8 +425,8 @@ func TestHandleCreateGame_ItemKinds(t *testing.T) {
 	}
 }
 
-// The bomb is the only kind the handler accepts, so this checks the step from the request to
-// the room with kinds that are not listed.
+// The handler accepts only listed kinds. This checks the step from the request to the room on
+// its own, with kinds that are not listed.
 func TestItemDropOptions_ItemKinds_ReachRoom(t *testing.T) {
 	t.Parallel()
 	for name, tt := range map[string]struct {
