@@ -18,23 +18,32 @@ export class PlayerGameObject extends GameObjectWithPosition {
         this.getPlayerColor = this.getPlayerColor.bind(this);
         this.render = this.render.bind(this);
         this.dead = false;
-        // The shot indicator in progress: null, { phase: 'charging', startMs }
-        // or { phase: 'broken', startMs }, timed with performance.now(). The
+        // The shot indicator in progress: null, { phase: 'broken', startMs } or
+        // { phase: 'charging', startMs, isFullChargeTaken } (see
+        // takeFullCharge()), timed with performance.now(). The
         // first state seen only sets a baseline, so a player seen mid-charge or
         // mid-cooldown shows nothing until its next transition.
         this.shotIndicator = null;
+        // The catch indicator in progress: null, { phase: 'open', startMs, ccd } or
+        // { phase: 'missed', startMs, endMs, ccd }, timed and started like the
+        // shot indicator. ccd is the one the press set.
+        this.catchIndicator = null;
         // What the sprite shows, carried from frame to frame (see PlayerPose.js)
         this.pose = null;
         this.bodySide = 1;
+        // Figures drawn during the last dash, oldest first, as { figure, atMs }
+        this.dashTrail = [];
     }
 
     setServerState(state, key = null) {
         if (!key) {
             this.updateShotIndicator(this.serverState, state || {});
+            this.updateCatchIndicator(this.serverState, state || {});
             if (state?.dead) {
                 // A full update gives a dead player the speed of a fall since its
                 // death, though it stays in place: drawn so, it would leave the screen
                 state = { ...state, dx: 0, dy: 0 };
+                this.dashTrail = [];
             }
         }
         super.setServerState(state, key);
@@ -49,11 +58,36 @@ export class PlayerGameObject extends GameObjectWithPosition {
         if (next.dead) {
             this.shotIndicator = null;
         } else if (!wasShooting && isShooting) {
-            this.shotIndicator = { phase: 'charging', startMs: performance.now() };
+            this.shotIndicator = { phase: 'charging', startMs: performance.now(), isFullChargeTaken: false };
         } else if (wasShooting && !isShooting) {
             this.shotIndicator = PlayerGameObject.isShotBreak(prev, next)
                 ? { phase: 'broken', startMs: performance.now() }
                 : null;
+        }
+    }
+
+    // A press sets ccd to the end of a cooldown, and a catch sets it back to the
+    // time of the catch. So a window that closes with the ccd it opened with was a
+    // miss, and a later ccd than that is the press of another window.
+    updateCatchIndicator(prev, next) {
+        const indicator = this.catchIndicator;
+        const now = performance.now();
+
+        if (next.dead) {
+            this.catchIndicator = null;
+        } else if (next.cth) {
+            if (!prev.cth || (indicator && next.ccd > indicator.ccd)) {
+                this.catchIndicator = { phase: 'open', startMs: now, ccd: next.ccd };
+            }
+        } else if (indicator && next.ccd !== indicator.ccd) {
+            this.catchIndicator = null; // a catch, or a room reset
+        } else if (indicator?.phase === 'open') {
+            this.catchIndicator = {
+                phase: 'missed',
+                startMs: now,
+                endMs: indicator.startMs + Constants.CATCH_COOLDOWN_SEC * 1000,
+                ccd: indicator.ccd,
+            };
         }
     }
 
@@ -74,8 +108,42 @@ export class PlayerGameObject extends GameObjectWithPosition {
         return next.shcd - prev.shts >= minBreakCooldownEndMs;
     }
 
+    changeSounds(prev, next) {
+        const sounds = [];
+        if (prev.sht && !next.sht) {
+            if (next.ac < prev.ac) {
+                sounds.push('shot');
+            } else if (!next.dead && PlayerGameObject.isShotBreak(prev, next)) {
+                sounds.push('break');
+            }
+        }
+        // A room reset refills the arrows too, but it also moves shcd
+        if (!prev.dead && !next.dead && next.ac > prev.ac && next.shcd === prev.shcd) {
+            sounds.push('pickup');
+        }
+        return sounds;
+    }
+
+    // Returns true once per charge, on the first call after it reaches full
+    // charge. False if that call comes only after the break, as when the page
+    // was hidden.
+    takeFullCharge(timestamp) {
+        const indicator = this.shotIndicator;
+        if (indicator?.phase !== 'charging' || indicator.isFullChargeTaken) return false;
+
+        const elapsedSec = (timestamp - indicator.startMs) / 1000;
+        if (elapsedSec < Constants.SHOT_FULL_CHARGE_SEC) return false;
+        indicator.isFullChargeTaken = true;
+        return elapsedSec < Constants.SHOT_FULL_CHARGE_SEC + Constants.SHOT_OVERCHARGE_BREAK_SEC;
+    }
+
+    // A committed player used its last air move and cannot steer until it lands or kicks off a wall
+    isCommitted() {
+        return (this.serverState.jc ?? 0) >= Constants.PLAYER_MAX_AIR_MOVES;
+    }
+
     // Utility functions
-    getPlayerColor() {
+    getPlayerColor(saturationPct = Constants.PLAYER_COLOR_SATURATION_PCT) {
         const id = this.serverState['id'] ?? '';
 
         // Simple hash function to choose a hue from the player ID
@@ -85,7 +153,14 @@ export class PlayerGameObject extends GameObjectWithPosition {
         }
 
         const hue = Math.abs(hash) % 360;
-        return `hsl(${hue}, ${Constants.PLAYER_COLOR_SATURATION_PCT}%, ${Constants.PLAYER_COLOR_LIGHTNESS_PCT}%)`;
+        return `hsl(${hue}, ${saturationPct}%, ${Constants.PLAYER_COLOR_LIGHTNESS_PCT}%)`;
+    }
+
+    // The player's colour, with most of it gone while the player is committed
+    getBodyColor() {
+        return this.isCommitted()
+            ? this.getPlayerColor(Constants.PLAYER_COMMITTED_SATURATION_PCT)
+            : this.getPlayerColor();
     }
 
     render(canvasCtx, timestamp) {
@@ -112,6 +187,7 @@ export class PlayerGameObject extends GameObjectWithPosition {
         }
 
         // Drawn before the name and arrow count so they stay readable over it
+        this.renderCatchRing(canvasCtx, timestamp, predictedX, predictedY, playerRadius);
         this.renderShotIndicator(canvasCtx, timestamp, predictedX, predictedY, playerRadius);
 
         const { isCurrentPlayer } = this.clientState;
@@ -148,12 +224,18 @@ export class PlayerGameObject extends GameObjectWithPosition {
         this.bodySide = bodySide(this.bodySide, dir);
         const legsSide = Math.sign(this.serverState.dx ?? 0) || this.bodySide;
 
-        const left = x - FRAMES.body.w * ART_SCALE / 2;
-        const top = y - FRAMES.body.h * ART_SCALE / 2;
-        const flip = this.bodySide < 0;
-        sprites.draw(canvasCtx, legsFrame(this.pose.legs, now), left, top, { flip: legsSide < 0 });
-        sprites.draw(canvasCtx, 'bodyTint', left, top, { flip, tint: this.getPlayerColor() });
-        sprites.draw(canvasCtx, 'body', left, top, { flip });
+        const figure = {
+            x,
+            y,
+            legs: legsFrame(this.pose.legs, now),
+            flipLegs: legsSide < 0,
+            flipBody: this.bodySide < 0,
+            tint: this.getBodyColor(),
+        };
+
+        this.drawDashTrail(canvasCtx, now);
+        this.drawFigure(canvasCtx, figure);
+        this.recordDashTrail(figure, now);
 
         // The bow turns around the player's position, where arrows start. Mirrored
         // top to bottom on the left side, so that the arm stays below the arrow.
@@ -164,6 +246,35 @@ export class PlayerGameObject extends GameObjectWithPosition {
         sprites.draw(canvasCtx, `bow${bowPullStep(this.shotIndicator, now)}`,
             -BOW_PIVOT_X * ART_SCALE, -FRAMES.bow0.h * ART_SCALE / 2);
         canvasCtx.restore();
+    }
+
+    // The archer without its bow
+    drawFigure(canvasCtx, { x, y, legs, flipLegs, flipBody, tint }) {
+        const left = x - FRAMES.body.w * ART_SCALE / 2;
+        const top = y - FRAMES.body.h * ART_SCALE / 2;
+        sprites.draw(canvasCtx, legs, left, top, { flip: flipLegs });
+        sprites.draw(canvasCtx, 'bodyTint', left, top, { flip: flipBody, tint });
+        sprites.draw(canvasCtx, 'body', left, top, { flip: flipBody });
+    }
+
+    // Draws the copies a dash left behind, each fading from when it was recorded
+    drawDashTrail(canvasCtx, now) {
+        this.dashTrail = this.dashTrail.filter(({ atMs }) => now - atMs < Constants.DASH_TRAIL_FADE_MS);
+        this.dashTrail.forEach(({ figure, atMs }) => {
+            canvasCtx.save();
+            canvasCtx.globalAlpha = Constants.DASH_TRAIL_ALPHA * (1 - (now - atMs) / Constants.DASH_TRAIL_FADE_MS);
+            this.drawFigure(canvasCtx, figure);
+            canvasCtx.restore();
+        });
+    }
+
+    // Keeps the figure just drawn for the trail. Only positions the player was
+    // drawn at are kept, so a move across the room's wrap line leaves none in between.
+    recordDashTrail(figure, now) {
+        if (!this.serverState.dsh || this.serverState.dead) return;
+        const last = this.dashTrail.at(-1);
+        if (last && now - last.atMs < Constants.DASH_TRAIL_INTERVAL_MS) return;
+        this.dashTrail = [...this.dashTrail, { figure, atMs: now }].slice(-Constants.DASH_TRAIL_COPIES);
     }
 
     // Draws an icon for each arrow in a centred row above the name. playerTop is
@@ -195,7 +306,7 @@ export class PlayerGameObject extends GameObjectWithPosition {
     drawPlainBody(canvasCtx, x, y, playerRadius) {
         canvasCtx.beginPath();
         canvasCtx.arc(x, y, playerRadius, 0, Math.PI * 2);
-        canvasCtx.fillStyle = this.getPlayerColor();
+        canvasCtx.fillStyle = this.getBodyColor();
         canvasCtx.fill();
     }
 
@@ -244,6 +355,26 @@ export class PlayerGameObject extends GameObjectWithPosition {
             canvasCtx.lineWidth = 2;
             canvasCtx.stroke();
         }
+    }
+
+    // Draws the catch ring: a full one while the player catches arrows, and for the
+    // current player one that drains after a miss until the cooldown ends.
+    renderCatchRing(canvasCtx, timestamp, x, y, playerRadius) {
+        const ringRadius = playerRadius + Constants.CATCH_RING_OFFSET;
+        if (this.serverState.cth) {
+            this.drawIndicatorArc(canvasCtx, x, y, ringRadius, 1, Constants.CATCH_RING_COLOR);
+            return;
+        }
+        if (this.catchIndicator?.phase !== 'missed' || !this.clientState.isCurrentPlayer) return;
+
+        const { startMs, endMs } = this.catchIndicator;
+        const leftMs = endMs - (timestamp ?? performance.now());
+        if (leftMs <= 0) {
+            this.catchIndicator = null;
+            return;
+        }
+        this.drawIndicatorArc(canvasCtx, x, y, ringRadius, leftMs / (endMs - startMs),
+            Constants.CATCH_RING_COOLDOWN_COLOR);
     }
 
     // Draws the shot indicator: an arc that fills while the shot charges, turns

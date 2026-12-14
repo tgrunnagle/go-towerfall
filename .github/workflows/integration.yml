@@ -14,17 +14,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # setup-uv publishes no floating major tag past v7, so it is pinned to a
-      # full version. The cache is keyed on the lockfile and pruned before saving.
-      - uses: astral-sh/setup-uv@v10.4.2
+      # The cache is keyed on the lockfile and pruned before saving.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: bot2/uv.lock
           prune-cache: true
 
-      - uses: arduino/setup-task@v3.0.0
+      - uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3.0.0
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 

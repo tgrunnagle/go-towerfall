@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"go-ws-server/pkg/server/constants"
 	"go-ws-server/pkg/server/types"
 	"net/http"
 	"net/http/httptest"
@@ -284,6 +285,62 @@ func TestHandleCreateGame_TrainingModeResponse(t *testing.T) {
 	}
 	if response.MaxKills != 50 {
 		t.Errorf("MaxKills = %v, want 50", response.MaxKills)
+	}
+}
+
+// The dismissed go/path-injection alerts on game_maps/map_maker.go rely on this
+// handler rejecting any map type that does not name a file in the map directory.
+func TestHandleCreateGame_MapTypeOutsideMapDirectory_Rejected(t *testing.T) {
+	tests := []struct {
+		name    string
+		mapType string
+	}{
+		{name: "parent directory", mapType: "../default"},
+		{name: "two parents up", mapType: "../../go"},
+		// These two resolve to the real default map, so only the name check stops them
+		{name: "out and back to a real map", mapType: "../meta/default"},
+		{name: "current directory prefix on a real map", mapType: "./default"},
+		{name: "backslash separators", mapType: `..\meta\default`},
+		{name: "absolute path", mapType: "/etc/passwd"},
+		{name: "file name with extension", mapType: "default.json"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			server := NewServer()
+
+			body, err := json.Marshal(CreateGameHTTPRequest{
+				PlayerName: "TestPlayer",
+				RoomName:   "TestRoom",
+				MapType:    tt.mapType,
+			})
+			if err != nil {
+				t.Fatalf("Failed to marshal request: %v", err)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/api/createGame", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			rr := httptest.NewRecorder()
+
+			server.HandleCreateGame(rr, req)
+
+			if rr.Code != http.StatusBadRequest {
+				t.Errorf("HandleCreateGame() status = %v, want %v", rr.Code, http.StatusBadRequest)
+			}
+
+			var response CreateGameHTTPResponse
+			if err := json.NewDecoder(rr.Body).Decode(&response); err != nil {
+				t.Fatalf("Failed to decode response: %v", err)
+			}
+			if response.Success {
+				t.Error("HandleCreateGame() success = true, want false")
+			}
+			if !strings.Contains(response.Error, "invalid mapType") {
+				t.Errorf("HandleCreateGame() error = %q, want it to contain %q", response.Error, "invalid mapType")
+			}
+			if ids := server.roomManager.GetGameRoomIDs(); len(ids) != 0 {
+				t.Errorf("rooms after a rejected request = %v, want none", ids)
+			}
+		})
 	}
 }
 
@@ -763,7 +820,7 @@ func TestHandleBotAction(t *testing.T) {
 			},
 			wantStatusCode: http.StatusBadRequest,
 			wantSuccess:    false,
-			wantError:      "Invalid key value",
+			wantError:      "Invalid key value. Must be W, A, S, D, or SPACE",
 		},
 		{
 			name:           "Invalid URL format",
@@ -882,7 +939,7 @@ func TestHandleBotAction_KeyCaseInsensitive(t *testing.T) {
 	playerToken := createResp.PlayerToken
 
 	// Test lowercase keys work
-	lowercaseKeys := []string{"w", "a", "s", "d"}
+	lowercaseKeys := []string{"w", "a", "s", "d", "space"}
 	for _, key := range lowercaseKeys {
 		t.Run("lowercase_"+key, func(t *testing.T) {
 			request := types.BotActionRequest{
@@ -905,7 +962,7 @@ func TestHandleBotAction_KeyCaseInsensitive(t *testing.T) {
 	}
 
 	// Test uppercase keys also work
-	uppercaseKeys := []string{"W", "A", "S", "D"}
+	uppercaseKeys := []string{"W", "A", "S", "D", "SPACE"}
 	for _, key := range uppercaseKeys {
 		t.Run("uppercase_"+key, func(t *testing.T) {
 			request := types.BotActionRequest{
@@ -923,6 +980,55 @@ func TestHandleBotAction_KeyCaseInsensitive(t *testing.T) {
 
 			if rr.Code != http.StatusOK {
 				t.Errorf("HandleBotAction() with key %q status = %v, want %v", key, rr.Code, http.StatusOK)
+			}
+		})
+	}
+}
+
+func TestBotActionKeys_Dash_AcceptedOnBothEndpoints(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		key  string
+		want bool
+	}{
+		{key: "space", want: true},
+		{key: "SPACE", want: true},
+		{key: "x", want: false},
+		{key: " ", want: false},
+	}
+	for _, tt := range tests {
+		t.Run("bot action "+tt.key, func(t *testing.T) {
+			t.Parallel()
+			s := NewServer()
+			room, player, err := NewGameWithPlayer("room", "player", "meta/default.json")
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.roomManager.AddGameRoom(room)
+			rr := doJSON(t, s.HandleBotAction, http.MethodPost, "/api/rooms/"+room.ID+"/players/"+player.ID+"/action",
+				types.BotActionRequest{Actions: []types.BotAction{keyAction(tt.key, true)}},
+				map[string]string{"X-Player-Token": player.Token})
+			if accepted := rr.Code == http.StatusOK; accepted != tt.want {
+				t.Errorf("status = %d, want accepted = %v (%s)", rr.Code, tt.want, rr.Body.String())
+			}
+			until, _ := roomPlayer(t, room, player.ID).GetStateValue(constants.StateDashCooldownUntil)
+			if dashed := until.(float64) > float64(room.SimTimeMs()); dashed != tt.want {
+				t.Errorf("dash cooldown active = %v, want %v", dashed, tt.want)
+			}
+		})
+		t.Run("training step "+tt.key, func(t *testing.T) {
+			t.Parallel()
+			s := newSteppedServer(t)
+			pair := newSteppedPair(t, s, nil)
+			_, resp := postStep(t, s, TrainingStepRequest{TicksPerStep: 1, Rooms: []TrainingStepRoomRequest{
+				pair.entry(map[string][]types.BotAction{pair.firstID: {keyAction(tt.key, true)}}),
+			}})
+			result := resp.Rooms[0]
+			if accepted := result.ErrorCode == ""; accepted != tt.want {
+				t.Errorf("error %q (%s), want accepted = %v", result.ErrorCode, result.Error, tt.want)
+			}
+			if tt.want && !stateBool(t, result.ObjectStates, pair.firstID, constants.StateDashing) {
+				t.Error("not dashing one tick after the press")
 			}
 		})
 	}

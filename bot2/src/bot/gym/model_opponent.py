@@ -105,11 +105,18 @@ class ModelOpponent:
                 observations, deterministic=False
             )
             for i, action in zip(envs, actions, strict=True):
-                events[i] = self._map(i, action, states[i], player_ids[i])
+                events[i] = self._map(
+                    i, action, states[i], player_ids[i], sim_times_ms[i]
+                )
         return events
 
     def _map(
-        self, env_index: int, action: np.ndarray, state: GameState, player_id: str
+        self,
+        env_index: int,
+        action: np.ndarray,
+        state: GameState,
+        player_id: str,
+        sim_time_ms: int,
     ) -> list[BotAction]:
         """The events for one env's sampled controls, which it remembers."""
         episode = self._episodes[env_index]
@@ -121,6 +128,7 @@ class ModelOpponent:
             player,
             state.canvas_size_x,
             state.canvas_size_y,
+            sim_time_ms,
         )
         episode.in_effect = controls_in_effect(wanted, player)
         episode.chosen = wanted

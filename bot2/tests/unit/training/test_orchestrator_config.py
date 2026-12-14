@@ -212,7 +212,7 @@ class TestMetricsLoggerConfig:
     def test_invalid_file_format(self) -> None:
         """Test that invalid file_format raises ValueError."""
         with pytest.raises(ValueError, match="file_format must be 'json' or 'csv'"):
-            MetricsLoggerConfig(file_format="xml")  # type: ignore[arg-type]
+            MetricsLoggerConfig(file_format="xml")  # ty: ignore[invalid-argument-type]
 
 
 class TestOrchestratorConfigCustomValues:

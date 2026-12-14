@@ -63,7 +63,7 @@ func placeArrowOnVictim(t *testing.T, room *GameRoom, killer, victim *game_objec
 	const victimX, victimY = 400.0, 200.0
 	victim.SetState(constants.StateX, victimX)
 	victim.SetState(constants.StateY, victimY)
-	arrow := game_objects.NewArrowGameObject("arrow-on-victim", killer, victimX+100, victimY, 0.5, room.Map.WrapPosition, room.Clock())
+	arrow := game_objects.NewArrowGameObject("arrow-on-"+victim.GetID(), killer, victimX+100, victimY, 0.5, room.Map.WrapPosition, room.Clock())
 	arrow.SetState(constants.StateX, victimX)
 	arrow.SetState(constants.StateY, victimY)
 	room.addObject(arrow)
@@ -422,17 +422,19 @@ func TestGameRoomHandle_ManualClock_ShotArrowUsesRoomClock(t *testing.T) {
 		return x.(float64)
 	}
 
-	// With the room clock still, a tick does not move the arrow (it caps dx at 600 px/s).
+	// With the room clock still, a tick does not move the arrow.
 	startX := arrowX()
 	room.Handle([]*game_objects.GameEvent{roomTick(room)})
 	if got := arrowX(); got != startX {
 		t.Fatalf("arrow moved from x=%v to x=%v on a tick with the room clock still", startX, got)
 	}
 
-	// After 20 ms of room clock, it moves 600 px/s * 0.02 s = 12 px.
+	// After 20 ms of room clock, it moves by its velocity times 0.02 s.
+	dx, _ := arrow.GetStateValue(constants.StateDx)
+	want := dx.(float64) * testTickInterval.Seconds()
 	clock.Advance(testTickInterval)
 	room.Handle([]*game_objects.GameEvent{roomTick(room)})
-	if moved := arrowX() - startX; math.Abs(moved-12) > 1e-9 {
-		t.Errorf("arrow moved %v px over 20 ms of room clock, want 12", moved)
+	if moved := arrowX() - startX; math.Abs(moved-want) > 1e-9 {
+		t.Errorf("arrow moved %v px over 20 ms of room clock, want %v", moved, want)
 	}
 }

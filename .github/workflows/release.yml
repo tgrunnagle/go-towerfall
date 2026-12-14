@@ -6,7 +6,7 @@ name: Release
 # frontend on GHCR, a vX.Y.Z tag, and a GitHub Release.
 #
 #   plan     check the version and that its tag is free; pin the commit
-#   backend, frontend, integration
+#   backend, frontend, frontend-e2e, integration
 #            run those workflows on that commit, tests included
 #   images   once all of them pass, build and push :sha-<sha>, cosign-sign the
 #            digest, attest provenance and the SBOM; nothing carries a version yet
@@ -91,6 +91,12 @@ jobs:
       contents: read
     uses: ./.github/workflows/frontend.yml
 
+  frontend-e2e:
+    needs: plan
+    permissions:
+      contents: read
+    uses: ./.github/workflows/frontend-e2e.yml
+
   integration:
     needs: plan
     permissions:
@@ -98,7 +104,7 @@ jobs:
     uses: ./.github/workflows/integration.yml
 
   images:
-    needs: [plan, backend, frontend, integration]
+    needs: [plan, backend, frontend, frontend-e2e, integration]
     # Explicit because the default condition also looks at the jobs inside the
     # called workflows, and `frontend-image` skips outside PRs.
     if: >-
@@ -106,6 +112,7 @@ jobs:
       && needs.plan.result == 'success'
       && needs.backend.result == 'success'
       && needs.frontend.result == 'success'
+      && needs.frontend-e2e.result == 'success'
       && needs.integration.result == 'success'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30

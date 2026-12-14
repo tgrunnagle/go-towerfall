@@ -6,18 +6,18 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "torch>=2.7.0",
-    "httpx>=0.25.0",
-    "pydantic>=2.5.0",
-    "gymnasium>=0.29.0",
-    "numpy>=1.24.0",
-    "websockets>=13.0",
-    "pyyaml>=6.0",
-    "typer>=0.9.0",
-    "rich>=13.0.0",
-    "tensorboard>=2.14.0",
-    "matplotlib>=3.8.0",
+    "httpx>=0.29.0",
+    "pydantic>=2.14.4",
+    "gymnasium>=1.4.0",
+    "numpy>=2.4.6",
+    "websockets>=17.4",
+    "pyyaml>=6.0.4",
+    "typer>=0.29.3",
+    "rich>=15.0.0",
+    "tensorboard>=2.22.0",
+    "matplotlib>=3.11.2",
     "fastapi>=0.115.0",
-    "uvicorn>=0.34.0",
+    "uvicorn>=0.55.0",
     "stable-baselines3>=2.9.2",
     "httpcore>=1.0.9",
 ]
@@ -55,8 +55,9 @@ mypy_path = "src"
 src = ["src"]
 
 [tool.ruff.lint]
-# Add the flake8-bandit security rules (S) to ruff's default rule set.
-extend-select = ["S"]
+# Listed rather than inherited, because ruff releases widen the default rule set:
+# pycodestyle (E4, E7, E9), Pyflakes (F), and the flake8-bandit security rules (S).
+select = ["E4", "E7", "E9", "F", "S"]
 
 [tool.ruff.lint.per-file-ignores]
 # Tests check with assert (S101) and use fake hosts, passwords and tokens as fixtures (S104-S106).
@@ -65,12 +66,18 @@ extend-select = ["S"]
 [tool.ty.src]
 exclude = ["examples/"]
 
+# conftest.py sets the event loop policy (deprecated in Python 3.14) on Windows only,
+# so an inline suppression would be reported as unused on Linux.
+[[tool.ty.overrides]]
+include = ["tests/conftest.py"]
+rules = { deprecated = "ignore" }
+
 [dependency-groups]
 dev = [
     "pytest>=7.4.0",
-    "pytest-asyncio>=0.21.0",
-    "ruff>=0.1.0",
-    "ty>=0.0.4",
-    "hatchling>=1.28.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.6",
+    "ty>=1.2.0",
+    "hatchling>=1.33.0",
     "pytest-cov>=7.1.0",
 ]

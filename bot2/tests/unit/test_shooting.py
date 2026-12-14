@@ -93,22 +93,27 @@ class TestRuleBasedBotShooting:
         )
         released = [
             t / 100
-            for t in range(0, 200, 4)
+            for t in range(0, 80, 4)
             if clicks(RuleBasedBot("bot"), clear, START_SEC + t / 100)
         ]
         assert released
-        for t in range(0, 200, 4):
+        for t in range(0, 80, 4):
             assert clicks(bot, blocked, START_SEC + t / 100) == []
-        assert [c[1] for c in clicks(bot, blocked, START_SEC + 2.0)] == [False]
+        assert [c[1] for c in clicks(bot, blocked, START_SEC + 0.8)] == [False]
 
     def test_out_of_reach_shot_is_released_at_full_charge(self) -> None:
         """With no arc at all, the shot goes straight at the enemy."""
-        state = bot_state(bot=charging(y=560.0), enemy={"x": 620.0, "y": 240.0})
+        # Faster than any player runs: inside the room, only such an enemy gets
+        # out of a full charge's reach.
+        enemy = {"x": 620.0, "y": 240.0, "dx": 600.0}
+        state = bot_state(bot=charging(y=560.0), enemy=enemy)
         bot = RuleBasedBot("bot")
-        assert clicks(bot, state, START_SEC + 1.96) == []
-        [(_, pressed, x, y)] = clicks(bot, state, START_SEC + 2.0)
+        assert clicks(bot, state, START_SEC + 0.76) == []
+        [(_, pressed, x, y)] = clicks(bot, state, START_SEC + 0.8)
         assert pressed is False
-        assert x > 200.0 and y < 560.0
+        assert unit_vector(x - 200.0, y - 560.0) == pytest.approx(
+            unit_vector(420.0, -320.0)
+        )
 
     def test_releases_when_enemy_dies(self) -> None:
         """AC1.7: the arrow goes down, where it can be picked up."""
@@ -192,6 +197,11 @@ class TestRuleBasedBotShooting:
                 id="jumping",
             ),
             pytest.param(
+                {"x": 480.0, "dy": -530.0, "jump_count": 1},
+                Target(280.0, 0.0, velocity_y=-530.0, airborne=True),
+                id="just jumped",
+            ),
+            pytest.param(
                 {"dy": 0.0, "jump_count": 1},
                 Target(200.0, 0.0, airborne=True),
                 id="at the top of a jump",
@@ -201,14 +211,26 @@ class TestRuleBasedBotShooting:
                 Target(200.0, 0.0, velocity_y=200.0, airborne=True),
                 id="walked off a ledge",
             ),
-            pytest.param({"dy": 8.0}, Target(200.0, 0.0), id="on the ground"),
+            pytest.param({"dy": 28.0}, Target(200.0, 0.0), id="on the ground"),
+            pytest.param(
+                # Far enough away that gravity, which a dash has none of, matters.
+                {
+                    "x": 480.0,
+                    "dx": -424.0,
+                    "dy": -424.0,
+                    "jump_count": 1,
+                    "dashing": True,
+                },
+                Target(280.0, 0.0, velocity_x=-424.0, velocity_y=-424.0, dashing=True),
+                id="dashing",
+            ),
         ],
     )
     def test_leads_the_observed_motion(
         self, enemy: dict[str, Any], target: Target
     ) -> None:
         """The shot hits where the enemy will be, not where it is."""
-        charge_sec = 1.5
+        charge_sec = 0.76
         [(_, pressed, x, y)] = clicks(
             RuleBasedBot("bot"),
             bot_state(bot=charging(), enemy=enemy),
@@ -222,11 +244,11 @@ class TestRuleBasedBotShooting:
 
     def test_full_charge_takes_a_longer_arc(self) -> None:
         """Past the reach of a 0.5 s flight, a full charge still hits."""
-        target = Target(dx=400.0, dy=100.0)
-        state = bot_state(bot=charging(), enemy={"x": 600.0, "y": 400.0})
+        target = Target(dx=420.0, dy=100.0)
+        state = bot_state(bot=charging(), enemy={"x": 620.0, "y": 400.0})
         bot = RuleBasedBot("bot")
-        assert clicks(bot, state, START_SEC + 1.96) == []
-        [(_, pressed, x, y)] = clicks(bot, state, START_SEC + 2.0)
+        assert clicks(bot, state, START_SEC + 0.76) == []
+        [(_, pressed, x, y)] = clicks(bot, state, START_SEC + 0.8)
         assert pressed is False
         direction = unit_vector(x - 200.0, y - 300.0)
         assert closest_pass(target, direction, FULL_CHARGE_SEC, 1.5) <= HIT_PX

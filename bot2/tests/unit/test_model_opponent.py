@@ -69,8 +69,8 @@ class TestModelOpponent:
     def test_events_come_from_model_controls(self) -> None:
         """AC1.1: each request's opponent events are the mapping of the
         model's controls, for the observation of the opponent."""
-        # Hold right, jump and charge; then flip left and release; then cancel.
-        script = [[2, 1, 0, 1, 0], [1, 0, 1, 0, 8], [0, 0, 0, 2, 4]]
+        # Hold right, jump and charge; flip left, dive, dash and release; catch.
+        script = [[2, 1, 0, 0, 1, 0], [1, 0, 1, 1, 0, 8], [0, 0, 0, 0, 2, 4]]
         policy = ScriptedPolicy(*script)
         server = FakeTrainingServer()
         env = make_env(server, 2, ModelOpponent(lambda _: policy, lambda i, n: "m"))
@@ -94,7 +94,9 @@ class TestModelOpponent:
             player = states[0].players[env.opponent_id(0)]
             expected = [
                 bot_action_to_json(e)
-                for e in map_controls(in_effect, wanted, player, 800, 600)
+                for e in map_controls(
+                    in_effect, wanted, player, 800, 600, env.sim_time_ms(0)
+                )
             ]
             env.step(idle(2))
             for room in range(2):
@@ -109,6 +111,21 @@ class TestModelOpponent:
         assert all(sent)
         assert policy.deterministic == [False] * 6
         env.close()
+
+    def test_catch_waits_for_the_cooldown_in_sim_time(self) -> None:
+        """The mapping gets each room's own sim time, not a shared one."""
+        policy = ScriptedPolicy([0, 0, 0, 0, 2, 0])
+        opponent = ModelOpponent(lambda _: policy, lambda i, n: "m")
+        state = GameState(
+            players={
+                "me": PlayerState.model_validate(
+                    player_state("me", direction=0.0, catch_cooldown_until=2000.0)
+                ),
+                "you": PlayerState.model_validate(player_state("you")),
+            }
+        )
+        events = opponent([state] * 2, ["me"] * 2, [1999, 2000])
+        assert events == [[], [("mouse_right", True, 200.0, 300.0)]]
 
     def test_observation_is_from_opponent_viewpoint(self) -> None:
         """AC1.2: it equals the agent's with the two players' roles exchanged."""
@@ -152,7 +169,7 @@ class TestModelOpponent:
                 },
             )
 
-        policy = ScriptedPolicy([0, 0, 0, 0, 0])
+        policy = ScriptedPolicy([0, 0, 0, 0, 0, 0])
         opponent = ModelOpponent(lambda _: policy, lambda i, n: "m")
         opponent([state("opponent", "agent")], ["opponent"], [5000])
         agents = EgocentricObservationBuilder().build(
@@ -185,7 +202,7 @@ class TestModelOpponent:
 
     def test_one_forward_pass_per_snapshot(self) -> None:
         """AC1.4: 8 envs on 3 snapshots take 3 batched passes a step."""
-        policies = {name: ScriptedPolicy([2, 0, 0, 0, 0]) for name in "abc"}
+        policies = {name: ScriptedPolicy([2, 0, 0, 0, 0, 0]) for name in "abc"}
         env = make_env(
             FakeTrainingServer(),
             8,
@@ -214,7 +231,7 @@ class TestModelOpponent:
                 self.observations.append(observation.copy())
                 x = observation[:, OWN_FEATURES.index("x")]
                 aims = np.rint((x + 1) / 2 * 8).astype(int)
-                return np.array([[2, 0, 0, 0, aim] for aim in aims]), None
+                return np.array([[2, 0, 0, 0, 0, aim] for aim in aims]), None
 
         policies = {name: AimByPosition() for name in "ab"}
         opponent = ModelOpponent(policies.__getitem__, lambda i, n: "ab"[i % 2])
@@ -238,7 +255,9 @@ class TestModelOpponent:
         for i in envs:
             wanted = Controls(move=Move.RIGHT, aim=i + 1)
             player = states[i].players[player_ids[i]]
-            assert sent[i] == map_controls(Controls(), wanted, player, 800, 800)
+            assert sent[i] == map_controls(
+                Controls(), wanted, player, 800, 800, 1000.0 + i
+            )
             np.testing.assert_array_equal(
                 policies["ab"[i % 2]].observations[0][i // 2],
                 builder.build(states[i], player_ids[i], now_ms=1000.0 + i),
@@ -254,7 +273,7 @@ class TestModelOpponent:
             return f"model-{env_index}-{episode}"
 
         server = FakeTrainingServer()
-        policy = ScriptedPolicy([2, 0, 0, 0, 0])
+        policy = ScriptedPolicy([2, 0, 0, 0, 0, 0])
         opponent = ModelOpponent(lambda _: policy, choose)
         env = make_env(
             server, 2, opponent, termination_config=TerminationConfig.one_life(100)
@@ -275,7 +294,7 @@ class TestModelOpponent:
         """The bot's events equal those of the rule-based opponent alone."""
         config = RuleBasedBotConfig(aim_error_deg=0.0)
         servers = FakeTrainingServer(), FakeTrainingServer()
-        policy = ScriptedPolicy([0, 0, 0, 0, 0])
+        policy = ScriptedPolicy([0, 0, 0, 0, 0, 0])
         mixed = make_env(
             servers[0],
             2,
@@ -322,7 +341,7 @@ class TestModelOpponent:
     @pytest.mark.parametrize("envs", [1, 3])
     def test_usable_before_the_first_reset(self, envs: int) -> None:
         opponent = ModelOpponent(
-            lambda _: ScriptedPolicy([2, 0, 0, 0, 0]), lambda i, n: "m"
+            lambda _: ScriptedPolicy([2, 0, 0, 0, 0, 0]), lambda i, n: "m"
         )
         state = GameState(
             players={p: PlayerState.model_validate(player_state(p)) for p in "ab"}

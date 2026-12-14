@@ -35,27 +35,29 @@ bot2/src/bot/
 
 ### Actions (`controls.py`)
 
-**Controls** are what a player is holding this step: move (none, left, right), jump (up, down), dive (up, down), shoot (release, hold, cancel), and an aim bucket (0 to 15, each 22.5 degrees, bucket 0 pointing along +x and bucket 4 along +y). A policy chooses controls; its action space is `MultiDiscrete(CONTROL_DIMS)` = `MultiDiscrete([3, 2, 2, 3, 16])`, in that order. The shoot control is the `Shoot` enum: `RELEASE` 0, `HOLD` 1, `CANCEL` 2.
+**Controls** are what a player is holding this step: move (none, left, right), jump (up, down), dive (up, down), dash (up, down), shoot (release, hold, cancel), and an aim bucket (0 to 15, each 22.5 degrees, bucket 0 pointing along +x and bucket 4 along +y). A policy chooses controls; its action space is `MultiDiscrete(CONTROL_DIMS)` = `MultiDiscrete([3, 2, 2, 2, 3, 16])`, in that order. The shoot control is the `Shoot` enum: `RELEASE` 0, `HOLD` 1, `CANCEL` 2.
 
-The **control mapping** is the function from the previous controls, the wanted controls and the player's observed state to the key, click and direction events that make the game match what is wanted. It is pure (no I/O), and training and the live `NeuralNetBot` both use it. The server keeps no held-key state (a wall, a death or a respawn zeroes velocity, and input for a dead player, a click outside the room, a shot with no arrows, or a press during a shot cooldown is dropped), so the mapping reconciles against the observed player:
+The **control mapping** is the function from the previous controls, the wanted controls and the player's observed state to the key, click and direction events that make the game match what is wanted. It is pure (no I/O, and the caller supplies the time in milliseconds), and training and the live `NeuralNetBot` both use it. The server tracks which move keys a player holds: each key-down sets the velocity again, and the held key takes over when a dash, a commitment or the 0.2 s after a wall jump ends, during which keys steer nothing (see [backend.md](backend.md#player)). A wall still zeroes velocity until the next key-down. A death, a respawn or a lost connection releases every key. Input for a dead player, a click outside the room, a shot with no arrows, a press during a shot cooldown, or a catch during a catch window or cooldown is dropped. So the mapping reconciles against the observed player:
 
 - Move: key-down for the held direction every step while held; key-up on release or flip.
-- Jump and dive: key-down when the control goes from up to down, key-up when it goes back.
+- Jump and dive (the server's fast-fall): key-down when the control goes from up to down, key-up when it goes back.
+- Dash: the same edges of `space`. A dash held down dashes once; the server drops a press during the dash cooldown or with no air move left, and the control has to go up before it can press again.
 - Shoot: on hold, a left click-down when the player is not shooting; on release, a left click-up when it is. A dropped click is retried next step.
-- Cancel: one right-click at the player's position while it is shooting, which ends the charge with no arrow, no arrow lost and no cooldown; nothing while it is not shooting.
+- Cancel: a right-click at the player's position. While the player is shooting it ends the charge with no arrow, no arrow lost and no cooldown. Otherwise it starts a catch (see [backend.md](backend.md#player), Catching), and is sent only when no catch window is open (`cth`) and the catch cooldown is over (`ccd` against the supplied time), so a policy that keeps choosing it does not flood the server.
 - Aim: a `("direction", radians)` event when the bucket changes, or when the observed direction differs from the bucket's angle (the server resets it on spawn and respawn).
 - Click target: the player's position plus up to 100 px along the aim, shortened to stay inside the room. With no such point a click-down is skipped and tried again next step; a click-up, which the server accepts anywhere, goes to the unshortened point so the arrow still flies along the aim.
+- Order: the move, jump and dive keys, then the direction event, then `space`, then the click. The server sets a dash's direction on the press, from the held keys or else the aim, so the dash goes the way this step chose.
 - Nothing is sent for a dead player.
-- Previous controls: after each step the caller keeps `controls_in_effect(wanted, player)` as the next step's previous controls. It is `wanted`, except that jump and dive count as released while the player is dead, so a jump or dive held through death is pressed again on respawn, and a cancel is recorded as released, since nothing is held after it. A hold after a cancel presses again because the player is observed not shooting. The observation is built with `wanted` itself, so the policy sees that it cancelled.
+- Previous controls: after each step the caller keeps `controls_in_effect(wanted, player)` as the next step's previous controls. It is `wanted`, except that jump, dive and dash count as released while the player is dead, so one of them held through death is pressed again on respawn, and a cancel is recorded as released, since nothing is held after it. A hold after a cancel presses again because the player is observed not shooting. The observation is built with `wanted` itself, so the policy sees that it cancelled.
 
 | Reference | Description |
 |-----------|-------------|
-| [controls.py:57-70](../../bot2/src/bot/controls.py#L57-L70) | `Move`, `Shoot` - Horizontal movement and shoot controls |
-| [controls.py:79](../../bot2/src/bot/controls.py#L79) | `CONTROL_DIMS = (3, 2, 2, 3, 16)` |
-| [controls.py:102-163](../../bot2/src/bot/controls.py#L102-L163) | `Controls` - Held controls, `from_action()` / `to_action()` |
-| [controls.py:179-210](../../bot2/src/bot/controls.py#L179-L210) | `click_target()` - Click point along the aim, inside the room |
-| [controls.py:222-236](../../bot2/src/bot/controls.py#L222-L236) | `controls_in_effect()` - Previous controls for the next step |
-| [controls.py:252-310](../../bot2/src/bot/controls.py#L252-L310) | `map_controls()` - The control mapping |
+| [controls.py:65-78](../../bot2/src/bot/controls.py#L65-L78) | `Move`, `Shoot` - Horizontal movement and shoot controls |
+| [controls.py:87](../../bot2/src/bot/controls.py#L87) | `CONTROL_DIMS = (3, 2, 2, 2, 3, 16)` |
+| [controls.py:110-176](../../bot2/src/bot/controls.py#L110-L176) | `Controls` - Held controls, `from_action()` / `to_action()` |
+| [controls.py:192-223](../../bot2/src/bot/controls.py#L192-L223) | `click_target()` - Click point along the aim, inside the room |
+| [controls.py:235-249](../../bot2/src/bot/controls.py#L235-L249) | `controls_in_effect()` - Previous controls for the next step |
+| [controls.py:273-339](../../bot2/src/bot/controls.py#L273-L339) | `map_controls()` - The control mapping |
 
 ---
 
@@ -73,21 +75,21 @@ Pydantic v2 models for type-safe game state serialization. All models use `model
 
 | Reference | Description |
 |-----------|-------------|
-| [constants.py:12-70](../../bot2/src/bot/models/constants.py#L12-L70) | `GameConstants` - Physics and game parameters |
-| [constants.py:74](../../bot2/src/bot/models/constants.py#L74) | `GAME_CONSTANTS` - Module-level instance |
-| [constants.py:78-84](../../bot2/src/bot/models/constants.py#L78-L84) | `ObjectTypes` - Type constants |
-| [constants.py:88-113](../../bot2/src/bot/models/constants.py#L88-L113) | `StateKeys` - Short names from server |
+| [constants.py:12-78](../../bot2/src/bot/models/constants.py#L12-L78) | `GameConstants` - Physics and game parameters |
+| [constants.py:82](../../bot2/src/bot/models/constants.py#L82) | `GAME_CONSTANTS` - Module-level instance |
+| [constants.py:86-92](../../bot2/src/bot/models/constants.py#L86-L92) | `ObjectTypes` - Type constants |
+| [constants.py:96-125](../../bot2/src/bot/models/constants.py#L96-L125) | `StateKeys` - Short names from server |
 | [constants.py](../../bot2/src/bot/models/constants.py) | `TICK_MS`, `DEFAULT_TICKS_PER_STEP` - Length of a training step, shared by training and live bots |
 
-**Key constants:** Tick rate 50 Hz, gravity 20 m/s², player speed 15 m/s, max 4 arrows, room 800×800 px
+**Key constants:** Tick rate 50 Hz, gravity 35 m/s² for players and 20 m/s² for arrows, player speed 15 m/s, jump speed 26.5 m/s, max 4 arrows, room 800×800 px
 
 #### Game Objects (`models/game_objects.py`)
 
 | Reference | Description |
 |-----------|-------------|
-| [game_objects.py:17-38](../../bot2/src/bot/models/game_objects.py#L17-L38) | `PlayerState` - Player character state |
-| [game_objects.py:41-58](../../bot2/src/bot/models/game_objects.py#L41-L58) | `ArrowState` - Arrow projectile state |
-| [game_objects.py:61-95](../../bot2/src/bot/models/game_objects.py#L61-L95) | `BlockState` - Static platform with bounds |
+| [game_objects.py:18-51](../../bot2/src/bot/models/game_objects.py#L18-L51) | `PlayerState` - Player character state |
+| [game_objects.py:54-71](../../bot2/src/bot/models/game_objects.py#L54-L71) | `ArrowState` - Arrow projectile state |
+| [game_objects.py:74-108](../../bot2/src/bot/models/game_objects.py#L74-L108) | `BlockState` - Static platform with bounds |
 
 #### Game State (`models/game_state.py`)
 
@@ -138,7 +140,7 @@ One environment, built on the server's stepped rooms. The server must run with `
 | [stepped_env.py:98](../../bot2/src/bot/gym/stepped_env.py#L98) | `SteppedEnvError` and its subclasses `TrainingStepAPIDisabledError`, `RoomStepError`, `SimTimeMismatchError` |
 | [stepped_env.py:215](../../bot2/src/bot/gym/stepped_env.py#L215) | `CoalescingTransport` - Sends each request in one write |
 
-**Spaces:** `action_space = MultiDiscrete(CONTROL_DIMS)` = `MultiDiscrete([3, 2, 2, 3, 16])`; `observation_space = Box([-1, 1], shape=(EgocentricObservationConfig().total_size,))`, 250 with the defaults.
+**Spaces:** `action_space = MultiDiscrete(CONTROL_DIMS)` = `MultiDiscrete([3, 2, 2, 2, 3, 16])`; `observation_space = Box([-1, 1], shape=(EgocentricObservationConfig().total_size,))`, 264 with the defaults.
 
 **Rooms.** Each env is one stepped room created through `POST /api/createGame` with `trainingMode`, `stepped`, `disableRespawnTimer` and a `seed`, with an opponent player joined through `POST /api/joinGame`. Rooms are created on the first `reset()` and reused afterwards. Every room seed derives from the run seed, the env index and the episode number (`derive_seed`), so two environments with the same run seed and the same actions see the same games. Creation and joining are safe to repeat and retry on transport errors.
 
@@ -172,7 +174,7 @@ One environment, built on the server's stepped rooms. The server must run with `
 
 **One-life episodes.** Training and evaluation use `TerminationConfig.one_life(max_timesteps)`: the episode terminates at the first agent death or the first opponent death, and is truncated at the step limit: `OrchestratorConfig.max_episode_steps` (750 steps with the defaults) in training, and `min(max_episode_steps, max_eval_episode_steps)` in the orchestrator's evaluations (`max_eval_episode_steps` defaults to 10,000, so it only matters when set lower). `bot model evaluate` uses its `--max-steps` (default 750). The rooms respawn a killed player within the tick (`disableRespawnTimer`), and the room is reset for the next episode. Because one step spans several ticks, the step that ends an episode can report the opponent killed, respawned and killed again; kills past `max_opponent_deaths` (or `target_kills`) and deaths past `max_deaths` happen after the episode ended, so they earn no reward and are not counted. A one-life win therefore counts one kill.
 
-- **Outcome**: how an episode ended for the agent. `win`: the opponent died to the agent's arrow. `loss`: the agent died; a step in which both players die is a loss, so trading lives is not rewarded. `draw`: the step limit was reached (or, rarely, the opponent died to its own arrow). With several lives, the agent won when it killed more often than it died.
+- **Outcome**: how an episode ended for the agent. `win`: the agent killed the opponent, with an arrow or a stomp. `loss`: the agent died; a step in which both players die is a loss, so trading lives is not rewarded. `draw`: the step limit was reached (or, rarely, the opponent died to its own arrow). With several lives, the agent won when it killed more often than it died.
 - **Win rate**: wins divided by completed episodes, draws counted as not won.
 - **Decisive win rate**: wins divided by wins plus losses, draws left out. Used to compare two policies; `bot model evaluate` prints it with its 95% Wilson interval.
 
@@ -196,19 +198,19 @@ A **stage** is the opponent the agent currently trains against, chosen with `Orc
 
 - `stationary` (default): sends nothing; the opponent stands where it spawns.
 - `rule_based`: `RuleBasedOpponent` runs one `RuleBasedBot` per env, with the reference config, decides at the room's sim time (`RuleBasedBot.decide(now_sec)`), and forwards the bot's events unfiltered, as the live runner does. An env's bot is replaced when its episode ends.
-- `rule_based_varied`, the **varied stage**: the rule-based bot with its three settings drawn per episode (`VariedRuleBasedOpponent`), so that an agent cannot learn one bot's habits. Each setting is uniform over its range, a constant in `opponents.py`:
+- `rule_based_varied`, the **varied stage**: the rule-based bot with its three settings drawn per episode (`VariedRuleBasedOpponent`), so that an agent cannot learn one bot's habits. It always dodges. Each setting is uniform over its range, a constant in `opponents.py`:
 
   | Setting | Range |
   |---|---|
   | `min_charge_sec` (minimum charge) | 0.1 to 0.8 |
   | `aim_error_deg` (aim error) | 0 to 12 |
-  | `standoff_px` (standoff) | 60 to 280, inside the 300 px or so an arrow covers in the bot's 0.5 s flight limit |
+  | `standoff_px` (standoff) | 60 to 280, inside the 400 px a full-charge arrow covers level in the bot's 0.5 s flight limit |
 
   An episode's settings and its bot's aim error come from a generator seeded with `make_opponent`'s seed, the env index and the episode number, so they do not depend on the order in which envs end. The orchestrator and `bot model evaluate` pass the seed they give the environment; without one the draws are random. A resumed run counts episodes from 0 again, so with the same configured seed it meets its first bots again, as it does its first room seeds.
 
 A run trained on the varied stage or by self-play is evaluated against `rule_based` (`evaluation_stage()`), because a win rate against drawn opponents would move with the draws. The other stages are evaluated against themselves.
 
-Win rates against `rule_based` recorded before the bot aimed ballistically and wrapped around edges (#168) cannot be compared with later ones: the earlier bot never killed a player who stood still on the default map. Nothing in the metadata marks them.
+Win rates against `rule_based` recorded before the bot aimed ballistically and wrapped around edges (#168) cannot be compared with later ones: the earlier bot never killed a player who stood still on the default map. Neither can win rates recorded before the 0.8 s full charge and the 15 to 40 m/s launch speed (#262), or before the bot dodged arrows (#225). Nothing in the metadata marks the first two. Models trained before #225 no longer load, since their observation size and action dims differ.
 
 Stages are switched by config; there is no automatic advancement.
 
@@ -230,26 +232,28 @@ Converts `GameState` to a normalized observation vector. The egocentric builder 
 
 | Reference | Description |
 |-----------|-------------|
-| [egocentric.py:38-94](../../bot2/src/bot/observation/egocentric.py#L38-L94) | `OWN_FEATURES`, `PLAYER_FEATURES`, `ARROW_FEATURES` - Section layouts |
-| [egocentric.py:100-152](../../bot2/src/bot/observation/egocentric.py#L100-L152) | `EgocentricObservationConfig` - Slots and patch size; `total_size` |
-| [egocentric.py:168-412](../../bot2/src/bot/observation/egocentric.py#L168-L412) | `EgocentricObservationBuilder` - `build(state, player_id, now_ms, previous_controls)` |
+| [egocentric.py:39-108](../../bot2/src/bot/observation/egocentric.py#L39-L108) | `OWN_FEATURES`, `PLAYER_FEATURES`, `ARROW_FEATURES` - Section layouts |
+| [egocentric.py:114-166](../../bot2/src/bot/observation/egocentric.py#L114-L166) | `EgocentricObservationConfig` - Slots and patch size; `total_size` |
+| [egocentric.py:182-442](../../bot2/src/bot/observation/egocentric.py#L182-L442) | `EgocentricObservationBuilder` - `build(state, player_id, now_ms, previous_controls)` |
 
 Built from any player's point of view, given its ID. The layout, in order:
 
-- Own state (`OWN_FEATURES`, 19): position (room mapped to [-1, 1]), velocity, aim as sine and cosine, dead, shooting, charge, over-charge and cooldown fractions, jump count, arrow count, and the five controls chosen on the previous step (move as -1/0/1, jump, dive, shoot as 0 for release, 1 for hold and -1 for cancel, aim as sine and cosine)
-- Other players (`max_other_players` slots of `PLAYER_FEATURES`, 10 each, nearest first): presence, position relative to the player (x over room width, y over room height), velocity, aim as sine and cosine, dead, shooting, distance over the room diagonal
+- Own state (`OWN_FEATURES`, 24): position (room mapped to [-1, 1]), velocity, aim as sine and cosine, dead, shooting, charge, over-charge and cooldown fractions, catching (catch window open) and the catch cooldown fraction, jump count (1 when committed), dashing, dash cooldown fraction, arrow count, and the six controls chosen on the previous step (move as -1/0/1, jump, dive, dash, shoot as 0 for release, 1 for hold and -1 for cancel, aim as sine and cosine)
+- Other players (`max_other_players` slots of `PLAYER_FEATURES`, 13 each, nearest first): presence, position relative to the player (x over room width, y over room height), velocity, aim as sine and cosine, dead, shooting, catching, dashing, committed (it has used both air moves and cannot steer until it lands), distance over the room diagonal
 - Arrows (`max_tracked_arrows` slots of `ARROW_FEATURES`, 10 each, nearest first): presence, relative position, velocity, direction as sine and cosine, grounded, own, distance
 - Map: an 11 × 11 occupancy patch of 40 px cells centred on the player's cell, from the `MapEncoder` rasteriser at the room's real size (1 solid, -1 empty, 0 outside the room)
 
 Flags and presence are 0 or 1, and an empty slot is all zeros. Every value lies in [-1, 1].
 
-**Size:** derived from the config, never written as a constant: `EgocentricObservationConfig().total_size` (250 with the defaults: 19 + 3 × 10 + 8 × 10 + 121).
+**Size:** derived from the config, never written as a constant: `EgocentricObservationConfig().total_size` (264 with the defaults: 24 + 3 × 13 + 8 × 10 + 121).
 
-**Supplied time:** the builder never reads a clock. The caller passes the current time in milliseconds on the same time base as the `shts` (shooting start time) and `shcd` (shot cooldown end) the server reports. Three own-state features use it, each clamped to [0, 1]:
+**Supplied time:** the builder never reads a clock. The caller passes the current time in milliseconds on the same time base as the `shts` (shooting start time), `shcd` (shot cooldown end), `ccd` (catch cooldown end) and `dcd` (dash cooldown end) the server reports. Five own-state features use it, each clamped to [0, 1]:
 
-- `charge`: `(now_ms - shts) / 2000` while shooting, 0 otherwise. 1 is a full charge.
-- `overcharge`: `(now_ms - shts - 2000) / 1000` while shooting, 0 otherwise. At 1 the shot breaks.
+- `charge`: `(now_ms - shts) / 800` while shooting, 0 otherwise. 1 is a full charge.
+- `overcharge`: `(now_ms - shts - 800) / 1000` while shooting, 0 otherwise. At 1 the shot breaks.
 - `cooldown`: `(shcd - now_ms) / 1000`, and 0 when the player has no `shcd`. Presses are dropped while it is above 0.
+- `catch_cooldown`: `(ccd - now_ms) / 750`, and 0 when the player has no `ccd`. A catch cannot start while it is above 0.
+- `dash_cooldown`: `(dcd - now_ms) / 500`, and 0 when the player has no `dcd`. Dashes are dropped while it is above 0.
 
 Training passes the simulated clock; the live bot passes the wall clock.
 
@@ -371,14 +375,15 @@ A registered model's metadata names the stage its final evaluation played, which
 
 | Reference | Description |
 |-----------|-------------|
-| [base_bot.py:25-86](../../bot2/src/bot/bots/base_bot.py#L25-L86) | `BaseBot` ABC - Abstract base class |
+| [base_bot.py:25-88](../../bot2/src/bot/bots/base_bot.py#L25-L88) | `BaseBot` ABC - Abstract base class |
 | [rule_based_bot.py](../../bot2/src/bot/bots/rule_based_bot.py) | `RuleBasedBot`, `RuleBasedBotConfig`, `LIVE_RULE_BASED_CONFIG`, `RuleBasedBotRunner` - Heuristic opponent for training and live rooms |
 | [neural_net_bot.py](../../bot2/src/bot/bots/neural_net_bot.py) | `NeuralNetBot`, `NeuralNetBotRunner` - Plays an SB3 model trained on controls |
 | [shooting_utils.py](../../bot2/src/bot/bots/shooting_utils.py) | `solve_aim()`, `arc_is_clear()`, `wrapped_displacement()` - Aiming over the server's arrow flight |
+| [dodging.py](../../bot2/src/bot/bots/dodging.py) | `choose_dodge()` - Which move makes an arrow miss |
 
 **BaseBot methods:** `update_state()`, `decide_actions()` (abstract), `get_own_player()`, `get_enemies()`
 
-**RuleBasedBot** closes in on the nearest living enemy and keeps shooting. `decide(now_sec)` returns events, not intents: exactly what to send, in order, so its callers (the live `RuleBasedBotRunner` and the training opponent) forward every one. Like the control mapping it reconciles against the observed player, with one difference: it presses a move key again only when it observes that it is not moving that way, because a live server broadcasts every key event and each broadcast prompts another decision. The runner also skips a state that arrives within 20 ms of its last decision. A dead bot sends nothing.
+**RuleBasedBot** closes in on the nearest living enemy, keeps shooting and dodges arrows. `decide(now_sec)` returns events, not intents: exactly what to send, in order, so its callers (the live `RuleBasedBotRunner` and the training opponent) forward every one. Like the control mapping it reconciles against the observed player, with one difference: it presses a move key again only when it observes that it is not moving that way, because a live server broadcasts every key event and each broadcast prompts another decision. The server steers by the held keys, so the bot remembers the move key it holds and releases it before it presses the other one, and when it stops. While it is committed or dashing it cannot steer, so it presses a key only to change direction, never to repeat it, and the server walks that way once it lands. The runner also skips a state that arrives within 20 ms of its last decision. A dead bot sends nothing.
 
 It never reads a clock. A shot's charge is the supplied time minus the observed `shts`, so a press the server dropped is simply pressed again. It does not press while the observed `shcd` is later than the supplied time, since the server drops a press during a shot cooldown. `decide_actions()` and the live runner pass the wall clock, the live server's time base; the training opponent passes the room's sim time.
 
@@ -395,16 +400,23 @@ Terms:
 | `min_charge_sec` (minimum charge) | 0.25 | 0.6 |
 | `aim_error_deg` (aim error) | 0 | 6 |
 | `standoff_px` (standoff) | 250 | 250 |
+| `dodges` (dodge enemy arrows) | on | on |
 
 The bot service gives live bots `LIVE_RULE_BASED_CONFIG`, which people can beat. The aim error is drawn from the generator passed to the bot (`rng`), which nothing else uses.
 
-- **Shooting**: with a living enemy and an arrow it presses whenever it is neither shooting nor in a shot cooldown, at its own position clamped into the room. `solve_aim()` steps the arrow as the server does (per-axis cap of 600 px/s, gravity) against the target's wrapped displacement and motion, with the charge held now. The bot releases once the minimum charge has passed, the solver has an answer with a flight of at most 0.5 s, and no block cuts the arc (`arc_is_clear()`). At full charge it releases anyway: along an arc of up to 1.5 s, else straight at the enemy. So a shot never reaches the break. When no enemy is alive it releases straight down, where the arrow can be picked up.
+- **Shooting**: with a living enemy and an arrow it presses whenever it is neither shooting nor in a shot cooldown, at its own position clamped into the room. `solve_aim()` steps the arrow as the server does (per-axis cap of 800 px/s, 20 m/s² gravity) against the target's wrapped displacement and motion (an airborne target falls at the players' 35 m/s², up to their cap of 600 px/s, and a dashing one keeps its velocity with no gravity), with the charge held now. The bot releases once the minimum charge has passed, the solver has an answer with a flight of at most 0.5 s, and no block cuts the arc (`arc_is_clear()`). At full charge it releases anyway: along an arc of up to 1.5 s, else straight at the enemy. So a shot never reaches the break. When no enemy is alive it releases straight down, where the arrow can be picked up.
 - **Moving**: it walks along the wrapped displacement, across the room's edges, until it is within the standoff and has a clear shot, meaning that a fully charged arrow would reach the enemy within 0.5 s. With no arrows it walks to the nearest grounded one, and with no enemy to the room's centre.
-- **Jumping**: it jumps when the enemy is more than 60 px above, when the arrow it fetches is more than 20 px above (it can be out of reach from the ground), or when it is blocked (still standing after a decision to walk, whatever it walks toward). The server jumps once per key-down it receives, while a jump is left, and holding `w` does nothing more. So the bot presses `w` again only when it is no longer rising and has a jump left, and it releases the key on the decision after each press.
+- **Jumping**: it jumps when the enemy is more than 60 px above, when the arrow it fetches is more than 20 px above (it can be out of reach from the ground), or when it is blocked (still standing after a decision to walk, whatever it walks toward; while committed or dashing, standing still does not count as blocked). The server jumps once per key-down it receives, while a jump is left, and holding `w` does nothing more. So the bot presses `w` again only when it is no longer rising and has a jump left, and it releases the key on the decision after each press. The bot does not plan wall jumps, but a press beside a wall in the air can make one (see [backend.md](backend.md#player)).
 
-It does not find a way around platforms or dodge arrows.
+- **Dodging** (`dodging.py`): it dodges an enemy arrow in flight that will come within 30 px of it in the next 0.3 s, if it has an air move left. An arrow touches a player at 20 px.
+  - `choose_dodge()` steps the arrow and the bot as the server does, blocks, room wrap and the end of a dash included, for three moves: dash left, dash right and jump. A dash is open only when the dash cooldown (`dcd`) is over at the supplied time and no block level with the bot is within 90 px, the length of a dash, on that side. It takes the move that keeps the arrow furthest away over the next 0.5 s, if that is at least 30 px, and otherwise does nothing. A dash cannot outrun a fast level arrow, so it usually jumps over those; from a slower one it can dash away.
+  - The dodge's key events take the place of the walk and the usual jump for that decision; shooting goes on. For a dash it releases W, S and the other move key, presses the chosen one and then `space`, so that the dash is level, and it releases `space` on the next decision.
+  - For the 0.5 s the move was chosen for, or until the arrow is gone, it keeps the same move key held and does not walk or jump as usual, which could take it back into the arrow. It can still dodge another arrow.
+  - It dodges each arrow at most once.
 
-**Bot actions:** `decide_actions()` returns `(key, pressed)`, `("mouse_left", pressed, x, y)`, `("mouse_right", pressed, x, y)` (cancel) and `("direction", radians)` tuples.
+It does not find a way around platforms or dash to attack.
+
+**Bot actions:** `decide_actions()` returns `(key, pressed)`, `("mouse_left", pressed, x, y)`, `("mouse_right", pressed, x, y)` (cancel or catch) and `("direction", radians)` tuples.
 
 **NeuralNetBot** takes an SB3 model (anything with `predict(observation, deterministic=...)`, the `ControlsModel` protocol). Each step it builds the egocentric observation with wall-clock milliseconds and the controls it chose last, takes controls from the model (deterministically by default), returns the control mapping's events, and keeps `controls_in_effect()` as the next previous controls; `NeuralNetBotRunner` sends every one of them. The bot service (`service/bot_manager.py`) loads neural network bots with `ModelRegistry.get_sb3_model()`. Before loading weights it checks the registry entry: a native model is refused with an error naming the model ID and saying its format predates the controls format, and `get_sb3_model()` refuses an SB3 model whose spaces differ from the current ones (see [Model Registry](#model-registry-trainingregistry)). Rule-based bots are unaffected.
 
@@ -520,8 +532,8 @@ checkpoint (no further registration)
 | Parameter | Value | Location |
 |-----------|-------|----------|
 | Tick rate | 50 Hz | [constants.py:20](../../bot2/src/bot/models/constants.py#L20) |
-| Observation size | 250 dims, derived from `EgocentricObservationConfig` | [egocentric.py:100](../../bot2/src/bot/observation/egocentric.py#L100) |
-| Action space | `MultiDiscrete([3, 2, 2, 3, 16])` | [controls.py:79](../../bot2/src/bot/controls.py#L79) |
+| Observation size | 264 dims, derived from `EgocentricObservationConfig` | [egocentric.py:114](../../bot2/src/bot/observation/egocentric.py#L114) |
+| Action space | `MultiDiscrete([3, 2, 2, 2, 3, 16])` | [controls.py:87](../../bot2/src/bot/controls.py#L87) |
 | Room size | 800×800 px | [constants.py](../../bot2/src/bot/models/constants.py) |
 | Ticks per step | 4 (80 ms of sim time) | [constants.py](../../bot2/src/bot/models/constants.py) |
 | Live decision interval | 80 ms of wall time, one training step | [neural_net_bot.py](../../bot2/src/bot/bots/neural_net_bot.py) |

@@ -146,7 +146,7 @@ class TestModelEvaluate:
         real_env = model_cli.SteppedVecEnv
 
         def env_on_fake_server(*args: object, **kwargs: object) -> object:
-            return real_env(*args, transport=server.transport, **kwargs)  # type: ignore[arg-type]
+            return real_env(*args, transport=server.transport, **kwargs)  # ty: ignore[invalid-argument-type]
 
         monkeypatch.setattr(model_cli, "SteppedVecEnv", env_on_fake_server)
 
@@ -195,7 +195,7 @@ class TestModelEvaluate:
         real_env = model_cli.SteppedVecEnv
 
         def env_on_fake_server(*args: object, **kwargs: object) -> object:
-            return real_env(*args, transport=server.transport, **kwargs)  # type: ignore[arg-type]
+            return real_env(*args, transport=server.transport, **kwargs)  # ty: ignore[invalid-argument-type]
 
         monkeypatch.setattr(model_cli, "SteppedVecEnv", env_on_fake_server)
 
@@ -235,7 +235,7 @@ class TestModelEvaluate:
             return make_opponent(stage, seed)
 
         def env_on_fake_server(*args: object, **kwargs: object) -> object:
-            env = real_env(*args, transport=server.transport, **kwargs)  # type: ignore[arg-type]
+            env = real_env(*args, transport=server.transport, **kwargs)  # ty: ignore[invalid-argument-type]
             envs.append(env)
             return env
 
@@ -394,7 +394,7 @@ class TestModelEvaluate:
         real_env = model_cli.SteppedVecEnv
         envs: list[SteppedVecEnv] = []
 
-        class KillingEnv(real_env):  # type: ignore[misc, valid-type]
+        class KillingEnv(real_env):
             def step_wait(self) -> Any:
                 # Room 0 wins its only episode; the others reach the limit.
                 if len(server.step_requests()) == 2:

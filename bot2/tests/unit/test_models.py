@@ -31,6 +31,7 @@ from bot.models import (
     StateKeys,
     WebSocketMessage,
 )
+from tests.unit.fake_training_server import player_state
 
 
 class TestPointModel:
@@ -141,6 +142,17 @@ class TestPlayerStateModel:
 class TestPlayerState:
     """The over-charge rule's state, as the server reports it."""
 
+    def test_parses_catch_state(self) -> None:
+        """`cth` and `ccd` parse; absent, there is no window or cooldown."""
+        data = player_state("p1", catching=True, catch_cooldown_until=750.0)
+        player = PlayerState.model_validate(data)
+        assert player.catching
+        assert player.catch_cooldown_until == 750.0
+        del data[StateKeys.CATCHING], data[StateKeys.CATCH_COOLDOWN_UNTIL]
+        player = PlayerState.model_validate(data)
+        assert not player.catching
+        assert player.catch_cooldown_until is None
+
     def test_parses_shot_cooldown_until(self) -> None:
         """AC1.1: `shcd` parses into shot_cooldown_until; absent, it is None."""
         data = {
@@ -164,6 +176,28 @@ class TestPlayerState:
             {**data, StateKeys.SHOT_COOLDOWN_UNTIL: 5000.0}
         )
         assert player.shot_cooldown_until == 5000.0
+
+    def test_parses_dash_state(self) -> None:
+        """#223: `dsh` and `dcd` parse; absent, the player is not dashing."""
+        data = player_state("player-1", dashing=True, dash_cooldown_until=650.0)
+        player = PlayerState.model_validate(data)
+        assert player.dashing
+        assert player.dash_cooldown_until == 650.0
+        del data[StateKeys.DASHING], data[StateKeys.DASH_COOLDOWN_UNTIL]
+        player = PlayerState.model_validate(data)
+        assert not player.dashing
+        assert player.dash_cooldown_until is None
+
+    @pytest.mark.parametrize(
+        ("jump_count", "committed"), [(0, False), (1, False), (2, True)]
+    )
+    def test_committed_by_the_last_air_move(
+        self, jump_count: int, committed: bool
+    ) -> None:
+        player = PlayerState.model_validate(
+            player_state("player-1", jump_count=jump_count)
+        )
+        assert player.committed is committed
 
 
 class TestArrowStateModel:
@@ -647,12 +681,23 @@ class TestConstants:
     def test_game_constants_values(self) -> None:
         """Test GameConstants has correct default values."""
         assert GAME_CONSTANTS.GRAVITY_METERS_PER_SEC2 == 20.0
+        assert GAME_CONSTANTS.PLAYER_GRAVITY_METERS_PER_SEC2 == 35.0
+        assert GAME_CONSTANTS.PLAYER_JUMP_SPEED_METERS_PER_SEC == 26.5
         assert GAME_CONSTANTS.PX_PER_METER == 20.0
         assert GAME_CONSTANTS.ROOM_SIZE_PIXELS_X == 800.0
         assert GAME_CONSTANTS.PLAYER_RADIUS == 20.0
         assert GAME_CONSTANTS.PLAYER_MAX_JUMPS == 2
+        assert GAME_CONSTANTS.PLAYER_DASH_SPEED_METERS_PER_SEC == 30.0
+        assert GAME_CONSTANTS.PLAYER_DASH_DURATION_SEC == 0.15
+        assert GAME_CONSTANTS.PLAYER_DASH_COOLDOWN_SEC == 0.5
+        assert GAME_CONSTANTS.PLAYER_CATCH_WINDOW_SEC == 0.15
+        assert GAME_CONSTANTS.PLAYER_CATCH_COOLDOWN_SEC == 0.75
         assert GAME_CONSTANTS.PLAYER_STARTING_ARROWS == 4
-        assert GAME_CONSTANTS.ARROW_MAX_POWER_TIME_SEC == 2.0
+        assert GAME_CONSTANTS.ARROW_MAX_POWER_TIME_SEC == 0.8
+        assert GAME_CONSTANTS.ARROW_MIN_LAUNCH_SPEED_METERS_PER_SEC == 15.0
+        assert GAME_CONSTANTS.ARROW_MAX_LAUNCH_SPEED_METERS_PER_SEC == 40.0
+        assert GAME_CONSTANTS.ARROW_MAX_VELOCITY_METERS_PER_SEC == 40.0
+        assert GAME_CONSTANTS.MAX_VELOCITY_METERS_PER_SEC == 30.0
         assert GAME_CONSTANTS.ARROW_OVERCHARGE_BREAK_SEC == 1.0
         assert GAME_CONSTANTS.ARROW_BREAK_COOLDOWN_SEC == 1.0
 

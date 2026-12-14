@@ -569,7 +569,7 @@ class TestConfigCommands:
         for opponent, warned in (("self_play", True), ("rule_based", False)):
             config_path = tmp_path / f"{opponent}.yaml"
             OrchestratorConfig(
-                opponent=opponent,  # type: ignore[arg-type]
+                opponent=opponent,
                 total_timesteps=100_000,
                 snapshot_interval=200_000,
             ).to_yaml(config_path)
@@ -785,7 +785,7 @@ class TestTrainResumeOptions:
             config: OrchestratorConfig, checkpoint: Path, run: object, tracker: object
         ) -> None:
             seen.append(config)
-            tracker.save_run(run)  # type: ignore[attr-defined]
+            tracker.save_run(run)  # ty: ignore[missing-attribute]
 
         monkeypatch.setattr("bot.cli.commands.train._resume_training", fake_resume)
 

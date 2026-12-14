@@ -25,9 +25,10 @@ from bot.controls import (
     controls_in_effect,
     map_controls,
 )
-from bot.gym.stepped_env import SteppedVecEnv
+from bot.gym.stepped_env import SteppedVecEnv, bot_action_to_json
 from bot.gym.termination import TerminationConfig
 from bot.models import GAME_CONSTANTS, ArrowState, GameState, PlayerState
+from bot.models.constants import DEFAULT_TICKS_PER_STEP
 from bot.observation.egocentric import OWN_FEATURES
 from tests.conftest import requires_server, unique_room_name
 
@@ -50,7 +51,7 @@ class AimedShooter:
     the kills that follow a wall stop.
     """
 
-    def __init__(self, hold_steps: int = 25) -> None:
+    def __init__(self, hold_steps: int = 10) -> None:
         self.hold_steps = hold_steps
         self._step = 0
         self._started = False
@@ -63,7 +64,9 @@ class AimedShooter:
         sim_times_ms: Sequence[int],
     ) -> list[list[BotAction]]:
         batch: list[list[BotAction]] = []
-        for i, (state, player_id) in enumerate(zip(states, player_ids, strict=True)):
+        for i, (state, player_id, now_ms) in enumerate(
+            zip(states, player_ids, sim_times_ms, strict=True)
+        ):
             me = state.players[player_id]
             target = next(p for pid, p in state.players.items() if pid != player_id)
             if target.dx == 0 and _at_floor_left_face(target):
@@ -77,7 +80,12 @@ class AimedShooter:
             previous = self._previous.get(i, Controls())
             batch.append(
                 map_controls(
-                    previous, wanted, me, state.canvas_size_x, state.canvas_size_y
+                    previous,
+                    wanted,
+                    me,
+                    state.canvas_size_x,
+                    state.canvas_size_y,
+                    now_ms,
                 )
             )
             self._previous[i] = controls_in_effect(wanted, me)
@@ -308,6 +316,41 @@ class TestSteppedEnvBehaviour:
             env.close()
 
     @requires_server
+    def test_dash_control_moves_at_dash_speed(self, server_url: str) -> None:
+        """AC1.4 of #225: a jump, then a dash to the right at 600 px/s."""
+
+        def seen(obs: Any, name: str) -> float:
+            return float(np.asarray(obs)[0][OWN_FEATURES.index(name)])
+
+        def act(**controls: Any) -> np.ndarray:
+            return np.array([Controls(**controls).to_action()], dtype=np.int64)
+
+        env = SteppedVecEnv(num_envs=1, http_url=server_url, seed=0, ticks_per_step=4)
+        try:
+            env.reset()
+            for _ in range(30):  # fall to the floor
+                obs, _, _, _ = env.step(act())
+            assert seen(obs, "jump_count") == 0.0
+            assert seen(obs, "dash_cooldown") == 0.0
+
+            obs, _, _, _ = env.step(act(jump=True))
+            assert seen(obs, "jump_count") == 0.5
+            before = _agent(env)
+            # 80 ms into a dash of 150 ms towards the held key, not the aim. A jump
+            # still held would turn it diagonal.
+            obs, _, _, _ = env.step(act(move=Move.RIGHT, dash=True, aim=8))
+            dashing = _agent(env)
+            assert dashing.dashing
+            assert (dashing.dx, dashing.dy) == (600.0, pytest.approx(0.0))
+            assert dashing.x - before.x == pytest.approx(48.0)
+            assert seen(obs, "jump_count") == 1.0
+            assert seen(obs, "dashing") == 1.0
+            assert seen(obs, "dash_cooldown") == pytest.approx(0.84)
+            assert seen(obs, "prev_dash") == 1.0
+        finally:
+            env.close()
+
+    @requires_server
     def test_cancel_stops_charge_at_no_cost(self, server_url: str) -> None:
         """AC3.3: 10 steps of hold, then cancel: no shot, no arrow, none lost."""
         env = SteppedVecEnv(num_envs=1, http_url=server_url, seed=0)
@@ -329,7 +372,7 @@ class TestSteppedEnvBehaviour:
 
     @requires_server
     def test_held_shot_breaks_and_cools_down(self, server_url: str) -> None:
-        """AC3.4: a shot held 45 steps breaks, and presses drop until cooldown is 0."""
+        """AC3.4: a shot held 30 steps breaks, and presses drop until cooldown is 0."""
 
         def cooldown(obs: Any) -> float:
             return float(np.asarray(obs)[0][OWN_FEATURES.index("cooldown")])
@@ -340,14 +383,14 @@ class TestSteppedEnvBehaviour:
             arrow_count = _agent(env).arrow_count
             assert cooldown(obs) == 0.0
             held: list[tuple[bool, float]] = []
-            for _ in range(45):
+            for _ in range(30):
                 obs, _, _, _ = env.step(HOLD_SHOOT)
                 held.append((_agent(env).shooting, cooldown(obs)))
             charging = [shooting for shooting, _ in held]
             broke_at = charging.index(False)
-            # The press lands at the start of step 0. Step 37 covers 2,960 to
-            # 3,040 ms of hold, so the break at 3,000 ms shows there.
-            assert broke_at == 37
+            # The press lands at the start of step 0. Step 22 covers 1,760 to
+            # 1,840 ms of hold, so the break at 1,800 ms shows there.
+            assert broke_at == 22
             assert not any(charging[broke_at:]), charging
             assert all(left == 0.0 for _, left in held[:broke_at])
             assert all(left > 0.0 for _, left in held[broke_at:]), held
@@ -489,3 +532,64 @@ class TestSteppedRoomRespawn:
                 f"victim respawned after {ticks_until_respawn} ticks, "
                 f"before the respawn time of {respawn_ticks} ticks"
             )
+
+
+@pytest.mark.integration
+class TestSteppedRoomCatch:
+    """The policy's cancel as a catch, driven through the step endpoint."""
+
+    @requires_server
+    @pytest.mark.parametrize(
+        ("shoot", "lives"),
+        [
+            pytest.param(Shoot.CANCEL, True, id="cancel"),
+            pytest.param(Shoot.RELEASE, False, id="release"),
+        ],
+    )
+    def test_cancel_catches_arriving_arrow(
+        self, server_url: str, shoot: Shoot, lives: bool
+    ) -> None:
+        """An agent that chooses cancel as an arrow arrives lives, and gets no death.
+
+        The same shot kills the agent when it chooses release instead.
+        """
+        with httpx.Client(base_url=server_url, timeout=10.0) as http:
+            room = _SteppedRoom.create(http, unique_room_name("Catch"))
+            agent_id, shooter_id = room.player_ids
+            room.reset(seed=0)
+            state = room.walk_to(shooter_id, agent_id)
+            agent = PlayerState.model_validate(state["objectStates"][agent_id])
+
+            # The arrow of this point-blank shot starts inside the agent.
+            aim = {"type": "click", "x": agent.x + 1.0, "y": agent.y, "button": 0}
+            state = room.step({shooter_id: [{**aim, "isDown": True}]}, ticks=25)
+            agent = PlayerState.model_validate(state["objectStates"][agent_id])
+            chosen = map_controls(
+                Controls(),
+                Controls(shoot=shoot),
+                agent,
+                int(GAME_CONSTANTS.ROOM_SIZE_PIXELS_X),
+                int(GAME_CONSTANTS.ROOM_SIZE_PIXELS_Y),
+                state["simTimeMs"],
+            )
+            state = room.step(
+                {
+                    shooter_id: [{**aim, "isDown": False}],
+                    agent_id: [bot_action_to_json(event) for event in chosen],
+                },
+                ticks=DEFAULT_TICKS_PER_STEP,
+            )
+
+            agent = PlayerState.model_validate(state["objectStates"][agent_id])
+            assert agent.dead != lives
+            assert state["playerStats"][agent_id]["deaths"] == (0 if lives else 1)
+            flying = [
+                obj
+                for obj in state["objectStates"].values()
+                if obj and obj["objectType"] == "arrow" and not obj["ag"]
+            ]
+            assert flying == [], "the arrow should be used up"
+            if lives:
+                # The catch ended the cooldown that the press had started.
+                assert agent.catch_cooldown_until is not None
+                assert agent.catch_cooldown_until <= state["simTimeMs"]

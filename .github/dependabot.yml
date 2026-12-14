@@ -1,8 +1,82 @@
 version: 2
+# Monthly version updates. Each entry groups its minor and patch updates into one
+# PR, opens one PR per major update, and skips releases less than 7 days old. The
+# commit prefix makes each PR title a Conventional Commit, which pr-title.yml
+# requires. Security updates are a repository setting, not configured here.
+#
+# Toolchain images are bumped by hand, so golang is ignored below and
+# frontend/Dockerfile has no entry. Dependabot would change only the FROM line:
+# - Go: also bump go-version in backend.yml and toolchain in backend/go.mod, or
+#   CI tests one version and ships another.
+# - Node: also bump node-version in frontend.yml and frontend-e2e.yml, for the
+#   same reason.
+#
+# Two other Dockerfile images are left out: CI never builds bot2/Dockerfile, so
+# an update would be untested, and nginx:alpine has no version to bump.
 updates:
-  # Version updates for the actions the workflows use. Security updates for the
-  # Go, uv, and npm manifests are a repository setting, not configured here.
+  # The actions the workflows use, pinned by SHA with the version in a comment
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: ci
+
+  - package-ecosystem: gomod
+    directory: /backend
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: build
+
+  - package-ecosystem: uv
+    directory: /bot2
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: build
+
+  - package-ecosystem: npm
+    directories: [/frontend, /test/e2e]
+    schedule:
+      interval: monthly
+    # Each major update is its own PR, and nine were due when this was added. At
+    # the default limit of 5, Dependabot reports an error and opens no more.
+    open-pull-requests-limit: 15
+    cooldown:
+      default-days: 7
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: build
+
+  # The base image the backend ships on (alpine)
+  - package-ecosystem: docker
+    directory: /backend
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: golang
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: build

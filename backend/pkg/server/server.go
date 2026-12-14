@@ -229,7 +229,17 @@ func (s *Server) handleDisconnect(conn *Connection) {
 	s.serverLock.Lock()
 	s.lastActivity[conn.RoomID] = time.Now()
 	delete(s.connectionsByRoom[conn.RoomID], conn.ID)
+	playerConnected := false
+	for _, other := range s.connectionsByRoom[conn.RoomID] {
+		playerConnected = playerConnected || other.PlayerID == conn.PlayerID
+	}
 	s.serverLock.Unlock()
+
+	// The key releases can no longer arrive. A player that has already rejoined on
+	// another connection started over there, and keeps the keys it pressed since.
+	if room, exists := s.roomManager.GetGameRoom(conn.RoomID); exists && !playerConnected {
+		s.releaseHeldKeys(room, conn.PlayerID)
+	}
 
 	s.spectatorUpdateQueue <- SpectatorUpdateQueueItem{RoomID: conn.RoomID}
 }
@@ -250,35 +260,34 @@ func (s *Server) processGameUpdateQueue() {
 
 // sendGameUpdate sends the game state update to all connections to the room
 func (s *Server) sendGameUpdate(update GameUpdateQueueItem) error {
-	// Build the game state update from the GameObject states
 	room, exists := s.roomManager.GetGameRoom(update.RoomID)
 	if !exists {
 		return nil
 	}
 
-	updateMessage := update.Update
-
-	if update.Update.FullUpdate {
-		updateMessage.ObjectStates = room.GetAllGameObjectStates()
-	}
-
-	// Include training info for training mode games
-	if room.IsTrainingMode() {
-		updateMessage.TrainingInfo = &types.TrainingStateInfo{
-			Episode:        room.GetTrainingEpisode(),
-			TotalKills:     room.GetKillCount(),
-			ElapsedTime:    room.GetTrainingElapsedSeconds(),
-			TickMultiplier: room.TickMultiplier,
-		}
-	}
-
-	// Collect connections and check if throttling applies
+	// Collect connections
 	s.serverLock.Lock()
 	connectionsToUpdate := make([]*Connection, 0)
 	for _, conn := range s.connectionsByRoom[update.RoomID] {
 		connectionsToUpdate = append(connectionsToUpdate, conn)
 	}
 	s.serverLock.Unlock()
+	if len(connectionsToUpdate) == 0 {
+		return nil
+	}
+
+	// Read the states now if this is a full update; a partial one carries its own
+	updateMessage := update.Update
+	if update.Update.FullUpdate {
+		updateMessage = fullUpdate(room)
+	}
+
+	// Marshalling fails on a state with a NaN, a known issue. Drop such an update
+	payload, err := json.Marshal(updateMessage)
+	if err != nil {
+		log.Printf("sendGameUpdate:Error marshalling GameState: %v. %v", err, updateMessage)
+		return nil
+	}
 
 	// If this is a training game with accelerated tick rate, check if we should throttle spectator updates
 	shouldThrottle := room.ShouldThrottleSpectatorUpdate()
@@ -294,25 +303,32 @@ func (s *Server) sendGameUpdate(update GameUpdateQueueItem) error {
 			}
 		}
 
-		// TODO remove this when the NaN issue is fixed
-		_, err := json.Marshal(updateMessage)
-		if err != nil {
-			log.Printf("sendGameUpdate:Error marshalling GameState: %v. %v", err, updateMessage)
-			continue
-		}
-		// Lock the connection before writing to prevent concurrent writes
-		conn.WriteMutex.Lock()
-		err = conn.connection.WriteJSON(types.Message{
-			Type:    "GameState",
-			Payload: util.Must(json.Marshal(updateMessage)),
-		})
-		conn.WriteMutex.Unlock()
-
-		// Ignore write errors - connections may have been closed
-		_ = err
+		go func() {
+			// Ignore write errors - connections may have been closed
+			_ = s.writeToRoomConnection(update.RoomID, conn, types.Message{Type: "GameState", Payload: payload})
+		}()
 	}
 
 	return nil
+}
+
+// writeToRoomConnection writes a message about a room to one of its connections. Callers
+// run it on a goroutine per connection, so that a connection that stopped reading holds
+// up nobody but itself. It drops the message if the connection has left the room since:
+// a client that went on to another room must not see updates of the old one after the
+// RejoinGameResponse, which waits for WriteMutex too.
+func (s *Server) writeToRoomConnection(roomID string, conn *Connection, message types.Message) error {
+	// Lock the connection before writing to prevent concurrent writes
+	conn.WriteMutex.Lock()
+	defer conn.WriteMutex.Unlock()
+
+	s.serverLock.Lock()
+	_, inRoom := s.connectionsByRoom[roomID][conn.ID]
+	s.serverLock.Unlock()
+	if !inRoom {
+		return nil
+	}
+	return conn.connection.WriteJSON(message)
 }
 
 func (s *Server) runProcessSpectatorUpdateQueue() {
@@ -351,18 +367,13 @@ func (s *Server) sendSpectatorUpdate(update SpectatorUpdateQueueItem) error {
 	}
 	s.serverLock.Unlock()
 
+	message := types.Message{Type: "Spectators", Payload: util.Must(json.Marshal(payload))}
 	for _, conn := range connectionsToUpdate {
-		// Lock the connection before writing to prevent concurrent writes
-		conn.WriteMutex.Lock()
-		err := conn.connection.WriteJSON(types.Message{
-			Type:    "Spectators",
-			Payload: util.Must(json.Marshal(payload)),
-		})
-		conn.WriteMutex.Unlock()
-
-		if err != nil {
-			log.Printf("sendSpectatorUpdate:Error sending Spectators to connection %s: %v. %v", conn.ID, err, spectators)
-		}
+		go func() {
+			if err := s.writeToRoomConnection(update.RoomID, conn, message); err != nil {
+				log.Printf("sendSpectatorUpdate:Error sending Spectators to connection %s: %v. %v", conn.ID, err, spectators)
+			}
+		}()
 	}
 
 	return nil
@@ -416,7 +427,9 @@ func (s *Server) cleanupInactiveRooms() {
 	}
 }
 
-// AddGameRoomAndStartTick adds a room to the room manager and starts its tick loop
+// AddGameRoomAndStartTick adds a room to the room manager and starts its tick loop.
+// Each tick runs on its own goroutine. Ticks that fall behind wait for the room's
+// simulation lock and run one after another, each up to the sim clock's time by then.
 func (s *Server) AddGameRoomAndStartTick(room *GameRoom) {
 	s.roomManager.AddGameRoom(room)
 	room.StartTickLoop(func(r *GameRoom, event *game_objects.GameEvent) {

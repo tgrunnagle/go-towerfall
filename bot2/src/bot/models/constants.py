@@ -21,8 +21,8 @@ class GameConstants(BaseModel):
     BASE_TICK_DURATION_SEC: float = 0.02  # 1 / TICK_RATE_HZ = 20ms
 
     # Physics constants
-    GRAVITY_METERS_PER_SEC2: float = 20.0
-    MAX_VELOCITY_METERS_PER_SEC: float = 30.0
+    GRAVITY_METERS_PER_SEC2: float = 20.0  # Arrows
+    MAX_VELOCITY_METERS_PER_SEC: float = 30.0  # On each axis; arrows have their own
     PX_PER_METER: float = 20.0
 
     # Room constants
@@ -36,9 +36,15 @@ class GameConstants(BaseModel):
     # Player constants
     PLAYER_RADIUS: float = 20.0
     PLAYER_SPEED_X_METERS_PER_SEC: float = 15.0
-    PLAYER_JUMP_SPEED_METERS_PER_SEC: float = 20.0
+    PLAYER_JUMP_SPEED_METERS_PER_SEC: float = 26.5
+    PLAYER_GRAVITY_METERS_PER_SEC2: float = 35.0
+    PLAYER_DASH_SPEED_METERS_PER_SEC: float = 30.0
+    PLAYER_DASH_DURATION_SEC: float = 0.15
+    PLAYER_DASH_COOLDOWN_SEC: float = 0.5  # From the start of the dash
+    PLAYER_CATCH_WINDOW_SEC: float = 0.15  # From the right click
+    PLAYER_CATCH_COOLDOWN_SEC: float = 0.75  # From the right click, after a miss
     PLAYER_STARTING_HEALTH: int = 100
-    PLAYER_MAX_JUMPS: int = 2
+    PLAYER_MAX_JUMPS: int = 2  # Air moves, a jump or a dash each
     PLAYER_RESPAWN_TIME_SEC: float = 5.0
     PLAYER_MASS_KG: float = 50.0
     PLAYER_STARTING_ARROWS: int = 4
@@ -49,11 +55,13 @@ class GameConstants(BaseModel):
     BULLET_LIFETIME_SEC: float = 0.1
 
     # Arrow constants
-    ARROW_MAX_POWER_NEWTON: float = 100.0
-    ARROW_MAX_POWER_TIME_SEC: float = 2.0
+    ARROW_MIN_LAUNCH_SPEED_METERS_PER_SEC: float = 15.0  # Released at the press time
+    ARROW_MAX_LAUNCH_SPEED_METERS_PER_SEC: float = 40.0  # At full charge
+    ARROW_MAX_POWER_TIME_SEC: float = 0.8  # Time to full charge
     ARROW_OVERCHARGE_BREAK_SEC: float = 1.0  # Hold past full charge that breaks a shot
     ARROW_BREAK_COOLDOWN_SEC: float = 1.0  # Shot cooldown a break starts
     ARROW_MASS_KG: float = 0.1
+    ARROW_MAX_VELOCITY_METERS_PER_SEC: float = 40.0  # On each axis
     ARROW_LENGTH_METERS: float = 1.0
     ARROW_LENGTH_PX: float = 20.0  # ARROW_LENGTH_METERS * PX_PER_METER
     ARROW_DESTROY_DISTANCE_METERS: float = 5.0
@@ -109,6 +117,10 @@ class StateKeys:
     SHOOTING = "sht"
     SHOOTING_START_TIME = "shts"
     SHOT_COOLDOWN_UNTIL = "shcd"
+    DASHING = "dsh"
+    DASH_COOLDOWN_UNTIL = "dcd"
+    CATCHING = "cth"
+    CATCH_COOLDOWN_UNTIL = "ccd"
     JUMP_COUNT = "jc"
     ARROW_COUNT = "ac"
 

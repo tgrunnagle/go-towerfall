@@ -83,7 +83,7 @@ class FakeRooms:
             reset(env_indices)
             self.drawn.extend(model_id(i) for i in env_indices)
 
-        opponent.reset = recording_reset  # type: ignore[method-assign]
+        opponent.reset = recording_reset
         return SteppedVecEnv(
             num_envs=spec.num_envs,
             http_url="http://fake",
@@ -501,7 +501,7 @@ class TestSelfPlayTrainer:
         capture = CapturingMetricsLogger()
         config = make_config(tmp_path, total_timesteps=2000)
         async with SelfPlayTrainer(config, FakeRooms()) as trainer:
-            trainer.metrics_logger = capture  # type: ignore[assignment]
+            trainer.metrics_logger = capture  # ty: ignore[invalid-assignment]
             await trainer.train()
         assert [s for s in capture.scalars if s[0].endswith("/wins")] == [
             ("snapshot/vs_rule_based/wins", 2.0, 1200),

@@ -12,17 +12,20 @@ import { BlockGameObject } from '../public/game_objects/BlockGameObject.js';
 import { PlayerGameObject } from '../public/game_objects/PlayerGameObject.js';
 
 // A 2D context that records each method call as [name, ...arguments], and each
-// compositing mode as ['globalCompositeOperation', mode]. Like a browser's, it throws when asked to draw an image that is not there.
+// compositing mode or opacity set as [property, value]. fillStyles has each fill
+// colour set. Like a browser's, it throws when asked to draw an image that is not there.
 const recordingContext = () => {
     const calls = [];
     const record = (name) => (...args) => {
         if (name === 'drawImage' && !args[0]) throw new TypeError('drawImage without an image');
         calls.push([name, ...args]);
     };
-    return new Proxy({ calls }, {
+    const fillStyles = [];
+    return new Proxy({ calls, fillStyles }, {
         get: (target, name) => name in target ? target[name] : record(name),
         set: (target, name, value) => {
-            if (name === 'globalCompositeOperation') calls.push([name, value]);
+            if (['globalCompositeOperation', 'globalAlpha'].includes(name)) calls.push([name, value]);
+            if (name === 'fillStyle') fillStyles.push(value);
             target[name] = value;
             return true;
         },
@@ -36,6 +39,11 @@ const framesDrawn = (ctx) => callsTo(ctx, 'drawImage')
         const frame = FRAMES[name];
         return frame.sheet === sheet && frame.x === x && frame.y === y;
     }));
+
+// The tint of each tinted frame drawn, in order
+const tintsDrawn = (ctx) => callsTo(ctx, 'drawImage')
+    .filter(([, image]) => canvases.includes(image))
+    .map(([, { ctx: { fillStyle } }]) => fillStyle);
 
 // Where each image was drawn, as [x, y, width, height], in order
 const destinations = (ctx) => callsTo(ctx, 'drawImage').map(call => call.slice(-4));
@@ -252,7 +260,7 @@ const legsShown = (updates, stepMs = 20) => {
 };
 
 test('standing jitter does not change the pose', () => {
-    const jitter = (dx) => Array.from({ length: 100 }, (_, i) => ({ dx, dy: i % 2 * 8 }));
+    const jitter = (dx) => Array.from({ length: 100 }, (_, i) => ({ dx, dy: i % 2 * 14 }));
     assert.deepEqual(new Set(legsShown(jitter(0))), new Set(['idle']));
     assert.deepEqual(new Set(legsShown(jitter(300))), new Set(['run']));
     assert.deepEqual(new Set(legsShown(jitter(-300))), new Set(['run']));
@@ -261,7 +269,7 @@ test('standing jitter does not change the pose', () => {
 test('a jump goes rise, fall, land', () => {
     for (const [dx, landed] of [[0, 'idle'], [300, 'run']]) {
         const updates = [];
-        for (let dy = -400; dy <= 400; dy += 8) updates.push({ dx, dy });
+        for (let dy = -530; dy <= 530; dy += 14) updates.push({ dx, dy });
         updates.push({ dx, dy: 0 });
 
         const legs = legsShown(updates);
@@ -272,9 +280,9 @@ test('a jump goes rise, fall, land', () => {
 
 test('landing at the apex ends the airborne pose', () => {
     const updates = [];
-    for (let dy = -400; dy < 0; dy += 8) updates.push({ dx: 0, dy });
+    for (let dy = -530; dy < 0; dy += 14) updates.push({ dx: 0, dy });
     const landedAt = updates.length;
-    for (let i = 0; i < 20; i++) updates.push({ dx: 0, dy: i % 2 * 8 });
+    for (let i = 0; i < 20; i++) updates.push({ dx: 0, dy: i % 2 * 14 });
 
     const legs = legsShown(updates);
     assert.equal(legs[landedAt], 'rise');
@@ -317,10 +325,10 @@ test('the body keeps its side near vertical', () => {
 
 test('the string is drawn in three steps up to full charge', () => {
     const charging = { phase: 'charging', startMs: 1000 };
-    const steps = [900, 1000, 1600, 1700, 2300, 2400, 2990, 3000, 3900].map(nowMs => bowPullStep(charging, nowMs));
+    const steps = [900, 1000, 1260, 1270, 1530, 1540, 1790, 1800, 2700].map(nowMs => bowPullStep(charging, nowMs));
     assert.deepEqual(steps, [0, 0, 0, 1, 1, 2, 2, 3, 3]);
-    assert.equal(bowPullStep(null, 3000), 0);
-    assert.equal(bowPullStep({ phase: 'broken', startMs: 1000 }, 3000), 0);
+    assert.equal(bowPullStep(null, 1800), 0);
+    assert.equal(bowPullStep({ phase: 'broken', startMs: 1000 }, 1800), 0);
 });
 
 const PLAYER_STATE = { id: 'p', name: 'P', x: 100, y: 100, dx: 0, dy: 0, dir: 0, rad: 20, ac: 0 };
@@ -374,16 +382,135 @@ test('the drawn legs follow the pose from frame to frame', (t) => {
     const update = playerOverTime(t);
     const legs = (state, atMs) => framesDrawn(update(state, atMs))[0];
 
-    assert.equal(legs({ dy: -400 }, 1000), 'legsRise');
-    assert.equal(legs({ dy: -8 }, 1020), 'legsRise', 'the top of a jump');
-    assert.equal(legs({ dy: 400 }, 1100), 'legsFall');
+    assert.equal(legs({ dy: -530 }, 1000), 'legsRise');
+    assert.equal(legs({ dy: -14 }, 1020), 'legsRise', 'the top of a jump');
+    assert.equal(legs({ dy: 530 }, 1100), 'legsFall');
     assert.equal(legs({ dy: 0 }, 1120), 'legsIdle');
     assert.equal(legs({ dx: 300 }, 1140), legsFrame('run', 1140));
 
     // Landing at the top of a jump
-    assert.equal(legs({ dy: -400 }, 2000), 'legsRise');
+    assert.equal(legs({ dy: -530 }, 2000), 'legsRise');
     assert.equal(legs({ dy: 0 }, 2020), 'legsRise');
     assert.equal(legs({ dy: 0 }, 2220), 'legsIdle');
+});
+
+test('an air dash never runs', (t) => {
+    loadSheets('player', 'items');
+    const update = playerOverTime(t);
+    let nowMs = 1000;
+    // The archer is drawn after the trail of its dash
+    const legs = (state) => framesDrawn(update(state, nowMs += 20)).findLast(name => name.startsWith('legs'));
+
+    // Off a ledge at a run, then a level dash and the slow start of the fall
+    assert.equal(legs({ dx: 300, dy: 0 }), legsFrame('run', nowMs));
+    for (let i = 0; i < 8; i++) assert.equal(legs({ dx: 600, dy: 0, dsh: true, jc: 1 }), 'legsRise');
+    for (let i = 0; i < 20; i++) assert.equal(legs({ dx: 300, dy: 10, dsh: false, jc: 1 }), 'legsRise');
+    assert.equal(legs({ dx: 300, dy: 400, dsh: false, jc: 1 }), 'legsFall');
+    assert.equal(legs({ dx: 600, dy: 0, dsh: true, jc: 2 }), 'legsRise', 'a level dash out of a fall');
+    assert.equal(legs({ dx: 300, dy: 300, dsh: false, jc: 2 }), 'legsFall');
+    assert.equal(legs({ dx: 300, dy: 0, dsh: false, jc: 2 }), 'legsFall', 'not landed while jc is above 0');
+    assert.equal(legs({ dx: 300, dy: 0, dsh: false, jc: 0 }), legsFrame('run', nowMs));
+
+    // Along the ground, where jc stays 0
+    assert.equal(legs({ dx: 600, dy: 0, dsh: true, jc: 0 }), 'legsRise');
+    assert.equal(legs({ dx: 300, dy: 0, dsh: false, jc: 0 }), legsFrame('run', nowMs), 'runs on at once');
+
+    assert.equal(legs({ dy: 600, dsh: true, jc: 1 }), 'legsFall', 'a dash down');
+
+    assert.equal(nextPose(null, { dx: 300, dy: 0, jc: 1 }, 0).legs, 'rise', 'first seen at the top of a jump');
+});
+
+test('a committed player loses its colour until it lands', (t) => {
+    loadSheets('player', 'items');
+    const update = playerOverTime(t);
+    const own = new PlayerGameObject(PLAYER_STATE).getPlayerColor();
+    const faded = own.replace('65%', `${Constants.PLAYER_COMMITTED_SATURATION_PCT}%`);
+    assert.notEqual(faded, own);
+
+    assert.deepEqual(tintsDrawn(update({})), [own], 'no jc in the state');
+    assert.deepEqual(tintsDrawn(update({ jc: 1 })), [own]);
+    assert.deepEqual(tintsDrawn(update({ jc: 2 })), [faded]);
+    assert.deepEqual(tintsDrawn(update({ jc: 1 })), [own]);
+    assert.deepEqual(tintsDrawn(update({ jc: 2 })), [faded]);
+    assert.deepEqual(tintsDrawn(update({ jc: 0 })), [own]);
+    assert.equal(canvases.length, 2, 'one faded tint in the cache');
+
+    sprites.images = {};
+    const circle = (state) => update(state).fillStyles[0];
+    assert.equal(circle({ jc: 2 }), faded);
+    assert.equal(circle({ jc: 0 }), own);
+});
+
+// The trail copies and then the archer in a render, each as { x, y, alpha } and the
+// copies from the oldest. Each of them draws one tinted frame.
+const figuresDrawn = (ctx) => {
+    const figures = [];
+    const saved = [];
+    let alpha = 1;
+    ctx.calls.forEach(([name, ...args]) => {
+        if (name === 'save') saved.push(alpha);
+        if (name === 'restore') alpha = saved.pop();
+        if (name === 'globalAlpha') alpha = args[0];
+        if (name === 'drawImage' && canvases.includes(args[0])) figures.push({ x: args[1] + 20, y: args[2] + 20, alpha });
+    });
+    return figures;
+};
+const trailCopies = (ctx) => figuresDrawn(ctx).slice(0, -1);
+
+test('the dash trail fades after the dash', (t) => {
+    loadSheets('player', 'items');
+    const update = playerOverTime(t);
+    const dash = { dx: 600, dsh: true, jc: 1 };
+    const copies = (state, atMs) => trailCopies(update(state, atMs));
+
+    assert.deepEqual(copies({}, 980), []);
+    let most = 0;
+    for (let ms = 0; ms < 150; ms += 10) {
+        const shown = copies({ ...dash, x: 100 + ms * 0.6 }, 1000 + ms);
+        most = Math.max(most, shown.length);
+        assert.ok(shown.every(({ x }) => x >= 100 && x < 100 + ms * 0.6), `behind the player at ${ms} ms`);
+    }
+    assert.equal(most, 3);
+
+    const ended = { x: 190, dx: 300, dsh: false, jc: 1 };
+    const figures = figuresDrawn(update(ended, 1150));
+    assert.equal(figures.at(-1).alpha, 1, 'the archer itself is opaque');
+    const atEnd = figures.slice(0, -1);
+    assert.deepEqual(atEnd.map(({ x }) => x), [124, 148, 172], 'evenly spaced');
+    assert.ok(atEnd[0].alpha < atEnd[1].alpha && atEnd[1].alpha < atEnd[2].alpha, 'the oldest is the faintest');
+    const later = copies(ended, 1250);
+    assert.ok(later.length > 0);
+    assert.ok(later.at(-1).alpha < atEnd.at(-1).alpha, 'fading');
+    assert.deepEqual(copies(ended, 1350), []);
+
+    // Death, seen through the blink of the dead player
+    copies({ ...dash }, 2000);
+    assert.equal(copies({ ...dash, x: 130 }, 2050).length, 1);
+    const player = new PlayerGameObject({ ...PLAYER_STATE, ...dash });
+    player.render(recordingContext(), 2050);
+    player.setServerState({ ...PLAYER_STATE, dsh: false, jc: 1, dead: true });
+    const blink = recordingContext();
+    player.onDiedAnimation({})(blink, 2060);
+    assert.ok(framesDrawn(blink).includes('body'), 'the body itself is drawn');
+    assert.deepEqual(trailCopies(blink), []);
+});
+
+test('the dash trail breaks at the room wrap', (t) => {
+    loadSheets('player', 'items');
+    const update = playerOverTime(t);
+    // An 800 px room, which wraps 40 px beyond its edges
+    const xs = [800, 830, -34, -4, 26];
+    const seen = xs.flatMap((x, i) =>
+        trailCopies(update({ x, dx: 600, dsh: true, jc: 1 }, 1000 + i * 50)).map(copy => copy.x));
+    assert.ok(seen.length > 0);
+    assert.deepEqual(seen.filter(x => !xs.includes(x)), [], 'only where the player was drawn');
+});
+
+test('the plain circle has no dash trail', (t) => {
+    const update = playerOverTime(t);
+    const dash = { dsh: true, jc: 1 };
+    update({ ...dash, x: 100 }, 1000);
+    assert.equal(callsTo(update({ ...dash, x: 130 }, 1050), 'arc').length, 1);
 });
 
 test('the drawn bow follows the shot', (t) => {
@@ -485,6 +612,64 @@ test('only the current player gets the marker and the exact aim line', () => {
     ]);
     assert.deepEqual(callsTo(current, 'rotate').at(-1), ['rotate', dir]);
     assert.ok(callsTo(current, 'fillRect').length > 0);
+});
+
+test('contact points are drawn only in dev mode', (t) => {
+    t.after(() => { delete globalThis.window; });
+    const contactPoints = (config) => {
+        globalThis.window = { APP_CONFIG: config };
+        const manager = new GameStateManager();
+        manager.handleGameStateUpdate({ objectStates: {}, events: [{ type: 'collision', data: { x: 30, y: 40 } }] });
+        const ctx = recordingContext();
+        manager.animationManager.render(ctx, performance.now());
+        return callsTo(ctx, 'arc').map(([, x, y]) => [x, y]);
+    };
+
+    assert.deepEqual(contactPoints({ DEV_MODE: 'true' }), [[30, 40]]);
+    assert.deepEqual(contactPoints({ DEV_MODE: 'false' }), []);
+    assert.deepEqual(contactPoints({}), []);
+    assert.deepEqual(contactPoints(undefined), []);
+});
+
+test('the reticle sprite is centred on the pointer', () => {
+    const manager = new GameStateManager();
+    manager.setCurrentPlayerObjectId('player-1');
+    manager.handleGameStateUpdate({ objectStates: { 'player-1': { id: 'player-1', objectType: 'player', x: 100, y: 100 } } });
+    manager.handleMouseMove(200, 150);
+
+    const plain = recordingContext();
+    manager.drawReticle(plain);
+    assert.deepEqual(framesDrawn(plain), []);
+    assert.equal(callsTo(plain, 'arc').length, 1, 'a plain ring until the sheet loads');
+    assert.equal(callsTo(plain, 'stroke').length, 2, 'its outline, then its line');
+
+    loadSheets('items');
+    const ctx = recordingContext();
+    manager.drawReticle(ctx);
+    assert.deepEqual(framesDrawn(ctx), ['reticle']);
+    assert.deepEqual(destinations(ctx), [[185, 135, 30, 30]]);
+    assert.equal(callsTo(ctx, 'arc').length, 0);
+});
+
+test('a frame ends with the reticle, over everything else', () => {
+    loadSheets('player', 'items', 'tiles');
+    const manager = new GameStateManager();
+    manager.setCanvasSize(800, 600);
+    manager.setCurrentPlayerObjectId('player-1');
+    manager.handleGameStateUpdate({
+        objectStates: {
+            'player-1': { ...PLAYER_STATE, id: 'player-1', objectType: 'player' },
+            arrow: { objectType: 'arrow', x: 100, y: 100, ag: true },
+        },
+    });
+    manager.handleSpectatorsUpdate({ spectators: ['Watcher'] });
+    manager.handleMouseMove(200, 150);
+
+    const ctx = recordingContext();
+    manager.render(ctx, performance.now());
+    assert.equal(framesDrawn(ctx).at(-1), 'reticle');
+    const lastCall = (name) => ctx.calls.findLastIndex(([called]) => called === name);
+    assert.ok(lastCall('drawImage') > lastCall('fillText'), 'over the text too');
 });
 
 test('player colour varies only in hue', () => {

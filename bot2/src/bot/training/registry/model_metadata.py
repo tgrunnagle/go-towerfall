@@ -67,7 +67,7 @@ class OpponentEvaluation(BaseModel):
         opponent: The opponent evaluated against (a stage name, such as
             "stationary" or "rule_based", or a registry model's ID)
         episodes: Episodes completed
-        wins: Episodes the opponent died to the agent's arrow
+        wins: Episodes the agent killed the opponent in, with an arrow or a stomp
         losses: Episodes the agent died in
         draws: Episodes that reached the step limit, or ended in an
             opponent death the agent did not cause

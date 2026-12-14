@@ -12,6 +12,7 @@ from functools import cached_property
 from pydantic import ConfigDict, Field
 
 from bot.models.base import BaseObjectState, Point
+from bot.models.constants import GAME_CONSTANTS
 
 
 class PlayerState(BaseObjectState):
@@ -34,8 +35,20 @@ class PlayerState(BaseObjectState):
     shooting: bool = Field(alias="sht")
     shooting_start_time: float | None = Field(default=None, alias="shts")
     shot_cooldown_until: float | None = Field(default=None, alias="shcd")
-    jump_count: int = Field(alias="jc")
+    dashing: bool = Field(default=False, alias="dsh")
+    dash_cooldown_until: float | None = Field(default=None, alias="dcd")
+    catching: bool = Field(default=False, alias="cth")  # Catch window open
+    catch_cooldown_until: float | None = Field(default=None, alias="ccd")
+    jump_count: int = Field(alias="jc")  # Air moves used; a wall jump sets it to 1
     arrow_count: int = Field(alias="ac")
+
+    @property
+    def committed(self) -> bool:
+        """Whether the last air move is used.
+
+        Such a player cannot steer until it lands or kicks off a wall.
+        """
+        return self.jump_count >= GAME_CONSTANTS.PLAYER_MAX_JUMPS
 
 
 class ArrowState(BaseObjectState):

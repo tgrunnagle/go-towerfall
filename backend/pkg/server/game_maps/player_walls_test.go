@@ -46,15 +46,41 @@ func TestPlayer_RandomPlayOnEveryMap_NeverEntersWalls(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				dashes, kicks := 0, 0
 				for seed := range int64(20) {
-					playRandomly(t, gameMap, seed, tick)
+					seedDashes, seedKicks := playRandomly(t, gameMap, seed, tick)
+					dashes += seedDashes
+					kicks += seedKicks
+				}
+				if dashes < 100 {
+					t.Errorf("dashing after %d keys, want at least 100 for the play to cover dashes", dashes)
+				}
+				if kicks < 10 {
+					t.Errorf("%d wall jumps by a committed player, want at least 10 for the play to cover them", kicks)
 				}
 			})
 		}
 	}
 }
 
-func playRandomly(t *testing.T, gameMap *BaseMap, seed int64, tick time.Duration) {
+// endsCommitmentAtWall reports whether a player that had made jumpsBefore air moves has
+// just been kicked off a wall, as far as its state shows: committed before, with one air
+// move left now, and moving away from a block within 4 px of its side.
+func endsCommitmentAtWall(player *game_objects.PlayerGameObject, jumpsBefore interface{}, blocks []game_objects.GameObject) bool {
+	jumps, _ := player.GetStateValue(constants.StateJumpCount)
+	if jumpsBefore != constants.PlayerMaxJumps || jumps != constants.PlayerMaxJumps-1 {
+		return false
+	}
+	x, _ := player.GetStateValue(constants.StateX)
+	y, _ := player.GetStateValue(constants.StateY)
+	dx, _ := player.GetStateValue(constants.StateDx)
+	towardsWall := math.Copysign(constants.PlayerWallJumpReachPx, -dx.(float64))
+	return wallDepth(x.(float64)+towardsWall, y.(float64), blocks) > 0.01
+}
+
+// playRandomly returns the number of keys after which the player was dashing, and of
+// those that kicked a committed player off a wall.
+func playRandomly(t *testing.T, gameMap *BaseMap, seed int64, tick time.Duration) (dashes, kicks int) {
 	t.Helper()
 	const ticks = 3000
 	rng := rand.New(rand.NewSource(seed)) //nolint:gosec // G404: seeded test input, not security-sensitive
@@ -78,18 +104,32 @@ func playRandomly(t *testing.T, gameMap *BaseMap, seed int64, tick time.Duration
 	for step := range ticks {
 		keyAt := time.Duration(rng.Int63n(int64(tick)))
 		clock.Advance(keyAt)
+		if rng.Float64() < 0.02 {
+			player.Handle(game_objects.NewGameEvent("r", game_objects.EventPlayerDirection, map[string]interface{}{
+				"playerId":  "p",
+				"direction": rng.Float64() * 2 * math.Pi,
+			}, 1, nil), objects)
+		}
 		if rng.Float64() < 0.1 {
+			jumpsBefore, _ := player.GetStateValue(constants.StateJumpCount)
 			player.Handle(game_objects.NewGameEvent("r", game_objects.EventPlayerKeyInput, map[string]interface{}{
 				"playerId": "p",
-				"key":      []string{"W", "W", "A", "D", "S"}[rng.Intn(5)],
+				"key":      []string{"W", "W", "A", "D", "S", "SPACE", "SPACE"}[rng.Intn(7)],
 				"isDown":   rng.Float64() < 0.8,
 			}, 1, nil), objects)
 			check(step, "a key")
+			if player.GetState()[constants.StateDashing].(bool) {
+				dashes++
+			}
+			if endsCommitmentAtWall(player, jumpsBefore, blocks) {
+				kicks++
+			}
 		}
 		clock.Advance(tick - keyAt)
 		player.Handle(game_objects.NewGameEvent("r", game_objects.EventGameTick, nil, 1, nil), objects)
 		check(step, "a tick")
 	}
+	return dashes, kicks
 }
 
 // A key pressed while the player is past the wrap line above a roof, where a floor
@@ -116,16 +156,20 @@ func TestPlayer_KeyPastBlockedWrapLine_LandsBackOnRoof(t *testing.T) {
 	jump := map[string]interface{}{"playerId": "p", "key": "W", "isDown": true}
 
 	handle(game_objects.EventPlayerKeyInput, jump)
-	for range 2 {
-		clock.Advance(tick)
-		handle(game_objects.EventGameTick, nil)
+	clock.Advance(tick)
+	handle(game_objects.EventGameTick, nil)
+	// The second tick would cross the wrap line at y=-40 and be stopped there, so the
+	// key has to come within it, once the player is past the line.
+	const keyAfter = 19 * time.Millisecond
+	clock.Advance(keyAfter)
+	if y := player.GetState()[constants.StateY].(float64); y >= -constants.RoomWrapDistancePx {
+		t.Fatalf("y = %v when the key arrives, want past the wrap line", y)
 	}
-	clock.Advance(15 * time.Millisecond) // 55 ms after the jump, past y=-40
 	handle(game_objects.EventPlayerKeyInput, jump)
 	if y, _ := player.GetStateValue(constants.StateY); y.(float64) < -constants.RoomWrapDistancePx {
 		t.Errorf("y = %v after the key, want no further up than the wrap line", y)
 	}
-	clock.Advance(5 * time.Millisecond)
+	clock.Advance(tick - keyAfter)
 	for range 100 {
 		handle(game_objects.EventGameTick, nil)
 		clock.Advance(tick)

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from bot.bots.base_bot import BaseBot, BotAction, KeyboardKey
+from bot.bots.dodging import MOVE_SEC, WALK_SPEED, Dodge, choose_dodge
 from bot.bots.neural_net_bot import send_bot_action
 from bot.bots.shooting_utils import (
     Target,
@@ -19,7 +20,7 @@ from bot.client import GameClient
 from bot.models import GAME_CONSTANTS, ArrowState, GameState, PlayerState
 
 FULL_CHARGE_SEC = GAME_CONSTANTS.ARROW_MAX_POWER_TIME_SEC
-# Longest flight the bot fires at; an arrow covers about 300 px level in it.
+# Longest flight the bot fires at; a full-charge arrow covers 400 px level in it.
 MAX_FLIGHT_SEC = 0.5
 # Longest flight at full charge, when the shot has to go anyway.
 MAX_FLIGHT_AT_FULL_CHARGE_SEC = 1.5
@@ -36,8 +37,8 @@ ARROW_JUMP_HEIGHT_PX = GAME_CONSTANTS.PLAYER_RADIUS
 DEAD_ZONE_PX = 20.0
 CENTER_DEAD_ZONE_PX = 50.0
 # A player on the ground is seen falling for a tick or two between collisions
-# with it; anything faster is airborne.
-GROUNDED_MAX_SPEED = 25.0
+# with it, at 14 px/s a tick; anything faster is airborne.
+GROUNDED_MAX_SPEED = 35.0
 # Float error allowed when comparing epoch times given in seconds.
 TIME_TOLERANCE_SEC = 1e-6
 # The live runner decides at most once per server tick.
@@ -57,11 +58,13 @@ class RuleBasedBotConfig:
             applied to each shot
         standoff_px: Horizontal distance at which the bot stops approaching an
             enemy it has a clear shot at
+        dodges: Whether the bot dodges enemy arrows
     """
 
     min_charge_sec: float = 0.25
     aim_error_deg: float = 0.0
     standoff_px: float = 250.0
+    dodges: bool = True
 
 
 LIVE_RULE_BASED_CONFIG = RuleBasedBotConfig(
@@ -72,7 +75,7 @@ the reference config, so that people can beat it."""
 
 
 class RuleBasedBot(BaseBot):
-    """Rule-based bot that closes in on the nearest enemy and keeps shooting.
+    """Rule-based bot that closes in on the nearest enemy, shoots and dodges arrows.
 
     Every decision starts from the observed state, not from what the bot sent
     before: the server drops some input (a click outside the room, a jump with
@@ -103,7 +106,16 @@ class RuleBasedBot(BaseBot):
         """Forget the keys pressed, for a new game, episode or life."""
         # Direction wanted at the last decision: still standing means a wall.
         self._last_direction: KeyboardKey | None = None
+        # Move key the bot holds. The server steers by held keys, so one that is
+        # never released would take over again later.
+        self._held_move_key: KeyboardKey | None = None
         self._jump_held = False
+        self._dash_held = False
+        # Arrows dodged already: each is dodged at most once.
+        self._dodged: set[str] = set()
+        # The arrow of the last dodge, and when that move has done its work.
+        self._dodging: str | None = None
+        self._dodge_until_sec = 0.0
 
     async def decide_actions(self) -> list[BotAction]:
         """Decide actions at the current wall-clock time.
@@ -140,8 +152,16 @@ class RuleBasedBot(BaseBot):
 
         enemy = self._find_nearest_enemy(state, own)
         target = None if enemy is None else self._target(state, own, enemy)
+        dash_release = self._release_dash()
+        movement = self._decide_dodge(state, own, now_sec)
+        if not movement:
+            if self._is_dodging(state, now_sec):
+                movement = self._jump_events(own, wanted=False)
+            else:
+                movement = self._decide_movement(state, own, target)
         return [
-            *self._decide_movement(state, own, target),
+            *dash_release,
+            *movement,
             *self._decide_shooting(state, own, target, now_sec),
         ]
 
@@ -175,6 +195,7 @@ class RuleBasedBot(BaseBot):
             velocity_x=enemy.dx,
             velocity_y=enemy.dy,
             airborne=enemy.jump_count > 0 or abs(enemy.dy) > GROUNDED_MAX_SPEED,
+            dashing=enemy.dashing,
         )
 
     # ------------------------------------------------------------------
@@ -187,7 +208,10 @@ class RuleBasedBot(BaseBot):
         """The key events: walk toward the goal, and jump when it is above."""
         direction, goal_above = self._choose_goal(state, own, target)
         blocked = (
-            direction is not None and direction == self._last_direction and own.dx == 0
+            direction is not None
+            and direction == self._last_direction
+            and own.dx == 0
+            and self._can_steer(own)
         )
         self._last_direction = direction
         return [
@@ -231,21 +255,48 @@ class RuleBasedBot(BaseBot):
         return "d" if dx > 0 else "a"
 
     @staticmethod
-    def _move_events(
-        own: PlayerState, direction: KeyboardKey | None
-    ) -> list[BotAction]:
-        """Press or release a move key, only if the observed velocity calls for it.
+    def _can_steer(own: PlayerState) -> bool:
+        """Whether a move key sets the velocity now, not only once the bot lands."""
+        return not own.committed and not own.dashing
 
-        A live server broadcasts every key event, and each broadcast prompts
-        a decision, so a key sent on every decision would feed itself.
+    def _move_events(
+        self, own: PlayerState, direction: KeyboardKey | None
+    ) -> list[BotAction]:
+        """Release the held move key if the direction changed, then press the new one.
+
+        A key is pressed again only while the observed velocity calls for it: a
+        live server broadcasts every key event, and each broadcast prompts a
+        decision, so a key sent on every decision would feed itself. While the
+        bot cannot steer, its velocity says nothing about the keys, so a key is
+        sent only when the direction changes. The server walks that way by the
+        held key as soon as the bot lands.
         """
-        if direction == "a" and own.dx >= 0:
-            return [("a", True)]
-        if direction == "d" and own.dx <= 0:
-            return [("d", True)]
-        if direction is None and own.dx != 0:
-            return [("a" if own.dx < 0 else "d", False)]
-        return []
+        events: list[BotAction] = []
+        # Whether this decision lets go of the old key. The observed velocity still
+        # comes from that key, so it says nothing about the new one.
+        released = False
+        if self._held_move_key is not None and self._held_move_key != direction:
+            events.append((self._held_move_key, False))
+            self._held_move_key = None
+            released = True
+
+        if not self._can_steer(own):
+            if direction is not None and self._held_move_key is None:
+                events.append((direction, True))
+                self._held_move_key = direction
+            return events
+
+        moving: KeyboardKey | None = None
+        if own.dx != 0:
+            moving = "a" if own.dx < 0 else "d"
+        if direction is None:
+            if moving is not None and not released:
+                # Still walking: the server holds a key this bot does not know of
+                events.append((moving, False))
+        elif moving != direction or released:
+            events.append((direction, True))
+            self._held_move_key = direction
+        return events
 
     def _jump_events(self, own: PlayerState, wanted: bool) -> list[BotAction]:
         """Jump, releasing the key on the decision after each press."""
@@ -257,6 +308,67 @@ class RuleBasedBot(BaseBot):
             self._jump_held = True
             return [("w", True)]
         return []
+
+    # ------------------------------------------------------------------
+    # Dodging
+    # ------------------------------------------------------------------
+
+    def _release_dash(self) -> list[BotAction]:
+        """Release the dash key on the decision after its press."""
+        if not self._dash_held:
+            return []
+        self._dash_held = False
+        return [("space", False)]
+
+    def _is_dodging(self, state: GameState, now_sec: float) -> bool:
+        """Whether the last dodge still needs its keys held.
+
+        The move was chosen for where it leads with them held. The usual walk
+        could turn the bot back into the arrow.
+        """
+        arrow = None if self._dodging is None else state.arrows.get(self._dodging)
+        return (
+            arrow is not None
+            and not arrow.grounded
+            and not arrow.destroyed
+            and now_sec < self._dodge_until_sec
+        )
+
+    def _decide_dodge(
+        self, state: GameState, own: PlayerState, now_sec: float
+    ) -> list[BotAction]:
+        """The key events of a dodge, in place of the usual ones, if one is called for."""
+        if not self.config.dodges:
+            return []
+        # An arrow that is gone cannot come back.
+        self._dodged.intersection_update(state.arrows)
+        walk_dx = {None: 0.0, "a": -WALK_SPEED, "d": WALK_SPEED}[self._held_move_key]
+        choice = choose_dodge(state, own, now_sec, walk_dx, self._dodged)
+        if choice is None:
+            return []
+        dodge, arrow_id = choice
+        self._dodged.add(arrow_id)
+        self._dodging = arrow_id
+        self._dodge_until_sec = now_sec + MOVE_SEC
+        if dodge is Dodge.JUMP:
+            events: list[BotAction] = [("w", False)] if self._jump_held else []
+            self._jump_held = True
+            return [*events, ("w", True)]
+
+        # The server dashes towards all the keys it holds, so only the chosen one
+        # may be down. Releasing a key that is not changes nothing.
+        key: KeyboardKey = "a" if dodge is Dodge.DASH_LEFT else "d"
+        other: KeyboardKey = "d" if dodge is Dodge.DASH_LEFT else "a"
+        self._jump_held = False
+        self._held_move_key = self._last_direction = key
+        self._dash_held = True
+        return [
+            ("w", False),
+            ("s", False),
+            (other, False),
+            (key, True),
+            ("space", True),
+        ]
 
     # ------------------------------------------------------------------
     # Shooting

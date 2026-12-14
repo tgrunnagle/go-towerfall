@@ -1047,8 +1047,8 @@ func botActionEvent(roomID string, playerID string, action types.BotAction) (*ga
 	case "key":
 		// Validate key value
 		key := strings.ToUpper(action.Key)
-		if key != "W" && key != "A" && key != "S" && key != "D" {
-			return nil, errors.New("Invalid key value. Must be W, A, S, or D") //nolint:staticcheck // ST1005: the text is the bot action API's error message, unchanged
+		if key != "W" && key != "A" && key != "S" && key != "D" && key != "SPACE" {
+			return nil, errors.New("Invalid key value. Must be W, A, S, D, or SPACE") //nolint:staticcheck // ST1005: the text is the bot action API's error message
 		}
 		eventData := map[string]interface{}{
 			"playerId": playerID,
@@ -1261,10 +1261,18 @@ func (s *Server) stepRoom(entry TrainingStepRoomRequest, ticks int) TrainingStep
 		applyEvent(room, event)
 	}
 	for range ticks {
-		room.stepClock.Advance(DefaultTickInterval)
-		applyEvent(room, game_objects.NewGameEvent(room.ID, game_objects.EventGameTick, nil, 1, nil))
+		stepTick(room)
 	}
 	return steppedRoomResult(room, room.GetDynamicObjectStates())
+}
+
+// stepTick advances a stepped room by one tick. Its clock moves with the simulation
+// lock held too, so that nobody reads the room at a time it has not been ticked to.
+func stepTick(room *GameRoom) {
+	room.simLock.Lock()
+	defer room.simLock.Unlock()
+	room.stepClock.Advance(DefaultTickInterval)
+	applyEventLocked(room, game_objects.NewGameEvent(room.ID, game_objects.EventGameTick, nil, 1, nil))
 }
 
 // steppedRoomResult builds the response entry of a room that was stepped.

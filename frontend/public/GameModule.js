@@ -11,9 +11,16 @@ const defaultOptions = () => {
     onGameInfoChange: null,
     onPlayerInfoChange: null,
     onRoomInfoChange: null,
+    onMutedChange: null,
     onError: null,
     clientStateUpdateInterval: 5000,
   };
+}
+
+// The server's name for the key of a keyboard event, or null if the game does not use it
+const gameKey = (e) => {
+  const key = e.key === ' ' ? 'SPACE' : e.key.toUpperCase();
+  return ['W', 'A', 'S', 'D', 'SPACE'].includes(key) ? key : null;
 }
 
 class Game {
@@ -38,6 +45,7 @@ class Game {
     this.roomInfo = null;
     this.keysPressed = new Set();
     this.lastAimSentMs = null;
+    this.lastSentAim = null;
     // Last mouse position in the window as {clientX, clientY}, null until the
     // mouse moves. Converted to game coordinates each frame, since the canvas
     // can be resized or moved under a still mouse.
@@ -76,11 +84,18 @@ class Game {
     this.rejoinGame = this.rejoinGame.bind(this);
     this.handleKeyDown = this.handleKeyDown.bind(this);
     this.handleKeyUp = this.handleKeyUp.bind(this);
+    this.releaseKeys = this.releaseKeys.bind(this);
     this.sendKeyStatus = this.sendKeyStatus.bind(this);
     this.handleCanvasMouseMove = this.handleCanvasMouseMove.bind(this);
     this.handleCanvasMouseDown = this.handleCanvasMouseDown.bind(this);
     this.handleCanvasMouseUp = this.handleCanvasMouseUp.bind(this);
     this.animate = this.animate.bind(this);
+    this.unlockSounds = this.unlockSounds.bind(this);
+
+    // Browsers allow sound from the first click or key on the page, in the lobby
+    // too. Never removed: a browser can suspend the sound again.
+    document.addEventListener('mousedown', this.unlockSounds);
+    window.addEventListener('keydown', this.unlockSounds);
   }
 
   initConnection() {
@@ -116,6 +131,7 @@ class Game {
       this.subscribeToConnectionReadyStateOpen(() => this.options.onConnectionChange(true));
     }
     if (callbacks.onGameInfoChange) this.options.onGameInfoChange = callbacks.onGameInfoChange;
+    if (callbacks.onMutedChange) this.options.onMutedChange = callbacks.onMutedChange;
     if (callbacks.onError) this.options.onError = callbacks.onError;
 
     // Start animation loop if not already running
@@ -138,6 +154,7 @@ class Game {
     // Set up keyboard controls
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('blur', this.releaseKeys);
     document.addEventListener('mousemove', this.handleCanvasMouseMove);
     document.addEventListener('mousedown', this.handleCanvasMouseDown);
     document.addEventListener('mouseup', this.handleCanvasMouseUp);
@@ -162,11 +179,13 @@ class Game {
     // Remove event listeners
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('blur', this.releaseKeys);
     document.removeEventListener('mousemove', this.handleCanvasMouseMove);
     document.removeEventListener('mousedown', this.handleCanvasMouseDown);
     document.removeEventListener('mouseup', this.handleCanvasMouseUp);
 
     // Reset canvas
+    if (this.canvas) this.canvas.style.cursor = '';
     this.canvas = null;
     this.ctx = null;
 
@@ -175,6 +194,7 @@ class Game {
     this.roomInfo = null;
     this.keysPressed.clear();
     this.mousePosition = null;
+    this.lastSentAim = null;
     this.gameStateManager.reset();
 
     // Reset animation
@@ -337,6 +357,9 @@ class Game {
 
     console.log('Successfully rejoined game');
 
+    // The updates that follow are numbered by this room, which may be another one
+    this.gameStateManager.startUpdateOrder();
+
     // Update room info
     this.roomInfo = {
       ...(this.roomInfo || {}),
@@ -418,25 +441,71 @@ class Game {
     });
   }
 
-  // Input handling
-  handleKeyDown(e) {
-    if (['W', 'A', 'S', 'D'].includes(e.key.toUpperCase()) && !e.repeat) {
-      this.keysPressed.add(e.key.toUpperCase());
-      this.sendMessage('Key', {
-        key: e.key.toUpperCase(),
-        isDown: true
-      });
+  // Sound
+  unlockSounds() {
+    this.gameStateManager.sounds.unlock();
+  }
+
+  isMuted() {
+    return this.gameStateManager.sounds.muted;
+  }
+
+  toggleMuted() {
+    this.gameStateManager.sounds.setMuted(!this.isMuted());
+    if (this.options.onMutedChange) {
+      this.options.onMutedChange(this.isMuted());
     }
   }
 
-  handleKeyUp(e) {
-    if (['W', 'A', 'S', 'D'].includes(e.key.toUpperCase())) {
-      this.keysPressed.delete(e.key.toUpperCase());
-      this.sendMessage('Key', {
-        key: e.key.toUpperCase(),
-        isDown: false
-      });
+  // Input handling
+  // Whether a key press means to mute. Not a shortcut such as Cmd+M, nor typing
+  // in the lobby, where these listeners stay after the browser's Back button.
+  isMuteKey(e) {
+    return e.key.toUpperCase() === 'M' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey
+      && !e.target?.closest?.('input, select, textarea');
+  }
+
+  handleKeyDown(e) {
+    if (this.isMuteKey(e)) this.toggleMuted();
+
+    const key = gameKey(e);
+    // The browser's Back button leaves the game without a cleanup, and the keys
+    // then belong to the lobby's text fields
+    if (!key || !this.canvas?.isConnected) return;
+
+    // Space would scroll the page, also while it repeats
+    if (key === 'SPACE') e.preventDefault();
+    if (e.repeat) return;
+
+    if (key === 'SPACE') {
+      // With no key held the dash follows the aim, so the server needs the newest
+      const now = performance.now();
+      this.updateAim(now);
+      this.sendDirection(now, { immediately: true });
     }
+    this.keysPressed.add(key);
+    this.sendMessage('Key', { key, isDown: true });
+  }
+
+  handleKeyUp(e) {
+    const key = gameKey(e);
+    // A key released when the window lost focus has had its key-up
+    if (!this.keysPressed.has(key)) return;
+
+    // Space would press a focused button
+    if (key === 'SPACE') e.preventDefault();
+    this.releaseKey(key);
+  }
+
+  releaseKey(key) {
+    this.keysPressed.delete(key);
+    this.sendMessage('Key', { key, isDown: false });
+  }
+
+  // Without focus the window gets no key-ups, and the server would go on
+  // steering by the keys it believes are held
+  releaseKeys() {
+    [...this.keysPressed].forEach(key => this.releaseKey(key));
   }
 
   // Converts a mouse position in the window ({clientX, clientY}, such as a mouse
@@ -478,17 +547,30 @@ class Game {
     }
   }
 
-  // Sends the player's aim when the server's differs, at a limited rate
-  sendDirection(timestamp) {
+  // Points the current player at the mouse
+  updateAim(timestamp) {
+    if (this.mousePosition) {
+      const { x, y } = this.toGameCoordinates(this.mousePosition);
+      this.gameStateManager.handleMouseMove(x, y);
+    }
+    this.gameStateManager.updateAim(timestamp);
+  }
+
+  // Sends the player's aim when the server's differs, at a limited rate unless
+  // it has to go out immediately
+  sendDirection(timestamp, { immediately = false } = {}) {
     const aimState = this.gameStateManager.getAimState();
     const shouldSend = shouldSendAim(aimState, {
       socketOpen: this.socket?.readyState === WebSocket.OPEN,
       nowMs: timestamp,
-      lastSentMs: this.lastAimSentMs,
+      lastSentMs: immediately ? null : this.lastAimSentMs,
+      // The server's last state may be older than the last aim sent
+      lastSentAim: immediately ? this.lastSentAim : null,
     });
     if (!shouldSend) return;
 
     this.lastAimSentMs = timestamp;
+    this.lastSentAim = aimState.aim;
     this.sendMessage('ClientState', { dir: aimState.aim });
   }
 
@@ -505,16 +587,19 @@ class Game {
     this.ctx.setTransform(width / this.canvasSizeX, 0, 0, height / this.canvasSizeY, 0, 0);
   }
 
+  // Hides the system cursor over the canvas while the reticle stands in for it
+  updateCursor() {
+    const cursor = this.gameStateManager.isReticleShown() ? 'none' : '';
+    if (this.canvas.style.cursor !== cursor) this.canvas.style.cursor = cursor;
+  }
+
   animate(timestamp) {
     if (!this.isRunning) return;
 
-    if (this.mousePosition) {
-      const { x, y } = this.toGameCoordinates(this.mousePosition);
-      this.gameStateManager.handleMouseMove(x, y);
-    }
-    this.gameStateManager.updateAim(timestamp);
+    this.updateAim(timestamp);
     this.sendDirection(timestamp);
     this.updateCanvasScale();
+    this.updateCursor();
     this.gameStateManager.render(this.ctx, timestamp);
     this.animationFrame = requestAnimationFrame(this.animate);
   }

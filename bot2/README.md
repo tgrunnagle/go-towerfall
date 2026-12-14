@@ -42,17 +42,17 @@ Each environment step advances every room by `ticks_per_step` 20 ms ticks
 (`ticks_per_step` in `config/training.yaml`).
 
 Episodes are **one-life**: each ends at the first death on either side, with an
-outcome: a **win** when the agent's arrow kills the opponent, a **loss** when the
-agent dies (both dying on one step is a loss), and a **draw** at the episode limit
-(`game_config.max_game_duration_sec`, 60 s of sim time). Training logs each
-episode and a rolling win rate over the last 100 episodes; each evaluation plays
+outcome: a **win** when the agent kills the opponent, with an arrow or a stomp, a
+**loss** when the agent dies (both dying on one step is a loss), and a **draw** at
+the episode limit (`game_config.max_game_duration_sec`, 60 s of sim time). Training
+logs each episode and a rolling win rate over the last 100 episodes; each evaluation plays
 `eval_episodes` (default 100) episodes and reports the win rate with a 95% Wilson
 interval, which the registered model's metadata keeps.
 
 The opponent is a **stage**, set with `opponent` in the config or `--opponent`:
 
 - `stationary` (default): stands where it spawns. Learn this stage first.
-- `rule_based`: the rule-based bot, which walks toward the agent and shoots.
+- `rule_based`: the rule-based bot, which walks toward the agent, shoots and dodges arrows.
 - `rule_based_varied`: the rule-based bot with its minimum charge, aim error and
   standoff drawn anew for each episode, so the agent cannot learn one bot's habits.
   Training on it is evaluated against `rule_based`, so win rates stay comparable.
@@ -141,8 +141,8 @@ uv run python -m bot.cli train stop --run-id <run-id>
 task bot2:test:unit
 
 # Run only the slow unit tests: the Stable-Baselines3 learning tests.
-# CI does not run these; run them in any change that touches the learner
-# or its configuration and paste the result in the PR.
+# CI runs these nightly, not on PRs; run them in any change that touches the
+# learner or its configuration and paste the result in the PR.
 task bot2:test:unit:slow
 
 # Run integration tests (requires a running server with TRAINING_STEP_API_ENABLED=true)

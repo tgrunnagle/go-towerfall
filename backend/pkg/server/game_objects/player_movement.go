@@ -39,7 +39,20 @@ type playerMotion struct {
 	// startX and startY are the position the motion began at
 	startX, startY float64
 	onGround       bool
-	solids         []*geo.Polygon
+	// jumpCount is the air moves used, jumps and dashes. Touching ground or a stomp resets
+	// it to 0 and a wall jump sets it to 1
+	jumpCount int
+	// dashing says that the player dashes until dashEnd
+	dashing bool
+	dashEnd time.Time
+	// kicking says that the player flies off a wall until kickEnd and cannot steer
+	kicking bool
+	kickEnd time.Time
+	// lastWall is the side of the wall the player last kicked off since it landed
+	lastWall wallSide
+	// walkDx is the horizontal velocity the held keys ask for
+	walkDx float64
+	solids []*geo.Polygon
 	// hits holds the contact points that stopped the player on an axis
 	hits []*geo.Point
 }
@@ -166,31 +179,115 @@ func overlapsAny(x, y float64, solids []*geo.Polygon) bool {
 	return false
 }
 
-// moveTo moves the player to now, stopping at the solid objects among roomObjects.
-// It reads the player's state but does not change it.
-func (p *PlayerGameObject) moveTo(now time.Time, roomObjects []GameObject) (*playerMotion, error) {
-	targetX, targetY, dx, dy, err := GetExtrapolatedPosition(p, now)
-	if err != nil {
-		return nil, err
-	}
-	// GetExtrapolatedPosition has checked that x and y exist
-	startX, _ := p.GetStateValue(constants.StateX)
-	startY, _ := p.GetStateValue(constants.StateY)
-	solids := solidPolygons(roomObjects)
-	m := &playerMotion{
-		x: startX.(float64), y: startY.(float64), dx: dx, dy: dy,
-		startX: startX.(float64), startY: startY.(float64),
-		solids: solids,
-	}
+// committed reports whether the player has used its last air move, so that it cannot
+// steer until it lands, on the ground or on another player, or kicks off a wall.
+func (m *playerMotion) committed() bool {
+	return m.jumpCount >= constants.PlayerMaxJumps
+}
 
-	moveX, moveY := targetX-m.x, targetY-m.y
-	steps := max(1, int(math.Ceil(math.Hypot(moveX, moveY)/maxMoveStepPx)))
+// stopped reports whether the player has no velocity on either axis.
+func (m *playerMotion) stopped() bool {
+	return m.dx == 0 && m.dy == 0
+}
+
+// steerable reports whether the player's keys set its velocity now. Those of a dashing
+// or committed player, or of one kicking off a wall, count only once that ends.
+func (m *playerMotion) steerable() bool {
+	return !m.dashing && !m.kicking && !m.committed()
+}
+
+// resting reports whether the ground holds the player up.
+func (m *playerMotion) resting() bool {
+	return m.onGround && m.dy == 0
+}
+
+// moveTo moves the player to now, stopping at the solid objects among roomObjects. A
+// dash or a wall jump's lock that ends on the way splits the move at its end time. It
+// reads the player's state but does not change it.
+func (p *PlayerGameObject) moveTo(now time.Time, roomObjects []GameObject) *playerMotion {
+	number := func(key string) float64 {
+		value, _ := p.GetStateValue(key)
+		return value.(float64)
+	}
+	jumpCount, _ := p.GetStateValue(constants.StateJumpCount)
+	lastUpdate, _ := p.GetStateValue(constants.StateLastLocUpdateTime)
+	m := &playerMotion{
+		x: number(constants.StateX), y: number(constants.StateY),
+		dx: number(constants.StateDx), dy: number(constants.StateDy),
+		jumpCount: jumpCount.(int),
+		dashing:   p.dashing,
+		dashEnd:   p.dashEnd,
+		kicking:   p.kicking,
+		kickEnd:   p.kickEnd,
+		lastWall:  p.lastWall,
+		walkDx:    p.walkVelocity(),
+		solids:    solidPolygons(roomObjects),
+	}
+	m.startX, m.startY = m.x, m.y
+
+	from := lastUpdate.(time.Time)
+	if m.dashing {
+		from = m.dashTo(from, now)
+		if m.dashing || !from.Before(now) {
+			return m
+		}
+	}
+	if m.kicking && !now.Before(m.kickEnd) {
+		m.fall(m.kickEnd.Sub(from).Seconds())
+		from = m.kickEnd
+		m.endKick()
+	}
+	m.fall(now.Sub(from).Seconds())
+	return m
+}
+
+// dashTo moves a dashing player from one time towards now, until the dash ends. It
+// returns the time reached, which is now if the dash goes on. A dash that surfaces have
+// stopped on every axis it moves along ends at once.
+func (m *playerMotion) dashTo(from, now time.Time) time.Time {
+	to := now
+	if m.dashEnd.Before(now) {
+		to = m.dashEnd
+	}
+	duration := to.Sub(from)
+	used := m.travel(m.dx*duration.Seconds(), m.dy*duration.Seconds())
+	if m.onGround {
+		m.jumpCount = 0
+	}
+	if m.stopped() {
+		to = from.Add(time.Duration(used * float64(duration)))
+		m.endDash()
+	} else if !now.Before(m.dashEnd) {
+		m.endDash()
+	}
+	return to
+}
+
+// fall moves a player that is not dashing for elapsedSec: by the velocity it had, which
+// gravity then changes.
+func (m *playerMotion) fall(elapsedSec float64) {
+	const gravity = constants.PlayerGravityMetersPerSec2 * constants.PxPerMeter
+	const maxSpeed = constants.MaxVelocityMetersPerSec * constants.PxPerMeter
+	moveX, moveY := m.dx*elapsedSec, m.dy*elapsedSec
+	m.dx = capVelocity(m.dx, maxSpeed)
+	m.dy = capVelocity(m.dy+gravity*elapsedSec, maxSpeed)
+	m.travel(moveX, moveY)
+}
+
+// travel moves the player by (moveX, moveY) in short steps, stopping at the solids. It
+// returns the part of the move, from 0 to 1, after which the player was stopped on both
+// axes, or 1 if it was not.
+func (m *playerMotion) travel(moveX, moveY float64) float64 {
+	steps := 1
+	if len(m.solids) > 0 {
+		steps = max(1, int(math.Ceil(math.Hypot(moveX, moveY)/maxMoveStepPx)))
+	}
 	stepX, stepY := moveX/float64(steps), moveY/float64(steps)
-	for range steps {
+	for step := range steps {
 		prevX, prevY := m.x, m.y
 		m.x += stepX
 		m.y += stepY
-		if !m.pushOut(solids) && !overlapsAny(prevX, prevY, solids) {
+		if !m.pushOut(m.solids) && !overlapsAny(prevX, prevY, m.solids) {
 			// Nowhere to go: stay at the last free position
 			m.x, m.y = prevX, prevY
 			break
@@ -203,17 +300,18 @@ func (p *PlayerGameObject) moveTo(now time.Time, roomObjects []GameObject) (*pla
 			stepY = 0
 		}
 		if stepX == 0 && stepY == 0 {
-			break
+			return float64(step+1) / float64(steps)
 		}
 	}
-	return m, nil
+	return 1
 }
 
 // wrap applies the room wrap to the player. A wrap that would land inside a solid
 // is blocked: the player goes back to its starting coordinate on the wrapped axis and
 // stops on it, as if the wrap line were a wall there. Every stored position must have
 // been wrapped, or that starting coordinate could itself be past the wrap line and
-// the player would hang there.
+// the player would hang there. A wrap that is not blocked also drops the player's last
+// stomp check.
 func (p *PlayerGameObject) wrap(m *playerMotion) {
 	wrappedX, wrappedY := p.wrapPosition(m.x, m.y)
 	if wrappedX == m.x && wrappedY == m.y {
@@ -224,6 +322,9 @@ func (p *PlayerGameObject) wrap(m *playerMotion) {
 	landed.x, landed.y = wrappedX, wrappedY
 	if landed.pushOut(m.solids) && math.Hypot(landed.x-wrappedX, landed.y-wrappedY) <= maxWrapPushPx {
 		*m = landed
+		// The next stomp check takes the player's way as a straight line, which this was
+		// not, so it must skip the player
+		p.stompCheck = nil
 		return
 	}
 
@@ -238,13 +339,43 @@ func (p *PlayerGameObject) wrap(m *playerMotion) {
 	m.pushOut(m.solids)
 }
 
+// settle finishes a move: it wraps the player and, if it touched the ground, gives it
+// its air moves back, which ends a commitment and a wall jump's lock and forgets the last
+// wall. A dash that a blocked wrap stopped ends here.
+func (p *PlayerGameObject) settle(m *playerMotion) {
+	p.wrap(m)
+	if m.onGround {
+		m.land()
+	}
+	if m.dashing && m.stopped() {
+		m.endDash()
+	}
+}
+
+// land gives the player its air moves back, which ends a commitment or a wall jump's lock:
+// dx then follows the held keys. During a dash the end rule does that instead. It also
+// forgets the last wall.
+func (m *playerMotion) land() {
+	if (m.committed() || m.kicking) && !m.dashing {
+		m.dx = m.walkDx
+	}
+	m.kicking = false
+	m.lastWall = noWall
+	m.jumpCount = 0
+}
+
 // storeMotion makes m, with any change of velocity since moveTo, the player's
 // location at now.
 func (p *PlayerGameObject) storeMotion(m *playerMotion, now time.Time) {
-	p.SetState(constants.StateX, m.x)
-	p.SetState(constants.StateY, m.y)
-	p.SetState(constants.StateDx, m.dx)
-	p.SetState(constants.StateDy, m.dy)
-	p.SetState(constants.StateLastLocUpdateTime, now)
-	p.onGround.Store(m.onGround && m.dy == 0)
+	p.setStates(map[string]interface{}{
+		constants.StateX:                 m.x,
+		constants.StateY:                 m.y,
+		constants.StateDx:                m.dx,
+		constants.StateDy:                m.dy,
+		constants.StateJumpCount:         m.jumpCount,
+		constants.StateLastLocUpdateTime: now,
+	})
+	p.dashing, p.dashEnd = m.dashing, m.dashEnd
+	p.kicking, p.kickEnd, p.lastWall = m.kicking, m.kickEnd, m.lastWall
+	p.onGround = m.resting()
 }

@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { shouldSendAim } from '../public/Aim.js';
 import { GameStateManager } from '../public/GameStateManager.js';
 import { GameObjectWithPosition } from '../public/game_objects/GameObject.js';
+import { loadGame, managerWithPlayer, PLAYER_ID, playerUpdate } from './fake-game.mjs';
 
 const assertClose = (actual, expected, tolerance = 1e-9) => {
     assert.ok(
@@ -52,21 +53,6 @@ test('a huge direction is wrapped in constant time', () => {
         assert.ok(Math.abs(dir) <= Math.PI / 10, `one step moved the angle by ${dir}`);
     }
 });
-
-const PLAYER_ID = 'player-1';
-
-const playerUpdate = (state) => ({
-    objectStates: {
-        [PLAYER_ID]: { id: PLAYER_ID, objectType: 'player', x: 100, y: 100, dx: 0, dy: 0, dead: false, dir: 3 * Math.PI / 2, ...state },
-    },
-});
-
-const managerWithPlayer = () => {
-    const manager = new GameStateManager();
-    manager.setCurrentPlayerObjectId(PLAYER_ID);
-    manager.handleGameStateUpdate(playerUpdate());
-    return manager;
-};
 
 const shownAim = (manager) => manager.gameObjects[PLAYER_ID].interpDirection();
 
@@ -118,6 +104,28 @@ test('reset clears the pointer', () => {
     assertClose(shownAim(manager), 0);
 });
 
+// The centres of the circles drawReticle draws, as the plain shape
+const reticleCentres = (manager) => {
+    const centres = [];
+    const noop = () => {};
+    manager.drawReticle({
+        save: noop, restore: noop, beginPath: noop, moveTo: noop, lineTo: noop, stroke: noop,
+        arc: (x, y) => centres.push([x, y]),
+    });
+    return centres;
+};
+
+test('the reticle is drawn at the pointer, only for a player', () => {
+    const manager = managerWithPlayer();
+    assert.deepEqual(reticleCentres(manager), [], 'pointer has not moved');
+
+    manager.handleMouseMove(200, 150);
+    assert.deepEqual(reticleCentres(manager), [[200, 150]]);
+
+    manager.setCurrentPlayerObjectId('spectator-1');
+    assert.deepEqual(reticleCentres(manager), [], 'spectator');
+});
+
 test('aim sends are limited to one per 50 ms and end on the last aim', () => {
     const frameMs = 1000 / 60;
     const sent = [];
@@ -157,32 +165,6 @@ test('no send when the server aim matches', () => {
     assert.equal(sends(1, 1.011), true);
     assert.equal(sends(3.1, -3.1), true);
 });
-
-// Imports the game client with fakes for the browser globals it uses, and
-// returns it with a socket that records what it is sent. The module exports one
-// shared game, so the state a test leaves in it is reset here.
-const loadGame = async () => {
-    globalThis.window = { removeEventListener: () => {} };
-    globalThis.document = { removeEventListener: () => {} };
-    globalThis.requestAnimationFrame = () => 0;
-    globalThis.WebSocket = class {
-        static OPEN = 1;
-        static CLOSED = 3;
-        readyState = 1;
-        sent = [];
-        send(message) { this.sent.push(JSON.parse(message)); }
-    };
-    const { default: game } = await import('../public/GameModule.js');
-    game.gameStateManager = managerWithPlayer();
-    game.gameStateManager.render = () => {};
-    game.updateCanvasScale = () => {};
-    game.isRunning = true;
-    game.lastAimSentMs = null;
-    game.mousePosition = null;
-    game.socket.sent = [];
-    game.socket.readyState = WebSocket.OPEN;
-    return game;
-};
 
 test('no send without a live player, a pointer and an open socket', async (t) => {
     const game = await loadGame();
@@ -243,7 +225,7 @@ test('aim stays on a still mouse when the canvas is resized, and cleanup forgets
         return shownAim(game.gameStateManager);
     };
     const canvasAt = (left, top, clientWidth, clientHeight) => ({
-        clientLeft: 0, clientTop: 0, clientWidth, clientHeight,
+        style: {}, clientLeft: 0, clientTop: 0, clientWidth, clientHeight,
         getBoundingClientRect: () => ({ left, top }),
     });
     game.canvasSizeX = 800;
@@ -267,5 +249,28 @@ test('aim stays on a still mouse when the canvas is resized, and cleanup forgets
     manager.render = () => {};
     game.gameStateManager = manager;
     game.isRunning = true;
+    game.canvas = canvasAt(0, 0, 800, 600);
     assertClose(frame(), 3 * Math.PI / 2);
+});
+
+test('the system cursor is hidden over the canvas only while the reticle shows', async () => {
+    const game = await loadGame();
+    const { canvas, gameStateManager: manager } = game;
+    let nowMs = 0;
+    const cursorAfterFrame = () => {
+        game.animate(nowMs += 1000);
+        return canvas.style.cursor ?? '';
+    };
+    assert.equal(cursorAfterFrame(), '', 'pointer has not moved');
+
+    manager.handleMouseMove(200, 100);
+    assert.equal(cursorAfterFrame(), 'none');
+
+    manager.setCurrentPlayerObjectId('spectator-1');
+    assert.equal(cursorAfterFrame(), '', 'spectator');
+
+    manager.setCurrentPlayerObjectId(PLAYER_ID);
+    assert.equal(cursorAfterFrame(), 'none');
+    game.cleanupGame();
+    assert.equal(canvas.style.cursor, '', 'left the game');
 });

@@ -1,0 +1,203 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+
+import { GameStateManager } from '../public/GameStateManager.js';
+
+const player = (id, state) => ({ id, objectType: 'player', x: 100, y: 100, dx: 0, dy: 0, dead: false, dir: 0, ...state });
+const arrow = (id, state) => ({ id, objectType: 'arrow', x: 50, y: 50, dx: 0, dy: 0, dir: 0, ...state });
+const bullet = (id, state) => ({ id, objectType: 'bullet', x: 50, y: 50, dx: 1, dy: 0, ...state });
+
+const managerWith = (...states) => {
+    const manager = new GameStateManager();
+    manager.handleGameStateUpdate({
+        fullUpdate: true,
+        objectStates: Object.fromEntries(states.map(state => [state.id, state])),
+    });
+    return manager;
+};
+
+const heldIds = (manager) => Object.keys(manager.gameObjects).sort();
+
+test('a full update removes the objects missing from it', () => {
+    const manager = managerWith(player('p1'), player('p2'), arrow('a1'));
+    const kept = manager.gameObjects.p1;
+
+    manager.handleGameStateUpdate({
+        fullUpdate: true,
+        objectStates: { p1: player('p1', { x: 150 }), a2: arrow('a2') },
+    });
+
+    assert.deepEqual(heldIds(manager), ['a2', 'p1']);
+    assert.equal(manager.gameObjects.p1, kept, 'an object in both is updated, not replaced');
+    assert.equal(kept.serverState.x, 150);
+});
+
+test('a full update with no objects removes them all', () => {
+    const manager = managerWith(player('p1'), arrow('a1'));
+    manager.handleGameStateUpdate({ fullUpdate: true });
+    assert.deepEqual(heldIds(manager), []);
+});
+
+test('a partial update keeps the objects missing from it', () => {
+    const manager = managerWith(player('p1'), player('p2'), arrow('a1'));
+
+    manager.handleGameStateUpdate({
+        fullUpdate: false,
+        objectStates: { p1: player('p1', { x: 150 }), a2: arrow('a2') },
+    });
+    assert.deepEqual(heldIds(manager), ['a1', 'a2', 'p1', 'p2']);
+    assert.equal(manager.gameObjects.p1.serverState.x, 150);
+    assert.equal(manager.gameObjects.p2.serverState.x, 100);
+
+    manager.handleGameStateUpdate({ fullUpdate: false });
+    assert.deepEqual(heldIds(manager), ['a1', 'a2', 'p1', 'p2'], 'no objects in the update');
+});
+
+test('a known object is animated on its events, and removed when destroyed', () => {
+    const manager = managerWith(player('p1'), bullet('b1'), arrow('a1'));
+    const { animations } = manager.animationManager;
+    const animationsAfter = (type, data) => {
+        manager.handleGameStateUpdate({ objectStates: {}, events: [{ type, data }] });
+        return animations.size;
+    };
+
+    assert.equal(animationsAfter('object_created', { objectID: 'b1' }), 1);
+    assert.equal(animationsAfter('player_died', { objectID: 'p1' }), 3, 'a kill adds the blink and the particles');
+    assert.deepEqual(heldIds(manager), ['a1', 'b1', 'p1']);
+    assert.equal(animationsAfter('object_destroyed', { objectID: 'a1', x: 50, y: 50 }), 4);
+    assert.deepEqual(heldIds(manager), ['b1', 'p1']);
+});
+
+for (const type of ['object_created', 'object_destroyed', 'player_died']) {
+    test(`${type} event for an unknown object is ignored, and later events still apply`, () => {
+        const manager = managerWith(player('p1'), arrow('a1'));
+
+        manager.handleGameStateUpdate({
+            objectStates: {},
+            events: [
+                { type, data: { objectID: 'unknown', x: 10, y: 10 } },
+                { type: 'object_destroyed', data: { objectID: 'a1', x: 50, y: 50 } },
+            ],
+            trainingInfo: { episode: 2 },
+        });
+
+        assert.deepEqual(heldIds(manager), ['p1']);
+        assert.equal(manager.animationManager.animations.size, 1, 'only the known object is animated');
+        assert.deepEqual(manager.trainingInfo, { episode: 2 }, 'the rest of the update applies');
+    });
+}
+
+// Updates in the order they arrive. States tell them apart by x
+const apply = (manager, ...updates) => updates.forEach(([seq, objectStates, rest]) =>
+    manager.handleGameStateUpdate({ seq, objectStates, events: [], ...rest }));
+const full = { fullUpdate: true };
+
+test('an older update does not bring back an arrow', () => {
+    const manager = managerWith();
+    apply(manager,
+        [1, { p1: player('p1', { x: 100 }), a1: arrow('a1') }, full],
+        [3, { p1: player('p1', { x: 300 }) }, full],
+        [2, { p1: player('p1', { x: 200 }), a1: arrow('a1', { x: 60 }) }],
+    );
+    assert.deepEqual(heldIds(manager), ['p1']);
+    assert.equal(manager.gameObjects.p1.serverState.x, 300, 'nor move a player back');
+});
+
+test('an older update does not bring back an arrow a partial one removed', () => {
+    const manager = managerWith();
+    const destroyed = { events: [{ type: 'object_destroyed', data: { objectID: 'a1', x: 50, y: 50 } }] };
+    apply(manager,
+        [1, { p1: player('p1'), a1: arrow('a1') }, full],
+        [4, { a1: null }, destroyed],
+        [2, { a1: arrow('a1') }],
+        [3, { p1: player('p1'), a1: arrow('a1') }, full],
+    );
+    assert.deepEqual(heldIds(manager), ['p1']);
+
+    apply(manager, [5, { p1: player('p1') }, full]);
+    assert.equal(manager.objectSeqs.size, 0, 'a full update is the last word on every object');
+    apply(manager, [2, { a1: arrow('a1') }]);
+    assert.deepEqual(heldIds(manager), ['p1']);
+});
+
+test('an older update still applies to other objects', () => {
+    const manager = managerWith();
+    apply(manager,
+        [1, { p1: player('p1', { x: 100 }), p2: player('p2', { x: 100 }) }, full],
+        [3, { p1: player('p1', { x: 300 }) }],
+        [2, { p1: player('p1', { x: 200 }), p2: player('p2', { x: 200 }), a1: arrow('a1') }],
+    );
+    assert.deepEqual(heldIds(manager), ['a1', 'p1', 'p2']);
+    assert.equal(manager.gameObjects.p1.serverState.x, 300);
+    assert.equal(manager.gameObjects.p2.serverState.x, 200);
+});
+
+for (const [name, objectStates] of [['with objects', { p1: player('p1', { x: 200 }) }], ['with none', undefined]]) {
+    test(`an older full update ${name} keeps what newer updates added`, () => {
+        const manager = managerWith();
+        apply(manager,
+            [1, { p1: player('p1'), a1: arrow('a1') }, full],
+            [3, { p1: player('p1', { x: 300 }), a2: arrow('a2') }],
+            [2, objectStates, full],
+        );
+        assert.deepEqual(heldIds(manager), ['a2', 'p1']);
+        assert.equal(manager.gameObjects.p1.serverState.x, 300);
+    });
+}
+
+for (const [name, updates] of [
+    ['one that a newer full update left out', [
+        [5, { p1: player('p1') }, full],
+        [3, { p1: player('p1'), a1: arrow('a1') }, full],
+        [4, { a1: arrow('a1') }],
+    ]],
+    ['one that a newer partial update removed', [
+        [1, { p1: player('p1'), a1: arrow('a1') }, full],
+        [4, { a1: null }, { events: [{ type: 'object_destroyed', data: { objectID: 'a1', x: 50, y: 50 } }] }],
+        [2, { p1: player('p1'), a1: arrow('a1') }, full],
+        [3, { a1: arrow('a1') }],
+    ]],
+]) {
+    test(`a late full update does not let a later one bring back an arrow: ${name}`, () => {
+        const manager = managerWith();
+        apply(manager, ...updates);
+        assert.deepEqual(heldIds(manager), ['p1']);
+    });
+}
+
+test('an older update still plays its events, and does not set the training info back', () => {
+    const manager = managerWith();
+    apply(manager,
+        [1, { p1: player('p1') }, full],
+        [3, { p1: player('p1') }, { trainingInfo: { episode: 2 } }],
+        [2, { p1: player('p1', { dead: true }) }, {
+            events: [{ type: 'player_died', data: { objectID: 'p1', x: 100, y: 100 } }],
+            trainingInfo: { episode: 1 },
+        }],
+    );
+    assert.equal(manager.animationManager.animations.size, 2, 'the blink and the particles');
+    assert.equal(manager.gameObjects.p1.serverState.dead, false);
+    assert.deepEqual(manager.trainingInfo, { episode: 2 });
+});
+
+test('an update without seq applies after any other', () => {
+    const manager = managerWith();
+    apply(manager,
+        [5, { p1: player('p1', { x: 100 }) }, full],
+        [undefined, { p1: player('p1', { x: 200 }), a1: arrow('a1') }, { trainingInfo: { episode: 2 } }],
+    );
+    assert.deepEqual(heldIds(manager), ['a1', 'p1']);
+    assert.equal(manager.gameObjects.p1.serverState.x, 200);
+    assert.deepEqual(manager.trainingInfo, { episode: 2 });
+});
+
+for (const start of ['startUpdateOrder', 'reset']) {
+    test(`${start}() makes the updates of another room apply from its first`, () => {
+        const manager = managerWith();
+        apply(manager, [100, { p1: player('p1'), a1: arrow('a1') }, full]);
+        manager[start]();
+        apply(manager, [1, { p2: player('p2') }, full], [2, { p2: player('p2', { x: 200 }) }]);
+        assert.deepEqual(heldIds(manager), ['p2']);
+        assert.equal(manager.gameObjects.p2.serverState.x, 200);
+    });
+}

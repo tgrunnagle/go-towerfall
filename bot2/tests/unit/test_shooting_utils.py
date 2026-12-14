@@ -5,6 +5,7 @@ AC numbers refer to issue #168.
 
 import math
 
+import numpy as np
 import pytest
 
 from bot.bots.shooting_utils import (
@@ -21,7 +22,7 @@ from tests.unit.bot_states import make_blocks
 
 def passes(target: Target, flight_sec: float = 0.5) -> list[float]:
     """The closest pass at every charge up to full for which there is an answer."""
-    charges = [0.05 * i for i in range(1, 41)]
+    charges = [FULL_CHARGE_SEC * i / 40 for i in range(41)]
     return [
         closest_pass(target, direction, charge, flight_sec)
         for charge in charges
@@ -31,14 +32,14 @@ def passes(target: Target, flight_sec: float = 0.5) -> list[float]:
 
 class TestArrowSpeed:
     def test_speed_follows_power(self) -> None:
-        """E = P * power = m v^2 / 2, at 20 px per metre."""
-        assert calculate_arrow_speed(1.0) == pytest.approx(math.sqrt(2000) * 20)
-        assert calculate_arrow_speed(0.5) == pytest.approx(math.sqrt(1000) * 20)
-        assert calculate_arrow_speed(0.0) == 0.0
+        """#262: evenly from 15 m/s to 40 m/s, at 20 px per metre."""
+        assert calculate_arrow_speed(0.0) == pytest.approx(300.0)
+        assert calculate_arrow_speed(0.5) == pytest.approx(550.0)
+        assert calculate_arrow_speed(1.0) == pytest.approx(800.0)
 
     def test_power_is_clamped(self) -> None:
         assert calculate_arrow_speed(1.5) == calculate_arrow_speed(1.0)
-        assert calculate_arrow_speed(-0.5) == 0.0
+        assert calculate_arrow_speed(-0.5) == calculate_arrow_speed(0.0)
 
 
 class TestWrappedDisplacement:
@@ -76,14 +77,23 @@ class TestSolveAim:
     @pytest.mark.parametrize(
         ("target", "flight_sec"),
         [
-            # 350 px away after 0.5 s, when the capped arrow has flown 306 px,
+            # 450 px away after 0.5 s, when the fastest arrow has flown 400 px,
             # so only the longer limit of a full charge has an answer.
-            pytest.param(Target(200.0, 0.0, velocity_x=300.0), 1.5, id="running away"),
+            pytest.param(Target(300.0, 0.0, velocity_x=300.0), 1.5, id="running away"),
             pytest.param(
                 Target(200.0, 0.0, velocity_x=-300.0), 0.5, id="running closer"
             ),
             pytest.param(
                 Target(200.0, 0.0, velocity_y=100.0, airborne=True), 0.5, id="free fall"
+            ),
+            pytest.param(
+                Target(200.0, 0.0, velocity_y=-530.0, airborne=True), 1.5, id="jumping"
+            ),
+            # It falls at the players' cap, which is lower than the arrow's.
+            pytest.param(
+                Target(500.0, -400.0, velocity_y=600.0, airborne=True),
+                1.5,
+                id="falling at the cap",
             ),
         ],
     )
@@ -104,11 +114,44 @@ class TestSolveAim:
             ),
         ],
     )
-    def test_models_the_velocity_cap(self, target: Target) -> None:
-        """Steep shots run into the cap on the vertical axis."""
+    def test_hits_targets_above_and_below(self, target: Target) -> None:
         found = passes(target)
         assert found
         assert max(found) <= PLAYER_RADIUS
+
+    def test_models_the_arrows_velocity_cap(self) -> None:
+        """A shot this steep falls at the arrow's cap: without it, it would miss."""
+        target = Target(
+            360.0, 360.0, velocity_x=-300.0, velocity_y=300.0, airborne=True
+        )
+        found = passes(target, 1.5)
+        assert found
+        assert max(found) <= PLAYER_RADIUS
+
+    def test_hits_targets_all_over_the_room(self) -> None:
+        """AC2.1 of #262: targets at random, standing, running or airborne."""
+        rng = np.random.default_rng(0)
+        answers = 0
+        for _ in range(3000):
+            target = Target(
+                dx=rng.uniform(-440.0, 440.0),
+                dy=rng.uniform(-340.0, 340.0),
+                velocity_x=float(rng.choice([-300.0, 0.0, 300.0])),
+                velocity_y=rng.uniform(-530.0, 600.0),
+                airborne=bool(rng.integers(2)),
+            )
+            charge_sec = rng.uniform(0.0, FULL_CHARGE_SEC)
+            direction = solve_aim(target, charge_sec, 1.5)
+            if direction is None:
+                continue
+            answers += 1
+            # An aim at an overlapping target hits before the arrow moves.
+            nearest = min(
+                math.hypot(target.dx, target.dy),
+                closest_pass(target, direction, charge_sec, 1.5),
+            )
+            assert nearest <= PLAYER_RADIUS, (target, charge_sec)
+        assert answers > 2000
 
     def test_long_flight(self) -> None:
         """A full charge reaches much further within 1.5 s."""
@@ -120,7 +163,8 @@ class TestSolveAim:
 
     def test_no_answer_out_of_reach(self) -> None:
         assert solve_aim(Target(dx=2000.0, dy=0.0), FULL_CHARGE_SEC, 1.5) is None
-        assert solve_aim(Target(dx=100.0, dy=0.0), 0.0, 0.5) is None
+        # A tap flies, but not this far in time.
+        assert solve_aim(Target(dx=200.0, dy=0.0), 0.0, 0.5) is None
 
     def test_overlapping_target_is_not_shot_downward(self) -> None:
         """A downward shot would hit the floor under both players first."""
@@ -163,6 +207,13 @@ class TestArcIsClear:
         # Without gravity it would pass over the first and hit the second.
         assert not self._clear(target, (280.0, 280.0), charge_sec=0.25)
         assert self._clear(target, (280.0, 235.0), charge_sec=0.25)
+
+    def test_uses_the_arrows_velocity_cap(self) -> None:
+        """Capped like a player, the arrow would touch other blocks on its way."""
+        assert self._clear(Target(dx=200.0, dy=0.0), (340.0, 300.0))
+        steep = Target(dx=30.0, dy=240.0)
+        assert self._clear(steep, (220.0, 395.0))
+        assert not self._clear(steep, (180.0, 430.0))
 
     def test_moving_target_meets_the_arrow_before_the_block(self) -> None:
         """The target starts behind the block and has run past it by then."""

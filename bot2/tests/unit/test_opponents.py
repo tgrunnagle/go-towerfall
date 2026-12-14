@@ -84,7 +84,7 @@ class TestRuleBasedOpponent:
         stopped = GameState(
             players={
                 "me": PlayerState.model_validate(
-                    player_state("me", x=600.0, jump_count=2)
+                    player_state("me", x=600.0, dy=-100.0)
                 ),
                 "you": PlayerState.model_validate(player_state("you", x=200.0)),
             }
@@ -95,7 +95,7 @@ class TestRuleBasedOpponent:
 
     def test_release_follows_sim_time(self) -> None:
         """The charged shot is released after its duration of sim time."""
-        charge_sec = 1.0
+        charge_sec = 0.7
         server = FakeTrainingServer()
         server.agent_state = {"x": 400.0}
         env = make_env(

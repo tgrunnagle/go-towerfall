@@ -2,10 +2,14 @@ import { PlayerGameObject } from './game_objects/PlayerGameObject.js';
 import { BulletGameObject } from './game_objects/BulletGameObject.js';
 import { BlockGameObject } from './game_objects/BlockGameObject.js';
 import { ArrowGameObject } from './game_objects/ArrowGameObject.js';
-import { AnimationsManager } from './AnimationsManager.js';
+import { AnimationsManager, createCatchFlash } from './AnimationsManager.js';
 import { BlockLayer } from './BlockLayer.js';
+import { isDevMode } from './DevMode.js';
 import { Constants } from './Constants.js';
-import { sprites } from './Sprites.js';
+import { createBurstAnimation, Impact, isReducedMotion } from './KillEffects.js';
+import { KillFeed } from './KillFeed.js';
+import { SoundPlayer } from './Sounds.js';
+import { ART_SCALE, FRAMES, sprites } from './Sprites.js';
 
 export class GameStateManager {
     constructor() {
@@ -27,9 +31,18 @@ export class GameStateManager {
         this.drawTrainingInfo = this.drawTrainingInfo.bind(this);
         this.animationManager = new AnimationsManager();
         this.blockLayer = new BlockLayer();
+        this.sounds = new SoundPlayer();
+        this.killFeed = new KillFeed();
+        this.impact = new Impact();
+        // The picture of the world shown during a hit-pause, and the start of
+        // the hit-pause it was drawn for
+        this.heldCanvas = null;
+        this.heldPauseStartMs = null;
 
         this.canvasSizeX = 0;
         this.canvasSizeY = 0;
+
+        this.startUpdateOrder();
     }
 
     setCanvasSize(canvasSizeX, canvasSizeY) {
@@ -43,7 +56,46 @@ export class GameStateManager {
         this.pointer = null;
         this.trainingInfo = null;
         this.animationManager.reset();
+        this.impact.reset();
+        this.heldPauseStartMs = null;
+        this.killFeed.reset();
         sprites.reset();
+        this.startUpdateOrder();
+    }
+
+    // Forgets which updates were applied, so that the next one applies whatever its seq.
+    // Updates can arrive in another order than the server read their states in. Their
+    // seq tells which is newer: it grows with each update of a room.
+    startUpdateOrder() {
+        // seq of the newest full update applied. It says something about every object
+        this.fullUpdateSeq = 0;
+        // objectId -> seq of the newest update applied that named the object, where that
+        // is newer than the full one. Removed objects stay in it until the next full one
+        this.objectSeqs = new Map();
+        // seq of the update that trainingInfo came from
+        this.trainingInfoSeq = 0;
+    }
+
+    // Whether a newer update than seq has been applied to the object. Never for an
+    // update without a seq
+    isOutdated(objectId, seq) {
+        return seq < Math.max(this.fullUpdateSeq, this.objectSeqs.get(objectId) ?? 0);
+    }
+
+    // Remembers the seq of an applied update as the newest one for each object it named.
+    // A full update covers every object, so it replaces their older records
+    recordUpdateOrder({ seq, fullUpdate, objectStates }) {
+        if (seq == null) return;
+
+        for (const objectId of Object.keys(objectStates ?? {})) {
+            if (!this.isOutdated(objectId, seq)) this.objectSeqs.set(objectId, seq);
+        }
+        if (fullUpdate && seq > this.fullUpdateSeq) {
+            this.fullUpdateSeq = seq;
+            for (const [objectId, objectSeq] of this.objectSeqs) {
+                if (objectSeq <= seq) this.objectSeqs.delete(objectId);
+            }
+        }
     }
 
     setCurrentPlayerObjectId(id) {
@@ -53,12 +105,13 @@ export class GameStateManager {
         }
     }
 
+    // Applies an update, except to the objects a newer one has been applied to
     handleGameStateUpdate(payload) {
         if (payload.objectStates) {
             // Remove items not in the payload if this is a full update
             if (payload.fullUpdate) {
                 Object.keys(this.gameObjects).forEach(function (objectId) {
-                    if (!(objectId in payload.objectStates)) {
+                    if (!(objectId in payload.objectStates) && !this.isOutdated(objectId, payload.seq)) {
                         delete this.gameObjects[objectId];
                     }
                 }, this);
@@ -66,6 +119,8 @@ export class GameStateManager {
 
             // Process the payload
             Object.keys(payload.objectStates).forEach(function (objectId) {
+                if (this.isOutdated(objectId, payload.seq)) return;
+
                 // Create new objects
                 if (!(objectId in this.gameObjects)) {
                     // null values indicate an object was destroyed, so we can skip it here
@@ -108,8 +163,13 @@ export class GameStateManager {
                 // Update existing objects
                 else {
                     // update only the server state
-                    this.gameObjects[objectId].setServerState({
+                    const gameObject = this.gameObjects[objectId];
+                    const prevState = gameObject.serverState;
+                    gameObject.setServerState({
                         ...payload.objectStates[objectId],
+                    });
+                    gameObject.changeSounds(prevState, gameObject.serverState).forEach(sound => {
+                        this.sounds.play(sound, this.isCurrentPlayer(gameObject.soundPlayerId()));
                     });
                 }
 
@@ -121,30 +181,35 @@ export class GameStateManager {
         } else {
             // For full updates with no game objects, reset all objects
             if (payload.fullUpdate) {
-                delete this.gameObjects;
-                this.gameObjects = {};
+                Object.keys(this.gameObjects).forEach(objectId => {
+                    if (!this.isOutdated(objectId, payload.seq)) delete this.gameObjects[objectId];
+                });
             }
             this.animationManager.reset();
         }
+        this.recordUpdateOrder(payload);
 
         if (payload.events) {
-            payload.events.forEach(event => {
+            payload.events.forEach(event => { // An event that names an object the client does not hold is ignored; later events still apply
                 switch (event.type) {
                     case "object_created":
                         const createdId = event.data["objectID"];
-                        this.animationManager.registerAnimation(this.gameObjects[createdId].onCreateAnimation?.(event.data));
+                        this.animationManager.registerAnimation(this.gameObjects[createdId]?.onCreateAnimation?.(event.data));
                         break;
                     case "object_destroyed":
                         const destroyedId = event.data["objectID"];
-                        this.animationManager.registerAnimation(this.gameObjects[destroyedId].onDestroyAnimation?.(event.data));
-                        delete this.gameObjects[destroyedId];
+                        this.animationManager.registerAnimation(this.gameObjects[destroyedId]?.onDestroyAnimation?.(event.data));
+                        if (!this.isOutdated(destroyedId, payload.seq)) delete this.gameObjects[destroyedId];
                         break;
                     case "player_died":
-                        const deadPlayerId = event.data["objectID"];
-                        this.animationManager.registerAnimation(this.gameObjects[deadPlayerId].onDiedAnimation?.(event.data));
+                        this.handlePlayerDied(event.data);
+                        break;
+                    case "arrow_caught":
+                        this.animationManager.registerAnimation(createCatchFlash(event.data.x, event.data.y));
                         break;
                     case "collision":
-                        this.animationManager.registerAnimation(this.animationManager.createCollisionAnimation(event.data));
+                        // Where a block stopped a player, a debugging aid
+                        if (isDevMode()) this.animationManager.registerAnimation(this.animationManager.createCollisionAnimation(event.data));
                         break;
                     default:
                         console.error('Unknown event type: ' + event.type);
@@ -154,9 +219,38 @@ export class GameStateManager {
         }
 
         // Store training info for overlay display
-        if (payload.trainingInfo) {
+        if (payload.trainingInfo && !(payload.seq < this.trainingInfoSeq)) {
             this.trainingInfo = payload.trainingInfo;
+            this.trainingInfoSeq = payload.seq ?? this.trainingInfoSeq;
         }
+    }
+
+    handlePlayerDied(data) {
+        const { objectID: victimId, killerID: killerId, x, y } = data;
+        const victim = this.gameObjects[victimId];
+        if (victim instanceof PlayerGameObject) {
+            this.animationManager.registerAnimation(victim.onDiedAnimation(data));
+            this.animationManager.registerAnimation(createBurstAnimation(x, y, victim.getPlayerColor()));
+        }
+
+        this.killFeed.add(this.describePlayer(killerId), this.describePlayer(victimId));
+        this.sounds.play('kill', this.isCurrentPlayer(killerId));
+
+        if (!isReducedMotion()) {
+            this.impact.start(performance.now(), this.isCurrentPlayer(killerId) || this.isCurrentPlayer(victimId));
+        }
+    }
+
+    // A player's name and colour for the kill feed, or null for one not held
+    describePlayer(objectId) {
+        const player = this.gameObjects[objectId];
+        return player instanceof PlayerGameObject
+            ? { name: player.serverState.name, color: player.getPlayerColor() }
+            : null;
+    }
+
+    isCurrentPlayer(objectId) {
+        return objectId != null && objectId === this.currentPlayerObjectId;
     }
 
     handleSpectatorsUpdate(payload) {
@@ -166,7 +260,60 @@ export class GameStateManager {
     }
 
     render(canvasCtx, timestamp) {
-        // The backdrop covers the whole canvas, so there is no need to clear it
+        this.playFullChargeSounds(timestamp);
+        this.renderWorld(canvasCtx, timestamp);
+        this.drawSpectators(canvasCtx);
+        const trainingInfoBottom = this.drawTrainingInfo(canvasCtx);
+        this.killFeed.render(canvasCtx, timestamp, this.canvasSizeX - Constants.OVERLAY_MARGIN_PX,
+            trainingInfoBottom + Constants.OVERLAY_MARGIN_PX);
+        this.drawReticle(canvasCtx);
+    }
+
+    // No message says that a shot is fully charged: the shot indicator tells, by time
+    playFullChargeSounds(timestamp) {
+        Object.entries(this.gameObjects).forEach(([objectId, gameObject]) => {
+            if (gameObject instanceof PlayerGameObject && gameObject.takeFullCharge(timestamp)) {
+                this.sounds.play('fullCharge', this.isCurrentPlayer(objectId));
+            }
+        });
+    }
+
+    // Draws the world, or during a hit-pause the picture of it from the first
+    // frame of the pause. What render() draws over the world is never held.
+    renderWorld(canvasCtx, timestamp) {
+        // A canvas that is off the page, as after the browser's Back button, has
+        // no size, and drawing a picture without a size throws
+        const { width, height } = canvasCtx.canvas;
+        if (!width || !height || !this.impact.isPaused(timestamp)) {
+            this.drawWorld(canvasCtx, timestamp);
+            return;
+        }
+
+        if (this.heldPauseStartMs !== this.impact.pauseStartMs) {
+            this.heldPauseStartMs = this.impact.pauseStartMs;
+            this.heldCanvas ??= document.createElement('canvas');
+            this.heldCanvas.width = width;
+            this.heldCanvas.height = height;
+            const heldCtx = this.heldCanvas.getContext('2d');
+            heldCtx.setTransform(canvasCtx.getTransform());
+            this.drawWorld(heldCtx, timestamp);
+        }
+        canvasCtx.imageSmoothingEnabled = false;
+        canvasCtx.drawImage(this.heldCanvas, 0, 0, this.canvasSizeX, this.canvasSizeY);
+    }
+
+    // Draws everything in the game, moved as one by the shake of a kill
+    drawWorld(canvasCtx, timestamp) {
+        const shake = this.impact.shakeOffset(timestamp);
+        canvasCtx.save();
+        if (shake.x || shake.y) {
+            // The moved block layer leaves a strip at the edges uncovered
+            canvasCtx.fillStyle = Constants.BACKDROP_COLOR;
+            canvasCtx.fillRect(0, 0, this.canvasSizeX, this.canvasSizeY);
+            canvasCtx.translate(shake.x, shake.y);
+        }
+
+        // Covers the whole canvas unless shaken (see above), so there is no need to clear it
         const blocks = Object.values(this.gameObjects).filter(gameObject => gameObject instanceof BlockGameObject);
         this.blockLayer.render(canvasCtx, blocks, this.canvasSizeX, this.canvasSizeY);
 
@@ -174,9 +321,7 @@ export class GameStateManager {
             gameObject.render(canvasCtx, timestamp);
         });
         this.animationManager.render(canvasCtx, timestamp);
-
-        this.drawSpectators(canvasCtx);
-        this.drawTrainingInfo(canvasCtx);
+        canvasCtx.restore();
     }
 
     drawSpectators(canvasCtx) {
@@ -195,8 +340,9 @@ export class GameStateManager {
         });
     }
 
+    // Draws the training box, if there is one, and returns where it ends
     drawTrainingInfo(canvasCtx) {
-        if (!this.trainingInfo) return;
+        if (!this.trainingInfo) return 0;
 
         const padding = Constants.TRAINING_TEXT_PADDING;
         const lineHeight = Constants.TRAINING_TEXT_LINE_HEIGHT;
@@ -216,8 +362,8 @@ export class GameStateManager {
         const boxHeight = lines.length * lineHeight + padding * 2;
 
         // Position in top-right corner
-        const boxX = this.canvasSizeX - boxWidth - 10;
-        const boxY = 10;
+        const boxX = this.canvasSizeX - boxWidth - Constants.OVERLAY_MARGIN_PX;
+        const boxY = Constants.OVERLAY_MARGIN_PX;
 
         // Draw background
         canvasCtx.fillStyle = Constants.TRAINING_TEXT_BG_COLOR;
@@ -235,6 +381,8 @@ export class GameStateManager {
                 boxY + padding + index * lineHeight
             );
         });
+
+        return boxY + boxHeight;
     }
 
     handleMouseMove(x, y) {
@@ -269,6 +417,46 @@ export class GameStateManager {
         return this.currentPlayerObjectId && this.currentPlayerObjectId in this.gameObjects
             ? { ...this.gameObjects[this.currentPlayerObjectId].clientState }
             : null;
+    }
+
+    // Not for a spectator, who has nothing to aim
+    isReticleShown() {
+        return Boolean(this.pointer && this.gameObjects[this.currentPlayerObjectId]);
+    }
+
+    // Marks the pointer position the aim is computed from
+    drawReticle(canvasCtx) {
+        if (!this.isReticleShown()) return;
+
+        const { x, y } = this.pointer;
+        if (sprites.isLoaded('items')) {
+            const { w, h } = FRAMES.reticle;
+            sprites.draw(canvasCtx, 'reticle', x - w * ART_SCALE / 2, y - h * ART_SCALE / 2);
+        } else {
+            this.drawPlainReticle(canvasCtx, x, y);
+        }
+    }
+
+    drawPlainReticle(canvasCtx, x, y) {
+        const radius = Constants.RETICLE_RADIUS_PX;
+        const tick = Constants.RETICLE_TICK_PX;
+
+        canvasCtx.save();
+        canvasCtx.beginPath();
+        canvasCtx.arc(x, y, radius, 0, Math.PI * 2);
+        // A tick across the ring on each side, leaving the centre open
+        for (const [dx, dy] of [[1, 0], [0, 1], [-1, 0], [0, -1]]) {
+            canvasCtx.moveTo(x + dx * (radius - tick), y + dy * (radius - tick));
+            canvasCtx.lineTo(x + dx * (radius + tick), y + dy * (radius + tick));
+        }
+        // The same path twice, so a light outline shows it over dark blocks
+        canvasCtx.lineWidth = Constants.RETICLE_LINE_WIDTH + 2 * Constants.RETICLE_OUTLINE_PX;
+        canvasCtx.strokeStyle = Constants.RETICLE_OUTLINE_COLOR;
+        canvasCtx.stroke();
+        canvasCtx.lineWidth = Constants.RETICLE_LINE_WIDTH;
+        canvasCtx.strokeStyle = Constants.RETICLE_COLOR;
+        canvasCtx.stroke();
+        canvasCtx.restore();
     }
 }
 

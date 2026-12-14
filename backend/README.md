@@ -10,20 +10,8 @@ For detailed architecture information, see [docs/architecture/backend.md](../doc
 
 - Go 1.27+
 - Task (task runner)
-- golangci-lint (for linting)
 
-Install golangci-lint:
-
-```bash
-# macOS
-brew install golangci-lint
-
-# Windows
-go install github.com/golangci/golangci-lint/cmd/golangci-lint@latest
-
-# Linux
-curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh | sh -s -- -b $(go env GOPATH)/bin
-```
+`task be:lint` builds its own pinned golangci-lint, so there is nothing to install for linting. The first run is slow.
 
 ### Installation
 
@@ -84,4 +72,5 @@ task be:vet         # Static analysis with go vet
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `TRAINING_STEP_API_ENABLED` | unset (off) | Set to `true` to allow stepped rooms (`stepped: true` on `/api/createGame`) and register `POST /api/training/step`. `createGame` is unauthenticated, so with the flag on anyone who can reach the port can create and step rooms; never set it on a publicly routed backend. See [docs/architecture/backend.md](../docs/architecture/backend.md#training-step-api). |
+| `DEV_MODE` | unset (off) | Not read yet. `docker-compose.yaml` sets it from `task compose DEV_MODE=...` (default `false`). |
 | `BOT_SERVICE_URL` | `http://localhost:8080` | Bot Service the add/remove bot endpoints forward to |

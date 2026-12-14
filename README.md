@@ -14,13 +14,14 @@ A Go-based WebSocket server with a React frontend designed for multiplayer onlin
 - Position interpolation for smooth movement
 - React-based frontend with canvas rendering
 - Keyboard controls for player movement
-- Shoot arrows by holding left-click to power up and releasing (right click to cancel)
+- Shoot arrows by holding left-click to power up and releasing
+- Right click catches an arrow, or cancels a shot while drawing
 
 ## Project Structure
 
 - `/backend` - Go WebSocket server
 - `/frontend` - React frontend application
-- `/test` - Selenium tests
+- `/test/e2e` - Browser tests of the frontend and server together
 
 ## Running the Application
 
@@ -39,7 +40,8 @@ container restarts.
 task compose                                   # parallel deployment on free ports
 task compose DEPLOY_NAME=demo                  # choose the deployment name
 task compose BACKEND_PORT=4100 FRONTEND_PORT=4101  # pin the host ports
-task compose FIXED=true                        # the shared "fixed" slot on 4000/4001
+task compose FIXED=true                        # the shared "fixed" slot on 24000/24001
+task compose DEV_MODE=true                     # show debugging aids in the game client
 task compose:ls                                # list towerfall deployments on this machine
 task compose:down                              # tear down whatever this checkout deployed
 task compose:down DEPLOY_NAME=demo             # or tear down a specific deployment
@@ -49,14 +51,21 @@ Each checkout records its deployment in `.compose-deployment.env` (gitignored).
 Running `task compose` again replaces that deployment, and `task compose:down` removes it.
 Neither touches a deployment started from another checkout: `task compose` refuses to
 replace one, and a bare `task compose:down` skips it. `FIXED=true` always uses the project
-name `towerfall-fixed`, so only one checkout can hold 4000/4001 at a time.
+name `towerfall-fixed`, so only one checkout can hold 24000/24001 at a time.
 
-With the fixed ports (or a plain `docker compose up --build -d`), the backend server is
-available at `ws://localhost:4000/ws` and the frontend at `http://localhost:4001`.
+With `FIXED=true`, the backend server is available at `ws://localhost:24000/ws` and the
+frontend at `http://localhost:24001`. A plain `docker compose up --build -d` uses
+`ws://localhost:4000/ws` and `http://localhost:4001` instead.
+
+`DEV_MODE` (default `false`) reaches both containers. With `true`, the game client shows
+the points where blocks stop players; the backend does not read it yet. To set it when
+running the frontend locally, put `DEV_MODE=true` in `frontend/.env`. `npm start` and
+`npm run build` then write it to the tracked `frontend/public/config.js`; don't commit
+that change.
 
 **Upgrading:** the old `task compose` started a project named after the checkout
 directory (e.g. `go-towerfall`) on 4000/4001 with `restart: always`. The new tasks never
-remove it, and it keeps holding those ports, which blocks `FIXED=true`. Run
+remove it, and it keeps holding those ports, which blocks a plain `docker compose up`. Run
 `docker compose down` once in each checkout that used the old task.
 
 ### Running Locally
@@ -80,15 +89,21 @@ npm start
 
 The frontend will be available at `http://localhost:4001`
 
-### Manual test helper
+### Browser tests
 
-The test helper is a Selenium script that can be used to manually test the application. It will start two browser instances and create a new game in one instance, then join the game in the other instance. Make sure the servers are running before running the test helper.
+The browser tests (`test/e2e/`) play a two-player game in headless Chromium with
+[Playwright](https://playwright.dev/): one player creates a game, another joins it, and
+one moves. They need Node and run against the deployment that `task compose` made from
+this checkout:
 
 ```bash
-cd test/selenium
-npm install
-npm test
+task compose
+task fe:test:e2e
 ```
+
+The task installs the test package and the browser. A failed test leaves a trace in
+`test/e2e/test-results/`; open it with `npx playwright show-trace <trace.zip>` from
+`test/e2e/`.
 
 ### Bot2
 
@@ -105,9 +120,9 @@ gh workflow run release.yml --ref main -f version=X.Y.Z
 
 A release is a `vX.Y.Z` tag, a GitHub Release (marked a pre-release when the version has a
 `-` suffix), and one `linux/arm64` image per component, all from the head of `main`. The run
-first runs the backend, frontend, and integration workflows on that commit, tests included,
-and publishes nothing if any of them fails. Pushes to `main` never release, and releasing
-never deploys.
+first runs the backend, frontend, browser test, and integration workflows on that commit,
+tests included, and publishes nothing if any of them fails. Pushes to `main` never
+release, and releasing never deploys.
 
 The images are public:
 
@@ -127,7 +142,12 @@ task release:verify VERSION=X.Y.Z
 
 ## Game Controls
 
-- Use W, A, S, D keys to move your player
-- Click, hold, and release left mouse button to shoot arrows, right mouse button to cancel
+- A and D to move, W to jump, S to fall fast
+- Space to dash towards the held keys, or along your aim with none held
+- W in the air beside a wall to kick off it, also after your last jump or dash. The same side does not work twice in a row
+- Land on another player from above to kill it and bounce off
+- Click, hold, and release left mouse button to shoot arrows
+- Right click catches an arrow, or cancels a shot while drawing
+- Press M, or use the button below the game, to mute or unmute the sound
 - Create a new game room or join an existing one from the landing page
 - View room information and other players in the game view

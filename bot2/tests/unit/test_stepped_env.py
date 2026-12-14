@@ -40,7 +40,7 @@ def make_env(
         num_envs=num_envs,
         http_url="http://fake",
         transport=server.transport,
-        **options,  # type: ignore[arg-type]
+        **options,  # ty: ignore[invalid-argument-type]
     )
 
 
@@ -295,14 +295,14 @@ class TestSteppedVecEnv:
     def test_observation_uses_sim_time(self) -> None:
         """The charge feature reads the room's sim time, not a wall clock."""
         server = FakeTrainingServer()
-        # The agent has held shoot for 1,000 ms of sim time, half a full charge.
-        server.agent_state = {"sht": True, "shts": float(START_SIM_TIME_MS - 1000)}
+        # The agent has held shoot for 400 ms of sim time, half a full charge.
+        server.agent_state = {"sht": True, "shts": float(START_SIM_TIME_MS - 400)}
         env = make_env(server, num_envs=1)
         obs = np.asarray(env.reset())
         assert own(obs[0], "charge") == pytest.approx(0.5)
         raw, _, _, _ = env.step(idle_actions(1))
-        # One 80 ms step later the charge has grown by 80 / 2000.
-        assert own(np.asarray(raw)[0], "charge") == pytest.approx(0.54)
+        # One 80 ms step later the charge has grown by 80 / 800.
+        assert own(np.asarray(raw)[0], "charge") == pytest.approx(0.6)
         env.close()
 
     def test_cancel_is_sent_and_observed(self) -> None:
@@ -317,6 +317,23 @@ class TestSteppedVecEnv:
         events = server.step_requests()[-1]["rooms"][0]["actions"][env.agent_id(0)]
         assert [e["button"] for e in events if e["type"] == "click"] == [2]
         assert own(np.asarray(env.reset())[0], "prev_shoot") == 0.0
+        env.close()
+
+    def test_catch_waits_for_cooldown_on_sim_time(self) -> None:
+        """Cancel starts a catch once the room's sim time reaches the cooldown's end."""
+        server = FakeTrainingServer()
+        # The first step is sent at the start time, the second one step later.
+        server.agent_state = {"ccd": float(START_SIM_TIME_MS + 80)}
+        env = make_env(server, num_envs=1)
+        env.reset()
+        cancel = np.array([Controls(shoot=Shoot.CANCEL).to_action()], dtype=np.int64)
+        buttons = []
+        for _ in range(2):
+            env.step(cancel)
+            actions = server.step_requests()[-1]["rooms"][0].get("actions", {})
+            events = actions.get(env.agent_id(0), [])
+            buttons.append([e["button"] for e in events if e["type"] == "click"])
+        assert buttons == [[], [2]]
         env.close()
 
     @pytest.mark.parametrize(

@@ -29,7 +29,7 @@ class HoldRightPolicy:
     def predict(
         self, observation: np.ndarray, *, deterministic: bool = False
     ) -> tuple[np.ndarray, Any]:
-        return np.tile(np.array([2, 0, 0, 0, 0]), (len(observation), 1)), None
+        return np.tile(np.array([2, 0, 0, 0, 0, 0]), (len(observation), 1)), None
 
 
 @pytest.mark.integration

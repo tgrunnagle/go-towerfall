@@ -7,7 +7,8 @@ relative to it, and an occupancy patch of the map centred on it.
 The builder never reads a clock. The caller supplies the current time in
 milliseconds, on the same time base as the `shts` (shooting start time) the
 server reports, so training on a simulated clock and live play on the wall
-clock compute the same charge, over-charge and shot cooldown.
+clock compute the same charge, over-charge, shot cooldown, catch cooldown and
+dash cooldown.
 
 Layout, in order (sizes derive from `EgocentricObservationConfig`):
 
@@ -47,11 +48,16 @@ OWN_FEATURES: tuple[str, ...] = (
     "charge",
     "overcharge",
     "cooldown",
+    "catching",
+    "catch_cooldown",
     "jump_count",
+    "dashing",
+    "dash_cooldown",
     "arrow_count",
     "prev_move",
     "prev_jump",
     "prev_dive",
+    "prev_dash",
     "prev_shoot",
     "prev_aim_sin",
     "prev_aim_cos",
@@ -60,7 +66,11 @@ OWN_FEATURES: tuple[str, ...] = (
 maximum player velocity; charge, jump and arrow counts are fractions in
 [0, 1]; overcharge is the hold past full charge over the time that breaks the
 shot, and cooldown the time left until a new shot over the cooldown a break
-starts, both in [0, 1]; prev_move is -1 (left), 0 (none) or 1 (right);
+starts, both in [0, 1]; catching is 1 while the catch window is open, and
+catch_cooldown the time left until a new catch over the cooldown a miss
+leaves, in [0, 1]; jump_count is 1 for a committed player, which cannot steer
+until it lands; dash_cooldown is the time left until a new dash over the whole
+dash cooldown, in [0, 1]; prev_move is -1 (left), 0 (none) or 1 (right);
 prev_shoot is -1 (cancel), 0 (release) or 1 (hold)."""
 
 PLAYER_FEATURES: tuple[str, ...] = (
@@ -73,10 +83,14 @@ PLAYER_FEATURES: tuple[str, ...] = (
     "aim_cos",
     "dead",
     "shooting",
+    "catching",
+    "dashing",
+    "committed",
     "distance",
 )
 """One other player. rel_x and rel_y are divided by the room width and
-height; distance by the room diagonal."""
+height; distance by the room diagonal. committed is 1 for a player that has
+used both air moves and cannot steer until it lands."""
 
 ARROW_FEATURES: tuple[str, ...] = (
     "present",
@@ -264,7 +278,7 @@ class EgocentricObservationBuilder:
         height: float,
     ) -> list[float]:
         c = self.constants
-        charge = overcharge = cooldown = 0.0
+        charge = overcharge = cooldown = catch_cooldown = dash_cooldown = 0.0
         if player.shooting and player.shooting_start_time is not None:
             held_ms = now_ms - player.shooting_start_time
             full_charge_ms = c.MAX_ARROW_POWER_TIME * 1000.0
@@ -275,6 +289,14 @@ class EgocentricObservationBuilder:
         if player.shot_cooldown_until is not None:
             cooldown = _fraction(
                 player.shot_cooldown_until - now_ms, c.ARROW_BREAK_COOLDOWN_SEC * 1000.0
+            )
+        if player.catch_cooldown_until is not None:
+            catch_cooldown = _fraction(
+                player.catch_cooldown_until - now_ms, c.CATCH_COOLDOWN_SEC * 1000.0
+            )
+        if player.dash_cooldown_until is not None:
+            dash_cooldown = _fraction(
+                player.dash_cooldown_until - now_ms, c.DASH_COOLDOWN_SEC * 1000.0
             )
         prev_move = {Move.NONE: 0.0, Move.LEFT: -1.0, Move.RIGHT: 1.0}[previous.move]
         prev_shoot = {Shoot.RELEASE: 0.0, Shoot.HOLD: 1.0, Shoot.CANCEL: -1.0}[
@@ -293,11 +315,16 @@ class EgocentricObservationBuilder:
             "charge": charge,
             "overcharge": overcharge,
             "cooldown": cooldown,
+            "catching": float(player.catching),
+            "catch_cooldown": catch_cooldown,
             "jump_count": _fraction(player.jump_count, c.MAX_JUMPS),
+            "dashing": float(player.dashing),
+            "dash_cooldown": dash_cooldown,
             "arrow_count": _fraction(player.arrow_count, c.MAX_ARROWS),
             "prev_move": prev_move,
             "prev_jump": float(previous.jump),
             "prev_dive": float(previous.dive),
+            "prev_dash": float(previous.dash),
             "prev_shoot": prev_shoot,
             "prev_aim_sin": math.sin(prev_aim),
             "prev_aim_cos": math.cos(prev_aim),
@@ -323,6 +350,9 @@ class EgocentricObservationBuilder:
             "aim_cos": math.cos(player.direction),
             "dead": float(player.dead),
             "shooting": float(player.shooting),
+            "catching": float(player.catching),
+            "dashing": float(player.dashing),
+            "committed": float(player.committed),
             "distance": _fraction(
                 math.hypot(player.x - own.x, player.y - own.y), diagonal
             ),

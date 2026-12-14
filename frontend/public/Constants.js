@@ -11,6 +11,28 @@ export class Constants {
 
     static COLLISION_ANIMATION_TIME_SEC = 0.5;
 
+    // Kill effects (see KillEffects.js)
+    static KILL_PARTICLE_COUNT = 12;
+    static KILL_PARTICLE_SIZE_PX = 6;
+    static KILL_PARTICLE_TIME_SEC = 0.6;
+    static KILL_PARTICLE_SPEED_PX_SEC = 260; // the fastest; the slowest is half as fast
+    static KILL_PARTICLE_GRAVITY_PX_SEC2 = 900;
+    static SHAKE_MAX_PX = 6;
+    static SHAKE_TIME_SEC = 0.25;
+    static SHAKE_X_HZ = 18;
+    static SHAKE_Y_HZ = 25;
+    static HIT_PAUSE_MS = 60;
+
+    // Sounds (see Sounds.js)
+    static SOUND_VOLUME = 0.35;
+    static SOUND_OTHERS_VOLUME_RATIO = 0.4; // of a sound another player causes
+    static SOUND_REPEAT_MS = 50; // the same sound does not start again within this time
+
+    // Quiver of an arrow that lands, around its tip
+    static ARROW_QUIVER_MAX_RAD = 8 * Math.PI / 180;
+    static ARROW_QUIVER_TIME_SEC = 0.25;
+    static ARROW_QUIVER_HZ = 12;
+
     // Player sprites: the pose rules (see PlayerPose.js)
     static PLAYER_AIRBORNE_SPEED_PX_SEC = 30; // a larger |dy| means rising or falling
     static PLAYER_LANDED_AFTER_MS = 200; // |dy| below that for this long ends a jump
@@ -18,9 +40,20 @@ export class Constants {
     static PLAYER_SIDE_MIN_COS = 0.1; // an aim closer to vertical keeps the last side
     static PLAYER_BOW_ANGLES = 32; // directions the bow is drawn at
 
-    // Player colours vary only in hue
+    // Air moves (jumps and dashes) a player can make before it lands or kicks off a wall.
+    // Mirrors the server's PlayerMaxJumps. One that used them all is committed: it cannot steer.
+    static PLAYER_MAX_AIR_MOVES = 2;
+
+    // Fading copies a dashing player leaves behind
+    static DASH_TRAIL_COPIES = 3;
+    static DASH_TRAIL_INTERVAL_MS = 40; // minimum time between copies
+    static DASH_TRAIL_FADE_MS = 200; // time until a copy is gone
+    static DASH_TRAIL_ALPHA = 0.5; // opacity of a new copy
+
+    // Players differ only in hue. A committed one also loses most of its saturation.
     static PLAYER_COLOR_SATURATION_PCT = 65;
     static PLAYER_COLOR_LIGHTNESS_PCT = 50;
+    static PLAYER_COMMITTED_SATURATION_PCT = 12;
 
     // Dotted line at the current player's exact aim, in pixels from its position
     static AIM_LINE_START_PX = 26;
@@ -32,11 +65,11 @@ export class Constants {
     static BACKDROP_COLOR = '#e9eff5';
     static BLOCK_CELL_PX = 20; // side of a block grid cell, BlockSizeUnitPixels on the server
 
-    // Shot timing, mirroring the server's constants in
-    // backend/pkg/server/constants/constants.go: ArrowMaxPowerTimeSec,
-    // ArrowOverchargeBreakSec and ArrowBreakCooldownSec. The server decides
-    // when a shot breaks; the client uses these only to draw the indicator.
-    static SHOT_FULL_CHARGE_SEC = 2.0;
+    // Shot timing, mirroring ArrowMaxPowerTimeSec, ArrowOverchargeBreakSec and
+    // ArrowBreakCooldownSec in backend/pkg/server/constants/constants.go. The
+    // server decides when a shot breaks; the client uses these only to show the
+    // charge and to time its sounds.
+    static SHOT_FULL_CHARGE_SEC = 0.8;
     static SHOT_OVERCHARGE_BREAK_SEC = 1.0;
     static SHOT_BREAK_COOLDOWN_SEC = 1.0;
 
@@ -49,6 +82,21 @@ export class Constants {
     static SHOT_INDICATOR_BROKEN_COLOR = '#c0392b';
     static SHOT_INDICATOR_COOLDOWN_COLOR = '#95a5a6';
     static SHOT_INDICATOR_BROKEN_FLASH_SEC = 0.3; // part of the cooldown, before its arc
+
+    // Catch timing, mirroring PlayerCatchCooldownSec in
+    // backend/pkg/server/constants/constants.go. Only to show the cooldown.
+    static CATCH_COOLDOWN_SEC = 0.75; // from the right click
+
+    // Catch ring: an arc around each player, inside the shot indicator's
+    static CATCH_RING_OFFSET = 3; // pixels outside the player radius
+    static CATCH_RING_COLOR = '#1abc9c';
+    static CATCH_RING_COOLDOWN_COLOR = '#95a5a6';
+
+    // Flash where an arrow is caught
+    static CATCH_FLASH_TIME_SEC = 0.25;
+    static CATCH_FLASH_MIN_RADIUS_PX = 8;
+    static CATCH_FLASH_MAX_RADIUS_PX = 32;
+    static CATCH_FLASH_COLOR = '#f1c40f';
 
     // Sending the current player's aim to the server
     static AIM_SEND_INTERVAL_MS = 50; // minimum time between sends
@@ -66,4 +114,26 @@ export class Constants {
     static TRAINING_TEXT_BG_COLOR = 'rgba(0, 0, 0, 0.7)';
     static TRAINING_TEXT_PADDING = 10;
     static TRAINING_TEXT_LINE_HEIGHT = 22;
+
+    // Space between the overlays at the top right and the edges of the canvas
+    static OVERLAY_MARGIN_PX = 10;
+
+    // Kill feed (see KillFeed.js)
+    static KILL_FEED_MAX_LINES = 4;
+    static KILL_FEED_TIME_MS = 4000;
+    static KILL_FEED_NAME_LENGTH = 16;
+    static KILL_FEED_FONT = 'bold 14px Arial';
+    static KILL_FEED_TEXT_COLOR = '#FFFFFF';
+    static KILL_FEED_BG_COLOR = 'rgba(0, 0, 0, 0.7)';
+    static KILL_FEED_PADDING_PX = 8;
+    static KILL_FEED_LINE_HEIGHT_PX = 24;
+    static KILL_FEED_LINE_GAP_PX = 4;
+
+    // Plain reticle, drawn until its sprite is loaded
+    static RETICLE_RADIUS_PX = 9;
+    static RETICLE_TICK_PX = 4; // how far each tick reaches in and out of the ring
+    static RETICLE_LINE_WIDTH = 2;
+    static RETICLE_OUTLINE_PX = 1.5; // outline on each side of the line
+    static RETICLE_COLOR = '#d6203a';
+    static RETICLE_OUTLINE_COLOR = '#ffffff';
 }
