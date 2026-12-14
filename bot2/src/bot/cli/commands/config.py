@@ -9,6 +9,7 @@ import typer
 import yaml
 
 from bot.cli.utils.output import console, print_error, print_success, print_warning
+from bot.gym.opponents import SELF_PLAY
 from bot.training.orchestrator_config import OrchestratorConfig
 
 app = typer.Typer(no_args_is_help=True)
@@ -93,6 +94,15 @@ def validate(
         warnings.append(
             "eval_interval is greater than total_timesteps - "
             "no evaluations will run during training"
+        )
+
+    if (
+        config.opponent == SELF_PLAY
+        and config.snapshot_interval > config.total_timesteps
+    ):
+        warnings.append(
+            "snapshot_interval is greater than total_timesteps - "
+            "a self-play run will register no model"
         )
 
     # Check PPO config reasonableness

@@ -132,8 +132,18 @@ class TestEvaluation:
         assert round(summary["win_rate"], 2) == 0.60
         assert round(summary["win_rate_low"], 2) == 0.50
         assert round(summary["win_rate_high"], 2) == 0.69
+        # The decisive rate leaves the draws out: 60 of 90.
+        assert summary["decisive_win_rate"] == pytest.approx(2 / 3)
+        assert round(summary["decisive_win_rate_low"], 3) == 0.564
+        assert round(summary["decisive_win_rate_high"], 3) == 0.755
         # K/D divides the totals, not per-episode averages capped at one death.
         assert summary["kd_ratio"] == pytest.approx(60 / 30)
+
+    def test_decisive_win_rate_without_decisions(self) -> None:
+        env = DummyVecEnv([lambda: ScriptedEpisodeEnv([ScriptedEpisode(2, "draw")])])
+        result = run_policy_episodes(RecordingPolicy(), env, episodes=2)
+        assert result.decisive_win_rate == 0.0
+        assert result.decisive_win_rate_interval() == (0.0, 1.0)
 
     def test_episodes_are_shared_evenly_between_envs(self) -> None:
         """Short episodes ending first do not crowd out long ones.

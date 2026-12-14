@@ -1,7 +1,7 @@
 """Model Registry for storing, versioning, and retrieving trained PPO models.
 
 This module provides the main ModelRegistry class for managing trained models
-with associated metadata as part of the successive training pipeline.
+with associated metadata. A self-play run's registry is also its opponent pool.
 """
 
 from datetime import datetime, timezone
@@ -30,6 +30,14 @@ if TYPE_CHECKING:
 
 class ModelNotFoundError(Exception):
     """Raised when a requested model is not found in the registry."""
+
+
+class ModelFileMissingError(FileNotFoundError):
+    """Raised when a registry entry's model file is not on disk."""
+
+    def __init__(self, model_id: str, path: Path) -> None:
+        super().__init__(f"The file of model '{model_id}' is missing: {path}")
+        self.model_id = model_id
 
 
 class ModelAlreadyExistsError(Exception):
@@ -147,7 +155,7 @@ class ModelRegistry:
     The model registry provides:
     - Persistent storage of trained models with versioning
     - Metadata tracking for performance comparison
-    - Generation-based retrieval for successive training
+    - Generation numbers, assigned in order of registration
     - Thread-safe operations with file locking
 
     Example usage:
@@ -223,7 +231,7 @@ class ModelRegistry:
         Args:
             model: Trained SB3 PPO model to register
             generation: Generation number (0 for first model)
-            opponent_model_id: ID of model trained against (None for gen 0)
+            opponent_model_id: ID of the model trained against, if any
             training_metrics: Performance metrics from training
             hyperparameters: Hyperparameters used during training
             training_duration_seconds: Total training time in seconds
@@ -289,6 +297,7 @@ class ModelRegistry:
         model_id: str,
         env: "GymEnv | None" = None,
         device: torch.device | str = "auto",
+        seed: int | None = None,
     ) -> tuple["PPO", ModelMetadata]:
         """Load a Stable-Baselines3 PPO model and its metadata by ID.
 
@@ -300,6 +309,10 @@ class ModelRegistry:
             env: Optional environment (a VecEnv or a gymnasium env) to attach,
                 so the loaded model can continue training with `learn()`
             device: Device to load the model onto ("auto" picks CUDA if present)
+            seed: Seeds the global random generators and the env, as a new
+                model's seed does. None leaves them alone: the seed the model
+                was trained with is never applied, since loading an opponent
+                would then restart the learner's random numbers
 
         Returns:
             Tuple of (PPO, ModelMetadata)
@@ -310,6 +323,7 @@ class ModelRegistry:
                 the SB3 format
             ModelSpaceMismatchError: If the model's observation size or action
                 dims differ from the current observation and controls
+            ModelFileMissingError: If the model's file is not on disk
         """
         from stable_baselines3 import PPO
 
@@ -321,7 +335,9 @@ class ModelRegistry:
         )
 
         checkpoint_path = self._backend.get_sb3_checkpoint_path(model_id)
-        model = PPO.load(checkpoint_path, env=env, device=device)
+        if not checkpoint_path.is_file():
+            raise ModelFileMissingError(model_id, checkpoint_path)
+        model = PPO.load(checkpoint_path, env=env, device=device, seed=seed)
 
         return model, metadata
 
@@ -380,6 +396,17 @@ class ModelRegistry:
         all_metadata = self._backend.list_all_metadata()
         return sorted(all_metadata, key=lambda m: m.generation)
 
+    def check_model_files(self) -> None:
+        """Check that every entry's model file is on disk.
+
+        Raises:
+            ModelFileMissingError: For the first entry whose file is missing
+        """
+        for metadata in self.list_models():
+            path = self.registry_path / metadata.checkpoint_path
+            if not path.is_file():
+                raise ModelFileMissingError(metadata.model_id, path)
+
     def is_better_than(self, model_id_a: str, model_id_b: str) -> bool:
         """Compare two models based on kills/deaths ratio.
 
@@ -422,8 +449,7 @@ class ModelRegistry:
     def get_next_generation(self) -> int:
         """Get the next available generation number.
 
-        Useful for determining the generation number for a new model
-        in the successive training pipeline.
+        Generations are numbered in order of registration.
 
         Returns:
             Next generation number (0 if registry is empty)

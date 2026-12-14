@@ -33,10 +33,8 @@ from bot.gym import (
 )
 from bot.gym.stepped_env import SteppedEnvError
 from bot.training.metrics import (
-    EpisodeMetrics,
     MetricsLogger,
     MetricsWriter,
-    TrainingStepMetrics,
 )
 from bot.training.orchestrator import (
     EnvSpec,
@@ -53,6 +51,7 @@ from bot.training.registry import (
     ModelRegistry,
     ModelSpaceMismatchError,
 )
+from tests.unit.capturing_metrics_logger import CapturingMetricsLogger
 from tests.unit.fake_game_env import EPISODE_LENGTH, FakeGameEnv
 from tests.unit.fixed_spaces_env import OLD_SPACES, FixedSpacesEnv
 from tests.unit.scripted_episode_env import ScriptedEpisode, ScriptedEpisodeEnv
@@ -104,35 +103,6 @@ class ClosingVecEnv(VecEnvWrapper):
     def close(self) -> None:
         self.closed = True
         self.venv.close()
-
-
-class CapturingMetricsLogger:
-    """Stands in for MetricsLogger and keeps what it was given."""
-
-    def __init__(self) -> None:
-        self.training_steps: list[TrainingStepMetrics] = []
-        self.episodes: list[EpisodeMetrics] = []
-        self.scalars: list[tuple[str, float, int]] = []
-
-    @property
-    def episode_count(self) -> int:
-        return len(self.episodes)
-
-    def log_training_step(self, step_data: TrainingStepMetrics) -> None:
-        self.training_steps.append(step_data)
-
-    def log_episode(self, episode_data: EpisodeMetrics) -> None:
-        self.episodes.append(episode_data)
-
-    def log_scalar(self, tag: str, value: float, step: int) -> None:
-        self.scalars.append((tag, value, step))
-
-    def log_scalars(self, main_tag: str, values: dict[str, float], step: int) -> None:
-        for tag, value in values.items():
-            self.scalars.append((f"{main_tag}/{tag}", value, step))
-
-    def close(self) -> None:
-        pass
 
 
 def fake_env_factory(fail_after: int | None = None):
@@ -232,6 +202,7 @@ class TestOrchestrator:
         async with TrainingOrchestrator(config, fake_env_factory()) as orchestrator:
             assert isinstance(orchestrator.model, PPO)
             metadata = await orchestrator.train()
+            assert metadata is not None
             assert orchestrator.total_timesteps == 2 * ROLLOUT
 
         assert metadata.format == ModelFormat.SB3
@@ -304,6 +275,7 @@ class TestOrchestrator:
             second.load_checkpoint(str(checkpoint))
             assert second.total_timesteps == 4096
             metadata = await second.train()
+            assert metadata is not None
             assert second.model is not None
             assert second.model.num_timesteps == 8192
 
@@ -421,6 +393,7 @@ class TestOrchestrator:
             )
             orchestrator.config.log_interval = ROLLOUT
             metadata = await orchestrator.train()
+            assert metadata is not None
             assert orchestrator.total_timesteps == ROLLOUT
         assert metadata.training_metrics.total_timesteps == ROLLOUT
 
@@ -460,9 +433,9 @@ class TestOrchestrator:
 
     async def _train_recording_stages(
         self, tmp_path: Path, stage: OpponentStage
-    ) -> tuple[dict[str, OpponentStage], ModelMetadata]:
+    ) -> tuple[dict[str, str], ModelMetadata]:
         """Train on a stage: the stage of each env role, and the metadata."""
-        stages: dict[str, OpponentStage] = {}
+        stages: dict[str, str] = {}
         inner = fake_env_factory()
 
         def recording_factory(config: OrchestratorConfig, spec: EnvSpec) -> VecEnv:
@@ -472,6 +445,7 @@ class TestOrchestrator:
         config = make_config(tmp_path, opponent=stage)
         async with TrainingOrchestrator(config, recording_factory) as orchestrator:
             metadata = await orchestrator.train()
+            assert metadata is not None
             assert orchestrator._run_evaluation()["eval_opponent"] == stages["eval"]
         return stages, metadata
 
@@ -521,8 +495,9 @@ class TestOrchestrator:
                 evaluated.append(metrics)
                 return metrics
 
-            orchestrator._run_evaluation = recording_evaluation  # type: ignore[method-assign]
+            orchestrator._run_evaluation = recording_evaluation  # ty: ignore[invalid-assignment]
             metadata = await orchestrator.train()
+            assert metadata is not None
 
         final = evaluated[-1]
         assert (final["eval_wins"], final["eval_losses"], final["eval_draws"]) == (
@@ -604,6 +579,7 @@ class TestOrchestrator:
         config = make_config(tmp_path, total_timesteps=2 * ROLLOUT)
         async with TrainingOrchestrator(config, factory) as orchestrator:
             metadata = await orchestrator.train()
+            assert metadata is not None
         assert [
             m.model_id for m in ModelRegistry(config.registry_path).list_models()
         ] == [metadata.model_id]
@@ -619,6 +595,7 @@ class TestOrchestrator:
         async with TrainingOrchestrator(config, fake_env_factory()) as second:
             second.load_checkpoint(str(checkpoint))
             metadata = await second.train()
+            assert metadata is not None
             assert second.total_timesteps == ROLLOUT
             assert second.num_updates == 0
         assert metadata.training_metrics.total_timesteps == ROLLOUT
@@ -735,12 +712,9 @@ class TestMonotonicDurations:
         ) as orchestrator:
             orchestrator._training_start_monotonic = 100.0
 
-            def no_evaluation() -> dict[str, Any]:
-                return {}
-
-            monkeypatch.setattr(orchestrator, "_run_evaluation", no_evaluation)
+            evaluation = orchestrator._run_evaluation()
             _freeze_orchestrator_clocks(monkeypatch, wall=1_000_000.0, monotonic=160.0)
-            metadata = await orchestrator._register_final_model()
+            metadata = orchestrator._register_model([evaluation], None)
 
         assert metadata.training_duration_seconds == pytest.approx(60.0)
 
@@ -853,6 +827,7 @@ class TestOrchestratorMetrics:
             orchestrator.register_callback(events.append)
             orchestrator.config.log_interval = 650
             metadata = await orchestrator.train()
+            assert metadata is not None
 
         assert [e.total_reward for e in capture.episodes] == pytest.approx(
             [0.9, -1.05, -0.5]
@@ -890,6 +865,7 @@ class TestOrchestratorMetrics:
             orchestrator.metrics_logger = capture  # ty: ignore[invalid-assignment]
             orchestrator.register_callback(events.append)
             metadata = await orchestrator.train()
+            assert metadata is not None
 
         assert capture.episodes == []
         progress = [e["metrics"] for e in events if e["type"] == "progress"]

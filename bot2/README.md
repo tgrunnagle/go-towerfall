@@ -57,7 +57,8 @@ The opponent is a **stage**, set with `opponent` in the config or `--opponent`:
   standoff drawn anew for each episode, so the agent cannot learn one bot's habits.
   Training on it is evaluated against `rule_based`, so win rates stay comparable.
 
-`opponent_model_id` must stay unset until self-play arrives. To train on two
+To train against one registry model instead of a stage, set `opponent_model_id` in
+the config; the run is then evaluated against that model. To train on two
 stages in turn, train against `stationary`, then continue from its final
 checkpoint against `rule_based` (`--timesteps` counts the steps already trained):
 
@@ -68,13 +69,53 @@ uv run python -m bot.cli train resume --checkpoint checkpoints/checkpoint_<steps
 uv run python -m bot.cli model evaluate <model-id> --opponent rule_based --episodes 200
 ```
 
+### Self-play
+
+`opponent: self_play` trains one learner against a pool of its own snapshots. At the
+first PPO update at or after each `snapshot_interval` steps (default 500,000) the
+learner is evaluated against `rule_based` and against the latest model in the
+registry, and a copy of it is registered as the next generation. Each episode's
+opponent is the latest model (50%), a random earlier one (30%) or the rule-based bot
+with varied settings (20%); change the shares with `opponent_sampling`. With
+`init_model_id` (or `--init-model-id`) the learner starts from a registry model's
+weights.
+
+**A self-play run needs a registry directory of its own**: every model in the registry
+with the same observation and action spaces is in the pool. The `--registry` option
+sets it (`train start` does not read `registry_path` from the config). Train the first
+model into that registry, then start self-play from it:
+
+```bash
+uv run python -m bot.cli train start --config config/training.yaml --registry ./self_play_registry
+uv run python -m bot.cli train start --config config/training.yaml --registry ./self_play_registry \
+    --checkpoint-dir ./self_play_checkpoints \
+    --opponent self_play --init-model-id ppo_gen_000 --timesteps 5000000
+uv run python -m bot.cli model evaluate ppo_gen_010 --opponent ppo_gen_000 \
+    --registry ./self_play_registry --episodes 200
+```
+
+Only snapshots are registered. A run that ends or is stopped saves a checkpoint with
+the steps since the last one. Resume a stopped or failed run with
+`train resume --run-id <run-id>`, which keeps its registry. To go on from a checkpoint
+file, for example to train a completed run further, name the registry and the
+checkpoint directory again: without `--registry` and `--checkpoint-dir`,
+`train resume --checkpoint` uses the config's `registry_path` and `checkpoint_dir`.
+
+```bash
+uv run python -m bot.cli train resume --checkpoint self_play_checkpoints/checkpoint_<steps>.zip \
+    --config config/training.yaml --opponent self_play --registry ./self_play_registry \
+    --checkpoint-dir ./self_play_checkpoints --timesteps 10000000
+```
+
+### Resuming
+
 A resumed run keeps the checkpoint's PPO hyperparameters. Changing `ppo_config` in
 the `--config` file has no effect, except for `device`, and the CLI warns when the
 values differ. The seed comes from the config (random if unset), not from the
 checkpoint. Resuming a checkpoint that is already at the total number of steps is
 refused; pass a larger `--timesteps`.
 
-Then start training using the CLI:
+### Managing runs
 
 ```bash
 # Validate configuration
@@ -147,6 +188,7 @@ uv run python -m bot.cli model compare <id1> <id2>      # Compare models
 uv run python -m bot.cli model evaluate <id>            # Win rate (95% CI) over 100 one-life episodes vs stationary
 uv run python -m bot.cli model evaluate <id> --opponent rule_based --episodes 200  # vs the rule-based stage
 uv run python -m bot.cli model evaluate checkpoints/checkpoint_2000000.zip --episodes 200  # Evaluate a checkpoint
+uv run python -m bot.cli model evaluate <id> --opponent <other-id> --episodes 200  # vs another registry model
 uv run python -m bot.cli model export <id> --output model.zip  # Export model
 ```
 

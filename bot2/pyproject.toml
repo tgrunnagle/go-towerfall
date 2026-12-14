@@ -15,7 +15,6 @@ dependencies = [
     "typer>=0.29.3",
     "rich>=15.0.0",
     "tensorboard>=2.22.0",
-    "scipy>=1.17.1",
     "matplotlib>=3.11.2",
     "fastapi>=0.115.0",
     "uvicorn>=0.55.0",

@@ -5,6 +5,7 @@ options for the TrainingOrchestrator, including environment settings, training
 hyperparameters, checkpointing, logging, and metrics.
 """
 
+import math
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -14,8 +15,9 @@ import yaml
 from bot.client.http_client import DEFAULT_HTTP_URL
 from bot.config import PPOConfig
 from bot.gym.opponents import (
-    OPPONENT_STAGES,
-    OpponentStage,
+    SELF_PLAY,
+    TRAINING_OPPONENTS,
+    TrainingOpponent,
     unknown_opponent_message,
 )
 from bot.models import DEFAULT_TICKS_PER_STEP, TICK_MS
@@ -28,11 +30,29 @@ GameServerManager still uses them, so they stay on TrainingGameConfig, but a
 training config that sets one is rejected rather than silently ignored.
 """
 
-MODEL_OPPONENTS_UNSUPPORTED = (
-    "opponent_model_id is set, but model opponents are not supported until "
-    f"self-play (#126); choose a stage with `opponent` "
-    f"({' or '.join(OPPONENT_STAGES)}) and remove opponent_model_id."
-)
+
+@dataclass(frozen=True)
+class OpponentSampling:
+    """Share of a self-play run's episodes each kind of opponent plays.
+
+    Attributes:
+        latest: The pool's latest model
+        earlier: A uniformly random earlier model
+        rule_based: The rule-based bot, with settings drawn per episode
+    """
+
+    latest: float = 0.5
+    earlier: float = 0.3
+    rule_based: float = 0.2
+
+    def __post_init__(self) -> None:
+        shares = (self.latest, self.earlier, self.rule_based)
+        if min(shares) < 0 or not math.isclose(sum(shares), 1.0, abs_tol=1e-6):
+            raise ValueError(
+                "opponent_sampling shares must be non-negative and sum to 1, got "
+                f"latest {self.latest}, earlier {self.earlier}, "
+                f"rule_based {self.rule_based}"
+            )
 
 
 @dataclass
@@ -99,10 +119,18 @@ class OrchestratorConfig:
         opponent: The stage trained against: "stationary" (an opponent that
             stands still), "rule_based" (`RuleBasedBot`) or
             "rule_based_varied" (`RuleBasedBot` with settings drawn per
-            episode). Evaluation plays the same stage, except that the varied
-            one is evaluated against "rule_based"
-        opponent_model_id: Model ID for a model opponent. Must be None until
-            self-play arrives
+            episode), or "self_play", which draws each episode's opponent from
+            the registry's models and the varied rule-based bot. Evaluation
+            plays the same stage, except that the varied one and self-play
+            are evaluated against "rule_based"
+        opponent_model_id: Registry model to train and be evaluated against
+            in place of the stage (None for the stage)
+        init_model_id: Registry model a self-play run's learner starts from
+            (None for a new network)
+        snapshot_interval: Env steps between a self-play run's snapshots;
+            each is taken at the first update boundary at or after a multiple
+        opponent_sampling: Share of a self-play run's episodes each kind of
+            opponent plays
         log_interval: Timesteps between logging progress
         eval_interval: Timesteps between evaluation runs
         eval_episodes: Number of one-life episodes per evaluation
@@ -140,8 +168,13 @@ class OrchestratorConfig:
     registry_path: str = "./model_registry"
 
     # Opponent settings
-    opponent: OpponentStage = "stationary"
+    opponent: TrainingOpponent = "stationary"
     opponent_model_id: str | None = None
+
+    # Self-play
+    init_model_id: str | None = None
+    snapshot_interval: int = 500_000
+    opponent_sampling: OpponentSampling = field(default_factory=OpponentSampling)
 
     # Logging
     log_interval: int = 2048
@@ -156,10 +189,18 @@ class OrchestratorConfig:
 
     def __post_init__(self) -> None:
         """Validate configuration after initialization."""
-        if self.opponent_model_id is not None:
-            raise ValueError(MODEL_OPPONENTS_UNSUPPORTED)
-        if self.opponent not in OPPONENT_STAGES:
+        if self.opponent not in TRAINING_OPPONENTS:
             raise ValueError(unknown_opponent_message(self.opponent))
+        if self.opponent == SELF_PLAY and self.opponent_model_id is not None:
+            raise ValueError(
+                "opponent_model_id names one fixed opponent, which self_play does "
+                "not use; remove one of them (init_model_id sets the model a "
+                "self-play run starts from)"
+            )
+        if self.opponent != SELF_PLAY and self.init_model_id is not None:
+            raise ValueError("init_model_id applies only with opponent: self_play")
+        if self.snapshot_interval < 1:
+            raise ValueError("snapshot_interval must be at least 1")
         if self.num_envs < 1:
             raise ValueError("num_envs must be at least 1")
         if not 1 <= self.ticks_per_step <= 50:
@@ -225,6 +266,9 @@ class OrchestratorConfig:
             "registry_path": self.registry_path,
             "opponent": self.opponent,
             "opponent_model_id": self.opponent_model_id,
+            "init_model_id": self.init_model_id,
+            "snapshot_interval": self.snapshot_interval,
+            "opponent_sampling": asdict(self.opponent_sampling),
             "log_interval": self.log_interval,
             "eval_interval": self.eval_interval,
             "eval_episodes": self.eval_episodes,
@@ -276,6 +320,7 @@ class OrchestratorConfig:
                 "by the termination rules); remove them"
             )
         metrics_config_data = data.get("metrics_config", None)
+        sampling_data = data.get("opponent_sampling", None)
 
         # Build nested config objects
         ppo_config = (
@@ -294,17 +339,23 @@ class OrchestratorConfig:
             else MetricsLoggerConfig()
         )
 
+        opponent_sampling = (
+            OpponentSampling(**sampling_data) if sampling_data else OpponentSampling()
+        )
+
         # Filter out nested config keys to avoid duplicate arguments
         remaining_data = {
             k: v
             for k, v in data.items()
-            if k not in ("ppo_config", "game_config", "metrics_config")
+            if k
+            not in ("ppo_config", "game_config", "metrics_config", "opponent_sampling")
         }
 
         return cls(
             ppo_config=ppo_config,
             game_config=game_config,
             metrics_config=metrics_config,
+            opponent_sampling=opponent_sampling,
             **remaining_data,
         )
 

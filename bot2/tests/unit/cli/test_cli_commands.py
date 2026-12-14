@@ -10,7 +10,7 @@ from typer.testing import CliRunner
 
 from bot.cli.main import app
 from bot.cli.run_tracker import RunTracker, TrainingRun
-from bot.config import PPOConfig, TrainingConfig
+from bot.config import PPOConfig, PPOCoreConfig, TrainingConfig
 from bot.training.orchestrator_config import OrchestratorConfig
 from bot.training.registry import ModelRegistry
 
@@ -206,13 +206,14 @@ class TestTrainStartupErrors:
     def test_train_start_with_model_opponent_fails(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """AC3.5: --opponent fails at startup, pointing at self-play."""
+        """--opponent names a stage or self-play; a model has its own setting."""
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", str(tmp_path))
         result = runner.invoke(app, ["train", "start", "--opponent", "ppo_gen_000"])
         assert result.exit_code == 1
         output = " ".join(strip_ansi(result.stdout).split())
-        assert "model opponents are not supported until self-play" in output
+        assert "choose one of stationary, rule_based" in output
+        assert "set opponent_model_id in the config" in output
 
     def test_train_resume_legacy_checkpoint_fails(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -562,6 +563,21 @@ class TestConfigCommands:
             assert result.exit_code == 0
             assert "warning" in result.stdout.lower()
 
+    def test_config_validate_warns_of_a_run_without_snapshots(
+        self, tmp_path: Path
+    ) -> None:
+        for opponent, warned in (("self_play", True), ("rule_based", False)):
+            config_path = tmp_path / f"{opponent}.yaml"
+            OrchestratorConfig(
+                opponent=opponent,
+                total_timesteps=100_000,
+                snapshot_interval=200_000,
+            ).to_yaml(config_path)
+            result = runner.invoke(app, ["config", "validate", str(config_path)])
+            assert result.exit_code == 0
+            output = " ".join(strip_ansi(result.output).split())
+            assert ("will register no model" in output) == warned
+
     def test_config_validate_verbose(self) -> None:
         """Test verbose validation output."""
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -878,6 +894,7 @@ class TestTrainStartReport:
 
         class FakeOrchestrator:
             logged_error = None
+            finished = True
 
             def __init__(self, config: OrchestratorConfig) -> None:
                 self.config = config
@@ -1103,6 +1120,218 @@ class TestTrainResumeRun:
         [run] = self._runs(tmp_path)
         assert run.state == "completed"
         assert run.last_checkpoint == str(tmp_path / "ck" / "checkpoint_320.zip")
+
+    def test_stopped_self_play_run_resumes(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Stopped before its first snapshot, the run says so and resumes by ID."""
+        from stable_baselines3.common.vec_env import DummyVecEnv, VecEnv
+
+        from bot.training.orchestrator import EnvSpec
+        from bot.training.self_play import SelfPlayTrainer
+        from tests.unit.fake_game_env import FakeGameEnv
+
+        def env_factory(config: OrchestratorConfig, spec: EnvSpec) -> VecEnv:
+            return DummyVecEnv([FakeGameEnv for _ in range(spec.num_envs)])
+
+        stops = [True, False]
+
+        def make_trainer(config: OrchestratorConfig) -> SelfPlayTrainer:
+            trainer = SelfPlayTrainer(config, env_factory)
+            if stops.pop(0):
+                trainer.register_callback(
+                    lambda e: e["type"] == "progress" and trainer.stop()
+                )
+            return trainer
+
+        monkeypatch.setattr("bot.cli.commands.train.SelfPlayTrainer", make_trainer)
+        config_file = tmp_path / "training.yaml"
+        OrchestratorConfig(
+            num_envs=2,
+            total_timesteps=256,
+            snapshot_interval=200,
+            log_interval=64,
+            eval_episodes=2,
+            ppo_config=PPOConfig(
+                core=PPOCoreConfig(n_steps=64, batch_size=64, n_epochs=1),
+                training=TrainingConfig(device="cpu"),
+            ),
+        ).to_yaml(config_file)
+        registry = tmp_path / "reg"
+
+        started = runner.invoke(
+            app,
+            [
+                "train",
+                "start",
+                "--config",
+                str(config_file),
+                "--opponent",
+                "self_play",
+                "--registry",
+                str(registry),
+                "--checkpoint-dir",
+                str(tmp_path / "ck"),
+            ],
+        )
+
+        assert started.exit_code == 0, started.output
+        output = " ".join(strip_ansi(started.output).split())
+        [run] = self._runs(tmp_path)
+        assert run.state == "stopped"
+        assert f"train resume --run-id {run.run_id}" in output
+        assert "No snapshot was taken in this session" in output
+        assert run.last_checkpoint == str(tmp_path / "ck" / "checkpoint_64.zip")
+        # It has registered nothing, so no generation is shown as its own.
+        assert run.generation is None
+        status = runner.invoke(app, ["train", "status", "--run-id", run.run_id])
+        assert "Generation: -" in strip_ansi(status.output)
+        listed = runner.invoke(app, ["train", "list"])
+        assert listed.exit_code == 0
+
+        resumed = runner.invoke(app, ["train", "resume", "--run-id", run.run_id])
+
+        assert resumed.exit_code == 0, resumed.output
+        [run] = self._runs(tmp_path)
+        assert run.state == "completed"
+        [metadata] = ModelRegistry(registry).list_models()
+        output = " ".join(strip_ansi(resumed.output).split())
+        assert f"Model: {metadata.model_id}" in output
+        assert "Win rate vs rule_based: 1.000" in output
+
+    async def test_background_self_play_run(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """It trains with the self-play trainer, and its record names the last
+        generation registered, not the next one."""
+        from stable_baselines3.common.vec_env import DummyVecEnv, VecEnv
+
+        from bot.cli.commands.train import _run_training_background
+        from bot.training.orchestrator import EnvSpec
+        from bot.training.self_play import SelfPlayTrainer
+        from tests.unit.fake_game_env import FakeGameEnv
+
+        def env_factory(config: OrchestratorConfig, spec: EnvSpec) -> VecEnv:
+            return DummyVecEnv([FakeGameEnv for _ in range(spec.num_envs)])
+
+        monkeypatch.setattr(
+            "bot.cli.commands.train.SelfPlayTrainer",
+            lambda config: SelfPlayTrainer(config, env_factory),
+        )
+        # Rollouts of 128 steps: snapshots at 256, 512 and 640, then progress
+        # events up to 768.
+        config = OrchestratorConfig(
+            num_envs=2,
+            total_timesteps=768,
+            opponent="self_play",
+            snapshot_interval=200,
+            log_interval=64,
+            eval_episodes=2,
+            checkpoint_dir=str(tmp_path / "ck"),
+            registry_path=str(tmp_path / "reg"),
+            ppo_config=PPOConfig(
+                core=PPOCoreConfig(n_steps=64, batch_size=64, n_epochs=1),
+                training=TrainingConfig(device="cpu"),
+            ),
+        )
+        tracker = RunTracker(str(tmp_path))
+        run = tracker.create_run(config_snapshot=config.to_dict(), total_timesteps=768)
+        run.start()
+
+        await _run_training_background(config, run, tracker)
+
+        models = ModelRegistry(tmp_path / "reg").list_models()
+        assert [m.training_metrics.total_timesteps for m in models] == [256, 512, 640]
+        [saved] = self._runs(tmp_path)
+        assert saved.state == "completed"
+        assert saved.timesteps == 768
+        assert saved.generation == 2
+
+    def test_run_directories_with_a_checkpoint(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The options set where a resumed run keeps its models and checkpoints,
+        and are recorded."""
+        resumed = self._stub_resume(monkeypatch)
+        registry = str(tmp_path / "self_play_registry")
+        checkpoints = str(tmp_path / "self_play_checkpoints")
+        result = runner.invoke(
+            app,
+            [
+                "train",
+                "resume",
+                "--checkpoint",
+                str(self._checkpoint(tmp_path, 64)),
+                "--opponent",
+                "self_play",
+                "--registry",
+                registry,
+                "--checkpoint-dir",
+                checkpoints,
+            ],
+        )
+        assert result.exit_code == 0, result.output
+        assert [(c.registry_path, c.checkpoint_dir) for c in resumed] == [
+            (registry, checkpoints)
+        ]
+        [run] = self._runs(tmp_path)
+        assert (run.registry_path, run.checkpoint_dir) == (registry, checkpoints)
+        assert run.config_snapshot["registry_path"] == registry
+        assert run.config_snapshot["checkpoint_dir"] == checkpoints
+        assert "self_play_registry" in "".join(strip_ansi(result.output).split())
+        for option in (["--registry", registry], ["--checkpoint-dir", checkpoints]):
+            result = runner.invoke(
+                app, ["train", "resume", "--run-id", run.run_id, *option]
+            )
+            assert result.exit_code == 1
+            output = " ".join(strip_ansi(result.output).split())
+            assert "--checkpoint-dir apply only with --checkpoint" in output
+
+    def test_init_model_id_reaches_the_run(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        started: list[OrchestratorConfig] = []
+
+        async def fake_run(config: OrchestratorConfig, *args: object) -> None:
+            started.append(config)
+
+        monkeypatch.setattr("bot.cli.commands.train._run_training", fake_run)
+        options = ["--opponent", "self_play", "--init-model-id", "ppo_gen_000"]
+        assert runner.invoke(app, ["train", "start", *options]).exit_code == 0
+        assert started[0].opponent == "self_play"
+        assert started[0].init_model_id == "ppo_gen_000"
+        # Without self-play the option is refused rather than ignored.
+        assert runner.invoke(app, ["train", "start", *options[2:]]).exit_code == 1
+
+    def test_opponent_option_replaces_the_configured_one(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Settings the new opponent does not use are dropped."""
+        resumed = self._stub_resume(monkeypatch)
+        checkpoint = self._checkpoint(tmp_path, 64)
+        for configured in (
+            OrchestratorConfig(opponent_model_id="ppo_gen_000"),
+            OrchestratorConfig(opponent="self_play", init_model_id="ppo_gen_000"),
+        ):
+            config_file = tmp_path / "training.yaml"
+            configured.to_yaml(config_file)
+            result = runner.invoke(
+                app,
+                [
+                    "train",
+                    "resume",
+                    "--checkpoint",
+                    str(checkpoint),
+                    "--config",
+                    str(config_file),
+                    "--opponent",
+                    "rule_based",
+                ],
+            )
+            assert result.exit_code == 0, result.output
+        assert [
+            (c.opponent, c.opponent_model_id, c.init_model_id) for c in resumed
+        ] == [("rule_based", None, None)] * 2
 
     @pytest.mark.parametrize("text", ["num_env: 4\n", "", "num_envs: [1\n"])
     def test_bad_config_file_is_reported(self, tmp_path: Path, text: str) -> None:

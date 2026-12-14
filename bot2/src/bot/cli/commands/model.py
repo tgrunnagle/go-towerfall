@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Annotated, cast
+from typing import Annotated
 
 import typer
 from stable_baselines3 import PPO
@@ -16,15 +16,11 @@ from bot.cli.utils.output import (
     print_success,
 )
 from bot.client.http_client import DEFAULT_HTTP_URL
-from bot.gym.opponents import (
-    OPPONENT_STAGES,
-    OpponentStage,
-    make_opponent,
-    unknown_opponent_message,
-)
+from bot.gym.opponents import OPPONENT_STAGES, Opponent, make_opponent
 from bot.gym.stepped_env import SteppedVecEnv
 from bot.gym.termination import TerminationConfig
 from bot.models import DEFAULT_TICKS_PER_STEP
+from bot.training.opponent_pool import FrozenPolicies, fixed_model_opponent
 from bot.training.orchestrator import is_sb3_checkpoint
 from bot.training.policy_rollout import run_policy_episodes
 from bot.training.registry import (
@@ -219,6 +215,26 @@ def compare_models(
         )
 
 
+def _evaluation_opponent(
+    opponent: str, registry_path: str, seed: int | None
+) -> Opponent:
+    """The opponent a stage or a registry model's ID names, or exit."""
+    if opponent in OPPONENT_STAGES:
+        return make_opponent(opponent, seed)
+    try:
+        policies = FrozenPolicies(get_registry(registry_path), "cpu")
+        return fixed_model_opponent(policies, opponent)
+    except ModelNotFoundError:
+        print_error(
+            f"Unknown opponent '{opponent}': choose one of "
+            f"{', '.join(OPPONENT_STAGES)}, or the ID of a model in the registry"
+        )
+        raise typer.Exit(1)
+    except Exception as e:
+        print_error(f"Failed to load opponent '{opponent}': {e}")
+        raise typer.Exit(1)
+
+
 @app.command("evaluate")
 def evaluate_model(
     model_id: Annotated[
@@ -257,14 +273,18 @@ def evaluate_model(
     ] = DEFAULT_TICKS_PER_STEP,
     seed: Annotated[
         int | None,
-        typer.Option("--seed", min=0, help="Run seed for the rooms and the opponent"),
+        typer.Option(
+            "--seed",
+            min=0,
+            help="Seed for the rooms, the opponent and the sampled actions",
+        ),
     ] = None,
     opponent: Annotated[
         str,
         typer.Option(
             "--opponent",
             "-o",
-            help=f"Opponent stage: {' or '.join(OPPONENT_STAGES)}",
+            help=f"Opponent: {' or '.join(OPPONENT_STAGES)}, or a registry model's ID",
         ),
     ] = "stationary",
     num_envs: Annotated[
@@ -277,20 +297,19 @@ def evaluate_model(
         ),
     ] = 4,
 ) -> None:
-    """Evaluate a model on the stepped environment against an opponent stage.
+    """Evaluate a model on the stepped environment against a stage or a model.
 
     Plays one-life episodes, sampling actions from the policy. Prints the
-    wins, losses and draws, the win rate with its 95% Wilson interval, and
-    kills, deaths and rewards.
+    wins, losses and draws, the win rate and the decisive win rate (draws left
+    out) with their 95% Wilson intervals, and kills, deaths and rewards.
 
     Examples:
         uv run python -m bot.cli model evaluate ppo_gen_003 --episodes 100
         uv run python -m bot.cli model evaluate ppo_gen_003 --opponent rule_based
+        uv run python -m bot.cli model evaluate ppo_gen_003 --opponent ppo_gen_000
         uv run python -m bot.cli model evaluate checkpoints/checkpoint_2000000.zip
     """
-    if opponent not in OPPONENT_STAGES:
-        print_error(unknown_opponent_message(opponent))
-        raise typer.Exit(1)
+    opponent_player = _evaluation_opponent(opponent, registry_path, seed)
 
     checkpoint = Path(model_id)
     try:
@@ -302,14 +321,14 @@ def evaluate_model(
                 )
                 raise typer.Exit(1)
             check_checkpoint_spaces(checkpoint)
-            model = PPO.load(checkpoint, device="cpu")
+            model = PPO.load(checkpoint, device="cpu", seed=seed)
         elif checkpoint.suffix == ".zip" or "/" in model_id or "\\" in model_id:
             # Model IDs hold neither, so this was meant as a path.
             print_error(f"Checkpoint not found: {model_id}")
             raise typer.Exit(1)
         else:
             registry = get_registry(registry_path)
-            model, _ = registry.get_sb3_model(model_id, device="cpu")
+            model, _ = registry.get_sb3_model(model_id, device="cpu", seed=seed)
     except typer.Exit:
         raise
     except ModelNotFoundError:
@@ -332,7 +351,7 @@ def evaluate_model(
         ticks_per_step=ticks_per_step,
         max_episode_steps=max_steps,
         termination_config=TerminationConfig.one_life(max_steps),
-        opponent=make_opponent(cast(OpponentStage, opponent), seed),
+        opponent=opponent_player,
         room_name_prefix="Evaluation",
         player_name="EvalBot",
     )
@@ -361,6 +380,12 @@ def evaluate_model(
     table.add_row(
         "Win Rate 95% CI",
         f"{metrics['win_rate_low']:.3f} to {metrics['win_rate_high']:.3f}",
+    )
+    table.add_row("Decisive Win Rate", f"{metrics['decisive_win_rate']:.3f}")
+    table.add_row(
+        "Decisive Win Rate 95% CI",
+        f"{metrics['decisive_win_rate_low']:.3f} to "
+        f"{metrics['decisive_win_rate_high']:.3f}",
     )
     table.add_row("Kills", str(metrics["total_kills"]))
     table.add_row("Deaths", str(metrics["total_deaths"]))

@@ -23,7 +23,7 @@ class TestTrainingRun:
         assert run.state == "pending"
         assert run.timesteps == 0
         assert run.total_timesteps == 100000
-        assert run.generation == 0
+        assert run.generation is None
         assert run.start_time is None
         assert run.end_time is None
 

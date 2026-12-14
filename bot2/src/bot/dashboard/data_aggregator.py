@@ -123,11 +123,11 @@ class DataAggregator:
         else:
             opponent_type = metadata.opponent_model_id
 
-        # The averages are the final evaluation's, so its episode count turns
+        # The averages are the first evaluation's, so its episode count turns
         # them back into totals. In metadata without evaluations that count is
         # total_episodes; since then total_episodes counts training episodes.
         averaged_episodes = (
-            metadata.evaluations[-1].episodes
+            metadata.evaluations[0].episodes
             if metadata.evaluations
             else training.total_episodes
         )

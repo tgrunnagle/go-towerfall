@@ -1,7 +1,7 @@
 """Dashboard module for visualizing ML model training metrics.
 
 This module provides tools for comparing performance metrics across model
-generations in the successive training pipeline.
+generations.
 """
 
 from bot.dashboard.data_aggregator import DataAggregator

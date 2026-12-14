@@ -1,8 +1,8 @@
 """Model Registry module for managing trained PPO models.
 
 This module provides components for storing, versioning, and retrieving
-trained models with associated metadata. It is a core part of the
-successive training pipeline.
+trained models with associated metadata. A self-play run's registry is also
+its opponent pool.
 
 Usage:
     from bot.training.registry import ModelRegistry, TrainingMetrics
@@ -49,6 +49,7 @@ from bot.training.registry.model_metadata import (
 from bot.training.registry.model_registry import (
     LegacyModelError,
     ModelAlreadyExistsError,
+    ModelFileMissingError,
     ModelNotFoundError,
     ModelRegistry,
     ModelSpaceMismatchError,
@@ -71,6 +72,7 @@ __all__ = [
     "ModelNotFoundError",
     "LegacyModelError",
     "ModelAlreadyExistsError",
+    "ModelFileMissingError",
     "ModelSpaceMismatchError",
     # Checks
     "check_checkpoint_spaces",

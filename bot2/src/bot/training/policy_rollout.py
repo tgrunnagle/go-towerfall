@@ -105,9 +105,20 @@ class PolicyEvaluation:
         """95% Wilson interval of the win rate."""
         return wilson_interval(self.wins, self.episodes)
 
+    @property
+    def decisive_win_rate(self) -> float:
+        """Wins over wins plus losses, draws left out (0 if there are none)."""
+        decisive = self.wins + self.losses
+        return self.wins / decisive if decisive else 0.0
+
+    def decisive_win_rate_interval(self) -> tuple[float, float]:
+        """95% Wilson interval of the decisive win rate."""
+        return wilson_interval(self.wins, self.wins + self.losses)
+
     def summary(self) -> dict[str, float]:
         """Aggregate metrics over the episodes (zeros when there are none)."""
         low, high = self.win_rate_interval()
+        decisive_low, decisive_high = self.decisive_win_rate_interval()
         outcome_counts = {
             "wins": self.wins,
             "losses": self.losses,
@@ -115,6 +126,9 @@ class PolicyEvaluation:
             "win_rate": self.win_rate,
             "win_rate_low": low,
             "win_rate_high": high,
+            "decisive_win_rate": self.decisive_win_rate,
+            "decisive_win_rate_low": decisive_low,
+            "decisive_win_rate_high": decisive_high,
         }
         if not self.rewards:
             return {

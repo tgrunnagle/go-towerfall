@@ -1,0 +1,43 @@
+"""Register small SB3 models, so that tests have a registry to draw from."""
+
+from stable_baselines3 import PPO
+
+from bot.training.registry import ModelRegistry, TrainingMetrics
+from tests.unit.fixed_spaces_env import FixedSpacesEnv
+
+
+def add_sb3_model(
+    registry: ModelRegistry,
+    *,
+    seed: int = 0,
+    hidden_sizes: tuple[int, ...] = (16,),
+    total_timesteps: int = 0,
+    env: FixedSpacesEnv | None = None,
+) -> str:
+    """Register an untrained model as the next generation and return its ID."""
+    model = PPO(
+        "MlpPolicy",
+        env or FixedSpacesEnv(),
+        seed=seed,
+        device="cpu",
+        n_steps=8,
+        batch_size=8,
+        policy_kwargs={"net_arch": list(hidden_sizes)},
+    )
+    return registry.register_sb3_model(
+        model=model,
+        generation=registry.get_next_generation(),
+        opponent_model_id=None,
+        training_metrics=TrainingMetrics(
+            total_episodes=0,
+            total_timesteps=total_timesteps,
+            average_reward=0.0,
+            average_episode_length=0.0,
+            win_rate=0.0,
+            average_kills=0.0,
+            average_deaths=0.0,
+            kills_deaths_ratio=0.0,
+        ),
+        hyperparameters={},
+        training_duration_seconds=0.0,
+    )
