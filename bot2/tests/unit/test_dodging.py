@@ -157,6 +157,31 @@ class TestDodging:
         state = scene(steep, blocks=((BOT_X + wall_x, BOT_Y - 20.0),))
         assert (key, True) in keys(RuleBasedBot("bot"), state)
 
+    @pytest.mark.parametrize(
+        ("dashed_sec", "expected"), [(0.1, [("w", True)]), (0.0, [])]
+    )
+    def test_counts_the_dash_in_progress(
+        self, dashed_sec: float, expected: list[Any]
+    ) -> None:
+        """An arrow from behind catches a dash that ends soon, not one just begun."""
+        cooldown_until_sec = START_SEC - dashed_sec + 0.5
+        dashing = {
+            "dx": 600.0,
+            "dashing": True,
+            "dash_cooldown_until": cooldown_until_sec * 1000.0,
+        }
+        behind = arrow_at(-215.0, -5.0, 800.0, 0.0)
+        assert keys(RuleBasedBot("bot"), scene(behind, bot=dashing)) == expected
+
+    def test_counts_the_wall_that_stops_the_walk(self) -> None:
+        """The arrow falls where the wall holds the bot; without it, behind the bot."""
+        walking = {"dx": 300.0}
+        arrow = arrow_at(10.0, -180.0, 0.0, 600.0)
+        wall = ((BOT_X + 30.0, BOT_Y - 20.0),)
+        sent = keys(RuleBasedBot("bot"), scene(arrow, bot=walking, blocks=wall))
+        assert sent[-2:] == [("a", True), ("space", True)]
+        assert keys(RuleBasedBot("bot"), scene(arrow, bot=walking)) == [("d", False)]
+
     def test_keeps_shooting_while_it_dodges(self) -> None:
         bot = RuleBasedBot("bot")
         bot.update_state(scene(LEVEL))
