@@ -30,6 +30,7 @@ class NormalizationConstants:
     MAX_ARROWS: int = 4
     MAX_JUMPS: int = 2
     DASH_COOLDOWN_SEC: float = 0.5  # from the start of a dash
+    CATCH_COOLDOWN_SEC: float = 0.75  # from the right click, after a missed catch
 
     # Arrow constants
     MAX_ARROW_POWER_TIME: float = 0.8  # seconds to reach max power

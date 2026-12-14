@@ -33,6 +33,8 @@ def make_player(
     shooting: bool = False,
     shooting_start_time: float | None = None,
     shot_cooldown_until: float | None = None,
+    catching: bool = False,
+    catch_cooldown_until: float | None = None,
     dead: bool = False,
     jump_count: int = 0,
     arrow_count: int = 4,
@@ -54,6 +56,8 @@ def make_player(
         sht=shooting,
         shooting_start_time=shooting_start_time,
         shot_cooldown_until=shot_cooldown_until,
+        catching=catching,
+        catch_cooldown_until=catch_cooldown_until,
         jc=jump_count,
         ac=arrow_count,
         dashing=dashing,
@@ -310,6 +314,49 @@ class TestEgocentricObservation:
         assert layout.player(enemy_view, 0, "dashing") == float(dashing)
         assert layout.own(enemy_view, "dashing") == 0.0
 
+    @pytest.mark.parametrize(
+        ("until", "now_ms", "left"),
+        [
+            (5000.0, 3000.0, 1.0),
+            (5000.0, 4250.0, 1.0),
+            (5000.0, 4700.0, 0.4),
+            (5000.0, 5000.0, 0.0),
+            (5000.0, 6000.0, 0.0),
+            (None, 4000.0, 0.0),
+        ],
+    )
+    def test_catch_cooldown_feature(
+        self,
+        builder: EgocentricObservationBuilder,
+        layout: Layout,
+        until: float | None,
+        now_ms: float,
+        left: float,
+    ) -> None:
+        """The time left until a new catch, as a fraction of 0.75 s."""
+        me = make_player("me", 400, 400, catch_cooldown_until=until)
+        obs = builder.build(make_state([me]), "me", now_ms)
+        assert layout.own(obs, "catch_cooldown") == pytest.approx(left)
+
+    def test_catch_windows_shown(
+        self, builder: EgocentricObservationBuilder, layout: Layout
+    ) -> None:
+        """The bot sees its own catch window and each enemy's."""
+        idle = make_player("idle", 400, 400)
+        catcher = make_player("catcher", 500, 400, catching=True)
+        other = make_player("other", 700, 400)
+        state = make_state([idle, catcher, other])
+
+        obs = builder.build(state, "idle", 0.0)
+        assert layout.own(obs, "catching") == 0.0
+        assert layout.player(obs, 0, "catching") == 1.0
+        assert layout.player(obs, 1, "catching") == 0.0
+        assert layout.player(obs, 2, "catching") == 0.0
+
+        obs = builder.build(state, "catcher", 0.0)
+        assert layout.own(obs, "catching") == 1.0
+        assert layout.player(obs, 0, "catching") == 0.0
+
     @pytest.mark.parametrize("y", [300.0, 700.0])
     def test_local_patch_covers_full_room_height(
         self, builder: EgocentricObservationBuilder, layout: Layout, y: float
@@ -385,8 +432,8 @@ class TestEgocentricObservation:
         )
 
     def test_layout_and_bounds(self, builder: EgocentricObservationBuilder) -> None:
-        """AC2.3: 259 values, finite and in [-1, 1], for 1,000 random valid states."""
-        assert EgocentricObservationConfig().total_size == 259
+        """AC2.3: 264 values, finite and in [-1, 1], for 1,000 random valid states."""
+        assert EgocentricObservationConfig().total_size == 264
         rng = random.Random(123)  # noqa: S311  seeded test data, not security-sensitive
         for n in range(1000):
             now_ms = rng.uniform(0, 1e7)
@@ -403,6 +450,10 @@ class TestEgocentricObservation:
                         [None, now_ms - rng.uniform(-1000, 10000)]
                     ),
                     shot_cooldown_until=rng.choice(
+                        [None, now_ms + rng.uniform(-5000, 5000)]
+                    ),
+                    catching=rng.random() < 0.3,
+                    catch_cooldown_until=rng.choice(
                         [None, now_ms + rng.uniform(-5000, 5000)]
                     ),
                     dead=rng.random() < 0.2,
@@ -449,7 +500,7 @@ class TestEgocentricObservation:
             state = make_state(players, arrows, blocks)
             viewer = rng.choice(players).id
             obs = builder.build(state, viewer, now_ms, previous)
-            assert obs.shape == (259,)
+            assert obs.shape == (264,)
             assert np.isfinite(obs).all()
             assert obs.min() >= -1.0
             assert obs.max() <= 1.0

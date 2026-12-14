@@ -92,18 +92,19 @@ class TestOpponentStages:
 
     @requires_server
     @pytest.mark.slow
-    @pytest.mark.parametrize("map_type", ["gauntlet", "tower_1"])
+    @pytest.mark.parametrize(("map_type", "wins"), [("sky_islands", 90), ("keep", 40)])
     def test_rule_based_beats_idle_agent_on_other_maps(
-        self, server_url: str, map_type: str
+        self, server_url: str, map_type: str, wins: int
     ) -> None:
-        """AC3.2: platforms stop it often, since it does not find a way around.
+        """AC3.2, on maps that replace the issue's gauntlet and tower_1 (#177).
 
-        The issue asks for 40, set when players could spawn on one point. With
-        separate spawns (#172) six seeds gave 32 to 49 wins, 40 on average, so
-        the issue's author lowered it to 30.
+        Six seeds gave 100 wins each on sky_islands and 56 to 72 on keep, where
+        walls stop the bot often, since it does not find a way around. It never
+        wins on tower_1 or switchback: it takes the shortest way to the enemy,
+        which can lead across an edge of the room that a wall closes.
         """
         outcomes = agent_outcomes(server_url, "rule_based", "idle", map_type)
-        assert outcomes["loss"] >= 30, outcomes
+        assert outcomes["loss"] >= wins, outcomes
 
     @requires_server
     def test_varied_beats_idle_agent_and_repeats(self, server_url: str) -> None:

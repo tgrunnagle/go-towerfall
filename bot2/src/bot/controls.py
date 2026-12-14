@@ -10,7 +10,8 @@ horizontal velocity again, and the held key takes over when a dash or a
 commitment (both air moves used) ends, during which keys steer nothing. A wall
 still zeroes the velocity until the next key-down. A death, a respawn or a lost
 connection releases every key. Input for a dead player, a click outside the
-room, a shot with no arrows or a press during a shot cooldown is dropped.
+room, a shot with no arrows, a press during a shot cooldown or a catch during
+a catch window or cooldown is dropped.
 So the mapping reconciles against the observed player instead of trusting
 what it last sent:
 
@@ -24,9 +25,11 @@ what it last sent:
 - Shoot: click-down when hold is wanted and the player is not shooting;
   click-up when release is wanted and the player is shooting. A click-down
   with no in-room target is skipped; a click-up, which the server accepts
-  anywhere, then goes to the full-length point along the aim. Cancel is a
-  right-click at the player while it is shooting, which ends the charge with
-  no arrow and no cost, and nothing while it is not.
+  anywhere, then goes to the full-length point along the aim.
+- Cancel: a right-click at the player. While it is shooting, that ends the
+  charge with no arrow and no cost. Otherwise it starts a catch, and is sent
+  only when no catch window is open and no catch cooldown runs, so a policy
+  that keeps choosing it does not flood the server.
 - Aim: a direction event when the bucket changes, or when the observed
   direction differs from the bucket's angle (the server resets it on spawn
   and respawn).
@@ -42,7 +45,7 @@ Usage:
 
     action_space = gym.spaces.MultiDiscrete(CONTROL_DIMS)
     wanted = Controls.from_action(policy_output)
-    events = map_controls(previous, wanted, player, room_width, room_height)
+    events = map_controls(previous, wanted, player, room_width, room_height, now_ms)
     previous = controls_in_effect(wanted, player)
 """
 
@@ -113,7 +116,8 @@ class Controls:
         jump: True while jump is held down
         dive: True while dive is held down
         dash: True while dash is held down; the server dashes once per press
-        shoot: Release, hold, or cancel the charge with no arrow
+        shoot: Release, hold, or cancel: a right click, which ends the charge
+            with no arrow, or starts a catch when there is no charge
         aim: Aim bucket, 0 to 15
     """
 
@@ -258,12 +262,21 @@ def _key_edge(previous: bool, wanted: bool, key: KeyboardKey) -> list[KeyboardAc
     return []
 
 
+def _can_catch(player: PlayerState, now_ms: float) -> bool:
+    """Whether a right click would open a catch window for an idle player."""
+    if player.catching:
+        return False
+    until = player.catch_cooldown_until
+    return until is None or now_ms >= until
+
+
 def map_controls(
     previous: Controls,
     wanted: Controls,
     player: PlayerState,
     room_width: float,
     room_height: float,
+    now_ms: float,
 ) -> list[BotAction]:
     """Turn the change from previous to wanted controls into game events.
 
@@ -275,6 +288,8 @@ def map_controls(
         player: The player's observed state this step
         room_width: Room width in pixels
         room_height: Room height in pixels
+        now_ms: Current time in milliseconds, on the time base of the
+            server's reported cooldown ends
 
     Returns:
         Events in send order: move, jump and dive keys, then a direction event,
@@ -310,7 +325,7 @@ def map_controls(
     # is retried on the next step.
     hold = wanted.shoot == Shoot.HOLD
     if wanted.shoot == Shoot.CANCEL:
-        if player.shooting:
+        if player.shooting or _can_catch(player, now_ms):
             events.append(("mouse_right", True, player.x, player.y))
     elif hold != player.shooting:
         target = click_target(player.x, player.y, wanted.aim, room_width, room_height)

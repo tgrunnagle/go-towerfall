@@ -142,6 +142,17 @@ class TestPlayerStateModel:
 class TestPlayerState:
     """The over-charge rule's state, as the server reports it."""
 
+    def test_parses_catch_state(self) -> None:
+        """`cth` and `ccd` parse; absent, there is no window or cooldown."""
+        data = player_state("p1", catching=True, catch_cooldown_until=750.0)
+        player = PlayerState.model_validate(data)
+        assert player.catching
+        assert player.catch_cooldown_until == 750.0
+        del data[StateKeys.CATCHING], data[StateKeys.CATCH_COOLDOWN_UNTIL]
+        player = PlayerState.model_validate(data)
+        assert not player.catching
+        assert player.catch_cooldown_until is None
+
     def test_parses_shot_cooldown_until(self) -> None:
         """AC1.1: `shcd` parses into shot_cooldown_until; absent, it is None."""
         data = {
@@ -679,6 +690,8 @@ class TestConstants:
         assert GAME_CONSTANTS.PLAYER_DASH_SPEED_METERS_PER_SEC == 30.0
         assert GAME_CONSTANTS.PLAYER_DASH_DURATION_SEC == 0.15
         assert GAME_CONSTANTS.PLAYER_DASH_COOLDOWN_SEC == 0.5
+        assert GAME_CONSTANTS.PLAYER_CATCH_WINDOW_SEC == 0.15
+        assert GAME_CONSTANTS.PLAYER_CATCH_COOLDOWN_SEC == 0.75
         assert GAME_CONSTANTS.PLAYER_STARTING_ARROWS == 4
         assert GAME_CONSTANTS.ARROW_MAX_POWER_TIME_SEC == 0.8
         assert GAME_CONSTANTS.ARROW_MIN_LAUNCH_SPEED_METERS_PER_SEC == 15.0

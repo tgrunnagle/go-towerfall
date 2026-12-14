@@ -25,9 +25,10 @@ from bot.controls import (
     controls_in_effect,
     map_controls,
 )
-from bot.gym.stepped_env import SteppedVecEnv
+from bot.gym.stepped_env import SteppedVecEnv, bot_action_to_json
 from bot.gym.termination import TerminationConfig
 from bot.models import GAME_CONSTANTS, ArrowState, GameState, PlayerState
+from bot.models.constants import DEFAULT_TICKS_PER_STEP
 from bot.observation.egocentric import OWN_FEATURES
 from tests.conftest import requires_server, unique_room_name
 
@@ -63,7 +64,9 @@ class AimedShooter:
         sim_times_ms: Sequence[int],
     ) -> list[list[BotAction]]:
         batch: list[list[BotAction]] = []
-        for i, (state, player_id) in enumerate(zip(states, player_ids, strict=True)):
+        for i, (state, player_id, now_ms) in enumerate(
+            zip(states, player_ids, sim_times_ms, strict=True)
+        ):
             me = state.players[player_id]
             target = next(p for pid, p in state.players.items() if pid != player_id)
             if target.dx == 0 and _at_floor_left_face(target):
@@ -77,7 +80,12 @@ class AimedShooter:
             previous = self._previous.get(i, Controls())
             batch.append(
                 map_controls(
-                    previous, wanted, me, state.canvas_size_x, state.canvas_size_y
+                    previous,
+                    wanted,
+                    me,
+                    state.canvas_size_x,
+                    state.canvas_size_y,
+                    now_ms,
                 )
             )
             self._previous[i] = controls_in_effect(wanted, me)
@@ -524,3 +532,64 @@ class TestSteppedRoomRespawn:
                 f"victim respawned after {ticks_until_respawn} ticks, "
                 f"before the respawn time of {respawn_ticks} ticks"
             )
+
+
+@pytest.mark.integration
+class TestSteppedRoomCatch:
+    """The policy's cancel as a catch, driven through the step endpoint."""
+
+    @requires_server
+    @pytest.mark.parametrize(
+        ("shoot", "lives"),
+        [
+            pytest.param(Shoot.CANCEL, True, id="cancel"),
+            pytest.param(Shoot.RELEASE, False, id="release"),
+        ],
+    )
+    def test_cancel_catches_arriving_arrow(
+        self, server_url: str, shoot: Shoot, lives: bool
+    ) -> None:
+        """An agent that chooses cancel as an arrow arrives lives, and gets no death.
+
+        The same shot kills the agent when it chooses release instead.
+        """
+        with httpx.Client(base_url=server_url, timeout=10.0) as http:
+            room = _SteppedRoom.create(http, unique_room_name("Catch"))
+            agent_id, shooter_id = room.player_ids
+            room.reset(seed=0)
+            state = room.walk_to(shooter_id, agent_id)
+            agent = PlayerState.model_validate(state["objectStates"][agent_id])
+
+            # The arrow of this point-blank shot starts inside the agent.
+            aim = {"type": "click", "x": agent.x + 1.0, "y": agent.y, "button": 0}
+            state = room.step({shooter_id: [{**aim, "isDown": True}]}, ticks=25)
+            agent = PlayerState.model_validate(state["objectStates"][agent_id])
+            chosen = map_controls(
+                Controls(),
+                Controls(shoot=shoot),
+                agent,
+                int(GAME_CONSTANTS.ROOM_SIZE_PIXELS_X),
+                int(GAME_CONSTANTS.ROOM_SIZE_PIXELS_Y),
+                state["simTimeMs"],
+            )
+            state = room.step(
+                {
+                    shooter_id: [{**aim, "isDown": False}],
+                    agent_id: [bot_action_to_json(event) for event in chosen],
+                },
+                ticks=DEFAULT_TICKS_PER_STEP,
+            )
+
+            agent = PlayerState.model_validate(state["objectStates"][agent_id])
+            assert agent.dead != lives
+            assert state["playerStats"][agent_id]["deaths"] == (0 if lives else 1)
+            flying = [
+                obj
+                for obj in state["objectStates"].values()
+                if obj and obj["objectType"] == "arrow" and not obj["ag"]
+            ]
+            assert flying == [], "the arrow should be used up"
+            if lives:
+                # The catch ended the cooldown that the press had started.
+                assert agent.catch_cooldown_until is not None
+                assert agent.catch_cooldown_until <= state["simTimeMs"]

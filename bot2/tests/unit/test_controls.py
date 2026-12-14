@@ -1,6 +1,7 @@
 """Unit tests for controls and the control mapping."""
 
 import math
+from typing import Any
 
 import pytest
 
@@ -28,6 +29,8 @@ def make_player(
     shooting: bool = False,
     dead: bool = False,
     direction: float = 0.0,
+    catching: bool = False,
+    catch_cooldown_until: float | None = None,
 ) -> PlayerState:
     """A player in an 800 x 800 room."""
     return PlayerState(
@@ -43,13 +46,18 @@ def make_player(
         h=100,
         dead=dead,
         sht=shooting,
+        cth=catching,
+        ccd=catch_cooldown_until,
         jc=0,
         ac=4,
     )
 
 
+NOW_MS = 10_000.0
+
+
 def mapped(previous: Controls, wanted: Controls, player: PlayerState) -> list:
-    return map_controls(previous, wanted, player, ROOM, ROOM)
+    return map_controls(previous, wanted, player, ROOM, ROOM, NOW_MS)
 
 
 def clicks(events: list) -> list:
@@ -261,18 +269,49 @@ class TestControlMapping:
 
 
 class TestMapControls:
-    """The shoot control's cancel."""
+    """The shoot control's cancel: a right click, for a cancel or a catch."""
 
-    def test_cancel_sends_right_click_only_while_shooting(self) -> None:
-        """AC3.1: one right-click at a shooting player, nothing at any other."""
+    def test_cancel_sends_right_click_while_shooting(self) -> None:
+        """One right-click at a shooting player, whatever its catch cooldown."""
         cancel = Controls(shoot=Shoot.CANCEL)
         held = Controls(shoot=Shoot.HOLD)
         # The player stands on the edge aiming out: a cancel needs no aim point.
         events = mapped(held, cancel, make_player(800, 400, shooting=True))
         assert events == [("mouse_right", True, 800.0, 400.0)]
 
-        assert mapped(held, cancel, make_player()) == []
+        cooling = make_player(shooting=True, catch_cooldown_until=NOW_MS + 500)
+        assert mapped(held, cancel, cooling) == [("mouse_right", True, 400.0, 400.0)]
         assert mapped(held, cancel, make_player(shooting=True, dead=True)) == []
+
+    @pytest.mark.parametrize(
+        ("state", "sent"),
+        [
+            pytest.param({}, True, id="no cooldown reported"),
+            pytest.param({"catch_cooldown_until": 0.0}, True, id="no cooldown"),
+            pytest.param({"catch_cooldown_until": NOW_MS}, True, id="cooldown over"),
+            pytest.param({"catch_cooldown_until": NOW_MS + 1}, False, id="cooldown"),
+            pytest.param(
+                {"catching": True, "catch_cooldown_until": NOW_MS + 700},
+                False,
+                id="window open",
+            ),
+            pytest.param(
+                {"catching": True, "catch_cooldown_until": NOW_MS - 50},
+                False,
+                id="window open after a catch",
+            ),
+            pytest.param({"dead": True}, False, id="dead"),
+        ],
+    )
+    def test_cancel_starts_catch_when_idle(
+        self, state: dict[str, Any], sent: bool
+    ) -> None:
+        """One right-click while idle, none in a window, a cooldown or death."""
+        cancel = Controls(shoot=Shoot.CANCEL)
+        expected = [("mouse_right", True, 400.0, 400.0)] if sent else []
+        assert mapped(Controls(), cancel, make_player(**state)) == expected
+        # Held as the choice, it repeats only once the state allows it again.
+        assert mapped(cancel, cancel, make_player(**state)) == expected
 
     def test_hold_after_cancel_presses_again(self) -> None:
         """A cancel counts as released, so the next hold starts a new charge."""
