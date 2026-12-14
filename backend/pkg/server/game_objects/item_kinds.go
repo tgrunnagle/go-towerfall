@@ -53,6 +53,12 @@ var itemKinds = []ItemKind{
 		Name:        "Bouncy arrow",
 		Description: "Your next arrow bounces off blocks three times, and can then hit you too.",
 	},
+	{
+		Kind:        constants.ItemKindBlink,
+		Type:        ItemTypeArrow,
+		Name:        "Blink arrow",
+		Description: "You teleport to where your next arrow lands or hits.",
+	},
 }
 
 // ItemKinds returns every kind of item that can drop.

@@ -60,6 +60,7 @@ backend/
     │   │   ├── player_shield.go      # Shields: how one saves its holder
     │   │   ├── swap.go               # Swaps of swap arrows: the check after a tick
     │   │   ├── bouncy.go             # Flight of bouncy arrows: where they meet a block, the bounce
+    │   │   ├── blink.go              # Teleports of blink arrows: the check after a tick
     │   │   ├── bullet_game_object.go # Fast bullet projectile
     │   │   ├── block_game_object.go  # Static collision geometry
     │   │   ├── game_event.go         # Event type definitions
@@ -117,9 +118,9 @@ Each room runs an independent tick loop with its own game state, except a steppe
 | `NewGameRoomWithTrainingConfig()` | [game_room.go:262-353](../../backend/pkg/server/game_room.go#L262-L353) |
 | `WithClock()` / `AsStepped()` / `WithSeed()` / `WithItemDrops()` / `WithRounds()` room options | [game_room.go:202-241](../../backend/pkg/server/game_room.go#L202-L241) |
 | Item drops | [item_drops.go](../../backend/pkg/server/item_drops.go) |
-| `StartTickLoop()` | [game_room.go:602-631](../../backend/pkg/server/game_room.go#L602-L631) |
-| `Handle()` (event processing) | [game_room.go:449-504](../../backend/pkg/server/game_room.go#L449-L504) |
-| `Reset()` (training episode reset) | [game_room.go:791-855](../../backend/pkg/server/game_room.go#L791-L855) |
+| `StartTickLoop()` | [game_room.go:608-637](../../backend/pkg/server/game_room.go#L608-L637) |
+| `Handle()` (event processing) | [game_room.go:449-510](../../backend/pkg/server/game_room.go#L449-L510) |
+| `Reset()` (training episode reset) | [game_room.go:797-861](../../backend/pkg/server/game_room.go#L797-L861) |
 | `TrainingOptions` struct | [game_room.go:63-74](../../backend/pkg/server/game_room.go#L63-L74) |
 
 **Tick configuration:**
@@ -177,8 +178,8 @@ Subscription-based event model with priority queue processing.
 | `GameEventManager` struct | [event_manager.go:24-28](../../backend/pkg/server/event_manager.go#L24-L28) |
 | `Handle()` (event dispatch) | [event_manager.go:123-196](../../backend/pkg/server/event_manager.go#L123-L196) |
 | `Subscribe()` | [event_manager.go:47-64](../../backend/pkg/server/event_manager.go#L47-L64) |
-| Event types | [game_event.go:7-26](../../backend/pkg/server/game_objects/game_event.go#L7-L26) |
-| `GameEvent` struct | [game_event.go:29-35](../../backend/pkg/server/game_objects/game_event.go#L29-L35) |
+| Event types | [game_event.go:7-27](../../backend/pkg/server/game_objects/game_event.go#L7-L27) |
+| `GameEvent` struct | [game_event.go:30-36](../../backend/pkg/server/game_objects/game_event.go#L30-L36) |
 
 **Event types:**
 | Event | Purpose |
@@ -194,17 +195,20 @@ Subscription-based event model with priority queue processing.
 | `explosion` | A bomb arrow exploded. `x` and `y` are the centre of the blast and `radius` its reach in px (see [Item](#item)) |
 | `shield_popped` | A player's shield saved it from a death and is gone. `objectID` is the player; `x` and `y` are where it was (see [Item](#item)) |
 | `swap` | A swap arrow traded the places of its shooter and the player it hit. `x1` and `y1` are where the shooter was, `x2` and `y2` where the other player was (see [Item](#item)) |
+| `blink` | A blink arrow teleported its shooter. `x1` and `y1` are where the shooter was, `x2` and `y2` where it is now (see [Item](#item)) |
 | `arrow_caught` | A player caught another player's arrow. `objectID` is the player; `x` and `y` are where the arrow touched it |
 
 **Stomps after a tick:** objects handle a tick one after another, in the order they subscribed, so a check inside a player's own handler would compare a player that has moved with one that has not. So the room checks players against each other itself: once every object has handled a `game_tick`, `GameRoom.Handle()` calls `ResolveStomps`. It finds every stomp first, then kills the victims in the order they joined, except those that a [shield](#item) saves, then bounces the stompers that did not die themselves. The `player_died`, `shield_popped` and `object_created` events it returns join those of the tick, so stats and updates treat a stomp like any other kill. [Player](#player) has the rule.
 
 **Blasts after a tick:** `ResolveBlasts` runs next, for the same reason: whether a bomb arrow lands, hits or is caught depends on the arrow and on every player, and they handle the tick one after another. It sets off each bomb arrow that landed or hit a player, in the order the arrows entered the room, and kills the living players in reach that no [shield](#item) saves. Its `explosion`, `player_died`, `shield_popped` and `object_created` events join those of the tick too. [Item](#item) has the rule.
 
-**Swaps after a tick:** `ResolveSwaps` runs last, when everyone who dies in the tick is dead. A player that a swap arrow hits only notes it on the arrow, so every other check of the tick sees the players where they moved to. `ResolveSwaps` then trades the places, in the order the arrows entered the room, and adds a `swap` event for each. [Item](#item) has the rule.
+**Swaps after a tick:** `ResolveSwaps` runs after the stomps and blasts, when everyone who dies in the tick is dead. A player that a swap arrow hits only notes it on the arrow, so every other check of the tick sees the players where they moved to. `ResolveSwaps` then trades the places, in the order the arrows entered the room, and adds a `swap` event for each. [Item](#item) has the rule.
+
+**Blinks after a tick:** `ResolveBlinks` runs after the swaps, so it too moves nobody who died in the tick, and the next stomp check skips the shooter it moved. It adds a `blink` event for each.
 
 **Counting kills:** `player_died` names the victim (`objectID`) and the killer (`killerID`). A shooter that dies in the blast of its own bomb arrow, or by its own [bouncy arrow](#item), is both: it gets a death and no kill.
 
-**Events sent to clients:** `GameEventManager` passes on only the event types in `isExternalEvent()`: `object_created`, `object_destroyed`, `player_died`, `arrow_caught`, `explosion`, `shield_popped`, `swap` and `collision`.
+**Events sent to clients:** `GameEventManager` passes on only the event types in `isExternalEvent()`: `object_created`, `object_destroyed`, `player_died`, `arrow_caught`, `explosion`, `shield_popped`, `swap`, `blink` and `collision`.
 
 ### Object Management
 
@@ -231,7 +235,7 @@ All game entities implement this interface.
 | Item | Location |
 |------|----------|
 | `PlayerGameObject` | [player_game_object.go](../../backend/pkg/server/game_objects/player_game_object.go) |
-| Player constants | [constants.go:78-101](../../backend/pkg/server/constants/constants.go#L78-L101) |
+| Player constants | [constants.go:79-102](../../backend/pkg/server/constants/constants.go#L79-L102) |
 
 **Properties:**
 - Speed: 15 m/s (300 px/s) horizontal, 26.5 m/s (530 px/s) jump and fast-fall, 30 m/s (600 px/s) dash
@@ -262,7 +266,7 @@ All game entities implement this interface.
 
 **Stomp:** a kill by landing on another player from above. After each game tick the room looks at how every two players that lived through it moved relative to each other since the last check, as a straight line (`ResolveStomps` in [player_stomp.go](../../backend/pkg/server/game_objects/player_stomp.go)). The first moment at which their centres are 40 px apart decides, not where the tick ends, since two players can close 24 px in a tick.
 - **Conditions**: B stomps A when, at that moment, B's centre is at least 28 px above A's (`PlayerStompMinHeightPx`, so within about 45° of straight up) and B moves down relative to A, and B itself moved down at 5 m/s or more since the last check (`PlayerStompMinFallMetersPerSec`). Every other contact does nothing. "Relative to A" compares their speeds and leaves some slack for two players that fall together (8 px/s at a 20 ms tick): 1 px/s because in a wall-clock room each player reads the clock on its own, plus half of what gravity adds to the speed since the last check, because an input between ticks, or the end of the 0.2 s after a wall jump, splits that player's move into shorter steps, which cover a little more. The slack stays below 5 m/s, so a fall that fast onto a standing player stomps at any tick length.
-- **Excluded**: players that overlapped at the last check already, and a player that respawned, crossed the room's edge or was moved by a swap (see [Item](#item)) since then, which neither stomps nor is stomped in that check. Only the direct distance counts, not the one around the edge.
+- **Excluded**: players that overlapped at the last check already, and a player that respawned, crossed the room's edge or was moved by a swap or a blink (see [Item](#item)) since then, which neither stomps nor is stomped in that check. Only the direct distance counts, not the one around the edge.
 - **Death**: A dies as from an arrow, also while it dashes, is committed or has its catch window open, and B gets the kill. If two players stomp A at once it dies once, and the one that joined first gets the kill. A drops one arrow if it has any, out of its own count: an arrow that kills is used up and the dropped one replaces it, but a stomp uses up none.
 - **Bounce**: B's `dy` becomes 20 m/s up (`PlayerStompBounceMetersPerSec`), which lifts it about 114 px. A player that stomps two others at once bounces once. One that died in the same tick does not bounce, also when it respawned at once; if a stomp killed it, its own stomp still counts.
 - **Counts as a landing**: B's `jc` becomes 0, and the side of its last wall jump is forgotten. A commitment, or the 0.2 s without steering after a wall jump, ends, and `dx` follows the held A or D, or is 0. A dash ends by its end rule. In every other case `dx` stays.
@@ -290,7 +294,7 @@ All game entities implement this interface.
 | Item | Location |
 |------|----------|
 | `ArrowGameObject` | [arrow_game_object.go](../../backend/pkg/server/game_objects/arrow_game_object.go) |
-| Arrow constants | [constants.go:110-124](../../backend/pkg/server/constants/constants.go#L110-L124) |
+| Arrow constants | [constants.go:111-125](../../backend/pkg/server/constants/constants.go#L111-L125) |
 
 **States:**
 - Flying: Line-segment collision, affected by arrow gravity (20 m/s²). Each tick's move is checked against the blocks in steps of at most the arrow's length, so a long tick cannot carry it through a wall, and the arrow lands at the first step that touches one. A tick that moves the arrow further than its length also hits another player anywhere along that move, even if the arrow has landed by the end of it, so a late tick cannot carry it past one
@@ -303,7 +307,7 @@ All game entities implement this interface.
 
 **Dropped arrow:** a player killed with arrows left drops one where it died. It is grounded and at rest from the start. So is the one that replaces an arrow that a [shield](#item) absorbed, or a swap arrow that hit.
 
-**Special arrow:** an arrow fired by a player that held an [arrow item](#item) has that item's kind as its `kind`. With `bomb` it is a **bomb arrow**, which explodes once, with `swap` a **swap arrow**, which trades places once, and with `bouncy` a **bouncy arrow**, which bounces before it lands. The `kind` of every other arrow, of a bomb arrow that has exploded and of a swap or bouncy arrow that has landed is empty.
+**Special arrow:** an arrow fired by a player that held an [arrow item](#item) has that item's kind as its `kind`. With `bomb` it is a **bomb arrow**, which explodes once, with `swap` a **swap arrow**, which trades places once, with `bouncy` a **bouncy arrow**, which bounces before it lands, and with `blink` a **blink arrow**, which teleports its shooter once. The `kind` of every other arrow, of a bomb arrow that has exploded, of a swap or bouncy arrow that has landed and of a blink arrow that has hit or landed is empty.
 
 ### Item
 
@@ -315,7 +319,8 @@ All game entities implement this interface.
 | `absorbDeath()` | [player_shield.go](../../backend/pkg/server/game_objects/player_shield.go) |
 | `ResolveSwaps()` | [swap.go](../../backend/pkg/server/game_objects/swap.go) |
 | `flyBouncy()` | [bouncy.go](../../backend/pkg/server/game_objects/bouncy.go) |
-| Item constants | [constants.go:127-133](../../backend/pkg/server/constants/constants.go#L127-L133) |
+| `ResolveBlinks()` | [blink.go](../../backend/pkg/server/game_objects/blink.go) |
+| Item constants | [constants.go:128-135](../../backend/pkg/server/constants/constants.go#L128-L135) |
 
 - **Item**: an object (`item`) a player takes by touching it. Its **kind** says what it does. It does not move: `x`, `y`, `rad` (12 px, `ItemRadius`) and `kind` never change. [GameRoom](#gameroom) says when one appears. `ItemKinds()` lists every kind that can drop, with its type, a display name and a one-line description. A kind is in the list once it works.
 - **Types**: the type of a kind says when it acts, and on what.
@@ -329,6 +334,7 @@ All game entities implement this interface.
 - **Shield** (`shield`): a player item without a time limit. It saves its holder from one death.
 - **Swap arrow** (`swap`): an arrow item. It makes the arrow a **swap arrow**.
 - **Bouncy arrow** (`bouncy`): an arrow item. It makes the arrow a **bouncy arrow**.
+- **Blink arrow** (`blink`): an arrow item. It makes the arrow a **blink arrow**.
 
 **Explosion:** a bomb arrow explodes once, when it lands on a block or hits a player that does not catch it.
 - **Blast**: the kill zone of a bomb arrow, 80 px (`BombBlastRadiusPx`) around the arrow's `x`, `y` once it has landed, or around the centre of the player it hit. It kills every living player whose centre is that close, through walls too, also one whose catch window is open. Only the direct distance counts, not the one around the room's edge.
@@ -362,6 +368,14 @@ All game entities implement this interface.
 - **Landed** it is an ordinary arrow: `kind` is empty, and anybody can pick it up. Its state keeps a `dir`, unlike that of other landed arrows, since it can have bounced in the tick it landed. After a late tick it keeps its `kind` for one more tick, for the same reason as a bomb arrow waits.
 - **Caught**: the catcher gets the item, with all three bounces, if its slot is empty (see Catching above).
 
+**Blink:** a blink arrow teleports its shooter to where it lands on a block, or to the player it hits.
+- **Landing**: the shooter goes to the nearest place on the arrow's way where a player fits among the blocks. The server tries where the arrow lies, and then places back along the way it flew, 1 px apart (`BlinkArrowStepPx`), across room wraps too. It keeps the way of the last 500 ticks. A shot that grazes a surface can so put the shooter well short of the arrow.
+- **Hit**: the player that it hit dies as from any arrow, and the shooter goes to where that player was. A [shield](#item) that saves the player does not stop the teleport.
+- **The shooter** stops there: its velocity is zero, and its dash and wall jump lock end. It keeps its air moves, the keys it holds, its shot and its catch window. A held A or D does not walk it on until pressed again. The next stomp check skips it, as after a room wrap. Other players can overlap it.
+- **No teleport**: if the shooter is dead at the end of the tick or has left the room, nobody moves.
+- **Arrow**: a landed one lies there as an ordinary arrow (`kind` empty). Nobody can pick it up before it has moved its shooter. After a late tick it waits like a bomb (see Explosion above). One that hit a player is used up as by any hit, and one that leaves the room without landing moves nobody.
+- **Caught**: the catcher gets the blink arrow item if its slot is empty (see Catching above), and nobody moves.
+
 ### Block
 
 | Item | Location |
@@ -375,7 +389,7 @@ Static geometry from the map layout: each block is one axis-aligned rectangle me
 | Item | Location |
 |------|----------|
 | `BulletGameObject` | [bullet_game_object.go](../../backend/pkg/server/game_objects/bullet_game_object.go) |
-| Bullet constants | [constants.go:104-107](../../backend/pkg/server/constants/constants.go#L104-L107) |
+| Bullet constants | [constants.go:105-108](../../backend/pkg/server/constants/constants.go#L105-L108) |
 
 Fast projectile with short lifetime (0.1s, 1024px range).
 
@@ -536,7 +550,7 @@ Response:
 |----------|----------|
 | All physics constants | [constants.go:6-11](../../backend/pkg/server/constants/constants.go#L6-L11) |
 | Room constants | [constants.go:14-21](../../backend/pkg/server/constants/constants.go#L14-L21) |
-| Object state keys | [constants.go:42-75](../../backend/pkg/server/constants/constants.go#L42-L75) |
+| Object state keys | [constants.go:43-76](../../backend/pkg/server/constants/constants.go#L43-L76) |
 
 **Key values:**
 - Gravity: 35 m/s² for players (`PlayerGravityMetersPerSec2`), 20 m/s² for arrows (`AccelerationDueToGravityMetersPerSec2`); both heavier than real
@@ -592,8 +606,8 @@ Each tick:
 | Item | Location |
 |------|----------|
 | `TrainingOptions` struct | [game_room.go:63-74](../../backend/pkg/server/game_room.go#L63-L74) |
-| `IsTrainingComplete()` | [game_room.go:669-693](../../backend/pkg/server/game_room.go#L669-L693) |
-| Spectator throttling | [game_room.go:870-881](../../backend/pkg/server/game_room.go#L870-L881) |
+| `IsTrainingComplete()` | [game_room.go:675-699](../../backend/pkg/server/game_room.go#L675-L699) |
+| Spectator throttling | [game_room.go:876-887](../../backend/pkg/server/game_room.go#L876-L887) |
 
 **Options:**
 - `TickMultiplier` (1.0-20.0x) - Raises tick frequency (a 20ms tick becomes 20ms / multiplier). It does not change game speed: objects still move by velocity times sim-clock time elapsed, so in a wall-clock room a game runs at real-time speed whatever the multiplier; more ticks only sample it more often.
@@ -622,7 +636,7 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 | Item | Location |
 |------|----------|
 | `SpectatorThrottler` struct | [game_room.go:78-82](../../backend/pkg/server/game_room.go#L78-L82) |
-| `ShouldThrottleSpectatorUpdate()` | [game_room.go:870-881](../../backend/pkg/server/game_room.go#L870-L881) |
+| `ShouldThrottleSpectatorUpdate()` | [game_room.go:876-887](../../backend/pkg/server/game_room.go#L876-L887) |
 
 ## Concurrency Model
 

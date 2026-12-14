@@ -50,7 +50,7 @@ type PlayerGameObject struct {
 	catchEnd time.Time
 	// stompCheck is where the player was at the room's last stomp check (ResolveStomps).
 	// It is nil if the player was dead then, or has been moved to another place since, as by
-	// a respawn, a room wrap or a swap.
+	// a respawn, a room wrap, a swap or a blink.
 	stompCheck *stompCheckpoint
 	// shieldGraceEnd is the sim time until which the player cannot die, after its shield popped
 	shieldGraceEnd time.Time
@@ -477,8 +477,9 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 		case constants.ObjectTypeArrow:
 			// A landed arrow is picked up, unless it flew through the player on its way
 			if grounded, exists := obj.GetStateValue(constants.StateArrowGrounded); exists && grounded.(bool) && !passed {
-				// A bomb arrow explodes before anyone can pick it up
-				if obj.(*ArrowGameObject).isBomb() {
+				// A bomb arrow explodes, and a blink arrow moves its shooter, before anyone
+				// can pick it up
+				if arrow := obj.(*ArrowGameObject); arrow.isBomb() || arrow.isBlink() {
 					continue
 				}
 				// Pick up arrow if we have room

@@ -98,7 +98,7 @@ export class Constants {
     static CATCH_FLASH_MAX_RADIUS_PX = 32;
     static CATCH_FLASH_COLOR = '#f1c40f';
 
-    // Items, and what a bomb, a shield and a swap arrow do
+    // Items, and what a bomb, a shield, a swap arrow and a blink arrow do
     static ITEM_BOB_PX = 3; // up and down from its place
     static ITEM_BOB_HZ = 0.8;
     static BOMB_PLAIN_COLOR = '#2b2233';
@@ -127,6 +127,11 @@ export class Constants {
     static SWAP_RING_TIME_SEC = 0.4;
     static SWAP_RING_MIN_RADIUS_PX = 20;
     static SWAP_RING_MAX_RADIUS_PX = 56;
+    static BLINK_COLOR = '#e64980'; // of the item, of an arrow with its power and of a puff
+    static BLINK_PUFF_TIME_SEC = 0.4;
+    static BLINK_PUFF_CLOUDS = 6; // around the place
+    static BLINK_PUFF_CLOUD_RADIUS_PX = 12; // of each, when the puff starts
+    static BLINK_PUFF_SPREAD_PX = 34; // how far from the place they drift
 
     // Sending the current player's aim to the server
     static AIM_SEND_INTERVAL_MS = 50; // minimum time between sends

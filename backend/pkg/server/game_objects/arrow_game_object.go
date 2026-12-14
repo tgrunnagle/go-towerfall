@@ -24,11 +24,14 @@ type ArrowGameObject struct {
 	longMove atomic.Pointer[[]flightLeg]
 	// hitPlayerAt is the centre of the player the arrow hit, and nil if it has hit none.
 	// Player ticks write it, and they can overlap when they do not go through the room.
-	// ResolveBlasts reads it
+	// ResolveBlasts and ResolveBlinks read it
 	hitPlayerAt atomic.Pointer[geo.Point]
 	// swapTarget is the player that a swap arrow hit, and nil if it has hit none. It is
 	// written like hitPlayerAt, and ResolveSwaps reads it
 	swapTarget atomic.Pointer[PlayerGameObject]
+	// way is the way a blink arrow has flown, one straight line for each tick. The arrow's
+	// ticks write it, and ResolveBlinks reads it after them
+	way []*geo.Line
 }
 
 // flightLeg is a straight part of the way an arrow flew in one tick.
@@ -223,6 +226,9 @@ func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects []GameObj
 	}
 
 	a.recordMove(legs)
+	if a.isBlink() {
+		a.recordWay(nextX, nextY)
+	}
 
 	if grounded {
 		a.SetState(constants.StateArrowGrounded, true)

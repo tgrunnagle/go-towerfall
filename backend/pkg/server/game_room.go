@@ -461,7 +461,8 @@ func (r *GameRoom) Handle(events []*game_objects.GameEvent) *HandleEventResult {
 	result.Events = append(result.Events, handleResults.Events...)
 
 	// Once every object has moved, check the players against each other, set off bombs and
-	// apply swaps. Swaps come last, so that nobody swaps who died in this tick
+	// apply swaps and blinks. Those move players and come last, so that nobody is moved who
+	// died in this tick
 	if slices.ContainsFunc(events, func(e *game_objects.GameEvent) bool { return e.EventType == game_objects.EventGameTick }) {
 		players, stompEvents := game_objects.ResolveStomps(r.ID, roomObjects)
 		for _, player := range players {
@@ -478,6 +479,11 @@ func (r *GameRoom) Handle(events []*game_objects.GameEvent) *HandleEventResult {
 			result.UpdatedObjects[object.GetID()] = object
 		}
 		result.Events = append(result.Events, swapEvents...)
+		blinked, blinkEvents := game_objects.ResolveBlinks(r.ID, roomObjects)
+		for _, object := range blinked {
+			result.UpdatedObjects[object.GetID()] = object
+		}
+		result.Events = append(result.Events, blinkEvents...)
 		if drop := r.nextItemDrop(); drop != nil {
 			result.Events = append(result.Events, drop)
 		}
