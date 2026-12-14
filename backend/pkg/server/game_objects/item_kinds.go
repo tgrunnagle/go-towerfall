@@ -33,37 +33,37 @@ var itemKinds = []ItemKind{
 		Kind:        constants.ItemKindBomb,
 		Type:        ItemTypeArrow,
 		Name:        "Bomb",
-		Description: "Your next arrow explodes where it lands or hits.",
+		Description: "Your next arrow goes boom. Stand well back.",
 	},
 	{
 		Kind:        constants.ItemKindShield,
 		Type:        ItemTypePlayer,
 		Name:        "Shield",
-		Description: "It saves you from one death, then pops.",
+		Description: "Cheats death exactly once, then pops.",
 	},
 	{
 		Kind:        constants.ItemKindSwap,
 		Type:        ItemTypeArrow,
 		Name:        "Swap arrow",
-		Description: "Your next arrow trades your place with the player it hits. It kills nobody.",
+		Description: "Trade places with whoever you hit. No refunds.",
 	},
 	{
 		Kind:        constants.ItemKindBouncy,
 		Type:        ItemTypeArrow,
 		Name:        "Bouncy arrow",
-		Description: "Your next arrow bounces off blocks three times, and can then hit you too.",
+		Description: "Three ricochets, then it forgets who fired it.",
 	},
 	{
 		Kind:        constants.ItemKindMine,
 		Type:        ItemTypeArrow,
 		Name:        "Sticky mine",
-		Description: "Your next arrow becomes a mine where it lands, and explodes when anyone comes near.",
+		Description: "It sticks, it blinks, it waits. Even for you.",
 	},
 	{
 		Kind:        constants.ItemKindSplit,
 		Type:        ItemTypeArrow,
 		Name:        "Split arrow",
-		Description: "Your next shot fires three arrows in a fan and costs one.",
+		Description: "Three arrows for the price of one. Spread the love.",
 	},
 }
 

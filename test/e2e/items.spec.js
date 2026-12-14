@@ -4,7 +4,11 @@ const BOMB = { kind: 'bomb', type: 'arrow', name: 'Bomb', description: 'It explo
 const TEAPOT = { kind: 'teapot', type: 'player', name: 'Teapot', description: 'Tea for one.' };
 
 const itemsField = (page) => page.getByLabel('Items', { exact: true });
-const ticks = (page) => page.getByRole('group', { name: 'Items that drop' }).getByRole('checkbox');
+const dialog = (page) => page.getByRole('dialog', { name: 'Items' });
+const cards = (page) => page.getByRole('group', { name: 'Items that drop' }).getByRole('button');
+const card = (page, name) => dialog(page).getByRole('button', { name });
+const closeDialog = (page) => dialog(page).getByRole('button', { name: 'Close' }).click();
+const expectOn = (page, name, on = true) => expect(card(page, name)).toHaveAttribute('aria-pressed', String(on));
 const startButton = (page) => page.getByRole('button', { name: 'Start Game' });
 
 async function openFilledForm(page) {
@@ -30,7 +34,7 @@ test('the lobby offers all, none or selected items, and preselects all', async (
   await openFilledForm(page);
   await expect(itemsField(page).getByRole('option')).toHaveText(['All items', 'No items', 'Select items']);
   await expect(itemsField(page)).toHaveValue('all');
-  await expect(ticks(page)).toHaveCount(0);
+  await expect(dialog(page)).toHaveCount(0);
   expect(await startedItems(page)).toEqual({ itemDrops: true });
 });
 
@@ -41,7 +45,7 @@ test('a game without items', async ({ newPlayerPage }) => {
   expect(await startedItems(page)).toEqual({ itemDrops: false });
 });
 
-test('a game with every item of the server ticked', async ({ newPlayerPage }) => {
+test('a game with every item of the server on', async ({ newPlayerPage }) => {
   const page = await newPlayerPage();
   const response = page.waitForResponse(response => response.url().endsWith('/api/items'));
   await openFilledForm(page);
@@ -49,33 +53,57 @@ test('a game with every item of the server ticked', async ({ newPlayerPage }) =>
   expect(items.length).toBeGreaterThan(0);
 
   await itemsField(page).selectOption('Select items');
-  await expect(ticks(page)).toHaveCount(items.length);
+  await expect(cards(page)).toHaveCount(items.length);
   for (const { name, description } of items) {
-    const box = page.getByRole('checkbox', { name: `${name} ${description}` });
-    await expect(box).toBeChecked();
+    await expectOn(page, `${name} ${description}`);
   }
+  await closeDialog(page);
   expect(await startedItems(page)).toEqual({ itemDrops: true, itemKinds: items.map(({ kind }) => kind) });
 });
 
-test('a game with some items ticked, which another option does not forget', async ({ newPlayerPage }) => {
+test('the window of items closes, and opens again when its option is picked again', async ({ newPlayerPage }) => {
   const page = await newPlayerPage();
   await serveItems(page, [TEAPOT, BOMB]);
   await openFilledForm(page);
   await itemsField(page).selectOption('Select items');
-  await expect(ticks(page)).toHaveCount(2);
-  await page.getByLabel('Teapot').uncheck();
+  await card(page, 'Teapot').click();
+  await expectOn(page, 'Teapot', false);
+
+  await closeDialog(page);
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(itemsField(page).locator('option:checked')).toHaveText('Selected items (1 of 2)');
+
+  await itemsField(page).selectOption('Select items');
+  await expectOn(page, 'Teapot', false);
+  await expectOn(page, 'Bomb');
+  await page.keyboard.press('Escape');
+  await expect(dialog(page)).toHaveCount(0);
+
+  await itemsField(page).selectOption('Select items');
+  await expect(dialog(page)).toBeVisible();
+});
+
+test('a game with some items on, which another option does not forget', async ({ newPlayerPage }) => {
+  const page = await newPlayerPage();
+  await serveItems(page, [TEAPOT, BOMB]);
+  await openFilledForm(page);
+  await itemsField(page).selectOption('Select items');
+  await expect(cards(page)).toHaveCount(2);
+  await card(page, 'Teapot').click();
+  await closeDialog(page);
 
   for (const other of ['No items', 'All items']) {
     await itemsField(page).selectOption(other);
-    await expect(ticks(page)).toHaveCount(0);
+    await expect(dialog(page)).toHaveCount(0);
     await itemsField(page).selectOption('Select items');
-    await expect(page.getByLabel('Teapot')).not.toBeChecked();
-    await expect(page.getByLabel('Bomb')).toBeChecked();
+    await expectOn(page, 'Teapot', false);
+    await expectOn(page, 'Bomb');
+    await closeDialog(page);
   }
   expect(await startedItems(page)).toEqual({ itemDrops: true, itemKinds: ['bomb'] });
 });
 
-test('with nothing ticked no game can be started', async ({ newPlayerPage }) => {
+test('with every item off no game can be started', async ({ newPlayerPage }) => {
   const page = await newPlayerPage();
   await serveItems(page, [TEAPOT, BOMB]);
   await openFilledForm(page);
@@ -84,18 +112,20 @@ test('with nothing ticked no game can be started', async ({ newPlayerPage }) => 
   const hint = page.getByText('Pick at least one item, or choose "No items"');
 
   await itemsField(page).selectOption('Select items');
-  await page.getByLabel('Teapot').uncheck();
-  await expect(startButton(page)).toBeEnabled();
+  await card(page, 'Teapot').click();
   await expect(hint).toHaveCount(0);
-  await page.getByLabel('Bomb').uncheck();
+  await card(page, 'Bomb').click();
+  await expect(dialog(page).getByText('Pick at least one item')).toBeVisible();
+  await closeDialog(page);
   await expect(startButton(page)).toBeDisabled();
   await expect(hint).toBeVisible();
   await page.getByLabel('Your Name').press('Enter');
   expect(created).toBe(0);
 
-  await page.getByLabel('Bomb').check();
+  await itemsField(page).selectOption('Select items');
+  await card(page, 'Bomb').click();
+  await closeDialog(page);
   await expect(startButton(page)).toBeEnabled();
-  await page.getByLabel('Bomb').uncheck();
   await itemsField(page).selectOption('No items');
   expect(await startedItems(page)).toEqual({ itemDrops: false });
 });
