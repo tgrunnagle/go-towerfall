@@ -48,13 +48,16 @@ export const FRAMES = {
     bow2: bowFrame(2),
     bow3: bowFrame(3),
     arrow: { sheet: 'items', x: 0, y: 16, w: 10, h: 5 },
-    specialArrow: { sheet: 'items', x: 0, y: 24, w: 10, h: 7 }, // any arrow with an item's power
+    specialArrow: { sheet: 'items', x: 0, y: 24, w: 10, h: 7 }, // an arrow with an item's power, if its kind has no frame of its own
+    swapArrow: { sheet: 'items', x: 12, y: 24, w: 10, h: 7 },
     arrowIcon: { sheet: 'items', x: 12, y: 16, w: 5, h: 7 },
     marker: { sheet: 'items', x: 20, y: 16, w: 7, h: 5 },
     reticle: { sheet: 'items', x: 28, y: 16, w: 15, h: 15 },
     bomb: { sheet: 'items', x: 44, y: 15, w: 12, h: 16 },
     bombIcon: { sheet: 'items', x: 58, y: 16, w: 5, h: 7 },
     shield: { sheet: 'items', x: 0, y: 32, w: 12, h: 14 },
+    swap: { sheet: 'items', x: 14, y: 32, w: 12, h: 13 },
+    swapIcon: { sheet: 'items', x: 58, y: 24, w: 5, h: 7 },
 
     ...Object.fromEntries(tileFrames),
 };

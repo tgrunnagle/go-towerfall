@@ -33,6 +33,7 @@ const (
 const (
 	ItemKindBomb   = "bomb"   // turns the next arrow its holder fires into a bomb arrow
 	ItemKindShield = "shield" // saves its holder from one death
+	ItemKindSwap   = "swap"   // turns the next arrow its holder fires into a swap arrow
 )
 
 // Object state keys

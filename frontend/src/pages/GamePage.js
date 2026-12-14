@@ -89,6 +89,7 @@ const GamePage = () => {
             <p>Don't forget to pick up grounded arrows if you run out</p>
             <p>Take a bomb, and your next arrow explodes where it lands or hits: stay clear of it</p>
             <p>Take a shield, and it saves you from one death, then pops</p>
+            <p>Take a swap arrow, and your next arrow trades your place with the player it hits, and kills nobody</p>
             <p>Press <strong>M</strong> to mute or unmute the sound</p>
           </details>
         )}

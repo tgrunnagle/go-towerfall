@@ -41,6 +41,12 @@ var itemKinds = []ItemKind{
 		Name:        "Shield",
 		Description: "It saves you from one death, then pops.",
 	},
+	{
+		Kind:        constants.ItemKindSwap,
+		Type:        ItemTypeArrow,
+		Name:        "Swap arrow",
+		Description: "Your next arrow trades your place with the player it hits. It kills nobody.",
+	},
 }
 
 // ItemKinds returns every kind of item that can drop.

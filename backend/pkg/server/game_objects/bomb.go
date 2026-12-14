@@ -72,16 +72,7 @@ func (a *ArrowGameObject) explode() *geo.Point {
 	}
 	center := a.hitPlayerAt.Load()
 	if center == nil {
-		// One that was caught or left the room does not explode
-		if destroyed, exists := a.GetStateValue(constants.StateDestroyed); exists && destroyed.(bool) {
-			return nil
-		}
-		if grounded, _ := a.GetStateValue(constants.StateArrowGrounded); !grounded.(bool) {
-			return nil
-		}
-		// Players that handle a tick before the arrow see a long move one tick later.
-		// Until then it can still hit one of them, or be caught
-		if a.longMove.Load() != nil {
+		if !a.landedForGood() {
 			return nil
 		}
 		x, _ := a.GetStateValue(constants.StateX)

@@ -27,6 +27,14 @@ const ITEM_KINDS = {
         drawPlain: drawPlainShield,
         drawEffect: drawShieldBubble,
     },
+    swap: {
+        itemFrame: 'swap',
+        itemCentreY: 6.5, // the middle of the frame
+        iconFrame: 'swapIcon',
+        drawPlain: drawPlainSwap,
+        arrowFrame: 'swapArrow',
+        arrowPlainColor: Constants.SWAP_COLOR,
+    },
 };
 
 // A kind that a newer server sends and this client does not know
@@ -77,6 +85,19 @@ function drawShieldBubble(canvasCtx, x, y, playerRadius) {
     canvasCtx.strokeStyle = Constants.SHIELD_BUBBLE_COLOR;
     canvasCtx.lineWidth = Constants.SHIELD_BUBBLE_LINE_WIDTH;
     canvasCtx.stroke();
+}
+
+// Two triangles that point opposite ways, one above the other
+function drawPlainSwap(canvasCtx, x, y, radius) {
+    [[1, Constants.SWAP_COLOR], [-1, Constants.SWAP_BACK_COLOR]].forEach(([side, color]) => {
+        canvasCtx.beginPath();
+        canvasCtx.moveTo(x - side * radius, y - side * radius);
+        canvasCtx.lineTo(x + side * radius, y - side * radius / 2);
+        canvasCtx.lineTo(x - side * radius, y);
+        canvasCtx.closePath();
+        canvasCtx.fillStyle = color;
+        canvasCtx.fill();
+    });
 }
 
 // A disc with a rim
