@@ -78,29 +78,30 @@ const GamePage = () => {
       
       <div className="controls">
         {!queryIsSpectator && (
-          <>
-            <p className="controller-hint">To play with an Xbox controller, press any button on it to connect it</p>
-            <details className="instructions">
-              <summary>Controls</summary>
-              <p><strong>A</strong> and <strong>D</strong> to move, <strong>W</strong> to jump, <strong>S</strong> to fall fast</p>
-              <p><strong>Space</strong> to dash towards the held keys, or along your aim with none held</p>
-              <p><strong>W</strong> in the air beside a wall to kick off it, also after your last jump or dash, but not twice in a row on the same side</p>
-              <p>Land on another player from above to kill it and bounce off</p>
-              <p>Click, hold, and release left mouse button to shoot arrows</p>
-              <p>Right click catches an arrow, or cancels a shot while drawing</p>
-              <p>Don't forget to pick up grounded arrows if you run out</p>
-              <p>Take a bomb, and your next arrow explodes where it lands or hits: stay clear of it</p>
-              <p>Take a shield, and it saves you from one death, then pops</p>
-              <p>Take a swap arrow, and your next arrow trades your place with the player it hits, and kills nobody</p>
-              <p>Take a bouncy arrow, and your next arrow bounces off blocks three times: it can then hit you too</p>
-              <p>Press <strong>M</strong> to mute or unmute the sound</p>
-              <p>With an Xbox controller:</p>
-              <p><strong>Left stick</strong> or <strong>D-pad</strong> to move, up to jump, and down to fall fast</p>
-              <p><strong>A</strong> also jumps, <strong>LB</strong> or <strong>X</strong> to dash</p>
-              <p><strong>Right stick</strong> to aim, hold and release <strong>RT</strong> to shoot arrows</p>
-              <p><strong>LT</strong> or <strong>B</strong> catches an arrow, or cancels a shot while drawing</p>
-            </details>
-          </>
+          <p className="controller-hint">To play with an Xbox controller, press any button on it to connect it</p>
+        )}
+        {!queryIsSpectator && (
+          <details className="instructions">
+            <summary>Controls</summary>
+            <p><strong>A</strong> and <strong>D</strong> to move, <strong>W</strong> to jump, <strong>S</strong> to fall fast</p>
+            <p><strong>Space</strong> to dash towards the held keys, or along your aim with none held</p>
+            <p><strong>W</strong> in the air beside a wall to kick off it, also after your last jump or dash, but not twice in a row on the same side</p>
+            <p>Land on another player from above to kill it and bounce off</p>
+            <p>Click, hold, and release left mouse button to shoot arrows</p>
+            <p>Right click catches an arrow, or cancels a shot while drawing</p>
+            <p>Don't forget to pick up grounded arrows if you run out</p>
+            <p>Take a bomb, and your next arrow explodes where it lands or hits: stay clear of it</p>
+            <p>Take a shield, and it saves you from one death, then pops</p>
+            <p>Take a swap arrow, and your next arrow trades your place with the player it hits, and kills nobody</p>
+            <p>Take a bouncy arrow, and your next arrow bounces off blocks three times: it can then hit you too</p>
+            <p>Take a sticky mine, and your next arrow becomes a mine where it lands: when its light blinks it explodes as anyone comes near, you too</p>
+            <p>Press <strong>M</strong> to mute or unmute the sound</p>
+            <p>With an Xbox controller:</p>
+            <p><strong>Left stick</strong> or <strong>D-pad</strong> to move, up to jump, and down to fall fast</p>
+            <p><strong>A</strong> also jumps, <strong>LB</strong> or <strong>X</strong> to dash</p>
+            <p><strong>Right stick</strong> to aim, hold and release <strong>RT</strong> to shoot arrows</p>
+            <p><strong>LT</strong> or <strong>B</strong> catches an arrow, or cancels a shot while drawing</p>
+          </details>
         )}
         {queryIsSpectator && (
           <div className="spectator-instructions">
