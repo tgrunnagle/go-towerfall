@@ -81,6 +81,7 @@ const GamePage = () => {
           <div className="instructions">
             <p><strong>A</strong> and <strong>D</strong> to move, <strong>W</strong> to jump, <strong>S</strong> to fall fast</p>
             <p><strong>Space</strong> to dash towards the held keys, or along your aim with none held</p>
+            <p><strong>W</strong> in the air beside a wall to kick off it, also after your last jump or dash, but not twice in a row on the same side</p>
             <p>Land on another player from above to kill it and bounce off</p>
             <p>Click, hold, and release left mouse button to shoot arrows</p>
             <p>Right click catches an arrow, or cancels a shot while drawing</p>

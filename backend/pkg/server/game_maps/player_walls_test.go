@@ -46,20 +46,41 @@ func TestPlayer_RandomPlayOnEveryMap_NeverEntersWalls(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				dashes := 0
+				dashes, kicks := 0, 0
 				for seed := range int64(20) {
-					dashes += playRandomly(t, gameMap, seed, tick)
+					seedDashes, seedKicks := playRandomly(t, gameMap, seed, tick)
+					dashes += seedDashes
+					kicks += seedKicks
 				}
 				if dashes < 100 {
 					t.Errorf("dashing after %d keys, want at least 100 for the play to cover dashes", dashes)
+				}
+				if kicks < 10 {
+					t.Errorf("%d wall jumps by a committed player, want at least 10 for the play to cover them", kicks)
 				}
 			})
 		}
 	}
 }
 
-// playRandomly returns the number of keys after which the player was dashing.
-func playRandomly(t *testing.T, gameMap *BaseMap, seed int64, tick time.Duration) int {
+// endsCommitmentAtWall reports whether a player that had made jumpsBefore air moves has
+// just been kicked off a wall, as far as its state shows: committed before, with one air
+// move left now, and moving away from a block within 4 px of its side.
+func endsCommitmentAtWall(player *game_objects.PlayerGameObject, jumpsBefore interface{}, blocks []game_objects.GameObject) bool {
+	jumps, _ := player.GetStateValue(constants.StateJumpCount)
+	if jumpsBefore != constants.PlayerMaxJumps || jumps != constants.PlayerMaxJumps-1 {
+		return false
+	}
+	x, _ := player.GetStateValue(constants.StateX)
+	y, _ := player.GetStateValue(constants.StateY)
+	dx, _ := player.GetStateValue(constants.StateDx)
+	towardsWall := math.Copysign(constants.PlayerWallJumpReachPx, -dx.(float64))
+	return wallDepth(x.(float64)+towardsWall, y.(float64), blocks) > 0.01
+}
+
+// playRandomly returns the number of keys after which the player was dashing, and of
+// those that kicked a committed player off a wall.
+func playRandomly(t *testing.T, gameMap *BaseMap, seed int64, tick time.Duration) (dashes, kicks int) {
 	t.Helper()
 	const ticks = 3000
 	rng := rand.New(rand.NewSource(seed)) //nolint:gosec // G404: seeded test input, not security-sensitive
@@ -71,7 +92,6 @@ func playRandomly(t *testing.T, gameMap *BaseMap, seed int64, tick time.Duration
 	blocks := gameMap.GetOrderedObjects()
 	objects := append(append([]game_objects.GameObject{}, blocks...), player)
 
-	dashes := 0
 	check := func(step int, after string) {
 		t.Helper()
 		x, _ := player.GetStateValue(constants.StateX)
@@ -91,6 +111,7 @@ func playRandomly(t *testing.T, gameMap *BaseMap, seed int64, tick time.Duration
 			}, 1, nil), objects)
 		}
 		if rng.Float64() < 0.1 {
+			jumpsBefore, _ := player.GetStateValue(constants.StateJumpCount)
 			player.Handle(game_objects.NewGameEvent("r", game_objects.EventPlayerKeyInput, map[string]interface{}{
 				"playerId": "p",
 				"key":      []string{"W", "W", "A", "D", "S", "SPACE", "SPACE"}[rng.Intn(7)],
@@ -100,12 +121,15 @@ func playRandomly(t *testing.T, gameMap *BaseMap, seed int64, tick time.Duration
 			if player.GetState()[constants.StateDashing].(bool) {
 				dashes++
 			}
+			if endsCommitmentAtWall(player, jumpsBefore, blocks) {
+				kicks++
+			}
 		}
 		clock.Advance(tick - keyAt)
 		player.Handle(game_objects.NewGameEvent("r", game_objects.EventGameTick, nil, 1, nil), objects)
 		check(step, "a tick")
 	}
-	return dashes
+	return dashes, kicks
 }
 
 // A key pressed while the player is past the wrap line above a roof, where a floor

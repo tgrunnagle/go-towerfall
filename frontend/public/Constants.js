@@ -40,8 +40,8 @@ export class Constants {
     static PLAYER_SIDE_MIN_COS = 0.1; // an aim closer to vertical keeps the last side
     static PLAYER_BOW_ANGLES = 32; // directions the bow is drawn at
 
-    // Air moves (jumps and dashes) a player can make before it lands. Mirrors the
-    // server's PlayerMaxJumps. One that used them all is committed: it cannot steer.
+    // Air moves (jumps and dashes) a player can make before it lands or kicks off a wall.
+    // Mirrors the server's PlayerMaxJumps. One that used them all is committed: it cannot steer.
     static PLAYER_MAX_AIR_MOVES = 2;
 
     // Fading copies a dashing player leaves behind

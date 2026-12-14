@@ -38,6 +38,8 @@ def make_player(
     dead: bool = False,
     jump_count: int = 0,
     arrow_count: int = 4,
+    dashing: bool = False,
+    dash_cooldown_until: float | None = None,
 ) -> PlayerState:
     return PlayerState(
         id=player_id,
@@ -58,6 +60,8 @@ def make_player(
         catch_cooldown_until=catch_cooldown_until,
         jc=jump_count,
         ac=arrow_count,
+        dashing=dashing,
+        dash_cooldown_until=dash_cooldown_until,
     )
 
 
@@ -264,6 +268,55 @@ class TestEgocentricObservation:
     @pytest.mark.parametrize(
         ("until", "now_ms", "left"),
         [
+            (5000.0, 4000.0, 1.0),
+            (5000.0, 4500.0, 1.0),
+            (5000.0, 4875.0, 0.25),
+            (5000.0, 5000.0, 0.0),
+            (5000.0, 6000.0, 0.0),
+            (0.0, 6000.0, 0.0),
+            (None, 4000.0, 0.0),
+        ],
+    )
+    def test_dash_cooldown_feature(
+        self,
+        builder: EgocentricObservationBuilder,
+        layout: Layout,
+        until: float | None,
+        now_ms: float,
+        left: float,
+    ) -> None:
+        """AC1.3 of #225: the time left until a new dash, as a fraction of 0.5 s."""
+        me = make_player("me", 400, 400, dash_cooldown_until=until)
+        obs = builder.build(make_state([me]), "me", now_ms)
+        assert layout.own(obs, "dash_cooldown") == pytest.approx(left)
+
+    @pytest.mark.parametrize(
+        ("jump_count", "dashing"), [(0, False), (1, False), (1, True), (2, True)]
+    )
+    def test_dash_and_commitment_features(
+        self,
+        builder: EgocentricObservationBuilder,
+        layout: Layout,
+        jump_count: int,
+        dashing: bool,
+    ) -> None:
+        """AC1.3 of #225: an enemy's dash and commitment show, and the bot's own."""
+        moving = make_player("a", 400, 400, jump_count=jump_count, dashing=dashing)
+        still = make_player("b", 500, 400)
+        state = make_state([moving, still])
+        own_view = builder.build(state, "a", 0.0)
+        assert layout.own(own_view, "jump_count") == jump_count / 2
+        assert layout.own(own_view, "dashing") == float(dashing)
+        assert layout.player(own_view, 0, "committed") == 0.0
+        assert layout.player(own_view, 0, "dashing") == 0.0
+        enemy_view = builder.build(state, "b", 0.0)
+        assert layout.player(enemy_view, 0, "committed") == float(jump_count == 2)
+        assert layout.player(enemy_view, 0, "dashing") == float(dashing)
+        assert layout.own(enemy_view, "dashing") == 0.0
+
+    @pytest.mark.parametrize(
+        ("until", "now_ms", "left"),
+        [
             (5000.0, 3000.0, 1.0),
             (5000.0, 4250.0, 1.0),
             (5000.0, 4700.0, 0.4),
@@ -379,8 +432,8 @@ class TestEgocentricObservation:
         )
 
     def test_layout_and_bounds(self, builder: EgocentricObservationBuilder) -> None:
-        """AC2.3: 255 values, finite and in [-1, 1], for 1,000 random valid states."""
-        assert EgocentricObservationConfig().total_size == 255
+        """AC2.3: 264 values, finite and in [-1, 1], for 1,000 random valid states."""
+        assert EgocentricObservationConfig().total_size == 264
         rng = random.Random(123)  # noqa: S311  seeded test data, not security-sensitive
         for n in range(1000):
             now_ms = rng.uniform(0, 1e7)
@@ -406,6 +459,10 @@ class TestEgocentricObservation:
                     dead=rng.random() < 0.2,
                     jump_count=rng.randint(0, 2),
                     arrow_count=rng.randint(0, 4),
+                    dashing=rng.random() < 0.3,
+                    dash_cooldown_until=rng.choice(
+                        [None, 0.0, now_ms + rng.uniform(-5000, 5000)]
+                    ),
                 )
                 for i in range(rng.randint(1, 6))
             ]
@@ -436,13 +493,14 @@ class TestEgocentricObservation:
                 move=rng.choice(list(Move)),
                 jump=rng.random() < 0.5,
                 dive=rng.random() < 0.5,
+                dash=rng.random() < 0.5,
                 shoot=rng.choice(list(Shoot)),
                 aim=rng.randrange(16),
             )
             state = make_state(players, arrows, blocks)
             viewer = rng.choice(players).id
             obs = builder.build(state, viewer, now_ms, previous)
-            assert obs.shape == (255,)
+            assert obs.shape == (264,)
             assert np.isfinite(obs).all()
             assert obs.min() >= -1.0
             assert obs.max() <= 1.0
@@ -451,11 +509,14 @@ class TestEgocentricObservation:
         self, builder: EgocentricObservationBuilder, layout: Layout
     ) -> None:
         me = make_player("me", 400, 400)
-        previous = Controls(move=Move.LEFT, jump=True, shoot=Shoot.HOLD, aim=4)
+        previous = Controls(
+            move=Move.LEFT, jump=True, dash=True, shoot=Shoot.HOLD, aim=4
+        )
         obs = builder.build(make_state([me]), "me", 0.0, previous)
         assert layout.own(obs, "prev_move") == -1.0
         assert layout.own(obs, "prev_jump") == 1.0
         assert layout.own(obs, "prev_dive") == 0.0
+        assert layout.own(obs, "prev_dash") == 1.0
         assert layout.own(obs, "prev_shoot") == 1.0
         assert layout.own(obs, "prev_aim_sin") == pytest.approx(1.0)
         assert layout.own(obs, "prev_aim_cos") == pytest.approx(0.0, abs=1e-6)
