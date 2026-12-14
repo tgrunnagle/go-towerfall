@@ -18,6 +18,9 @@ const defaultOptions = () => {
   };
 }
 
+// What can hold a key down. The server holds one state per key, whichever device it is from
+const KEYBOARD = 'keyboard';
+
 // The server's name for the key of a keyboard event, or null if the game does not use it
 const gameKey = (e) => {
   const key = e.key === ' ' ? 'SPACE' : e.key.toUpperCase();
@@ -44,7 +47,8 @@ class Game {
     // Game state
     this.playerInfo = null;
     this.roomInfo = null;
-    this.keysPressed = new Set();
+    // The held keys, in the order they were pressed: key -> Set of the devices that hold it
+    this.keysPressed = new Map();
     this.lastAimSentMs = null;
     this.lastSentAim = null;
     // Last mouse position in the window as {clientX, clientY}, null until the
@@ -85,7 +89,7 @@ class Game {
     this.rejoinGame = this.rejoinGame.bind(this);
     this.handleKeyDown = this.handleKeyDown.bind(this);
     this.handleKeyUp = this.handleKeyUp.bind(this);
-    this.releaseKeys = this.releaseKeys.bind(this);
+    this.handleBlur = this.handleBlur.bind(this);
     this.sendKeyStatus = this.sendKeyStatus.bind(this);
     this.handleCanvasMouseMove = this.handleCanvasMouseMove.bind(this);
     this.handleCanvasMouseDown = this.handleCanvasMouseDown.bind(this);
@@ -155,7 +159,7 @@ class Game {
     // Set up keyboard controls
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
-    window.addEventListener('blur', this.releaseKeys);
+    window.addEventListener('blur', this.handleBlur);
     document.addEventListener('mousemove', this.handleCanvasMouseMove);
     document.addEventListener('mousedown', this.handleCanvasMouseDown);
     document.addEventListener('mouseup', this.handleCanvasMouseUp);
@@ -180,7 +184,7 @@ class Game {
     // Remove event listeners
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
-    window.removeEventListener('blur', this.releaseKeys);
+    window.removeEventListener('blur', this.handleBlur);
     document.removeEventListener('mousemove', this.handleCanvasMouseMove);
     document.removeEventListener('mousedown', this.handleCanvasMouseDown);
     document.removeEventListener('mouseup', this.handleCanvasMouseUp);
@@ -486,36 +490,50 @@ class Game {
       this.updateAim(now);
       this.sendDirection(now, { immediately: true });
     }
-    this.keysPressed.add(key);
-    this.sendMessage('Key', { key, isDown: true });
+    this.pressKey(key, KEYBOARD);
   }
 
   handleKeyUp(e) {
     const key = gameKey(e);
     // A key released when the window lost focus has had its key-up
-    if (!this.keysPressed.has(key)) return;
+    if (!this.keysPressed.get(key)?.has(KEYBOARD)) return;
 
     // Space would press a focused button
     if (key === 'SPACE') e.preventDefault();
-    this.releaseKey(key);
-  }
-
-  releaseKey(key) {
-    this.keysPressed.delete(key);
-    this.sendMessage('Key', { key, isDown: false });
+    this.releaseKey(key, KEYBOARD);
   }
 
   // Without focus the window gets no key-ups, and the server would go on
   // steering by the keys it believes are held
-  releaseKeys() {
-    [...this.keysPressed].forEach(key => this.releaseKey(key));
+  handleBlur() {
+    this.releaseKeys(KEYBOARD);
+  }
+
+  // Presses a key for a device. The server has it already if another device holds it.
+  pressKey(key, device) {
+    const devices = this.keysPressed.get(key) ?? new Set();
+    const isHeldByOther = [...devices].some(other => other !== device);
+    this.keysPressed.set(key, devices.add(device));
+    if (!isHeldByOther) this.sendMessage('Key', { key, isDown: true });
+  }
+
+  // Releases a key a device holds. It stays down while another device holds it.
+  releaseKey(key, device) {
+    const devices = this.keysPressed.get(key);
+    if (!devices?.delete(device) || devices.size > 0) return;
+    this.keysPressed.delete(key);
+    this.sendMessage('Key', { key, isDown: false });
+  }
+
+  releaseKeys(device) {
+    [...this.keysPressed.keys()].forEach(key => this.releaseKey(key, device));
   }
 
   // The server forgets the held keys when it places the players for a round. Only the
   // keys to walk are pressed again, in the order they were pressed: W, S and Space
   // would act at once.
   resendMoveKeys() {
-    [...this.keysPressed]
+    [...this.keysPressed.keys()]
       .filter(key => key === 'A' || key === 'D')
       .forEach(key => this.sendMessage('Key', { key, isDown: true }));
   }
@@ -539,22 +557,43 @@ class Game {
     // https://developer.mozilla.org/en-US/docs/Web/API/MouseEvent/button
     if (e.button !== 0 && e.button !== 2) return;
     
-    const { x, y } = this.toGameCoordinates(e);
-    this.sendMessage('Click', { x, y, isDown: true, button: e.button });
+    const point = this.toGameCoordinates(e);
+    if (e.button === 0) this.startDraw(point);
+    else this.catchOrCancel(point);
   }
 
   handleCanvasMouseUp(e) {
     // Only handle left (0) and right (2) clicks
     if (e.button !== 0 && e.button !== 2) return;
-    
-    const { x, y } = this.toGameCoordinates(e);
-    this.sendMessage('Click', { x, y, isDown: false, button: e.button });
+
+    const point = this.toGameCoordinates(e);
+    if (e.button === 0) this.releaseDraw(point);
+    else this.sendClick(2, false, point);
+  }
+
+  // Starts to draw the bow. The server drops a point outside the room.
+  startDraw(point) {
+    this.sendClick(0, true, point);
+  }
+
+  // Shoots from the player towards the point
+  releaseDraw(point) {
+    this.sendClick(0, false, point);
+  }
+
+  // Cancels a drawn shot, or else catches arrows. The point does not matter.
+  catchOrCancel(point) {
+    this.sendClick(2, true, point);
+  }
+
+  sendClick(button, isDown, { x, y }) {
+    this.sendMessage('Click', { x, y, isDown, button });
   }
 
   sendKeyStatus() {
     if (this.wsConnected && this.playerInfo && this.roomInfo) {
       this.sendMessage('Keys', {
-        keysPressed: Array.from(this.keysPressed)
+        keysPressed: Array.from(this.keysPressed.keys())
       });
     }
   }
