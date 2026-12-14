@@ -55,3 +55,96 @@ def closest_pass(
         body.tick()
         nearest = min(nearest, math.hypot(arrow.x - body.x, arrow.y - body.y))
     return nearest
+
+
+WALK_SPEED = 300.0
+JUMP_SPEED = 530.0
+DASH_SPEED = 600.0
+DASH_SEC = 0.15
+DASH_COOLDOWN_SEC = 0.5
+ARROW_LENGTH = 20.0
+
+
+class KeyedPlayer(_Body):
+    """A player on a floor without walls, moved by the key events it is sent."""
+
+    def __init__(self, x: float, floor_y: float) -> None:
+        super().__init__(x, floor_y, 0.0, 0.0, PLAYER_GRAVITY, PLAYER_CAP)
+        self.floor_y = floor_y
+        self.now_sec = 0.0
+        self.held: set[str] = set()
+        self.air_moves = 0
+        self.dash_end_sec: float | None = None
+        self.cooldown_until_sec = 0.0
+        self.dash_presses: list[set[str]] = []
+
+    def send(self, key: str, pressed: bool) -> None:
+        """One key event, as the server handles it."""
+        if not pressed:
+            self.held.discard(key)
+        elif key == "space":
+            self.dash_presses.append(set(self.held))
+            if self.air_moves < 2 and self.now_sec >= self.cooldown_until_sec:
+                # Only level dashes: the bot must hold one move key and no other.
+                assert len(self.held) == 1
+                self.dx, self.dy = self._walk() * 2, 0.0
+                self.dash_end_sec = self.now_sec + DASH_SEC
+                self.cooldown_until_sec = self.now_sec + DASH_COOLDOWN_SEC
+                self.air_moves += 1
+            return
+        else:
+            self.held.add(key)
+            if key == "w" and self.air_moves < 2:
+                self.dash_end_sec = None
+                self.dy = -JUMP_SPEED
+                self.air_moves += 1
+        if key in "ad" and self.dash_end_sec is None and self.air_moves < 2:
+            self.dx = self._walk()
+
+    def tick(self) -> None:
+        self.now_sec += TICK_SEC
+        if self.dash_end_sec is not None and self.now_sec <= self.dash_end_sec:
+            self.x += self.dx * TICK_SEC
+        elif self.dash_end_sec is not None:
+            # Half a tick of dashing, then half of falling by the end rule.
+            self.x += self.dx * TICK_SEC / 2
+            self.dash_end_sec = None
+            self.dx = self._walk() if self.air_moves < 2 else self.dx / 2
+            self.x += self.dx * TICK_SEC / 2
+            self.dy += self.gravity * TICK_SEC / 2
+        else:
+            super().tick()
+        if self.y >= self.floor_y and self.dy >= 0:
+            self.y, self.dy, self.air_moves = self.floor_y, 0.0, 0
+            if self.dash_end_sec is None:
+                self.dx = self._walk()
+
+    def _walk(self) -> float:
+        return WALK_SPEED * (("d" in self.held) - ("a" in self.held))
+
+
+class FlyingArrow(_Body):
+    """An arrow in free flight."""
+
+    def __init__(self, x: float, y: float, dx: float, dy: float) -> None:
+        super().__init__(x, y, dx, dy, ARROW_GRAVITY, ARROW_CAP)
+
+    def touches_after_tick(self, player: KeyedPlayer) -> bool:
+        """Move one tick; whether the arrow met the player on the way or after."""
+        from_x, from_y = self.x, self.y
+        self.tick()
+        speed = math.hypot(self.dx, self.dy)
+        head_x = self.x + self.dx / speed * ARROW_LENGTH
+        head_y = self.y + self.dy / speed * ARROW_LENGTH
+        points = [
+            (ax + (bx - ax) * i / 20, ay + (by - ay) * i / 20)
+            for ax, ay, bx, by in (
+                (from_x, from_y, self.x, self.y),
+                (self.x, self.y, head_x, head_y),
+            )
+            for i in range(21)
+        ]
+        return any(
+            math.hypot(px - player.x, py - player.y) <= PLAYER_RADIUS
+            for px, py in points
+        )
