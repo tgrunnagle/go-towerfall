@@ -67,7 +67,7 @@ func (a *ArrowGameObject) explode() *geo.Point {
 	if !a.isBomb() {
 		return nil
 	}
-	center := a.hitPlayerAt
+	center := a.hitPlayerAt.Load()
 	if center == nil {
 		// One that was caught or left the room does not explode
 		if destroyed, exists := a.GetStateValue(constants.StateDestroyed); exists && destroyed.(bool) {

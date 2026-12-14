@@ -488,7 +488,7 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 					}
 
 					// Handle regular arrow collision (damage)
-					arrow.hitPlayerAt = geo.NewPoint(motion.x, motion.y)
+					arrow.hitPlayerAt.Store(geo.NewPoint(motion.x, motion.y))
 					p.handleDeath()
 					died = true
 

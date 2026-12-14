@@ -22,8 +22,9 @@ type ArrowGameObject struct {
 	// shape nor its new one. Player ticks read it, and in a wall-clock room they can
 	// overlap the arrow's.
 	longMove atomic.Pointer[geo.Line]
-	// hitPlayerAt is the centre of the player the arrow hit, and nil if it has hit none
-	hitPlayerAt *geo.Point
+	// hitPlayerAt is the centre of the player the arrow hit, and nil if it has hit none.
+	// Like longMove it can be written by player ticks that overlap
+	hitPlayerAt atomic.Pointer[geo.Point]
 }
 
 // NewArrowGameObject creates an arrow shot from source's position towards (toX, toY).
