@@ -25,6 +25,31 @@ export function createCatchFlash(x, y) {
     };
 }
 
+// An animation of a ring that grows from (x, y) to exactly radius, the reach of an
+// explosion, and fades
+export function createExplosionRing(x, y, radius) {
+    const startMs = performance.now();
+
+    return (canvasCtx, timestamp) => {
+        const sec = Math.max(0, timestamp - startMs) / 1000;
+        if (sec >= Constants.EXPLOSION_TIME_SEC) return false;
+
+        const alpha = 1 - sec / Constants.EXPLOSION_TIME_SEC;
+        canvasCtx.save();
+        canvasCtx.beginPath();
+        canvasCtx.arc(x, y, radius * Math.min(1, sec / Constants.EXPLOSION_GROW_SEC), 0, Math.PI * 2);
+        canvasCtx.fillStyle = Constants.EXPLOSION_COLOR;
+        canvasCtx.globalAlpha = alpha * Constants.EXPLOSION_FILL_ALPHA;
+        canvasCtx.fill();
+        canvasCtx.strokeStyle = Constants.EXPLOSION_COLOR;
+        canvasCtx.lineWidth = Constants.EXPLOSION_LINE_WIDTH;
+        canvasCtx.globalAlpha = alpha;
+        canvasCtx.stroke();
+        canvasCtx.restore();
+        return true;
+    };
+}
+
 export class AnimationsManager {
     constructor() {
         this.animations = new Set();

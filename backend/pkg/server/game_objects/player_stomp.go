@@ -72,7 +72,7 @@ func ResolveStomps(roomID string, roomObjects []GameObject) ([]*PlayerGameObject
 	var events []*GameEvent
 	for _, player := range players {
 		if killer := killers[player]; killer != nil {
-			events = append(events, player.dieStomped(roomID, killer.GetID())...)
+			events = append(events, player.dieAndDropArrow(roomID, killer.GetID())...)
 			killer.countStompKill()
 			changed = append(changed, player)
 		}
@@ -192,10 +192,11 @@ func (p *PlayerGameObject) stompPosition() *stompCheckpoint {
 	return &stompCheckpoint{x: x, y: y, at: at.(time.Time)}
 }
 
-// dieStomped kills the player and returns the events that raises. It drops one of its
-// arrows if it has any. An arrow that kills is used up and the dropped one replaces it; a
-// stomp uses up none, so the dropped one comes out of the player's own count.
-func (p *PlayerGameObject) dieStomped(roomID, killerID string) []*GameEvent {
+// dieAndDropArrow kills the player by a stomp or a blast and returns the events that
+// raises. It drops one of its arrows if it has any. An arrow that kills is used up and the
+// dropped one replaces it; a stomp or a blast uses up none, so the dropped one comes out of
+// the player's own count.
+func (p *PlayerGameObject) dieAndDropArrow(roomID, killerID string) []*GameEvent {
 	p.eventMutex.Lock()
 	defer p.eventMutex.Unlock()
 

@@ -30,6 +30,7 @@ backend/
     ├── server/
     │   ├── server.go                 # WebSocket server, update queues, connection mgmt
     │   ├── game_room.go              # Room lifecycle, tick loop, training mode
+    │   ├── item_drops.go             # When and where items appear in a room
     │   ├── match.go                  # Phases, rounds and score of a match room
     │   ├── http_handlers.go          # REST API endpoint implementations
     │   ├── http_types.go             # HTTP request/response DTOs
@@ -53,6 +54,8 @@ backend/
     │   │   ├── player_keys.go        # Held movement keys
     │   │   ├── player_stomp.go       # Stomps: the check after a tick, death, bounce
     │   │   ├── arrow_game_object.go  # Arrow projectile with physics
+    │   │   ├── item_game_object.go   # Items, and how a player takes one
+    │   │   ├── bomb.go               # Blasts of bomb arrows: the check after a tick
     │   │   ├── bullet_game_object.go # Fast bullet projectile
     │   │   ├── block_game_object.go  # Static collision geometry
     │   │   ├── game_event.go         # Event type definitions
@@ -106,12 +109,13 @@ Each room runs an independent tick loop with its own game state, except a steppe
 
 | Item | Location |
 |------|----------|
-| `GameRoom` struct | [game_room.go:85-155](../../backend/pkg/server/game_room.go#L85-L155) |
-| `NewGameRoomWithTrainingConfig()` | [game_room.go:247-332](../../backend/pkg/server/game_room.go#L247-L332) |
-| `WithClock()` / `AsStepped()` / `WithSeed()` / `WithRounds()` room options | [game_room.go:196-226](../../backend/pkg/server/game_room.go#L196-L226) |
-| `StartTickLoop()` | [game_room.go:567-596](../../backend/pkg/server/game_room.go#L567-L596) |
-| `Handle()` (event processing) | [game_room.go:428-469](../../backend/pkg/server/game_room.go#L428-L469) |
-| `Reset()` (training episode reset) | [game_room.go:756-817](../../backend/pkg/server/game_room.go#L756-L817) |
+| `GameRoom` struct | [game_room.go:85-158](../../backend/pkg/server/game_room.go#L85-L158) |
+| `NewGameRoomWithTrainingConfig()` | [game_room.go:258-350](../../backend/pkg/server/game_room.go#L258-L350) |
+| `WithClock()` / `AsStepped()` / `WithSeed()` / `WithItemDrops()` / `WithRounds()` room options | [game_room.go:200-237](../../backend/pkg/server/game_room.go#L200-L237) |
+| Item drops | [item_drops.go](../../backend/pkg/server/item_drops.go) |
+| `StartTickLoop()` | [game_room.go:593-622](../../backend/pkg/server/game_room.go#L593-L622) |
+| `Handle()` (event processing) | [game_room.go:446-495](../../backend/pkg/server/game_room.go#L446-L495) |
+| `Reset()` (training episode reset) | [game_room.go:782-846](../../backend/pkg/server/game_room.go#L782-L846) |
 | `TrainingOptions` struct | [game_room.go:63-74](../../backend/pkg/server/game_room.go#L63-L74) |
 
 **Tick configuration:**
@@ -119,11 +123,13 @@ Each room runs an independent tick loop with its own game state, except a steppe
 - Min: 1ms (1000 Hz) - the highest tick frequency, used by `TickMultiplier` 20x
 - Max: 1000ms (1 Hz)
 
-**Construction options:** `NewGameRoom`, `NewGameRoomWithTickConfig` and `NewGameRoomWithTrainingConfig` build wall-clock rooms. `WithClock(clock)` runs the room on a different sim clock (see [Extrapolation](#extrapolation)). `WithSeed(seed)` seeds the room's random source, which picks spawn locations; without it the room seeds itself from real entropy. `AsStepped()` makes a stepped room on a new manual clock. `WithRounds(n)` makes a match room (see [Matches](#matches)). Within a tick, objects are visited in insertion order, so two rooms with the same seed, map and manual clock, fed the same inputs at the same ticks, play out the same game.
+**Construction options:** `NewGameRoom`, `NewGameRoomWithTickConfig` and `NewGameRoomWithTrainingConfig` build wall-clock rooms. `WithClock(clock)` runs the room on a different sim clock (see [Extrapolation](#extrapolation)). `WithSeed(seed)` seeds the room's random source, which picks spawn locations; without it the room seeds itself from real entropy. `AsStepped()` makes a stepped room on a new manual clock. `WithRounds(n)` makes a match room (see [Matches](#matches)). `WithItemDrops()` turns on item drops (see below); a training room refuses it. Within a tick, objects are visited in insertion order, so two rooms with the same seed, map and manual clock, fed the same inputs at the same ticks, play out the same game.
 
 **Spawn locations:** a join, a respawn, a reset and the start of a round each draw a spawn location with the room's random source, uniformly among the map's unoccupied locations, or among all of them when every one is occupied.
 - **Occupied location**: a spawn location within 100 px (`SpawnOccupiedDistancePx`) of a living player other than the one spawning. The distance is direct and ignores the room wrap; positions are those of the players' last handled events.
 - During a reset or the start of a round (`restartPlayers()`) only the players it has already placed occupy a location, so after a seeded reset the spawn locations depend only on the seed, not on where players stood before it.
+
+**Item drops:** in a room with item drops an [item](#item) appears 10 s (`ItemDropIntervalSec`) after the room was created, and then 10 s after the last one was taken, on the sim clock. At most one lies in the room, and it stays until a player takes it. At the end of each game tick, after every death of that tick, `nextItemDrop()` puts one that is due at a spawn location drawn as for a respawn, with the living players as occupants. `Reset()` and the start of a round (`restartPlayers()`) remove the item and start the 10 s again. Rooms have no item drops unless they are created with them (`itemDrops` on `POST /api/createGame`), and training rooms never do, so in a training room only spawns draw from the random source.
 
 ### Matches
 
@@ -137,7 +143,7 @@ A room created with `roundsToWin` plays rounds. The last one standing scores, an
 | Item | Location |
 |------|----------|
 | `match` struct, `advanceMatch()`, times | [match.go](../../backend/pkg/server/match.go) |
-| `restartPlayers()` (clears the arrows, places the players) | [game_room.go](../../backend/pkg/server/game_room.go) |
+| `restartPlayers()` (clears the arrows and the item, places the players) | [game_room.go](../../backend/pkg/server/game_room.go) |
 | `MatchStateInfo` (the state clients get) | [api_types.go](../../backend/pkg/server/types/api_types.go) |
 
 `applyEvent` calls `advanceMatch()` after every game tick, when all deaths of that tick have happened. It works out the phase from the players and the sim clock:
@@ -150,7 +156,7 @@ A room created with `roundsToWin` plays rounds. The last one standing scores, an
 | `match_over` | After 6 s | A new match, round 1, or `waiting` with fewer than two players |
 
 - **Score**: the one living player wins the round. If nobody lives, or the 60 s ran out with several alive, the round is a draw and nobody scores. The limit keeps players who hide, or whose connection is lost, from holding everyone else dead. Kills after the round change no wins.
-- **Starting a round** places every player, alive, at a spawn location with 4 arrows and no key held, and leaves no arrows on the map. Starting a match also clears the wins and the player stats (kills, deaths and action counts). The stats otherwise add up over the match.
+- **Starting a round** places every player, alive, at a spawn location with 4 arrows and no key held, and leaves no arrows on the map, nor an [item](#item) or a bomb with anybody. Starting a match also clears the wins and the player stats (kills, deaths and action counts). The stats otherwise add up over the match.
 - **Entering `waiting`** clears the wins and places the player that is left the same way.
 - **Respawn**: a death sets no respawn deadline, except while `waiting`, where the player respawns after 5 s.
 - **Joining** in any phase but `waiting`, a player is dead until the next round.
@@ -167,8 +173,8 @@ Subscription-based event model with priority queue processing.
 | `GameEventManager` struct | [event_manager.go:24-28](../../backend/pkg/server/event_manager.go#L24-L28) |
 | `Handle()` (event dispatch) | [event_manager.go:123-196](../../backend/pkg/server/event_manager.go#L123-L196) |
 | `Subscribe()` | [event_manager.go:47-64](../../backend/pkg/server/event_manager.go#L47-L64) |
-| Event types | [game_event.go:7-23](../../backend/pkg/server/game_objects/game_event.go#L7-L23) |
-| `GameEvent` struct | [game_event.go:26-32](../../backend/pkg/server/game_objects/game_event.go#L26-L32) |
+| Event types | [game_event.go:7-24](../../backend/pkg/server/game_objects/game_event.go#L7-L24) |
+| `GameEvent` struct | [game_event.go:27-33](../../backend/pkg/server/game_objects/game_event.go#L27-L33) |
 
 **Event types:**
 | Event | Purpose |
@@ -181,9 +187,16 @@ Subscription-based event model with priority queue processing.
 | `collision` | Object collision detected |
 | `object_created` / `object_destroyed` | Lifecycle events |
 | `player_died` | Player death (triggers respawn, stats update) |
+| `explosion` | A bomb arrow exploded. `x` and `y` are the centre of the blast and `radius` its reach in px (see [Item](#item)) |
 | `arrow_caught` | A player caught another player's arrow. `objectID` is the player; `x` and `y` are where the arrow touched it |
 
 **Stomps after a tick:** objects handle a tick one after another, in the order they subscribed, so a check inside a player's own handler would compare a player that has moved with one that has not. So the room checks players against each other itself: once every object has handled a `game_tick`, `GameRoom.Handle()` calls `ResolveStomps`. It finds every stomp first, then kills the victims in the order they joined, then bounces the stompers that did not die themselves. The `player_died` and `object_created` events it returns join those of the tick, so stats and updates treat a stomp like any other kill. [Player](#player) has the rule.
+
+**Blasts after a tick:** `ResolveBlasts` runs next, for the same reason: whether a bomb arrow lands, hits or is caught depends on the arrow and on every player, and they handle the tick one after another. It sets off each bomb arrow that landed or hit a player, in the order the arrows entered the room, and kills the living players in reach. Its `explosion`, `player_died` and `object_created` events join those of the tick too. [Item](#item) has the rule.
+
+**Counting kills:** `player_died` names the victim (`objectID`) and the killer (`killerID`). A shooter that dies in the blast of its own bomb arrow is both: it gets a death and no kill.
+
+**Events sent to clients:** `GameEventManager` passes on only the event types in `isExternalEvent()`: `object_created`, `object_destroyed`, `player_died`, `arrow_caught`, `explosion` and `collision`.
 
 ### Object Management
 
@@ -210,7 +223,7 @@ All game entities implement this interface.
 | Item | Location |
 |------|----------|
 | `PlayerGameObject` | [player_game_object.go](../../backend/pkg/server/game_objects/player_game_object.go) |
-| Player constants | [constants.go:65-87](../../backend/pkg/server/constants/constants.go#L65-L87) |
+| Player constants | [constants.go:73-95](../../backend/pkg/server/constants/constants.go#L73-L95) |
 
 **Properties:**
 - Speed: 15 m/s (300 px/s) horizontal, 26.5 m/s (530 px/s) jump and fast-fall, 30 m/s (600 px/s) dash
@@ -219,7 +232,7 @@ All game entities implement this interface.
 - Starting arrows: 4 (max 4)
 - Respawn time: 5s (0 in training with instant respawn)
 - Respawn (for a match room see [Matches](#matches)): death records a respawn deadline on the room's sim clock (death time + respawn time); the player respawns on the first game tick at or after it. There is no timer: a dead player stays dead until a tick sees the deadline. A respawn time of 0 respawns the player within the tick that killed them. `Reset()` clears a pending deadline. The respawn location avoids living players when the map has a free one (see [GameRoom](#gameroom), Spawn locations).
-- Death: an arrow in flight shot by another player kills on contact, unless the player catches it (see Catching below), and so does a stomp (see Stomp below), which cannot be caught. A player dies at most once per tick: the first arrow that touches it, in the order the arrows entered the room, gets the kill, and the player takes no further part in that tick, also when it respawned at once. Other arrows that touch it fly on.
+- Death: an arrow in flight shot by another player kills on contact, unless the player catches it (see Catching below), and so do a stomp (see Stomp below) and the blast of a bomb arrow (see [Item](#item)), which cannot be caught. A player dies at most once per tick: the first arrow that touches it, in the order the arrows entered the room, gets the kill, and the player takes no further part in that tick, also when it respawned at once. Other arrows that touch it fly on.
 - Bounding shape: Circle (radius 20px). Players pass through each other, except for a stomp
 
 **Moving:** the server tracks which of W, A, S and D each player holds, and nothing about other keys.
@@ -262,14 +275,14 @@ All game entities implement this interface.
 - Catching works on the ground, in the air, while committed, during a dash and during a shot cooldown.
 - A death and `Reset()` end the window and the cooldown, so neither outlives a respawn.
 
-**State keys:** `x`, `y`, `dx`, `dy`, `dir`, `h` (health), `dead`, `sht` (shooting), `shts` (shooting start time, sim ms), `shcd` (shot cooldown end, sim ms, same unit as `shts`), `ac` (arrow count), `jc` (jump count: the air moves used; touching ground or a stomp resets it to 0 and a wall jump sets it to 1), `dsh` (dashing, worked out at the time of the read), `dcd` (dash cooldown end, sim ms, same unit as `shcd`), `cth` (catch window open, worked out at the time of the read), `ccd` (catch cooldown end, sim ms, same unit as `shcd`)
+**State keys:** `x`, `y`, `dx`, `dy`, `dir`, `h` (health), `dead`, `sht` (shooting), `shts` (shooting start time, sim ms), `shcd` (shot cooldown end, sim ms, same unit as `shts`), `ac` (arrow count), `itm` (kind of the item the player holds, `bomb`, or empty), `jc` (jump count: the air moves used; touching ground or a stomp resets it to 0 and a wall jump sets it to 1), `dsh` (dashing, worked out at the time of the read), `dcd` (dash cooldown end, sim ms, same unit as `shcd`), `cth` (catch window open, worked out at the time of the read), `ccd` (catch cooldown end, sim ms, same unit as `shcd`)
 
 ### Arrow
 
 | Item | Location |
 |------|----------|
 | `ArrowGameObject` | [arrow_game_object.go](../../backend/pkg/server/game_objects/arrow_game_object.go) |
-| Arrow constants | [constants.go:96-110](../../backend/pkg/server/constants/constants.go#L96-L110) |
+| Arrow constants | [constants.go:104-118](../../backend/pkg/server/constants/constants.go#L104-L118) |
 
 **States:**
 - Flying: Line-segment collision, affected by arrow gravity (20 m/s²). Each tick's move is checked against the blocks in steps of at most the arrow's length, so a long tick cannot carry it through a wall, and the arrow lands at the first step that touches one. A tick that moves the arrow further than its length also hits another player anywhere along that move, even if the arrow has landed by the end of it, so a late tick cannot carry it past one
@@ -281,6 +294,28 @@ All game entities implement this interface.
 **Launch speed:** the speed an arrow has when it is fired. It grows evenly with the charge time, from 15 m/s (300 px/s, `ArrowMinLaunchSpeedMetersPerSec`) for a shot released at the press time to 40 m/s (800 px/s, `ArrowMaxLaunchSpeedMetersPerSec`) at full charge, 0.8 s after the press. An arrow's velocity cap equals the fastest launch, so it never turns a shot off its aim; it only limits how fast an arrow falls. A shot aimed at the shooter's own position has no direction, so its arrow starts at rest. For the over-charge and the break, see [Player](#player).
 
 **Dropped arrow:** a player killed with arrows left drops one where it died. It is grounded and at rest from the start.
+
+**Bomb arrow:** an arrow with `kind` `bomb`, which explodes once (see [Item](#item)). The `kind` of every other arrow, and of a bomb arrow that has exploded, is empty.
+
+### Item
+
+| Item | Location |
+|------|----------|
+| `ItemGameObject`, `takeItem()` | [item_game_object.go](../../backend/pkg/server/game_objects/item_game_object.go) |
+| `ResolveBlasts()` | [bomb.go](../../backend/pkg/server/game_objects/bomb.go) |
+| Item constants | [constants.go:121-125](../../backend/pkg/server/constants/constants.go#L121-L125) |
+
+- **Item**: an object (`item`) a player takes by touching it. Its **kind** says what it does. It does not move: `x`, `y`, `rad` (12 px, `ItemRadius`) and `kind` never change. [GameRoom](#gameroom) says when one appears.
+- **Taking**: a living player that touches an item on a tick holds its kind as `itm`, and the item leaves the room. One that holds an item already leaves the new one there. An item is marked destroyed as soon as it is taken, so one item goes to one player: of two that touch it in the same tick, the one that joined first.
+- **Bomb** (`bomb`): the one kind for now. It turns the next arrow its holder fires into a **bomb arrow**: the arrow's `kind` is `bomb`, and `itm` becomes empty. The shot uses up one of the holder's arrows like any other. A cancelled or broken shot keeps the bomb. Death, `Reset()` and the start of a round lose it.
+
+**Explosion:** a bomb arrow explodes once, when it lands on a block or hits a player that does not catch it.
+- **Blast**: the kill zone of a bomb arrow, 80 px (`BombBlastRadiusPx`) around the arrow's `x`, `y` once it has landed, or around the centre of the player it hit. It kills every living player whose centre is that close, through walls too, also one whose catch window is open. Only the direct distance counts, not the one around the room's edge.
+- **Kills** count for the shooter, also when it is dead already. The shooter is not spared, but gets no kill for itself.
+- **Arrows**: a victim of the blast drops one arrow if it has any, out of its own count, as after a stomp. The player that the arrow itself hit drops one as from any arrow. A landed bomb arrow then lies there as an ordinary arrow (`kind` empty), so a blast costs the room no arrow. Nobody can pick it up before it has exploded.
+- **Caught**: a bomb arrow that is caught does not explode, and the catcher holds the bomb, besides the arrow if it has room for it.
+- **Left the room**: a bomb arrow that leaves the room without landing is destroyed without a blast.
+- **Late tick**: an arrow that flew further than its length in its last tick can have passed a player that handled that tick before it. That player finds out one tick later (see [Arrow](#arrow)), so the bomb waits for that tick before it explodes where it landed.
 
 ### Block
 
@@ -295,7 +330,7 @@ Static geometry from the map layout: each block is one axis-aligned rectangle me
 | Item | Location |
 |------|----------|
 | `BulletGameObject` | [bullet_game_object.go](../../backend/pkg/server/game_objects/bullet_game_object.go) |
-| Bullet constants | [constants.go:90-93](../../backend/pkg/server/constants/constants.go#L90-L93) |
+| Bullet constants | [constants.go:98-101](../../backend/pkg/server/constants/constants.go#L98-L101) |
 
 Fast projectile with short lifetime (0.1s, 1024px range).
 
@@ -326,7 +361,9 @@ Handlers: [http_handlers.go](../../backend/pkg/server/http_handlers.go)
 
 **Player names** have at most 64 characters (`MaxPlayerNameLength`). `/api/createGame`, `/api/joinGame` and `POST /api/rooms/{id}/bots` return 400 for a longer one. The first two do so for an empty one too, while a bot without a name is called "Bot".
 
-**Request/Response types:** [http_handlers.go:103-237](../../backend/pkg/server/http_handlers.go#L103-L237)
+**Item drops:** `POST /api/createGame` accepts `itemDrops` (bool, default false), which makes items appear during play (see [GameRoom](#gameroom), Item drops). Together with `trainingMode` or `seed` it is refused with 400: whoever picked the seed could work out where the next bomb drops.
+
+**Request/Response types:** [http_handlers.go:103-240](../../backend/pkg/server/http_handlers.go#L103-L240)
 
 ## WebSocket Protocol
 
@@ -368,7 +405,7 @@ Message handlers: [message_handlers.go](../../backend/pkg/server/message_handler
 
 An update is written to a connection only while that connection is in the room. So after a `RejoinGameResponse` a client gets no update of the room it was in before, whose `seq` would be unrelated.
 
-**Event processing flow:** [message_handlers.go:240-351](../../backend/pkg/server/message_handlers.go#L240-L351)
+**Event processing flow:** [message_handlers.go:240-353](../../backend/pkg/server/message_handlers.go#L240-L353)
 
 ## Bot Action API
 
@@ -435,7 +472,7 @@ Response:
 2. With `reset: true`, reset the room for a new episode (reseeding its random source with `seed` when given) and advance no ticks.
 3. Otherwise apply each player's actions through the same event path as `HandleBotAction`, players in the order they joined, then `ticksPerStep` times advance the room's manual clock 20 ms and handle one game tick. Kills and deaths are recorded by the same code as for wall-clock rooms (`applyEvent` in [message_handlers.go](../../backend/pkg/server/message_handlers.go)), so `playerStats` covers everything that happened in the step.
 
-**Player stats:** totals since the room's last reset, which clears them. In a match room the start of a match clears them too. A death or a new round does not. `kills` and `deaths` count `player_died` events. The player's game object counts the rest ([action_counts.go](../../backend/pkg/server/game_objects/action_counts.go)), each once, where the server applies the action: `stompKills` (the kills that were stomps), `catches` (arrows caught, also when the player had no room for them), `arrowsShot` (arrows fired; a cancelled or broken shot fires none, and a dropped arrow is not shot) and `dashes` (dashes started; a refused one is not). `/api/rooms/{id}/stats` reports only `kills` and `deaths`.
+**Player stats:** totals since the room's last reset, which clears them. In a match room the start of a match clears them too. A death or a new round does not. `kills` and `deaths` count `player_died` events. The player's game object counts the rest ([action_counts.go](../../backend/pkg/server/game_objects/action_counts.go)), each once, where the server applies the action: `stompKills` (the kills that were stomps; a kill by a [bomb](#item) is not one), `catches` (arrows caught, also when the player had no room for them), `arrowsShot` (arrows fired, bomb arrows included; a cancelled or broken shot fires none, and a dropped arrow is not shot) and `dashes` (dashes started; a refused one is not). `/api/rooms/{id}/stats` reports only `kills` and `deaths`.
 
 **Response entries:** `simTimeMs` is the room's manual clock in milliseconds. It only increases, and a reset does not rewind it, so it shares a time base with the `shts`, `shcd`, `dcd` and `ccd` values in player state. `objectStates` carries players and arrows on every step, and the map's blocks only on a reset step, since blocks never change. `error` and `errorCode` are omitted on success; `errorCode` is one of `not_found`, `forbidden`, `invalid`. A room entry error still returns HTTP 200 with `success: true`.
 
@@ -453,7 +490,7 @@ Response:
 |----------|----------|
 | All physics constants | [constants.go:6-11](../../backend/pkg/server/constants/constants.go#L6-L11) |
 | Room constants | [constants.go:14-21](../../backend/pkg/server/constants/constants.go#L14-L21) |
-| Object state keys | [constants.go:33-62](../../backend/pkg/server/constants/constants.go#L33-L62) |
+| Object state keys | [constants.go:39-70](../../backend/pkg/server/constants/constants.go#L39-L70) |
 
 **Key values:**
 - Gravity: 35 m/s² for players (`PlayerGravityMetersPerSec2`), 20 m/s² for arrows (`AccelerationDueToGravityMetersPerSec2`); both heavier than real
@@ -489,7 +526,7 @@ Physics utilities: [game_objects/util.go](../../backend/pkg/server/game_objects/
 
 Position and velocity are extrapolated from the time since an object's last location update. That `deltaTime` comes from the room's **sim clock**, never from `time.Now` directly:
 
-- **Sim clock**: the per-room source of "now" for the simulation ([`Clock`](../../backend/pkg/server/game_objects/clock.go), `Now() time.Time`). Every game object in a room reads the same one, for movement, gravity, arrow charge, the over-charge break and shot cooldown, the dash end and dash cooldown, the 0.2 s after a wall jump, the catch window and catch cooldown, respawn deadlines and training episode duration. Room bookkeeping that is not simulation (activity tracking, spectator throttling, room age, response timestamps) keeps using real time.
+- **Sim clock**: the per-room source of "now" for the simulation ([`Clock`](../../backend/pkg/server/game_objects/clock.go), `Now() time.Time`). Every game object in a room reads the same one, for movement, gravity, arrow charge, the over-charge break and shot cooldown, the dash end and dash cooldown, the 0.2 s after a wall jump, the catch window and catch cooldown, respawn deadlines, item drops and training episode duration. Room bookkeeping that is not simulation (activity tracking, spectator throttling, room age, response timestamps) keeps using real time.
 - **Wall-clock room**: a room whose sim clock follows real time ([`simclock.WallClock`](../../backend/pkg/server/simclock/simclock.go)). Every room the server creates today is one.
 - **Manual clock**: a sim clock that only moves when it is told to advance by a duration ([`simclock.ManualClock`](../../backend/pkg/server/simclock/simclock.go), `Advance(d)`). It starts at the Unix epoch, so its `UnixMilli()` is milliseconds of sim time since the room was built; a player's shooting start time (`shts`), shot cooldown end (`shcd`), dash cooldown end (`dcd`) and catch cooldown end (`ccd`) are reported in that unit in a manually clocked room.
 
@@ -509,8 +546,8 @@ Each tick:
 | Item | Location |
 |------|----------|
 | `TrainingOptions` struct | [game_room.go:63-74](../../backend/pkg/server/game_room.go#L63-L74) |
-| `IsTrainingComplete()` | [game_room.go:634-658](../../backend/pkg/server/game_room.go#L634-L658) |
-| Spectator throttling | [game_room.go:832-843](../../backend/pkg/server/game_room.go#L832-L843) |
+| `IsTrainingComplete()` | [game_room.go:660-684](../../backend/pkg/server/game_room.go#L660-L684) |
+| Spectator throttling | [game_room.go:861-872](../../backend/pkg/server/game_room.go#L861-L872) |
 
 **Options:**
 - `TickMultiplier` (1.0-20.0x) - Raises tick frequency (a 20ms tick becomes 20ms / multiplier). It does not change game speed: objects still move by velocity times sim-clock time elapsed, so in a wall-clock room a game runs at real-time speed whatever the multiplier; more ticks only sample it more often.
@@ -539,7 +576,7 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 | Item | Location |
 |------|----------|
 | `SpectatorThrottler` struct | [game_room.go:78-82](../../backend/pkg/server/game_room.go#L78-L82) |
-| `ShouldThrottleSpectatorUpdate()` | [game_room.go:832-843](../../backend/pkg/server/game_room.go#L832-L843) |
+| `ShouldThrottleSpectatorUpdate()` | [game_room.go:861-872](../../backend/pkg/server/game_room.go#L861-L872) |
 
 ## Concurrency Model
 
@@ -549,7 +586,7 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 | Room | `simLock` | [game_room.go:97](../../backend/pkg/server/game_room.go#L97) | The room's simulation: one event, reset, join, leave or state read at a time. Also the state of its match |
 | Room | `LockObject` | [game_room.go:101](../../backend/pkg/server/game_room.go#L101) | Player list, stats, kill count, episode and training start time |
 | Stepped room | `stepLock` | [game_room.go](../../backend/pkg/server/game_room.go) | One step at a time per stepped room |
-| Room spawn random | `lockedRand.mu` | [game_room.go:160](../../backend/pkg/server/game_room.go#L160) | Per-room random source (`*rand.Rand` is not concurrency-safe) |
+| Room spawn random | `lockedRand.mu` | [game_room.go:163](../../backend/pkg/server/game_room.go#L163) | Per-room random source (`*rand.Rand` is not concurrency-safe) |
 | Connection | `WriteMutex` | [server.go:53](../../backend/pkg/server/server.go#L53) | Concurrent WebSocket writes |
 | GameObject | `Mutex` | [base_game_object.go:69](../../backend/pkg/server/game_objects/base_game_object.go#L69) | State read/write |
 | Player | `eventMutex` | [player_game_object.go](../../backend/pkg/server/game_objects/player_game_object.go) | One event at a time per player: held keys, dash, wall jump, respawn deadline, and the state as a whole |
@@ -587,8 +624,9 @@ Maps are defined as JSON metadata + ASCII layout files. Layout format: 'B' = blo
 | To add... | Modify |
 |-----------|--------|
 | New game object type | Implement `GameObject` interface, add to `game_objects/` |
+| New kind of item | Add its kind to `constants.go`, its effect where a player uses `itm`, and choose between kinds in `nextItemDrop()` (`item_drops.go`) |
 | New HTTP endpoint | Add handler in `http_handlers.go`, register in `main.go` |
 | New WebSocket message | Add type to `types/api_types.go`, handler in `message_handlers.go` |
-| New event type | Add to `game_event.go`, subscribe in relevant objects |
+| New event type | Add to `game_event.go`, subscribe in relevant objects, and add it to `isExternalEvent()` if clients need it |
 | New map | Add JSON + layout file to `game_maps/meta/` |
 | New physics constant | Add to `constants/constants.go` |

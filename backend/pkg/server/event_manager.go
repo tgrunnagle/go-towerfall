@@ -200,5 +200,6 @@ func (m *GameEventManager) isExternalEvent(event *game_objects.GameEvent) bool {
 		event.EventType == game_objects.EventObjectDestroyed ||
 		event.EventType == game_objects.EventPlayerDied ||
 		event.EventType == game_objects.EventArrowCaught ||
+		event.EventType == game_objects.EventExplosion ||
 		event.EventType == game_objects.EventObjectCollision
 }
