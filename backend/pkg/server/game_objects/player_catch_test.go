@@ -107,28 +107,29 @@ func TestPlayerCatch_AnyMovement_Catches(t *testing.T) {
 
 	tests := []struct {
 		name    string
-		prepare func(player *PlayerGameObject, clock *simclock.ManualClock, objects []GameObject)
+		prepare func(t *testing.T, player *PlayerGameObject, clock *simclock.ManualClock, objects []GameObject)
 		blocks  []GameObject
 		arrowDx float64
 	}{
 		{name: "on the ground", arrowDx: 800, blocks: []GameObject{
 			NewBlockGameObject("floor", rectPoints(300, 420, 500, 440)),
-		}, prepare: func(player *PlayerGameObject, clock *simclock.ManualClock, objects []GameObject) {
+		}, prepare: func(t *testing.T, player *PlayerGameObject, clock *simclock.ManualClock, objects []GameObject) {
+			t.Helper()
 			clock.Advance(20 * time.Millisecond)
 			if player.Handle(tickEvent(), objects); !player.onGround {
-				t.Error("setup: the player is not resting on the floor")
+				t.Fatal("setup: the player is not resting on the floor")
 			}
 		}},
 		{name: "in the air, arrow from the left", arrowDx: 800},
 		{name: "in the air, arrow from the right", arrowDx: -800},
-		{name: "dashing", arrowDx: 800, prepare: func(player *PlayerGameObject, _ *simclock.ManualClock, objects []GameObject) {
+		{name: "dashing", arrowDx: 800, prepare: func(_ *testing.T, player *PlayerGameObject, _ *simclock.ManualClock, objects []GameObject) {
 			pressKey(player, "SPACE", objects)
 		}},
-		{name: "committed", arrowDx: 800, prepare: func(player *PlayerGameObject, _ *simclock.ManualClock, objects []GameObject) {
+		{name: "committed", arrowDx: 800, prepare: func(_ *testing.T, player *PlayerGameObject, _ *simclock.ManualClock, objects []GameObject) {
 			pressKey(player, "W", objects)
 			pressKey(player, "W", objects)
 		}},
-		{name: "shot cooldown", arrowDx: 800, prepare: func(player *PlayerGameObject, clock *simclock.ManualClock, _ []GameObject) {
+		{name: "shot cooldown", arrowDx: 800, prepare: func(_ *testing.T, player *PlayerGameObject, clock *simclock.ManualClock, _ []GameObject) {
 			player.SetState(constants.StateShotCooldownUntil, nowMs(clock)+1000)
 		}},
 	}
@@ -139,7 +140,7 @@ func TestPlayerCatch_AnyMovement_Catches(t *testing.T) {
 			player, shooter := newCatchTest(t, clock, 1)
 			objects := append([]GameObject{player}, tt.blocks...)
 			if tt.prepare != nil {
-				tt.prepare(player, clock, objects)
+				tt.prepare(t, player, clock, objects)
 			}
 			pressCatch(player, objects)
 			arrow := arrowAt(player, shooter, clock)
