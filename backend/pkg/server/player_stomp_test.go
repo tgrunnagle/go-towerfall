@@ -255,47 +255,129 @@ func TestPlayerStomp_OffCentreAndOrder_SameResult(t *testing.T) {
 	}
 }
 
-// unevenClock moves on by a few microseconds on each read, not always the same, as a wall
-// clock does while the players of a room handle a tick one after another.
+// unevenClock moves on by 0 to 4 steps on each read, as a wall clock does while the players
+// of a room handle a tick one after another.
 type unevenClock struct {
 	*simclock.ManualClock
+	step  time.Duration
 	reads int
 }
 
 func (c *unevenClock) Now() time.Time {
 	c.reads++
-	c.Advance(time.Duration(c.reads*c.reads%7) * time.Microsecond)
+	c.Advance(time.Duration(c.reads*c.reads%7) * c.step)
 	return c.ManualClock.Now()
 }
 
 func TestPlayerStomp_FallTogetherOnUnevenClock_NobodyDies(t *testing.T) {
 	t.Parallel()
-	for _, dy := range []float64{300, fastestFall} {
+	clocks := []struct {
+		name         string
+		tick, step   time.Duration
+		ticksToTouch int
+	}{
+		{name: "default ticks", tick: testTickInterval, step: time.Microsecond, ticksToTouch: 4},
+		// Gravity adds too little speed in so short a tick to cover reads that are this far apart
+		{name: "shortest ticks, slow reads", tick: MinTickInterval, step: 500 * time.Microsecond, ticksToTouch: 80},
+	}
+	for _, tt := range clocks {
+		for _, dy := range []float64{300, fastestFall} {
+			for _, upperFirst := range []bool{true, false} {
+				t.Run(fmt.Sprintf("%s, %v px/s, upper joins first %v", tt.name, dy, upperFirst), func(t *testing.T) {
+					t.Parallel()
+					for reads := range 14 {
+						clock := &unevenClock{ManualClock: simclock.NewManualClock(), step: tt.step, reads: reads}
+						room, _ := newManualClockRoom(t, nil, WithClock(clock))
+						// They close in on each other sideways, and touch with the upper one 32 px higher
+						players := []stompPlayer{
+							{id: "killer", x: 380, y: 120, dy: dy},
+							{id: "victim", x: 440, y: 152, dx: -walkPxPerSec, dy: dy},
+						}
+						if !upperFirst {
+							players[0].id, players[1].id = "victim", "killer"
+						}
+						startStomp(t, room, players...)
+						for range 2 * tt.ticksToTouch {
+							clock.Advance(tt.tick)
+							if deaths := deathsIn(t, applyEvent(room, roomTick(room))); len(deaths) != 0 {
+								t.Fatalf("from read %d: deaths = %v, want none", reads, deaths)
+							}
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestPlayerStomp_FallTogetherWithInputs_NobodyDies(t *testing.T) {
+	t.Parallel()
+	for _, dy := range []float64{150, 300, 450, fastestFall} {
 		for _, upperFirst := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%v px/s, upper joins first %v", dy, upperFirst), func(t *testing.T) {
 				t.Parallel()
-				for reads := range 14 {
-					clock := &unevenClock{ManualClock: simclock.NewManualClock(), reads: reads}
-					room, _ := newManualClockRoom(t, nil, WithClock(clock))
-					room.RemovePlayer("killer")
-					room.RemovePlayer("victim")
-					// They close in on each other sideways, and touch with the upper one 32 px higher
-					upper := stompPlayer{id: "upper", x: 380, y: 120, dy: dy}
-					lower := stompPlayer{id: "lower", x: 440, y: 152, dx: -walkPxPerSec, dy: dy}
-					if upperFirst {
-						startStomp(t, room, upper, lower)
-					} else {
-						startStomp(t, room, lower, upper)
-					}
-					for range 10 {
-						clock.Advance(testTickInterval)
-						if deaths := deathsIn(t, applyEvent(room, roomTick(room))); len(deaths) != 0 {
-							t.Fatalf("from read %d: deaths = %v, want none", reads, deaths)
-						}
+				room, clock := newManualClockRoom(t, nil)
+				// The lower one walks in, and they touch with the upper one 32 px higher
+				players := []stompPlayer{
+					{id: "killer", x: 380, y: 120, dy: dy},
+					{id: "victim", x: 440, y: 152, dx: -walkPxPerSec, dy: dy},
+				}
+				if !upperFirst {
+					players[0].id, players[1].id = "victim", "killer"
+				}
+				startStomp(t, room, players...)
+				for n := range 10 {
+					// The input splits the tick of the upper one, which then falls a little further
+					clock.Advance(testTickInterval / 2)
+					releaseKey(room, players[0].id, "D")
+					clock.Advance(testTickInterval / 2)
+					if deaths := deathsIn(t, applyEvent(room, roomTick(room))); len(deaths) != 0 {
+						t.Fatalf("deaths in tick %d = %v, want none", n, deaths)
 					}
 				}
 			})
 		}
+	}
+}
+
+func TestPlayerStomp_FallingVictim_SlightlyFasterStomps(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		dy, apart float64 // of the stomper; the victim falls at 300 px/s
+	}{
+		{dy: 350, apart: 40.5},
+		{dy: 310, apart: 40.1},
+	}
+	for _, tt := range tests {
+		for _, stomperFirst := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%v px/s, stomper joins first %v", tt.dy, stomperFirst), func(t *testing.T) {
+				t.Parallel()
+				room, tick := newStompRoom(t, nil)
+				players := []stompPlayer{
+					{id: "stomper", x: openX, y: openY - tt.apart, dy: tt.dy},
+					{id: "victim", x: openX, y: openY, dy: 300},
+				}
+				if !stomperFirst {
+					players[0], players[1] = players[1], players[0]
+				}
+				startStomp(t, room, players...)
+				if deaths := deathsIn(t, tick()); len(deaths) != 1 || deaths["victim"] != "stomper" {
+					t.Errorf("deaths = %v, want the victim killed by the stomper", deaths)
+				}
+			})
+		}
+	}
+}
+
+func TestPlayerStomp_LongTick_SlowFallStillStomps(t *testing.T) {
+	t.Parallel()
+	room, clock := newManualClockRoom(t, nil)
+	startStomp(t, room,
+		stompPlayer{id: "killer", x: openX, y: groundY - 60, dy: 101},
+		stompPlayer{id: "victim", x: openX, y: groundY})
+	clock.Advance(400 * time.Millisecond)
+	if deaths := deathsIn(t, applyEvent(room, roomTick(room))); len(deaths) != 1 || deaths["victim"] != "killer" {
+		t.Errorf("deaths = %v, want the victim stomped", deaths)
 	}
 }
 
@@ -346,8 +428,7 @@ func jump(t *testing.T, room *GameRoom, id string, x, y float64, n int) {
 }
 
 // dash starts a dash of the player towards the held keys, or along its aim with none.
-func dash(t *testing.T, room *GameRoom, id string, held ...string) {
-	t.Helper()
+func dash(room *GameRoom, id string, held ...string) {
 	for _, key := range held {
 		pressKey(room, id, key)
 	}
@@ -355,18 +436,16 @@ func dash(t *testing.T, room *GameRoom, id string, held ...string) {
 	for _, key := range held {
 		releaseKey(room, id, key)
 	}
-	assertAir(t, room, id, true, -1)
 }
 
-// assertAir checks whether a player dashes, and how many air moves it has made unless
-// wantMoves is negative.
+// assertAir checks whether a player dashes, and how many air moves it has made.
 func assertAir(t *testing.T, room *GameRoom, id string, wantDashing bool, wantMoves int) {
 	t.Helper()
 	state := roomPlayer(t, room, id).GetState()
 	if state[constants.StateDashing] != wantDashing {
 		t.Fatalf("%s dashing = %v, want %v", id, state[constants.StateDashing], wantDashing)
 	}
-	if wantMoves >= 0 && state[constants.StateJumpCount] != wantMoves {
+	if state[constants.StateJumpCount] != wantMoves {
 		t.Fatalf("%s has made %v air moves, want %d", id, state[constants.StateJumpCount], wantMoves)
 	}
 }
@@ -389,7 +468,7 @@ func TestPlayerStomp_CountsAsLanding(t *testing.T) {
 			t.Helper()
 			jump(t, room, "stomper", openX-25, openY-35, jumps)
 			startStomp(t, room, stompPlayer{id: "stomper", x: openX - 25, y: openY - 35}, victim)
-			dash(t, room, "stomper", "S", "D")
+			dash(room, "stomper", "S", "D")
 			assertAir(t, room, "stomper", true, jumps+1)
 		}
 	}
@@ -452,7 +531,7 @@ func TestPlayerStomp_DashingOrCommittedVictim_Dies(t *testing.T) {
 				stompPlayer{id: "stomper", x: openX, y: openY - 41, dy: fastestFall})
 			moves := tt.jumps
 			if tt.dash {
-				dash(t, room, "victim") // up, along its aim
+				dash(room, "victim") // up, along its aim
 				moves++
 			}
 			assertAir(t, room, "victim", tt.dash, moves)

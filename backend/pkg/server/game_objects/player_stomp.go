@@ -11,10 +11,12 @@ import (
 // stompContactPx is how far apart the centers of two players that touch are.
 const stompContactPx = 2 * constants.PlayerRadius
 
-// stompSpeedSlopPxPerSec is how much faster than another player one must come down to
-// count as coming down on it. On a wall clock each player handles a tick at a slightly
-// different time, so two that fall together differ a little in the way they cover and in
-// the speed they have.
+// stompMinFallPxPerSec is the slowest fall that stomps.
+const stompMinFallPxPerSec = constants.PlayerStompMinFallMetersPerSec * constants.PxPerMeter
+
+// stompSpeedSlopPxPerSec is the part of stompSpeedSlack that covers the clock. On a wall
+// clock each player handles a tick at a slightly different time, so two that fall together
+// differ a little in the way they cover and in the speed they have.
 const stompSpeedSlopPxPerSec = 1.0
 
 // stompCheckpoint is where and when a stomp check saw a player.
@@ -94,9 +96,8 @@ func ResolveStomps(roomID string, roomObjects []GameObject) ([]*PlayerGameObject
 func (s *stompPath) stomps(other *stompPath) bool {
 	// A player that another one rises into has not landed on it, and neither has one that
 	// falls together with it
-	const minSpeed = constants.PlayerStompMinFallMetersPerSec * constants.PxPerMeter
 	speed := s.fallSpeed()
-	if speed < minSpeed || speed <= other.fallSpeed()+stompSpeedSlopPxPerSec {
+	if speed < stompMinFallPxPerSec || speed <= other.fallSpeed()+s.speedSlack() {
 		return false
 	}
 
@@ -119,6 +120,18 @@ func (s *stompPath) fallSpeed() float64 {
 		return 0
 	}
 	return (s.to.y - s.from.y) / elapsed
+}
+
+// speedSlack returns how much faster than another player, in px/s, the player of s must
+// come down to count as coming down on it. A player moves by the speed it had at the start
+// of a step, so inputs that split its tick into shorter steps make it cover more than one
+// that falls together with it: up to half of what gravity adds to the speed over the path.
+// The slack stays below the slowest fall that stomps, so that such a fall onto a standing
+// player always does, however long the tick.
+func (s *stompPath) speedSlack() float64 {
+	const gravity = constants.PlayerGravityMetersPerSec2 * constants.PxPerMeter
+	slack := stompSpeedSlopPxPerSec + gravity*s.to.at.Sub(s.from.at).Seconds()/2
+	return math.Min(slack, stompMinFallPxPerSec-stompSpeedSlopPxPerSec)
 }
 
 // firstContact returns the part of a relative move, from 0 to 1, after which two players
