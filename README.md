@@ -152,10 +152,10 @@ task release:verify VERSION=X.Y.Z
 - Press M, or use the button below the game, to mute or unmute the sound
 - With an Xbox controller (press any button on it to connect it, on HTTPS or `localhost`):
   - Left stick or D-pad left and right to move, down to fall fast
-  - A to jump
-  - X or LB to dash towards the held direction, or along your aim with none held
+  - RB or A to jump
+  - LB or X to dash towards the held direction, or along your aim with none held
   - Right stick to aim
-  - Hold RT or RB to draw, and release to shoot
+  - Hold RT to draw, and release to shoot
   - LT or B to catch an arrow, or cancel a shot while drawing
 - Create a new game room or join an existing one from the landing page
 - A game is played in rounds: a killed player stays out until the next round, and the last one standing wins the round. If nobody is left, or 60 seconds pass, it is a draw. The first to win the number of rounds chosen when the game was created wins the match, and a new match starts by itself

@@ -63,7 +63,10 @@ test('the game page tells a player how to use an Xbox controller', async ({ newP
   await createGame(alice, 'Alice');
   const instructions = alice.locator('.instructions');
   await expect(instructions).toContainText('press any button on it to connect it');
-  for (const control of ['Left stick', 'D-pad', 'A', 'X', 'LB', 'Right stick', 'RT', 'RB', 'LT', 'B']) {
-    await expect(instructions.locator('.pad-instructions strong').getByText(control, { exact: true })).toBeVisible();
+  for (const text of [
+    'Left stick or D-pad to move, and down to fall fast', 'RB or A to jump, LB or X to dash',
+    'Right stick to aim, hold and release RT to shoot arrows', 'LT or B catches an arrow, or cancels a shot while drawing',
+  ]) {
+    await expect(instructions.getByText(text)).toBeVisible();
   }
 });

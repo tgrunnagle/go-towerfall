@@ -91,8 +91,8 @@ const GamePage = () => {
             <div className="pad-instructions">
               <p>To play with an Xbox controller, press any button on it to connect it</p>
               <p><strong>Left stick</strong> or <strong>D-pad</strong> to move, and down to fall fast</p>
-              <p><strong>A</strong> to jump, <strong>X</strong> or <strong>LB</strong> to dash</p>
-              <p><strong>Right stick</strong> to aim, hold and release <strong>RT</strong> or <strong>RB</strong> to shoot arrows</p>
+              <p><strong>RB</strong> or <strong>A</strong> to jump, <strong>LB</strong> or <strong>X</strong> to dash</p>
+              <p><strong>Right stick</strong> to aim, hold and release <strong>RT</strong> to shoot arrows</p>
               <p><strong>LT</strong> or <strong>B</strong> catches an arrow, or cancels a shot while drawing</p>
             </div>
           </div>

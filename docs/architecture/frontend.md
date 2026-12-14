@@ -538,11 +538,11 @@ Axios instance with 5s timeout. Base URL from `window.APP_CONFIG.BACKEND_API_URL
 
 | Type | Handler | Purpose |
 |------|---------|---------|
-| `RejoinGameResponse` | L351-386 | Auth confirmation, room/player info |
+| `RejoinGameResponse` | L360-395 | Auth confirmation, room/player info |
 | `GameState` | L397-401 | Object states + events + training info or match, numbered by `seq` (see Order of updates) |
 | `Spectators` | L403-405 | Spectator list update |
-| `ExitGameResponse` | L398-400 | Exit confirmation |
-| `Error` | L402-408 | Error message |
+| `ExitGameResponse` | L407-409 | Exit confirmation |
+| `Error` | L411-417 | Error message |
 
 ### Order of updates
 
@@ -575,8 +575,11 @@ Game session data passed as query parameters (survives page refresh):
 ```javascript
 animate(timestamp) {
     if (!this.isRunning) return;
+    const padChanges = this.readPad();
     this.updateAim(timestamp);
-    this.sendDirection(timestamp);
+    // isPadDash: whether the pad pressed a dash in this frame
+    this.sendDirection(timestamp, { immediately: isPadDash });
+    if (padChanges) this.sendPadChanges(padChanges);
     this.updateCanvasScale();
     this.updateCursor();
     this.gameStateManager.render(this.ctx, timestamp);
@@ -588,13 +591,13 @@ animate(timestamp) {
 
 Steps 1 to 3 are the world, which a kill can shake, and hold still as one picture (see Kill effects above).
 
-1. Copy the cached backdrop and block layer (L345-346), which covers the whole canvas
-2. Render all other game objects (L348-350)
-3. Render animations (L351)
-4. Draw spectator list - top-left (L290)
-5. Draw the match score - top centre (L291-293)
-6. Draw training info overlay, then the kill feed below it - top-right (L294-296)
-7. Draw the reticle at the pointer (L297), over everything else
+1. Copy the cached backdrop and block layer (L352-353), which covers the whole canvas
+2. Render all other game objects (L355-357)
+3. Render animations (L358)
+4. Draw spectator list - top-left (L297)
+5. Draw the match score - top centre (L298-300)
+6. Draw training info overlay, then the kill feed below it - top-right (L301-303)
+7. Draw the reticle at the pointer (L304), over everything else
 
 ## Build Configuration
 

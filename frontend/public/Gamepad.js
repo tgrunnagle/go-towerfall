@@ -33,7 +33,7 @@ const CONTROLS = [
     button(2, { key: 'SPACE' }), // X
     button(3), // Y
     button(4, { key: 'SPACE' }), // LB
-    button(5, { draws: true }), // RB
+    button(5, { key: 'W' }), // RB
     trigger(6, { catches: true }), // LT
     trigger(7, { draws: true }), // RT
     button(8), // View
