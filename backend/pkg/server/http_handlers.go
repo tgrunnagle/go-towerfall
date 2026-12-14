@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // writeJSON writes a JSON response to the http.ResponseWriter. It encodes before
@@ -36,6 +38,10 @@ func writeJSON(w http.ResponseWriter, v interface{}) {
 
 // errSteppedRoomInput is the error the legacy input endpoints return for a stepped room.
 const errSteppedRoomInput = "room is a stepped room; send its input through POST /api/training/step"
+
+// MaxPlayerNameLength is the most characters a player name may have. The score of a match
+// repeats the names in every update.
+const MaxPlayerNameLength = 64
 
 // HandleGetMaps handles HTTP requests to get available maps
 func (s *Server) HandleGetMaps(w http.ResponseWriter, r *http.Request) {
@@ -110,6 +116,9 @@ type CreateGameHTTPRequest struct {
 	Stepped bool `json:"stepped,omitempty"`
 	// Seed seeds the room's random source; without it the room seeds itself from real entropy.
 	Seed *int64 `json:"seed,omitempty"`
+	// RoundsToWin makes a match room, where the first player to win that many rounds wins
+	// the match. 0 is free play. It cannot be combined with trainingMode.
+	RoundsToWin int `json:"roundsToWin,omitempty"`
 }
 
 // CreateGameResponse represents the response to a create game request
@@ -227,6 +236,25 @@ type botServiceRemoveResponse struct {
 	Error   string `json:"error,omitempty"`
 }
 
+// validatePlayerName checks the length of a player name.
+func validatePlayerName(name string) error {
+	if utf8.RuneCountInString(name) > MaxPlayerNameLength {
+		return fmt.Errorf("PlayerName must have at most %d characters", MaxPlayerNameLength)
+	}
+	return nil
+}
+
+// validateRounds checks the rounds that a request to create a game asks for.
+func validateRounds(req *CreateGameHTTPRequest) error {
+	if req.RoundsToWin < 0 || req.RoundsToWin > MaxRoundsToWin {
+		return fmt.Errorf("roundsToWin must be between 0 and %d", MaxRoundsToWin)
+	}
+	if req.RoundsToWin > 0 && req.TrainingMode {
+		return errors.New("roundsToWin cannot be combined with trainingMode")
+	}
+	return nil
+}
+
 // HandleCreateGame handles HTTP requests to create a new game
 func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 	// Set response headers
@@ -268,6 +296,14 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, CreateGameHTTPResponse{
 			Success: false,
 			Error:   "PlayerName and RoomName are required",
+		})
+		return
+	}
+	if err := cmp.Or(validatePlayerName(req.PlayerName), validateRounds(&req)); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		writeJSON(w, CreateGameHTTPResponse{
+			Success: false,
+			Error:   err.Error(),
 		})
 		return
 	}
@@ -349,6 +385,9 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Seed != nil {
 		roomOptions = append(roomOptions, WithSeed(*req.Seed))
+	}
+	if req.RoundsToWin > 0 {
+		roomOptions = append(roomOptions, WithRounds(req.RoundsToWin))
 	}
 	room, player, err := NewGameWithPlayerAndTrainingConfig(req.RoomName, req.PlayerName, mapType, nil, trainingOptions, roomOptions...)
 	if err != nil {
@@ -452,6 +491,14 @@ func (s *Server) HandleJoinGame(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, JoinGameHTTPResponse{
 			Success: false,
 			Error:   "PlayerName, RoomCode, and RoomPassword are required",
+		})
+		return
+	}
+	if err := validatePlayerName(req.PlayerName); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		writeJSON(w, JoinGameHTTPResponse{
+			Success: false,
+			Error:   err.Error(),
 		})
 		return
 	}
@@ -706,6 +753,16 @@ func (s *Server) HandleResetGame(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, ResetGameHTTPResponse{
 			Success: false,
 			Error:   errSteppedRoomInput,
+		})
+		return
+	}
+
+	// Any player may ask for a reset, and in a match it would undo a lost round
+	if room.IsMatchRoom() {
+		w.WriteHeader(http.StatusConflict)
+		writeJSON(w, ResetGameHTTPResponse{
+			Success: false,
+			Error:   "a room with rounds cannot be reset",
 		})
 		return
 	}
@@ -1480,6 +1537,17 @@ func (s *Server) HandleAddBot(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, AddBotResponse{
 			Success: false,
 			Error:   "Invalid botType. Must be 'rule_based' or 'neural_network'",
+		})
+		return
+	}
+
+	// The bot joins under this name only after the Bot Service has answered, too late for
+	// the caller to learn that the join was refused
+	if err := validatePlayerName(req.PlayerName); err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		writeJSON(w, AddBotResponse{
+			Success: false,
+			Error:   err.Error(),
 		})
 		return
 	}
