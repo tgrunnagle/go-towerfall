@@ -45,6 +45,7 @@ backend/
     │   │   ├── player_game_object.go # Player entity with input/combat
     │   │   ├── player_movement.go    # Player movement, wall push-out, room wrap
     │   │   ├── player_dash.go        # Dash: start, direction, end rule
+    │   │   ├── player_jump.go        # Jump and wall jump
     │   │   ├── player_keys.go        # Held movement keys
     │   │   ├── arrow_game_object.go  # Arrow projectile with physics
     │   │   ├── bullet_game_object.go # Fast bullet projectile
@@ -168,7 +169,7 @@ All game entities implement this interface.
 | Item | Location |
 |------|----------|
 | `PlayerGameObject` | [player_game_object.go](../../backend/pkg/server/game_objects/player_game_object.go) |
-| Player constants | [constants.go:63-78](../../backend/pkg/server/constants/constants.go#L63-L78) |
+| Player constants | [constants.go:63-80](../../backend/pkg/server/constants/constants.go#L63-L80) |
 
 **Properties:**
 - Speed: 15 m/s (300 px/s) horizontal, 26.5 m/s (530 px/s) jump and fast-fall, 30 m/s (600 px/s) dash
@@ -188,10 +189,14 @@ All game entities implement this interface.
   - The **dash cooldown** lasts 0.5 s from the start of the dash (`PlayerDashCooldownSec`): `dcd` is its end.
   - A dash ends at its exact end time, or at once when surfaces have stopped the player on every axis the dash moves along.
   - **End rule**: the velocity becomes half the dash velocity, with 0 on an axis that a surface stopped. Then, unless the player is committed, `dx` follows the held A or D, or is 0 with neither.
-  - During a dash, A, D and S only update the held keys. W with an air move left ends the dash by the end rule and then jumps. Aiming and shooting work as usual, and an arrow kills a dashing player like any other.
-- **Committed**: `jc` has reached `PlayerMaxJumps`, after a double jump as well as after a dash. The player cannot steer until it lands: it keeps the `dx` it had when it committed, or the one its dash ended with, and A and D only update the held keys. Gravity, walls and the room wrap work as usual, so a player that meets a wall falls straight down. When ground ends the commitment, `dx` follows the held A or D, or is 0; during a dash the end rule does that instead.
+  - During a dash, A, D and S only update the held keys. W beside a wall is a wall jump (see below); otherwise, with an air move left, it ends the dash by the end rule and then jumps. Aiming and shooting work as usual, and an arrow kills a dashing player like any other.
+- **Committed**: `jc` has reached `PlayerMaxJumps`, after a double jump as well as after a dash. The player cannot steer until it lands or makes a wall jump: it keeps the `dx` it had when it committed, or the one its dash ended with, and A and D only update the held keys. Gravity, walls and the room wrap work as usual, so a player that meets a wall falls straight down. When ground ends the commitment, `dx` follows the held A or D, or is 0; during a dash the end rule does that instead.
+- **Wall jump**: W in the air, with a block within 4 px (`PlayerWallJumpReachPx`) of the player's left or right, kicks it off that wall instead of a plain jump. It needs no air move, so a committed player can do it, and it ends a dash at once, without the end rule. On the ground W is always a plain jump. The room's wrap lines are not walls.
+  - `dy` becomes 26.5 m/s up and `dx` 15 m/s away from the wall, and `jc` becomes 1. That ends a commitment and leaves one air move, which commits the player again.
+  - **Sides**: the side of the last kick does not count again until the player touches ground. After a kick off a wall on its left, a player needs a wall on its right, so it can climb between two walls but not up one. With walls in reach on both sides, the one opposite the last kick counts; with no last kick the nearer one does, and the left one on a tie. At a wall that does not count, W is a plain jump, if an air move is left.
+  - **No steering**: for 0.2 s after the kick (`PlayerWallJumpLockSec`), A and D only update the held keys, so a player that holds the key towards the wall still gets 60 px away. Then `dx` follows the held A or D, or is 0 with neither. A dash or a landing ends the 0.2 s early. So does a jump, which commits the player at the `dx` it has.
 - **Fast-fall**: S in the air sets `dy` to at least 26.5 m/s down. It uses no air move and works while committed. On the ground it does nothing. The bots' control for it is called dive.
-- **Releasing the keys**: a death, a respawn, `Reset()`, the close of the player's last connection and a rejoin release every held key. The last two also set `dx` to 0 if the player can steer. In a stepped room connections release nothing. Respawn and `Reset()` also clear `jc`, the dash and its cooldown.
+- **Releasing the keys**: a death, a respawn, `Reset()`, the close of the player's last connection and a rejoin release every held key. The last two also set `dx` to 0 if the player can steer. In a stepped room connections release nothing. Respawn and `Reset()` also clear `jc`, the dash and its cooldown, and the side and the 0.2 s of a wall jump.
 
 **Shooting:** a left-click press starts a charge (`sht` true, `shts` the press time) if the player has an arrow and no shot cooldown is active; the release fires an arrow whose launch speed grows with the charge time (see [Arrow](#arrow)). All times are on the room's sim clock, in milliseconds.
 - **Full charge**: a shot held for at least `ArrowMaxPowerTimeSec` (0.8 s). Holding longer adds no speed.
@@ -208,7 +213,7 @@ All game entities implement this interface.
 | Item | Location |
 |------|----------|
 | `ArrowGameObject` | [arrow_game_object.go](../../backend/pkg/server/game_objects/arrow_game_object.go) |
-| Arrow constants | [constants.go:87-101](../../backend/pkg/server/constants/constants.go#L87-L101) |
+| Arrow constants | [constants.go:89-103](../../backend/pkg/server/constants/constants.go#L89-L103) |
 
 **States:**
 - Flying: Line-segment collision, affected by arrow gravity (20 m/s²). Each tick's move is checked against the blocks in steps of at most the arrow's length, so a long tick cannot carry it through a wall, and the arrow lands at the first step that touches one. A tick that moves the arrow further than its length also hits another player anywhere along that move, even if the arrow has landed by the end of it, so a late tick cannot carry it past one
@@ -234,7 +239,7 @@ Static geometry from the map layout: each block is one axis-aligned rectangle me
 | Item | Location |
 |------|----------|
 | `BulletGameObject` | [bullet_game_object.go](../../backend/pkg/server/game_objects/bullet_game_object.go) |
-| Bullet constants | [constants.go:81-84](../../backend/pkg/server/constants/constants.go#L81-L84) |
+| Bullet constants | [constants.go:83-86](../../backend/pkg/server/constants/constants.go#L83-L86) |
 
 Fast projectile with short lifetime (0.1s, 1024px range).
 
@@ -392,8 +397,9 @@ The player's response to solid objects is in [player_movement.go](../../backend/
 
 - **Steps**: the player moves in steps of at most half its radius, so a long tick cannot carry it through a wall.
 - **Push-out**: after each step, the player is pushed out of the solids it overlaps, deepest first, away from the nearest point on the solid. Within 36° of an axis (`CollisionAngleThreshold`) the push and the stop are on that axis only, which gives a player footing on a platform's edge. Nearer the diagonal, the player slides around the corner and keeps its velocity.
-- **Ground**: touching a surface below resets the air moves and ends a commitment, unless the player is moving up.
+- **Ground**: touching a surface below resets the air moves, ends a commitment and forgets the side of the last wall jump, unless the player is moving up.
 - **Dash end**: a move that passes the end of a dash is split there. The player moves to the end time without gravity, the end rule sets its velocity, and it falls for the rest of the time. So a dash covers the same distance whatever the tick length.
+- **Wall jump end**: a move that passes the end of the 0.2 s without steering after a wall jump is split there in the same way, so the player turns back at the same place whatever the tick length.
 - **Key input** moves the player up to the time of the key with the same response, before changing its velocity.
 - **World wrap**: a wrap that would land more than half a radius inside a block is blocked. The player keeps the coordinate it started the move with on that axis and stops there, near the wrap line 2 m beyond the room's edge (only a map with blocks outside its view can cause this; none of the shipped ones does). Key input applies the wrap too.
 - **Resting state**: a player standing on the ground is reported with `dy` = 0 between ticks, since clients keep extrapolating from the last state they were sent. Its ticks still send updates, which live bots need to act.
@@ -404,11 +410,11 @@ Physics utilities: [game_objects/util.go](../../backend/pkg/server/game_objects/
 
 Position and velocity are extrapolated from the time since an object's last location update. That `deltaTime` comes from the room's **sim clock**, never from `time.Now` directly:
 
-- **Sim clock**: the per-room source of "now" for the simulation ([`Clock`](../../backend/pkg/server/game_objects/clock.go), `Now() time.Time`). Every game object in a room reads the same one, for movement, gravity, arrow charge, the over-charge break and shot cooldown, the dash end and dash cooldown, respawn deadlines and training episode duration. Room bookkeeping that is not simulation (activity tracking, spectator throttling, room age, response timestamps) keeps using real time.
+- **Sim clock**: the per-room source of "now" for the simulation ([`Clock`](../../backend/pkg/server/game_objects/clock.go), `Now() time.Time`). Every game object in a room reads the same one, for movement, gravity, arrow charge, the over-charge break and shot cooldown, the dash end and dash cooldown, the 0.2 s after a wall jump, respawn deadlines and training episode duration. Room bookkeeping that is not simulation (activity tracking, spectator throttling, room age, response timestamps) keeps using real time.
 - **Wall-clock room**: a room whose sim clock follows real time ([`simclock.WallClock`](../../backend/pkg/server/simclock/simclock.go)). Every room the server creates today is one.
 - **Manual clock**: a sim clock that only moves when it is told to advance by a duration ([`simclock.ManualClock`](../../backend/pkg/server/simclock/simclock.go), `Advance(d)`). It starts at the Unix epoch, so its `UnixMilli()` is milliseconds of sim time since the room was built; a player's shooting start time (`shts`), shot cooldown end (`shcd`) and dash cooldown end (`dcd`) are reported in that unit in a manually clocked room.
 
-`GetExtrapolatedPosition` extrapolates arrows and bullets. A player's `GetState` uses the code that moves it on a tick (`moveTo` in [player_movement.go](../../backend/pkg/server/game_objects/player_movement.go)) without the solids, so it splits the movement at the end of a dash the same way.
+`GetExtrapolatedPosition` extrapolates arrows and bullets. A player's `GetState` uses the code that moves it on a tick (`moveTo` in [player_movement.go](../../backend/pkg/server/game_objects/player_movement.go)) without the solids, so it splits the movement at the end of a dash, or of the 0.2 s after a wall jump, the same way.
 
 Each tick:
 1. Update position: `pos += velocity * deltaTime`
@@ -467,7 +473,7 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 | Room spawn random | `lockedRand.mu` | [game_room.go:152](../../backend/pkg/server/game_room.go#L152) | Per-room random source (`*rand.Rand` is not concurrency-safe) |
 | Connection | `WriteMutex` | [server.go:51](../../backend/pkg/server/server.go#L51) | Concurrent WebSocket writes |
 | GameObject | `Mutex` | [base_game_object.go:69](../../backend/pkg/server/game_objects/base_game_object.go#L69) | State read/write |
-| Player | `eventMutex` | [player_game_object.go](../../backend/pkg/server/game_objects/player_game_object.go) | One event at a time per player: held keys, dash, respawn deadline, and the state as a whole |
+| Player | `eventMutex` | [player_game_object.go](../../backend/pkg/server/game_objects/player_game_object.go) | One event at a time per player: held keys, dash, wall jump, respawn deadline, and the state as a whole |
 | ObjectManager | `Mutex` | [object_manager.go:24](../../backend/pkg/server/object_manager.go#L24) | Object collection and its insertion order |
 | EventManager | `mutex` | [event_manager.go:27](../../backend/pkg/server/event_manager.go#L27) | Subscription lists |
 

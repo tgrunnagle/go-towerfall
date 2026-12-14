@@ -68,6 +68,8 @@ const (
 	PlayerDashSpeedMetersPerSec = 30.0
 	PlayerDashDurationSec       = 0.15
 	PlayerDashCooldownSec       = 0.5 // from the start of the dash
+	PlayerWallJumpReachPx       = 4.0 // the widest gap between a player's side and a wall it can kick off
+	PlayerWallJumpLockSec       = 0.2 // after a wall jump, A and D do not steer for this long
 	PlayerStartingHealth        = 100
 	PlayerMaxJumps              = 2 // air moves, a jump or a dash each, before the player must touch ground
 	PlayerRespawnTimeSec        = 5.0

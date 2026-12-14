@@ -44,6 +44,11 @@ type playerMotion struct {
 	// dashing says that the player dashes until dashEnd
 	dashing bool
 	dashEnd time.Time
+	// kicking says that the player flies off a wall until kickEnd and cannot steer
+	kicking bool
+	kickEnd time.Time
+	// lastWall is the side of the wall the player last kicked off since it touched ground
+	lastWall wallSide
 	// walkDx is the horizontal velocity the held keys ask for
 	walkDx float64
 	solids []*geo.Polygon
@@ -185,9 +190,9 @@ func (m *playerMotion) stopped() bool {
 }
 
 // steerable reports whether the player's keys set its velocity now. Those of a dashing
-// or committed player count only once that ends.
+// or committed player, or of one kicking off a wall, count only once that ends.
 func (m *playerMotion) steerable() bool {
-	return !m.dashing && !m.committed()
+	return !m.dashing && !m.kicking && !m.committed()
 }
 
 // resting reports whether the ground holds the player up.
@@ -196,7 +201,7 @@ func (m *playerMotion) resting() bool {
 }
 
 // moveTo moves the player to now, stopping at the solid objects among roomObjects. A
-// dash that ends on the way splits the move at its end time. It reads the player's state
+// dash or a wall jump's lock that ends on the way splits the move at its end time. It reads the player's state
 // but does not change it.
 func (p *PlayerGameObject) moveTo(now time.Time, roomObjects []GameObject) *playerMotion {
 	number := func(key string) float64 {
@@ -211,6 +216,9 @@ func (p *PlayerGameObject) moveTo(now time.Time, roomObjects []GameObject) *play
 		jumpCount: jumpCount.(int),
 		dashing:   p.dashing,
 		dashEnd:   p.dashEnd,
+		kicking:   p.kicking,
+		kickEnd:   p.kickEnd,
+		lastWall:  p.lastWall,
 		walkDx:    p.walkVelocity(),
 		solids:    solidPolygons(roomObjects),
 	}
@@ -222,6 +230,11 @@ func (p *PlayerGameObject) moveTo(now time.Time, roomObjects []GameObject) *play
 		if m.dashing || !from.Before(now) {
 			return m
 		}
+	}
+	if m.kicking && !now.Before(m.kickEnd) {
+		m.fall(m.kickEnd.Sub(from).Seconds())
+		from = m.kickEnd
+		m.endKick()
 	}
 	m.fall(now.Sub(from).Seconds())
 	return m
@@ -322,13 +335,16 @@ func (p *PlayerGameObject) wrap(m *playerMotion) {
 }
 
 // settle finishes a move: it wraps the player and, if it touched the ground, gives it
-// its air moves back, which ends a commitment. A dash that a blocked wrap stopped ends here.
+// its air moves back, which ends a commitment and a wall jump's lock and forgets the last
+// wall. A dash that a blocked wrap stopped ends here.
 func (p *PlayerGameObject) settle(m *playerMotion) {
 	p.wrap(m)
 	if m.onGround {
-		if m.committed() && !m.dashing {
+		if (m.committed() || m.kicking) && !m.dashing {
 			m.dx = m.walkDx
 		}
+		m.kicking = false
+		m.lastWall = noWall
 		m.jumpCount = 0
 	}
 	if m.dashing && m.stopped() {
@@ -348,5 +364,6 @@ func (p *PlayerGameObject) storeMotion(m *playerMotion, now time.Time) {
 		constants.StateLastLocUpdateTime: now,
 	})
 	p.dashing, p.dashEnd = m.dashing, m.dashEnd
+	p.kicking, p.kickEnd, p.lastWall = m.kicking, m.kickEnd, m.lastWall
 	p.onGround = m.resting()
 }

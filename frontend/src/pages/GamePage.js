@@ -81,6 +81,7 @@ const GamePage = () => {
           <div className="instructions">
             <p><strong>A</strong> and <strong>D</strong> to move, <strong>W</strong> to jump, <strong>S</strong> to fall fast</p>
             <p><strong>Space</strong> to dash towards the held keys, or along your aim with none held</p>
+            <p><strong>W</strong> in the air beside a wall to kick off it, also after your last jump or dash, but not twice in a row on the same side</p>
             <p>Click, hold, and release left mouse button to shoot arrows, right mouse button to cancel</p>
             <p>Don't forget to pick up grounded arrows if you run out</p>
             <p>Press <strong>M</strong> to mute or unmute the sound</p>
