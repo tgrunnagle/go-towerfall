@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	// A bomb arrow placed here by dropBombArrow lies at (openX, bombLandY) one tick later
+	// An arrow placed here by dropArrowOf lies at (openX, bombLandY) one tick later
 	bombStartY = 535.0
 	bombLandY  = 545.0
 )
@@ -75,15 +75,15 @@ func storedArrow(t *testing.T, room *GameRoom, id string) *game_objects.ArrowGam
 // the next tick.
 func dropBombArrow(t *testing.T, room *GameRoom) {
 	t.Helper()
-	dropBombArrowOf(t, room, "bomb", "killer", openX)
+	dropArrowOf(t, room, "bomb", "killer", constants.ItemKindBomb, openX)
 }
 
-// dropBombArrowOf is dropBombArrow for an arrow with a given ID, shooter and x.
-func dropBombArrowOf(t *testing.T, room *GameRoom, id, shooter string, x float64) {
+// dropArrowOf is dropBombArrow for an arrow with a given ID, shooter, kind and x.
+func dropArrowOf(t *testing.T, room *GameRoom, id, shooter, kind string, x float64) {
 	t.Helper()
 	placeArrow(room, id, roomPlayer(t, room, shooter), x, bombStartY, false)
 	arrow := storedArrow(t, room, id)
-	arrow.SetState(constants.StateKind, constants.ItemKindBomb)
+	arrow.SetState(constants.StateKind, kind)
 	arrow.SetState(constants.StateDx, 0.0)
 	arrow.SetState(constants.StateDy, 500.0)
 }
@@ -265,8 +265,8 @@ func TestBombArrow_TwoBlastsAtOnce_FirstArrowKills(t *testing.T) {
 			joinAt(t, room, "second", openX, 100)
 			victim := roomPlayer(t, room, "victim")
 			placePlayer(room, victim, openX, 520)
-			dropBombArrowOf(t, room, "first", shooters[0], openX-50)
-			dropBombArrowOf(t, room, "later", shooters[1], openX+50)
+			dropArrowOf(t, room, "first", shooters[0], constants.ItemKindBomb, openX-50)
+			dropArrowOf(t, room, "later", shooters[1], constants.ItemKindBomb, openX+50)
 
 			update := tickUpdate(t, room, clock)
 

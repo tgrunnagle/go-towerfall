@@ -8,12 +8,13 @@ import (
 )
 
 // ResolveBlasts sets off the bomb arrows that landed on a block or hit a player since the
-// last call, and kills every living player whose centre is within the blast radius, through
-// walls too, unless a shield saves it. It returns the objects it changed and the events that
-// raises. The room calls it after all its objects have handled a tick, so the result does not
-// depend on which of them moved first. roomObjects holds the room's objects in the order they
-// entered it: of two blasts that reach the same player, the one of the first arrow gets the
-// kill.
+// last call, and the mines that a player came near. Each blast kills every living player
+// whose centre is within the blast radius, through walls too, unless a shield saves it.
+// It also arms mines, and ends those whose time is up. It returns the objects it changed and
+// the events that raises. The room calls it after all its objects have handled a tick, so the
+// result does not depend on which of them moved first. roomObjects holds the room's objects
+// in the order they entered it: of two blasts that reach the same player, the one of the
+// first arrow gets the kill.
 func ResolveBlasts(roomID string, roomObjects []GameObject) ([]GameObject, []*GameEvent) {
 	var changed []GameObject
 	var events []*GameEvent
@@ -22,11 +23,20 @@ func ResolveBlasts(roomID string, roomObjects []GameObject) ([]GameObject, []*Ga
 		if !ok {
 			continue
 		}
-		center := arrow.explode()
+		var center *geo.Point
+		var arrowChanged bool
+		if arrow.isMine() {
+			center, arrowChanged = arrow.updateMine(roomObjects)
+		} else {
+			center = arrow.explode()
+			arrowChanged = center != nil
+		}
+		if arrowChanged {
+			changed = append(changed, arrow)
+		}
 		if center == nil {
 			continue
 		}
-		changed = append(changed, arrow)
 		events = append(events, NewGameEvent(
 			roomID,
 			EventExplosion,
@@ -39,23 +49,31 @@ func ResolveBlasts(roomID string, roomObjects []GameObject) ([]GameObject, []*Ga
 			arrow,
 		))
 
-		for _, other := range roomObjects {
-			player, ok := other.(*PlayerGameObject)
-			if !ok {
-				continue
-			}
-			// The player that the arrow hit is dead already, unless its shield saved it: then
-			// the blast cannot kill it either
-			x, y, alive := player.Location()
-			if !alive || math.Hypot(x-center.X, y-center.Y) > constants.BombBlastRadiusPx {
-				continue
-			}
+		// The player that the arrow hit is dead already, unless its shield saved it: then the
+		// blast cannot kill it either
+		for _, player := range livingPlayersWithin(roomObjects, center, constants.BombBlastRadiusPx) {
 			_, deathEvents := player.dieAndDropArrow(roomID, arrow.SourcePlayer.GetID())
 			events = append(events, deathEvents...)
 			changed = append(changed, player)
 		}
 	}
 	return changed, events
+}
+
+// livingPlayersWithin returns the living players whose centre is at most distance from
+// point, in the order of roomObjects.
+func livingPlayersWithin(roomObjects []GameObject, point *geo.Point, distance float64) []*PlayerGameObject {
+	var players []*PlayerGameObject
+	for _, obj := range roomObjects {
+		player, ok := obj.(*PlayerGameObject)
+		if !ok {
+			continue
+		}
+		if x, y, alive := player.Location(); alive && math.Hypot(x-point.X, y-point.Y) <= distance {
+			players = append(players, player)
+		}
+	}
+	return players
 }
 
 // isBomb reports whether the arrow is a bomb arrow that has not exploded yet.

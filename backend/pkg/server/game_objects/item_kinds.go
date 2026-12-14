@@ -53,6 +53,12 @@ var itemKinds = []ItemKind{
 		Name:        "Bouncy arrow",
 		Description: "Three ricochets, then it forgets who fired it.",
 	},
+	{
+		Kind:        constants.ItemKindMine,
+		Type:        ItemTypeArrow,
+		Name:        "Sticky mine",
+		Description: "It sticks, it blinks, it waits. Even for you.",
+	},
 }
 
 // ItemKinds returns every kind of item that can drop.
