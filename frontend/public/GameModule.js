@@ -1,6 +1,7 @@
 import GameStateManager from './GameStateManager.js';
 import { Constants } from './Constants.js';
 import { shouldSendAim } from './Aim.js';
+import { findPad, readPad } from './Gamepad.js';
 import { isRoundStart } from './MatchScore.js';
 import { sprites } from './Sprites.js';
 
@@ -20,6 +21,7 @@ const defaultOptions = () => {
 
 // What can hold a key down. The server holds one state per key, whichever device it is from
 const KEYBOARD = 'keyboard';
+const PAD = 'pad';
 
 // The server's name for the key of a keyboard event, or null if the game does not use it
 const gameKey = (e) => {
@@ -49,6 +51,8 @@ class Game {
     this.roomInfo = null;
     // The held keys, in the order they were pressed: key -> Set of the devices that hold it
     this.keysPressed = new Map();
+    // What the controller did in the last frame (see readPad in Gamepad.js), null while it is not read
+    this.pad = null;
     this.lastAimSentMs = null;
     this.lastSentAim = null;
     // Last mouse position in the window as {clientX, clientY}, null until the
@@ -198,6 +202,7 @@ class Game {
     this.playerInfo = null;
     this.roomInfo = null;
     this.keysPressed.clear();
+    this.pad = null;
     this.mousePosition = null;
     this.lastSentAim = null;
     this.gameStateManager.reset();
@@ -507,6 +512,7 @@ class Game {
   // steering by the keys it believes are held
   handleBlur() {
     this.releaseKeys(KEYBOARD);
+    this.losePad();
   }
 
   // Presses a key for a device. The server has it already if another device holds it.
@@ -549,10 +555,19 @@ class Game {
   }
 
   handleCanvasMouseMove(e) {
-    this.mousePosition = { clientX: e.clientX, clientY: e.clientY };
+    // Browsers also send this event when the page moves under a still mouse
+    const { clientX, clientY } = this.mousePosition ?? {};
+    if (e.clientX !== clientX || e.clientY !== clientY) this.aimWithMouse(e);
+  }
+
+  aimWithMouse({ clientX, clientY }) {
+    this.mousePosition = { clientX, clientY };
+    this.gameStateManager.aimAngle = null;
   }
 
   handleCanvasMouseDown(e) {
+    this.aimWithMouse(e);
+
     // Only handle left (0) and right (2) clicks
     // https://developer.mozilla.org/en-US/docs/Web/API/MouseEvent/button
     if (e.button !== 0 && e.button !== 2) return;
@@ -590,6 +605,51 @@ class Game {
     this.sendMessage('Click', { x, y, isDown, button });
   }
 
+  // Only for a player whose game is on the page, and not while another window has the focus
+  isPadRead() {
+    return Boolean(this.canvas?.isConnected) && this.gameStateManager.hasCurrentPlayer() && document.hasFocus();
+  }
+
+  // Reads the controller and lets it aim, and returns what it did in the last frame and
+  // does now as { before, now }. Null without a controller, or when the reading starts.
+  readPad() {
+    const pad = this.isPadRead() ? findPad() : null;
+    if (!pad || pad.index !== this.pad?.index) this.losePad();
+    if (!pad) return null;
+
+    const before = this.pad;
+    const now = readPad(pad, before);
+    this.pad = now;
+    if (now.isButtonPressed) this.unlockSounds();
+    if (now.isButtonPressed || now.aimAngle != null) this.gameStateManager.handlePadAim(now.aimAngle);
+    return before && { before, now };
+  }
+
+  // Sends what changed on the controller, except the aim
+  sendPadChanges({ before, now }) {
+    before.keys.filter(key => !now.keys.includes(key)).forEach(key => this.releaseKey(key, PAD));
+    now.keys.filter(key => !before.keys.includes(key)).forEach(key => this.pressKey(key, PAD));
+
+    if (now.isCatchPressed) this.catchOrCancel(this.roomCentre());
+    if (now.isDrawing && !before.isDrawing) this.startDraw(this.roomCentre());
+    if (!now.isDrawing && before.isDrawing) {
+      this.releaseDraw(this.gameStateManager.pointAlongAim(Constants.PAD_SHOT_DISTANCE_PX));
+    }
+  }
+
+  // Lets go of everything the controller holds when it can no longer be read. A draw is
+  // cancelled, since its release would shoot.
+  losePad() {
+    this.releaseKeys(PAD);
+    if (this.pad?.isDrawing) this.catchOrCancel(this.roomCentre());
+    this.pad = null;
+  }
+
+  // A point inside the room wherever the player is
+  roomCentre() {
+    return { x: this.canvasSizeX / 2, y: this.canvasSizeY / 2 };
+  }
+
   sendKeyStatus() {
     if (this.wsConnected && this.playerInfo && this.roomInfo) {
       this.sendMessage('Keys', {
@@ -598,9 +658,9 @@ class Game {
     }
   }
 
-  // Points the current player at the mouse
+  // Points the current player at the mouse, or where the controller aims if that was used last
   updateAim(timestamp) {
-    if (this.mousePosition) {
+    if (this.mousePosition && this.gameStateManager.aimAngle == null) {
       const { x, y } = this.toGameCoordinates(this.mousePosition);
       this.gameStateManager.handleMouseMove(x, y);
     }
@@ -647,8 +707,12 @@ class Game {
   animate(timestamp) {
     if (!this.isRunning) return;
 
+    const padChanges = this.readPad();
     this.updateAim(timestamp);
-    this.sendDirection(timestamp);
+    // A dash may follow the aim, so the server needs the newest before it
+    const isPadDash = padChanges?.now.keys.includes('SPACE') && !padChanges.before.keys.includes('SPACE');
+    this.sendDirection(timestamp, { immediately: isPadDash });
+    if (padChanges) this.sendPadChanges(padChanges);
     this.updateCanvasScale();
     this.updateCursor();
     this.gameStateManager.render(this.ctx, timestamp);

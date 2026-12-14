@@ -1,42 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { sprites } from '../public/Sprites.js';
-import { loadGame, playerUpdate } from './fake-game.mjs';
-
-// The game on an 800x600 canvas shown at its own size, listening to the window.
-// press and release return whether the browser's own reaction was prevented.
-const loadGameWithInput = async (t) => {
-    const game = await loadGame();
-    t.mock.method(console, 'log', () => {});
-    t.mock.method(game, 'subscribeToConnectionReadyStateOpen', () => {});
-    sprites.requested = true; // nothing to load here
-    game.gameInitialized = false;
-    const canvas = Object.assign(new EventTarget(), {
-        style: {}, isConnected: true, getContext: () => ({}),
-        clientLeft: 0, clientTop: 0, clientWidth: 800, clientHeight: 600,
-        getBoundingClientRect: () => ({ left: 0, top: 0 }),
-    });
-    game.initGame(canvas, 'room-1', 'player-1', 'token', 800, 600);
-    t.after(() => game.cleanupGame());
-
-    const keyEvent = (type) => (key, { repeat = false } = {}) => {
-        const event = Object.assign(new Event(type, { cancelable: true }), { key, repeat });
-        window.dispatchEvent(event);
-        return event.defaultPrevented;
-    };
-    return {
-        game,
-        canvas,
-        press: keyEvent('keydown'),
-        release: keyEvent('keyup'),
-        blur: () => window.dispatchEvent(new Event('blur')),
-        sent: () => game.socket.sent.splice(0),
-    };
-};
-
-const keyMessage = (key, isDown) => ({ type: 'Key', payload: { key, isDown } });
-const aimMessage = (dir) => ({ type: 'ClientState', payload: { dir } });
+import { fakePad } from './fake-browser.mjs';
+import { aimMessage, clickMessage, keyMessage, loadGameWithInput, PLAYER_ID, playerUpdate } from './fake-game.mjs';
 
 test('space is sent as one press and one release', async (t) => {
     const { press, release, sent } = await loadGameWithInput(t);
@@ -164,4 +130,334 @@ test('space sends the newest aim first', async (t) => {
     manager.handleGameStateUpdate(playerUpdate({ dir: -Math.PI / 2 }));
     press(' ');
     assert.deepEqual(sent(), [keyMessage('SPACE', true)], 'the server has the aim already');
+});
+
+const ROOM_CENTRE = { x: 400, y: 300 };
+const draw = clickMessage(0, true, ROOM_CENTRE);
+const catchOrCancel = clickMessage(2, true, ROOM_CENTRE);
+const aimStick = (angle) => ({ 2: Math.cos(angle), 3: Math.sin(angle) });
+const receive = (game, payload) => game.handleMessage({ data: JSON.stringify({ type: 'GameState', payload }) });
+
+test('a key held on both devices is released once', async (t) => {
+    const { press, release, padFrame, sent } = await loadGameWithInput(t);
+    const held = { axes: { 0: 1 } };
+    padFrame({});
+
+    press('d');
+    padFrame(held);
+    assert.deepEqual(sent(), [keyMessage('D', true)], 'pressed once');
+    release('d');
+    assert.deepEqual(sent(), []);
+    padFrame({});
+    assert.deepEqual(sent(), [keyMessage('D', false)]);
+
+    padFrame(held);
+    press('d');
+    padFrame({});
+    assert.deepEqual(sent(), [keyMessage('D', true)]);
+    release('d');
+    assert.deepEqual(sent(), [keyMessage('D', false)]);
+});
+
+test('a pad dash sends the direction or the newest aim first', async (t) => {
+    const { padFrame, sent } = await loadGameWithInput(t);
+    padFrame({}, 1000);
+
+    padFrame({ axes: { 0: 1 }, buttons: { 2: 1 } }, 1010);
+    assert.deepEqual(sent(), [keyMessage('D', true), keyMessage('SPACE', true)]);
+    padFrame({}, 1020);
+    sent();
+
+    padFrame({ axes: aimStick(0) }, 1100);
+    assert.deepEqual(sent(), [aimMessage(0)]);
+    // Sooner after that than the aim is sent without a dash
+    padFrame({ axes: aimStick(Math.PI / 2) }, 1110);
+    assert.deepEqual(sent(), []);
+    padFrame({ axes: aimStick(Math.PI), buttons: { 2: 1 } }, 1120);
+    assert.deepEqual(sent(), [aimMessage(Math.PI), keyMessage('SPACE', true)]);
+});
+
+test('the changes of one frame go out in order', async (t) => {
+    const { padFrame, sent } = await loadGameWithInput(t);
+    padFrame({}, 1000);
+    padFrame({ axes: { 0: -1 } }, 1010);
+    sent();
+
+    padFrame({ axes: { 0: 1, 1: 1, ...aimStick(0) }, buttons: { 0: 1, 2: 1, 7: 1 } }, 1020);
+    assert.deepEqual(sent(), [
+        aimMessage(0), keyMessage('A', false), keyMessage('D', true), keyMessage('S', true),
+        keyMessage('W', true), keyMessage('SPACE', true), draw,
+    ]);
+});
+
+test('a new round presses the held pad direction again', async (t) => {
+    const { game, press, padFrame, sent } = await loadGameWithInput(t);
+    const startRound = (seq, round) => {
+        receive(game, { seq, objectStates: {}, match: { phase: 'playing', round, roundsToWin: 3, winnerId: '', winnerName: '', scores: [] } });
+        return sent();
+    };
+    padFrame({});
+    padFrame({ axes: { 0: 1, 1: 1 }, buttons: { 0: 1, 2: 1 } });
+    sent();
+    assert.deepEqual(startRound(1, 1), [keyMessage('D', true)], 'S, W and SPACE would act at once');
+
+    press('d');
+    assert.deepEqual(startRound(2, 2), [keyMessage('D', true)], 'once for both devices');
+});
+
+test('a pad without a player or canvas sends nothing', async (t) => {
+    const { game, canvas, padFrame, sent } = await loadGameWithInput(t);
+    const everything = { axes: { 0: 1, 1: 1, 2: 1 }, buttons: { 0: 1, 2: 1, 6: 1, 7: 1 } };
+    const sentByPad = () => {
+        [{}, everything, {}].forEach(held => padFrame(held));
+        return sent();
+    };
+    sent();
+
+    game.gameStateManager.setCurrentPlayerObjectId('spectator-1');
+    assert.deepEqual(sentByPad(), [], 'spectator');
+    game.gameStateManager.setCurrentPlayerObjectId(PLAYER_ID);
+    canvas.isConnected = false;
+    assert.deepEqual(sentByPad(), [], "after the browser's Back button");
+
+    canvas.isConnected = true;
+    assert.notDeepEqual(sentByPad(), [], 'in the game');
+    padFrame({ axes: { 0: 1 } });
+    sent();
+    canvas.isConnected = false;
+    padFrame({ axes: { 0: 1 } });
+    assert.deepEqual(sent(), [keyMessage('D', false)], 'leaving the page stops a walk, as a key-up does');
+
+    game.cleanupGame();
+    assert.deepEqual(sentByPad(), [], 'lobby');
+});
+
+test('a pad shot leaves along the aim', async (t) => {
+    const { game, padFrame, sent } = await loadGameWithInput(t);
+    const angleBetween = (from, to) => Math.atan2(to.y - from.y, to.x - from.x);
+    padFrame({});
+
+    for (const [x, y] of [[100, 100], [0, 0], [799, 599], [-15, 610]]) {
+        game.gameStateManager.handleGameStateUpdate(playerUpdate({ x, y }));
+        for (const aim of [0, 1, Math.PI / 2, -2.5]) {
+            padFrame({ axes: aimStick(aim), buttons: { 7: 1 } });
+            const [drawn] = sent().filter(({ type }) => type === 'Click');
+            assert.deepEqual(drawn, draw, 'inside the room');
+
+            padFrame({ axes: aimStick(aim) });
+            const [{ payload: target }] = sent().filter(({ type }) => type === 'Click');
+            assert.equal(target.isDown, false);
+            for (let side = 0; side < 2 * Math.PI; side += Math.PI / 8) {
+                const serverPosition = { x: x + 30 * Math.cos(side), y: y + 30 * Math.sin(side) };
+                const error = angleBetween(serverPosition, target) - aim;
+                const degrees = Math.abs(Math.asin(Math.sin(error))) * 180 / Math.PI;
+                assert.ok(Math.cos(error) > 0 && degrees < 1, `${degrees} degrees off`);
+            }
+        }
+    }
+
+    // The mouse took over the aim while the trigger was held
+    game.gameStateManager.handleGameStateUpdate(playerUpdate());
+    padFrame({ buttons: { 7: 1 } });
+    sent();
+    game.handleCanvasMouseMove({ clientX: 200, clientY: 100 });
+    padFrame({});
+    assert.deepEqual(sent().at(-1), clickMessage(0, false, { x: 2100, y: 100 }));
+});
+
+test('the last device used aims', async (t) => {
+    const { game, padFrame } = await loadGameWithInput(t);
+    const moveMouse = (clientX, clientY) => game.handleCanvasMouseMove({ clientX, clientY });
+    const assertAim = (expected, message) => {
+        const aim = game.gameStateManager.gameObjects[PLAYER_ID].interpDirection();
+        assert.ok(Math.abs(Math.sin((aim - expected) / 2)) < 1e-9, `${message}: ${aim} is not ${expected}`);
+    };
+    const tap = (held) => {
+        padFrame(held);
+        padFrame({});
+    };
+
+    // A player that rejoined, so the server does not aim it straight up
+    game.gameStateManager.handleGameStateUpdate(playerUpdate({ dir: 2 }));
+    padFrame({});
+    tap({ buttons: { 0: 1 } });
+    assertAim(2, 'a button before any aim keeps the aim the server has');
+
+    moveMouse(200, 100);
+    padFrame({});
+    assertAim(0, 'mouse moved');
+    tap({ axes: aimStick(1) });
+    assertAim(1, 'right stick');
+    moveMouse(200, 100);
+    padFrame({});
+    assertAim(1, 'an event without a movement');
+    moveMouse(100, 200);
+    padFrame({});
+    assertAim(Math.PI / 2, 'mouse moved again');
+
+    // The player leaves the mouse's line, so only the mouse would turn the aim
+    for (const buttons of [{ 0: 1 }, { 3: 1 }, { 7: 1 }]) {
+        moveMouse(100, 201);
+        moveMouse(100, 200);
+        padFrame({});
+        tap({ buttons });
+        game.gameStateManager.handleGameStateUpdate(playerUpdate({ x: 300 }));
+        padFrame({});
+        assertAim(Math.PI / 2, 'a button does not turn the aim');
+        game.gameStateManager.handleGameStateUpdate(playerUpdate());
+    }
+
+    game.handleCanvasMouseDown({ clientX: 100, clientY: 0, button: 0 });
+    padFrame({});
+    assertAim(-Math.PI / 2, 'mouse button');
+    tap({ axes: { 0: 1 } });
+    moveMouse(0, 100);
+    tap({ axes: { 0: 1 } });
+    assertAim(Math.PI, 'walking with the pad leaves the aim to the mouse');
+});
+
+test('a pad aim keeps the send rules', async (t) => {
+    const { game, padFrame, sent } = await loadGameWithInput(t);
+    const startMs = 1000;
+    padFrame({}, startMs - 100);
+    const sentAt = [0, 20, 49, 50, 70, 100].filter((offsetMs, i) => {
+        padFrame({ axes: aimStick(i * 0.1) }, startMs + offsetMs);
+        return sent().length > 0;
+    });
+    assert.deepEqual(sentAt, [0, 50, 100]);
+
+    game.gameStateManager.handleGameStateUpdate(playerUpdate({ dir: 0.5 }));
+    padFrame({}, startMs + 200);
+    assert.deepEqual(sent(), [], 'the server has it');
+    game.gameStateManager.handleGameStateUpdate(playerUpdate({ dead: true }));
+    padFrame({}, startMs + 300);
+    assert.deepEqual(sent(), [], 'dead');
+    game.gameStateManager.handleGameStateUpdate(playerUpdate());
+    padFrame({}, startMs + 400);
+    assert.deepEqual(sent(), [aimMessage(0.5)], 'a respawn resets it');
+});
+
+const walkAndDraw = { axes: { 0: 1, 1: 1 }, buttons: { 7: 1 } };
+const lostWhileDrawing = [keyMessage('D', false), keyMessage('S', false), catchOrCancel];
+
+test('a lost pad releases its keys and cancels the shot', async (t) => {
+    const { padFrame, sent } = await loadGameWithInput(t);
+    const losses = [
+        null,
+        { ...walkAndDraw, connected: false },
+        { ...walkAndDraw, index: 1 }, // another pad is the first one now
+    ];
+    for (const loss of losses) {
+        padFrame({});
+        padFrame(walkAndDraw);
+        assert.deepEqual(sent(), [keyMessage('D', true), keyMessage('S', true), draw]);
+        padFrame(loss);
+        assert.deepEqual(sent(), lostWhileDrawing);
+        padFrame(loss);
+        padFrame(null);
+        assert.deepEqual(sent(), []);
+    }
+
+    padFrame({});
+    padFrame({ axes: { 0: 1 } });
+    sent();
+    padFrame(null);
+    assert.deepEqual(sent(), [keyMessage('D', false)], 'no click without a draw');
+});
+
+test('a pad is ignored without focus', async (t) => {
+    const { blur, focus, padFrame, sent } = await loadGameWithInput(t);
+    padFrame({});
+    padFrame(walkAndDraw);
+    sent();
+
+    blur();
+    assert.deepEqual(sent(), lostWhileDrawing);
+    [walkAndDraw, {}, { axes: { 0: -1, 2: 1 }, buttons: { 0: 1, 6: 1 } }, {}].forEach(held => padFrame(held));
+    assert.deepEqual(sent(), []);
+
+    focus();
+    padFrame({});
+    padFrame({ buttons: { 0: 1 } });
+    assert.deepEqual(sent(), [keyMessage('W', true)]);
+});
+
+test('a held control counts after its release', async (t) => {
+    const { blur, focus, padFrame, sent } = await loadGameWithInput(t);
+    const held = { axes: { 0: 1, ...aimStick(0) }, buttons: { 0: 1, 7: 1 } };
+    const interruptions = {
+        'the press that makes the browser report the pad': () => {},
+        'focus lost': () => {
+            blur();
+            padFrame(held);
+            focus();
+        },
+        'pad lost': () => padFrame(null),
+    };
+    for (const [name, interrupt] of Object.entries(interruptions)) {
+        interrupt();
+        sent();
+        padFrame(held);
+        padFrame(held);
+        assert.deepEqual(sent(), [], name);
+        padFrame({});
+        assert.deepEqual(sent(), [], `${name}, released`);
+        padFrame(held);
+        assert.deepEqual(sent().filter(({ type }) => type !== 'ClientState'),
+            [keyMessage('D', true), keyMessage('W', true), draw], `${name}, pressed again`);
+    }
+});
+
+test('no usable pad changes nothing', async (t) => {
+    const { game, press, release, padFrame, sent } = await loadGameWithInput(t);
+    const withoutStandardMapping = (pressed) => fakePad({ mapping: '', buttons: { 0: pressed } });
+    let frame = 0;
+    const browsers = {
+        'no Gamepad API': undefined,
+        'reading throws': () => { throw new DOMException('not allowed', 'SecurityError'); },
+        'no pad': () => [null, null, null, null],
+        'no standard mapping': () => [withoutStandardMapping(frame % 2)],
+    };
+    for (const [name, getGamepads] of Object.entries(browsers)) {
+        // The server has the aim of the last browser still
+        game.gameStateManager.handleGameStateUpdate(playerUpdate());
+        game.lastAimSentMs = null;
+        navigator.getGamepads = getGamepads;
+        const animate = () => game.animate(++frame * 1000);
+        animate();
+        animate();
+        sent();
+
+        game.handleCanvasMouseMove({ clientX: 100, clientY: 200 + frame });
+        animate();
+        press('d');
+        game.handleCanvasMouseDown({ clientX: 200, clientY: 100, button: 0 });
+        game.handleCanvasMouseUp({ clientX: 200, clientY: 100, button: 0 });
+        release('d');
+        assert.deepEqual(sent(), [
+            aimMessage(Math.PI / 2), keyMessage('D', true),
+            clickMessage(0, true, { x: 200, y: 100 }), clickMessage(0, false, { x: 200, y: 100 }), keyMessage('D', false),
+        ], name);
+    }
+
+    // One without the standard mapping does not hide a usable one behind it
+    const usable = (buttons) => () => [withoutStandardMapping(1), fakePad({ index: 1, buttons })];
+    navigator.getGamepads = usable({});
+    game.animate(100_000);
+    sent();
+    navigator.getGamepads = usable({ 0: 1 });
+    game.animate(101_000);
+    assert.deepEqual(sent().filter(({ type }) => type === 'Key'), [keyMessage('W', true)]);
+    padFrame(null);
+});
+
+test('a pad press unlocks the sound', async (t) => {
+    const { game, padFrame } = await loadGameWithInput(t);
+    const unlock = t.mock.method(game.gameStateManager.sounds, 'unlock', () => {});
+    padFrame({});
+    padFrame({ axes: { 0: 1 } });
+    assert.equal(unlock.mock.callCount(), 0, 'browsers do not count a stick');
+    padFrame({ buttons: { 3: 1 } });
+    padFrame({ buttons: { 3: 1 } });
+    assert.equal(unlock.mock.callCount(), 1);
 });

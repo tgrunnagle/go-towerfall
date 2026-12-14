@@ -19,8 +19,13 @@ export class GameStateManager {
         this.spectators = [];
         this.trainingInfo = null;
         this.currentPlayerObjectId = null;
-        // Last mouse position in game coordinates as {x, y}, null until the mouse moves
+        // Where the reticle is, in game coordinates as {x, y}: the last mouse position, or
+        // a point along aimAngle. Null until the player aims
         this.pointer = null;
+        // The angle a controller aims at in radians, null while the mouse aims
+        this.aimAngle = null;
+        // Where the player was drawn when its aim was last computed, as {x, y}
+        this.aimOrigin = null;
 
         this.setCurrentPlayerObjectId = this.setCurrentPlayerObjectId.bind(this);
         this.handleGameStateUpdate = this.handleGameStateUpdate.bind(this);
@@ -56,6 +61,8 @@ export class GameStateManager {
         this.gameObjects = {};
         this.currentPlayerObjectId = null;
         this.pointer = null;
+        this.aimAngle = null;
+        this.aimOrigin = null;
         this.trainingInfo = null;
         this.animationManager.reset();
         this.impact.reset();
@@ -415,17 +422,47 @@ export class GameStateManager {
 
     handleMouseMove(x, y) {
         this.pointer = { x, y };
+        this.aimAngle = null;
     }
 
-    // Points the current player at the pointer. Called every frame, since the
-    // player moves under a pointer that is still.
+    hasCurrentPlayer() {
+        return this.currentPlayerObjectId in this.gameObjects;
+    }
+
+    // Aims at an angle instead of at the mouse, until handleMouseMove(). Without an angle
+    // the aim stays where it is, which before any aim is the one the server has.
+    handlePadAim(angle = null) {
+        const player = this.gameObjects[this.currentPlayerObjectId];
+        if (!player) return;
+        this.aimAngle = angle ?? (this.pointer ? player.clientState.dir : player.serverState.dir);
+    }
+
+    // Points the current player at the pointer, or the pointer along the angle a
+    // controller aims at. Called every frame, since the player moves under a pointer
+    // that is still.
     updateAim(timestamp) {
         const player = this.gameObjects[this.currentPlayerObjectId];
-        if (!this.pointer || !player) return;
+        if (!player || (!this.pointer && this.aimAngle == null)) return;
 
         // Aim from where the player is drawn this frame
         const { predictedX, predictedY } = player.interpPosition(timestamp);
-        player.setClientState(Math.atan2(this.pointer.y - predictedY, this.pointer.x - predictedX), 'dir');
+        this.aimOrigin = { x: predictedX, y: predictedY };
+        if (this.aimAngle == null) {
+            player.setClientState(Math.atan2(this.pointer.y - predictedY, this.pointer.x - predictedX), 'dir');
+        } else {
+            player.setClientState(this.aimAngle, 'dir');
+            this.pointer = this.pointAlongAim(Constants.PAD_RETICLE_DISTANCE_PX);
+        }
+    }
+
+    // The point at a distance from where the player is drawn, along its aim. Only
+    // after updateAim() has computed one.
+    pointAlongAim(distance) {
+        const { dir } = this.gameObjects[this.currentPlayerObjectId].clientState;
+        return {
+            x: this.aimOrigin.x + distance * Math.cos(dir),
+            y: this.aimOrigin.y + distance * Math.sin(dir),
+        };
     }
 
     // The current player's aim next to the last one the server sent, or null
