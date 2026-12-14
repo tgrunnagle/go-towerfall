@@ -28,7 +28,11 @@ export class ArrowGameObject extends GameObjectWithPosition {
     }
 
     changeSounds(prev, next) {
-        return ArrowGameObject.isLanding(prev, next) ? ['landing'] : [];
+        const sounds = [];
+        // Several bounces between two updates make one sound
+        if ((next.bnc ?? 0) > (prev.bnc ?? 0)) sounds.push('bounce');
+        if (ArrowGameObject.isLanding(prev, next)) sounds.push('landing');
+        return sounds;
     }
 
     // Whether an item gave it a power, of any kind. A used-up one is an ordinary arrow

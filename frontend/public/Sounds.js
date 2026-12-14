@@ -25,6 +25,10 @@ export const SOUNDS = {
         { wave: 'sine', from: 190, to: 70, sec: 0.18, gain: 0.8 },
         { noise: 'lowpass', from: 1200, to: 300, sec: 0.08, gain: 0.5 },
     ],
+    // A short, rising boing
+    bounce: [
+        { wave: 'triangle', from: 260, to: 620, sec: 0.12, gain: 0.6 },
+    ],
     // Two quick, high blips
     pickup: [
         { wave: 'square', from: 660, to: 660, sec: 0.07, gain: 0.2 },

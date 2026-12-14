@@ -57,6 +57,7 @@ backend/
     │   │   ├── item_kinds.go         # The list of item kinds that can drop
     │   │   ├── item_game_object.go   # Items, and how a player takes one
     │   │   ├── bomb.go               # Blasts of bomb arrows: the check after a tick
+    │   │   ├── bouncy.go             # Flight of bouncy arrows: where they meet a block, the bounce
     │   │   ├── bullet_game_object.go # Fast bullet projectile
     │   │   ├── block_game_object.go  # Static collision geometry
     │   │   ├── game_event.go         # Event type definitions
@@ -195,7 +196,7 @@ Subscription-based event model with priority queue processing.
 
 **Blasts after a tick:** `ResolveBlasts` runs next, for the same reason: whether a bomb arrow lands, hits or is caught depends on the arrow and on every player, and they handle the tick one after another. It sets off each bomb arrow that landed or hit a player, in the order the arrows entered the room, and kills the living players in reach. Its `explosion`, `player_died` and `object_created` events join those of the tick too. [Item](#item) has the rule.
 
-**Counting kills:** `player_died` names the victim (`objectID`) and the killer (`killerID`). A shooter that dies in the blast of its own bomb arrow is both: it gets a death and no kill.
+**Counting kills:** `player_died` names the victim (`objectID`) and the killer (`killerID`). A shooter that dies in the blast of its own bomb arrow, or by its own [bouncy arrow](#item), is both: it gets a death and no kill.
 
 **Events sent to clients:** `GameEventManager` passes on only the event types in `isExternalEvent()`: `object_created`, `object_destroyed`, `player_died`, `arrow_caught`, `explosion` and `collision`.
 
@@ -224,7 +225,7 @@ All game entities implement this interface.
 | Item | Location |
 |------|----------|
 | `PlayerGameObject` | [player_game_object.go](../../backend/pkg/server/game_objects/player_game_object.go) |
-| Player constants | [constants.go:74-96](../../backend/pkg/server/constants/constants.go#L74-L96) |
+| Player constants | [constants.go:76-98](../../backend/pkg/server/constants/constants.go#L76-L98) |
 
 **Properties:**
 - Speed: 15 m/s (300 px/s) horizontal, 26.5 m/s (530 px/s) jump and fast-fall, 30 m/s (600 px/s) dash
@@ -233,7 +234,7 @@ All game entities implement this interface.
 - Starting arrows: 4 (max 4)
 - Respawn time: 5s (0 in training with instant respawn)
 - Respawn (for a match room see [Matches](#matches)): death records a respawn deadline on the room's sim clock (death time + respawn time); the player respawns on the first game tick at or after it. There is no timer: a dead player stays dead until a tick sees the deadline. A respawn time of 0 respawns the player within the tick that killed them. `Reset()` clears a pending deadline. The respawn location avoids living players when the map has a free one (see [GameRoom](#gameroom), Spawn locations).
-- Death: an arrow in flight shot by another player kills on contact, unless the player catches it (see Catching below), and so do a stomp (see Stomp below) and the blast of a bomb arrow (see [Item](#item)), which cannot be caught. A player dies at most once per tick: the first arrow that touches it, in the order the arrows entered the room, gets the kill, and the player takes no further part in that tick, also when it respawned at once. Other arrows that touch it fly on.
+- Death: an arrow in flight shot by another player, or the player's own [bouncy arrow](#item) after its first bounce, kills on contact, unless the player catches it (see Catching below), and so do a stomp (see Stomp below) and the blast of a bomb arrow (see [Item](#item)), which cannot be caught. A player dies at most once per tick: the first arrow that touches it, in the order the arrows entered the room, gets the kill, and the player takes no further part in that tick, also when it respawned at once. Other arrows that touch it fly on.
 - Bounding shape: Circle (radius 20px). Players pass through each other, except for a stomp
 
 **Moving:** the server tracks which of W, A, S and D each player holds, and nothing about other keys.
@@ -270,7 +271,7 @@ All game entities implement this interface.
 
 **Catching** ([player_catch.go](../../backend/pkg/server/game_objects/player_catch.go)): a right-click press while the player is alive and not shooting opens the catch window, unless one is open or a catch cooldown is active; then the press is dropped. The right button's release never does anything. Times are on the room's sim clock.
 - **Catch window**: the 0.15 s (`PlayerCatchWindowSec`) after a right click in which the player catches an arrow that touches it. `cth` is true while it is open.
-- **A catch**: on a tick inside the window, another player's flying arrow that touches the player is destroyed instead of killing it, from whatever direction it comes, and raises one `arrow_caught` event. The player gets the arrow if it has fewer than 4; at 4 the catch still saves it and the arrow is lost. One window can catch several arrows. The player's own arrows pass through it as always.
+- **A catch**: on a tick inside the window, another player's flying arrow that touches the player is destroyed instead of killing it, from whatever direction it comes, and raises one `arrow_caught` event. The player gets the arrow if it has fewer than 4; at 4 the catch still saves it and the arrow is lost. One window can catch several arrows. The player's own arrows pass through it as always, except for a [bouncy arrow](#item) that has bounced, which it catches like any other.
 - **Catch cooldown**: the time after a missed catch in which a new one cannot start. The press sets its end, `ccd`, to 0.75 s later (`PlayerCatchCooldownSec`), and a catch sets `ccd` to the time of the catch. So a window with a catch leaves no cooldown, and clicking without pause covers a fifth of the time.
 - A left-click press that starts a shot ends the window, so an arrow then kills. The cooldown still applies.
 - Catching works on the ground, in the air, while committed, during a dash and during a shot cooldown.
@@ -283,7 +284,7 @@ All game entities implement this interface.
 | Item | Location |
 |------|----------|
 | `ArrowGameObject` | [arrow_game_object.go](../../backend/pkg/server/game_objects/arrow_game_object.go) |
-| Arrow constants | [constants.go:105-119](../../backend/pkg/server/constants/constants.go#L105-L119) |
+| Arrow constants | [constants.go:107-121](../../backend/pkg/server/constants/constants.go#L107-L121) |
 
 **States:**
 - Flying: Line-segment collision, affected by arrow gravity (20 m/s²). Each tick's move is checked against the blocks in steps of at most the arrow's length, so a long tick cannot carry it through a wall, and the arrow lands at the first step that touches one. A tick that moves the arrow further than its length also hits another player anywhere along that move, even if the arrow has landed by the end of it, so a late tick cannot carry it past one
@@ -296,7 +297,7 @@ All game entities implement this interface.
 
 **Dropped arrow:** a player killed with arrows left drops one where it died. It is grounded and at rest from the start.
 
-**Special arrow:** an arrow fired by a player that held an [arrow item](#item) has that item's kind as its `kind`. With `bomb` it is a **bomb arrow**, which explodes once. The `kind` of every other arrow, and of a bomb arrow that has exploded, is empty.
+**Special arrow:** an arrow fired by a player that held an [arrow item](#item) has that item's kind as its `kind`. With `bomb` it is a **bomb arrow**, which explodes once. With `bouncy` it is a **bouncy arrow**, which bounces before it lands. The `kind` of every other arrow, and of a bomb arrow that has exploded or a bouncy one that has landed, is empty.
 
 ### Item
 
@@ -305,7 +306,8 @@ All game entities implement this interface.
 | `ItemKinds()`, the list of kinds | [item_kinds.go](../../backend/pkg/server/game_objects/item_kinds.go) |
 | `ItemGameObject`, `takeItem()` | [item_game_object.go](../../backend/pkg/server/game_objects/item_game_object.go) |
 | `ResolveBlasts()` | [bomb.go](../../backend/pkg/server/game_objects/bomb.go) |
-| Item constants | [constants.go:122-126](../../backend/pkg/server/constants/constants.go#L122-L126) |
+| `flyBouncy()` | [bouncy.go](../../backend/pkg/server/game_objects/bouncy.go) |
+| Item constants | [constants.go:124-130](../../backend/pkg/server/constants/constants.go#L124-L130) |
 
 - **Item**: an object (`item`) a player takes by touching it. Its **kind** says what it does. It does not move: `x`, `y`, `rad` (12 px, `ItemRadius`) and `kind` never change. [GameRoom](#gameroom) says when one appears. `ItemKinds()` lists every kind that can drop, with its type, a display name and a one-line description. A kind is in the list once it works.
 - **Types**: the type of a kind says when it acts, and on what.
@@ -315,7 +317,8 @@ All game entities implement this interface.
 - **Taking**: a living player that touches an item on a tick takes it, and the item leaves the room. The kind of an arrow item becomes the player's `itm`. A player that holds one already leaves another arrow item there, but still takes player and room items. An item is marked destroyed as soon as it is taken, so one item goes to one player: of two that touch it in the same tick, the one that joined first.
 - **Firing** moves an arrow item from the slot to the arrow: the arrow's `kind` is the item's, and `itm` becomes empty. The shot uses up one of the holder's arrows like any other. A cancelled or broken shot keeps the item. Death, `Reset()` and the start of a round lose it.
 - **Catching** an arrow with a `kind` puts that kind into the catcher's slot, besides the arrow if it has room for it. A catcher that holds an arrow item already keeps its own, and the caught one is lost.
-- **Bomb** (`bomb`): an arrow item, and the one kind for now. It makes the arrow a **bomb arrow**.
+- **Bomb** (`bomb`): an arrow item. It makes the arrow a **bomb arrow**.
+- **Bouncy arrow** (`bouncy`): an arrow item. It makes the arrow a **bouncy arrow**.
 
 **Explosion:** a bomb arrow explodes once, when it lands on a block or hits a player that does not catch it.
 - **Blast**: the kill zone of a bomb arrow, 80 px (`BombBlastRadiusPx`) around the arrow's `x`, `y` once it has landed, or around the centre of the player it hit. It kills every living player whose centre is that close, through walls too, also one whose catch window is open. Only the direct distance counts, not the one around the room's edge.
@@ -324,6 +327,14 @@ All game entities implement this interface.
 - **Caught**: a bomb arrow that is caught does not explode. The catcher gets the bomb if its slot is empty (see Catching above).
 - **Left the room**: a bomb arrow that leaves the room without landing is destroyed without a blast.
 - **Late tick**: an arrow that flew further than its length in its last tick can have passed a player that handled that tick before it. That player finds out one tick later (see [Arrow](#arrow)), so the bomb waits for that tick before it explodes where it landed.
+
+**Bounce:** a bouncy arrow bounces off the first three blocks it touches (`BouncyArrowBounces`), and the fourth contact lands it.
+- **At a bounce** its velocity is mirrored on the side of the block it hit, and it keeps 90% of its speed (`BouncyArrowSpeedRatio`). Its tail moves to the place its tip touched, so it points away from the block, and it flies on for the rest of the tick. One tick can have several bounces, as in a corner. At the end of a tick no part of a flying one is in a block.
+- **Which side** it hits is where its line first enters a block. A side that lies against another block does not count, so it does not bounce off the joint between two blocks of one floor.
+- **Its shooter** is safe until the first bounce, as from any arrow of its own. From then on the arrow kills the shooter too, which gets a death and no kill for it, and which can catch it. On a late tick only the part of the way after the first bounce counts for the shooter.
+- **State**: `bnc` is the number of bounces so far. It is missing before the first one, and on every other arrow.
+- **Landed** it is an ordinary arrow: `kind` is empty, and anybody can pick it up. Its state keeps a `dir`, unlike that of other landed arrows, since it can have bounced in the tick it landed. After a late tick it keeps its `kind` for one more tick, for the same reason as a bomb arrow waits.
+- **Caught**: the catcher gets the item, with all three bounces, if its slot is empty (see Catching above).
 
 ### Block
 
@@ -338,7 +349,7 @@ Static geometry from the map layout: each block is one axis-aligned rectangle me
 | Item | Location |
 |------|----------|
 | `BulletGameObject` | [bullet_game_object.go](../../backend/pkg/server/game_objects/bullet_game_object.go) |
-| Bullet constants | [constants.go:99-102](../../backend/pkg/server/constants/constants.go#L99-L102) |
+| Bullet constants | [constants.go:101-104](../../backend/pkg/server/constants/constants.go#L101-L104) |
 
 Fast projectile with short lifetime (0.1s, 1024px range).
 
@@ -499,7 +510,7 @@ Response:
 |----------|----------|
 | All physics constants | [constants.go:6-11](../../backend/pkg/server/constants/constants.go#L6-L11) |
 | Room constants | [constants.go:14-21](../../backend/pkg/server/constants/constants.go#L14-L21) |
-| Object state keys | [constants.go:39-71](../../backend/pkg/server/constants/constants.go#L39-L71) |
+| Object state keys | [constants.go:40-73](../../backend/pkg/server/constants/constants.go#L40-L73) |
 
 **Key values:**
 - Gravity: 35 m/s² for players (`PlayerGravityMetersPerSec2`), 20 m/s² for arrows (`AccelerationDueToGravityMetersPerSec2`); both heavier than real

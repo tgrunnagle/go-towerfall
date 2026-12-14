@@ -18,6 +18,14 @@ const ITEM_KINDS = {
         arrowFrame: 'specialArrow',
         arrowPlainColor: Constants.SPECIAL_ARROW_PLAIN_COLOR,
     },
+    bouncy: {
+        itemFrame: 'bouncy',
+        itemCentreY: 6,
+        iconFrame: 'bouncyIcon',
+        drawPlain: drawPlainBall,
+        arrowFrame: 'bouncyArrow',
+        arrowPlainColor: Constants.BOUNCY_PLAIN_COLOR,
+    },
 };
 
 // A kind that a newer server sends and this client does not know
@@ -40,6 +48,20 @@ function drawPlainBomb(canvasCtx, x, y, radius) {
     canvasCtx.lineTo(x + radius / 2, y - radius * 1.5);
     canvasCtx.strokeStyle = Constants.BOMB_PLAIN_FUSE_COLOR;
     canvasCtx.lineWidth = 2;
+    canvasCtx.stroke();
+}
+
+// A disc with a band across it
+function drawPlainBall(canvasCtx, x, y, radius) {
+    canvasCtx.beginPath();
+    canvasCtx.arc(x, y, radius, 0, Math.PI * 2);
+    canvasCtx.fillStyle = Constants.BOUNCY_PLAIN_COLOR;
+    canvasCtx.fill();
+    canvasCtx.beginPath();
+    canvasCtx.moveTo(x - radius, y);
+    canvasCtx.lineTo(x + radius, y);
+    canvasCtx.strokeStyle = Constants.BOUNCY_PLAIN_BAND_COLOR;
+    canvasCtx.lineWidth = radius / 3;
     canvasCtx.stroke();
 }
 

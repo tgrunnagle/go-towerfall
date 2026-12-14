@@ -488,8 +488,8 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 					stateChanged = true
 				}
 			} else {
-				// Check if the arrow was shot by another player
-				if arrow := obj.(*ArrowGameObject); arrow.SourcePlayer != p {
+				// Check if the arrow was shot by another player, or came back to this one
+				if arrow := obj.(*ArrowGameObject); arrow.canHit(p) {
 					if p.catchOpen(now) {
 						raisedEvents = append(raisedEvents, p.catchArrow(event.RoomID, arrow, collisionPoints[0], now))
 						stateChanged = true
@@ -511,7 +511,8 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 					obj.SetState(constants.StateDestroyedAtY, collisionPoints[0].Y)
 					obj.SetState(constants.StateDestroyed, true)
 
-					// Get the killer's player ID from the arrow source
+					// Get the killer's player ID from the arrow source. A player killed by its
+					// own arrow gets no kill for that
 					killerID := ""
 					if arrow.SourcePlayer != nil {
 						killerID = arrow.SourcePlayer.GetID()
@@ -598,15 +599,15 @@ func (p *PlayerGameObject) shotCooldownActive() bool {
 	return float64(p.clock.Now().UnixMilli()) < until.(float64)
 }
 
-// passedBy reports whether obj is another player's arrow that flew through shape,
-// the player's, on a long move in its last tick, and where. The arrow may have
-// landed since.
+// passedBy reports whether obj is an arrow that flew through shape, the player's, on a long
+// move in its last tick when it could hit the player, and where. The arrow may have landed
+// since.
 func (p *PlayerGameObject) passedBy(obj GameObject, shape geo.Shape) (bool, []*geo.Point) {
 	arrow, ok := obj.(*ArrowGameObject)
-	if !ok || arrow.SourcePlayer == p {
+	if !ok {
 		return false, nil
 	}
-	return arrow.passedThrough(shape)
+	return arrow.passedThrough(p, shape)
 }
 
 // dropArrow returns the event that puts an arrow on the ground at the player's stored

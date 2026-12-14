@@ -32,12 +32,15 @@ export const FRAMES = {
     bow2: bowFrame(2),
     bow3: bowFrame(3),
     arrow: { sheet: 'items', x: 0, y: 16, w: 10, h: 5 },
-    specialArrow: { sheet: 'items', x: 0, y: 24, w: 10, h: 7 }, // any arrow with an item's power
+    specialArrow: { sheet: 'items', x: 0, y: 24, w: 10, h: 7 }, // an arrow with an item's power, of any kind without a frame of its own
     arrowIcon: { sheet: 'items', x: 12, y: 16, w: 5, h: 7 },
     marker: { sheet: 'items', x: 20, y: 16, w: 7, h: 5 },
     reticle: { sheet: 'items', x: 28, y: 16, w: 15, h: 15 },
     bomb: { sheet: 'items', x: 44, y: 15, w: 12, h: 16 },
     bombIcon: { sheet: 'items', x: 58, y: 16, w: 5, h: 7 },
+    bouncyArrow: { sheet: 'items', x: 0, y: 32, w: 10, h: 7 },
+    bouncy: { sheet: 'items', x: 12, y: 32, w: 12, h: 12 },
+    bouncyIcon: { sheet: 'items', x: 26, y: 32, w: 5, h: 7 },
 
     stone: { sheet: 'tiles', x: 0, y: 0, w: 10, h: 10 },
     stoneGrass: { sheet: 'tiles', x: 10, y: 0, w: 10, h: 10 },
