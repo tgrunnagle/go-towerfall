@@ -152,7 +152,8 @@ func roomWithStalledConnection(t *testing.T) (*Server, string, *GameRoom) {
 	conn := <-listener.accepted
 	t.Cleanup(func() { _ = conn.Close() })
 	conn.stalled.Store(true)
-	s.processEvent(room, roomTick(room))
+	// A full update is always sent; a tick that changes nothing sends none.
+	s.gameStateUpdateQueue <- GameUpdateQueueItem{RoomID: room.ID, Update: &types.GameUpdate{FullUpdate: true}}
 	select {
 	case <-conn.blocked:
 	case <-time.After(10 * time.Second):

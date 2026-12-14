@@ -115,8 +115,9 @@ class NeuralNetBot(BaseBot):
         if state is None or own_player is None:
             return []
 
+        now_ms = self._clock_ms()
         observation = self.observation_builder.build(
-            state, self.player_id, self._clock_ms(), self._chosen_controls
+            state, self.player_id, now_ms, self._chosen_controls
         )
         action, _ = self.model.predict(
             observation, deterministic=self.config.deterministic
@@ -128,6 +129,7 @@ class NeuralNetBot(BaseBot):
             own_player,
             state.canvas_size_x,
             state.canvas_size_y,
+            now_ms,
         )
         self._previous_controls = controls_in_effect(wanted, own_player)
         self._chosen_controls = wanted

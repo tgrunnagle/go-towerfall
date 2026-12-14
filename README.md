@@ -14,7 +14,8 @@ A Go-based WebSocket server with a React frontend designed for multiplayer onlin
 - Position interpolation for smooth movement
 - React-based frontend with canvas rendering
 - Keyboard controls for player movement
-- Shoot arrows by holding left-click to power up and releasing (right click to cancel)
+- Shoot arrows by holding left-click to power up and releasing
+- Right click catches an arrow, or cancels a shot while drawing
 
 ## Project Structure
 
@@ -144,7 +145,8 @@ task release:verify VERSION=X.Y.Z
 - A and D to move, W to jump, S to fall fast
 - Space to dash towards the held keys, or along your aim with none held
 - Land on another player from above to kill it and bounce off
-- Click, hold, and release left mouse button to shoot arrows, right mouse button to cancel
+- Click, hold, and release left mouse button to shoot arrows
+- Right click catches an arrow, or cancels a shot while drawing
 - Press M, or use the button below the game, to mute or unmute the sound
 - Create a new game room or join an existing one from the landing page
 - View room information and other players in the game view

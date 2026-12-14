@@ -510,6 +510,27 @@ func TestPlayerStomp_CountsAsLanding(t *testing.T) {
 	}
 }
 
+func TestPlayerStomp_CatchWindowOpen_DoesNotSave(t *testing.T) {
+	t.Parallel()
+	room, tick := newStompRoom(t, nil)
+	startStomp(t, room,
+		stompPlayer{id: "victim", x: openX, y: openY},
+		stompPlayer{id: "stomper", x: openX, y: openY - 41, dy: fastestFall})
+	applyEvent(room, game_objects.NewGameEvent(room.ID, game_objects.EventPlayerClickInput,
+		map[string]interface{}{"playerId": "victim", "x": openX, "y": openY, "isDown": true, "button": 2}, 1, nil))
+	victim := roomPlayer(t, room, "victim")
+	if catching := victim.GetState()[constants.StateCatching]; catching != true {
+		t.Fatalf("catching = %v before the stomp, want true", catching)
+	}
+
+	if deaths := deathsIn(t, tick()); len(deaths) != 1 || deaths["victim"] != "stomper" {
+		t.Errorf("deaths = %v, want the victim killed by the stomper", deaths)
+	}
+	if catching := victim.GetState()[constants.StateCatching]; catching != false {
+		t.Errorf("catching = %v after the death, want false", catching)
+	}
+}
+
 func TestPlayerStomp_DashingOrCommittedVictim_Dies(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

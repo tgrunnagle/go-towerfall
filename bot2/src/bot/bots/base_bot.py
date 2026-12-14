@@ -57,7 +57,8 @@ class BaseBot(ABC):
             - MouseAction: (button, is_pressed, aim_x, aim_y) for mouse inputs
             - DirectionAction: ("direction", radians) for aim direction updates
             Valid keyboard keys are: "w" (jump), "a" (left), "s" (dive), "d" (right).
-            Valid mouse buttons are: "mouse_left" (shoot), "mouse_right" (cancel).
+            Valid mouse buttons are: "mouse_left" (shoot), "mouse_right" (cancel a shot or
+            catch).
         """
         pass
 
