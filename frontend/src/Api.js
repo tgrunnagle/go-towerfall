@@ -13,13 +13,21 @@ export const getMaps = async () => {
   return response.data.maps;
 };
 
-export const createGame = async ({ playerName, roomName, mapType, roundsToWin, itemDrops }) => {
+// Every kind of item that can drop: [{ kind, type, name, description }]
+export const getItems = async () => {
+  const response = await api.get('/api/items');
+  return response.data.items;
+};
+
+// Without itemKinds, item drops are of every kind
+export const createGame = async ({ playerName, roomName, mapType, roundsToWin, itemDrops, itemKinds }) => {
   const response = await api.post('/api/createGame', {
     playerName,
     roomName,
     mapType,
     roundsToWin,
-    itemDrops
+    itemDrops,
+    itemKinds
   });
   return response.data;
 };

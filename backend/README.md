@@ -58,6 +58,7 @@ task be:vet         # Static analysis with go vet
 |----------|--------|---------|
 | `/ws` | GET | WebSocket upgrade |
 | `/api/maps` | GET | List available maps |
+| `/api/items` | GET | List the kinds of items that can drop |
 | `/api/createGame` | POST | Create new game room |
 | `/api/joinGame` | POST | Join existing room |
 | `/api/rooms/{id}/state` | GET | Get current game state |

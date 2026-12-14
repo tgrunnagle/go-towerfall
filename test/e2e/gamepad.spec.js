@@ -61,8 +61,11 @@ test('a player kills another with the right stick and the right trigger', async 
 test('the game page tells a player how to use an Xbox controller', async ({ newPlayerPage }) => {
   const alice = await newPlayerPage();
   await createGame(alice, 'Alice');
+  // Shown without opening the controls: a controller does nothing until it is connected
+  await expect(alice.getByText('press any button on it to connect it')).toBeVisible();
+
   const instructions = alice.locator('.instructions');
-  await expect(instructions).toContainText('press any button on it to connect it');
+  await instructions.getByText('Controls', { exact: true }).click();
   for (const text of [
     'Left stick or D-pad to move, and down to fall fast', 'RB or A to jump, LB or X to dash',
     'Right stick to aim, hold and release RT to shoot arrows', 'LT or B catches an arrow, or cancels a shot while drawing',

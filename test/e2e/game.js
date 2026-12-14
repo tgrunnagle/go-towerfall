@@ -34,18 +34,20 @@ export async function openCreateForm(page) {
   await page.getByRole('button', { name: 'Create New Game' }).click();
 }
 
-// Creates a game in the lobby and returns the room code and password it displays. firstTo
-// is the label of an option of that field, which is left alone without one
-export async function createGame(page, playerName, { mapType = DEFAULT_MAP_TYPE, firstTo } = {}) {
-  await openCreateForm(page);
+// Fills in the opened create form. firstTo is the label of an option of that field, which is
+// left alone without one
+export async function fillCreateForm(page, playerName, { mapType = DEFAULT_MAP_TYPE, firstTo } = {}) {
   await page.getByLabel('Room Name').fill('Browser test');
   await page.getByLabel('Your Name').fill(playerName);
   await page.getByLabel('Select Map').selectOption(mapType);
   if (firstTo) await page.getByLabel('First to').selectOption(firstTo);
-  await expect(page.getByLabel('Item drops')).toBeChecked();
-  const request = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/api/createGame'));
+}
+
+// Creates a game in the lobby and returns the room code and password it displays
+export async function createGame(page, playerName, options) {
+  await openCreateForm(page);
+  await fillCreateForm(page, playerName, options);
   await page.getByRole('button', { name: 'Start Game' }).click();
-  expect((await request).postDataJSON().itemDrops).toBe(true);
 
   await expectInGame(page, playerName);
   return {

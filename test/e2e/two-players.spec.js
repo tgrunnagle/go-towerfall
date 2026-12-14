@@ -80,6 +80,24 @@ test('a wrong password shows an error in the lobby, and the right one then joins
   await expectPlayers(bob, ['Alice', 'Bob']);
 });
 
+test('the controls are collapsed until opened', async ({ newPlayerPage }) => {
+  const alice = await newPlayerPage();
+  await createGame(alice, 'Alice');
+  const toggle = alice.getByText('Controls', { exact: true });
+  const instructions = alice.getByText('to dash towards the held keys');
+  await expect(toggle).toBeVisible();
+  await expect(instructions).toBeHidden();
+
+  await toggle.click();
+  await expect(instructions).toBeVisible();
+  // Space dashes, and must not press the toggle that the click focused
+  await alice.keyboard.press('Space');
+  await expect(instructions).toBeVisible();
+
+  await toggle.click();
+  await expect(instructions).toBeHidden();
+});
+
 test('mute, reload and unmute', async ({ newPlayerPage }) => {
   const alice = await newPlayerPage();
   await createGame(alice, 'Alice');

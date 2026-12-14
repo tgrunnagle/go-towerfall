@@ -61,3 +61,32 @@ func TestPlayerCatch_SendsOneEvent(t *testing.T) {
 	assertStats(t, room, "victim", PlayerStats{ActionCounts: game_objects.ActionCounts{Catches: 1}})
 	assertStats(t, room, "killer", PlayerStats{})
 }
+
+// The catcher takes over the item of the arrow it catches, of any kind, if its slot is empty.
+func TestCatch_FullSlot_KeepsOwnItem(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct{ holds, caught, want string }{
+		"full slot":                     {holds: "other", caught: constants.ItemKindBomb, want: "other"},
+		"full slot, ordinary arrow":     {holds: "other", caught: "", want: "other"},
+		"empty slot, another kind":      {holds: "", caught: "other", want: "other"},
+		"empty slot, an ordinary arrow": {holds: "", caught: "", want: ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			room, clock := newManualClockRoom(t, nil)
+			catcher := roomPlayer(t, room, "victim")
+			placePlayer(room, catcher, openX, openY)
+			catcher.SetState(constants.StateItem, tt.holds)
+			placeArrow(room, "arrow", roomPlayer(t, room, "killer"), openX-35, openY, false)
+			storedArrow(t, room, "arrow").SetState(constants.StateKind, tt.caught)
+			click(room, "victim", 2, true, openX, openY)
+
+			runTicks(room, clock, 5*testTickInterval)
+			assertStats(t, room, "victim", PlayerStats{ActionCounts: game_objects.ActionCounts{Catches: 1}})
+			assertHolds(t, room, "victim", tt.want)
+			if obj, _ := room.ObjectManager.GetObject("arrow"); obj != nil {
+				t.Error("the caught arrow is still in the room")
+			}
+		})
+	}
+}

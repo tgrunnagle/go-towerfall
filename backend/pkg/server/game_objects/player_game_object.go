@@ -109,6 +109,7 @@ func NewPlayerGameObjectWithRespawnTime(
 	player.SetState(constants.StateJumpCount, 0)
 	player.SetState(constants.StateArrowCount, constants.PlayerStartingArrows) // Starting arrows
 	player.SetState(constants.StateItem, "")                                   // No item
+	player.clearEffects()
 	// A cooldown that ends now: no shot cooldown is active
 	player.SetState(constants.StateShotCooldownUntil, float64(clock.Now().UnixMilli()))
 	player.SetState(constants.StateDashCooldownUntil, float64(clock.Now().UnixMilli()))
@@ -352,9 +353,11 @@ func (p *PlayerGameObject) handlePlayerClickInput(event *GameEvent) (bool, []*Ga
 			xClick := event.Data["x"].(float64)
 			yClick := event.Data["y"].(float64)
 			arrow := NewArrowGameObject(uuid.New().String(), p, xClick, yClick, powerRatio, p.wrapPosition, p.clock)
-			// The bomb a player holds makes it a bomb arrow
-			arrow.SetState(constants.StateKind, p.heldItem())
-			p.SetState(constants.StateItem, "")
+			// The arrow item a player holds gives the arrow its power
+			if held := p.heldItem(); itemTypeOf(held) == ItemTypeArrow {
+				arrow.SetState(constants.StateKind, held)
+				p.SetState(constants.StateItem, "")
+			}
 			p.actionCounts.ArrowsShot++
 			return true, []*GameEvent{NewGameEvent(
 				"",
@@ -646,6 +649,7 @@ func (p *PlayerGameObject) handleDeath() {
 	// A shot held through death is gone: no arrow, no arrow loss, no cooldown
 	p.SetState(constants.StateShooting, false)
 	p.SetState(constants.StateItem, "")
+	p.clearEffects()
 	p.SetState(constants.StateDx, 0.0)
 	p.SetState(constants.StateDy, 0.0)
 	p.SetState(constants.StateLastLocUpdateTime, p.clock.Now())
@@ -687,6 +691,14 @@ func (p *PlayerGameObject) clearMovement() {
 	p.kicking = false
 	p.lastWall = noWall
 	p.onGround = false
+}
+
+// clearEffects ends every player item that acts on the player.
+//
+// To change the effects, always store a new map, as here. Never change the stored one: those
+// who read the state share it, so that would be a data race.
+func (p *PlayerGameObject) clearEffects() {
+	p.SetState(constants.StateEffects, map[string]float64{})
 }
 
 // doRespawn revives the player at a respawn location with full health.
@@ -768,8 +780,9 @@ func (p *PlayerGameObject) Reset(x, y float64) {
 	// Reset arrow count
 	p.SetState(constants.StateArrowCount, constants.PlayerStartingArrows)
 
-	// Lose any item
+	// Lose any item, and the effects of those taken
 	p.SetState(constants.StateItem, "")
+	p.clearEffects()
 
 	// Update last location update time
 	p.SetState(constants.StateLastLocUpdateTime, p.clock.Now())

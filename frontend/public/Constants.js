@@ -103,6 +103,8 @@ export class Constants {
     static ITEM_BOB_HZ = 0.8;
     static BOMB_PLAIN_COLOR = '#2b2233';
     static BOMB_PLAIN_FUSE_COLOR = '#d64545';
+    static UNKNOWN_ITEM_COLOR = '#f5f0e1'; // of a kind this client does not know
+    static UNKNOWN_ITEM_RIM_COLOR = '#2b2233';
     static SPECIAL_ARROW_PLAIN_COLOR = '#ffd23e';
     static EXPLOSION_TIME_SEC = 0.3;
     static EXPLOSION_GROW_SEC = 0.12; // time until the ring has its full size
@@ -128,14 +130,14 @@ export class Constants {
     // its own position of the player, which can be across the room just after a wrap.
     static PAD_SHOT_DISTANCE_PX = 100000;
 
-    static SPECTATOR_TEXT_FONT = '20px Arial';
+    static SPECTATOR_TEXT_FONT = '24px VT323, Arial';
     static SPECTATOR_TEXT_COLOR = '#000000';
     static SPECTATOR_TEXT_OFFSET_X = 20;
     static SPECTATOR_TEXT_OFFSET_Y = 20;
     static SPECTATOR_TEXT_LINE_HEIGHT = 30;
 
     // Training mode overlay constants
-    static TRAINING_TEXT_FONT = '16px Arial';
+    static TRAINING_TEXT_FONT = '20px VT323, Arial';
     static TRAINING_TEXT_COLOR = '#FFFFFF';
     static TRAINING_TEXT_BG_COLOR = 'rgba(0, 0, 0, 0.7)';
     static TRAINING_TEXT_PADDING = 10;
@@ -146,7 +148,7 @@ export class Constants {
     static OVERLAY_NAME_LENGTH = 16; // characters of a player's name shown in the kill feed and the score
 
     // Score of a match (see MatchScore.js)
-    static MATCH_SCORE_FONT = 'bold 16px Arial';
+    static MATCH_SCORE_FONT = '20px VT323, Arial';
     static MATCH_SCORE_BG_COLOR = 'rgba(0, 0, 0, 0.7)';
     static MATCH_STATUS_COLOR = '#FFFFFF';
     static MATCH_SCORE_PADDING_PX = 6;
@@ -155,7 +157,7 @@ export class Constants {
     // Kill feed (see KillFeed.js)
     static KILL_FEED_MAX_LINES = 4;
     static KILL_FEED_TIME_MS = 4000;
-    static KILL_FEED_FONT = 'bold 14px Arial';
+    static KILL_FEED_FONT = '18px VT323, Arial';
     static KILL_FEED_TEXT_COLOR = '#FFFFFF';
     static KILL_FEED_BG_COLOR = 'rgba(0, 0, 0, 0.7)';
     static KILL_FEED_PADDING_PX = 8;
