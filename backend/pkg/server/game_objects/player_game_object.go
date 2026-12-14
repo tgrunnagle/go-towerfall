@@ -500,12 +500,8 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 
 					// Handle regular arrow collision (damage)
 					arrow.hitPlayerAt.Store(geo.NewPoint(motion.x, motion.y))
-					if absorbed, popEvents := p.absorbDeath(event.RoomID, motion.x, motion.y, now); absorbed {
-						// The arrow is used up as by a kill. An ordinary one replaces it, not
-						// out of the player's own count, so that no arrow is lost
-						arrow.ReportCollision(p, collisionPoints[0].X, collisionPoints[0].Y)
-						raisedEvents = append(raisedEvents, popEvents...)
-						raisedEvents = append(raisedEvents, p.dropArrow(event.RoomID))
+					if absorbed, shieldEvents := p.absorbArrow(event.RoomID, arrow, collisionPoints[0], motion.x, motion.y, now); absorbed {
+						raisedEvents = append(raisedEvents, shieldEvents...)
 						stateChanged = true
 						continue
 					}

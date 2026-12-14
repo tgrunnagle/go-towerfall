@@ -9,10 +9,11 @@ import (
 
 // ResolveBlasts sets off the bomb arrows that landed on a block or hit a player since the
 // last call, and kills every living player whose centre is within the blast radius, through
-// walls too, unless a shield saves it. It returns the objects it changed and the events that raises. The room calls it
-// after all its objects have handled a tick, so the result does not depend on which of them
-// moved first. roomObjects holds the room's objects in the order they entered it: of two
-// blasts that reach the same player, the one of the first arrow gets the kill.
+// walls too, unless a shield saves it. It returns the objects it changed and the events that
+// raises. The room calls it after all its objects have handled a tick, so the result does not
+// depend on which of them moved first. roomObjects holds the room's objects in the order they
+// entered it: of two blasts that reach the same player, the one of the first arrow gets the
+// kill.
 func ResolveBlasts(roomID string, roomObjects []GameObject) ([]GameObject, []*GameEvent) {
 	var changed []GameObject
 	var events []*GameEvent

@@ -274,7 +274,7 @@ GameObject                        # Server/client state separation (L12-74)
 
 ### Sprites ([Sprites.js](../../frontend/public/Sprites.js))
 
-The art is three PNG sheets in `frontend/public/sprites/`, at one image pixel per **art pixel**, with every pixel fully opaque or fully transparent. An art pixel is drawn as 2×2 canvas pixels in game coordinates (`ART_SCALE`), without smoothing. `FRAMES` (L16-44) names each sprite's rectangle in its sheet.
+The art is three PNG sheets in `frontend/public/sprites/`, at one image pixel per **art pixel**, with every pixel fully opaque or fully transparent. An art pixel is drawn as 2×2 canvas pixels in game coordinates (`ART_SCALE`), without smoothing. `FRAMES` (L16-45) names each sprite's rectangle in its sheet.
 
 The shared `sprites` instance:
 
@@ -356,7 +356,7 @@ The server decides everything about items (see [backend.md](backend.md#item)). E
 - **Holder.** While a player's `itm` is not empty, `drawArrowIcons()` (L290-310) adds a small icon of that kind after its arrow icons, also when it has none.
 - **Special arrow.** While an arrow has a `kind`, it is drawn with that kind's `arrowFrame` (`ArrowGameObject.isSpecial()`). A bomb arrow, and one of an unknown kind, has the `specialArrow` frame, a glowing head on red fletching. Another kind can use it too, so it needs no arrow art of its own. Until the sprites load, its triangle is the kind's `arrowPlainColor`, for a bomb `SPECIAL_ARROW_PLAIN_COLOR`, a yellow. Once a bomb arrow has exploded it looks like any other.
 - **Explosion.** An `explosion` event draws a ring, faintly filled, that grows to exactly the event's `radius` in `EXPLOSION_GROW_SEC` (0.12 s), so that players learn its reach, and fades until `EXPLOSION_TIME_SEC` (0.3 s). It is `createExplosionRing()` in [AnimationsManager.js](../../frontend/public/AnimationsManager.js) (L45-66).
-- **Shield.** While a player's `fx` has a `shield`, `drawEffects()` (L312-316) draws a bubble around it, `SHIELD_BUBBLE_OFFSET_PX` (14 px) outside its body and so outside the catch ring and the shot indicator. It is the same with and without sprites. A `shield_popped` event draws a ring that starts as the bubble, grows and fades in `SHIELD_POP_TIME_SEC` (0.3 s), `createShieldPop()` in [AnimationsManager.js](../../frontend/public/AnimationsManager.js) (L16-21), and plays the `shieldPop` sound. The pop has an event because a room reset and a new round take the shield away without one. Nothing shows the 0.5 s after the pop in which the player cannot die.
+- **Shield.** While a player's `fx` has a `shield`, `drawEffects()` (L313-317) draws a bubble around it, `SHIELD_BUBBLE_OFFSET_PX` (14 px) outside its body and so outside the catch ring and the shot indicator. It is the same with and without sprites. A `shield_popped` event draws a ring that starts as the bubble, grows and fades in `SHIELD_POP_TIME_SEC` (0.3 s), `createShieldPop()` in [AnimationsManager.js](../../frontend/public/AnimationsManager.js) (L16-21), and plays the `shieldPop` sound. The pop has an event because a room reset and a new round take the shield away without one. Nothing shows the 0.5 s after the pop in which the player cannot die.
 
 An explosion and a taken item have no sound of their own; the kills of a blast sound like any other.
 
@@ -629,13 +629,13 @@ window.APP_CONFIG = {
 | Game singleton | GameModule.js | 28-100 | Constructor, properties |
 | WebSocket connect | GameModule.js | 243-292 | Connection with auto-reconnect |
 | Message routing | GameModule.js | 324-349 | handleMessage switch |
-| State updates | GameStateManager.js | 115-251 | handleGameStateUpdate |
-| Canvas rendering | GameStateManager.js | 287-353 | render, renderWorld, drawWorld |
+| State updates | GameStateManager.js | 115-255 | handleGameStateUpdate |
+| Canvas rendering | GameStateManager.js | 291-357 | render, renderWorld, drawWorld |
 | Kill effects | KillEffects.js | 5-70 | createBurstAnimation, Impact |
 | Kill feed | KillFeed.js | 9-50 | KillFeed |
 | Match score | MatchScore.js | 7-44 | isRoundStart, drawMatchScore |
-| Sounds and mute | Sounds.js | 8-139 | SOUNDS, SoundPlayer |
-| Sprite frames and drawing | Sprites.js | 16-120 | FRAMES, sprites |
+| Sounds and mute | Sounds.js | 8-144 | SOUNDS, SoundPlayer |
+| Sprite frames and drawing | Sprites.js | 16-121 | FRAMES, sprites |
 | Player pose rule | PlayerPose.js | 16-39 | nextPose |
 | Backdrop and blocks | BlockLayer.js | 43-84 | BlockLayer |
 | Position interp | GameObject.js | 95-114 | interpPosition |
@@ -657,6 +657,6 @@ window.APP_CONFIG = {
 | Game constants | Update public/Constants.js |
 | New kind of item | Add an entry to `ITEM_KINDS` in public/ItemKinds.js, with its frames in Sprites.js, and `drawEffect` for a player item |
 | New animation type | Add method to AnimationsManager.js |
-| New sound | Add its layers to `SOUNDS` (Sounds.js:8-38), and play it by that name: from `changeSounds()` for a change of an object's state, or with `sounds.play()` |
+| New sound | Add its layers to `SOUNDS` (Sounds.js:8-43), and play it by that name: from `changeSounds()` for a change of an object's state, or with `sounds.play()` |
 | Sprite art | Edit the sheet in `public/sprites/` with a pixel-art tool. Keep one image pixel per art pixel, with no partly transparent pixels, and draw things facing right |
-| New sprite frame | Draw it in a free area of a sheet (or enlarge the sheet), name its rectangle in `FRAMES` (Sprites.js:16-44), and draw it with `sprites.draw()`. `task fe:test:unit` checks that it fits the sheet |
+| New sprite frame | Draw it in a free area of a sheet (or enlarge the sheet), name its rectangle in `FRAMES` (Sprites.js:16-45), and draw it with `sprites.draw()`. `task fe:test:unit` checks that it fits the sheet |

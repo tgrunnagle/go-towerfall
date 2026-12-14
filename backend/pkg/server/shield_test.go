@@ -36,8 +36,8 @@ func popsIn(update *types.GameUpdate) []map[string]interface{} {
 	return pops
 }
 
-// deadlyHits are the ways to kill a player. Each sets up one by the killer, that hits the
-// victim at (x, y) in the next tick.
+// deadlyHits are the ways to kill a player. Each sets up a hit on the victim at (x, y) in the
+// next tick, by the killer unless it is the victim's own blast.
 var deadlyHits = []struct {
 	name string
 	x, y float64

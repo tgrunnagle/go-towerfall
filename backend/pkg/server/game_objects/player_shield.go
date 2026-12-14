@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"go-ws-server/pkg/server/constants"
+	"go-ws-server/pkg/server/geo"
 )
 
 // shieldGrace is how long after its shield popped a player cannot die.
@@ -56,4 +57,16 @@ func (p *PlayerGameObject) absorbDeath(roomID string, x, y float64, now time.Tim
 		1,
 		p,
 	)}
+}
+
+// absorbArrow is absorbDeath for an arrow that touched the player at point, while the player
+// was at (x, y). An absorbed arrow is used up as by a kill, and an ordinary one lies there
+// instead, not out of the player's own count, so that no arrow is lost.
+func (p *PlayerGameObject) absorbArrow(roomID string, arrow *ArrowGameObject, point *geo.Point, x, y float64, now time.Time) (bool, []*GameEvent) {
+	absorbed, events := p.absorbDeath(roomID, x, y, now)
+	if !absorbed {
+		return false, nil
+	}
+	arrow.ReportCollision(p, point.X, point.Y)
+	return true, append(events, p.dropArrow(roomID))
 }
