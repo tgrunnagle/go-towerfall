@@ -232,7 +232,7 @@ All game entities implement this interface.
 | Item | Location |
 |------|----------|
 | `PlayerGameObject` | [player_game_object.go](../../backend/pkg/server/game_objects/player_game_object.go) |
-| Player constants | [constants.go:78-101](../../backend/pkg/server/constants/constants.go#L78-L101) |
+| Player constants | [constants.go:79-102](../../backend/pkg/server/constants/constants.go#L79-L102) |
 
 **Properties:**
 - Speed: 15 m/s (300 px/s) horizontal, 26.5 m/s (530 px/s) jump and fast-fall, 30 m/s (600 px/s) dash
@@ -291,7 +291,7 @@ All game entities implement this interface.
 | Item | Location |
 |------|----------|
 | `ArrowGameObject` | [arrow_game_object.go](../../backend/pkg/server/game_objects/arrow_game_object.go) |
-| Arrow constants | [constants.go:110-124](../../backend/pkg/server/constants/constants.go#L110-L124) |
+| Arrow constants | [constants.go:111-125](../../backend/pkg/server/constants/constants.go#L111-L125) |
 
 **States:**
 - Flying: Line-segment collision, affected by arrow gravity (20 m/s²). Each tick's move is checked against the blocks in steps of at most the arrow's length, so a long tick cannot carry it through a wall, and the arrow lands at the first step that touches one. A [ghost arrow](#item) passes through them for a while. A tick that moves the arrow further than its length also hits another player anywhere along that move, even if the arrow has landed by the end of it, so a late tick cannot carry it past one
@@ -317,7 +317,7 @@ All game entities implement this interface.
 | `ResolveSwaps()` | [swap.go](../../backend/pkg/server/game_objects/swap.go) |
 | `flyBouncy()` | [bouncy.go](../../backend/pkg/server/game_objects/bouncy.go) |
 | `flyGhost()` | [ghost.go](../../backend/pkg/server/game_objects/ghost.go) |
-| Item constants | [constants.go:127-135](../../backend/pkg/server/constants/constants.go#L127-L135) |
+| Item constants | [constants.go:128-135](../../backend/pkg/server/constants/constants.go#L128-L135) |
 
 - **Item**: an object (`item`) a player takes by touching it. Its **kind** says what it does. It does not move: `x`, `y`, `rad` (12 px, `ItemRadius`) and `kind` never change. [GameRoom](#gameroom) says when one appears. `ItemKinds()` lists every kind that can drop, with its type, a display name and a one-line description. A kind is in the list once it works.
 - **Types**: the type of a kind says when it acts, and on what.
@@ -382,7 +382,7 @@ Static geometry from the map layout: each block is one axis-aligned rectangle me
 | Item | Location |
 |------|----------|
 | `BulletGameObject` | [bullet_game_object.go](../../backend/pkg/server/game_objects/bullet_game_object.go) |
-| Bullet constants | [constants.go:104-107](../../backend/pkg/server/constants/constants.go#L104-L107) |
+| Bullet constants | [constants.go:105-108](../../backend/pkg/server/constants/constants.go#L105-L108) |
 
 Fast projectile with short lifetime (0.1s, 1024px range).
 
@@ -543,7 +543,7 @@ Response:
 |----------|----------|
 | All physics constants | [constants.go:6-11](../../backend/pkg/server/constants/constants.go#L6-L11) |
 | Room constants | [constants.go:14-21](../../backend/pkg/server/constants/constants.go#L14-L21) |
-| Object state keys | [constants.go:42-75](../../backend/pkg/server/constants/constants.go#L42-L75) |
+| Object state keys | [constants.go:43-76](../../backend/pkg/server/constants/constants.go#L43-L76) |
 
 **Key values:**
 - Gravity: 35 m/s² for players (`PlayerGravityMetersPerSec2`), 20 m/s² for arrows (`AccelerationDueToGravityMetersPerSec2`); both heavier than real

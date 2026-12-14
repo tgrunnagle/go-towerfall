@@ -438,13 +438,13 @@ Game timing and rendering constants:
 - Shot indicator settings (L76-84): ring offset and width, colours, broken flash time
 - Catch settings (L86-99): `CATCH_COOLDOWN_SEC = 0.75`, mirroring the server's `PlayerCatchCooldownSec`, ring offset and colours, flash time, sizes and colour
 - Item, explosion, shield and swap settings (L101-132): bob, plain shapes, also of an unknown kind, colours of special arrows, bubble and pop of a shield, times, sizes and colours of the rings of an explosion and a swap
-- Aim sending (L131-133): `AIM_SEND_INTERVAL_MS = 50`, `AIM_SEND_TOLERANCE_RAD = 0.01`
-- Spectator text settings (L135-139)
-- Training overlay settings (L141-146)
-- Overlay margin and name length (L148-150)
-- Match score settings (L152-157)
-- Kill feed settings (L159-167)
-- Plain reticle settings (L169-175): size, line and outline widths, colours
+- Aim sending (L134-136): `AIM_SEND_INTERVAL_MS = 50`, `AIM_SEND_TOLERANCE_RAD = 0.01`
+- Spectator text settings (L138-142)
+- Training overlay settings (L144-149)
+- Overlay margin and name length (L151-153)
+- Match score settings (L155-160)
+- Kill feed settings (L162-170)
+- Plain reticle settings (L172-178): size, line and outline widths, colours
 
 ## React Application
 
@@ -651,7 +651,7 @@ window.APP_CONFIG = {
 | Kill feed | KillFeed.js | 9-50 | KillFeed |
 | Match score | MatchScore.js | 7-44 | isRoundStart, drawMatchScore |
 | Sounds and mute | Sounds.js | 8-144 | SOUNDS, SoundPlayer |
-| Sprite frames and drawing | Sprites.js | 32-139 | FRAMES, sprites |
+| Sprite frames and drawing | Sprites.js | 32-142 | FRAMES, sprites |
 | Player pose rule | PlayerPose.js | 16-39 | nextPose |
 | Backdrop and blocks | BlockLayer.js | 63-131 | BlockLayer |
 | Position interp | GameObject.js | 95-114 | interpPosition |
