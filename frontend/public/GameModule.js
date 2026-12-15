@@ -347,7 +347,7 @@ class Game {
 
   handleRejoinGameResponse(payload) {
     if (!payload.success) {
-      // Another attempt would be refused too
+      // Another attempt would be refused too. The page is not told, or it would say it is connecting.
       this.closeConnection();
       if (this.options.onError) {
         this.options.onError(payload.error || 'Failed to rejoin game');

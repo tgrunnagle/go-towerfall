@@ -35,7 +35,7 @@ class FakeSocket {
 }
 
 const ROOM_ID = 'room&1';
-const rejoinMessage = (roomId) => ({ type: 'RejoinGame', payload: { roomId, playerId: PLAYER_ID, playerToken: 'token' } });
+const rejoinMessage = (roomId, playerId = PLAYER_ID) => ({ type: 'RejoinGame', payload: { roomId, playerId, playerToken: 'token' } });
 const rejoined = { success: true, playerId: PLAYER_ID, roomName: 'Room' };
 
 // The game in a room, with the connections it opens and what it reports to the page
@@ -47,7 +47,7 @@ const loadGameInRoom = async (t) => {
     FakeSocket.opened = [];
 
     const shown = { connected: null, error: null, roomName: null };
-    const enter = (roomId) => game.initGame(canvas, roomId, PLAYER_ID, 'token', 800, 600, {
+    const enter = (roomId, playerId = PLAYER_ID) => game.initGame(canvas, roomId, playerId, 'token', 800, 600, {
         onConnectionChange: (isConnected) => { shown.connected = isConnected; },
         onGameInfoChange: ({ roomName }) => { shown.roomName = roomName; },
         onError: (message) => { shown.error = message; },
@@ -109,6 +109,19 @@ test('a game in another room exits the open one, whose late events change nothin
     assert.equal(game.reconnectTimeout, null);
 });
 
+test('a game as another player in the same room exits the open one', async (t) => {
+    const { enter, sockets } = await loadGameInRoom(t);
+    const [first] = sockets;
+    first.open();
+
+    enter(ROOM_ID, 'player-2');
+    assert.deepEqual(first.sent.at(-1), { type: 'ExitGame', payload: {} });
+    assert.equal(first.closeCode, 1000);
+    assert.equal(sockets.length, 2);
+    sockets[1].open();
+    assert.deepEqual(sockets[1].sent, [rejoinMessage(ROOM_ID, 'player-2')]);
+});
+
 test('a dropped connection is tried again every 2 s, one attempt at a time, until the player exits', async (t) => {
     const { game, shown, sockets } = await loadGameInRoom(t);
     t.mock.timers.enable({ apis: ['setTimeout'] });
@@ -136,15 +149,17 @@ test('a dropped connection is tried again every 2 s, one attempt at a time, unti
     assert.equal(sockets.length, 4);
 });
 
-test('a normal close is not tried again', async (t) => {
-    const { shown, sockets } = await loadGameInRoom(t);
-    t.mock.timers.enable({ apis: ['setTimeout'] });
-    sockets[0].open();
-    sockets[0].end(1001);
-    t.mock.timers.tick(10_000);
-    assert.equal(shown.connected, false);
-    assert.equal(sockets.length, 1);
-});
+for (const code of [1000, 1001]) {
+    test(`a close with code ${code} is not tried again`, async (t) => {
+        const { shown, sockets } = await loadGameInRoom(t);
+        t.mock.timers.enable({ apis: ['setTimeout'] });
+        sockets[0].open();
+        sockets[0].end(code);
+        t.mock.timers.tick(10_000);
+        assert.equal(shown.connected, false);
+        assert.equal(sockets.length, 1);
+    });
+}
 
 test('after a drop the client rejoins, clears the error and walks on with the held keys', async (t) => {
     const { press, release, shown, sockets } = await loadGameInRoom(t);

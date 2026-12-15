@@ -70,6 +70,7 @@ frontend/
 │   ├── bomb.test.mjs
 │   ├── boots.test.mjs
 │   ├── bouncy.test.mjs
+│   ├── connection.test.mjs
 │   ├── game-object.test.mjs
 │   ├── gamepad.test.mjs
 │   ├── game-state-manager.test.mjs
@@ -149,7 +150,7 @@ React handles static UI (lobby, forms, routing) while vanilla JS handles real-ti
 
 Singleton `Game` class exposed as `window.gameInstance`. Manages the WebSocket connection of the open game, input handling, and animation loop. Loading the module connects to nothing.
 
-**Key properties** (lines 37-107):
+**Key properties** (lines 37-110):
 - `canvas`, `ctx` - Canvas element and 2D context
 - `gameStateManager` - GameStateManager instance
 - `keysPressed` - Map of the held keys, by the names sent to the server (`W`, `A`, `S`, `D`, `SPACE`), to the devices that hold each one (keyboard, pad), in the order they were pressed
@@ -707,7 +708,7 @@ window.APP_CONFIG = {
 
 | Area | File | Lines | Notes |
 |------|------|-------|-------|
-| Game singleton | GameModule.js | 37-107 | Constructor, properties |
+| Game singleton | GameModule.js | 37-110 | Constructor, properties |
 | WebSocket connect | GameModule.js | 229-279 | One connection per game, with reconnect |
 | Message routing | GameModule.js | 321-346 | handleMessage switch |
 | State updates | GameStateManager.js | 127-279 | handleGameStateUpdate |
