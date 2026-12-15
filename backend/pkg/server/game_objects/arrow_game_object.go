@@ -3,6 +3,7 @@ package game_objects
 import (
 	"log"
 	"math"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -41,7 +42,7 @@ type ArrowGameObject struct {
 	// ticks write it, and ResolveBlinks reads it after them
 	way []*geo.Line
 	// shooterDeaths is how often the player that shot the arrow had died by then, and 0 for
-	// another source. ResolveBlinks and recallingShooter read it
+	// another source. livingShooter reads it
 	shooterDeaths int64
 	// holeSince is when the arrow opened a black hole, and zero if it has not. holePulledAt is
 	// when the hole last pulled arrows. Only ResolveBlackHoles uses them
@@ -225,8 +226,8 @@ func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects []GameObj
 
 	var legs []flightLeg
 	if a.isReturning() {
-		legs = a.flyBack(now, roomObjects)
-		if now.Before(a.returnEnd) || a.backAtShooter {
+		var over bool
+		if legs, over = a.flyBack(now, roomObjects); !over {
 			a.recordMove(legs)
 			return NewGameObjectHandleEventResult(true, nil)
 		}
@@ -351,6 +352,19 @@ func (a *ArrowGameObject) sweepTo(nextX, nextY, nextDx, nextDy float64, roomObje
 		}
 	}
 	return nextX, nextY, touchesAny(a.getBoundingShapeFor(nextX, nextY, nextDx, nextDy), solids)
+}
+
+// livingShooter returns the player that shot the arrow, or nil if there is none any more: it
+// has died since it shot, also if it has respawned, or has left the room.
+func (a *ArrowGameObject) livingShooter(roomObjects []GameObject) *PlayerGameObject {
+	shooter, ok := a.SourcePlayer.(*PlayerGameObject)
+	if !ok || !slices.Contains(roomObjects, GameObject(shooter)) {
+		return nil
+	}
+	if _, _, alive := shooter.Location(); !alive || shooter.deaths.Load() != a.shooterDeaths {
+		return nil
+	}
+	return shooter
 }
 
 // position returns the arrow's stored position.

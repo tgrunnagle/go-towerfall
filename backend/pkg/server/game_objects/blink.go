@@ -37,15 +37,11 @@ func ResolveBlinks(roomID string, roomObjects []GameObject) ([]GameObject, []*Ga
 		arrow.SetState(constants.StateKind, "")
 		changed = append(changed, arrow)
 
-		shooter, ok := arrow.SourcePlayer.(*PlayerGameObject)
-		if !ok || !slices.Contains(roomObjects, GameObject(shooter)) {
-			// The shooter has left the room
+		shooter := arrow.livingShooter(roomObjects)
+		if shooter == nil {
 			continue
 		}
-		fromX, fromY, alive := shooter.Location()
-		if !alive || shooter.deaths.Load() != arrow.shooterDeaths {
-			continue
-		}
+		fromX, fromY, _ := shooter.Location()
 		if solids == nil {
 			solids = solidPolygons(roomObjects)
 		}

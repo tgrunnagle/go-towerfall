@@ -11,7 +11,7 @@ import (
 // ghostDuration is how long after the shot a ghost arrow passes through blocks.
 const ghostDuration = time.Duration(constants.GhostArrowDurationSec * float64(time.Second))
 
-// isGhost reports whether the arrow still passes through blocks.
+// isGhost reports whether the arrow is a ghost arrow that has not turned solid yet.
 func (a *ArrowGameObject) isGhost() bool {
 	kind, _ := a.GetStateValue(constants.StateKind)
 	return kind == constants.ItemKindGhost

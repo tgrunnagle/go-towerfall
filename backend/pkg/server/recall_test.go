@@ -96,6 +96,23 @@ func (r *recallRoom) killShooter(t *testing.T) {
 	assertStats(t, r.GameRoom, "killer", PlayerStats{Deaths: 1})
 }
 
+// reachShooter runs ticks until the arrow waits beside the killer to be handed back.
+func (r *recallRoom) reachShooter(t *testing.T) {
+	t.Helper()
+	for range 100 {
+		r.tick(t, testTickInterval)
+		at := arrowXY(r.arrow)
+		x, y := playerXY(t, roomPlayer(t, r.GameRoom, "killer"))
+		if math.Abs(math.Hypot(x-at[0], y-at[1])-constants.PlayerRadius-constants.ArrowLengthPx) < 1e-6 {
+			if r.used() {
+				t.Fatal("the arrow was handed back in the tick in which it got to the shooter")
+			}
+			return
+		}
+	}
+	t.Fatal("the arrow did not get to the shooter")
+}
+
 func (r *recallRoom) landed() bool {
 	return r.arrow.GetState()[constants.StateArrowGrounded].(bool)
 }
@@ -318,6 +335,44 @@ func TestRecallArrow_DeadShooter_Drops(t *testing.T) {
 	}
 }
 
+// The shooter dies while the arrow waits beside it, before the arrow's next tick.
+func TestRecallArrow_ShooterDiesBesideArrow_Drops(t *testing.T) {
+	t.Parallel()
+	r := newRecallRoom(t, 100, 700, 300, false)
+	r.takeOff(t)
+	r.reachShooter(t)
+	r.killShooter(t)
+	for elapsed := time.Duration(0); elapsed < 2*time.Second && !r.landed(); elapsed += testTickInterval {
+		r.tick(t, testTickInterval)
+	}
+	if r.used() {
+		t.Fatal("the dead shooter took the arrow back")
+	}
+	assertOrdinaryLanded(t, r.arrow.GetState())
+}
+
+// The shooter dies in the tick in which it would get the arrow back, and after the arrow has
+// handled that tick: a stomp is resolved once every object has moved.
+func TestRecallArrow_ShooterStompedInHandBackTick_KeepsNone(t *testing.T) {
+	t.Parallel()
+	r := newRecallRoom(t, 100, 700, 300, false)
+	r.takeOff(t)
+	r.at["victim"] = [2]float64{700, 300 - 41}
+	r.reachShooter(t)
+
+	for id, at := range r.at {
+		placePlayer(r.GameRoom, roomPlayer(t, r.GameRoom, id), at[0], at[1])
+	}
+	roomPlayer(t, r.GameRoom, "victim").SetState(constants.StateDy, fastestFall)
+	r.clock.Advance(testTickInterval)
+	applyEvent(r.GameRoom, roomTick(r.GameRoom))
+
+	assertStats(t, r.GameRoom, "killer", PlayerStats{Deaths: 1})
+	if r.used() {
+		t.Error("the dead shooter took the arrow back")
+	}
+}
+
 // An arrow whose shooter has died since the shot never takes off, also once the shooter lives
 // again: it is an ordinary one where it landed.
 func TestRecallArrow_ShooterDiedBeforeReturn_StaysDown(t *testing.T) {
@@ -361,8 +416,35 @@ func TestRecallArrow_ShooterDiedAndRespawned_NotCalledBack(t *testing.T) {
 // for the rest of the tick.
 func TestRecallArrow_TimeUp_WithinOneTick(t *testing.T) {
 	t.Parallel()
-	const tick, level = 400 * time.Millisecond, 300.0
-	r := newRecallRoom(t, 100, 700, level, false)
+	r := newLastReturnTickRoom(t)
+	r.tick(t, lastReturnTick)
+	want := (8*lastReturnTick - recallMaxTime).Seconds() * constants.AccelerationDueToGravityMetersPerSec2 * constants.PxPerMeter
+	if dy := r.arrow.GetState()[constants.StateDy].(float64); arrowKind(r.arrow) != "" || math.Abs(dy-want) > 1e-6 {
+		t.Errorf("kind %q and dy %v, want an ordinary arrow that falls at %v", arrowKind(r.arrow), dy, want)
+	}
+}
+
+// A player on the part of that tick's way that the arrow still flew back on is hit.
+func TestRecallArrow_TimeUp_WithinOneTick_KillsOnReturnPart(t *testing.T) {
+	t.Parallel()
+	r := newLastReturnTickRoom(t)
+	at := arrowXY(r.arrow)
+	r.at["victim"] = [2]float64{at[0] + math.Copysign(60, r.at["killer"][0]-at[0]), at[1]}
+	r.tick(t, lastReturnTick)
+	assertStats(t, r.GameRoom, "killer", PlayerStats{Kills: 1})
+	assertStats(t, r.GameRoom, "victim", PlayerStats{Deaths: 1})
+}
+
+// lastReturnTick is the tick length of newLastReturnTickRoom.
+const lastReturnTick = 400 * time.Millisecond
+
+// newLastReturnTickRoom builds a recallRoom whose arrow flies back level at the killer, and
+// whose return ends halfway through the next tick of lastReturnTick. The arrow handles ticks
+// before the victim.
+func newLastReturnTickRoom(t *testing.T) *recallRoom {
+	t.Helper()
+	const tick, level = lastReturnTick, 300.0
+	r := newRecallRoom(t, 100, 700, level, true)
 	r.takeOff(t)
 	r.arrow.SetState(constants.StateY, level)
 	for flown := tick; flown < recallMaxTime; flown += tick {
@@ -377,11 +459,7 @@ func TestRecallArrow_TimeUp_WithinOneTick(t *testing.T) {
 			r.at["killer"] = [2]float64{700, level}
 		}
 	}
-	r.tick(t, tick)
-	want := (8*tick - recallMaxTime).Seconds() * constants.AccelerationDueToGravityMetersPerSec2 * constants.PxPerMeter
-	if dy := r.arrow.GetState()[constants.StateDy].(float64); arrowKind(r.arrow) != "" || math.Abs(dy-want) > 1e-6 {
-		t.Errorf("kind %q and dy %v, want an ordinary arrow that falls at %v", arrowKind(r.arrow), dy, want)
-	}
+	return r
 }
 
 // The shooter keeps away from the arrow until its time is up.

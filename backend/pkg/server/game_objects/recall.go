@@ -2,7 +2,6 @@ package game_objects
 
 import (
 	"math"
-	"slices"
 	"time"
 
 	"go-ws-server/pkg/server/constants"
@@ -33,7 +32,7 @@ func ResolveRecalls(roomObjects []GameObject) []GameObject {
 		if destroyed, exists := arrow.GetStateValue(constants.StateDestroyed); exists && destroyed.(bool) {
 			continue
 		}
-		shooter := arrow.recallingShooter(roomObjects)
+		shooter := arrow.livingShooter(roomObjects)
 		if shooter == nil {
 			// The arrow's next tick ends its return
 			continue
@@ -56,24 +55,11 @@ func (a *ArrowGameObject) isReturning() bool {
 	return !a.returnEnd.IsZero() && a.isRecall()
 }
 
-// recallingShooter returns the player that the arrow flies back to, or nil if there is none:
-// the shooter has died since it shot, also if it has respawned, or has left the room.
-func (a *ArrowGameObject) recallingShooter(roomObjects []GameObject) *PlayerGameObject {
-	shooter, ok := a.SourcePlayer.(*PlayerGameObject)
-	if !ok || !slices.Contains(roomObjects, GameObject(shooter)) {
-		return nil
-	}
-	if _, _, alive := shooter.Location(); !alive || shooter.deaths.Load() != a.shooterDeaths {
-		return nil
-	}
-	return shooter
-}
-
 // waitToReturn handles a tick at now of a landed recall arrow. recallDelay after it landed the
 // arrow takes off: left says so, and the rest of the tick is for its flight. One that nobody
 // calls back any more is an ordinary arrow. changed says whether the arrow's state changed.
 func (a *ArrowGameObject) waitToReturn(now time.Time, roomObjects []GameObject) (left, changed bool) {
-	if a.recallingShooter(roomObjects) == nil {
+	if a.livingShooter(roomObjects) == nil {
 		a.SetState(constants.StateKind, "")
 		return false, true
 	}
@@ -90,35 +76,38 @@ func (a *ArrowGameObject) waitToReturn(now time.Time, roomObjects []GameObject) 
 }
 
 // flyBack moves a returning recall arrow straight towards its shooter, through blocks, until
-// now or the end of its return, whichever is first, and returns the way it flew, if any. It ignores the
-// room wrap: the way is never the shorter one around the edge. The return ends after
-// recallReturnTime, or as soon as there is no shooter to return to. From then on the arrow
-// flies like a ghost arrow whose time is up (see passesBlocksUntil).
-func (a *ArrowGameObject) flyBack(now time.Time, roomObjects []GameObject) []flightLeg {
+// now or the end of its return, whichever is first, and returns the way it flew, if any. It
+// ignores the room wrap: the way is never the shorter one around the edge.
+//
+// over says that the return has ended by now: after recallReturnTime, or as soon as there is no
+// shooter to return to, which moves returnEnd to that moment. From then on the arrow flies like
+// a ghost arrow whose time is up (see passesBlocksUntil). One that has reached its shooter is
+// not over.
+func (a *ArrowGameObject) flyBack(now time.Time, roomObjects []GameObject) (legs []flightLeg, over bool) {
 	stored, _ := a.GetStateValue(constants.StateLastLocUpdateTime)
 	from := stored.(time.Time)
 	start := a.position()
 
-	shooter := a.recallingShooter(roomObjects)
+	shooter := a.livingShooter(roomObjects)
 	if shooter == nil {
-		a.backAtShooter, a.handBack = false, false
 		if from.Before(a.returnEnd) {
 			a.returnEnd = from
 		}
-		return nil
+		return nil, true
 	}
 	if a.backAtShooter {
 		// It has waited for the players that it passed
 		a.handBack = true
 		a.SetState(constants.StateLastLocUpdateTime, now)
-		return nil
+		return nil, false
 	}
+	over = !now.Before(a.returnEnd)
 	until := now
-	if a.returnEnd.Before(now) {
+	if over {
 		until = a.returnEnd
 	}
 	if !from.Before(until) {
-		return nil
+		return nil, over
 	}
 
 	const speed = constants.RecallArrowSpeedMetersPerSec * constants.PxPerMeter
@@ -134,6 +123,7 @@ func (a *ArrowGameObject) flyBack(now time.Time, roomObjects []GameObject) []fli
 	if left := distance - constants.PlayerRadius - constants.ArrowLengthPx; left <= move {
 		move = math.Max(0, left)
 		a.backAtShooter = true
+		over = false
 		until = now
 	}
 	end := geo.NewPoint(start.X+move*dirX, start.Y+move*dirY)
@@ -144,7 +134,7 @@ func (a *ArrowGameObject) flyBack(now time.Time, roomObjects []GameObject) []fli
 		constants.StateDy:                speed * dirY,
 		constants.StateLastLocUpdateTime: until,
 	})
-	return []flightLeg{{line: geo.NewLine(start, end)}}
+	return []flightLeg{{line: geo.NewLine(start, end)}}, over
 }
 
 // takeBack gives the player its recall arrow back. One that has PlayerMaxArrows already gets
