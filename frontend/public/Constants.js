@@ -43,6 +43,7 @@ export class Constants {
     // Air moves (jumps and dashes) a player can make before it lands or kicks off a wall.
     // Mirrors the server's PlayerMaxJumps. One that used them all is committed: it cannot steer.
     static PLAYER_MAX_AIR_MOVES = 2;
+    static BOOTS_AIR_MOVES = 3; // with feather boots, the server's FeatherBootsAirMoves
 
     // Fading copies a dashing player leaves behind
     static DASH_TRAIL_COPIES = 3;
@@ -98,8 +99,8 @@ export class Constants {
     static CATCH_FLASH_MAX_RADIUS_PX = 32;
     static CATCH_FLASH_COLOR = '#f1c40f';
 
-    // Items, and what a bomb, a shield, a swap arrow, a mine, a blink arrow, a black hole and the
-    // low gravity do
+    // Items, and what a bomb, a shield, a swap arrow, a mine, a blink arrow, a black hole, feather
+    // boots and the low gravity do
     static ITEM_BOB_PX = 3; // up and down from its place
     static ITEM_BOB_HZ = 0.8;
     static BOMB_PLAIN_COLOR = '#2b2233';
@@ -154,6 +155,19 @@ export class Constants {
     static LOW_GRAVITY_PLAIN_COLOR = '#fff3c4'; // of the moon that is the item
     static LOW_GRAVITY_PLAIN_CRATER_COLOR = '#cdb06e';
     static LOW_GRAVITY_TINT_COLOR = 'rgba(70, 50, 140, 0.25)'; // over the backdrop and the blocks while it lasts
+    static BOOTS_TIME_SEC = 8; // the server's FeatherBootsDurationSec
+    static BOOTS_PLAIN_COLOR = '#a9682f';
+    static BOOTS_RIM_COLOR = '#2b2233';
+    static BOOTS_WING_COLOR = '#f4f1e6'; // of the item, and of those at the feet of a player
+    static BOOTS_TIME_COLOR = '#8fd0f2'; // of the bar with the time left
+
+    // Bars under the current player, one for each item with a time limit that acts on it,
+    // which shrink with the time left
+    static EFFECT_BAR_OFFSET_PX = 6; // outside the player radius
+    static EFFECT_BAR_WIDTH_PX = 40;
+    static EFFECT_BAR_HEIGHT_PX = 4;
+    static EFFECT_BAR_GAP_PX = 3; // between two
+    static EFFECT_BAR_TRACK_COLOR = 'rgba(0, 0, 0, 0.55)';
 
     // Sending the current player's aim to the server
     static AIM_SEND_INTERVAL_MS = 50; // minimum time between sends

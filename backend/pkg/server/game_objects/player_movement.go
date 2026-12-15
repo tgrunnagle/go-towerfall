@@ -51,6 +51,9 @@ type playerMotion struct {
 	// jumpCount is the air moves used, jumps and dashes. Touching ground or a stomp resets
 	// it to 0 and a wall jump sets it to 1
 	jumpCount int
+	// boots says that the player wears feather boots until bootsEnd
+	boots    bool
+	bootsEnd time.Time
 	// dashing says that the player dashes until dashEnd
 	dashing bool
 	dashEnd time.Time
@@ -196,7 +199,7 @@ func overlapsAny(x, y float64, solids []*geo.Polygon) bool {
 // committed reports whether the player has used its last air move, so that it cannot
 // steer until it lands, on the ground or on another player, or kicks off a wall.
 func (m *playerMotion) committed() bool {
-	return m.jumpCount >= constants.PlayerMaxJumps
+	return m.jumpCount >= m.airMoves()
 }
 
 // stopped reports whether the player has no velocity on either axis.
@@ -216,8 +219,9 @@ func (m *playerMotion) resting() bool {
 }
 
 // moveTo moves the player to now, stopping at the solid objects among roomObjects. A
-// dash or a wall jump's lock that ends on the way splits the move at its end time, and so
-// does a change of the room's gravity. It reads the player's state but does not change it.
+// dash, a wall jump's lock or feather boots that end on the way split the move at their end
+// time, and so does a change of the room's gravity. It reads the player's state but does not
+// change it.
 func (p *PlayerGameObject) moveTo(now time.Time, roomObjects []GameObject) *playerMotion {
 	number := func(key string) float64 {
 		value, _ := p.GetStateValue(key)
@@ -242,19 +246,38 @@ func (p *PlayerGameObject) moveTo(now time.Time, roomObjects []GameObject) *play
 	m.startX, m.startY = m.x, m.y
 
 	from := lastUpdate.(time.Time)
+	m.boots, m.bootsEnd = p.featherBoots(from)
 	if m.dashing {
 		from = m.dashTo(from, now)
 		if m.dashing || !from.Before(now) {
 			return m
 		}
 	}
-	if m.kicking && !now.Before(m.kickEnd) {
-		m.fall(from, m.kickEnd)
-		from = m.kickEnd
-		m.endKick()
+	for {
+		end, ends := m.nextEnd(now)
+		m.fall(from, end)
+		if !ends {
+			return m
+		}
+		from = end
+		m.expireBoots(end)
+		if m.kicking && !end.Before(m.kickEnd) {
+			m.endKick()
+		}
 	}
-	m.fall(from, now)
-	return m
+}
+
+// nextEnd returns when the first of a wall jump's lock and feather boots ends, if one does so
+// by now, and whether one does. Otherwise the time is now.
+func (m *playerMotion) nextEnd(now time.Time) (end time.Time, ends bool) {
+	end = now
+	if m.kicking && !end.Before(m.kickEnd) {
+		end, ends = m.kickEnd, true
+	}
+	if m.boots && !end.Before(m.bootsEnd) {
+		end, ends = m.bootsEnd, true
+	}
+	return end, ends
 }
 
 // dashTo moves a dashing player from one time towards now, until the dash ends. It
@@ -272,8 +295,10 @@ func (m *playerMotion) dashTo(from, now time.Time) time.Time {
 	}
 	if m.stopped() {
 		to = from.Add(time.Duration(used * float64(duration)))
-		m.endDash()
-	} else if !now.Before(m.dashEnd) {
+	}
+	// Before the end of the dash, which depends on the air moves the player then has
+	m.expireBoots(to)
+	if m.stopped() || !now.Before(m.dashEnd) {
 		m.endDash()
 	}
 	return to
@@ -294,7 +319,7 @@ func (m *playerMotion) fallFor(elapsedSec, ratio float64) {
 	const maxSpeed = constants.MaxVelocityMetersPerSec * constants.PxPerMeter
 	moveX, moveY := m.dx*elapsedSec, m.dy*elapsedSec
 	m.dx = capVelocity(m.dx, maxSpeed)
-	m.dy = capVelocity(m.dy+gravity*ratio*elapsedSec, maxSpeed)
+	m.dy = capVelocity(m.pulledDown(gravity*ratio*elapsedSec), maxSpeed)
 	m.travel(moveX, moveY)
 }
 
@@ -371,8 +396,9 @@ func (p *PlayerGameObject) wrap(m *playerMotion) {
 // committed player that wraps the same way as last time without landing in between has
 // crossed the whole room: a player that falls through a gap with nothing under it would
 // loop until it died, unable to steer out of the gap. So that ends the commitment as a wall
-// jump does: it leaves the player one air move, and dx follows the held keys. During a dash
-// the end rule does that instead. The first wrap of a fall, out of the room, does not.
+// jump does: it leaves the player one air move, or two with feather boots, and dx follows the
+// held keys. During a dash the end rule does that instead. The first wrap of a fall, out of
+// the room, does not.
 func (m *playerMotion) wrapVertically(down bool) {
 	way := wrapUp
 	if down {

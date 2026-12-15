@@ -249,3 +249,37 @@ func TestFlyBouncy_BounceBeforeGravityChange_KeepsRestOfPhase(t *testing.T) {
 		})
 	}
 }
+
+func TestLowGravity_WithFeatherBoots_Multiplies(t *testing.T) {
+	t.Parallel()
+	const low, slow = constants.LowGravityRatio, constants.FeatherBootsFallGravityRatio
+	const ms = time.Millisecond
+	// Each case moves the player for 30 ms from a vertical velocity of startDy
+	for _, tt := range []struct {
+		name              string
+		startDy           float64
+		lowEnds, bootsEnd time.Duration // from the start of the move
+		// wantRatio is the part of the normal gravity that acts over the whole move
+		wantRatio float64
+	}{
+		{name: "moving down", lowEnds: time.Second, bootsEnd: time.Second, wantRatio: low * slow},
+		{name: "moving up", startDy: -300, lowEnds: time.Second, bootsEnd: time.Second, wantRatio: low},
+		{name: "the boots end first", lowEnds: 20 * ms, bootsEnd: 10 * ms, wantRatio: (low*slow + low + 1) / 3},
+		{name: "the low gravity ends first", lowEnds: 10 * ms, bootsEnd: 20 * ms, wantRatio: (low*slow + slow + 1) / 3},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			clock := simclock.NewManualClock()
+			clock.Advance(time.Minute)
+			player := newTestPlayer(t, clock, 5, 100, 100)
+			player.SetState(constants.StateDy, tt.startDy)
+			start := clock.Now()
+			player.SetRoomEffects(lowFrom(start.Add(tt.lowEnds - lowGravityDuration)))
+			player.startTimedEffect(constants.ItemKindFeatherBoots, tt.bootsEnd, start)
+
+			m := player.moveTo(start.Add(30*ms), nil)
+
+			assertNear(t, "dy", m.dy, tt.startDy+playerGravityPxPerSec2*0.03*tt.wantRatio)
+		})
+	}
+}

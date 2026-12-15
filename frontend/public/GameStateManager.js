@@ -205,6 +205,8 @@ export class GameStateManager {
                 if (objectId === this.currentPlayerObjectId) {
                     this.gameObjects[objectId].setClientState(true, 'isCurrentPlayer');
                 }
+                // What the server's sim clock read when it sent this state
+                this.gameObjects[objectId].setClientState(payload.simTimeMs, 'simTimeMs');
             }, this);
         } else {
             // For full updates with no game objects, reset all objects

@@ -214,6 +214,7 @@ func (p *PlayerGameObject) pullTowards(centers []*geo.Point, solids []*geo.Polyg
 		jumpCount: jumpCount.(int), kicking: p.kicking, lastWrap: p.lastWrap, walkDx: p.walkVelocity(),
 		solids: solids,
 	}
+	m.boots, m.bootsEnd = p.featherBoots(now)
 	m.travel(p.pullDx*elapsed, p.pullDy*elapsed)
 	pullDx := m.dx
 	p.wrap(m)

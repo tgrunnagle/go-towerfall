@@ -191,6 +191,7 @@ func (p *PlayerGameObject) GetState() map[string]interface{} {
 		// until the next update, so a trace of gravity would draw it in the floor.
 		result[constants.StateDy] = 0.0
 	}
+	result[constants.StateEffects] = p.effectsAt(now)
 	return result
 }
 
@@ -553,6 +554,7 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 			}
 		case constants.ObjectTypeItem:
 			if taken := p.takeItem(event.RoomID, obj.(*ItemGameObject), now); taken != nil {
+				motion.wearBoots(p.featherBoots(now))
 				raisedEvents = append(raisedEvents, taken)
 				stateChanged = true
 			}
@@ -583,6 +585,10 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 	}
 
 	if p.breakOverchargedShot(now) {
+		stateChanged = true
+	}
+
+	if p.expireEffects(now) {
 		stateChanged = true
 	}
 
@@ -735,8 +741,8 @@ func (p *PlayerGameObject) clearMovement() {
 
 // clearEffects ends every player item that acts on the player, and the grace after a shield.
 //
-// To change the effects, always store a new map, as here. Never change the stored one: those
-// who read the state share it, so that would be a data race.
+// To change the effects, always store a new map, as here and in startEffect. Never change the
+// stored one: those who read the state share it, so that would be a data race.
 func (p *PlayerGameObject) clearEffects() {
 	p.SetState(constants.StateEffects, map[string]float64{})
 	p.shieldGraceEnd = time.Time{}
