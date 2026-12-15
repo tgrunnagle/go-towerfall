@@ -571,15 +571,14 @@ class TestRuleBasedBotDecideActions:
         bot.update_state(GameState())
         assert bot.decide(START_SEC) == []
 
-    async def test_decide_actions_uses_the_wall_clock(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        monkeypatch.setattr(
-            "bot.bots.rule_based_bot.time.time", lambda: START_SEC + 2.0
-        )
+    async def test_decide_actions_uses_the_states_sim_time(self) -> None:
         bot = RuleBasedBot("bot")
-        bot.update_state(bot_state(bot=charging()))
-        assert [e[:2] for e in await bot.decide_actions()] == [("mouse_left", False)]
+        assert await bot.decide_actions() == []
+        for held_sec, want in ((0.1, []), (2.0, [("mouse_left", False)])):
+            bot.update_state(
+                bot_state(bot=charging(), sim_time_sec=START_SEC + held_sec)
+            )
+            assert [e[:2] for e in await bot.decide_actions()] == want
 
 
 class TestRuleBasedBotConfig:
@@ -643,15 +642,8 @@ class TestRuleBasedBot:
         return [a[1] for a in actions if a[0] == "mouse_left"]
 
     @pytest.mark.parametrize("min_charge_sec", [0.25, 0.7])
-    def test_charge_duration_uses_supplied_time(
-        self, monkeypatch: pytest.MonkeyPatch, min_charge_sec: float
-    ) -> None:
-        """The shot is released after its minimum charge of supplied time.
-
-        The wall clock is frozen far away, so only the supplied (sim) time
-        can move the charge forward.
-        """
-        monkeypatch.setattr("bot.bots.rule_based_bot.time.time", lambda: 5.0e9)
+    def test_charge_duration_uses_supplied_time(self, min_charge_sec: float) -> None:
+        """The shot is released after its minimum charge of supplied time."""
         bot = RuleBasedBot("bot", RuleBasedBotConfig(min_charge_sec=min_charge_sec))
         bot.update_state(bot_state(bot=charging(), enemy={"x": 240.0}))
         # Many decisions, at whatever wall-clock speed, short of the duration.
@@ -676,66 +668,75 @@ class TestRuleBasedBot:
 class TestRuleBasedBotRunner:
     """The live runner forwards every event, at most once per server tick."""
 
-    @pytest.fixture
-    def clock(self, monkeypatch: pytest.MonkeyPatch) -> list[float]:
-        clock = [START_SEC]
-        monkeypatch.setattr("bot.bots.rule_based_bot.time.time", lambda: clock[0])
-        return clock
-
-    async def test_live_runner_passes_wall_time(self, clock: list[float]) -> None:
-        """The live runner's shots charge and release on the wall clock."""
+    async def test_live_runner_passes_sim_time(self) -> None:
+        """The live runner's shots charge and release on the server's sim time."""
         client = AsyncMock(player_id="bot")
         runner = RuleBasedBotRunner(client)
 
         def clicks() -> list[bool]:
             return [c.args[1] for c in client.send_mouse_input.await_args_list]
 
-        await runner.on_game_state(bot_state())
+        await runner.on_game_state(bot_state(sim_time_sec=START_SEC))
         assert clicks() == [True]
-        clock[0] += 0.1
-        await runner.on_game_state(bot_state(bot=charging()))
+        await runner.on_game_state(
+            bot_state(bot=charging(), sim_time_sec=START_SEC + 0.1)
+        )
         assert clicks() == [True]
-        clock[0] = START_SEC + GAME_CONSTANTS.ARROW_MAX_POWER_TIME_SEC
-        await runner.on_game_state(bot_state(bot=charging()))
+        full_charge_sec = START_SEC + GAME_CONSTANTS.ARROW_MAX_POWER_TIME_SEC
+        await runner.on_game_state(
+            bot_state(bot=charging(), sim_time_sec=full_charge_sec)
+        )
         assert clicks() == [True, False]
 
-    async def test_bot_plays_the_runners_config(self, clock: list[float]) -> None:
+    async def test_state_without_sim_time_raises(self) -> None:
+        """The bot does not fall back to a clock of its own."""
+        runner = RuleBasedBotRunner(AsyncMock(player_id="bot"))
+        with pytest.raises(ValueError, match="no sim time"):
+            await runner.on_game_state(bot_state())
+
+    async def test_bot_plays_the_runners_config(self) -> None:
         """The reference config would release at 0.3 s."""
         client = AsyncMock(player_id="bot")
         runner = RuleBasedBotRunner(client, RuleBasedBotConfig(min_charge_sec=0.6))
-        state = bot_state(bot=charging(), enemy={"x": 240.0})
-        clock[0] = START_SEC + 0.3
-        await runner.on_game_state(state)
+
+        async def on_state_at(sim_time_sec: float) -> None:
+            await runner.on_game_state(
+                bot_state(bot=charging(), enemy={"x": 240.0}, sim_time_sec=sim_time_sec)
+            )
+
+        await on_state_at(START_SEC + 0.3)
         client.send_mouse_input.assert_not_awaited()
-        clock[0] = START_SEC + 0.6
-        await runner.on_game_state(state)
+        await on_state_at(START_SEC + 0.6)
         client.send_mouse_input.assert_awaited_once()
 
-    async def test_forwards_repeated_keys(self, clock: list[float]) -> None:
+    async def test_forwards_repeated_keys(self) -> None:
         """No change filter: a key pressed again at a wall is sent again."""
         client = AsyncMock(player_id="bot")
         runner = RuleBasedBotRunner(client)
-        for _ in range(3):
+        for i in range(3):
             await runner.on_game_state(
-                bot_state(bot={"x": 100.0, "dy": -100.0}, enemy={"x": 500.0})
+                bot_state(
+                    bot={"x": 100.0, "dy": -100.0},
+                    enemy={"x": 500.0},
+                    sim_time_sec=START_SEC + 0.04 * i,
+                )
             )
-            clock[0] += 0.04
         assert [c.args for c in client.send_keyboard_input.await_args_list] == [
             ("d", True)
         ] * 3
 
-    async def test_skips_states_within_one_tick(self, clock: list[float]) -> None:
+    async def test_skips_states_within_one_tick(self) -> None:
+        """Also one that was overtaken by the state decided on."""
         client = AsyncMock(player_id="bot")
         runner = RuleBasedBotRunner(client)
-        for advance, sends in ((0.0, 1), (0.01, 1), (0.015, 2), (-60.0, 3)):
-            clock[0] += advance
-            await runner.on_game_state(bot_state())
+        for at_sec, sends in ((0.0, 1), (0.019, 1), (0.02, 2), (0.01, 2), (0.04, 3)):
+            await runner.on_game_state(bot_state(sim_time_sec=START_SEC + at_sec))
             assert client.send_mouse_input.await_count == sends
 
-    async def test_reset_decides_at_once(self, clock: list[float]) -> None:
+    async def test_reset_decides_at_once(self) -> None:
         client = AsyncMock(player_id="bot")
         runner = RuleBasedBotRunner(client)
-        await runner.on_game_state(bot_state())
+        await runner.on_game_state(bot_state(sim_time_sec=START_SEC))
         runner.reset()
-        await runner.on_game_state(bot_state())
+        await runner.on_game_state(bot_state(sim_time_sec=START_SEC))
         assert client.send_mouse_input.await_count == 2

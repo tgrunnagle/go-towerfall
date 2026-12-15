@@ -35,6 +35,9 @@ const (
 	ItemKindShield = "shield" // saves its holder from one death
 	ItemKindSwap   = "swap"   // turns the next arrow its holder fires into a swap arrow
 	ItemKindBouncy = "bouncy" // turns the next arrow its holder fires into a bouncy arrow
+	ItemKindMine   = "mine"   // turns the next arrow its holder fires into a mine where it lands
+	ItemKindSplit  = "split"  // makes the next shot of its holder fire three arrows
+	ItemKindGhost  = "ghost"  // turns the next arrow its holder fires into a ghost arrow
 	ItemKindBlink  = "blink"  // turns the next arrow its holder fires into a blink arrow
 )
 
@@ -72,6 +75,7 @@ const (
 	StateEffects            = "fx"   // the player items that act on the player: kind -> sim time in ms, same unit as shcd, at which it ends, or 0 without an end (map[string]float64)
 	StateKind               = "kind" // what an item is; of an arrow, the arrow item whose power it has, until that is used up, otherwise "" (string)
 	StateBounces            = "bnc"  // how often a bouncy arrow has bounced; other arrows have none (int)
+	StateArmed              = "arm"  // of an arrow, whether it is a mine that a player sets off by coming near (boolean)
 	StateShotCooldownUntil  = "shcd" // sim time in ms, same unit as shts, at which the current or last shot cooldown ends (float64)
 )
 
@@ -127,12 +131,20 @@ const (
 // Item constants
 const (
 	ItemRadius            = 12.0
-	ItemDropIntervalSec   = 10.0         // from the start of the room, or from when the last item was taken
-	BombBlastRadiusPx     = 80.0         // from the centre of a blast to the centre of a player it kills
-	BouncyArrowBounces    = 3            // contacts with a block that a bouncy arrow bounces off; the next one lands it
-	BouncyArrowSpeedRatio = 0.9          // the part of its speed that a bouncy arrow keeps at each bounce
-	BlinkArrowStepPx      = 1.0          // how far apart the places are that are tried for a blink arrow's shooter, back along its way
-	BlinkArrowMaxPushPx   = PlayerRadius // how far a blink arrow's shooter is pushed out of blocks to fit at such a place
+	ItemDropIntervalSec   = 10.0 // from the start of the room, or from when the last item was taken
+	BombBlastRadiusPx     = 80.0 // from the centre of a blast, of a bomb or a mine, to the centre of a player it kills
+	BouncyArrowBounces    = 3    // contacts with a block that a bouncy arrow bounces off; the next one lands it
+	BouncyArrowSpeedRatio = 0.9  // the part of its speed that a bouncy arrow keeps at each bounce
+	GhostArrowDurationSec = 2.0  // after the shot, a ghost arrow passes through blocks for this long
+	MineArmTimeSec        = 1.0  // from the landing, before a mine reacts to players
+	MineTriggerRadiusPx   = 50.0 // from an armed mine to the centre of a player that sets it off
+	MineLifetimeSec       = 30.0 // from the landing, until a mine that nobody set off is an ordinary arrow
+
+	BlinkArrowStepPx    = 1.0          // how far apart the places are that are tried for a blink arrow's shooter, back along its way
+	BlinkArrowMaxPushPx = PlayerRadius // how far a blink arrow's shooter is pushed out of blocks to fit at such a place
+
+	SplitArrowAngleDeg         = 12.0 // from the middle arrow of a split shot to each of the other two
+	SplitArrowExtraLifetimeSec = 10.0 // how long those two lie before they vanish
 )
 
 // Block constants

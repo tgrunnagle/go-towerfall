@@ -26,9 +26,17 @@ type ArrowGameObject struct {
 	// Player ticks write it, and they can overlap when they do not go through the room.
 	// ResolveBlasts and ResolveBlinks read it
 	hitPlayerAt atomic.Pointer[geo.Point]
+	// mineSince is when the arrow became a mine, and zero if it has not. Only ResolveBlasts
+	// uses it
+	mineSince time.Time
 	// swapTarget is the player that a swap arrow hit, and nil if it has hit none. It is
 	// written like hitPlayerAt, and ResolveSwaps reads it
 	swapTarget atomic.Pointer[PlayerGameObject]
+	// extra says that the arrow is one of the two that a split shot fires besides its
+	// middle arrow, or lies in the place of one. It is set before the arrow enters the room
+	extra bool
+	// landedAt is the sim time at which the arrow landed, if it has
+	landedAt time.Time
 	// way is the way a blink arrow has flown, one straight line for each tick. The arrow's
 	// ticks write it, and ResolveBlinks reads it after them
 	way []*geo.Line
@@ -70,9 +78,8 @@ func NewArrowGameObject(
 	base.SetState(constants.StateX, x)
 	base.SetState(constants.StateY, y)
 
-	// Clamp the power ratio to [0, 1]. The shooter measures it from wall-clock
-	// timestamps, and a clock stepped backward between press and release (e.g. a
-	// VM time sync) gives a negative ratio, below the minimum launch speed.
+	// Clamp the power ratio to [0, 1]: a negative one would launch the arrow below
+	// the minimum speed.
 	powerRatio = math.Max(0, math.Min(powerRatio, 1))
 
 	// The launch speed grows evenly with the power ratio
@@ -95,6 +102,7 @@ func NewArrowGameObject(
 	base.SetState(constants.StateLastLocUpdateTime, now)
 	base.SetState(constants.StateArrowGrounded, false)
 	base.SetState(constants.StateKind, "")
+	base.SetState(constants.StateArmed, false)
 
 	arrow := &ArrowGameObject{
 		BaseGameObject: base,
@@ -125,6 +133,7 @@ func newDroppedArrowGameObject(
 	arrow.SetState(constants.StateDx, 0.0)
 	arrow.SetState(constants.StateDy, 0.0)
 	arrow.SetState(constants.StateArrowGrounded, true)
+	arrow.landedAt = arrow.CreatedAt
 	return arrow
 }
 
@@ -162,6 +171,10 @@ func (a *ArrowGameObject) Handle(event *GameEvent, roomObjects []GameObject) *Ga
 }
 
 func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects []GameObject) *GameObjectHandleEventResult {
+	// Nobody picked it up in time
+	if a.expired() {
+		a.SetState(constants.StateDestroyed, true)
+	}
 
 	// Check if arrow is destroyed (e.g. from hitting a player)
 	if destroyed, exists := a.GetStateValue(constants.StateDestroyed); exists && destroyed.(bool) {
@@ -190,7 +203,7 @@ func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects []GameObj
 	// Check if arrow is grounded (e.g. from hitting a solid object)
 	if grounded, exists := a.GetStateValue(constants.StateArrowGrounded); exists && grounded.(bool) {
 		a.longMove.Store(nil)
-		return NewGameObjectHandleEventResult(a.endBouncy(), nil)
+		return NewGameObjectHandleEventResult(a.spendOnLanding(), nil)
 	}
 
 	// Calculate the next location
@@ -204,13 +217,18 @@ func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects []GameObj
 	var grounded bool
 	var legs []flightLeg
 	bounces := 0
+	turnedSolid := false
 	if a.isBouncy() {
 		flight := a.flyBouncy(now, roomObjects)
 		nextX, nextY, nextDx, nextDy = flight.x, flight.y, flight.dx, flight.dy
 		grounded, legs, bounces = flight.landed, flight.legs, flight.bounces
 	} else {
-		// Stop at the first solid object in the way
-		nextX, nextY, grounded = a.sweepTo(nextX, nextY, nextDx, nextDy, roomObjects)
+		if a.isGhost() {
+			nextX, nextY, turnedSolid, grounded = a.flyGhost(now, nextX, nextY, nextDx, nextDy, roomObjects)
+		} else {
+			// Stop at the first solid object in the way
+			nextX, nextY, grounded = a.sweepTo(nextX, nextY, nextDx, nextDy, roomObjects)
+		}
 		legs = []flightLeg{{line: geo.NewLine(a.position(), geo.NewPoint(nextX, nextY))}}
 	}
 
@@ -238,6 +256,7 @@ func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects []GameObj
 	}
 
 	if grounded {
+		a.landedAt = now
 		a.SetState(constants.StateArrowGrounded, true)
 		if a.isBouncy() {
 			// It may have turned since the last direction that clients got
@@ -254,15 +273,30 @@ func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects []GameObj
 	a.SetState(constants.StateX, nextX)
 	a.SetState(constants.StateY, nextY)
 	a.SetState(constants.StateLastLocUpdateTime, now)
+	if turnedSolid {
+		a.SetState(constants.StateKind, "")
+	}
 	if bounces > 0 {
 		// Last, so that no player tick sees the shooter in danger from the old location
 		a.SetState(constants.StateBounces, bounces)
 	}
 	if grounded && a.longMove.Load() == nil {
-		a.endBouncy()
+		a.spendOnLanding()
 	}
 
 	return NewGameObjectHandleEventResult(true, nil)
+}
+
+// spendOnLanding makes a bouncy or split arrow that has landed an ordinary one, and reports
+// whether it was one of those. After a long move that waits for the next tick: until then a
+// player that handles a tick before the arrow can still catch it on its way.
+func (a *ArrowGameObject) spendOnLanding() bool {
+	kind, _ := a.GetStateValue(constants.StateKind)
+	if kind != constants.ItemKindBouncy && kind != constants.ItemKindSplit {
+		return false
+	}
+	a.SetState(constants.StateKind, "")
+	return true
 }
 
 // sweepTo returns the position the arrow reaches on a straight line to

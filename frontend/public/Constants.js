@@ -98,13 +98,17 @@ export class Constants {
     static CATCH_FLASH_MAX_RADIUS_PX = 32;
     static CATCH_FLASH_COLOR = '#f1c40f';
 
-    // Items, and what a bomb, a shield, a swap arrow and a blink arrow do
+    // Items, and what a bomb, a shield, a swap arrow, a mine and a blink arrow do
     static ITEM_BOB_PX = 3; // up and down from its place
     static ITEM_BOB_HZ = 0.8;
     static BOMB_PLAIN_COLOR = '#2b2233';
     static BOMB_PLAIN_FUSE_COLOR = '#d64545';
     static BOUNCY_PLAIN_COLOR = '#2fae66'; // of the item and of an arrow with its power
     static BOUNCY_PLAIN_BAND_COLOR = '#f4f1e6';
+    static SPLIT_PLAIN_COLOR = '#f08c2e'; // of the item and of an arrow with its power
+    static GHOST_PLAIN_COLOR = '#b9c4ee'; // of the item and of an arrow with its power
+    static GHOST_PLAIN_RIM_COLOR = '#2b2233';
+    static GHOST_ARROW_ALPHA = 0.5;
     static UNKNOWN_ITEM_COLOR = '#f5f0e1'; // of a kind this client does not know
     static UNKNOWN_ITEM_RIM_COLOR = '#2b2233';
     static SPECIAL_ARROW_PLAIN_COLOR = '#ffd23e';
@@ -117,6 +121,13 @@ export class Constants {
     static SHIELD_POP_TIME_SEC = 0.3;
     static SHIELD_POP_MIN_RADIUS_PX = 34; // the bubble around a player
     static SHIELD_POP_MAX_RADIUS_PX = 60;
+    static MINE_PLAIN_COLOR = '#4a5264';
+    static MINE_PLAIN_STRIPE_COLOR = '#ffd23e';
+    static MINE_LIGHT_RADIUS_PX = 4;
+    static MINE_LIGHT_COLOR = '#ff2d2d';
+    static MINE_LIGHT_OFF_COLOR = '#5c1f2a';
+    static MINE_LIGHT_RIM_COLOR = '#2b2233';
+    static MINE_BLINK_MS = 250; // time an armed mine's light stays on, and then off
     static EXPLOSION_TIME_SEC = 0.3;
     static EXPLOSION_GROW_SEC = 0.12; // time until the ring has its full size
     static EXPLOSION_LINE_WIDTH = 5;
@@ -136,6 +147,20 @@ export class Constants {
     // Sending the current player's aim to the server
     static AIM_SEND_INTERVAL_MS = 50; // minimum time between sends
     static AIM_SEND_TOLERANCE_RAD = 0.01; // difference from the server's aim that is not sent
+
+    // Reading a controller (see Gamepad.js). A control counts as pressed from its PRESS
+    // level, and as released below its RELEASE level, both of at most 1.
+    static PAD_WALK_PRESS = 0.35; // left stick, to the side
+    static PAD_WALK_RELEASE = 0.25;
+    static PAD_VERTICAL_PRESS = 0.6; // left stick, up to jump and down to fall fast
+    static PAD_VERTICAL_RELEASE = 0.45;
+    static PAD_TRIGGER_PRESS = 0.35;
+    static PAD_TRIGGER_RELEASE = 0.2;
+    static PAD_AIM_PRESS = 0.3; // right stick, the length of both axes; released below the same
+    static PAD_RETICLE_DISTANCE_PX = 120; // from the player, while a controller aims
+    // From the player to the point a controller shoots at. Far, because the server shoots from
+    // its own position of the player, which can be across the room just after a wrap.
+    static PAD_SHOT_DISTANCE_PX = 100000;
 
     static SPECTATOR_TEXT_FONT = '24px VT323, Arial';
     static SPECTATOR_TEXT_COLOR = '#000000';

@@ -42,17 +42,6 @@ func (a *ArrowGameObject) isBouncy() bool {
 	return kind == constants.ItemKindBouncy
 }
 
-// endBouncy makes a bouncy arrow that has landed an ordinary one, and reports whether it
-// was bouncy. After a long move that waits for the next tick: until then a player that
-// handles a tick before the arrow can still catch it on its way.
-func (a *ArrowGameObject) endBouncy() bool {
-	if !a.isBouncy() {
-		return false
-	}
-	a.SetState(constants.StateKind, "")
-	return true
-}
-
 // bounces returns how often the arrow has bounced.
 func (a *ArrowGameObject) bounces() int {
 	bounces, exists := a.GetStateValue(constants.StateBounces)

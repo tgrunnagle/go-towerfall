@@ -9,7 +9,7 @@ import { arrowState, FakeCanvas, fakeClock, installFakeBrowser, playerState, sta
 installFakeBrowser();
 
 const item = { id: 'item', objectType: 'item', x: 300, y: 200, rad: 12, kind: 'blink' };
-const loaded = { items: { width: 64, height: 64 }, player: { width: 100, height: 40 } };
+const loaded = { items: { width: 64, height: 80 }, player: { width: 100, height: 40 } };
 
 let manager, canvas, clock, error;
 

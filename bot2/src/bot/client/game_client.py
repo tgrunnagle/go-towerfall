@@ -492,6 +492,7 @@ class GameClient:
             game_update = GameUpdate.model_validate(
                 {
                     "fullUpdate": True,
+                    "simTimeMs": response.sim_time_ms,
                     "objectStates": response.object_states,
                     "events": [],
                     "trainingComplete": response.training_complete,
@@ -546,6 +547,7 @@ class GameClient:
                     game_update = GameUpdate.model_validate(
                         {
                             "fullUpdate": True,
+                            "simTimeMs": response.sim_time_ms,
                             "objectStates": response.object_states,
                             "events": [],
                             "trainingComplete": response.training_complete,

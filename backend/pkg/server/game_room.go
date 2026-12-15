@@ -376,7 +376,7 @@ func (r *GameRoom) AddPlayer(playerID string, player *ConnectedPlayer) bool {
 		// Use room's configured respawn time (which may be 0 for training mode instant respawn)
 		respawnTime := r.GetRespawnTimeSec()
 		getRespawnLocation := func() (float64, float64) {
-			return r.spawnLocation(r.livingPlayerPositions(player.ID))
+			return r.spawnLocation(append(r.livingPlayerPositions(player.ID), r.minePositions()...))
 		}
 		gameObject := game_objects.NewPlayerGameObjectWithRespawnTime(player.ID, player.Name, player.Token, getRespawnLocation, r.Map.WrapPosition, respawnTime, r.clock)
 		if r.match != nil {
@@ -431,6 +431,15 @@ func (r *GameRoom) GetAllGameObjectStates() map[string]map[string]interface{} {
 	return r.ObjectManager.GetAllStates()
 }
 
+// getTimedObjectStates is GetAllGameObjectStates with the sim time, in milliseconds, at
+// which the states were read.
+func (r *GameRoom) getTimedObjectStates() (map[string]map[string]interface{}, int64) {
+	r.simLock.Lock()
+	defer r.simLock.Unlock()
+
+	return r.ObjectManager.GetAllStates(), r.SimTimeMs()
+}
+
 // IsPlayerTokenValid checks if the given token belongs to a player in this room (thread-safe)
 func (r *GameRoom) IsPlayerTokenValid(token string) bool {
 	r.LockObject.Lock()
@@ -460,9 +469,9 @@ func (r *GameRoom) Handle(events []*game_objects.GameEvent) *HandleEventResult {
 	// Add raised events
 	result.Events = append(result.Events, handleResults.Events...)
 
-	// Once every object has moved, check the players against each other, set off bombs and
-	// apply swaps and blinks. Those move players and come last, so that nobody is moved who
-	// died in this tick
+	// Once every object has moved, check the players against each other, resolve bombs and
+	// mines, and apply swaps and blinks. Those move players and come last, so that nobody is
+	// moved who died in this tick
 	if slices.ContainsFunc(events, func(e *game_objects.GameEvent) bool { return e.EventType == game_objects.EventGameTick }) {
 		players, stompEvents := game_objects.ResolveStomps(r.ID, roomObjects)
 		for _, player := range players {
@@ -993,6 +1002,22 @@ func (r *GameRoom) livingPlayerPositions(exceptID string) []game_maps.Coords {
 			continue
 		}
 		if x, y, alive := player.Location(); alive {
+			positions = append(positions, game_maps.Coords{X: x, Y: y})
+		}
+	}
+	return positions
+}
+
+// minePositions returns where the landed mines lie. A respawn calls it like
+// livingPlayerPositions, so the same limits on locks apply.
+func (r *GameRoom) minePositions() []game_maps.Coords {
+	var positions []game_maps.Coords
+	for _, obj := range r.ObjectManager.GetAllObjects() {
+		arrow, ok := obj.(*game_objects.ArrowGameObject)
+		if !ok {
+			continue
+		}
+		if x, y, landed := arrow.LandedMine(); landed {
 			positions = append(positions, game_maps.Coords{X: x, Y: y})
 		}
 	}

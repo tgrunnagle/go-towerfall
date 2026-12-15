@@ -157,13 +157,13 @@ class ModelRegistry:
     - Persistent storage of trained models with versioning
     - Metadata tracking for performance comparison
     - Generation numbers, assigned in order of registration
-    - Thread-safe operations with file locking
+    - Operations safe between threads and processes, with file locking
 
     Example usage:
         registry = ModelRegistry("/path/to/registry")
 
         # Register and retrieve a Stable-Baselines3 PPO model
-        model_id = registry.register_sb3_model(model=ppo, generation=0, ...)
+        model_id = registry.register_sb3_model(model=ppo, ...)
         ppo, metadata = registry.get_sb3_model(model_id, env=vec_env)
 
         # Get the best model's metadata for comparison
@@ -174,6 +174,8 @@ class ModelRegistry:
     """
 
     MODEL_ID_FORMAT = "ppo_gen_{generation:03d}"
+    """A model's ID, which names its directory; `StorageBackend.MODEL_DIR_PATTERN`
+    parses it back, so change them together."""
 
     def __init__(self, registry_path: str | Path):
         """Initialize the model registry.
@@ -214,7 +216,8 @@ class ModelRegistry:
     def register_sb3_model(
         self,
         model: "PPO",
-        generation: int,
+        generation: int | None = None,
+        *,
         opponent_model_id: str | None,
         training_metrics: TrainingMetrics,
         hyperparameters: dict,
@@ -229,9 +232,14 @@ class ModelRegistry:
         model's spaces, and the checkout's git commit. Generation numbering,
         model IDs and the already-exists error are shared with native models.
 
+        The registry's file lock is held from choosing the generation until the
+        entry is in the index, so registrations on one registry, from any
+        number of processes, get different generations.
+
         Args:
             model: Trained SB3 PPO model to register
-            generation: Generation number (0 for first model)
+            generation: Generation number; None for the next one, above every
+                model the registry holds
             opponent_model_id: ID of the model trained against, if any
             training_metrics: Performance metrics from training
             hyperparameters: Hyperparameters used during training
@@ -243,54 +251,59 @@ class ModelRegistry:
             The assigned model_id
 
         Raises:
-            ModelAlreadyExistsError: If model for this generation already exists
+            ModelAlreadyExistsError: If `generation` is given and a model for it
+                already exists
             ValueError: If the model's action space is not MultiDiscrete or
                 Discrete, or its observation space is not a Box
         """
-        model_id = self._generate_model_id(generation)
-
-        if self._backend.model_exists(model_id):
-            raise ModelAlreadyExistsError(
-                f"Model with ID '{model_id}' already exists in registry"
-            )
-
         action_dims = _sb3_action_dims(model.action_space)
         architecture = NetworkArchitecture(
             observation_size=_sb3_observation_size(model.observation_space),
             action_size=sum(action_dims),
             action_dims=action_dims,
         )
+        git_commit = checkout_commit()
 
-        metadata = ModelMetadata(
-            model_id=model_id,
-            generation=generation,
-            created_at=datetime.now(timezone.utc),
-            training_duration_seconds=training_duration_seconds,
-            opponent_model_id=opponent_model_id,
-            training_metrics=training_metrics,
-            hyperparameters=hyperparameters,
-            architecture=architecture,
-            checkpoint_path=(
-                f"{StorageBackend.MODELS_DIR}/{model_id}/"
-                f"{StorageBackend.SB3_MODEL_FILENAME}"
-            ),
-            notes=notes,
-            format=ModelFormat.SB3,
-            evaluations=evaluations or [],
-            git_commit=checkout_commit(),
-        )
+        with self._backend.lock:
+            if generation is None:
+                generation = self._backend.get_next_generation()
+            model_id = self._generate_model_id(generation)
 
-        # Metadata is validated above, before anything is written. If writing
-        # the archive or the metadata fails, remove the model directory so a
-        # half-written entry does not hold the generation's ID.
-        checkpoint_path = self._backend.get_sb3_checkpoint_path(model_id)
-        checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            model.save(checkpoint_path)
-            self._backend.save_metadata(metadata)
-        except BaseException:
-            self._backend.delete_model(model_id)
-            raise
+            if self._backend.model_exists(model_id):
+                raise ModelAlreadyExistsError(
+                    f"Model with ID '{model_id}' already exists in registry"
+                )
+
+            metadata = ModelMetadata(
+                model_id=model_id,
+                generation=generation,
+                created_at=datetime.now(timezone.utc),
+                training_duration_seconds=training_duration_seconds,
+                opponent_model_id=opponent_model_id,
+                training_metrics=training_metrics,
+                hyperparameters=hyperparameters,
+                architecture=architecture,
+                checkpoint_path=(
+                    f"{StorageBackend.MODELS_DIR}/{model_id}/"
+                    f"{StorageBackend.SB3_MODEL_FILENAME}"
+                ),
+                notes=notes,
+                format=ModelFormat.SB3,
+                evaluations=evaluations or [],
+                git_commit=git_commit,
+            )
+
+            # Metadata is validated above, before anything is written. If
+            # writing the archive or the metadata fails, remove the model
+            # directory so a half-written entry does not hold the generation.
+            checkpoint_path = self._backend.get_sb3_checkpoint_path(model_id)
+            checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                model.save(checkpoint_path)
+                self._backend.save_metadata(metadata)
+            except BaseException:
+                self._backend.delete_model(model_id)
+                raise
 
         return model_id
 
@@ -454,7 +467,8 @@ class ModelRegistry:
         Generations are numbered in order of registration.
 
         Returns:
-            Next generation number (0 if registry is empty)
+            Next generation number (0 only if no model is indexed and no model
+            directory exists)
         """
         return self._backend.get_next_generation()
 

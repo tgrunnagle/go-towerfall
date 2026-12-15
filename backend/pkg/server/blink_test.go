@@ -25,13 +25,6 @@ func placeBlinkArrow(t *testing.T, room *GameRoom, id, shooter string, x, y, dx,
 	return arrow
 }
 
-// addBlock adds a solid block with the corners (left, top) and (right, bottom) to the room.
-func addBlock(room *GameRoom, id string, left, top, right, bottom float64) {
-	room.addObject(game_objects.NewBlockGameObject(id, []*geo.Point{
-		geo.NewPoint(left, top), geo.NewPoint(right, top), geo.NewPoint(right, bottom), geo.NewPoint(left, bottom),
-	}))
-}
-
 // blinksIn returns the data of the blink events of an update.
 func blinksIn(update *types.GameUpdate) []map[string]interface{} {
 	var blinks []map[string]interface{}

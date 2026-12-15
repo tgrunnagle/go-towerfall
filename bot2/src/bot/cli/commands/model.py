@@ -309,7 +309,7 @@ def evaluate_model(
         uv run python -m bot.cli model evaluate ppo_gen_003 --episodes 100
         uv run python -m bot.cli model evaluate ppo_gen_003 --opponent rule_based
         uv run python -m bot.cli model evaluate ppo_gen_003 --opponent ppo_gen_000
-        uv run python -m bot.cli model evaluate checkpoints/checkpoint_2000000.zip
+        uv run python -m bot.cli model evaluate .training_runs/abc123/checkpoints/checkpoint_2000000.zip
     """
     opponent_player = _evaluation_opponent(opponent, registry_path, seed)
 

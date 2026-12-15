@@ -168,7 +168,7 @@ class TestSelfPlayTrainer:
         ]
         assert last == models[-1]
         # The steps after the last snapshot are in the final checkpoint.
-        assert (Path(config.checkpoint_dir) / "checkpoint_3600.zip").exists()
+        assert (config.resolved_checkpoint_dir / "checkpoint_3600.zip").exists()
 
     async def test_snapshot_due_at_the_last_step(self, tmp_path: Path) -> None:
         config = make_config(tmp_path, total_timesteps=2000)
@@ -187,7 +187,7 @@ class TestSelfPlayTrainer:
         config = make_config(tmp_path, total_timesteps=400)
         assert await run(config) is None
         assert ModelRegistry(config.registry_path).list_models() == []
-        assert (Path(config.checkpoint_dir) / "checkpoint_400.zip").exists()
+        assert (config.resolved_checkpoint_dir / "checkpoint_400.zip").exists()
 
     async def test_opponents_come_from_the_growing_pool(self, tmp_path: Path) -> None:
         config = make_config(tmp_path)
@@ -306,7 +306,7 @@ class TestSelfPlayTrainer:
             await first.train()
             stopped_at = first.total_timesteps
         assert 3200 <= stopped_at < 3600
-        checkpoint = Path(config.checkpoint_dir) / f"checkpoint_{stopped_at}.zip"
+        checkpoint = config.resolved_checkpoint_dir / f"checkpoint_{stopped_at}.zip"
         registry = ModelRegistry(config.registry_path)
         snapshots = [m.model_id for m in registry.list_models()]
         assert len(snapshots) == 3
