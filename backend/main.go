@@ -7,11 +7,14 @@ import (
 	"time"
 
 	"go-ws-server/pkg/server"
+	"go-ws-server/pkg/siemexport"
 )
 
 func main() {
 	trainingStepAPIEnabled := os.Getenv(server.TrainingStepAPIEnvVar) == "true"
-	srv := server.NewServer(server.WithTrainingStepAPI(trainingStepAPIEnabled))
+	options := append([]server.ServerOption{server.WithTrainingStepAPI(trainingStepAPIEnabled)},
+		siemexport.ServerOptions(os.Getenv(siemexport.EndpointEnvVar))...)
+	srv := server.NewServer(options...)
 	if trainingStepAPIEnabled {
 		log.Printf("Training step API enabled (%s=true): stepped rooms and POST /api/training/step are available", server.TrainingStepAPIEnvVar)
 	}
