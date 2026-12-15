@@ -128,7 +128,7 @@ class TrainingConfig(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     device: Literal["cpu", "cuda", "auto"] = Field(
-        "auto",
+        "cpu",
         description="Device for computation (auto selects cuda if available)",
     )
     normalize_advantage: bool = Field(

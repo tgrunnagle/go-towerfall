@@ -8,12 +8,15 @@ import signal
 import subprocess
 import sys
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Any
 
+import torch
 import typer
 from rich.table import Table
+from stable_baselines3.common.utils import get_device
 
 from bot.cli.run_tracker import RunTracker, TrainingRun
 from bot.cli.utils.output import (
@@ -38,10 +41,14 @@ from bot.training.self_play import SelfPlayTrainer
 
 app = typer.Typer(no_args_is_help=True)
 
-# Default paths
 DEFAULT_RUNS_DIR = "./.training_runs"
-DEFAULT_CHECKPOINT_DIR = "./checkpoints"
-DEFAULT_REGISTRY_PATH = "./model_registry"
+
+# PyTorch threads of a training process whose model is on the CPU. The default
+# network is too small to gain from more: one 8,192-step iteration on a 24-thread
+# machine took 9.8 s with 1 thread and 13.8 s with PyTorch's 24, and three runs at
+# once took 9.7 s and 17.0 s each (issue #307). Revisit if the network grows: at
+# 256x256, four threads were about 8% faster than one.
+CPU_TRAINING_THREADS = 1
 
 
 def get_tracker() -> RunTracker:
@@ -138,13 +145,21 @@ def start(
         ),
     ] = None,
     checkpoint_dir: Annotated[
-        str,
-        typer.Option("--checkpoint-dir", help="Directory for checkpoints"),
-    ] = DEFAULT_CHECKPOINT_DIR,
+        str | None,
+        typer.Option(
+            "--checkpoint-dir",
+            help="Directory for checkpoints (default: the config's "
+            "checkpoint_dir, else the run directory's checkpoints)",
+        ),
+    ] = None,
     registry_path: Annotated[
-        str,
-        typer.Option("--registry", help="Path to model registry"),
-    ] = DEFAULT_REGISTRY_PATH,
+        str | None,
+        typer.Option(
+            "--registry",
+            help="Path to model registry (default: the config's registry_path, "
+            "else ./model_registry)",
+        ),
+    ] = None,
     seed: Annotated[
         int | None,
         typer.Option("--seed", help="Random seed for reproducibility"),
@@ -158,6 +173,9 @@ def start(
 
     Load configuration from a YAML file and/or override with command-line options.
     CLI options take precedence over config file values.
+
+    The run keeps its record, and by default its checkpoints and metrics, in
+    .training_runs/<run-id>/.
 
     Examples:
         uv run python -m bot.cli train start --config config/training.yaml
@@ -185,9 +203,10 @@ def start(
     if seed is not None:
         config_dict["seed"] = seed
 
-    # Update paths
-    config_dict["checkpoint_dir"] = checkpoint_dir
-    config_dict["registry_path"] = registry_path
+    if checkpoint_dir is not None:
+        config_dict["checkpoint_dir"] = checkpoint_dir
+    if registry_path is not None:
+        config_dict["registry_path"] = registry_path
 
     try:
         orch_config = OrchestratorConfig.from_dict(config_dict)
@@ -197,13 +216,7 @@ def start(
 
     # Create run tracking
     tracker = get_tracker()
-    run = tracker.create_run(
-        config_path=str(config) if config else None,
-        config_snapshot=orch_config.to_dict(),
-        checkpoint_dir=checkpoint_dir,
-        registry_path=registry_path,
-        total_timesteps=orch_config.total_timesteps,
-    )
+    orch_config, run = _create_run(tracker, orch_config, config)
 
     console.print(f"\n[bold]Training Run:[/bold] {run.run_id}")
     console.print(f"[bold]Timesteps:[/bold] {orch_config.total_timesteps:,}")
@@ -270,11 +283,10 @@ def _progress_callback(
 ) -> Callable[[dict[str, Any]], None]:
     """The callback that records training events on the run and shows them.
 
-    A background run has no display. The progress events name the generation
-    the next model gets. A self-play run registers several, so its record takes
-    the generation from each snapshot instead.
+    A background run has no display. A self-play run's record takes its
+    generation from each snapshot; any other run's gets it from the model
+    registered at the end (`_finish_run`).
     """
-    self_play = run.config_snapshot.get("opponent") == SELF_PLAY
 
     def on_event(event: dict[str, Any]) -> None:
         event_type = event.get("type")
@@ -284,10 +296,7 @@ def _progress_callback(
             timesteps = metrics.get("timesteps", 0)
             if display is not None:
                 display.update_progress(timesteps, metrics)
-            run.update_progress(
-                timesteps=timesteps,
-                generation=None if self_play else metrics.get("generation"),
-            )
+            run.update_progress(timesteps=timesteps)
             tracker.save_run(run)
 
         elif event_type == "snapshot":
@@ -309,7 +318,13 @@ def _progress_callback(
 
 
 def _make_orchestrator(config: OrchestratorConfig) -> TrainingOrchestrator:
-    """The orchestrator a configuration calls for."""
+    """The orchestrator a configuration calls for.
+
+    Every CLI training run is made here, so this also limits PyTorch's threads
+    when the run's model will be on the CPU.
+    """
+    if get_device(config.ppo_config.training.device).type == "cpu":
+        torch.set_num_threads(CPU_TRAINING_THREADS)
     if config.opponent == SELF_PLAY:
         return SelfPlayTrainer(config)
     return TrainingOrchestrator(config)
@@ -321,14 +336,19 @@ def _generation_text(run: TrainingRun) -> str:
 
 
 def _finish_run(
-    run: TrainingRun, tracker: RunTracker, orchestrator: TrainingOrchestrator
+    run: TrainingRun,
+    tracker: RunTracker,
+    orchestrator: TrainingOrchestrator,
+    metadata: ModelMetadata | None,
 ) -> None:
-    """Record how a run ended.
+    """Record how a run ended, and the generation of the last model it registered.
 
     A self-play run stopped with steps or a snapshot left leaves a checkpoint
     rather than a final model, so it is recorded as stopped, which `train
     resume --run-id` accepts.
     """
+    if metadata is not None:
+        run.generation = metadata.generation
     if orchestrator.finished:
         run.complete()
     else:
@@ -406,7 +426,7 @@ async def _run_training(
             with display:
                 metadata = await orchestrator.train()
 
-        _finish_run(run, tracker, orchestrator)
+        _finish_run(run, tracker, orchestrator, metadata)
 
         _print_completion(metadata, run)
 
@@ -458,6 +478,25 @@ def _with_overrides(
     if checkpoint_dir is not None:
         config_dict["checkpoint_dir"] = checkpoint_dir
     return OrchestratorConfig.from_dict(config_dict)
+
+
+def _create_run(
+    tracker: RunTracker, config: OrchestratorConfig, config_file: Path | None
+) -> tuple[OrchestratorConfig, TrainingRun]:
+    """Record a new run of a configuration.
+
+    Returns:
+        The configuration the run trains with, which names the run directory's
+        checkpoints if it set no `checkpoint_dir`, and the run's record
+    """
+    run = tracker.create_run(
+        config_path=str(config_file) if config_file else None,
+        config_snapshot=config.to_dict(),
+        checkpoint_dir=config.checkpoint_dir,
+        registry_path=config.registry_path,
+        total_timesteps=config.total_timesteps,
+    )
+    return replace(config, checkpoint_dir=run.checkpoint_dir), run
 
 
 def _refuse_nothing_to_train(checkpoint: Path, config: OrchestratorConfig) -> None:
@@ -546,7 +585,8 @@ def resume(
         typer.Option(
             "--registry",
             help="Path to model registry, with --checkpoint (default: the "
-            "config's registry_path); --run-id keeps the run's own",
+            "config's registry_path, else ./model_registry); --run-id keeps the "
+            "run's own",
         ),
     ] = None,
     checkpoint_dir: Annotated[
@@ -554,7 +594,8 @@ def resume(
         typer.Option(
             "--checkpoint-dir",
             help="Directory for new checkpoints, with --checkpoint (default: the "
-            "config's checkpoint_dir); --run-id keeps the run's own",
+            "config's checkpoint_dir, else the new run directory's checkpoints); "
+            "--run-id keeps the run's own",
         ),
     ] = None,
 ) -> None:
@@ -572,7 +613,8 @@ def resume(
 
     Examples:
         uv run python -m bot.cli train resume --run-id abc123
-        uv run python -m bot.cli train resume --checkpoint checkpoints/checkpoint_50000.zip
+        uv run python -m bot.cli train resume \\
+            --checkpoint .training_runs/abc123/checkpoints/checkpoint_50000.zip
         uv run python -m bot.cli train resume --checkpoint model.zip \\
             --config config/training.yaml --opponent rule_based --timesteps 12000000
         uv run python -m bot.cli train resume --checkpoint model.zip \\
@@ -654,13 +696,7 @@ def resume(
             print_error(f"Invalid configuration: {e}")
             raise typer.Exit(1)
         _refuse_nothing_to_train(checkpoint_path, config)
-        run = tracker.create_run(
-            config_path=str(config_file) if config_file else None,
-            config_snapshot=config.to_dict(),
-            checkpoint_dir=config.checkpoint_dir,
-            registry_path=config.registry_path,
-            total_timesteps=config.total_timesteps,
-        )
+        config, run = _create_run(tracker, config, config_file)
         # Until it writes a checkpoint of its own, the run resumes from this one.
         run.last_checkpoint = str(checkpoint_path)
 
@@ -715,7 +751,7 @@ async def _resume_training(
                 display.update_progress(orchestrator.total_timesteps)
                 metadata = await orchestrator.train()
 
-        _finish_run(run, tracker, orchestrator)
+        _finish_run(run, tracker, orchestrator, metadata)
 
         _print_completion(metadata, run)
 
@@ -1064,9 +1100,9 @@ async def _run_training_background(
     try:
         async with orchestrator:
             orchestrator.register_callback(_progress_callback(None, run, tracker))
-            await orchestrator.train()
+            metadata = await orchestrator.train()
 
-        _finish_run(run, tracker, orchestrator)
+        _finish_run(run, tracker, orchestrator, metadata)
 
     except Exception as e:
         run.fail(str(e))

@@ -2,10 +2,15 @@
 
 This module provides persistent tracking of training runs, enabling
 status queries, pause/resume, and run history.
+
+Each run has a directory of its own, `<runs directory>/<run-id>/`, holding its
+record (`run.json`) and, by default, its checkpoints and metrics, so that runs
+going on side by side share no file.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import uuid
@@ -13,6 +18,14 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+from bot.atomic_file import read_text, replace_text
+
+RUN_FILENAME = "run.json"
+"""A run's record, in its run directory."""
+
+CHECKPOINTS_DIRNAME = "checkpoints"
+"""Where a run directory keeps checkpoints when no other directory is set."""
 
 
 @dataclass
@@ -147,8 +160,9 @@ class TrainingRun:
 class RunTracker:
     """Manages persistent storage and retrieval of training runs.
 
-    Stores run information in a JSON file for persistence across
-    CLI invocations.
+    Each run's record is its own file, replaced whole on every save, so
+    processes saving different runs never touch each other's and a reader
+    never sees half a record.
 
     Example:
         tracker = RunTracker("./runs")
@@ -165,35 +179,31 @@ class RunTracker:
         """Initialize the run tracker.
 
         Args:
-            runs_dir: Directory to store run data
+            runs_dir: Directory holding the run directories
         """
         self.runs_dir = Path(runs_dir)
-        self.runs_file = self.runs_dir / "runs.json"
-        self._ensure_dir()
-
-    def _ensure_dir(self) -> None:
-        """Ensure the runs directory exists."""
         self.runs_dir.mkdir(parents=True, exist_ok=True)
-        if not self.runs_file.exists():
-            self._save_all({})
 
-    def _load_all(self) -> dict[str, dict[str, Any]]:
-        """Load all runs from file."""
-        if not self.runs_file.exists():
-            return {}
-        with open(self.runs_file) as f:
-            return json.load(f)
+    def run_dir(self, run_id: str) -> Path:
+        """The directory of one run."""
+        return self.runs_dir / run_id
 
-    def _save_all(self, runs: dict[str, dict[str, Any]]) -> None:
-        """Save all runs to file."""
-        with open(self.runs_file, "w") as f:
-            json.dump(runs, f, indent=2)
+    def _record_path(self, run_id: str) -> Path:
+        return self.run_dir(run_id) / RUN_FILENAME
+
+    def _read(self, path: Path) -> TrainingRun | None:
+        """The run recorded in a file, or None if there is no such file."""
+        try:
+            text = read_text(path)
+        except FileNotFoundError:
+            return None
+        return TrainingRun.from_dict(json.loads(text))
 
     def create_run(
         self,
         config_path: str | None = None,
         config_snapshot: dict[str, Any] | None = None,
-        checkpoint_dir: str = "./checkpoints",
+        checkpoint_dir: str | None = None,
         registry_path: str = "./model_registry",
         total_timesteps: int = 0,
     ) -> TrainingRun:
@@ -202,7 +212,8 @@ class RunTracker:
         Args:
             config_path: Path to configuration file
             config_snapshot: Configuration snapshot
-            checkpoint_dir: Checkpoint directory
+            checkpoint_dir: Checkpoint directory; None for the run directory's
+                `checkpoints`, which the snapshot then names too
             registry_path: Model registry path
             total_timesteps: Total timesteps to train
 
@@ -211,11 +222,15 @@ class RunTracker:
         """
         run = TrainingRun.new(
             config_path=config_path,
-            config_snapshot=config_snapshot,
-            checkpoint_dir=checkpoint_dir,
+            config_snapshot=dict(config_snapshot or {}),
             registry_path=registry_path,
             total_timesteps=total_timesteps,
         )
+        if checkpoint_dir is None:
+            checkpoint_dir = str(self.run_dir(run.run_id) / CHECKPOINTS_DIRNAME)
+            if run.config_snapshot:
+                run.config_snapshot["checkpoint_dir"] = checkpoint_dir
+        run.checkpoint_dir = checkpoint_dir
         self.save_run(run)
         return run
 
@@ -225,9 +240,9 @@ class RunTracker:
         Args:
             run: TrainingRun to save
         """
-        runs = self._load_all()
-        runs[run.run_id] = run.to_dict()
-        self._save_all(runs)
+        path = self._record_path(run.run_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        replace_text(path, json.dumps(run.to_dict(), indent=2))
 
     def get_run(self, run_id: str) -> TrainingRun | None:
         """Get a training run by ID.
@@ -238,10 +253,7 @@ class RunTracker:
         Returns:
             TrainingRun or None if not found
         """
-        runs = self._load_all()
-        if run_id not in runs:
-            return None
-        return TrainingRun.from_dict(runs[run_id])
+        return self._read(self._record_path(run_id))
 
     def list_runs(
         self,
@@ -257,8 +269,12 @@ class RunTracker:
         Returns:
             List of TrainingRun objects
         """
-        runs = self._load_all()
-        result = [TrainingRun.from_dict(r) for r in runs.values()]
+        records = (
+            self._read(path / RUN_FILENAME)
+            for path in self.runs_dir.iterdir()
+            if path.is_dir()
+        )
+        result = [run for run in records if run is not None]
 
         # Filter by state if specified
         if state is not None:
@@ -286,7 +302,10 @@ class RunTracker:
         return runs[0] if runs else None
 
     def delete_run(self, run_id: str) -> bool:
-        """Delete a training run.
+        """Delete a training run's record.
+
+        The run directory's other files (checkpoints and metrics) are kept;
+        the directory itself goes only if nothing else is in it.
 
         Args:
             run_id: Run identifier
@@ -294,11 +313,12 @@ class RunTracker:
         Returns:
             True if deleted, False if not found
         """
-        runs = self._load_all()
-        if run_id not in runs:
+        path = self._record_path(run_id)
+        if not path.is_file():
             return False
-        del runs[run_id]
-        self._save_all(runs)
+        path.unlink()
+        with contextlib.suppress(OSError):
+            path.parent.rmdir()
         return True
 
     def cleanup_stale_runs(self) -> int:
@@ -307,24 +327,17 @@ class RunTracker:
         Returns:
             Number of runs cleaned up
         """
-        runs = self._load_all()
         cleaned = 0
 
-        for run_id, run_data in list(runs.items()):
-            if run_data.get("state") == "running":
-                pid = run_data.get("pid")
-                if pid is not None:
-                    # Check if process is still alive
-                    try:
-                        os.kill(pid, 0)
-                    except (OSError, ProcessLookupError):
-                        # Process not found - mark as failed
-                        run = TrainingRun.from_dict(run_data)
-                        run.fail("Process terminated unexpectedly")
-                        runs[run_id] = run.to_dict()
-                        cleaned += 1
-
-        if cleaned > 0:
-            self._save_all(runs)
+        for run in self.list_runs(state="running"):
+            if run.pid is not None:
+                # Check if process is still alive
+                try:
+                    os.kill(run.pid, 0)
+                except (OSError, ProcessLookupError):
+                    # Process not found - mark as failed
+                    run.fail("Process terminated unexpectedly")
+                    self.save_run(run)
+                    cleaned += 1
 
         return cleaned

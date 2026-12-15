@@ -1,11 +1,39 @@
 """Unit tests for the CLI run tracker."""
 
+import multiprocessing
+import os
 import tempfile
 from collections.abc import Generator
+from multiprocessing.synchronize import Barrier, Event
+from pathlib import Path
 
 import pytest
 
+from bot import atomic_file
 from bot.cli.run_tracker import RunTracker, TrainingRun
+
+SAVES = 200
+
+
+def _save_repeatedly(runs_dir: str, run_id: str, barrier: Barrier) -> None:
+    """Save one run over and over, as its training process does."""
+    tracker = RunTracker(runs_dir)
+    run = tracker.get_run(run_id)
+    assert run is not None
+    barrier.wait(timeout=60)
+    for step in range(1, SAVES + 1):
+        run.update_progress(timesteps=step, checkpoint=f"checkpoint_{step}.zip")
+        tracker.save_run(run)
+
+
+def _list_until(runs_dir: str, barrier: Barrier, done: Event) -> None:
+    """List runs until the writers are done; a bad listing raises."""
+    tracker = RunTracker(runs_dir)
+    barrier.wait(timeout=60)
+    while not done.is_set():
+        count = len(tracker.list_runs())
+        if count != 2:
+            raise AssertionError(f"listed {count} runs, not 2")
 
 
 class TestTrainingRun:
@@ -224,3 +252,192 @@ class TestRunTracker:
             assert loaded is not None
             assert loaded.run_id == run_id
             assert loaded.total_timesteps == 100000
+
+    def test_concurrent_runs_keep_their_records(self, tracker: RunTracker) -> None:
+        """AC1.2 of #307: two processes save their runs while a third lists them."""
+        runs = [tracker.create_run(), tracker.create_run()]
+        context = multiprocessing.get_context("spawn")
+        barrier = context.Barrier(3)
+        done = context.Event()
+        runs_dir = str(tracker.runs_dir)
+        writers = [
+            context.Process(
+                target=_save_repeatedly, args=(runs_dir, run.run_id, barrier)
+            )
+            for run in runs
+        ]
+        lister = context.Process(target=_list_until, args=(runs_dir, barrier, done))
+        processes = [*writers, lister]
+        for process in processes:
+            process.start()
+        try:
+            for writer in writers:
+                writer.join(timeout=120)
+            done.set()
+            lister.join(timeout=60)
+            assert [p.exitcode for p in processes] == [0, 0, 0]
+        finally:
+            for process in processes:
+                if process.is_alive():
+                    process.terminate()
+
+        for run in runs:
+            saved = tracker.get_run(run.run_id)
+            assert saved is not None
+            assert saved.timesteps == SAVES
+            assert saved.last_checkpoint == f"checkpoint_{SAVES}.zip"
+
+    @pytest.mark.parametrize("failing", ["write", "replace"])
+    def test_failed_save_keeps_previous_record(
+        self, tracker: RunTracker, monkeypatch: pytest.MonkeyPatch, failing: str
+    ) -> None:
+        """AC1.3 of #307: a save that fails leaves the record it was to replace."""
+        run = tracker.create_run()
+        run.update_progress(timesteps=100)
+        tracker.save_run(run)
+
+        def half_write(path: Path, text: str, **kwargs: object) -> None:
+            path.write_bytes(text[: len(text) // 2].encode())
+            raise OSError("disk full")
+
+        def no_replace(source: Path, target: Path) -> None:
+            raise OSError("disk full")
+
+        run.update_progress(timesteps=200)
+        with monkeypatch.context() as patch:
+            if failing == "write":
+                patch.setattr(Path, "write_text", half_write)
+            else:
+                patch.setattr(os, "replace", no_replace)
+            with pytest.raises(OSError, match="disk full"):
+                tracker.save_run(run)
+
+        saved = tracker.get_run(run.run_id)
+        assert saved is not None
+        assert saved.timesteps == 100
+        # The half-written file is removed.
+        assert [p.name for p in tracker.run_dir(run.run_id).iterdir()] == ["run.json"]
+
+    def test_save_waits_for_a_file_in_use(
+        self, tracker: RunTracker, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Windows refuses to replace a file another process has open."""
+        run = tracker.create_run()
+        replace = os.replace
+        refusals = [PermissionError("in use")] * 3
+
+        def busy_replace(source: Path, target: Path) -> None:
+            if refusals:
+                raise refusals.pop()
+            replace(source, target)
+
+        monkeypatch.setattr(os, "replace", busy_replace)
+        run.update_progress(timesteps=7)
+        tracker.save_run(run)
+
+        assert refusals == []
+        saved = tracker.get_run(run.run_id)
+        assert saved is not None
+        assert saved.timesteps == 7
+
+    def test_read_waits_for_a_file_in_use(
+        self, tracker: RunTracker, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Windows refuses to open a file while another process replaces it."""
+        run = tracker.create_run()
+        read_text = Path.read_text
+        refusals = [PermissionError("in use")] * 3
+
+        def busy_read(path: Path, *args: object, **kwargs: object) -> str:
+            if refusals:
+                raise refusals.pop()
+            return read_text(path, *args, **kwargs)  # ty: ignore[invalid-argument-type]
+
+        monkeypatch.setattr(Path, "read_text", busy_read)
+
+        saved = tracker.get_run(run.run_id)
+
+        assert refusals == []
+        assert saved is not None
+        assert saved.run_id == run.run_id
+
+    def test_read_waits_for_a_record_being_replaced(
+        self, tracker: RunTracker, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """On Windows the name can be missing for an instant during the rename,
+        with the new record still in the temporary file beside it."""
+        run = tracker.create_run()
+        (tracker.run_dir(run.run_id) / ".run.json.0123.tmp").write_text("{}")
+        read_text = Path.read_text
+        gaps = [FileNotFoundError("replaced")] * 3
+
+        def gappy_read(path: Path, *args: object, **kwargs: object) -> str:
+            if gaps:
+                raise gaps.pop()
+            return read_text(path, *args, **kwargs)  # ty: ignore[invalid-argument-type]
+
+        monkeypatch.setattr(Path, "read_text", gappy_read)
+
+        saved = tracker.get_run(run.run_id)
+        assert saved is not None
+        assert saved.run_id == run.run_id
+        assert gaps == []
+
+    def test_cleanup_fails_only_runs_whose_process_is_gone(
+        self, tracker: RunTracker, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Only the dead process's run is failed; no real pid is probed."""
+        gone, alive = tracker.create_run(), tracker.create_run()
+        for run, pid in ((gone, 111), (alive, 222)):
+            run.start(pid=pid)
+            tracker.save_run(run)
+
+        def kill(pid: int, signal: int) -> None:
+            assert signal == 0
+            if pid == 111:
+                raise ProcessLookupError(pid)
+
+        monkeypatch.setattr(os, "kill", kill)
+
+        assert tracker.cleanup_stale_runs() == 1
+
+        failed = tracker.get_run(gone.run_id)
+        still_running = tracker.get_run(alive.run_id)
+        assert failed is not None and still_running is not None
+        assert failed.state == "failed"
+        assert failed.error_message == "Process terminated unexpectedly"
+        assert still_running.state == "running"
+
+    def test_save_gives_up_on_a_file_that_stays_in_use(
+        self, tracker: RunTracker, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        run = tracker.create_run()
+
+        def busy_replace(source: Path, target: Path) -> None:
+            raise PermissionError("in use")
+
+        monkeypatch.setattr(os, "replace", busy_replace)
+        monkeypatch.setattr(atomic_file, "RETRY_TIMEOUT_SECONDS", 0.05)
+
+        with pytest.raises(PermissionError, match="in use"):
+            tracker.save_run(run)
+
+    def test_create_run_defaults_checkpoints_to_the_run_directory(
+        self, tracker: RunTracker
+    ) -> None:
+        run = tracker.create_run(config_snapshot={"checkpoint_dir": None})
+
+        expected = str(tracker.run_dir(run.run_id) / "checkpoints")
+        assert run.checkpoint_dir == expected
+        assert run.config_snapshot["checkpoint_dir"] == expected
+
+    def test_delete_run_keeps_other_files(self, tracker: RunTracker) -> None:
+        run = tracker.create_run()
+        checkpoint = tracker.run_dir(run.run_id) / "checkpoints" / "checkpoint_1.zip"
+        checkpoint.parent.mkdir()
+        checkpoint.write_bytes(b"model")
+
+        assert tracker.delete_run(run.run_id)
+
+        assert tracker.get_run(run.run_id) is None
+        assert checkpoint.is_file()

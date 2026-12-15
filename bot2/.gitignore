@@ -88,6 +88,7 @@ ipython_config.py
 # Model checkpoints (ML trained models, not Python modules)
 checkpoints/
 runs/
+.training_runs/
 *.ckpt
 
 # Logs
