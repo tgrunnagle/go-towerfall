@@ -85,12 +85,22 @@ func (s *Server) HandleGetMaps(w http.ResponseWriter, r *http.Request) {
 		mapType = strings.TrimSuffix(mapType, filepath.Ext(mapType))
 		canvasSizeX := int(float64(md.ViewSize.X) * float64(constants.BlockSizeUnitPixels))
 		canvasSizeY := int(float64(md.ViewSize.Y) * float64(constants.BlockSizeUnitPixels))
+		layout, err := md.ViewLayout()
+		if err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			writeJSON(w, map[string]interface{}{
+				"error": fmt.Sprintf("Failed to get maps: %v", err),
+			})
+			return
+		}
 
 		maps = append(maps, MapInfo{
 			Type:        mapType,
 			Name:        md.MapName,
 			CanvasSizeX: canvasSizeX,
 			CanvasSizeY: canvasSizeY,
+			Theme:       md.Theme,
+			Layout:      layout,
 		})
 	}
 

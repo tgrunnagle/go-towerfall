@@ -68,6 +68,61 @@
   image-rendering: pixelated;
 }
 
+/* While the map's card shows, the column it shares with the card to join is as
+   tall as the card to create, and the map's card takes up the difference */
+.options-container.options-aligned {
+  align-items: stretch;
+}
+
+.options-column {
+  box-sizing: border-box;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2rem;
+  min-width: min(300px, 100%);
+  max-width: 400px;
+}
+
+.options-column > .option-card {
+  flex: none;
+  min-width: 0;
+  max-width: none;
+}
+
+.options-column > .map-card {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+}
+
+.map-preview {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  margin: 0.75rem 0 0;
+}
+
+/* Framed like the game's canvas. Its width and height attributes are the room's
+   size, which sets its shape */
+.map-preview-canvas {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 2px solid #120f20;
+  background-color: #fff;
+  box-shadow: 0 0 0 var(--art-px) #85809a, 0 0 0 calc(2 * var(--art-px)) #120f20;
+  image-rendering: pixelated;
+}
+
+.map-preview figcaption {
+  margin-top: calc(0.5rem + 2 * var(--art-px));
+  color: #5f3a24;
+  font-size: 1.3rem;
+}
+
 .option-card h2 {
   margin: 0;
   color: #8c2f45;

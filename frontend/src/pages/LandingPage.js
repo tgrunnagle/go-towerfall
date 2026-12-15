@@ -2,6 +2,7 @@ import React, { useState, useCallback, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getMaps, getItems, createGame, joinGame } from '../Api';
 import ItemsDialog from '../components/ItemsDialog';
+import MapPreview from '../components/MapPreview';
 import './LandingPage.css';
 
 // Map preselected when creating a game, if the server offers it
@@ -49,6 +50,7 @@ const LandingPage = () => {
 
   const tickedKinds = items.map(item => item.kind).filter(kind => !untickedKinds.includes(kind));
   const noItemTicked = itemChoice === SELECTED_ITEMS && tickedKinds.length === 0;
+  const previewedMap = activeOption === 'create' ? maps.find(map => map.type === selectedMap) : undefined;
 
   useEffect(() => {
     const loadMaps = async () => {
@@ -163,7 +165,7 @@ const LandingPage = () => {
       </div>
 
       <div className="landing-content">
-        <div className="options-container">
+        <div className={previewedMap ? 'options-container options-aligned' : 'options-container'}>
           <div className="option-card">
             <h2>Create Game</h2>
             <p>Start a new game room that others can join</p>
@@ -277,80 +279,90 @@ const LandingPage = () => {
             )}
           </div>
           
-          <div className="option-card">
-            <h2>Join Game</h2>
-            <p>Join an existing game room with a password</p>
-            {activeOption !== 'join' && (
-              <button 
-                className="btn" 
-                onClick={() => setActiveOption('join')}
-              >
-                Join Existing Game
-              </button>
-            )}
-            
-            {activeOption === 'join' && (
-              <form className="form" onSubmit={handleJoinGame}>
-                <div className="form-group">
-                  <label htmlFor="join-room-code">Room Code</label>
-                  <input
-                    id="join-room-code"
-                    type="text"
-                    value={roomCode}
-                    onChange={(e) => setRoomCode(e.target.value)}
-                    placeholder="Enter room code"
-                    required
-                    disabled={isLoading}
-                  />
-                </div>
-                
-                <div className="form-group">
-                  <label htmlFor="room-password">Room Password</label>
-                  <input
-                    id="room-password"
-                    type="text"
-                    value={roomPassword}
-                    onChange={(e) => setRoomPassword(e.target.value)}
-                    placeholder="Enter room password"
-                    required
-                    disabled={isLoading}
-                  />
-                </div>
-
-                
-                
-                <div className="form-group">
-                  <label htmlFor="join-player-name">Your Name</label>
-                  <input
-                    id="join-player-name"
-                    type="text"
-                    value={playerName}
-                    onChange={(e) => setPlayerName(e.target.value)}
-                    placeholder="Enter your name"
-                    maxLength={MAX_PLAYER_NAME_LENGTH}
-                    required
-                    disabled={isLoading}
-                  />
-                </div>
-
-                <div className="form-group">
-                  <label className="checkbox-label">
+          {/* The map's card goes under the one to join, and the column lines up with the card to create */}
+          <div className="options-column">
+            <div className="option-card">
+              <h2>Join Game</h2>
+              <p>Join an existing game room with a password</p>
+              {activeOption !== 'join' && (
+                <button 
+                  className="btn" 
+                  onClick={() => setActiveOption('join')}
+                >
+                  Join Existing Game
+                </button>
+              )}
+              
+              {activeOption === 'join' && (
+                <form className="form" onSubmit={handleJoinGame}>
+                  <div className="form-group">
+                    <label htmlFor="join-room-code">Room Code</label>
                     <input
-                      type="checkbox"
-                      checked={isSpectator}
-                      onChange={(e) => setIsSpectator(e.target.checked)}
+                      id="join-room-code"
+                      type="text"
+                      value={roomCode}
+                      onChange={(e) => setRoomCode(e.target.value)}
+                      placeholder="Enter room code"
+                      required
                       disabled={isLoading}
                     />
-                    Join as spectator
-                  </label>
-                </div>
-                
-                {error && <div className="error">{error}</div>}
-                
-                <button type="submit" className="btn" disabled={isLoading}>
-                  {isLoading ? 'Joining...' : 'Join Game'}
-                </button>
-              </form>
+                  </div>
+                  
+                  <div className="form-group">
+                    <label htmlFor="room-password">Room Password</label>
+                    <input
+                      id="room-password"
+                      type="text"
+                      value={roomPassword}
+                      onChange={(e) => setRoomPassword(e.target.value)}
+                      placeholder="Enter room password"
+                      required
+                      disabled={isLoading}
+                    />
+                  </div>
+
+                  
+                  
+                  <div className="form-group">
+                    <label htmlFor="join-player-name">Your Name</label>
+                    <input
+                      id="join-player-name"
+                      type="text"
+                      value={playerName}
+                      onChange={(e) => setPlayerName(e.target.value)}
+                      placeholder="Enter your name"
+                      maxLength={MAX_PLAYER_NAME_LENGTH}
+                      required
+                      disabled={isLoading}
+                    />
+                  </div>
+
+                  <div className="form-group">
+                    <label className="checkbox-label">
+                      <input
+                        type="checkbox"
+                        checked={isSpectator}
+                        onChange={(e) => setIsSpectator(e.target.checked)}
+                        disabled={isLoading}
+                      />
+                      Join as spectator
+                    </label>
+                  </div>
+                  
+                  {error && <div className="error">{error}</div>}
+                  
+                  <button type="submit" className="btn" disabled={isLoading}>
+                    {isLoading ? 'Joining...' : 'Join Game'}
+                  </button>
+                </form>
+              )}
+            </div>
+
+            {previewedMap && (
+              <div className="option-card map-card">
+                <h2>Map Preview</h2>
+                <MapPreview map={previewedMap} />
+              </div>
             )}
           </div>
         </div>
