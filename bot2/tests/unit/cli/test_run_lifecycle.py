@@ -253,6 +253,29 @@ class TestBackgroundStart:
         assert run.state == "pending"
         assert str(tracker.log_path(run.run_id)) in output
 
+    def test_run_that_completes_without_a_step_is_no_failure(
+        self, tracker: RunTracker, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """As when a run whose checkpoint is at its total is resumed."""
+
+        class FinishedPopen:
+            def __init__(self, *args: object, **kwargs: object) -> None:
+                [run] = tracker.list_runs()
+                run.complete()
+                tracker.save_run(run)
+
+            def poll(self) -> int:
+                return 0
+
+        monkeypatch.setattr("bot.cli.run_session.subprocess.Popen", FinishedPopen)
+
+        exit_code, output = invoke("start", "--background")
+
+        assert exit_code == 0
+        assert "already ended (state: completed)" in output
+        [run] = tracker.list_runs()
+        assert run.state == "completed"
+
 
 class TestTrainStop:
     """`train stop` acts on a live trainer only."""
