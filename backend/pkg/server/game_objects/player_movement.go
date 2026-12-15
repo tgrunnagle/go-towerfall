@@ -22,6 +22,15 @@ const (
 	contactSlopPx = 1e-6
 )
 
+// wrapWay is the way a player crossed the top or bottom edge of the room.
+type wrapWay int
+
+const (
+	wrapUp    wrapWay = -1
+	noWrapYet wrapWay = 0
+	wrapDown  wrapWay = 1
+)
+
 // contact is one touch between the player and a solid object.
 type contact struct {
 	point *geo.Point
@@ -50,6 +59,9 @@ type playerMotion struct {
 	kickEnd time.Time
 	// lastWall is the side of the wall the player last kicked off since it landed
 	lastWall wallSide
+	// lastWrap is the way the player last wrapped across the top or bottom edge since it
+	// landed
+	lastWrap wrapWay
 	// walkDx is the horizontal velocity the held keys ask for
 	walkDx float64
 	solids []*geo.Polygon
@@ -220,6 +232,7 @@ func (p *PlayerGameObject) moveTo(now time.Time, roomObjects []GameObject) *play
 		kicking:   p.kicking,
 		kickEnd:   p.kickEnd,
 		lastWall:  p.lastWall,
+		lastWrap:  p.lastWrap,
 		walkDx:    p.walkVelocity(),
 		solids:    solidPolygons(roomObjects),
 	}
@@ -311,7 +324,8 @@ func (m *playerMotion) travel(moveX, moveY float64) float64 {
 // stops on it, as if the wrap line were a wall there. Every stored position must have
 // been wrapped, or that starting coordinate could itself be past the wrap line and
 // the player would hang there. A wrap that is not blocked also drops the player's last
-// stomp check.
+// stomp check, and one across the top or bottom edge can end a commitment (see
+// wrapVertically).
 func (p *PlayerGameObject) wrap(m *playerMotion) {
 	wrappedX, wrappedY := p.wrapPosition(m.x, m.y)
 	if wrappedX == m.x && wrappedY == m.y {
@@ -321,6 +335,9 @@ func (p *PlayerGameObject) wrap(m *playerMotion) {
 	landed := *m
 	landed.x, landed.y = wrappedX, wrappedY
 	if landed.pushOut(m.solids) && math.Hypot(landed.x-wrappedX, landed.y-wrappedY) <= maxWrapPushPx {
+		if wrappedY != m.y {
+			landed.wrapVertically(wrappedY < m.y)
+		}
 		*m = landed
 		// The next stomp check takes the player's way as a straight line, which this was
 		// not, so it must skip the player
@@ -337,6 +354,28 @@ func (p *PlayerGameObject) wrap(m *playerMotion) {
 		m.dy = 0
 	}
 	m.pushOut(m.solids)
+}
+
+// wrapVertically records a wrap across the top or bottom edge, down when down is true. A
+// committed player that wraps the same way as last time without landing in between has
+// crossed the whole room: a player that falls through a gap with nothing under it would
+// loop until it died, unable to steer out of the gap. So that ends the commitment as a wall
+// jump does: it leaves the player one air move, and dx follows the held keys. During a dash
+// the end rule does that instead. The first wrap of a fall, out of the room, does not.
+func (m *playerMotion) wrapVertically(down bool) {
+	way := wrapUp
+	if down {
+		way = wrapDown
+	}
+	looped := way == m.lastWrap
+	m.lastWrap = way
+	if !looped || !m.committed() {
+		return
+	}
+	m.jumpCount = constants.PlayerMaxJumps - 1
+	if !m.dashing && !m.kicking {
+		m.dx = m.walkDx
+	}
 }
 
 // settle finishes a move: it wraps the player and, if it touched the ground, gives it
@@ -361,6 +400,7 @@ func (m *playerMotion) land() {
 	}
 	m.kicking = false
 	m.lastWall = noWall
+	m.lastWrap = noWrapYet
 	m.jumpCount = 0
 }
 
@@ -377,5 +417,6 @@ func (p *PlayerGameObject) storeMotion(m *playerMotion, now time.Time) {
 	})
 	p.dashing, p.dashEnd = m.dashing, m.dashEnd
 	p.kicking, p.kickEnd, p.lastWall = m.kicking, m.kickEnd, m.lastWall
+	p.lastWrap = m.lastWrap
 	p.onGround = m.resting()
 }

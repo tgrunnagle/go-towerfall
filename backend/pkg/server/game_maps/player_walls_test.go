@@ -3,6 +3,7 @@ package game_maps
 import (
 	"math"
 	"math/rand"
+	"sync"
 	"testing"
 	"time"
 
@@ -38,28 +39,41 @@ func TestPlayer_RandomPlayOnEveryMap_NeverEntersWalls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, mapType := range mapTypes {
-		for _, tick := range []time.Duration{20 * time.Millisecond, 100 * time.Millisecond} {
-			t.Run(mapType+"/"+tick.String(), func(t *testing.T) {
-				t.Parallel()
-				gameMap, err := CreateMap(MapType("meta/" + mapType + ".json"))
-				if err != nil {
-					t.Fatal(err)
-				}
-				dashes, kicks := 0, 0
-				for seed := range int64(20) {
-					seedDashes, seedKicks := playRandomly(t, gameMap, seed, tick)
-					dashes += seedDashes
-					kicks += seedKicks
-				}
-				if dashes < 100 {
-					t.Errorf("dashing after %d keys, want at least 100 for the play to cover dashes", dashes)
-				}
-				if kicks < 10 {
-					t.Errorf("%d wall jumps by a committed player, want at least 10 for the play to cover them", kicks)
+	for _, tick := range []time.Duration{20 * time.Millisecond, 100 * time.Millisecond} {
+		t.Run(tick.String(), func(t *testing.T) {
+			t.Parallel()
+			// Wall jumps by a committed player are counted over all maps: on a map with a
+			// shaft out of the room a falling player's commitment ends at the wrap, so it
+			// makes few of them there.
+			var mu sync.Mutex
+			kicks := 0
+			t.Run("maps", func(t *testing.T) {
+				for _, mapType := range mapTypes {
+					t.Run(mapType, func(t *testing.T) {
+						t.Parallel()
+						gameMap, err := CreateMap(MapType("meta/" + mapType + ".json"))
+						if err != nil {
+							t.Fatal(err)
+						}
+						dashes, mapKicks := 0, 0
+						for seed := range int64(20) {
+							seedDashes, seedKicks := playRandomly(t, gameMap, seed, tick)
+							dashes += seedDashes
+							mapKicks += seedKicks
+						}
+						if dashes < 100 {
+							t.Errorf("dashing after %d keys, want at least 100 for the play to cover dashes", dashes)
+						}
+						mu.Lock()
+						kicks += mapKicks
+						mu.Unlock()
+					})
 				}
 			})
-		}
+			if want := 10 * len(mapTypes); kicks < want {
+				t.Errorf("%d wall jumps by a committed player, want at least %d for the play to cover them", kicks, want)
+			}
+		})
 	}
 }
 
