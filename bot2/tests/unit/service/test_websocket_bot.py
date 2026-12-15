@@ -5,7 +5,7 @@ Tests cover:
 - start() creates GameClient and joins room
 - start() registers message handler
 - start() raises RuntimeError if called twice (idempotency check)
-- stop() closes client connection
+- stop() exits the game and closes the client connection
 - stop() is safe to call without start
 - stop() is safe to call multiple times
 - reset() delegates to runner.reset()
@@ -203,8 +203,8 @@ class TestWebSocketBotClientStop:
 
     @pytest.mark.asyncio
     @patch("bot.service.websocket_bot.GameClient")
-    async def test_stop_closes_client(self, mock_game_client_class: MagicMock) -> None:
-        """stop() closes the GameClient connection."""
+    async def test_stop_exits_game(self, mock_game_client_class: MagicMock) -> None:
+        """stop() exits the room, which closes the connection too."""
         mock_client = AsyncMock(spec=GameClient)
         mock_game_client_class.return_value = mock_client
 
@@ -214,7 +214,7 @@ class TestWebSocketBotClientStop:
         await bot_client.start(room_code="ROOM123")
         await bot_client.stop()
 
-        mock_client.close.assert_awaited_once()
+        mock_client.exit_game.assert_awaited_once()
 
     @pytest.mark.asyncio
     @patch("bot.service.websocket_bot.GameClient")
@@ -259,8 +259,8 @@ class TestWebSocketBotClientStop:
         await bot_client.stop()
         await bot_client.stop()  # Should not raise
 
-        # Client close should only be called once
-        assert mock_client.close.await_count == 1
+        # It should exit the game only once
+        assert mock_client.exit_game.await_count == 1
 
 
 class TestWebSocketBotClientReset:

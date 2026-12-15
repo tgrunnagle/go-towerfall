@@ -214,6 +214,7 @@ class TestBotManagerLifecycle:
 
                 # Verify bot exists
                 assert manager.get_bot(bot_id) is not None
+                assert len((await host_client.get_game_state()).players) == 2
 
                 # Destroy the bot
                 destroyed = await manager.destroy_bot(bot_id)
@@ -221,6 +222,11 @@ class TestBotManagerLifecycle:
 
                 # Bot should no longer be tracked
                 assert manager.get_bot(bot_id) is None
+
+                # It has left the room, so it keeps no place there
+                async with asyncio.timeout(5):
+                    while len((await host_client.get_game_state()).players) > 1:
+                        await asyncio.sleep(0.05)
 
                 # Destroying again should return False
                 destroyed_again = await manager.destroy_bot(bot_id)

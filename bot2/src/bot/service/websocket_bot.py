@@ -150,15 +150,17 @@ class WebSocketBotClient:
         )
 
     async def stop(self) -> None:
-        """Stop the bot client and disconnect from the game.
+        """Stop the bot client, leave the game and disconnect.
 
-        Gracefully closes the WebSocket connection and cleans up resources.
+        Exits the room first: the server keeps the place of a player that only
+        disconnects, and a room holds a limited number of them. Then closes the
+        WebSocket connection and cleans up resources.
         Safe to call even if not started.
         """
         self._running = False
 
         if self._client is not None:
-            await self._client.close()
+            await self._client.exit_game()
             self._client = None
 
         self._logger.info("WebSocketBotClient stopped")

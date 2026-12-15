@@ -1,6 +1,7 @@
 """Integration tests for GameServerManager.
 
-Tests require a running go-towerfall server.
+The server must run with TRAINING_STEP_API_ENABLED=true (`task compose`
+sets it), as these tests create accelerated rooms.
 
 Run with: pytest tests/integration/test_server_manager_integration.py -v
 """
