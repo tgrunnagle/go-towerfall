@@ -186,18 +186,18 @@ Manages game object instances, processes server updates, and renders to canvas.
 
 | Method | Location | Purpose |
 |--------|----------|---------|
-| `handleGameStateUpdate()` | L116-260 | Processes full/partial state updates, creates/updates/destroys objects |
-| `handlePlayerDied()` | L262-276 | Starts everything that shows a kill: the blink, the particles, the kill feed line, the sound, the shake and the hit-pause |
-| `render()` | L296-307 | Draws the world, then the overlays and the reticle. Also plays the full charge sounds that are due (`playFullChargeSounds()`, L310-316) |
-| `renderWorld()` | L320-340 | Draws the world, or the picture held during a hit-pause |
-| `drawWorld()` | L343-362 | Draws the cached backdrop and blocks, then objects and animations, all moved by the shake |
-| `handleMouseMove()` | L425-427 | Stores the pointer position |
-| `updateAim()` | L431-438 | Points the current player at the pointer, each frame |
-| `getAimState()` | L442-451 | Current player's aim, the server's aim for it, and whether it is alive |
-| `drawSpectators()` | L364-378 | Renders spectator list (top-left) |
-| `drawTrainingInfo()` | L381-423 | Renders training mode overlay (top-right) and returns where it ends, so that the kill feed starts below it |
-| `isReticleShown()` | L460-462 | Whether there is a pointer position and a current player to aim |
-| `drawReticle()` | L465-475 | Draws the reticle at the pointer, or a plain ring until `items.png` loads (`drawPlainReticle()`, L477-497) |
+| `handleGameStateUpdate()` | L116-264 | Processes full/partial state updates, creates/updates/destroys objects |
+| `handlePlayerDied()` | L266-280 | Starts everything that shows a kill: the blink, the particles, the kill feed line, the sound, the shake and the hit-pause |
+| `render()` | L300-311 | Draws the world, then the overlays and the reticle. Also plays the full charge sounds that are due (`playFullChargeSounds()`, L314-320) |
+| `renderWorld()` | L324-344 | Draws the world, or the picture held during a hit-pause |
+| `drawWorld()` | L347-366 | Draws the cached backdrop and blocks, then objects and animations, all moved by the shake |
+| `handleMouseMove()` | L429-431 | Stores the pointer position |
+| `updateAim()` | L435-442 | Points the current player at the pointer, each frame |
+| `getAimState()` | L446-455 | Current player's aim, the server's aim for it, and whether it is alive |
+| `drawSpectators()` | L368-382 | Renders spectator list (top-left) |
+| `drawTrainingInfo()` | L385-427 | Renders training mode overlay (top-right) and returns where it ends, so that the kill feed starts below it |
+| `isReticleShown()` | L464-466 | Whether there is a pointer position and a current player to aim |
+| `drawReticle()` | L469-479 | Draws the reticle at the pointer, or a plain ring until `items.png` loads (`drawPlainReticle()`, L481-501) |
 
 **State update flow** (`handleGameStateUpdate`, L116-264):
 Steps 1 to 3, and the removal by `object_destroyed` in step 5, skip an object that a newer message has been applied to, and step 6 skips training info or a match older than the one shown (see [Order of updates](#order-of-updates)).
@@ -291,11 +291,11 @@ The shared `sprites` instance:
 
 | Method | Location | Purpose |
 |--------|----------|---------|
-| `load()` | L77-86 | Starts loading the sheets, once, from `Game.initGame()`. A sheet that fails logs one error |
-| `isLoaded()` | L88-90 | Whether the named sheets can be drawn |
-| `draw()` | L94-112 | Draws a frame, optionally mirrored or tinted |
-| `tintedFrame()` | L114-133 | A frame multiplied by a colour, cached per frame and colour |
-| `reset()` | L136-138 | Drops the tinted frames, from `GameStateManager.reset()` |
+| `load()` | L80-89 | Starts loading the sheets, once, from `Game.initGame()`. A sheet that fails logs one error |
+| `isLoaded()` | L91-93 | Whether the named sheets can be drawn |
+| `draw()` | L97-115 | Draws a frame, optionally mirrored or tinted |
+| `tintedFrame()` | L117-136 | A frame multiplied by a colour, cached per frame and colour |
+| `reset()` | L139-141 | Drops the tinted frames, from `GameStateManager.reset()` |
 
 **Plain-shape fallback.** The game never waits for art. Until a sheet loads, or if it fails, whatever needs it draws a plain shape: a circle with velocity and aim lines for a player (which needs both `player.png` and `items.png`), a triangle or 'X' for an arrow, a ring with ticks for the reticle, a disc with a fuse for a bomb, a blue shape with a point at the bottom for a shield, two triangles that point opposite ways for a swap arrow item, a disc with a band for a bouncy arrow's item, a four-pointed spark for a blink arrow's item, a disc with a rim for an item of an unknown kind (also once the sheets are loaded), a flat green polygon for a block, a plain colour for the backdrop.
 
@@ -595,17 +595,17 @@ animate(timestamp) {
 }
 ```
 
-### Render Order ([GameStateManager.js:296-362](../../frontend/public/GameStateManager.js#L296-L362))
+### Render Order ([GameStateManager.js:300-366](../../frontend/public/GameStateManager.js#L300-L366))
 
 Steps 1 to 3 are the world, which a kill can shake, and hold still as one picture (see Kill effects above).
 
-1. Copy the cached backdrop and block layer (L354-355), which covers the whole canvas
-2. Render all other game objects (L357-359)
-3. Render animations (L360)
-4. Draw spectator list - top-left (L299)
-5. Draw the match score - top centre (L300-302)
-6. Draw training info overlay, then the kill feed below it - top-right (L303-305)
-7. Draw the reticle at the pointer (L306), over everything else
+1. Copy the cached backdrop and block layer (L358-359), which covers the whole canvas
+2. Render all other game objects (L361-363)
+3. Render animations (L364)
+4. Draw spectator list - top-left (L303)
+5. Draw the match score - top centre (L304-306)
+6. Draw training info overlay, then the kill feed below it - top-right (L307-309)
+7. Draw the reticle at the pointer (L310), over everything else
 
 ## Build Configuration
 
@@ -647,13 +647,13 @@ window.APP_CONFIG = {
 | Game singleton | GameModule.js | 28-100 | Constructor, properties |
 | WebSocket connect | GameModule.js | 243-292 | Connection with auto-reconnect |
 | Message routing | GameModule.js | 324-349 | handleMessage switch |
-| State updates | GameStateManager.js | 116-260 | handleGameStateUpdate |
-| Canvas rendering | GameStateManager.js | 296-362 | render, renderWorld, drawWorld |
+| State updates | GameStateManager.js | 116-264 | handleGameStateUpdate |
+| Canvas rendering | GameStateManager.js | 300-366 | render, renderWorld, drawWorld |
 | Kill effects | KillEffects.js | 5-70 | createBurstAnimation, Impact |
 | Kill feed | KillFeed.js | 9-50 | KillFeed |
 | Match score | MatchScore.js | 7-44 | isRoundStart, drawMatchScore |
 | Sounds and mute | Sounds.js | 8-144 | SOUNDS, SoundPlayer |
-| Sprite frames and drawing | Sprites.js | 32-139 | FRAMES, sprites |
+| Sprite frames and drawing | Sprites.js | 32-145 | FRAMES, sprites |
 | Player pose rule | PlayerPose.js | 16-39 | nextPose |
 | Backdrop and blocks | BlockLayer.js | 63-131 | BlockLayer |
 | Position interp | GameObject.js | 95-114 | interpPosition |
@@ -679,4 +679,4 @@ window.APP_CONFIG = {
 | Sprite art | Edit `player.png` or `items.png` in `public/sprites/` with a pixel-art tool. Keep one image pixel per art pixel, with no partly transparent pixels, and draw things facing right |
 | Room art | Change a theme's tiles in scripts/room-tiles.js or its backdrop in scripts/generate-room-art.js, not the PNG files, and run `node scripts/generate-room-art.js` from `frontend/` |
 | New room theme | Add it at the end of `ROOM_THEMES` (public/RoomThemes.js), its tiles to `TILE_ART` (scripts/room-tiles.js) and a function that draws its backdrop to `BACKDROPS` (scripts/generate-room-art.js), run that script, and name the theme in a map's JSON file (see [backend.md](backend.md#maps)) |
-| New sprite frame | Draw it in a free area of `player.png` or `items.png` (or enlarge the sheet), name its rectangle in `FRAMES` (Sprites.js:32-63), and draw it with `sprites.draw()`. `task fe:test:unit` checks that it fits the sheet |
+| New sprite frame | Draw it in a free area of `player.png` or `items.png` (or enlarge the sheet), name its rectangle in `FRAMES` (Sprites.js:32-69), and draw it with `sprites.draw()`. `task fe:test:unit` checks that it fits the sheet |
