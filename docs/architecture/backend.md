@@ -66,6 +66,7 @@ backend/
     │   │   ├── mine.go               # Mines: when one arms, goes off or expires
     │   │   ├── split.go              # The extra arrows of split shots: how they start and vanish
     │   │   ├── ghost.go              # Flight of ghost arrows: through blocks, until the time is up
+    │   │   ├── recall.go             # Recall arrows: the flight back, and the hand-over to the shooter after a tick
     │   │   ├── black_hole.go         # Black holes: the pull on players and arrows after a tick
     │   │   ├── bullet_game_object.go # Fast bullet projectile
     │   │   ├── block_game_object.go  # Static collision geometry
@@ -124,9 +125,9 @@ Each room runs an independent tick loop with its own game state, except a steppe
 | `NewGameRoomWithTrainingConfig()` | [game_room.go:262-353](../../backend/pkg/server/game_room.go#L262-L353) |
 | `WithClock()` / `AsStepped()` / `WithSeed()` / `WithItemDrops()` / `WithRounds()` room options | [game_room.go:202-241](../../backend/pkg/server/game_room.go#L202-L241) |
 | Item drops | [item_drops.go](../../backend/pkg/server/item_drops.go) |
-| `StartTickLoop()` | [game_room.go:621-650](../../backend/pkg/server/game_room.go#L621-L650) |
-| `Handle()` (event processing) | [game_room.go:458-523](../../backend/pkg/server/game_room.go#L458-L523) |
-| `Reset()` (training episode reset) | [game_room.go:810-874](../../backend/pkg/server/game_room.go#L810-L874) |
+| `StartTickLoop()` | [game_room.go:625-654](../../backend/pkg/server/game_room.go#L625-L654) |
+| `Handle()` (event processing) | [game_room.go:458-527](../../backend/pkg/server/game_room.go#L458-L527) |
+| `Reset()` (training episode reset) | [game_room.go:814-878](../../backend/pkg/server/game_room.go#L814-L878) |
 | `TrainingOptions` struct | [game_room.go:63-74](../../backend/pkg/server/game_room.go#L63-L74) |
 
 **Tick configuration:**
@@ -214,6 +215,8 @@ Subscription-based event model with priority queue processing.
 
 **Blinks after a tick:** `ResolveBlinks` runs after the swaps, so it too moves nobody who died in the tick, and the next stomp check skips the shooter it moved. It adds a `blink` event for each.
 
+**Recalls after a tick:** `ResolveRecalls` runs last. It gives each [recall arrow](#item) that is back at its shooter to that player, or lays it there if the player has no room for it. Nobody who died in the tick gets one. It raises no events: the changed objects go out in the update, and the arrow's next tick removes a used one as after any pickup.
+
 **Counting kills:** `player_died` names the victim (`objectID`) and the killer (`killerID`). A shooter that dies in the blast of its own bomb arrow or mine, or by its own [bouncy arrow](#item), is both: it gets a death and no kill.
 
 **Events sent to clients:** `GameEventManager` passes on only the event types in `isExternalEvent()`: `object_created`, `object_destroyed`, `player_died`, `arrow_caught`, `explosion`, `shield_popped`, `swap`, `blink` and `collision`.
@@ -243,7 +246,7 @@ All game entities implement this interface.
 | Item | Location |
 |------|----------|
 | `PlayerGameObject` | [player_game_object.go](../../backend/pkg/server/game_objects/player_game_object.go) |
-| Player constants | [constants.go:88-111](../../backend/pkg/server/constants/constants.go#L88-L111) |
+| Player constants | [constants.go:90-113](../../backend/pkg/server/constants/constants.go#L90-L113) |
 
 **Properties:**
 - Speed: 15 m/s (300 px/s) horizontal, 26.5 m/s (530 px/s) jump and fast-fall, 30 m/s (600 px/s) dash
@@ -304,11 +307,11 @@ All game entities implement this interface.
 | Item | Location |
 |------|----------|
 | `ArrowGameObject` | [arrow_game_object.go](../../backend/pkg/server/game_objects/arrow_game_object.go) |
-| Arrow constants | [constants.go:120-134](../../backend/pkg/server/constants/constants.go#L120-L134) |
+| Arrow constants | [constants.go:122-136](../../backend/pkg/server/constants/constants.go#L122-L136) |
 
 **States:**
-- Flying: Line-segment collision, affected by arrow gravity (20 m/s²). Each tick's move is checked against the blocks in steps of at most the arrow's length, so a long tick cannot carry it through a wall, and the arrow lands at the first step that touches one. A [ghost arrow](#item) passes through them for a while. A tick that moves the arrow further than its length also hits another player anywhere along that move, even if the arrow has landed by the end of it, so a late tick cannot carry it past one
-- Grounded (`ag=true`): Circle collision (10px radius), can be picked up unless it is a [mine](#item)
+- Flying: Line-segment collision, affected by arrow gravity (20 m/s²). Each tick's move is checked against the blocks in steps of at most the arrow's length, so a long tick cannot carry it through a wall, and the arrow lands at the first step that touches one. A [ghost arrow](#item) passes through them for a while, and a [recall arrow](#item) on its way back does too. A tick that moves the arrow further than its length also hits another player anywhere along that move, even if the arrow has landed by the end of it, so a late tick cannot carry it past one
+- Grounded (`ag=true`): Circle collision (10px radius), can be picked up unless it is a [mine](#item), a black hole arrow or a recall arrow that is about to fly back
 - Destroyed (`d=true`): used up, too far outside the room, or an extra arrow of a [split shot](#item), or one in its place, that lay too long. Removed from the game on its own next tick at the latest
 
 **One use:** a player that picks up an arrow, catches it or is hit by it, also if a shield saves it, marks it destroyed at once, and a destroyed arrow touches nobody. So one arrow gives one pickup, one catch or one hit, also while it is still in the room.
@@ -317,7 +320,7 @@ All game entities implement this interface.
 
 **Dropped arrow:** a player killed with arrows left drops one where it died. It is grounded and at rest from the start. So is the one that replaces an arrow that a [shield](#item) absorbed, or a swap arrow that hit. One that stands in for an extra arrow of a [split shot](#item) vanishes as that one would. One that stands in for a black hole arrow is a black hole arrow, which opens the hole there, and lies there also when the player that it hit had no arrows.
 
-**Special arrow:** an arrow fired by a player that held an [arrow item](#item) has that item's kind as its `kind`. With `bomb` it is a **bomb arrow**, which explodes once, with `swap` a **swap arrow**, which trades places once, and with `bouncy` a **bouncy arrow**, which bounces before it lands. With `split` it is the middle arrow of a **split shot**, whose other two arrows have none. With `ghost` it is a **ghost arrow**, which passes through blocks. With `mine` it becomes a **mine** when it lands, and its `arm` is true while that mine is armed (see [Item](#item)). With `blink` it is a **blink arrow**, which teleports its shooter once. With `blackhole` it is a **black hole arrow**, which opens a **black hole** where it lands, and its `rch` is the hole's reach in px while that is open, and 0 otherwise and for every other arrow. The `kind` of every other arrow, of a bomb arrow or a mine that has exploded, of a blink arrow that has hit or landed, of a mine whose time is up, of a black hole that has closed, of a swap, bouncy or split arrow that has landed and of a ghost arrow that has turned solid is empty.
+**Special arrow:** an arrow fired by a player that held an [arrow item](#item) has that item's kind as its `kind`. With `bomb` it is a **bomb arrow**, which explodes once, with `swap` a **swap arrow**, which trades places once, and with `bouncy` a **bouncy arrow**, which bounces before it lands. With `split` it is the middle arrow of a **split shot**, whose other two arrows have none. With `ghost` it is a **ghost arrow**, which passes through blocks. With `mine` it becomes a **mine** when it lands, and its `arm` is true while that mine is armed (see [Item](#item)). With `blink` it is a **blink arrow**, which teleports its shooter once. With `blackhole` it is a **black hole arrow**, which opens a **black hole** where it lands, and its `rch` is the hole's reach in px while that is open, and 0 otherwise and for every other arrow. With `recall` it is a **recall arrow**, which flies back to its shooter after it landed. The `kind` of every other arrow, of a bomb arrow or a mine that has exploded, of a blink arrow that has hit or landed, of a mine whose time is up, of a black hole that has closed, of a swap, bouncy or split arrow that has landed, of a ghost arrow that has turned solid and of a recall arrow whose return is over is empty.
 
 ### Item
 
@@ -333,10 +336,11 @@ All game entities implement this interface.
 | `flyBouncy()` | [bouncy.go](../../backend/pkg/server/game_objects/bouncy.go) |
 | `splitExtras()`, `expired()`, `replaceArrow()` | [split.go](../../backend/pkg/server/game_objects/split.go) |
 | `updateMine()` | [mine.go](../../backend/pkg/server/game_objects/mine.go) |
+| `flyBack()`, `ResolveRecalls()` | [recall.go](../../backend/pkg/server/game_objects/recall.go) |
 | `flyGhost()` | [ghost.go](../../backend/pkg/server/game_objects/ghost.go) |
 | `ResolveBlinks()` | [blink.go](../../backend/pkg/server/game_objects/blink.go) |
 | `ResolveBlackHoles()`, `pullTowards()` | [black_hole.go](../../backend/pkg/server/game_objects/black_hole.go) |
-| Item constants | [constants.go:137-164](../../backend/pkg/server/constants/constants.go#L137-L164) |
+| Item constants | [constants.go:139-170](../../backend/pkg/server/constants/constants.go#L139-L170) |
 
 - **Item**: an object (`item`) a player takes by touching it. Its **kind** says what it does. It does not move: `x`, `y`, `rad` (12 px, `ItemRadius`) and `kind` never change. [GameRoom](#gameroom) says when one appears. `ItemKinds()` lists every kind that can drop, with its type, a display name and a one-line description. A kind is in the list once it works.
 - **Types**: the type of a kind says when it acts, and on what.
@@ -356,6 +360,7 @@ All game entities implement this interface.
 - **Ghost arrow** (`ghost`): an arrow item. It makes the arrow a **ghost arrow**.
 - **Blink arrow** (`blink`): an arrow item. It makes the arrow a **blink arrow**.
 - **Black hole** (`blackhole`): an arrow item. It makes the arrow a **black hole arrow**.
+- **Recall arrow** (`recall`): an arrow item. It makes the arrow a **recall arrow**.
 - **Feather boots** (`boots`): a player item with a time limit of 8 s (`FeatherBootsDurationSec`). They give their holder one more air move and a slower fall.
 
 **Explosion:** a bomb arrow explodes once, when it lands on a block or hits a player that does not catch it.
@@ -432,6 +437,15 @@ All game entities implement this interface.
 - **Pickup**: nobody can pick up a landed black hole arrow, open or not. Two kinds lie unopened for a tick: one that landed on a late tick, and the arrow left in place of one that hit a player, which the room adds after `ResolveBlackHoles` has run. Each opens on the next tick.
 - **End**: when its time is up the hole closes, and its arrow lies there as an ordinary landed arrow (`kind` empty, `rch` 0). `Reset()` and the start of a round remove holes with all other arrows.
 
+**Recall:** a recall arrow flies back to its shooter after it landed. On its way out it is like any arrow: one that hits a player kills it and is used up, and does not come back.
+- **Waiting**: it lies where it landed for 0.5 s (`RecallArrowDelaySec`), with its `kind`, and nobody can pick it up, not even its shooter.
+- **Return**: then it is an arrow in flight again (`ag` false). It flies at 25 m/s (500 px/s, `RecallArrowSpeedMetersPerSec`) straight towards where its shooter is, with no gravity, through blocks, and turns on each tick to follow the shooter. The way is the direct one, also when the one around the room's edge is shorter. On a late tick it leaves at its exact time, within that tick.
+- **Kills**: on its way back it kills or is caught by any other player it touches, as on its way out, and that ends it. A kill is the shooter's.
+- **Back**: once its tip touches the shooter it waits there for one tick, so that a player that it passed on a late tick is hit first (see Late tick above). Then the shooter has one arrow more, and the arrow is used up. If the shooter has four already (`PlayerMaxArrows`), the arrow lies where the shooter is, as an ordinary one. `ResolveRecalls` does both.
+- **End of the return**: 3 s after it left (`RecallArrowReturnSec`), or as soon as its shooter has died, also if it has respawned, or has left the room. From then on the arrow flies on under gravity, and it turns into an ordinary arrow as a ghost arrow does whose time is up: at the first place on its way where it touches no block. Its shooter cannot take it out of the air any more.
+- **No return**: if the shooter has died since it shot the arrow, or has left the room, before the arrow leaves, it is an ordinary arrow where it landed, at once.
+- **Caught**: the catcher gets the recall arrow item if its slot is empty (see Catching above).
+
 ### Block
 
 | Item | Location |
@@ -445,7 +459,7 @@ Static geometry from the map layout: each block is one axis-aligned rectangle me
 | Item | Location |
 |------|----------|
 | `BulletGameObject` | [bullet_game_object.go](../../backend/pkg/server/game_objects/bullet_game_object.go) |
-| Bullet constants | [constants.go:114-117](../../backend/pkg/server/constants/constants.go#L114-L117) |
+| Bullet constants | [constants.go:116-119](../../backend/pkg/server/constants/constants.go#L116-L119) |
 
 Fast projectile with short lifetime (0.1s, 1024px range).
 
@@ -608,7 +622,7 @@ Response:
 |----------|----------|
 | All physics constants | [constants.go:6-11](../../backend/pkg/server/constants/constants.go#L6-L11) |
 | Room constants | [constants.go:14-21](../../backend/pkg/server/constants/constants.go#L14-L21) |
-| Object state keys | [constants.go:50-85](../../backend/pkg/server/constants/constants.go#L50-L85) |
+| Object state keys | [constants.go:52-87](../../backend/pkg/server/constants/constants.go#L52-L87) |
 
 **Key values:**
 - Gravity: 35 m/s² for players (`PlayerGravityMetersPerSec2`), 20 m/s² for arrows (`AccelerationDueToGravityMetersPerSec2`); both heavier than real
@@ -664,8 +678,8 @@ Each tick:
 | Item | Location |
 |------|----------|
 | `TrainingOptions` struct | [game_room.go:63-74](../../backend/pkg/server/game_room.go#L63-L74) |
-| `IsTrainingComplete()` | [game_room.go:688-712](../../backend/pkg/server/game_room.go#L688-L712) |
-| Spectator throttling | [game_room.go:889-900](../../backend/pkg/server/game_room.go#L889-L900) |
+| `IsTrainingComplete()` | [game_room.go:692-716](../../backend/pkg/server/game_room.go#L692-L716) |
+| Spectator throttling | [game_room.go:893-904](../../backend/pkg/server/game_room.go#L893-L904) |
 
 **Options:**
 - `TickMultiplier` (1.0-20.0x) - Raises tick frequency (a 20ms tick becomes 20ms / multiplier). It does not change game speed: objects still move by velocity times sim-clock time elapsed, so in a wall-clock room a game runs at real-time speed whatever the multiplier; more ticks only sample it more often.
@@ -694,7 +708,7 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 | Item | Location |
 |------|----------|
 | `SpectatorThrottler` struct | [game_room.go:78-82](../../backend/pkg/server/game_room.go#L78-L82) |
-| `ShouldThrottleSpectatorUpdate()` | [game_room.go:889-900](../../backend/pkg/server/game_room.go#L889-L900) |
+| `ShouldThrottleSpectatorUpdate()` | [game_room.go:893-904](../../backend/pkg/server/game_room.go#L893-L904) |
 
 ## Concurrency Model
 

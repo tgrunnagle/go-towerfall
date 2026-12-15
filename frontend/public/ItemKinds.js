@@ -93,6 +93,15 @@ const ITEM_KINDS = {
         arrowPlainColor: Constants.BLACK_HOLE_PLAIN_COLOR,
         drawOnLanded: drawBlackHole,
     },
+    recall: {
+        itemFrame: 'recall',
+        itemCentreY: 6, // the middle of the frame
+        iconFrame: 'recallIcon',
+        drawPlain: drawPlainRecall,
+        arrowFrame: 'recallArrow',
+        arrowPlainColor: Constants.RECALL_COLOR,
+        drawOnLanded: drawRecallMark,
+    },
     boots: {
         itemFrame: 'boots',
         itemCentreY: 5.5, // the middle of the frame
@@ -285,6 +294,28 @@ function drawBlackHole(canvasCtx, x, y, { rch }, timestamp) {
         canvasCtx.arc(x, y, radius, turn + offset, turn + offset + Math.PI * 0.6);
         canvasCtx.stroke();
     });
+}
+
+// A loop that runs back to where it started, with an arrowhead at its end
+function drawPlainRecall(canvasCtx, x, y, radius) {
+    const loop = radius * 0.7;
+    canvasCtx.beginPath();
+    canvasCtx.arc(x, y, loop, -Math.PI / 2, Math.PI);
+    canvasCtx.strokeStyle = Constants.RECALL_COLOR;
+    canvasCtx.lineWidth = radius / 3;
+    canvasCtx.stroke();
+    canvasCtx.beginPath();
+    canvasCtx.moveTo(x - loop, y - radius / 2);
+    canvasCtx.lineTo(x - loop / 2, y + radius / 8);
+    canvasCtx.lineTo(x - loop * 1.5, y + radius / 8);
+    canvasCtx.closePath();
+    canvasCtx.fillStyle = Constants.RECALL_COLOR;
+    canvasCtx.fill();
+}
+
+// The mark on a landed arrow that is about to fly back: nobody can pick it up
+function drawRecallMark(canvasCtx, x, y) {
+    drawPlainRecall(canvasCtx, x, y, Constants.RECALL_MARK_RADIUS_PX);
 }
 
 // A boot that points right, with a wing at its heel

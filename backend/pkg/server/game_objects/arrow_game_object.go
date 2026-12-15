@@ -18,9 +18,9 @@ type ArrowGameObject struct {
 	wrapPosition func(float64, float64) (float64, float64)
 	clock        Clock
 	// longMove is the way the arrow flew in its last tick if that was longer than
-	// the arrow or had a bounce in it, and nil otherwise. Players on it may touch neither
-	// the arrow's old shape nor its new one. Player ticks read it, and in a wall-clock
-	// room they can overlap the arrow's.
+	// the arrow or had more than one part, as after a bounce, and nil otherwise.
+	// Players on it may touch neither the arrow's old shape nor its new one. Player
+	// ticks read it, and in a wall-clock room they can overlap the arrow's.
 	longMove atomic.Pointer[[]flightLeg]
 	// hitPlayerAt is the centre of the player the arrow hit, and nil if it has hit none.
 	// Player ticks write it, and they can overlap when they do not go through the room.
@@ -41,12 +41,18 @@ type ArrowGameObject struct {
 	// ticks write it, and ResolveBlinks reads it after them
 	way []*geo.Line
 	// shooterDeaths is how often the player that shot the arrow had died by then, and 0 for
-	// another source. ResolveBlinks reads it
+	// another source. ResolveBlinks and recallingShooter read it
 	shooterDeaths int64
 	// holeSince is when the arrow opened a black hole, and zero if it has not. holePulledAt is
 	// when the hole last pulled arrows. Only ResolveBlackHoles uses them
 	holeSince    time.Time
 	holePulledAt time.Time
+	// returnEnd is when a recall arrow ends its return to its shooter, and zero before it has
+	// left for that. backAtShooter says that it has reached the shooter, and handBack, from the
+	// next tick on, that ResolveRecalls gives it to the shooter
+	returnEnd     time.Time
+	backAtShooter bool
+	handBack      bool
 }
 
 // flightLeg is a straight part of the way an arrow flew in one tick.
@@ -205,14 +211,29 @@ func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects []GameObj
 		return NewGameObjectHandleEventResult(true, events)
 	}
 
+	now := a.clock.Now()
 	// Check if arrow is grounded (e.g. from hitting a solid object)
 	if grounded, exists := a.GetStateValue(constants.StateArrowGrounded); exists && grounded.(bool) {
 		a.longMove.Store(nil)
-		return NewGameObjectHandleEventResult(a.spendOnLanding(), nil)
+		if !a.isRecall() {
+			return NewGameObjectHandleEventResult(a.spendOnLanding(), nil)
+		}
+		if left, changed := a.waitToReturn(now, roomObjects); !left {
+			return NewGameObjectHandleEventResult(changed, nil)
+		}
+	}
+
+	var legs []flightLeg
+	if a.isReturning() {
+		legs = a.flyBack(now, roomObjects)
+		if now.Before(a.returnEnd) || a.backAtShooter {
+			a.recordMove(legs)
+			return NewGameObjectHandleEventResult(true, nil)
+		}
+		// The return is over, and the arrow flies on from there for the rest of the tick
 	}
 
 	// Calculate the next location
-	now := a.clock.Now()
 	nextX, nextY, nextDx, nextDy, err := GetExtrapolatedPosition(a, now)
 	if err != nil {
 		log.Printf("Failed to extrapolate arrow position: %v", err)
@@ -220,7 +241,6 @@ func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects []GameObj
 	}
 
 	var grounded bool
-	var legs []flightLeg
 	bounces := 0
 	turnedSolid := false
 	if a.isBouncy() {
@@ -228,13 +248,13 @@ func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects []GameObj
 		nextX, nextY, nextDx, nextDy = flight.x, flight.y, flight.dx, flight.dy
 		grounded, legs, bounces = flight.landed, flight.legs, flight.bounces
 	} else {
-		if a.isGhost() {
-			nextX, nextY, turnedSolid, grounded = a.flyGhost(now, nextX, nextY, nextDx, nextDy, roomObjects)
+		if expiry, passes := a.passesBlocksUntil(); passes {
+			nextX, nextY, turnedSolid, grounded = a.flyGhost(now, expiry, nextX, nextY, nextDx, nextDy, roomObjects)
 		} else {
 			// Stop at the first solid object in the way
 			nextX, nextY, grounded = a.sweepTo(nextX, nextY, nextDx, nextDy, roomObjects)
 		}
-		legs = []flightLeg{{line: geo.NewLine(a.position(), geo.NewPoint(nextX, nextY))}}
+		legs = append(legs, flightLeg{line: geo.NewLine(a.position(), geo.NewPoint(nextX, nextY))})
 	}
 
 	if !grounded && isPastDestroyDistance(nextX, nextY) {
@@ -340,8 +360,13 @@ func (a *ArrowGameObject) position() *geo.Point {
 	return geo.NewPoint(x.(float64), y.(float64))
 }
 
-// recordMove sets longMove for a flight along legs, before the room wrap.
+// recordMove sets longMove for a flight along legs, before the room wrap. An arrow that stayed
+// where it was has none.
 func (a *ArrowGameObject) recordMove(legs []flightLeg) {
+	if len(legs) == 0 {
+		a.longMove.Store(nil)
+		return
+	}
 	if len(legs) == 1 {
 		from, to := legs[0].line.A, legs[0].line.B
 		if math.Hypot(to.X-from.X, to.Y-from.Y) <= constants.ArrowLengthPx {
