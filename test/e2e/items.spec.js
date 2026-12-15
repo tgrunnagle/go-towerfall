@@ -7,7 +7,7 @@ const itemsField = (page) => page.getByLabel('Items', { exact: true });
 const dialog = (page) => page.getByRole('dialog', { name: 'Items' });
 const cards = (page) => page.getByRole('group', { name: 'Items that drop' }).getByRole('button');
 const card = (page, name) => dialog(page).getByRole('button', { name });
-const closeDialog = (page) => dialog(page).getByRole('button', { name: 'Close' }).click();
+const closeDialog = (page) => dialog(page).getByRole('button', { name: 'Ok' }).click();
 const expectOn = (page, name, on = true) => expect(card(page, name)).toHaveAttribute('aria-pressed', String(on));
 const startButton = (page) => page.getByRole('button', { name: 'Start Game' });
 
