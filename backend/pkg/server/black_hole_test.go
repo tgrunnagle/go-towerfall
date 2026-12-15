@@ -23,10 +23,34 @@ func besideHole(distance float64) float64 {
 }
 
 // holeDistance returns how far a player's centre is from a black hole from landHole.
-func holeDistance(t *testing.T, player *game_objects.PlayerGameObject) float64 {
+func holeDistance(player *game_objects.PlayerGameObject) float64 {
+	return holeDistanceFrom(player, openX, bombLandY)
+}
+
+// holeDistanceFrom returns how far a player's centre is from (x, y).
+func holeDistanceFrom(player *game_objects.PlayerGameObject, x, y float64) float64 {
+	px, py, _ := player.Location()
+	return math.Hypot(px-x, py-y)
+}
+
+// fallIn returns how far a player at rest falls in d, with no pull.
+func fallIn(d time.Duration) float64 {
+	const gravity = constants.PlayerGravityMetersPerSec2 * constants.PxPerMeter
+	return gravity * d.Seconds() * d.Seconds() / 2
+}
+
+// arrowSlideStep is the longest step of an arrow sliding towards a black hole.
+func arrowSlideStep() float64 {
+	return constants.ArrowGroundedRadiusPx / 2
+}
+
+// openHoleAt puts a landed black hole arrow of the killer at (x, y), which the next tick opens.
+func openHoleAt(t *testing.T, room *GameRoom, id string, x, y float64) *game_objects.ArrowGameObject {
 	t.Helper()
-	x, y, _ := player.Location()
-	return math.Hypot(x-openX, y-bombLandY)
+	placeArrow(room, id, roomPlayer(t, room, "killer"), x, y, true)
+	arrow := storedArrow(t, room, id)
+	arrow.SetState(constants.StateKind, constants.ItemKindBlackHole)
+	return arrow
 }
 
 // landHole makes a black hole arrow of the killer land at (openX, bombLandY), in one tick, and
@@ -138,7 +162,7 @@ func TestBlackHole_PullsPlayersInReach(t *testing.T) {
 			t.Errorf("%s went from x %v to x %v, want it pulled towards the hole at %v", id, before[0], after[0], openX)
 		}
 	}
-	// Twice as close, pulled harder
+	// Nearer (120 px against 150 px), pulled harder
 	if moved, movedFar := math.Abs(storedXY(t, room, "victim")[0]-starts["victim"][0]), math.Abs(storedXY(t, room, "killer")[0]-starts["killer"][0]); moved <= movedFar {
 		t.Errorf("the player 120 px away moved %v px, the one 150 px away %v px: want the nearer one pulled harder", moved, movedFar)
 	}
@@ -212,7 +236,7 @@ func TestBlackHole_PullAddsToKeys(t *testing.T) {
 			sideline(t, room)
 			player := joinAt(t, room, "player", besideHole(tt.distance), groundY)
 			landHole(t, room, clock)
-			start := holeDistance(t, player)
+			start := holeDistance(player)
 			if tt.key != "" {
 				pressKey(room, "player", tt.key)
 			}
@@ -223,7 +247,7 @@ func TestBlackHole_PullAddsToKeys(t *testing.T) {
 				}
 				quietPullTicks(t, room, clock, testTickInterval, nil)
 			}
-			end := holeDistance(t, player)
+			end := holeDistance(player)
 			if ok := map[string]bool{
 				"out":    end > constants.BlackHoleReachPx,
 				"in":     end <= constants.BlackHoleReachPx,
@@ -258,7 +282,7 @@ func TestBlackHole_DashEscapes(t *testing.T) {
 			player := joinAt(t, room, "player", besideHole(tt.distance), groundY)
 			landHole(t, room, clock)
 			quietPullTicks(t, room, clock, tt.drift, nil)
-			if d := holeDistance(t, player); d < constants.BlackHoleReachPx/2 || d > constants.BlackHoleReachPx {
+			if d := holeDistance(player); d < constants.BlackHoleReachPx/2 || d > constants.BlackHoleReachPx {
 				t.Fatalf("the player is %v px from the hole before its dash, want it in the outer half of the reach", d)
 			}
 
@@ -267,9 +291,9 @@ func TestBlackHole_DashEscapes(t *testing.T) {
 			out := false
 			for elapsed := time.Duration(0); elapsed < 500*time.Millisecond; elapsed += testTickInterval {
 				quietPullTicks(t, room, clock, testTickInterval, nil)
-				out = out || holeDistance(t, player) > constants.BlackHoleReachPx
+				out = out || holeDistance(player) > constants.BlackHoleReachPx
 			}
-			if d := holeDistance(t, player); !out || d <= constants.BlackHoleReachPx {
+			if d := holeDistance(player); !out || d <= constants.BlackHoleReachPx {
 				t.Errorf("the player is %v px from the hole 0.5 s after its dash, want it out of reach and staying out", d)
 			}
 		})
@@ -349,17 +373,6 @@ func TestBlackHole_GathersArrows_Closes(t *testing.T) {
 	}
 }
 
-// fallIn returns how far a player at rest falls in d, with no pull.
-func fallIn(d time.Duration) float64 {
-	const gravity = constants.PlayerGravityMetersPerSec2 * constants.PxPerMeter
-	return gravity * d.Seconds() * d.Seconds() / 2
-}
-
-// arrowSlideStep is the longest step of an arrow sliding towards a black hole.
-func arrowSlideStep() float64 {
-	return constants.ArrowGroundedRadiusPx / 2
-}
-
 func TestBlackHole_NoPickupWhileOpen(t *testing.T) {
 	t.Parallel()
 	room, clock := newManualClockRoom(t, nil)
@@ -428,12 +441,6 @@ func TestBlackHoleArrow_HitsPlayer_OpensThere(t *testing.T) {
 	}
 }
 
-// holeDistanceFrom returns how far a player's centre is from (x, y).
-func holeDistanceFrom(player *game_objects.PlayerGameObject, x, y float64) float64 {
-	px, py, _ := player.Location()
-	return math.Hypot(px-x, py-y)
-}
-
 func TestBlackHoleArrow_FromItem_FiredAndCaught(t *testing.T) {
 	t.Parallel()
 	room, clock := newManualClockRoom(t, nil)
@@ -493,4 +500,60 @@ func TestItemDrops_BlackHole_DropsWhereChosen(t *testing.T) {
 	placePlayer(room, roomPlayer(t, room, "victim"), x, y)
 	runTicks(room, clock, testTickInterval)
 	assertHolds(t, room, "victim", constants.ItemKindBlackHole)
+}
+
+func TestBlackHole_TwoHoles_PullsAddUp(t *testing.T) {
+	t.Parallel()
+	room, clock := newManualClockRoom(t, nil)
+	sideline(t, room)
+	// Halfway between two holes, which pull it both ways at once
+	joinAt(t, room, "between", openX, groundY)
+	// In reach of the left one only
+	left := joinAt(t, room, "left", openX-250, groundY)
+	openHoleAt(t, room, "left hole", openX-100, groundArrowY)
+	openHoleAt(t, room, "right hole", openX+100, groundArrowY)
+
+	quietPullTicks(t, room, clock, 300*time.Millisecond, nil)
+	if got := storedXY(t, room, "between"); math.Abs(got[0]-openX) > 1e-6 {
+		t.Errorf("the player between the holes went to x %v, want it held at %v by both", got[0], openX)
+	}
+	if x, _, _ := left.Location(); x <= openX-250 {
+		t.Errorf("the player in reach of one hole stayed at x %v, want it pulled right", x)
+	}
+}
+
+func TestBlackHole_PulledAcrossTheRoomEdge(t *testing.T) {
+	t.Parallel()
+	for name, blocked := range map[string]bool{"wraps": false, "wrap blocked": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			room, clock := newManualClockRoom(t, nil)
+			sideline(t, room)
+			const wallTop, wallBottom = 200.0, 400.0
+			if blocked {
+				// Where the wrap would put the player
+				room.addObject(game_objects.NewBlockGameObject("wall", []*geo.Point{
+					geo.NewPoint(800, wallTop), geo.NewPoint(880, wallTop), geo.NewPoint(880, wallBottom), geo.NewPoint(800, wallBottom),
+				}))
+			}
+			// Beyond the left edge, so the pull carries the player past the wrap line
+			openHoleAt(t, room, "hole", -60, 300)
+			player := joinAt(t, room, "player", 60, 300)
+			wrapped := false
+			quietPullTicks(t, room, clock, 500*time.Millisecond, func() {
+				x, y, _ := player.Location()
+				if blocked && x > 800-constants.PlayerRadius && y > wallTop-constants.PlayerRadius && y < wallBottom+constants.PlayerRadius {
+					t.Fatalf("the player at (%v, %v) is inside the wall", x, y)
+				}
+				wrapped = wrapped || x > constants.RoomSizePixelsX
+			})
+			x, _, _ := player.Location()
+			if !blocked && (!wrapped || x <= constants.RoomSizePixelsX) {
+				t.Errorf("the player is at x %v, want it wrapped to the right side and left there, out of reach", x)
+			}
+			if blocked && (wrapped || x < -constants.RoomWrapDistancePx) {
+				t.Errorf("the player is at x %v (wrapped %v), want the wrap refused at the wrap line", x, wrapped)
+			}
+		})
+	}
 }

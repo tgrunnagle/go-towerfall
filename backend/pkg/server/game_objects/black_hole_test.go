@@ -1,0 +1,84 @@
+package game_objects
+
+import (
+	"math"
+	"testing"
+	"time"
+
+	"go-ws-server/pkg/server/constants"
+	"go-ws-server/pkg/server/geo"
+	"go-ws-server/pkg/server/simclock"
+)
+
+func TestBlackHolePull_SeveralHoles_AddUp(t *testing.T) {
+	t.Parallel()
+	const reach = constants.BlackHoleReachPx
+	// The pull of one hole 100 px away, half its strength at the centre
+	const half = constants.BlackHolePullPxPerSec2 / 2
+	tests := []struct {
+		name        string
+		centers     []*geo.Point
+		wantAx      float64
+		wantAy      float64
+		wantInReach bool
+	}{
+		{name: "one hole", centers: []*geo.Point{geo.NewPoint(100, 0)}, wantAx: half, wantInReach: true},
+		{name: "one hole below", centers: []*geo.Point{geo.NewPoint(0, 100)}, wantAy: half, wantInReach: true},
+		{
+			name:    "two holes on the same side",
+			centers: []*geo.Point{geo.NewPoint(100, 0), geo.NewPoint(150, 0)},
+			// 100 px away and 150 px away
+			wantAx:      half + constants.BlackHolePullPxPerSec2*(1-150/reach),
+			wantInReach: true,
+		},
+		{name: "two holes opposite", centers: []*geo.Point{geo.NewPoint(100, 0), geo.NewPoint(-100, 0)}, wantInReach: true},
+		{name: "one in reach, one not", centers: []*geo.Point{geo.NewPoint(-300, 0), geo.NewPoint(100, 0)}, wantAx: half, wantInReach: true},
+		{name: "at a centre", centers: []*geo.Point{geo.NewPoint(0, 0)}, wantInReach: true},
+		{name: "outside both", centers: []*geo.Point{geo.NewPoint(reach+1, 0), geo.NewPoint(0, -reach-1)}},
+		{name: "no holes"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			ax, ay, inReach := blackHolePull(0, 0, tt.centers)
+			if math.Abs(ax-tt.wantAx) > 1e-9 || math.Abs(ay-tt.wantAy) > 1e-9 || inReach != tt.wantInReach {
+				t.Errorf("blackHolePull = (%v, %v, %v), want (%v, %v, %v)", ax, ay, inReach, tt.wantAx, tt.wantAy, tt.wantInReach)
+			}
+		})
+	}
+}
+
+func TestPullTowards_Swap_DropsPull(t *testing.T) {
+	t.Parallel()
+	for name, swap := range map[string]bool{"without a swap": false, "after a swap": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			clock := simclock.NewManualClock()
+			player := newTestPlayer(t, clock, 5, 100, 100)
+			centers := []*geo.Point{geo.NewPoint(200, 100)}
+			// A pull that has built up over some ticks
+			for range 10 {
+				player.pullTowards(centers, nil, clock.Now())
+				clock.Advance(20 * time.Millisecond)
+			}
+			if player.pullDx <= 0 {
+				t.Fatalf("pull velocity %v after 10 ticks, want it towards the hole", player.pullDx)
+			}
+			if swap {
+				// Still in reach where it lands
+				player.swapTo(120, 100)
+			}
+			x, _, _ := player.Location()
+
+			moved := player.pullTowards(centers, nil, clock.Now())
+
+			after, _, _ := player.Location()
+			if swap && (moved || after != x || player.pullDx != 0) {
+				t.Errorf("after the swap the pull moved the player from x %v to %v with pull velocity %v, want it to start from rest", x, after, player.pullDx)
+			}
+			if !swap && (!moved || after <= x) {
+				t.Errorf("without a swap the pull moved the player from x %v to %v, want it carried on", x, after)
+			}
+		})
+	}
+}
