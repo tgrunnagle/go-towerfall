@@ -132,12 +132,12 @@ func (s *stompPath) fallSpeed() float64 {
 // come down to count as coming down on it. A player moves by the speed it had at the start
 // of a step, so inputs that split its tick into shorter steps, or a wall jump's lock that
 // ends in it, make it cover more than one that falls together with it: up to half of what
-// gravity adds to the speed over the path.
+// gravity adds to the speed over the path, under the room's gravity at the time.
 // The slack stays below the slowest fall that stomps, so that such a fall onto a standing
 // player always does, however long the tick.
 func (s *stompPath) speedSlack() float64 {
 	const gravity = constants.PlayerGravityMetersPerSec2 * constants.PxPerMeter
-	slack := stompSpeedSlopPxPerSec + gravity*s.to.at.Sub(s.from.at).Seconds()/2
+	slack := stompSpeedSlopPxPerSec + gravity*s.player.roomEffects.gravitySeconds(s.from.at, s.to.at)/2
 	return math.Min(slack, stompMinFallPxPerSec-stompSpeedSlopPxPerSec)
 }
 

@@ -119,10 +119,12 @@ gh workflow run release.yml --ref main -f version=X.Y.Z
 ```
 
 A release is a `vX.Y.Z` tag, a GitHub Release (marked a pre-release when the version has a
-`-` suffix), and one `linux/arm64` image per component, all from the head of `main`. The run
+`-` suffix), and one `linux/amd64` image per component, all from the head of `main`. The run
 first runs the backend, frontend, browser test, and integration workflows on that commit,
 tests included, and publishes nothing if any of them fails. Pushes to `main` never
-release, and releasing never deploys.
+release, and releasing never deploys: deployments are managed in a private infrastructure
+repository, which pins a release's digests. Releases up to v0.1.0 have `linux/arm64` images,
+not `linux/amd64`.
 
 The images are public:
 
@@ -159,6 +161,7 @@ task release:verify VERSION=X.Y.Z
 - Take a black hole when one drops: your next arrow opens a black hole where it lands, or at the player it hits. For 2 s it pulls in every player within the ring around it, you too, and the arrows on the ground. Walk against it at its edge, or dash to get out. It kills nobody, and leaves its arrow behind
 - Take a recall arrow when one drops: half a second after your next arrow lands it flies back to you, through blocks, and kills on both trips. Nobody can pick it up until then
 - Take feather boots when they drop: for 8 s you have three jumps or dashes in the air instead of two, and fall slowly. The bar under you shows the time left. If they end in the air after you used two, you cannot steer until you land
+- Take the low gravity item, a moon, when one drops: for 8 s every player and arrow in the room falls at 40% of the normal gravity. A banner shows the time left. Taking another one starts the 8 s again
 - Press M, or use the button below the game, to mute or unmute the sound
 - With an Xbox controller (press any button on it to connect it, on HTTPS or `localhost`):
   - Left stick or D-pad left and right to move, down to fall fast

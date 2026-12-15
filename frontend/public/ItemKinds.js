@@ -17,7 +17,10 @@ import { Constants } from './Constants.js';
 //                            circle has the radius playerRadius
 //   effectSec, effectColor   for a player item with a time limit: how long it acts, and the
 //                            colour of the bar that shows its holder the time left
-// The icon and the arrow are for arrow items only, and the effect for player items.
+//   effectName, roomTint     the name on the banner of a room item while it acts on everyone,
+//                            and the colour laid over the backdrop meanwhile
+// The icon and the arrow are for arrow items only, the effect for player items, and the
+// name and the tint for room items.
 const ITEM_KINDS = {
     bomb: {
         itemFrame: 'bomb',
@@ -109,6 +112,13 @@ const ITEM_KINDS = {
         drawEffect: drawBootWings,
         effectSec: Constants.BOOTS_TIME_SEC,
         effectColor: Constants.BOOTS_TIME_COLOR,
+    },
+    lowgravity: {
+        itemFrame: 'lowGravity',
+        itemCentreY: 5, // the middle of the moon
+        drawPlain: drawPlainMoon,
+        effectName: 'Low gravity',
+        roomTint: Constants.LOW_GRAVITY_TINT_COLOR,
     },
 };
 
@@ -242,6 +252,20 @@ function drawPlainGhost(canvasCtx, x, y, radius) {
         canvasCtx.beginPath();
         canvasCtx.arc(x + side * radius / 3, y, radius / 6, 0, Math.PI * 2);
         canvasCtx.fillStyle = Constants.GHOST_PLAIN_RIM_COLOR;
+        canvasCtx.fill();
+    });
+}
+
+// A moon: a pale disc with two craters
+function drawPlainMoon(canvasCtx, x, y, radius) {
+    canvasCtx.beginPath();
+    canvasCtx.arc(x, y, radius, 0, Math.PI * 2);
+    canvasCtx.fillStyle = Constants.LOW_GRAVITY_PLAIN_COLOR;
+    canvasCtx.fill();
+    canvasCtx.fillStyle = Constants.LOW_GRAVITY_PLAIN_CRATER_COLOR;
+    [[-0.35, -0.3, 0.3], [0.35, 0.3, 0.2]].forEach(([dx, dy, size]) => {
+        canvasCtx.beginPath();
+        canvasCtx.arc(x + dx * radius, y + dy * radius, size * radius, 0, Math.PI * 2);
         canvasCtx.fill();
     });
 }

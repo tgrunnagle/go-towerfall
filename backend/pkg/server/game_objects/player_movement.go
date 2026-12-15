@@ -67,7 +67,9 @@ type playerMotion struct {
 	lastWrap wrapWay
 	// walkDx is the horizontal velocity the held keys ask for
 	walkDx float64
-	solids []*geo.Polygon
+	// effects are those of the player's room, which set its gravity, and may be nil
+	effects *RoomEffects
+	solids  []*geo.Polygon
 	// hits holds the contact points that stopped the player on an axis
 	hits []*geo.Point
 }
@@ -218,7 +220,8 @@ func (m *playerMotion) resting() bool {
 
 // moveTo moves the player to now, stopping at the solid objects among roomObjects. A
 // dash, a wall jump's lock or feather boots that end on the way split the move at their end
-// time. It reads the player's state but does not change it.
+// time, and so does a change of the room's gravity. It reads the player's state but does not
+// change it.
 func (p *PlayerGameObject) moveTo(now time.Time, roomObjects []GameObject) *playerMotion {
 	number := func(key string) float64 {
 		value, _ := p.GetStateValue(key)
@@ -237,6 +240,7 @@ func (p *PlayerGameObject) moveTo(now time.Time, roomObjects []GameObject) *play
 		lastWall:  p.lastWall,
 		lastWrap:  p.lastWrap,
 		walkDx:    p.walkVelocity(),
+		effects:   p.roomEffects,
 		solids:    solidPolygons(roomObjects),
 	}
 	m.startX, m.startY = m.x, m.y
@@ -251,7 +255,7 @@ func (p *PlayerGameObject) moveTo(now time.Time, roomObjects []GameObject) *play
 	}
 	for {
 		end, ends := m.nextEnd(now)
-		m.fall(end.Sub(from).Seconds())
+		m.fall(from, end)
 		if !ends {
 			return m
 		}
@@ -300,14 +304,22 @@ func (m *playerMotion) dashTo(from, now time.Time) time.Time {
 	return to
 }
 
-// fall moves a player that is not dashing for elapsedSec: by the velocity it had, which
-// gravity then changes.
-func (m *playerMotion) fall(elapsedSec float64) {
+// fall moves a player that is not dashing from one time to another. Where the room's gravity
+// changes on the way, the move is split there.
+func (m *playerMotion) fall(from, to time.Time) {
+	for _, phase := range m.effects.gravityPhases(from, to) {
+		m.fallFor(phase.seconds, phase.ratio)
+	}
+}
+
+// fallFor moves a player that is not dashing for elapsedSec: by the velocity it had, which
+// gravity, ratio times the normal one, then changes.
+func (m *playerMotion) fallFor(elapsedSec, ratio float64) {
 	const gravity = constants.PlayerGravityMetersPerSec2 * constants.PxPerMeter
 	const maxSpeed = constants.MaxVelocityMetersPerSec * constants.PxPerMeter
 	moveX, moveY := m.dx*elapsedSec, m.dy*elapsedSec
 	m.dx = capVelocity(m.dx, maxSpeed)
-	m.dy = capVelocity(m.pulledDown(gravity*elapsedSec), maxSpeed)
+	m.dy = capVelocity(m.pulledDown(gravity*ratio*elapsedSec), maxSpeed)
 	m.travel(moveX, moveY)
 }
 

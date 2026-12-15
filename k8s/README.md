@@ -1,8 +1,6 @@
 # Kubernetes Deployment for go-towerfall
 
-This directory contains Kubernetes manifests for deploying the go-towerfall application (frontend, backend, and bot2) to a Kubernetes cluster with Cloudflare Tunnel for internet exposure.
-
-The production cluster on AWS (k3s on EC2, reached through SSM, with the `aws:*` tasks) is described in [AWS.md](AWS.md). Its account-specific settings go in the same gitignored `k8s/.env`; see the AWS section of `.env.example`.
+This directory contains Kubernetes manifests for deploying the go-towerfall application (frontend, backend, and bot2) to a local kind cluster, optionally with a Cloudflare Tunnel for internet exposure.
 
 ## Prerequisites
 
@@ -25,12 +23,11 @@ The production cluster on AWS (k3s on EC2, reached through SSM, with the `aws:*`
 | `FRONTEND_DOMAIN` | Domain for frontend (tunnel only) | `game.example.com` |
 | `IMAGE_REGISTRY` | Container registry prefix (default `towerfall`) | `ghcr.io/user` or `towerfall` |
 | `IMAGE_TAG` | Image tag (default `latest`; set by the tasks) | `towerfall-my-worktree` |
-| `BACKEND_IMAGE` | Full backend image reference (default `${IMAGE_REGISTRY}/backend:${IMAGE_TAG}`); prod deploys set a digest | `ghcr.io/owner/repo/backend@sha256:...` |
+| `BACKEND_IMAGE` | Full backend image reference (default `${IMAGE_REGISTRY}/backend:${IMAGE_TAG}`) | `ghcr.io/owner/repo/backend@sha256:...` |
 | `FRONTEND_IMAGE` | Full frontend image reference (default `${IMAGE_REGISTRY}/frontend:${IMAGE_TAG}`) | `ghcr.io/owner/repo/frontend@sha256:...` |
 | `BOT2_IMAGE` | Full bot2 image reference (default `${IMAGE_REGISTRY}/bot2:${IMAGE_TAG}`) | `towerfall/bot2:latest` |
 | `K8S_CONTEXT` | kubectl context to apply to (default: current; set by the tasks) | `kind-towerfall-my-worktree` |
 | `K8S_TUNNEL` | `true` to deploy the Cloudflare tunnel (default `true`; set by the tasks) | `false` |
-| `K8S_INGRESS_HOST` | Ingress mode: renders `templates/ingress/ingress.yaml`, an Ingress for this host with TLS from Traefik's Let's Encrypt resolver `le` (the AWS prod cluster). Needs `K8S_TUNNEL=false`; with `K8S_TUNNEL=true` the scripts fail. Unset (default), `--apply` deletes any existing `ingress/towerfall` | `game.example.com` |
 | `K8S_BOT2` | `true` (default) or `false`; any other value is an error. With `false`, bot2 is not rendered and `--apply` deletes any existing bot2 Deployment | `false` |
 
 ## Quick Start Using Task Commands
@@ -285,7 +282,7 @@ kubectl cluster-info --context kind-towerfall
 
 ## Deployment with Cloudflare Tunnel
 
-For production deployment with external access via Cloudflare:
+To reach a kind deployment from the internet via Cloudflare:
 
 ### 1. Create Cloudflare Tunnel
 
@@ -444,7 +441,7 @@ Every container runs as a non-root user with a read-only root filesystem, no cap
 | `bot2` | 10001 | `/tmp` |
 | `cloudflared` | 65532 (`nonroot` in its image) | none |
 
-The manifests set the user as a number even though the images do too. Images released before they named a user would otherwise be refused after a rollback, and `cloudflared`'s image names its user, which Kubernetes cannot verify is not root.
+The manifests set the user as a number even though the images do too. Images released before they named a user would otherwise be refused, and `cloudflared`'s image names its user, which Kubernetes cannot verify is not root.
 
 ### Adding a writable path
 
@@ -480,4 +477,3 @@ Leave `TRAINING_STEP_API_ENABLED` unset on the backend Deployment. It enables st
 | Per-checkout clusters by default | Parallel worktrees and coding agents don't collide on cluster names, image tags, kubectl context, or the tunnel |
 | .env.example + .env pattern | Provides documentation while keeping secrets out of git |
 | kind for local dev | Lightweight, Docker-based Kubernetes for fast iteration |
-| Prod: k3s on one EC2 instance ([AWS.md](AWS.md)) | Lowest running cost that still serves HTTPS (no EKS control-plane fee; see the cost section of AWS.md). Traefik with Let's Encrypt is the only entry point, on one hostname with the frontend proxying `/api/` and `/ws`; the Kubernetes API is reached only through SSM |

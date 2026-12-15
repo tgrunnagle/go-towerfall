@@ -146,6 +146,10 @@ type GameRoom struct {
 	// itemDrops is which items appear and when, and nil in a room without item drops
 	itemDrops *itemDrops
 
+	// effects are what the room items that have been taken do to everyone in the room. The
+	// pointer is set once during construction
+	effects *game_objects.RoomEffects
+
 	// stepClock is the manual clock of a stepped room, and nil for every other
 	// room. A stepped room has no tick goroutine; it advances only when stepped.
 	stepClock *simclock.ManualClock
@@ -335,6 +339,7 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 		clock:              config.clock,
 		spawnRand:          newLockedRand(config.seed),
 		stepClock:          config.stepClock,
+		effects:            game_objects.NewRoomEffects(),
 	}
 	if config.itemDrops {
 		room.itemDrops = newItemDrops(config.itemKinds, config.clock.Now())
@@ -379,6 +384,7 @@ func (r *GameRoom) AddPlayer(playerID string, player *ConnectedPlayer) bool {
 			return r.spawnLocation(append(r.livingPlayerPositions(player.ID), r.minePositions()...))
 		}
 		gameObject := game_objects.NewPlayerGameObjectWithRespawnTime(player.ID, player.Name, player.Token, getRespawnLocation, r.Map.WrapPosition, respawnTime, r.clock)
+		gameObject.SetRoomEffects(r.effects)
 		if r.match != nil {
 			// In a match a dead player stays dead until the next round, and a player
 			// who joins during one waits for it too
@@ -854,14 +860,15 @@ func (r *GameRoom) clearPlayerStats() {
 	}
 }
 
-// restartPlayers clears the arrows and everything else that is not a player, starts the
-// wait for the next item again, and puts each player, alive and in its initial state, at a
-// spawn location. The caller must hold simLock.
+// restartPlayers clears the arrows and everything else that is not a player, ends the effects
+// of room items, starts the wait for the next item again, and puts each player, alive and in
+// its initial state, at a spawn location. The caller must hold simLock.
 func (r *GameRoom) restartPlayers() {
 	// Clear all non-player objects (arrows, bullets, etc.) and drop their subscriptions
 	for _, id := range r.ObjectManager.ClearNonPlayerObjects() {
 		r.EventManager.UnsubscribeAll(id)
 	}
+	r.effects.Clear()
 	if r.itemDrops != nil {
 		r.itemDrops.restart(r.clock.Now())
 	}

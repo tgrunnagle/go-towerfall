@@ -319,28 +319,33 @@ func TestPlayerStomp_FallTogetherWithInputs_NobodyDies(t *testing.T) {
 	t.Parallel()
 	for _, dy := range []float64{150, 300, 450, fastestFall} {
 		for _, upperFirst := range []bool{true, false} {
-			t.Run(fmt.Sprintf("%v px/s, upper joins first %v", dy, upperFirst), func(t *testing.T) {
-				t.Parallel()
-				room, clock := newManualClockRoom(t, nil)
-				// The lower one walks in, and they touch with the upper one 32 px higher
-				players := []stompPlayer{
-					{id: "killer", x: 380, y: 120, dy: dy},
-					{id: "victim", x: 440, y: 152, dx: -walkPxPerSec, dy: dy},
-				}
-				if !upperFirst {
-					players[0].id, players[1].id = "victim", "killer"
-				}
-				startStomp(t, room, players...)
-				for n := range 10 {
-					// The input splits the tick of the upper one, which then falls a little further
-					clock.Advance(testTickInterval / 2)
-					releaseKey(room, players[0].id, "D")
-					clock.Advance(testTickInterval / 2)
-					if deaths := deathsIn(t, applyEvent(room, roomTick(room))); len(deaths) != 0 {
-						t.Fatalf("deaths in tick %d = %v, want none", n, deaths)
+			for _, low := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%v px/s, upper joins first %v, low gravity %v", dy, upperFirst, low), func(t *testing.T) {
+					t.Parallel()
+					room, clock := newManualClockRoom(t, nil)
+					if low {
+						startLowGravityIn(t, room, clock)
 					}
-				}
-			})
+					// The lower one walks in, and they touch with the upper one 32 px higher
+					players := []stompPlayer{
+						{id: "killer", x: 380, y: 120, dy: dy},
+						{id: "victim", x: 440, y: 152, dx: -walkPxPerSec, dy: dy},
+					}
+					if !upperFirst {
+						players[0].id, players[1].id = "victim", "killer"
+					}
+					startStomp(t, room, players...)
+					for n := range 10 {
+						// The input splits the tick of the upper one, which then falls a little further
+						clock.Advance(testTickInterval / 2)
+						releaseKey(room, players[0].id, "D")
+						clock.Advance(testTickInterval / 2)
+						if deaths := deathsIn(t, applyEvent(room, roomTick(room))); len(deaths) != 0 {
+							t.Fatalf("deaths in tick %d = %v, want none", n, deaths)
+						}
+					}
+				})
+			}
 		}
 	}
 }
