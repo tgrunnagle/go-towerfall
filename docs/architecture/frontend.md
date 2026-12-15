@@ -69,6 +69,7 @@ frontend/
 │   ├── game-object.test.mjs
 │   ├── gamepad.test.mjs
 │   ├── game-state-manager.test.mjs
+│   ├── ghost.test.mjs
 │   ├── index-html.test.mjs
 │   ├── input.test.mjs
 │   ├── kill-effects.test.mjs
@@ -306,25 +307,25 @@ GameObject                        # Server/client state separation (L12-74)
 |-------|------|---------|
 | **PlayerGameObject** | [PlayerGameObject.js](../../frontend/public/game_objects/PlayerGameObject.js) | Renders as an archer (`drawArcher()`, L229-257, see Player sprite below) tinted by `getPlayerColor()` (L162-164), which turns the player ID into a hue at a fixed saturation and lightness, or with most of that colour gone while it is committed (see Dash and commitment below). Around and above it: the shot indicator (see below), the name, and an icon per arrow (L290-310). Only the current player gets a marker above its name and a short dotted line from the bow at the exact aim (L320-330). Death animation with blinking where the player died, for 3 s or until the player lives again (L489-516): `setServerState()` ignores the velocity of a dead player, which a full update reports as falling. |
 | **BulletGameObject** | [BulletGameObject.js](../../frontend/public/game_objects/BulletGameObject.js) | Create animation shows predicted trajectory (L6-24). Destroy animation shows expanding red circle (L26-44). |
-| **ArrowGameObject** | [ArrowGameObject.js](../../frontend/public/game_objects/ArrowGameObject.js) | Renders as a sprite with its tail at the position and its tip 20 px ahead (L66-83), like the server's hitbox, turned to the last `dir` the server sent. A landed arrow's state has no `dir`, except that of a bouncy arrow, so it keeps that angle, and one first seen landed points straight down (L10-12, kept by `setServerState()`, L18-24). One seen landing **quivers**: `quiverAngle()` (L87-92) turns it by up to `ARROW_QUIVER_MAX_RAD` (8 degrees) around its tip, settling within `ARROW_QUIVER_TIME_SEC` (0.25 s). Destroy animation shows an expanding 'X' for `ARROW_DESTROY_ANIMATION_TIME` (L139-166). |
+| **ArrowGameObject** | [ArrowGameObject.js](../../frontend/public/game_objects/ArrowGameObject.js) | Renders as a sprite with its tail at the position and its tip 20 px ahead (L71-89), like the server's hitbox, turned to the last `dir` the server sent. A landed arrow's state has no `dir`, except that of a bouncy arrow, so it keeps that angle, and one first seen landed points straight down (L10-12, kept by `setServerState()`, L18-24). One seen landing **quivers**: `quiverAngle()` (L93-98) turns it by up to `ARROW_QUIVER_MAX_RAD` (8 degrees) around its tip, settling within `ARROW_QUIVER_TIME_SEC` (0.25 s). Destroy animation shows an expanding 'X' for `ARROW_DESTROY_ANIMATION_TIME` (L146-173). |
 | **ItemGameObject** | [ItemGameObject.js](../../frontend/public/game_objects/ItemGameObject.js) | An item that lies in the arena, drawn by its kind (see Items below). No animations. |
 | **BlockGameObject** | [BlockGameObject.js](../../frontend/public/game_objects/BlockGameObject.js) | Static polygon from a points array. Keeps the base class's empty `render()`: `BlockLayer` tiles it, or calls `drawFlat()` (L6-18) for a flat green fill. No animations. |
 
 ### Sprites ([Sprites.js](../../frontend/public/Sprites.js))
 
-The art is PNG sheets in `frontend/public/sprites/`: `player.png`, `items.png`, `tiles.png`, and a backdrop per room theme. They are at one image pixel per **art pixel**, with every pixel fully opaque or fully transparent. An art pixel is drawn as 2×2 canvas pixels in game coordinates (`ART_SCALE`), without smoothing. `FRAMES` (L32-71) names each sprite's rectangle in its sheet. A backdrop has no frames: it is drawn whole. `player.png` and `items.png` are drawn by hand. `scripts/generate-room-art.js` writes `tiles.png` and the backdrops, so a change made to those files by hand is lost on its next run.
+The art is PNG sheets in `frontend/public/sprites/`: `player.png`, `items.png`, `tiles.png`, and a backdrop per room theme. They are at one image pixel per **art pixel**, with every pixel fully opaque or fully transparent. An art pixel is drawn as 2×2 canvas pixels in game coordinates (`ART_SCALE`), without smoothing. `FRAMES` (L32-74) names each sprite's rectangle in its sheet. A backdrop has no frames: it is drawn whole. `player.png` and `items.png` are drawn by hand. `scripts/generate-room-art.js` writes `tiles.png` and the backdrops, so a change made to those files by hand is lost on its next run.
 
 The shared `sprites` instance:
 
 | Method | Location | Purpose |
 |--------|----------|---------|
-| `load()` | L83-97 | Starts loading the sheets, once, from `Game.initGame()`. A sheet that fails logs one error |
-| `isLoaded()` | L105-107 | Whether the named sheets can be drawn |
-| `draw()` | L111-129 | Draws a frame, optionally mirrored or tinted |
-| `tintedFrame()` | L131-150 | A frame multiplied by a colour, cached per frame and colour |
-| `reset()` | L153-155 | Drops the tinted frames, from `GameStateManager.reset()` |
+| `load()` | L86-100 | Starts loading the sheets, once, from `Game.initGame()`. A sheet that fails logs one error |
+| `isLoaded()` | L108-110 | Whether the named sheets can be drawn |
+| `draw()` | L114-132 | Draws a frame, optionally mirrored or tinted |
+| `tintedFrame()` | L134-153 | A frame multiplied by a colour, cached per frame and colour |
+| `reset()` | L156-158 | Drops the tinted frames, from `GameStateManager.reset()` |
 
-**Plain-shape fallback.** The game never waits for art. Until a sheet loads, or if it fails, whatever needs it draws a plain shape: a circle with velocity and aim lines for a player (which needs both `player.png` and `items.png`), a triangle or 'X' for an arrow, a ring with ticks for the reticle, a disc with a fuse for a bomb, a blue shape with a point at the bottom for a shield, two triangles that point opposite ways for a swap arrow item, a disc with a band for a bouncy arrow's item, a half disc on a striped base for a mine, three strokes that fan out for a split arrow's item, a disc with a rim for an item of an unknown kind (also once the sheets are loaded), a flat green polygon for a block, a plain colour for the backdrop.
+**Plain-shape fallback.** The game never waits for art. Until a sheet loads, or if it fails, whatever needs it draws a plain shape: a circle with velocity and aim lines for a player (which needs both `player.png` and `items.png`), a triangle or 'X' for an arrow, a ring with ticks for the reticle, a disc with a fuse for a bomb, a blue shape with a point at the bottom for a shield, two triangles that point opposite ways for a swap arrow item, a disc with a band for a bouncy arrow's item, a half disc on a striped base for a mine, three strokes that fan out for a split arrow's item, a little ghost for a ghost arrow's, a disc with a rim for an item of an unknown kind (also once the sheets are loaded), a flat green polygon for a block, a plain colour for the backdrop.
 
 `nginx.conf` serves `.png` with `Cache-Control: no-cache`, so browsers check for a new sheet on each load and new code does not draw an old sheet.
 
@@ -396,7 +397,7 @@ The server decides everything about items (see [backend.md](backend.md#item)). E
 
 - **Item.** `ItemGameObject` draws the item, which bobs by `ITEM_BOB_PX` (3 px) around its place, which does not move.
 - **Holder.** While a player's `itm` is not empty, `drawArrowIcons()` (L290-310) adds a small icon of that kind after its arrow icons, also when it has none.
-- **Special arrow.** While an arrow has a `kind`, it is drawn with that kind's `arrowFrame` (`ArrowGameObject.isSpecial()`). A bomb arrow, a mine, and an arrow of an unknown kind have the `specialArrow` frame, a glowing head on red fletching. Another kind can use it too, so it needs no arrow art of its own. A swap arrow does not kill, so it has a frame of its own, `swapArrow`, with a blue head on violet fletching. A bouncy arrow endangers its shooter too, so it has one as well, `bouncyArrow`, in green. The middle arrow of a split shot has `splitArrow`, in orange, so that players see which of the three carries the item. The other two have no `kind` and look like any other arrow. Until the sprites load, its triangle is the kind's `arrowPlainColor`, for a bomb `SPECIAL_ARROW_PLAIN_COLOR`, a yellow, for a swap arrow `SWAP_COLOR`, a blue, for a bouncy arrow `BOUNCY_PLAIN_COLOR`, a green, and for a split arrow `SPLIT_PLAIN_COLOR`, an orange. Once a bomb arrow or a mine has exploded or a swap, bouncy or split arrow has landed it looks like any other.
+- **Special arrow.** While an arrow has a `kind`, it is drawn with that kind's `arrowFrame` (`ArrowGameObject.isSpecial()`). A bomb arrow, a mine, and an arrow of an unknown kind have the `specialArrow` frame, a glowing head on red fletching. Another kind can use it too, so it needs no arrow art of its own. A swap arrow does not kill, so it has a frame of its own, `swapArrow`, with a blue head on violet fletching. A bouncy arrow endangers its shooter too, so it has one as well, `bouncyArrow`, in green. The middle arrow of a split shot has `splitArrow`, in orange, so that players see which of the three carries the item. The other two have no `kind` and look like any other arrow. A ghost arrow passes through blocks, so it has `ghostArrow`, in pale blue, and it is drawn half transparent (the kind's `arrowAlpha`, `GHOST_ARROW_ALPHA`), with and without sprites, so that players see when it turns solid. Until the sprites load, its triangle is the kind's `arrowPlainColor`, for a bomb `SPECIAL_ARROW_PLAIN_COLOR`, a yellow, for a swap arrow `SWAP_COLOR`, a blue, for a bouncy arrow `BOUNCY_PLAIN_COLOR`, a green, for a split arrow `SPLIT_PLAIN_COLOR`, an orange, and for a ghost arrow `GHOST_PLAIN_COLOR`, a pale blue. Once a bomb arrow or a mine has exploded, a swap, bouncy or split arrow has landed or a ghost arrow has turned solid it looks like any other.
 - **Explosion.** An `explosion` event draws a ring, faintly filled, that grows to exactly the event's `radius` in `EXPLOSION_GROW_SEC` (0.12 s), so that players learn its reach, and fades until `EXPLOSION_TIME_SEC` (0.3 s). It is `createExplosionRing()` in [AnimationsManager.js](../../frontend/public/AnimationsManager.js) (L53-74).
 - **Shield.** While a player's `fx` has a `shield`, `drawEffects()` (L313-317) draws a bubble around it, `SHIELD_BUBBLE_OFFSET_PX` (14 px) outside its body and so outside the catch ring and the shot indicator. It is the same with and without sprites. A `shield_popped` event draws a ring that starts as the bubble, grows and fades in `SHIELD_POP_TIME_SEC` (0.3 s), `createShieldPop()` in [AnimationsManager.js](../../frontend/public/AnimationsManager.js) (L16-21), and plays the `shieldPop` sound. The pop has an event because a room reset and a new round take the shield away without one. Nothing shows the 0.5 s after the pop in which the player cannot die.
 - **Swap.** A `swap` event draws a ring at each of its two places that closes in and fades in `SWAP_RING_TIME_SEC` (0.4 s), `createSwapRing()` in the same file (L24-29). The players need nothing special: an object is drawn at the position of a new update at once, not on a way there.
@@ -466,15 +467,15 @@ Game timing and rendering constants:
 - Shot timing (L68-74): `SHOT_FULL_CHARGE_SEC = 0.8`, `SHOT_OVERCHARGE_BREAK_SEC = 1.0`, `SHOT_BREAK_COOLDOWN_SEC = 1.0`, mirroring the server's `ArrowMaxPowerTimeSec`, `ArrowOverchargeBreakSec` and `ArrowBreakCooldownSec`
 - Shot indicator settings (L76-84): ring offset and width, colours, broken flash time
 - Catch settings (L86-99): `CATCH_COOLDOWN_SEC = 0.75`, mirroring the server's `PlayerCatchCooldownSec`, ring offset and colours, flash time, sizes and colour
-- Item, explosion, shield, swap and mine settings (L101-137): bob, plain shapes, also of an unknown kind, colours of special arrows, bubble and pop of a shield, times, sizes and colours of the rings of an explosion and a swap, size, colours and blink time of a mine's light
-- Aim sending (L139-141): `AIM_SEND_INTERVAL_MS = 50`, `AIM_SEND_TOLERANCE_RAD = 0.01`
-- Controller settings (L143-155): press and release levels, reticle and shot distances
-- Spectator text settings (L157-161)
-- Training overlay settings (L163-168)
-- Overlay margin and name length (L170-172)
-- Match score settings (L174-179)
-- Kill feed settings (L181-189)
-- Plain reticle settings (L191-197): size, line and outline widths, colours
+- Item, explosion, shield, swap and mine settings (L101-140): bob, plain shapes, also of an unknown kind, colours of special arrows, bubble and pop of a shield, times, sizes and colours of the rings of an explosion and a swap, size, colours and blink time of a mine's light
+- Aim sending (L142-144): `AIM_SEND_INTERVAL_MS = 50`, `AIM_SEND_TOLERANCE_RAD = 0.01`
+- Controller settings (L146-158): press and release levels, reticle and shot distances
+- Spectator text settings (L160-164)
+- Training overlay settings (L166-171)
+- Overlay margin and name length (L173-175)
+- Match score settings (L177-182)
+- Kill feed settings (L184-192)
+- Plain reticle settings (L194-200): size, line and outline widths, colours
 
 ## React Application
 
@@ -688,7 +689,7 @@ window.APP_CONFIG = {
 | Kill feed | KillFeed.js | 9-50 | KillFeed |
 | Match score | MatchScore.js | 7-44 | isRoundStart, drawMatchScore |
 | Sounds and mute | Sounds.js | 8-144 | SOUNDS, SoundPlayer |
-| Sprite frames and drawing | Sprites.js | 32-156 | FRAMES, sprites |
+| Sprite frames and drawing | Sprites.js | 32-159 | FRAMES, sprites |
 | Player pose rule | PlayerPose.js | 16-39 | nextPose |
 | Backdrop and blocks | BlockLayer.js | 63-131 | BlockLayer |
 | Position interp | GameObject.js | 95-114 | interpPosition |
@@ -714,4 +715,4 @@ window.APP_CONFIG = {
 | Sprite art | Edit `player.png` or `items.png` in `public/sprites/` with a pixel-art tool. Keep one image pixel per art pixel, with no partly transparent pixels, and draw things facing right |
 | Room art | Change a theme's tiles in scripts/room-tiles.js or its backdrop in scripts/generate-room-art.js, not the PNG files, and run `node scripts/generate-room-art.js` from `frontend/` |
 | New room theme | Add it at the end of `ROOM_THEMES` (public/RoomThemes.js), its tiles to `TILE_ART` (scripts/room-tiles.js) and a function that draws its backdrop to `BACKDROPS` (scripts/generate-room-art.js), run that script, and name the theme in a map's JSON file (see [backend.md](backend.md#maps)) |
-| New sprite frame | Draw it in a free area of `player.png` or `items.png` (or enlarge the sheet), name its rectangle in `FRAMES` (Sprites.js:32-71), and draw it with `sprites.draw()`. `task fe:test:unit` checks that it fits the sheet |
+| New sprite frame | Draw it in a free area of `player.png` or `items.png` (or enlarge the sheet), name its rectangle in `FRAMES` (Sprites.js:32-74), and draw it with `sprites.draw()`. `task fe:test:unit` checks that it fits the sheet |

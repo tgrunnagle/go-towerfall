@@ -207,13 +207,18 @@ func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects []GameObj
 	var grounded bool
 	var legs []flightLeg
 	bounces := 0
+	turnedSolid := false
 	if a.isBouncy() {
 		flight := a.flyBouncy(now, roomObjects)
 		nextX, nextY, nextDx, nextDy = flight.x, flight.y, flight.dx, flight.dy
 		grounded, legs, bounces = flight.landed, flight.legs, flight.bounces
 	} else {
-		// Stop at the first solid object in the way
-		nextX, nextY, grounded = a.sweepTo(nextX, nextY, nextDx, nextDy, roomObjects)
+		if a.isGhost() {
+			nextX, nextY, turnedSolid, grounded = a.flyGhost(now, nextX, nextY, nextDx, nextDy, roomObjects)
+		} else {
+			// Stop at the first solid object in the way
+			nextX, nextY, grounded = a.sweepTo(nextX, nextY, nextDx, nextDy, roomObjects)
+		}
 		legs = []flightLeg{{line: geo.NewLine(a.position(), geo.NewPoint(nextX, nextY))}}
 	}
 
@@ -255,6 +260,9 @@ func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects []GameObj
 	a.SetState(constants.StateX, nextX)
 	a.SetState(constants.StateY, nextY)
 	a.SetState(constants.StateLastLocUpdateTime, now)
+	if turnedSolid {
+		a.SetState(constants.StateKind, "")
+	}
 	if bounces > 0 {
 		// Last, so that no player tick sees the shooter in danger from the old location
 		a.SetState(constants.StateBounces, bounces)

@@ -11,6 +11,7 @@ import { Constants } from './Constants.js';
 //   arrowPlainColor          colour of that arrow until the sprites are loaded
 //   drawOnLanded             for a kind that keeps its power in a landed arrow: draws what
 //                            shows that, over the arrow, with and without sprites
+//   arrowAlpha               how opaque that arrow is, from 0 to 1: opaque if left out
 //   drawEffect               draws a player item that acts on the player at (x, y), whose
 //                            circle has the radius playerRadius
 // The icon and the arrow are for arrow items only, and the effect for player items.
@@ -61,6 +62,16 @@ const ITEM_KINDS = {
         drawPlain: drawPlainSplit,
         arrowFrame: 'splitArrow',
         arrowPlainColor: Constants.SPLIT_PLAIN_COLOR,
+    },
+    ghost: {
+        itemFrame: 'ghost',
+        itemCentreY: 6,
+        iconFrame: 'ghostIcon',
+        drawPlain: drawPlainGhost,
+        arrowFrame: 'ghostArrow',
+        arrowPlainColor: Constants.GHOST_PLAIN_COLOR,
+        // Half transparent for as long as it passes through blocks
+        arrowAlpha: Constants.GHOST_ARROW_ALPHA,
     },
 };
 
@@ -173,6 +184,29 @@ function drawPlainSplit(canvasCtx, x, y, radius) {
     canvasCtx.strokeStyle = Constants.SPLIT_PLAIN_COLOR;
     canvasCtx.lineWidth = radius / 3;
     canvasCtx.stroke();
+}
+
+// A round head on a body with a ragged hem, and two eyes
+function drawPlainGhost(canvasCtx, x, y, radius) {
+    canvasCtx.beginPath();
+    canvasCtx.arc(x, y, radius, Math.PI, 0);
+    canvasCtx.lineTo(x + radius, y + radius);
+    canvasCtx.lineTo(x + radius / 2, y + radius / 2);
+    canvasCtx.lineTo(x, y + radius);
+    canvasCtx.lineTo(x - radius / 2, y + radius / 2);
+    canvasCtx.lineTo(x - radius, y + radius);
+    canvasCtx.closePath();
+    canvasCtx.fillStyle = Constants.GHOST_PLAIN_COLOR;
+    canvasCtx.fill();
+    canvasCtx.strokeStyle = Constants.GHOST_PLAIN_RIM_COLOR;
+    canvasCtx.lineWidth = 2;
+    canvasCtx.stroke();
+    [-1, 1].forEach((side) => {
+        canvasCtx.beginPath();
+        canvasCtx.arc(x + side * radius / 3, y, radius / 6, 0, Math.PI * 2);
+        canvasCtx.fillStyle = Constants.GHOST_PLAIN_RIM_COLOR;
+        canvasCtx.fill();
+    });
 }
 
 // A disc with a rim

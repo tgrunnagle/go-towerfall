@@ -65,6 +65,12 @@ var itemKinds = []ItemKind{
 		Name:        "Split arrow",
 		Description: "Three arrows for the price of one. Spread the love.",
 	},
+	{
+		Kind:        constants.ItemKindGhost,
+		Type:        ItemTypeArrow,
+		Name:        "Ghost arrow",
+		Description: "Walls are only a suggestion, for two seconds.",
+	},
 }
 
 // ItemKinds returns every kind of item that can drop.

@@ -37,6 +37,7 @@ const (
 	ItemKindBouncy = "bouncy" // turns the next arrow its holder fires into a bouncy arrow
 	ItemKindMine   = "mine"   // turns the next arrow its holder fires into a mine where it lands
 	ItemKindSplit  = "split"  // makes the next shot of its holder fire three arrows
+	ItemKindGhost  = "ghost"  // turns the next arrow its holder fires into a ghost arrow
 )
 
 // Object state keys
@@ -133,6 +134,7 @@ const (
 	BombBlastRadiusPx     = 80.0 // from the centre of a blast, of a bomb or a mine, to the centre of a player it kills
 	BouncyArrowBounces    = 3    // contacts with a block that a bouncy arrow bounces off; the next one lands it
 	BouncyArrowSpeedRatio = 0.9  // the part of its speed that a bouncy arrow keeps at each bounce
+	GhostArrowDurationSec = 2.0  // after the shot, a ghost arrow passes through blocks for this long
 	MineArmTimeSec        = 1.0  // from the landing, before a mine reacts to players
 	MineTriggerRadiusPx   = 50.0 // from an armed mine to the centre of a player that sets it off
 	MineLifetimeSec       = 30.0 // from the landing, until a mine that nobody set off is an ordinary arrow
