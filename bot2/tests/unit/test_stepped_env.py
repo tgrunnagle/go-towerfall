@@ -405,6 +405,45 @@ class TestSteppedVecEnv:
         with pytest.raises(RuntimeError, match="client has been closed"):
             env.reset()
 
+    def test_close_closes_its_rooms_once(self) -> None:
+        server = FakeTrainingServer()
+        env = make_env(server, num_envs=3)
+        env.reset()
+        env.close()
+        assert [room.closed for room in server.rooms] == [True] * 3
+        requests = len(server.requests)
+        env.close()
+        assert len(server.requests) == requests
+
+    def test_close_closes_rooms_of_a_failed_setup(self) -> None:
+        server = FakeTrainingServer()
+        env = make_env(server, num_envs=2, setup_retries=1)
+        create_room = env._create_room
+
+        def fail_second_join(env_index: int) -> object:
+            if env_index == 1:
+                server.setup_error = "boom"
+            return create_room(env_index)
+
+        env._create_room = fail_second_join  # ty: ignore[invalid-assignment]
+        with pytest.raises(SteppedEnvError, match="boom"):
+            env.reset()
+        env.close()
+        assert [room.closed for room in server.rooms] == [True]
+
+    @pytest.mark.parametrize("failure", ["transport", "status"])
+    def test_close_survives_a_failed_request(self, failure: str) -> None:
+        server = FakeTrainingServer()
+        env = make_env(server, num_envs=1)
+        env.reset()
+        if failure == "transport":
+            server.fail_step_transport = True
+        else:
+            server.step_status = 500
+        env.close()
+        with pytest.raises(RuntimeError, match="client has been closed"):
+            env.reset()
+
     def test_step_before_reset_raises(self) -> None:
         env = make_env(FakeTrainingServer())
         with pytest.raises(RuntimeError, match="reset"):

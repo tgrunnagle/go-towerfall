@@ -4,7 +4,9 @@ const BOMB = { kind: 'bomb', type: 'arrow', name: 'Bomb', description: 'It explo
 const TEAPOT = { kind: 'teapot', type: 'player', name: 'Teapot', description: 'Tea for one.' };
 
 const itemsField = (page) => page.getByLabel('Items', { exact: true });
-const dialog = (page) => page.getByRole('dialog', { name: 'Items' });
+// Hidden too: Escape hides the window before React removes it, and until then its label matches
+// itemsField, and its close event can still close a window that was just opened again
+const dialog = (page) => page.getByRole('dialog', { name: 'Items', includeHidden: true });
 const cards = (page) => page.getByRole('group', { name: 'Items that drop' }).getByRole('button');
 const card = (page, name) => dialog(page).getByRole('button', { name });
 const closeDialog = (page) => dialog(page).getByRole('button', { name: 'Ok' }).click();

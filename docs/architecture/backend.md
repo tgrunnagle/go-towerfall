@@ -648,9 +648,10 @@ Response:
 ```
 
 **Per room**, in request order and one after another:
-1. Validate everything before changing anything. The room must exist (`not_found`). `playerToken` must belong to a non-spectator player of the room (`forbidden`). The room must be a stepped room; every key of `actions` must be a non-spectator player of the room; every action must be a valid `key`, `click` or `direction` action (the [Bot Action API](#bot-action-api) shapes); each player may send at most 16 actions; `actions` is not allowed with `reset`, and `seed` only with `reset` (all `invalid`). A room that fails gets an entry with `errorCode` and `error` and is not changed.
+1. Validate everything before changing anything. The room must exist (`not_found`). `playerToken` must belong to a non-spectator player of the room (`forbidden`). The room must be a stepped room; every key of `actions` must be a non-spectator player of the room; every action must be a valid `key`, `click` or `direction` action (the [Bot Action API](#bot-action-api) shapes); each player may send at most 16 actions; `actions` is not allowed with `reset`, `seed` only with `reset`, and neither of them nor `reset` with `close` (all `invalid`). A room that fails gets an entry with `errorCode` and `error` and is not changed.
 2. With `reset: true`, reset the room for a new episode (reseeding its random source with `seed` when given) and advance no ticks.
-3. Otherwise apply each player's actions through the same event path as `HandleBotAction`, players in the order they joined, then `ticksPerStep` times advance the room's manual clock 20 ms and handle one game tick. Kills and deaths are recorded by the same code as for wall-clock rooms (`applyEvent` in [message_handlers.go](../../backend/pkg/server/message_handlers.go)), so `playerStats` covers everything that happened in the step.
+3. With `close: true`, remove the room at once and advance no ticks. Its entry holds only `roomId`. A client that is done with its rooms closes them, so that they stop counting towards the 256 (`SteppedVecEnv.close()` does).
+4. Otherwise apply each player's actions through the same event path as `HandleBotAction`, players in the order they joined, then `ticksPerStep` times advance the room's manual clock 20 ms and handle one game tick. Kills and deaths are recorded by the same code as for wall-clock rooms (`applyEvent` in [message_handlers.go](../../backend/pkg/server/message_handlers.go)), so `playerStats` covers everything that happened in the step.
 
 **Player stats:** totals since the room's last reset, which clears them. In a match room the start of a match clears them too. A death or a new round does not. `kills` and `deaths` count `player_died` events. The player's game object counts the rest ([action_counts.go](../../backend/pkg/server/game_objects/action_counts.go)), each once, where the server applies the action: `stompKills` (the kills that were stomps; a kill by a [blast](#item) is not one), `catches` (arrows caught, also when the player had no room for them), `arrowsShot` (arrows fired, [special arrows](#arrow) included; a cancelled or broken shot fires none, and a dropped arrow is not shot) and `dashes` (dashes started; a refused one is not). `/api/rooms/{id}/stats` reports only `kills` and `deaths`.
 
@@ -739,7 +740,7 @@ Each tick:
 ### Stepped Rooms
 
 - **Stepped room**: a training room with a manual clock and no tick goroutine. It advances only through the [Training Step API](#training-step-api). Created with `stepped: true` on `POST /api/createGame` (requires `trainingMode` and `TRAINING_STEP_API_ENABLED=true`; at most 256 at once).
-- **Step**: one request's advance of one stepped room: apply its inputs, then run N ticks of 20 ms sim time each. A reset step resets the room instead and runs no ticks.
+- **Step**: one request's advance of one stepped room: apply its inputs, then run N ticks of 20 ms sim time each. A reset step resets the room instead, a close step removes it, and both run no ticks.
 - **Ticks per step**: N above, 1 to 50 per request. It sets how often an agent decides: 4 ticks is 80 ms of sim time, 12.5 decisions per sim second.
 
 Stepped rooms run as fast as they are stepped, independent of real time. `TickMultiplier` has no effect on them, and `MaxGameDurationSec` is measured on their manual clock.
@@ -810,7 +811,7 @@ The names and attributes are a contract with the SIEM's dashboards and rules. Ad
 |---|---|---|
 | `towerfall.server.started` | none | The server starts. Rooms of the process before it are gone |
 | `towerfall.room.created` | `room.id`, `room.mode`, `room.map` | A room is created |
-| `towerfall.room.removed` | `room.id`, `room.mode`, `reason` (`inactive`, `empty`) | The cleanup removes a room, with everyone in it |
+| `towerfall.room.removed` | `room.id`, `room.mode`, `reason` (`inactive`, `empty`, `closed`) | The cleanup removes a room, with everyone in it, or a client closes its stepped room (`closed`) |
 | `towerfall.player.joined` | `room.id`, `room.mode`, `player.id`, `role` (`player`, `spectator`) | A create or a join succeeds. Bots are players. A rejoin sends nothing |
 | `towerfall.player.left` | `room.id`, `room.mode`, `player.id` | A player exits, or its connection moves to another player. Losing the connection sends nothing |
 | `towerfall.player.died` | `room.id`, `room.mode`, `player.id`, `cause` (`opponent`, `other`), `killer.id` | A death outside training rooms, whose deaths at 20x speed would drown the rest. `opponent` is one that gives another player a kill, and only it has `killer.id` |

@@ -7,7 +7,8 @@ fixed scenario and checks what the game did.
 
 import math
 import time
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
+from contextlib import contextmanager
 from typing import Any
 
 import httpx
@@ -165,6 +166,11 @@ def _agent(env: SteppedVecEnv, index: int = 0) -> PlayerState:
     return env.game_state(index).players[env.agent_id(index)]
 
 
+def _training_room_ids(server_url: str) -> set[str]:
+    sessions = httpx.get(f"{server_url}/api/training/sessions", timeout=10.0).json()
+    return {session["roomId"] for session in sessions["sessions"]}
+
+
 def _own_arrows(env: SteppedVecEnv) -> list[ArrowState]:
     """The first env's arrows that the agent shot."""
     return [
@@ -203,8 +209,9 @@ class _SteppedRoom:
         self.player_ids = player_ids
 
     @classmethod
-    def create(cls, http: httpx.Client, room_name: str) -> "_SteppedRoom":
-        """Create a stepped training room with a second player joined."""
+    @contextmanager
+    def create(cls, http: httpx.Client, room_name: str) -> "Generator[_SteppedRoom]":
+        """A stepped training room with a second player joined, closed at the end."""
         created = http.post(
             "/api/createGame",
             json={
@@ -225,12 +232,16 @@ class _SteppedRoom:
             },
         ).json()
         assert joined["success"], f"joinGame failed: {joined}"
-        return cls(
+        room = cls(
             http,
             created["roomId"],
             created["playerToken"],
             [created["playerId"], joined["playerId"]],
         )
+        try:
+            yield room
+        finally:
+            room._send({"close": True}, ticks=1)
 
     def _send(self, entry: dict[str, Any], ticks: int) -> dict[str, Any]:
         body = self._http.post(
@@ -429,6 +440,18 @@ class TestSteppedEnvBehaviour:
             env.close()
 
     @requires_server
+    def test_close_removes_the_rooms(self, server_url: str) -> None:
+        """A closed env leaves no room on the server, where rooms are limited."""
+        env = SteppedVecEnv(num_envs=2, http_url=server_url, seed=0)
+        try:
+            env.reset()
+            room_ids = {room.room_id for room in env._rooms}
+            assert room_ids <= _training_room_ids(server_url)
+        finally:
+            env.close()
+        assert not room_ids & _training_room_ids(server_url)
+
+    @requires_server
     def test_same_seed_same_actions_same_observations(self, server_url: str) -> None:
         """AC1.7: two environments with one run seed see identical observations."""
         envs = [
@@ -550,8 +573,10 @@ class TestSteppedRoomRespawn:
         controls sim time. A second player shoots the first point-blank, which
         always kills, and the test then steps past the respawn time.
         """
-        with httpx.Client(base_url=server_url, timeout=10.0) as http:
-            room = _SteppedRoom.create(http, unique_room_name("Respawn"))
+        with (
+            httpx.Client(base_url=server_url, timeout=10.0) as http,
+            _SteppedRoom.create(http, unique_room_name("Respawn")) as room,
+        ):
             victim_id, killer_id = room.player_ids
 
             room.reset(seed=0)
@@ -610,8 +635,10 @@ class TestSteppedRoomCatch:
 
         The same shot kills the agent when it chooses release instead.
         """
-        with httpx.Client(base_url=server_url, timeout=10.0) as http:
-            room = _SteppedRoom.create(http, unique_room_name("Catch"))
+        with (
+            httpx.Client(base_url=server_url, timeout=10.0) as http,
+            _SteppedRoom.create(http, unique_room_name("Catch")) as room,
+        ):
             agent_id, shooter_id = room.player_ids
             room.reset(seed=0)
             state = room.walk_to(shooter_id, agent_id)
