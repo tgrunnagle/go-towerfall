@@ -82,6 +82,7 @@ export const FRAMES = {
     recallIcon: { sheet: 'items', x: 12, y: 96, w: 5, h: 7 },
     magnet: { sheet: 'items', x: 20, y: 96, w: 12, h: 12 },
     cloak: { sheet: 'items', x: 34, y: 96, w: 12, h: 12 },
+    present: { sheet: 'items', x: 48, y: 96, w: 12, h: 12 },
 
     ...Object.fromEntries(tileFrames),
 };

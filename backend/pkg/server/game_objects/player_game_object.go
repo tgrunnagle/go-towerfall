@@ -73,6 +73,10 @@ type PlayerGameObject struct {
 	// lastShimmer is the last one of the player's cloak. Its time is zero from when the player takes
 	// a cloak until the end of that tick
 	lastShimmer shimmer
+	// potato is the hot potato that the player holds, or nil. Nobody can give it one until
+	// potatoSafeUntil, after it passed one on (ResolveHotPotatoes)
+	potato          *hotPotato
+	potatoSafeUntil time.Time
 	// actionCounts is what the player has done since the room last cleared its stats
 	actionCounts ActionCounts
 
@@ -757,7 +761,8 @@ func (p *PlayerGameObject) clearMovement() {
 	p.onGround = false
 }
 
-// clearEffects ends every player item that acts on the player, and the grace after a shield.
+// clearEffects ends every player item that acts on the player, and the times after a shield and
+// a hot potato.
 //
 // To change the effects, always store a new map, as here and in startEffect. Never change the
 // stored one: those who read the state share it, so that would be a data race.
@@ -765,6 +770,8 @@ func (p *PlayerGameObject) clearEffects() {
 	p.SetState(constants.StateEffects, map[string]float64{})
 	p.shieldGraceEnd = time.Time{}
 	p.magnetPulledAt = time.Time{}
+	p.potato = nil
+	p.potatoSafeUntil = time.Time{}
 }
 
 // doRespawn revives the player at a respawn location with full health.
