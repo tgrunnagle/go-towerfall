@@ -153,7 +153,7 @@ export class PlayerGameObject extends GameObjectWithPosition {
         return elapsedSec < Constants.SHOT_FULL_CHARGE_SEC + Constants.SHOT_OVERCHARGE_BREAK_SEC;
     }
 
-    // A committed player used its last air move and cannot steer until it lands or kicks off a wall
+    // A committed player used its last air move and cannot steer until it lands, kicks off a wall or loops through the room
     isCommitted() {
         return (this.serverState.jc ?? 0) >= Constants.PLAYER_MAX_AIR_MOVES;
     }

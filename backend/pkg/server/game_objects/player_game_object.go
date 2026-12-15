@@ -45,6 +45,9 @@ type PlayerGameObject struct {
 	kickEnd time.Time
 	// lastWall is the side of the wall the player last kicked off since it landed
 	lastWall wallSide
+	// lastWrap is the way the player last wrapped across the top or bottom edge since it
+	// landed or was placed somewhere new
+	lastWrap wrapWay
 	// catching says that the catch window is open until catchEnd, or was when the last tick ended
 	catching bool
 	catchEnd time.Time
@@ -709,6 +712,7 @@ func (p *PlayerGameObject) clearMovement() {
 	p.dashing = false
 	p.kicking = false
 	p.lastWall = noWall
+	p.lastWrap = noWrapYet
 	p.onGround = false
 }
 
