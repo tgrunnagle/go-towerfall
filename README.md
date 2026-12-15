@@ -21,22 +21,25 @@ A Go-based WebSocket server with a React frontend designed for multiplayer onlin
 
 ## Features
 
-- WebSocket-based communication using Gorilla WebSocket
-- Player state management with position tracking
-- Game room creation and management
-- Player authentication with tokens
-- Real-time game state broadcasting
-- Position interpolation for smooth movement
-- React-based frontend with canvas rendering
+- Online multiplayer: create a room and share its code and password, or join as a spectator
+- Archery combat: charge your shots, catch arrows in flight, and stomp on other players
+- Dashes, double jumps and wall jumps
+- Six maps, each with its own pixel-art theme
+- 13 items, from bomb arrows and black holes to low gravity; choose which ones drop
+- Matches to 3, 5 or 10 rounds, or free play
 - Keyboard and mouse, or Xbox controller
-- Shoot arrows by holding left-click to power up and releasing
-- Right click catches an arrow, or cancels a shot while drawing
+- Go game server that runs the simulation and sends real-time state over WebSockets
+- React frontend with a canvas game client that interpolates movement
+- Rule-based bots, and tools to train bots with reinforcement learning (`bot2/`)
 
 ## Project Structure
 
 - `/backend` - Go WebSocket server
 - `/frontend` - React frontend application
+- `/bot2` - Python bots and reinforcement learning training
 - `/test/e2e` - Browser tests of the frontend and server together
+- `/k8s` - Kubernetes manifests for a local kind cluster
+- `/docs` - Architecture documentation
 
 ## Running the Application
 
@@ -122,7 +125,8 @@ The task installs the test package and the browser. A failed test leaves a trace
 
 ### Bot2
 
-TODO
+See [bot2/README.md](bot2/README.md) to install it and train bots, and
+[docs/architecture/bot.md](docs/architecture/bot.md) for how it works.
 
 ## Releases
 
