@@ -9,6 +9,7 @@ environment does, so the orchestrator runs unchanged without a server.
 from __future__ import annotations
 
 import logging
+import os
 import zipfile
 from dataclasses import replace
 from pathlib import Path
@@ -407,19 +408,90 @@ class TestOrchestrator:
         assert progress[0]["num_episodes"] == ROLLOUT // EPISODE_LENGTH
         assert progress[0]["avg_kills"] == 2.0
 
-    async def test_stop_ends_training_and_registers(self, tmp_path: Path) -> None:
-        config = make_config(tmp_path, total_timesteps=10 * ROLLOUT)
+    async def test_stop_checkpoints_without_registering(self, tmp_path: Path) -> None:
+        """AC1.3 of #308: a run stopped early registers its model only once it is
+        resumed to its total."""
+        config = make_config(
+            tmp_path, total_timesteps=3 * ROLLOUT, log_interval=ROLLOUT
+        )
+        registry = ModelRegistry(config.registry_path)
+        async with TrainingOrchestrator(config, fake_env_factory()) as first:
+            first.register_callback(
+                lambda event: first.stop() if event["type"] == "progress" else None
+            )
+            assert await first.train() is None
+            assert not first.finished
+            assert first.total_timesteps == ROLLOUT
+        assert registry.list_models() == []
+        [checkpoint] = config.resolved_checkpoint_dir.iterdir()
+        assert checkpoint.name == f"checkpoint_{ROLLOUT}.zip"
+
+        async with TrainingOrchestrator(config, fake_env_factory()) as second:
+            second.load_checkpoint(str(checkpoint))
+            metadata = await second.train()
+            assert second.finished
+        assert metadata is not None
+        assert metadata.training_metrics.total_timesteps == 3 * ROLLOUT
+        assert [m.model_id for m in registry.list_models()] == [metadata.model_id]
+
+    async def test_failed_save_keeps_the_checkpoint_of_the_same_step(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A run ended while it saves can still resume from that step."""
+        config = make_config(
+            tmp_path, total_timesteps=2 * ROLLOUT, checkpoint_interval=ROLLOUT
+        )
+        save = PPO.save
+        saves: list[Path] = []
+
+        def interrupted_save(model: PPO, path: Path, *args: Any) -> None:
+            saves.append(path)
+            if len(saves) == 1:
+                save(model, path)
+                return
+            path.write_bytes(b"half a model")
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(PPO, "save", interrupted_save)
         async with TrainingOrchestrator(config, fake_env_factory()) as orchestrator:
             orchestrator.register_callback(
                 lambda event: (
-                    orchestrator.stop() if event["type"] == "progress" else None
+                    orchestrator.stop() if event["type"] == "checkpoint" else None
                 )
             )
-            orchestrator.config.log_interval = ROLLOUT
+            with pytest.raises(KeyboardInterrupt):
+                await orchestrator.train()
+
+        assert len(saves) == 2
+        [checkpoint] = config.resolved_checkpoint_dir.iterdir()
+        assert checkpoint.name == f"checkpoint_{ROLLOUT}.zip"
+        assert is_sb3_checkpoint(checkpoint)
+
+    async def test_busy_checkpoint_file_does_not_end_training(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Windows refuses a rename while, say, a virus scanner reads the file."""
+        config = make_config(
+            tmp_path, total_timesteps=2 * ROLLOUT, checkpoint_interval=ROLLOUT
+        )
+        replace_file = os.replace
+        refused: list[Path] = []
+
+        def busy_once(source: Path, target: Path) -> None:
+            if target.suffix == ".zip" and not refused:
+                refused.append(target)
+                raise PermissionError("in use")
+            replace_file(source, target)
+
+        monkeypatch.setattr("bot.atomic_file.os.replace", busy_once)
+        async with TrainingOrchestrator(config, fake_env_factory()) as orchestrator:
             metadata = await orchestrator.train()
-            assert metadata is not None
-            assert orchestrator.total_timesteps == ROLLOUT
-        assert metadata.training_metrics.total_timesteps == ROLLOUT
+
+        checkpoints = config.resolved_checkpoint_dir
+        assert refused == [checkpoints / f"checkpoint_{ROLLOUT}.zip"]
+        assert is_sb3_checkpoint(refused[0])
+        assert metadata is not None
+        assert metadata.training_metrics.total_timesteps == 2 * ROLLOUT
 
     @pytest.mark.parametrize(("eval_cap", "expected"), [(10_000, 750), (20, 20)])
     async def test_env_specs(
@@ -649,7 +721,11 @@ class TestOrchestrator:
             np.testing.assert_array_equal(train_env.last_obs, obs_before)
             np.testing.assert_array_equal(orchestrator.model._last_obs, last_obs_before)
 
-    async def test_keyboard_interrupt_still_registers(self, tmp_path: Path) -> None:
+    async def test_keyboard_interrupt_ends_without_registering(
+        self, tmp_path: Path
+    ) -> None:
+        """It ends training at once, with no model and no new checkpoint."""
+
         class InterruptingVecEnv(VecEnvWrapper):
             def reset(self) -> Any:
                 return self.venv.reset()
@@ -663,12 +739,11 @@ class TestOrchestrator:
 
         config = make_config(tmp_path, total_timesteps=2 * ROLLOUT)
         async with TrainingOrchestrator(config, factory) as orchestrator:
-            metadata = await orchestrator.train()
-            assert metadata is not None
-        assert [
-            m.model_id for m in ModelRegistry(config.registry_path).list_models()
-        ] == [metadata.model_id]
-        assert metadata.training_metrics.total_timesteps == 0
+            with pytest.raises(KeyboardInterrupt):
+                await orchestrator.train()
+            assert not orchestrator.is_running
+        assert ModelRegistry(config.registry_path).list_models() == []
+        assert list(config.resolved_checkpoint_dir.iterdir()) == []
 
     async def test_resume_at_total_skips_learning(self, tmp_path: Path) -> None:
         """A checkpoint already at total_timesteps is registered without learning."""

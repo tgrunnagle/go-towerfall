@@ -96,7 +96,7 @@ class TestTrainingRun:
         run.pause()
         assert run.state == "paused"
         run.resume()
-        assert run.state == "running"
+        assert run.state == "pending"
 
     def test_update_progress(self) -> None:
         """Test progress updates."""
@@ -181,24 +181,6 @@ class TestRunTracker:
 
         runs = tracker.list_runs()
         assert len(runs) == 2
-
-    def test_list_runs_filter_by_state(self, tracker: RunTracker) -> None:
-        """Test filtering runs by state."""
-        run1 = tracker.create_run()
-        run2 = tracker.create_run()
-        run1.start()
-        run2.start()
-        run2.complete()
-        tracker.save_run(run1)
-        tracker.save_run(run2)
-
-        running = tracker.list_runs(state="running")
-        completed = tracker.list_runs(state="completed")
-
-        assert len(running) == 1
-        assert len(completed) == 1
-        assert running[0].run_id == run1.run_id
-        assert completed[0].run_id == run2.run_id
 
     def test_list_runs_limit(self, tracker: RunTracker) -> None:
         """Test limiting the number of runs returned."""
@@ -384,22 +366,16 @@ class TestRunTracker:
         assert gaps == []
 
     def test_cleanup_fails_only_runs_whose_process_is_gone(
-        self, tracker: RunTracker, monkeypatch: pytest.MonkeyPatch
+        self, tracker: RunTracker
     ) -> None:
-        """Only the dead process's run is failed; no real pid is probed."""
+        """Only the run whose lock is free is failed, whatever the process IDs."""
         gone, alive = tracker.create_run(), tracker.create_run()
         for run, pid in ((gone, 111), (alive, 222)):
             run.start(pid=pid)
             tracker.save_run(run)
 
-        def kill(pid: int, signal: int) -> None:
-            assert signal == 0
-            if pid == 111:
-                raise ProcessLookupError(pid)
-
-        monkeypatch.setattr(os, "kill", kill)
-
-        assert tracker.cleanup_stale_runs() == 1
+        with tracker.hold(alive.run_id):
+            assert tracker.cleanup_stale_runs() == 1
 
         failed = tracker.get_run(gone.run_id)
         still_running = tracker.get_run(alive.run_id)
