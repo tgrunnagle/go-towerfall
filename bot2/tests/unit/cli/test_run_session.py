@@ -3,6 +3,7 @@
 import itertools
 import logging
 import signal
+import sys
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
@@ -199,3 +200,20 @@ class TestRunSession:
         )
         ended = RunSession(tracker, create_run(tracker).run_id).run()
         assert (ended.state, ended.timesteps) == ("stopped", NUM_ENVS)
+
+    @pytest.mark.skipif(sys.platform == "win32", reason="Windows sends no SIGTERM")
+    def test_sigterm_is_a_stop_request(
+        self, tracker: RunTracker, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Repeated, it is still one: only Ctrl-C ends a run at once."""
+
+        def before_step(step: int) -> None:
+            if step == N_STEPS:
+                signal.raise_signal(signal.SIGTERM)
+                signal.raise_signal(signal.SIGTERM)
+
+        use_fake_envs(monkeypatch, before_step)
+        run = create_run(tracker)
+        ended = RunSession(tracker, run.run_id, background=True).run()
+        assert (ended.state, ended.timesteps) == ("stopped", ROLLOUT)
+        assert Path(ended.last_checkpoint or "").name == f"checkpoint_{ROLLOUT}.zip"
