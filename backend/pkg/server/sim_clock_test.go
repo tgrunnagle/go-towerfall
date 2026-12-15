@@ -22,9 +22,7 @@ func newManualClockRoom(t *testing.T, trainingOptions *TrainingOptions, opts ...
 		t.Fatalf("Failed to create room: %v", err)
 	}
 	for _, id := range []string{"killer", "victim"} {
-		if !room.AddPlayer(id, &ConnectedPlayer{ID: id, Name: id, Token: id + "-token"}) {
-			t.Fatalf("Failed to add player %s", id)
-		}
+		addPlayer(t, room, id)
 	}
 	return room, clock
 }
@@ -325,7 +323,7 @@ func TestGameRoom_DifferentSeeds_VarySpawn(t *testing.T) {
 		if len(room.Map.GetRespawnLocations()) < 2 {
 			t.Fatalf("map has %d respawn locations, want more than one", len(room.Map.GetRespawnLocations()))
 		}
-		room.AddPlayer("player", &ConnectedPlayer{ID: "player", Name: "player", Token: "token"})
+		addPlayer(t, room, "player")
 		return playerXY(t, roomPlayer(t, room, "player"))
 	}
 
@@ -394,7 +392,7 @@ func TestGameRoomHandle_ManualClock_ShotArrowUsesRoomClock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create room: %v", err)
 	}
-	room.AddPlayer("shooter", &ConnectedPlayer{ID: "shooter", Name: "shooter", Token: "shooter-token"})
+	addPlayer(t, room, "shooter")
 	shooter := roomPlayer(t, room, "shooter")
 	shooter.SetState(constants.StateX, 400.0)
 	shooter.SetState(constants.StateY, 200.0)

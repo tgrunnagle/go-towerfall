@@ -40,6 +40,9 @@ func writeJSON(w http.ResponseWriter, v interface{}) {
 // errSteppedRoomInput is the error the legacy input endpoints return for a stepped room.
 const errSteppedRoomInput = "room is a stepped room; send its input through POST /api/training/step"
 
+// errorRoomFull is the error in the response to a join or a bot that a full room refuses.
+const errorRoomFull = "Room is full"
+
 // MaxPlayerNameLength is the most characters a player name may have. The score of a match
 // repeats the names in every update.
 const MaxPlayerNameLength = 64
@@ -610,6 +613,14 @@ func (s *Server) HandleJoinGame(w http.ResponseWriter, r *http.Request) {
 	isSpectator := req.IsSpectator || false
 	player, err := AddPlayerToGame(room, req.PlayerName, req.RoomPassword, isSpectator)
 	if err != nil {
+		if errors.Is(err, errRoomFull) {
+			w.WriteHeader(http.StatusConflict)
+			writeJSON(w, JoinGameHTTPResponse{
+				Success: false,
+				Error:   errorRoomFull,
+			})
+			return
+		}
 		if errors.Is(err, errWrongRoomPassword) {
 			s.siem.accessDenied(deniedJoin, deniedWrongPassword, room)
 		}
@@ -1657,13 +1668,22 @@ func (s *Server) HandleAddBot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The bot joins under this name only after the Bot Service has answered, too late for
-	// the caller to learn that the join was refused
+	// The bot joins only after the Bot Service has answered, too late for the caller to learn
+	// that the join was refused for its name or because the room is full
 	if err := validatePlayerName(req.PlayerName); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		writeJSON(w, AddBotResponse{
 			Success: false,
 			Error:   err.Error(),
+		})
+		return
+	}
+
+	if room.isFull() {
+		w.WriteHeader(http.StatusConflict)
+		writeJSON(w, AddBotResponse{
+			Success: false,
+			Error:   errorRoomFull,
 		})
 		return
 	}
