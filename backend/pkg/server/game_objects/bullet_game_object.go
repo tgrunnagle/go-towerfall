@@ -68,7 +68,7 @@ func (b *BulletGameObject) Handle(event *GameEvent, roomObjects []GameObject) *G
 func (b *BulletGameObject) GetState() map[string]interface{} {
 	result := b.BaseGameObject.GetState()
 	// Extrapolate position without updating state
-	nextX, nextY, nextDx, nextDy, err := GetExtrapolatedPosition(b, b.clock.Now())
+	nextX, nextY, nextDx, nextDy, err := GetExtrapolatedPosition(b, b.clock.Now(), nil)
 	if err != nil {
 		log.Printf("Failed to extrapolate bullet position: %v", err)
 		return result

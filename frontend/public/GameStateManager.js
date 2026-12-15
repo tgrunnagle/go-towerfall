@@ -10,6 +10,7 @@ import { Constants } from './Constants.js';
 import { createBurstAnimation, Impact, isReducedMotion } from './KillEffects.js';
 import { KillFeed } from './KillFeed.js';
 import { drawMatchScore } from './MatchScore.js';
+import { RoomEffects } from './RoomEffects.js';
 import { SoundPlayer } from './Sounds.js';
 import { ART_SCALE, FRAMES, sprites } from './Sprites.js';
 
@@ -40,6 +41,7 @@ export class GameStateManager {
         this.blockLayer = new BlockLayer();
         this.sounds = new SoundPlayer();
         this.killFeed = new KillFeed();
+        this.roomEffects = new RoomEffects();
         this.impact = new Impact();
         // The picture of the world shown during a hit-pause, and the start of
         // the hit-pause it was drawn for
@@ -88,6 +90,8 @@ export class GameStateManager {
         this.match = null;
         // seq of the update that match came from
         this.matchSeq = 0;
+        // The effects of room items, which the next room may not have
+        this.roomEffects.reset();
     }
 
     // Whether a newer update than seq has been applied to the object. Never for an
@@ -201,6 +205,8 @@ export class GameStateManager {
                 if (objectId === this.currentPlayerObjectId) {
                     this.gameObjects[objectId].setClientState(true, 'isCurrentPlayer');
                 }
+                // What the server's sim clock read when it sent this state
+                this.gameObjects[objectId].setClientState(payload.simTimeMs, 'simTimeMs');
             }, this);
         } else {
             // For full updates with no game objects, reset all objects
@@ -268,6 +274,8 @@ export class GameStateManager {
             this.match = payload.match;
             this.matchSeq = payload.seq ?? this.matchSeq;
         }
+
+        this.roomEffects.update(payload);
     }
 
     handlePlayerDied(data) {
@@ -308,9 +316,10 @@ export class GameStateManager {
         this.playFullChargeSounds(timestamp);
         this.renderWorld(canvasCtx, timestamp);
         this.drawSpectators(canvasCtx);
-        if (this.match) {
-            drawMatchScore(canvasCtx, this.match, this.canvasSizeX / 2, Constants.OVERLAY_MARGIN_PX);
-        }
+        const matchScoreBottom = this.match
+            ? drawMatchScore(canvasCtx, this.match, this.canvasSizeX / 2, Constants.OVERLAY_MARGIN_PX)
+            : 0;
+        this.roomEffects.drawBanners(canvasCtx, timestamp, this.canvasSizeX / 2, matchScoreBottom + Constants.OVERLAY_MARGIN_PX);
         const trainingInfoBottom = this.drawTrainingInfo(canvasCtx);
         this.killFeed.render(canvasCtx, timestamp, this.canvasSizeX - Constants.OVERLAY_MARGIN_PX,
             trainingInfoBottom + Constants.OVERLAY_MARGIN_PX);
@@ -364,6 +373,7 @@ export class GameStateManager {
         // Covers the whole canvas unless shaken (see above), so there is no need to clear it
         const blocks = Object.values(this.gameObjects).filter(gameObject => gameObject instanceof BlockGameObject);
         this.blockLayer.render(canvasCtx, blocks, this.canvasSizeX, this.canvasSizeY);
+        this.roomEffects.drawTint(canvasCtx, timestamp, this.canvasSizeX, this.canvasSizeY);
 
         Object.values(this.gameObjects).forEach(gameObject => {
             gameObject.render(canvasCtx, timestamp);

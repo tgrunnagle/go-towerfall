@@ -41,6 +41,9 @@ const (
 	ItemKindBlink  = "blink"  // turns the next arrow its holder fires into a blink arrow
 
 	ItemKindBlackHole = "blackhole" // turns the next arrow its holder fires into a black hole where it lands
+
+	ItemKindFeatherBoots = "boots"      // gives its holder one more air move and a slower fall for a while
+	ItemKindLowGravity   = "lowgravity" // lowers the gravity of every player and arrow in the room for a while
 )
 
 // Object state keys
@@ -96,7 +99,7 @@ const (
 	PlayerCatchWindowSec           = 0.15 // from the right click
 	PlayerCatchCooldownSec         = 0.75 // from the right click, after a window without a catch
 	PlayerStartingHealth           = 100
-	PlayerMaxJumps                 = 2    // air moves, a jump or a dash each, before the player must land, on the ground or on another player, or kick off a wall
+	PlayerMaxJumps                 = 2    // air moves without feather boots, a jump or a dash each, before the player must land, on the ground or on another player, or kick off a wall
 	PlayerStompMinHeightPx         = 28.0 // how far above the victim a stomper is at first contact, within about 45 degrees of straight up
 	PlayerStompMinFallMetersPerSec = 5.0  // the slowest fall that stomps
 	PlayerStompBounceMetersPerSec  = 20.0 // up, after a stomp
@@ -155,6 +158,13 @@ const (
 	BlackHolePullDragPerSec     = 6.0    // the part of its pull velocity a player loses per second, so that the pull settles at a speed that falls towards the edge
 	BlackHoleMaxPullPxPerSec    = 600.0  // the fastest a black hole moves a player, as fast as a dash
 	BlackHoleArrowSpeedPxPerSec = 300.0  // of a landed arrow sliding towards a black hole
+
+	FeatherBootsDurationSec      = 8.0 // from when feather boots are taken
+	FeatherBootsAirMoves         = 3   // the air moves of a player with feather boots, instead of PlayerMaxJumps
+	FeatherBootsFallGravityRatio = 0.6 // the part of its gravity that acts on a player with feather boots while it moves down
+
+	LowGravityDurationSec = 8.0 // from when it is taken; taking another starts it again
+	LowGravityRatio       = 0.4 // the part of their normal gravity that acts on players and arrows meanwhile
 )
 
 // Block constants

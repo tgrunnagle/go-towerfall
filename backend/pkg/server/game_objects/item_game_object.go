@@ -1,6 +1,8 @@
 package game_objects
 
 import (
+	"time"
+
 	"go-ws-server/pkg/server/constants"
 	"go-ws-server/pkg/server/geo"
 )
@@ -49,9 +51,11 @@ func (p *PlayerGameObject) heldItem() string {
 // takeItem gives the player an item it touches and returns the event that removes the item
 // from the room. An arrow item goes into the player's slot; if that is full, the item stays
 // where it is and takeItem returns nil. Items of the other types do not use the slot. A
-// player that has a shield leaves another one where it is too.
+// player that has a shield leaves another one where it is too. One that has feather boots
+// takes new ones, and their time starts again at now, the sim time of the tick that takes the
+// item. A room item starts its effect at now too.
 // A taken item is marked destroyed at once, so that nobody else takes it in the same tick.
-func (p *PlayerGameObject) takeItem(roomID string, item *ItemGameObject) *GameEvent {
+func (p *PlayerGameObject) takeItem(roomID string, item *ItemGameObject, now time.Time) *GameEvent {
 	switch {
 	case item.itemType == ItemTypeArrow:
 		if p.heldItem() != "" {
@@ -62,7 +66,11 @@ func (p *PlayerGameObject) takeItem(roomID string, item *ItemGameObject) *GameEv
 		if p.hasShield() {
 			return nil
 		}
-		p.startShield()
+		p.startEffect(constants.ItemKindShield, noEffectEnd)
+	case item.Kind() == constants.ItemKindFeatherBoots:
+		p.startTimedEffect(constants.ItemKindFeatherBoots, featherBootsDuration, now)
+	case item.Kind() == constants.ItemKindLowGravity:
+		p.roomEffects.startLowGravity(now)
 	}
 	item.SetState(constants.StateDestroyed, true)
 	x, _ := item.GetStateValue(constants.StateX)

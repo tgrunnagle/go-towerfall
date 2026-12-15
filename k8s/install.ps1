@@ -12,11 +12,6 @@
 #                   CF_TUNNEL_ID, CF_ACCOUNT_TAG, CF_TUNNEL_SECRET, API_DOMAIN and
 #                   FRONTEND_DOMAIN. With "false", the frontend reaches the backend
 #                   through its own origin (nginx proxies /api/ and /ws).
-#   K8S_INGRESS_HOST
-#                   Hostname to serve the frontend on through an Ingress for Traefik,
-#                   with a certificate from its Let's Encrypt resolver "le" (the AWS
-#                   prod cluster). Needs K8S_TUNNEL=false. When unset, -Apply
-#                   deletes any existing ingress/towerfall.
 #   K8S_BOT2        "true" (default) or "false"; other values are an error. With "false", bot2 is not
 #                   rendered, and -Apply deletes any existing bot2 Deployment.
 #   SIEM_OTLP_ENDPOINT
@@ -57,23 +52,10 @@ if ($Bot2Setting -cne "true" -and $Bot2Setting -cne "false") {
     exit 1
 }
 $Bot2 = $Bot2Setting -ceq "true"
-$IngressHost = Get-Setting "K8S_INGRESS_HOST"
 $SiemEndpoint = Get-Setting "SIEM_OTLP_ENDPOINT"
 $Context = Get-Setting "K8S_CONTEXT"
 
-if ($IngressHost) {
-    if ($Tunnel) {
-        Write-Error "ERROR: K8S_INGRESS_HOST and K8S_TUNNEL=true cannot be used together: the Ingress serves the game on one hostname, the tunnel on API_DOMAIN and FRONTEND_DOMAIN. Set K8S_TUNNEL=false to use the Ingress, or unset K8S_INGRESS_HOST."
-        exit 1
-    }
-    # It is substituted into YAML, so accept only a lowercase DNS name
-    if ($IngressHost -cnotmatch '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$') {
-        Write-Error "ERROR: K8S_INGRESS_HOST '$IngressHost' is not a lowercase DNS name such as game.example.com"
-        exit 1
-    }
-}
-
-# It is substituted into YAML too. The pattern is the same as in install.sh, but ends in \z, as $
+# It is substituted into YAML. The pattern is the same as in install.sh, but ends in \z, as $
 # also matches before a trailing newline. The message leaves the value out, as a refused one could
 # hold a password
 if ($SiemEndpoint -and $SiemEndpoint -cnotmatch '^https?://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?\z') {
@@ -87,7 +69,6 @@ $Values = [ordered]@{
     BACKEND_IMAGE      = Get-Setting "BACKEND_IMAGE" "$Registry/backend:$Tag"
     FRONTEND_IMAGE     = Get-Setting "FRONTEND_IMAGE" "$Registry/frontend:$Tag"
     BOT2_IMAGE         = Get-Setting "BOT2_IMAGE" "$Registry/bot2:$Tag"
-    K8S_INGRESS_HOST   = $IngressHost
     SIEM_OTLP_ENDPOINT = $SiemEndpoint
 }
 
@@ -120,13 +101,11 @@ New-Item -ItemType Directory -Force -Path $GeneratedDir | Out-Null
 # through untouched, which a general-purpose envsubst would not do)
 $TemplatesDir = Join-Path $ScriptDir "templates"
 $TunnelDir = Join-Path $TemplatesDir "tunnel"
-$IngressDir = Join-Path $TemplatesDir "ingress"
 $Bot2Template = Join-Path $TemplatesDir (Join-Path "deployments" "bot2.yaml")
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $filesProcessed = 0
 Get-ChildItem -Path $TemplatesDir -Filter "*.yaml" -Recurse | ForEach-Object {
     if (-not $Tunnel -and $_.FullName.StartsWith($TunnelDir + [IO.Path]::DirectorySeparatorChar)) { return }
-    if (-not $IngressHost -and $_.FullName.StartsWith($IngressDir + [IO.Path]::DirectorySeparatorChar)) { return }
     if (-not $Bot2 -and $_.FullName -eq $Bot2Template) { return }
     $relativePath = $_.FullName.Substring($TemplatesDir.Length + 1)
     $outputFile = Join-Path $GeneratedDir $relativePath
@@ -167,12 +146,6 @@ if ($Apply) {
     } else {
         # Remove a tunnel left over from an earlier tunnel deployment
         Invoke-Kubectl delete -n towerfall --ignore-not-found deployment/cloudflared configmap/cloudflared-config secret/cloudflare-tunnel-credentials
-    }
-    if ($IngressHost) {
-        Invoke-Kubectl apply -f (Join-Path $GeneratedDir "ingress")
-    } else {
-        # Remove an Ingress left over from an earlier ingress-mode deployment
-        Invoke-Kubectl delete -n towerfall --ignore-not-found ingress/towerfall
     }
     if (-not $Bot2) {
         # Remove a bot2 left over from an earlier deployment with it

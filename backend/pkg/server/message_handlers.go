@@ -273,6 +273,7 @@ func eventUpdate(room *GameRoom, event *game_objects.GameEvent) *types.GameUpdat
 			ObjectStates: make(map[string]map[string]interface{}),
 			TrainingInfo: room.trainingInfo(),
 			Match:        room.matchInfo(),
+			RoomEffects:  room.effects.Active(room.clock.Now()),
 		}
 		for objectID, obj := range roomHandleResult.UpdatedObjects {
 			if obj == nil {
@@ -319,6 +320,7 @@ func fullUpdateLocked(room *GameRoom) *types.GameUpdate {
 		ObjectStates: room.ObjectManager.GetAllStates(),
 		TrainingInfo: room.trainingInfo(),
 		Match:        room.matchInfo(),
+		RoomEffects:  room.effects.Active(room.clock.Now()),
 	}
 }
 

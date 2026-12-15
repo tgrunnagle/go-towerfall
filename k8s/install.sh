@@ -12,11 +12,6 @@
 #                   CF_TUNNEL_ID, CF_ACCOUNT_TAG, CF_TUNNEL_SECRET, API_DOMAIN and
 #                   FRONTEND_DOMAIN. With "false", the frontend reaches the backend
 #                   through its own origin (nginx proxies /api/ and /ws).
-#   K8S_INGRESS_HOST
-#                   Hostname to serve the frontend on through an Ingress for Traefik,
-#                   with a certificate from its Let's Encrypt resolver "le" (the AWS
-#                   prod cluster). Needs K8S_TUNNEL=false. When unset, --apply
-#                   deletes any existing ingress/towerfall.
 #   K8S_BOT2        "true" (default) or "false"; other values are an error. With "false", bot2 is not
 #                   rendered, and --apply deletes any existing bot2 Deployment.
 #   SIEM_OTLP_ENDPOINT
@@ -35,7 +30,7 @@ command -v envsubst >/dev/null 2>&1 || {
 # the k8s:* tasks) win over .env, matching install.ps1.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SETTINGS=(IMAGE_REGISTRY IMAGE_TAG BACKEND_IMAGE FRONTEND_IMAGE BOT2_IMAGE
-  K8S_CONTEXT K8S_TUNNEL K8S_INGRESS_HOST K8S_BOT2 SIEM_OTLP_ENDPOINT
+  K8S_CONTEXT K8S_TUNNEL K8S_BOT2 SIEM_OTLP_ENDPOINT
   CF_TUNNEL_ID CF_ACCOUNT_TAG CF_TUNNEL_SECRET API_DOMAIN FRONTEND_DOMAIN)
 if [[ -f "$SCRIPT_DIR/.env" ]]; then
   preset=()
@@ -55,7 +50,6 @@ export FRONTEND_IMAGE="${FRONTEND_IMAGE:-$IMAGE_REGISTRY/frontend:$IMAGE_TAG}"
 export BOT2_IMAGE="${BOT2_IMAGE:-$IMAGE_REGISTRY/bot2:$IMAGE_TAG}"
 K8S_TUNNEL="${K8S_TUNNEL:-true}"
 K8S_BOT2="${K8S_BOT2:-true}"
-export K8S_INGRESS_HOST="${K8S_INGRESS_HOST:-}"
 export SIEM_OTLP_ENDPOINT="${SIEM_OTLP_ENDPOINT:-}"
 
 # Anything else would skip bot2 and delete it on --apply
@@ -64,21 +58,7 @@ if [[ "$K8S_BOT2" != "true" && "$K8S_BOT2" != "false" ]]; then
   exit 1
 fi
 
-if [[ -n "$K8S_INGRESS_HOST" ]]; then
-  if [[ "$K8S_TUNNEL" == "true" ]]; then
-    echo "ERROR: K8S_INGRESS_HOST and K8S_TUNNEL=true cannot be used together: the Ingress"
-    echo "serves the game on one hostname, the tunnel on API_DOMAIN and FRONTEND_DOMAIN."
-    echo "Set K8S_TUNNEL=false to use the Ingress, or unset K8S_INGRESS_HOST."
-    exit 1
-  fi
-  # It is substituted into YAML, so accept only a lowercase DNS name
-  if ! [[ "$K8S_INGRESS_HOST" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$ ]]; then
-    echo "ERROR: K8S_INGRESS_HOST '$K8S_INGRESS_HOST' is not a lowercase DNS name such as game.example.com"
-    exit 1
-  fi
-fi
-
-# It is substituted into YAML too. The pattern is the same as in install.ps1. The message leaves
+# It is substituted into YAML. The pattern is the same as in install.ps1. The message leaves
 # the value out, as a refused one could hold a password
 if [[ -n "$SIEM_OTLP_ENDPOINT" ]] &&
   ! [[ "$SIEM_OTLP_ENDPOINT" =~ ^https?://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$ ]]; then
@@ -91,7 +71,7 @@ if [[ -n "${K8S_CONTEXT:-}" ]]; then
   KUBECTL+=(--context "$K8S_CONTEXT")
 fi
 
-SUBST_VARS=(BACKEND_IMAGE FRONTEND_IMAGE BOT2_IMAGE K8S_INGRESS_HOST SIEM_OTLP_ENDPOINT BACKEND_WS_URL_JS BACKEND_API_URL_JS BACKEND_PROXY_LOCATIONS)
+SUBST_VARS=(BACKEND_IMAGE FRONTEND_IMAGE BOT2_IMAGE SIEM_OTLP_ENDPOINT BACKEND_WS_URL_JS BACKEND_API_URL_JS BACKEND_PROXY_LOCATIONS)
 
 if [[ "$K8S_TUNNEL" == "true" ]]; then
   TUNNEL_VARS=(CF_TUNNEL_ID CF_ACCOUNT_TAG CF_TUNNEL_SECRET API_DOMAIN FRONTEND_DOMAIN)
@@ -127,9 +107,6 @@ while IFS= read -r -d '' template; do
   if [[ "$relative_path" == tunnel/* && "$K8S_TUNNEL" != "true" ]]; then
     continue
   fi
-  if [[ "$relative_path" == ingress/* && -z "$K8S_INGRESS_HOST" ]]; then
-    continue
-  fi
   if [[ "$relative_path" == deployments/bot2.yaml && "$K8S_BOT2" != "true" ]]; then
     continue
   fi
@@ -160,12 +137,6 @@ if [[ "${1:-}" == "--apply" ]]; then
     # Remove a tunnel left over from an earlier tunnel deployment
     "${KUBECTL[@]}" delete -n towerfall --ignore-not-found \
       deployment/cloudflared configmap/cloudflared-config secret/cloudflare-tunnel-credentials
-  fi
-  if [[ -n "$K8S_INGRESS_HOST" ]]; then
-    "${KUBECTL[@]}" apply -f "$SCRIPT_DIR/generated/ingress/"
-  else
-    # Remove an Ingress left over from an earlier ingress-mode deployment
-    "${KUBECTL[@]}" delete -n towerfall --ignore-not-found ingress/towerfall
   fi
   if [[ "$K8S_BOT2" != "true" ]]; then
     # Remove a bot2 left over from an earlier deployment with it

@@ -15,7 +15,12 @@ import { Constants } from './Constants.js';
 //                            state, with and without sprites
 //   drawEffect               draws a player item that acts on the player at (x, y), whose
 //                            circle has the radius playerRadius
-// The icon and the arrow are for arrow items only, and the effect for player items.
+//   effectSec, effectColor   for a player item with a time limit: how long it acts, and the
+//                            colour of the bar that shows its holder the time left
+//   effectName, roomTint     the name on the banner of a room item while it acts on everyone,
+//                            and the colour laid over the backdrop meanwhile
+// The icon and the arrow are for arrow items only, the effect for player items, and the
+// name and the tint for room items.
 const ITEM_KINDS = {
     bomb: {
         itemFrame: 'bomb',
@@ -90,6 +95,21 @@ const ITEM_KINDS = {
         arrowFrame: 'blackHoleArrow',
         arrowPlainColor: Constants.BLACK_HOLE_PLAIN_COLOR,
         drawOnLanded: drawBlackHole,
+    },
+    boots: {
+        itemFrame: 'boots',
+        itemCentreY: 5.5, // the middle of the frame
+        drawPlain: drawPlainBoot,
+        drawEffect: drawBootWings,
+        effectSec: Constants.BOOTS_TIME_SEC,
+        effectColor: Constants.BOOTS_TIME_COLOR,
+    },
+    lowgravity: {
+        itemFrame: 'lowGravity',
+        itemCentreY: 5, // the middle of the moon
+        drawPlain: drawPlainMoon,
+        effectName: 'Low gravity',
+        roomTint: Constants.LOW_GRAVITY_TINT_COLOR,
     },
 };
 
@@ -227,6 +247,20 @@ function drawPlainGhost(canvasCtx, x, y, radius) {
     });
 }
 
+// A moon: a pale disc with two craters
+function drawPlainMoon(canvasCtx, x, y, radius) {
+    canvasCtx.beginPath();
+    canvasCtx.arc(x, y, radius, 0, Math.PI * 2);
+    canvasCtx.fillStyle = Constants.LOW_GRAVITY_PLAIN_COLOR;
+    canvasCtx.fill();
+    canvasCtx.fillStyle = Constants.LOW_GRAVITY_PLAIN_CRATER_COLOR;
+    [[-0.35, -0.3, 0.3], [0.35, 0.3, 0.2]].forEach(([dx, dy, size]) => {
+        canvasCtx.beginPath();
+        canvasCtx.arc(x + dx * radius, y + dy * radius, size * radius, 0, Math.PI * 2);
+        canvasCtx.fill();
+    });
+}
+
 // A four-pointed spark
 function drawPlainSpark(canvasCtx, x, y, radius) {
     const inner = radius / 3;
@@ -275,6 +309,42 @@ function drawBlackHole(canvasCtx, x, y, { rch }, timestamp) {
         canvasCtx.arc(x, y, radius, turn + offset, turn + offset + Math.PI * 0.6);
         canvasCtx.stroke();
     });
+}
+
+// A boot that points right, with a wing at its heel
+function drawPlainBoot(canvasCtx, x, y, radius) {
+    canvasCtx.beginPath();
+    canvasCtx.moveTo(x - radius / 3, y - radius);
+    [[radius / 2, -radius], [radius / 2, 0], [radius, radius / 2], [radius, radius], [-radius / 3, radius]]
+        .forEach(([dx, dy]) => canvasCtx.lineTo(x + dx, y + dy));
+    canvasCtx.closePath();
+    canvasCtx.fillStyle = Constants.BOOTS_PLAIN_COLOR;
+    canvasCtx.fill();
+    canvasCtx.strokeStyle = Constants.BOOTS_RIM_COLOR;
+    canvasCtx.lineWidth = 2;
+    canvasCtx.stroke();
+    drawWing(canvasCtx, x - radius / 3, y + radius / 3, -1, radius);
+}
+
+// A wing at each foot of a player
+function drawBootWings(canvasCtx, x, y, playerRadius) {
+    [-1, 1].forEach((side) => {
+        drawWing(canvasCtx, x + side * playerRadius * 0.45, y + playerRadius * 0.8, side, playerRadius * 0.7);
+    });
+}
+
+// A wing of two feathers from its root at (x, y) up and to the side, -1 for left and 1 for right
+function drawWing(canvasCtx, x, y, side, size) {
+    canvasCtx.beginPath();
+    canvasCtx.moveTo(x, y);
+    [[1, -0.9], [0.8, -0.35], [1, -0.25], [0.6, 0.15]]
+        .forEach(([dx, dy]) => canvasCtx.lineTo(x + side * dx * size, y + dy * size));
+    canvasCtx.closePath();
+    canvasCtx.fillStyle = Constants.BOOTS_WING_COLOR;
+    canvasCtx.fill();
+    canvasCtx.strokeStyle = Constants.BOOTS_RIM_COLOR;
+    canvasCtx.lineWidth = 1.5;
+    canvasCtx.stroke();
 }
 
 // A disc with a rim

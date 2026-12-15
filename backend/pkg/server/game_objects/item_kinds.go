@@ -83,6 +83,18 @@ var itemKinds = []ItemKind{
 		Name:        "Black hole",
 		Description: "Where it lands, everything falls in. Mind your own feet.",
 	},
+	{
+		Kind:        constants.ItemKindFeatherBoots,
+		Type:        ItemTypePlayer,
+		Name:        "Feather boots",
+		Description: "One more air move and a gentle fall, for eight seconds.",
+	},
+	{
+		Kind:        constants.ItemKindLowGravity,
+		Type:        ItemTypeRoom,
+		Name:        "Low gravity",
+		Description: "Eight seconds of moon physics for everyone. Floaty arrows too.",
+	},
 }
 
 // ItemKinds returns every kind of item that can drop.

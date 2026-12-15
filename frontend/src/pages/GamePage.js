@@ -99,6 +99,8 @@ const GamePage = () => {
             <p>Take a ghost arrow, and your next arrow flies through blocks for two seconds</p>
             <p>Take a blink arrow, and you teleport to where your next arrow lands or hits</p>
             <p>Take a black hole, and your next arrow opens one where it lands or hits: for 2 s it pulls in everyone near, you too, and the arrows on the ground. Dash to get out</p>
+            <p>Take feather boots, and for 8 s you have one more jump or dash in the air and fall slowly</p>
+            <p>Take the moon, and everyone, arrows too, falls in low gravity for 8 seconds</p>
             <p>Press <strong>M</strong> to mute or unmute the sound</p>
             <p>With an Xbox controller:</p>
             <p><strong>Left stick</strong> or <strong>D-pad</strong> to move, up to jump, and down to fall fast</p>
