@@ -14,7 +14,7 @@ const ItemIcon = ({ kind }) => {
 };
 
 // A window over the page with a card per item, which a click turns on or off.
-// It is open for as long as it is rendered, and calls onClose for its X and for Escape
+// It is open for as long as it is rendered, and calls onClose for its Ok and for Escape
 const ItemsDialog = ({ items, enabledKinds, onToggle, onClose }) => {
   const dialogRef = useRef(null);
 
@@ -27,8 +27,8 @@ const ItemsDialog = ({ items, enabledKinds, onToggle, onClose }) => {
     <dialog ref={dialogRef} className="items-dialog" aria-labelledby="items-dialog-title" onClose={onClose}>
       <div className="items-dialog-header">
         <h2 id="items-dialog-title">Items</h2>
-        <button type="button" className="items-dialog-close" aria-label="Close" onClick={onClose}>
-          X
+        <button type="button" className="btn items-dialog-close" onClick={onClose}>
+          Ok
         </button>
       </div>
       <p className="hint">Click an item to turn it on or off</p>

@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go-ws-server/pkg/server/constants"
@@ -29,6 +30,9 @@ type PlayerGameObject struct {
 	// on the first game tick that sees it. respawnPending says whether it is set.
 	respawnDeadline time.Time
 	respawnPending  bool
+	// deaths counts the player's deaths, so that an arrow can tell whether its shooter has
+	// died since it was shot. It is atomic, and eventMutex does not guard it
+	deaths atomic.Int64
 	// respawns says whether a death now leads to a respawn. With nil it always does
 	respawns func() bool
 	// held is the movement keys the player holds down
@@ -45,12 +49,15 @@ type PlayerGameObject struct {
 	kickEnd time.Time
 	// lastWall is the side of the wall the player last kicked off since it landed
 	lastWall wallSide
+	// lastWrap is the way the player last wrapped across the top or bottom edge since it
+	// landed or was placed somewhere new
+	lastWrap wrapWay
 	// catching says that the catch window is open until catchEnd, or was when the last tick ended
 	catching bool
 	catchEnd time.Time
 	// stompCheck is where the player was at the room's last stomp check (ResolveStomps).
 	// It is nil if the player was dead then, or has been moved to another place since, as by
-	// a respawn, a room wrap or a swap.
+	// a respawn, a room wrap, a swap or a blink.
 	stompCheck *stompCheckpoint
 	// shieldGraceEnd is the sim time until which the player cannot die, after its shield popped
 	shieldGraceEnd time.Time
@@ -478,8 +485,9 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 		case constants.ObjectTypeArrow:
 			// A landed arrow is picked up, unless it flew through the player on its way
 			if grounded, exists := obj.GetStateValue(constants.StateArrowGrounded); exists && grounded.(bool) && !passed {
-				// A bomb arrow explodes before anyone can pick it up, and nobody can pick up a mine
-				if arrow := obj.(*ArrowGameObject); arrow.isBomb() || arrow.isMine() {
+				// A bomb arrow explodes, and a blink arrow moves its shooter, before anyone can pick
+				// it up, and nobody can pick up a mine
+				if arrow := obj.(*ArrowGameObject); arrow.isBomb() || arrow.isMine() || arrow.isBlink() {
 					continue
 				}
 				// Pick up arrow if we have room
@@ -662,6 +670,7 @@ func (p *PlayerGameObject) diedEvent(roomID, killerID string, x, y float64) *Gam
 }
 
 func (p *PlayerGameObject) handleDeath() {
+	p.deaths.Add(1)
 	p.SetState(constants.StateDead, true)
 	p.held = heldKeys{}
 	p.dashing = false
@@ -711,6 +720,7 @@ func (p *PlayerGameObject) clearMovement() {
 	p.dashing = false
 	p.kicking = false
 	p.lastWall = noWall
+	p.lastWrap = noWrapYet
 	p.onGround = false
 }
 

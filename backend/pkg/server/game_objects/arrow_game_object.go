@@ -26,7 +26,7 @@ type ArrowGameObject struct {
 	longMove atomic.Pointer[[]flightLeg]
 	// hitPlayerAt is the centre of the player the arrow hit, and nil if it has hit none.
 	// Player ticks write it, and they can overlap when they do not go through the room.
-	// ResolveBlasts reads it
+	// ResolveBlasts and ResolveBlinks read it
 	hitPlayerAt atomic.Pointer[geo.Point]
 	// mineSince is when the arrow became a mine, and zero if it has not. Only ResolveBlasts
 	// uses it
@@ -39,6 +39,12 @@ type ArrowGameObject struct {
 	extra bool
 	// landedAt is the sim time at which the arrow landed, if it has
 	landedAt time.Time
+	// way is the way a blink arrow has flown, one straight line for each tick. The arrow's
+	// ticks write it, and ResolveBlinks reads it after them
+	way []*geo.Line
+	// shooterDeaths is how often the player that shot the arrow had died by then, and 0 for
+	// another source. ResolveBlinks reads it
+	shooterDeaths int64
 }
 
 // flightLeg is a straight part of the way an arrow flew in one tick.
@@ -105,7 +111,7 @@ func NewArrowGameObject(
 		roomEffects = player.roomEffects
 	}
 
-	return &ArrowGameObject{
+	arrow := &ArrowGameObject{
 		BaseGameObject: base,
 		SourcePlayer:   source,
 		CreatedAt:      now,
@@ -113,6 +119,10 @@ func NewArrowGameObject(
 		clock:          clock,
 		roomEffects:    roomEffects,
 	}
+	if shooter, ok := source.(*PlayerGameObject); ok {
+		arrow.shooterDeaths = shooter.deaths.Load()
+	}
+	return arrow
 }
 
 // newDroppedArrowGameObject creates an arrow lying at rest at source's position,
@@ -215,13 +225,18 @@ func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects []GameObj
 	var grounded bool
 	var legs []flightLeg
 	bounces := 0
+	turnedSolid := false
 	if a.isBouncy() {
 		flight := a.flyBouncy(now, roomObjects)
 		nextX, nextY, nextDx, nextDy = flight.x, flight.y, flight.dx, flight.dy
 		grounded, legs, bounces = flight.landed, flight.legs, flight.bounces
 	} else {
-		// Stop at the first solid object in the way
-		nextX, nextY, grounded = a.sweepTo(nextX, nextY, nextDx, nextDy, roomObjects)
+		if a.isGhost() {
+			nextX, nextY, turnedSolid, grounded = a.flyGhost(now, nextX, nextY, nextDx, nextDy, roomObjects)
+		} else {
+			// Stop at the first solid object in the way
+			nextX, nextY, grounded = a.sweepTo(nextX, nextY, nextDx, nextDy, roomObjects)
+		}
 		legs = []flightLeg{{line: geo.NewLine(a.position(), geo.NewPoint(nextX, nextY))}}
 	}
 
@@ -244,6 +259,9 @@ func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects []GameObj
 	}
 
 	a.recordMove(legs)
+	if a.isBlink() {
+		a.recordWay(nextX, nextY)
+	}
 
 	if grounded {
 		a.landedAt = now
@@ -263,6 +281,9 @@ func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects []GameObj
 	a.SetState(constants.StateX, nextX)
 	a.SetState(constants.StateY, nextY)
 	a.SetState(constants.StateLastLocUpdateTime, now)
+	if turnedSolid {
+		a.SetState(constants.StateKind, "")
+	}
 	if bounces > 0 {
 		// Last, so that no player tick sees the shooter in danger from the old location
 		a.SetState(constants.StateBounces, bounces)

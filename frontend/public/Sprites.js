@@ -67,6 +67,12 @@ export const FRAMES = {
     splitArrow: { sheet: 'items', x: 36, y: 48, w: 10, h: 7 },
     splitIcon: { sheet: 'items', x: 48, y: 48, w: 5, h: 7 },
     lowGravity: { sheet: 'items', x: 54, y: 48, w: 10, h: 10 },
+    ghostArrow: { sheet: 'items', x: 0, y: 64, w: 10, h: 7 },
+    ghost: { sheet: 'items', x: 12, y: 64, w: 12, h: 12 },
+    ghostIcon: { sheet: 'items', x: 26, y: 64, w: 5, h: 7 },
+    blink: { sheet: 'items', x: 32, y: 64, w: 12, h: 12 },
+    blinkArrow: { sheet: 'items', x: 46, y: 64, w: 10, h: 7 },
+    blinkIcon: { sheet: 'items', x: 58, y: 64, w: 5, h: 7 },
 
     ...Object.fromEntries(tileFrames),
 };

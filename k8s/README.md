@@ -474,7 +474,7 @@ Leave `TRAINING_STEP_API_ENABLED` unset on the backend Deployment. It enables st
 | ClusterIP services only | Cloudflared handles external exposure; no need for LoadBalancer/NodePort |
 | Runtime config.js injection | Avoids rebuilding frontend image for URL changes |
 | Separate hostnames (api/game) | Clean routing; WebSocket support on api hostname |
-| GPU optional for bot2 | Works on CPU, GPU accelerates training when available |
+| bot2 serves bots on the CPU | The pod's live-bot inference runs on the CPU by default (`DEFAULT_DEVICE`); `DEFAULT_DEVICE=cuda` plus the GPU limit commented out in `bot2.yaml` selects a GPU |
 | 2 cloudflared replicas | High availability for tunnel |
 | envsubst for templating | Simple, standard tool for environment variable substitution in manifests (restricted to our variables so nginx's `$uri` etc. survive; `install.ps1` does the same substitution natively) |
 | Per-checkout clusters by default | Parallel worktrees and coding agents don't collide on cluster names, image tags, kubectl context, or the tunnel |

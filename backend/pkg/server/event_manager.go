@@ -203,5 +203,6 @@ func (m *GameEventManager) isExternalEvent(event *game_objects.GameEvent) bool {
 		event.EventType == game_objects.EventExplosion ||
 		event.EventType == game_objects.EventShieldPopped ||
 		event.EventType == game_objects.EventSwap ||
+		event.EventType == game_objects.EventBlink ||
 		event.EventType == game_objects.EventObjectCollision
 }

@@ -5,6 +5,7 @@ import { findPad, readPad } from './Gamepad.js';
 import { isRoundStart } from './MatchScore.js';
 import { sprites } from './Sprites.js';
 import { drawItemIcon } from './ItemIcon.js';
+import { drawMapPreview } from './MapPreview.js';
 
 const defaultOptions = () => {
   return {
@@ -730,5 +731,6 @@ gameInstance.initConnection();
 window.gameInstance = gameInstance;
 // For the lobby, which is React's and cannot import from here
 window.drawItemIcon = drawItemIcon;
+window.drawMapPreview = drawMapPreview;
 
 export default gameInstance;

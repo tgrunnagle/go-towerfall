@@ -89,6 +89,8 @@ func (p *PlayerGameObject) swapTo(x, y float64) {
 	})
 	// The next tick finds out whether there is ground here
 	p.onGround = false
-	// A swap is not a fall, so the next stomp check must skip the player
+	// A swap is not a fall, so the next stomp check must skip the player, and a wrap
+	// before it is not part of a loop through the room
 	p.stompCheck = nil
+	p.lastWrap = noWrapYet
 }

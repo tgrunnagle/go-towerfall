@@ -2553,3 +2553,38 @@ func TestHandleRemoveBot_BotServiceUnavailable(t *testing.T) {
 		t.Errorf("HandleRemoveBot() error = %q, want to contain 'Bot Service unavailable'", response.Error)
 	}
 }
+
+func TestHandleGetMaps_ShippedMaps_LayoutFillsCanvas(t *testing.T) {
+	t.Parallel()
+	server := NewServer()
+	rr := httptest.NewRecorder()
+	server.HandleGetMaps(rr, httptest.NewRequest(http.MethodGet, "/api/maps", nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, want %d: %s", rr.Code, http.StatusOK, rr.Body.String())
+	}
+
+	var response GetMapsResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	if len(response.Maps) == 0 {
+		t.Fatal("no maps")
+	}
+	cell := int(constants.BlockSizeUnitPixels)
+	for _, m := range response.Maps {
+		if m.Theme == "" {
+			t.Errorf("map %q has no theme", m.Type)
+		}
+		if len(m.Layout)*cell != m.CanvasSizeY {
+			t.Errorf("map %q has %d rows for a canvas %d high", m.Type, len(m.Layout), m.CanvasSizeY)
+		}
+		for y, row := range m.Layout {
+			if len(row)*cell != m.CanvasSizeX || strings.Trim(row, "B.") != "" {
+				t.Errorf("map %q row %d is %q, for a canvas %d wide", m.Type, y, row, m.CanvasSizeX)
+			}
+		}
+		if !strings.Contains(strings.Join(m.Layout, ""), "B") {
+			t.Errorf("map %q has no blocks", m.Type)
+		}
+	}
+}

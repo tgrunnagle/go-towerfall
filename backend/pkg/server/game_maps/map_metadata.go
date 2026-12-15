@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 )
 
 // index in the layout
@@ -30,22 +31,58 @@ type MapMetadata struct {
 	MapType        MapType       `json:"-"` // Not read from JSON, populated after reading the file
 }
 
+// metaDir returns the directory of the maps' files, next to this source file
+func metaDir() (string, error) {
+	_, filename, _, ok := runtime.Caller(0)
+	if !ok {
+		return "", fmt.Errorf("failed to get current file path")
+	}
+	return filepath.Join(filepath.Dir(filename), "meta"), nil
+}
+
+// ViewLayout returns the part of the map's layout that the room shows: ViewSize.Y
+// rows of ViewSize.X cells from the origin, each 'B' for a block and '.' for open
+// space. A cell past the end of the layout is open.
+func (md *MapMetadata) ViewLayout() ([]string, error) {
+	dir, err := metaDir()
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(filepath.Join(dir, md.LayoutFile)) //nolint:gosec // G304: layout_file comes from a map file in this package's own meta directory
+	if err != nil {
+		return nil, fmt.Errorf("failed to read layout file %s: %w", md.LayoutFile, err)
+	}
+
+	grid := parseLayout(string(data))
+	rows := make([]string, md.ViewSize.Y)
+	for y := range rows {
+		var row strings.Builder
+		for x := 0; x < md.ViewSize.X; x++ {
+			gridX, gridY := md.Origin.X+x, md.Origin.Y+y
+			if gridY >= 0 && gridY < len(grid) && gridX >= 0 && gridX < len(grid[gridY]) && grid[gridY][gridX] {
+				row.WriteByte('B')
+			} else {
+				row.WriteByte('.')
+			}
+		}
+		rows[y] = row.String()
+	}
+	return rows, nil
+}
+
 // GetAllMapsMetadata returns all map metadata found in the meta directory
 func GetAllMapsMetadata() ([]*MapMetadata, error) {
 	// Convert a filename to a MapType
 	toMapType := func(filename string) MapType {
 		return MapType("meta/" + filename)
 	}
-	// Get the directory of this source file
-	_, filename, _, ok := runtime.Caller(0)
-	if !ok {
-		return nil, fmt.Errorf("failed to get current file path")
+	dir, err := metaDir()
+	if err != nil {
+		return nil, err
 	}
-	// Get the meta directory path
-	metaDir := filepath.Join(filepath.Dir(filename), "meta")
 
 	// List all JSON files in the meta directory
-	files, err := os.ReadDir(metaDir)
+	files, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read meta directory: %v", err)
 	}
@@ -54,7 +91,7 @@ func GetAllMapsMetadata() ([]*MapMetadata, error) {
 	for _, file := range files {
 		if !file.IsDir() && filepath.Ext(file.Name()) == ".json" {
 			// Read and parse the metadata file
-			data, err := os.ReadFile(filepath.Join(metaDir, file.Name())) //nolint:gosec // G304: path is a file listed from this package's own meta directory
+			data, err := os.ReadFile(filepath.Join(dir, file.Name())) //nolint:gosec // G304: path is a file listed from this package's own meta directory
 			if err != nil {
 				return nil, fmt.Errorf("failed to read metadata file %s: %v", file.Name(), err)
 			}

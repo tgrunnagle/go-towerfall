@@ -98,7 +98,7 @@ export class Constants {
     static CATCH_FLASH_MAX_RADIUS_PX = 32;
     static CATCH_FLASH_COLOR = '#f1c40f';
 
-    // Items, and what a bomb, a shield, a swap arrow, a mine and the low gravity do
+    // Items, and what a bomb, a shield, a swap arrow, a mine, a blink arrow and the low gravity do
     static ITEM_BOB_PX = 3; // up and down from its place
     static ITEM_BOB_HZ = 0.8;
     static BOMB_PLAIN_COLOR = '#2b2233';
@@ -106,6 +106,9 @@ export class Constants {
     static BOUNCY_PLAIN_COLOR = '#2fae66'; // of the item and of an arrow with its power
     static BOUNCY_PLAIN_BAND_COLOR = '#f4f1e6';
     static SPLIT_PLAIN_COLOR = '#f08c2e'; // of the item and of an arrow with its power
+    static GHOST_PLAIN_COLOR = '#b9c4ee'; // of the item and of an arrow with its power
+    static GHOST_PLAIN_RIM_COLOR = '#2b2233';
+    static GHOST_ARROW_ALPHA = 0.5;
     static UNKNOWN_ITEM_COLOR = '#f5f0e1'; // of a kind this client does not know
     static UNKNOWN_ITEM_RIM_COLOR = '#2b2233';
     static SPECIAL_ARROW_PLAIN_COLOR = '#ffd23e';
@@ -135,6 +138,11 @@ export class Constants {
     static SWAP_RING_TIME_SEC = 0.4;
     static SWAP_RING_MIN_RADIUS_PX = 20;
     static SWAP_RING_MAX_RADIUS_PX = 56;
+    static BLINK_COLOR = '#e64980'; // of the item, of an arrow with its power and of a puff
+    static BLINK_PUFF_TIME_SEC = 0.4;
+    static BLINK_PUFF_CLOUDS = 6; // around the place
+    static BLINK_PUFF_CLOUD_RADIUS_PX = 12; // of each, when the puff starts
+    static BLINK_PUFF_SPREAD_PX = 34; // how far from the place they drift
     static LOW_GRAVITY_PLAIN_COLOR = '#fff3c4'; // of the moon that is the item
     static LOW_GRAVITY_PLAIN_CRATER_COLOR = '#cdb06e';
     static LOW_GRAVITY_TINT_COLOR = 'rgba(70, 50, 140, 0.25)'; // over the backdrop and the blocks while it lasts

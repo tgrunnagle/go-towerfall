@@ -17,6 +17,7 @@ This module provides infrastructure for training neural network agents to play T
 
 ```
 bot2/src/bot/
+├── atomic_file.py          # Whole-file replace and read, for files processes share
 ├── controls.py             # Controls and the control mapping (training and live bots)
 ├── geometry.py             # Displacement in a room whose edges wrap (bots and observation)
 ├── bots/                   # Bot implementations (rule-based, trained)
@@ -282,7 +283,7 @@ High-level training coordination and self-play.
 | [orchestrator.py:174](../../bot2/src/bot/training/orchestrator.py#L174) | `TrainingOrchestrator` - Builds and trains the SB3 model |
 | [orchestrator.py:134](../../bot2/src/bot/training/orchestrator.py#L134) | `_TrainingCallback` - SB3 callback feeding the orchestrator |
 | [orchestrator.py:61](../../bot2/src/bot/training/orchestrator.py#L61) | `EnvSpec`, `EnvFactory`, `stepped_env_factory` - How the environments are built |
-| [orchestrator.py:347](../../bot2/src/bot/training/orchestrator.py#L347) | `load_checkpoint()` - Resume from an SB3 archive |
+| [orchestrator.py:343](../../bot2/src/bot/training/orchestrator.py#L343) | `load_checkpoint()` - Resume from an SB3 archive |
 | [policy_rollout.py:193](../../bot2/src/bot/training/policy_rollout.py#L193) | `run_policy_episodes()` - Play whole episodes with a policy; `wilson_interval()` |
 
 **Key methods:** `setup()`, `train()`, `load_checkpoint()`, `register_callback()`, `stop()`, `cleanup()`
@@ -292,19 +293,19 @@ High-level training coordination and self-play.
 - **Episodes**: each completed episode's `infos[i]["episode"]` (return, length, kills, deaths, outcome, cause, trade, catches, shots, dashes) is logged once to `MetricsLogger` as `EpisodeMetrics`, with `win` true for a `win` outcome and one of `win_by_arrow`, `win_by_stomp`, `loss_by_arrow` and `loss_by_stomp` true unless it was a draw. Nothing is written per env step.
 - **Updates**: PPO's update metrics (policy loss, value loss, entropy, approximate KL, clip fraction, learning rate) are read from SB3's logger once per update and logged as `TrainingStepMetrics`.
 - **Progress**: every `log_interval` steps, a log line, a `progress` callback event, and the `perf/fps`, `rollout/win_rate` and `rollout/draw_rate` scalars. The rates cover the last 100 completed episodes (`ROLLING_OUTCOME_WINDOW`); before any episode completes they are absent (`None` in the event, not written), not 0. The two rates are logged at the env step, like `eval/*`; `perf/fps` is logged at the update count.
-- **Checkpoints**: every `checkpoint_interval` steps, `PPO.save` writes `checkpoint_<steps>.zip`.
+- **Checkpoints**: every `checkpoint_interval` steps, `PPO.save` writes `checkpoint_<steps>.zip` in `checkpoint_dir`. Relative metrics directories are inside it too.
 - **Evaluation**: every `eval_interval` steps, `eval_episodes` (default 100) one-life episodes against the configured stage or `opponent_model_id`'s model, or against `rule_based` when training on `rule_based_varied` or by self-play, sampling actions from the policy (`deterministic=False`) as in training. Each evaluation builds its own environment (`min(num_envs, eval_episodes)` rooms, seeded from `seed + 1`) and closes it, so the training rooms are neither stepped nor reset. The episodes are shared evenly between the evaluation rooms, each room counting its first ones to end, so short episodes do not crowd out draws. It reports wins, losses, draws, the win rate and its 95% Wilson interval (`wilson_interval()` in `policy_rollout.py`), and the play counts (see [Evaluation](#evaluation-trainingpolicy_rolloutpy)) in an `evaluation` callback event, a log line and one `eval/*` record in the metrics files at the step it measured.
 
-`bot train resume` loads a checkpoint with `PPO.load` and continues to `total_timesteps` with the step count preserved. `--config`, `--opponent`, `--timesteps`, `--server`, `--registry` and `--checkpoint-dir` (the last two only with `--checkpoint`) change what it continues with, such as moving a stationary-stage model on to `rule_based`. The seed is the configuration's (random if unset), not the checkpoint's, for the rooms, the opponent and PPO. The checkpoint's PPO hyperparameters are kept, apart from the device: when a `--config` file's `ppo_config` differs, the CLI warns and lists the fields, and the registered metadata records the values the model trained with. A checkpoint already at `total_timesteps` has nothing to train and is refused, except on a plain `--run-id` resume, which evaluates and registers a run whose final evaluation failed. A resumed run records its new checkpoints, so it can be resumed again. A file that is not an SB3 archive (such as a checkpoint written by the in-repo PPO this replaced) is refused with an error saying it predates the SB3 format. When training stops on an error, an environment error included, the orchestrator saves a checkpoint, logs the error once and re-raises it, and the CLI exits non-zero. At the end of training the model is evaluated and registered as an SB3 model, except in self-play, which registers only snapshots (see [Self-Play](#self-play-trainingself_playpy)): its `TrainingMetrics.win_rate` is the final evaluation's, `total_episodes` counts the training episodes completed, and `ModelMetadata.evaluations` holds the final evaluation (the opponent evaluated against, episodes, wins, losses, draws, win rate, interval and play counts).
+`bot train resume` loads a checkpoint with `PPO.load` and continues to `total_timesteps` with the step count preserved. `--config`, `--opponent`, `--timesteps`, `--server`, `--registry` and `--checkpoint-dir` (the last two only with `--checkpoint`) change what it continues with, such as moving a stationary-stage model on to `rule_based`. `--run-id` continues the run in its own recorded checkpoint directory and registry; `--checkpoint` starts a new [run](#cli-cli), with a run directory of its own. The seed is the configuration's (random if unset), not the checkpoint's, for the rooms, the opponent and PPO. The checkpoint's PPO hyperparameters are kept, apart from the device: when a `--config` file's `ppo_config` differs, the CLI warns and lists the fields, and the registered metadata records the values the model trained with. A checkpoint already at `total_timesteps` has nothing to train and is refused, except on a plain `--run-id` resume, which evaluates and registers a run whose final evaluation failed. A resumed run records its new checkpoints, so it can be resumed again. A file that is not an SB3 archive (such as a checkpoint written by the in-repo PPO this replaced) is refused with an error saying it predates the SB3 format. When training stops on an error, an environment error included, the orchestrator saves a checkpoint, logs the error once and re-raises it, and the CLI exits non-zero. At the end of training the model is evaluated and registered as an SB3 model, whose generation the run's record then names, except in self-play, which registers only snapshots (see [Self-Play](#self-play-trainingself_playpy)): its `TrainingMetrics.win_rate` is the final evaluation's, `total_episodes` counts the training episodes completed, and `ModelMetadata.evaluations` holds the final evaluation (the opponent evaluated against, episodes, wins, losses, draws, win rate, interval and play counts).
 
 #### Configuration (`training/orchestrator_config.py`)
 
 | Reference | Description |
 |-----------|-------------|
-| [orchestrator_config.py:59](../../bot2/src/bot/training/orchestrator_config.py#L59) | `MetricsLoggerConfig` |
-| [orchestrator_config.py:96](../../bot2/src/bot/training/orchestrator_config.py#L96) | `OrchestratorConfig` - Full training config |
+| [orchestrator_config.py:67](../../bot2/src/bot/training/orchestrator_config.py#L67) | `MetricsLoggerConfig` |
+| [orchestrator_config.py:104](../../bot2/src/bot/training/orchestrator_config.py#L104) | `OrchestratorConfig` - Full training config |
 
-`ticks_per_step` (default 4) sets the environment's step length. The episode's time limit is `game_config.max_game_duration_sec` of sim time (`max_episode_steps`, 750 steps with the defaults); the stepped environment also reads `game_config.map_type` and `disable_respawn_timer`, and a config that sets `tick_multiplier` or `max_kills` (fields `GameServerManager` still uses) is rejected. `opponent` is the stage trained against (`stationary`, `rule_based` or `rule_based_varied`) or `self_play`; see Opponents for the stage each is evaluated against. `opponent_model_id` names one registry model to train against instead, and cannot be combined with `self_play`. `init_model_id`, `snapshot_interval` (default 500,000) and `opponent_sampling` (`latest` 0.5, `earlier` 0.3, `rule_based` 0.2, which must sum to 1) apply to self-play.
+`ticks_per_step` (default 4) sets the environment's step length. The episode's time limit is `game_config.max_game_duration_sec` of sim time (`max_episode_steps`, 750 steps with the defaults); the stepped environment also reads `game_config.map_type` and `disable_respawn_timer`, and a config that sets `tick_multiplier` or `max_kills` (fields `GameServerManager` still uses) is rejected. `opponent` is the stage trained against (`stationary`, `rule_based` or `rule_based_varied`) or `self_play`; see Opponents for the stage each is evaluated against. `opponent_model_id` names one registry model to train against instead, and cannot be combined with `self_play`. `checkpoint_dir` is unset by default: the CLI then keeps checkpoints in the run directory, and an orchestrator built without the CLI uses `./checkpoints` (`resolved_checkpoint_dir`). `init_model_id`, `snapshot_interval` (default 500,000) and `opponent_sampling` (`latest` 0.5, `earlier` 0.3, `rule_based` 0.2, which must sum to 1) apply to self-play.
 
 #### Self-Play (`training/self_play.py`)
 
@@ -322,7 +323,7 @@ High-level training coordination and self-play.
 
 **The pool is the registry.** It holds every SB3 model whose observation size and `action_dims` match the learner's; a model left out is logged once. Nothing else records membership, so a self-play run needs a registry directory of its own: unrelated models of the same architecture would be drawn too. At the start of an env's episode its opponent is the latest model with probability 0.5, a uniformly random earlier model with 0.3, and the rule-based bot, with settings drawn as in the varied stage, with 0.2 (`opponent_sampling`). With an empty pool it is always the rule-based bot, and with one model the earlier share goes to that model. A draw depends only on the seed, the env index, the episode number and the pool. If the pool's models were trained at different commits, the run warns once at startup and names them: the game's physics may have changed between them without changing the observation size. None is refused, and a model whose commit is unknown does not count as different. Only the models already registered are compared, not the commit the run trains at, which the run logs at startup.
 
-**Starting and resuming.** `init_model_id` copies a registry model's weights into the learner (the optimiser and the step count start afresh); the model is in the pool like any other. `bot train resume` restores the learner, its optimiser and the step count from the SB3 checkpoint, and the pool from the registry. If the last snapshot due by the checkpoint's step is not in the registry, because its evaluation failed or the run stopped within a rollout, it is taken before training continues. A resumed run does not read `init_model_id`'s weights, so that model may have been deleted since. `--run-id` keeps the run's registry and checkpoint directory; `--checkpoint` uses the config's `registry_path` and `checkpoint_dir` unless `--registry` and `--checkpoint-dir` name others. Starting or resuming fails if any registry entry's model file is missing, naming the model.
+**Starting and resuming.** `init_model_id` copies a registry model's weights into the learner (the optimiser and the step count start afresh); the model is in the pool like any other. `bot train resume` restores the learner, its optimiser and the step count from the SB3 checkpoint, and the pool from the registry. If the last snapshot due by the checkpoint's step is not in the registry, because its evaluation failed or the run stopped within a rollout, it is taken before training continues. A resumed run does not read `init_model_id`'s weights, so that model may have been deleted since. `--run-id` keeps the run's registry and checkpoint directory; `--checkpoint` uses the config's `registry_path` and `checkpoint_dir` unless `--registry` and `--checkpoint-dir` name others, and the defaults (`./model_registry`, the new run's directory) when neither does. Starting or resuming fails if any registry entry's model file is missing, naming the model.
 
 **The end of a run.** Nothing but snapshots is registered. A run that ends or is stopped saves a checkpoint, which holds the steps since the last snapshot, and a run stopped with steps or a snapshot left can be resumed by its run ID. The run record's generation is the last one the run registered, shown as `-` before the first.
 
@@ -352,6 +353,8 @@ A registered model's metadata names the stage its final evaluation played, which
 **Key methods:** `register_sb3_model()`, `get_sb3_model()`, `get_metadata()`, `get_best_metadata()`, `get_latest_metadata()`, `list_models()`, `get_next_generation()`, `check_model_files()`, `delete_model()`
 
 **Model ID format:** `ppo_gen_XXX`
+
+**Generations** are assigned at registration, in order of registration, so runs can share a registry. `register_sb3_model()` without a `generation` (as the orchestrator calls it) holds the registry's file lock (`index.json.lock`) from choosing the number until the entry is in the index. The next number is above every indexed model and every model directory on disk: a trainer killed between writing its archive and the index leaves a directory with no entry, which does not list and whose number is not used again. An explicit `generation` that exists raises `ModelAlreadyExistsError`. A new registry's index is created under the same lock, and every write of the index replaces the file whole.
 
 **Model formats.** Each entry's `ModelMetadata.format` says how its weights are stored:
 
@@ -449,6 +452,8 @@ It does not find a way around platforms or dash to attack.
 
 Every `PPOConfig` field maps to an argument of SB3's `PPO`; unknown keys are rejected, so a config in an older shape fails instead of being ignored. Total timesteps, the seed, logging and checkpoint intervals live on `OrchestratorConfig`.
 
+**Device.** `TrainingConfig.device` defaults to `cpu`; `cuda` and `auto` (CUDA when present) stay valid, a run resumed with `--run-id` keeps the value it recorded, and `--checkpoint` takes the `--config` file's, else `cpu`. A CLI training process whose model is on the CPU sets PyTorch to **one thread** (`CPU_TRAINING_THREADS` in [commands/train.py](../../bot2/src/bot/cli/commands/train.py)). Both are because the default network is small: on a 24-thread machine with an RTX 5090, one 8,192-step iteration took 25.3 s on the GPU, 13.8 s on the CPU with 24 threads and 9.8 s with one, and three runs at once took 17.0 s each with 24 threads each against 9.7 s with one each. A larger network may repay more threads (at 256x256, four were about 8% faster than one).
+
 **Configuration hierarchy:**
 ```
 OrchestratorConfig
@@ -471,6 +476,8 @@ OrchestratorConfig
 | [run_tracker.py](../../bot2/src/bot/cli/run_tracker.py) | Training run status tracking |
 
 **Entry point:** `python -m bot.cli`
+
+**Runs.** A **run** is one invocation of training and its resumes, named by a run ID. Its **run directory**, `.training_runs/<run-id>/` under the directory the CLI is run from, holds its record (`run.json`) and, by default, its checkpoints (`checkpoints/`) and metrics (`checkpoints/metrics/`), so runs going on side by side share no file. A save writes a temporary file and renames it over the record; Windows refuses to replace a file another process has open, so saves and reads retry for a few seconds on `PermissionError` ([atomic_file.py](../../bot2/src/bot/atomic_file.py)). `train start` and `train resume --checkpoint` take `checkpoint_dir` and `registry_path` from the command-line option, else the config file, else the default (the run directory's `checkpoints`, and `./model_registry`). Runs may share a registry, apart from self-play runs, which need one of their own. Deleting a run directory discards the run.
 
 ---
 
@@ -550,7 +557,7 @@ checkpoint (no further registration)
 | Room size | 800×800 px | [constants.py](../../bot2/src/bot/models/constants.py) |
 | Ticks per step | 4 (80 ms of sim time) | [constants.py](../../bot2/src/bot/models/constants.py) |
 | Live decision interval | 80 ms of wall time, one training step | [neural_net_bot.py](../../bot2/src/bot/bots/neural_net_bot.py) |
-| Episode limit | `max_game_duration_sec` 60 s of sim time: 750 steps | [orchestrator_config.py:233](../../bot2/src/bot/training/orchestrator_config.py#L233) |
+| Episode limit | `max_game_duration_sec` 60 s of sim time: 750 steps | [orchestrator_config.py:248](../../bot2/src/bot/training/orchestrator_config.py#L248) |
 | PPO steps/rollout (per env) | 2048 | [ppo_config.py:26](../../bot2/src/bot/config/ppo_config.py#L26) |
 | PPO epochs | 10 | [ppo_config.py:26](../../bot2/src/bot/config/ppo_config.py#L26) |
 | Learning rate | 3e-4 | [ppo_config.py:26](../../bot2/src/bot/config/ppo_config.py#L26) |
@@ -578,12 +585,13 @@ checkpoint (no further registration)
 
 ## Dependencies
 
-- **torch**: Neural networks, GPU training
+- **torch**: Neural networks
 - **gymnasium**: RL environment interface
 - **stable-baselines3**: The PPO learner (installed without the Atari/OpenCV extras)
 - **httpx**: HTTP client (async for the game client, sync for the stepped environment)
 - **httpcore**: httpx's transport layer, used directly by `CoalescingTransport`
 - **pydantic**: Data validation
+- **filelock**: The model registry's lock between processes
 - **typer/rich**: CLI framework
 - **tensorboard**: Metrics visualization
 - **plotly**: Dashboard charts

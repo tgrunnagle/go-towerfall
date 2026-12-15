@@ -15,6 +15,7 @@ const (
 	EventExplosion          EventType = "explosion"
 	EventShieldPopped       EventType = "shield_popped"
 	EventSwap               EventType = "swap"
+	EventBlink              EventType = "blink"
 	EventPlayerJoin         EventType = "player_join"
 	EventPlayerLeave        EventType = "player_leave"
 	EventGameStart          EventType = "game_start"

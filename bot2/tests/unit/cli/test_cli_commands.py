@@ -2,17 +2,25 @@
 
 import re
 import tempfile
+from functools import partial
 from pathlib import Path
+from typing import Literal
 from unittest.mock import patch
 
 import pytest
+import torch
+from stable_baselines3 import PPO
+from stable_baselines3.common.vec_env import DummyVecEnv, VecEnv
 from typer.testing import CliRunner
 
+from bot.cli.commands.train import _make_orchestrator
 from bot.cli.main import app
 from bot.cli.run_tracker import RunTracker, TrainingRun
 from bot.config import PPOConfig, PPOCoreConfig, TrainingConfig
+from bot.training.orchestrator import EnvSpec, TrainingOrchestrator
 from bot.training.orchestrator_config import OrchestratorConfig
 from bot.training.registry import ModelRegistry
+from tests.unit.fake_game_env import FakeGameEnv
 
 runner = CliRunner()
 
@@ -283,7 +291,8 @@ class TestTrainStartupErrors:
         logged = [r.getMessage() for r in caplog.records]
         assert output.count(error_text) + sum(error_text in m for m in logged) == 1
         assert "Training failed; the error is logged above" in output
-        assert list((tmp_path / "checkpoints").glob("checkpoint_*.zip"))
+        [run] = RunTracker(str(tmp_path)).list_runs()
+        assert list(Path(run.checkpoint_dir).glob("checkpoint_*.zip"))
 
     def test_checkpoint_save_failure_is_printed(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -603,6 +612,8 @@ class TestConfigCommands:
             config = OrchestratorConfig.from_yaml(output_path)
             assert config.total_timesteps > 0
             assert config.eval_episodes == OrchestratorConfig().eval_episodes == 100
+            # Left unset, so each run keeps checkpoints in its own directory.
+            assert "checkpoint_dir" not in output_path.read_text()
 
     def test_config_generate_preset_quick(self) -> None:
         """Test generating a quick preset config."""
@@ -1214,6 +1225,52 @@ class TestTrainResumeRun:
         assert f"Model: {metadata.model_id}" in output
         assert "Win rate vs rule_based: 1.000" in output
 
+    async def test_background_run_records_its_generation(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A run that is not self-play gets its generation from the model it
+        registers at the end, since its progress events carry none."""
+        from stable_baselines3.common.vec_env import DummyVecEnv, VecEnv
+
+        from bot.cli.commands.train import _run_training_background
+        from bot.training.orchestrator import EnvSpec
+        from tests.unit.fake_game_env import FakeGameEnv
+        from tests.unit.registry_models import add_sb3_model
+
+        def env_factory(config: OrchestratorConfig, spec: EnvSpec) -> VecEnv:
+            return DummyVecEnv([FakeGameEnv for _ in range(spec.num_envs)])
+
+        monkeypatch.setattr(
+            "bot.cli.commands.train.TrainingOrchestrator",
+            partial(TrainingOrchestrator, env_factory=env_factory),
+        )
+        config = OrchestratorConfig(
+            num_envs=2,
+            total_timesteps=128,
+            log_interval=64,
+            eval_episodes=2,
+            checkpoint_dir=str(tmp_path / "ck"),
+            registry_path=str(tmp_path / "reg"),
+            ppo_config=PPOConfig(
+                core=PPOCoreConfig(n_steps=64, batch_size=64, n_epochs=1),
+                training=TrainingConfig(device="cpu"),
+            ),
+        )
+        # Two models are there already, so the run's is generation 2.
+        registry = ModelRegistry(tmp_path / "reg")
+        add_sb3_model(registry)
+        add_sb3_model(registry)
+        tracker = RunTracker(str(tmp_path))
+        run = tracker.create_run(config_snapshot=config.to_dict(), total_timesteps=128)
+        run.start()
+
+        await _run_training_background(config, run, tracker)
+
+        [saved] = self._runs(tmp_path)
+        assert saved.state == "completed"
+        assert saved.generation == 2
+        assert [m.generation for m in registry.list_models()] == [0, 1, 2]
+
     async def test_background_self_play_run(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1367,3 +1424,224 @@ class TestTrainResumeRun:
         assert result.exit_code == 1
         assert isinstance(result.exception, SystemExit)
         assert "Failed to load config" in strip_ansi(result.output)
+
+    def test_resume_directories(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """AC1.5 of #307: --run-id stays in the run's directories; --checkpoint starts
+        a run with a directory of its own."""
+
+        def env_factory(config: OrchestratorConfig, spec: EnvSpec) -> VecEnv:
+            return DummyVecEnv([FakeGameEnv for _ in range(spec.num_envs)])
+
+        monkeypatch.setattr(
+            "bot.cli.commands.train.TrainingOrchestrator",
+            partial(TrainingOrchestrator, env_factory=env_factory),
+        )
+        config_file = tmp_path / "training.yaml"
+        OrchestratorConfig(
+            num_envs=2,
+            total_timesteps=64,
+            checkpoint_interval=64,
+            eval_episodes=2,
+            registry_path="reg",
+            ppo_config=PPOConfig(
+                core=PPOCoreConfig(n_steps=32, batch_size=64, n_epochs=1)
+            ),
+        ).to_yaml(config_file)
+
+        started = runner.invoke(app, ["train", "start", "--config", str(config_file)])
+        assert started.exit_code == 0, started.output
+        tracker = RunTracker(str(tmp_path))
+        [run] = tracker.list_runs()
+        own_dir = tmp_path / run.run_id / "checkpoints"
+        assert run.checkpoint_dir == str(own_dir)
+        # The record names the generation of the model the run registered.
+        assert run.generation == 0
+        assert (own_dir / "checkpoint_64.zip").is_file()
+        assert (own_dir / "metrics").is_dir()
+        run.stop()
+        tracker.save_run(run)
+
+        resumed = runner.invoke(
+            app, ["train", "resume", "--run-id", run.run_id, "--timesteps", "128"]
+        )
+
+        assert resumed.exit_code == 0, resumed.output
+        [run] = tracker.list_runs()
+        assert (run.checkpoint_dir, run.registry_path) == (str(own_dir), "reg")
+        assert run.last_checkpoint == str(own_dir / "checkpoint_128.zip")
+        assert run.generation == 1
+
+        from_file = runner.invoke(
+            app,
+            [
+                "train",
+                "resume",
+                "--checkpoint",
+                run.last_checkpoint,
+                "--config",
+                str(config_file),
+                "--timesteps",
+                "192",
+            ],
+        )
+
+        assert from_file.exit_code == 0, from_file.output
+        [new] = [r for r in tracker.list_runs() if r.run_id != run.run_id]
+        new_dir = tmp_path / new.run_id / "checkpoints"
+        assert new.checkpoint_dir == str(new_dir)
+        assert new.last_checkpoint == str(new_dir / "checkpoint_192.zip")
+        assert new.generation == 2
+        assert not (own_dir / "checkpoint_192.zip").exists()
+
+    def test_resume_keeps_recorded_device(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """AC3.3 of #307: a run recorded with `auto` is not moved to the new default."""
+        resumed: list[OrchestratorConfig] = []
+
+        async def fake_resume(config: OrchestratorConfig, *args: object) -> None:
+            resumed.append(config)
+
+        monkeypatch.setattr("bot.cli.commands.train._resume_training", fake_resume)
+        checkpoint = tmp_path / "checkpoint_64.zip"
+        PPO("MlpPolicy", DummyVecEnv([FakeGameEnv]), device="cpu").save(checkpoint)
+        tracker = RunTracker(str(tmp_path))
+        run = tracker.create_run(
+            config_snapshot=OrchestratorConfig(
+                ppo_config=PPOConfig(training=TrainingConfig(device="auto"))
+            ).to_dict(),
+            total_timesteps=1000,
+        )
+        run.start()
+        run.update_progress(timesteps=64, checkpoint=str(checkpoint))
+        run.stop()
+        tracker.save_run(run)
+
+        result = runner.invoke(app, ["train", "resume", "--run-id", run.run_id])
+
+        assert result.exit_code == 0, result.output
+        [config] = resumed
+        assert config.ppo_config.training.device == "auto"
+        saved = tracker.get_run(run.run_id)
+        assert saved is not None
+        assert saved.config_snapshot["ppo_config"]["training"]["device"] == "auto"
+
+
+class TestTrainThreads:
+    """A CPU training run uses one PyTorch thread."""
+
+    @pytest.fixture(autouse=True)
+    def _more_threads(self) -> None:
+        # The CLI tests' conftest restores the count after each test.
+        torch.set_num_threads(3)
+
+    def test_one_thread_on_cpu(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """AC3.2 of #307: a run started from the CLI trains with one thread."""
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", str(tmp_path))
+        threads: list[int] = []
+
+        def env_factory(config: OrchestratorConfig, spec: EnvSpec) -> VecEnv:
+            threads.append(torch.get_num_threads())
+            return DummyVecEnv([FakeGameEnv for _ in range(spec.num_envs)])
+
+        monkeypatch.setattr(
+            "bot.cli.commands.train.TrainingOrchestrator",
+            partial(TrainingOrchestrator, env_factory=env_factory),
+        )
+        config_file = tmp_path / "training.yaml"
+        OrchestratorConfig(
+            num_envs=2,
+            total_timesteps=64,
+            eval_episodes=2,
+            ppo_config=PPOConfig(
+                core=PPOCoreConfig(n_steps=32, batch_size=64, n_epochs=1)
+            ),
+        ).to_yaml(config_file)
+
+        result = runner.invoke(app, ["train", "start", "--config", str(config_file)])
+
+        assert result.exit_code == 0, result.output
+        # The training env and the final evaluation's.
+        assert threads == [1, 1]
+
+    @pytest.mark.parametrize(
+        ("device", "has_cuda", "expected"),
+        [("cuda", True, 3), ("auto", True, 3), ("auto", False, 1), ("cpu", True, 1)],
+    )
+    def test_threads_follow_the_models_device(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        device: Literal["cpu", "cuda", "auto"],
+        has_cuda: bool,
+        expected: int,
+    ) -> None:
+        """AC3.2 of #307: a run whose model is on the GPU keeps PyTorch's thread count."""
+        monkeypatch.setattr(torch.cuda, "is_available", lambda: has_cuda)
+        config = OrchestratorConfig(
+            ppo_config=PPOConfig(training=TrainingConfig(device=device))
+        )
+
+        _make_orchestrator(config)
+
+        assert torch.get_num_threads() == expected
+
+
+class TestTrainStartPaths:
+    """Where `train start` keeps a run's checkpoints and models."""
+
+    def test_option_then_config_then_default(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """AC1.4 of #307: the command line wins over the config, which wins over the
+        default."""
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", "runs")
+        started: list[tuple[OrchestratorConfig, TrainingRun]] = []
+
+        async def fake_run(
+            config: OrchestratorConfig, run: TrainingRun, tracker: RunTracker
+        ) -> None:
+            started.append((config, run))
+
+        monkeypatch.setattr("bot.cli.commands.train._run_training", fake_run)
+        config_file = tmp_path / "training.yaml"
+        OrchestratorConfig(checkpoint_dir="ck", registry_path="reg").to_yaml(
+            config_file
+        )
+        with_config = ["train", "start", "--config", str(config_file)]
+        options = ["--checkpoint-dir", "opt-ck", "--registry", "opt-reg"]
+
+        # An empty option (an unset shell variable) is no option.
+        empty = ["train", "start", "--checkpoint-dir", "", "--registry", ""]
+
+        for argv in (
+            [*with_config, *options],
+            with_config,
+            ["train", "start"],
+            empty,
+        ):
+            result = runner.invoke(app, argv)
+            assert result.exit_code == 0, result.output
+
+        default_dir = str(Path("runs") / started[2][1].run_id / "checkpoints")
+        expected = [
+            ("opt-ck", "opt-reg"),
+            ("ck", "reg"),
+            (default_dir, "./model_registry"),
+            (
+                str(Path("runs") / started[3][1].run_id / "checkpoints"),
+                "./model_registry",
+            ),
+        ]
+        # What the run trains with, and what its record says.
+        assert [(c.checkpoint_dir, c.registry_path) for c, _ in started] == expected
+        assert [(r.checkpoint_dir, r.registry_path) for _, r in started] == expected
+        assert [
+            (r.config_snapshot["checkpoint_dir"], r.config_snapshot["registry_path"])
+            for _, r in started
+        ] == expected

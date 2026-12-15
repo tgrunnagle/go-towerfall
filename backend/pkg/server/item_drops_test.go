@@ -344,6 +344,7 @@ func TestItemDrops_OnlyChosenKinds(t *testing.T) {
 		"three":          {chosen: []string{"a", "b", "c"}, want: []string{"a", "b", "c"}},
 		"swap":           {chosen: []string{constants.ItemKindSwap}, want: []string{"swap"}},
 		"low gravity":    {chosen: []string{constants.ItemKindLowGravity}, want: []string{"lowgravity"}},
+		"blink":          {chosen: []string{constants.ItemKindBlink}, want: []string{"blink"}},
 		"without a list": {want: all},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -408,6 +409,8 @@ func TestHandleCreateGame_ItemKinds(t *testing.T) {
 		"shield":   {fields: map[string]any{"itemDrops": true, "itemKinds": []string{"shield"}}, want: []string{"shield"}},
 		"swap":     {fields: map[string]any{"itemDrops": true, "itemKinds": []string{"swap"}}, want: []string{"swap"}},
 		"mine":     {fields: map[string]any{"itemDrops": true, "itemKinds": []string{"mine"}}, want: []string{"mine"}},
+		"ghost":    {fields: map[string]any{"itemDrops": true, "itemKinds": []string{"ghost"}}, want: []string{"ghost"}},
+		"blink":    {fields: map[string]any{"itemDrops": true, "itemKinds": []string{"blink"}}, want: []string{"blink"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -505,7 +508,7 @@ func TestHandleGetItems(t *testing.T) {
 		}
 	}
 	// Each kind with its type, as clients know them
-	for kind, wantType := range map[string]string{"bomb": "arrow", "shield": "player", "swap": "arrow", "bouncy": "arrow", "mine": "arrow", "split": "arrow", "lowgravity": "room"} {
+	for kind, wantType := range map[string]string{"bomb": "arrow", "shield": "player", "swap": "arrow", "bouncy": "arrow", "mine": "arrow", "split": "arrow", "ghost": "arrow", "blink": "arrow", "lowgravity": "room"} {
 		at := slices.Index(listed, kind)
 		if at < 0 {
 			t.Errorf("the list has no %s", kind)

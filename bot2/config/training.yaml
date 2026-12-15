@@ -42,7 +42,7 @@ ppo_config:
     activation: tanh                  # tanh, relu or elu
     ortho_init: true                  # Orthogonal weight initialization
   training:
-    device: auto                      # auto, cpu or cuda
+    device: cpu                       # cpu, cuda or auto; the CPU is faster for this network
     normalize_advantage: true         # Normalize advantages per minibatch
     target_kl: null                   # Early-stop an update past this KL (null = off)
 
@@ -51,7 +51,7 @@ total_timesteps: 1000000              # Total environment steps to train
 
 # Checkpointing
 checkpoint_interval: 50000            # Steps between checkpoints
-checkpoint_dir: "./checkpoints"       # Where to save checkpoints
+# checkpoint_dir: "./checkpoints"     # Default: .training_runs/<run-id>/checkpoints, one per run
 
 # Model registry
 registry_path: "./model_registry"     # Where to store trained models
