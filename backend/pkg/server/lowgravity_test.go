@@ -118,6 +118,9 @@ func TestLowGravity_SecondOne_StartsTheTimeAgain(t *testing.T) {
 	x, y := playerXY(t, roomPlayer(t, room, "killer"))
 	room.addObject(game_objects.NewItemGameObject("second", constants.ItemKindLowGravity, x, y))
 	update := tickUpdate(t, room, clock)
+	// The room's drops do not know of the item placed by hand. Start their wait again as
+	// a take of a dropped one would, so that no drop lands, and is taken, before the end
+	room.itemDrops.restart(clock.Now())
 	end := clock.Now().Add(lowGravityTime)
 	assertRoomEffects(t, update, end)
 
