@@ -13,20 +13,22 @@ const (
 	arrowGravityPxPerSec2  = constants.AccelerationDueToGravityMetersPerSec2 * constants.PxPerMeter
 )
 
+// gravityChanges are the two ways the gravity changes: the low gravity starts, or it ends.
+var gravityChanges = []struct {
+	name string
+	// before and after are the gravity ratios on each side of the change
+	before, after float64
+	// makeChange makes the low gravity start or end at the given time
+	makeChange func(e *RoomEffects, at time.Time)
+}{
+	{name: "start", before: 1, after: constants.LowGravityRatio, makeChange: func(e *RoomEffects, at time.Time) { e.startLowGravity(at) }},
+	{name: "end", before: constants.LowGravityRatio, after: 1, makeChange: func(e *RoomEffects, at time.Time) { e.startLowGravity(at.Add(-lowGravityDuration)) }},
+}
+
 func TestLowGravity_EndsMidTick(t *testing.T) {
 	t.Parallel()
-	const low = constants.LowGravityRatio
 	const half = 0.01 // seconds, from the last move to the change and from there to now
-	for _, change := range []struct {
-		name string
-		// before and after are the gravity ratios on each side of the change
-		before, after float64
-		// makeChange makes the low gravity start or end at the given time
-		makeChange func(e *RoomEffects, at time.Time)
-	}{
-		{name: "start", before: 1, after: low, makeChange: func(e *RoomEffects, at time.Time) { e.startLowGravity(at) }},
-		{name: "end", before: low, after: 1, makeChange: func(e *RoomEffects, at time.Time) { e.startLowGravity(at.Add(-lowGravityDuration)) }},
-	} {
+	for _, change := range gravityChanges {
 		// Each part of the move goes by the velocity at its start, so the fall over the
 		// second part shows the gravity of the first
 		for _, mover := range []struct {
@@ -183,7 +185,7 @@ func TestRoomEffects_Clear_EndsTheLowGravity(t *testing.T) {
 func TestStompPath_SpeedSlack_FollowsRoomGravity(t *testing.T) {
 	t.Parallel()
 	const tick = 20 * time.Millisecond
-	// Half of what the normal gravity adds to the speed in a tick, and the slop for the clock
+	// Half of what the normal gravity adds to the speed in a tick
 	normalPart := playerGravityPxPerSec2 * tick.Seconds() / 2
 	tests := []struct {
 		name string
@@ -192,8 +194,8 @@ func TestStompPath_SpeedSlack_FollowsRoomGravity(t *testing.T) {
 		want    float64
 	}{
 		{name: "normal gravity", want: stompSpeedSlopPxPerSec + normalPart},
-		{name: "low gravity", lowFrom: durationPtr(-time.Second), want: stompSpeedSlopPxPerSec + constants.LowGravityRatio*normalPart},
-		{name: "starts in the middle", lowFrom: durationPtr(tick / 2), want: stompSpeedSlopPxPerSec + (1+constants.LowGravityRatio)/2*normalPart},
+		{name: "low gravity", lowFrom: new(-time.Second), want: stompSpeedSlopPxPerSec + constants.LowGravityRatio*normalPart},
+		{name: "starts in the middle", lowFrom: new(tick / 2), want: stompSpeedSlopPxPerSec + (1+constants.LowGravityRatio)/2*normalPart},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -212,28 +214,16 @@ func TestStompPath_SpeedSlack_FollowsRoomGravity(t *testing.T) {
 	}
 }
 
-func durationPtr(d time.Duration) *time.Duration {
-	return &d
-}
-
 // A bouncy arrow that bounces off a wall and then crosses a change of the gravity in the
 // same tick keeps the rest of the phase after the bounce, and moves on to the next phase at
 // the change.
-func TestLowGravity_BouncyArrowBouncesBeforeTheChange(t *testing.T) {
+func TestFlyBouncy_BounceBeforeGravityChange_KeepsRestOfPhase(t *testing.T) {
 	t.Parallel()
-	const low = constants.LowGravityRatio
 	const g = arrowGravityPxPerSec2
 	// It flies right at 500 px/s from x = 500 and meets the wall at x = 580 after 0.12 s; the
 	// gravity changes at 0.16 s, and the tick ends at 0.2 s
 	const toWall, toChange, tick = 0.12, 0.16, 0.2
-	for _, change := range []struct {
-		name          string
-		before, after float64
-		makeChange    func(e *RoomEffects, at time.Time)
-	}{
-		{name: "start", before: 1, after: low, makeChange: func(e *RoomEffects, at time.Time) { e.startLowGravity(at) }},
-		{name: "end", before: low, after: 1, makeChange: func(e *RoomEffects, at time.Time) { e.startLowGravity(at.Add(-lowGravityDuration)) }},
-	} {
+	for _, change := range gravityChanges {
 		t.Run(change.name, func(t *testing.T) {
 			t.Parallel()
 			clock := simclock.NewManualClock()
