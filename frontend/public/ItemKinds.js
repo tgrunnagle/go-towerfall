@@ -54,6 +54,14 @@ const ITEM_KINDS = {
         arrowPlainColor: Constants.SPECIAL_ARROW_PLAIN_COLOR,
         drawOnLanded: drawMineLight,
     },
+    split: {
+        itemFrame: 'split',
+        itemCentreY: 5.5, // the middle of the frame
+        iconFrame: 'splitIcon',
+        drawPlain: drawPlainSplit,
+        arrowFrame: 'splitArrow',
+        arrowPlainColor: Constants.SPLIT_PLAIN_COLOR,
+    },
 };
 
 // A kind that a newer server sends and this client does not know
@@ -151,6 +159,18 @@ function drawPlainBall(canvasCtx, x, y, radius) {
     canvasCtx.moveTo(x - radius, y);
     canvasCtx.lineTo(x + radius, y);
     canvasCtx.strokeStyle = Constants.BOUNCY_PLAIN_BAND_COLOR;
+    canvasCtx.lineWidth = radius / 3;
+    canvasCtx.stroke();
+}
+
+// Three strokes that fan out upwards from one point
+function drawPlainSplit(canvasCtx, x, y, radius) {
+    canvasCtx.beginPath();
+    [-1, 0, 1].forEach((side) => {
+        canvasCtx.moveTo(x, y + radius);
+        canvasCtx.lineTo(x + side * radius, y - radius);
+    });
+    canvasCtx.strokeStyle = Constants.SPLIT_PLAIN_COLOR;
     canvasCtx.lineWidth = radius / 3;
     canvasCtx.stroke();
 }

@@ -36,6 +36,7 @@ const (
 	ItemKindSwap   = "swap"   // turns the next arrow its holder fires into a swap arrow
 	ItemKindBouncy = "bouncy" // turns the next arrow its holder fires into a bouncy arrow
 	ItemKindMine   = "mine"   // turns the next arrow its holder fires into a mine where it lands
+	ItemKindSplit  = "split"  // makes the next shot of its holder fire three arrows
 )
 
 // Object state keys
@@ -135,6 +136,9 @@ const (
 	MineArmTimeSec        = 1.0  // from the landing, before a mine reacts to players
 	MineTriggerRadiusPx   = 50.0 // from an armed mine to the centre of a player that sets it off
 	MineLifetimeSec       = 30.0 // from the landing, until a mine that nobody set off is an ordinary arrow
+
+	SplitArrowAngleDeg         = 12.0 // from the middle arrow of a split shot to each of the other two
+	SplitArrowExtraLifetimeSec = 10.0 // how long those two lie before they vanish
 )
 
 // Block constants
