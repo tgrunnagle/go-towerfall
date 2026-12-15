@@ -9,6 +9,7 @@ environment does, so the orchestrator runs unchanged without a server.
 from __future__ import annotations
 
 import logging
+import os
 import zipfile
 from dataclasses import replace
 from pathlib import Path
@@ -465,6 +466,32 @@ class TestOrchestrator:
         [checkpoint] = config.resolved_checkpoint_dir.iterdir()
         assert checkpoint.name == f"checkpoint_{ROLLOUT}.zip"
         assert is_sb3_checkpoint(checkpoint)
+
+    async def test_busy_checkpoint_file_does_not_end_training(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Windows refuses a rename while, say, a virus scanner reads the file."""
+        config = make_config(
+            tmp_path, total_timesteps=2 * ROLLOUT, checkpoint_interval=ROLLOUT
+        )
+        replace_file = os.replace
+        refused: list[Path] = []
+
+        def busy_once(source: Path, target: Path) -> None:
+            if target.suffix == ".zip" and not refused:
+                refused.append(target)
+                raise PermissionError("in use")
+            replace_file(source, target)
+
+        monkeypatch.setattr("bot.atomic_file.os.replace", busy_once)
+        async with TrainingOrchestrator(config, fake_env_factory()) as orchestrator:
+            metadata = await orchestrator.train()
+
+        checkpoints = config.resolved_checkpoint_dir
+        assert refused == [checkpoints / f"checkpoint_{ROLLOUT}.zip"]
+        assert is_sb3_checkpoint(refused[0])
+        assert metadata is not None
+        assert metadata.training_metrics.total_timesteps == 2 * ROLLOUT
 
     @pytest.mark.parametrize(("eval_cap", "expected"), [(10_000, 750), (20, 20)])
     async def test_env_specs(

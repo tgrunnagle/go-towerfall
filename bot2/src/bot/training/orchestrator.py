@@ -10,7 +10,6 @@ the model is registered in the model registry as an SB3 model.
 from __future__ import annotations
 
 import logging
-import os
 import time
 import zipfile
 from collections import deque
@@ -26,6 +25,7 @@ from stable_baselines3.common.save_util import load_from_zip_file
 from stable_baselines3.common.utils import get_device
 from stable_baselines3.common.vec_env import VecEnv
 
+from bot.atomic_file import move_into_place
 from bot.config.ppo_config import model_hyperparameters
 from bot.gym.opponents import (
     OPPONENT_STAGES,
@@ -648,7 +648,7 @@ class TrainingOrchestrator:
         partial_path = checkpoint_path.with_name(f".{checkpoint_path.name}.tmp")
         try:
             self.model.save(partial_path)
-            os.replace(partial_path, checkpoint_path)
+            move_into_place(partial_path, checkpoint_path)
         finally:
             partial_path.unlink(missing_ok=True)
         logger.info("Saved checkpoint: %s", checkpoint_path)

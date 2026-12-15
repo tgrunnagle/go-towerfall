@@ -62,6 +62,14 @@ def read_text(path: Path) -> str:
     )
 
 
+def move_into_place(temporary: Path, path: Path) -> None:
+    """Rename a finished file over another, or to a name not yet taken.
+
+    If this raises, both files are as they were.
+    """
+    _retry_while_busy(lambda: os.replace(temporary, path), _in_use)
+
+
 def replace_text(path: Path, text: str) -> None:
     """Replace a file's text whole, creating the file if it is not there.
 
@@ -70,7 +78,7 @@ def replace_text(path: Path, text: str) -> None:
     temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
         temporary.write_text(text, encoding="utf-8")
-        _retry_while_busy(lambda: os.replace(temporary, path), _in_use)
+        move_into_place(temporary, path)
     except BaseException:
         temporary.unlink(missing_ok=True)
         raise
