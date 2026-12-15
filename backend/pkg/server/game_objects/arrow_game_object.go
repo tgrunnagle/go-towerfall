@@ -61,8 +61,8 @@ type ArrowGameObject struct {
 	// nil for one that none has pulled since it landed. Only ResolveMagnets uses it
 	lastClear *geo.Point
 	// falling says that the arrow falls from where a magnet dropped it, until the tick after it
-	// landed. Then it hits nobody, and a player with room that it touches takes it. Player ticks
-	// read it, and they can overlap the arrow's
+	// landed. While it does, it hits nobody, and a player with room that it touches takes it.
+	// Player ticks read it, and they can overlap the arrow's
 	falling atomic.Bool
 }
 
@@ -413,7 +413,8 @@ func (a *ArrowGameObject) recordMove(legs []flightLeg) {
 
 // passedThrough reports whether the arrow's last move, if longMove has it, crossed the
 // shape of player, and where. Of the player that shot the arrow only the part after the
-// first bounce counts, unless a magnet dropped the arrow. It is false for a destroyed arrow, which has already hit something.
+// first bounce counts, unless a magnet dropped the arrow. It is false for a destroyed arrow,
+// which has already hit something.
 func (a *ArrowGameObject) passedThrough(player *PlayerGameObject, shape geo.Shape) (bool, []*geo.Point) {
 	legs := a.longMove.Load()
 	if legs == nil {

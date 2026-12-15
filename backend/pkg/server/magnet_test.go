@@ -245,14 +245,14 @@ func TestMagnet_Ends_ArrowsClearOfBlocks(t *testing.T) {
 	const left, right = 300.0, 500.0
 	ends := []struct {
 		name string
-		// left is the time that the magnet has left when end runs
-		left time.Duration
-		end  func(t *testing.T, r *magnetRoom)
+		// remaining is the time that the magnet has left when end runs
+		remaining time.Duration
+		end       func(t *testing.T, r *magnetRoom)
 	}{
-		{name: "time is up", left: testTickInterval, end: func(t *testing.T, r *magnetRoom) {
+		{name: "time is up", remaining: testTickInterval, end: func(t *testing.T, r *magnetRoom) {
 			r.tick(t, testTickInterval)
 		}},
-		{name: "holder dies", left: 3 * time.Second, end: func(t *testing.T, r *magnetRoom) {
+		{name: "holder dies", remaining: 3 * time.Second, end: func(t *testing.T, r *magnetRoom) {
 			at := r.at["holder"]
 			delete(r.at, "holder")
 			placePlayer(r.GameRoom, roomPlayer(t, r.GameRoom, "holder"), at[0], at[1])
@@ -260,7 +260,7 @@ func TestMagnet_Ends_ArrowsClearOfBlocks(t *testing.T) {
 			r.tick(t, testTickInterval)
 			assertStats(t, r.GameRoom, "holder", PlayerStats{Deaths: 1})
 		}},
-		{name: "holder leaves", left: 3 * time.Second, end: func(t *testing.T, r *magnetRoom) {
+		{name: "holder leaves", remaining: 3 * time.Second, end: func(t *testing.T, r *magnetRoom) {
 			delete(r.at, "holder")
 			r.RemovePlayer("holder")
 			r.tick(t, testTickInterval)
@@ -271,11 +271,12 @@ func TestMagnet_Ends_ArrowsClearOfBlocks(t *testing.T) {
 			t.Parallel()
 			r := newMagnetRoom(t, 100, 300, 0)
 			addBlock(r.GameRoom, "wall", left, 200, right, 400)
-			r.run(t, magnetTime-time.Second-tt.left, testTickInterval)
+			r.run(t, magnetTime-time.Second-tt.remaining, testTickInterval)
 			// In 1 s they come 300 px: one into the wall, one to before it, one past it
 			inside := placeLooseArrow(t, r.GameRoom, "inside", 700, 300)
 			before := placeLooseArrow(t, r.GameRoom, "before", 820, 300)
 			past := placeLooseArrow(t, r.GameRoom, "past", 500+60, 300)
+			arrows := []*game_objects.ArrowGameObject{inside, before, past}
 			// Under the place where one falls
 			r.join(t, "below", 520, 520, constants.PlayerMaxArrows)
 			r.run(t, time.Second, testTickInterval)
@@ -284,7 +285,7 @@ func TestMagnet_Ends_ArrowsClearOfBlocks(t *testing.T) {
 			}
 
 			tt.end(t, r)
-			for _, arrow := range []*game_objects.ArrowGameObject{inside, before, past} {
+			for _, arrow := range arrows {
 				if at := arrowXY(arrow); at[0] > left && at[0] < right && at[1] > 200 && at[1] < 400 {
 					t.Errorf("arrow %s is left inside the wall, at %v", arrow.GetID(), at)
 				}
@@ -295,7 +296,6 @@ func TestMagnet_Ends_ArrowsClearOfBlocks(t *testing.T) {
 
 			// They fall from there, slowly at first
 			var dropped [][2]float64
-			arrows := []*game_objects.ArrowGameObject{inside, before, past}
 			for _, arrow := range arrows {
 				dropped = append(dropped, arrowXY(arrow))
 			}
@@ -309,7 +309,7 @@ func TestMagnet_Ends_ArrowsClearOfBlocks(t *testing.T) {
 
 			// They land on the ground, past the player, point down and lie there for anyone
 			r.run(t, 2*time.Second, testTickInterval)
-			for _, arrow := range []*game_objects.ArrowGameObject{inside, before, past} {
+			for _, arrow := range arrows {
 				at := arrowXY(arrow)
 				if arrow.GetState()[constants.StateArrowGrounded] != true || at[1] < 540 || at[1] >= 560 {
 					t.Errorf("arrow %s is at %v, want it on the ground", arrow.GetID(), at)

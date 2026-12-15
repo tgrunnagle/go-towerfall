@@ -642,8 +642,8 @@ func (p *PlayerGameObject) shotCooldownActive() bool {
 }
 
 // passedBy reports whether obj is an arrow that flew through shape, the player's, on a long
-// move in its last tick when it could hit the player, and where. The arrow may have landed
-// since.
+// move in its last tick when it could hit the player or, dropped by a magnet, be picked up by
+// it, and where. The arrow may have landed since.
 func (p *PlayerGameObject) passedBy(obj GameObject, shape geo.Shape) (bool, []*geo.Point) {
 	arrow, ok := obj.(*ArrowGameObject)
 	if !ok {
