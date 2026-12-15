@@ -493,8 +493,10 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 		objType := obj.GetObjectType()
 		switch objType {
 		case constants.ObjectTypeArrow:
-			// A landed arrow is picked up, unless it flew through the player on its way
-			if grounded, exists := obj.GetStateValue(constants.StateArrowGrounded); exists && grounded.(bool) && !passed {
+			// A landed arrow is picked up, unless it flew through the player on its way. One that a
+			// magnet dropped is too, on its fall: it may never land where the room has no ground
+			grounded, exists := obj.GetStateValue(constants.StateArrowGrounded)
+			if (exists && grounded.(bool) && !passed) || obj.(*ArrowGameObject).falling.Load() {
 				// A bomb arrow explodes, and a blink arrow moves its shooter, before anyone can pick
 				// it up, and nobody can pick up a mine, a black hole arrow, open or not yet, or a recall
 				// arrow that is about to fly back

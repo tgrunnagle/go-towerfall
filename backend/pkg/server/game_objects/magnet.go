@@ -168,7 +168,8 @@ func touchesPlayerAt(point *geo.Point, centers []*geo.Point) bool {
 }
 
 // drop lets an arrow fall that magnets have pulled, from where it is, or from the last clear
-// place on its way if that is inside a block.
+// place on its way if that is inside a block. Players can take it on its fall, which has no end
+// where the room is open from top to bottom.
 func (a *ArrowGameObject) drop(solids []*geo.Polygon) {
 	at := a.position()
 	if insideAny(at, solids) {

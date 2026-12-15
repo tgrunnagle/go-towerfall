@@ -175,17 +175,24 @@ func TestMagnet_OtherPlayerTakesArrow(t *testing.T) {
 		for _, tt := range []struct {
 			name      string
 			arrows    int
+			dead      bool
 			wantTaker string
 		}{
 			{name: "with room", arrows: 0, wantTaker: "other"},
 			{name: "full", arrows: constants.PlayerMaxArrows, wantTaker: "holder"},
+			{name: "dead", dead: true, wantTaker: "holder"},
 		} {
 			t.Run(tt.name+", "+tick.String(), func(t *testing.T) {
 				t.Parallel()
 				r := newMagnetRoom(t, 100, 300, 0)
-				// Shot by neither: it would kill both if it were in flight
-				arrow := placeLooseArrow(t, r.GameRoom, "arrow", 600, 300)
+				// Shot by neither: it would kill both if it were in flight. The whole moves of the
+				// late ticks end at x = 385 and 310, where it touches the other player at neither
+				arrow := placeLooseArrow(t, r.GameRoom, "arrow", 610, 300)
 				r.join(t, "other", 350, 300, tt.arrows)
+				if tt.dead {
+					roomPlayer(t, r.GameRoom, "other").StartDead()
+					delete(r.at, "other")
+				}
 				before := r.arrows(t, tt.wantTaker)
 
 				r.run(t, 2*time.Second, tick)
@@ -238,13 +245,14 @@ func TestMagnet_Ends_ArrowsClearOfBlocks(t *testing.T) {
 	const left, right = 300.0, 500.0
 	ends := []struct {
 		name string
+		// left is the time that the magnet has left when end runs
+		left time.Duration
 		end  func(t *testing.T, r *magnetRoom)
 	}{
-		{name: "time is up", end: func(t *testing.T, r *magnetRoom) {
-			// All but the last tick have passed
+		{name: "time is up", left: testTickInterval, end: func(t *testing.T, r *magnetRoom) {
 			r.tick(t, testTickInterval)
 		}},
-		{name: "holder dies", end: func(t *testing.T, r *magnetRoom) {
+		{name: "holder dies", left: 3 * time.Second, end: func(t *testing.T, r *magnetRoom) {
 			at := r.at["holder"]
 			delete(r.at, "holder")
 			placePlayer(r.GameRoom, roomPlayer(t, r.GameRoom, "holder"), at[0], at[1])
@@ -252,7 +260,7 @@ func TestMagnet_Ends_ArrowsClearOfBlocks(t *testing.T) {
 			r.tick(t, testTickInterval)
 			assertStats(t, r.GameRoom, "holder", PlayerStats{Deaths: 1})
 		}},
-		{name: "holder leaves", end: func(t *testing.T, r *magnetRoom) {
+		{name: "holder leaves", left: 3 * time.Second, end: func(t *testing.T, r *magnetRoom) {
 			delete(r.at, "holder")
 			r.RemovePlayer("holder")
 			r.tick(t, testTickInterval)
@@ -263,7 +271,7 @@ func TestMagnet_Ends_ArrowsClearOfBlocks(t *testing.T) {
 			t.Parallel()
 			r := newMagnetRoom(t, 100, 300, 0)
 			addBlock(r.GameRoom, "wall", left, 200, right, 400)
-			r.run(t, magnetTime-time.Second-testTickInterval, testTickInterval)
+			r.run(t, magnetTime-time.Second-tt.left, testTickInterval)
 			// In 1 s they come 300 px: one into the wall, one to before it, one past it
 			inside := placeLooseArrow(t, r.GameRoom, "inside", 700, 300)
 			before := placeLooseArrow(t, r.GameRoom, "before", 820, 300)
@@ -285,12 +293,29 @@ func TestMagnet_Ends_ArrowsClearOfBlocks(t *testing.T) {
 				t.Errorf("the arrow from the wall is at x = %v, want the last clear place on its way, just before %v", x, right)
 			}
 
-			// They fall to the ground, past the player, and lie there for anyone
+			// They fall from there, slowly at first
+			var dropped [][2]float64
+			arrows := []*game_objects.ArrowGameObject{inside, before, past}
+			for _, arrow := range arrows {
+				dropped = append(dropped, arrowXY(arrow))
+			}
+			r.run(t, 3*testTickInterval, testTickInterval)
+			for i, arrow := range arrows {
+				at := arrowXY(arrow)
+				if fell := at[1] - dropped[i][1]; arrow.GetState()[constants.StateArrowGrounded] != false || at[0] != dropped[i][0] || fell <= 0 || fell > 2 {
+					t.Errorf("arrow %s went from %v to %v in three ticks, want it to start to fall", arrow.GetID(), dropped[i], at)
+				}
+			}
+
+			// They land on the ground, past the player, point down and lie there for anyone
 			r.run(t, 2*time.Second, testTickInterval)
 			for _, arrow := range []*game_objects.ArrowGameObject{inside, before, past} {
 				at := arrowXY(arrow)
 				if arrow.GetState()[constants.StateArrowGrounded] != true || at[1] < 540 || at[1] >= 560 {
 					t.Errorf("arrow %s is at %v, want it on the ground", arrow.GetID(), at)
+				}
+				if dir := arrow.GetState()[constants.StateDir]; dir != math.Pi/2 {
+					t.Errorf("arrow %s has direction %v, want it to point down", arrow.GetID(), dir)
 				}
 			}
 			below := roomPlayer(t, r.GameRoom, "below")
@@ -321,6 +346,59 @@ func TestMagnet_Ends_LateFall_HurtsNobody(t *testing.T) {
 	}
 	if arrow.GetState()[constants.StateArrowGrounded] != true {
 		t.Error("the arrow has not landed")
+	}
+}
+
+// The room is open from top to bottom at its sides, so an arrow dropped there never lands.
+func TestMagnet_Ends_EndlessFall_CanBeTaken(t *testing.T) {
+	t.Parallel()
+	const openColumnX = 5.0
+	for _, tick := range magnetTicks {
+		// The shooter of the arrow, and another player
+		for _, taker := range []string{"killer", "victim"} {
+			t.Run(taker+", "+tick.String(), func(t *testing.T) {
+				t.Parallel()
+				r := newMagnetRoom(t, openColumnX, 100, 0)
+				arrow := placeLooseArrow(t, r.GameRoom, "arrow", openColumnX, 500)
+				r.run(t, 500*time.Millisecond, testTickInterval)
+				delete(r.at, "holder")
+				r.RemovePlayer("holder")
+				r.run(t, 10*time.Second, tick)
+				if arrow.GetState()[constants.StateArrowGrounded] != false {
+					t.Fatalf("the arrow landed at %v, want it falling", arrowXY(arrow))
+				}
+
+				roomPlayer(t, r.GameRoom, taker).SetState(constants.StateArrowCount, 1)
+				// Halfway down the arrow's next move, so that a late tick carries it past the taker
+				for arrowXY(arrow)[1] > 500 {
+					r.tick(t, tick)
+				}
+				const fallPxPerSec = constants.ArrowMaxVelocityMetersPerSec * constants.PxPerMeter
+				r.at[taker] = [2]float64{openColumnX, arrowXY(arrow)[1] + fallPxPerSec*tick.Seconds()/2}
+				r.run(t, 2*tick, tick)
+				if got := r.arrows(t, taker); inRoom(r.GameRoom, arrow) || got != 2 {
+					t.Errorf("%s has %d arrows and the arrow is at %v, want it picked up", taker, got, arrowXY(arrow))
+				}
+			})
+		}
+	}
+}
+
+// A landed arrow reports no change of its own, so the pull has to.
+func TestMagnet_UpdatesHaveArrows(t *testing.T) {
+	t.Parallel()
+	r := newMagnetRoom(t, 100, 300, 0)
+	placeLooseArrow(t, r.GameRoom, "arrow", 700, 300)
+
+	state := tickUpdate(t, r.GameRoom, r.clock).ObjectStates["arrow"]
+	if x := 700 - magnetPxPerSec*testTickInterval.Seconds(); state == nil || math.Abs(state[constants.StateX].(float64)-x) > 0.1 || state[constants.StateArrowGrounded] != true {
+		t.Errorf("the update has state %v for the pulled arrow, want it landed near x = %v", state, x)
+	}
+
+	r.RemovePlayer("holder")
+	state = tickUpdate(t, r.GameRoom, r.clock).ObjectStates["arrow"]
+	if state == nil || state[constants.StateArrowGrounded] != false {
+		t.Errorf("the update has state %v for the dropped arrow, want it in flight", state)
 	}
 }
 
@@ -359,7 +437,11 @@ func TestMagnet_LastsItsTime(t *testing.T) {
 		if !r.hasMagnet(t, "holder") {
 			t.Error("the second magnet ended early")
 		}
+		// It pulls until then too
+		roomPlayer(t, r.GameRoom, "holder").SetState(constants.StateArrowCount, 0)
+		arrow := placeLooseArrow(t, r.GameRoom, "arrow", 700, 100)
 		r.tick(t, testTickInterval)
+		assertArrowAt(t, arrow, 700-magnetPxPerSec*testTickInterval.Seconds(), 100)
 		if r.hasMagnet(t, "holder") {
 			t.Error("the second magnet has not ended")
 		}
