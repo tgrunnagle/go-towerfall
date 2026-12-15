@@ -38,7 +38,8 @@ type ArrowGameObject struct {
 	// extra says that the arrow is one of the two that a split shot fires besides its
 	// middle arrow, or lies in the place of one. It is set before the arrow enters the room
 	extra bool
-	// landedAt is the sim time at which the arrow landed, if it has
+	// landedAt is the sim time at which the arrow landed, if it has. A fall after a magnet
+	// dropped it does not count
 	landedAt time.Time
 	// way is the way a blink arrow has flown, one straight line for each tick. The arrow's
 	// ticks write it, and ResolveBlinks reads it after them
@@ -56,6 +57,12 @@ type ArrowGameObject struct {
 	returnEnd     time.Time
 	backAtShooter bool
 	handBack      bool
+	// lastClear is the last place outside blocks on the way of an arrow that magnets pull, and
+	// nil for one that none has pulled since it landed. Only ResolveMagnets uses it
+	lastClear *geo.Point
+	// falling says that the arrow falls from where a magnet dropped it, until the tick after it
+	// landed. It hits nobody then. Player ticks read it, and they can overlap the arrow's
+	falling atomic.Bool
 }
 
 // flightLeg is a straight part of the way an arrow flew in one tick.
@@ -224,6 +231,7 @@ func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects []GameObj
 	// Check if arrow is grounded (e.g. from hitting a solid object)
 	if grounded, exists := a.GetStateValue(constants.StateArrowGrounded); exists && grounded.(bool) {
 		a.longMove.Store(nil)
+		a.falling.Store(false)
 		if !a.isRecall() {
 			return NewGameObjectHandleEventResult(a.spendOnLanding(), nil)
 		}
@@ -290,9 +298,12 @@ func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects []GameObj
 	}
 
 	if grounded {
-		a.landedAt = now
+		falling := a.falling.Load()
+		if !falling {
+			a.landedAt = now
+		}
 		a.SetState(constants.StateArrowGrounded, true)
-		if a.isBouncy() {
+		if a.isBouncy() || falling {
 			// It may have turned since the last direction that clients got
 			a.SetState(constants.StateDir, math.Atan2(nextDy, nextDx))
 		}

@@ -96,9 +96,8 @@ func (a *ArrowGameObject) updateBlackHole() (open, changed bool) {
 }
 
 // gatherArrows slides the loose arrows in the reach of the open black hole a, at center, towards
-// it, for the time since it last did. Arrows stop at blocks, and at the centre. A loose arrow is
-// one that has landed for good with no kind: not a mine, a bomb arrow or another black hole. It
-// returns the arrows it moved.
+// it, for the time since it last did. Arrows stop at blocks, and at the centre. It returns the
+// arrows it moved.
 func (a *ArrowGameObject) gatherArrows(center *geo.Point, roomObjects []GameObject, solids []*geo.Polygon) []*ArrowGameObject {
 	now := a.clock.Now()
 	move := now.Sub(a.holePulledAt).Seconds() * constants.BlackHoleArrowSpeedPxPerSec
@@ -109,10 +108,7 @@ func (a *ArrowGameObject) gatherArrows(center *geo.Point, roomObjects []GameObje
 	var moved []*ArrowGameObject
 	for _, obj := range roomObjects {
 		arrow, ok := obj.(*ArrowGameObject)
-		if !ok || arrow == a || !arrow.landedForGood() {
-			continue
-		}
-		if kind, _ := arrow.GetStateValue(constants.StateKind); kind != "" {
+		if !ok || arrow == a || !arrow.isLoose() {
 			continue
 		}
 		from := arrow.position()

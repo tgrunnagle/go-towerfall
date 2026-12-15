@@ -62,6 +62,7 @@ backend/
     │   │   ├── player_shield.go      # Shields: how one saves its holder
     │   │   ├── player_effects.go     # Player items that act on a player, and the end of those with a time limit
     │   │   ├── player_boots.go       # Feather boots: one more air move and a slower fall
+    │   │   ├── magnet.go             # Magnets: the pull on loose arrows after a tick, and their fall at its end
     │   │   ├── swap.go               # Swaps of swap arrows: the check after a tick
     │   │   ├── bouncy.go             # Flight of bouncy arrows: where they meet a block, the bounce
     │   │   ├── blink.go              # Teleports of blink arrows: the check after a tick
@@ -131,9 +132,9 @@ Each room runs an independent tick loop with its own game state, except a steppe
 | `NewGameRoomWithTrainingConfig()` | [game_room.go:278-371](../../backend/pkg/server/game_room.go#L278-L371) |
 | `WithClock()` / `AsStepped()` / `WithSeed()` / `WithItemDrops()` / `WithRounds()` room options | [game_room.go:210-249](../../backend/pkg/server/game_room.go#L210-L249) |
 | Item drops | [item_drops.go](../../backend/pkg/server/item_drops.go) |
-| `StartTickLoop()` | [game_room.go:652-681](../../backend/pkg/server/game_room.go#L652-L681) |
-| `Handle()` (event processing) | [game_room.go:482-551](../../backend/pkg/server/game_room.go#L482-L551) |
-| `Reset()` (training episode reset) | [game_room.go:841-906](../../backend/pkg/server/game_room.go#L841-L906) |
+| `StartTickLoop()` | [game_room.go:656-685](../../backend/pkg/server/game_room.go#L656-L685) |
+| `Handle()` (event processing) | [game_room.go:482-555](../../backend/pkg/server/game_room.go#L482-L555) |
+| `Reset()` (training episode reset) | [game_room.go:845-910](../../backend/pkg/server/game_room.go#L845-L910) |
 | `TrainingOptions` struct | [game_room.go:63-74](../../backend/pkg/server/game_room.go#L63-L74) |
 
 **Tick configuration:**
@@ -221,7 +222,9 @@ Subscription-based event model with priority queue processing.
 
 **Blinks after a tick:** `ResolveBlinks` runs after the swaps, so it too moves nobody who died in the tick, and the next stomp check skips the shooter it moved. It adds a `blink` event for each.
 
-**Recalls after a tick:** `ResolveRecalls` runs last. It gives each [recall arrow](#item) that is back at its shooter to that player, or lays it there if the player has no room for it. Nobody who died in the tick gets one. It raises no events: the changed objects go out in the update, and the arrow's next tick removes a used one as after any pickup.
+**Recalls after a tick:** `ResolveRecalls` runs after the blinks. It gives each [recall arrow](#item) that is back at its shooter to that player, or lays it there if the player has no room for it. Nobody who died in the tick gets one. It raises no events: the changed objects go out in the update, and the arrow's next tick removes a used one as after any pickup.
+
+**Magnets after a tick:** `ResolveMagnets` runs last, so it pulls arrows to where their holders are once everything else has moved them, and sees the [magnets](#item) of those who died in the tick as ended. It raises no events: the moved arrows go out in the update, and a player picks one up in its own next tick.
 
 **Counting kills:** `player_died` names the victim (`objectID`) and the killer (`killerID`). A shooter that dies in the blast of its own bomb arrow or mine, or by its own [bouncy arrow](#item), is both: it gets a death and no kill.
 
@@ -252,7 +255,7 @@ All game entities implement this interface.
 | Item | Location |
 |------|----------|
 | `PlayerGameObject` | [player_game_object.go](../../backend/pkg/server/game_objects/player_game_object.go) |
-| Player constants | [constants.go:91-114](../../backend/pkg/server/constants/constants.go#L91-L114) |
+| Player constants | [constants.go:92-115](../../backend/pkg/server/constants/constants.go#L92-L115) |
 
 **Properties:**
 - Speed: 15 m/s (300 px/s) horizontal, 26.5 m/s (530 px/s) jump and fast-fall, 30 m/s (600 px/s) dash
@@ -313,11 +316,11 @@ All game entities implement this interface.
 | Item | Location |
 |------|----------|
 | `ArrowGameObject` | [arrow_game_object.go](../../backend/pkg/server/game_objects/arrow_game_object.go) |
-| Arrow constants | [constants.go:123-137](../../backend/pkg/server/constants/constants.go#L123-L137) |
+| Arrow constants | [constants.go:124-138](../../backend/pkg/server/constants/constants.go#L124-L138) |
 
 **States:**
-- Flying: Line-segment collision, affected by arrow gravity (20 m/s²). Each tick's move is checked against the blocks in steps of at most the arrow's length, so a long tick cannot carry it through a wall, and the arrow lands at the first step that touches one. A [ghost arrow](#item) passes through them for a while, and a [recall arrow](#item) on its way back does too. A tick that moves the arrow further than its length also hits another player anywhere along that move, even if the arrow has landed by the end of it, so a late tick cannot carry it past one
-- Grounded (`ag=true`): Circle collision (10px radius), can be picked up unless it is a [mine](#item), a black hole arrow or a recall arrow that is about to fly back
+- Flying: Line-segment collision, affected by arrow gravity (20 m/s²). Each tick's move is checked against the blocks in steps of at most the arrow's length, so a long tick cannot carry it through a wall, and the arrow lands at the first step that touches one. A [ghost arrow](#item) passes through them for a while, and a [recall arrow](#item) on its way back does too. One that a [magnet](#item) dropped falls like any other but hits nobody, and nobody can catch it or take it, until it has landed. A tick that moves the arrow further than its length also hits another player anywhere along that move, even if the arrow has landed by the end of it, so a late tick cannot carry it past one
+- Grounded (`ag=true`): Circle collision (10px radius), can be picked up unless it is a [mine](#item), a black hole arrow or a recall arrow that is about to fly back. It lies still, unless a black hole or a [magnet](#item) pulls it
 - Destroyed (`d=true`): used up, too far outside the room, or an extra arrow of a [split shot](#item), or one in its place, that lay too long. Removed from the game on its own next tick at the latest
 
 **One use:** a player that picks up an arrow, catches it or is hit by it, also if a shield saves it, marks it destroyed at once, and a destroyed arrow touches nobody. So one arrow gives one pickup, one catch or one hit, also while it is still in the room.
@@ -338,6 +341,7 @@ All game entities implement this interface.
 | `absorbDeath()` | [player_shield.go](../../backend/pkg/server/game_objects/player_shield.go) |
 | `startTimedEffect()`, `expireEffects()` | [player_effects.go](../../backend/pkg/server/game_objects/player_effects.go) |
 | `wearBoots()`, `pulledDown()` | [player_boots.go](../../backend/pkg/server/game_objects/player_boots.go) |
+| `ResolveMagnets()` | [magnet.go](../../backend/pkg/server/game_objects/magnet.go) |
 | `ResolveSwaps()` | [swap.go](../../backend/pkg/server/game_objects/swap.go) |
 | `flyBouncy()` | [bouncy.go](../../backend/pkg/server/game_objects/bouncy.go) |
 | `splitExtras()`, `expired()`, `replaceArrow()` | [split.go](../../backend/pkg/server/game_objects/split.go) |
@@ -347,7 +351,7 @@ All game entities implement this interface.
 | `ResolveBlinks()` | [blink.go](../../backend/pkg/server/game_objects/blink.go) |
 | `ResolveBlackHoles()`, `pullTowards()` | [black_hole.go](../../backend/pkg/server/game_objects/black_hole.go) |
 | `RoomEffects`, `gravityPhases()` | [room_effects.go](../../backend/pkg/server/game_objects/room_effects.go) |
-| Item constants | [constants.go:140-174](../../backend/pkg/server/constants/constants.go#L140-L174) |
+| Item constants | [constants.go:141-178](../../backend/pkg/server/constants/constants.go#L141-L178) |
 
 - **Item**: an object (`item`) a player takes by touching it. Its **kind** says what it does. It does not move: `x`, `y`, `rad` (12 px, `ItemRadius`) and `kind` never change. [GameRoom](#gameroom) says when one appears. `ItemKinds()` lists every kind that can drop, with its type, a display name and a one-line description. A kind is in the list once it works.
 - **Types**: the type of a kind says when it acts, and on what.
@@ -355,7 +359,7 @@ All game entities implement this interface.
   - **Player item** (`player`): acts on the player at once when taken. It does not use the slot. While it lasts it is in the player's `fx`, which death, `Reset()` and the start of a round clear.
   - **Room item** (`room`): acts on everyone at once when taken. It does not use the slot. While it lasts it is in the room's `RoomEffects`, which `Reset()` and the start of a round clear, and every update carries it (see `roomEffects` under [WebSocket Protocol](#websocket-protocol)).
 - **Timed effect**: a player item with a time limit. Its end in `fx` is the sim time in ms at which it stops acting, and it is gone from `fx` from then on. Taking the same item again starts its time again. One that changes how the player moves splits the move of a tick at its end, so that it lasts exactly its time.
-- **Taking**: a living player that touches an item on a tick takes it, and the item leaves the room. The kind of an arrow item becomes the player's `itm`. A player that holds one already leaves another arrow item there, but still takes player and room items. One that has a shield leaves another shield there, but one that wears feather boots takes new ones. An item is marked destroyed as soon as it is taken, so one item goes to one player: of two that touch it in the same tick, the one that joined first.
+- **Taking**: a living player that touches an item on a tick takes it, and the item leaves the room. The kind of an arrow item becomes the player's `itm`. A player that holds one already leaves another arrow item there, but still takes player and room items. One that has a shield leaves another shield there, but one that has feather boots or a magnet takes a new one. An item is marked destroyed as soon as it is taken, so one item goes to one player: of two that touch it in the same tick, the one that joined first.
 - **Firing** moves an arrow item from the slot to the arrow: the arrow's `kind` is the item's, and `itm` becomes empty. The shot uses up one of the holder's arrows like any other. A cancelled or broken shot keeps the item. Death, `Reset()` and the start of a round lose it.
 - **Catching** an arrow with a `kind` puts that kind into the catcher's slot, besides the arrow if it has room for it. A catcher that holds an arrow item already keeps its own, and the caught one is lost.
 - **Bomb** (`bomb`): an arrow item. It makes the arrow a **bomb arrow**.
@@ -369,6 +373,7 @@ All game entities implement this interface.
 - **Black hole** (`blackhole`): an arrow item. It makes the arrow a **black hole arrow**.
 - **Recall arrow** (`recall`): an arrow item. It makes the arrow a **recall arrow**.
 - **Feather boots** (`boots`): a player item with a time limit of 8 s (`FeatherBootsDurationSec`). They give their holder one more air move and a slower fall.
+- **Magnet** (`magnet`): a player item with a time limit of 5 s (`MagnetDurationSec`). It pulls the arrows on the ground to its holder.
 - **Low gravity** (`lowgravity`): a room item. It gives everyone in the room **low gravity** for a while.
 
 **Explosion:** a bomb arrow explodes once, when it lands on a block or hits a player that does not catch it.
@@ -392,6 +397,15 @@ All game entities implement this interface.
 - **Taken while committed**: a player that had used 2 air moves has one left again, so it can steer, and `dx` follows the held A or D, or is 0. During a dash the end rule does that.
 - **The end in the air**: a player that has used 2 or more air moves is committed from then on, with the `dx` it has, until a landing, a wall jump or a loop ends that as usual. With fewer it has the rest of its 2.
 - A death, `Reset()` and the start of a round end them.
+
+**Magnet:** for 5 s of sim time from the tick that took it, every loose arrow in the room flies to the holder.
+- **Arrows**: a loose arrow is a landed one with no `kind`, anywhere in the room. Mines, black hole arrows, recall arrows that wait to fly back, bomb arrows that have not exploded and arrows in flight do not move.
+- **Way**: it moves at 15 m/s (300 px/s, `MagnetArrowSpeedMetersPerSec`) straight towards where the holder is, through blocks, and turns on each tick to follow the holder. The way is the direct one, also when the one around the room's edge is shorter. It stays a landed arrow (`ag` true), so it hurts nobody.
+- **Pickup**: it stops at the first player with room for an arrow that it touches, the holder or another one, also on a late tick. That player picks it up in its next tick, like any landed arrow. It passes players that have four already.
+- **Full**: a holder that has four arrows (`PlayerMaxArrows`) pulls nothing, and the arrows on their way wait where they are.
+- **Two magnets**: an arrow goes to the nearest holder that has room.
+- **End**: after its time, also within a late tick, or when the holder dies or leaves the room. Once no magnet acts in the room any more, the arrows on their way drop: each falls under the arrows' gravity until it lands on a block. One inside a block first goes back to the last place on its way that was in none. A falling arrow hits nobody. An extra arrow of a split shot still vanishes 10 s after it first landed.
+- `Reset()` and the start of a round end it, and remove the arrows as usual.
 
 **Swap:** a swap arrow that hits a player that does not catch it trades the places of that player, the **target**, and the shooter. The hit kills nobody.
 - **Keeps**: each player keeps its own velocity, held keys, air moves, dash and shot. Only the positions change.
@@ -474,7 +488,7 @@ Static geometry from the map layout: each block is one axis-aligned rectangle me
 | Item | Location |
 |------|----------|
 | `BulletGameObject` | [bullet_game_object.go](../../backend/pkg/server/game_objects/bullet_game_object.go) |
-| Bullet constants | [constants.go:117-120](../../backend/pkg/server/constants/constants.go#L117-L120) |
+| Bullet constants | [constants.go:118-121](../../backend/pkg/server/constants/constants.go#L118-L121) |
 
 Fast projectile with short lifetime (0.1s, 1024px range).
 
@@ -639,7 +653,7 @@ Response:
 |----------|----------|
 | All physics constants | [constants.go:6-11](../../backend/pkg/server/constants/constants.go#L6-L11) |
 | Room constants | [constants.go:14-21](../../backend/pkg/server/constants/constants.go#L14-L21) |
-| Object state keys | [constants.go:53-88](../../backend/pkg/server/constants/constants.go#L53-L88) |
+| Object state keys | [constants.go:54-89](../../backend/pkg/server/constants/constants.go#L54-L89) |
 
 **Key values:**
 - Gravity: 35 m/s² for players (`PlayerGravityMetersPerSec2`), 20 m/s² for arrows (`AccelerationDueToGravityMetersPerSec2`); both heavier than real
@@ -676,7 +690,7 @@ Physics utilities: [game_objects/util.go](../../backend/pkg/server/game_objects/
 
 Position and velocity are extrapolated from the time since an object's last location update. That `deltaTime` comes from the room's **sim clock**, never from `time.Now` directly:
 
-- **Sim clock**: the per-room source of "now" for the simulation ([`Clock`](../../backend/pkg/server/game_objects/clock.go), `Now() time.Time`). Every game object in a room reads the same one, for movement, gravity, arrow charge, the over-charge break and shot cooldown, the dash end and dash cooldown, the 0.2 s after a wall jump, the catch window and catch cooldown, the grace after a shield, the end of feather boots, respawn deadlines, item drops and training episode duration. Room bookkeeping that is not simulation (activity tracking, spectator throttling, room age, response timestamps) keeps using real time.
+- **Sim clock**: the per-room source of "now" for the simulation ([`Clock`](../../backend/pkg/server/game_objects/clock.go), `Now() time.Time`). Every game object in a room reads the same one, for movement, gravity, arrow charge, the over-charge break and shot cooldown, the dash end and dash cooldown, the 0.2 s after a wall jump, the catch window and catch cooldown, the grace after a shield, the end of feather boots and of a magnet, respawn deadlines, item drops and training episode duration. Room bookkeeping that is not simulation (activity tracking, spectator throttling, room age, response timestamps) keeps using real time.
 - **Wall-clock room**: a room whose sim clock follows real time ([`simclock.WallClock`](../../backend/pkg/server/simclock/simclock.go)): every room but the [stepped rooms](#stepped-rooms). The clock reads the server's wall clock once, when the room is made, and then adds the monotonic time that has passed. So setting the server's wall clock back or forward, as a time sync does, changes no charge, cooldown or movement, and leaves the sim clock apart from the wall clock by that much for the rest of the room's life. Compare sim times only with each other.
 - **Manual clock**: a sim clock that only moves when it is told to advance by a duration ([`simclock.ManualClock`](../../backend/pkg/server/simclock/simclock.go), `Advance(d)`). It starts at the Unix epoch, so its `UnixMilli()` is milliseconds of sim time since the room was built; a player's shooting start time (`shts`), shot cooldown end (`shcd`), dash cooldown end (`dcd`) and catch cooldown end (`ccd`) are reported in that unit in a manually clocked room.
 
@@ -696,8 +710,8 @@ Each tick:
 | Item | Location |
 |------|----------|
 | `TrainingOptions` struct | [game_room.go:63-74](../../backend/pkg/server/game_room.go#L63-L74) |
-| `IsTrainingComplete()` | [game_room.go:719-743](../../backend/pkg/server/game_room.go#L719-L743) |
-| Spectator throttling | [game_room.go:921-932](../../backend/pkg/server/game_room.go#L921-L932) |
+| `IsTrainingComplete()` | [game_room.go:723-747](../../backend/pkg/server/game_room.go#L723-L747) |
+| Spectator throttling | [game_room.go:925-936](../../backend/pkg/server/game_room.go#L925-L936) |
 
 **Options:**
 - `TickMultiplier` (1.0-20.0x) - Raises tick frequency (a 20ms tick becomes 20ms / multiplier). It does not change game speed: objects still move by velocity times sim-clock time elapsed, so in a wall-clock room a game runs at real-time speed whatever the multiplier; more ticks only sample it more often.
@@ -726,7 +740,7 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 | Item | Location |
 |------|----------|
 | `SpectatorThrottler` struct | [game_room.go:78-82](../../backend/pkg/server/game_room.go#L78-L82) |
-| `ShouldThrottleSpectatorUpdate()` | [game_room.go:921-932](../../backend/pkg/server/game_room.go#L921-L932) |
+| `ShouldThrottleSpectatorUpdate()` | [game_room.go:925-936](../../backend/pkg/server/game_room.go#L925-L936) |
 
 ## Concurrency Model
 

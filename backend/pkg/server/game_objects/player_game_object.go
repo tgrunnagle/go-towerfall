@@ -66,6 +66,10 @@ type PlayerGameObject struct {
 	// pulledAt is zero while no hole pulls it
 	pullDx, pullDy float64
 	pulledAt       time.Time
+	// magnetEnd is when the player's magnet stops acting, and magnetPulledAt when it last pulled
+	// arrows (ResolveMagnets). magnetPulledAt is zero without a magnet
+	magnetEnd      time.Time
+	magnetPulledAt time.Time
 	// actionCounts is what the player has done since the room last cleared its stats
 	actionCounts ActionCounts
 
@@ -747,6 +751,7 @@ func (p *PlayerGameObject) clearMovement() {
 func (p *PlayerGameObject) clearEffects() {
 	p.SetState(constants.StateEffects, map[string]float64{})
 	p.shieldGraceEnd = time.Time{}
+	p.magnetPulledAt = time.Time{}
 }
 
 // doRespawn revives the player at a respawn location with full health.
