@@ -182,24 +182,6 @@ class TestRunTracker:
         runs = tracker.list_runs()
         assert len(runs) == 2
 
-    def test_list_runs_filter_by_state(self, tracker: RunTracker) -> None:
-        """Test filtering runs by state."""
-        run1 = tracker.create_run()
-        run2 = tracker.create_run()
-        run1.start()
-        run2.start()
-        run2.complete()
-        tracker.save_run(run1)
-        tracker.save_run(run2)
-
-        running = tracker.list_runs(state="running")
-        completed = tracker.list_runs(state="completed")
-
-        assert len(running) == 1
-        assert len(completed) == 1
-        assert running[0].run_id == run1.run_id
-        assert completed[0].run_id == run2.run_id
-
     def test_list_runs_limit(self, tracker: RunTracker) -> None:
         """Test limiting the number of runs returned."""
         for _ in range(5):

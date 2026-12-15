@@ -339,13 +339,11 @@ class RunTracker:
 
     def list_runs(
         self,
-        state: str | None = None,
         limit: int | None = None,
     ) -> list[TrainingRun]:
         """List training runs.
 
         Args:
-            state: Filter by state (optional)
             limit: Maximum number to return (optional)
 
         Returns:
@@ -357,10 +355,6 @@ class RunTracker:
             if path.is_dir()
         )
         result = [run for run in records if run is not None]
-
-        # Filter by state if specified
-        if state is not None:
-            result = [r for r in result if r.state == state]
 
         # Sort by start time (most recent first)
         result.sort(
@@ -592,8 +586,7 @@ class RunTracker:
         """
         return sum(
             self.fail_dead_run(run.run_id, "Process terminated unexpectedly")
-            for run in self.list_runs()
-            if _claims_trainer(run)
+            for run in self.active_runs()
         )
 
 

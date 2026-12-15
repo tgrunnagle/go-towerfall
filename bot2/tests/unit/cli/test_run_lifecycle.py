@@ -265,8 +265,9 @@ class TestTrainStatus:
 
             tracker.request_stop(taken.run_id)
             assert "State: STOPPING" in invoke("running")[1]
-            stopping = invoke("list", "--status", "stopping", "--limit", "1")[1]
-            pending = invoke("list", "--status", "pending")[1]
+            stopping = invoke("list", "--status", "stopping")[1]
+            # The limit applies to the pending runs, not to the latest run.
+            pending = invoke("list", "--status", "pending", "--limit", "1")[1]
         assert taken.run_id in stopping and untaken.run_id not in stopping
         assert untaken.run_id in pending and taken.run_id not in pending
 
