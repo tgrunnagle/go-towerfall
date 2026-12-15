@@ -197,7 +197,7 @@ export class GameStateManager {
                         ...payload.objectStates[objectId],
                     });
                     gameObject.changeSounds(prevState, gameObject.serverState).forEach(sound => {
-                        this.sounds.play(sound, this.isCurrentPlayer(gameObject.soundPlayerId()));
+                        this.playSoundOf(gameObject.soundPlayerId(), sound);
                     });
                 }
 
@@ -242,7 +242,7 @@ export class GameStateManager {
                         break;
                     case "shield_popped":
                         this.animationManager.registerAnimation(createShieldPop(event.data.x, event.data.y));
-                        this.sounds.play('shieldPop', this.isCurrentPlayer(event.data.objectID));
+                        this.playSoundOf(event.data.objectID, 'shieldPop');
                         break;
                     case "swap":
                         this.animationManager.registerAnimation(createSwapRing(event.data.x1, event.data.y1));
@@ -300,6 +300,13 @@ export class GameStateManager {
         return player instanceof PlayerGameObject
             ? { name: player.serverState.name, color: player.getPlayerColor() }
             : null;
+    }
+
+    // Plays a sound that a player causes, unless a cloak hides that player from this client
+    playSoundOf(playerId, sound) {
+        const player = this.gameObjects[playerId];
+        if (player instanceof PlayerGameObject && player.isHidden()) return;
+        this.sounds.play(sound, this.isCurrentPlayer(playerId));
     }
 
     isCurrentPlayer(objectId) {

@@ -96,6 +96,12 @@ var itemKinds = []ItemKind{
 		Description: "One more air move and a gentle fall, for eight seconds.",
 	},
 	{
+		Kind:        constants.ItemKindCloak,
+		Type:        ItemTypePlayer,
+		Name:        "Cloak",
+		Description: "Six seconds of nobody there, but for a shimmer. Shooting blows it.",
+	},
+	{
 		Kind:        constants.ItemKindLowGravity,
 		Type:        ItemTypeRoom,
 		Name:        "Low gravity",

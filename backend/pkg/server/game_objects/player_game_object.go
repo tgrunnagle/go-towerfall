@@ -66,6 +66,9 @@ type PlayerGameObject struct {
 	// pulledAt is zero while no hole pulls it
 	pullDx, pullDy float64
 	pulledAt       time.Time
+	// lastShimmer is the last one of the player's cloak. Its time is zero from when the player takes
+	// a cloak until the end of that tick
+	lastShimmer shimmer
 	// actionCounts is what the player has done since the room last cleared its stats
 	actionCounts ActionCounts
 
@@ -192,6 +195,8 @@ func (p *PlayerGameObject) GetState() map[string]interface{} {
 		result[constants.StateDy] = 0.0
 	}
 	result[constants.StateEffects] = p.effectsAt(now)
+	// This is the true state, also of a cloaked player: see CloakedState
+	result[constants.StateCloaked] = false
 	return result
 }
 
@@ -381,6 +386,7 @@ func (p *PlayerGameObject) handlePlayerClickInput(event *GameEvent) (bool, []*Ga
 				}
 			}
 			p.actionCounts.ArrowsShot++
+			p.endCloak()
 			var created []*GameEvent
 			for _, shot := range arrows {
 				created = append(created, p.arrowCreated("", shot))
@@ -590,6 +596,11 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 	}
 
 	if p.expireEffects(now) {
+		stateChanged = true
+	}
+
+	// Last, so that it shows where the tick put the player
+	if p.shimmerIfDue(now) {
 		stateChanged = true
 	}
 

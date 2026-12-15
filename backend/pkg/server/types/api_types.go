@@ -2,7 +2,10 @@ package types
 
 import (
 	"encoding/json"
+	"go-ws-server/pkg/server/constants"
 	"go-ws-server/pkg/server/game_objects"
+	"maps"
+	"slices"
 )
 
 // Message represents a WebSocket message
@@ -80,6 +83,8 @@ type PlayerClickRequest struct {
 type GameUpdateEvent struct {
 	Type game_objects.EventType `json:"type"`
 	Data map[string]interface{} `json:"data"`
+	// PlayerPositions says which positions in Data are those of players. See GameUpdate.For
+	PlayerPositions []game_objects.PlayerPosition `json:"-"`
 }
 
 type GameUpdate struct {
@@ -101,6 +106,55 @@ type GameUpdate struct {
 	// with the sim time in milliseconds, in the unit of SimTimeMs, at which it ends. Every
 	// update has them, so that a player who joins sees them; it is left out when none acts
 	RoomEffects map[string]float64 `json:"roomEffects,omitempty"`
+	// Cloaked is what the other players get in place of the state of each cloaked player, by
+	// its ID. The rest of the update is the truth, for spectators only: send a player what For
+	// returns
+	Cloaked map[string]map[string]interface{} `json:"-"`
+}
+
+// For returns the update as a player may see it: every other player that is cloaked has the
+// state from Cloaked, and is at that place in the events too. It does not change u, which it
+// returns itself if nobody else is cloaked.
+func (u *GameUpdate) For(playerID string) *GameUpdate {
+	hidden := maps.Clone(u.Cloaked)
+	delete(hidden, playerID)
+	if len(hidden) == 0 {
+		return u
+	}
+	view := *u
+	view.ObjectStates = HideCloaked(u.ObjectStates, hidden)
+	view.Events = slices.Clone(u.Events)
+	for i, event := range view.Events {
+		view.Events[i].Data = event.hide(hidden)
+	}
+	return &view
+}
+
+// HideCloaked returns states with those of the players in hidden replaced by the ones there.
+func HideCloaked(states, hidden map[string]map[string]interface{}) map[string]map[string]interface{} {
+	view := maps.Clone(states)
+	for id, state := range hidden {
+		// An update need not name every player, and has nil for one that left
+		if view[id] != nil {
+			view[id] = state
+		}
+	}
+	return view
+}
+
+// hide returns the event's data with each position of a player in hidden replaced by the one in
+// its state there.
+func (e GameUpdateEvent) hide(hidden map[string]map[string]interface{}) map[string]interface{} {
+	data := maps.Clone(e.Data)
+	for _, position := range e.PlayerPositions {
+		state, isHidden := hidden[position.PlayerID]
+		if _, exists := data[position.XKey]; !isHidden || !exists {
+			continue
+		}
+		data[position.XKey] = state[constants.StateX]
+		data[position.YKey] = state[constants.StateY]
+	}
+	return data
 }
 
 // MatchPhase says what a match room is doing

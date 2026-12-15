@@ -274,6 +274,7 @@ func eventUpdate(room *GameRoom, event *game_objects.GameEvent) *types.GameUpdat
 			TrainingInfo: room.trainingInfo(),
 			Match:        room.matchInfo(),
 			RoomEffects:  room.effects.Active(room.clock.Now()),
+			Cloaked:      room.cloakedStates(),
 		}
 		for objectID, obj := range roomHandleResult.UpdatedObjects {
 			if obj == nil {
@@ -286,8 +287,9 @@ func eventUpdate(room *GameRoom, event *game_objects.GameEvent) *types.GameUpdat
 	updates.Events = make([]types.GameUpdateEvent, 0, len(roomHandleResult.Events))
 	for _, event := range roomHandleResult.Events {
 		updates.Events = append(updates.Events, types.GameUpdateEvent{
-			Type: event.EventType,
-			Data: event.Data,
+			Type:            event.EventType,
+			Data:            event.Data,
+			PlayerPositions: event.PlayerPositions(),
 		})
 	}
 
@@ -321,6 +323,7 @@ func fullUpdateLocked(room *GameRoom) *types.GameUpdate {
 		TrainingInfo: room.trainingInfo(),
 		Match:        room.matchInfo(),
 		RoomEffects:  room.effects.Active(room.clock.Now()),
+		Cloaked:      room.cloakedStates(),
 	}
 }
 
