@@ -96,6 +96,12 @@ var itemKinds = []ItemKind{
 		Description: "One more air move and a gentle fall, for eight seconds.",
 	},
 	{
+		Kind:        constants.ItemKindMagnet,
+		Type:        ItemTypePlayer,
+		Name:        "Magnet",
+		Description: "Every arrow on the ground comes to you, for five seconds.",
+	},
+	{
 		Kind:        constants.ItemKindCloak,
 		Type:        ItemTypePlayer,
 		Name:        "Cloak",

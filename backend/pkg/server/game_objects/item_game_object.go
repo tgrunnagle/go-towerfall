@@ -51,9 +51,9 @@ func (p *PlayerGameObject) heldItem() string {
 // takeItem gives the player an item it touches and returns the event that removes the item
 // from the room. An arrow item goes into the player's slot; if that is full, the item stays
 // where it is and takeItem returns nil. Items of the other types do not use the slot. A
-// player that has a shield leaves another one where it is too. One that has feather boots
-// or a cloak takes a new one, and its time starts again at now, the sim time of the tick that
-// takes the item. A room item starts its effect at now too.
+// player that has a shield leaves another one where it is too. One that has feather boots, a
+// magnet or a cloak takes a new one, and its time starts again at now, the sim time of the tick
+// that takes the item. A room item starts its effect at now too.
 // A taken item is marked destroyed at once, so that nobody else takes it in the same tick.
 func (p *PlayerGameObject) takeItem(roomID string, item *ItemGameObject, now time.Time) *GameEvent {
 	switch {
@@ -69,6 +69,8 @@ func (p *PlayerGameObject) takeItem(roomID string, item *ItemGameObject, now tim
 		p.startEffect(constants.ItemKindShield, noEffectEnd)
 	case item.Kind() == constants.ItemKindFeatherBoots:
 		p.startTimedEffect(constants.ItemKindFeatherBoots, featherBootsDuration, now)
+	case item.Kind() == constants.ItemKindMagnet:
+		p.startMagnet(now)
 	case item.Kind() == constants.ItemKindCloak:
 		p.startCloak(now)
 	case item.Kind() == constants.ItemKindLowGravity:

@@ -159,7 +159,7 @@ def create_training_status_panel(status: dict[str, Any]) -> Panel:
     generation = status.get("generation", 0)
     start_time = status.get("start_time")
     elapsed = status.get("elapsed_seconds", 0)
-    fps = status.get("fps", 0)
+    fps = status.get("fps")
 
     # Color based on state
     state_colors = {
@@ -168,6 +168,8 @@ def create_training_status_panel(status: dict[str, Any]) -> Panel:
         "completed": "blue",
         "failed": "red",
         "stopped": "red",
+        "pending": "dim",
+        "stopping": "yellow",
     }
     state_color = state_colors.get(state, "white")
 
@@ -180,7 +182,7 @@ def create_training_status_panel(status: dict[str, Any]) -> Panel:
 [bold cyan]Progress[/bold cyan]
   Timesteps: {timesteps:,} / {total_timesteps:,} ({progress:.1f}%)
   Elapsed: {format_duration(elapsed)}
-  FPS: {fps:.1f}"""
+  FPS: {"-" if fps is None else f"{fps:.1f}"}"""
 
     if start_time:
         content += f"\n  Started: {format_timestamp(start_time)}"

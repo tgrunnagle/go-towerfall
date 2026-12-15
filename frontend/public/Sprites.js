@@ -80,7 +80,8 @@ export const FRAMES = {
     recall: { sheet: 'items', x: 48, y: 80, w: 12, h: 12 },
     recallArrow: { sheet: 'items', x: 0, y: 96, w: 10, h: 7 },
     recallIcon: { sheet: 'items', x: 12, y: 96, w: 5, h: 7 },
-    cloak: { sheet: 'items', x: 20, y: 96, w: 12, h: 12 },
+    magnet: { sheet: 'items', x: 20, y: 96, w: 12, h: 12 },
+    cloak: { sheet: 'items', x: 34, y: 96, w: 12, h: 12 },
 
     ...Object.fromEntries(tileFrames),
 };

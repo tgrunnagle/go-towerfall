@@ -178,6 +178,9 @@ class TestOrchestratorTraining:
                     orchestrator.stop()
 
             orchestrator.register_callback(stop_on_progress)
-            metadata = await orchestrator.train()
-            assert metadata is not None
-        assert metadata.training_metrics.total_timesteps == ROLLOUT
+            assert await orchestrator.train() is None
+            assert orchestrator.total_timesteps == ROLLOUT
+        assert ModelRegistry(config.registry_path).list_models() == []
+        assert is_sb3_checkpoint(
+            config.resolved_checkpoint_dir / f"checkpoint_{ROLLOUT}.zip"
+        )

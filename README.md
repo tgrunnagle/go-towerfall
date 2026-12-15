@@ -161,6 +161,7 @@ task release:verify VERSION=X.Y.Z
 - Take a black hole when one drops: your next arrow opens a black hole where it lands, or at the player it hits. For 2 s it pulls in every player within the ring around it, you too, and the arrows on the ground. Walk against it at its edge, or dash to get out. It kills nobody, and leaves its arrow behind
 - Take a recall arrow when one drops: half a second after your next arrow lands it flies back to you, through blocks, and kills on both trips. Nobody can pick it up until then
 - Take feather boots when they drop: for 8 s you have three jumps or dashes in the air instead of two, and fall slowly. The bar under you shows the time left. If they end in the air after you used two, you cannot steer until you land
+- Take a magnet when one drops: for 5 s every arrow on the ground flies to you, through blocks, while you have fewer than four. These arrows hurt nobody, and another player they touch can take them. When the time is up, those still on their way fall to the ground
 - Take a cloak when one drops: for 6 s the other players do not see you, except for a shimmer where you are once a second, and do not hear you. Firing an arrow ends it, but drawing one does not. You see yourself half transparent, and the bar under you shows the time left
 - Take the low gravity item, a moon, when one drops: for 8 s every player and arrow in the room falls at 40% of the normal gravity. A banner shows the time left. Taking another one starts the 8 s again
 - Press M, or use the button below the game, to mute or unmute the sound

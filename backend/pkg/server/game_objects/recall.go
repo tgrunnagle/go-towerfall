@@ -17,7 +17,7 @@ const (
 
 // ResolveRecalls gives each recall arrow that got back to its shooter to that player. One with
 // no room for it finds it at its feet, as an ordinary arrow. It returns the objects it changed.
-// The room calls it last after a tick, when everyone who dies in it is dead.
+// The room calls it after the blinks of a tick, when everyone who dies in it is dead.
 //
 // An arrow that reached its shooter waits there for one tick: a player that it passed on its
 // way, and that handles a tick before the arrow, is hit first.

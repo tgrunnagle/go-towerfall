@@ -100,7 +100,7 @@ export class Constants {
     static CATCH_FLASH_COLOR = '#f1c40f';
 
     // Items, and what a bomb, a shield, a swap arrow, a mine, a blink arrow, a black hole, a recall
-    // arrow, feather boots, a cloak and the low gravity do
+    // arrow, feather boots, a magnet, a cloak and the low gravity do
     static ITEM_BOB_PX = 3; // up and down from its place
     static ITEM_BOB_HZ = 0.8;
     static BOMB_PLAIN_COLOR = '#2b2233';
@@ -162,6 +162,12 @@ export class Constants {
     static BOOTS_RIM_COLOR = '#2b2233';
     static BOOTS_WING_COLOR = '#f4f1e6'; // of the item, and of those at the feet of a player
     static BOOTS_TIME_COLOR = '#8fd0f2'; // of the bar with the time left
+    static MAGNET_TIME_SEC = 5; // the server's MagnetDurationSec
+    static MAGNET_COLOR = '#d64545'; // of the item, of the arcs around a player, and of the bar with the time left
+    static MAGNET_POLE_COLOR = '#f4f1e6'; // of the tips of the item
+    static MAGNET_ARC_OFFSETS_PX = [18, 24]; // outside the player radius, and a shield's bubble
+    static MAGNET_ARC_HALF_RAD = 0.45; // how far each arc reaches to both sides of its middle
+    static MAGNET_ARC_LINE_WIDTH = 3;
     static CLOAK_TIME_SEC = 6; // the server's CloakDurationSec
     static CLOAK_PLAIN_COLOR = '#4c5fa8';
     static CLOAK_RIM_COLOR = '#2b2233';

@@ -45,6 +45,7 @@ const (
 	ItemKindRecall = "recall" // makes the next arrow its holder fires fly back to its shooter after it landed
 
 	ItemKindFeatherBoots = "boots"      // gives its holder one more air move and a slower fall for a while
+	ItemKindMagnet       = "magnet"     // pulls the arrows on the ground to its holder for a while
 	ItemKindCloak        = "cloak"      // hides its holder from the other players for a while
 	ItemKindLowGravity   = "lowgravity" // lowers the gravity of every player and arrow in the room for a while
 )
@@ -170,6 +171,9 @@ const (
 	FeatherBootsDurationSec      = 8.0 // from when feather boots are taken
 	FeatherBootsAirMoves         = 3   // the air moves of a player with feather boots, instead of PlayerMaxJumps
 	FeatherBootsFallGravityRatio = 0.6 // the part of its gravity that acts on a player with feather boots while it moves down
+
+	MagnetDurationSec            = 5.0  // from when a magnet is taken
+	MagnetArrowSpeedMetersPerSec = 15.0 // of an arrow on its way to the holder of a magnet
 
 	CloakDurationSec        = 6.0 // from when a cloak is taken; firing an arrow ends it
 	CloakShimmerIntervalSec = 1.0 // from one time the other players see where a cloaked player is to the next; the first is when it takes the cloak

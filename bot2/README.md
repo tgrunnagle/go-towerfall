@@ -108,7 +108,20 @@ uv run python -m bot.cli train resume \
     --timesteps 10000000
 ```
 
-### Resuming
+### Stopping and resuming
+
+`train stop --run-id <run-id>` asks a run to stop, on every platform. It stops after
+the step it is on, or after the evaluation or update it is in, and saves a checkpoint
+there. In the foreground, Ctrl-C does the same; a second Ctrl-C ends the run at once, at
+its last checkpoint. After `train stop`, though not after Ctrl-C, `train status` shows
+the run as `stopping` until it has ended. `train stop --force` kills the run, which loses
+the steps since its last checkpoint.
+
+A run stopped before its total steps registers no model. Continue it with `train resume
+--run-id <run-id>`, and it registers one when it reaches its total, or measure it as it
+is with `model evaluate <checkpoint>`. A run whose process died is shown as `failed` and
+is resumed in the same way, from its last checkpoint. A run that ended before its first
+checkpoint cannot be resumed; start a new one.
 
 A resumed run keeps the checkpoint's PPO hyperparameters. Changing `ppo_config` in
 the `--config` file has no effect, except for `device`, and the CLI warns when the
@@ -131,16 +144,26 @@ uv run python -m bot.cli train start --background --config config/training.yaml
 # Check training status
 uv run python -m bot.cli train status
 
-# Stop training gracefully
+# Stop training gracefully, leaving a checkpoint
 uv run python -m bot.cli train stop --run-id <run-id>
+
+# Continue a stopped or failed run in background
+uv run python -m bot.cli train resume --background --run-id <run-id>
 ```
 
-Each run keeps its record, checkpoints and metrics in `.training_runs/<run-id>/`
+With `--background`, `train start` and `train resume` return once the run has taken its
+first step. If it fails before that, for example because the server is unreachable, they
+print the end of its log and exit non-zero.
+
+Each run keeps its record, log, checkpoints and metrics in `.training_runs/<run-id>/`
 (under the directory `train` is run from), so several runs can go side by side:
 
 ```
 .training_runs/<run-id>/
 ├── run.json                      # The run's record, which `train status` reads
+├── train.log                     # Progress, evaluations and errors, in the foreground too
+├── trainer.lock                  # Locked while a process trains the run
+├── stop.request                  # Written by `train stop`
 └── checkpoints/
     ├── checkpoint_<steps>.zip
     └── metrics/                  # TensorBoard and JSON metrics
@@ -195,10 +218,12 @@ task bot2:typecheck   # Type checking with ty
 ```bash
 uv run python -m bot.cli train start --config config/training.yaml  # Start training
 uv run python -m bot.cli train resume --run-id <id>                 # Resume from its last checkpoint
+uv run python -m bot.cli train resume --run-id <id> --background    # The same, in background
 uv run python -m bot.cli train resume --checkpoint <file>.zip       # Resume from an SB3 checkpoint
 uv run python -m bot.cli train start --config config/training.yaml --opponent rule_based  # Train against the rule-based stage (or rule_based_varied)
 uv run python -m bot.cli train status                               # Check status
-uv run python -m bot.cli train stop --run-id <id>                   # Stop gracefully
+uv run python -m bot.cli train stop --run-id <id>                   # Stop gracefully, leaving a checkpoint
+uv run python -m bot.cli train stop --run-id <id> --force           # Kill the run
 uv run python -m bot.cli train list                                 # List all runs
 ```
 
