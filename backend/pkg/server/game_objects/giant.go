@@ -21,12 +21,12 @@ const (
 // Every landing is found before anybody is thrown, so that two giants that land together throw
 // each other.
 func ResolveShakes(roomObjects []GameObject) []*PlayerGameObject {
-	type landing struct {
+	type giantLanding struct {
 		giant *PlayerGameObject
 		at    *geo.Point
 	}
 	var players []*PlayerGameObject
-	var landings []landing
+	var landings []giantLanding
 	for _, obj := range roomObjects {
 		player, ok := obj.(*PlayerGameObject)
 		if !ok {
@@ -34,7 +34,7 @@ func ResolveShakes(roomObjects []GameObject) []*PlayerGameObject {
 		}
 		players = append(players, player)
 		if at := player.takeShake(); at != nil {
-			landings = append(landings, landing{giant: player, at: at})
+			landings = append(landings, giantLanding{giant: player, at: at})
 		}
 	}
 	if len(landings) == 0 {
