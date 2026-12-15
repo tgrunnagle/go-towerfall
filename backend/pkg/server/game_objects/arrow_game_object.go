@@ -32,6 +32,9 @@ type ArrowGameObject struct {
 	// way is the way a blink arrow has flown, one straight line for each tick. The arrow's
 	// ticks write it, and ResolveBlinks reads it after them
 	way []*geo.Line
+	// shooterDeaths is how often the player that shot the arrow had died by then, and 0 for
+	// another source. ResolveBlinks reads it
+	shooterDeaths int64
 }
 
 // flightLeg is a straight part of the way an arrow flew in one tick.
@@ -93,13 +96,17 @@ func NewArrowGameObject(
 	base.SetState(constants.StateArrowGrounded, false)
 	base.SetState(constants.StateKind, "")
 
-	return &ArrowGameObject{
+	arrow := &ArrowGameObject{
 		BaseGameObject: base,
 		SourcePlayer:   source,
 		CreatedAt:      now,
 		wrapPosition:   wrapPosition,
 		clock:          clock,
 	}
+	if shooter, ok := source.(*PlayerGameObject); ok {
+		arrow.shooterDeaths = shooter.deaths.Load()
+	}
+	return arrow
 }
 
 // newDroppedArrowGameObject creates an arrow lying at rest at source's position,

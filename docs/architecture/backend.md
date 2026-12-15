@@ -373,7 +373,7 @@ All game entities implement this interface.
 - **Fits**: a player fits at a place if pushing it out of the blocks there by at most 20 px (`BlinkArrowMaxPushPx`, a player's radius) leaves it clear, and it goes to the pushed place. An arrow lies closer to a floor, wall or ceiling than that, so the shooter appears beside it, also after a level shot from a floor. Where no push fits, as in a gap lower than a player, it goes further back.
 - **Hit**: the player that it hit dies as from any arrow, and the shooter goes to where that player was. A [shield](#item) that saves the player does not stop the teleport.
 - **The shooter** stops there: its velocity is zero, and its dash and wall jump lock end. It keeps its air moves, the keys it holds, its shot and its catch window. A held A or D does not walk it on until pressed again. The next stomp check skips it, as after a room wrap. Other players can overlap it.
-- **No teleport**: if the shooter is dead at the end of the tick or has left the room, nobody moves.
+- **No teleport**: if the shooter has died since it shot the arrow, also if it has respawned, or has left the room, nobody moves. A swap arrow, unlike this, asks only whether its shooter is alive.
 - **Arrow**: a landed one lies there as an ordinary arrow (`kind` empty). Nobody can pick it up before it has moved its shooter. After a late tick it waits like a bomb (see Explosion above). One that hit a player is used up as by any hit, and one that leaves the room without landing moves nobody.
 - **Caught**: the catcher gets the blink arrow item if its slot is empty (see Catching above), and nobody moves.
 

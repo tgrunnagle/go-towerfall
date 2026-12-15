@@ -13,7 +13,8 @@ import (
 const maxWayLines = 500
 
 // ResolveBlinks moves the shooter of each blink arrow that hit a player or landed on a block
-// since the last call to where that happened, unless the shooter is dead or has left the room.
+// since the last call to where that happened, unless the shooter has died since it shot, also if
+// it has respawned, or has left the room.
 // The arrow is an ordinary one afterwards. It returns the objects it changed and the events
 // that raises. The room calls it after all its objects have handled a tick and everyone who
 // dies in it is dead, so the result does not depend on which of them moved first. roomObjects
@@ -42,7 +43,7 @@ func ResolveBlinks(roomID string, roomObjects []GameObject) ([]GameObject, []*Ga
 			continue
 		}
 		fromX, fromY, alive := shooter.Location()
-		if !alive {
+		if !alive || shooter.deaths.Load() != arrow.shooterDeaths {
 			continue
 		}
 		if solids == nil {

@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go-ws-server/pkg/server/constants"
@@ -29,6 +30,9 @@ type PlayerGameObject struct {
 	// on the first game tick that sees it. respawnPending says whether it is set.
 	respawnDeadline time.Time
 	respawnPending  bool
+	// deaths counts the player's deaths, so that an arrow can tell whether its shooter has
+	// died since it was shot. It is atomic, and eventMutex does not guard it
+	deaths atomic.Int64
 	// respawns says whether a death now leads to a respawn. With nil it always does
 	respawns func() bool
 	// held is the movement keys the player holds down
@@ -657,6 +661,7 @@ func (p *PlayerGameObject) diedEvent(roomID, killerID string, x, y float64) *Gam
 }
 
 func (p *PlayerGameObject) handleDeath() {
+	p.deaths.Add(1)
 	p.SetState(constants.StateDead, true)
 	p.held = heldKeys{}
 	p.dashing = false

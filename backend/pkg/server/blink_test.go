@@ -316,6 +316,43 @@ func TestBlinkArrow_DeadShooter_Stays(t *testing.T) {
 	}
 }
 
+// A shooter that died while its arrow flew, and has respawned since, is not moved either.
+func TestBlinkArrow_RespawnedShooter_Stays(t *testing.T) {
+	t.Parallel()
+	room, clock := newManualClockRoom(t, nil)
+	shooter := roomPlayer(t, room, "killer")
+	placePlayer(room, shooter, blinkShooterX, blinkShooterY)
+	placePlayer(room, roomPlayer(t, room, "victim"), 700, 540)
+	arrow := placeBlinkArrow(t, room, "blink", "killer", openX, 100, 0, 0)
+	placeArrow(room, "kill", roomPlayer(t, room, "victim"), blinkShooterX-35, blinkShooterY, false)
+	if deathsInUpdate(tickUpdate(t, room, clock))["killer"] != 1 {
+		t.Fatal("the shooter did not die")
+	}
+	// The blink arrow comes down in the tick that respawns the shooter
+	clock.Advance(time.Duration(constants.PlayerRespawnTimeSec * float64(time.Second)))
+	for key, value := range map[string]interface{}{
+		constants.StateX: openX, constants.StateY: 530.0, constants.StateDx: 0.0, constants.StateDy: 500.0,
+		constants.StateLastLocUpdateTime: room.Clock().Now(),
+	} {
+		arrow.SetState(key, value)
+	}
+
+	update := tickUpdate(t, room, clock)
+
+	if playerDead(t, shooter) {
+		t.Fatal("the shooter did not respawn")
+	}
+	if len(blinksIn(update)) != 0 {
+		t.Error("the arrow blinked")
+	}
+	if x, y := playerXY(t, shooter); !isRespawnLocation(room, x, y) {
+		t.Errorf("the shooter is at (%v, %v), want the spawn location it came back at", x, y)
+	}
+	if arrow.GetState()[constants.StateArrowGrounded] != true || arrowKind(arrow) != "" {
+		t.Errorf("arrow state %v, want an ordinary landed one", arrow.GetState())
+	}
+}
+
 // A death in the tick of the landing counts, though the arrow moved before it.
 func TestBlinkArrow_DiesInSameTick_Stays(t *testing.T) {
 	t.Parallel()
