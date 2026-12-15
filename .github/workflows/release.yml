@@ -11,7 +11,8 @@ name: Release
 #   images   once all of them pass, build and push :sha-<sha>, cosign-sign the
 #            digest, attest provenance and the SBOM; nothing carries a version yet
 #   publish  tag vX.Y.Z and create the GitHub Release with the SBOMs and
-#            digests.json, then tag :X.Y.Z on each digest built by `images`
+#            digests.json, then tag :X.Y.Z (and :latest, unless a pre-release) on each
+#            digest built by `images`
 #
 # Releasing never deploys. `task release:verify VERSION=X.Y.Z` checks a release.
 #
@@ -298,10 +299,15 @@ jobs:
       # version through the registry API, so it resolves to the same digest.
       # (`docker buildx imagetools create` wraps a single-platform manifest in a
       # new index with a different digest, which carries no signature.)
-      - name: Tag the images :${{ needs.plan.outputs.version }}
+      - name: Tag the images :${{ needs.plan.outputs.version }} (and :latest)
         run: |
           set -euo pipefail
           accept="application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.v2+json,application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.list.v2+json"
+          # A pre-release does not move :latest.
+          tags=("$VERSION")
+          if [ "$PRERELEASE" != "true" ]; then
+            tags+=(latest)
+          fi
           for component in backend frontend; do
             name="${GITHUB_REPOSITORY,,}/$component"
             digest=$(jq -r --arg c "$component" '.[$c]' dist/digests.json)
@@ -315,14 +321,16 @@ jobs:
               exit 1
             fi
             media=$(tr -d '\r' < manifest.headers | awk 'tolower($1) == "content-type:" {print $2}' | tail -n 1)
-            curl -fsS -X PUT -H "Authorization: Bearer $token" -H "Content-Type: $media" \
-              --data-binary @manifest.json "https://ghcr.io/v2/$name/manifests/$VERSION"
-            tagged=$(curl -fsS -I -H "Authorization: Bearer $token" -H "Accept: $accept" \
-              "https://ghcr.io/v2/$name/manifests/$VERSION" \
-              | tr -d '\r' | awk 'tolower($1) == "docker-content-digest:" {print $2}')
-            if [ "$tagged" != "$digest" ]; then
-              echo "::error::ghcr.io/$name:$VERSION points at $tagged, expected $digest"
-              exit 1
-            fi
-            echo "ghcr.io/$name:$VERSION -> $digest" | tee -a "$GITHUB_STEP_SUMMARY"
+            for tag in "${tags[@]}"; do
+              curl -fsS -X PUT -H "Authorization: Bearer $token" -H "Content-Type: $media" \
+                --data-binary @manifest.json "https://ghcr.io/v2/$name/manifests/$tag"
+              tagged=$(curl -fsS -I -H "Authorization: Bearer $token" -H "Accept: $accept" \
+                "https://ghcr.io/v2/$name/manifests/$tag" \
+                | tr -d '\r' | awk 'tolower($1) == "docker-content-digest:" {print $2}')
+              if [ "$tagged" != "$digest" ]; then
+                echo "::error::ghcr.io/$name:$tag points at $tagged, expected $digest"
+                exit 1
+              fi
+              echo "ghcr.io/$name:$tag -> $digest" | tee -a "$GITHUB_STEP_SUMMARY"
+            done
           done
