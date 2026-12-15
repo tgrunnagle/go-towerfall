@@ -162,6 +162,7 @@ task release:verify VERSION=X.Y.Z
 - Take a recall arrow when one drops: half a second after your next arrow lands it flies back to you, through blocks, and kills on both trips. Nobody can pick it up until then
 - Take feather boots when they drop: for 8 s you have three jumps or dashes in the air instead of two, and fall slowly. The bar under you shows the time left. If they end in the air after you used two, you cannot steer until you land
 - Take a magnet when one drops: for 5 s every arrow on the ground flies to you, through blocks, while you have fewer than four. These arrows hurt nobody, and another player they touch can take them. When the time is up, those still on their way fall to the ground
+- Take the giant item, a mushroom, when one drops: for 8 s you are twice as big, and as easy to hit. You grow once there is room for it, and fit into no narrow gap. When you land from a hard fall, players on the ground near you are thrown up, which kills nobody
 - Take the low gravity item, a moon, when one drops: for 8 s every player and arrow in the room falls at 40% of the normal gravity. A banner shows the time left. Taking another one starts the 8 s again
 - Press M, or use the button below the game, to mute or unmute the sound
 - With an Xbox controller (press any button on it to connect it, on HTTPS or `localhost`):

@@ -40,6 +40,10 @@ export class Constants {
     static PLAYER_SIDE_MIN_COS = 0.1; // an aim closer to vertical keeps the last side
     static PLAYER_BOW_ANGLES = 32; // directions the bow is drawn at
 
+    // Radius of a player of the normal size, the server's PlayerRadius, which its sprites are drawn
+    // for. A giant's are bigger, as its rad is.
+    static PLAYER_RADIUS_PX = 20;
+
     // Air moves (jumps and dashes) a player can make before it lands or kicks off a wall.
     // Mirrors the server's PlayerMaxJumps. One that used them all is committed: it cannot steer.
     static PLAYER_MAX_AIR_MOVES = 2;
@@ -100,7 +104,7 @@ export class Constants {
     static CATCH_FLASH_COLOR = '#f1c40f';
 
     // Items, and what a bomb, a shield, a swap arrow, a mine, a blink arrow, a black hole, a recall
-    // arrow, feather boots, a magnet and the low gravity do
+    // arrow, feather boots, a magnet, a giant and the low gravity do
     static ITEM_BOB_PX = 3; // up and down from its place
     static ITEM_BOB_HZ = 0.8;
     static BOMB_PLAIN_COLOR = '#2b2233';
@@ -168,6 +172,10 @@ export class Constants {
     static MAGNET_ARC_OFFSETS_PX = [18, 24]; // outside the player radius, and a shield's bubble
     static MAGNET_ARC_HALF_RAD = 0.45; // how far each arc reaches to both sides of its middle
     static MAGNET_ARC_LINE_WIDTH = 3;
+    static GIANT_TIME_SEC = 8; // the server's GiantDurationSec
+    static GIANT_COLOR = '#f2b632'; // of the cap of the mushroom that is the item, and of the bar with the time left
+    static GIANT_PLAIN_STEM_COLOR = '#f4e3c1';
+    static GIANT_PLAIN_RIM_COLOR = '#2b2233';
 
     // Bars under the current player, one for each item with a time limit that acts on it,
     // which shrink with the time left

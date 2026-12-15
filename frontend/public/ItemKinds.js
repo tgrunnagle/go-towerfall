@@ -121,6 +121,14 @@ const ITEM_KINDS = {
         effectSec: Constants.MAGNET_TIME_SEC,
         effectColor: Constants.MAGNET_COLOR,
     },
+    giant: {
+        itemFrame: 'giant',
+        itemCentreY: 6, // the middle of the frame
+        drawPlain: drawPlainMushroom,
+        // No drawEffect: a giant is drawn as big as its rad says
+        effectSec: Constants.GIANT_TIME_SEC,
+        effectColor: Constants.GIANT_COLOR,
+    },
     lowgravity: {
         itemFrame: 'lowGravity',
         itemCentreY: 5, // the middle of the moon
@@ -418,6 +426,26 @@ function drawMagnetArcs(canvasCtx, x, y, playerRadius) {
             canvasCtx.stroke();
         });
     });
+}
+
+// A mushroom: half a disc on a stem
+function drawPlainMushroom(canvasCtx, x, y, radius) {
+    canvasCtx.strokeStyle = Constants.GIANT_PLAIN_RIM_COLOR;
+    canvasCtx.lineWidth = 2;
+    canvasCtx.beginPath();
+    canvasCtx.moveTo(x - radius / 3, y);
+    [[radius / 3, 0], [radius / 3, radius], [-radius / 3, radius]]
+        .forEach(([dx, dy]) => canvasCtx.lineTo(x + dx, y + dy));
+    canvasCtx.closePath();
+    canvasCtx.fillStyle = Constants.GIANT_PLAIN_STEM_COLOR;
+    canvasCtx.fill();
+    canvasCtx.stroke();
+    canvasCtx.beginPath();
+    canvasCtx.arc(x, y, radius, Math.PI, Math.PI * 2);
+    canvasCtx.closePath();
+    canvasCtx.fillStyle = Constants.GIANT_COLOR;
+    canvasCtx.fill();
+    canvasCtx.stroke();
 }
 
 // A disc with a rim
