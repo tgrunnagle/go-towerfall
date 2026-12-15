@@ -321,6 +321,10 @@ func TestSIEMExport_EndpointDown_GameGoesOn(t *testing.T) {
 		fail http.HandlerFunc
 		// wait waits until the outage has had its effect
 		wait func(r *receiver, capture *logCapture) bool
+		// minRequests is how many requests must have failed before the outage ends
+		minRequests int
+		// release lets the requests that hang go on, if any do
+		release func()
 		// maxReceived is how many events of the outage may arrive after it
 		maxReceived int
 	}{
@@ -337,6 +341,7 @@ func TestSIEMExport_EndpointDown_GameGoesOn(t *testing.T) {
 				w.WriteHeader(http.StatusInternalServerError)
 			},
 			wait:        func(r *receiver, _ *logCapture) bool { return r.requestCount() > 0 },
+			release:     func() { close(release) },
 			maxReceived: maxQueuedEvents,
 		},
 		{
@@ -346,6 +351,7 @@ func TestSIEMExport_EndpointDown_GameGoesOn(t *testing.T) {
 				_, _ = io.WriteString(w, body)
 			},
 			wait:        func(_ *receiver, capture *logCapture) bool { return len(capture.lines("Failed to export")) > 0 },
+			minRequests: 3, // So that there are failures to leave out of the log
 			maxReceived: maxQueuedEvents,
 		},
 	}
@@ -369,17 +375,16 @@ func TestSIEMExport_EndpointDown_GameGoesOn(t *testing.T) {
 				t.Errorf("%d requests took %v", 2*maxQueuedEvents, elapsed)
 			}
 			b.assertPlays()
-			if tt.name == "answers 500" {
-				waitFor(t, "second failed export", 5*time.Second, func() bool { return r.requestCount() > 2 })
-			}
+			waitFor(t, "further failed exports", 5*time.Second, func() bool { return r.requestCount() >= tt.minRequests })
 
 			r.mu.Lock()
 			r.fail = nil
 			r.mu.Unlock()
 			if tt.fail == nil {
 				r.listen()
-			} else if tt.name == "hangs" {
-				close(release)
+			}
+			if tt.release != nil {
+				tt.release()
 			}
 
 			game := b.createGame()

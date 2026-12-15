@@ -21,6 +21,9 @@ import (
 
 // siemRecorder is an exporter that keeps the records in memory.
 type siemRecorder struct {
+	// onExport is called for each record, on the goroutine that emits it, unless it is nil
+	onExport func(record sdklog.Record)
+
 	mu      sync.Mutex
 	records []sdklog.Record
 }
@@ -29,6 +32,9 @@ func (r *siemRecorder) Export(_ context.Context, records []sdklog.Record) error 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, record := range records {
+		if r.onExport != nil {
+			r.onExport(record)
+		}
 		r.records = append(r.records, record.Clone())
 	}
 	return nil
@@ -119,17 +125,24 @@ func newSIEMTest(t *testing.T) *siemTest {
 	return &siemTest{siemRecorder: recorder, t: t, server: s, http: httpServer}
 }
 
-// create creates a room through the API, and drops the events of it.
-func (st *siemTest) create(req CreateGameHTTPRequest) (CreateGameHTTPResponse, *GameRoom) {
+// createKeepingEvents creates a room through the API.
+func (st *siemTest) createKeepingEvents(req CreateGameHTTPRequest) (CreateGameHTTPResponse, *GameRoom) {
 	st.t.Helper()
 	rr := doJSON(st.t, st.server.HandleCreateGame, http.MethodPost, "/api/createGame", req, nil)
 	var created CreateGameHTTPResponse
 	if err := json.Unmarshal(rr.Body.Bytes(), &created); err != nil || !created.Success {
 		st.t.Fatalf("create: status %d, body %s", rr.Code, rr.Body.String())
 	}
-	st.take()
 	room := mustRoom(st.t, st.server, created.RoomID)
 	st.t.Cleanup(func() { st.server.roomManager.RemoveGameRoom(room.ID) })
+	return created, room
+}
+
+// create is createKeepingEvents, but drops the events.
+func (st *siemTest) create(req CreateGameHTTPRequest) (CreateGameHTTPResponse, *GameRoom) {
+	st.t.Helper()
+	created, room := st.createKeepingEvents(req)
+	st.take()
 	return created, room
 }
 
@@ -172,12 +185,15 @@ func TestSIEMEvents_RoomAndPlayers(t *testing.T) {
 			t.Parallel()
 			st := newSIEMTest(t)
 			tt.req.PlayerName, tt.req.RoomName = "first", "room"
-			rr := doJSON(t, st.server.HandleCreateGame, http.MethodPost, "/api/createGame", tt.req, nil)
-			var created CreateGameHTTPResponse
-			if err := json.Unmarshal(rr.Body.Bytes(), &created); err != nil || !created.Success {
-				t.Fatalf("create: status %d, body %s", rr.Code, rr.Body.String())
+			// Nobody can act on a room that cannot be found, so no other event of it comes first
+			st.onExport = func(record sdklog.Record) {
+				roomID, _ := recordAttributes(&record)["room.id"].(string)
+				// Without roomLock, which the create of a stepped room holds here
+				if _, exists := st.server.roomManager.gameRooms[roomID]; exists {
+					t.Errorf("%s came after the room could be found", record.EventName())
+				}
 			}
-			t.Cleanup(func() { st.server.roomManager.RemoveGameRoom(created.RoomID) })
+			created, _ := st.createKeepingEvents(tt.req)
 			st.assertEvents(t,
 				siemEvent{"towerfall.room.created", map[string]any{"room.id": created.RoomID, "room.mode": tt.mode, "room.map": tt.req.MapType}},
 				siemEvent{"towerfall.player.joined", map[string]any{"room.id": created.RoomID, "room.mode": tt.mode, "player.id": created.PlayerID, "role": "player"}},
@@ -224,6 +240,10 @@ func TestSIEMEvents_RoomAndPlayers(t *testing.T) {
 			st.assertEvents(t, siemEvent{"towerfall.player.left", map[string]any{
 				"room.id": room.ID, "room.mode": "free_play", "player.id": joined.PlayerID,
 			}})
+
+			// Another connection of the player can remove it again
+			room.RemovePlayer(joined.PlayerID)
+			st.assertEvents(t)
 		})
 	}
 
@@ -500,13 +520,7 @@ func TestSIEMEvents_NoSecretsOrNames(t *testing.T) {
 	st := newSIEMTest(t)
 
 	req := CreateGameHTTPRequest{PlayerName: "SECRET-creator", RoomName: "SECRET-room", MapType: "default"}
-	rr := doJSON(t, st.server.HandleCreateGame, http.MethodPost, "/api/createGame", req, nil)
-	var created CreateGameHTTPResponse
-	if err := json.Unmarshal(rr.Body.Bytes(), &created); err != nil || !created.Success {
-		t.Fatalf("create: status %d, body %s", rr.Code, rr.Body.String())
-	}
-	room := mustRoom(t, st.server, created.RoomID)
-	t.Cleanup(func() { st.server.roomManager.RemoveGameRoom(room.ID) })
+	created, room := st.createKeepingEvents(req)
 	joined := joinRoom(t, st.server, created, "SECRET-joiner", false)
 	client := st.connect(room, joined.PlayerID, joined.PlayerToken)
 

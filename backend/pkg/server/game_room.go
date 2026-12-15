@@ -424,9 +424,9 @@ func (r *GameRoom) RemovePlayer(playerID string) {
 	r.simLock.Lock()
 	defer r.simLock.Unlock()
 
-	// Remove player's GameObject from the object manager if it exists
-	playerObject, exists := r.ObjectManager.GetObject(playerID)
-	if exists {
+	// Remove player's GameObject from the object manager, unless that happened before: it keeps nil
+	playerObject, _ := r.ObjectManager.GetObject(playerID)
+	if playerObject != nil {
 		r.removeObject(playerObject)
 		r.playerLeftMatch(playerID)
 	}
