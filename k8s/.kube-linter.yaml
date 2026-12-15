@@ -18,8 +18,8 @@ checks:
 
 # These checks require settings that kube-linter's own checks do not:
 #   - runAsUser: the built-in check accepts runAsNonRoot alone, but Kubernetes then
-#     refuses an image that names no user (releases before the images set one, so a
-#     rollback) or names it by name (cloudflared).
+#     refuses an image that names no user (releases before the images set one) or
+#     names it by name (cloudflared).
 #   - allowPrivilegeEscalation and capabilities: the built-in checks pass a
 #     container that leaves the setting out, and Kubernetes' default is the unsafe one.
 #   - the service account token: the built-in check is off by default and passes a pod

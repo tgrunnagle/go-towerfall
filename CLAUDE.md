@@ -112,9 +112,11 @@ The `k8s:*` tasks follow the same rule. By default they use a kind cluster named
 - Don't use `FIXED=true` (the shared `towerfall` cluster, `:latest` images, and a context switch) or `TUNNEL=true` unless the user asks. Two clusters on the same tunnel would split its public traffic.
 - Pass `--context kind-<cluster>` to any `kubectl` command you run by hand. Don't run `kubectl config use-context`.
 
-### Public repository
+---
 
-This repository is public. Never commit account IDs, ARNs, profile names, hostnames, IPs, instance IDs, or emails, and redact them in PR text.
+## Public repository
+
+This repository is public. Never commit account IDs, ARNs, AWS profile names, hostnames, IPs, instance IDs, or emails, and redact them in PR text.
 
 ---
 
