@@ -37,6 +37,8 @@ const (
 	ItemKindBouncy = "bouncy" // turns the next arrow its holder fires into a bouncy arrow
 	ItemKindMine   = "mine"   // turns the next arrow its holder fires into a mine where it lands
 	ItemKindSplit  = "split"  // makes the next shot of its holder fire three arrows
+
+	ItemKindLowGravity = "lowgravity" // lowers the gravity of every player and arrow in the room for a while
 )
 
 // Object state keys
@@ -139,6 +141,9 @@ const (
 
 	SplitArrowAngleDeg         = 12.0 // from the middle arrow of a split shot to each of the other two
 	SplitArrowExtraLifetimeSec = 10.0 // how long those two lie before they vanish
+
+	LowGravityDurationSec = 8.0 // from when it is taken; taking another starts it again
+	LowGravityRatio       = 0.4 // the part of their normal gravity that acts on players and arrows meanwhile
 )
 
 // Block constants

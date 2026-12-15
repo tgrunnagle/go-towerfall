@@ -154,6 +154,7 @@ task release:verify VERSION=X.Y.Z
 - Take a bouncy arrow when one drops: your next arrow bounces off blocks three times before it lands, and from its first bounce on it can hit you too
 - Take a sticky mine when one drops into the arena: your next arrow becomes a mine where it lands. Its light blinks once it is armed, and then it explodes as soon as anyone comes near, you too
 - Take a split arrow when one drops: your next shot fires three arrows in a fan and costs one. The two outer ones vanish if nobody picks them up within 10 s of landing
+- Take the low gravity item, a moon, when one drops: for 8 s every player and arrow in the room falls at 40% of the normal gravity. A banner shows the time left. Taking another one starts the 8 s again
 - Press M, or use the button below the game, to mute or unmute the sound
 - With an Xbox controller (press any button on it to connect it, on HTTPS or `localhost`):
   - Left stick or D-pad left and right to move, down to fall fast

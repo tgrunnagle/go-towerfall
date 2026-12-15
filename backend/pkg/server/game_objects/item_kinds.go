@@ -65,6 +65,12 @@ var itemKinds = []ItemKind{
 		Name:        "Split arrow",
 		Description: "Three arrows for the price of one. Spread the love.",
 	},
+	{
+		Kind:        constants.ItemKindLowGravity,
+		Type:        ItemTypeRoom,
+		Name:        "Low gravity",
+		Description: "Eight seconds of moon physics for everyone. Floaty arrows too.",
+	},
 }
 
 // ItemKinds returns every kind of item that can drop.

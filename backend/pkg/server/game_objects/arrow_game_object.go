@@ -17,6 +17,8 @@ type ArrowGameObject struct {
 	CreatedAt    time.Time
 	wrapPosition func(float64, float64) (float64, float64)
 	clock        Clock
+	// roomEffects are those of the room of the player that shot the arrow, and may be nil
+	roomEffects *RoomEffects
 	// longMove is the way the arrow flew in its last tick if that was longer than
 	// the arrow or had a bounce in it, and nil otherwise. Players on it may touch neither
 	// the arrow's old shape nor its new one. Player ticks read it, and in a wall-clock
@@ -98,12 +100,18 @@ func NewArrowGameObject(
 	base.SetState(constants.StateKind, "")
 	base.SetState(constants.StateArmed, false)
 
+	var roomEffects *RoomEffects
+	if player, ok := source.(*PlayerGameObject); ok {
+		roomEffects = player.roomEffects
+	}
+
 	return &ArrowGameObject{
 		BaseGameObject: base,
 		SourcePlayer:   source,
 		CreatedAt:      now,
 		wrapPosition:   wrapPosition,
 		clock:          clock,
+		roomEffects:    roomEffects,
 	}
 }
 
@@ -198,7 +206,7 @@ func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects []GameObj
 
 	// Calculate the next location
 	now := a.clock.Now()
-	nextX, nextY, nextDx, nextDy, err := GetExtrapolatedPosition(a, now)
+	nextX, nextY, nextDx, nextDy, err := GetExtrapolatedPosition(a, now, a.roomEffects)
 	if err != nil {
 		log.Printf("Failed to extrapolate arrow position: %v", err)
 		return NewGameObjectHandleEventResult(false, nil)

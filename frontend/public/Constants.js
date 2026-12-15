@@ -98,7 +98,7 @@ export class Constants {
     static CATCH_FLASH_MAX_RADIUS_PX = 32;
     static CATCH_FLASH_COLOR = '#f1c40f';
 
-    // Items, and what a bomb, a shield, a swap arrow and a mine do
+    // Items, and what a bomb, a shield, a swap arrow, a mine and the low gravity do
     static ITEM_BOB_PX = 3; // up and down from its place
     static ITEM_BOB_HZ = 0.8;
     static BOMB_PLAIN_COLOR = '#2b2233';
@@ -135,6 +135,9 @@ export class Constants {
     static SWAP_RING_TIME_SEC = 0.4;
     static SWAP_RING_MIN_RADIUS_PX = 20;
     static SWAP_RING_MAX_RADIUS_PX = 56;
+    static LOW_GRAVITY_PLAIN_COLOR = '#fff3c4'; // of the moon that is the item
+    static LOW_GRAVITY_PLAIN_CRATER_COLOR = '#cdb06e';
+    static LOW_GRAVITY_TINT_COLOR = 'rgba(70, 50, 140, 0.25)'; // over the backdrop and the blocks while it lasts
 
     // Sending the current player's aim to the server
     static AIM_SEND_INTERVAL_MS = 50; // minimum time between sends
@@ -177,6 +180,15 @@ export class Constants {
     static MATCH_STATUS_COLOR = '#FFFFFF';
     static MATCH_SCORE_PADDING_PX = 6;
     static MATCH_SCORE_LINE_HEIGHT_PX = 22;
+
+    // Banners of the room effects, such as the low gravity, in a row at the top centre, below
+    // the score of a match (see RoomEffects.js)
+    static ROOM_EFFECT_FONT = '20px VT323, Arial';
+    static ROOM_EFFECT_TEXT_COLOR = '#FFFFFF';
+    static ROOM_EFFECT_BG_COLOR = 'rgba(0, 0, 0, 0.7)';
+    static ROOM_EFFECT_PADDING_PX = 6;
+    static ROOM_EFFECT_HEIGHT_PX = 32; // the item's icon, at the art scale, fits in it
+    static ROOM_EFFECT_GAP_PX = 6; // between the icon and the text, and between banners
 
     // Kill feed (see KillFeed.js)
     static KILL_FEED_MAX_LINES = 4;

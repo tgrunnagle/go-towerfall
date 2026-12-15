@@ -26,12 +26,13 @@ func TestTakeItem_OnlyArrowItemsUseTheSlot(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			player := newTestPlayer(t, simclock.NewManualClock(), 5, 100, 100)
+			clock := simclock.NewManualClock()
+			player := newTestPlayer(t, clock, 5, 100, 100)
 			player.SetState(constants.StateItem, tt.holds)
 			item := NewItemGameObject("item", "new", 100, 100)
 			item.itemType = tt.itemType
 
-			event := player.takeItem("room", item)
+			event := player.takeItem("room", item, clock.Now())
 			if taken := event != nil; taken != tt.wantTaken || item.Taken() != tt.wantTaken {
 				t.Errorf("taken = %v, marked as taken = %v, want %v", taken, item.Taken(), tt.wantTaken)
 			}

@@ -66,6 +66,7 @@ export const FRAMES = {
     split: { sheet: 'items', x: 22, y: 48, w: 12, h: 11 },
     splitArrow: { sheet: 'items', x: 36, y: 48, w: 10, h: 7 },
     splitIcon: { sheet: 'items', x: 48, y: 48, w: 5, h: 7 },
+    lowGravity: { sheet: 'items', x: 54, y: 48, w: 10, h: 10 },
 
     ...Object.fromEntries(tileFrames),
 };

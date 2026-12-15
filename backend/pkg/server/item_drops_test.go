@@ -343,6 +343,7 @@ func TestItemDrops_OnlyChosenKinds(t *testing.T) {
 		"one":            {chosen: []string{"a"}, want: []string{"a"}},
 		"three":          {chosen: []string{"a", "b", "c"}, want: []string{"a", "b", "c"}},
 		"swap":           {chosen: []string{constants.ItemKindSwap}, want: []string{"swap"}},
+		"low gravity":    {chosen: []string{constants.ItemKindLowGravity}, want: []string{"lowgravity"}},
 		"without a list": {want: all},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -504,7 +505,7 @@ func TestHandleGetItems(t *testing.T) {
 		}
 	}
 	// Each kind with its type, as clients know them
-	for kind, wantType := range map[string]string{"bomb": "arrow", "shield": "player", "swap": "arrow", "bouncy": "arrow", "mine": "arrow", "split": "arrow"} {
+	for kind, wantType := range map[string]string{"bomb": "arrow", "shield": "player", "swap": "arrow", "bouncy": "arrow", "mine": "arrow", "split": "arrow", "lowgravity": "room"} {
 		at := slices.Index(listed, kind)
 		if at < 0 {
 			t.Errorf("the list has no %s", kind)

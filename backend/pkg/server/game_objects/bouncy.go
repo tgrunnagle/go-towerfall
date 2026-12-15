@@ -63,7 +63,8 @@ func (a *ArrowGameObject) canHit(player *PlayerGameObject) bool {
 // point, so that the arrow points away from the surface, its velocity is mirrored there, and
 // it flies on for the rest of the time. So at the end neither its tail nor its tip is in a
 // block. When it has no bounce left it lands instead, as an ordinary arrow does, with its
-// tail before the block. The velocity of a landed one is the one it landed with.
+// tail before the block. The velocity of a landed one is the one it landed with. Where the
+// room's gravity changes on the way, the flight is split there as at a bounce.
 func (a *ArrowGameObject) flyBouncy(now time.Time, roomObjects []GameObject) *bouncyFlight {
 	const gravity = constants.AccelerationDueToGravityMetersPerSec2 * constants.PxPerMeter
 	const maxSpeed = constants.ArrowMaxVelocityMetersPerSec * constants.PxPerMeter
@@ -75,7 +76,10 @@ func (a *ArrowGameObject) flyBouncy(now time.Time, roomObjects []GameObject) *bo
 	f := &bouncyFlight{x: start.X, y: start.Y, dx: dx.(float64), dy: dy.(float64), bounces: a.bounces()}
 	solids := solidPolygons(roomObjects)
 
-	for left := now.Sub(lastUpdate.(time.Time)).Seconds(); ; {
+	phases := a.roomEffects.gravityPhases(lastUpdate.(time.Time), now)
+	for {
+		phase := &phases[0]
+		left := phase.seconds
 		fromX, fromY := f.x, f.y
 		move := math.Hypot(f.dx, f.dy) * left
 		contact := meetSurface(f.x, f.y, f.dx, f.dy, move+constants.ArrowLengthPx, solids)
@@ -88,11 +92,17 @@ func (a *ArrowGameObject) flyBouncy(now time.Time, roomObjects []GameObject) *bo
 		}
 		f.x += f.dx * used
 		f.y += f.dy * used
-		f.dy = capVelocity(f.dy+gravity*used, maxSpeed)
-		left -= used
+		f.dy = capVelocity(f.dy+gravity*phase.ratio*used, maxSpeed)
+		phase.seconds -= used
 		if contact == nil {
 			// Gravity has turned the arrow, which can bring its tip into a block
 			contact = meetSurface(f.x, f.y, f.dx, f.dy, constants.ArrowLengthPx, solids)
+		}
+		if contact == nil && len(phases) > 1 {
+			// The gravity changes here
+			f.addLeg(fromX, fromY)
+			phases = phases[1:]
+			continue
 		}
 
 		if contact == nil || f.bounces >= constants.BouncyArrowBounces {
