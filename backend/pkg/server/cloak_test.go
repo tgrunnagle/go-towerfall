@@ -313,7 +313,7 @@ func TestCloak_TwoPlayers_EachSeesOnlyItself(t *testing.T) {
 	runTicks(room, clock, 200*time.Millisecond)
 	update := fullUpdate(room)
 	for viewer, other := range map[string]string{"killer": "victim", "victim": "killer"} {
-		view := update.For(viewer)
+		view := viewOf(update, update.For(""), viewer, false)
 		assertTrue(t, view.ObjectStates[viewer], storedXY(t, room, viewer))
 		assertHidden(t, view.ObjectStates[other], stateXY(update.Cloaked[other]))
 		if at := storedXY(t, room, other); stateXY(view.ObjectStates[other]) == at {
