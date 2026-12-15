@@ -1,5 +1,6 @@
 import {
-  createGame, expect, expectInGame, expectPlayers, fillJoinForm, heldPlayers, startTwoPlayerGame, submitJoinForm, test,
+  createGame, expect, expectInGame, expectPlayers, fillCreateForm, fillJoinForm, heldPlayers, openCreateForm,
+  startTwoPlayerGame, submitJoinForm, test,
 } from './game.js';
 
 const playerX = async (page, name) => (await heldPlayers(page)).find(player => player.name === name)?.x;
@@ -69,7 +70,7 @@ test('a wrong password shows an error in the lobby, and the right one then joins
 
   await fillJoinForm(bob, 'Bob', { code, password: `${password}-wrong` });
   await submitJoinForm(bob);
-  await expect(bob.getByText('Failed to connect to server')).toBeVisible();
+  await expect(bob.getByText('invalid room password')).toBeVisible();
   await expect(bob).toHaveURL('/');
   await expect(bob.getByRole('button', { name: 'Join Game', exact: true })).toBeEnabled();
 
@@ -78,6 +79,35 @@ test('a wrong password shows an error in the lobby, and the right one then joins
   await submitJoinForm(bob);
   await expectInGame(bob, 'Bob');
   await expectPlayers(bob, ['Alice', 'Bob']);
+});
+
+test('a create shows why the server refused it, or that there was no answer, and can be sent again', async ({ newPlayerPage }) => {
+  const alice = await newPlayerPage();
+  const start = alice.getByRole('button', { name: 'Start Game' });
+  const refusal = alice.getByText('The server is full, try again later');
+  const noAnswer = alice.getByText('Failed to connect to server');
+  const answerCreatesWith = (handler) => alice.route('**/api/createGame', handler, { times: 1 });
+  await openCreateForm(alice);
+  await fillCreateForm(alice, 'Alice');
+
+  await answerCreatesWith(route => route.fulfill({
+    status: 503,
+    headers: { 'Access-Control-Allow-Origin': '*' },
+    json: { success: false, error: 'The server is full, try again later' },
+  }));
+  await start.click();
+  await expect(refusal).toBeVisible();
+  await expect(start).toBeEnabled();
+
+  await answerCreatesWith(route => route.abort());
+  await start.click();
+  await expect(noAnswer).toBeVisible();
+  await expect(refusal).toBeHidden();
+  await expect(start).toBeEnabled();
+
+  // The server itself answers this one
+  await start.click();
+  await expectInGame(alice, 'Alice');
 });
 
 test('the controls are collapsed until opened', async ({ newPlayerPage }) => {
