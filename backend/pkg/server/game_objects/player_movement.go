@@ -384,8 +384,9 @@ func (p *PlayerGameObject) wrap(m *playerMotion) {
 // committed player that wraps the same way as last time without landing in between has
 // crossed the whole room: a player that falls through a gap with nothing under it would
 // loop until it died, unable to steer out of the gap. So that ends the commitment as a wall
-// jump does: it leaves the player one air move, and dx follows the held keys. During a dash
-// the end rule does that instead. The first wrap of a fall, out of the room, does not.
+// jump does: it leaves the player one air move, or two with feather boots, and dx follows the
+// held keys. During a dash the end rule does that instead. The first wrap of a fall, out of
+// the room, does not.
 func (m *playerMotion) wrapVertically(down bool) {
 	way := wrapUp
 	if down {

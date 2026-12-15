@@ -28,7 +28,7 @@ func (m *playerMotion) jump(now time.Time) {
 		m.dashing = false
 		m.dx = -float64(side) * constants.PlayerSpeedXMetersPerSec * constants.PxPerMeter
 		m.dy = -jumpSpeed
-		// One air move is left, also for a player that was committed
+		// One air move is left, or two with feather boots, also for a player that was committed
 		m.jumpCount = constants.PlayerMaxJumps - 1
 		m.kicking = true
 		m.kickEnd = now.Add(wallJumpLock)

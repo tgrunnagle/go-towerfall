@@ -10,10 +10,10 @@ import (
 )
 
 const (
-	// bootsTime and the two numbers below are the rules of feather boots, not their constants
-	bootsTime         = 8 * time.Second
-	gravityPxPerSec2  = constants.PlayerGravityMetersPerSec2 * constants.PxPerMeter
-	slowGravityPerSec = gravityPxPerSec2 * 0.6
+	// The 8 s and the 0.6 are written out, so that the tests check the rules and not the constants
+	bootsTime            = 8 * time.Second
+	gravityPxPerSec2     = constants.PlayerGravityMetersPerSec2 * constants.PxPerMeter
+	slowGravityPxPerSec2 = gravityPxPerSec2 * 0.6
 )
 
 // takeBoots puts feather boots at the player's place and ticks with no time passed, so that it
@@ -100,11 +100,11 @@ func TestFeatherBoots_AirMovesAndFall(t *testing.T) {
 		// wantDy is the speed a tick later
 		wantDy float64
 	}{
-		"from rest":            {wantDy: slowGravityPerSec * 0.02},
-		"moving down":          {startDy: 100, wantDy: 100 + slowGravityPerSec*0.02},
+		"from rest":            {wantDy: slowGravityPxPerSec2 * 0.02},
+		"moving down":          {startDy: 100, wantDy: 100 + slowGravityPxPerSec2*0.02},
 		"moving up":            {startDy: -100, wantDy: -100 + gravityPxPerSec2*0.02},
-		"turning in the tick":  {startDy: -7, wantDy: slowGravityPerSec * 0.01},
-		"last tick of the 8 s": {after: bootsTime - tick, wantDy: slowGravityPerSec * 0.02},
+		"turning in the tick":  {startDy: -7, wantDy: slowGravityPxPerSec2 * 0.01},
+		"last tick of the 8 s": {after: bootsTime - tick, wantDy: slowGravityPxPerSec2 * 0.02},
 		"after 8 s":            {after: bootsTime, wantDy: gravityPxPerSec2 * 0.02},
 	} {
 		t.Run("fall, "+name, func(t *testing.T) {
@@ -164,8 +164,8 @@ func TestFeatherBoots_EndsMidTick(t *testing.T) {
 	}{
 		"moving down": {
 			startDy: 100,
-			wantY:   300 + 100*0.008 + (100+slowGravityPerSec*0.008)*0.012,
-			wantDy:  100 + slowGravityPerSec*0.008 + gravityPxPerSec2*0.012,
+			wantY:   300 + 100*0.008 + (100+slowGravityPxPerSec2*0.008)*0.012,
+			wantDy:  100 + slowGravityPxPerSec2*0.008 + gravityPxPerSec2*0.012,
 		},
 		"moving up": {
 			startDy: -100,
@@ -279,7 +279,7 @@ func TestFeatherBoots_EndsMidTick(t *testing.T) {
 			lockSec, restSec := lockEndsAfter.Seconds(), (tick - lockEndsAfter).Seconds()
 			assertNear(t, "x", playerValue(t, player, constants.StateX), 400+walkPxPerSec*(lockSec-restSec))
 			assertNear(t, "dx", playerValue(t, player, constants.StateDx), -walkPxPerSec)
-			assertNear(t, "dy", playerValue(t, player, constants.StateDy), 100+slowGravityPerSec*before.Seconds()+gravityPxPerSec2*after.Seconds())
+			assertNear(t, "dy", playerValue(t, player, constants.StateDy), 100+slowGravityPxPerSec2*before.Seconds()+gravityPxPerSec2*after.Seconds())
 		})
 	}
 }
