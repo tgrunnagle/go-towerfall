@@ -418,7 +418,7 @@ func TestRecallArrow_TimeUp_WithinOneTick(t *testing.T) {
 	t.Parallel()
 	r := newLastReturnTickRoom(t)
 	r.tick(t, lastReturnTick)
-	want := (8*lastReturnTick - recallMaxTime).Seconds() * constants.AccelerationDueToGravityMetersPerSec2 * constants.PxPerMeter
+	want := (lastReturnTick / 2).Seconds() * constants.AccelerationDueToGravityMetersPerSec2 * constants.PxPerMeter
 	if dy := r.arrow.GetState()[constants.StateDy].(float64); arrowKind(r.arrow) != "" || math.Abs(dy-want) > 1e-6 {
 		t.Errorf("kind %q and dy %v, want an ordinary arrow that falls at %v", arrowKind(r.arrow), dy, want)
 	}
@@ -433,6 +433,19 @@ func TestRecallArrow_TimeUp_WithinOneTick_KillsOnReturnPart(t *testing.T) {
 	r.tick(t, lastReturnTick)
 	assertStats(t, r.GameRoom, "killer", PlayerStats{Kills: 1})
 	assertStats(t, r.GameRoom, "victim", PlayerStats{Deaths: 1})
+}
+
+// An arrow that reaches its shooter in the tick in which the time runs out has made it.
+func TestRecallArrow_ReachesShooterAsTimeRunsOut_GoesBack(t *testing.T) {
+	t.Parallel()
+	r := newLastReturnTickRoom(t)
+	at := arrowXY(r.arrow)
+	r.at["killer"] = [2]float64{at[0] + math.Copysign(100, r.at["killer"][0]-at[0]), at[1]}
+	r.tick(t, lastReturnTick)
+	r.tick(t, testTickInterval)
+	if got := r.killerArrows(t); !r.used() || got != constants.PlayerMaxArrows {
+		t.Errorf("the shooter has %d arrows, and the arrow state %v, want its arrow back", got, r.arrow.GetState())
+	}
 }
 
 // lastReturnTick is the tick length of newLastReturnTickRoom.
