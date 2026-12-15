@@ -2,7 +2,7 @@ name: Release
 
 # Publishes a release on manual dispatch only, with the version given as input
 # (X.Y.Z, or X.Y.Z-<pre> such as 0.1.0-rc1, which is marked a pre-release). It
-# releases the head of main: signed, attested linux/arm64 images of backend and
+# releases the head of main: signed, attested linux/amd64 images of backend and
 # frontend on GHCR, a vX.Y.Z tag, and a GitHub Release.
 #
 #   plan     check the version and that its tag is free; pin the commit
@@ -114,7 +114,7 @@ jobs:
       && needs.frontend.result == 'success'
       && needs.frontend-e2e.result == 'success'
       && needs.integration.result == 'success'
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
@@ -150,7 +150,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ./${{ matrix.component }}
-          platforms: linux/arm64
+          platforms: linux/amd64
           push: true
           tags: ${{ steps.image.outputs.name }}:sha-${{ needs.plan.outputs.sha }}
           # The source label links a new GHCR package to this repository.
