@@ -143,12 +143,14 @@ func (p *PlayerGameObject) takeBack(arrow *ArrowGameObject) {
 	p.eventMutex.Lock()
 	defer p.eventMutex.Unlock()
 
-	x, y, _ := p.Location()
 	if arrowCount, _ := p.GetStateValue(constants.StateArrowCount); arrowCount.(int) < constants.PlayerMaxArrows {
 		p.SetState(constants.StateArrowCount, arrowCount.(int)+1)
-		arrow.ReportCollision(p, x, y)
+		// Where the arrow is, not the player: everybody gets this, also while a cloak hides the player
+		at := arrow.position()
+		arrow.ReportCollision(p, at.X, at.Y)
 		return
 	}
+	x, y, _ := p.Location()
 	arrow.landedAt = arrow.clock.Now()
 	arrow.setStates(map[string]interface{}{
 		constants.StateKind:          "",

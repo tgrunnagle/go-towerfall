@@ -744,7 +744,8 @@ func (s *Server) HandleGetRoomState(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Verify player token belongs to a player in the room (thread-safe)
-	if !room.IsPlayerTokenValid(playerToken) {
+	viewer := room.playerByToken(playerToken)
+	if viewer == nil {
 		s.siem.accessDenied(deniedState, deniedInvalidToken, room)
 		w.WriteHeader(http.StatusForbidden)
 		writeJSON(w, GetRoomStateResponse{
@@ -754,8 +755,8 @@ func (s *Server) HandleGetRoomState(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Get game state
-	objectStates, simTimeMs := room.getTimedObjectStates()
+	// Get the game state as this player may see it
+	objectStates, simTimeMs := room.getTimedObjectStatesFor(viewer)
 
 	// Return success response
 	w.WriteHeader(http.StatusOK)

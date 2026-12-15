@@ -595,3 +595,26 @@ func TestItemDrops_Giant_DropsWhereChosen(t *testing.T) {
 	}
 	assertHolds(t, room, "victim", "")
 }
+
+// The other players learn of a cloaked player's size what they learn of its place: how it was at
+// its last shimmer.
+func TestGiant_Cloaked_OthersSeeSizeOfLastShimmer(t *testing.T) {
+	t.Parallel()
+	room, clock := newManualClockRoom(t, nil)
+	placePlayer(room, roomPlayer(t, room, "killer"), 100, groundY)
+	placePlayer(room, roomPlayer(t, room, "victim"), openX, groundY)
+	takeCloak(t, room, clock, "victim")
+	makeGiant(t, room, "victim")
+	assertSize(t, room, "victim", giantRadius, giantGroundY)
+
+	assertOthersSee := func(wantRadius, wantY float64) {
+		t.Helper()
+		state := tickUpdate(t, room, clock).For("killer").ObjectStates["victim"]
+		if state[constants.StateCloaked] != true || state[constants.StateRadius] != wantRadius || math.Abs(state[constants.StateY].(float64)-wantY) > 1e-3 {
+			t.Errorf("another player gets %v, want a cloaked player of radius %v at y = %v", state, wantRadius, wantY)
+		}
+	}
+	assertOthersSee(normalRadius, groundY)
+	runTicks(room, clock, time.Second)
+	assertOthersSee(giantRadius, giantGroundY)
+}

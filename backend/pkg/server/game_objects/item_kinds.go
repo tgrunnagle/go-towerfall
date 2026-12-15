@@ -102,6 +102,12 @@ var itemKinds = []ItemKind{
 		Description: "Every arrow on the ground comes to you, for five seconds.",
 	},
 	{
+		Kind:        constants.ItemKindCloak,
+		Type:        ItemTypePlayer,
+		Name:        "Cloak",
+		Description: "Six seconds of nobody there, but for a shimmer. Shooting blows it.",
+	},
+	{
 		Kind:        constants.ItemKindGiant,
 		Type:        ItemTypePlayer,
 		Name:        "Giant",

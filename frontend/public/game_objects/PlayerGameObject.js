@@ -49,12 +49,17 @@ export class PlayerGameObject extends GameObjectWithPosition {
         this.bodySide = 1;
         // Figures drawn during the last dash, oldest first, as { figure, atMs }
         this.dashTrail = [];
+        // When the last shimmer of a player that a cloak hides from this client was first
+        // seen, with performance.now()
+        this.shimmerStartMs = null;
+        this.updateShimmer({}, this.serverState);
     }
 
     setServerState(state, key = null) {
         if (!key) {
             this.updateShotIndicator(this.serverState, state || {});
             this.updateCatchIndicator(this.serverState, state || {});
+            this.updateShimmer(this.serverState, state || {});
             if (state?.dead) {
                 // A full update gives a dead player the speed of a fall since its
                 // death, though it stays in place: drawn so, it would leave the screen
@@ -65,13 +70,31 @@ export class PlayerGameObject extends GameObjectWithPosition {
         super.setServerState(state, key);
     }
 
+    // Whether a cloak hides the player from this client. The server then sends the place of
+    // the player's last shimmer, and nothing of what it does. The player itself and spectators
+    // get the true state, with the cloak only among the effects.
+    isHidden() {
+        return this.serverState.clk === true;
+    }
+
+    // The place of a hidden player has a new time (llut) with each shimmer, also when the
+    // player stands still
+    updateShimmer(prev, next) {
+        if (!next.clk) return;
+        if (!prev.clk || next.llut !== prev.llut) this.shimmerStartMs = performance.now();
+        // Nothing drawn before it hid belongs to where it shows up again
+        this.pose = null;
+        this.dashTrail = [];
+    }
+
     // The indicator does not use the server's sim clock (simTimeMs): it times itself from when
     // the client sees each transition, off by network latency.
     updateShotIndicator(prev, next) {
         const wasShooting = prev.sht === true;
         const isShooting = next.sht === true;
 
-        if (next.dead) {
+        if (next.dead || next.clk || prev.clk) {
+            // Out of a cloak, the player may have drawn for any time
             this.shotIndicator = null;
         } else if (!wasShooting && isShooting) {
             this.shotIndicator = { phase: 'charging', startMs: performance.now(), isFullChargeTaken: false };
@@ -89,7 +112,7 @@ export class PlayerGameObject extends GameObjectWithPosition {
         const indicator = this.catchIndicator;
         const now = performance.now();
 
-        if (next.dead) {
+        if (next.dead || next.clk || prev.clk) {
             this.catchIndicator = null;
         } else if (next.cth) {
             if (!prev.cth || (indicator && next.ccd > indicator.ccd)) {
@@ -125,6 +148,9 @@ export class PlayerGameObject extends GameObjectWithPosition {
     }
 
     changeSounds(prev, next) {
+        // What a cloak hid is not heard either, but the shot that ends it is
+        if (prev.clk || next.clk) return !next.clk && !next.dead && next.ac < prev.ac ? ['shot'] : [];
+
         const sounds = [];
         if (prev.sht && !next.sht) {
             if (next.ac < prev.ac) {
@@ -180,6 +206,11 @@ export class PlayerGameObject extends GameObjectWithPosition {
     }
 
     renderInternal(canvasCtx, timestamp) {
+        if (this.isHidden()) {
+            this.drawShimmer(canvasCtx, timestamp);
+            return;
+        }
+
         // Interpolate object position and direction
         const { predictedX, predictedY } = this.interpPosition(timestamp);
         const dir = this.interpDirection();
@@ -188,6 +219,8 @@ export class PlayerGameObject extends GameObjectWithPosition {
         // The body and the bow are in different sheets, so the archer needs both
         const hasSprites = sprites.isLoaded('player', 'items');
 
+        canvasCtx.save();
+        canvasCtx.globalAlpha = this.bodyAlpha();
         if (hasSprites) {
             this.drawArcher(canvasCtx, timestamp, predictedX, predictedY, playerRadius, dir);
         } else {
@@ -196,6 +229,7 @@ export class PlayerGameObject extends GameObjectWithPosition {
 
         // Drawn before the name and arrow count so they stay readable over it
         this.drawEffects(canvasCtx, predictedX, predictedY, playerRadius);
+        canvasCtx.restore();
         this.renderCatchRing(canvasCtx, timestamp, predictedX, predictedY, playerRadius);
         this.renderShotIndicator(canvasCtx, timestamp, predictedX, predictedY, playerRadius);
 
@@ -227,6 +261,32 @@ export class PlayerGameObject extends GameObjectWithPosition {
         }
 
         this.clientState.rendersSinceUpdate++;
+    }
+
+    // How opaque the body is, with the items that act on the player
+    bodyAlpha() {
+        return Math.min(1, ...Object.keys(this.serverState.fx ?? {}).map(kind => itemKind(kind).wearerAlpha ?? 1));
+    }
+
+    // Draws all that shows of a hidden player: the outline of its circle where it last
+    // shimmered, which fades until the next one
+    drawShimmer(canvasCtx, timestamp) {
+        const elapsedMs = Math.max(0, (timestamp ?? performance.now()) - this.shimmerStartMs);
+        if (elapsedMs >= Constants.CLOAK_SHIMMER_FADE_MS) return;
+
+        const { x, y, rad } = this.serverState;
+        canvasCtx.save();
+        canvasCtx.globalAlpha = Constants.CLOAK_SHIMMER_ALPHA * (1 - elapsedMs / Constants.CLOAK_SHIMMER_FADE_MS);
+        canvasCtx.beginPath();
+        canvasCtx.arc(x, y, rad || Constants.PLAYER_RADIUS_PX, 0, Math.PI * 2);
+        // The same path twice, so that it shows over light and dark
+        canvasCtx.lineWidth = Constants.CLOAK_SHIMMER_LINE_WIDTH * 2;
+        canvasCtx.strokeStyle = Constants.CLOAK_SHIMMER_RIM_COLOR;
+        canvasCtx.stroke();
+        canvasCtx.lineWidth = Constants.CLOAK_SHIMMER_LINE_WIDTH;
+        canvasCtx.strokeStyle = Constants.CLOAK_SHIMMER_COLOR;
+        canvasCtx.stroke();
+        canvasCtx.restore();
     }
 
     // Legs show how the player moves; head, torso and bow show where it aims
@@ -278,7 +338,7 @@ export class PlayerGameObject extends GameObjectWithPosition {
         this.dashTrail = this.dashTrail.filter(({ atMs }) => now - atMs < Constants.DASH_TRAIL_FADE_MS);
         this.dashTrail.forEach(({ figure, atMs }) => {
             canvasCtx.save();
-            canvasCtx.globalAlpha = Constants.DASH_TRAIL_ALPHA * (1 - (now - atMs) / Constants.DASH_TRAIL_FADE_MS);
+            canvasCtx.globalAlpha = this.bodyAlpha() * Constants.DASH_TRAIL_ALPHA * (1 - (now - atMs) / Constants.DASH_TRAIL_FADE_MS);
             this.drawFigure(canvasCtx, figure);
             canvasCtx.restore();
         });

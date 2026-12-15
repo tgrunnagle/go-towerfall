@@ -46,6 +46,7 @@ const (
 
 	ItemKindFeatherBoots = "boots"      // gives its holder one more air move and a slower fall for a while
 	ItemKindMagnet       = "magnet"     // pulls the arrows on the ground to its holder for a while
+	ItemKindCloak        = "cloak"      // hides its holder from the other players for a while
 	ItemKindGiant        = "giant"      // makes its holder twice as big for a while
 	ItemKindLowGravity   = "lowgravity" // lowers the gravity of every player and arrow in the room for a while
 )
@@ -82,6 +83,7 @@ const (
 	StateCatchCooldownUntil = "ccd"  // sim time in ms, same unit as shcd, at which the current or last catch cooldown ends (float64)
 	StateItem               = "itm"  // kind of the item the player holds, or "" (string)
 	StateEffects            = "fx"   // the player items that act on the player: kind -> sim time in ms, same unit as shcd, at which it ends, or 0 without an end (map[string]float64)
+	StateCloaked            = "clk"  // whether this is what the other players get of a cloaked player, with the place of its last shimmer; false in the true state, which the player itself and spectators get (boolean)
 	StateKind               = "kind" // what an item is; of an arrow, the arrow item whose power it has, until that is used up, otherwise "" (string)
 	StateBounces            = "bnc"  // how often a bouncy arrow has bounced; other arrows have none (int)
 	StateArmed              = "arm"  // of an arrow, whether it is a mine that a player sets off by coming near (boolean)
@@ -172,6 +174,9 @@ const (
 
 	MagnetDurationSec            = 5.0  // from when a magnet is taken
 	MagnetArrowSpeedMetersPerSec = 15.0 // of an arrow on its way to the holder of a magnet
+
+	CloakDurationSec        = 6.0 // from when a cloak is taken; firing an arrow ends it
+	CloakShimmerIntervalSec = 1.0 // from one time the other players see where a cloaked player is to the next; the first is when it takes the cloak
 
 	GiantDurationSec              = 8.0              // from when the item is taken
 	GiantRadiusPx                 = 2 * PlayerRadius // of a player that it makes a giant

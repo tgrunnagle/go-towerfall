@@ -17,6 +17,8 @@ import { Constants } from './Constants.js';
 //                            circle has the radius playerRadius
 //   effectSec, effectColor   for a player item with a time limit: how long it acts, and the
 //                            colour of the bar that shows its holder the time left
+//   wearerAlpha              for a player item: how opaque the body of a player is drawn while
+//                            it acts on it, from 0 to 1: opaque if left out
 //   effectName, roomTint     the name on the banner of a room item while it acts on everyone,
 //                            and the colour laid over the backdrop meanwhile
 // The icon and the arrow are for arrow items only, the effect for player items, and the
@@ -120,6 +122,14 @@ const ITEM_KINDS = {
         drawEffect: drawMagnetArcs,
         effectSec: Constants.MAGNET_TIME_SEC,
         effectColor: Constants.MAGNET_COLOR,
+    },
+    cloak: {
+        itemFrame: 'cloak',
+        itemCentreY: 6, // the middle of the frame
+        drawPlain: drawPlainCloak,
+        wearerAlpha: Constants.CLOAK_WEARER_ALPHA,
+        effectSec: Constants.CLOAK_TIME_SEC,
+        effectColor: Constants.CLOAK_TIME_COLOR,
     },
     giant: {
         itemFrame: 'giant',
@@ -426,6 +436,20 @@ function drawMagnetArcs(canvasCtx, x, y, playerRadius) {
             canvasCtx.stroke();
         });
     });
+}
+
+// A cloak that nobody wears: a hood over a cape that widens to its hem
+function drawPlainCloak(canvasCtx, x, y, radius) {
+    canvasCtx.beginPath();
+    canvasCtx.moveTo(x, y - radius);
+    [[0.5, -0.6], [0.4, 0], [1, 1], [-1, 1], [-0.4, 0], [-0.5, -0.6]]
+        .forEach(([dx, dy]) => canvasCtx.lineTo(x + dx * radius, y + dy * radius));
+    canvasCtx.closePath();
+    canvasCtx.fillStyle = Constants.CLOAK_PLAIN_COLOR;
+    canvasCtx.fill();
+    canvasCtx.strokeStyle = Constants.CLOAK_RIM_COLOR;
+    canvasCtx.lineWidth = 2;
+    canvasCtx.stroke();
 }
 
 // A mushroom: half a disc on a stem

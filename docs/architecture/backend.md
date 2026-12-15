@@ -63,6 +63,7 @@ backend/
     │   │   ├── player_effects.go     # Player items that act on a player, and the end of those with a time limit
     │   │   ├── player_boots.go       # Feather boots: one more air move and a slower fall
     │   │   ├── magnet.go             # Magnets: the pull on loose arrows after a tick, and their fall at its end
+    │   │   ├── cloak.go              # Cloaks: the shimmer, and what the other players get instead of the truth
     │   │   ├── giant.go              # Giants: how one grows and shrinks, and the shake of its landing after a tick
     │   │   ├── swap.go               # Swaps of swap arrows: the check after a tick
     │   │   ├── bouncy.go             # Flight of bouncy arrows: where they meet a block, the bounce
@@ -109,10 +110,10 @@ Central coordinator managing WebSocket connections and game state broadcasting.
 | `NewServer()` | [server.go:113-141](../../backend/pkg/server/server.go#L113-L141) |
 | `HandleWebSocket()` | [server.go:144-161](../../backend/pkg/server/server.go#L144-L161) |
 | WebSocket message routing | [server.go:188-231](../../backend/pkg/server/server.go#L188-L231) |
-| `sendGameUpdate()` | [server.go:278-329](../../backend/pkg/server/server.go#L278-L329) |
+| `sendGameUpdate()` | [server.go:279-340](../../backend/pkg/server/server.go#L279-L340) |
 
 **Background goroutines** (started on `NewServer()`):
-- `runProcessGameUpdateQueue()` - Broadcasts game state to room connections
+- `runProcessGameUpdateQueue()` - Broadcasts game state to room connections, to each player without what a [cloak](#item) hides from it
 - `runProcessSpectatorUpdateQueue()` - Broadcasts spectator list updates
 - `runPeriodicUpdates()` - Sends full state snapshot every 10 seconds
 - `runCleanupInactiveRooms()` - Removes rooms inactive >10 minutes
@@ -133,9 +134,9 @@ Each room runs an independent tick loop with its own game state, except a steppe
 | `NewGameRoomWithTrainingConfig()` | [game_room.go:278-371](../../backend/pkg/server/game_room.go#L278-L371) |
 | `WithClock()` / `AsStepped()` / `WithSeed()` / `WithItemDrops()` / `WithRounds()` room options | [game_room.go:210-249](../../backend/pkg/server/game_room.go#L210-L249) |
 | Item drops | [item_drops.go](../../backend/pkg/server/item_drops.go) |
-| `StartTickLoop()` | [game_room.go:660-689](../../backend/pkg/server/game_room.go#L660-L689) |
-| `Handle()` (event processing) | [game_room.go:482-559](../../backend/pkg/server/game_room.go#L482-L559) |
-| `Reset()` (training episode reset) | [game_room.go:849-914](../../backend/pkg/server/game_room.go#L849-L914) |
+| `StartTickLoop()` | [game_room.go:686-715](../../backend/pkg/server/game_room.go#L686-L715) |
+| `Handle()` (event processing) | [game_room.go:508-585](../../backend/pkg/server/game_room.go#L508-L585) |
+| `Reset()` (training episode reset) | [game_room.go:875-940](../../backend/pkg/server/game_room.go#L875-L940) |
 | `TrainingOptions` struct | [game_room.go:63-74](../../backend/pkg/server/game_room.go#L63-L74) |
 
 **Tick configuration:**
@@ -258,7 +259,7 @@ All game entities implement this interface.
 | Item | Location |
 |------|----------|
 | `PlayerGameObject` | [player_game_object.go](../../backend/pkg/server/game_objects/player_game_object.go) |
-| Player constants | [constants.go:93-116](../../backend/pkg/server/constants/constants.go#L93-L116) |
+| Player constants | [constants.go:95-118](../../backend/pkg/server/constants/constants.go#L95-L118) |
 
 **Properties:**
 - Speed: 15 m/s (300 px/s) horizontal, 26.5 m/s (530 px/s) jump and fast-fall, 30 m/s (600 px/s) dash
@@ -313,14 +314,14 @@ All game entities implement this interface.
 - Catching works on the ground, in the air, while committed, during a dash and during a shot cooldown.
 - A death and `Reset()` end the window and the cooldown, so neither outlives a respawn.
 
-**State keys:** `x`, `y`, `dx`, `dy`, `dir`, `rad` (radius in px: 20, or 40 for a [giant](#item)), `h` (health), `dead`, `sht` (shooting), `shts` (shooting start time, sim ms), `shcd` (shot cooldown end, sim ms, same unit as `shts`), `ac` (arrow count), `itm` (kind of the [arrow item](#item) the player holds, or empty), `jc` (jump count: the air moves used; touching ground or a stomp resets it to 0 and a wall jump sets it to 1), `dsh` (dashing, worked out at the time of the read), `dcd` (dash cooldown end, sim ms, same unit as `shcd`), `cth` (catch window open, worked out at the time of the read), `ccd` (catch cooldown end, sim ms, same unit as `shcd`), `fx` (the active [player items](#item): an object of kind to the sim ms at which it ends, same unit as `shcd`, or 0 without an end)
+**State keys:** `x`, `y`, `dx`, `dy`, `dir`, `rad` (radius in px: 20, or 40 for a [giant](#item)), `h` (health), `dead`, `sht` (shooting), `shts` (shooting start time, sim ms), `shcd` (shot cooldown end, sim ms, same unit as `shts`), `ac` (arrow count), `itm` (kind of the [arrow item](#item) the player holds, or empty), `jc` (jump count: the air moves used; touching ground or a stomp resets it to 0 and a wall jump sets it to 1), `dsh` (dashing, worked out at the time of the read), `dcd` (dash cooldown end, sim ms, same unit as `shcd`), `cth` (catch window open, worked out at the time of the read), `ccd` (catch cooldown end, sim ms, same unit as `shcd`), `fx` (the active [player items](#item): an object of kind to the sim ms at which it ends, same unit as `shcd`, or 0 without an end), `clk` (true in what the other players get of a player that a [cloak](#item) hides, and false in the true state, also of a cloaked player)
 
 ### Arrow
 
 | Item | Location |
 |------|----------|
 | `ArrowGameObject` | [arrow_game_object.go](../../backend/pkg/server/game_objects/arrow_game_object.go) |
-| Arrow constants | [constants.go:125-139](../../backend/pkg/server/constants/constants.go#L125-L139) |
+| Arrow constants | [constants.go:127-141](../../backend/pkg/server/constants/constants.go#L127-L141) |
 
 **States:**
 - Flying: Line-segment collision, affected by arrow gravity (20 m/s²). Each tick's move is checked against the blocks in steps of at most the arrow's length, so a long tick cannot carry it through a wall, and the arrow lands at the first step that touches one. A [ghost arrow](#item) passes through them for a while, and a [recall arrow](#item) on its way back does too. One that a [magnet](#item) dropped falls like any other but hits nobody, and a player with room that it touches picks it up. A tick that moves the arrow further than its length also hits another player anywhere along that move, even if the arrow has landed by the end of it, so a late tick cannot carry it past one
@@ -346,6 +347,7 @@ All game entities implement this interface.
 | `startTimedEffect()`, `expireEffects()` | [player_effects.go](../../backend/pkg/server/game_objects/player_effects.go) |
 | `wearBoots()`, `pulledDown()` | [player_boots.go](../../backend/pkg/server/game_objects/player_boots.go) |
 | `ResolveMagnets()` | [magnet.go](../../backend/pkg/server/game_objects/magnet.go) |
+| `CloakedState()`, `PlayerPositions()` | [cloak.go](../../backend/pkg/server/game_objects/cloak.go) |
 | `grow()`, `expireGiant()`, `ResolveShakes()` | [giant.go](../../backend/pkg/server/game_objects/giant.go) |
 | `ResolveSwaps()` | [swap.go](../../backend/pkg/server/game_objects/swap.go) |
 | `flyBouncy()` | [bouncy.go](../../backend/pkg/server/game_objects/bouncy.go) |
@@ -356,7 +358,7 @@ All game entities implement this interface.
 | `ResolveBlinks()` | [blink.go](../../backend/pkg/server/game_objects/blink.go) |
 | `ResolveBlackHoles()`, `pullTowards()` | [black_hole.go](../../backend/pkg/server/game_objects/black_hole.go) |
 | `RoomEffects`, `gravityPhases()` | [room_effects.go](../../backend/pkg/server/game_objects/room_effects.go) |
-| Item constants | [constants.go:142-184](../../backend/pkg/server/constants/constants.go#L142-L184) |
+| Item constants | [constants.go:144-189](../../backend/pkg/server/constants/constants.go#L144-L189) |
 
 - **Item**: an object (`item`) a player takes by touching it. Its **kind** says what it does. It does not move: `x`, `y`, `rad` (12 px, `ItemRadius`) and `kind` never change. [GameRoom](#gameroom) says when one appears. `ItemKinds()` lists every kind that can drop, with its type, a display name and a one-line description. A kind is in the list once it works.
 - **Types**: the type of a kind says when it acts, and on what.
@@ -364,7 +366,7 @@ All game entities implement this interface.
   - **Player item** (`player`): acts on the player at once when taken. It does not use the slot. While it lasts it is in the player's `fx`, which death, `Reset()` and the start of a round clear.
   - **Room item** (`room`): acts on everyone at once when taken. It does not use the slot. While it lasts it is in the room's `RoomEffects`, which `Reset()` and the start of a round clear, and every update carries it (see `roomEffects` under [WebSocket Protocol](#websocket-protocol)).
 - **Timed effect**: a player item with a time limit. Its end in `fx` is the sim time in ms at which it stops acting, and it is gone from `fx` from then on. Taking the same item again starts its time again. One that changes how the player moves splits the move of a tick at its end, so that it lasts exactly its time.
-- **Taking**: a living player that touches an item on a tick takes it, and the item leaves the room. The kind of an arrow item becomes the player's `itm`. A player that holds one already leaves another arrow item there, but still takes player and room items. One that has a shield leaves another shield there, but one that has feather boots, a magnet or the giant item takes a new one. An item is marked destroyed as soon as it is taken, so one item goes to one player: of two that touch it in the same tick, the one that joined first.
+- **Taking**: a living player that touches an item on a tick takes it, and the item leaves the room. The kind of an arrow item becomes the player's `itm`. A player that holds one already leaves another arrow item there, but still takes player and room items. One that has a shield leaves another shield there, but one that has feather boots, a magnet, a cloak or the giant item takes a new one. An item is marked destroyed as soon as it is taken, so one item goes to one player: of two that touch it in the same tick, the one that joined first.
 - **Firing** moves an arrow item from the slot to the arrow: the arrow's `kind` is the item's, and `itm` becomes empty. The shot uses up one of the holder's arrows like any other. A cancelled or broken shot keeps the item. Death, `Reset()` and the start of a round lose it.
 - **Catching** an arrow with a `kind` puts that kind into the catcher's slot, besides the arrow if it has room for it. A catcher that holds an arrow item already keeps its own, and the caught one is lost.
 - **Bomb** (`bomb`): an arrow item. It makes the arrow a **bomb arrow**.
@@ -379,6 +381,7 @@ All game entities implement this interface.
 - **Recall arrow** (`recall`): an arrow item. It makes the arrow a **recall arrow**.
 - **Feather boots** (`boots`): a player item with a time limit of 8 s (`FeatherBootsDurationSec`). They give their holder one more air move and a slower fall.
 - **Magnet** (`magnet`): a player item with a time limit of 5 s (`MagnetDurationSec`). It pulls the arrows on the ground to its holder.
+- **Cloak** (`cloak`): a player item with a time limit of 6 s (`CloakDurationSec`). The server hides its holder from the other players.
 - **Giant** (`giant`): a player item with a time limit of 8 s (`GiantDurationSec`). It makes its holder a **giant**.
 - **Low gravity** (`lowgravity`): a room item. It gives everyone in the room **low gravity** for a while.
 
@@ -412,6 +415,21 @@ All game entities implement this interface.
 - **Two magnets**: an arrow goes to the nearest holder that has room.
 - **End**: after its time, also within a late tick, or when the holder dies or leaves the room. Once no magnet acts in the room any more, the arrows on their way drop: each falls under the arrows' gravity until it lands on a block. One inside a block first goes back to the last place on its way that was in none. A falling arrow hits nobody, and a player with room that it touches picks it up, its shooter too. So it is not lost where the room is open from top to bottom and it falls without end. An extra arrow of a split shot still vanishes 10 s after it first landed, also while it falls.
 - `Reset()` and the start of a round end it, and remove the arrows as usual.
+
+**Cloak:** for 6 s of sim time from the tick that took it, the other players do not get where its holder is, or what it does. The server leaves that out of what it sends to a player's own connection and token, so a changed client shows no more. That does not cover a second connection as a spectator (see below).
+- **Shimmer**: the place that the others get. It is where the holder was at the end of the tick that took the cloak, and from then on it is renewed once a second (`CloakShimmerIntervalSec`), at the end of a tick.
+- **Hidden state**: what the others get in place of the holder's state (`CloakedState()`). It has every key, so that clients and bots can read it. `clk` is true, `x` and `y` are the last shimmer, `rad` is the radius that the holder had there, and `llut` is its time, so a new `llut` means a new shimmer. `dx`, `dy`, `jc`, `shts`, `shcd`, `dcd` and `ccd` are 0, `sht`, `dsh` and `cth` are false, and `dir` points straight up. The name, the arrow count, the held item and `fx` stay true.
+- **Who gets what**: the holder and spectators get the true state, and every other player the hidden one. Of two cloaked players each gets its own true state and the other's hidden one. A spectator could tell a player where the holder is, and a changed client can join as one by itself, with the room code and password that every player has. That is accepted.
+- **Ways out**: updates for events, full updates and `GET /api/rooms/{id}/state` all do this. An update holds the true states, and the hidden ones of the cloaked players in `Cloaked`, read in the same hold of the simulation lock. `GameUpdate.For(playerID)` makes what one player may see of it. `sendGameUpdate` marshals an update once while nobody is cloaked, and otherwise once for the players without a cloak, once for each with one, and once for spectators. The training step API does not need it, as a training room has no items.
+- **Events**: the others do not get the holder's `collision` and `arrow_caught` events, which only tell what it does: `tellsActionOf()` in [api_types.go](../../backend/pkg/server/types/api_types.go) says which are left out. Its positions in `shield_popped`, `swap` and `blink` events are its last shimmer for them. `PlayerPositions()` says which those are. A new event with the position of a player must be listed there, and one that only tells what a player does in both.
+- **The end**: firing an arrow ends it, and the update of that shot has the true state for everybody. Drawing, cancelling and a broken shot do not. A death, `Reset()` and the start of a round end it too.
+- **Still shows**: arrows and items are not hidden, so these tell where the holder is or was, or that it did something. A hit kills as usual.
+  - An arrow or item that it takes vanishes, and so does an arrow that it catches, which also raises its arrow count. An arrow that hits it stops there, and after a swap or a popped shield an arrow lies where it was.
+  - A swap puts the holder where the other player was, and that player where the holder was, and both places are visible. A blink arrow that it shot before it took the cloak ends where the holder then is, or close to it.
+  - A [recall arrow](#item) that comes back flies straight at it and stops 40 px short of it. If the holder has no room for the arrow, it then lies where the holder is.
+  - A hard landing of a holder that is a [giant](#item) too throws up the players near it.
+  - The arrows on the ground that a [magnet](#item) pulls fly straight at its holder, and stop where they touch it.
+  - A room sends an update at once for each input, so the others can tell when the holder gave one, but not which.
 
 **Giant:** for 8 s of sim time from the tick that took the item, the player is twice as big: its radius `rad` is 40 px (`GiantRadiusPx`) instead of 20 px, for arrows, stomps, pickups and blocks alike.
 - **Growing**: from its feet up, at the end of its tick, if it overlaps no block there and is not past the room's wrap line. It is never pushed aside to make room: where it does not fit, as under a ceiling lower than 80 px or beside a wall, it stays small and tries again on each tick, and the time runs on.
@@ -503,7 +521,7 @@ Static geometry from the map layout: each block is one axis-aligned rectangle me
 | Item | Location |
 |------|----------|
 | `BulletGameObject` | [bullet_game_object.go](../../backend/pkg/server/game_objects/bullet_game_object.go) |
-| Bullet constants | [constants.go:119-122](../../backend/pkg/server/constants/constants.go#L119-L122) |
+| Bullet constants | [constants.go:121-124](../../backend/pkg/server/constants/constants.go#L121-L124) |
 
 Fast projectile with short lifetime (0.1s, 1024px range).
 
@@ -520,7 +538,7 @@ Handlers: [http_handlers.go](../../backend/pkg/server/http_handlers.go)
 | `/api/items` | GET | `HandleGetItems` | List the kinds of items that can drop |
 | `/api/createGame` | POST | `HandleCreateGame` | Create new room |
 | `/api/joinGame` | POST | `HandleJoinGame` | Join existing room |
-| `/api/rooms/{id}/state` | GET | `HandleGetRoomState` | Get current game state |
+| `/api/rooms/{id}/state` | GET | `HandleGetRoomState` | Get current game state, as the player of the token may see it (see the cloak under [Item](#item)) |
 | `/api/rooms/{id}/reset` | POST | `HandleResetGame` | Reset game (training) |
 | `/api/rooms/{id}/stats` | GET | `HandleGetRoomStats` | Get kill/death stats |
 | `/api/rooms/{id}/players/{pid}/action` | POST | `HandleBotAction` | Submit bot actions |
@@ -583,7 +601,7 @@ Message handlers: [message_handlers.go](../../backend/pkg/server/message_handler
 
 An update is written to a connection only while that connection is in the room. So after a `RejoinGameResponse` a client gets no update of the room it was in before, whose `seq` would be unrelated.
 
-**Event processing flow:** [message_handlers.go:247-371](../../backend/pkg/server/message_handlers.go#L247-L371)
+**Event processing flow:** [message_handlers.go:247-374](../../backend/pkg/server/message_handlers.go#L247-L374)
 
 ## Bot Action API
 
@@ -668,7 +686,7 @@ Response:
 |----------|----------|
 | All physics constants | [constants.go:6-11](../../backend/pkg/server/constants/constants.go#L6-L11) |
 | Room constants | [constants.go:14-21](../../backend/pkg/server/constants/constants.go#L14-L21) |
-| Object state keys | [constants.go:55-90](../../backend/pkg/server/constants/constants.go#L55-L90) |
+| Object state keys | [constants.go:56-92](../../backend/pkg/server/constants/constants.go#L56-L92) |
 
 **Key values:**
 - Gravity: 35 m/s² for players (`PlayerGravityMetersPerSec2`), 20 m/s² for arrows (`AccelerationDueToGravityMetersPerSec2`); both heavier than real
@@ -726,8 +744,8 @@ Each tick:
 | Item | Location |
 |------|----------|
 | `TrainingOptions` struct | [game_room.go:63-74](../../backend/pkg/server/game_room.go#L63-L74) |
-| `IsTrainingComplete()` | [game_room.go:727-751](../../backend/pkg/server/game_room.go#L727-L751) |
-| Spectator throttling | [game_room.go:929-940](../../backend/pkg/server/game_room.go#L929-L940) |
+| `IsTrainingComplete()` | [game_room.go:753-777](../../backend/pkg/server/game_room.go#L753-L777) |
+| Spectator throttling | [game_room.go:955-966](../../backend/pkg/server/game_room.go#L955-L966) |
 
 **Options:**
 - `TickMultiplier` (1.0-20.0x) - Raises tick frequency (a 20ms tick becomes 20ms / multiplier). It does not change game speed: objects still move by velocity times sim-clock time elapsed, so in a wall-clock room a game runs at real-time speed whatever the multiplier; more ticks only sample it more often.
@@ -756,7 +774,7 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 | Item | Location |
 |------|----------|
 | `SpectatorThrottler` struct | [game_room.go:78-82](../../backend/pkg/server/game_room.go#L78-L82) |
-| `ShouldThrottleSpectatorUpdate()` | [game_room.go:929-940](../../backend/pkg/server/game_room.go#L929-L940) |
+| `ShouldThrottleSpectatorUpdate()` | [game_room.go:955-966](../../backend/pkg/server/game_room.go#L955-L966) |
 
 ## Concurrency Model
 
@@ -855,10 +873,11 @@ The `theme` of the metadata names the art the game client draws the map with, a 
 |-----------|--------|
 | New game object type | Implement `GameObject` interface, add to `game_objects/` |
 | New kind of item | Add its kind to `constants.go` and its effect (for an arrow item, what an arrow with that `kind` does; for the others, what `takeItem()` starts), then list it in `item_kinds.go`, which makes it drop |
+| New state key of a player | Add it to `constants.go`, and to `CloakedState()` in `cloak.go` if it tells where the player is or what it does |
 | New HTTP endpoint | Add handler in `http_handlers.go`, register in `main.go` |
 | New WebSocket message | Add type to `types/api_types.go`, handler in `message_handlers.go` |
 | New check of a token, password or player | Report a refusal with `siem.accessDenied()`, as the handlers do, and list a new `operation` or `reason` in [SIEM Events](#siem-events) |
 | New SIEM event | Add a method to `siemEvents` in `siem_events.go`, with no text from a request, and a row in [SIEM Events](#siem-events) |
-| New event type | Add to `game_event.go`, subscribe in relevant objects, and add it to `isExternalEvent()` if clients need it |
+| New event type | Add to `game_event.go`, subscribe in relevant objects, and add it to `isExternalEvent()` if clients need it. Then list any position of a player in it in `PlayerPositions()` in `cloak.go`. If all it tells is what a player does, add it to `tellsActionOf()` in `types/api_types.go` too, which finds the player by that entry |
 | New map | Add JSON + layout file to `game_maps/meta/`, with a `theme` from `ROOM_THEMES` |
 | New physics constant | Add to `constants/constants.go` |
