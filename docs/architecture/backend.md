@@ -120,9 +120,9 @@ Each room runs an independent tick loop with its own game state, except a steppe
 | `NewGameRoomWithTrainingConfig()` | [game_room.go:262-353](../../backend/pkg/server/game_room.go#L262-L353) |
 | `WithClock()` / `AsStepped()` / `WithSeed()` / `WithItemDrops()` / `WithRounds()` room options | [game_room.go:202-241](../../backend/pkg/server/game_room.go#L202-L241) |
 | Item drops | [item_drops.go](../../backend/pkg/server/item_drops.go) |
-| `StartTickLoop()` | [game_room.go:611-640](../../backend/pkg/server/game_room.go#L611-L640) |
-| `Handle()` (event processing) | [game_room.go:458-513](../../backend/pkg/server/game_room.go#L458-L513) |
-| `Reset()` (training episode reset) | [game_room.go:800-864](../../backend/pkg/server/game_room.go#L800-L864) |
+| `StartTickLoop()` | [game_room.go:615-644](../../backend/pkg/server/game_room.go#L615-L644) |
+| `Handle()` (event processing) | [game_room.go:458-517](../../backend/pkg/server/game_room.go#L458-L517) |
+| `Reset()` (training episode reset) | [game_room.go:804-868](../../backend/pkg/server/game_room.go#L804-L868) |
 | `TrainingOptions` struct | [game_room.go:63-74](../../backend/pkg/server/game_room.go#L63-L74) |
 
 **Tick configuration:**
@@ -300,7 +300,7 @@ All game entities implement this interface.
 
 **States:**
 - Flying: Line-segment collision, affected by arrow gravity (20 m/s²). Each tick's move is checked against the blocks in steps of at most the arrow's length, so a long tick cannot carry it through a wall, and the arrow lands at the first step that touches one. A tick that moves the arrow further than its length also hits another player anywhere along that move, even if the arrow has landed by the end of it, so a late tick cannot carry it past one
-- Grounded (`ag=true`): Circle collision (10px radius), can be picked up unless it is a [mine](#item) or an open [black hole](#item)
+- Grounded (`ag=true`): Circle collision (10px radius), can be picked up unless it is a [mine](#item) or a black hole arrow, open as a [black hole](#item) or not yet
 - Destroyed (`d=true`): used up, too far outside the room, or an extra arrow of a [split shot](#item), or one in its place, that lay too long. Removed from the game on its own next tick at the latest
 
 **One use:** a player that picks up an arrow, catches it or is hit by it, also if a shield saves it, marks it destroyed at once, and a destroyed arrow touches nobody. So one arrow gives one pickup, one catch or one hit, also while it is still in the room.
@@ -393,7 +393,7 @@ All game entities implement this interface.
 - **End of the pull**: a player out of reach of every open hole has no pull velocity, so a player that leaves the reach, or whose hole closes, keeps only its own velocity. Death, a respawn, `Reset()`, the start of a round and a swap drop it too.
 - **Arrows**: a landed arrow with no `kind` whose `x`, `y` is in reach slides straight towards the centre at 300 px/s (`BlackHoleArrowSpeedPxPerSec`) and stops there. It stops before its `x`, `y` would enter a block. Arrows in flight, mines, bomb arrows that have not exploded, other holes and items do not move.
 - **Harmless**: the hole kills nobody.
-- **Pickup**: nobody can pick up an open hole.
+- **Pickup**: nobody can pick up a landed black hole arrow, open or not: one that has not opened yet, after a late tick, waits for its next tick.
 - **End**: when its time is up the hole closes, and its arrow lies there as an ordinary landed arrow (`kind` empty, `rch` 0). `Reset()` and the start of a round remove holes with all other arrows.
 
 ### Block
@@ -628,8 +628,8 @@ Each tick:
 | Item | Location |
 |------|----------|
 | `TrainingOptions` struct | [game_room.go:63-74](../../backend/pkg/server/game_room.go#L63-L74) |
-| `IsTrainingComplete()` | [game_room.go:678-702](../../backend/pkg/server/game_room.go#L678-L702) |
-| Spectator throttling | [game_room.go:879-890](../../backend/pkg/server/game_room.go#L879-L890) |
+| `IsTrainingComplete()` | [game_room.go:682-706](../../backend/pkg/server/game_room.go#L682-L706) |
+| Spectator throttling | [game_room.go:883-894](../../backend/pkg/server/game_room.go#L883-L894) |
 
 **Options:**
 - `TickMultiplier` (1.0-20.0x) - Raises tick frequency (a 20ms tick becomes 20ms / multiplier). It does not change game speed: objects still move by velocity times sim-clock time elapsed, so in a wall-clock room a game runs at real-time speed whatever the multiplier; more ticks only sample it more often.
@@ -658,7 +658,7 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 | Item | Location |
 |------|----------|
 | `SpectatorThrottler` struct | [game_room.go:78-82](../../backend/pkg/server/game_room.go#L78-L82) |
-| `ShouldThrottleSpectatorUpdate()` | [game_room.go:879-890](../../backend/pkg/server/game_room.go#L879-L890) |
+| `ShouldThrottleSpectatorUpdate()` | [game_room.go:883-894](../../backend/pkg/server/game_room.go#L883-L894) |
 
 ## Concurrency Model
 

@@ -522,7 +522,7 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 
 					// Create a grounded arrow if the player has any. In the place of a black hole
 					// arrow one always lies, which is the hole
-					if arrowCount, exists := p.GetStateValue(constants.StateArrowCount); exists && arrowCount.(int) > 0 || arrow.isBlackHole() {
+					if arrowCount, exists := p.GetStateValue(constants.StateArrowCount); (exists && arrowCount.(int) > 0) || arrow.isBlackHole() {
 						raisedEvents = append(raisedEvents, p.replaceArrow(event.RoomID, arrow))
 					}
 
