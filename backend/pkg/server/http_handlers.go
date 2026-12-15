@@ -152,7 +152,7 @@ type CreateGameHTTPRequest struct {
 	MapType    string `json:"mapType"`
 	// Training mode options (all optional)
 	TrainingMode        bool    `json:"trainingMode,omitempty"`
-	TickMultiplier      float64 `json:"tickMultiplier,omitempty"`      // e.g., 10.0 for 10x speed
+	TickMultiplier      float64 `json:"tickMultiplier,omitempty"`      // e.g., 10.0 for 10x speed; above 1 only with TRAINING_STEP_API_ENABLED=true
 	MaxGameDurationSec  int     `json:"maxGameDurationSec,omitempty"`  // Auto-terminate after N seconds
 	DisableRespawnTimer bool    `json:"disableRespawnTimer,omitempty"` // Instant respawn for faster episodes
 	MaxKills            int     `json:"maxKills,omitempty"`            // End game after N total kills
@@ -408,6 +408,15 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
+		// An accelerated room costs about as much as tickMultiplier rooms
+		if req.TickMultiplier > 1 && !s.trainingStepAPIEnabled {
+			w.WriteHeader(http.StatusBadRequest)
+			writeJSON(w, CreateGameHTTPResponse{
+				Success: false,
+				Error:   fmt.Sprintf("a tickMultiplier above 1 is disabled on this server; start it with %s=true to enable it", TrainingStepAPIEnvVar),
+			})
+			return
+		}
 		if req.MaxGameDurationSec < 0 || req.MaxGameDurationSec > 3600 {
 			w.WriteHeader(http.StatusBadRequest)
 			writeJSON(w, CreateGameHTTPResponse{
@@ -493,7 +502,7 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 	}
 	if room.IsStepped() {
 		// A stepped room has no tick loop; it advances only when stepped
-		if !s.roomManager.AddSteppedGameRoom(room, MaxSteppedRooms, reportCreated) {
+		if !s.roomManager.AddGameRoomBelowLimit(room, MaxSteppedRooms, reportCreated) {
 			w.WriteHeader(http.StatusTooManyRequests)
 			writeJSON(w, CreateGameHTTPResponse{
 				Success: false,
@@ -501,9 +510,13 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-	} else {
-		reportCreated()
-		s.AddGameRoomAndStartTick(room)
+	} else if !s.AddGameRoomAndStartTick(room, reportCreated) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		writeJSON(w, CreateGameHTTPResponse{
+			Success: false,
+			Error:   "The server is full, try again later",
+		})
+		return
 	}
 
 	s.serverLock.Lock()

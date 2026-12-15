@@ -14,7 +14,7 @@ import (
 )
 
 func TestHandleCreateGame_TrainingModeValidation(t *testing.T) {
-	server := NewServer()
+	server := NewServer(WithTrainingStepAPI(true))
 
 	tests := []struct {
 		name           string
@@ -334,7 +334,7 @@ func TestHandleResetGame_MatchRoom_Conflict(t *testing.T) {
 }
 
 func TestHandleCreateGame_TrainingModeResponse(t *testing.T) {
-	server := NewServer()
+	server := NewServer(WithTrainingStepAPI(true))
 
 	// Create a training mode game and verify all fields are returned correctly
 	request := CreateGameHTTPRequest{

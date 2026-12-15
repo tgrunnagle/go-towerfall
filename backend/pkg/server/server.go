@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"log"
+	"math"
 	"net/http"
 	"sync"
 	"time"
@@ -75,25 +76,31 @@ type Server struct {
 	// Track game rooms
 	roomManager *RoomManager
 
-	// trainingStepAPIEnabled allows stepped rooms and the training step endpoint
+	// trainingStepAPIEnabled marks a server for training: it allows stepped rooms, the
+	// training step endpoint and accelerated rooms, and lifts MaxRooms
 	trainingStepAPIEnabled bool
 
 	// siem sends SIEM events, and nothing without WithLoggerProvider
 	siem siemEvents
 }
 
-// TrainingStepAPIEnvVar is the environment variable that enables stepped rooms and
-// the training step endpoint when set to "true".
+// TrainingStepAPIEnvVar is the environment variable that does what WithTrainingStepAPI
+// does when set to "true".
 const TrainingStepAPIEnvVar = "TRAINING_STEP_API_ENABLED"
 
 // MaxSteppedRooms is the most stepped rooms that may exist at once.
 const MaxSteppedRooms = 256
 
+// MaxRooms is the most rooms, not counting stepped ones, that may exist at once while the
+// training step API is disabled.
+const MaxRooms = 50
+
 // ServerOption customizes a Server at construction.
 type ServerOption func(*Server)
 
-// WithTrainingStepAPI enables or disables stepped rooms and the training step
-// endpoint. They are disabled by default.
+// WithTrainingStepAPI enables or disables stepped rooms, the training step endpoint and
+// accelerated rooms, which are training rooms with a tick multiplier above 1. They are
+// disabled by default. Enabling them lifts MaxRooms.
 func WithTrainingStepAPI(enabled bool) ServerOption {
 	return func(s *Server) {
 		s.trainingStepAPIEnabled = enabled
@@ -449,14 +456,22 @@ func (s *Server) cleanupInactiveRooms() {
 	}
 }
 
-// AddGameRoomAndStartTick adds a room to the room manager and starts its tick loop.
+// AddGameRoomAndStartTick adds a room to the room manager and starts its tick loop, unless
+// the server is full, and reports whether it did. onAdd is that of AddGameRoomBelowLimit.
 // Each tick runs on its own goroutine. Ticks that fall behind wait for the room's
 // simulation lock and run one after another, each up to the sim clock's time by then.
-func (s *Server) AddGameRoomAndStartTick(room *GameRoom) {
-	s.roomManager.AddGameRoom(room)
+func (s *Server) AddGameRoomAndStartTick(room *GameRoom, onAdd func()) bool {
+	maxRooms := MaxRooms
+	if s.trainingStepAPIEnabled {
+		maxRooms = math.MaxInt
+	}
+	if !s.roomManager.AddGameRoomBelowLimit(room, maxRooms, onAdd) {
+		return false
+	}
 	room.StartTickLoop(func(r *GameRoom, event *game_objects.GameEvent) {
 		go s.processEvent(r, event)
 	})
+	return true
 }
 
 // GetRoom returns a game room by ID. This is primarily intended for testing.
