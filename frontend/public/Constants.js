@@ -100,7 +100,7 @@ export class Constants {
     static CATCH_FLASH_COLOR = '#f1c40f';
 
     // Items, and what a bomb, a shield, a swap arrow, a mine, a blink arrow, a black hole, a recall
-    // arrow, feather boots, a magnet and the low gravity do
+    // arrow, feather boots, a magnet, a cloak and the low gravity do
     static ITEM_BOB_PX = 3; // up and down from its place
     static ITEM_BOB_HZ = 0.8;
     static BOMB_PLAIN_COLOR = '#2b2233';
@@ -168,6 +168,16 @@ export class Constants {
     static MAGNET_ARC_OFFSETS_PX = [18, 24]; // outside the player radius, and a shield's bubble
     static MAGNET_ARC_HALF_RAD = 0.45; // how far each arc reaches to both sides of its middle
     static MAGNET_ARC_LINE_WIDTH = 3;
+    static CLOAK_TIME_SEC = 6; // the server's CloakDurationSec
+    static CLOAK_PLAIN_COLOR = '#4c5fa8';
+    static CLOAK_RIM_COLOR = '#2b2233';
+    static CLOAK_TIME_COLOR = '#8fa0e0'; // of the bar with the time left
+    static CLOAK_WEARER_ALPHA = 0.5; // of a cloaked player, for itself and for spectators
+    static CLOAK_SHIMMER_ALPHA = 0.6; // of the outline that other players see, when it starts to fade
+    static CLOAK_SHIMMER_FADE_MS = 800; // less than the second from one to the next
+    static CLOAK_SHIMMER_COLOR = '#ffffff';
+    static CLOAK_SHIMMER_RIM_COLOR = '#2b2233';
+    static CLOAK_SHIMMER_LINE_WIDTH = 2;
 
     // Bars under the current player, one for each item with a time limit that acts on it,
     // which shrink with the time left
