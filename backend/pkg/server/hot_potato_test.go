@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"maps"
 	"testing"
 	"time"
@@ -393,6 +394,35 @@ func TestHotPotato_HolderDies_NoBlast(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A holder that dies in the blast of another potato has lost its own, also if it has respawned in
+// the same tick, in touch with another player.
+func TestHotPotato_HolderDiesInAnothersBlast_RespawnsWithoutOne(t *testing.T) {
+	t.Parallel()
+	room, clock := newManualClockRoom(t, &TrainingOptions{Enabled: true, DisableRespawnTimer: true})
+	r := &potatoRoom{GameRoom: room, clock: clock, at: map[string][2]float64{"killer": {openX, openY}, "victim": {openX + 60, openY}}}
+	// Every spawn location has a player on it, so whoever respawns touches one
+	for i, location := range room.Map.GetRespawnLocations() {
+		r.join(t, fmt.Sprintf("waiting %d", i), location.X, location.Y)
+	}
+	// The victim's explodes first. The killer joined before it, so the room finds it to be a
+	// holder before that blast
+	r.givePotato(t, "victim")
+	first := r.takenAt
+	r.givePotato(t, "killer")
+	r.takenAt = first
+
+	update := r.runUntil(t, potatoFuse)
+
+	if deaths := deathsInUpdate(update); !maps.Equal(deaths, map[string]int{"killer": 1, "victim": 1}) {
+		t.Fatalf("deaths = %v, want one of each holder", deaths)
+	}
+	x, y := playerXY(t, roomPlayer(t, room, "killer"))
+	if playerDead(t, roomPlayer(t, room, "killer")) || !isRespawnLocation(room, x, y) {
+		t.Fatalf("the killer is at (%v, %v), want it respawned beside a waiting player", x, y)
+	}
+	r.assertHolders(t)
 }
 
 // The place of the blast is no secret, unlike that of the holder that its shield saves from it.

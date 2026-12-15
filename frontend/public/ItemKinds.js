@@ -469,8 +469,8 @@ function drawPlainPresent(canvasCtx, x, y, radius) {
     canvasCtx.fill();
 }
 
-// How often the fuse of a hot potato has ticked by when it has leftMs left, with the part of
-// the way to its next tick: at a rate that rises evenly from the first to the last one
+// How many times the fuse of a hot potato has ticked once it has leftMs left. The fraction is how
+// far it is towards its next tick. The ticks per second rise evenly while it burns
 export function fuseTicks(leftMs) {
     const { HOT_POTATO_TIME_SEC: fuseSec, HOT_POTATO_FIRST_TICKS_PER_SEC: first, HOT_POTATO_LAST_TICKS_PER_SEC: last } = Constants;
     const burntSec = Math.min(Math.max(fuseSec - leftMs / 1000, 0), fuseSec);

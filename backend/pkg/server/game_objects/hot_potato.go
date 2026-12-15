@@ -58,8 +58,14 @@ func ResolveHotPotatoes(roomID string, roomObjects []GameObject) ([]GameObject, 
 
 	// The holders from before anybody passes one on: each potato moves once per tick
 	for _, holder := range holders {
-		if receiver := holder.potatoReceiver(roomObjects); receiver != nil {
-			receiver.receivePotato(holder.passPotato())
+		receiver := holder.potatoReceiver(roomObjects)
+		if receiver == nil {
+			continue
+		}
+		// A blast above can have killed the holder, which then has no potato, also if it has
+		// respawned already
+		if potato := holder.passPotato(); potato != nil {
+			receiver.receivePotato(potato)
 			changed = append(changed, holder, receiver)
 		}
 	}
@@ -128,12 +134,15 @@ func (p *PlayerGameObject) canReceivePotato() bool {
 	return p.potato == nil && !p.clock.Now().Before(p.potatoSafeUntil)
 }
 
-// passPotato takes the player's hot potato away and returns it as the one who gets it holds it:
-// the fuse burns on.
+// passPotato takes the player's hot potato away and returns the one to give to the receiver: it
+// has the same fuse end, and the player as its passer. It returns nil if the player holds none.
 func (p *PlayerGameObject) passPotato() *hotPotato {
 	p.eventMutex.Lock()
 	defer p.eventMutex.Unlock()
 
+	if p.potato == nil {
+		return nil
+	}
 	passed := &hotPotato{fuseEnd: p.potato.fuseEnd, passerID: p.GetID()}
 	p.dropPotato()
 	p.potatoSafeUntil = p.clock.Now().Add(hotPotatoReturnDelay)
