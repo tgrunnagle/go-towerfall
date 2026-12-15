@@ -16,7 +16,8 @@ import sys
 import time
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, nullcontext
-from typing import Any
+from pathlib import Path
+from typing import Any, BinaryIO
 
 import torch
 from stable_baselines3.common.utils import get_device
@@ -371,6 +372,33 @@ def _print_stopped(run: TrainingRun) -> None:
     console.print(f"Last checkpoint: {run.last_checkpoint}", soft_wrap=True)
 
 
+def _open_to_append(path: Path) -> BinaryIO:
+    """Open a file for child processes that each write to its end.
+
+    On Windows, Python's append mode stays behind in this process: a child that
+    inherits the file writes from where the file ended when it was opened, over
+    what others have written since. A handle that may only append does not.
+    """
+    if sys.platform != "win32":
+        return open(path, "ab")
+    import _winapi
+    import msvcrt
+
+    file_append_data, file_read_attributes, synchronize = 0x4, 0x80, 0x100000
+    share_read_write_delete = 0x7
+    open_always = 4
+    handle = _winapi.CreateFile(
+        str(path),
+        file_append_data | file_read_attributes | synchronize,
+        share_read_write_delete,
+        0,
+        open_always,
+        0,
+        0,
+    )
+    return open(msvcrt.open_osfhandle(handle, os.O_APPEND), "ab")
+
+
 def spawn_trainer(tracker: RunTracker, run_id: str) -> subprocess.Popen[bytes]:
     """Spawn a detached process that trains a pending run.
 
@@ -392,7 +420,7 @@ def spawn_trainer(tracker: RunTracker, run_id: str) -> subprocess.Popen[bytes]:
         creationflags = (
             subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
         )
-    with open(tracker.log_path(run_id), "ab") as log:
+    with _open_to_append(tracker.log_path(run_id)) as log:
         return subprocess.Popen(  # noqa: S603  argv is sys.executable plus our CLI args, no shell
             command,
             stdin=subprocess.DEVNULL,
@@ -406,21 +434,32 @@ def spawn_trainer(tracker: RunTracker, run_id: str) -> subprocess.Popen[bytes]:
 
 
 def wait_for_first_step(
-    tracker: RunTracker, run_id: str, trainer: subprocess.Popen[bytes]
+    tracker: RunTracker,
+    run_id: str,
+    trainer: subprocess.Popen[bytes],
+    attempt: str | None,
 ) -> TrainingRun:
     """Wait until a spawned trainer has taken its first step, or has ended.
 
+    Args:
+        tracker: Where the run is recorded
+        run_id: The run the trainer was spawned for
+        trainer: The spawned process
+        attempt: The attempt that spawned it; None if a trainer of an earlier
+            attempt may still take the run
+
     Returns:
         The run's record: running, in a final state (failed, if the trainer
-        died without recording one), or still pending after
-        FIRST_STEP_TIMEOUT_SECONDS
+        died without recording one), or still pending, after
+        FIRST_STEP_TIMEOUT_SECONDS or because the trainer has ended and one of
+        another attempt may still take the run
     """
     deadline = time.monotonic() + FIRST_STEP_TIMEOUT_SECONDS
     while True:
         ended = trainer.poll() is not None
         if ended:
             tracker.fail_dead_run(
-                run_id, "The trainer ended before its first step", even_untaken=True
+                run_id, "The trainer ended before its first step", attempt
             )
         run = tracker.get_run(run_id)
         if run is None:

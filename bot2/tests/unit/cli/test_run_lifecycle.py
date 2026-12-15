@@ -9,7 +9,7 @@ import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import BinaryIO
+from typing import Any, BinaryIO
 
 import pytest
 from typer.testing import CliRunner
@@ -51,6 +51,21 @@ def tracker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> RunTracker:
     """The runs the CLI sees, in its default directory under `tmp_path`."""
     monkeypatch.chdir(tmp_path)
     return RunTracker("./.training_runs")
+
+
+def queued_run(tracker: RunTracker, tmp_path: Path) -> TrainingRun:
+    """A run waiting for a trainer that is to resume it from a checkpoint.
+
+    The checkpoint passes for one, but cannot be trained from.
+    """
+    checkpoint = tmp_path / "checkpoint_64.zip"
+    with zipfile.ZipFile(checkpoint, "w") as archive:
+        for name in SB3_ARCHIVE_ENTRIES:
+            archive.writestr(name, "")
+    run = create_run(tracker)
+    run.last_checkpoint = str(checkpoint)
+    tracker.save_run(run)
+    return run
 
 
 class TestRunLiveness:
@@ -309,7 +324,7 @@ class TestBackgroundStart:
         monkeypatch.setenv("PYTHONHOME", str(tracker.runs_dir))
         run = create_run(tracker)
         trainer = spawn_trainer(tracker, run.run_id)
-        ended = wait_for_first_step(tracker, run.run_id, trainer)
+        ended = wait_for_first_step(tracker, run.run_id, trainer, run.attempt)
         assert ended.state == "failed"
         assert ended.error_message == "The trainer ended before its first step"
         assert tracker.log_path(run.run_id).read_text(errors="replace")
@@ -341,12 +356,7 @@ class TestBackgroundStart:
         self, tracker: RunTracker, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """The log also holds the lines of the run's earlier trainers."""
-        checkpoint = tmp_path / "checkpoint_64.zip"
-        with zipfile.ZipFile(checkpoint, "w") as archive:
-            for name in SB3_ARCHIVE_ENTRIES:
-                archive.writestr(name, "")
-        run = create_run(tracker)
-        run.last_checkpoint = str(checkpoint)
+        run = queued_run(tracker, tmp_path)
         run.stop()
         tracker.save_run(run)
         tracker.log_path(run.run_id).write_text("an earlier error\n")
@@ -383,6 +393,87 @@ class TestBackgroundStart:
         assert "could not be started: no more processes" in output
         [run] = tracker.list_runs()
         assert run.state == "failed"
+
+    @pytest.mark.parametrize("spawned", [True, False])
+    def test_second_attempt_leaves_the_run_to_the_first(
+        self,
+        tracker: RunTracker,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        spawned: bool,
+    ) -> None:
+        """Its trainer dies or cannot be spawned, and the first's is on its way."""
+        run = queued_run(tracker, tmp_path)
+
+        class DeadPopen:
+            def __init__(self, *args: object, **kwargs: object) -> None:
+                if not spawned:
+                    raise OSError("no more processes")
+
+            def poll(self) -> int:
+                return 1
+
+        monkeypatch.setattr("bot.cli.run_session.subprocess.Popen", DeadPopen)
+        exit_code, output = invoke("resume", "--background", "--run-id", run.run_id)
+
+        assert exit_code == 1
+        assert "is left pending" in output
+        saved = tracker.get_run(run.run_id)
+        assert saved is not None
+        assert (saved.state, saved.error_message) == ("pending", None)
+
+    def test_first_attempt_leaves_the_run_to_the_second(
+        self, tracker: RunTracker, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The first's trainer dies after the second has queued the run."""
+        run = queued_run(tracker, tmp_path)
+        run.stop()
+        tracker.save_run(run)
+
+        class OvertakenPopen:
+            def __init__(self, *args: object, **kwargs: object) -> None:
+                seen, again = (tracker.get_run(run.run_id) for _ in range(2))
+                assert seen is not None and again is not None
+                assert seen.state == "pending"
+                tracker.queue_resume(seen, again)
+
+            def poll(self) -> int:
+                return 1
+
+        monkeypatch.setattr("bot.cli.run_session.subprocess.Popen", OvertakenPopen)
+        exit_code, output = invoke("resume", "--background", "--run-id", run.run_id)
+
+        assert exit_code == 1
+        assert "is left pending" in output
+        saved = tracker.get_run(run.run_id)
+        assert saved is not None
+        assert saved.state == "pending"
+
+    def test_trainers_of_one_run_append_to_its_log(
+        self, tracker: RunTracker, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Neither writes over the other's lines, though both open the log first."""
+        writer = (
+            "import pathlib, sys, time\n"
+            "while not pathlib.Path(sys.argv[1]).exists(): time.sleep(0.01)\n"
+            "print('written by', sys.argv[1])\n"
+        )
+        names = iter(["first", "second"])
+        popen = subprocess.Popen
+
+        def spawn_writer(command: object, **kwargs: Any) -> object:
+            return popen([sys.executable, "-c", writer, next(names)], **kwargs)
+
+        monkeypatch.setattr("bot.cli.run_session.subprocess.Popen", spawn_writer)
+        run = create_run(tracker)
+        tracker.log_path(run.run_id).write_bytes(b"earlier\n")
+        writers = [spawn_trainer(tracker, run.run_id) for _ in range(2)]
+        for name, process in zip(["first", "second"], writers, strict=True):
+            (tmp_path / name).touch()
+            assert process.wait(CHILD_TIMEOUT_SECONDS) == 0
+
+        log = tracker.log_path(run.run_id).read_text()
+        assert log.splitlines() == ["earlier", "written by first", "written by second"]
 
     def test_interrupted_wait_names_the_run(
         self, tracker: RunTracker, monkeypatch: pytest.MonkeyPatch

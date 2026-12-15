@@ -176,28 +176,41 @@ def start(
     _train(tracker, run, background)
 
 
-def _train(tracker: RunTracker, run: TrainingRun, background: bool) -> None:
+def _train(
+    tracker: RunTracker,
+    run: TrainingRun,
+    background: bool,
+    others_coming: bool = False,
+) -> None:
     """Train a pending run, here or in a background process.
 
     A background run is left to itself once it has taken its first step, so
-    what keeps it from starting is reported here.
+    what keeps it from starting is reported here. If `others_coming`, a trainer
+    of an earlier attempt may be on its way to the run, so this one's early end
+    does not fail the run.
     """
     if not background:
         _run_session(RunSession(tracker, run.run_id))
         return
 
+    attempt = None if others_coming else run.attempt
+    left_pending = (
+        f"Run {run.run_id} is left pending, for a trainer that another command "
+        "started. If none comes, resume it again."
+    )
     log_path = tracker.log_path(run.run_id)
     log_start = log_path.stat().st_size if log_path.exists() else 0
     try:
         trainer = spawn_trainer(tracker, run.run_id)
     except OSError as e:
         error = f"The trainer could not be started: {e}"
-        tracker.fail_dead_run(run.run_id, error, even_untaken=True)
         print_error(error)
+        if not tracker.fail_dead_run(run.run_id, error, attempt):
+            print_warning(left_pending)
         raise typer.Exit(1)
     console.print(f"Waiting for the first step of run [cyan]{run.run_id}[/cyan]...")
     try:
-        run = wait_for_first_step(tracker, run.run_id, trainer)
+        run = wait_for_first_step(tracker, run.run_id, trainer, attempt)
     except KeyboardInterrupt:
         print_warning("No longer waiting; the run goes on in the background. Stop it:")
         console.print(f"  uv run python -m bot.cli train stop --run-id {run.run_id}")
@@ -206,6 +219,11 @@ def _train(tracker: RunTracker, run: TrainingRun, background: bool) -> None:
     if run.state == "failed":
         print_error(f"Run {run.run_id} failed to start. The end of {log_path}:")
         typer.echo(_log_tail(log_path, log_start))
+        raise typer.Exit(1)
+    if run.state == "pending" and trainer.poll() is not None:
+        print_error(f"The trainer ended before its first step. The end of {log_path}:")
+        typer.echo(_log_tail(log_path, log_start))
+        print_warning(left_pending)
         raise typer.Exit(1)
     if run.state == "pending":
         print_warning("The run is still starting; its log shows how far it is")
@@ -449,6 +467,7 @@ def resume(
             --checkpoint-dir ./self_play_checkpoints --timesteps 10000000
     """
     tracker = get_tracker()
+    others_coming = False
     if run_id is not None and config_file is not None:
         print_error("--config applies only with --checkpoint")
         raise typer.Exit(1)
@@ -510,6 +529,7 @@ def resume(
         except RunBusyError as e:
             print_error(str(e))
             raise typer.Exit(1)
+        others_coming = run.state == "pending"
         run = resumed
 
     elif checkpoint is not None:
@@ -545,7 +565,7 @@ def resume(
     if config.opponent == SELF_PLAY:
         console.print(f"[bold]Registry:[/bold] {config.registry_path}")
 
-    _train(tracker, run, background)
+    _train(tracker, run, background, others_coming)
 
 
 @app.command("status")

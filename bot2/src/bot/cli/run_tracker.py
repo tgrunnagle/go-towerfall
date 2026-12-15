@@ -92,6 +92,8 @@ class TrainingRun:
         end_time: When the run ended (if applicable)
         pid: Process ID of the run's trainer, from when it takes the run until
             it ends
+        attempt: ID of the latest start or resume to queue the run for a
+            trainer; None in a record of an earlier version
         generation: Generation the run's model is registered as; for
             self-play, the last generation it has registered. None until known
         timesteps: Current timesteps completed
@@ -110,6 +112,7 @@ class TrainingRun:
     start_time: str | None = None
     end_time: str | None = None
     pid: int | None = None
+    attempt: str | None = None
     generation: int | None = None
     timesteps: int = 0
     fps: float | None = None
@@ -140,6 +143,7 @@ class TrainingRun:
         """
         return cls(
             run_id=str(uuid.uuid4())[:8],
+            attempt=uuid.uuid4().hex,
             config_path=config_path,
             config_snapshot=config_snapshot or {},
             checkpoint_dir=checkpoint_dir,
@@ -175,6 +179,7 @@ class TrainingRun:
     def resume(self) -> None:
         """Mark the run as waiting for a trainer to continue it."""
         self.state = "pending"
+        self.attempt = uuid.uuid4().hex
         self.end_time = None
         self.error_message = None
         self.fps = None
@@ -550,15 +555,16 @@ class RunTracker:
             self.save_run(resumed)
 
     def fail_dead_run(
-        self, run_id: str, error: str, even_untaken: bool = False
+        self, run_id: str, error: str, attempt: str | None = None
     ) -> bool:
         """Record a run as failed if its trainer ended without recording how.
 
         Args:
             run_id: Run identifier
             error: The error message to record
-            even_untaken: Whether to fail a pending run that no trainer has
-                taken, too. Only for a caller that knows that none will
+            attempt: The caller's attempt, if its trainer has ended or never
+                was. A pending run that no trainer has taken is failed too,
+                unless a later attempt has queued it again
 
         Returns:
             Whether the run was recorded as failed
@@ -568,9 +574,11 @@ class RunTracker:
                 # Read while holding the lock: the trainer may have recorded
                 # its final state just before it let go.
                 run = self.get_run(run_id)
-                if run is None or not (
-                    _claims_trainer(run) or (even_untaken and run.state == "pending")
-                ):
+                if run is None:
+                    return False
+                untaken = run.state == "pending" and run.pid is None
+                given_up = untaken and attempt is not None and run.attempt == attempt
+                if not (_claims_trainer(run) or given_up):
                     return False
                 run.fail(error)
                 self.save_run(run)

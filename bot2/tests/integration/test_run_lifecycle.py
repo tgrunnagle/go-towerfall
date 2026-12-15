@@ -91,9 +91,9 @@ def _copy_run(tracker: RunTracker, run: TrainingRun, run_id: str) -> TrainingRun
 
 
 def _lasting(run: TrainingRun) -> dict[str, object]:
-    """What a run's record says apart from its ID, its times and its speed."""
+    """What a run's record says apart from its IDs, its times and its speed."""
     record = json.loads(json.dumps(run.to_dict()).replace(run.run_id, "<run-id>"))
-    for name in ("start_time", "end_time", "fps"):
+    for name in ("start_time", "end_time", "fps", "attempt"):
         assert record.pop(name) is not None
     return record
 
