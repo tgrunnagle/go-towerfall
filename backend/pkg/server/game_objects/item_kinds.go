@@ -71,6 +71,12 @@ var itemKinds = []ItemKind{
 		Name:        "Ghost arrow",
 		Description: "Walls are only a suggestion, for two seconds.",
 	},
+	{
+		Kind:        constants.ItemKindBlink,
+		Type:        ItemTypeArrow,
+		Name:        "Blink arrow",
+		Description: "You teleport to where your next arrow lands or hits.",
+	},
 }
 
 // ItemKinds returns every kind of item that can drop.

@@ -97,6 +97,7 @@ const GamePage = () => {
             <p>Take a sticky mine, and your next arrow becomes a mine where it lands: when its light blinks it explodes as anyone comes near, you too</p>
             <p>Take a split arrow, and your next shot fires three arrows in a fan for the price of one</p>
             <p>Take a ghost arrow, and your next arrow flies through blocks for two seconds</p>
+            <p>Take a blink arrow, and you teleport to where your next arrow lands or hits</p>
             <p>Press <strong>M</strong> to mute or unmute the sound</p>
             <p>With an Xbox controller:</p>
             <p><strong>Left stick</strong> or <strong>D-pad</strong> to move, up to jump, and down to fall fast</p>

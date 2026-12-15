@@ -73,6 +73,14 @@ const ITEM_KINDS = {
         // Half transparent for as long as it passes through blocks
         arrowAlpha: Constants.GHOST_ARROW_ALPHA,
     },
+    blink: {
+        itemFrame: 'blink',
+        itemCentreY: 6,
+        iconFrame: 'blinkIcon',
+        drawPlain: drawPlainSpark,
+        arrowFrame: 'blinkArrow',
+        arrowPlainColor: Constants.BLINK_COLOR,
+    },
 };
 
 // A kind that a newer server sends and this client does not know
@@ -207,6 +215,18 @@ function drawPlainGhost(canvasCtx, x, y, radius) {
         canvasCtx.fillStyle = Constants.GHOST_PLAIN_RIM_COLOR;
         canvasCtx.fill();
     });
+}
+
+// A four-pointed spark
+function drawPlainSpark(canvasCtx, x, y, radius) {
+    const inner = radius / 3;
+    canvasCtx.beginPath();
+    canvasCtx.moveTo(x, y - radius);
+    [[inner, -inner], [radius, 0], [inner, inner], [0, radius], [-inner, inner], [-radius, 0], [-inner, -inner]]
+        .forEach(([dx, dy]) => canvasCtx.lineTo(x + dx, y + dy));
+    canvasCtx.closePath();
+    canvasCtx.fillStyle = Constants.BLINK_COLOR;
+    canvasCtx.fill();
 }
 
 // A disc with a rim
