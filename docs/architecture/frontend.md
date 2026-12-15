@@ -325,7 +325,7 @@ The shared `sprites` instance:
 | `isLoaded()` | L106-108 | Whether the named sheets can be drawn |
 | `draw()` | L112-130 | Draws a frame, optionally mirrored or tinted |
 | `tintedFrame()` | L132-151 | A frame multiplied by a colour, cached per frame and colour |
-| `reset()` | L153-155 | Drops the tinted frames, from `GameStateManager.reset()` |
+| `reset()` | L154-156 | Drops the tinted frames, from `GameStateManager.reset()` |
 
 **Plain-shape fallback.** The game never waits for art. Until a sheet loads, or if it fails, whatever needs it draws a plain shape: a circle with velocity and aim lines for a player (which needs both `player.png` and `items.png`), a triangle or 'X' for an arrow, a ring with ticks for the reticle, a disc with a fuse for a bomb, a blue shape with a point at the bottom for a shield, two triangles that point opposite ways for a swap arrow item, a disc with a band for a bouncy arrow's item, a half disc on a striped base for a mine, three strokes that fan out for a split arrow's item, a pale disc with two craters for the low gravity item, a disc with a rim for an item of an unknown kind (also once the sheets are loaded), a flat green polygon for a block, a plain colour for the backdrop.
 
@@ -477,9 +477,9 @@ Game timing and rendering constants:
 - Training overlay settings (L166-171)
 - Overlay margin and name length (L173-175)
 - Match score settings (L177-182)
-- Room effect banner settings (L184-190): font, colours, padding, height, gaps
-- Kill feed settings (L192-200)
-- Plain reticle settings (L202-208): size, line and outline widths, colours
+- Room effect banner settings (L184-191): font, colours, padding, height, gaps
+- Kill feed settings (L193-201)
+- Plain reticle settings (L203-209): size, line and outline widths, colours
 
 ## React Application
 
@@ -693,7 +693,7 @@ window.APP_CONFIG = {
 | Kill effects | KillEffects.js | 5-70 | createBurstAnimation, Impact |
 | Kill feed | KillFeed.js | 9-50 | KillFeed |
 | Match score | MatchScore.js | 7-46 | isRoundStart, drawMatchScore |
-| Room effects | RoomEffects.js | 9-83 | RoomEffects: banners and tint |
+| Room effects | RoomEffects.js | 9-94 | RoomEffects: banners and tint; drawIcon |
 | Sounds and mute | Sounds.js | 8-144 | SOUNDS, SoundPlayer |
 | Sprite frames and drawing | Sprites.js | 32-157 | FRAMES, sprites |
 | Player pose rule | PlayerPose.js | 16-39 | nextPose |

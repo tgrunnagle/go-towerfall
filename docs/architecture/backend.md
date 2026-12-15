@@ -116,13 +116,13 @@ Each room runs an independent tick loop with its own game state, except a steppe
 
 | Item | Location |
 |------|----------|
-| `GameRoom` struct | [game_room.go:85-158](../../backend/pkg/server/game_room.go#L85-L158) |
-| `NewGameRoomWithTrainingConfig()` | [game_room.go:262-353](../../backend/pkg/server/game_room.go#L262-L353) |
-| `WithClock()` / `AsStepped()` / `WithSeed()` / `WithItemDrops()` / `WithRounds()` room options | [game_room.go:202-241](../../backend/pkg/server/game_room.go#L202-L241) |
+| `GameRoom` struct | [game_room.go:85-162](../../backend/pkg/server/game_room.go#L85-L162) |
+| `NewGameRoomWithTrainingConfig()` | [game_room.go:266-358](../../backend/pkg/server/game_room.go#L266-L358) |
+| `WithClock()` / `AsStepped()` / `WithSeed()` / `WithItemDrops()` / `WithRounds()` room options | [game_room.go:206-245](../../backend/pkg/server/game_room.go#L206-L245) |
 | Item drops | [item_drops.go](../../backend/pkg/server/item_drops.go) |
-| `StartTickLoop()` | [game_room.go:611-640](../../backend/pkg/server/game_room.go#L611-L640) |
-| `Handle()` (event processing) | [game_room.go:458-513](../../backend/pkg/server/game_room.go#L458-L513) |
-| `Reset()` (training episode reset) | [game_room.go:800-864](../../backend/pkg/server/game_room.go#L800-L864) |
+| `StartTickLoop()` | [game_room.go:617-646](../../backend/pkg/server/game_room.go#L617-L646) |
+| `Handle()` (event processing) | [game_room.go:464-519](../../backend/pkg/server/game_room.go#L464-L519) |
+| `Reset()` (training episode reset) | [game_room.go:806-871](../../backend/pkg/server/game_room.go#L806-L871) |
 | `TrainingOptions` struct | [game_room.go:63-74](../../backend/pkg/server/game_room.go#L63-L74) |
 
 **Tick configuration:**
@@ -481,7 +481,7 @@ Message handlers: [message_handlers.go](../../backend/pkg/server/message_handler
 
 An update is written to a connection only while that connection is in the room. So after a `RejoinGameResponse` a client gets no update of the room it was in before, whose `seq` would be unrelated.
 
-**Event processing flow:** [message_handlers.go:241-356](../../backend/pkg/server/message_handlers.go#L241-L356)
+**Event processing flow:** [message_handlers.go:241-358](../../backend/pkg/server/message_handlers.go#L241-L358)
 
 ## Bot Action API
 
@@ -623,8 +623,8 @@ Each tick:
 | Item | Location |
 |------|----------|
 | `TrainingOptions` struct | [game_room.go:63-74](../../backend/pkg/server/game_room.go#L63-L74) |
-| `IsTrainingComplete()` | [game_room.go:678-702](../../backend/pkg/server/game_room.go#L678-L702) |
-| Spectator throttling | [game_room.go:879-890](../../backend/pkg/server/game_room.go#L879-L890) |
+| `IsTrainingComplete()` | [game_room.go:684-708](../../backend/pkg/server/game_room.go#L684-L708) |
+| Spectator throttling | [game_room.go:886-897](../../backend/pkg/server/game_room.go#L886-L897) |
 
 **Options:**
 - `TickMultiplier` (1.0-20.0x) - Raises tick frequency (a 20ms tick becomes 20ms / multiplier). It does not change game speed: objects still move by velocity times sim-clock time elapsed, so in a wall-clock room a game runs at real-time speed whatever the multiplier; more ticks only sample it more often.
@@ -653,7 +653,7 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 | Item | Location |
 |------|----------|
 | `SpectatorThrottler` struct | [game_room.go:78-82](../../backend/pkg/server/game_room.go#L78-L82) |
-| `ShouldThrottleSpectatorUpdate()` | [game_room.go:879-890](../../backend/pkg/server/game_room.go#L879-L890) |
+| `ShouldThrottleSpectatorUpdate()` | [game_room.go:886-897](../../backend/pkg/server/game_room.go#L886-L897) |
 
 ## Concurrency Model
 
@@ -663,7 +663,7 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 | Room | `simLock` | [game_room.go:97](../../backend/pkg/server/game_room.go#L97) | The room's simulation: one event, reset, join, leave or state read at a time. Also the state of its match |
 | Room | `LockObject` | [game_room.go:101](../../backend/pkg/server/game_room.go#L101) | Player list, stats, kill count, episode and training start time |
 | Stepped room | `stepLock` | [game_room.go](../../backend/pkg/server/game_room.go) | One step at a time per stepped room |
-| Room spawn random | `lockedRand.mu` | [game_room.go:163](../../backend/pkg/server/game_room.go#L163) | Per-room random source (`*rand.Rand` is not concurrency-safe) |
+| Room spawn random | `lockedRand.mu` | [game_room.go:167](../../backend/pkg/server/game_room.go#L167) | Per-room random source (`*rand.Rand` is not concurrency-safe) |
 | Connection | `WriteMutex` | [server.go:53](../../backend/pkg/server/server.go#L53) | Concurrent WebSocket writes |
 | GameObject | `Mutex` | [base_game_object.go:69](../../backend/pkg/server/game_objects/base_game_object.go#L69) | State read/write |
 | Player | `eventMutex` | [player_game_object.go](../../backend/pkg/server/game_objects/player_game_object.go) | One event at a time per player: held keys, dash, wall jump, respawn deadline, and the state as a whole |
