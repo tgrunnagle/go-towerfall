@@ -306,27 +306,21 @@ func (s *Server) sendGameUpdate(update GameUpdateQueueItem) error {
 	// If this is a training game with accelerated tick rate, check if we should throttle spectator updates
 	shouldThrottle := room.ShouldThrottleSpectatorUpdate()
 
-	// Recipients share a payload unless somebody is cloaked: then spectators, each cloaked
-	// player, and the players that are not cloaked get different ones
+	// Recipients with the same view share its payload
 	payloads := make(map[*types.GameUpdate]json.RawMessage)
 	othersView := updateMessage.For("")
 	for _, to := range recipients {
-		player, exists := room.GetPlayer(to.playerID)
-		isSpectator := exists && player.IsSpectator
+		player, isInRoom := room.GetPlayer(to.playerID)
+		isSpectator := isInRoom && player.IsSpectator
 		// For training games, skip this update for spectators due to throttling, to
 		// maintain a viewable frame rate
 		if shouldThrottle && isSpectator {
 			continue
 		}
 
-		view := othersView
-		if isSpectator {
-			view = updateMessage
-		} else if _, isCloaked := updateMessage.Cloaked[to.playerID]; isCloaked {
-			view = updateMessage.For(to.playerID)
-		}
-		payload, exists := payloads[view]
-		if !exists {
+		view := viewOf(updateMessage, othersView, to.playerID, isSpectator)
+		payload, isMarshalled := payloads[view]
+		if !isMarshalled {
 			var err error
 			if payload, err = json.Marshal(view); err != nil {
 				// Marshalling fails on a state with a NaN, a known issue. Drop such an update
@@ -343,6 +337,19 @@ func (s *Server) sendGameUpdate(update GameUpdateQueueItem) error {
 	}
 
 	return nil
+}
+
+// viewOf returns what a recipient gets of an update: a spectator the truth, a cloaked player the
+// truth about itself, and everybody else othersView, which is the update for a player that is not
+// cloaked. All three are the update itself while nobody is cloaked.
+func viewOf(update, othersView *types.GameUpdate, playerID string, isSpectator bool) *types.GameUpdate {
+	if isSpectator {
+		return update
+	}
+	if _, isCloaked := update.Cloaked[playerID]; isCloaked {
+		return update.For(playerID)
+	}
+	return othersView
 }
 
 // writeToRoomConnection writes a message about a room to one of its connections. Callers

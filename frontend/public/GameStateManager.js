@@ -287,7 +287,7 @@ export class GameStateManager {
         }
 
         this.killFeed.add(this.describePlayer(killerId), this.describePlayer(victimId));
-        this.sounds.play('kill', this.isCurrentPlayer(killerId));
+        this.playSoundOf(killerId, 'kill');
 
         if (!isReducedMotion()) {
             this.impact.start(performance.now(), this.isCurrentPlayer(killerId) || this.isCurrentPlayer(victimId));

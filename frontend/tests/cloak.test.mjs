@@ -4,7 +4,7 @@ import { beforeEach, test } from 'node:test';
 import { Constants } from '../public/Constants.js';
 import { GameStateManager } from '../public/GameStateManager.js';
 import { FRAMES, sprites } from '../public/Sprites.js';
-import { arrowState, FakeCanvas, fakeClock, installFakeBrowser, playerState, statesById } from './fake-browser.mjs';
+import { arrowState, FakeCanvas, fakeClock, installFakeBrowser, playerDied, playerState, statesById } from './fake-browser.mjs';
 
 installFakeBrowser();
 
@@ -135,6 +135,16 @@ test('a hidden player makes no sound but that of the shot that reveals it', () =
     assert.deepEqual(sounds, ['shot']);
     update(shown({ ac: 4 }));
     assert.deepEqual(sounds, ['shot', 'pickup']);
+});
+
+test('a kill by a hidden player makes no sound, and one by a player without a cloak does', () => {
+    const kill = () => manager.handleGameStateUpdate({ events: [playerDied('me', 'other')], objectStates: {} });
+    update(playerState('me'), hidden(0));
+    kill();
+    assert.deepEqual(sounds, []);
+    update(shown());
+    kill();
+    assert.deepEqual(sounds, ['kill']);
 });
 
 test('a player that comes out of its cloak while it draws shows no charge of unknown length', () => {

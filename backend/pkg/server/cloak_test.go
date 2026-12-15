@@ -87,6 +87,15 @@ func asInt(value interface{}) (int, bool) {
 	return 0, false
 }
 
+// assertShimmeredAt checks that a state has the sim time of the last shimmer, by which clients
+// tell a new one.
+func assertShimmeredAt(t *testing.T, state map[string]interface{}, want time.Time) {
+	t.Helper()
+	if got := state[constants.StateLastLocUpdateTime]; got != want {
+		t.Errorf("another player gets a shimmer from %v, want %v", got, want)
+	}
+}
+
 // assertTrue checks that a state is the true one of a player that is at a place.
 func assertTrue(t *testing.T, state map[string]interface{}, place [2]float64) {
 	t.Helper()
@@ -199,54 +208,97 @@ func TestCloak_HidesPositionPerRecipient(t *testing.T) {
 
 func TestCloak_ShimmersOnceASecond_UntilItEnds(t *testing.T) {
 	t.Parallel()
-	room, clock, update := newCloakRoom(t)
-	start := clock.Now()
-	shimmered := storedXY(t, room, "victim")
-	places := map[[2]float64]bool{shimmered: true}
-	pressKey(room, "victim", "D")
-	for clock.Now().Sub(start) < cloakTime-testTickInterval {
-		assertHidden(t, update.For("killer").ObjectStates["victim"], shimmered)
-		update = tickUpdate(t, room, clock)
-		if clock.Now().Sub(start)%time.Second == 0 {
-			shimmered = storedXY(t, room, "victim")
-			places[shimmered] = true
-		}
-	}
-	assertHidden(t, update.For("killer").ObjectStates["victim"], shimmered)
-	if len(places) < 4 {
-		t.Errorf("the victim shimmered at %v, want more places", places)
-	}
+	for name, tt := range map[string]struct {
+		y          float64
+		key        string
+		wantPlaces int
+	}{
+		"moving": {y: openY, key: "D", wantPlaces: 4},
+		// Only the time tells its shimmers apart
+		"standing still": {y: groundY, wantPlaces: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			room, clock := newManualClockRoom(t, nil)
+			placePlayer(room, roomPlayer(t, room, "killer"), 100, 100)
+			placePlayer(room, roomPlayer(t, room, "victim"), openX, tt.y)
+			update := takeCloak(t, room, clock, "victim")
+			start := clock.Now()
+			shimmered, shimmeredAt := storedXY(t, room, "victim"), start
+			places := map[[2]float64]bool{shimmered: true}
+			if tt.key != "" {
+				pressKey(room, "victim", tt.key)
+			}
+			assertShimmer := func() {
+				t.Helper()
+				state := update.For("killer").ObjectStates["victim"]
+				assertHidden(t, state, shimmered)
+				assertShimmeredAt(t, state, shimmeredAt)
+			}
+			for clock.Now().Sub(start) < cloakTime-testTickInterval {
+				assertShimmer()
+				update = tickUpdate(t, room, clock)
+				if clock.Now().Sub(start)%time.Second == 0 {
+					shimmered, shimmeredAt = storedXY(t, room, "victim"), clock.Now()
+					places[shimmered] = true
+				}
+			}
+			assertShimmer()
+			if len(places) < tt.wantPlaces {
+				t.Errorf("the victim shimmered at %v, want %d places or more", places, tt.wantPlaces)
+			}
 
-	update = tickUpdate(t, room, clock)
-	assertTrue(t, update.For("killer").ObjectStates["victim"], storedXY(t, room, "victim"))
-	if len(update.Cloaked) != 0 || update.For("killer") != update {
-		t.Error("players get an update of their own with nobody cloaked")
+			update = tickUpdate(t, room, clock)
+			assertTrue(t, update.For("killer").ObjectStates["victim"], storedXY(t, room, "victim"))
+			if len(update.Cloaked) != 0 || update.For("killer") != update {
+				t.Error("players get an update of their own with nobody cloaked")
+			}
+		})
 	}
+}
+
+func TestCloak_SecondOne_ShimmersAtOnce(t *testing.T) {
+	t.Parallel()
+	room, clock, _ := newCloakRoom(t)
+	first := storedXY(t, room, "victim")
+	runTicks(room, clock, 500*time.Millisecond)
+
+	update := takeCloak(t, room, clock, "victim")
+
+	at := storedXY(t, room, "victim")
+	if at == first {
+		t.Fatal("the victim has not moved")
+	}
+	state := update.For("killer").ObjectStates["victim"]
+	assertHidden(t, state, at)
+	assertShimmeredAt(t, state, clock.Now())
 }
 
 func TestCloak_ActionsStayHidden(t *testing.T) {
 	t.Parallel()
-	for name, act := range map[string]func(room *GameRoom){
-		"dash":        func(room *GameRoom) { pressKey(room, "victim", "SPACE") },
-		"jump":        func(room *GameRoom) { pressKey(room, "victim", "W") },
-		"draw":        func(room *GameRoom) { click(room, "victim", 0, true, 100, 100) },
-		"broken shot": func(room *GameRoom) { click(room, "victim", 0, true, 100, 100) },
-		"catch":       func(room *GameRoom) { click(room, "victim", 2, true, 100, 100) },
-		"aim": func(room *GameRoom) {
+	draw := func(room *GameRoom) { click(room, "victim", 0, true, 100, 100) }
+	for name, tt := range map[string]struct {
+		act func(room *GameRoom)
+		// wait is how long the action goes on before the others' view is checked
+		wait time.Duration
+	}{
+		"dash":        {act: func(room *GameRoom) { pressKey(room, "victim", "SPACE") }},
+		"jump":        {act: func(room *GameRoom) { pressKey(room, "victim", "W") }},
+		"draw":        {act: draw},
+		"broken shot": {act: draw, wait: 1900 * time.Millisecond},
+		"catch":       {act: func(room *GameRoom) { click(room, "victim", 2, true, 100, 100) }},
+		"aim": {act: func(room *GameRoom) {
 			applyEvent(room, game_objects.NewGameEvent(room.ID, game_objects.EventPlayerDirection, map[string]interface{}{
 				"playerId": "victim", "direction": 1.0,
 			}, 1, nil))
-		},
+		}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			room, clock, _ := newCloakRoom(t)
-			shimmered := storedXY(t, room, "victim")
-			act(room)
-			if name == "broken shot" {
-				runTicks(room, clock, 1900*time.Millisecond)
-				shimmered = stateXY(fullUpdate(room).Cloaked["victim"])
-			}
+			tt.act(room)
+			runTicks(room, clock, tt.wait)
+			shimmered := stateXY(fullUpdate(room).Cloaked["victim"])
 			for _, update := range []*types.GameUpdate{fullUpdate(room), tickUpdate(t, room, clock)} {
 				assertHidden(t, update.For("killer").ObjectStates["victim"], shimmered)
 			}
@@ -270,28 +322,31 @@ func TestCloak_TwoPlayers_EachSeesOnlyItself(t *testing.T) {
 	}
 }
 
+// dataOf returns the data of an update's event of a type, or nil if it has none.
+func dataOf(update *types.GameUpdate, eventType game_objects.EventType) map[string]interface{} {
+	for _, event := range update.Events {
+		if event.Type == eventType {
+			return event.Data
+		}
+	}
+	return nil
+}
+
 // The events that a cloaked player raises, or that move it, have the place of its last shimmer
 // for the others.
 func TestCloak_HidesPositionInEvents(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {
+		name  string
 		event game_objects.EventType
-		// setUp makes the next tick raise the event
+		// setUp makes the next tick raise the event with the victim at (x, y)
 		setUp func(t *testing.T, room *GameRoom, x, y float64)
 		// hidden are the pairs of keys with the victim's position, and shown those with the
 		// position of the killer, who has no cloak
 		hidden, shown [][2]string
 	}{
 		{
-			event: game_objects.EventArrowCaught, hidden: [][2]string{{"x", "y"}},
-			setUp: func(t *testing.T, room *GameRoom, x, y float64) {
-				t.Helper()
-				click(room, "victim", 2, true, 0, 0)
-				placeArrow(room, "arrow", roomPlayer(t, room, "killer"), x-35, y, false)
-			},
-		},
-		{
-			event: game_objects.EventShieldPopped, hidden: [][2]string{{"x", "y"}},
+			name: "shield popped", event: game_objects.EventShieldPopped, hidden: [][2]string{{"x", "y"}},
 			setUp: func(t *testing.T, room *GameRoom, x, y float64) {
 				t.Helper()
 				effects := maps.Clone(roomPlayer(t, room, "victim").GetState()[constants.StateEffects].(map[string]float64))
@@ -301,30 +356,29 @@ func TestCloak_HidesPositionInEvents(t *testing.T) {
 			},
 		},
 		{
-			event: game_objects.EventObjectCollision, hidden: [][2]string{{"x", "y"}},
-			setUp: func(t *testing.T, room *GameRoom, _, _ float64) {
-				t.Helper()
-				victim := roomPlayer(t, room, "victim")
-				placePlayer(room, victim, openX, groundY-5)
-				victim.SetState(constants.StateDy, 600.0)
-			},
-		},
-		{
-			event: game_objects.EventSwap, hidden: [][2]string{{"x2", "y2"}}, shown: [][2]string{{"x1", "y1"}},
+			name: "swap, target cloaked", event: game_objects.EventSwap, hidden: [][2]string{{"x2", "y2"}}, shown: [][2]string{{"x1", "y1"}},
 			setUp: func(t *testing.T, room *GameRoom, x, y float64) {
 				t.Helper()
 				placeSwapArrow(t, room, "swap", "killer", x, y)
 			},
 		},
 		{
-			event: game_objects.EventBlink, hidden: [][2]string{{"x1", "y1"}, {"x2", "y2"}},
+			name: "swap, shooter cloaked", event: game_objects.EventSwap, hidden: [][2]string{{"x1", "y1"}}, shown: [][2]string{{"x2", "y2"}},
+			setUp: func(t *testing.T, room *GameRoom, _, _ float64) {
+				t.Helper()
+				placePlayer(room, roomPlayer(t, room, "killer"), 200, 100)
+				placeSwapArrow(t, room, "swap", "victim", 200, 100)
+			},
+		},
+		{
+			name: "blink", event: game_objects.EventBlink, hidden: [][2]string{{"x1", "y1"}, {"x2", "y2"}},
 			setUp: func(t *testing.T, room *GameRoom, _, _ float64) {
 				t.Helper()
 				dropArrowOf(t, room, "blink", "victim", constants.ItemKindBlink, openX)
 			},
 		},
 	} {
-		t.Run(string(tt.event), func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			room, clock, _ := newCloakRoom(t)
 			shimmered := storedXY(t, room, "victim")
@@ -334,14 +388,10 @@ func TestCloak_HidesPositionInEvents(t *testing.T) {
 
 			update := tickUpdate(t, room, clock)
 
-			dataIn := func(view *types.GameUpdate) map[string]interface{} {
-				i := slices.IndexFunc(view.Events, func(e types.GameUpdateEvent) bool { return e.Type == tt.event })
-				if i < 0 {
-					t.Fatalf("no such event in %v", view.Events)
-				}
-				return view.Events[i].Data
+			truth, seen := dataOf(update, tt.event), dataOf(update.For("killer"), tt.event)
+			if truth == nil || seen == nil {
+				t.Fatalf("the event has the data %v, and %v for the killer", truth, seen)
 			}
-			truth, seen := dataIn(update), dataIn(update.For("killer"))
 			for _, keys := range tt.hidden {
 				if got := [2]float64{seen[keys[0]].(float64), seen[keys[1]].(float64)}; got != shimmered {
 					t.Errorf("the killer gets %v = %v, want the last shimmer, %v", keys, got, shimmered)
@@ -355,11 +405,75 @@ func TestCloak_HidesPositionInEvents(t *testing.T) {
 					t.Errorf("the killer gets %v of %v, want that of %v", keys, seen, truth)
 				}
 			}
-			if own := dataIn(update.For("victim")); !maps.Equal(own, truth) {
+			if own := dataOf(update.For("victim"), tt.event); !maps.Equal(own, truth) {
 				t.Errorf("the victim gets %v, want the truth, %v", own, truth)
 			}
 		})
 	}
+}
+
+// Events that only tell what a cloaked player does do not go to the others.
+func TestCloak_HidesActionEvents(t *testing.T) {
+	t.Parallel()
+	for event, setUp := range map[game_objects.EventType]func(t *testing.T, room *GameRoom, id string){
+		game_objects.EventArrowCaught: func(t *testing.T, room *GameRoom, id string) {
+			t.Helper()
+			at := storedXY(t, room, id)
+			click(room, id, 2, true, 0, 0)
+			shooter := map[string]string{"victim": "killer", "killer": "victim"}[id]
+			placeArrow(room, "arrow", roomPlayer(t, room, shooter), at[0]-35, at[1], false)
+		},
+		game_objects.EventObjectCollision: func(t *testing.T, room *GameRoom, id string) {
+			t.Helper()
+			player := roomPlayer(t, room, id)
+			placePlayer(room, player, openX, groundY-5)
+			player.SetState(constants.StateDy, 600.0)
+		},
+	} {
+		t.Run(string(event), func(t *testing.T) {
+			t.Parallel()
+			room, clock, _ := newCloakRoom(t)
+			setUp(t, room, "victim")
+			update := tickUpdate(t, room, clock)
+			if dataOf(update, event) == nil || dataOf(update.For("victim"), event) == nil {
+				t.Error("the victim and spectators do not get the event of the victim")
+			}
+			if seen := dataOf(update.For("killer"), event); seen != nil {
+				t.Errorf("the killer gets the event of the victim: %v", seen)
+			}
+
+			// Those of a player without a cloak still do
+			room, clock, _ = newCloakRoom(t)
+			setUp(t, room, "killer")
+			if update := tickUpdate(t, room, clock); dataOf(update.For("somebody else"), event) == nil {
+				t.Error("others do not get the event of the killer, who has no cloak")
+			}
+		})
+	}
+}
+
+// A recall arrow that is back has its own place for the others, not that of its cloaked shooter.
+func TestCloak_RecallArrowBack_HidesPosition(t *testing.T) {
+	t.Parallel()
+	r := newRecallRoom(t, 100, 300, 300, false)
+	r.tick(t, testTickInterval)
+	takeCloak(t, r.GameRoom, r.clock, "killer")
+	r.reachShooter(t)
+	lastSeen := arrowXY(r.arrow)
+	assertAt := func(what string, x, y interface{}) {
+		t.Helper()
+		if x != lastSeen[0] || y != lastSeen[1] {
+			t.Errorf("the others get (%v, %v) for the arrow in %s, want its own place, %v", x, y, what, lastSeen)
+		}
+	}
+
+	for !r.used() {
+		r.tick(t, testTickInterval)
+	}
+	state := fullUpdate(r.GameRoom).For("victim").ObjectStates["recall"]
+	assertAt("its state", state[constants.StateDestroyedAtX], state[constants.StateDestroyedAtY])
+	data := dataOf(tickUpdate(t, r.GameRoom, r.clock).For("victim"), game_objects.EventObjectDestroyed)
+	assertAt("the event", data["x"], data["y"])
 }
 
 func TestCloak_ShotReveals(t *testing.T) {

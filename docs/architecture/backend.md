@@ -108,7 +108,7 @@ Central coordinator managing WebSocket connections and game state broadcasting.
 | `NewServer()` | [server.go:113-141](../../backend/pkg/server/server.go#L113-L141) |
 | `HandleWebSocket()` | [server.go:144-161](../../backend/pkg/server/server.go#L144-L161) |
 | WebSocket message routing | [server.go:188-231](../../backend/pkg/server/server.go#L188-L231) |
-| `sendGameUpdate()` | [server.go:279-346](../../backend/pkg/server/server.go#L279-L346) |
+| `sendGameUpdate()` | [server.go:279-340](../../backend/pkg/server/server.go#L279-L340) |
 
 **Background goroutines** (started on `NewServer()`):
 - `runProcessGameUpdateQueue()` - Broadcasts game state to room connections, to each player without what a [cloak](#item) hides from it
@@ -396,14 +396,17 @@ All game entities implement this interface.
 - **The end in the air**: a player that has used 2 or more air moves is committed from then on, with the `dx` it has, until a landing, a wall jump or a loop ends that as usual. With fewer it has the rest of its 2.
 - A death, `Reset()` and the start of a round end them.
 
-**Cloak:** for 6 s of sim time from the tick that took it, the other players do not get where its holder is, or what it does. The server leaves that out of what it sends, so a changed client shows no more.
+**Cloak:** for 6 s of sim time from the tick that took it, the other players do not get where its holder is, or what it does. The server leaves that out of what it sends to a player's own connection and token, so a changed client shows no more. That does not cover a second connection as a spectator (see below).
 - **Shimmer**: the place that the others get. It is where the holder was at the end of the tick that took the cloak, and from then on it is renewed once a second (`CloakShimmerIntervalSec`), at the end of a tick.
 - **Hidden state**: what the others get in place of the holder's state (`CloakedState()`). It has every key, so that clients and bots can read it. `clk` is true, `x` and `y` are the last shimmer and `llut` is its time, so a new `llut` means a new shimmer. `dx`, `dy`, `jc`, `shts`, `shcd`, `dcd` and `ccd` are 0, `sht`, `dsh` and `cth` are false, and `dir` points straight up. The name, the arrow count, the held item and `fx` stay true.
-- **Who gets what**: the holder and spectators get the true state, and every other player the hidden one. Of two cloaked players each gets its own true state and the other's hidden one. A spectator could tell a player where the holder is. That is accepted.
+- **Who gets what**: the holder and spectators get the true state, and every other player the hidden one. Of two cloaked players each gets its own true state and the other's hidden one. A spectator could tell a player where the holder is, and a changed client can join as one by itself, with the room code and password that every player has. That is accepted.
 - **Ways out**: updates for events, full updates and `GET /api/rooms/{id}/state` all do this. An update holds the true states, and the hidden ones of the cloaked players in `Cloaked`, read in the same hold of the simulation lock. `GameUpdate.For(playerID)` makes what one player may see of it. `sendGameUpdate` marshals an update once while nobody is cloaked, and otherwise once for the players without a cloak, once for each with one, and once for spectators. The training step API does not need it, as a training room has no items.
-- **Events**: the positions of the holder in `collision`, `arrow_caught`, `shield_popped`, `swap` and `blink` events are its last shimmer for the others. `PlayerPositions()` says which those are. A new event with the position of a player must be listed there.
+- **Events**: the others do not get the holder's `collision` and `arrow_caught` events, which only tell what it does. Its positions in `shield_popped`, `swap` and `blink` events are its last shimmer for them. `PlayerPositions()` says which those are. A new event with the position of a player must be listed there.
 - **The end**: firing an arrow ends it, and the update of that shot has the true state for everybody. Drawing, cancelling and a broken shot do not. A death, `Reset()` and the start of a round end it too.
-- **Still shows**: arrows and items are not hidden, so an arrow that the holder picks up vanishes, and one that hits it stops there. A hit kills as usual.
+- **Still shows**: arrows and items are not hidden, so these tell where the holder is or was, or that it did something. A hit kills as usual.
+  - An arrow or item that it takes vanishes, and so does an arrow that it catches, which also raises its arrow count. An arrow that hits it stops there, and after a swap or a popped shield an arrow lies where it was.
+  - A [recall arrow](#item) that comes back flies straight at it and stops 40 px short of it. If the holder has no room for the arrow, it then lies where the holder is.
+  - A room sends an update at once for each input, so the others can tell when the holder gave one, but not which.
 
 **Swap:** a swap arrow that hits a player that does not catch it trades the places of that player, the **target**, and the shooter. The hit kills nobody.
 - **Keeps**: each player keeps its own velocity, held keys, air moves, dash and shot. Only the positions change.

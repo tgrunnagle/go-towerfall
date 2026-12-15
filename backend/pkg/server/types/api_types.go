@@ -113,8 +113,9 @@ type GameUpdate struct {
 }
 
 // For returns the update as a player may see it: every other player that is cloaked has the
-// state from Cloaked, and is at that place in the events too. It does not change u, which it
-// returns itself if nobody else is cloaked.
+// state from Cloaked, and is at that place in the events too. The events that only tell what
+// such a player does are left out. It does not change u, which it returns itself if nobody else
+// is cloaked.
 func (u *GameUpdate) For(playerID string) *GameUpdate {
 	hidden := maps.Clone(u.Cloaked)
 	delete(hidden, playerID)
@@ -123,7 +124,9 @@ func (u *GameUpdate) For(playerID string) *GameUpdate {
 	}
 	view := *u
 	view.ObjectStates = HideCloaked(u.ObjectStates, hidden)
-	view.Events = slices.Clone(u.Events)
+	view.Events = slices.DeleteFunc(slices.Clone(u.Events), func(event GameUpdateEvent) bool {
+		return event.tellsActionOf(hidden)
+	})
 	for i, event := range view.Events {
 		view.Events[i].Data = event.hide(hidden)
 	}
@@ -140,6 +143,18 @@ func HideCloaked(states, hidden map[string]map[string]interface{}) map[string]ma
 		}
 	}
 	return view
+}
+
+// tellsActionOf reports whether all that the event says is what a player in hidden does: that it
+// caught an arrow, or ran into a block.
+func (e GameUpdateEvent) tellsActionOf(hidden map[string]map[string]interface{}) bool {
+	if e.Type != game_objects.EventArrowCaught && e.Type != game_objects.EventObjectCollision {
+		return false
+	}
+	return slices.ContainsFunc(e.PlayerPositions, func(position game_objects.PlayerPosition) bool {
+		_, isHidden := hidden[position.PlayerID]
+		return isHidden
+	})
 }
 
 // hide returns the event's data with each position of a player in hidden replaced by the one in
