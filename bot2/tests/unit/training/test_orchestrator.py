@@ -205,7 +205,7 @@ class TestOrchestrator:
     async def test_default_device_is_cpu(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """AC3.1: with no device configured, the learner and its frozen opponent
+        """AC3.1 of #307: with no device configured, the learner and its frozen opponent
         are on the CPU although the machine reports CUDA."""
         monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
         config = make_config(

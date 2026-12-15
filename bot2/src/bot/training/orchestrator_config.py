@@ -31,6 +31,8 @@ training config that sets one is rejected rather than silently ignored.
 """
 
 
+DEFAULT_REGISTRY_PATH = "./model_registry"
+
 DEFAULT_CHECKPOINT_DIR = "./checkpoints"
 """Where checkpoints go when no `checkpoint_dir` is set.
 
@@ -175,7 +177,7 @@ class OrchestratorConfig:
     checkpoint_dir: str | None = None
 
     # Model registry
-    registry_path: str = "./model_registry"
+    registry_path: str = DEFAULT_REGISTRY_PATH
 
     # Opponent settings
     opponent: TrainingOpponent = "stationary"
@@ -199,6 +201,11 @@ class OrchestratorConfig:
 
     def __post_init__(self) -> None:
         """Validate configuration after initialization."""
+        # An empty value (an unset shell variable, a null in a file) means unset.
+        if not self.checkpoint_dir:
+            self.checkpoint_dir = None
+        if not self.registry_path:
+            self.registry_path = DEFAULT_REGISTRY_PATH
         if self.opponent not in TRAINING_OPPONENTS:
             raise ValueError(unknown_opponent_message(self.opponent))
         if self.opponent == SELF_PLAY and self.opponent_model_id is not None:

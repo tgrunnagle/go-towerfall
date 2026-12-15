@@ -254,7 +254,7 @@ class TestRunTracker:
             assert loaded.total_timesteps == 100000
 
     def test_concurrent_runs_keep_their_records(self, tracker: RunTracker) -> None:
-        """AC1.2: two processes save their runs while a third lists them."""
+        """AC1.2 of #307: two processes save their runs while a third lists them."""
         runs = [tracker.create_run(), tracker.create_run()]
         context = multiprocessing.get_context("spawn")
         barrier = context.Barrier(3)
@@ -291,7 +291,7 @@ class TestRunTracker:
     def test_failed_save_keeps_previous_record(
         self, tracker: RunTracker, monkeypatch: pytest.MonkeyPatch, failing: str
     ) -> None:
-        """AC1.3: a save that fails leaves the record it was to replace."""
+        """AC1.3 of #307: a save that fails leaves the record it was to replace."""
         run = tracker.create_run()
         run.update_progress(timesteps=100)
         tracker.save_run(run)
@@ -360,6 +360,28 @@ class TestRunTracker:
         assert refusals == []
         assert saved is not None
         assert saved.run_id == run.run_id
+
+    def test_read_waits_for_a_record_being_replaced(
+        self, tracker: RunTracker, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """On Windows the name can be missing for an instant during the rename,
+        with the new record still in the temporary file beside it."""
+        run = tracker.create_run()
+        (tracker.run_dir(run.run_id) / ".run.json.0123.tmp").write_text("{}")
+        read_text = Path.read_text
+        gaps = [FileNotFoundError("replaced")] * 3
+
+        def gappy_read(path: Path, *args: object, **kwargs: object) -> str:
+            if gaps:
+                raise gaps.pop()
+            return read_text(path, *args, **kwargs)  # ty: ignore[invalid-argument-type]
+
+        monkeypatch.setattr(Path, "read_text", gappy_read)
+
+        saved = tracker.get_run(run.run_id)
+        assert saved is not None
+        assert saved.run_id == run.run_id
+        assert gaps == []
 
     def test_cleanup_fails_only_runs_whose_process_is_gone(
         self, tracker: RunTracker, monkeypatch: pytest.MonkeyPatch

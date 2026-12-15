@@ -367,7 +367,7 @@ class TestModelRegistrySb3:
     def test_concurrent_registrations_get_distinct_generations(
         self, registry: ModelRegistry, metrics: TrainingMetrics
     ) -> None:
-        """AC2.1: eight registrations at once, each through a registry of its own."""
+        """AC2.1 of #307: eight registrations at once, each through a registry of its own."""
         barrier = threading.Barrier(CONCURRENT_REGISTRATIONS)
         registered: list[str] = []
         errors: list[Exception] = []
@@ -375,14 +375,16 @@ class TestModelRegistrySb3:
         def register() -> None:
             own = ModelRegistry(registry.registry_path)
             model = PPO("MlpPolicy", MultiChoiceTargetEnv(), device="cpu")
-            save = model.save
+            next_generation = own._backend.get_next_generation
 
-            def slow_save(path: Path) -> None:
-                # Long enough for every thread to choose a number meanwhile.
-                time.sleep(0.05)
-                save(path)
+            def slow_choice() -> int:
+                # The race is between choosing a number and using it: give every
+                # thread time to choose before any has registered.
+                number = next_generation()
+                time.sleep(0.2)
+                return number
 
-            vars(model)["save"] = slow_save
+            vars(own._backend)["get_next_generation"] = slow_choice
             try:
                 barrier.wait(timeout=60)
                 registered.append(_register_sb3(own, model, None, metrics))
@@ -402,13 +404,37 @@ class TestModelRegistrySb3:
         assert [m.generation for m in listed] == list(range(CONCURRENT_REGISTRATIONS))
         assert sorted(registered) == [m.model_id for m in listed]
 
+    def test_failed_index_write_keeps_the_previous_index(
+        self,
+        registry: ModelRegistry,
+        metrics: TrainingMetrics,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The index is replaced whole, so a write that fails partway does not
+        corrupt it."""
+        model = PPO("MlpPolicy", MultiChoiceTargetEnv(), device="cpu")
+        first = _register_sb3(registry, model, None, metrics)
+
+        def half_write(path: Path, text: str, **kwargs: object) -> None:
+            path.write_bytes(text[: len(text) // 2].encode())
+            raise OSError("disk full")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "write_text", half_write)
+            with pytest.raises(OSError, match="disk full"):
+                _register_sb3(registry, model, None, metrics)
+
+        assert [m.model_id for m in registry.list_models()] == [first]
+        second = _register_sb3(registry, model, None, metrics)
+        assert [m.model_id for m in registry.list_models()] == [first, second]
+
     def test_failed_write_frees_the_generation(
         self,
         registry: ModelRegistry,
         metrics: TrainingMetrics,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """AC2.3: an archive write that fails leaves nothing behind."""
+        """AC2.3 of #307: an archive write that fails leaves nothing behind."""
         model = PPO("MlpPolicy", MultiChoiceTargetEnv(), device="cpu")
 
         def fail_midway(path: Path) -> None:
@@ -428,7 +454,7 @@ class TestModelRegistrySb3:
     def test_leftover_directory_is_skipped(
         self, registry: ModelRegistry, metrics: TrainingMetrics
     ) -> None:
-        """AC2.4: a trainer killed between writing the archive and the index."""
+        """AC2.4 of #307: a trainer killed between writing the archive and the index."""
         model = PPO("MlpPolicy", MultiChoiceTargetEnv(), device="cpu")
         _register_sb3(registry, model, None, metrics)
         leftover = registry._backend.get_sb3_checkpoint_path("ppo_gen_001")
@@ -447,7 +473,7 @@ class TestModelRegistrySb3:
     def test_concurrent_creation_keeps_entries(
         self, tmp_path: Path, metrics: TrainingMetrics
     ) -> None:
-        """AC2.5: eight processes open one new registry and register at once."""
+        """AC2.5 of #307: eight processes open one new registry and register at once."""
         registry_path = tmp_path / "registry"
         context = multiprocessing.get_context("spawn")
         barrier = context.Barrier(CONCURRENT_REGISTRATIONS)

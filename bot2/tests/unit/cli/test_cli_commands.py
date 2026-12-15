@@ -1225,6 +1225,52 @@ class TestTrainResumeRun:
         assert f"Model: {metadata.model_id}" in output
         assert "Win rate vs rule_based: 1.000" in output
 
+    async def test_background_run_records_its_generation(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A run that is not self-play gets its generation from the model it
+        registers at the end, since its progress events carry none."""
+        from stable_baselines3.common.vec_env import DummyVecEnv, VecEnv
+
+        from bot.cli.commands.train import _run_training_background
+        from bot.training.orchestrator import EnvSpec
+        from tests.unit.fake_game_env import FakeGameEnv
+        from tests.unit.registry_models import add_sb3_model
+
+        def env_factory(config: OrchestratorConfig, spec: EnvSpec) -> VecEnv:
+            return DummyVecEnv([FakeGameEnv for _ in range(spec.num_envs)])
+
+        monkeypatch.setattr(
+            "bot.cli.commands.train.TrainingOrchestrator",
+            partial(TrainingOrchestrator, env_factory=env_factory),
+        )
+        config = OrchestratorConfig(
+            num_envs=2,
+            total_timesteps=128,
+            log_interval=64,
+            eval_episodes=2,
+            checkpoint_dir=str(tmp_path / "ck"),
+            registry_path=str(tmp_path / "reg"),
+            ppo_config=PPOConfig(
+                core=PPOCoreConfig(n_steps=64, batch_size=64, n_epochs=1),
+                training=TrainingConfig(device="cpu"),
+            ),
+        )
+        # Two models are there already, so the run's is generation 2.
+        registry = ModelRegistry(tmp_path / "reg")
+        add_sb3_model(registry)
+        add_sb3_model(registry)
+        tracker = RunTracker(str(tmp_path))
+        run = tracker.create_run(config_snapshot=config.to_dict(), total_timesteps=128)
+        run.start()
+
+        await _run_training_background(config, run, tracker)
+
+        [saved] = self._runs(tmp_path)
+        assert saved.state == "completed"
+        assert saved.generation == 2
+        assert [m.generation for m in registry.list_models()] == [0, 1, 2]
+
     async def test_background_self_play_run(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1382,7 +1428,7 @@ class TestTrainResumeRun:
     def test_resume_directories(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """AC1.5: --run-id stays in the run's directories; --checkpoint starts
+        """AC1.5 of #307: --run-id stays in the run's directories; --checkpoint starts
         a run with a directory of its own."""
 
         def env_factory(config: OrchestratorConfig, spec: EnvSpec) -> VecEnv:
@@ -1452,7 +1498,7 @@ class TestTrainResumeRun:
     def test_resume_keeps_recorded_device(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """AC3.3: a run recorded with `auto` is not moved to the new default."""
+        """AC3.3 of #307: a run recorded with `auto` is not moved to the new default."""
         resumed: list[OrchestratorConfig] = []
 
         async def fake_resume(config: OrchestratorConfig, *args: object) -> None:
@@ -1494,7 +1540,7 @@ class TestTrainThreads:
     def test_one_thread_on_cpu(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """AC3.2: a run started from the CLI trains with one thread."""
+        """AC3.2 of #307: a run started from the CLI trains with one thread."""
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", str(tmp_path))
         threads: list[int] = []
@@ -1534,7 +1580,7 @@ class TestTrainThreads:
         has_cuda: bool,
         expected: int,
     ) -> None:
-        """AC3.2: a run whose model is on the GPU keeps PyTorch's thread count."""
+        """AC3.2 of #307: a run whose model is on the GPU keeps PyTorch's thread count."""
         monkeypatch.setattr(torch.cuda, "is_available", lambda: has_cuda)
         config = OrchestratorConfig(
             ppo_config=PPOConfig(training=TrainingConfig(device=device))
@@ -1551,7 +1597,7 @@ class TestTrainStartPaths:
     def test_option_then_config_then_default(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """AC1.4: the command line wins over the config, which wins over the
+        """AC1.4 of #307: the command line wins over the config, which wins over the
         default."""
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", "runs")
@@ -1570,7 +1616,15 @@ class TestTrainStartPaths:
         with_config = ["train", "start", "--config", str(config_file)]
         options = ["--checkpoint-dir", "opt-ck", "--registry", "opt-reg"]
 
-        for argv in ([*with_config, *options], with_config, ["train", "start"]):
+        # An empty option (an unset shell variable) is no option.
+        empty = ["train", "start", "--checkpoint-dir", "", "--registry", ""]
+
+        for argv in (
+            [*with_config, *options],
+            with_config,
+            ["train", "start"],
+            empty,
+        ):
             result = runner.invoke(app, argv)
             assert result.exit_code == 0, result.output
 
@@ -1579,6 +1633,10 @@ class TestTrainStartPaths:
             ("opt-ck", "opt-reg"),
             ("ck", "reg"),
             (default_dir, "./model_registry"),
+            (
+                str(Path("runs") / started[3][1].run_id / "checkpoints"),
+                "./model_registry",
+            ),
         ]
         # What the run trains with, and what its record says.
         assert [(c.checkpoint_dir, c.registry_path) for c, _ in started] == expected

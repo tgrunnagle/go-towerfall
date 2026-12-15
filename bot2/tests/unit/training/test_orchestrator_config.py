@@ -118,6 +118,21 @@ class TestOrchestratorConfig:
         assert config.opponent_model_id is None
         assert config.opponent == "stationary"
         assert config.eval_episodes == 100
+        # Unset, so that each run keeps checkpoints in its own directory.
+        assert config.checkpoint_dir is None
+        assert config.ppo_config.training.device == "cpu"
+
+    @pytest.mark.parametrize("checkpoint_dir", [None, ""])
+    @pytest.mark.parametrize("registry_path", [None, ""])
+    def test_empty_paths_mean_unset(
+        self, checkpoint_dir: str | None, registry_path: str | None
+    ) -> None:
+        config = OrchestratorConfig.from_dict(
+            {"checkpoint_dir": checkpoint_dir, "registry_path": registry_path}
+        )
+
+        assert config.checkpoint_dir is None
+        assert config.registry_path == "./model_registry"
 
 
 class TestOrchestratorConfigDefaults:

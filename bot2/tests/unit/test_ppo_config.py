@@ -394,11 +394,13 @@ class TestDefaultYAMLFiles:
             config = PPOConfig.from_yaml(str(config_path))
             assert config.core.learning_rate == 3e-4
             assert config.core.clip_range == 0.2
+            assert config.training.device == "cpu"
 
     def test_ppo_fast_yaml_loads(self, defaults_dir: Path) -> None:
         """Test that ppo_fast.yaml loads successfully."""
         config_path = defaults_dir / "ppo_fast.yaml"
         if config_path.exists():
             config = PPOConfig.from_yaml(str(config_path))
+            assert config.training.device == "cpu"
             # Fast config should have smaller values for quick experimentation
             assert config.core.n_steps < 2048

@@ -269,7 +269,11 @@ class RunTracker:
         Returns:
             List of TrainingRun objects
         """
-        records = (self._read(p) for p in self.runs_dir.glob(f"*/{RUN_FILENAME}"))
+        records = (
+            self._read(path / RUN_FILENAME)
+            for path in self.runs_dir.iterdir()
+            if path.is_dir()
+        )
         result = [run for run in records if run is not None]
 
         # Filter by state if specified

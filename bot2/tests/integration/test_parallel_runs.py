@@ -1,7 +1,7 @@
 """Integration test for two CLI training runs going side by side.
 
 The server must run with TRAINING_STEP_API_ENABLED=true (`task compose`
-sets it). AC numbers refer to issue #307.
+sets it). Criteria are those of issue #307.
 """
 
 import json
@@ -119,7 +119,7 @@ class TestParallelRuns:
     def test_runs_started_together_keep_apart(
         self, tmp_path: Path, server_url: str
     ) -> None:
-        """AC1.1 and AC2.2: each run has its own files and its own model in the
+        """AC1.1 and AC2.2 of #307: each run has its own files and its own model in the
         registry they share."""
         _run_together(tmp_path, server_url)
 

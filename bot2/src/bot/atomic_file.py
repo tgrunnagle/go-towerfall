@@ -4,6 +4,9 @@ A replaced file is written beside the old one and renamed over it, so a reader
 sees one version or the other, never part of one. Windows refuses to replace a
 file that another process has open, and to open one while it is being
 replaced, so both operations are retried for a short time on PermissionError.
+On Windows the name can also be missing for an instant during the rename, with
+the new text still in the temporary file beside it, so a read that finds no file
+but finds such a temporary file is retried too.
 """
 
 import os
@@ -21,20 +24,42 @@ RETRY_DELAY_SECONDS = 0.01
 T = TypeVar("T")
 
 
-def _retry_while_in_use(operation: Callable[[], T]) -> T:
+def _temporary_files(path: Path) -> list[Path]:
+    """The files beside `path` that a replacement of it is writing."""
+    return list(path.parent.glob(f".{path.name}.*.tmp"))
+
+
+def _retry_while_busy(
+    operation: Callable[[], T], is_busy: Callable[[OSError], bool]
+) -> T:
     deadline = time.monotonic() + RETRY_TIMEOUT_SECONDS
     while True:
         try:
             return operation()
-        except PermissionError:
-            if time.monotonic() >= deadline:
+        except OSError as e:
+            if not is_busy(e) or time.monotonic() >= deadline:
                 raise
             time.sleep(RETRY_DELAY_SECONDS)
 
 
+def _in_use(error: OSError) -> bool:
+    return isinstance(error, PermissionError)
+
+
 def read_text(path: Path) -> str:
-    """The text of a file that another process may be replacing."""
-    return _retry_while_in_use(lambda: path.read_text(encoding="utf-8"))
+    """The text of a file that another process may be replacing.
+
+    Raises:
+        FileNotFoundError: If there is no such file and none is being replaced
+    """
+
+    def replaced_just_now(error: OSError) -> bool:
+        return isinstance(error, FileNotFoundError) and bool(_temporary_files(path))
+
+    return _retry_while_busy(
+        lambda: path.read_text(encoding="utf-8"),
+        lambda error: _in_use(error) or replaced_just_now(error),
+    )
 
 
 def replace_text(path: Path, text: str) -> None:
@@ -45,7 +70,7 @@ def replace_text(path: Path, text: str) -> None:
     temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
         temporary.write_text(text, encoding="utf-8")
-        _retry_while_in_use(lambda: os.replace(temporary, path))
+        _retry_while_busy(lambda: os.replace(temporary, path), _in_use)
     except BaseException:
         temporary.unlink(missing_ok=True)
         raise
