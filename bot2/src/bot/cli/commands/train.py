@@ -11,10 +11,16 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import typer
+from rich.markup import escape
 from rich.table import Table
 
-from bot.cli.run_session import RunSession, spawn_trainer
-from bot.cli.run_tracker import RunTracker, TrainingRun
+from bot.cli.run_session import RunSession, spawn_trainer, wait_for_first_step
+from bot.cli.run_tracker import (
+    RESUMABLE_STATES,
+    RunBusyError,
+    RunTracker,
+    TrainingRun,
+)
 from bot.cli.utils.output import (
     console,
     create_training_status_panel,
@@ -34,6 +40,9 @@ from bot.training.orchestrator_config import OrchestratorConfig
 app = typer.Typer(no_args_is_help=True)
 
 DEFAULT_RUNS_DIR = "./.training_runs"
+
+LOG_TAIL_LINES = 20
+"""Lines of the log shown when a background run fails to start."""
 
 
 def get_tracker() -> RunTracker:
@@ -171,26 +180,59 @@ def start(
 
 
 def _train(tracker: RunTracker, run: TrainingRun, background: bool) -> None:
-    """Train a recorded run, here or in a background process."""
+    """Train a pending run, here or in a background process.
+
+    A background run is left to itself once it has taken its first step, so
+    what keeps it from starting is reported here.
+    """
     if not background:
-        if RunSession(tracker, run.run_id).run().state == "failed":
-            raise typer.Exit(1)
+        _run_session(RunSession(tracker, run.run_id))
         return
 
-    pid = spawn_trainer(tracker, run.run_id)
-    run.start(pid=pid)
-    tracker.save_run(run)
+    log_path = tracker.log_path(run.run_id)
+    log_start = log_path.stat().st_size if log_path.exists() else 0
+    trainer = spawn_trainer(tracker, run.run_id)
+    run = wait_for_first_step(tracker, run.run_id, trainer)
 
-    print_success("Training started in background!")
+    if run.state == "failed":
+        print_error(f"Run {run.run_id} failed to start. The end of {log_path}:")
+        typer.echo(_log_tail(log_path, log_start))
+        raise typer.Exit(1)
+    if run.state == "pending":
+        print_warning("The run is still starting; its log shows how far it is")
+    elif run.state == "running":
+        print_success("Training started in background!")
+    else:
+        print_success(f"The run has already ended (state: {run.state})")
     console.print(f"  Run ID: [cyan]{run.run_id}[/cyan]")
-    console.print(f"  Process ID: [dim]{pid}[/dim]")
-    console.print(f"  Log: {tracker.log_path(run.run_id)}", soft_wrap=True)
+    if run.pid is not None:
+        console.print(f"  Process ID: [dim]{run.pid}[/dim]")
+    console.print(f"  Log: {log_path}", soft_wrap=True)
     console.print()
     console.print("[bold]Check status:[/bold]")
     console.print(f"  uv run python -m bot.cli train status --run-id {run.run_id}")
     console.print()
     console.print("[bold]Stop training:[/bold]")
     console.print(f"  uv run python -m bot.cli train stop --run-id {run.run_id}")
+
+
+def _run_session(session: RunSession) -> None:
+    """Train in this process, exiting non-zero if the run fails or is refused."""
+    try:
+        run = session.run()
+    except RunBusyError as e:
+        print_error(str(e))
+        raise typer.Exit(1)
+    if run.state == "failed":
+        raise typer.Exit(1)
+
+
+def _log_tail(path: Path, start: int) -> str:
+    """The last lines a run's log has gained since it was `start` bytes long."""
+    with open(path, "rb") as log:
+        log.seek(start)
+        text = log.read().decode("utf-8", errors="replace")
+    return "\n".join(text.splitlines()[-LOG_TAIL_LINES:])
 
 
 def _predates_sb3(subject: str) -> str:
@@ -402,12 +444,13 @@ def resume(
 
     if run_id is not None:
         # Resume by run ID
+        tracker.cleanup_stale_runs()
         run = tracker.get_run(run_id)
         if run is None:
             print_error(f"Run '{run_id}' not found")
             raise typer.Exit(1)
 
-        if run.state not in ("paused", "stopped", "failed"):
+        if run.state not in RESUMABLE_STATES:
             print_error(f"Run '{run_id}' is not resumable (state: {run.state})")
             raise typer.Exit(1)
 
@@ -440,8 +483,17 @@ def resume(
             _refuse_nothing_to_train(checkpoint_path, config)
         # The run record keeps what it now trains with, so status reports and
         # a later resume of this run follow the overrides.
-        run.config_snapshot = config.to_dict()
-        run.total_timesteps = config.total_timesteps
+        resumed = replace(
+            run,
+            config_snapshot=config.to_dict(),
+            total_timesteps=config.total_timesteps,
+        )
+        try:
+            tracker.queue_resume(run, resumed)
+        except RunBusyError as e:
+            print_error(str(e))
+            raise typer.Exit(1)
+        run = resumed
 
     elif checkpoint is not None:
         # Resume from checkpoint file
@@ -466,6 +518,7 @@ def resume(
         config, run = _create_run(tracker, config, config_file)
         # Until it writes a checkpoint of its own, the run resumes from this one.
         run.last_checkpoint = str(checkpoint_path)
+        tracker.save_run(run)
 
     else:
         print_error("Must specify either --run-id or --checkpoint")
@@ -475,7 +528,6 @@ def resume(
     if config.opponent == SELF_PLAY:
         console.print(f"[bold]Registry:[/bold] {config.registry_path}")
 
-    tracker.save_run(run)
     _train(tracker, run, background)
 
 
@@ -526,8 +578,6 @@ def status(
             end = datetime.now(timezone.utc)
         elapsed = (end - start).total_seconds()
 
-    fps = run.timesteps / elapsed if elapsed > 0 else 0
-
     status_data = {
         "run_id": run.run_id,
         "state": run.state,
@@ -538,10 +588,14 @@ def status(
         if run.start_time
         else None,
         "elapsed_seconds": elapsed,
-        "fps": fps,
+        "fps": run.fps,
     }
 
     console.print(create_training_status_panel(status_data))
+    if run.last_checkpoint:
+        console.print(f"Last checkpoint: {run.last_checkpoint}", soft_wrap=True)
+    if run.error_message:
+        print_error(escape(run.error_message))
 
     if verbose:
         console.print()
@@ -550,10 +604,7 @@ def status(
             console.print(f"  Config file: {run.config_path}")
         console.print(f"  Checkpoint dir: {run.checkpoint_dir}")
         console.print(f"  Registry path: {run.registry_path}")
-        if run.last_checkpoint:
-            console.print(f"  Last checkpoint: {run.last_checkpoint}")
-        if run.error_message:
-            console.print(f"  [red]Error: {run.error_message}[/red]")
+        console.print(f"  Log: {tracker.log_path(run.run_id)}")
 
 
 @app.command("stop")
@@ -643,7 +694,6 @@ def running() -> None:
             start = datetime.fromisoformat(run.start_time)
             elapsed = (datetime.now(timezone.utc) - start).total_seconds()
 
-        fps = run.timesteps / elapsed if elapsed > 0 else 0
         progress_pct = (
             (run.timesteps / run.total_timesteps * 100)
             if run.total_timesteps > 0
@@ -657,7 +707,8 @@ def running() -> None:
         )
         console.print(f"  Generation: {_generation_text(run)}")
         console.print(f"  Elapsed: {format_duration(elapsed)}")
-        console.print(f"  Speed: {fps:.1f} steps/sec")
+        speed = "-" if run.fps is None else f"{run.fps:.1f} steps/sec"
+        console.print(f"  Speed: {speed}")
         if run.pid:
             console.print(f"  PID: {run.pid}")
         if run.last_checkpoint:
@@ -765,16 +816,4 @@ def run_background(
     This command is invoked by the background spawning mechanism and
     should not be called directly by users.
     """
-    tracker = get_tracker()
-    run = tracker.get_run(run_id)
-
-    if run is None:
-        # Can't use print_error since we're headless
-        raise typer.Exit(1)
-
-    if run.state != "running":
-        # Run was stopped or modified before background process started
-        raise typer.Exit(1)
-
-    if RunSession(tracker, run_id, background=True).run().state == "failed":
-        raise typer.Exit(1)
+    _run_session(RunSession(get_tracker(), run_id, background=True))

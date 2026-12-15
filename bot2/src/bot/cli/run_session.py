@@ -2,7 +2,7 @@
 
 `RunSession` trains a recorded run in this process: a new run or a resumed one,
 in the foreground or as a background trainer. `spawn_trainer` starts such a
-background trainer.
+background trainer, and `wait_for_first_step` waits until it trains.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ import os
 import signal
 import subprocess
 import sys
+import time
 from collections.abc import Generator
 from contextlib import contextmanager, nullcontext
 from typing import Any
@@ -20,7 +21,7 @@ from typing import Any
 import torch
 from stable_baselines3.common.utils import get_device
 
-from bot.cli.run_tracker import RunTracker, TrainingRun
+from bot.cli.run_tracker import RunBusyError, RunTracker, TrainingRun
 from bot.cli.utils.output import console, print_error, print_success, print_warning
 from bot.cli.utils.progress import TrainingProgressDisplay
 from bot.gym.opponents import SELF_PLAY
@@ -32,6 +33,9 @@ from bot.training.self_play import SelfPlayTrainer
 logger = logging.getLogger(__name__)
 
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+
+FIRST_STEP_TIMEOUT_SECONDS = 60.0
+"""How long `wait_for_first_step` waits."""
 
 # PyTorch threads of a training process whose model is on the CPU. The default
 # network is too small to gain from more: one 8,192-step iteration on a 24-thread
@@ -57,7 +61,8 @@ def make_orchestrator(config: OrchestratorConfig) -> TrainingOrchestrator:
 class RunSession:
     """Trains one recorded run in this process, from start to final state.
 
-    The run's record says what to train: its configuration, and the checkpoint
+    It takes a pending run and holds its lock until it has recorded the run's
+    final state, so until then nobody else writes the record. The run's record says what to train: its configuration, and the checkpoint
     to continue from if it names one. The session keeps the record up to date
     and leaves the run completed, stopped or failed.
     """
@@ -79,21 +84,27 @@ class RunSession:
         self._orchestrator: TrainingOrchestrator | None = None
 
     def run(self) -> TrainingRun:
-        """Train the run and return its record in its final state."""
-        run = self._tracker.get_run(self._run_id)
-        if run is None:
-            raise ValueError(f"Run '{self._run_id}' not found")
-        self._run = run
-        pid = os.getpid() if self._background else None
-        if run.last_checkpoint is None:
-            run.start(pid=pid)
-        else:
-            run.resume()
-            run.pid = pid
-        self._save()
-        with self._logging(), self._signals_stop():
-            self._train()
-        return run
+        """Train the run and return its record in its final state.
+
+        Raises:
+            RunBusyError: If another process has the run, or it is not waiting
+                for a trainer
+        """
+        with self._tracker.hold(self._run_id):
+            run = self._tracker.get_run(self._run_id)
+            if run is None:
+                raise RunBusyError(f"Run '{self._run_id}' not found")
+            if run.state != "pending" or run.pid is not None:
+                raise RunBusyError(
+                    f"Run '{self._run_id}' is not waiting for a trainer "
+                    f"(state: {run.state})"
+                )
+            self._run = run
+            with self._logging(), self._signals_stop():
+                run.take(os.getpid())
+                self._save()
+                self._train()
+            return run
 
     def _save(self) -> None:
         self._tracker.save_run(self._run)
@@ -188,6 +199,7 @@ class RunSession:
         )
         async with orchestrator:
             orchestrator.register_callback(lambda event: self._on_event(event, display))
+            orchestrator.register_step_callback(self._on_step)
             if run.last_checkpoint is not None:
                 self._load_checkpoint(orchestrator, run.last_checkpoint)
             with display or nullcontext():
@@ -202,6 +214,7 @@ class RunSession:
         replaced = orchestrator.load_checkpoint(checkpoint)
         # Loading can drop a starting model that has been deleted.
         run.config_snapshot = orchestrator.config.to_dict()
+        run.update_progress(timesteps=orchestrator.total_timesteps)
         self._save()
         if run.config_path and replaced:
             logger.warning(
@@ -213,6 +226,11 @@ class RunSession:
             console.print(
                 f"[green]Resumed at timestep {orchestrator.total_timesteps:,}[/green]"
             )
+
+    def _on_step(self) -> None:
+        if self._run.state != "running":
+            self._run.start(pid=os.getpid())
+            self._save()
 
     def _on_event(
         self, event: dict[str, Any], display: TrainingProgressDisplay | None
@@ -230,7 +248,7 @@ class RunSession:
             timesteps = metrics.get("timesteps", 0)
             if display is not None:
                 display.update_progress(timesteps, metrics)
-            run.update_progress(timesteps=timesteps)
+            run.update_progress(timesteps=timesteps, fps=metrics.get("fps"))
             self._save()
 
         elif event_type == "snapshot":
@@ -290,13 +308,12 @@ def _print_completion(metadata: ModelMetadata | None, run: TrainingRun) -> None:
             console.print(f"    {evaluation.play.describe()}")
 
 
-def spawn_trainer(tracker: RunTracker, run_id: str) -> int:
-    """Spawn a detached process that trains a recorded run.
+def spawn_trainer(tracker: RunTracker, run_id: str) -> subprocess.Popen[bytes]:
+    """Spawn a detached process that trains a pending run.
 
-    Its output goes to the end of the run's log.
-
-    Returns:
-        Process ID of the spawned process
+    Its output goes to the end of the run's log. The process returned ends when
+    the trainer does, but need not be the trainer: in a virtual environment on
+    Windows it is a launcher, with an ID of its own.
     """
     command = [
         sys.executable,
@@ -307,22 +324,44 @@ def spawn_trainer(tracker: RunTracker, run_id: str) -> int:
         "--run-id",
         run_id,
     ]
-    detached: dict[str, Any]
+    creationflags = 0
     if sys.platform == "win32":
-        detached = {
-            "creationflags": subprocess.CREATE_NEW_PROCESS_GROUP
-            | subprocess.DETACHED_PROCESS
-        }
-    else:
-        detached = {"start_new_session": True}
+        creationflags = (
+            subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
+        )
     with open(tracker.log_path(run_id), "ab") as log:
-        process = subprocess.Popen(  # noqa: S603  argv is sys.executable plus our CLI args, no shell
+        return subprocess.Popen(  # noqa: S603  argv is sys.executable plus our CLI args, no shell
             command,
             stdin=subprocess.DEVNULL,
             stdout=log,
             stderr=subprocess.STDOUT,
             # Else Windows encodes redirected output in the ANSI code page.
             env={**os.environ, "PYTHONIOENCODING": "utf-8"},
-            **detached,
+            creationflags=creationflags,
+            start_new_session=sys.platform != "win32",
         )
-    return process.pid
+
+
+def wait_for_first_step(
+    tracker: RunTracker, run_id: str, trainer: subprocess.Popen[bytes]
+) -> TrainingRun:
+    """Wait until a spawned trainer has taken its first step, or has ended.
+
+    Returns:
+        The run's record: running, in a final state (failed, if the trainer
+        died without recording one), or still pending after
+        FIRST_STEP_TIMEOUT_SECONDS
+    """
+    deadline = time.monotonic() + FIRST_STEP_TIMEOUT_SECONDS
+    while True:
+        ended = trainer.poll() is not None
+        if ended:
+            tracker.fail_dead_run(
+                run_id, "The trainer ended before its first step", even_untaken=True
+            )
+        run = tracker.get_run(run_id)
+        if run is None:
+            raise RunBusyError(f"Run '{run_id}' was deleted")
+        if ended or run.state == "running" or time.monotonic() >= deadline:
+            return run
+        time.sleep(0.2)

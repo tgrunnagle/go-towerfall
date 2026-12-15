@@ -131,6 +131,14 @@ def checkpoint_timesteps(path: str | Path) -> int:
     return int(data["num_timesteps"])
 
 
+def _call_contained(callback: Callable[..., None], *args: Any) -> None:
+    """Call a callback; its failure is logged and does not stop training."""
+    try:
+        callback(*args)
+    except Exception as e:
+        logger.warning("Callback error: %s", e)
+
+
 class _TrainingCallback(BaseCallback):
     """Feeds SB3's training loop into the orchestrator.
 
@@ -249,6 +257,7 @@ class TrainingOrchestrator:
 
         # Callbacks for training events
         self._callbacks: list[Callable[[dict[str, Any]], None]] = []
+        self._step_callbacks: list[Callable[[], None]] = []
 
     @property
     def total_timesteps(self) -> int:
@@ -480,6 +489,8 @@ class TrainingOrchestrator:
             eval_metrics = self._run_evaluation()
             self._invoke_callbacks({"type": "evaluation", "metrics": eval_metrics})
             self._last_eval_step = step
+        for callback in self._step_callbacks:
+            _call_contained(callback)
 
     def on_update_boundary(self) -> None:
         """Handle a point between updates, where the weights are settled.
@@ -827,12 +838,13 @@ class TrainingOrchestrator:
         """
         self._callbacks.append(callback)
 
+    def register_step_callback(self, callback: Callable[[], None]) -> None:
+        """Register a callback for every vector step, called once it is handled."""
+        self._step_callbacks.append(callback)
+
     def _invoke_callbacks(self, event: dict[str, Any]) -> None:
         for callback in self._callbacks:
-            try:
-                callback(event)
-            except Exception as e:
-                logger.warning("Callback error: %s", e)
+            _call_contained(callback, event)
 
     def stop(self) -> None:
         """Signal the training loop to stop after the current step.

@@ -96,7 +96,7 @@ class TestTrainingRun:
         run.pause()
         assert run.state == "paused"
         run.resume()
-        assert run.state == "running"
+        assert run.state == "pending"
 
     def test_update_progress(self) -> None:
         """Test progress updates."""
@@ -384,22 +384,16 @@ class TestRunTracker:
         assert gaps == []
 
     def test_cleanup_fails_only_runs_whose_process_is_gone(
-        self, tracker: RunTracker, monkeypatch: pytest.MonkeyPatch
+        self, tracker: RunTracker
     ) -> None:
-        """Only the dead process's run is failed; no real pid is probed."""
+        """Only the run whose lock is free is failed, whatever the process IDs."""
         gone, alive = tracker.create_run(), tracker.create_run()
         for run, pid in ((gone, 111), (alive, 222)):
             run.start(pid=pid)
             tracker.save_run(run)
 
-        def kill(pid: int, signal: int) -> None:
-            assert signal == 0
-            if pid == 111:
-                raise ProcessLookupError(pid)
-
-        monkeypatch.setattr(os, "kill", kill)
-
-        assert tracker.cleanup_stale_runs() == 1
+        with tracker.hold(alive.run_id):
+            assert tracker.cleanup_stale_runs() == 1
 
         failed = tracker.get_run(gone.run_id)
         still_running = tracker.get_run(alive.run_id)

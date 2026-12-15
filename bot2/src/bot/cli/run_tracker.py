@@ -6,18 +6,24 @@ status queries, pause/resume, and run history.
 Each run has a directory of its own, `<runs directory>/<run-id>/`, holding its
 record (`run.json`) and, by default, its checkpoints and metrics, so that runs
 going on side by side share no file.
+
+The process that is training a run, its trainer, holds a lock on a file in the
+run directory for as long as it lives. The operating system releases the lock
+when the process ends, however it ends, so a run is alive if its lock is held.
 """
 
 from __future__ import annotations
 
 import contextlib
 import json
-import os
 import uuid
+from collections.abc import Generator
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+import filelock
 
 from bot.atomic_file import read_text, replace_text
 
@@ -31,23 +37,50 @@ CHECKPOINTS_DIRNAME = "checkpoints"
 """Where a run directory keeps checkpoints when no other directory is set."""
 
 
+TRAINER_LOCK_FILENAME = "trainer.lock"
+"""Locked by a run's trainer while it lives, in its run directory."""
+
+CHECKS_LOCK_FILENAME = "checks.lock"
+"""Locked by whoever tests a trainer's lock, in the runs directory.
+
+Testing a lock means taking it for a moment, so without this one, two checks at
+once would each take the other for a trainer.
+"""
+
+START_TIMEOUT_SECONDS = 5.0
+"""How long a starting trainer waits for its lock, which a check may have."""
+
+CHECKS_TIMEOUT_SECONDS = 15.0
+"""How long a check waits for the others to end."""
+
+RESUMABLE_STATES = ("paused", "stopped", "failed")
+
+
+class RunBusyError(Exception):
+    """Another process has the run, so this one left it alone."""
+
+
 @dataclass
 class TrainingRun:
     """Represents a training run with its metadata and state.
 
     Attributes:
         run_id: Unique identifier for this run
-        state: Current state (pending, running, paused, completed, failed, stopped)
+        state: Current state (pending, running, paused, completed, failed,
+            stopped). A new or resumed run is pending until its first
+            environment step
         config_path: Path to the configuration file used
         config_snapshot: Snapshot of configuration at run start
         checkpoint_dir: Directory where checkpoints are saved
         registry_path: Path to model registry
         start_time: When the run started
         end_time: When the run ended (if applicable)
-        pid: Process ID if running in background
+        pid: Process ID of the run's trainer, from when it takes the run until
+            it ends
         generation: Generation the run's model is registered as; for
             self-play, the last generation it has registered. None until known
         timesteps: Current timesteps completed
+        fps: Steps per second the trainer last reported; None until it does
         total_timesteps: Total timesteps to train
         last_checkpoint: Path to most recent checkpoint
         error_message: Error message if failed
@@ -64,6 +97,7 @@ class TrainingRun:
     pid: int | None = None
     generation: int | None = None
     timesteps: int = 0
+    fps: float | None = None
     total_timesteps: int = 0
     last_checkpoint: str | None = None
     error_message: str | None = None
@@ -98,19 +132,27 @@ class TrainingRun:
             total_timesteps=total_timesteps,
         )
 
-    def start(self, pid: int | None = None) -> None:
-        """Mark the run as started."""
-        self.state = "running"
-        self.start_time = datetime.now(timezone.utc).isoformat()
+    def take(self, pid: int | None) -> None:
+        """Record the trainer that has taken the run."""
         self.pid = pid
+        self.start_time = self.start_time or datetime.now(timezone.utc).isoformat()
+
+    def start(self, pid: int | None = None) -> None:
+        """Mark the run as running in a trainer."""
+        self.take(pid)
+        self.state = "running"
 
     def pause(self) -> None:
         """Mark the run as paused."""
         self.state = "paused"
 
     def resume(self) -> None:
-        """Mark the run as resumed."""
-        self.state = "running"
+        """Mark the run as waiting for a trainer to continue it."""
+        self.state = "pending"
+        self.end_time = None
+        self.error_message = None
+        self.fps = None
+        self.pid = None
 
     def complete(self) -> None:
         """Mark the run as completed."""
@@ -122,6 +164,8 @@ class TrainingRun:
         """Mark the run as failed."""
         self.state = "failed"
         self.end_time = datetime.now(timezone.utc).isoformat()
+        # A run can fail before a trainer has taken it.
+        self.start_time = self.start_time or self.end_time
         self.error_message = error
         self.pid = None
 
@@ -136,6 +180,7 @@ class TrainingRun:
         timesteps: int,
         generation: int | None = None,
         checkpoint: str | None = None,
+        fps: float | None = None,
     ) -> None:
         """Update training progress.
 
@@ -143,12 +188,15 @@ class TrainingRun:
             timesteps: Current timesteps
             generation: Current generation (optional)
             checkpoint: Latest checkpoint path (optional)
+            fps: Steps per second (optional)
         """
         self.timesteps = timesteps
         if generation is not None:
             self.generation = generation
         if checkpoint is not None:
             self.last_checkpoint = checkpoint
+        if fps is not None:
+            self.fps = fps
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to dictionary."""
@@ -170,8 +218,9 @@ class RunTracker:
     Example:
         tracker = RunTracker("./runs")
         run = tracker.create_run(config_path="config.yaml")
-        run.start()
-        tracker.save_run(run)
+        with tracker.hold(run.run_id):
+            run.start(pid=os.getpid())
+            tracker.save_run(run)
 
         # Later
         run = tracker.get_run(run_id)
@@ -324,27 +373,115 @@ class RunTracker:
         if not path.is_file():
             return False
         path.unlink()
+        (self.run_dir(run_id) / TRAINER_LOCK_FILENAME).unlink(missing_ok=True)
         with contextlib.suppress(OSError):
             path.parent.rmdir()
         return True
 
-    def cleanup_stale_runs(self) -> int:
-        """Clean up stale runs (running but process not alive).
+    @contextlib.contextmanager
+    def _locked(self, path: Path, timeout: float, refusal: str) -> Generator[None]:
+        # Without preserve_lock_file, Windows deletes the file on release, and
+        # two processes could then lock two files of the same name.
+        lock = filelock.FileLock(path, timeout=timeout, preserve_lock_file=True)
+        try:
+            lock.acquire()
+        except filelock.Timeout as e:
+            raise RunBusyError(refusal) from e
+        try:
+            yield
+        finally:
+            lock.release()
+
+    def _checks(self) -> contextlib.AbstractContextManager[None]:
+        """Keep other processes from testing trainers' locks meanwhile.
+
+        With this held, a trainer's lock that is held is held by a trainer.
+        """
+        return self._locked(
+            self.runs_dir / CHECKS_LOCK_FILENAME,
+            CHECKS_TIMEOUT_SECONDS,
+            "Another command is checking the training runs; try again",
+        )
+
+    def hold(
+        self, run_id: str, timeout: float = START_TIMEOUT_SECONDS
+    ) -> contextlib.AbstractContextManager[None]:
+        """Hold a run's trainer lock, as its trainer does while it lives.
+
+        Raises:
+            RunBusyError: On entry, if the lock stays held by another process
+        """
+        return self._locked(
+            self.run_dir(run_id) / TRAINER_LOCK_FILENAME,
+            timeout,
+            f"Run '{run_id}' is being trained by another process",
+        )
+
+    def queue_resume(self, seen: TrainingRun, resumed: TrainingRun) -> None:
+        """Record that an ended run is to be continued by its next trainer.
+
+        Args:
+            seen: The run's record as the caller read it
+            resumed: The record to continue with
+
+        Raises:
+            RunBusyError: If the run has a trainer, or is no longer as seen
+                because another process resumed it
+        """
+        with self._checks(), self.hold(seen.run_id):
+            if self.get_run(seen.run_id) != seen:
+                raise RunBusyError(
+                    f"Run '{seen.run_id}' was resumed by another process"
+                )
+            resumed.resume()
+            self.save_run(resumed)
+
+    def fail_dead_run(
+        self, run_id: str, error: str, even_untaken: bool = False
+    ) -> bool:
+        """Record a run as failed if its trainer ended without recording how.
+
+        Args:
+            run_id: Run identifier
+            error: The error message to record
+            even_untaken: Whether to fail a pending run that no trainer has
+                taken, too. Only for a caller that knows that none will
 
         Returns:
-            Number of runs cleaned up
+            Whether the run was recorded as failed
         """
-        cleaned = 0
+        try:
+            with self._checks(), self.hold(run_id, timeout=0):
+                # Read while holding the lock: the trainer may have recorded
+                # its final state just before it let go.
+                run = self.get_run(run_id)
+                if run is None or not (
+                    _claims_trainer(run) or (even_untaken and run.state == "pending")
+                ):
+                    return False
+                run.fail(error)
+                self.save_run(run)
+                return True
+        except RunBusyError:
+            return False
 
-        for run in self.list_runs(state="running"):
-            if run.pid is not None:
-                # Check if process is still alive
-                try:
-                    os.kill(run.pid, 0)
-                except (OSError, ProcessLookupError):
-                    # Process not found - mark as failed
-                    run.fail("Process terminated unexpectedly")
-                    self.save_run(run)
-                    cleaned += 1
+    def cleanup_stale_runs(self) -> int:
+        """Record every run whose trainer is gone, but was not seen to end, as failed.
 
-        return cleaned
+        Returns:
+            Number of runs recorded as failed
+        """
+        return sum(
+            self.fail_dead_run(run.run_id, "Process terminated unexpectedly")
+            for run in self.list_runs()
+            if _claims_trainer(run)
+        )
+
+
+def _claims_trainer(run: TrainingRun) -> bool:
+    """Whether a record says that a trainer has the run.
+
+    A running run without a process ID was recorded by an earlier version, in
+    the foreground.
+    """
+    return run.pid is not None or run.state == "running"
