@@ -65,8 +65,8 @@ export class PlayerGameObject extends GameObjectWithPosition {
         super.setServerState(state, key);
     }
 
-    // The client does not use the server's sim clock (simTimeMs), so the indicator times itself
-    // from when it sees each transition, off by network latency.
+    // The indicator does not use the server's sim clock (simTimeMs): it times itself from when
+    // the client sees each transition, off by network latency.
     updateShotIndicator(prev, next) {
         const wasShooting = prev.sht === true;
         const isShooting = next.sht === true;
@@ -155,7 +155,8 @@ export class PlayerGameObject extends GameObjectWithPosition {
 
     // A committed player used its last air move and cannot steer until it lands, kicks off a wall or loops through the room
     isCommitted() {
-        return (this.serverState.jc ?? 0) >= Constants.PLAYER_MAX_AIR_MOVES;
+        const airMoves = this.serverState.fx?.boots ? Constants.BOOTS_AIR_MOVES : Constants.PLAYER_MAX_AIR_MOVES;
+        return (this.serverState.jc ?? 0) >= airMoves;
     }
 
     // Utility functions
@@ -220,6 +221,9 @@ export class PlayerGameObject extends GameObjectWithPosition {
             }
         } else {
             this.drawPlainDetails(canvasCtx, predictedX, predictedY, playerRadius, dir);
+        }
+        if (isCurrentPlayer) {
+            this.drawEffectBars(canvasCtx, timestamp, predictedX, predictedY + playerRadius);
         }
 
         this.clientState.rendersSinceUpdate++;
@@ -313,6 +317,27 @@ export class PlayerGameObject extends GameObjectWithPosition {
     drawEffects(canvasCtx, x, y, playerRadius) {
         Object.keys(this.serverState.fx ?? {}).forEach(kind => {
             itemKind(kind).drawEffect?.(canvasCtx, x, y, playerRadius);
+        });
+    }
+
+    // Draws a bar for each item with a time limit that acts on the player, with the part of
+    // its time that is left. playerBottom is the bottom of the player's circle.
+    drawEffectBars(canvasCtx, timestamp, x, playerBottom) {
+        const { EFFECT_BAR_WIDTH_PX: width, EFFECT_BAR_HEIGHT_PX: height } = Constants;
+        const left = x - width / 2;
+        let top = playerBottom + Constants.EFFECT_BAR_OFFSET_PX;
+        Object.entries(this.serverState.fx ?? {}).forEach(([kind, endMs]) => {
+            const { effectSec, effectColor } = itemKind(kind);
+            if (!effectSec) return;
+            // The end is on the server's sim clock, which has gone on since the last update
+            const { simTimeMs, lastUpdateFromServer } = this.clientState;
+            const leftMs = endMs - simTimeMs - ((timestamp ?? performance.now()) - lastUpdateFromServer);
+            if (!(leftMs > 0)) return;
+            canvasCtx.fillStyle = Constants.EFFECT_BAR_TRACK_COLOR;
+            canvasCtx.fillRect(left - 1, top - 1, width + 2, height + 2);
+            canvasCtx.fillStyle = effectColor;
+            canvasCtx.fillRect(left, top, width * Math.min(leftMs / (effectSec * 1000), 1), height);
+            top += height + Constants.EFFECT_BAR_GAP_PX;
         });
     }
 

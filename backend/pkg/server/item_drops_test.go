@@ -507,7 +507,7 @@ func TestHandleGetItems(t *testing.T) {
 		}
 	}
 	// Each kind with its type, as clients know them
-	for kind, wantType := range map[string]string{"bomb": "arrow", "shield": "player", "swap": "arrow", "bouncy": "arrow", "mine": "arrow", "split": "arrow", "ghost": "arrow", "blink": "arrow", "blackhole": "arrow"} {
+	for kind, wantType := range map[string]string{"bomb": "arrow", "shield": "player", "swap": "arrow", "bouncy": "arrow", "mine": "arrow", "split": "arrow", "ghost": "arrow", "blink": "arrow", "blackhole": "arrow", "boots": "player"} {
 		at := slices.Index(listed, kind)
 		if at < 0 {
 			t.Errorf("the list has no %s", kind)
