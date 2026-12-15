@@ -38,7 +38,8 @@ type ArrowGameObject struct {
 	// extra says that the arrow is one of the two that a split shot fires besides its
 	// middle arrow, or lies in the place of one. It is set before the arrow enters the room
 	extra bool
-	// landedAt is the sim time at which the arrow landed, if it has
+	// landedAt is the sim time at which the arrow landed, if it has. A fall after a magnet
+	// dropped it does not count
 	landedAt time.Time
 	// way is the way a blink arrow has flown, one straight line for each tick. The arrow's
 	// ticks write it, and ResolveBlinks reads it after them
@@ -56,6 +57,13 @@ type ArrowGameObject struct {
 	returnEnd     time.Time
 	backAtShooter bool
 	handBack      bool
+	// lastClear is the last place outside blocks on the way of an arrow that magnets pull, and
+	// nil for one that none has pulled since it landed. Only ResolveMagnets uses it
+	lastClear *geo.Point
+	// falling says that the arrow falls from where a magnet dropped it, until the tick after it
+	// landed. While it does, it hits nobody, and a player with room that it touches takes it.
+	// Player ticks read it, and they can overlap the arrow's
+	falling atomic.Bool
 }
 
 // flightLeg is a straight part of the way an arrow flew in one tick.
@@ -224,6 +232,7 @@ func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects []GameObj
 	// Check if arrow is grounded (e.g. from hitting a solid object)
 	if grounded, exists := a.GetStateValue(constants.StateArrowGrounded); exists && grounded.(bool) {
 		a.longMove.Store(nil)
+		a.falling.Store(false)
 		if !a.isRecall() {
 			return NewGameObjectHandleEventResult(a.spendOnLanding(), nil)
 		}
@@ -290,9 +299,12 @@ func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects []GameObj
 	}
 
 	if grounded {
-		a.landedAt = now
+		falling := a.falling.Load()
+		if !falling {
+			a.landedAt = now
+		}
 		a.SetState(constants.StateArrowGrounded, true)
-		if a.isBouncy() {
+		if a.isBouncy() || falling {
 			// It may have turned since the last direction that clients got
 			a.SetState(constants.StateDir, math.Atan2(nextDy, nextDx))
 		}
@@ -401,7 +413,8 @@ func (a *ArrowGameObject) recordMove(legs []flightLeg) {
 
 // passedThrough reports whether the arrow's last move, if longMove has it, crossed the
 // shape of player, and where. Of the player that shot the arrow only the part after the
-// first bounce counts. It is false for a destroyed arrow, which has already hit something.
+// first bounce counts, unless a magnet dropped the arrow. It is false for a destroyed arrow,
+// which has already hit something.
 func (a *ArrowGameObject) passedThrough(player *PlayerGameObject, shape geo.Shape) (bool, []*geo.Point) {
 	legs := a.longMove.Load()
 	if legs == nil {
@@ -411,7 +424,7 @@ func (a *ArrowGameObject) passedThrough(player *PlayerGameObject, shape geo.Shap
 		return false, nil
 	}
 	for _, leg := range *legs {
-		if a.SourcePlayer == player && !leg.bounced {
+		if a.SourcePlayer == player && !leg.bounced && !a.falling.Load() {
 			continue
 		}
 		if crosses, points := leg.line.CollidesWith(shape); crosses {

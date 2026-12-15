@@ -455,26 +455,52 @@ func (r *GameRoom) GetAllGameObjectStates() map[string]map[string]interface{} {
 	return r.ObjectManager.GetAllStates()
 }
 
-// getTimedObjectStates is GetAllGameObjectStates with the sim time, in milliseconds, at
-// which the states were read.
-func (r *GameRoom) getTimedObjectStates() (map[string]map[string]interface{}, int64) {
+// getTimedObjectStatesFor returns the states of all game objects as viewer may see them, where
+// other players that are cloaked are hidden, with the sim time, in milliseconds, at which they
+// were read.
+func (r *GameRoom) getTimedObjectStatesFor(viewer *ConnectedPlayer) (map[string]map[string]interface{}, int64) {
 	r.simLock.Lock()
 	defer r.simLock.Unlock()
 
-	return r.ObjectManager.GetAllStates(), r.SimTimeMs()
+	states := r.ObjectManager.GetAllStates()
+	if !viewer.IsSpectator {
+		hidden := r.cloakedStates()
+		delete(hidden, viewer.ID)
+		states = types.HideCloaked(states, hidden)
+	}
+	return states, r.SimTimeMs()
 }
 
-// IsPlayerTokenValid checks if the given token belongs to a player in this room (thread-safe)
-func (r *GameRoom) IsPlayerTokenValid(token string) bool {
+// cloakedStates returns what the other players get in place of the state of each cloaked
+// player, by its ID. The caller must hold simLock, and must read the true states in the same
+// hold.
+func (r *GameRoom) cloakedStates() map[string]map[string]interface{} {
+	cloaked := make(map[string]map[string]interface{})
+	for _, player := range r.playerObjects() {
+		if state, isCloaked := player.CloakedState(); isCloaked {
+			cloaked[player.GetID()] = state
+		}
+	}
+	return cloaked
+}
+
+// playerByToken returns the player or spectator of this room that a token belongs to, or nil
+// if there is none (thread-safe).
+func (r *GameRoom) playerByToken(token string) *ConnectedPlayer {
 	r.LockObject.Lock()
 	defer r.LockObject.Unlock()
 
 	for _, player := range r.Players {
 		if player.Token == token {
-			return true
+			return player
 		}
 	}
-	return false
+	return nil
+}
+
+// IsPlayerTokenValid checks if the given token belongs to a player in this room (thread-safe)
+func (r *GameRoom) IsPlayerTokenValid(token string) bool {
+	return r.playerByToken(token) != nil
 }
 
 // Handle processes a batch of events and returns the game objects whose state has changed.
@@ -494,10 +520,11 @@ func (r *GameRoom) Handle(events []*game_objects.GameEvent) *HandleEventResult {
 	result.Events = append(result.Events, handleResults.Events...)
 
 	// Once every object has moved, let black holes pull, check the players against each other,
-	// resolve bombs and mines, apply swaps and blinks, and hand back recall arrows. The
-	// pull comes first, as it moves players and arrows. Swaps and blinks move players and come
-	// after every death, so that nobody is moved who died in this tick. So do recall arrows: only
-	// the living get one back
+	// resolve bombs and mines, apply swaps and blinks, hand back recall arrows, and let magnets
+	// pull. Black holes come first, as they move players and arrows. Swaps and blinks move
+	// players and come after every death, so that nobody is moved who died in this tick. So do
+	// recall arrows: only the living get one back. Magnets come last, and pull arrows to where
+	// their holders are by then
 	if slices.ContainsFunc(events, func(e *game_objects.GameEvent) bool { return e.EventType == game_objects.EventGameTick }) {
 		for _, object := range game_objects.ResolveBlackHoles(roomObjects) {
 			result.UpdatedObjects[object.GetID()] = object
@@ -523,6 +550,9 @@ func (r *GameRoom) Handle(events []*game_objects.GameEvent) *HandleEventResult {
 		}
 		result.Events = append(result.Events, blinkEvents...)
 		for _, object := range game_objects.ResolveRecalls(roomObjects) {
+			result.UpdatedObjects[object.GetID()] = object
+		}
+		for _, object := range game_objects.ResolveMagnets(roomObjects) {
 			result.UpdatedObjects[object.GetID()] = object
 		}
 		if drop := r.nextItemDrop(); drop != nil {

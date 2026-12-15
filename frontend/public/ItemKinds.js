@@ -17,6 +17,8 @@ import { Constants } from './Constants.js';
 //                            circle has the radius playerRadius
 //   effectSec, effectColor   for a player item with a time limit: how long it acts, and the
 //                            colour of the bar that shows its holder the time left
+//   wearerAlpha              for a player item: how opaque the body of a player is drawn while
+//                            it acts on it, from 0 to 1: opaque if left out
 //   effectName, roomTint     the name on the banner of a room item while it acts on everyone,
 //                            and the colour laid over the backdrop meanwhile
 // The icon and the arrow are for arrow items only, the effect for player items, and the
@@ -112,6 +114,22 @@ const ITEM_KINDS = {
         drawEffect: drawBootWings,
         effectSec: Constants.BOOTS_TIME_SEC,
         effectColor: Constants.BOOTS_TIME_COLOR,
+    },
+    magnet: {
+        itemFrame: 'magnet',
+        itemCentreY: 6, // the middle of the frame
+        drawPlain: drawPlainMagnet,
+        drawEffect: drawMagnetArcs,
+        effectSec: Constants.MAGNET_TIME_SEC,
+        effectColor: Constants.MAGNET_COLOR,
+    },
+    cloak: {
+        itemFrame: 'cloak',
+        itemCentreY: 6, // the middle of the frame
+        drawPlain: drawPlainCloak,
+        wearerAlpha: Constants.CLOAK_WEARER_ALPHA,
+        effectSec: Constants.CLOAK_TIME_SEC,
+        effectColor: Constants.CLOAK_TIME_COLOR,
     },
     lowgravity: {
         itemFrame: 'lowGravity',
@@ -375,6 +393,54 @@ function drawWing(canvasCtx, x, y, side, size) {
     canvasCtx.fill();
     canvasCtx.strokeStyle = Constants.BOOTS_RIM_COLOR;
     canvasCtx.lineWidth = 1.5;
+    canvasCtx.stroke();
+}
+
+// A horseshoe that opens upwards, with pale tips
+function drawPlainMagnet(canvasCtx, x, y, radius) {
+    const arm = radius * 0.65;
+    canvasCtx.lineWidth = radius / 2;
+    canvasCtx.beginPath();
+    canvasCtx.moveTo(x - arm, y - radius / 2);
+    canvasCtx.lineTo(x - arm, y + radius / 4);
+    canvasCtx.arc(x, y + radius / 4, arm, Math.PI, 0, true);
+    canvasCtx.lineTo(x + arm, y - radius / 2);
+    canvasCtx.strokeStyle = Constants.MAGNET_COLOR;
+    canvasCtx.stroke();
+    canvasCtx.beginPath();
+    [-arm, arm].forEach((side) => {
+        canvasCtx.moveTo(x + side, y - radius);
+        canvasCtx.lineTo(x + side, y - radius / 2);
+    });
+    canvasCtx.strokeStyle = Constants.MAGNET_POLE_COLOR;
+    canvasCtx.stroke();
+}
+
+// Two arcs at each side of a player, one outside the other
+function drawMagnetArcs(canvasCtx, x, y, playerRadius) {
+    canvasCtx.strokeStyle = Constants.MAGNET_COLOR;
+    canvasCtx.lineWidth = Constants.MAGNET_ARC_LINE_WIDTH;
+    [0, Math.PI].forEach((middle) => {
+        Constants.MAGNET_ARC_OFFSETS_PX.forEach((offset) => {
+            canvasCtx.beginPath();
+            canvasCtx.arc(x, y, playerRadius + offset,
+                middle - Constants.MAGNET_ARC_HALF_RAD, middle + Constants.MAGNET_ARC_HALF_RAD);
+            canvasCtx.stroke();
+        });
+    });
+}
+
+// A cloak that nobody wears: a hood over a cape that widens to its hem
+function drawPlainCloak(canvasCtx, x, y, radius) {
+    canvasCtx.beginPath();
+    canvasCtx.moveTo(x, y - radius);
+    [[0.5, -0.6], [0.4, 0], [1, 1], [-1, 1], [-0.4, 0], [-0.5, -0.6]]
+        .forEach(([dx, dy]) => canvasCtx.lineTo(x + dx * radius, y + dy * radius));
+    canvasCtx.closePath();
+    canvasCtx.fillStyle = Constants.CLOAK_PLAIN_COLOR;
+    canvasCtx.fill();
+    canvasCtx.strokeStyle = Constants.CLOAK_RIM_COLOR;
+    canvasCtx.lineWidth = 2;
     canvasCtx.stroke();
 }
 

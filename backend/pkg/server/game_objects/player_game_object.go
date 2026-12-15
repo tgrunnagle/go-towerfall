@@ -66,6 +66,13 @@ type PlayerGameObject struct {
 	// pulledAt is zero while no hole pulls it
 	pullDx, pullDy float64
 	pulledAt       time.Time
+	// magnetEnd is when the player's magnet stops acting, and magnetPulledAt when it last pulled
+	// arrows (ResolveMagnets). magnetPulledAt is zero without a magnet
+	magnetEnd      time.Time
+	magnetPulledAt time.Time
+	// lastShimmer is the last one of the player's cloak. Its time is zero from when the player takes
+	// a cloak until the end of that tick
+	lastShimmer shimmer
 	// actionCounts is what the player has done since the room last cleared its stats
 	actionCounts ActionCounts
 
@@ -192,6 +199,8 @@ func (p *PlayerGameObject) GetState() map[string]interface{} {
 		result[constants.StateDy] = 0.0
 	}
 	result[constants.StateEffects] = p.effectsAt(now)
+	// This is the true state, also of a cloaked player: see CloakedState
+	result[constants.StateCloaked] = false
 	return result
 }
 
@@ -381,6 +390,7 @@ func (p *PlayerGameObject) handlePlayerClickInput(event *GameEvent) (bool, []*Ga
 				}
 			}
 			p.actionCounts.ArrowsShot++
+			p.endCloak()
 			var created []*GameEvent
 			for _, shot := range arrows {
 				created = append(created, p.arrowCreated("", shot))
@@ -489,8 +499,10 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 		objType := obj.GetObjectType()
 		switch objType {
 		case constants.ObjectTypeArrow:
-			// A landed arrow is picked up, unless it flew through the player on its way
-			if grounded, exists := obj.GetStateValue(constants.StateArrowGrounded); exists && grounded.(bool) && !passed {
+			// A landed arrow is picked up, unless it flew through the player on its way. One that a
+			// magnet dropped is too, on its fall: it may never land where the room has no ground
+			grounded, exists := obj.GetStateValue(constants.StateArrowGrounded)
+			if (exists && grounded.(bool) && !passed) || obj.(*ArrowGameObject).falling.Load() {
 				// A bomb arrow explodes, and a blink arrow moves its shooter, before anyone can pick
 				// it up, and nobody can pick up a mine, a black hole arrow, open or not yet, or a recall
 				// arrow that is about to fly back
@@ -593,6 +605,11 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 		stateChanged = true
 	}
 
+	// Last, so that it shows where the tick put the player
+	if p.shimmerIfDue(now) {
+		stateChanged = true
+	}
+
 	return stateChanged, raisedEvents
 }
 
@@ -636,8 +653,8 @@ func (p *PlayerGameObject) shotCooldownActive() bool {
 }
 
 // passedBy reports whether obj is an arrow that flew through shape, the player's, on a long
-// move in its last tick when it could hit the player, and where. The arrow may have landed
-// since.
+// move in its last tick when it could hit the player or, dropped by a magnet, be picked up by
+// it, and where. The arrow may have landed since.
 func (p *PlayerGameObject) passedBy(obj GameObject, shape geo.Shape) (bool, []*geo.Point) {
 	arrow, ok := obj.(*ArrowGameObject)
 	if !ok {
@@ -747,6 +764,7 @@ func (p *PlayerGameObject) clearMovement() {
 func (p *PlayerGameObject) clearEffects() {
 	p.SetState(constants.StateEffects, map[string]float64{})
 	p.shieldGraceEnd = time.Time{}
+	p.magnetPulledAt = time.Time{}
 }
 
 // doRespawn revives the player at a respawn location with full health.
