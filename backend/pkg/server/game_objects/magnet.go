@@ -31,8 +31,8 @@ type magnetPull struct {
 // player with room that it touches, who picks it up in its own next tick.
 func ResolveMagnets(roomObjects []GameObject) []GameObject {
 	var pulls []magnetPull
-	// The places of the players that can pick up an arrow
-	var takers []*geo.Point
+	// The circles of the players that can pick up an arrow
+	var takers []*geo.Circle
 	acting := false
 	for _, obj := range roomObjects {
 		player, ok := obj.(*PlayerGameObject)
@@ -47,7 +47,7 @@ func ResolveMagnets(roomObjects []GameObject) []GameObject {
 			continue
 		}
 		center := geo.NewPoint(x, y)
-		takers = append(takers, center)
+		takers = append(takers, geo.NewCircle(center, player.radius()))
 		if seconds > 0 {
 			const speed = constants.MagnetArrowSpeedMetersPerSec * constants.PxPerMeter
 			pulls = append(pulls, magnetPull{center: center, distance: speed * seconds})
@@ -127,9 +127,9 @@ func (a *ArrowGameObject) isLoose() bool {
 }
 
 // followMagnet moves a loose arrow straight towards the holder of a magnet, in short steps and
-// through blocks, until it touches a player at one of takers, the holder's place among them. It
-// keeps the last place where the arrow was in none of solids. It reports whether the arrow moved.
-func (a *ArrowGameObject) followMagnet(pull magnetPull, takers []*geo.Point, solids []*geo.Polygon) bool {
+// through blocks, until it touches one of takers, the holder among them. It keeps the last place
+// where the arrow was in none of solids. It reports whether the arrow moved.
+func (a *ArrowGameObject) followMagnet(pull magnetPull, takers []*geo.Circle, solids []*geo.Polygon) bool {
 	from := a.position()
 	offX, offY := pull.center.X-from.X, pull.center.Y-from.Y
 	length := math.Hypot(offX, offY)
@@ -139,7 +139,7 @@ func (a *ArrowGameObject) followMagnet(pull magnetPull, takers []*geo.Point, sol
 	}
 	at := from
 	steps := max(1, int(math.Ceil(pull.distance/magnetStepPx)))
-	for step := 1; step <= steps && !touchesPlayerAt(at, takers); step++ {
+	for step := 1; step <= steps && !touchesPlayer(at, takers); step++ {
 		part := pull.distance / length * float64(step) / float64(steps)
 		at = geo.NewPoint(from.X+part*offX, from.Y+part*offY)
 		if !insideAny(at, solids) {
@@ -157,10 +157,10 @@ func (a *ArrowGameObject) followMagnet(pull magnetPull, takers []*geo.Point, sol
 	return true
 }
 
-// touchesPlayerAt reports whether a landed arrow at point touches a player at one of centers.
-func touchesPlayerAt(point *geo.Point, centers []*geo.Point) bool {
-	for _, center := range centers {
-		if math.Hypot(center.X-point.X, center.Y-point.Y) < constants.PlayerRadius+constants.ArrowGroundedRadiusPx {
+// touchesPlayer reports whether a landed arrow at point touches one of players.
+func touchesPlayer(point *geo.Point, players []*geo.Circle) bool {
+	for _, player := range players {
+		if math.Hypot(player.C.X-point.X, player.C.Y-point.Y) < player.R+constants.ArrowGroundedRadiusPx {
 			return true
 		}
 	}

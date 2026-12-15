@@ -8,9 +8,6 @@ import (
 	"go-ws-server/pkg/server/constants"
 )
 
-// stompContactPx is how far apart the centers of two players that touch are.
-const stompContactPx = 2 * constants.PlayerRadius
-
 // stompMinFallPxPerSec is the slowest fall that stomps.
 const stompMinFallPxPerSec = constants.PlayerStompMinFallMetersPerSec * constants.PxPerMeter
 
@@ -28,6 +25,7 @@ type stompCheckpoint struct {
 // stompPath is a player's way from one stomp check to the next, as a straight line.
 type stompPath struct {
 	player   *PlayerGameObject
+	radius   float64
 	from, to stompCheckpoint
 }
 
@@ -114,8 +112,12 @@ func (s *stompPath) stomps(other *stompPath) bool {
 	if moveY <= 0 {
 		return false
 	}
-	at, touches := firstContact(startX, startY, moveX, moveY)
-	return touches && startY+at*moveY <= -constants.PlayerStompMinHeightPx
+	// How far apart the centers of the two are when they touch
+	contactPx := s.radius + other.radius
+	at, touches := firstContact(startX, startY, moveX, moveY, contactPx)
+	// Within the same angle of straight up, whatever the size of the two
+	minHeight := constants.PlayerStompMinHeightPx * contactPx / (2 * constants.PlayerRadius)
+	return touches && startY+at*moveY <= -minHeight
 }
 
 // fallSpeed returns how fast the player moved down over the path, in px/s: below 0 if it
@@ -141,17 +143,18 @@ func (s *stompPath) speedSlack() float64 {
 	return math.Min(slack, stompMinFallPxPerSec-stompSpeedSlopPxPerSec)
 }
 
-// firstContact returns the part of a relative move, from 0 to 1, after which two players
-// first touch, and whether they do. Players that overlap at its start have touched before.
-func firstContact(startX, startY, moveX, moveY float64) (float64, bool) {
-	overlap := func(x, y float64) bool { return math.Hypot(x, y) < stompContactPx }
+// firstContact returns the part of a relative move, from 0 to 1, after which two players, whose
+// centers are contactPx apart when they touch, first do so, and whether they do. Players that
+// overlap at its start have touched before.
+func firstContact(startX, startY, moveX, moveY, contactPx float64) (float64, bool) {
+	overlap := func(x, y float64) bool { return math.Hypot(x, y) < contactPx }
 	if overlap(startX, startY) {
 		return 0, false
 	}
 	// The first time t at which |start + t*move| is the contact distance
 	a := moveX*moveX + moveY*moveY
 	b := startX*moveX + startY*moveY
-	c := startX*startX + startY*startY - stompContactPx*stompContactPx
+	c := startX*startX + startY*startY - contactPx*contactPx
 	discriminant := b*b - a*c
 	if b >= 0 || discriminant < 0 {
 		return 0, false
@@ -175,7 +178,7 @@ func (p *PlayerGameObject) stompPath() *stompPath {
 	if p.stompCheck == nil || here == nil {
 		return nil
 	}
-	return &stompPath{player: p, from: *p.stompCheck, to: *here}
+	return &stompPath{player: p, radius: p.radius(), from: *p.stompCheck, to: *here}
 }
 
 // recordStompCheck makes the player's stored location the start of its next stomp path.

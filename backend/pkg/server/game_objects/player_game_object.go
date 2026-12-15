@@ -430,7 +430,7 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 	now := p.clock.Now()
 	motion := p.moveTo(now, roomObjects)
 	raisedEvents := p.collisionEvents(event.RoomID, motion)
-	playerShape := p.getBoundingShapeFor(motion.x, motion.y)
+	playerShape := geo.NewCircle(geo.NewPoint(motion.x, motion.y), motion.radius)
 
 	x, exists := p.GetStateValue(constants.StateX)
 	if !exists {
@@ -881,10 +881,11 @@ func (p *PlayerGameObject) GetBoundingShape() geo.Shape {
 		log.Printf("Player %s has no y state", p.GetID())
 		return nil
 	}
-	return p.getBoundingShapeFor(x.(float64), y.(float64))
+	return geo.NewCircle(geo.NewPoint(x.(float64), y.(float64)), p.radius())
 }
 
-func (p *PlayerGameObject) getBoundingShapeFor(x float64, y float64) geo.Shape {
-	point := geo.NewPoint(x, y)
-	return geo.NewCircle(point, constants.PlayerRadius)
+// radius returns the radius of the player's circle, for arrows, stomps, pickups and blocks alike.
+func (p *PlayerGameObject) radius() float64 {
+	radius, _ := p.GetStateValue(constants.StateRadius)
+	return radius.(float64)
 }

@@ -120,7 +120,7 @@ func (a *ArrowGameObject) flyBack(now time.Time, roomObjects []GameObject) (legs
 	}
 	move := speed * until.Sub(from).Seconds()
 	// Its tip touches the shooter before the arrow's own position is there
-	if left := distance - constants.PlayerRadius - constants.ArrowLengthPx; left <= move {
+	if left := distance - shooter.radius() - constants.ArrowLengthPx; left <= move {
 		move = math.Max(0, left)
 		a.backAtShooter = true
 		over = false

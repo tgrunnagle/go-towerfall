@@ -52,7 +52,7 @@ func TestBlinkArrow_BlinkPlace_Limits(t *testing.T) {
 			t.Parallel()
 			arrow := blinkArrowAt(t, tt.x, tt.y)
 
-			got := arrow.blinkPlace(nil, solidPolygons(tt.blocks), wrap)
+			got := arrow.blinkPlace(nil, constants.PlayerRadius, solidPolygons(tt.blocks), wrap)
 
 			switch {
 			case tt.want == nil && got != nil:

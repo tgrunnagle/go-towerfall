@@ -9,8 +9,8 @@ import (
 )
 
 const (
-	// maxMoveStepPx bounds each step of a player's movement. It is below the player's
-	// radius, so a step from a free position cannot put the player's center inside a solid.
+	// maxMoveStepPx bounds each step of a player's movement. It is below the radius of any
+	// player, so a step from a free position cannot put the player's center inside a solid.
 	maxMoveStepPx = constants.PlayerRadius / 2
 	// maxWrapPushPx is the furthest a player is pushed to fit in after a room wrap.
 	// A wrap that needs more is blocked.
@@ -45,6 +45,8 @@ type contact struct {
 // playerMotion is a player's position and velocity while it is being moved.
 type playerMotion struct {
 	x, y, dx, dy float64
+	// radius is that of the player's circle
+	radius float64
 	// startX and startY are the position the motion began at
 	startX, startY float64
 	onGround       bool
@@ -88,10 +90,9 @@ func solidPolygons(objects []GameObject) []*geo.Polygon {
 	return solids
 }
 
-// findContact returns the player's contact with solid when centered at (x, y), or
-// nil if they do not touch.
-func findContact(x, y float64, solid *geo.Polygon) *contact {
-	const radius = constants.PlayerRadius
+// findContact returns the contact of a player of a radius with solid when centered at
+// (x, y), or nil if they do not touch.
+func findContact(x, y, radius float64, solid *geo.Polygon) *contact {
 	center := geo.NewPoint(x, y)
 	nearest := solid.NearestBoundaryPoint(center)
 	offX, offY := x-nearest.X, y-nearest.Y
@@ -119,10 +120,10 @@ func findContact(x, y float64, solid *geo.Polygon) *contact {
 	switch {
 	case math.Abs(normX) > axisLimit:
 		c.axisX = math.Copysign(1, normX)
-		c.pushX = c.axisX * axisPush(dist, normX, offY)
+		c.pushX = c.axisX * axisPush(radius, dist, normX, offY)
 	case math.Abs(normY) > axisLimit:
 		c.axisY = math.Copysign(1, normY)
-		c.pushY = c.axisY * axisPush(dist, normY, offX)
+		c.pushY = c.axisY * axisPush(radius, dist, normY, offX)
 	default:
 		c.pushX = normX * math.Max(0, c.depth)
 		c.pushY = normY * math.Max(0, c.depth)
@@ -133,8 +134,7 @@ func findContact(x, y float64, solid *geo.Polygon) *contact {
 // axisPush returns how far the player must move along an axis to be one radius from
 // a contact point that is signedDist away, where norm is the contact normal's
 // component on that axis and cross is the offset on the other axis.
-func axisPush(signedDist, norm, cross float64) float64 {
-	const radius = constants.PlayerRadius
+func axisPush(radius, signedDist, norm, cross float64) float64 {
 	clearance := math.Sqrt(math.Max(0, radius*radius-cross*cross))
 	return math.Max(0, clearance-signedDist*math.Abs(norm))
 }
@@ -146,7 +146,7 @@ func (m *playerMotion) pushOut(solids []*geo.Polygon) bool {
 	for range maxPushOuts {
 		var deepest *contact
 		for _, solid := range solids {
-			c := findContact(m.x, m.y, solid)
+			c := findContact(m.x, m.y, m.radius, solid)
 			if c == nil {
 				continue
 			}
@@ -161,7 +161,7 @@ func (m *playerMotion) pushOut(solids []*geo.Polygon) bool {
 		m.x += deepest.pushX
 		m.y += deepest.pushY
 	}
-	return !overlapsAny(m.x, m.y, solids)
+	return !overlapsAny(m.x, m.y, m.radius, solids)
 }
 
 // touch applies a contact to the player's velocity.
@@ -186,10 +186,10 @@ func (m *playerMotion) touch(c *contact) {
 	}
 }
 
-// overlapsAny reports whether a player centered at (x, y) overlaps any of solids.
-func overlapsAny(x, y float64, solids []*geo.Polygon) bool {
+// overlapsAny reports whether a player of a radius centered at (x, y) overlaps any of solids.
+func overlapsAny(x, y, radius float64, solids []*geo.Polygon) bool {
 	for _, solid := range solids {
-		if c := findContact(x, y, solid); c != nil && c.depth > contactSlopPx {
+		if c := findContact(x, y, radius, solid); c != nil && c.depth > contactSlopPx {
 			return true
 		}
 	}
@@ -232,6 +232,7 @@ func (p *PlayerGameObject) moveTo(now time.Time, roomObjects []GameObject) *play
 	m := &playerMotion{
 		x: number(constants.StateX), y: number(constants.StateY),
 		dx: number(constants.StateDx), dy: number(constants.StateDy),
+		radius:    number(constants.StateRadius),
 		jumpCount: jumpCount.(int),
 		dashing:   p.dashing,
 		dashEnd:   p.dashEnd,
@@ -336,7 +337,7 @@ func (m *playerMotion) travel(moveX, moveY float64) float64 {
 		prevX, prevY := m.x, m.y
 		m.x += stepX
 		m.y += stepY
-		if !m.pushOut(m.solids) && !overlapsAny(prevX, prevY, m.solids) {
+		if !m.pushOut(m.solids) && !overlapsAny(prevX, prevY, m.radius, m.solids) {
 			// Nowhere to go: stay at the last free position
 			m.x, m.y = prevX, prevY
 			break
