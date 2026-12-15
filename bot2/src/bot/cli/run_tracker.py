@@ -75,6 +75,27 @@ class NoTrainerError(Exception):
     """The run has no live trainer."""
 
 
+@contextlib.contextmanager
+def hold_lock(path: Path, timeout: float, refusal: str) -> Generator[None]:
+    """Hold the lock on a file, which the system releases if the process dies.
+
+    Raises:
+        RunBusyError: On entry, with `refusal` as its message, if another holder
+            keeps the lock for `timeout` seconds
+    """
+    # Without preserve_lock_file, Windows deletes the file on release, and
+    # two processes could then lock two files of the same name.
+    lock = filelock.FileLock(path, timeout=timeout, preserve_lock_file=True)
+    try:
+        lock.acquire()
+    except filelock.Timeout as e:
+        raise RunBusyError(refusal) from e
+    try:
+        yield
+    finally:
+        lock.release()
+
+
 @dataclass
 class TrainingRun:
     """Represents a training run with its metadata and state.
@@ -408,26 +429,12 @@ class RunTracker:
             path.parent.rmdir()
         return True
 
-    @contextlib.contextmanager
-    def _locked(self, path: Path, timeout: float, refusal: str) -> Generator[None]:
-        # Without preserve_lock_file, Windows deletes the file on release, and
-        # two processes could then lock two files of the same name.
-        lock = filelock.FileLock(path, timeout=timeout, preserve_lock_file=True)
-        try:
-            lock.acquire()
-        except filelock.Timeout as e:
-            raise RunBusyError(refusal) from e
-        try:
-            yield
-        finally:
-            lock.release()
-
     def _checks(self) -> contextlib.AbstractContextManager[None]:
         """Keep other processes from testing trainers' locks meanwhile.
 
         With this held, a trainer's lock that is held is held by a trainer.
         """
-        return self._locked(
+        return hold_lock(
             self.runs_dir / CHECKS_LOCK_FILENAME,
             CHECKS_TIMEOUT_SECONDS,
             "Another command is checking the training runs; try again",
@@ -441,7 +448,7 @@ class RunTracker:
         Raises:
             RunBusyError: On entry, if the lock stays held by another process
         """
-        return self._locked(
+        return hold_lock(
             self.run_dir(run_id) / TRAINER_LOCK_FILENAME,
             timeout,
             f"Run '{run_id}' is being trained by another process",
@@ -498,7 +505,7 @@ class RunTracker:
             with contextlib.suppress(OSError):
                 # Windows has no SIGKILL; there, SIGTERM ends a process at once.
                 os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
-            with self._locked(
+            with hold_lock(
                 self.run_dir(run_id) / TRAINER_LOCK_FILENAME,
                 KILL_TIMEOUT_SECONDS,
                 f"The trainer of run '{run_id}' (process {pid}) did not end",

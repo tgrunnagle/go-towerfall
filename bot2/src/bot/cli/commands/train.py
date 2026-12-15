@@ -218,11 +218,11 @@ def _train(
 
     if run.state == "failed":
         print_error(f"Run {run.run_id} failed to start. The end of {log_path}:")
-        typer.echo(_log_tail(log_path, log_start))
+        typer.echo(log_tail(log_path, log_start))
         raise typer.Exit(1)
     if run.state == "pending" and trainer.poll() is not None:
         print_error(f"The trainer ended before its first step. The end of {log_path}:")
-        typer.echo(_log_tail(log_path, log_start))
+        typer.echo(log_tail(log_path, log_start))
         print_warning(left_pending)
         raise typer.Exit(1)
     if run.state == "pending":
@@ -254,7 +254,7 @@ def _run_session(session: RunSession) -> None:
         raise typer.Exit(1)
 
 
-def _log_tail(path: Path, start: int) -> str:
+def log_tail(path: Path, start: int) -> str:
     """The last lines a run's log has gained since it was `start` bytes long."""
     with open(path, "rb") as log:
         log.seek(start)
@@ -270,7 +270,7 @@ def _predates_sb3(subject: str) -> str:
     )
 
 
-def _shown_state(tracker: RunTracker, run: TrainingRun) -> str:
+def shown_state(tracker: RunTracker, run: TrainingRun) -> str:
     """A run's state for display: the recorded one, or `stopping`.
 
     The record says running until the trainer, which alone writes it, has ended.
@@ -619,7 +619,7 @@ def status(
 
     status_data = {
         "run_id": run.run_id,
-        "state": _shown_state(tracker, run),
+        "state": shown_state(tracker, run),
         "timesteps": run.timesteps,
         "total_timesteps": run.total_timesteps,
         "generation": _generation_text(run),
@@ -741,7 +741,7 @@ def running() -> None:
 
         # Display run info
         console.print(f"[cyan bold]{run.run_id}[/cyan bold]")
-        console.print(f"  State: {_shown_state(tracker, run).upper()}")
+        console.print(f"  State: {shown_state(tracker, run).upper()}")
         console.print(
             f"  Progress: {run.timesteps:,} / {run.total_timesteps:,} ({progress_pct:.1f}%)"
         )
@@ -789,7 +789,7 @@ def list_runs(
     runs = [
         run
         for run in tracker.list_runs()
-        if state is None or _shown_state(tracker, run) == state
+        if state is None or shown_state(tracker, run) == state
     ][:limit]
 
     if not runs:
@@ -836,8 +836,8 @@ def list_runs(
         else:
             started = "-"
 
-        shown_state = _shown_state(tracker, run)
-        state_display = state_styles.get(shown_state, shown_state)
+        run_state = shown_state(tracker, run)
+        state_display = state_styles.get(run_state, run_state)
 
         table.add_row(
             run.run_id,
