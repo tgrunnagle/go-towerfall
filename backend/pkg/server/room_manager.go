@@ -18,12 +18,6 @@ func NewRoomManager() *RoomManager {
 	}
 }
 
-func (s *RoomManager) AddGameRoom(room *GameRoom) {
-	s.roomLock.Lock()
-	s.addLocked(room)
-	s.roomLock.Unlock()
-}
-
 // AddGameRoomBelowLimit adds a room unless maxRooms rooms of its kind, stepped or not,
 // already exist, and reports whether it was added. If it is, onAdd runs before anyone can
 // find the room. It must not use the RoomManager.

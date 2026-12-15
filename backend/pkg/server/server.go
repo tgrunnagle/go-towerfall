@@ -142,7 +142,7 @@ func NewServer(opts ...ServerOption) *Server {
 	// Start the inactive room cleanup worker
 	go server.runCleanupInactiveRooms()
 
-	// Note: Per-room tick loops are started when rooms are added via AddGameRoom
+	// Note: Per-room tick loops are started when rooms are added via AddGameRoomAndStartTick
 
 	return server
 }

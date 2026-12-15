@@ -149,6 +149,13 @@ func TestHandleAddBot_RoomFull(t *testing.T) {
 	}
 }
 
+// AddGameRoom adds a room whatever the limits, and starts no tick loop.
+func (s *RoomManager) AddGameRoom(room *GameRoom) {
+	s.roomLock.Lock()
+	defer s.roomLock.Unlock()
+	s.addLocked(room)
+}
+
 const serverFullError = "The server is full, try again later"
 
 // removeRooms removes the rooms of the server, with their tick loops, when the test ends.

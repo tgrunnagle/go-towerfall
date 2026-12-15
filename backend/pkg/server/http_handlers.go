@@ -40,8 +40,8 @@ func writeJSON(w http.ResponseWriter, v interface{}) {
 // errSteppedRoomInput is the error the legacy input endpoints return for a stepped room.
 const errSteppedRoomInput = "room is a stepped room; send its input through POST /api/training/step"
 
-// errorRoomFull is the error in the response to a join or a bot that a full room refuses.
-const errorRoomFull = "Room is full"
+// roomFullMessage is the error in the response to a join or a bot that a full room refuses.
+const roomFullMessage = "Room is full"
 
 // MaxPlayerNameLength is the most characters a player name may have. The score of a match
 // repeats the names in every update.
@@ -630,7 +630,7 @@ func (s *Server) HandleJoinGame(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusConflict)
 			writeJSON(w, JoinGameHTTPResponse{
 				Success: false,
-				Error:   errorRoomFull,
+				Error:   roomFullMessage,
 			})
 			return
 		}
@@ -1696,7 +1696,7 @@ func (s *Server) HandleAddBot(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusConflict)
 		writeJSON(w, AddBotResponse{
 			Success: false,
-			Error:   errorRoomFull,
+			Error:   roomFullMessage,
 		})
 		return
 	}
