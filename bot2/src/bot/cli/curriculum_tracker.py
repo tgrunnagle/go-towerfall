@@ -18,7 +18,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
 
 from bot.atomic_file import read_text, replace_text
 from bot.cli.run_tracker import (
@@ -61,8 +61,6 @@ class StepRecord(BaseModel):
         passed: Whether the completed run's model passed the gate (True if
             there is none); None until that has been checked
     """
-
-    model_config = ConfigDict(protected_namespaces=())
 
     step: CurriculumStep
     run_id: str | None = None

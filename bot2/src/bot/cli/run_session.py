@@ -63,12 +63,17 @@ def make_orchestrator(config: OrchestratorConfig) -> TrainingOrchestrator:
 
 
 @contextmanager
-def log_bot_records(handlers: list[logging.Handler]) -> Generator[None]:
-    """Send the `bot` logger's INFO records to handlers, and close the first.
+def log_bot_records(log: logging.Handler, *also: logging.Handler) -> Generator[None]:
+    """Send the `bot` logger's INFO records to a log, and to other handlers.
 
     Not the root logger's: httpx logs every request, one per environment step.
+
+    Args:
+        log: Gets the log format, and is closed at the end
+        also: Only attached for the while; they stay as they are
     """
-    handlers[0].setFormatter(logging.Formatter(LOG_FORMAT))
+    handlers = (log, *also)
+    log.setFormatter(logging.Formatter(LOG_FORMAT))
     bot_logger = logging.getLogger("bot")
     level = bot_logger.level
     bot_logger.setLevel(logging.INFO)
@@ -79,7 +84,7 @@ def log_bot_records(handlers: list[logging.Handler]) -> Generator[None]:
     finally:
         for handler in handlers:
             bot_logger.removeHandler(handler)
-        handlers[0].close()
+        log.close()
         bot_logger.setLevel(level)
 
 
@@ -105,6 +110,7 @@ class RunSession:
         clock: Callable[[], float] = time.monotonic,
         output_is_log: bool | None = None,
         stop_wanted: Callable[[], bool] = lambda: False,
+        resume_command: str | None = None,
     ) -> None:
         """Prepare to train a run.
 
@@ -119,6 +125,8 @@ class RunSession:
                 (`background` if None)
             stop_wanted: Says whether the caller wants the run to stop, asked
                 after each step
+            resume_command: What a stopped run says to continue with
+                (`train resume` with its ID if None)
         """
         self._tracker = tracker
         self._run_id = run_id
@@ -126,6 +134,7 @@ class RunSession:
         self._clock = clock
         self._output_is_log = background if output_is_log is None else output_is_log
         self._caller_wants_stop = stop_wanted
+        self._resume_command = resume_command or f"train resume --run-id {run_id}"
         self._last_stop_check = float("-inf")
         self._orchestrator: TrainingOrchestrator | None = None
         self._interrupts = 0
@@ -177,15 +186,15 @@ class RunSession:
         go where Python sends those of a program that sets up no logging: to
         stderr, above the progress display.
         """
-        handlers: list[logging.Handler]
+        log: logging.Handler
         if self._output_is_log:
-            handlers = [logging.StreamHandler()]
+            log = logging.StreamHandler()
         else:
             log_path = self._tracker.log_path(self._run_id)
-            handlers = [logging.FileHandler(log_path, encoding="utf-8")]
+            log = logging.FileHandler(log_path, encoding="utf-8")
         if not self._background and logging.lastResort is not None:
-            handlers.append(logging.lastResort)
-        return log_bot_records(handlers)
+            return log_bot_records(log, logging.lastResort)
+        return log_bot_records(log)
 
     @contextmanager
     def _signals_stop(self) -> Generator[None]:
@@ -243,7 +252,7 @@ class RunSession:
             self._save()
             logger.info("Training interrupted")
             if not self._background:
-                _print_stopped(run)
+                _print_stopped(run, self._resume_command)
             return
         except Exception as e:
             self._ended = True
@@ -262,7 +271,7 @@ class RunSession:
             run.stop()
         self._save()
         if not self._background:
-            _print_completion(metadata, run)
+            _print_completion(metadata, run, self._resume_command)
 
     async def _learn(self, orchestrator: TrainingOrchestrator) -> ModelMetadata | None:
         """Set the orchestrator up, load the run's checkpoint if any, and train."""
@@ -361,11 +370,13 @@ class RunSession:
             print_error("Training failed; the error is logged above")
 
 
-def _print_completion(metadata: ModelMetadata | None, run: TrainingRun) -> None:
+def _print_completion(
+    metadata: ModelMetadata | None, run: TrainingRun, resume_command: str
+) -> None:
     """Report a finished run's last registered model and its evaluations."""
     console.print()
     if run.state == "stopped":
-        _print_stopped(run)
+        _print_stopped(run, resume_command)
     if metadata is None:
         if run.config_snapshot["opponent"] == SELF_PLAY:
             print_warning("No snapshot was taken in this session")
@@ -388,14 +399,12 @@ def _print_completion(metadata: ModelMetadata | None, run: TrainingRun) -> None:
             console.print(f"    {evaluation.play.describe()}")
 
 
-def _print_stopped(run: TrainingRun) -> None:
+def _print_stopped(run: TrainingRun, resume_command: str) -> None:
     """Say how to continue a stopped run."""
     if run.last_checkpoint is None:
         print_warning("Training stopped before its first checkpoint")
         return
-    print_warning(
-        f"Training stopped; continue with `train resume --run-id {run.run_id}`"
-    )
+    print_warning(f"Training stopped; continue with `{resume_command}`")
     console.print(f"Last checkpoint: {run.last_checkpoint}", soft_wrap=True)
 
 

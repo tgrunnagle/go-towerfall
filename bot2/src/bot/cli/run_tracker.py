@@ -68,7 +68,7 @@ RESUMABLE_STATES = ("paused", "stopped", "failed")
 
 
 class RunBusyError(Exception):
-    """Another process has the run, so this one left it alone."""
+    """Another process has the run or curriculum, so this one left it alone."""
 
 
 class NoTrainerError(Exception):

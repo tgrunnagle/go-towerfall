@@ -87,6 +87,19 @@ def _runs(workdir: Path, curriculum: Curriculum) -> list[TrainingRun]:
     return [run for run in runs if run is not None]
 
 
+def _shorten_step(
+    workdir: Path, curriculum: Curriculum, index: int, timesteps: int
+) -> None:
+    """Give a stopped curriculum's step and its run another total."""
+    record = curriculum.steps[index]
+    record.step = record.step.model_copy(update={"timesteps": timesteps})
+    CurriculumTracker(workdir / ".training_curricula").save(curriculum)
+    run = _runs(workdir, curriculum)[index]
+    run.total_timesteps = timesteps
+    run.config_snapshot["total_timesteps"] = timesteps
+    RunTracker(workdir / ".training_runs").save_run(run)
+
+
 def _wait_for(
     workdir: Path, reached: Callable[[Curriculum], bool], alive: bool
 ) -> Curriculum:
@@ -142,8 +155,8 @@ class TestCurriculum:
     @requires_server
     def test_stop_and_resume(self, tmp_path: Path, server_url: str) -> None:
         """AC3.1: stopped in the second run, in the background."""
-        long = 40
-        _write_curriculum(tmp_path, [2, long, 2])
+        # The second run cannot end by itself, however slow the stop is to come.
+        _write_curriculum(tmp_path, [2, 10**6, 2])
         _train(
             tmp_path,
             *("curriculum", "start", "curriculum.yaml"),
@@ -157,10 +170,7 @@ class TestCurriculum:
         try:
             curriculum = _wait_for(tmp_path, second_run_is_under_way, alive=True)
             curriculum_id = curriculum.curriculum_id
-            # Not `train stop`: on a busy machine the run can end before that
-            # command has started.
-            tracker = RunTracker(tmp_path / ".training_runs")
-            tracker.request_stop(curriculum.steps[1].run_id or "")
+            _train(tmp_path, "stop", "--run-id", curriculum.steps[1].run_id or "")
             stopped = _wait_for(tmp_path, lambda c: c.state != "running", alive=False)
         finally:
             subprocess.run(  # noqa: S603  argv is sys.executable plus our CLI args, no shell
@@ -173,11 +183,13 @@ class TestCurriculum:
         first, second = _runs(tmp_path, stopped)
         assert (first.state, second.state) == ("completed", "stopped")
         steps = second.timesteps
-        assert 2 * ROLLOUT <= steps < long * ROLLOUT
+        assert steps >= 2 * ROLLOUT
         assert checkpoint_timesteps(tmp_path / (second.last_checkpoint or "")) == steps
         status = _train(tmp_path, "curriculum", "status", curriculum_id)
         assert "STOPPED" in status and "NOT STARTED" in status
 
+        total = steps + 2 * ROLLOUT
+        _shorten_step(tmp_path, stopped, 1, total)
         _train(tmp_path, "curriculum", "resume", curriculum_id)
         _, curriculum = _curriculum(tmp_path)
         assert curriculum.state == "completed"
@@ -196,4 +208,4 @@ class TestCurriculum:
             "stationary",
             *["rule_based"] * 3,
         ]
-        assert models[1].training_metrics.total_timesteps >= long * ROLLOUT
+        assert models[1].training_metrics.total_timesteps >= total

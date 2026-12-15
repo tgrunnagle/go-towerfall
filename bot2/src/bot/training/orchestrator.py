@@ -357,8 +357,9 @@ class TrainingOrchestrator:
 
         The checkpoint's model, hyperparameters and step count replace the
         ones built in `setup`; `train` then continues to the configured
-        total timesteps, and does not load `init_model_id`. Only the device and the seed come from the
-        configuration, so a configured seed holds for rooms and opponent alike.
+        total timesteps, and does not load `init_model_id`. Only the device and
+        the seed come from the configuration, so a configured seed holds for
+        rooms and opponent alike.
 
         Args:
             checkpoint_path: Path to an SB3 checkpoint archive

@@ -3,14 +3,13 @@
 import re
 import signal
 import socket
+import subprocess
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
 
 import pytest
-import torch
 import yaml
-from stable_baselines3 import PPO
 from stable_baselines3.common.vec_env import DummyVecEnv, VecEnv
 from typer.testing import CliRunner
 
@@ -22,13 +21,18 @@ from bot.config import PPOConfig, PPOCoreConfig
 from bot.training.orchestrator import EnvSpec, TrainingOrchestrator
 from bot.training.orchestrator_config import MetricsLoggerConfig, OrchestratorConfig
 from bot.training.registry import ModelMetadata, ModelRegistry
+from bot.training.registry.storage_backend import StorageBackend
 from bot.training.self_play import SelfPlayTrainer
 from tests.unit.cli.session_runs import N_STEPS, NUM_ENVS, ROLLOUT, fake_env_factory
+from tests.unit.learner_weights import (
+    UpdateStart,
+    record_update_starts,
+    registered_weights,
+    same,
+)
 from tests.unit.scripted_episode_env import ScriptedEpisode, ScriptedEpisodeEnv
 
 runner = CliRunner()
-
-StateDict = dict[str, torch.Tensor]
 
 
 class ProcessKilled(BaseException):
@@ -141,6 +145,17 @@ def models(curriculum: Curriculum) -> list[ModelMetadata]:
     return ModelRegistry(curriculum.registry_path).list_models()
 
 
+def add_lost_evaluation(curriculum: Curriculum, model_id: str) -> None:
+    """Add an evaluation without a win after the one a model was registered with."""
+    storage = StorageBackend(Path(curriculum.registry_path))
+    [metadata] = [m for m in models(curriculum) if m.model_id == model_id]
+    [first] = metadata.evaluations
+    lost = first.model_copy(
+        update={"wins": 0, "losses": 2, "win_rate": 0.0, "win_rate_low": 0.0}
+    )
+    storage.save_metadata(metadata.model_copy(update={"evaluations": [first, lost]}))
+
+
 def stop_at(step: int) -> Callable[[int], None]:
     """Interrupts a run before the given training step."""
 
@@ -152,32 +167,21 @@ def stop_at(step: int) -> Callable[[int], None]:
 
 
 @pytest.fixture
-def update_starts(monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, StateDict]]:
-    """The learner's step count and weights as each PPO update begins."""
-    starts: list[tuple[int, StateDict]] = []
-    update = PPO.train
-
-    def recording_update(model: PPO) -> None:
-        weights = {k: v.clone() for k, v in model.policy.state_dict().items()}
-        starts.append((model.num_timesteps, weights))
-        update(model)
-
-    monkeypatch.setattr(PPO, "train", recording_update)
-    return starts
+def update_starts(monkeypatch: pytest.MonkeyPatch) -> list[UpdateStart]:
+    return record_update_starts(monkeypatch)
 
 
-def same(weights: StateDict, registry_path: str, model_id: str | None) -> bool:
-    assert model_id is not None
-    model, _ = ModelRegistry(registry_path).get_sb3_model(model_id, device="cpu")
-    theirs = model.policy.state_dict()
-    return all(torch.equal(weights[name], theirs[name]) for name in theirs)
+def is_model(start: UpdateStart, registry_path: str, model_id: str) -> bool:
+    """Whether an update began with a registry model's weights."""
+    registry = ModelRegistry(registry_path)
+    return same(start.weights, registered_weights(registry, model_id))
 
 
 class TestCurriculum:
     """Steps trained in order, their gates, and continuing after a stop."""
 
     def test_step_starts_from_previous_model(
-        self, training: FakeTraining, update_starts: list[tuple[int, StateDict]]
+        self, training: FakeTraining, update_starts: list[UpdateStart]
     ) -> None:
         """AC1.2: each later step's first update starts from the last model that
         the step before it registered, with the step count at 0."""
@@ -195,11 +199,14 @@ class TestCurriculum:
             "ppo_gen_002",
             "ppo_gen_003",
         ]
-        assert [steps for steps, _ in update_starts] == [ROLLOUT, 2 * ROLLOUT] * 3
+        assert [start.timesteps for start in update_starts] == [
+            ROLLOUT,
+            2 * ROLLOUT,
+        ] * 3
         registry = curriculum.registry_path
-        assert same(update_starts[2][1], registry, "ppo_gen_000")
-        assert same(update_starts[4][1], registry, "ppo_gen_002")
-        assert not same(update_starts[4][1], registry, "ppo_gen_001")
+        assert is_model(update_starts[2], registry, "ppo_gen_000")
+        assert is_model(update_starts[4], registry, "ppo_gen_002")
+        assert not is_model(update_starts[4], registry, "ppo_gen_001")
 
         # Each step is an ordinary run, with its own directory.
         directory = curricula().curriculum_dir(curriculum.curriculum_id)
@@ -255,7 +262,7 @@ class TestCurriculum:
         ]
 
     def test_continue_after_failed_gate(
-        self, training: FakeTraining, update_starts: list[tuple[int, StateDict]]
+        self, training: FakeTraining, update_starts: list[UpdateStart]
     ) -> None:
         """AC2.3: a new curriculum goes on from the failed one's model."""
         training.wins = 0
@@ -273,7 +280,7 @@ class TestCurriculum:
 
         exit_code, output = invoke("start", file, "--registry", failed.registry_path)
         assert exit_code == 0, output
-        assert same(update_starts[0][1], failed.registry_path, "ppo_gen_000")
+        assert is_model(update_starts[0], failed.registry_path, "ppo_gen_000")
         assert [m.model_id for m in models(failed)] == ["ppo_gen_000", "ppo_gen_001"]
 
     def test_failed_run_stops_the_curriculum(self, training: FakeTraining) -> None:
@@ -304,7 +311,7 @@ class TestCurriculum:
     def test_stopped_run_goes_on(
         self,
         training: FakeTraining,
-        update_starts: list[tuple[int, StateDict]],
+        update_starts: list[UpdateStart],
         checkpointed: bool,
     ) -> None:
         """The unfinished run continues at its checkpoint's step, or starts again
@@ -336,10 +343,10 @@ class TestCurriculum:
         assert len(training.configs) == 3
         if checkpointed:
             # It stopped one vector step into its second rollout.
-            assert update_starts[0][0] == 2 * ROLLOUT + NUM_ENVS
+            assert update_starts[0].timesteps == 2 * ROLLOUT + NUM_ENVS
         else:
-            assert update_starts[0][0] == ROLLOUT
-            assert same(update_starts[0][1], curriculum.registry_path, "ppo_gen_000")
+            assert update_starts[0].timesteps == ROLLOUT
+            assert is_model(update_starts[0], curriculum.registry_path, "ppo_gen_000")
 
     @pytest.mark.parametrize("point", ["before the gate", "before the next run"])
     def test_resume_between_steps(
@@ -375,6 +382,9 @@ class TestCurriculum:
             None if point == "before the gate" else True
         )
         assert "State: INTERRUPTED" in invoke("status", curriculum.curriculum_id)[1]
+        if point == "before the gate":
+            # The gate takes the first evaluation, not one added later.
+            add_lost_evaluation(curriculum, "ppo_gen_000")
 
         exit_code, output = invoke("resume", curriculum.curriculum_id)
         assert exit_code == 0, output
@@ -382,7 +392,10 @@ class TestCurriculum:
         assert resumed.state == "completed"
         assert [s.passed for s in resumed.steps] == [True, True]
         assert run_of(resumed, 0) == first
-        assert [c.opponent for c in training.configs] == ["stationary", "rule_based"]
+        assert [(c.opponent, c.init_model_id) for c in training.configs] == [
+            ("stationary", None),
+            ("rule_based", "ppo_gen_000"),
+        ]
         assert [m.model_id for m in models(resumed)] == ["ppo_gen_000", "ppo_gen_001"]
 
     def test_resume_refused(self, training: FakeTraining) -> None:
@@ -393,16 +406,25 @@ class TestCurriculum:
         assert invoke("start", file)[0] == 0
         curriculum = only_curriculum()
         curriculum_id = curriculum.curriculum_id
-        with curricula().hold(curriculum_id):
+        seen: list[str] = []
+
+        def while_it_trains(step: int) -> None:
+            if step > 1:
+                return
+            recorded = only_curriculum()
             for mode in ([], ["--background"]):
                 exit_code, output = invoke("resume", curriculum_id, *mode)
                 assert exit_code == 1
                 assert "is being trained by another process" in output
-        assert only_curriculum() == curriculum
+            assert only_curriculum() == recorded
+            seen.append(invoke("status", curriculum_id)[1])
 
-        training.before_step = lambda step: None
+        training.before_step = while_it_trains
         training.wins = 0
         assert invoke("resume", curriculum_id)[0] == 1
+        [output] = seen
+        assert "State: RUNNING" in output
+        training.before_step = lambda step: None
         trained = len(training.configs)
         for mode in ([], ["--background"]):
             exit_code, output = invoke("resume", curriculum_id, *mode)
@@ -465,7 +487,7 @@ class TestCurriculum:
         resumed = only_curriculum()
         assert resumed.state == "completed"
         assert run_of(resumed, 0) == first
-        assert len(training.configs) == 2
+        assert [c.init_model_id for c in training.configs] == [None, "ppo_gen_000"]
 
     def test_interrupt_just_after_training_stops_the_curriculum(
         self, training: FakeTraining, monkeypatch: pytest.MonkeyPatch
@@ -530,6 +552,70 @@ class TestCurriculum:
                 ("rule_based", "http://new:2"),
             )
         ]
+
+    def test_last_step_may_register_no_model(self, training: FakeTraining) -> None:
+        """A self-play step too short for a snapshot, with nothing after it."""
+        file = write_curriculum(
+            ("stationary", None), ("self_play", None), snapshot_interval=10**6
+        )
+        exit_code, output = invoke("start", file)
+        assert exit_code == 0, output
+        curriculum = only_curriculum()
+        assert curriculum.state == "completed"
+        assert [(s.passed, s.model_id) for s in curriculum.steps] == [
+            (True, "ppo_gen_000"),
+            (True, None),
+        ]
+
+    def test_stop_names_one_resume_command(self, training: FakeTraining) -> None:
+        """Resuming only the run would leave the curriculum where it is."""
+        training.before_step = stop_at(N_STEPS)
+        _, output = invoke("start", write_curriculum(("stationary", None)))
+        assert "Training stopped; continue with `train curriculum resume" in output
+        assert "train resume" not in output
+
+    def test_background_resume(
+        self, training: FakeTraining, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The new process gets the server, and a killed trainer's run no longer
+        says "running" when it is spawned, so that is not taken for a start."""
+
+        def kill_after_first_log(step: int) -> None:
+            if step == N_STEPS + 1:
+                raise ProcessKilled
+
+        training.before_step = kill_after_first_log
+        with pytest.raises(ProcessKilled):
+            invoke("start", write_curriculum(("stationary", None)))
+        training.before_step = lambda step: None
+        curriculum = only_curriculum()
+        assert run_of(curriculum, 0).state == "running"
+
+        spawned: list[list[str]] = []
+        states: list[str] = []
+
+        def spawn(arguments: list[str], log_path: Path) -> subprocess.Popen[bytes]:
+            spawned.append(arguments)
+            states.append(run_of(curriculum, 0).state)
+            raise OSError("not in this test")
+
+        monkeypatch.setattr("bot.cli.curriculum_session.spawn_train_command", spawn)
+        curriculum_id, server = curriculum.curriculum_id, "http://new:2"
+        exit_code, _ = invoke(
+            "resume", curriculum_id, "--background", "--server", server
+        )
+        assert exit_code == 1
+        assert states == ["failed"]
+        [[group, command, *arguments]] = spawned
+        assert group == "curriculum"
+        assert arguments[0] == curriculum_id
+        assert arguments[-2:] == ["--server", server]
+
+        # What the spawned process does with those arguments.
+        exit_code, output = invoke(command, *arguments)
+        assert exit_code == 0, output
+        assert training.configs[-1].game_server_url == server
+        assert only_curriculum().state == "completed"
 
     def test_background_failure_is_reported(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

@@ -24,7 +24,7 @@ from bot.cli.curriculum_tracker import (
 )
 from bot.cli.run_session import RunSession, log_bot_records, spawn_train_command
 from bot.cli.run_tracker import RunBusyError, RunTracker, TrainingRun
-from bot.cli.utils.output import console
+from bot.cli.utils.output import console, print_plain_error
 from bot.training.curriculum_config import step_config, step_name
 from bot.training.orchestrator_config import OrchestratorConfig
 from bot.training.registry import ModelMetadata, ModelRegistry
@@ -90,6 +90,7 @@ class CurriculumSession:
         self._background = background
         self._server_url = server_url
         self._attempt = attempt
+        self._resume_command = f"train curriculum resume {curriculum_id}"
         self._stopping = False
 
     def run(self) -> Curriculum:
@@ -149,7 +150,7 @@ class CurriculumSession:
         """
         if not self._background:
             return nullcontext()
-        return log_bot_records([logging.StreamHandler()])
+        return log_bot_records(logging.StreamHandler())
 
     @contextmanager
     def _signals_stop(self) -> Generator[None]:
@@ -183,18 +184,11 @@ class CurriculumSession:
         if curriculum.state == "completed":
             self._say(f"{name} completed; its models are in {curriculum.registry_path}")
         elif curriculum.state == "stopped":
-            self._say(
-                f"{name} stopped; continue with "
-                f"`train curriculum resume {curriculum.curriculum_id}`"
-            )
+            self._say(f"{name} stopped; continue with `{self._resume_command}`")
         elif self._background:
             logger.error("%s failed: %s", name, curriculum.error_message)
         else:
-            console.print(
-                f"[bold red]Error:[/bold red] {name} failed: "
-                f"{escape(curriculum.error_message or '')}",
-                soft_wrap=True,
-            )
+            print_plain_error(f"{name} failed: {curriculum.error_message}")
 
     def _train_steps(self) -> bool:
         """Train the steps that have not passed yet.
@@ -267,6 +261,7 @@ class CurriculumSession:
             # This process's output is the curriculum's log, not the run's.
             output_is_log=False,
             stop_wanted=lambda: self._stopping,
+            resume_command=self._resume_command,
         )
         ended = session.run()
         self._stopping = self._stopping or session.stop_asked
@@ -313,17 +308,15 @@ class CurriculumSession:
         gate = record.step.min_win_rate
         registry_path = self._curriculum.registry_path
         model = registered_model(registry_path, run)
-        if model is None:
-            if gate is not None or index + 1 < len(self._curriculum.steps):
-                raise CurriculumError(
-                    f"{name}: the model of run {run.run_id} is not in the registry "
-                    f"{registry_path}"
-                )
-            record.passed = True
-            self._save()
-            return
-        record.model_id = model.model_id
-        if gate is None:
+        is_last = index + 1 == len(self._curriculum.steps)
+        if model is None and (gate is not None or not is_last):
+            raise CurriculumError(
+                f"{name}: the model of run {run.run_id} is not in the registry "
+                f"{registry_path}"
+            )
+        if model is not None:
+            record.model_id = model.model_id
+        if model is None or gate is None:
             record.passed = True
             self._save()
             return

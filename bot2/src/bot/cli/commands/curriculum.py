@@ -25,7 +25,13 @@ from bot.cli.curriculum_tracker import (
     StepRecord,
 )
 from bot.cli.run_tracker import RunBusyError, RunTracker
-from bot.cli.utils.output import console, print_error, print_success, print_warning
+from bot.cli.utils.output import (
+    console,
+    print_error,
+    print_plain_error,
+    print_success,
+    print_warning,
+)
 from bot.training.curriculum_config import (
     CurriculumConfigError,
     CurriculumFile,
@@ -144,6 +150,9 @@ def resume(
         if curricula.is_alive(curriculum_id):
             _refuse(f"Curriculum '{curriculum_id}' is being trained by another process")
         curriculum.refuse_if_over()
+        # Else a killed trainer's run still says "running", and `_train` would
+        # take that for the new process's training.
+        get_tracker().cleanup_stale_runs()
     except (RunBusyError, CurriculumRefusedError) as e:
         _refuse(str(e))
     _train(curricula, curriculum, background, server_url or None)
@@ -192,7 +201,7 @@ def status(
         )
     console.print(table)
     if curriculum.error_message:
-        _print_error(curriculum.error_message)
+        print_plain_error(curriculum.error_message)
 
 
 def _step_cells(
@@ -250,14 +259,9 @@ def _print_registry(curriculum: Curriculum) -> None:
     )
 
 
-def _print_error(message: str) -> None:
-    """Print an error that may name paths, which are not to be broken."""
-    console.print(f"[bold red]Error:[/bold red] {escape(message)}", soft_wrap=True)
-
-
 def _refuse(reason: str) -> NoReturn:
     """Print why a command is refused, and exit."""
-    _print_error(reason)
+    print_plain_error(reason)
     raise typer.Exit(1)
 
 

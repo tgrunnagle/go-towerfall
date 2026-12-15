@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import torch
 from stable_baselines3 import PPO
 from stable_baselines3.common.vec_env import DummyVecEnv, VecEnv
 
@@ -33,6 +32,14 @@ from bot.training.registry import (
 from bot.training.self_play import SelfPlayTrainer
 from tests.unit.capturing_metrics_logger import CapturingMetricsLogger
 from tests.unit.fake_training_server import FakeTrainingServer, player_state
+from tests.unit.learner_weights import (
+    StateDict,
+    UpdateStart,
+    record_update_starts,
+    registered_weights,
+    same,
+    weights,
+)
 from tests.unit.registry_models import add_sb3_model
 from tests.unit.scripted_episode_env import ScriptedEpisode, ScriptedEpisodeEnv
 
@@ -49,8 +56,6 @@ VS_MODEL = [
     ScriptedEpisode(2, "loss"),
     ScriptedEpisode(4, "draw"),
 ]
-
-StateDict = dict[str, torch.Tensor]
 
 
 class FakeRooms:
@@ -118,30 +123,9 @@ def make_config(tmp_path: Path, **overrides: Any) -> OrchestratorConfig:
     return OrchestratorConfig(**values)
 
 
-def weights(policy: torch.nn.Module) -> StateDict:
-    return {name: value.clone() for name, value in policy.state_dict().items()}
-
-
-def same(a: StateDict, b: StateDict) -> bool:
-    return a.keys() == b.keys() and all(torch.equal(a[k], b[k]) for k in a)
-
-
-def registered_weights(registry: ModelRegistry, model_id: str) -> StateDict:
-    return weights(registry.get_sb3_model(model_id, device="cpu")[0].policy)
-
-
 @pytest.fixture
-def update_starts(monkeypatch: pytest.MonkeyPatch) -> list[StateDict]:
-    """The learner's weights as each PPO update begins."""
-    starts: list[StateDict] = []
-    update = PPO.train
-
-    def recording_update(model: PPO) -> None:
-        starts.append(weights(model.policy))
-        update(model)
-
-    monkeypatch.setattr(PPO, "train", recording_update)
-    return starts
+def update_starts(monkeypatch: pytest.MonkeyPatch) -> list[UpdateStart]:
+    return record_update_starts(monkeypatch)
 
 
 def on_snapshot(trainer: TrainingOrchestrator, action: Any) -> None:
@@ -230,7 +214,7 @@ class TestSelfPlayTrainer:
         assert events(make_opponent("rule_based")) != varied
 
     async def test_init_from_registry_model(
-        self, tmp_path: Path, update_starts: list[StateDict]
+        self, tmp_path: Path, update_starts: list[UpdateStart]
     ) -> None:
         """AC3.4: the first update starts from the given model's weights."""
         registry = ModelRegistry(tmp_path / "registry")
@@ -240,7 +224,7 @@ class TestSelfPlayTrainer:
         async with SelfPlayTrainer(config, rooms) as trainer:
             assert trainer.total_timesteps == 0
             metadata = await trainer.train()
-        assert same(update_starts[0], registered_weights(registry, model_id))
+        assert same(update_starts[0].weights, registered_weights(registry, model_id))
         # The model is in the pool like any other, and the next one follows it.
         assert model_id in rooms.drawn
         assert metadata is not None
@@ -272,7 +256,7 @@ class TestSelfPlayTrainer:
             await run(config)
 
     async def test_learner_continues_from_snapshot(
-        self, tmp_path: Path, update_starts: list[StateDict]
+        self, tmp_path: Path, update_starts: list[UpdateStart]
     ) -> None:
         """AC3.1: the snapshot is a copy, and the next update starts from it."""
         config = make_config(tmp_path)
@@ -292,8 +276,8 @@ class TestSelfPlayTrainer:
         for generation, update in enumerate(updates_before):
             snapshot = registered_weights(registry, f"ppo_gen_{generation:03d}")
             assert same(at_snapshot[generation], snapshot)
-            assert same(update_starts[update], snapshot)
-            assert not same(update_starts[update - 1], snapshot)
+            assert same(update_starts[update].weights, snapshot)
+            assert not same(update_starts[update - 1].weights, snapshot)
 
     async def test_resume_rebuilds_pool_from_registry(self, tmp_path: Path) -> None:
         """AC3.2: the resumed run adds generation 3 and draws all three others."""
@@ -400,7 +384,7 @@ class TestSelfPlayTrainer:
             ] == [("ppo_gen_000", 1200), (model_id, 1200), ("ppo_gen_002", 1200)]
 
     async def test_resume_without_the_init_model(
-        self, tmp_path: Path, update_starts: list[StateDict]
+        self, tmp_path: Path, update_starts: list[UpdateStart]
     ) -> None:
         """A resumed run keeps its own learner and does not need the model it
         started from, which may have been deleted from the pool."""
@@ -417,7 +401,7 @@ class TestSelfPlayTrainer:
             assert second.model is not None
             restored = weights(second.model.policy)
             await second.train()
-        assert same(update_starts[0], restored)
+        assert same(update_starts[0].weights, restored)
         assert [
             (m.model_id, m.training_metrics.total_timesteps)
             for m in registry.list_models()
@@ -431,7 +415,7 @@ class TestSelfPlayTrainer:
         assert len(registry.list_models()) == 1
 
     async def test_training_again_continues_the_learner(
-        self, tmp_path: Path, update_starts: list[StateDict]
+        self, tmp_path: Path, update_starts: list[UpdateStart]
     ) -> None:
         """Only the first call starts from the given model's weights."""
         model_id = add_sb3_model(ModelRegistry(tmp_path / "registry"), seed=7)
@@ -442,8 +426,8 @@ class TestSelfPlayTrainer:
             learned = weights(trainer.model.policy)
             config.total_timesteps = 800
             await trainer.train()
-        assert same(update_starts[1], learned)
-        assert not same(update_starts[0], learned)
+        assert same(update_starts[1].weights, learned)
+        assert not same(update_starts[0].weights, learned)
 
     async def test_resume_from_before_the_latest_snapshot(self, tmp_path: Path) -> None:
         """A snapshot past the checkpoint's step is not the one it owes."""
