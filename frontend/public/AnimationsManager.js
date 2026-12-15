@@ -28,6 +28,30 @@ export const createSwapRing = (x, y) => createFadingRing(x, y, {
     color: Constants.SWAP_COLOR,
 });
 
+// The puff at one end of a blink: clouds that drift out from (x, y), shrink and fade
+export function createBlinkPuff(x, y) {
+    const startMs = performance.now();
+
+    return (canvasCtx, timestamp) => {
+        const progress = Math.max(0, timestamp - startMs) / 1000 / Constants.BLINK_PUFF_TIME_SEC;
+        if (progress >= 1) return false;
+
+        canvasCtx.save();
+        canvasCtx.globalAlpha = 1 - progress;
+        canvasCtx.fillStyle = Constants.BLINK_COLOR;
+        for (let i = 0; i < Constants.BLINK_PUFF_CLOUDS; i++) {
+            const angle = i / Constants.BLINK_PUFF_CLOUDS * Math.PI * 2;
+            const distance = progress * Constants.BLINK_PUFF_SPREAD_PX;
+            canvasCtx.beginPath();
+            canvasCtx.arc(x + Math.cos(angle) * distance, y + Math.sin(angle) * distance,
+                Constants.BLINK_PUFF_CLOUD_RADIUS_PX * (1 - progress / 2), 0, Math.PI * 2);
+            canvasCtx.fill();
+        }
+        canvasCtx.restore();
+        return true;
+    };
+}
+
 // An animation of a ring around (x, y) that grows or closes in, and fades
 function createFadingRing(x, y, { timeSec, fromRadius, toRadius, color }) {
     const startMs = performance.now();

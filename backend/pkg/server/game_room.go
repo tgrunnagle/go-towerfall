@@ -470,8 +470,9 @@ func (r *GameRoom) Handle(events []*game_objects.GameEvent) *HandleEventResult {
 	result.Events = append(result.Events, handleResults.Events...)
 
 	// Once every object has moved, let black holes pull, check the players against each other,
-	// resolve bombs and mines, and apply swaps. The pull comes first, as it moves players and
-	// arrows, and swaps come last, so that nobody swaps who died in this tick
+	// resolve bombs and mines, and apply swaps and blinks. The pull comes first, as it moves
+	// players and arrows. Swaps and blinks move players and come last, so that nobody is moved
+	// who died in this tick
 	if slices.ContainsFunc(events, func(e *game_objects.GameEvent) bool { return e.EventType == game_objects.EventGameTick }) {
 		for _, object := range game_objects.ResolveBlackHoles(roomObjects) {
 			result.UpdatedObjects[object.GetID()] = object
@@ -491,6 +492,11 @@ func (r *GameRoom) Handle(events []*game_objects.GameEvent) *HandleEventResult {
 			result.UpdatedObjects[object.GetID()] = object
 		}
 		result.Events = append(result.Events, swapEvents...)
+		blinked, blinkEvents := game_objects.ResolveBlinks(r.ID, roomObjects)
+		for _, object := range blinked {
+			result.UpdatedObjects[object.GetID()] = object
+		}
+		result.Events = append(result.Events, blinkEvents...)
 		if drop := r.nextItemDrop(); drop != nil {
 			result.Events = append(result.Events, drop)
 		}

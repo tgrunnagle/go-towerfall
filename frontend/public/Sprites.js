@@ -66,9 +66,15 @@ export const FRAMES = {
     split: { sheet: 'items', x: 22, y: 48, w: 12, h: 11 },
     splitArrow: { sheet: 'items', x: 36, y: 48, w: 10, h: 7 },
     splitIcon: { sheet: 'items', x: 48, y: 48, w: 5, h: 7 },
-    blackHole: { sheet: 'items', x: 0, y: 60, w: 12, h: 12 },
-    blackHoleArrow: { sheet: 'items', x: 14, y: 62, w: 10, h: 7 },
-    blackHoleIcon: { sheet: 'items', x: 26, y: 62, w: 5, h: 7 },
+    ghostArrow: { sheet: 'items', x: 0, y: 64, w: 10, h: 7 },
+    ghost: { sheet: 'items', x: 12, y: 64, w: 12, h: 12 },
+    ghostIcon: { sheet: 'items', x: 26, y: 64, w: 5, h: 7 },
+    blink: { sheet: 'items', x: 32, y: 64, w: 12, h: 12 },
+    blinkArrow: { sheet: 'items', x: 46, y: 64, w: 10, h: 7 },
+    blinkIcon: { sheet: 'items', x: 58, y: 64, w: 5, h: 7 },
+    blackHole: { sheet: 'items', x: 0, y: 80, w: 12, h: 12 },
+    blackHoleArrow: { sheet: 'items', x: 14, y: 82, w: 10, h: 7 },
+    blackHoleIcon: { sheet: 'items', x: 26, y: 82, w: 5, h: 7 },
 
     ...Object.fromEntries(tileFrames),
 };

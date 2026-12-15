@@ -163,7 +163,7 @@ class TestTrainingConfig:
     def test_default_values(self) -> None:
         """Test that default config has expected values."""
         config = TrainingConfig()
-        assert config.device == "auto"
+        assert config.device == "cpu"
         assert config.normalize_advantage is True
         assert config.target_kl is None
 
@@ -202,7 +202,7 @@ class TestPPOConfig:
         assert config.core.learning_rate == 3e-4
         assert config.core.clip_range == 0.2
         assert config.network.hidden_sizes == [64, 64]
-        assert config.training.device == "auto"
+        assert config.training.device == "cpu"
 
     def test_nested_config_customization(self) -> None:
         """Test customizing nested configurations."""
@@ -259,7 +259,7 @@ network:
         # Default values
         assert config.core.clip_range == 0.2
         assert config.network.hidden_sizes == [64, 64]
-        assert config.training.device == "auto"
+        assert config.training.device == "cpu"
 
     def test_from_yaml_empty_file(self, tmp_path: Path) -> None:
         """Test loading empty YAML file returns defaults."""
@@ -394,11 +394,13 @@ class TestDefaultYAMLFiles:
             config = PPOConfig.from_yaml(str(config_path))
             assert config.core.learning_rate == 3e-4
             assert config.core.clip_range == 0.2
+            assert config.training.device == "cpu"
 
     def test_ppo_fast_yaml_loads(self, defaults_dir: Path) -> None:
         """Test that ppo_fast.yaml loads successfully."""
         config_path = defaults_dir / "ppo_fast.yaml"
         if config_path.exists():
             config = PPOConfig.from_yaml(str(config_path))
+            assert config.training.device == "cpu"
             # Fast config should have smaller values for quick experimentation
             assert config.core.n_steps < 2048

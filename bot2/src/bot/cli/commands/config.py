@@ -138,7 +138,9 @@ def validate(
         console.print(f"  Game Server: {config.game_server_url}")
         console.print(f"  Checkpoint Interval: {config.checkpoint_interval:,}")
         console.print(f"  Evaluation Interval: {config.eval_interval:,}")
-        console.print(f"  Checkpoint Dir: {config.checkpoint_dir}")
+        console.print(
+            f"  Checkpoint Dir: {config.checkpoint_dir or '(in the run directory)'}"
+        )
         console.print(f"  Registry Path: {config.registry_path}")
 
         console.print()

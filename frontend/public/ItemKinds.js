@@ -9,6 +9,7 @@ import { Constants } from './Constants.js';
 //   arrowFrame               frame of an arrow with the item's power, as long as the
 //                            ordinary arrow
 //   arrowPlainColor          colour of that arrow until the sprites are loaded
+//   arrowAlpha               how opaque that arrow is, from 0 to 1: opaque if left out
 //   drawOnLanded             for a kind that keeps its power in a landed arrow: draws what
 //                            shows that, over the arrow at (x, y), from the arrow's server
 //                            state, with and without sprites
@@ -62,6 +63,24 @@ const ITEM_KINDS = {
         drawPlain: drawPlainSplit,
         arrowFrame: 'splitArrow',
         arrowPlainColor: Constants.SPLIT_PLAIN_COLOR,
+    },
+    ghost: {
+        itemFrame: 'ghost',
+        itemCentreY: 6,
+        iconFrame: 'ghostIcon',
+        drawPlain: drawPlainGhost,
+        arrowFrame: 'ghostArrow',
+        arrowPlainColor: Constants.GHOST_PLAIN_COLOR,
+        // Half transparent for as long as it passes through blocks
+        arrowAlpha: Constants.GHOST_ARROW_ALPHA,
+    },
+    blink: {
+        itemFrame: 'blink',
+        itemCentreY: 6,
+        iconFrame: 'blinkIcon',
+        drawPlain: drawPlainSpark,
+        arrowFrame: 'blinkArrow',
+        arrowPlainColor: Constants.BLINK_COLOR,
     },
     blackhole: {
         itemFrame: 'blackHole',
@@ -183,6 +202,41 @@ function drawPlainSplit(canvasCtx, x, y, radius) {
     canvasCtx.strokeStyle = Constants.SPLIT_PLAIN_COLOR;
     canvasCtx.lineWidth = radius / 3;
     canvasCtx.stroke();
+}
+
+// A round head on a body with a ragged hem, and two eyes
+function drawPlainGhost(canvasCtx, x, y, radius) {
+    canvasCtx.beginPath();
+    canvasCtx.arc(x, y, radius, Math.PI, 0);
+    canvasCtx.lineTo(x + radius, y + radius);
+    canvasCtx.lineTo(x + radius / 2, y + radius / 2);
+    canvasCtx.lineTo(x, y + radius);
+    canvasCtx.lineTo(x - radius / 2, y + radius / 2);
+    canvasCtx.lineTo(x - radius, y + radius);
+    canvasCtx.closePath();
+    canvasCtx.fillStyle = Constants.GHOST_PLAIN_COLOR;
+    canvasCtx.fill();
+    canvasCtx.strokeStyle = Constants.GHOST_PLAIN_RIM_COLOR;
+    canvasCtx.lineWidth = 2;
+    canvasCtx.stroke();
+    [-1, 1].forEach((side) => {
+        canvasCtx.beginPath();
+        canvasCtx.arc(x + side * radius / 3, y, radius / 6, 0, Math.PI * 2);
+        canvasCtx.fillStyle = Constants.GHOST_PLAIN_RIM_COLOR;
+        canvasCtx.fill();
+    });
+}
+
+// A four-pointed spark
+function drawPlainSpark(canvasCtx, x, y, radius) {
+    const inner = radius / 3;
+    canvasCtx.beginPath();
+    canvasCtx.moveTo(x, y - radius);
+    [[inner, -inner], [radius, 0], [inner, inner], [0, radius], [-inner, inner], [-radius, 0], [-inner, -inner]]
+        .forEach(([dx, dy]) => canvasCtx.lineTo(x + dx, y + dy));
+    canvasCtx.closePath();
+    canvasCtx.fillStyle = Constants.BLINK_COLOR;
+    canvasCtx.fill();
 }
 
 // A black disc in a violet ring

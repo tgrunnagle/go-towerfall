@@ -208,18 +208,36 @@ func (p *PlayerGameObject) pullTowards(centers []*geo.Point, solids []*geo.Polyg
 		p.pullDx *= constants.BlackHoleMaxPullPxPerSec / speed
 		p.pullDy *= constants.BlackHoleMaxPullPxPerSec / speed
 	}
-	m := &playerMotion{x: x, y: y, startX: x, startY: y, dx: p.pullDx, dy: p.pullDy, solids: solids}
+	jumpCount, _ := p.GetStateValue(constants.StateJumpCount)
+	m := &playerMotion{
+		x: x, y: y, startX: x, startY: y, dx: p.pullDx, dy: p.pullDy,
+		jumpCount: jumpCount.(int), kicking: p.kicking, lastWrap: p.lastWrap, walkDx: p.walkVelocity(),
+		solids: solids,
+	}
 	m.travel(p.pullDx*elapsed, p.pullDy*elapsed)
+	pullDx := m.dx
 	p.wrap(m)
+	// A wrap across the top or bottom edge counts as the player's own
+	p.lastWrap = m.lastWrap
+	states := map[string]interface{}{
+		constants.StateX: m.x,
+		constants.StateY: m.y,
+	}
+	if m.jumpCount != jumpCount.(int) {
+		// The wrap crossed the whole room and ended a commitment (wrapVertically). The keys
+		// then set the player's own dx, not the pull velocity that the motion holds here
+		states[constants.StateJumpCount] = m.jumpCount
+		if !p.kicking {
+			states[constants.StateDx] = m.walkDx
+		}
+		m.dx = pullDx
+	}
 	// A block stopped the pull on the axes where it is now 0
 	p.pullDx, p.pullDy = m.dx, m.dy
 	if m.x == x && m.y == y {
 		return false
 	}
-	p.setStates(map[string]interface{}{
-		constants.StateX: m.x,
-		constants.StateY: m.y,
-	})
+	p.setStates(states)
 	if m.y != y {
 		// The next tick finds out whether there is ground here
 		p.onGround = false

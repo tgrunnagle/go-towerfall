@@ -48,9 +48,14 @@ func TestBlackHolePull_SeveralHoles_AddUp(t *testing.T) {
 	}
 }
 
-func TestPullTowards_Swap_DropsPull(t *testing.T) {
+func TestPullTowards_SwapOrBlink_DropsPull(t *testing.T) {
 	t.Parallel()
-	for name, swap := range map[string]bool{"without a swap": false, "after a swap": true} {
+	for name, teleport := range map[string]func(p *PlayerGameObject, x, y float64){
+		"without a teleport": nil,
+		"after a swap":       (*PlayerGameObject).swapTo,
+		"after a blink":      (*PlayerGameObject).blinkTo,
+	} {
+		swap := teleport != nil
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			clock := simclock.NewManualClock()
@@ -66,7 +71,7 @@ func TestPullTowards_Swap_DropsPull(t *testing.T) {
 			}
 			if swap {
 				// Still in reach where it lands
-				player.swapTo(120, 100)
+				teleport(player, 120, 100)
 			}
 			x, _, _ := player.Location()
 
@@ -74,10 +79,83 @@ func TestPullTowards_Swap_DropsPull(t *testing.T) {
 
 			after, _, _ := player.Location()
 			if swap && (moved || after != x || player.pullDx != 0) {
-				t.Errorf("after the swap the pull moved the player from x %v to %v with pull velocity %v, want it to start from rest", x, after, player.pullDx)
+				t.Errorf("after the teleport the pull moved the player from x %v to %v with pull velocity %v, want it to start from rest", x, after, player.pullDx)
 			}
 			if !swap && (!moved || after <= x) {
-				t.Errorf("without a swap the pull moved the player from x %v to %v, want it carried on", x, after)
+				t.Errorf("without a teleport the pull moved the player from x %v to %v, want it carried on", x, after)
+			}
+		})
+	}
+}
+
+// newWrappingPlayer builds a player at (x, y) that wraps like a player in an 800 px room.
+func newWrappingPlayer(t *testing.T, clock Clock, x, y float64) *PlayerGameObject {
+	t.Helper()
+	const edge = constants.RoomWrapDistancePx
+	wrap := func(x, y float64) (float64, float64) {
+		switch {
+		case x < -edge:
+			x = constants.RoomSizePixelsX + edge
+		case x > constants.RoomSizePixelsX+edge:
+			x = -edge
+		}
+		switch {
+		case y < -edge:
+			y = constants.RoomSizePixelsY + edge
+		case y > constants.RoomSizePixelsY+edge:
+			y = -edge
+		}
+		return x, y
+	}
+	player := NewPlayerGameObjectWithRespawnTime("player-1", "Player 1", "token-1",
+		func() (float64, float64) { return x, y }, wrap, 5, clock)
+	return player
+}
+
+func TestPullTowards_WrapAcrossBottom_CountsAsPlayersWrap(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		committed bool
+		lastWrap  wrapWay
+		// wantMoves is the air moves used after the wrap
+		wantMoves int
+	}{
+		"first wrap down":                  {lastWrap: noWrapYet, wantMoves: 0},
+		"committed, first wrap down":       {committed: true, lastWrap: noWrapYet, wantMoves: constants.PlayerMaxJumps},
+		"committed, second wrap down ends": {committed: true, lastWrap: wrapDown, wantMoves: constants.PlayerMaxJumps - 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			clock := simclock.NewManualClock()
+			bottom := constants.RoomSizePixelsY + constants.RoomWrapDistancePx
+			player := newWrappingPlayer(t, clock, 400, bottom-10)
+			if tt.committed {
+				player.SetState(constants.StateJumpCount, constants.PlayerMaxJumps)
+			}
+			player.lastWrap = tt.lastWrap
+			// Below and to the right, so the pull carries the player down across the wrap line
+			centers := []*geo.Point{geo.NewPoint(450, bottom+50)}
+			for i := 0; i < 50; i++ {
+				player.pullTowards(centers, nil, clock.Now())
+				clock.Advance(20 * time.Millisecond)
+				if _, y, _ := player.Location(); y < 0 {
+					break
+				}
+			}
+			_, y, _ := player.Location()
+			if y >= 0 {
+				t.Fatalf("the player is at y %v, want it wrapped to the top", y)
+			}
+			if player.lastWrap != wrapDown {
+				t.Errorf("last wrap %v, want down", player.lastWrap)
+			}
+			moves, _ := player.GetStateValue(constants.StateJumpCount)
+			dx, _ := player.GetStateValue(constants.StateDx)
+			if moves != tt.wantMoves || dx != 0.0 {
+				t.Errorf("air moves used %v and dx %v, want %v and 0 (no keys held)", moves, dx, tt.wantMoves)
+			}
+			if player.pullDx <= 0 {
+				t.Errorf("pull velocity %v across the wrap, want it still to the right", player.pullDx)
 			}
 		})
 	}

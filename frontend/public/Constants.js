@@ -98,7 +98,7 @@ export class Constants {
     static CATCH_FLASH_MAX_RADIUS_PX = 32;
     static CATCH_FLASH_COLOR = '#f1c40f';
 
-    // Items, and what a bomb, a shield, a swap arrow, a mine and a black hole do
+    // Items, and what a bomb, a shield, a swap arrow, a mine, a blink arrow and a black hole do
     static ITEM_BOB_PX = 3; // up and down from its place
     static ITEM_BOB_HZ = 0.8;
     static BOMB_PLAIN_COLOR = '#2b2233';
@@ -106,6 +106,9 @@ export class Constants {
     static BOUNCY_PLAIN_COLOR = '#2fae66'; // of the item and of an arrow with its power
     static BOUNCY_PLAIN_BAND_COLOR = '#f4f1e6';
     static SPLIT_PLAIN_COLOR = '#f08c2e'; // of the item and of an arrow with its power
+    static GHOST_PLAIN_COLOR = '#b9c4ee'; // of the item and of an arrow with its power
+    static GHOST_PLAIN_RIM_COLOR = '#2b2233';
+    static GHOST_ARROW_ALPHA = 0.5;
     static BLACK_HOLE_PLAIN_COLOR = '#9b5de5'; // of the item, of an arrow with its power, and of the swirl of an open hole
     static BLACK_HOLE_CORE_COLOR = '#0c0812';
     static BLACK_HOLE_CORE_RADIUS_PX = 12;
@@ -142,6 +145,11 @@ export class Constants {
     static SWAP_RING_TIME_SEC = 0.4;
     static SWAP_RING_MIN_RADIUS_PX = 20;
     static SWAP_RING_MAX_RADIUS_PX = 56;
+    static BLINK_COLOR = '#e64980'; // of the item, of an arrow with its power and of a puff
+    static BLINK_PUFF_TIME_SEC = 0.4;
+    static BLINK_PUFF_CLOUDS = 6; // around the place
+    static BLINK_PUFF_CLOUD_RADIUS_PX = 12; // of each, when the puff starts
+    static BLINK_PUFF_SPREAD_PX = 34; // how far from the place they drift
 
     // Sending the current player's aim to the server
     static AIM_SEND_INTERVAL_MS = 50; // minimum time between sends

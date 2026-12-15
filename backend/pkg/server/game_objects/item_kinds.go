@@ -66,6 +66,18 @@ var itemKinds = []ItemKind{
 		Description: "Three arrows for the price of one. Spread the love.",
 	},
 	{
+		Kind:        constants.ItemKindGhost,
+		Type:        ItemTypeArrow,
+		Name:        "Ghost arrow",
+		Description: "Walls are only a suggestion, for two seconds.",
+	},
+	{
+		Kind:        constants.ItemKindBlink,
+		Type:        ItemTypeArrow,
+		Name:        "Blink arrow",
+		Description: "You teleport to where your next arrow lands or hits.",
+	},
+	{
 		Kind:        constants.ItemKindBlackHole,
 		Type:        ItemTypeArrow,
 		Name:        "Black hole",

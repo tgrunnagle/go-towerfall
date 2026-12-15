@@ -203,7 +203,6 @@ class TrainingOrchestrator:
         num_updates: Number of PPO updates performed in this process
         completed_episodes: Training episodes completed in this process
         policies: Frozen policies of the registry's models, for opponents
-        current_generation: Generation the next model is registered as
         is_running: Whether training is in progress
         logged_error: The error train() stopped on and logged, if any
     """
@@ -231,7 +230,6 @@ class TrainingOrchestrator:
 
         # Training state
         self.num_updates = 0
-        self.current_generation = 0
         self.is_running = False
         self.logged_error: Exception | None = None
         # Durations use the monotonic clock, so a wall-clock step (e.g. a VM
@@ -282,7 +280,6 @@ class TrainingOrchestrator:
 
         Path(self.config.registry_path).mkdir(parents=True, exist_ok=True)
         self.registry = ModelRegistry(registry_path=self.config.registry_path)
-        self.current_generation = self.registry.get_next_generation()
         self.policies = FrozenPolicies(
             self.registry, get_device(self.config.ppo_config.training.device)
         )
@@ -310,7 +307,7 @@ class TrainingOrchestrator:
             metrics_log_dir = Path(self.config.metrics_config.log_dir)
             if not metrics_log_dir.is_absolute():
                 # Make relative paths relative to checkpoint_dir
-                metrics_log_dir = Path(self.config.checkpoint_dir) / metrics_log_dir
+                metrics_log_dir = self.config.resolved_checkpoint_dir / metrics_log_dir
             self.metrics_logger = MetricsLogger(
                 log_dir=metrics_log_dir,
                 enable_tensorboard=self.config.metrics_config.enable_tensorboard,
@@ -320,7 +317,7 @@ class TrainingOrchestrator:
             )
             logger.info("Metrics logger initialized: %s", metrics_log_dir)
 
-        Path(self.config.checkpoint_dir).mkdir(parents=True, exist_ok=True)
+        self.config.resolved_checkpoint_dir.mkdir(parents=True, exist_ok=True)
 
         logger.info(
             "Setup complete. Observation space: %s, action space: %s",
@@ -328,7 +325,6 @@ class TrainingOrchestrator:
             self.env.action_space,
         )
         logger.info("Training on device: %s", self.model.device)
-        logger.info("Current generation: %d", self.current_generation)
 
     def _build_training_opponent(self) -> Opponent | None:
         """Build the training env's opponent if it plays registry models."""
@@ -385,8 +381,6 @@ class TrainingOrchestrator:
         self._last_checkpoint_step = self.total_timesteps
         self._last_log_step = self.total_timesteps
         self._last_eval_step = self.total_timesteps
-        # The generation set in setup() is kept: the resumed run registers a
-        # new model under the next free generation.
         logger.info(
             "Loaded checkpoint from %s at timestep %d",
             checkpoint_path,
@@ -592,7 +586,6 @@ class TrainingOrchestrator:
             "total_episodes": self.completed_episodes,
             "win_rate": win_rate,
             "draw_rate": draw_rate,
-            "generation": self.current_generation,
             **self._last_update_metrics,
         }
         if self.metrics_logger is not None:
@@ -634,7 +627,8 @@ class TrainingOrchestrator:
         if self.model is None:
             return None
         checkpoint_path = (
-            Path(self.config.checkpoint_dir) / f"checkpoint_{self.total_timesteps}.zip"
+            self.config.resolved_checkpoint_dir
+            / f"checkpoint_{self.total_timesteps}.zip"
         )
         self.model.save(checkpoint_path)
         logger.info("Saved checkpoint: %s", checkpoint_path)
@@ -769,7 +763,7 @@ class TrainingOrchestrator:
     def _register_model(
         self, evaluations: list[dict[str, Any]], opponent_model_id: str | None
     ) -> ModelMetadata:
-        """Register the model as it is now, as `current_generation`.
+        """Register the model as it is now, as the registry's next generation.
 
         Args:
             evaluations: Its evaluations' metrics, at least one. The
@@ -798,7 +792,6 @@ class TrainingOrchestrator:
         )
         model_id = self.registry.register_sb3_model(
             model=self.model,
-            generation=self.current_generation,
             opponent_model_id=opponent_model_id,
             training_metrics=training_metrics,
             hyperparameters=self._hyperparameters(),

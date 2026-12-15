@@ -427,3 +427,135 @@ func TestPlayerKeysReleased_CannotSteer_KeepsVelocity(t *testing.T) {
 		})
 	}
 }
+
+// testWrap wraps a position 40 px past each edge of an 800 by 600 px room.
+func testWrap(x, y float64) (float64, float64) {
+	switch {
+	case x < -40:
+		x = 840
+	case x > 840:
+		x = -40
+	}
+	switch {
+	case y < -40:
+		y = 640
+	case y > 640:
+		y = -40
+	}
+	return x, y
+}
+
+// A committed player that falls through a gap with nothing under it wraps to the top
+// of the room over and over. Once it has crossed the whole room, by wrapping the same way
+// twice without landing, its commitment ends, so it can steer out of the gap. The first
+// wrap of a fall, a wrap back the other way and one across a side do not end it.
+func TestPlayerCommit_LoopThroughRoom_EndsCommitment(t *testing.T) {
+	t.Parallel()
+	const committed, uncommitted = constants.PlayerMaxJumps, constants.PlayerMaxJumps - 1
+	tests := []struct {
+		name string
+		// x, y, dx and dy start the player just short of a wrap line
+		x, y, dx, dy float64
+		lastWrap     wrapWay
+		wantCount    int
+		wantDx       float64
+		wantLastWrap wrapWay
+	}{
+		{name: "first wrap down", x: 300, y: 639, dy: 600,
+			wantCount: committed, wantLastWrap: wrapDown},
+		{name: "second wrap down", x: 300, y: 639, dy: 600, lastWrap: wrapDown,
+			wantCount: uncommitted, wantDx: walkPxPerSec, wantLastWrap: wrapDown},
+		{name: "second wrap up", x: 300, y: -39, dy: -600, lastWrap: wrapUp,
+			wantCount: uncommitted, wantDx: walkPxPerSec, wantLastWrap: wrapUp},
+		{name: "down after up", x: 300, y: 639, dy: 600, lastWrap: wrapUp,
+			wantCount: committed, wantLastWrap: wrapDown},
+		{name: "through a side", x: -39, y: 300, dx: -walkPxPerSec, lastWrap: wrapDown,
+			wantCount: committed, wantDx: -walkPxPerSec, wantLastWrap: wrapDown},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			clock := simclock.NewManualClock()
+			player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, tt.x, tt.y)
+			player.wrapPosition = testWrap
+			objects := []GameObject{player}
+			player.SetState(constants.StateJumpCount, constants.PlayerMaxJumps)
+			player.SetState(constants.StateDx, tt.dx)
+			player.SetState(constants.StateDy, tt.dy)
+			player.lastWrap = tt.lastWrap
+			// A committed player's keys steer nothing until the commitment ends
+			pressKey(player, "D", objects)
+			assertNear(t, "dx before the wrap", playerValue(t, player, constants.StateDx), tt.dx)
+
+			tickFor(player, clock, objects, 20*time.Millisecond)
+
+			if count := jumpCount(t, player); count != tt.wantCount {
+				t.Errorf("jump count = %d, want %d", count, tt.wantCount)
+			}
+			assertNear(t, "dx", playerValue(t, player, constants.StateDx), tt.wantDx)
+			if player.lastWrap != tt.wantLastWrap {
+				t.Errorf("last wrap = %v, want %v", player.lastWrap, tt.wantLastWrap)
+			}
+		})
+	}
+}
+
+// A committed player that falls out of the room, through it and out again steers from
+// the second wrap on. A landing, a respawn or a swap in between starts the count again.
+func TestPlayerCommit_LoopThroughRoom_CountsFromLastLanding(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		between  func(t *testing.T, player *PlayerGameObject, clock *simclock.ManualClock)
+		wantLoop bool
+	}{
+		{name: "nothing", wantLoop: true},
+		{name: "landing", between: func(t *testing.T, player *PlayerGameObject, clock *simclock.ManualClock) {
+			t.Helper()
+			floor := NewBlockGameObject("floor", rectPoints(0, 300, 800, 340))
+			player.SetState(constants.StateY, 300-constants.PlayerRadius)
+			player.SetState(constants.StateDy, 0.0)
+			tickFor(player, clock, []GameObject{player, floor}, 20*time.Millisecond)
+			if jumpCount(t, player) != 0 {
+				t.Fatal("player did not land")
+			}
+		}},
+		{name: "respawn", between: func(t *testing.T, player *PlayerGameObject, clock *simclock.ManualClock) {
+			t.Helper()
+			player.clearMovement()
+		}},
+		{name: "swap", between: func(t *testing.T, player *PlayerGameObject, clock *simclock.ManualClock) {
+			t.Helper()
+			player.swapTo(300, 300)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			clock := simclock.NewManualClock()
+			player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 300, 639)
+			player.wrapPosition = testWrap
+			objects := []GameObject{player}
+			fallOut := func() {
+				player.SetState(constants.StateX, 300.0)
+				player.SetState(constants.StateY, 639.0)
+				player.SetState(constants.StateDx, 0.0)
+				player.SetState(constants.StateDy, 600.0)
+				player.SetState(constants.StateJumpCount, constants.PlayerMaxJumps)
+				tickFor(player, clock, objects, 20*time.Millisecond)
+			}
+			pressKey(player, "D", objects)
+			fallOut()
+			if jumpCount(t, player) != constants.PlayerMaxJumps {
+				t.Fatal("first wrap ended the commitment")
+			}
+			if tt.between != nil {
+				tt.between(t, player, clock)
+			}
+			fallOut()
+			if looped := jumpCount(t, player) != constants.PlayerMaxJumps; looped != tt.wantLoop {
+				t.Errorf("second wrap ended the commitment = %v, want %v", looped, tt.wantLoop)
+			}
+		})
+	}
+}

@@ -8,7 +8,7 @@ import { arrowState, FakeCanvas, fakeClock, installFakeBrowser, playerState, sta
 
 installFakeBrowser();
 
-const SHEETS = { items: { width: 64, height: 72 }, player: { width: 100, height: 40 } };
+const SHEETS = { items: { width: 64, height: 92 }, player: { width: 100, height: 40 } };
 const item = { id: 'item', objectType: 'item', x: 300, y: 200, rad: 12, kind: 'blackhole' };
 const holeArrow = (state) => arrowState('hole', { x: 600, y: 400, dx: 0, dy: 0, kind: 'blackhole', rch: 0, ...state });
 

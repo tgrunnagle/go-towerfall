@@ -173,18 +173,13 @@ class SelfPlayTrainer(TrainingOrchestrator):
         if self.registry is None or self.pool is None:
             raise RuntimeError("Must call setup() first")
         previous = self.pool.latest
-        logger.info(
-            "Taking a snapshot at %s steps as generation %d",
-            f"{self.total_timesteps:,}",
-            self.current_generation,
-        )
+        logger.info("Taking a snapshot at %s steps", f"{self.total_timesteps:,}")
         results = [self._run_evaluation("rule_based", tag="snapshot/vs_rule_based")]
         if previous is not None:
             results.append(self._run_evaluation(previous, tag="snapshot/vs_previous"))
         metadata = self._register_model(results, opponent_model_id=previous)
         self._last_snapshot = metadata
         self.pool.refresh()
-        self.current_generation = self.registry.get_next_generation()
         self._invoke_callbacks(
             {
                 "type": "snapshot",
