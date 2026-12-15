@@ -1,0 +1,161 @@
+package server
+
+import (
+	"context"
+	"time"
+
+	"go.opentelemetry.io/otel/attribute"
+	otellog "go.opentelemetry.io/otel/log"
+)
+
+// The names of the SIEM events. With the attribute keys and values below they are a contract
+// with the SIEM's dashboards and rules: add to them, but never rename or remove one.
+const (
+	siemServerStarted = "towerfall.server.started"
+	siemRoomCreated   = "towerfall.room.created"
+	siemRoomRemoved   = "towerfall.room.removed"
+	siemPlayerJoined  = "towerfall.player.joined"
+	siemPlayerLeft    = "towerfall.player.left"
+	siemPlayerDied    = "towerfall.player.died"
+	siemMatchWon      = "towerfall.match.won"
+	siemAccessDenied  = "towerfall.access.denied"
+)
+
+// The values of the reason attribute of siemRoomRemoved.
+const (
+	removedInactive = "inactive"
+	removedEmpty    = "empty"
+)
+
+// deniedOperation is what a refused request asked for.
+type deniedOperation string
+
+const (
+	deniedJoin      deniedOperation = "join"
+	deniedRejoin    deniedOperation = "rejoin"
+	deniedState     deniedOperation = "state"
+	deniedStats     deniedOperation = "stats"
+	deniedReset     deniedOperation = "reset"
+	deniedAction    deniedOperation = "action"
+	deniedAddBot    deniedOperation = "add_bot"
+	deniedRemoveBot deniedOperation = "remove_bot"
+)
+
+// deniedReason is why a request was refused.
+type deniedReason string
+
+const (
+	deniedRoomNotFound   deniedReason = "room_not_found"
+	deniedWrongPassword  deniedReason = "wrong_password"
+	deniedPlayerNotFound deniedReason = "player_not_found"
+	deniedMissingToken   deniedReason = "missing_token"
+	deniedInvalidToken   deniedReason = "invalid_token"
+)
+
+// siemEvents sends SIEM events: records for a security monitoring system about what happens
+// in the games. They are not game events (see game_objects.GameEvent), which drive the
+// simulation. The zero value sends nothing.
+//
+// Sending only puts a record into a queue in memory, so it is allowed while a lock is held.
+// No event may hold text taken from a request, such as a name, code, password or token, nor
+// an ID as a client sent it: the IDs come from the room and player that were found.
+type siemEvents struct {
+	logger otellog.Logger
+}
+
+// newSIEMEvents returns the siemEvents that send to provider, or nothing if it is nil.
+func newSIEMEvents(provider otellog.LoggerProvider) siemEvents {
+	if provider == nil {
+		return siemEvents{}
+	}
+	return siemEvents{logger: provider.Logger("go-ws-server/pkg/server")}
+}
+
+func (e siemEvents) emit(name string, severity otellog.Severity, attributes ...attribute.KeyValue) {
+	if e.logger == nil {
+		return
+	}
+	var record otellog.Record
+	record.SetEventName(name)
+	// For receivers that do not know the event name field
+	record.SetBody(attribute.StringValue(name))
+	record.SetTimestamp(time.Now())
+	record.SetSeverity(severity)
+	record.SetSeverityText(severity.String())
+	record.AddAttributes(attributes...)
+	e.logger.Emit(context.Background(), record)
+}
+
+func (e siemEvents) serverStarted() {
+	e.emit(siemServerStarted, otellog.SeverityInfo)
+}
+
+// roomCreated reports a new room on the map mapName, the name of one of the server's maps.
+func (e siemEvents) roomCreated(room *GameRoom, mapName string) {
+	e.emit(siemRoomCreated, otellog.SeverityInfo, roomIDAttribute(room), roomModeAttribute(room), attribute.String("room.map", mapName))
+}
+
+func (e siemEvents) roomRemoved(room *GameRoom, reason string) {
+	e.emit(siemRoomRemoved, otellog.SeverityInfo, roomIDAttribute(room), roomModeAttribute(room), attribute.String("reason", reason))
+}
+
+func (e siemEvents) playerJoined(room *GameRoom, player *ConnectedPlayer) {
+	role := "player"
+	if player.IsSpectator {
+		role = "spectator"
+	}
+	e.emit(siemPlayerJoined, otellog.SeverityInfo, roomIDAttribute(room), roomModeAttribute(room), playerIDAttribute(player.ID), attribute.String("role", role))
+}
+
+func (e siemEvents) playerLeft(room *GameRoom, playerID string) {
+	e.emit(siemPlayerLeft, otellog.SeverityInfo, roomIDAttribute(room), roomModeAttribute(room), playerIDAttribute(playerID))
+}
+
+// playerDied reports a death. killerID is the other player who gets a kill for it, or empty.
+// A training room reports none: at up to 20x speed they would drown all other events.
+func (e siemEvents) playerDied(room *GameRoom, playerID, killerID string) {
+	if room.IsTrainingMode() {
+		return
+	}
+	attributes := []attribute.KeyValue{roomIDAttribute(room), roomModeAttribute(room), playerIDAttribute(playerID)}
+	if killerID != "" {
+		attributes = append(attributes, attribute.String("cause", "opponent"), attribute.String("killer.id", killerID))
+	} else {
+		attributes = append(attributes, attribute.String("cause", "other"))
+	}
+	e.emit(siemPlayerDied, otellog.SeverityInfo, attributes...)
+}
+
+// matchWon reports that a player won a match after the given number of rounds.
+func (e siemEvents) matchWon(room *GameRoom, playerID string, rounds int) {
+	e.emit(siemMatchWon, otellog.SeverityInfo, roomIDAttribute(room), playerIDAttribute(playerID), attribute.Int("rounds", rounds))
+}
+
+// accessDenied reports a refused request. room is the room it was for, or nil if there is
+// none.
+func (e siemEvents) accessDenied(operation deniedOperation, reason deniedReason, room *GameRoom) {
+	attributes := []attribute.KeyValue{attribute.String("operation", string(operation)), attribute.String("reason", string(reason))}
+	if room != nil {
+		attributes = append(attributes, roomIDAttribute(room))
+	}
+	e.emit(siemAccessDenied, otellog.SeverityWarn, attributes...)
+}
+
+func roomIDAttribute(room *GameRoom) attribute.KeyValue {
+	return attribute.String("room.id", room.ID)
+}
+
+func roomModeAttribute(room *GameRoom) attribute.KeyValue {
+	mode := "free_play"
+	switch {
+	case room.IsTrainingMode():
+		mode = "training"
+	case room.IsMatchRoom():
+		mode = "match"
+	}
+	return attribute.String("room.mode", mode)
+}
+
+func playerIDAttribute(playerID string) attribute.KeyValue {
+	return attribute.String("player.id", playerID)
+}
