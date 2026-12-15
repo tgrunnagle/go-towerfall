@@ -14,7 +14,7 @@ from typer.testing import CliRunner
 
 from bot.cli.main import app
 from bot.cli.run_session import RunSession
-from bot.cli.run_tracker import RunTracker, TrainingRun
+from bot.cli.run_tracker import RunBusyError, RunTracker, TrainingRun
 from bot.training.orchestrator import EnvSpec, TrainingOrchestrator
 from bot.training.orchestrator_config import OrchestratorConfig
 from bot.training.registry import ModelMetadata, ModelRegistry
@@ -133,6 +133,26 @@ class TestRunSession:
         assert result.exit_code == 0, result.output
         assert saved_run(tracker, run).state == "completed"
         assert len(registered_models(run)) == 1
+
+    def test_leftover_request_is_removed_before_stops_are_accepted(
+        self, tracker: RunTracker, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """With the run's lock held, and no process ID recorded yet."""
+        run = create_run(tracker)
+        clear = RunTracker.clear_stop_request
+        calls: list[str] = []
+
+        def checked_clear(self: RunTracker, run_id: str) -> None:
+            calls.append(run_id)
+            assert saved_run(tracker, run).pid is None
+            with pytest.raises(RunBusyError):
+                with tracker.hold(run_id, timeout=0):
+                    pass
+            clear(self, run_id)
+
+        monkeypatch.setattr(RunTracker, "clear_stop_request", checked_clear)
+        assert RunSession(tracker, run.run_id).run().state == "completed"
+        assert calls == [run.run_id]
 
     def test_run_whose_trainer_never_came_is_resumed(
         self, tracker: RunTracker, monkeypatch: pytest.MonkeyPatch

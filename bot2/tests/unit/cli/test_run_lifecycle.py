@@ -4,15 +4,26 @@ import re
 import socket
 import subprocess
 import sys
+import threading
 import time
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from typing import BinaryIO
 
 import pytest
 from typer.testing import CliRunner
 
 from bot.cli.main import app
 from bot.cli.run_session import RunSession, spawn_trainer, wait_for_first_step
-from bot.cli.run_tracker import RunBusyError, RunTracker
+from bot.cli.run_tracker import (
+    STOP_REQUEST_FILENAME,
+    NoTrainerError,
+    RunBusyError,
+    RunTracker,
+    TrainingRun,
+)
+from bot.training.orchestrator import SB3_ARCHIVE_ENTRIES
 from bot.training.orchestrator_config import OrchestratorConfig
 from tests.unit.cli.session_runs import (
     CHILD_TIMEOUT_SECONDS,
@@ -94,12 +105,66 @@ class TestRunLiveness:
             assert process.is_alive()
 
     def test_second_trainer_is_refused(self, tracker: RunTracker) -> None:
-        """One that gets past the command's own check finds the lock held."""
+        """One that gets past the command's own check finds the lock held, and
+        leaves a stop request to the trainer that holds it."""
         run = create_run(tracker)
+        request = tracker.run_dir(run.run_id) / STOP_REQUEST_FILENAME
         with tracker.hold(run.run_id):
+            request.touch()
             with pytest.raises(RunBusyError, match="being trained by another process"):
                 RunSession(tracker, run.run_id).run()
         assert tracker.get_run(run.run_id) == run
+        assert tracker.stop_requested(run.run_id)
+
+    def test_check_does_not_turn_a_trainer_away(self, tracker: RunTracker) -> None:
+        """A starting trainer waits for a check that has its lock."""
+        run = create_run(tracker)
+        held = threading.Event()
+
+        def check() -> None:
+            with tracker.hold(run.run_id):
+                held.set()
+                time.sleep(0.5)
+
+        with ThreadPoolExecutor() as pool:
+            checking = pool.submit(check)
+            assert held.wait(CHILD_TIMEOUT_SECONDS)
+            with tracker.hold(run.run_id):
+                pass
+            checking.result(CHILD_TIMEOUT_SECONDS)
+
+    def test_checks_take_turns(
+        self, tracker: RunTracker, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A stop waits for a check that has a dead run's lock, rather than
+        taking the check for the run's trainer."""
+        run = create_run(tracker)
+        run.start(pid=2**31 - 1)
+        tracker.save_run(run)
+        checking, go_on = threading.Event(), threading.Event()
+        get_run = RunTracker.get_run
+
+        def paused_get_run(self: RunTracker, run_id: str) -> TrainingRun | None:
+            if not checking.is_set():
+                # The check's own read, with the trainer's lock held.
+                checking.set()
+                assert go_on.wait(CHILD_TIMEOUT_SECONDS)
+            return get_run(self, run_id)
+
+        monkeypatch.setattr(RunTracker, "get_run", paused_get_run)
+        with ThreadPoolExecutor() as pool:
+            check = pool.submit(tracker.fail_dead_run, run.run_id, "died")
+            assert checking.wait(CHILD_TIMEOUT_SECONDS)
+            stop = pool.submit(tracker.request_stop, run.run_id)
+            try:
+                with pytest.raises(TimeoutError):
+                    stop.result(timeout=0.5)
+            finally:
+                go_on.set()
+            assert check.result(CHILD_TIMEOUT_SECONDS)
+            with pytest.raises(NoTrainerError):
+                stop.result(CHILD_TIMEOUT_SECONDS)
+        assert not tracker.stop_requested(run.run_id)
 
     def test_only_one_of_two_resumes_is_queued(self, tracker: RunTracker) -> None:
         run = create_run(tracker)
@@ -271,6 +336,38 @@ class TestBackgroundStart:
         assert run.state == "pending"
         assert str(tracker.log_path(run.run_id)) in output
 
+    def test_failed_resume_shows_only_its_own_log(
+        self, tracker: RunTracker, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The log also holds the lines of the run's earlier trainers."""
+        checkpoint = tmp_path / "checkpoint_64.zip"
+        with zipfile.ZipFile(checkpoint, "w") as archive:
+            for name in SB3_ARCHIVE_ENTRIES:
+                archive.writestr(name, "")
+        run = create_run(tracker)
+        run.last_checkpoint = str(checkpoint)
+        run.stop()
+        tracker.save_run(run)
+        tracker.log_path(run.run_id).write_text("an earlier error\n")
+
+        class FailingPopen:
+            def __init__(self, *args: object, stdout: BinaryIO, **kwargs: object):
+                stdout.write(b"the new error\n")
+                started = tracker.get_run(run.run_id)
+                assert started is not None
+                started.fail("the new error")
+                tracker.save_run(started)
+
+            def poll(self) -> int:
+                return 1
+
+        monkeypatch.setattr("bot.cli.run_session.subprocess.Popen", FailingPopen)
+        exit_code, output = invoke("resume", "--background", "--run-id", run.run_id)
+
+        assert exit_code == 1
+        assert "the new error" in output
+        assert "an earlier error" not in output
+
     def test_trainer_that_cannot_be_spawned_fails_the_run(
         self, tracker: RunTracker, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -394,6 +491,29 @@ class TestTrainStop:
         finally:
             bystander.kill()
             bystander.communicate()
+
+    def test_force_keeps_the_end_a_trainer_recorded(
+        self, tracker: RunTracker, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The trainer ends by itself just before it would be killed."""
+        run = create_run(tracker)
+        run.start(pid=2**31 - 1)
+        tracker.save_run(run)
+        trainer_lock = tracker.hold(run.run_id)
+
+        def end_first(pid: int, signum: int) -> None:
+            run.complete()
+            tracker.save_run(run)
+            trainer_lock.__exit__(None, None, None)
+            raise ProcessLookupError
+
+        monkeypatch.setattr("bot.cli.run_tracker.os.kill", end_first)
+        trainer_lock.__enter__()
+        exit_code, output = invoke("stop", "--force", "--run-id", run.run_id)
+
+        assert exit_code == 0
+        assert "ended (completed)" in output
+        assert tracker.get_run(run.run_id) == run
 
     def test_stop_without_a_run_id(self, tracker: RunTracker) -> None:
         """It picks the live run, not a later one whose trainer has died."""

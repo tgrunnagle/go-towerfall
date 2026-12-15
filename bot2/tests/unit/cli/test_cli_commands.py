@@ -934,6 +934,7 @@ class TestTrainStartReport:
         class FakeOrchestrator:
             logged_error = None
             finished = True
+            total_timesteps = 64
 
             def __init__(self, config: OrchestratorConfig) -> None:
                 self.config = config
@@ -952,9 +953,6 @@ class TestTrainStartReport:
 
             def stop(self) -> None:
                 pass
-
-            total_timesteps = 64
-            is_running = False
 
             async def train(self) -> ModelMetadata:
                 return metadata
@@ -1087,7 +1085,7 @@ class TestTrainResumeRun:
     def test_new_run_starts_from_the_given_checkpoint(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Interrupted before its first checkpoint, the run can still resume."""
+        """The new run records it before it trains, so it can resume from it."""
         checkpoint = self._checkpoint(tmp_path, 64)
         stub_training(monkeypatch)
         runner.invoke(app, ["train", "resume", "--checkpoint", str(checkpoint)])

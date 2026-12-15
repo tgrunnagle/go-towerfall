@@ -112,14 +112,16 @@ uv run python -m bot.cli train resume \
 
 `train stop --run-id <run-id>` asks a run to stop, on every platform. It stops after
 the step it is on, or after the evaluation or update it is in, and saves a checkpoint
-there. `train status` shows it as `stopping` until then. In the foreground, Ctrl-C does
-the same; a second Ctrl-C ends the run at once, at its last checkpoint. `train stop
---force` kills the run, which loses the steps since its last checkpoint.
+there. In the foreground, Ctrl-C does the same; a second Ctrl-C ends the run at once, at
+its last checkpoint. After `train stop`, though not after Ctrl-C, `train status` shows
+the run as `stopping` until it has ended. `train stop --force` kills the run, which loses
+the steps since its last checkpoint.
 
 A run stopped before its total steps registers no model. Continue it with `train resume
 --run-id <run-id>`, and it registers one when it reaches its total, or measure it as it
 is with `model evaluate <checkpoint>`. A run whose process died is shown as `failed` and
-is resumed in the same way.
+is resumed in the same way, from its last checkpoint. A run that ended before its first
+checkpoint cannot be resumed; start a new one.
 
 A resumed run keeps the checkpoint's PPO hyperparameters. Changing `ppo_config` in
 the `--config` file has no effect, except for `device`, and the CLI warns when the
