@@ -208,9 +208,11 @@ type JoinGameHTTPResponse struct {
 
 // GetRoomStateResponse represents the response to a room state request
 type GetRoomStateResponse struct {
-	Success      bool                              `json:"success"`
-	RoomID       string                            `json:"roomId,omitempty"`
-	Timestamp    string                            `json:"timestamp,omitempty"`
+	Success   bool   `json:"success"`
+	RoomID    string `json:"roomId,omitempty"`
+	Timestamp string `json:"timestamp,omitempty"`
+	// SimTimeMs is the room's sim clock when the states were read (see types.GameUpdate)
+	SimTimeMs    *int64                            `json:"simTimeMs,omitempty"`
 	ObjectStates map[string]map[string]interface{} `json:"objectStates,omitempty"`
 	Error        string                            `json:"error,omitempty"`
 }
@@ -722,7 +724,7 @@ func (s *Server) HandleGetRoomState(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Get game state
-	objectStates := room.GetAllGameObjectStates()
+	objectStates, simTimeMs := room.getTimedObjectStates()
 
 	// Return success response
 	w.WriteHeader(http.StatusOK)
@@ -730,6 +732,7 @@ func (s *Server) HandleGetRoomState(w http.ResponseWriter, r *http.Request) {
 		Success:      true,
 		RoomID:       room.ID,
 		Timestamp:    time.Now().UTC().Format(time.RFC3339),
+		SimTimeMs:    &simTimeMs,
 		ObjectStates: objectStates,
 	})
 }

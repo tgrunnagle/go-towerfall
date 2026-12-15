@@ -96,9 +96,9 @@ Pydantic v2 models for type-safe game state serialization. All models use `model
 
 | Reference | Description |
 |-----------|-------------|
-| [game_state.py:22-39](../../bot2/src/bot/models/game_state.py#L22-L39) | `GameUpdate` - WebSocket update message |
-| [game_state.py:42-141](../../bot2/src/bot/models/game_state.py#L42-L141) | `GameState` - High-level state container |
-| [game_state.py:65-126](../../bot2/src/bot/models/game_state.py#L65-L126) | `GameState.from_update()` - Parse GameUpdate |
+| [game_state.py:22-40](../../bot2/src/bot/models/game_state.py#L22-L40) | `GameUpdate` - WebSocket update message |
+| [game_state.py:43-158](../../bot2/src/bot/models/game_state.py#L43-L158) | `GameState` - High-level state container |
+| [game_state.py:72-133](../../bot2/src/bot/models/game_state.py#L72-L133) | `GameState.from_update()` - Parse GameUpdate |
 
 #### API Models (`models/api.py`)
 
@@ -117,7 +117,7 @@ Async communication with the Go backend.
 | Reference | Description |
 |-----------|-------------|
 | [game_client.py:35-39](../../bot2/src/bot/client/game_client.py#L35-L39) | `ClientMode` enum - WEBSOCKET or REST mode |
-| [game_client.py:55-663](../../bot2/src/bot/client/game_client.py#L55-L663) | `GameClient` - Unified HTTP/WebSocket client |
+| [game_client.py:55-665](../../bot2/src/bot/client/game_client.py#L55-L665) | `GameClient` - Unified HTTP/WebSocket client |
 | [http_client.py](../../bot2/src/bot/client/http_client.py) | `GameHTTPClient` - Low-level REST wrapper |
 
 **Key methods:** `create_game()`, `join_game()`, `get_game_state()`, `step()`, `send_keyboard_input()`, `send_direction()`
@@ -260,7 +260,7 @@ Flags and presence are 0 or 1, and an empty slot is all zeros. Every value lies 
 - `catch_cooldown`: `(ccd - now_ms) / 750`, and 0 when the player has no `ccd`. A catch cannot start while it is above 0.
 - `dash_cooldown`: `(dcd - now_ms) / 500`, and 0 when the player has no `dcd`. Dashes are dropped while it is above 0.
 
-Training passes the simulated clock; the live bot passes the wall clock.
+Training passes the simulated clock; the live bot passes the sim time of the state it decides on (`GameState.sim_time_ms`).
 
 #### Map encoding and normalization
 
@@ -394,9 +394,9 @@ A registered model's metadata names the stage its final evaluation played, which
 
 **BaseBot methods:** `update_state()`, `decide_actions()` (abstract), `get_own_player()`, `get_enemies()`
 
-**RuleBasedBot** closes in on the nearest living enemy, keeps shooting and dodges arrows. `decide(now_sec)` returns events, not intents: exactly what to send, in order, so its callers (the live `RuleBasedBotRunner` and the training opponent) forward every one. Like the control mapping it reconciles against the observed player, with one difference: it presses a move key again only when it observes that it is not moving that way, because a live server broadcasts every key event and each broadcast prompts another decision. The server steers by the held keys, so the bot remembers the move key it holds and releases it before it presses the other one, and when it stops. While it is committed or dashing it cannot steer, so it presses a key only to change direction, never to repeat it, and the server walks that way once it lands. The runner also skips a state that arrives within 20 ms of its last decision. A dead bot sends nothing.
+**RuleBasedBot** closes in on the nearest living enemy, keeps shooting and dodges arrows. `decide(now_sec)` returns events, not intents: exactly what to send, in order, so its callers (the live `RuleBasedBotRunner` and the training opponent) forward every one. Like the control mapping it reconciles against the observed player, with one difference: it presses a move key again only when it observes that it is not moving that way, because a live server broadcasts every key event and each broadcast prompts another decision. The server steers by the held keys, so the bot remembers the move key it holds and releases it before it presses the other one, and when it stops. While it is committed or dashing it cannot steer, so it presses a key only to change direction, never to repeat it, and the server walks that way once it lands. The runner also skips a state from less than 20 ms of sim time after that of its last decision. A dead bot sends nothing.
 
-It never reads a clock. A shot's charge is the supplied time minus the observed `shts`, so a press the server dropped is simply pressed again. It does not press while the observed `shcd` is later than the supplied time, since the server drops a press during a shot cooldown. `decide_actions()` and the live runner pass the wall clock, the live server's time base; the training opponent passes the room's sim time.
+It never reads a clock. A shot's charge is the supplied time minus the observed `shts`, so a press the server dropped is simply pressed again. It does not press while the observed `shcd` is later than the supplied time, since the server drops a press during a shot cooldown. `decide_actions()`, which the live runner calls, passes the sim time of the current state; the training opponent passes the room's sim time.
 
 Terms:
 
@@ -427,9 +427,11 @@ The bot service gives live bots `LIVE_RULE_BASED_CONFIG`, which people can beat.
 
 It does not find a way around platforms or dash to attack.
 
+**Sim time of live bots:** the server sends its sim clock as `simTimeMs` with every update and room state (see [backend.md](backend.md#websocket-protocol)), and `GameState.sim_time_ms` holds it. Both bots time shots and cooldowns from it, never from a clock of their own: the server's sim clock can be apart from any wall clock. A state without it raises a `ValueError`.
+
 **Bot actions:** `decide_actions()` returns `(key, pressed)`, `("mouse_left", pressed, x, y)`, `("mouse_right", pressed, x, y)` (cancel or catch) and `("direction", radians)` tuples.
 
-**NeuralNetBot** takes an SB3 model (anything with `predict(observation, deterministic=...)`, the `ControlsModel` protocol). Each step it builds the egocentric observation with wall-clock milliseconds and the controls it chose last, takes controls from the model (deterministically by default), returns the control mapping's events, and keeps `controls_in_effect()` as the next previous controls; `NeuralNetBotRunner` sends every one of them. The bot service (`service/bot_manager.py`) loads neural network bots with `ModelRegistry.get_sb3_model()`. Before loading weights it checks the registry entry: a native model is refused with an error naming the model ID and saying its format predates the controls format, and `get_sb3_model()` refuses an SB3 model whose spaces differ from the current ones (see [Model Registry](#model-registry-trainingregistry)). Rule-based bots are unaffected.
+**NeuralNetBot** takes an SB3 model (anything with `predict(observation, deterministic=...)`, the `ControlsModel` protocol). Each step it builds the egocentric observation at the sim time of the state and with the controls it chose last, takes controls from the model (deterministically by default), returns the control mapping's events, and keeps `controls_in_effect()` as the next previous controls; `NeuralNetBotRunner` sends every one of them. The bot service (`service/bot_manager.py`) loads neural network bots with `ModelRegistry.get_sb3_model()`. Before loading weights it checks the registry entry: a native model is refused with an error naming the model ID and saying its format predates the controls format, and `get_sb3_model()` refuses an SB3 model whose spaces differ from the current ones (see [Model Registry](#model-registry-trainingregistry)). Rule-based bots are unaffected.
 
 **Decision interval:** the least wall time between two decisions of a live bot. `NeuralNetBotRunner` skips a state that arrives sooner than that after its last decision, sends nothing for it, and leaves the previous controls unchanged; it decides on the first state after the interval, and at once after `reset()`. The interval is `NeuralNetBotConfig.decision_interval_ms`, 80 ms by default, timed on a monotonic clock. It equals one training step (`TICK_MS * DEFAULT_TICKS_PER_STEP`), so the policy decides at close to the cadence it was trained at, and a jump or dive edge lasts a whole step. It is a minimum, checked only when a state arrives: a state that comes slightly early is skipped, and the next interval starts from the decision that was made, so a live step runs somewhat longer than a training step, about 90 ms on average in a local room. It also breaks a feedback loop: the server broadcasts a state for every key event, so a bot that decided on every state and re-sent its held move key each time would prompt its own next decision without limit.
 

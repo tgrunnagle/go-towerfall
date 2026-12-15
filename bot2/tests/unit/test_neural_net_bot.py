@@ -77,8 +77,8 @@ def make_player(
     )
 
 
-def make_state(*players: PlayerState) -> GameState:
-    return GameState(players={p.id: p for p in players})
+def make_state(*players: PlayerState, sim_time_ms: int | None = 0) -> GameState:
+    return GameState(players={p.id: p for p in players}, sim_time_ms=sim_time_ms)
 
 
 class TestNeuralNetBot:
@@ -89,7 +89,7 @@ class TestNeuralNetBot:
         wanted = Controls(move=Move.RIGHT, jump=True, shoot=Shoot.HOLD, aim=6)
         player = make_player(x=300, y=500)
         state = make_state(player, make_player("enemy", 600, 500))
-        bot = NeuralNetBot("player-1", StubModel(wanted), clock_ms=lambda: 0.0)
+        bot = NeuralNetBot("player-1", StubModel(wanted))
         bot.update_state(state)
 
         events = await bot.decide_actions()
@@ -101,13 +101,15 @@ class TestNeuralNetBot:
             wanted, wanted, player, 800, 800, 0.0
         )
 
-    async def test_observation_uses_supplied_clock_and_previous_controls(
+    async def test_observation_uses_sim_time_and_previous_controls(
         self,
     ) -> None:
         wanted = Controls(move=Move.LEFT, aim=4)
         model = StubModel(wanted)
-        state = make_state(make_player(shooting=True, shooting_start_time=1000.0))
-        bot = NeuralNetBot("player-1", model, clock_ms=lambda: 2000.0)
+        state = make_state(
+            make_player(shooting=True, shooting_start_time=1000.0), sim_time_ms=2000
+        )
+        bot = NeuralNetBot("player-1", model)
         bot.update_state(state)
 
         await bot.decide_actions()
@@ -125,7 +127,7 @@ class TestNeuralNetBot:
         """The model sees that it cancelled, until the bot is reset."""
         model = StubModel(Controls(shoot=Shoot.CANCEL))
         state = make_state(make_player(shooting=True, shooting_start_time=0.0))
-        bot = NeuralNetBot("player-1", model, clock_ms=lambda: 0.0)
+        bot = NeuralNetBot("player-1", model)
         bot.update_state(state)
         await bot.decide_actions()
         await bot.decide_actions()
@@ -135,18 +137,22 @@ class TestNeuralNetBot:
         prev_shoot = OWN_FEATURES.index("prev_shoot")
         assert [obs[prev_shoot] for obs in model.observations] == [0.0, -1.0, 0.0]
 
-    async def test_catch_waits_for_cooldown_on_supplied_clock(self) -> None:
-        """The mapping gets the same clock as the observation."""
-        now = [749.0]
-        bot = NeuralNetBot(
-            "player-1", StubModel(Controls(shoot=Shoot.CANCEL)), clock_ms=lambda: now[0]
-        )
+    async def test_state_without_sim_time_raises(self) -> None:
+        """The bot does not fall back to a clock of its own."""
+        bot = NeuralNetBot("player-1", StubModel(Controls()))
+        bot.update_state(make_state(make_player(), sim_time_ms=None))
+        with pytest.raises(ValueError, match="no sim time"):
+            await bot.decide_actions()
+
+    async def test_catch_waits_for_cooldown_on_sim_time(self) -> None:
+        """The mapping gets the same time as the observation."""
+        bot = NeuralNetBot("player-1", StubModel(Controls(shoot=Shoot.CANCEL)))
         player = make_player().model_copy(
             update={"catch_cooldown_until": 750.0, "direction": 0.0}
         )
-        bot.update_state(make_state(player))
+        bot.update_state(make_state(player, sim_time_ms=749))
         assert await bot.decide_actions() == []
-        now[0] = 750.0
+        bot.update_state(make_state(player, sim_time_ms=750))
         assert await bot.decide_actions() == [("mouse_right", True, player.x, player.y)]
 
     async def test_deterministic_by_default_and_configurable(self) -> None:

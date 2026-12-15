@@ -67,7 +67,7 @@ func TestArrowGetState_Moving_ReportsVelocityAndDirection(t *testing.T) {
 		{name: "half power aimed right", toX: 600, toY: 200, powerRatio: 0.5, wantDir: 0, wantSpeed: 550},
 		{name: "half power aimed down and left", toX: 300, toY: 300, powerRatio: 0.5, wantDir: 3 * math.Pi / 4, wantSpeed: 550},
 		{name: "no power", toX: 600, toY: 200, powerRatio: 0, wantDir: 0, wantSpeed: 300},
-		{name: "negative power from a clock stepped backward", toX: 600, toY: 200, powerRatio: -0.002, wantDir: 0, wantSpeed: 300},
+		{name: "negative power", toX: 600, toY: 200, powerRatio: -0.002, wantDir: 0, wantSpeed: 300},
 		{name: "full power", toX: 600, toY: 200, powerRatio: 1, wantDir: 0, wantSpeed: 800},
 		{name: "more than full power", toX: 600, toY: 200, powerRatio: 1.5, wantDir: 0, wantSpeed: 800},
 	}

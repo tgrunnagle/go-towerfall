@@ -42,11 +42,6 @@ class ControlsModel(Protocol):
         ...
 
 
-def wall_clock_ms() -> float:
-    """The wall clock in milliseconds, the time base of the live server."""
-    return time.time() * 1000.0
-
-
 def monotonic_ms() -> float:
     """A monotonic clock in milliseconds, for measuring intervals.
 
@@ -82,7 +77,6 @@ class NeuralNetBot(BaseBot):
         player_id: str,
         model: ControlsModel,
         config: NeuralNetBotConfig | None = None,
-        clock_ms: Callable[[], float] = wall_clock_ms,
     ) -> None:
         """Initialize the neural network bot.
 
@@ -90,7 +84,6 @@ class NeuralNetBot(BaseBot):
             player_id: Unique identifier for this bot's player
             model: Model that maps an observation to controls
             config: Optional configuration for tuning bot behavior
-            clock_ms: Current time in milliseconds, on the server's time base
         """
         super().__init__(player_id)
         self.model = model
@@ -98,7 +91,6 @@ class NeuralNetBot(BaseBot):
         self.observation_builder = EgocentricObservationBuilder(
             config=self.config.observation_config
         )
-        self._clock_ms = clock_ms
         # What the control mapping starts from, and what the model chose.
         self._previous_controls = Controls()
         self._chosen_controls = Controls()
@@ -106,16 +98,21 @@ class NeuralNetBot(BaseBot):
     async def decide_actions(self) -> list[BotAction]:
         """Choose controls with the model and map them to game events.
 
+        Shots and cooldowns are timed at the state's sim time.
+
         Returns:
             The control mapping's events for this step (none while the
             player is dead or not yet in the game)
+
+        Raises:
+            ValueError: If the state has no sim time
         """
         state = self.current_state
         own_player = self.get_own_player()
         if state is None or own_player is None:
             return []
 
-        now_ms = self._clock_ms()
+        now_ms = state.require_sim_time_ms()
         observation = self.observation_builder.build(
             state, self.player_id, now_ms, self._chosen_controls
         )
@@ -203,7 +200,8 @@ class NeuralNetBotRunner:
             state: Current game state from the server
 
         Raises:
-            ValueError: If the client is not set or client's player_id is not set
+            ValueError: If the client is not set, client's player_id is not set
+                or the state has no sim time
         """
         if self.client is None:
             raise ValueError("Client must be set before calling on_game_state")

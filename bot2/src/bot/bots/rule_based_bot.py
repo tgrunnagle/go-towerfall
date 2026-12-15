@@ -1,7 +1,6 @@
 """Rule-based bot implementation for TowerFall."""
 
 import math
-import time
 from dataclasses import dataclass
 
 import numpy as np
@@ -17,7 +16,7 @@ from bot.bots.shooting_utils import (
 )
 from bot.client import GameClient
 from bot.geometry import wrapped_displacement
-from bot.models import GAME_CONSTANTS, ArrowState, GameState, PlayerState
+from bot.models import GAME_CONSTANTS, TICK_MS, ArrowState, GameState, PlayerState
 
 FULL_CHARGE_SEC = GAME_CONSTANTS.ARROW_MAX_POWER_TIME_SEC
 # Longest flight the bot fires at; a full-charge arrow covers 400 px level in it.
@@ -39,10 +38,10 @@ CENTER_DEAD_ZONE_PX = 50.0
 # A player on the ground is seen falling for a tick or two between collisions
 # with it, at 14 px/s a tick; anything faster is airborne.
 GROUNDED_MAX_SPEED = 35.0
-# Float error allowed when comparing epoch times given in seconds.
+# Float error allowed when comparing sim times given in seconds.
 TIME_TOLERANCE_SEC = 1e-6
 # The live runner decides at most once per server tick.
-MIN_DECISION_INTERVAL_SEC = GAME_CONSTANTS.BASE_TICK_DURATION_SEC
+MIN_DECISION_INTERVAL_MS = TICK_MS
 
 
 @dataclass(frozen=True)
@@ -118,16 +117,17 @@ class RuleBasedBot(BaseBot):
         self._dodge_until_sec = 0.0
 
     async def decide_actions(self) -> list[BotAction]:
-        """Decide actions at the current wall-clock time.
-
-        The live server's shooting times are wall-clock seconds; a stepped
-        room's are its sim time, so the training opponent calls `decide`
-        with the room's sim time instead.
+        """Decide actions at the current state's sim time.
 
         Returns:
-            The actions `decide` returns for `time.time()`
+            The actions `decide` returns for that time, none without a state
+
+        Raises:
+            ValueError: If the state has no sim time
         """
-        return self.decide(time.time())
+        if self.current_state is None:
+            return []
+        return self.decide(self.current_state.require_sim_time_ms() / 1000.0)
 
     def decide(self, now_sec: float) -> list[BotAction]:
         """Decide the events to send for the current state.
@@ -136,9 +136,8 @@ class RuleBasedBot(BaseBot):
         minus the shooting start time the server reports.
 
         Args:
-            now_sec: The current time in seconds, on the time base of the
-                server's shooting start times (the wall clock live, sim time
-                in training)
+            now_sec: The room's current sim time in seconds, the time base of
+                the shooting start times the server reports
 
         Returns:
             The events to send, all of them and in order. A dead bot sends
@@ -453,9 +452,9 @@ class RuleBasedBot(BaseBot):
 class RuleBasedBotRunner:
     """Runs a rule-based bot connected to a live game server.
 
-    Sends every event the bot returns. A state that arrives within one server
-    tick of the last decision is skipped: each event sent is broadcast back as
-    a new state.
+    Sends every event the bot returns. A state from less than one server tick
+    after that of the last decision, or from before it, is skipped: each event
+    sent is broadcast back as a new state.
     """
 
     def __init__(
@@ -472,7 +471,7 @@ class RuleBasedBotRunner:
         self.client = client
         self.config = config
         self.bot: RuleBasedBot | None = None
-        self._last_decision_sec: float | None = None
+        self._last_decision_ms: int | None = None
 
     async def on_game_state(self, state: GameState) -> None:
         """Handle a game state update: decide and send this decision's events.
@@ -481,7 +480,8 @@ class RuleBasedBotRunner:
             state: The current game state from the server.
 
         Raises:
-            ValueError: If the client is not set or client's player_id is not set.
+            ValueError: If the client is not set, client's player_id is not set
+                or the state has no sim time.
         """
         if self.client is None:
             raise ValueError("Client must be set before calling on_game_state")
@@ -492,22 +492,20 @@ class RuleBasedBotRunner:
                 )
             self.bot = RuleBasedBot(self.client.player_id, self.config)
 
-        # The live server times shots on the wall clock. It can step backward,
-        # which must not stop the bot.
-        now_sec = time.time()
+        now_ms = state.require_sim_time_ms()
         if (
-            self._last_decision_sec is not None
-            and 0 <= now_sec - self._last_decision_sec < MIN_DECISION_INTERVAL_SEC
+            self._last_decision_ms is not None
+            and now_ms - self._last_decision_ms < MIN_DECISION_INTERVAL_MS
         ):
             return
-        self._last_decision_sec = now_sec
+        self._last_decision_ms = now_ms
 
         self.bot.update_state(state)
-        for action in self.bot.decide(now_sec):
+        for action in await self.bot.decide_actions():
             await send_bot_action(self.client, action)
 
     def reset(self) -> None:
         """Reset the bot runner state for a new game/episode."""
-        self._last_decision_sec = None
+        self._last_decision_ms = None
         if self.bot is not None:
             self.bot.reset()

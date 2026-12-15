@@ -119,9 +119,9 @@ Each room runs an independent tick loop with its own game state, except a steppe
 | `NewGameRoomWithTrainingConfig()` | [game_room.go:262-353](../../backend/pkg/server/game_room.go#L262-L353) |
 | `WithClock()` / `AsStepped()` / `WithSeed()` / `WithItemDrops()` / `WithRounds()` room options | [game_room.go:202-241](../../backend/pkg/server/game_room.go#L202-L241) |
 | Item drops | [item_drops.go](../../backend/pkg/server/item_drops.go) |
-| `StartTickLoop()` | [game_room.go:602-631](../../backend/pkg/server/game_room.go#L602-L631) |
-| `Handle()` (event processing) | [game_room.go:449-504](../../backend/pkg/server/game_room.go#L449-L504) |
-| `Reset()` (training episode reset) | [game_room.go:791-855](../../backend/pkg/server/game_room.go#L791-L855) |
+| `StartTickLoop()` | [game_room.go:611-640](../../backend/pkg/server/game_room.go#L611-L640) |
+| `Handle()` (event processing) | [game_room.go:458-513](../../backend/pkg/server/game_room.go#L458-L513) |
+| `Reset()` (training episode reset) | [game_room.go:800-864](../../backend/pkg/server/game_room.go#L800-L864) |
 | `TrainingOptions` struct | [game_room.go:63-74](../../backend/pkg/server/game_room.go#L63-L74) |
 
 **Tick configuration:**
@@ -426,7 +426,7 @@ Handlers: [http_handlers.go](../../backend/pkg/server/http_handlers.go)
 
 **Item drops:** `POST /api/createGame` accepts `itemDrops` (bool, default false), which makes items appear during play (see [GameRoom](#gameroom), Item drops). Together with `trainingMode` or `seed` it is refused with 400: whoever picked the seed could work out where the next item drops, and which. `itemKinds` (optional list of kinds, such as `["bomb"]`) limits the drops to those kinds; without it every kind drops, kinds added later included. An unknown or repeated kind, an empty list, and `itemKinds` without `itemDrops: true` get 400. `GET /api/items` returns every kind as `{items: [{kind, type, name, description}]}`, where `type` is `arrow`, `player` or `room` (see [Item](#item)).
 
-**Request/Response types:** [http_handlers.go:135-275](../../backend/pkg/server/http_handlers.go#L135-L275)
+**Request/Response types:** [http_handlers.go:135-277](../../backend/pkg/server/http_handlers.go#L135-L277)
 
 ## WebSocket Protocol
 
@@ -444,12 +444,14 @@ Message handlers: [message_handlers.go](../../backend/pkg/server/message_handler
 **Server -> Client:**
 | Type | Purpose |
 |------|---------|
-| `GameState` | Object states + events + training info or match, numbered by `seq` |
+| `GameState` | Object states + events + training info or match, numbered by `seq` and timed by `simTimeMs` |
 | `Spectators` | Spectator list update |
 | `RejoinGameResponse` | Reconnection confirmation, with the room and player info and `mapTheme`, the theme of the room's map (see [Maps](#maps)) |
 | `ErrorMessage` | Error notification |
 
 **Order of updates:** each update is sent on goroutines of its own, so a slow client does not hold up the others, and two updates can arrive in the wrong order. Every `GameState` message carries `seq`, an integer that grows with each update of its room, from 1. It is taken in the same hold of the simulation lock as the states the message carries (`eventUpdate` and `fullUpdate`), so of two updates the one whose states were read later has the higher `seq`. A client may miss numbers, such as those of updates throttled for spectators. The game client drops what a message says about an object when it has applied a newer message about it (see [frontend.md](frontend.md#order-of-updates)). bot2 ignores `seq`.
+
+**Sim time:** every `GameState` message carries `simTimeMs`, the room's sim clock (see [Extrapolation](#extrapolation)) in milliseconds, read in the same hold of the simulation lock as its states. The response of `/api/rooms/{id}/state` carries it too. It is the time base of the `shts`, `shcd`, `dcd` and `ccd` values in player states, so a client that needs to know how long a shot has been held, or what is left of a cooldown, compares them with it and never with its own clock. Live bots do (see [bot.md](bot.md#bot-implementations-bots)). The game client ignores it.
 
 **Match state:** every `GameState` message of a match room carries `match`, and no other room's does:
 
@@ -468,7 +470,7 @@ Message handlers: [message_handlers.go](../../backend/pkg/server/message_handler
 
 An update is written to a connection only while that connection is in the room. So after a `RejoinGameResponse` a client gets no update of the room it was in before, whose `seq` would be unrelated.
 
-**Event processing flow:** [message_handlers.go:241-354](../../backend/pkg/server/message_handlers.go#L241-L354)
+**Event processing flow:** [message_handlers.go:241-356](../../backend/pkg/server/message_handlers.go#L241-L356)
 
 ## Bot Action API
 
@@ -590,7 +592,7 @@ Physics utilities: [game_objects/util.go](../../backend/pkg/server/game_objects/
 Position and velocity are extrapolated from the time since an object's last location update. That `deltaTime` comes from the room's **sim clock**, never from `time.Now` directly:
 
 - **Sim clock**: the per-room source of "now" for the simulation ([`Clock`](../../backend/pkg/server/game_objects/clock.go), `Now() time.Time`). Every game object in a room reads the same one, for movement, gravity, arrow charge, the over-charge break and shot cooldown, the dash end and dash cooldown, the 0.2 s after a wall jump, the catch window and catch cooldown, the grace after a shield, respawn deadlines, item drops and training episode duration. Room bookkeeping that is not simulation (activity tracking, spectator throttling, room age, response timestamps) keeps using real time.
-- **Wall-clock room**: a room whose sim clock follows real time ([`simclock.WallClock`](../../backend/pkg/server/simclock/simclock.go)). Every room the server creates today is one.
+- **Wall-clock room**: a room whose sim clock follows real time ([`simclock.WallClock`](../../backend/pkg/server/simclock/simclock.go)): every room but the [stepped rooms](#stepped-rooms). The clock reads the server's wall clock once, when the room is made, and then adds the monotonic time that has passed. So setting the server's wall clock back or forward, as a time sync does, changes no charge, cooldown or movement, and leaves the sim clock apart from the wall clock by that much for the rest of the room's life. Compare sim times only with each other.
 - **Manual clock**: a sim clock that only moves when it is told to advance by a duration ([`simclock.ManualClock`](../../backend/pkg/server/simclock/simclock.go), `Advance(d)`). It starts at the Unix epoch, so its `UnixMilli()` is milliseconds of sim time since the room was built; a player's shooting start time (`shts`), shot cooldown end (`shcd`), dash cooldown end (`dcd`) and catch cooldown end (`ccd`) are reported in that unit in a manually clocked room.
 
 `GetExtrapolatedPosition` extrapolates arrows and bullets. A player's `GetState` uses the code that moves it on a tick (`moveTo` in [player_movement.go](../../backend/pkg/server/game_objects/player_movement.go)) without the solids, so it splits the movement at the end of a dash, or of the 0.2 s after a wall jump, the same way.
@@ -609,8 +611,8 @@ Each tick:
 | Item | Location |
 |------|----------|
 | `TrainingOptions` struct | [game_room.go:63-74](../../backend/pkg/server/game_room.go#L63-L74) |
-| `IsTrainingComplete()` | [game_room.go:669-693](../../backend/pkg/server/game_room.go#L669-L693) |
-| Spectator throttling | [game_room.go:870-881](../../backend/pkg/server/game_room.go#L870-L881) |
+| `IsTrainingComplete()` | [game_room.go:678-702](../../backend/pkg/server/game_room.go#L678-L702) |
+| Spectator throttling | [game_room.go:879-890](../../backend/pkg/server/game_room.go#L879-L890) |
 
 **Options:**
 - `TickMultiplier` (1.0-20.0x) - Raises tick frequency (a 20ms tick becomes 20ms / multiplier). It does not change game speed: objects still move by velocity times sim-clock time elapsed, so in a wall-clock room a game runs at real-time speed whatever the multiplier; more ticks only sample it more often.
@@ -639,7 +641,7 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 | Item | Location |
 |------|----------|
 | `SpectatorThrottler` struct | [game_room.go:78-82](../../backend/pkg/server/game_room.go#L78-L82) |
-| `ShouldThrottleSpectatorUpdate()` | [game_room.go:870-881](../../backend/pkg/server/game_room.go#L870-L881) |
+| `ShouldThrottleSpectatorUpdate()` | [game_room.go:879-890](../../backend/pkg/server/game_room.go#L879-L890) |
 
 ## Concurrency Model
 

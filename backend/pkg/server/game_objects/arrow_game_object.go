@@ -72,9 +72,8 @@ func NewArrowGameObject(
 	base.SetState(constants.StateX, x)
 	base.SetState(constants.StateY, y)
 
-	// Clamp the power ratio to [0, 1]. The shooter measures it from wall-clock
-	// timestamps, and a clock stepped backward between press and release (e.g. a
-	// VM time sync) gives a negative ratio, below the minimum launch speed.
+	// Clamp the power ratio to [0, 1]: a negative one would launch the arrow below
+	// the minimum speed.
 	powerRatio = math.Max(0, math.Min(powerRatio, 1))
 
 	// The launch speed grows evenly with the power ratio

@@ -440,6 +440,7 @@ class TestGameClientGameState:
                     "ac": 3,
                 }
             },
+            simTimeMs=1500,
         )
 
         with patch.object(client._http_client, "connect", new_callable=AsyncMock):
@@ -453,6 +454,7 @@ class TestGameClientGameState:
                         state = await client.get_game_state()
 
                         assert isinstance(state, GameState)
+                        assert state.sim_time_ms == 1500
                         mock_get_state.assert_called_once_with("room-123")
 
     @pytest.mark.asyncio
@@ -565,6 +567,7 @@ class TestGameClientWaitForGameState:
 
         mock_response = make_get_game_state_response(
             objectStates={},
+            simTimeMs=1500,
         )
 
         with patch.object(client._http_client, "connect", new_callable=AsyncMock):
@@ -578,6 +581,7 @@ class TestGameClientWaitForGameState:
                         state = await client.wait_for_game_state()
 
                         assert isinstance(state, GameState)
+                        assert state.sim_time_ms == 1500
                         mock_get_state.assert_called_once_with("room-123")
 
 
@@ -715,6 +719,7 @@ class TestGameClientHandleMessage:
             "type": "GameState",
             "payload": {
                 "fullUpdate": true,
+                "simTimeMs": 1500,
                 "objectStates": {
                     "player-1": {
                         "id": "player-1",
@@ -740,6 +745,7 @@ class TestGameClientHandleMessage:
 
         assert client._game_state is not None
         assert "player-1" in client._game_state.players
+        assert client._game_state.sim_time_ms == 1500
 
     @pytest.mark.asyncio
     async def test_handle_message_calls_handlers(self) -> None:
