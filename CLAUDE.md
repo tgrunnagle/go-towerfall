@@ -112,24 +112,9 @@ The `k8s:*` tasks follow the same rule. By default they use a kind cluster named
 - Don't use `FIXED=true` (the shared `towerfall` cluster, `:latest` images, and a context switch) or `TUNNEL=true` unless the user asks. Two clusters on the same tunnel would split its public traffic.
 - Pass `--context kind-<cluster>` to any `kubectl` command you run by hand. Don't run `kubectl config use-context`.
 
-### AWS prod cluster
+### Public repository
 
-Prod is the deliberate exception to the rules above: one fixed stack on AWS (k3s on one EC2 instance, reached only through SSM), shared by every checkout. The `aws:*` tasks find it by the tag `towerfall:stack=prod`, not by anything recorded in this checkout. See `k8s/AWS.md`.
-
-- The `aws:*` tasks and prod deploys cost money or destroy things. Run them only when the user asks.
-- Account-specific settings (`PROD_HOST`, `AWS_PROFILE`, `AWS_REGION`, `BUDGET_EMAIL`, `BUDGET_USD`) go in the gitignored `k8s/.env`: copy `k8s/.env.example` to `k8s/.env` and fill it in. The repository is public, so never commit account IDs, ARNs, profile names, hostnames, IPs, instance IDs, or emails, and redact them in PR text.
-- kubectl against prod always takes `--kubeconfig .aws-kubeconfig --context towerfall-prod`, with `task aws:connect` running. Never copy the prod kubeconfig into `~/.kube/config`, and never print it.
-
-#### Task commands
-
-- `task aws:install-tools` - Install whichever of the AWS CLI v2, the Session Manager plugin, `gh`, and `kubectl` are missing
-- `task aws:cluster-setup` - Create or resume the prod stack and the GitHub `prod` environment, with settings from `k8s/.env` (`PROD_HOST` required; optional `INSTANCE_TYPE`, `BUDGET_EMAIL`, `BUDGET_USD`)
-- `task aws:status` - Show the node's state, Elastic IP, and SSM ping status
-- `task aws:deploy VERSION=X.Y.Z` - Deploy a release to prod: dispatches `deploy.yml` on `main` and watches the run. An earlier version rolls back
-- `task aws:connect` - Fetch the kubeconfig into `.aws-kubeconfig` and hold an SSM tunnel to the Kubernetes API open (Ctrl-C to close)
-- `task aws:shell` - Open an interactive SSM shell on the node
-- `task aws:logs` - Show the node's k3s journal and cloud-init log (`TAIL=<lines>`, default 100)
-- `task aws:cluster-destroy CONFIRM=prod` - Delete the prod stack and the `prod` environment; without `CONFIRM=prod` it only lists what it would delete
+This repository is public. Never commit account IDs, ARNs, profile names, hostnames, IPs, instance IDs, or emails, and redact them in PR text.
 
 ---
 
@@ -140,7 +125,7 @@ Prod is the deliberate exception to the rules above: one fixed stack on AWS (k3s
 - `task fe:test:unit` - Run the game client's unit tests (`frontend/tests/`, outside `frontend/public/` so they are not shipped) with Node's built-in test runner; needs no `npm ci`
 - `task fe:test:e2e` - Run the browser tests (`test/e2e/`, Playwright with headless Chromium) against the deployment that `task compose` made from this checkout; fails if there is none or it does not respond. Installs the test package and the browser itself
 - `task fe:image` - Build `frontend/Dockerfile` without keeping the image
-- `task k8s:validate` - Render the k8s manifests in both tunnel modes (dummy tunnel values) and in prod's ingress mode (dummy host and digests, no bot2), nothing applied, and validate them with kubeconform `-strict`
+- `task k8s:validate` - Render the k8s manifests in both tunnel modes (dummy tunnel values) and without bot2 (port-forward mode, dummy digests), nothing applied, and validate them with kubeconform `-strict`
 - `task k8s:lint` - Check the same three renders for unsafe settings (a container that could run as root, escalate privileges, keep a capability, or write to its root filesystem) with kube-linter. Accept a finding in `k8s/.kube-linter.yaml` (for every manifest) or with an `ignore-check.kube-linter.io/<check>` annotation in the object's own `metadata.annotations`, not the pod template's (for one object), each naming one check and giving a reason
 - `task workflows:lint` - Lint `.github/workflows/` with actionlint
 - `task release:verify VERSION=X.Y.Z` - Check a release (pre-release versions such as `0.1.0-rc1` too): `backend` and `frontend` images: for each digest in its `digests.json`, the cosign signature and the provenance and SBOM attestations, all from `release.yml` on `main` (needs `gh`, cosign v3, and `jq`)
@@ -149,7 +134,7 @@ Prod is the deliberate exception to the rules above: one fixed stack on AWS (k3s
 
 ## CI
 
-GitHub Actions runs these workflows from `.github/workflows/`. Except for `ci.yml`, `image-scan.yml`, `pr-title.yml`, `release.yml`, and `deploy.yml`, each runs through the same `task` commands listed above:
+GitHub Actions runs these workflows from `.github/workflows/`. Except for `ci.yml`, `image-scan.yml`, `pr-title.yml`, and `release.yml`, each runs through the same `task` commands listed above:
 
 - `ci.yml` is the only workflow that PRs trigger for the component workflows (`backend.yml`, `bot2.yml`, `frontend.yml`, `frontend-e2e.yml`, `integration.yml`, `k8s.yml`, `workflows.yml`). It runs on every PR, whatever paths change: its `changes` job picks the component workflows the changed files call for, one job per component calls the workflow (`workflow_call`), and `gate` reports one result for all of them. A change to `Taskfile.yml` or `ci.yml` picks every component, and a change to a component's own workflow file picks that component.
 - `gate` passes when `changes` succeeded, every picked workflow succeeded, and every other one was skipped. A picked workflow may be skipped only on a draft, and only if `SKIPPED_ON_DRAFTS` in `ci.yml` lists it (`frontend-e2e` and `integration`, whose only jobs skip on drafts). `gate` does not cover `pr-title.yml` or CodeQL, and it is informational: it is not a required check and blocks no merge.
@@ -173,8 +158,7 @@ GitHub Actions runs these workflows from `.github/workflows/`. Except for `ci.ym
 - Every action in `.github/workflows/` is pinned to a full commit SHA with its version in a trailing comment (`actions/checkout@<sha> # v7.0.1`), GitHub's own included. Only local `./` workflow calls are exempt.
 - Dependabot (`.github/dependabot.yml`) opens monthly version updates for the actions, `backend/` Go modules, `bot2/` uv packages, `frontend/` and `test/e2e/` npm packages, and the `backend/Dockerfile` runtime image. Each entry groups minor and patch updates into one PR, opens major updates separately, and waits 7 days after a release. Titles start with `ci:` for actions and `build:` for the rest. Bump the toolchain images by hand. For Go, change `golang` in `backend/Dockerfile`, `go-version` in `backend.yml`, and `toolchain` in `backend/go.mod` (which `k8s.yml` and `workflows.yml` read) together. For Node, change `node` in `frontend/Dockerfile` and `node-version` in `frontend.yml` and `frontend-e2e.yml` together.
 - PR titles must be Conventional Commits (`feat`, `fix`, `perf`, `docs`, `chore`, `ci`, `test`, `refactor`, `build`, `revert`, with `!` for a breaking change). `pr-title.yml` checks every PR's title, on drafts too, and reruns when the title is edited, with no new push. Squash merges take the PR title as the commit subject, and the generated release notes list those titles.
-- `release.yml` runs only on manual dispatch from `main`, never on a push. Its required `version` input is `X.Y.Z` or `X.Y.Z-<pre>` (e.g. `0.1.0-rc1`, published as a GitHub pre-release); a malformed version, a run off `main`, or a version whose `vX.Y.Z` tag exists stops the run before anything is built. The run then calls `backend.yml`, `frontend.yml`, `frontend-e2e.yml`, and `integration.yml` on the commit it pinned, and builds images only if all four succeed, so a failing test, a dependency audit finding, or a Grype finding stops a release before any image is pushed or tag created. Start one with `gh workflow run release.yml --ref main -f version=X.Y.Z`. A release builds `backend` and `frontend` for `linux/amd64` only from the head of `main`, pushes them to GHCR, signs each digest with cosign (keyless), attests its build provenance and SPDX SBOM, then tags `vX.Y.Z`, creates the GitHub Release (notes generated from the merged PR titles) with the SBOMs and `digests.json`, and tags each image `X.Y.Z`. `bot2` is not released. Releasing never deploys. A release whose `publish` job failed is recovered with "Re-run failed jobs" within 7 days (the retention of the image digests and SBOMs); "Re-run all jobs" stops in `plan` once the tag exists.
-- Deploys to prod are manual dispatches of `deploy.yml` (`task aws:deploy VERSION=X.Y.Z`), never triggered by a release or a push. It runs in the `prod` environment (from `main` only), one deploy at a time (a running deploy is never cancelled; a newer dispatch replaces one still waiting). It verifies the release's image signatures and attestations before any AWS call, then applies `k8s/` in ingress mode with the images by digest and no bot2, waits for the rollouts, and smoke-tests the prod host. Rollback is the same dispatch with an earlier version. See `k8s/AWS.md`, Deploying.
+- `release.yml` runs only on manual dispatch from `main`, never on a push. Its required `version` input is `X.Y.Z` or `X.Y.Z-<pre>` (e.g. `0.1.0-rc1`, published as a GitHub pre-release); a malformed version, a run off `main`, or a version whose `vX.Y.Z` tag exists stops the run before anything is built. The run then calls `backend.yml`, `frontend.yml`, `frontend-e2e.yml`, and `integration.yml` on the commit it pinned, and builds images only if all four succeed, so a failing test, a dependency audit finding, or a Grype finding stops a release before any image is pushed or tag created. Start one with `gh workflow run release.yml --ref main -f version=X.Y.Z`. A release builds `backend` and `frontend` for `linux/amd64` only from the head of `main`, pushes them to GHCR, signs each digest with cosign (keyless), attests its build provenance and SPDX SBOM, then tags `vX.Y.Z`, creates the GitHub Release (notes generated from the merged PR titles) with the SBOMs and `digests.json`, and tags each image `X.Y.Z`. `bot2` is not released. Releasing never deploys: deployments are managed in a private infrastructure repository, which pins a release's digests. A release whose `publish` job failed is recovered with "Re-run failed jobs" within 7 days (the retention of the image digests and SBOMs); "Re-run all jobs" stops in `plan` once the tag exists.
 
 ---
 

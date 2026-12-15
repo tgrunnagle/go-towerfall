@@ -9,8 +9,8 @@
 #       ignore-check.kube-linter.io/<check>: "<reason>"
 checks:
   exclude:
-    # One node runs every replica, in prod (k8s/AWS.md) and in kind, so there is
-    # no other node to spread them to.
+    # kind has one node, which runs every replica, so there is no other node to
+    # spread them to.
     - no-anti-affinity
     # kube-linter reads each directory by itself, so it never finds the Deployment
     # in deployments/ that a Service in services/ selects.

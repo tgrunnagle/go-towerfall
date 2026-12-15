@@ -122,7 +122,8 @@ A release is a `vX.Y.Z` tag, a GitHub Release (marked a pre-release when the ver
 `-` suffix), and one `linux/amd64` image per component, all from the head of `main`. The run
 first runs the backend, frontend, browser test, and integration workflows on that commit,
 tests included, and publishes nothing if any of them fails. Pushes to `main` never
-release, and releasing never deploys.
+release, and releasing never deploys: deployments are managed in a private infrastructure
+repository, which pins a release's digests.
 
 The images are public:
 
