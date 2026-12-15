@@ -161,36 +161,23 @@ in `digests.json`, next to `backend.spdx.json` and `frontend.spdx.json`. To chec
 task release:verify VERSION=X.Y.Z
 ```
 
-## Game Controls
+## Game Rules
 
-- A and D to move, W to jump, S to fall fast
-- Space to dash towards the held keys, or along your aim with none held
-- W in the air beside a wall to kick off it, also after your last jump or dash. The same side does not work twice in a row
-- Land on another player from above to kill it and bounce off
-- Click, hold, and release left mouse button to shoot arrows
-- Right click catches an arrow, or cancels a shot while drawing
-- Take a bomb when one drops into the arena: your next arrow explodes where it lands or hits, so stay clear of it
-- Take a shield when one drops: it saves you from one death, whatever the cause, and then pops
-- Take a swap arrow when one drops: your next arrow trades your place with the player it hits, and kills nobody
-- Take a bouncy arrow when one drops: your next arrow bounces off blocks three times before it lands, and from its first bounce on it can hit you too
-- Take a sticky mine when one drops into the arena: your next arrow becomes a mine where it lands. Its light blinks once it is armed, and then it explodes as soon as anyone comes near, you too
-- Take a split arrow when one drops: your next shot fires three arrows in a fan and costs one. The two outer ones vanish if nobody picks them up within 10 s of landing
-- Take a ghost arrow when one drops: your next arrow flies through blocks for two seconds, and turns solid as soon as it is then clear of them
-- Take a blink arrow when one drops: you teleport to where your next arrow lands, or to the player it hits
-- Take a black hole when one drops: your next arrow opens a black hole where it lands, or at the player it hits. For 2 s it pulls in every player within the ring around it, you too, and the arrows on the ground. Walk against it at its edge, or dash to get out. It kills nobody, and leaves its arrow behind
-- Take a recall arrow when one drops: half a second after your next arrow lands it flies back to you, through blocks, and kills on both trips. Nobody can pick it up until then
-- Take feather boots when they drop: for 8 s you have three jumps or dashes in the air instead of two, and fall slowly. The bar under you shows the time left. If they end in the air after you used two, you cannot steer until you land
-- Take a magnet when one drops: for 5 s every arrow on the ground flies to you, through blocks, while you have fewer than four. These arrows hurt nobody, and another player they touch can take them. When the time is up, those still on their way fall to the ground
-- Take the low gravity item, a moon, when one drops: for 8 s every player and arrow in the room falls at 40% of the normal gravity. A banner shows the time left. Taking another one starts the 8 s again
-- Press M, or use the button below the game, to mute or unmute the sound
-- With an Xbox controller (press any button on it to connect it, on HTTPS or `localhost`):
-  - Left stick or D-pad left and right to move, down to fall fast
-  - Left stick or D-pad up, or A, to jump
-  - LB or X to dash towards the held direction, or along your aim with none held
-  - Right stick to aim
-  - Hold RT to draw, and release to shoot
-  - LT or B to catch an arrow, or cancel a shot while drawing
-- Create a new game room or join an existing one from the landing page
-- A game is played in rounds: a killed player stays out until the next round, and the last one standing wins the round. If nobody is left, or 60 seconds pass, it is a draw. The first to win the number of rounds chosen when the game was created wins the match, and a new match starts by itself
-- With "Free play" chosen there are no rounds, and a killed player comes back after 5 seconds
-- View room information and other players in the game view
+- The last player standing wins the round. If nobody is left, or 60 seconds pass, it is a draw
+- The first to win the chosen number of rounds wins the match. In free play there are no rounds, and killed players come back after 5 seconds
+- Kill other players with an arrow, or by landing on them from above
+- You start with four arrows and can carry no more than that. Pick up arrows from the ground, or catch them in flight
+- Hold a shot longer for more power, but not too long, or it breaks
+- You have two moves in the air, each a jump or a dash, until you land. You can also kick off walls
+- Items drop into the arena. Take one to find out what it does
+
+| Action | Keyboard and mouse | Xbox controller |
+|---|---|---|
+| Move | A and D | Left stick or D-pad |
+| Jump, or kick off a wall | W | A, or up |
+| Fall fast | S | Down |
+| Dash | Space | LB or X |
+| Aim | Mouse | Right stick |
+| Shoot | Hold and release left click | Hold and release RT |
+| Catch an arrow, or cancel a shot | Right click | LT or B |
+| Mute | M | |
