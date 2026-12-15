@@ -2,9 +2,6 @@
 
 from __future__ import annotations
 
-import os
-import signal
-import sys
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -17,6 +14,7 @@ from rich.table import Table
 from bot.cli.run_session import RunSession, spawn_trainer, wait_for_first_step
 from bot.cli.run_tracker import (
     RESUMABLE_STATES,
+    NoTrainerError,
     RunBusyError,
     RunTracker,
     TrainingRun,
@@ -241,6 +239,14 @@ def _predates_sb3(subject: str) -> str:
         f"{subject} predates the SB3 format and cannot be resumed. Start a new "
         "run with `bot train start`."
     )
+
+
+def _shown_state(tracker: RunTracker, run: TrainingRun) -> str:
+    """A run's state for display: the recorded one, or `stopping`.
+
+    The record says running until the trainer, which alone writes it, has ended.
+    """
+    return "stopping" if tracker.is_stopping(run) else run.state
 
 
 def _generation_text(run: TrainingRun) -> str:
@@ -580,7 +586,7 @@ def status(
 
     status_data = {
         "run_id": run.run_id,
-        "state": run.state,
+        "state": _shown_state(tracker, run),
         "timesteps": run.timesteps,
         "total_timesteps": run.total_timesteps,
         "generation": _generation_text(run),
@@ -620,7 +626,10 @@ def stop(
 ) -> None:
     """Stop a running training run.
 
-    Sends a stop signal to the training process. Use --force to kill immediately.
+    Asks the run's trainer to stop. It stops after the step it is on (after the
+    evaluation or update, if it is in one), saves a checkpoint and registers no
+    model; `train resume --run-id` continues the run. Use --force to kill the
+    trainer, which loses the steps since the last checkpoint.
 
     Examples:
         uv run python -m bot.cli train stop --run-id abc123
@@ -630,6 +639,7 @@ def stop(
     if run_id is not None:
         run = tracker.get_run(run_id)
     else:
+        tracker.cleanup_stale_runs()
         run = tracker.get_active_run()
 
     if run is None:
@@ -639,27 +649,23 @@ def stop(
             print_error("No active training run found")
         raise typer.Exit(1)
 
-    if run.state != "running":
-        print_warning(f"Run '{run.run_id}' is not running (state: {run.state})")
+    try:
+        if force:
+            run = tracker.kill_trainer(run.run_id)
+            print_success(f"The trainer of run {run.run_id} ended ({run.state})")
+            return
+        tracker.request_stop(run.run_id)
+    except NoTrainerError as e:
+        print_warning(f"Nothing to stop: {e}")
         return
-
-    if run.pid is not None:
-        try:
-            if force:
-                if sys.platform == "win32":
-                    os.kill(run.pid, signal.SIGTERM)
-                else:
-                    os.kill(run.pid, signal.SIGKILL)
-                console.print(f"[red]Force killed run {run.run_id}[/red]")
-            else:
-                os.kill(run.pid, signal.SIGINT)
-                console.print(f"[yellow]Stop signal sent to run {run.run_id}[/yellow]")
-        except (OSError, ProcessLookupError):
-            print_warning("Process not found - may have already stopped")
-
-    run.stop()
-    tracker.save_run(run)
-    print_success(f"Run {run.run_id} marked as stopped")
+    except RunBusyError as e:
+        print_error(str(e))
+        raise typer.Exit(1)
+    print_success(f"Asked run {run.run_id} to stop")
+    console.print(
+        "It saves a checkpoint first. `train status` shows it as stopping until "
+        "it has ended."
+    )
 
 
 @app.command("running")
@@ -702,6 +708,7 @@ def running() -> None:
 
         # Display run info
         console.print(f"[cyan bold]{run.run_id}[/cyan bold]")
+        console.print(f"  State: {_shown_state(tracker, run).upper()}")
         console.print(
             f"  Progress: {run.timesteps:,} / {run.total_timesteps:,} ({progress_pct:.1f}%)"
         )
@@ -761,6 +768,7 @@ def list_runs(
 
     state_styles = {
         "running": "[green]RUNNING[/green]",
+        "stopping": "[yellow]STOPPING[/yellow]",
         "paused": "[yellow]PAUSED[/yellow]",
         "completed": "[blue]COMPLETED[/blue]",
         "failed": "[red]FAILED[/red]",
@@ -790,7 +798,8 @@ def list_runs(
         else:
             started = "-"
 
-        state_display = state_styles.get(run.state, run.state)
+        shown_state = _shown_state(tracker, run)
+        state_display = state_styles.get(shown_state, shown_state)
 
         table.add_row(
             run.run_id,

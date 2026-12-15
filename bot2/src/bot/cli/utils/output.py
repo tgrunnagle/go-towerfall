@@ -169,6 +169,7 @@ def create_training_status_panel(status: dict[str, Any]) -> Panel:
         "failed": "red",
         "stopped": "red",
         "pending": "dim",
+        "stopping": "yellow",
     }
     state_color = state_colors.get(state, "white")
 

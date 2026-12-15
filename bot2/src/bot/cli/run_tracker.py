@@ -10,12 +10,17 @@ going on side by side share no file.
 The process that is training a run, its trainer, holds a lock on a file in the
 run directory for as long as it lives. The operating system releases the lock
 when the process ends, however it ends, so a run is alive if its lock is held.
+
+A stop request is a file in the run directory that asks the trainer to stop.
+While the trainer lives, nobody else writes the run's record.
 """
 
 from __future__ import annotations
 
 import contextlib
 import json
+import os
+import signal
 import uuid
 from collections.abc import Generator
 from dataclasses import asdict, dataclass, field
@@ -40,6 +45,9 @@ CHECKPOINTS_DIRNAME = "checkpoints"
 TRAINER_LOCK_FILENAME = "trainer.lock"
 """Locked by a run's trainer while it lives, in its run directory."""
 
+STOP_REQUEST_FILENAME = "stop.request"
+"""Asks a run's trainer to stop, in its run directory."""
+
 CHECKS_LOCK_FILENAME = "checks.lock"
 """Locked by whoever tests a trainer's lock, in the runs directory.
 
@@ -50,6 +58,9 @@ once would each take the other for a trainer.
 START_TIMEOUT_SECONDS = 5.0
 """How long a starting trainer waits for its lock, which a check may have."""
 
+KILL_TIMEOUT_SECONDS = 10.0
+"""How long a killed trainer may take to end."""
+
 CHECKS_TIMEOUT_SECONDS = 15.0
 """How long a check waits for the others to end."""
 
@@ -58,6 +69,10 @@ RESUMABLE_STATES = ("paused", "stopped", "failed")
 
 class RunBusyError(Exception):
     """Another process has the run, so this one left it alone."""
+
+
+class NoTrainerError(Exception):
+    """The run has no live trainer."""
 
 
 @dataclass
@@ -349,13 +364,12 @@ class RunTracker:
         return result
 
     def get_active_run(self) -> TrainingRun | None:
-        """Get the currently running training run.
+        """Get the latest run recorded as having a trainer.
 
         Returns:
             Active TrainingRun or None if no run is active
         """
-        runs = self.list_runs(state="running")
-        return runs[0] if runs else None
+        return next((run for run in self.list_runs() if _claims_trainer(run)), None)
 
     def delete_run(self, run_id: str) -> bool:
         """Delete a training run's record.
@@ -373,7 +387,8 @@ class RunTracker:
         if not path.is_file():
             return False
         path.unlink()
-        (self.run_dir(run_id) / TRAINER_LOCK_FILENAME).unlink(missing_ok=True)
+        for name in (TRAINER_LOCK_FILENAME, STOP_REQUEST_FILENAME):
+            (self.run_dir(run_id) / name).unlink(missing_ok=True)
         with contextlib.suppress(OSError):
             path.parent.rmdir()
         return True
@@ -416,6 +431,94 @@ class RunTracker:
             timeout,
             f"Run '{run_id}' is being trained by another process",
         )
+
+    def _stop_request_path(self, run_id: str) -> Path:
+        return self.run_dir(run_id) / STOP_REQUEST_FILENAME
+
+    def stop_requested(self, run_id: str) -> bool:
+        """Whether the run directory holds a stop request."""
+        return self._stop_request_path(run_id).exists()
+
+    def clear_stop_request(self, run_id: str) -> None:
+        """Remove a request left from an earlier trainer.
+
+        Only for a trainer that holds the run's lock and has not recorded its
+        process ID: no request to it has been accepted yet.
+        """
+        self._stop_request_path(run_id).unlink(missing_ok=True)
+
+    def is_stopping(self, run: TrainingRun) -> bool:
+        """Whether a run's trainer has been asked to stop and has not ended."""
+        return run.pid is not None and self.stop_requested(run.run_id)
+
+    def request_stop(self, run_id: str) -> None:
+        """Ask a run's trainer to stop.
+
+        Raises:
+            NoTrainerError: If the run has no live trainer
+            RunBusyError: If its trainer has not recorded its process ID yet
+        """
+        with self._checks():
+            self._live_trainer(run_id)
+            self._stop_request_path(run_id).touch()
+
+    def kill_trainer(self, run_id: str) -> TrainingRun:
+        """Kill a run's trainer and record the run as stopped.
+
+        Returns:
+            The run's record, with the final state that the trainer recorded
+            if it ended by itself just before
+
+        Raises:
+            NoTrainerError: If the run has no live trainer
+            RunBusyError: If its trainer has not recorded its process ID yet,
+                or does not end
+        """
+        # The checks are kept out until the end, else one could record the
+        # killed trainer's run as failed first.
+        with self._checks():
+            pid = self._live_trainer(run_id)
+            # An error means that it has just ended, or that it will not let
+            # itself be killed; waiting for its lock tells which.
+            with contextlib.suppress(OSError):
+                # Windows has no SIGKILL; there, SIGTERM ends a process at once.
+                os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+            with self._locked(
+                self.run_dir(run_id) / TRAINER_LOCK_FILENAME,
+                KILL_TIMEOUT_SECONDS,
+                f"The trainer of run '{run_id}' (process {pid}) did not end",
+            ):
+                run = self.get_run(run_id)
+                if run is None:
+                    raise NoTrainerError(f"Run '{run_id}' was deleted")
+                if run.pid is not None:
+                    run.stop()
+                    self.save_run(run)
+                return run
+
+    def _live_trainer(self, run_id: str) -> int:
+        """The process ID of a run's live trainer. Call it within `_checks`.
+
+        The record is read before the lock is tested. Nobody can resume the run
+        during a check, so if the lock is held then, it is this trainer's.
+        """
+        run = self.get_run(run_id)
+        if run is None:
+            raise NoTrainerError(f"Run '{run_id}' not found")
+        if run.pid is None and run.state == "pending":
+            raise RunBusyError(
+                f"Run '{run_id}' is still starting; try again in a moment"
+            )
+        try:
+            with self.hold(run_id, timeout=0):
+                alive = False
+        except RunBusyError:
+            alive = True
+        if run.pid is None or not alive:
+            raise NoTrainerError(
+                f"Run '{run_id}' has no live trainer (last state: {run.state})"
+            )
+        return run.pid
 
     def queue_resume(self, seen: TrainingRun, resumed: TrainingRun) -> None:
         """Record that an ended run is to be continued by its next trainer.

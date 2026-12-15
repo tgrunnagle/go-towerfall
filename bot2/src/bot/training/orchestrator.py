@@ -3,13 +3,14 @@
 This module provides the TrainingOrchestrator class, which trains a
 Stable-Baselines3 PPO model on the stepped vector environment and wires in
 the rest of the pipeline as SB3 callbacks: metrics logging, periodic
-checkpoints and periodic evaluation. At the end of training the model is
-registered in the model registry as an SB3 model.
+checkpoints and periodic evaluation. Once training has reached its total steps,
+the model is registered in the model registry as an SB3 model.
 """
 
 from __future__ import annotations
 
 import logging
+import os
 import time
 import zipfile
 from collections import deque
@@ -189,7 +190,8 @@ class TrainingOrchestrator:
       leaves training rooms untouched
     - The metrics logger (TensorBoard, file logging), fed from SB3 callbacks
     - Periodic checkpoints (SB3 archives) and evaluation
-    - Registration of the final model in the model registry as an SB3 model
+    - Registration of the final model in the model registry as an SB3 model,
+      unless the run is stopped before its total steps
 
     `train` is a coroutine for its callers, but `learn` runs synchronously
     and blocks the event loop until training ends. Nothing else runs on that
@@ -268,10 +270,9 @@ class TrainingOrchestrator:
     def finished(self) -> bool:
         """Whether a run that ended without an error left nothing to resume for.
 
-        Always true here: the model trained so far is registered even when
-        the run was stopped early.
+        True once it has its total steps; a run stopped before then is not.
         """
-        return True
+        return self.total_timesteps >= self.config.total_timesteps
 
     async def setup(self) -> None:
         """Initialize all training components.
@@ -413,14 +414,17 @@ class TrainingOrchestrator:
         """Train until the configured total timesteps, then register the model.
 
         Runs SB3's `learn` synchronously; it blocks the event loop until
-        training ends. If training or the final evaluation and registration
-        stop on an error (an environment error included), a checkpoint is
-        saved, the error is logged once (and kept in `logged_error`) and
-        re-raised, and no model is registered.
+        training ends. If it is stopped (`stop`) before its total steps, a
+        checkpoint is saved and no model is registered. A KeyboardInterrupt
+        ends it at once, with neither. If training or the final evaluation and
+        registration stop on an error (an environment error included), a
+        checkpoint is saved, the error is logged once (and kept in
+        `logged_error`) and re-raised, and no model is registered.
 
         Returns:
             Metadata of the final trained model registered in the registry;
-            None only in self-play (see `SelfPlayTrainer`)
+            None if training was stopped before its total steps (in self-play,
+            see `SelfPlayTrainer`)
 
         Raises:
             RuntimeError: If setup() was not called before train()
@@ -447,8 +451,6 @@ class TrainingOrchestrator:
                 )
             else:
                 self.on_update_boundary()
-        except KeyboardInterrupt:
-            logger.info("Training interrupted by user")
         except Exception as e:
             self._stop_on_error(e)
             raise
@@ -641,7 +643,14 @@ class TrainingOrchestrator:
             self.config.resolved_checkpoint_dir
             / f"checkpoint_{self.total_timesteps}.zip"
         )
-        self.model.save(checkpoint_path)
+        # Renamed into place, so that a process killed here leaves a checkpoint
+        # already saved at this step whole.
+        partial_path = checkpoint_path.with_name(f".{checkpoint_path.name}.tmp")
+        try:
+            self.model.save(partial_path)
+            os.replace(partial_path, checkpoint_path)
+        finally:
+            partial_path.unlink(missing_ok=True)
         logger.info("Saved checkpoint: %s", checkpoint_path)
         self._invoke_callbacks({"type": "checkpoint", "path": str(checkpoint_path)})
         return checkpoint_path
@@ -765,7 +774,10 @@ class TrainingOrchestrator:
             )
 
     async def _finish_training(self) -> ModelMetadata | None:
-        """Evaluate the final model and register it as an SB3 model."""
+        """Evaluate and register the final model, or checkpoint an unfinished one."""
+        if not self.finished:
+            self._save_checkpoint()
+            return None
         logger.info("Registering final model...")
         return self._register_model(
             [self._run_evaluation()], self.config.opponent_model_id
@@ -849,8 +861,8 @@ class TrainingOrchestrator:
     def stop(self) -> None:
         """Signal the training loop to stop after the current step.
 
-        The model trained so far is still registered; in self-play it is
-        saved as a checkpoint instead.
+        A run that has steps left then saves a checkpoint and registers no
+        model.
         """
         logger.info("Stopping training...")
         self.is_running = False

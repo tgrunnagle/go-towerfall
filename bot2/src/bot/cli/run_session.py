@@ -14,7 +14,7 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager, nullcontext
 from typing import Any
 
@@ -33,6 +33,9 @@ from bot.training.self_play import SelfPlayTrainer
 logger = logging.getLogger(__name__)
 
 LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+
+STOP_CHECK_SECONDS = 1.0
+"""The least time between two looks for a stop request."""
 
 FIRST_STEP_TIMEOUT_SECONDS = 60.0
 """How long `wait_for_first_step` waits."""
@@ -62,13 +65,22 @@ class RunSession:
     """Trains one recorded run in this process, from start to final state.
 
     It takes a pending run and holds its lock until it has recorded the run's
-    final state, so until then nobody else writes the record. The run's record says what to train: its configuration, and the checkpoint
-    to continue from if it names one. The session keeps the record up to date
-    and leaves the run completed, stopped or failed.
+    final state, so until then nobody else writes the record. The record says
+    what to train: the run's configuration, and the checkpoint to continue from
+    if it names one. The session keeps the record up to date and leaves the run
+    completed, stopped or failed.
+
+    A stop request, SIGTERM or a first Ctrl-C stops the training after the step
+    it is on, with a checkpoint there. A second Ctrl-C ends it at once, and
+    leaves the run stopped at its last checkpoint.
     """
 
     def __init__(
-        self, tracker: RunTracker, run_id: str, background: bool = False
+        self,
+        tracker: RunTracker,
+        run_id: str,
+        background: bool = False,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         """Prepare to train a run.
 
@@ -77,11 +89,17 @@ class RunSession:
             run_id: The run to train
             background: Whether this process is a background trainer, which
                 has no terminal to show progress on
+            clock: Seconds that limit how often a stop request is looked for
         """
         self._tracker = tracker
         self._run_id = run_id
         self._background = background
+        self._clock = clock
+        self._last_stop_check = float("-inf")
         self._orchestrator: TrainingOrchestrator | None = None
+        self._interrupts = 0
+        self._signalled = False
+        self._ended = False
 
     def run(self) -> TrainingRun:
         """Train the run and return its record in its final state.
@@ -101,6 +119,7 @@ class RunSession:
                 )
             self._run = run
             with self._logging(), self._signals_stop():
+                self._tracker.clear_stop_request(self._run_id)
                 run.take(os.getpid())
                 self._save()
                 self._train()
@@ -144,25 +163,43 @@ class RunSession:
 
     @contextmanager
     def _signals_stop(self) -> Generator[None]:
-        """Take Ctrl-C, and SIGTERM where there is one, as a request to stop."""
-        signals = [signal.SIGINT]
+        """Handle Ctrl-C, and SIGTERM where a process can be sent it."""
+        originals = {signal.SIGINT: signal.signal(signal.SIGINT, self._on_interrupt)}
         if sys.platform != "win32":
-            signals.append(signal.SIGTERM)
-        originals = {s: signal.signal(s, self._on_signal) for s in signals}
+            originals[signal.SIGTERM] = signal.signal(
+                signal.SIGTERM, self._on_terminate
+            )
         try:
             yield
         finally:
             for signum, original in originals.items():
                 signal.signal(signum, original)
 
-    def _on_signal(self, signum: int, frame: Any) -> None:
-        if self._orchestrator is None or not self._orchestrator.is_running:
+    def _on_terminate(self, signum: int, frame: Any) -> None:
+        self._signalled = True
+
+    def _on_interrupt(self, signum: int, frame: Any) -> None:
+        if self._ended:
             return
+        self._interrupts += 1
+        if self._interrupts > 1:
+            raise KeyboardInterrupt
+        self._signalled = True
         if not self._background:
             console.print(
-                "\n[yellow]Shutdown requested, finishing current step...[/yellow]"
+                "\n[yellow]Stopping after the current step. Press Ctrl-C again to "
+                "end at once, without a new checkpoint.[/yellow]"
             )
-        self._orchestrator.stop()
+
+    def _stop_wanted(self) -> bool:
+        """Whether to stop: signalled, or asked to by a request in a file."""
+        if self._signalled:
+            return True
+        now = self._clock()
+        if now - self._last_stop_check < STOP_CHECK_SECONDS:
+            return False
+        self._last_stop_check = now
+        return self._tracker.stop_requested(self._run_id)
 
     def _train(self) -> None:
         """Train, then record how the run ended and report it."""
@@ -171,7 +208,17 @@ class RunSession:
             config = OrchestratorConfig.from_dict(run.config_snapshot)
             orchestrator = self._orchestrator = make_orchestrator(config)
             metadata = asyncio.run(self._learn(orchestrator))
+            self._ended = True
+        except KeyboardInterrupt:
+            self._ended = True
+            run.stop()
+            self._save()
+            logger.info("Training interrupted")
+            if not self._background:
+                _print_stopped(run)
+            return
         except Exception as e:
+            self._ended = True
             run.fail(str(e))
             self._save()
             self._report_failure(e)
@@ -179,7 +226,7 @@ class RunSession:
         # The generation of the last model the run registered.
         if metadata is not None:
             run.generation = metadata.generation
-        # A self-play run stopped with steps or a snapshot left leaves a
+        # A run stopped with steps left, or a self-play snapshot, leaves a
         # checkpoint rather than a final model.
         if orchestrator.finished:
             run.complete()
@@ -231,6 +278,8 @@ class RunSession:
         if self._run.state != "running":
             self._run.start(pid=os.getpid())
             self._save()
+        if self._orchestrator is not None and self._stop_wanted():
+            self._orchestrator.stop()
 
     def _on_event(
         self, event: dict[str, Any], display: TrainingProgressDisplay | None
@@ -261,7 +310,10 @@ class RunSession:
             display.show_evaluation(metrics)
 
         elif event_type == "checkpoint":
-            run.update_progress(timesteps=run.timesteps, checkpoint=event["path"])
+            steps = run.timesteps
+            if self._orchestrator is not None:
+                steps = self._orchestrator.total_timesteps
+            run.update_progress(timesteps=steps, checkpoint=event["path"])
             self._save()
 
     def _report_failure(self, error: Exception) -> None:
@@ -281,14 +333,10 @@ def _print_completion(metadata: ModelMetadata | None, run: TrainingRun) -> None:
     """Report a finished run's last registered model and its evaluations."""
     console.print()
     if run.state == "stopped":
-        print_warning(
-            f"Training stopped; continue with `train resume --run-id {run.run_id}`"
-        )
+        _print_stopped(run)
     if metadata is None:
-        print_warning(
-            "No snapshot was taken in this session; the learner is in "
-            f"{run.last_checkpoint}"
-        )
+        if run.config_snapshot["opponent"] == SELF_PLAY:
+            print_warning("No snapshot was taken in this session")
         return
     if run.state == "stopped":
         console.print(f"Last snapshot: [cyan]{metadata.model_id}[/cyan]")
@@ -306,6 +354,17 @@ def _print_completion(metadata: ModelMetadata | None, run: TrainingRun) -> None:
         )
         if evaluation.play is not None:
             console.print(f"    {evaluation.play.describe()}")
+
+
+def _print_stopped(run: TrainingRun) -> None:
+    """Say how to continue a stopped run."""
+    if run.last_checkpoint is None:
+        print_warning("Training stopped before its first checkpoint")
+        return
+    print_warning(
+        f"Training stopped; continue with `train resume --run-id {run.run_id}`"
+    )
+    console.print(f"Last checkpoint: {run.last_checkpoint}", soft_wrap=True)
 
 
 def spawn_trainer(tracker: RunTracker, run_id: str) -> subprocess.Popen[bytes]:

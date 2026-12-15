@@ -2,6 +2,8 @@
 
 import re
 import socket
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -250,3 +252,85 @@ class TestBackgroundStart:
         [run] = tracker.list_runs()
         assert run.state == "pending"
         assert str(tracker.log_path(run.run_id)) in output
+
+
+class TestTrainStop:
+    """`train stop` acts on a live trainer only."""
+
+    @pytest.mark.parametrize("state", ["running", "stopped"])
+    @pytest.mark.parametrize("mode", [[], ["--force"]])
+    def test_stop_without_trainer(
+        self, tracker: RunTracker, state: str, mode: list[str]
+    ) -> None:
+        """AC1.6: nothing changes, and the command says so."""
+        run = create_run(tracker)
+        # No process has this ID, and none may be sent a signal.
+        run.start(pid=2**31 - 1)
+        if state == "stopped":
+            run.stop()
+        tracker.save_run(run)
+
+        exit_code, output = invoke("stop", "--run-id", run.run_id, *mode)
+
+        assert exit_code == 0
+        assert "Nothing to stop" in output
+        assert f"no live trainer (last state: {state})" in output
+        assert tracker.get_run(run.run_id) == run
+        assert not tracker.stop_requested(run.run_id)
+
+    def test_force_kills_only_the_trainer(self, tracker: RunTracker) -> None:
+        """AC1.7: a live trainer is killed; a process that only has the ID of an
+        earlier one, or a trainer with no ID recorded yet, is not."""
+        run = create_run(tracker, checkpoint_interval=ROLLOUT)
+        with child_trainer(tracker, run.run_id, N_STEPS + 1) as (process, hanging):
+            assert hanging.wait(CHILD_TIMEOUT_SECONDS)
+            exit_code, output = invoke("stop", "--force", "--run-id", run.run_id)
+            assert exit_code == 0, output
+            process.join(CHILD_TIMEOUT_SECONDS)
+            assert process.exitcode not in (None, 0)
+        killed = tracker.get_run(run.run_id)
+        assert killed is not None
+        assert (killed.state, killed.pid) == ("stopped", None)
+        assert Path(killed.last_checkpoint or "").name == f"checkpoint_{ROLLOUT}.zip"
+
+        bystander = subprocess.Popen(  # noqa: S603  argv is sys.executable plus a constant, no shell
+            [sys.executable, "-c", "input()"], stdin=subprocess.PIPE
+        )
+        try:
+            stale = create_run(tracker)
+            stale.start(pid=bystander.pid)
+            tracker.save_run(stale)
+            exit_code, output = invoke("stop", "--force", "--run-id", stale.run_id)
+            assert exit_code == 0
+            assert "Nothing to stop" in output
+            assert tracker.get_run(stale.run_id) == stale
+
+            starting = create_run(tracker)
+            with tracker.hold(starting.run_id):
+                exit_code, output = invoke(
+                    "stop", "--force", "--run-id", starting.run_id
+                )
+            assert exit_code == 1
+            assert "still starting" in output
+            assert tracker.get_run(starting.run_id) == starting
+
+            assert bystander.poll() is None
+        finally:
+            bystander.kill()
+            bystander.communicate()
+
+    def test_stop_without_a_run_id(self, tracker: RunTracker) -> None:
+        """It picks the live run, not a later one whose trainer has died."""
+        live, dead = create_run(tracker), create_run(tracker)
+        live.start(pid=1)
+        dead.start(pid=2)
+        tracker.save_run(live)
+        tracker.save_run(dead)
+        with tracker.hold(live.run_id):
+            exit_code, output = invoke("stop")
+            assert exit_code == 0
+            assert f"Asked run {live.run_id} to stop" in output
+            assert "State: STOPPING" in invoke("status", "--run-id", live.run_id)[1]
+            assert "STOPPING" in invoke("running")[1]
+            assert "STOPPING" in invoke("list")[1]
+        assert not tracker.stop_requested(dead.run_id)
