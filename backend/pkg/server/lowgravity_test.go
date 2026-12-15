@@ -187,3 +187,46 @@ func TestLowGravity_NewRound_EndsIt(t *testing.T) {
 	playerDy, arrowDy, _ := fallOneTick(t, room, clock, "victim")
 	assertFall(t, "in the new round", playerDy, arrowDy, 1)
 }
+
+// startLowGravityIn starts a low gravity in the room: a player who is not in the way takes the
+// item in one tick, and leaves.
+func startLowGravityIn(t *testing.T, room *GameRoom, clock *simclock.ManualClock) {
+	t.Helper()
+	joinAt(t, room, "taker", 700, groundY)
+	room.addObject(game_objects.NewItemGameObject("low-gravity", constants.ItemKindLowGravity, 700, groundY))
+	clock.Advance(testTickInterval)
+	applyEvent(room, roomTick(room))
+	room.RemovePlayer("taker")
+	if room.effects.Active(clock.Now()) == nil {
+		t.Fatal("the low gravity did not start")
+	}
+}
+
+func TestPlayerStomp_LowGravity_SmallerSlack(t *testing.T) {
+	t.Parallel()
+	// The stomper falls 6 px/s faster than the victim: more than the slack under low gravity
+	// (3.8 px/s at a 20 ms tick), less than under the normal one (8 px/s)
+	for name, tt := range map[string]struct {
+		low      bool
+		wantKill bool
+	}{
+		"normal gravity": {low: false, wantKill: false},
+		"low gravity":    {low: true, wantKill: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			room, clock := newManualClockRoom(t, nil)
+			if tt.low {
+				startLowGravityIn(t, room, clock)
+			}
+			startStomp(t, room,
+				stompPlayer{id: "killer", x: openX, y: openY - 40.1, dy: 306},
+				stompPlayer{id: "victim", x: openX, y: openY, dy: 300})
+			clock.Advance(testTickInterval)
+			deaths := deathsIn(t, applyEvent(room, roomTick(room)))
+			if killed := deaths["victim"] == "killer"; killed != tt.wantKill || len(deaths) > 1 {
+				t.Errorf("deaths = %v, want the victim stomped: %v", deaths, tt.wantKill)
+			}
+		})
+	}
+}

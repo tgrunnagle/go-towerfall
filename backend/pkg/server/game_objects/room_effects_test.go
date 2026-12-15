@@ -21,11 +21,11 @@ func TestLowGravity_EndsMidTick(t *testing.T) {
 		name string
 		// before and after are the gravity ratios on each side of the change
 		before, after float64
-		// start makes the change at the given time
-		start func(e *RoomEffects, at time.Time)
+		// makeChange makes the low gravity start or end at the given time
+		makeChange func(e *RoomEffects, at time.Time)
 	}{
-		{name: "start", before: 1, after: low, start: func(e *RoomEffects, at time.Time) { e.startLowGravity(at) }},
-		{name: "end", before: low, after: 1, start: func(e *RoomEffects, at time.Time) { e.startLowGravity(at.Add(-lowGravityDuration)) }},
+		{name: "start", before: 1, after: low, makeChange: func(e *RoomEffects, at time.Time) { e.startLowGravity(at) }},
+		{name: "end", before: low, after: 1, makeChange: func(e *RoomEffects, at time.Time) { e.startLowGravity(at.Add(-lowGravityDuration)) }},
 	} {
 		// Each part of the move goes by the velocity at its start, so the fall over the
 		// second part shows the gravity of the first
@@ -72,7 +72,7 @@ func TestLowGravity_EndsMidTick(t *testing.T) {
 				player.SetRoomEffects(effects)
 				move := mover.setUp(t, player)
 				step := time.Duration(half * float64(time.Second))
-				change.start(effects, clock.Now().Add(step))
+				change.makeChange(effects, clock.Now().Add(step))
 				clock.Advance(2 * step)
 
 				y, dy := move(clock.Now())
@@ -177,5 +177,85 @@ func TestRoomEffects_Clear_EndsTheLowGravity(t *testing.T) {
 	}
 	if got := effects.Active(start); got != nil {
 		t.Errorf("active %v, want none", got)
+	}
+}
+
+func TestStompPath_SpeedSlack_FollowsRoomGravity(t *testing.T) {
+	t.Parallel()
+	const tick = 20 * time.Millisecond
+	// Half of what the normal gravity adds to the speed in a tick, and the slop for the clock
+	normalPart := playerGravityPxPerSec2 * tick.Seconds() / 2
+	tests := []struct {
+		name string
+		// lowFrom is when the low gravity starts, relative to the start of the path; nil for none
+		lowFrom *time.Duration
+		want    float64
+	}{
+		{name: "normal gravity", want: stompSpeedSlopPxPerSec + normalPart},
+		{name: "low gravity", lowFrom: durationPtr(-time.Second), want: stompSpeedSlopPxPerSec + constants.LowGravityRatio*normalPart},
+		{name: "starts in the middle", lowFrom: durationPtr(tick / 2), want: stompSpeedSlopPxPerSec + (1+constants.LowGravityRatio)/2*normalPart},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			clock := simclock.NewManualClock()
+			player := newTestPlayer(t, clock, 5, 100, 100)
+			player.SetRoomEffects(NewRoomEffects())
+			from := clock.Now()
+			if tt.lowFrom != nil {
+				player.roomEffects.startLowGravity(from.Add(*tt.lowFrom))
+			}
+			path := &stompPath{player: player, from: stompCheckpoint{at: from}, to: stompCheckpoint{at: from.Add(tick)}}
+
+			assertNear(t, "slack", path.speedSlack(), tt.want)
+		})
+	}
+}
+
+func durationPtr(d time.Duration) *time.Duration {
+	return &d
+}
+
+// A bouncy arrow that bounces off a wall and then crosses a change of the gravity in the
+// same tick keeps the rest of the phase after the bounce, and moves on to the next phase at
+// the change.
+func TestLowGravity_BouncyArrowBouncesBeforeTheChange(t *testing.T) {
+	t.Parallel()
+	const low = constants.LowGravityRatio
+	const g = arrowGravityPxPerSec2
+	// It flies right at 500 px/s from x = 500 and meets the wall at x = 580 after 0.12 s; the
+	// gravity changes at 0.16 s, and the tick ends at 0.2 s
+	const toWall, toChange, tick = 0.12, 0.16, 0.2
+	for _, change := range []struct {
+		name          string
+		before, after float64
+		makeChange    func(e *RoomEffects, at time.Time)
+	}{
+		{name: "start", before: 1, after: low, makeChange: func(e *RoomEffects, at time.Time) { e.startLowGravity(at) }},
+		{name: "end", before: low, after: 1, makeChange: func(e *RoomEffects, at time.Time) { e.startLowGravity(at.Add(-lowGravityDuration)) }},
+	} {
+		t.Run(change.name, func(t *testing.T) {
+			t.Parallel()
+			clock := simclock.NewManualClock()
+			arrow := bouncyArrowAt(t, clock, 500, 300, 500, 0)
+			arrow.roomEffects = NewRoomEffects()
+			change.makeChange(arrow.roomEffects, clock.Now().Add(time.Duration(toChange*float64(time.Second))))
+			clock.Advance(time.Duration(tick * float64(time.Second)))
+
+			flight := arrow.flyBouncy(clock.Now(), testBox(580, 380))
+
+			// At the wall it keeps 90% of its speed; then it falls for the rest of the first
+			// phase, and for the second phase with the other gravity
+			dyAtWall := g * change.before * toWall * constants.BouncyArrowSpeedRatio
+			dyAtChange := dyAtWall + g*change.before*(toChange-toWall)
+			wantDy := dyAtChange + g*change.after*(tick-toChange)
+			wantY := 300 + dyAtWall*(toChange-toWall) + dyAtChange*(tick-toChange)
+			if len(flight.legs) != 3 || flight.bounces != 1 || flight.landed {
+				t.Errorf("%d legs, %d bounces, landed %v; want 3 legs (to the wall, to the change, after it), 1 bounce, flying",
+					len(flight.legs), flight.bounces, flight.landed)
+			}
+			assertNear(t, "dy", flight.dy, wantDy)
+			assertNear(t, "y", flight.y, wantY)
+		})
 	}
 }

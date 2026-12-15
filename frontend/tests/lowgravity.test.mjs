@@ -143,3 +143,17 @@ test('the banner is at the top centre, below the score of a match', () => {
     const scoreBottom = margin + 2 * Constants.MATCH_SCORE_LINE_HEIGHT_PX + 2 * Constants.MATCH_SCORE_PADDING_PX;
     assert.equal(bannerAt().y, scoreBottom + margin + half, 'in a match');
 });
+
+test('an update without seq still applies, and one without simTimeMs ends the effects', () => {
+    update({ seq: 5, endMs: SIM_TIME_MS + 8000 });
+    // A message without seq always applies, and keeps the seq of the last one
+    manager.handleGameStateUpdate({ simTimeMs: SIM_TIME_MS, objectStates: {}, roomEffects: { lowgravity: SIM_TIME_MS + 6000 } });
+    assert.deepEqual(banners(draw()), ['Low gravity  6']);
+    update({ seq: 4, endMs: SIM_TIME_MS + 2000 });
+    assert.deepEqual(banners(draw()), ['Low gravity  6'], 'an older one than seq 5 changes nothing');
+
+    // Without the sim time the end cannot be timed
+    manager.handleGameStateUpdate({ seq: 6, objectStates: {}, roomEffects: { lowgravity: SIM_TIME_MS + 8000 } });
+    assert.deepEqual(banners(draw()), []);
+    assert.deepEqual(tints(draw()), []);
+});

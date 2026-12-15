@@ -78,16 +78,17 @@ func (a *ArrowGameObject) flyBouncy(now time.Time, roomObjects []GameObject) *bo
 
 	phases := a.roomEffects.gravityPhases(lastUpdate.(time.Time), now)
 	for {
+		// The time left in the current phase stays in phases[0] across bounces; a change of
+		// the gravity moves on to the next phase
 		phase := &phases[0]
-		left := phase.seconds
 		fromX, fromY := f.x, f.y
-		move := math.Hypot(f.dx, f.dy) * left
+		move := math.Hypot(f.dx, f.dy) * phase.seconds
 		contact := meetSurface(f.x, f.y, f.dx, f.dy, move+constants.ArrowLengthPx, solids)
-		used := left
+		used := phase.seconds
 		if contact != nil {
 			used = 0
 			if move > 0 {
-				used = left * math.Max(0, contact.distance-constants.ArrowLengthPx) / move
+				used = phase.seconds * math.Max(0, contact.distance-constants.ArrowLengthPx) / move
 			}
 		}
 		f.x += f.dx * used
