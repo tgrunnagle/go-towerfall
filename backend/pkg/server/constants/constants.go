@@ -42,7 +42,8 @@ const (
 
 	ItemKindBlackHole = "blackhole" // turns the next arrow its holder fires into a black hole where it lands
 
-	ItemKindFeatherBoots = "boots" // gives its holder one more air move and a slower fall for a while
+	ItemKindFeatherBoots = "boots"      // gives its holder one more air move and a slower fall for a while
+	ItemKindLowGravity   = "lowgravity" // lowers the gravity of every player and arrow in the room for a while
 )
 
 // Object state keys
@@ -161,6 +162,9 @@ const (
 	FeatherBootsDurationSec      = 8.0 // from when feather boots are taken
 	FeatherBootsAirMoves         = 3   // the air moves of a player with feather boots, instead of PlayerMaxJumps
 	FeatherBootsFallGravityRatio = 0.6 // the part of its gravity that acts on a player with feather boots while it moves down
+
+	LowGravityDurationSec = 8.0 // from when it is taken; taking another starts it again
+	LowGravityRatio       = 0.4 // the part of their normal gravity that acts on players and arrows meanwhile
 )
 
 // Block constants

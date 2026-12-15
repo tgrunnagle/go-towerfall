@@ -73,6 +73,8 @@ type PlayerGameObject struct {
 	wrapPosition       func(float64, float64) (float64, float64)
 	respawnTimeSec     float64
 	clock              Clock
+	// roomEffects are those of the player's room, and nil for a player outside one
+	roomEffects *RoomEffects
 }
 
 // NewPlayerGameObject creates a new PlayerGameObject with default respawn time
@@ -768,6 +770,12 @@ func (p *PlayerGameObject) doRespawn() {
 // true. From any other it stays dead until Reset. Call it before the player gets events.
 func (p *PlayerGameObject) SetRespawnCondition(respawns func() bool) {
 	p.respawns = respawns
+}
+
+// SetRoomEffects makes the player, and the arrows it fires from now on, move under the
+// effects of its room and lets it start them. Call it before the player gets events.
+func (p *PlayerGameObject) SetRoomEffects(effects *RoomEffects) {
+	p.roomEffects = effects
 }
 
 // StartDead makes a new player dead, with no respawn: it waits for Reset.

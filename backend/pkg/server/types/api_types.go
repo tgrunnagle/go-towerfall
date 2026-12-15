@@ -97,6 +97,10 @@ type GameUpdate struct {
 	TrainingInfo     *TrainingStateInfo `json:"trainingInfo,omitempty"`     // Training metadata for spectators
 	// Match is the score, in every update of a match room and in no other
 	Match *MatchStateInfo `json:"match,omitempty"`
+	// RoomEffects are the effects of room items that act on everyone in the room, each kind
+	// with the sim time in milliseconds, in the unit of SimTimeMs, at which it ends. Every
+	// update has them, so that a player who joins sees them; it is left out when none acts
+	RoomEffects map[string]float64 `json:"roomEffects,omitempty"`
 }
 
 // MatchPhase says what a match room is doing

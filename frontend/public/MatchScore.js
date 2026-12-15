@@ -21,7 +21,7 @@ function statusText({ phase, winnerName }) {
 }
 
 // Draws each player's name and wins down from top, centred at centerX, and the status
-// below them
+// below them. Returns where the box ends
 export function drawMatchScore(canvasCtx, match, centerX, top) {
     const lines = match.scores.map(({ playerId, name, wins }) =>
         ({ text: `${shortenName(name)}  ${wins}`, color: playerColor(playerId) }));
@@ -33,7 +33,8 @@ export function drawMatchScore(canvasCtx, match, centerX, top) {
     canvasCtx.font = Constants.MATCH_SCORE_FONT;
     const width = Math.max(...lines.map(({ text }) => canvasCtx.measureText(text).width)) + 2 * padding;
     canvasCtx.fillStyle = Constants.MATCH_SCORE_BG_COLOR;
-    canvasCtx.fillRect(centerX - width / 2, top, width, lines.length * lineHeight + 2 * padding);
+    const height = lines.length * lineHeight + 2 * padding;
+    canvasCtx.fillRect(centerX - width / 2, top, width, height);
 
     canvasCtx.textAlign = 'center';
     canvasCtx.textBaseline = 'middle';
@@ -41,4 +42,5 @@ export function drawMatchScore(canvasCtx, match, centerX, top) {
         canvasCtx.fillStyle = color;
         canvasCtx.fillText(text, centerX, top + padding + (index + 0.5) * lineHeight);
     });
+    return top + height;
 }
