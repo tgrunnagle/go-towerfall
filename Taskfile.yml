@@ -675,8 +675,11 @@ tasks:
       - |
         set -e
         for tunnel in false true; do
-          echo "Rendering with K8S_TUNNEL=$tunnel"
-          K8S_TUNNEL=$tunnel IMAGE_REGISTRY=towerfall IMAGE_TAG=validate \
+          # The tunnel render has a SIEM endpoint, the others have none
+          siem=""
+          if [ "$tunnel" = "true" ]; then siem=http://collector.example.svc:4318/otlp; fi
+          echo "Rendering with K8S_TUNNEL=$tunnel SIEM_OTLP_ENDPOINT=$siem"
+          K8S_TUNNEL=$tunnel SIEM_OTLP_ENDPOINT=$siem IMAGE_REGISTRY=towerfall IMAGE_TAG=validate \
             CF_TUNNEL_ID=00000000-0000-0000-0000-000000000000 CF_ACCOUNT_TAG=dummy-account \
             CF_TUNNEL_SECRET=ZHVtbXk= API_DOMAIN=api.example.com FRONTEND_DOMAIN=game.example.com \
             bash install.sh
