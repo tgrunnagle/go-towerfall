@@ -41,9 +41,13 @@ func (m *playerMotion) jump(now time.Time) {
 	if m.dashing {
 		m.endDash()
 	}
-	m.kicking = false
 	m.dy = -jumpSpeed
 	m.jumpCount++
+	if m.kicking && !m.committed() {
+		// Feather boots leave an air move, so the jump gives the steering back
+		m.endKick()
+	}
+	m.kicking = false
 }
 
 // kickableWall returns the side of the wall that a jump now kicks off, or noWall if it is

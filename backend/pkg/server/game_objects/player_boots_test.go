@@ -333,3 +333,30 @@ func TestFeatherBoots_End_ReportsStateChange(t *testing.T) {
 		clock.Advance(time.Millisecond)
 	}
 }
+
+// Without boots this jump commits the player at the dx it has. With them it can still steer, so
+// it follows the keys it holds without a new press.
+func TestFeatherBoots_JumpInWallJumpLock_FollowsHeldKeys(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		after  time.Duration // the boots were taken
+		wantDx float64
+	}{
+		"with boots":      {wantDx: -walkPxPerSec},
+		"after the boots": {after: bootsTime, wantDx: walkPxPerSec},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			player, clock, objects := bootsPlayer(t, tt.after, 0)
+			pressKey(player, "W", []GameObject{player, wallOn(wallLeft, 400-constants.PlayerRadius)})
+			assertKicked(t, player, wallLeft)
+			pressKey(player, "A", objects)
+			tickFor(player, clock, objects, wallLock/2)
+
+			pressKey(player, "W", objects)
+			assertNear(t, "dx after the jump", playerValue(t, player, constants.StateDx), tt.wantDx)
+			tickFor(player, clock, objects, wallLock)
+			assertNear(t, "dx after the lock", playerValue(t, player, constants.StateDx), tt.wantDx)
+		})
+	}
+}
