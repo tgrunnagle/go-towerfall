@@ -91,4 +91,6 @@ func (p *PlayerGameObject) swapTo(x, y float64) {
 	p.onGround = false
 	// A swap is not a fall, so the next stomp check must skip the player
 	p.stompCheck = nil
+	// Nor is it the way a black hole pulled it
+	p.dropPull()
 }

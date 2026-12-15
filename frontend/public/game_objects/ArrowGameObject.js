@@ -57,8 +57,8 @@ export class ArrowGameObject extends GameObjectWithPosition {
         } else {
             this.drawPlain(canvasCtx, predictedX, predictedY);
         }
-        const { kind, ag, arm } = this.serverState;
-        if (ag) itemKind(kind).drawOnLanded?.(canvasCtx, predictedX, predictedY, arm, timestamp);
+        const { kind, ag } = this.serverState;
+        if (ag) itemKind(kind).drawOnLanded?.(canvasCtx, predictedX, predictedY, this.serverState, timestamp);
 
         this.clientState.rendersSinceUpdate++;
     }

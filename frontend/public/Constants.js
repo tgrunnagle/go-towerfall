@@ -98,7 +98,7 @@ export class Constants {
     static CATCH_FLASH_MAX_RADIUS_PX = 32;
     static CATCH_FLASH_COLOR = '#f1c40f';
 
-    // Items, and what a bomb, a shield, a swap arrow and a mine do
+    // Items, and what a bomb, a shield, a swap arrow, a mine and a black hole do
     static ITEM_BOB_PX = 3; // up and down from its place
     static ITEM_BOB_HZ = 0.8;
     static BOMB_PLAIN_COLOR = '#2b2233';
@@ -106,6 +106,13 @@ export class Constants {
     static BOUNCY_PLAIN_COLOR = '#2fae66'; // of the item and of an arrow with its power
     static BOUNCY_PLAIN_BAND_COLOR = '#f4f1e6';
     static SPLIT_PLAIN_COLOR = '#f08c2e'; // of the item and of an arrow with its power
+    static BLACK_HOLE_PLAIN_COLOR = '#9b5de5'; // of the item, of an arrow with its power, and of the swirl of an open hole
+    static BLACK_HOLE_CORE_COLOR = '#0c0812';
+    static BLACK_HOLE_CORE_RADIUS_PX = 12;
+    static BLACK_HOLE_REACH_COLOR = 'rgba(155, 93, 229, 0.8)'; // of the ring at the edge of an open hole's reach
+    static BLACK_HOLE_REACH_FILL_COLOR = 'rgba(12, 8, 18, 0.18)'; // of the area inside it
+    static BLACK_HOLE_REACH_LINE_WIDTH = 2;
+    static BLACK_HOLE_SWIRL_HZ = 0.75; // turns per second of the swirl around the core
     static UNKNOWN_ITEM_COLOR = '#f5f0e1'; // of a kind this client does not know
     static UNKNOWN_ITEM_RIM_COLOR = '#2b2233';
     static SPECIAL_ARROW_PLAIN_COLOR = '#ffd23e';

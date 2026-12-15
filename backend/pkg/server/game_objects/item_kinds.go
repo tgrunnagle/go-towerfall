@@ -65,6 +65,12 @@ var itemKinds = []ItemKind{
 		Name:        "Split arrow",
 		Description: "Three arrows for the price of one. Spread the love.",
 	},
+	{
+		Kind:        constants.ItemKindBlackHole,
+		Type:        ItemTypeArrow,
+		Name:        "Black hole",
+		Description: "Where it lands, everything falls in. Mind your own feet.",
+	},
 }
 
 // ItemKinds returns every kind of item that can drop.
