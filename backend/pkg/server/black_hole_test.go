@@ -44,15 +44,6 @@ func arrowSlideStep() float64 {
 	return constants.ArrowGroundedRadiusPx / 2
 }
 
-// openHoleAt puts a landed black hole arrow of the killer at (x, y), which the next tick opens.
-func openHoleAt(t *testing.T, room *GameRoom, id string, x, y float64) *game_objects.ArrowGameObject {
-	t.Helper()
-	placeArrow(room, id, roomPlayer(t, room, "killer"), x, y, true)
-	arrow := storedArrow(t, room, id)
-	arrow.SetState(constants.StateKind, constants.ItemKindBlackHole)
-	return arrow
-}
-
 // landHole makes a black hole arrow of the killer land at (openX, bombLandY), in one tick, and
 // checks that the hole is open.
 func landHole(t *testing.T, room *GameRoom, clock *simclock.ManualClock) *game_objects.ArrowGameObject {
@@ -94,6 +85,14 @@ func placeLooseArrow(t *testing.T, room *GameRoom, id string, x, y float64) *gam
 	t.Helper()
 	placeArrow(room, id, roomPlayer(t, room, "killer"), x, y, true)
 	return storedArrow(t, room, id)
+}
+
+// openHoleAt puts a landed black hole arrow of the killer at (x, y), which the next tick opens.
+func openHoleAt(t *testing.T, room *GameRoom, id string, x, y float64) *game_objects.ArrowGameObject {
+	t.Helper()
+	arrow := placeLooseArrow(t, room, id, x, y)
+	arrow.SetState(constants.StateKind, constants.ItemKindBlackHole)
+	return arrow
 }
 
 // addPost puts a block from x to x+20 on the ground, up to top.
@@ -522,18 +521,20 @@ func TestBlackHole_TwoHoles_PullsAddUp(t *testing.T) {
 	}
 }
 
-func TestBlackHole_PulledAcrossTheRoomEdge(t *testing.T) {
+func TestBlackHole_PulledAcrossRoomEdge_WrapsUnlessBlocked(t *testing.T) {
 	t.Parallel()
 	for name, blocked := range map[string]bool{"wraps": false, "wrap blocked": true} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			room, clock := newManualClockRoom(t, nil)
 			sideline(t, room)
+			// The room's right edge, where the wrap puts a player that crosses the left wrap line
+			const wallLeft, wallRight = constants.RoomSizePixelsX, constants.RoomSizePixelsX + 80
 			const wallTop, wallBottom = 200.0, 400.0
 			if blocked {
 				// Where the wrap would put the player
 				room.addObject(game_objects.NewBlockGameObject("wall", []*geo.Point{
-					geo.NewPoint(800, wallTop), geo.NewPoint(880, wallTop), geo.NewPoint(880, wallBottom), geo.NewPoint(800, wallBottom),
+					geo.NewPoint(wallLeft, wallTop), geo.NewPoint(wallRight, wallTop), geo.NewPoint(wallRight, wallBottom), geo.NewPoint(wallLeft, wallBottom),
 				}))
 			}
 			// Beyond the left edge, so the pull carries the player past the wrap line
@@ -542,7 +543,11 @@ func TestBlackHole_PulledAcrossTheRoomEdge(t *testing.T) {
 			wrapped := false
 			quietPullTicks(t, room, clock, 500*time.Millisecond, func() {
 				x, y, _ := player.Location()
-				if blocked && x > 800-constants.PlayerRadius && y > wallTop-constants.PlayerRadius && y < wallBottom+constants.PlayerRadius {
+				// The pull wraps the player itself, so that no tick leaves it beyond the line
+				if x < -constants.RoomWrapDistancePx {
+					t.Fatalf("the player at x %v ended a tick past the wrap line", x)
+				}
+				if blocked && x > wallLeft-constants.PlayerRadius && y > wallTop-constants.PlayerRadius && y < wallBottom+constants.PlayerRadius {
 					t.Fatalf("the player at (%v, %v) is inside the wall", x, y)
 				}
 				wrapped = wrapped || x > constants.RoomSizePixelsX

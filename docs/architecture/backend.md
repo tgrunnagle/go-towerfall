@@ -393,7 +393,7 @@ All game entities implement this interface.
 - **End of the pull**: a player out of reach of every open hole has no pull velocity, so a player that leaves the reach, or whose hole closes, keeps only its own velocity. Death, a respawn, `Reset()`, the start of a round and a swap drop it too.
 - **Arrows**: a landed arrow with no `kind` whose `x`, `y` is in reach slides straight towards the centre at 300 px/s (`BlackHoleArrowSpeedPxPerSec`) and stops there. It stops before its `x`, `y` would enter a block. Arrows in flight, mines, bomb arrows that have not exploded, other holes and items do not move.
 - **Harmless**: the hole kills nobody.
-- **Pickup**: nobody can pick up a landed black hole arrow, open or not: one that has not opened yet, after a late tick, waits for its next tick.
+- **Pickup**: nobody can pick up a landed black hole arrow, open or not. Two kinds lie unopened for a tick: one that landed on a late tick, and the arrow left in place of one that hit a player, which the room adds after `ResolveBlackHoles` has run. Each opens on the next tick.
 - **End**: when its time is up the hole closes, and its arrow lies there as an ordinary landed arrow (`kind` empty, `rch` 0). `Reset()` and the start of a round remove holes with all other arrows.
 
 ### Block
