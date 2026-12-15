@@ -68,8 +68,8 @@ func startSwap(t *testing.T, withArrow, arrowFirst bool) (*GameRoom, func() *typ
 	return room, func() *types.GameUpdate { return tickUpdate(t, room, clock) }
 }
 
-// forEachSwapOrder runs a test with the arrow before and after the player it hits.
-func forEachSwapOrder(t *testing.T, test func(t *testing.T, arrowFirst bool)) {
+// forEachArrowOrder runs a test with the arrow before and after the player it hits.
+func forEachArrowOrder(t *testing.T, test func(t *testing.T, arrowFirst bool)) {
 	for name, arrowFirst := range map[string]bool{"players first": false, "arrow first": true} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -81,7 +81,7 @@ func forEachSwapOrder(t *testing.T, test func(t *testing.T, arrowFirst bool)) {
 // A second room without the arrow shows where the players would be without a swap, and how fast.
 func TestSwapArrow_Hit_TradesPlaces(t *testing.T) {
 	t.Parallel()
-	forEachSwapOrder(t, func(t *testing.T, arrowFirst bool) {
+	forEachArrowOrder(t, func(t *testing.T, arrowFirst bool) {
 		control, controlTick := startSwap(t, false, arrowFirst)
 		controlTick()
 		room, tick := startSwap(t, true, arrowFirst)
@@ -119,7 +119,7 @@ func TestSwapArrow_Hit_TradesPlaces(t *testing.T) {
 // The arrow is used up, and an ordinary one lies where it hit.
 func TestSwapArrow_Hit_LeavesOrdinaryArrow(t *testing.T) {
 	t.Parallel()
-	forEachSwapOrder(t, func(t *testing.T, arrowFirst bool) {
+	forEachArrowOrder(t, func(t *testing.T, arrowFirst bool) {
 		room, tick := startSwap(t, true, arrowFirst)
 		update := tick()
 
@@ -145,7 +145,7 @@ func TestSwapArrow_Hit_LeavesOrdinaryArrow(t *testing.T) {
 // After the swap the arrow does nothing more, and the key held before it still steers.
 func TestSwapArrow_Hit_SwapsOnce(t *testing.T) {
 	t.Parallel()
-	forEachSwapOrder(t, func(t *testing.T, arrowFirst bool) {
+	forEachArrowOrder(t, func(t *testing.T, arrowFirst bool) {
 		room, tick := startSwap(t, true, arrowFirst)
 		tick()
 		startX := storedXY(t, room, "killer")[0]

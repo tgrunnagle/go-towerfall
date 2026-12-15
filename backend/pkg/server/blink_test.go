@@ -164,29 +164,73 @@ func TestBlinkArrow_Lands_StopsAndKeepsAirMoves(t *testing.T) {
 	addBlock(room, "wall", 600, 100, 620, 400)
 	placePlayer(room, roomPlayer(t, room, "killer"), 150, 200)
 	pressKey(room, "killer", "A")
-	dash(room, "killer", "W")
+	// A dash towards A, which stays held
+	dash(room, "killer")
 	placeBlinkArrow(t, room, "blink", "killer", 570, 250, 800, 0)
 
 	tickUntilBlink(t, tick)
 
 	assertVelocity(t, room, "killer", 0, 0)
-	// The jump and the dash
-	assertAir(t, room, "killer", false, 2)
+	assertAir(t, room, "killer", false, 1)
 	// Gravity takes over from rest
 	start := storedXY(t, room, "killer")
 	tick()
 	if at := storedXY(t, room, "killer"); at[0] != start[0] {
 		t.Errorf("the shooter moved sideways from %v to %v", start, at)
 	}
+	// A is still held: once D is let go, the shooter walks left
+	pressKey(room, "killer", "D")
+	releaseKey(room, "killer", "D")
+	if dx := storedFloat(t, roomPlayer(t, room, "killer"), constants.StateDx); dx >= 0 {
+		t.Errorf("dx = %v, want the held A to count", dx)
+	}
 }
 
-// forEachBlinkOrder runs a test with the arrow before and after the player it hits.
-func forEachBlinkOrder(t *testing.T, test func(t *testing.T, arrowFirst bool)) {
-	for name, arrowFirst := range map[string]bool{"players first": false, "arrow first": true} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			test(t, arrowFirst)
-		})
+func TestBlinkArrow_Lands_EndsWallJumpLock(t *testing.T) {
+	t.Parallel()
+	room, tick := blinkRoom(t)
+	addBlock(room, "wall", 600, 100, 620, 400)
+	addBlock(room, "ceiling", 200, 100, 400, 120)
+	// Beside the wall in mid-air, so that a jump kicks off it
+	placePlayer(room, roomPlayer(t, room, "killer"), 578, 250)
+	pressKey(room, "killer", "W")
+	releaseKey(room, "killer", "W")
+	if dx := storedFloat(t, roomPlayer(t, room, "killer"), constants.StateDx); dx >= 0 {
+		t.Fatalf("dx = %v, want a wall jump to the left", dx)
+	}
+	placeBlinkArrow(t, room, "blink", "killer", 300, 145, 0, -800)
+
+	// Well before the lock would end by itself
+	if len(blinksIn(tick())) != 1 {
+		t.Fatal("no blink in the first tick")
+	}
+	pressKey(room, "killer", "D")
+
+	if dx := storedFloat(t, roomPlayer(t, room, "killer"), constants.StateDx); dx <= 0 {
+		t.Errorf("dx = %v, want D to steer", dx)
+	}
+}
+
+// Lower than a player all the way: nobody moves, and the arrow is an ordinary one.
+func TestBlinkArrow_NoPlaceFits_ShooterStays(t *testing.T) {
+	t.Parallel()
+	room, tick := blinkRoom(t)
+	addBlock(room, "above", 200, 265, 600, 285)
+	addBlock(room, "below", 200, 315, 600, 335)
+	addBlock(room, "end", 600, 240, 620, 360)
+	arrow := placeBlinkArrow(t, room, "blink", "killer", 350, 298, 800, 0)
+
+	for range 30 {
+		if len(blinksIn(tick())) != 0 {
+			t.Fatal("the arrow blinked")
+		}
+	}
+
+	if arrow.GetState()[constants.StateArrowGrounded] != true || arrowKind(arrow) != "" {
+		t.Errorf("arrow state %v, want an ordinary landed one", arrow.GetState())
+	}
+	if x, _ := playerXY(t, roomPlayer(t, room, "killer")); x != blinkShooterX {
+		t.Errorf("the shooter is at x = %v, want %v", x, blinkShooterX)
 	}
 }
 
@@ -209,7 +253,7 @@ func startBlinkHit(t *testing.T, arrowFirst bool) (*GameRoom, func() *types.Game
 
 func TestBlinkArrow_Hit_KillsAndMoves(t *testing.T) {
 	t.Parallel()
-	forEachBlinkOrder(t, func(t *testing.T, arrowFirst bool) {
+	forEachArrowOrder(t, func(t *testing.T, arrowFirst bool) {
 		room, tick := startBlinkHit(t, arrowFirst)
 		victim := roomPlayer(t, room, "victim")
 
@@ -243,7 +287,7 @@ func TestBlinkArrow_Hit_KillsAndMoves(t *testing.T) {
 // The shield saves the target, and the arrow has hit it all the same.
 func TestBlinkArrow_HitsShield_Moves(t *testing.T) {
 	t.Parallel()
-	forEachBlinkOrder(t, func(t *testing.T, arrowFirst bool) {
+	forEachArrowOrder(t, func(t *testing.T, arrowFirst bool) {
 		room, tick := startBlinkHit(t, arrowFirst)
 		giveShield(t, room, "victim")
 
