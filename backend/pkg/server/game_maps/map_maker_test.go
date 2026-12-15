@@ -540,3 +540,61 @@ func TestCreateMapFromFile_ConcaveCorner_PlayerStopsAtWallAndFloor(t *testing.T)
 		})
 	}
 }
+
+func TestViewLayout_ShippedMaps_MatchesLayoutFile(t *testing.T) {
+	t.Parallel()
+	maps, err := GetAllMapsMetadata()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, md := range maps {
+		t.Run(md.MapName, func(t *testing.T) {
+			t.Parallel()
+			rows, err := md.ViewLayout()
+			if err != nil {
+				t.Fatal(err)
+			}
+			grid := readLayoutGrid(t, filepath.Join("meta", md.LayoutFile))
+			if len(rows) != md.ViewSize.Y {
+				t.Fatalf("got %d rows, want %d", len(rows), md.ViewSize.Y)
+			}
+			for y, row := range rows {
+				if len(row) != md.ViewSize.X {
+					t.Fatalf("row %d has %d cells, want %d", y, len(row), md.ViewSize.X)
+				}
+				for x := range row {
+					if want := grid[y][x]; (row[x] == 'B') != want {
+						t.Errorf("cell (%d, %d) = %q, want block %v", x, y, row[x], want)
+					}
+				}
+			}
+		})
+	}
+}
+
+// The view starts at the origin, and past the layout's edge it is open space
+func TestViewLayout_OriginAndSize_CropsAndPads(t *testing.T) {
+	t.Parallel()
+	// keep_layout.txt starts with three open rows, then "...BB..."
+	md := &MapMetadata{
+		LayoutFile: "keep_layout.txt",
+		Origin:     LayoutIndex{X: 2, Y: 3},
+		ViewSize:   ViewSize{X: 4, Y: 2},
+	}
+	rows, err := md.ViewLayout()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{".BB.", ".BB."}; !reflect.DeepEqual(rows, want) {
+		t.Errorf("got %q, want %q", rows, want)
+	}
+
+	md.Origin = LayoutIndex{X: 38, Y: 29}
+	rows, err = md.ViewLayout()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"....", "...."}; !reflect.DeepEqual(rows, want) {
+		t.Errorf("past the edge: got %q, want %q", rows, want)
+	}
+}

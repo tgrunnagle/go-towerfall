@@ -7,6 +7,10 @@ type MapInfo struct {
 	Name        string `json:"name"`
 	CanvasSizeX int    `json:"canvas_size_x"`
 	CanvasSizeY int    `json:"canvas_size_y"`
+	// Theme is the art the client draws the map with: a key of ROOM_THEMES in frontend/public/RoomThemes.js
+	Theme string `json:"theme"`
+	// Layout is what the room shows, a row of cells per string: 'B' for a block, '.' for open space
+	Layout []string `json:"layout"`
 }
 
 type GetMapsResponse struct {
