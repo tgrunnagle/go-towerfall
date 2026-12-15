@@ -21,6 +21,9 @@ const defaultOptions = () => {
   };
 }
 
+// How long after a connection dropped the client tries to get it back
+const RECONNECT_DELAY_MS = 2000;
+
 // What can hold a key down. The server holds one state per key, whichever device it is from
 const KEYBOARD = 'keyboard';
 const PAD = 'pad';
@@ -168,8 +171,11 @@ class Game {
     return this; // For chaining
   }
 
+  // Not a game that has given up on its connection, as after a refused rejoin
   isOpenGame(roomId, playerId) {
-    return this.roomInfo?.roomId === roomId && this.playerInfo?.playerId === playerId;
+    return Boolean(this.socket || this.reconnectTimeout)
+      && this.roomInfo?.roomId === roomId
+      && this.playerInfo?.playerId === playerId;
   }
 
   // Clean up resources
@@ -242,6 +248,7 @@ class Game {
 
     ws.onclose = whileCurrent((event) => {
       console.log(`WebSocket Disconnected: Code ${event.code}, Reason: ${event.reason}`);
+      this.socket = null;
       this.wsConnected = false;
 
       // Notify connection change
@@ -254,16 +261,10 @@ class Game {
       if (event.code !== 1000 && event.code !== 1001) {
         console.log('Scheduling reconnect attempt...');
 
-        // Clear any existing timeout
-        if (this.reconnectTimeout) {
-          clearTimeout(this.reconnectTimeout);
-        }
-
-        // Set new timeout
         this.reconnectTimeout = setTimeout(() => {
           this.reconnectTimeout = null;
           this.connect();
-        }, 2000);
+        }, RECONNECT_DELAY_MS);
       }
     });
 
@@ -346,6 +347,8 @@ class Game {
 
   handleRejoinGameResponse(payload) {
     if (!payload.success) {
+      // Another attempt would be refused too
+      this.closeConnection();
       if (this.options.onError) {
         this.options.onError(payload.error || 'Failed to rejoin game');
       }
@@ -372,6 +375,12 @@ class Game {
 
     this.gameStateManager.setCurrentPlayerObjectId(payload.playerId);
     this.gameStateManager.blockLayer.setTheme(payload.mapTheme);
+
+    // After a dropped connection, the error is over and the server holds no key
+    if (this.options.onError) {
+      this.options.onError(null);
+    }
+    this.resendMoveKeys();
 
     // Notify game info change
     if (this.options.onGameInfoChange) {
@@ -511,9 +520,9 @@ class Game {
     [...this.keysPressed.keys()].forEach(key => this.releaseKey(key, device));
   }
 
-  // The server forgets the held keys when it places the players for a round. Only the
-  // keys to walk are pressed again, in the order they were pressed: W, S and Space
-  // would act at once.
+  // The server forgets the held keys when it places the players for a round, and when a
+  // player rejoins. Only the keys to walk are pressed again, in the order they were
+  // pressed: W, S and Space would act at once.
   resendMoveKeys() {
     [...this.keysPressed.keys()]
       .filter(key => key === 'A' || key === 'D')

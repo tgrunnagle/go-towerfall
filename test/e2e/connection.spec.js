@@ -58,3 +58,23 @@ test("a new game after the browser's Back button can be played, and takes the pl
   await expectPlayerMoves(alice, 'Alice again');
   await expectPlayers(bob, ['Bob']);
 });
+
+test('a connection that is cut comes back, and the player plays on', async ({ page }) => {
+  const connections = [];
+  await page.routeWebSocket(/\/ws\?/, (client) => {
+    connections.push({ client, server: client.connectToServer() });
+  });
+  await createGame(page, 'Alice');
+  await expectPlayers(page, ['Alice']);
+  const connecting = page.getByText('Connecting to server...');
+  await expect(connecting).toBeHidden();
+  expect(connections).toHaveLength(1);
+
+  const [{ client, server }] = connections;
+  await Promise.all([client.close({ code: 4000 }), server.close()]);
+  await expect(connecting).toBeVisible();
+  await expect(connecting).toBeHidden({ timeout: 5_000 });
+  await expect(page.locator('.error-message')).toBeHidden();
+  expect(connections).toHaveLength(2);
+  await expectPlayerMoves(page, 'Alice');
+});

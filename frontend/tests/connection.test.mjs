@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { PLAYER_ID, loadGameWithInput, playerUpdate } from './fake-game.mjs';
+import { PLAYER_ID, keyMessage, loadGameWithInput, playerUpdate } from './fake-game.mjs';
 
 // A connection whose events the test decides. A connection of the browser does not
 // deliver its close event before close() returns, and neither does this one.
@@ -107,4 +107,85 @@ test('a game in another room exits the open one, whose late events change nothin
     assert.deepEqual(game.gameStateManager.gameObjects, {});
     assert.equal(game.socket, second);
     assert.equal(game.reconnectTimeout, null);
+});
+
+test('a dropped connection is tried again every 2 s, one attempt at a time, until the player exits', async (t) => {
+    const { game, shown, sockets } = await loadGameInRoom(t);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    sockets[0].open();
+    const dropNewest = () => {
+        sockets.at(-1).onerror({});
+        sockets.at(-1).end(1006);
+    };
+    dropNewest();
+    assert.deepEqual([shown.connected, shown.error], [false, 'Connection error']);
+
+    for (const attempts of [1, 2, 3]) {
+        t.mock.timers.tick(1999);
+        assert.equal(sockets.length, attempts);
+        t.mock.timers.tick(1);
+        assert.equal(sockets.length, attempts + 1);
+        t.mock.timers.tick(10_000);
+        assert.equal(sockets.length, attempts + 1, 'none while one is under way');
+        assert.equal(sockets.at(-1).url, sockets[0].url);
+        dropNewest();
+    }
+
+    game.exitGame();
+    t.mock.timers.tick(10_000);
+    assert.equal(sockets.length, 4);
+});
+
+test('a normal close is not tried again', async (t) => {
+    const { shown, sockets } = await loadGameInRoom(t);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    sockets[0].open();
+    sockets[0].end(1001);
+    t.mock.timers.tick(10_000);
+    assert.equal(shown.connected, false);
+    assert.equal(sockets.length, 1);
+});
+
+test('after a drop the client rejoins, clears the error and walks on with the held keys', async (t) => {
+    const { press, release, shown, sockets } = await loadGameInRoom(t);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const [first] = sockets;
+    first.open();
+    first.receive('RejoinGameResponse', rejoined);
+    assert.equal(shown.error, null);
+    ['d', 'w', 'a'].forEach(key => press(key));
+
+    first.onerror({});
+    first.end(1006);
+    release('a');
+    t.mock.timers.tick(2000);
+    const [, second] = sockets;
+    second.open();
+    assert.equal(shown.connected, true);
+    assert.deepEqual(second.sent, [rejoinMessage(ROOM_ID)], 'keys wait for the rejoin');
+
+    second.receive('RejoinGameResponse', rejoined);
+    assert.equal(shown.error, null);
+    assert.deepEqual(second.sent.slice(1), [keyMessage('D', true)], 'not W, which would jump, nor A, let go since');
+});
+
+test('a refused rejoin shows its error and is not tried again', async (t) => {
+    const { enter, shown, sockets } = await loadGameInRoom(t);
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const [first] = sockets;
+    first.open();
+    first.end(1006);
+    t.mock.timers.tick(2000);
+    const [, second] = sockets;
+    second.open();
+    second.receive('RejoinGameResponse', { success: false, error: 'Room not found' });
+    assert.equal(second.closeCode, 1000);
+    second.end(1006);
+    t.mock.timers.tick(10_000);
+    assert.equal(sockets.length, 2);
+    // Still connected for the page, which would otherwise say that it is connecting
+    assert.deepEqual([shown.connected, shown.error], [true, 'Room not found']);
+
+    enter(ROOM_ID);
+    assert.equal(sockets.length, 3, 'coming back to the page tries once more');
 });
