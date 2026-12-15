@@ -117,12 +117,21 @@ func TestPullTowards_WrapAcrossBottom_CountsAsPlayersWrap(t *testing.T) {
 	for name, tt := range map[string]struct {
 		committed bool
 		lastWrap  wrapWay
-		// wantMoves is the air moves used after the wrap
+		// kicking says that the player is in the lock after a wall jump, which keeps its dx
+		kicking bool
+		// startDx is the player's own dx before the pull
+		startDx float64
+		// wantMoves is the air moves used after the wrap, and wantDx the player's own dx
 		wantMoves int
+		wantDx    float64
 	}{
-		"first wrap down":                  {lastWrap: noWrapYet, wantMoves: 0},
-		"committed, first wrap down":       {committed: true, lastWrap: noWrapYet, wantMoves: constants.PlayerMaxJumps},
-		"committed, second wrap down ends": {committed: true, lastWrap: wrapDown, wantMoves: constants.PlayerMaxJumps - 1},
+		"first wrap down":            {lastWrap: noWrapYet, startDx: 150, wantMoves: 0, wantDx: 150},
+		"committed, first wrap down": {committed: true, lastWrap: noWrapYet, startDx: 150, wantMoves: constants.PlayerMaxJumps, wantDx: 150},
+		// Ending the commitment gives dx to the keys, of which it holds none
+		"committed, second wrap down ends": {committed: true, lastWrap: wrapDown, startDx: 150, wantMoves: constants.PlayerMaxJumps - 1, wantDx: 0},
+		"committed and kicking, second wrap down ends": {
+			committed: true, lastWrap: wrapDown, kicking: true, startDx: 150, wantMoves: constants.PlayerMaxJumps - 1, wantDx: 150,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -133,6 +142,8 @@ func TestPullTowards_WrapAcrossBottom_CountsAsPlayersWrap(t *testing.T) {
 				player.SetState(constants.StateJumpCount, constants.PlayerMaxJumps)
 			}
 			player.lastWrap = tt.lastWrap
+			player.kicking = tt.kicking
+			player.SetState(constants.StateDx, tt.startDx)
 			// Below and to the right, so the pull carries the player down across the wrap line
 			centers := []*geo.Point{geo.NewPoint(450, bottom+50)}
 			for i := 0; i < 50; i++ {
@@ -151,8 +162,8 @@ func TestPullTowards_WrapAcrossBottom_CountsAsPlayersWrap(t *testing.T) {
 			}
 			moves, _ := player.GetStateValue(constants.StateJumpCount)
 			dx, _ := player.GetStateValue(constants.StateDx)
-			if moves != tt.wantMoves || dx != 0.0 {
-				t.Errorf("air moves used %v and dx %v, want %v and 0 (no keys held)", moves, dx, tt.wantMoves)
+			if moves != tt.wantMoves || dx != tt.wantDx {
+				t.Errorf("air moves used %v and dx %v, want %v and %v", moves, dx, tt.wantMoves, tt.wantDx)
 			}
 			if player.pullDx <= 0 {
 				t.Errorf("pull velocity %v across the wrap, want it still to the right", player.pullDx)
