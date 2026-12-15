@@ -13,7 +13,6 @@ from rich.table import Table
 
 from bot.cli.run_session import RunSession, spawn_trainer, wait_for_first_step
 from bot.cli.run_tracker import (
-    RESUMABLE_STATES,
     NoTrainerError,
     RunBusyError,
     RunTracker,
@@ -189,8 +188,20 @@ def _train(tracker: RunTracker, run: TrainingRun, background: bool) -> None:
 
     log_path = tracker.log_path(run.run_id)
     log_start = log_path.stat().st_size if log_path.exists() else 0
-    trainer = spawn_trainer(tracker, run.run_id)
-    run = wait_for_first_step(tracker, run.run_id, trainer)
+    try:
+        trainer = spawn_trainer(tracker, run.run_id)
+    except OSError as e:
+        error = f"The trainer could not be started: {e}"
+        tracker.fail_dead_run(run.run_id, error, even_untaken=True)
+        print_error(error)
+        raise typer.Exit(1)
+    console.print(f"Waiting for the first step of run [cyan]{run.run_id}[/cyan]...")
+    try:
+        run = wait_for_first_step(tracker, run.run_id, trainer)
+    except KeyboardInterrupt:
+        print_warning("No longer waiting; the run goes on in the background. Stop it:")
+        console.print(f"  uv run python -m bot.cli train stop --run-id {run.run_id}")
+        raise typer.Exit(130)
 
     if run.state == "failed":
         print_error(f"Run {run.run_id} failed to start. The end of {log_path}:")
@@ -456,7 +467,7 @@ def resume(
             print_error(f"Run '{run_id}' not found")
             raise typer.Exit(1)
 
-        if run.state not in RESUMABLE_STATES:
+        if not run.resumable:
             print_error(f"Run '{run_id}' is not resumable (state: {run.state})")
             raise typer.Exit(1)
 
@@ -670,7 +681,7 @@ def stop(
 
 @app.command("running")
 def running() -> None:
-    """List all currently running training sessions.
+    """List the training runs that have a trainer.
 
     Shows detailed information about active training runs including
     process ID, progress, and elapsed time.
@@ -681,7 +692,7 @@ def running() -> None:
     tracker = get_tracker()
     tracker.cleanup_stale_runs()
 
-    runs = tracker.list_runs(state="running")
+    runs = tracker.active_runs()
 
     if not runs:
         console.print("No training runs are currently running")
@@ -737,7 +748,8 @@ def list_runs(
         typer.Option(
             "--status",
             "-s",
-            help="Filter by state (running, completed, failed, stopped)",
+            help="Filter by the state shown (pending, running, stopping, "
+            "completed, failed, stopped)",
         ),
     ] = None,
 ) -> None:
@@ -752,7 +764,11 @@ def list_runs(
     tracker = get_tracker()
     tracker.cleanup_stale_runs()
 
-    runs = tracker.list_runs(state=state, limit=limit)
+    runs = [
+        run
+        for run in tracker.list_runs()
+        if state is None or _shown_state(tracker, run) == state
+    ][:limit]
 
     if not runs:
         console.print("No training runs found")

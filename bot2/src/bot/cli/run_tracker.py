@@ -147,6 +147,17 @@ class TrainingRun:
             total_timesteps=total_timesteps,
         )
 
+    @property
+    def resumable(self) -> bool:
+        """Whether the run can be queued for another trainer.
+
+        A pending run that no trainer has taken can: the one it waits for may
+        have died first. If that one comes after all, only one takes the run.
+        """
+        return self.state in RESUMABLE_STATES or (
+            self.state == "pending" and self.pid is None
+        )
+
     def take(self, pid: int | None) -> None:
         """Record the trainer that has taken the run."""
         self.pid = pid
@@ -363,19 +374,24 @@ class RunTracker:
 
         return result
 
+    def active_runs(self) -> list[TrainingRun]:
+        """The runs recorded as having a trainer, the latest first."""
+        return [run for run in self.list_runs() if _claims_trainer(run)]
+
     def get_active_run(self) -> TrainingRun | None:
         """Get the latest run recorded as having a trainer.
 
         Returns:
             Active TrainingRun or None if no run is active
         """
-        return next((run for run in self.list_runs() if _claims_trainer(run)), None)
+        return next(iter(self.active_runs()), None)
 
     def delete_run(self, run_id: str) -> bool:
         """Delete a training run's record.
 
-        The run directory's other files (checkpoints and metrics) are kept;
-        the directory itself goes only if nothing else is in it.
+        The trainer's lock file and any stop request go with it. The run
+        directory's other files (log, checkpoints and metrics) are kept; the
+        directory itself goes only if nothing else is in it.
 
         Args:
             run_id: Run identifier
@@ -521,7 +537,7 @@ class RunTracker:
         return run.pid
 
     def queue_resume(self, seen: TrainingRun, resumed: TrainingRun) -> None:
-        """Record that an ended run is to be continued by its next trainer.
+        """Record that a run without a trainer is to be continued by its next one.
 
         Args:
             seen: The run's record as the caller read it

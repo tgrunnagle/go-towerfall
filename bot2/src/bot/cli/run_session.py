@@ -226,8 +226,8 @@ class RunSession:
         # The generation of the last model the run registered.
         if metadata is not None:
             run.generation = metadata.generation
-        # A run stopped with steps left, or a self-play snapshot, leaves a
-        # checkpoint rather than a final model.
+        # A run with steps, or a self-play snapshot, still to come left a
+        # checkpoint and no final model: it is stopped, and can be resumed.
         if orchestrator.finished:
             run.complete()
         else:
@@ -245,8 +245,10 @@ class RunSession:
             else TrainingProgressDisplay(orchestrator.config.total_timesteps, console)
         )
         async with orchestrator:
-            orchestrator.register_callback(lambda event: self._on_event(event, display))
-            orchestrator.register_step_callback(self._on_step)
+            orchestrator.register_callback(
+                lambda event: self._on_event(event, orchestrator, display)
+            )
+            orchestrator.register_step_callback(lambda: self._on_step(orchestrator))
             if run.last_checkpoint is not None:
                 self._load_checkpoint(orchestrator, run.last_checkpoint)
             with display or nullcontext():
@@ -274,15 +276,18 @@ class RunSession:
                 f"[green]Resumed at timestep {orchestrator.total_timesteps:,}[/green]"
             )
 
-    def _on_step(self) -> None:
+    def _on_step(self, orchestrator: TrainingOrchestrator) -> None:
         if self._run.state != "running":
             self._run.start(pid=os.getpid())
             self._save()
-        if self._orchestrator is not None and self._stop_wanted():
-            self._orchestrator.stop()
+        if self._stop_wanted():
+            orchestrator.stop()
 
     def _on_event(
-        self, event: dict[str, Any], display: TrainingProgressDisplay | None
+        self,
+        event: dict[str, Any],
+        orchestrator: TrainingOrchestrator,
+        display: TrainingProgressDisplay | None,
     ) -> None:
         """Record a training event on the run and show it.
 
@@ -310,10 +315,9 @@ class RunSession:
             display.show_evaluation(metrics)
 
         elif event_type == "checkpoint":
-            steps = run.timesteps
-            if self._orchestrator is not None:
-                steps = self._orchestrator.total_timesteps
-            run.update_progress(timesteps=steps, checkpoint=event["path"])
+            run.update_progress(
+                timesteps=orchestrator.total_timesteps, checkpoint=event["path"]
+            )
             self._save()
 
     def _report_failure(self, error: Exception) -> None:

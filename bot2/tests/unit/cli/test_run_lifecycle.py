@@ -187,6 +187,24 @@ class TestTrainStatus:
         assert saved is not None
         assert (saved.end_time, saved.error_message) == (None, None)
 
+    def test_pending_run_with_a_trainer_is_listed(self, tracker: RunTracker) -> None:
+        """`running` lists what `stop` acts on, and `list` filters on what it shows."""
+        taken, untaken = create_run(tracker), create_run(tracker)
+        taken.take(pid=1)
+        tracker.save_run(taken)
+        with tracker.hold(taken.run_id):
+            running = invoke("running")[1]
+            assert taken.run_id in running
+            assert "State: PENDING" in running
+            assert untaken.run_id not in running
+
+            tracker.request_stop(taken.run_id)
+            assert "State: STOPPING" in invoke("running")[1]
+            stopping = invoke("list", "--status", "stopping", "--limit", "1")[1]
+            pending = invoke("list", "--status", "pending")[1]
+        assert taken.run_id in stopping and untaken.run_id not in stopping
+        assert untaken.run_id in pending and taken.run_id not in pending
+
 
 class TestBackgroundStart:
     """`--background` returns once the run trains, or says why it does not."""
@@ -252,6 +270,41 @@ class TestBackgroundStart:
         [run] = tracker.list_runs()
         assert run.state == "pending"
         assert str(tracker.log_path(run.run_id)) in output
+
+    def test_trainer_that_cannot_be_spawned_fails_the_run(
+        self, tracker: RunTracker, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The run does not stay pending for a trainer that never comes."""
+
+        def refuse(*args: object, **kwargs: object) -> None:
+            raise OSError("no more processes")
+
+        monkeypatch.setattr("bot.cli.run_session.subprocess.Popen", refuse)
+        exit_code, output = invoke("start", "--background")
+        assert exit_code == 1
+        assert "could not be started: no more processes" in output
+        [run] = tracker.list_runs()
+        assert run.state == "failed"
+
+    def test_interrupted_wait_names_the_run(
+        self, tracker: RunTracker, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Ctrl-C ends the command; the trainer is detached and goes on."""
+
+        class InterruptedPopen:
+            def __init__(self, *args: object, **kwargs: object) -> None:
+                pass
+
+            def poll(self) -> None:
+                raise KeyboardInterrupt
+
+        monkeypatch.setattr("bot.cli.run_session.subprocess.Popen", InterruptedPopen)
+        exit_code, output = invoke("start", "--background")
+        assert exit_code == 130
+        [run] = tracker.list_runs()
+        assert run.state == "pending"
+        assert "goes on in the background" in output
+        assert f"train stop --run-id {run.run_id}" in output
 
     def test_run_that_completes_without_a_step_is_no_failure(
         self, tracker: RunTracker, monkeypatch: pytest.MonkeyPatch

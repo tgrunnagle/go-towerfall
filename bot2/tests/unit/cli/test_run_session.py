@@ -134,6 +134,26 @@ class TestRunSession:
         assert saved_run(tracker, run).state == "completed"
         assert len(registered_models(run)) == 1
 
+    def test_run_whose_trainer_never_came_is_resumed(
+        self, tracker: RunTracker, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A resume that got no further than queueing the run does not strand it."""
+
+        def before_step(step: int) -> None:
+            if step == N_STEPS:
+                signal.raise_signal(signal.SIGINT)
+
+        use_fake_envs(monkeypatch, before_step)
+        run = RunSession(tracker, create_run(tracker).run_id).run()
+        tracker.queue_resume(run, saved_run(tracker, run))
+        assert saved_run(tracker, run).state == "pending"
+
+        use_fake_envs(monkeypatch)
+        result = runner.invoke(app, ["train", "resume", "--run-id", run.run_id])
+
+        assert result.exit_code == 0, result.output
+        assert saved_run(tracker, run).state == "completed"
+
     def test_stop_check_is_throttled(
         self, tracker: RunTracker, monkeypatch: pytest.MonkeyPatch
     ) -> None:
