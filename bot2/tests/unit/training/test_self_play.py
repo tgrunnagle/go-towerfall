@@ -373,6 +373,32 @@ class TestSelfPlayTrainer:
             for m in registry.list_models()
         ] == [(model_id, 1100), ("ppo_gen_001", 1200)]
 
+    async def test_resume_ignores_models_before_its_start(self, tmp_path: Path) -> None:
+        """AC1.7 of #309: an earlier step's model with the missed snapshot's step
+        count is not taken for it."""
+        registry = ModelRegistry(tmp_path / "registry")
+        add_sb3_model(registry, total_timesteps=1200)
+        model_id = add_sb3_model(registry, total_timesteps=1200)
+        config = make_config(tmp_path, init_model_id=model_id, total_timesteps=1600)
+        rooms = FakeRooms()
+        rooms.fail_evals = 1
+        async with SelfPlayTrainer(config, rooms) as first:
+            with pytest.raises(SteppedEnvError):
+                await first.train()
+        assert len(registry.list_models()) == 2
+
+        for _ in range(2):
+            # The second resume finds the snapshot that the first one took.
+            async with SelfPlayTrainer(config, FakeRooms()) as resumed:
+                resumed.load_checkpoint(
+                    str(tmp_path / "checkpoints/checkpoint_1200.zip")
+                )
+                await resumed.train()
+            assert [
+                (m.model_id, m.training_metrics.total_timesteps)
+                for m in registry.list_models()
+            ] == [("ppo_gen_000", 1200), (model_id, 1200), ("ppo_gen_002", 1200)]
+
     async def test_resume_without_the_init_model(
         self, tmp_path: Path, update_starts: list[StateDict]
     ) -> None:

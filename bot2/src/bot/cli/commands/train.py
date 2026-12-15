@@ -86,7 +86,7 @@ def start(
         str | None,
         typer.Option(
             "--init-model-id",
-            help="Registry model a self_play run starts from",
+            help="Registry model whose weights the run starts from",
         ),
     ] = None,
     checkpoint_dir: Annotated[
@@ -284,11 +284,9 @@ def _generation_text(run: TrainingRun) -> str:
 
 
 def _set_opponent(config_dict: dict[str, Any], opponent: str) -> None:
-    """Set the opponent, dropping the settings the new one does not use."""
+    """Set the opponent, which replaces a fixed model opponent."""
     config_dict["opponent"] = opponent
     config_dict["opponent_model_id"] = None
-    if opponent != SELF_PLAY:
-        config_dict["init_model_id"] = None
 
 
 def _with_overrides(
@@ -299,9 +297,11 @@ def _with_overrides(
     registry_path: str | None = None,
     checkpoint_dir: str | None = None,
 ) -> OrchestratorConfig:
-    """The configuration with the given command-line options applied.
+    """The configuration a run is resumed with, command-line options applied.
 
-    An opponent given on the command line replaces a fixed model opponent.
+    An opponent given on the command line replaces a fixed model opponent. A
+    resumed run never loads its starting model, and only self-play looks at it,
+    to tell its snapshots from earlier models, so it goes with self-play.
 
     Raises:
         ValueError: If the result is not a valid configuration
@@ -309,6 +309,8 @@ def _with_overrides(
     config_dict = config.to_dict()
     if opponent is not None:
         _set_opponent(config_dict, opponent)
+        if opponent != SELF_PLAY:
+            config_dict["init_model_id"] = None
     if total_timesteps is not None:
         config_dict["total_timesteps"] = total_timesteps
     if server_url is not None:

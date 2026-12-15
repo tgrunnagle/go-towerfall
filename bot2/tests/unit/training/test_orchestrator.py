@@ -50,6 +50,7 @@ from bot.training.policy_rollout import wilson_interval
 from bot.training.registry import (
     ModelFormat,
     ModelMetadata,
+    ModelNotFoundError,
     ModelRegistry,
     ModelSpaceMismatchError,
     PlayCounts,
@@ -307,6 +308,56 @@ class TestOrchestrator:
         models = ModelRegistry(config.registry_path).list_models()
         assert [m.model_id for m in models] == [metadata.model_id]
         assert metadata.training_metrics.total_timesteps == 8192
+
+    async def test_init_model_with_any_opponent(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """AC1.3 of #309: a new run starts from the model's weights at step 0, and
+        a resumed one keeps its checkpoint's."""
+        update_starts: list[tuple[int, dict[str, torch.Tensor]]] = []
+        update = PPO.train
+
+        def recording_update(model: PPO) -> None:
+            state = {k: v.clone() for k, v in model.policy.state_dict().items()}
+            update_starts.append((model.num_timesteps, state))
+            update(model)
+
+        monkeypatch.setattr(PPO, "train", recording_update)
+
+        def same(state: dict[str, torch.Tensor], model: PPO) -> bool:
+            other = model.policy.state_dict()
+            return all(torch.equal(state[name], other[name]) for name in other)
+
+        registry = ModelRegistry(tmp_path / "registry")
+        model_id = add_sb3_model(registry, seed=7, total_timesteps=5000)
+        config = make_config(
+            tmp_path,
+            opponent="rule_based",
+            init_model_id=model_id,
+            checkpoint_interval=ROLLOUT,
+        )
+        async with TrainingOrchestrator(config, fake_env_factory()) as first:
+            assert first.total_timesteps == 0
+            await first.train()
+        [(steps, started_from)] = update_starts
+        assert steps == ROLLOUT
+        assert same(started_from, registry.get_sb3_model(model_id, device="cpu")[0])
+
+        checkpoint = config.resolved_checkpoint_dir / f"checkpoint_{ROLLOUT}.zip"
+        config.total_timesteps = 2 * ROLLOUT
+        async with TrainingOrchestrator(config, fake_env_factory()) as second:
+            second.load_checkpoint(str(checkpoint))
+            await second.train()
+        steps, resumed_from = update_starts[1]
+        assert steps == 2 * ROLLOUT
+        assert same(resumed_from, PPO.load(checkpoint, device="cpu"))
+
+        update_starts.clear()
+        config.init_model_id = "ppo_gen_042"
+        async with TrainingOrchestrator(config, fake_env_factory()) as missing:
+            with pytest.raises(ModelNotFoundError, match="ppo_gen_042"):
+                await missing.train()
+        assert update_starts == []
 
     @pytest.mark.parametrize("seed", [5, None])
     async def test_resume_uses_configured_seed(

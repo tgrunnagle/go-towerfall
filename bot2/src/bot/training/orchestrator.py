@@ -250,6 +250,8 @@ class TrainingOrchestrator:
         self._last_log_step = 0
         self._last_eval_step = 0
         self._last_update_metrics: dict[str, float] = {}
+        # Set once the learner holds the weights it starts from.
+        self._learner_ready = False
         self._episode_rewards: list[float] = []
         self._episode_lengths: list[int] = []
         self._episode_kills: list[int] = []
@@ -355,7 +357,7 @@ class TrainingOrchestrator:
 
         The checkpoint's model, hyperparameters and step count replace the
         ones built in `setup`; `train` then continues to the configured
-        total timesteps. Only the device and the seed come from the
+        total timesteps, and does not load `init_model_id`. Only the device and the seed come from the
         configuration, so a configured seed holds for rooms and opponent alike.
 
         Args:
@@ -388,6 +390,7 @@ class TrainingOrchestrator:
             # Loading seeds the rooms; the opponent was seeded in setup.
             seed=self.config.seed,
         )
+        self._learner_ready = True
         self._last_checkpoint_step = self.total_timesteps
         self._last_log_step = self.total_timesteps
         self._last_eval_step = self.total_timesteps
@@ -410,8 +413,35 @@ class TrainingOrchestrator:
             raise RuntimeError("Must call setup() first")
         return model_hyperparameters(self.model, self.config.ppo_config.training.device)
 
+    def _init_learner(self, model_id: str) -> None:
+        """Copy a registry model's weights into the learner."""
+        if self.model is None or self.policies is None:
+            raise RuntimeError("Must call setup() first")
+        source = self.policies(model_id)
+        # The weights say nothing of the activation, so loading them into a
+        # network with another one would succeed and change what it computes.
+        theirs = getattr(source, "activation_fn", None)
+        ours = getattr(self.model.policy, "activation_fn", None)
+        if theirs is not ours:
+            raise ValueError(
+                f"Cannot start from model '{model_id}': its activation "
+                f"{getattr(theirs, '__name__', theirs)} differs from "
+                f"ppo_config.network's {getattr(ours, '__name__', ours)}"
+            )
+        try:
+            self.model.policy.load_state_dict(source.state_dict())
+        except RuntimeError as e:
+            raise ValueError(
+                f"Cannot start from model '{model_id}': its network differs from "
+                f"ppo_config.network ({e})"
+            ) from e
+        logger.info("Learner starts from the weights of %s", model_id)
+
     async def train(self) -> ModelMetadata | None:
         """Train until the configured total timesteps, then register the model.
+
+        A new run starts from `init_model_id`'s weights, if it is set. A
+        resumed one already has its learner, so it does not need that model.
 
         Runs SB3's `learn` synchronously; it blocks the event loop until
         training ends. If it is stopped (`stop`) before its total steps, a
@@ -428,9 +458,14 @@ class TrainingOrchestrator:
 
         Raises:
             RuntimeError: If setup() was not called before train()
+            ModelNotFoundError: If `init_model_id` is not in the registry
+            ValueError: If that model's network differs from the configured one
         """
         if self.env is None or self.model is None or self.registry is None:
             raise RuntimeError("Must call setup() before train()")
+        if self.config.init_model_id is not None and not self._learner_ready:
+            self._init_learner(self.config.init_model_id)
+        self._learner_ready = True
 
         self.is_running = True
         self._training_start_monotonic = time.monotonic()
