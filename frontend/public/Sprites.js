@@ -72,6 +72,9 @@ export const FRAMES = {
     blink: { sheet: 'items', x: 32, y: 64, w: 12, h: 12 },
     blinkArrow: { sheet: 'items', x: 46, y: 64, w: 10, h: 7 },
     blinkIcon: { sheet: 'items', x: 58, y: 64, w: 5, h: 7 },
+    blackHole: { sheet: 'items', x: 0, y: 80, w: 12, h: 12 },
+    blackHoleArrow: { sheet: 'items', x: 14, y: 82, w: 10, h: 7 },
+    blackHoleIcon: { sheet: 'items', x: 26, y: 82, w: 5, h: 7 },
 
     ...Object.fromEntries(tileFrames),
 };

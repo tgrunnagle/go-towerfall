@@ -93,4 +93,6 @@ func (p *PlayerGameObject) swapTo(x, y float64) {
 	// before it is not part of a loop through the room
 	p.stompCheck = nil
 	p.lastWrap = noWrapYet
+	// Nor is it the way a black hole pulled it
+	p.dropPull()
 }

@@ -9,9 +9,10 @@ import { Constants } from './Constants.js';
 //   arrowFrame               frame of an arrow with the item's power, as long as the
 //                            ordinary arrow
 //   arrowPlainColor          colour of that arrow until the sprites are loaded
-//   drawOnLanded             for a kind that keeps its power in a landed arrow: draws what
-//                            shows that, over the arrow, with and without sprites
 //   arrowAlpha               how opaque that arrow is, from 0 to 1: opaque if left out
+//   drawOnLanded             for a kind that keeps its power in a landed arrow: draws what
+//                            shows that, over the arrow at (x, y), from the arrow's server
+//                            state, with and without sprites
 //   drawEffect               draws a player item that acts on the player at (x, y), whose
 //                            circle has the radius playerRadius
 // The icon and the arrow are for arrow items only, and the effect for player items.
@@ -81,6 +82,15 @@ const ITEM_KINDS = {
         arrowFrame: 'blinkArrow',
         arrowPlainColor: Constants.BLINK_COLOR,
     },
+    blackhole: {
+        itemFrame: 'blackHole',
+        itemCentreY: 6, // the middle of the frame
+        iconFrame: 'blackHoleIcon',
+        drawPlain: drawPlainBlackHole,
+        arrowFrame: 'blackHoleArrow',
+        arrowPlainColor: Constants.BLACK_HOLE_PLAIN_COLOR,
+        drawOnLanded: drawBlackHole,
+    },
 };
 
 // A kind that a newer server sends and this client does not know
@@ -117,8 +127,8 @@ function drawPlainMine(canvasCtx, x, y, radius) {
 }
 
 // The light of a mine at (x, y): steady until it is armed, and blinking from then on
-function drawMineLight(canvasCtx, x, y, armed, timestamp) {
-    const isOn = !armed || Math.floor(timestamp / Constants.MINE_BLINK_MS) % 2 === 0;
+function drawMineLight(canvasCtx, x, y, { arm }, timestamp) {
+    const isOn = !arm || Math.floor(timestamp / Constants.MINE_BLINK_MS) % 2 === 0;
     canvasCtx.beginPath();
     canvasCtx.arc(x, y, Constants.MINE_LIGHT_RADIUS_PX, 0, Math.PI * 2);
     canvasCtx.fillStyle = isOn ? Constants.MINE_LIGHT_COLOR : Constants.MINE_LIGHT_OFF_COLOR;
@@ -227,6 +237,44 @@ function drawPlainSpark(canvasCtx, x, y, radius) {
     canvasCtx.closePath();
     canvasCtx.fillStyle = Constants.BLINK_COLOR;
     canvasCtx.fill();
+}
+
+// A black disc in a violet ring
+function drawPlainBlackHole(canvasCtx, x, y, radius) {
+    canvasCtx.beginPath();
+    canvasCtx.arc(x, y, radius * 0.75, 0, Math.PI * 2);
+    canvasCtx.fillStyle = Constants.BLACK_HOLE_CORE_COLOR;
+    canvasCtx.fill();
+    canvasCtx.strokeStyle = Constants.BLACK_HOLE_PLAIN_COLOR;
+    canvasCtx.lineWidth = radius / 3;
+    canvasCtx.stroke();
+}
+
+// An open black hole at (x, y): a ring at the edge of its reach, the rch that the server
+// sends, so that everyone sees exactly where it pulls, and a dark core with a swirl that turns
+function drawBlackHole(canvasCtx, x, y, { rch }, timestamp) {
+    if (!(rch > 0)) return;
+    canvasCtx.beginPath();
+    canvasCtx.arc(x, y, rch, 0, Math.PI * 2);
+    canvasCtx.fillStyle = Constants.BLACK_HOLE_REACH_FILL_COLOR;
+    canvasCtx.fill();
+    canvasCtx.strokeStyle = Constants.BLACK_HOLE_REACH_COLOR;
+    canvasCtx.lineWidth = Constants.BLACK_HOLE_REACH_LINE_WIDTH;
+    canvasCtx.stroke();
+
+    const radius = Constants.BLACK_HOLE_CORE_RADIUS_PX;
+    canvasCtx.beginPath();
+    canvasCtx.arc(x, y, radius, 0, Math.PI * 2);
+    canvasCtx.fillStyle = Constants.BLACK_HOLE_CORE_COLOR;
+    canvasCtx.fill();
+    const turn = (timestamp / 1000) * Constants.BLACK_HOLE_SWIRL_HZ * Math.PI * 2;
+    canvasCtx.strokeStyle = Constants.BLACK_HOLE_PLAIN_COLOR;
+    canvasCtx.lineWidth = 3;
+    [0, Math.PI].forEach((offset) => {
+        canvasCtx.beginPath();
+        canvasCtx.arc(x, y, radius, turn + offset, turn + offset + Math.PI * 0.6);
+        canvasCtx.stroke();
+    });
 }
 
 // A disc with a rim

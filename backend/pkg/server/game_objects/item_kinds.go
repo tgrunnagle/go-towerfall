@@ -77,6 +77,12 @@ var itemKinds = []ItemKind{
 		Name:        "Blink arrow",
 		Description: "You teleport to where your next arrow lands or hits.",
 	},
+	{
+		Kind:        constants.ItemKindBlackHole,
+		Type:        ItemTypeArrow,
+		Name:        "Black hole",
+		Description: "Where it lands, everything falls in. Mind your own feet.",
+	},
 }
 
 // ItemKinds returns every kind of item that can drop.

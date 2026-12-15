@@ -43,6 +43,10 @@ type ArrowGameObject struct {
 	// shooterDeaths is how often the player that shot the arrow had died by then, and 0 for
 	// another source. ResolveBlinks reads it
 	shooterDeaths int64
+	// holeSince is when the arrow opened a black hole, and zero if it has not. holePulledAt is
+	// when the hole last pulled arrows. Only ResolveBlackHoles uses them
+	holeSince    time.Time
+	holePulledAt time.Time
 }
 
 // flightLeg is a straight part of the way an arrow flew in one tick.
@@ -103,6 +107,7 @@ func NewArrowGameObject(
 	base.SetState(constants.StateArrowGrounded, false)
 	base.SetState(constants.StateKind, "")
 	base.SetState(constants.StateArmed, false)
+	base.SetState(constants.StateReach, 0.0)
 
 	arrow := &ArrowGameObject{
 		BaseGameObject: base,
