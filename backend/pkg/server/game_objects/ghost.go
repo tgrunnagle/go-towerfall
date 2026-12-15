@@ -11,23 +11,35 @@ import (
 // ghostDuration is how long after the shot a ghost arrow passes through blocks.
 const ghostDuration = time.Duration(constants.GhostArrowDurationSec * float64(time.Second))
 
-// isGhost reports whether the arrow still passes through blocks.
+// isGhost reports whether the arrow is a ghost arrow that has not turned solid yet.
 func (a *ArrowGameObject) isGhost() bool {
 	kind, _ := a.GetStateValue(constants.StateKind)
 	return kind == constants.ItemKindGhost
 }
 
-// flyGhost returns where a ghost arrow is at now, on its way to (nextX, nextY), where its
-// velocity becomes (nextDx, nextDy). It does not change the arrow.
+// passesBlocksUntil returns the time from which the arrow turns solid as soon as it touches no
+// block, if it passes through blocks until then: ghostDuration after the shot for a ghost
+// arrow, and the end of its return for a returning recall arrow.
+func (a *ArrowGameObject) passesBlocksUntil() (expiry time.Time, passes bool) {
+	switch {
+	case a.isGhost():
+		return a.CreatedAt.Add(ghostDuration), true
+	case a.isReturning():
+		return a.returnEnd, true
+	}
+	return time.Time{}, false
+}
+
+// flyGhost returns where an arrow that passes through blocks is at now, on its way to
+// (nextX, nextY), where its velocity becomes (nextDx, nextDy). It does not change the arrow.
 //
-// Blocks do not stop it. ghostDuration after the shot it turns solid, at the first place on
-// its way where it touches no block, and from there on a block stops it as any arrow: solid
+// Blocks do not stop it. From expiry on (see passesBlocksUntil) it turns solid, at the first
+// place on its way where it touches no block, and from there on a block stops it as any arrow: solid
 // reports that it turned, and landed that a block stopped it since. The way is checked in
 // steps of at most the arrow's length, as in sweepTo.
-func (a *ArrowGameObject) flyGhost(now time.Time, nextX, nextY, nextDx, nextDy float64, roomObjects []GameObject) (x, y float64, solid, landed bool) {
+func (a *ArrowGameObject) flyGhost(now, expiry time.Time, nextX, nextY, nextDx, nextDy float64, roomObjects []GameObject) (x, y float64, solid, landed bool) {
 	start := a.position()
 	lastUpdate, _ := a.GetStateValue(constants.StateLastLocUpdateTime)
-	expiry := a.CreatedAt.Add(ghostDuration)
 	if now.Before(expiry) {
 		return nextX, nextY, false, false
 	}

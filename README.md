@@ -159,6 +159,7 @@ task release:verify VERSION=X.Y.Z
 - Take a ghost arrow when one drops: your next arrow flies through blocks for two seconds, and turns solid as soon as it is then clear of them
 - Take a blink arrow when one drops: you teleport to where your next arrow lands, or to the player it hits
 - Take a black hole when one drops: your next arrow opens a black hole where it lands, or at the player it hits. For 2 s it pulls in every player within the ring around it, you too, and the arrows on the ground. Walk against it at its edge, or dash to get out. It kills nobody, and leaves its arrow behind
+- Take a recall arrow when one drops: half a second after your next arrow lands it flies back to you, through blocks, and kills on both trips. Nobody can pick it up until then
 - Take feather boots when they drop: for 8 s you have three jumps or dashes in the air instead of two, and fall slowly. The bar under you shows the time left. If they end in the air after you used two, you cannot steer until you land
 - Take the low gravity item, a moon, when one drops: for 8 s every player and arrow in the room falls at 40% of the normal gravity. A banner shows the time left. Taking another one starts the 8 s again
 - Press M, or use the button below the game, to mute or unmute the sound

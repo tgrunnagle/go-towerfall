@@ -84,6 +84,12 @@ var itemKinds = []ItemKind{
 		Description: "Where it lands, everything falls in. Mind your own feet.",
 	},
 	{
+		Kind:        constants.ItemKindRecall,
+		Type:        ItemTypeArrow,
+		Name:        "Recall arrow",
+		Description: "It flies home to you, through any wall. Deadly both ways.",
+	},
+	{
 		Kind:        constants.ItemKindFeatherBoots,
 		Type:        ItemTypePlayer,
 		Name:        "Feather boots",

@@ -82,6 +82,7 @@ frontend/
 │   ├── match-score.test.mjs
 │   ├── mine.test.mjs
 │   ├── player-game-object.test.mjs
+│   ├── recall.test.mjs
 │   ├── shield.test.mjs
 │   ├── sounds.test.mjs
 │   ├── split.test.mjs
@@ -320,19 +321,19 @@ GameObject                        # Server/client state separation (L12-74)
 
 ### Sprites ([Sprites.js](../../frontend/public/Sprites.js))
 
-The art is PNG sheets in `frontend/public/sprites/`: `player.png`, `items.png`, `tiles.png`, and a backdrop per room theme. They are at one image pixel per **art pixel**, with every pixel fully opaque or fully transparent. An art pixel is drawn as 2×2 canvas pixels in game coordinates (`ART_SCALE`), without smoothing. `FRAMES` (L32-81) names each sprite's rectangle in its sheet. A backdrop has no frames: it is drawn whole. `player.png` and `items.png` are drawn by hand. `scripts/generate-room-art.js` writes `tiles.png` and the backdrops, so a change made to those files by hand is lost on its next run.
+The art is PNG sheets in `frontend/public/sprites/`: `player.png`, `items.png`, `tiles.png`, and a backdrop per room theme. They are at one image pixel per **art pixel**, with every pixel fully opaque or fully transparent. An art pixel is drawn as 2×2 canvas pixels in game coordinates (`ART_SCALE`), without smoothing. `FRAMES` (L32-84) names each sprite's rectangle in its sheet. A backdrop has no frames: it is drawn whole. `player.png` and `items.png` are drawn by hand. `scripts/generate-room-art.js` writes `tiles.png` and the backdrops, so a change made to those files by hand is lost on its next run.
 
 The shared `sprites` instance:
 
 | Method | Location | Purpose |
 |--------|----------|---------|
-| `load()` | L93-107 | Starts loading the sheets, once, from `Game.initGame()`. A sheet that fails logs one error |
-| `isLoaded()` | L115-117 | Whether the named sheets can be drawn |
-| `draw()` | L121-139 | Draws a frame, optionally mirrored or tinted |
-| `tintedFrame()` | L141-160 | A frame multiplied by a colour, cached per frame and colour |
-| `reset()` | L163-165 | Drops the tinted frames, from `GameStateManager.reset()` |
+| `load()` | L97-111 | Starts loading the sheets, once, from `Game.initGame()`. A sheet that fails logs one error |
+| `isLoaded()` | L119-121 | Whether the named sheets can be drawn |
+| `draw()` | L125-143 | Draws a frame, optionally mirrored or tinted |
+| `tintedFrame()` | L145-164 | A frame multiplied by a colour, cached per frame and colour |
+| `reset()` | L167-169 | Drops the tinted frames, from `GameStateManager.reset()` |
 
-**Plain-shape fallback.** The game never waits for art. Until a sheet loads, or if it fails, whatever needs it draws a plain shape: a circle with velocity and aim lines for a player (which needs both `player.png` and `items.png`), a triangle or 'X' for an arrow, a ring with ticks for the reticle, a disc with a fuse for a bomb, a blue shape with a point at the bottom for a shield, two triangles that point opposite ways for a swap arrow item, a disc with a band for a bouncy arrow's item, a half disc on a striped base for a mine, three strokes that fan out for a split arrow's item, a little ghost for a ghost arrow's, a four-pointed spark for a blink arrow's item, a black disc in a violet ring for a black hole's item, a boot with a wing at its heel for feather boots, a pale disc with two craters for the low gravity item, a disc with a rim for an item of an unknown kind (also once the sheets are loaded), a flat green polygon for a block, a plain colour for the backdrop.
+**Plain-shape fallback.** The game never waits for art. Until a sheet loads, or if it fails, whatever needs it draws a plain shape: a circle with velocity and aim lines for a player (which needs both `player.png` and `items.png`), a triangle or 'X' for an arrow, a ring with ticks for the reticle, a disc with a fuse for a bomb, a blue shape with a point at the bottom for a shield, two triangles that point opposite ways for a swap arrow item, a disc with a band for a bouncy arrow's item, a half disc on a striped base for a mine, three strokes that fan out for a split arrow's item, a little ghost for a ghost arrow's, a four-pointed spark for a blink arrow's item, a black disc in a violet ring for a black hole's item, a loop with an arrowhead for a recall arrow's item, a boot with a wing at its heel for feather boots, a pale disc with two craters for the low gravity item, a disc with a rim for an item of an unknown kind (also once the sheets are loaded), a flat green polygon for a block, a plain colour for the backdrop.
 
 `nginx.conf` serves `.png` with `Cache-Control: no-cache`, so browsers check for a new sheet on each load and new code does not draw an old sheet.
 
@@ -404,7 +405,7 @@ The server decides everything about items (see [backend.md](backend.md#item)). E
 
 - **Item.** `ItemGameObject` draws the item, which bobs by `ITEM_BOB_PX` (3 px) around its place, which does not move.
 - **Holder.** While a player's `itm` is not empty, `drawArrowIcons()` (L294-314) adds a small icon of that kind after its arrow icons, also when it has none.
-- **Special arrow.** While an arrow has a `kind`, it is drawn with that kind's `arrowFrame` (`ArrowGameObject.isSpecial()`). A bomb arrow, a mine, and an arrow of an unknown kind have the `specialArrow` frame, a glowing head on red fletching. Another kind can use it too, so it needs no arrow art of its own. A swap arrow does not kill, so it has a frame of its own, `swapArrow`, with a blue head on violet fletching. A bouncy arrow endangers its shooter too, so it has one as well, `bouncyArrow`, in green. The middle arrow of a split shot has `splitArrow`, in orange, so that players see which of the three carries the item. The other two have no `kind` and look like any other arrow. A ghost arrow passes through blocks, so it has `ghostArrow`, in pale blue, and it is drawn half transparent (the kind's `arrowAlpha`, `GHOST_ARROW_ALPHA`), with and without sprites, so that players see when it turns solid. A blink arrow, which brings its shooter along, has `blinkArrow`, with a pink head. A black hole arrow has `blackHoleArrow`, a dark head on violet fletching. Until the sprites load, its triangle is the kind's `arrowPlainColor`, for a bomb `SPECIAL_ARROW_PLAIN_COLOR`, a yellow, for a swap arrow `SWAP_COLOR`, a blue, for a bouncy arrow `BOUNCY_PLAIN_COLOR`, a green, for a split arrow `SPLIT_PLAIN_COLOR`, an orange, for a ghost arrow `GHOST_PLAIN_COLOR`, a pale blue, for a blink arrow `BLINK_COLOR`, a pink, and for a black hole arrow `BLACK_HOLE_PLAIN_COLOR`, a violet. Once a bomb arrow or a mine has exploded, a swap, bouncy or split arrow has landed, a ghost arrow has turned solid, a blink arrow has moved its shooter or a black hole has closed it looks like any other.
+- **Special arrow.** While an arrow has a `kind`, it is drawn with that kind's `arrowFrame` (`ArrowGameObject.isSpecial()`). A bomb arrow, a mine, and an arrow of an unknown kind have the `specialArrow` frame, a glowing head on red fletching. Another kind can use it too, so it needs no arrow art of its own. A swap arrow does not kill, so it has a frame of its own, `swapArrow`, with a blue head on violet fletching. A bouncy arrow endangers its shooter too, so it has one as well, `bouncyArrow`, in green. The middle arrow of a split shot has `splitArrow`, in orange, so that players see which of the three carries the item. The other two have no `kind` and look like any other arrow. A ghost arrow passes through blocks, so it has `ghostArrow`, in pale blue, and it is drawn half transparent (the kind's `arrowAlpha`, `GHOST_ARROW_ALPHA`), with and without sprites, so that players see when it turns solid. A blink arrow, which brings its shooter along, has `blinkArrow`, with a pink head. A black hole arrow has `blackHoleArrow`, a dark head on violet fletching. A recall arrow is dangerous on two trips, so it has `recallArrow`, in lime, on its way out, on the ground and on its way back. Until the sprites load, its triangle is the kind's `arrowPlainColor`, for a bomb `SPECIAL_ARROW_PLAIN_COLOR`, a yellow, for a swap arrow `SWAP_COLOR`, a blue, for a bouncy arrow `BOUNCY_PLAIN_COLOR`, a green, for a split arrow `SPLIT_PLAIN_COLOR`, an orange, for a ghost arrow `GHOST_PLAIN_COLOR`, a pale blue, for a blink arrow `BLINK_COLOR`, a pink, for a black hole arrow `BLACK_HOLE_PLAIN_COLOR`, a violet, and for a recall arrow `RECALL_COLOR`, a lime. Once a bomb arrow or a mine has exploded, a swap, bouncy or split arrow has landed, a ghost arrow has turned solid, a blink arrow has moved its shooter, a black hole has closed or a recall arrow has turned ordinary it looks like any other.
 - **Explosion.** An `explosion` event draws a ring, faintly filled, that grows to exactly the event's `radius` in `EXPLOSION_GROW_SEC` (0.12 s), so that players learn its reach, and fades until `EXPLOSION_TIME_SEC` (0.3 s). It is `createExplosionRing()` in [AnimationsManager.js](../../frontend/public/AnimationsManager.js) (L77-98).
 - **Shield.** While a player's `fx` has a `shield`, `drawEffects()` (L317-321) draws a bubble around it, `SHIELD_BUBBLE_OFFSET_PX` (14 px) outside its body and so outside the catch ring and the shot indicator. It is the same with and without sprites. A `shield_popped` event draws a ring that starts as the bubble, grows and fades in `SHIELD_POP_TIME_SEC` (0.3 s), `createShieldPop()` in [AnimationsManager.js](../../frontend/public/AnimationsManager.js) (L16-21), and plays the `shieldPop` sound. The pop has an event because a room reset and a new round take the shield away without one. Nothing shows the 0.5 s after the pop in which the player cannot die.
 - **Swap.** A `swap` event draws a ring at each of its two places that closes in and fades in `SWAP_RING_TIME_SEC` (0.4 s), `createSwapRing()` in the same file (L24-29). The players need nothing special: an object is drawn at the position of a new update at once, not on a way there.
@@ -412,6 +413,7 @@ The server decides everything about items (see [backend.md](backend.md#item)). E
 - **Low gravity.** Every `GameState` message carries `roomEffects` while a room item acts, each kind with the sim time at which it ends (see [backend.md](backend.md#websocket-protocol)). `RoomEffects` in [RoomEffects.js](../../frontend/public/RoomEffects.js) times each end from when the message arrived, `simTimeMs` before it, since the client keeps no sim clock, so it is off by the network latency. While the low gravity lasts, `drawBanners()` draws a banner at the top centre, below the score of a match if there is one, with the moon, "Low gravity" and the whole seconds left, and `drawTint()` lays `LOW_GRAVITY_TINT_COLOR`, a translucent violet, over the backdrop and the blocks, under everything else. The moon is the `lowGravity` frame, or until the sprites load a pale disc with two craters, as on the item. A message without `roomEffects` ends them, as after a reset or a new round, and so does `reset()`. The players and arrows need nothing else: they are drawn where the server says, which already falls more slowly.
 - **Mine.** A landed arrow of the kind `mine` also has a red light at its position, where the server measures the distance to players (`drawOnLanded` of the kind, with and without sprites). The light is steady until the arrow's `arm` is true, and then goes off and on every `MINE_BLINK_MS` (250 ms).
 - **Black hole.** While a landed arrow of the kind `blackhole` has an `rch` above 0, the hole is open, and `drawOnLanded` of the kind draws it over the arrow, with and without sprites: a faintly shaded disc with a violet ring of exactly the radius `rch`, so that everyone sees the reach the server pulls in, and a dark core of `BLACK_HOLE_CORE_RADIUS_PX` (12 px) with two violet arcs that turn `BLACK_HOLE_SWIRL_HZ` (0.75) times a second. A landed one with `rch` 0, before the server opens it, draws nothing more. The players and the arrows it pulls need nothing special: they are drawn at the positions of each update.
+- **Recall arrow.** A landed arrow of the kind `recall` is about to fly back, and nobody can pick it up. `drawOnLanded` of the kind marks it, with and without sprites: a small lime loop with an arrowhead (`RECALL_MARK_RADIUS_PX`, 9 px) over the arrow. When it leaves, its `ag` is false again, so it is drawn as any arrow in flight, along the `dir` the server sends.
 - **Feather boots.** While a player's `fx` has `boots`, `drawEffects()` draws a white wing at each of its feet, for every viewer, the same with and without sprites. The player is drawn as committed after 3 air moves instead of 2 (see Dash and commitment above).
 - **Time left.** `drawEffectBars()` (L325-342) draws a bar under the current player for each entry of its `fx` whose kind has a time limit (`effectSec`), one below the other, that shrinks to nothing as the time runs out. Nobody else's is drawn. The end in `fx` is on the server's sim clock, so the bar compares it with the `simTimeMs` of the last update that had the player, plus the time since that update came. So it is right too after a reload of the page, off by network latency.
 
@@ -479,17 +481,17 @@ Game timing and rendering constants:
 - Shot timing (L69-75): `SHOT_FULL_CHARGE_SEC = 0.8`, `SHOT_OVERCHARGE_BREAK_SEC = 1.0`, `SHOT_BREAK_COOLDOWN_SEC = 1.0`, mirroring the server's `ArrowMaxPowerTimeSec`, `ArrowOverchargeBreakSec` and `ArrowBreakCooldownSec`
 - Shot indicator settings (L77-85): ring offset and width, colours, broken flash time
 - Catch settings (L87-100): `CATCH_COOLDOWN_SEC = 0.75`, mirroring the server's `PlayerCatchCooldownSec`, ring offset and colours, flash time, sizes and colour
-- Item, explosion, shield, swap, mine, blink, black hole, feather boots and low gravity settings (L102-162): bob, plain shapes, also of an unknown kind, colours of special arrows, colours, sizes and swirl speed of an open black hole, bubble and pop of a shield, times, sizes and colours of the rings of an explosion and a swap, size, colours and blink time of a mine's light, the puff of a blink, the time, plain shape and wings of feather boots, and the colours of the moon and the tint of the low gravity
-- Time left settings (L164-170): place, size, gap and track colour of the bars under the current player
-- Aim sending (L172-174): `AIM_SEND_INTERVAL_MS = 50`, `AIM_SEND_TOLERANCE_RAD = 0.01`
-- Controller settings (L176-188): press and release levels, reticle and shot distances
-- Spectator text settings (L190-194)
-- Training overlay settings (L196-201)
-- Overlay margin and name length (L203-205)
-- Match score settings (L207-212)
-- Room effect banner settings (L214-221): font, colours, padding, height, gaps
-- Kill feed settings (L223-231)
-- Plain reticle settings (L233-239): size, line and outline widths, colours
+- Item, explosion, shield, swap, mine, blink, black hole, recall arrow, feather boots and low gravity settings (L102-164): bob, plain shapes, also of an unknown kind, colours of special arrows, colours, sizes and swirl speed of an open black hole, size of the mark on a landed recall arrow, bubble and pop of a shield, times, sizes and colours of the rings of an explosion and a swap, size, colours and blink time of a mine's light, the puff of a blink, the time, plain shape and wings of feather boots, and the colours of the moon and the tint of the low gravity
+- Time left settings (L166-172): place, size, gap and track colour of the bars under the current player
+- Aim sending (L174-176): `AIM_SEND_INTERVAL_MS = 50`, `AIM_SEND_TOLERANCE_RAD = 0.01`
+- Controller settings (L178-190): press and release levels, reticle and shot distances
+- Spectator text settings (L192-196)
+- Training overlay settings (L198-203)
+- Overlay margin and name length (L205-207)
+- Match score settings (L209-214)
+- Room effect banner settings (L216-223): font, colours, padding, height, gaps
+- Kill feed settings (L225-233)
+- Plain reticle settings (L235-241): size, line and outline widths, colours
 
 ## React Application
 
@@ -705,7 +707,7 @@ window.APP_CONFIG = {
 | Match score | MatchScore.js | 7-46 | isRoundStart, drawMatchScore |
 | Room effects | RoomEffects.js | 9-94 | RoomEffects: banners and tint; drawIcon |
 | Sounds and mute | Sounds.js | 8-144 | SOUNDS, SoundPlayer |
-| Sprite frames and drawing | Sprites.js | 32-166 | FRAMES, sprites |
+| Sprite frames and drawing | Sprites.js | 32-170 | FRAMES, sprites |
 | Player pose rule | PlayerPose.js | 16-39 | nextPose |
 | Backdrop and blocks | BlockLayer.js | 63-131 | BlockLayer |
 | Position interp | GameObject.js | 95-114 | interpPosition |
@@ -731,4 +733,4 @@ window.APP_CONFIG = {
 | Sprite art | Edit `player.png` or `items.png` in `public/sprites/` with a pixel-art tool. Keep one image pixel per art pixel, with no partly transparent pixels, and draw things facing right |
 | Room art | Change a theme's tiles in scripts/room-tiles.js or its backdrop in scripts/generate-room-art.js, not the PNG files, and run `node scripts/generate-room-art.js` from `frontend/` |
 | New room theme | Add it at the end of `ROOM_THEMES` (public/RoomThemes.js), its tiles to `TILE_ART` (scripts/room-tiles.js) and a function that draws its backdrop to `BACKDROPS` (scripts/generate-room-art.js), run that script, and name the theme in a map's JSON file (see [backend.md](backend.md#maps)) |
-| New sprite frame | Draw it in a free area of `player.png` or `items.png` (or enlarge the sheet), name its rectangle in `FRAMES` (Sprites.js:32-81), and draw it with `sprites.draw()`. `task fe:test:unit` checks that it fits the sheet |
+| New sprite frame | Draw it in a free area of `player.png` or `items.png` (or enlarge the sheet), name its rectangle in `FRAMES` (Sprites.js:32-85), and draw it with `sprites.draw()`. `task fe:test:unit` checks that it fits the sheet |
