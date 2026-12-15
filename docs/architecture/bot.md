@@ -118,7 +118,7 @@ Async communication with the Go backend.
 | Reference | Description |
 |-----------|-------------|
 | [game_client.py:35-39](../../bot2/src/bot/client/game_client.py#L35-L39) | `ClientMode` enum - WEBSOCKET or REST mode |
-| [game_client.py:55-665](../../bot2/src/bot/client/game_client.py#L55-L665) | `GameClient` - Unified HTTP/WebSocket client |
+| [game_client.py:55-666](../../bot2/src/bot/client/game_client.py#L55-L666) | `GameClient` - Unified HTTP/WebSocket client |
 | [http_client.py](../../bot2/src/bot/client/http_client.py) | `GameHTTPClient` - Low-level REST wrapper |
 
 **Key methods:** `create_game()`, `join_game()`, `get_game_state()`, `step()`, `send_keyboard_input()`, `send_direction()`

@@ -6,6 +6,7 @@ It manages the WebSocket lifecycle and forwards game state updates to the
 bot runner for action decisions.
 """
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from typing import Protocol
@@ -96,6 +97,8 @@ class WebSocketBotClient:
         self.config = config or WebSocketBotClientConfig()
         self._client: GameClient | None = None
         self._running = False
+        # Held for the whole of start() and of stop()
+        self._lifecycle_lock = asyncio.Lock()
         self._logger = logging.getLogger(__name__)
 
     async def start(self, room_code: str, room_password: str = "") -> None:
@@ -111,43 +114,44 @@ class WebSocketBotClient:
         Raises:
             RuntimeError: If the client is already started.
         """
-        # Check if already started to prevent resource leaks
-        if self._running or self._client is not None:
-            raise RuntimeError(
-                "WebSocketBotClient is already started. Call stop() first."
+        async with self._lifecycle_lock:
+            # Check if already started to prevent resource leaks
+            if self._running or self._client is not None:
+                raise RuntimeError(
+                    "WebSocketBotClient is already started. Call stop() first."
+                )
+
+            # Create client in WebSocket mode for real-time updates
+            self._client = GameClient(
+                http_url=self.config.http_url,
+                ws_url=self.config.ws_url,
+                mode=ClientMode.WEBSOCKET,
             )
 
-        # Create client in WebSocket mode for real-time updates
-        self._client = GameClient(
-            http_url=self.config.http_url,
-            ws_url=self.config.ws_url,
-            mode=ClientMode.WEBSOCKET,
-        )
+            # Inject the client into the runner
+            # BotRunnerProtocol defines client as a required attribute
+            self.runner.client = self._client
 
-        # Inject the client into the runner
-        # BotRunnerProtocol defines client as a required attribute
-        self.runner.client = self._client
+            # Connect to server
+            await self._client.connect()
 
-        # Connect to server
-        await self._client.connect()
+            # Join the game room
+            await self._client.join_game(
+                room_code=room_code,
+                player_name=self.config.player_name,
+                room_password=room_password,
+                is_spectator=False,
+            )
 
-        # Join the game room
-        await self._client.join_game(
-            room_code=room_code,
-            player_name=self.config.player_name,
-            room_password=room_password,
-            is_spectator=False,
-        )
+            # Register message handler for WebSocket updates
+            self._client.register_message_handler(self._handle_message)
 
-        # Register message handler for WebSocket updates
-        self._client.register_message_handler(self._handle_message)
-
-        self._running = True
-        self._logger.info(
-            "WebSocketBotClient started: joined room %s as %s",
-            room_code,
-            self.config.player_name,
-        )
+            self._running = True
+            self._logger.info(
+                "WebSocketBotClient started: joined room %s as %s",
+                room_code,
+                self.config.player_name,
+            )
 
     async def stop(self) -> None:
         """Stop the bot client, leave the game and disconnect.
@@ -155,13 +159,15 @@ class WebSocketBotClient:
         Exits the room first: the server keeps the place of a player that only
         disconnects, and a room holds a limited number of them. Then closes the
         WebSocket connection and cleans up resources.
-        Safe to call even if not started.
+        Safe to call even if not started. Waits for a start() in progress, since a
+        bot can only exit a room that it has finished joining.
         """
-        self._running = False
+        async with self._lifecycle_lock:
+            self._running = False
 
-        if self._client is not None:
-            await self._client.exit_game()
-            self._client = None
+            if self._client is not None:
+                await self._client.exit_game()
+                self._client = None
 
         self._logger.info("WebSocketBotClient stopped")
 

@@ -6,6 +6,7 @@ Tests cover:
 - start() registers message handler
 - start() raises RuntimeError if called twice (idempotency check)
 - stop() exits the game and closes the client connection
+- stop() waits for a start() in progress
 - stop() is safe to call without start
 - stop() is safe to call multiple times
 - reset() delegates to runner.reset()
@@ -17,6 +18,7 @@ Tests cover:
 - Message handler only processes GameState messages
 """
 
+import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -215,6 +217,40 @@ class TestWebSocketBotClientStop:
         await bot_client.stop()
 
         mock_client.exit_game.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    @patch("bot.service.websocket_bot.GameClient")
+    async def test_stop_during_start_exits_after_join(
+        self, mock_game_client_class: MagicMock
+    ) -> None:
+        """stop() waits for a join in progress, and exits the game after it."""
+        events: list[str] = []
+        joining, answer = asyncio.Event(), asyncio.Event()
+
+        async def join_game(**_: object) -> None:
+            joining.set()
+            await answer.wait()
+            events.append("joined")
+
+        async def exit_game() -> None:
+            events.append("exited")
+
+        mock_client = AsyncMock(spec=GameClient)
+        mock_client.join_game.side_effect = join_game
+        mock_client.exit_game.side_effect = exit_game
+        mock_game_client_class.return_value = mock_client
+        bot_client = WebSocketBotClient(runner=MockBotRunner())  # ty: ignore[invalid-argument-type]
+
+        async with asyncio.timeout(5):
+            start = asyncio.create_task(bot_client.start(room_code="ROOM123"))
+            await joining.wait()
+            stop = asyncio.create_task(bot_client.stop())
+            await asyncio.sleep(0.01)  # Time for stop() to exit too early
+            answer.set()
+            await asyncio.gather(start, stop)
+
+        assert events == ["joined", "exited"]
+        assert bot_client.is_connected is False
 
     @pytest.mark.asyncio
     @patch("bot.service.websocket_bot.GameClient")
