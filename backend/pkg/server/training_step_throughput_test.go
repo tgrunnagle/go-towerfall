@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,8 @@ import (
 	"time"
 
 	"go-ws-server/pkg/server/types"
+
+	sdklog "go.opentelemetry.io/otel/sdk/log"
 )
 
 // Throughput floor of the training step endpoint, in room-steps per second.
@@ -29,7 +32,10 @@ func TestHandleTrainingStep_Throughput_MeetsFloor(t *testing.T) {
 		ticksPerStep  = 4
 		resetInterval = 100
 	)
-	s := newSteppedServer(t)
+	// With an exporting provider, as on a backend with a SIEM endpoint
+	provider := sdklog.NewLoggerProvider(sdklog.WithProcessor(sdklog.NewBatchProcessor(&siemRecorder{})))
+	t.Cleanup(func() { _ = provider.Shutdown(context.Background()) })
+	s := NewServer(WithTrainingStepAPI(true), WithLoggerProvider(provider))
 	rooms := make([]steppedPair, roomCount)
 	for i := range rooms {
 		rooms[i] = newSteppedPair(t, s, nil)

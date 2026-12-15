@@ -25,13 +25,15 @@ func (s *RoomManager) AddGameRoom(room *GameRoom) {
 }
 
 // AddSteppedGameRoom adds a stepped room unless maxStepped stepped rooms already
-// exist, and reports whether it was added.
-func (s *RoomManager) AddSteppedGameRoom(room *GameRoom, maxStepped int) bool {
+// exist, and reports whether it was added. If it is, onAdd runs before anyone can find the
+// room. It must not use the RoomManager.
+func (s *RoomManager) AddSteppedGameRoom(room *GameRoom, maxStepped int, onAdd func()) bool {
 	s.roomLock.Lock()
 	defer s.roomLock.Unlock()
 	if s.steppedRooms >= maxStepped {
 		return false
 	}
+	onAdd()
 	s.addLocked(room)
 	return true
 }
@@ -66,17 +68,6 @@ func (s *RoomManager) GetGameRoom(roomID string) (*GameRoom, bool) {
 	room, exists := s.gameRooms[roomID]
 	s.roomLock.Unlock()
 	return room, exists
-}
-
-func (s *RoomManager) GetNumberOfConnectedPlayers(roomID string) (int, bool) {
-	s.roomLock.Lock()
-	defer s.roomLock.Unlock()
-
-	room, exists := s.gameRooms[roomID]
-	if !exists {
-		return 0, false
-	}
-	return room.GetNumberOfConnectedPlayers(), true
 }
 
 func (s *RoomManager) GetGameRoomByCode(roomCode string) (*GameRoom, bool) {

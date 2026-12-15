@@ -29,6 +29,7 @@ This directory contains Kubernetes manifests for deploying the go-towerfall appl
 | `K8S_CONTEXT` | kubectl context to apply to (default: current; set by the tasks) | `kind-towerfall-my-worktree` |
 | `K8S_TUNNEL` | `true` to deploy the Cloudflare tunnel (default `true`; set by the tasks) | `false` |
 | `K8S_BOT2` | `true` (default) or `false`; any other value is an error. With `false`, bot2 is not rendered and `--apply` deletes any existing bot2 Deployment | `false` |
+| `SIEM_OTLP_ENDPOINT` | Base URL of an OTLP/HTTP receiver in the cluster that the backend sends its [SIEM events](../docs/architecture/backend.md#siem-events) to: `http://` or `https://`, a lowercase host, and an optional port and path, with no user name or password. It becomes `OTEL_EXPORTER_OTLP_ENDPOINT` on the backend. Unset (default), the backend sends none. Changing it restarts the backend, which ends the games in progress. Only the scripts in this directory read it: production is deployed from a private infrastructure repository, which would have to set `OTEL_EXPORTER_OTLP_ENDPOINT` on the backend itself. Before setting it on a public backend, add a rate limit: anyone can cause events | `http://collector.example.svc:4318` |
 
 ## Quick Start Using Task Commands
 

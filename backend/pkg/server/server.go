@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
+	otellog "go.opentelemetry.io/otel/log"
 )
 
 // TODO move to constants.go
@@ -76,6 +77,9 @@ type Server struct {
 
 	// trainingStepAPIEnabled allows stepped rooms and the training step endpoint
 	trainingStepAPIEnabled bool
+
+	// siem sends SIEM events, and nothing without WithLoggerProvider
+	siem siemEvents
 }
 
 // TrainingStepAPIEnvVar is the environment variable that enables stepped rooms and
@@ -96,6 +100,15 @@ func WithTrainingStepAPI(enabled bool) ServerOption {
 	}
 }
 
+// WithLoggerProvider makes the server send SIEM events to provider. Without it, or with nil,
+// it sends none. The server emits them while it holds locks, so the provider must only
+// queue them.
+func WithLoggerProvider(provider otellog.LoggerProvider) ServerOption {
+	return func(s *Server) {
+		s.siem = newSIEMEvents(provider)
+	}
+}
+
 // NewServer creates a new game server
 func NewServer(opts ...ServerOption) *Server {
 	server := &Server{
@@ -108,6 +121,7 @@ func NewServer(opts ...ServerOption) *Server {
 	for _, opt := range opts {
 		opt(server)
 	}
+	server.siem.serverStarted()
 
 	// Start the update worker
 	go server.runProcessGameUpdateQueue()
@@ -419,11 +433,17 @@ func (s *Server) cleanupInactiveRooms() {
 
 	now := time.Now()
 	for _, roomID := range roomIDs {
+		room, exists := s.roomManager.GetGameRoom(roomID)
+		if !exists {
+			continue
+		}
 		if now.Sub(s.lastActivity[roomID]) > ROOM_INACTIVE_TIMEOUT {
 			s.roomManager.RemoveGameRoom(roomID)
+			s.siem.roomRemoved(room, removedInactive)
 			log.Printf("Removed inactive game room: %s", roomID)
-		} else if numConnectedPlayers, exists := s.roomManager.GetNumberOfConnectedPlayers(roomID); exists && numConnectedPlayers == 0 {
+		} else if room.GetNumberOfConnectedPlayers() == 0 {
 			s.roomManager.RemoveGameRoom(roomID)
+			s.siem.roomRemoved(room, removedEmpty)
 			log.Printf("Removed empty game room: %s", roomID)
 		}
 	}

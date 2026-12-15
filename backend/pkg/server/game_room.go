@@ -159,6 +159,9 @@ type GameRoom struct {
 	// match is the state of the rounds of a match room, and nil in free play. It is
 	// guarded by simLock, and only the pointer, set once during construction, is not
 	match *match
+
+	// siem sends the SIEM events of the room. It is set once during construction
+	siem siemEvents
 }
 
 // lockedRand is a random source guarded by a mutex: *rand.Rand is not safe for
@@ -197,6 +200,7 @@ type roomConfig struct {
 	itemKinds []string
 	// roundsToWin makes a match room, unless it is 0
 	roundsToWin int
+	siem        siemEvents
 }
 
 // RoomOption customizes a GameRoom at construction.
@@ -241,6 +245,14 @@ func WithItemDrops(kinds ...string) RoomOption {
 func WithRounds(roundsToWin int) RoomOption {
 	return func(c *roomConfig) {
 		c.roundsToWin = roundsToWin
+	}
+}
+
+// withSIEMEvents makes the room report its deaths, won matches and leaves through siem.
+// Whoever creates or removes the room, or adds a player, reports that.
+func withSIEMEvents(siem siemEvents) RoomOption {
+	return func(c *roomConfig) {
+		c.siem = siem
 	}
 }
 
@@ -340,6 +352,7 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 		spawnRand:          newLockedRand(config.seed),
 		stepClock:          config.stepClock,
 		effects:            game_objects.NewRoomEffects(),
+		siem:               config.siem,
 	}
 	if config.itemDrops {
 		room.itemDrops = newItemDrops(config.itemKinds, config.clock.Now())
@@ -417,16 +430,21 @@ func (r *GameRoom) RemovePlayer(playerID string) {
 	r.simLock.Lock()
 	defer r.simLock.Unlock()
 
-	// Remove player's GameObject from the object manager if it exists
-	playerObject, exists := r.ObjectManager.GetObject(playerID)
-	if exists {
+	// Remove player's GameObject from the object manager. The manager keeps a nil entry for a
+	// removed object and reports it as existing, so only nil tells that it is already gone
+	playerObject, _ := r.ObjectManager.GetObject(playerID)
+	if playerObject != nil {
 		r.removeObject(playerObject)
 		r.playerLeftMatch(playerID)
 	}
 
 	r.LockObject.Lock()
 	defer r.LockObject.Unlock()
-	delete(r.Players, playerID)
+	// Two connections of a player can both remove it
+	if _, exists := r.Players[playerID]; exists {
+		delete(r.Players, playerID)
+		r.siem.playerLeft(r, playerID)
+	}
 }
 
 // GetAllGameObjectStates returns the state of all game objects in the room
@@ -587,9 +605,12 @@ func NewGameWithPlayerAndTrainingConfig(roomName string, playerName string, mapT
 	return room, player, nil
 }
 
+// errWrongRoomPassword is the error of AddPlayerToGame for a wrong room password.
+var errWrongRoomPassword = errors.New("invalid room password")
+
 func AddPlayerToGame(room *GameRoom, playerName string, roomPassword string, isSpectator bool) (*ConnectedPlayer, error) {
 	if room.Password != strings.ToUpper(roomPassword) {
-		return nil, errors.New("invalid room password")
+		return nil, errWrongRoomPassword
 	}
 
 	// Create player

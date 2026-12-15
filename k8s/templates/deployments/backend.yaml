@@ -26,6 +26,10 @@ spec:
           ports:
             - containerPort: 4000
               protocol: TCP
+          env:
+            # Empty sends no SIEM events
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: "${SIEM_OTLP_ENDPOINT}"
           securityContext:
             runAsUser: 10001
             runAsGroup: 10001

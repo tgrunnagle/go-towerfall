@@ -146,6 +146,7 @@ func (r *GameRoom) winMatch(winner *game_objects.PlayerGameObject, now time.Time
 	m := r.match
 	m.enter(types.MatchPhaseMatchOver, now)
 	m.winnerID, m.winnerName = winner.GetID(), winner.Name
+	r.siem.matchWon(r, winner.GetID(), m.round)
 	log.Printf("Player %s won the match in room %s after %d rounds", winner.GetID(), r.ID, m.round)
 }
 

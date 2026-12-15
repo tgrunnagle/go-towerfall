@@ -49,6 +49,7 @@ func (s *Server) handleRejoinGame(conn *Connection, req types.RejoinGameRequest)
 	player, exists := room.GetPlayer(req.PlayerID)
 	if !exists {
 		log.Printf("handleRejoinGame: Player %s not found in room %s", req.PlayerID, req.RoomID)
+		s.siem.accessDenied(deniedRejoin, deniedPlayerNotFound, room)
 		conn.WriteMutex.Lock()
 		err := conn.connection.WriteJSON(types.Message{
 			Type:    "RejoinGameResponse",
@@ -63,6 +64,11 @@ func (s *Server) handleRejoinGame(conn *Connection, req types.RejoinGameRequest)
 
 	if player.Token != req.PlayerToken {
 		log.Printf("handleRejoinGame: Invalid player token for player %s in room %s", req.PlayerID, req.RoomID)
+		reason := deniedInvalidToken
+		if req.PlayerToken == "" {
+			reason = deniedMissingToken
+		}
+		s.siem.accessDenied(deniedRejoin, reason, room)
 		conn.WriteMutex.Lock()
 		err := conn.connection.WriteJSON(types.Message{
 			Type:    "RejoinGameResponse",
@@ -342,8 +348,15 @@ func applyEventLocked(room *GameRoom, event *game_objects.GameEvent) *HandleEven
 
 		// Record kill for the player who killed (if any). One that died in the blast of its
 		// own bomb arrow or mine gets no kill for that
-		if killerID, ok := raised.Data["killerID"].(string); ok && killerID != "" && killerID != victimID {
+		killerID, _ := raised.Data["killerID"].(string)
+		if killerID == victimID {
+			killerID = ""
+		}
+		if killerID != "" {
 			room.RecordKill(killerID)
+		}
+		if victimID != "" {
+			room.siem.playerDied(room, victimID, killerID)
 		}
 
 		// Track kills for training mode completion
