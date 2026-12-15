@@ -88,7 +88,10 @@ class StorageBackend:
     SB3_MODEL_FILENAME = "model.zip"
     METADATA_FILENAME = "metadata.json"
     MODEL_DIR_PATTERN = re.compile(r"ppo_gen_(\d+)")
-    """A model directory's name; the digits are its generation."""
+    """A model directory's name; the digits are its generation.
+
+    The parsing half of `ModelRegistry.MODEL_ID_FORMAT`: change them together.
+    """
     LOCK_TIMEOUT = 60.0  # seconds; a registration holds it while it saves a model
 
     def __init__(self, registry_path: str | Path):

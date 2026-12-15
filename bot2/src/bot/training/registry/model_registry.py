@@ -174,6 +174,8 @@ class ModelRegistry:
     """
 
     MODEL_ID_FORMAT = "ppo_gen_{generation:03d}"
+    """A model's ID, which names its directory; `StorageBackend.MODEL_DIR_PATTERN`
+    parses it back, so change them together."""
 
     def __init__(self, registry_path: str | Path):
         """Initialize the model registry.
