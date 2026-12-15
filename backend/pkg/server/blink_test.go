@@ -108,7 +108,7 @@ func TestBlinkArrow_Lands_ShooterFits(t *testing.T) {
 		// Too low for a player: the first place back along the way that fits is at its mouth
 		"end of a slot": {
 			blocks: [][4]float64{{500, 265, 600, 285}, {500, 315, 600, 335}, {600, 240, 620, 360}},
-			x:      350, y: 298, dx: 800, minX: 470, maxX: 490, minY: 290, maxY: 312, shortOfArrow: true,
+			x:      350, y: 298, dx: 800, minX: 485, maxX: 488, minY: 290, maxY: 312, shortOfArrow: true,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -172,8 +172,10 @@ func TestBlinkArrow_Lands_StopsAndKeepsAirMoves(t *testing.T) {
 
 	assertVelocity(t, room, "killer", 0, 0)
 	assertAir(t, room, "killer", false, 1)
-	// Gravity takes over from rest
+	// Gravity takes over from rest. A dash that went on would move the shooter sideways from the
+	// second tick: the first only ends it
 	start := storedXY(t, room, "killer")
+	tick()
 	tick()
 	if at := storedXY(t, room, "killer"); at[0] != start[0] {
 		t.Errorf("the shooter moved sideways from %v to %v", start, at)
@@ -394,6 +396,32 @@ func TestBlinkArrow_RespawnedShooter_Stays(t *testing.T) {
 	}
 	if arrow.GetState()[constants.StateArrowGrounded] != true || arrowKind(arrow) != "" {
 		t.Errorf("arrow state %v, want an ordinary landed one", arrow.GetState())
+	}
+}
+
+// A death takes the blink away from the arrows shot before it only.
+func TestBlinkArrow_AfterRespawn_Moves(t *testing.T) {
+	t.Parallel()
+	room, clock := newManualClockRoom(t, nil)
+	shooter := roomPlayer(t, room, "killer")
+	placePlayer(room, shooter, blinkShooterX, blinkShooterY)
+	placePlayer(room, roomPlayer(t, room, "victim"), 700, 540)
+	placeArrow(room, "kill", roomPlayer(t, room, "victim"), blinkShooterX-35, blinkShooterY, false)
+	if deathsInUpdate(tickUpdate(t, room, clock))["killer"] != 1 {
+		t.Fatal("the shooter did not die")
+	}
+	clock.Advance(time.Duration(constants.PlayerRespawnTimeSec * float64(time.Second)))
+	tickUpdate(t, room, clock)
+	if playerDead(t, shooter) {
+		t.Fatal("the shooter did not respawn")
+	}
+	placePlayer(room, shooter, blinkShooterX, blinkShooterY)
+	placeBlinkArrow(t, room, "blink", "killer", openX, 500, 0, 500)
+
+	tickUntilBlink(t, func() *types.GameUpdate { return tickUpdate(t, room, clock) })
+
+	if at := storedXY(t, room, "killer"); at[0] != openX {
+		t.Errorf("the shooter is at %v, want it at x = %v, where the arrow landed", at, openX)
 	}
 }
 
