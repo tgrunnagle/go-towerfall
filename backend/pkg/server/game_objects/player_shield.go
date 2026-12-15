@@ -1,7 +1,6 @@
 package game_objects
 
 import (
-	"maps"
 	"time"
 
 	"go-ws-server/pkg/server/constants"
@@ -11,24 +10,10 @@ import (
 // shieldGrace is how long after its shield popped a player cannot die.
 const shieldGrace = time.Duration(constants.PlayerShieldGraceSec * float64(time.Second))
 
-// effects returns the player items that act on the player. Never change the map: see
-// clearEffects.
-func (p *PlayerGameObject) effects() map[string]float64 {
-	effects, _ := p.GetStateValue(constants.StateEffects)
-	return effects.(map[string]float64)
-}
-
 // hasShield reports whether the player has a shield that has not popped yet.
 func (p *PlayerGameObject) hasShield() bool {
 	_, active := p.effects()[constants.ItemKindShield]
 	return active
-}
-
-// startShield gives the player a shield, which has no time limit.
-func (p *PlayerGameObject) startShield() {
-	effects := maps.Clone(p.effects())
-	effects[constants.ItemKindShield] = 0
-	p.SetState(constants.StateEffects, effects)
 }
 
 // absorbDeath reports whether the player survives what would kill it at (x, y) at now: its
@@ -42,9 +27,7 @@ func (p *PlayerGameObject) absorbDeath(roomID string, x, y float64, now time.Tim
 	if !p.hasShield() {
 		return false, nil
 	}
-	effects := maps.Clone(p.effects())
-	delete(effects, constants.ItemKindShield)
-	p.SetState(constants.StateEffects, effects)
+	p.endEffect(constants.ItemKindShield)
 	p.shieldGraceEnd = now.Add(shieldGrace)
 	return true, []*GameEvent{NewGameEvent(
 		roomID,

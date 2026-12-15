@@ -75,6 +75,7 @@ export const FRAMES = {
     blackHole: { sheet: 'items', x: 0, y: 80, w: 12, h: 12 },
     blackHoleArrow: { sheet: 'items', x: 14, y: 82, w: 10, h: 7 },
     blackHoleIcon: { sheet: 'items', x: 26, y: 82, w: 5, h: 7 },
+    boots: { sheet: 'items', x: 34, y: 80, w: 13, h: 11 },
 
     ...Object.fromEntries(tileFrames),
 };

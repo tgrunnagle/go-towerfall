@@ -31,7 +31,7 @@ func TestTakeItem_OnlyArrowItemsUseTheSlot(t *testing.T) {
 			item := NewItemGameObject("item", "new", 100, 100)
 			item.itemType = tt.itemType
 
-			event := player.takeItem("room", item)
+			event := player.takeItem("room", item, player.clock.Now())
 			if taken := event != nil; taken != tt.wantTaken || item.Taken() != tt.wantTaken {
 				t.Errorf("taken = %v, marked as taken = %v, want %v", taken, item.Taken(), tt.wantTaken)
 			}

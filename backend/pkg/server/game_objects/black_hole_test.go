@@ -116,7 +116,10 @@ func TestPullTowards_WrapAcrossBottom_CountsAsPlayersWrap(t *testing.T) {
 	t.Parallel()
 	for name, tt := range map[string]struct {
 		committed bool
-		lastWrap  wrapWay
+		// boots says that the player wears feather boots, with which the same air moves do not
+		// commit it
+		boots    bool
+		lastWrap wrapWay
 		// kicking says that the player is in the lock after a wall jump, which keeps its dx
 		kicking bool
 		// startDx is the player's own dx before the pull
@@ -132,6 +135,9 @@ func TestPullTowards_WrapAcrossBottom_CountsAsPlayersWrap(t *testing.T) {
 		"committed and kicking, second wrap down ends": {
 			committed: true, lastWrap: wrapDown, kicking: true, startDx: 150, wantMoves: constants.PlayerMaxJumps - 1, wantDx: 150,
 		},
+		"as many air moves with boots, second wrap down": {
+			committed: true, boots: true, lastWrap: wrapDown, startDx: 150, wantMoves: constants.PlayerMaxJumps, wantDx: 150,
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -140,6 +146,9 @@ func TestPullTowards_WrapAcrossBottom_CountsAsPlayersWrap(t *testing.T) {
 			player := newWrappingPlayer(t, clock, 400, bottom-10)
 			if tt.committed {
 				player.SetState(constants.StateJumpCount, constants.PlayerMaxJumps)
+			}
+			if tt.boots {
+				player.startTimedEffect(constants.ItemKindFeatherBoots, featherBootsDuration, clock.Now())
 			}
 			player.lastWrap = tt.lastWrap
 			player.kicking = tt.kicking
