@@ -157,7 +157,10 @@ class TestCurriculum:
         try:
             curriculum = _wait_for(tmp_path, second_run_is_under_way, alive=True)
             curriculum_id = curriculum.curriculum_id
-            _train(tmp_path, "stop", "--run-id", curriculum.steps[1].run_id or "")
+            # Not `train stop`: on a busy machine the run can end before that
+            # command has started.
+            tracker = RunTracker(tmp_path / ".training_runs")
+            tracker.request_stop(curriculum.steps[1].run_id or "")
             stopped = _wait_for(tmp_path, lambda c: c.state != "running", alive=False)
         finally:
             subprocess.run(  # noqa: S603  argv is sys.executable plus our CLI args, no shell
