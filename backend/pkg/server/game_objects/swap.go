@@ -16,6 +16,7 @@ import (
 func ResolveSwaps(roomID string, roomObjects []GameObject) ([]GameObject, []*GameEvent) {
 	var changed []GameObject
 	var events []*GameEvent
+	var solids []*geo.Polygon
 	for _, obj := range roomObjects {
 		arrow, ok := obj.(*ArrowGameObject)
 		if !ok || !arrow.isSwap() {
@@ -42,8 +43,13 @@ func ResolveSwaps(roomID string, roomObjects []GameObject) ([]GameObject, []*Gam
 		if !shooterAlive || !targetAlive {
 			continue
 		}
-		shooter.swapTo(targetX, targetY)
-		target.swapTo(shooterX, shooterY)
+		if solids == nil {
+			solids = solidPolygons(roomObjects)
+		}
+		shooterCircle := geo.NewCircle(geo.NewPoint(shooterX, shooterY), shooter.radius())
+		targetCircle := geo.NewCircle(geo.NewPoint(targetX, targetY), target.radius())
+		shooter.swapTo(targetCircle, solids)
+		target.swapTo(shooterCircle, solids)
 		changed = append(changed, shooter, target)
 		events = append(events, NewGameEvent(
 			roomID,
@@ -77,15 +83,24 @@ func (p *PlayerGameObject) hitBySwapArrow(roomID string, arrow *ArrowGameObject,
 	return p.dropArrow(roomID)
 }
 
-// swapTo puts the player at (x, y), where another player was. It keeps its velocity, its keys
-// and its air moves.
-func (p *PlayerGameObject) swapTo(x, y float64) {
+// swapTo puts the player where other, the circle of another player, was. It keeps its velocity,
+// its keys and its air moves. If one of the two is a giant the player's feet go where the other's
+// were, and a giant that does not fit there among solids shrinks, until it does.
+func (p *PlayerGameObject) swapTo(other *geo.Circle, solids []*geo.Polygon) {
 	p.eventMutex.Lock()
 	defer p.eventMutex.Unlock()
 
+	x, radius := other.C.X, p.radius()
+	y := other.C.Y + other.R - radius
+	if radius != other.R && !p.fits(x, y, radius, solids) {
+		// Inside the other's circle, at its centre, a player of the normal size always fits
+		y = other.C.Y
+		radius = constants.PlayerRadius
+	}
 	p.setStates(map[string]interface{}{
-		constants.StateX: x,
-		constants.StateY: y,
+		constants.StateX:      x,
+		constants.StateY:      y,
+		constants.StateRadius: radius,
 	})
 	// The next tick finds out whether there is ground here
 	p.onGround = false

@@ -223,9 +223,14 @@ func (p *PlayerGameObject) dieAndDropArrow(roomID, killerID string) (bool, []*Ga
 	return true, append(events, p.diedEvent(roomID, killerID, x, y))
 }
 
-// bounce sends the player up after a stomp, which counts as a landing: it gets its air
-// moves back, and a commitment or a dash ends.
+// bounce sends the player up after a stomp.
 func (p *PlayerGameObject) bounce() {
+	p.throwUp(constants.PlayerStompBounceMetersPerSec * constants.PxPerMeter)
+}
+
+// throwUp sends the player up at speed, in px/s, off another player or the ground. That counts
+// as a landing: it gets its air moves back, and a commitment or a dash ends.
+func (p *PlayerGameObject) throwUp(speed float64) {
 	p.eventMutex.Lock()
 	defer p.eventMutex.Unlock()
 
@@ -237,6 +242,6 @@ func (p *PlayerGameObject) bounce() {
 	if motion.dashing {
 		motion.endDash()
 	}
-	motion.dy = -constants.PlayerStompBounceMetersPerSec * constants.PxPerMeter
+	motion.dy = -speed
 	p.storeMotion(motion, lastUpdate)
 }

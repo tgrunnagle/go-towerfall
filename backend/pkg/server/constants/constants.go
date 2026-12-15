@@ -46,6 +46,7 @@ const (
 
 	ItemKindFeatherBoots = "boots"      // gives its holder one more air move and a slower fall for a while
 	ItemKindMagnet       = "magnet"     // pulls the arrows on the ground to its holder for a while
+	ItemKindGiant        = "giant"      // makes its holder twice as big for a while
 	ItemKindLowGravity   = "lowgravity" // lowers the gravity of every player and arrow in the room for a while
 )
 
@@ -171,6 +172,12 @@ const (
 
 	MagnetDurationSec            = 5.0  // from when a magnet is taken
 	MagnetArrowSpeedMetersPerSec = 15.0 // of an arrow on its way to the holder of a magnet
+
+	GiantDurationSec              = 8.0              // from when the item is taken
+	GiantRadiusPx                 = 2 * PlayerRadius // of a player that it makes a giant
+	GiantShakeMinFallMetersPerSec = 10.0             // the slowest fall after which a giant's landing on the ground shakes it
+	GiantShakeReachPx             = 160.0            // from the centre of a giant that lands to the centre of a player it throws up
+	GiantThrowSpeedMetersPerSec   = 12.0             // up, of a player that is thrown
 
 	LowGravityDurationSec = 8.0 // from when it is taken; taking another starts it again
 	LowGravityRatio       = 0.4 // the part of their normal gravity that acts on players and arrows meanwhile

@@ -70,6 +70,9 @@ type PlayerGameObject struct {
 	// arrows (ResolveMagnets). magnetPulledAt is zero without a magnet
 	magnetEnd      time.Time
 	magnetPulledAt time.Time
+	// shakeAt is where the player, as a giant, has landed hard since the last ResolveShakes, and
+	// nil if it has not
+	shakeAt *geo.Point
 	// actionCounts is what the player has done since the room last cleared its stats
 	actionCounts ActionCounts
 
@@ -186,6 +189,7 @@ func (p *PlayerGameObject) GetState() map[string]interface{} {
 	motion := p.moveTo(now, nil)
 	result[constants.StateX] = motion.x
 	result[constants.StateY] = motion.y
+	result[constants.StateRadius] = motion.radius
 	result[constants.StateDx] = motion.dx
 	result[constants.StateDy] = motion.dy
 	result[constants.StateDashing] = motion.dashing
@@ -481,6 +485,9 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 		}
 
 		collides, collisionPoints := otherShape.CollidesWith(playerShape)
+		if !collides && motion.isGiant() {
+			collides, collisionPoints = motion.encloses(otherShape)
+		}
 		passed, passedPoints := p.passedBy(obj, playerShape)
 		if passed {
 			collisionPoints = passedPoints
@@ -583,6 +590,9 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 	// Update location state
 	if !died {
 		p.settle(motion)
+		if giant, _ := p.timedEffect(constants.ItemKindGiant, now); giant {
+			p.grow(motion)
+		}
 		p.storeMotion(motion, now)
 	}
 
@@ -700,6 +710,8 @@ func (p *PlayerGameObject) handleDeath() {
 	p.SetState(constants.StateShooting, false)
 	p.SetState(constants.StateItem, "")
 	p.clearEffects()
+	p.shrinkNow()
+	p.shakeAt = nil
 	p.SetState(constants.StateDx, 0.0)
 	p.SetState(constants.StateDy, 0.0)
 	p.SetState(constants.StateLastLocUpdateTime, p.clock.Now())
@@ -733,10 +745,11 @@ func (p *PlayerGameObject) respawnIfDue() bool {
 }
 
 // clearMovement forgets how the player moved before it was placed somewhere new: the keys
-// it held, its dash, its wall jumps, the ground under it, its last stomp check and the pull of
-// black holes.
+// it held, its dash, its wall jumps, the ground under it, its last stomp check, a giant's landing
+// and the pull of black holes.
 func (p *PlayerGameObject) clearMovement() {
 	p.stompCheck = nil
+	p.shakeAt = nil
 	p.dropPull()
 	p.held = heldKeys{}
 	p.dashing = false
@@ -844,6 +857,7 @@ func (p *PlayerGameObject) Reset(x, y float64) {
 	// Lose any item, and the effects of those taken
 	p.SetState(constants.StateItem, "")
 	p.clearEffects()
+	p.SetState(constants.StateRadius, constants.PlayerRadius)
 
 	// Update last location update time
 	p.SetState(constants.StateLastLocUpdateTime, p.clock.Now())

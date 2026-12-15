@@ -102,6 +102,12 @@ var itemKinds = []ItemKind{
 		Description: "Every arrow on the ground comes to you, for five seconds.",
 	},
 	{
+		Kind:        constants.ItemKindGiant,
+		Type:        ItemTypePlayer,
+		Name:        "Giant",
+		Description: "Twice the size for eight seconds. Land hard, and the ground shakes.",
+	},
+	{
 		Kind:        constants.ItemKindLowGravity,
 		Type:        ItemTypeRoom,
 		Name:        "Low gravity",
