@@ -167,30 +167,30 @@ def start(
     console.print(f"[bold]Server:[/bold] {orch_config.game_server_url}")
     console.print()
 
-    if background:
-        # Spawn training in a background process
-        pid = spawn_trainer(run.run_id)
-        run.start(pid=pid)
-        tracker.save_run(run)
+    _train(tracker, run, background)
 
-        print_success("Training started in background!")
-        console.print(f"  Run ID: [cyan]{run.run_id}[/cyan]")
-        console.print(f"  Process ID: [dim]{pid}[/dim]")
-        console.print()
-        console.print("[bold]Check status:[/bold]")
-        console.print(f"  uv run python -m bot.cli train status --run-id {run.run_id}")
-        console.print()
-        console.print("[bold]Stop training:[/bold]")
-        console.print(f"  uv run python -m bot.cli train stop --run-id {run.run_id}")
+
+def _train(tracker: RunTracker, run: TrainingRun, background: bool) -> None:
+    """Train a recorded run, here or in a background process."""
+    if not background:
+        if RunSession(tracker, run.run_id).run().state == "failed":
+            raise typer.Exit(1)
         return
 
-    _train_in_foreground(tracker, run.run_id)
+    pid = spawn_trainer(tracker, run.run_id)
+    run.start(pid=pid)
+    tracker.save_run(run)
 
-
-def _train_in_foreground(tracker: RunTracker, run_id: str) -> None:
-    """Train a recorded run in this process, exiting non-zero if it fails."""
-    if RunSession(tracker, run_id).run().state == "failed":
-        raise typer.Exit(1)
+    print_success("Training started in background!")
+    console.print(f"  Run ID: [cyan]{run.run_id}[/cyan]")
+    console.print(f"  Process ID: [dim]{pid}[/dim]")
+    console.print(f"  Log: {tracker.log_path(run.run_id)}", soft_wrap=True)
+    console.print()
+    console.print("[bold]Check status:[/bold]")
+    console.print(f"  uv run python -m bot.cli train status --run-id {run.run_id}")
+    console.print()
+    console.print("[bold]Stop training:[/bold]")
+    console.print(f"  uv run python -m bot.cli train stop --run-id {run.run_id}")
 
 
 def _predates_sb3(subject: str) -> str:
@@ -361,6 +361,10 @@ def resume(
             "--run-id keeps the run's own",
         ),
     ] = None,
+    background: Annotated[
+        bool,
+        typer.Option("--background", "-b", help="Run training in background"),
+    ] = False,
 ) -> None:
     """Resume a paused or stopped training run.
 
@@ -472,7 +476,7 @@ def resume(
         console.print(f"[bold]Registry:[/bold] {config.registry_path}")
 
     tracker.save_run(run)
-    _train_in_foreground(tracker, run.run_id)
+    _train(tracker, run, background)
 
 
 @app.command("status")

@@ -260,13 +260,12 @@ class TestTrainStartupErrors:
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
-        caplog: pytest.LogCaptureFixture,
     ) -> None:
-        """AC2.5: an env error exits non-zero and its text shows once.
+        """AC3.3 of #308: an env error exits non-zero and its text shows once, and
+        a warning from the opponent pool shows too.
 
-        The orchestrator logs it; without a logging setup Python prints that
-        record to stderr, so the CLI's own line does not repeat the text.
-        Here pytest captures the log, so output and log are counted together.
+        The orchestrator logs the error, so the CLI's own line does not repeat
+        the text. The run's log has both as well.
         """
         from functools import partial
 
@@ -277,8 +276,10 @@ class TestTrainStartupErrors:
         )
 
         from bot.gym.stepped_env import SteppedEnvError
-        from bot.training.orchestrator import TrainingOrchestrator
+        from bot.training.registry import model_registry
+        from bot.training.self_play import SelfPlayTrainer
         from tests.unit.fake_game_env import FakeGameEnv
+        from tests.unit.registry_models import add_sb3_model
 
         error_text = "Room room-3 failed to step with error code 'not_found'"
 
@@ -295,20 +296,33 @@ class TestTrainStartupErrors:
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", str(tmp_path))
         monkeypatch.setattr(
-            "bot.cli.run_session.TrainingOrchestrator",
-            partial(TrainingOrchestrator, env_factory=failing_factory),
+            "bot.cli.run_session.SelfPlayTrainer",
+            partial(SelfPlayTrainer, env_factory=failing_factory),
         )
+        registry = ModelRegistry(tmp_path / "reg")
+        for commit in ("a" * 40, "b" * 40):
+            with monkeypatch.context() as patched:
+                patched.setattr(model_registry, "checkout_commit", lambda: commit)
+                add_sb3_model(registry)
 
         result = runner.invoke(
-            app, ["train", "start", "--num-envs", "2", "--timesteps", "64"]
+            app,
+            [
+                *("train", "start", "--num-envs", "2", "--timesteps", "64"),
+                *("--opponent", "self_play", "--registry", str(tmp_path / "reg")),
+            ],
         )
 
         assert result.exit_code == 1
         output = strip_ansi(result.output)
-        logged = [r.getMessage() for r in caplog.records]
-        assert output.count(error_text) + sum(error_text in m for m in logged) == 1
+        assert output.count(error_text) == 1
+        assert output.count("models were trained at different commits") == 1
         assert "Training failed; the error is logged above" in output
-        [run] = RunTracker(str(tmp_path)).list_runs()
+        tracker = RunTracker(str(tmp_path))
+        [run] = tracker.list_runs()
+        log = tracker.log_path(run.run_id).read_text(encoding="utf-8")
+        assert log.count(error_text) == 1
+        assert log.count("models were trained at different commits") == 1
         assert list(Path(run.checkpoint_dir).glob("checkpoint_*.zip"))
 
     def test_checkpoint_save_failure_is_printed(
@@ -381,7 +395,6 @@ class TestTrainStartupErrors:
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
-        caplog: pytest.LogCaptureFixture,
     ) -> None:
         """`train resume` reports a logged training error once, like `start`."""
         from functools import partial
@@ -424,8 +437,7 @@ class TestTrainStartupErrors:
 
         assert result.exit_code == 1
         output = strip_ansi(result.output)
-        logged = [r.getMessage() for r in caplog.records]
-        assert output.count(error_text) + sum(error_text in m for m in logged) == 1
+        assert output.count(error_text) == 1
         assert "Training failed; the error is logged above" in output
 
     def test_resume_missing_checkpoint_file_is_rejected(

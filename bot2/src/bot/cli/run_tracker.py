@@ -24,6 +24,9 @@ from bot.atomic_file import read_text, replace_text
 RUN_FILENAME = "run.json"
 """A run's record, in its run directory."""
 
+LOG_FILENAME = "train.log"
+"""What a run's trainers logged, in its run directory."""
+
 CHECKPOINTS_DIRNAME = "checkpoints"
 """Where a run directory keeps checkpoints when no other directory is set."""
 
@@ -187,6 +190,10 @@ class RunTracker:
     def run_dir(self, run_id: str) -> Path:
         """The directory of one run."""
         return self.runs_dir / run_id
+
+    def log_path(self, run_id: str) -> Path:
+        """The log of one run, which every process that trains it appends to."""
+        return self.run_dir(run_id) / LOG_FILENAME
 
     def _record_path(self, run_id: str) -> Path:
         return self.run_dir(run_id) / RUN_FILENAME

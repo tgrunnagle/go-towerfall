@@ -8,6 +8,7 @@ background trainer.
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import signal
 import subprocess
@@ -27,6 +28,10 @@ from bot.training.orchestrator import TrainingOrchestrator
 from bot.training.orchestrator_config import OrchestratorConfig
 from bot.training.registry import ModelMetadata
 from bot.training.self_play import SelfPlayTrainer
+
+logger = logging.getLogger(__name__)
+
+LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 
 # PyTorch threads of a training process whose model is on the CPU. The default
 # network is too small to gain from more: one 8,192-step iteration on a 24-thread
@@ -86,12 +91,45 @@ class RunSession:
             run.resume()
             run.pid = pid
         self._save()
-        with self._signals_stop():
+        with self._logging(), self._signals_stop():
             self._train()
         return run
 
     def _save(self) -> None:
         self._tracker.save_run(self._run)
+
+    @contextmanager
+    def _logging(self) -> Generator[None]:
+        """Append the `bot` logger's INFO records to the run's log.
+
+        Not the root logger's: httpx logs every request, one per environment
+        step. A background trainer's stderr is the run's log already, and it
+        writes there: on Windows a second handle on the file would overwrite
+        what the first one wrote. In the foreground, warnings and errors also
+        go where Python sends those of a program that sets up no logging: to
+        stderr, above the progress display.
+        """
+        handlers: list[logging.Handler]
+        if self._background:
+            handlers = [logging.StreamHandler()]
+        else:
+            log_path = self._tracker.log_path(self._run_id)
+            handlers = [logging.FileHandler(log_path, encoding="utf-8")]
+        handlers[0].setFormatter(logging.Formatter(LOG_FORMAT))
+        if not self._background and logging.lastResort is not None:
+            handlers.append(logging.lastResort)
+        bot_logger = logging.getLogger("bot")
+        level = bot_logger.level
+        bot_logger.setLevel(logging.INFO)
+        for handler in handlers:
+            bot_logger.addHandler(handler)
+        try:
+            yield
+        finally:
+            for handler in handlers:
+                bot_logger.removeHandler(handler)
+            handlers[0].close()
+            bot_logger.setLevel(level)
 
     @contextmanager
     def _signals_stop(self) -> Generator[None]:
@@ -165,16 +203,16 @@ class RunSession:
         # Loading can drop a starting model that has been deleted.
         run.config_snapshot = orchestrator.config.to_dict()
         self._save()
-        if self._background:
-            return
         if run.config_path and replaced:
-            print_warning(
-                "Keeping the checkpoint's PPO hyperparameters, which differ "
-                f"from the configuration's: {'; '.join(replaced)}"
+            logger.warning(
+                "Keeping the checkpoint's PPO hyperparameters, which differ from "
+                "the configuration's: %s",
+                "; ".join(replaced),
             )
-        console.print(
-            f"[green]Resumed at timestep {orchestrator.total_timesteps:,}[/green]"
-        )
+        if not self._background:
+            console.print(
+                f"[green]Resumed at timestep {orchestrator.total_timesteps:,}[/green]"
+            )
 
     def _on_event(
         self, event: dict[str, Any], display: TrainingProgressDisplay | None
@@ -213,14 +251,12 @@ class RunSession:
 
         The text is left out only when this very error is the one the
         orchestrator logged; a later error (a failed checkpoint save, a failure
-        in cleanup) is printed in full.
+        in cleanup) is logged in full.
         """
-        if self._background:
-            return
-        if self._orchestrator is not None and self._orchestrator.logged_error is error:
+        if self._orchestrator is None or self._orchestrator.logged_error is not error:
+            logger.error("Training failed: %s", error)
+        elif not self._background:
             print_error("Training failed; the error is logged above")
-        else:
-            print_error(f"Training failed: {error}")
 
 
 def _print_completion(metadata: ModelMetadata | None, run: TrainingRun) -> None:
@@ -254,8 +290,10 @@ def _print_completion(metadata: ModelMetadata | None, run: TrainingRun) -> None:
             console.print(f"    {evaluation.play.describe()}")
 
 
-def spawn_trainer(run_id: str) -> int:
+def spawn_trainer(tracker: RunTracker, run_id: str) -> int:
     """Spawn a detached process that trains a recorded run.
+
+    Its output goes to the end of the run's log.
 
     Returns:
         Process ID of the spawned process
@@ -277,11 +315,14 @@ def spawn_trainer(run_id: str) -> int:
         }
     else:
         detached = {"start_new_session": True}
-    process = subprocess.Popen(  # noqa: S603  argv is sys.executable plus our CLI args, no shell
-        command,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        **detached,
-    )
+    with open(tracker.log_path(run_id), "ab") as log:
+        process = subprocess.Popen(  # noqa: S603  argv is sys.executable plus our CLI args, no shell
+            command,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            # Else Windows encodes redirected output in the ANSI code page.
+            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+            **detached,
+        )
     return process.pid
