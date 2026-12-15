@@ -83,7 +83,8 @@ uv run python -m bot.cli train curriculum resume <curriculum-id>
 
 Each step is an ordinary run, which `train list` shows, and starts from the model the
 one before it registered last. The whole file is checked before anything is trained.
-`--server`, `--seed`, `--registry` and `--background` work as on `train start`.
+`--server`, `--seed` and `--background` work as on `train start`, and `--registry` names
+a registry to use in place of the curriculum's own.
 
 `min_win_rate` is an optional **gate**: the lower bound of the 95% interval of the model's
 win rate must be at least this, or the curriculum ends there as failed. With the default
@@ -92,14 +93,16 @@ that failed its gate, start a new curriculum with `init_model_id` set to it in t
 config and `--registry` naming its registry; the failure message gives both.
 
 Stopping the current run, with `train stop` or Ctrl-C, stops the curriculum.
+`train stop --force` kills its process, and its status is then `INTERRUPTED`.
 `train curriculum resume` continues it, also after a failed run or a killed process:
 completed steps are not trained again, and the unfinished run goes on from its
 checkpoint. It uses the steps and the config recorded at the start, whatever the files
 say now; `--server` gives it another server.
 
-The record, the background log and the models are in
-`.training_curricula/<curriculum-id>/`. The base config's `registry_path` and
-`checkpoint_dir` do not apply, and it must not set `opponent_model_id`.
+The record, the background log and, unless `--registry` names another registry, the
+models (in `registry/`) are in `.training_curricula/<curriculum-id>/`. The base
+config's `registry_path` and `checkpoint_dir` do not apply, and it must not set
+`opponent_model_id`.
 
 ### Self-play
 
