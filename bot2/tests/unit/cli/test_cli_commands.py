@@ -2,6 +2,7 @@
 
 import re
 import tempfile
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from typing import Literal
@@ -13,8 +14,8 @@ from stable_baselines3 import PPO
 from stable_baselines3.common.vec_env import DummyVecEnv, VecEnv
 from typer.testing import CliRunner
 
-from bot.cli.commands.train import _make_orchestrator
 from bot.cli.main import app
+from bot.cli.run_session import RunSession, make_orchestrator
 from bot.cli.run_tracker import RunTracker, TrainingRun
 from bot.config import PPOConfig, PPOCoreConfig, TrainingConfig
 from bot.training.orchestrator import EnvSpec, TrainingOrchestrator
@@ -29,6 +30,22 @@ def strip_ansi(text: str) -> str:
     """Remove ANSI escape codes from text."""
     ansi_escape = re.compile(r"\x1b\[[0-9;]*m")
     return ansi_escape.sub("", text)
+
+
+def stub_training(
+    monkeypatch: pytest.MonkeyPatch,
+) -> list[tuple[OrchestratorConfig, TrainingRun]]:
+    """Collect what each foreground run would train, instead of training it."""
+    started: list[tuple[OrchestratorConfig, TrainingRun]] = []
+
+    def fake_run(session: RunSession) -> TrainingRun:
+        run = session._tracker.get_run(session._run_id)
+        assert run is not None
+        started.append((OrchestratorConfig.from_dict(run.config_snapshot), run))
+        return replace(run, state="completed")
+
+    monkeypatch.setattr(RunSession, "run", fake_run)
+    return started
 
 
 class TestMainApp:
@@ -97,7 +114,7 @@ class TestTrainCommands:
         with tempfile.TemporaryDirectory() as tmpdir:
             with patch("bot.cli.commands.train.DEFAULT_RUNS_DIR", tmpdir):
                 # Mock subprocess.Popen to avoid actually spawning
-                mock_process = patch("bot.cli.commands.train.subprocess.Popen").start()
+                mock_process = patch("bot.cli.run_session.subprocess.Popen").start()
                 mock_process.return_value.pid = 12345
 
                 result = runner.invoke(app, ["train", "start", "--background"])
@@ -128,7 +145,7 @@ class TestTrainCommands:
         with tempfile.TemporaryDirectory() as tmpdir:
             with patch("bot.cli.commands.train.DEFAULT_RUNS_DIR", tmpdir):
                 # Mock subprocess.Popen
-                mock_process = patch("bot.cli.commands.train.subprocess.Popen").start()
+                mock_process = patch("bot.cli.run_session.subprocess.Popen").start()
                 mock_process.return_value.pid = 54321
 
                 # Start background training
@@ -278,7 +295,7 @@ class TestTrainStartupErrors:
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", str(tmp_path))
         monkeypatch.setattr(
-            "bot.cli.commands.train.TrainingOrchestrator",
+            "bot.cli.run_session.TrainingOrchestrator",
             partial(TrainingOrchestrator, env_factory=failing_factory),
         )
 
@@ -327,7 +344,7 @@ class TestTrainStartupErrors:
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", str(tmp_path))
         monkeypatch.setattr(
-            "bot.cli.commands.train.TrainingOrchestrator",
+            "bot.cli.run_session.TrainingOrchestrator",
             partial(TrainingOrchestrator, env_factory=failing_factory),
         )
         monkeypatch.setattr(PPO, "save", failing_save)
@@ -395,7 +412,7 @@ class TestTrainStartupErrors:
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", str(tmp_path))
         monkeypatch.setattr(
-            "bot.cli.commands.train.TrainingOrchestrator",
+            "bot.cli.run_session.TrainingOrchestrator",
             partial(TrainingOrchestrator, env_factory=failing_factory),
         )
         checkpoint = tmp_path / "checkpoint_64.zip"
@@ -737,12 +754,7 @@ class TestTrainResumeOptions:
     ) -> None:
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", str(tmp_path))
-        seen: list[OrchestratorConfig] = []
-
-        async def fake_resume(config: OrchestratorConfig, *args: object) -> None:
-            seen.append(config)
-
-        monkeypatch.setattr("bot.cli.commands.train._resume_training", fake_resume)
+        seen = stub_training(monkeypatch)
         config_file = tmp_path / "training.yaml"
         OrchestratorConfig(
             num_envs=2, checkpoint_dir="ck", registry_path="reg"
@@ -767,7 +779,7 @@ class TestTrainResumeOptions:
         )
 
         assert result.exit_code == 0, result.output
-        [config] = seen
+        [(config, _)] = seen
         assert config.num_envs == 2
         assert config.registry_path == "reg"
         assert config.opponent == "rule_based"
@@ -790,15 +802,7 @@ class TestTrainResumeOptions:
         run.update_progress(timesteps=64, checkpoint=str(self._checkpoint(tmp_path)))
         run.stop()
         tracker.save_run(run)
-        seen: list[OrchestratorConfig] = []
-
-        async def fake_resume(
-            config: OrchestratorConfig, checkpoint: Path, run: object, tracker: object
-        ) -> None:
-            seen.append(config)
-            tracker.save_run(run)  # ty: ignore[missing-attribute]
-
-        monkeypatch.setattr("bot.cli.commands.train._resume_training", fake_resume)
+        seen = stub_training(monkeypatch)
 
         result = runner.invoke(
             app,
@@ -815,7 +819,7 @@ class TestTrainResumeOptions:
         )
 
         assert result.exit_code == 0, result.output
-        assert seen[0].opponent == "rule_based"
+        assert seen[0][0].opponent == "rule_based"
         saved = RunTracker(str(tmp_path)).get_run(run.run_id)
         assert saved is not None
         assert saved.config_snapshot["opponent"] == "rule_based"
@@ -933,13 +937,16 @@ class TestTrainStartReport:
             def stop(self) -> None:
                 pass
 
+            total_timesteps = 64
+            is_running = False
+
             async def train(self) -> ModelMetadata:
                 return metadata
 
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", str(tmp_path))
         monkeypatch.setattr(
-            "bot.cli.commands.train.TrainingOrchestrator", FakeOrchestrator
+            "bot.cli.run_session.TrainingOrchestrator", FakeOrchestrator
         )
 
         result = runner.invoke(
@@ -1004,21 +1011,11 @@ class TestTrainResumeRun:
         tracker.save_run(run)
         return run
 
-    @staticmethod
-    def _stub_resume(monkeypatch: pytest.MonkeyPatch) -> list[OrchestratorConfig]:
-        resumed: list[OrchestratorConfig] = []
-
-        async def fake_resume(config: OrchestratorConfig, *args: object) -> None:
-            resumed.append(config)
-
-        monkeypatch.setattr("bot.cli.commands.train._resume_training", fake_resume)
-        return resumed
-
     def test_checkpoint_past_the_total_is_refused(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Its unchanged weights are not registered as a newly trained model."""
-        resumed = self._stub_resume(monkeypatch)
+        resumed = stub_training(monkeypatch)
         checkpoint = self._checkpoint(tmp_path, 2_000_000)
 
         result = runner.invoke(
@@ -1047,7 +1044,7 @@ class TestTrainResumeRun:
     def test_run_at_the_total_is_refused_with_overrides(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, options: list[str]
     ) -> None:
-        resumed = self._stub_resume(monkeypatch)
+        resumed = stub_training(monkeypatch)
         run = self._failed_run(tmp_path, 1_000_000)
 
         result = runner.invoke(
@@ -1065,7 +1062,7 @@ class TestTrainResumeRun:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A run whose final evaluation failed is resumed without training."""
-        resumed = self._stub_resume(monkeypatch)
+        resumed = stub_training(monkeypatch)
         run = self._failed_run(tmp_path, 1_000_000)
         result = runner.invoke(app, ["train", "resume", "--run-id", run.run_id])
         assert result.exit_code == 0, result.output
@@ -1076,11 +1073,7 @@ class TestTrainResumeRun:
     ) -> None:
         """Interrupted before its first checkpoint, the run can still resume."""
         checkpoint = self._checkpoint(tmp_path, 64)
-
-        async def interrupted(*args: object) -> None:
-            raise KeyboardInterrupt
-
-        monkeypatch.setattr("bot.cli.commands.train._resume_training", interrupted)
+        stub_training(monkeypatch)
         runner.invoke(app, ["train", "resume", "--checkpoint", str(checkpoint)])
         [run] = self._runs(tmp_path)
         assert run.last_checkpoint == str(checkpoint)
@@ -1101,7 +1094,7 @@ class TestTrainResumeRun:
             return DummyVecEnv([FakeGameEnv for _ in range(spec.num_envs)])
 
         monkeypatch.setattr(
-            "bot.cli.commands.train.TrainingOrchestrator",
+            "bot.cli.run_session.TrainingOrchestrator",
             partial(TrainingOrchestrator, env_factory=env_factory),
         )
         config_file = tmp_path / "training.yaml"
@@ -1170,7 +1163,7 @@ class TestTrainResumeRun:
                 )
             return trainer
 
-        monkeypatch.setattr("bot.cli.commands.train.SelfPlayTrainer", make_trainer)
+        monkeypatch.setattr("bot.cli.run_session.SelfPlayTrainer", make_trainer)
         config_file = tmp_path / "training.yaml"
         OrchestratorConfig(
             num_envs=2,
@@ -1225,14 +1218,13 @@ class TestTrainResumeRun:
         assert f"Model: {metadata.model_id}" in output
         assert "Win rate vs rule_based: 1.000" in output
 
-    async def test_background_run_records_its_generation(
+    def test_background_run_records_its_generation(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A run that is not self-play gets its generation from the model it
         registers at the end, since its progress events carry none."""
         from stable_baselines3.common.vec_env import DummyVecEnv, VecEnv
 
-        from bot.cli.commands.train import _run_training_background
         from bot.training.orchestrator import EnvSpec
         from tests.unit.fake_game_env import FakeGameEnv
         from tests.unit.registry_models import add_sb3_model
@@ -1241,7 +1233,7 @@ class TestTrainResumeRun:
             return DummyVecEnv([FakeGameEnv for _ in range(spec.num_envs)])
 
         monkeypatch.setattr(
-            "bot.cli.commands.train.TrainingOrchestrator",
+            "bot.cli.run_session.TrainingOrchestrator",
             partial(TrainingOrchestrator, env_factory=env_factory),
         )
         config = OrchestratorConfig(
@@ -1262,23 +1254,21 @@ class TestTrainResumeRun:
         add_sb3_model(registry)
         tracker = RunTracker(str(tmp_path))
         run = tracker.create_run(config_snapshot=config.to_dict(), total_timesteps=128)
-        run.start()
 
-        await _run_training_background(config, run, tracker)
+        RunSession(tracker, run.run_id, background=True).run()
 
         [saved] = self._runs(tmp_path)
         assert saved.state == "completed"
         assert saved.generation == 2
         assert [m.generation for m in registry.list_models()] == [0, 1, 2]
 
-    async def test_background_self_play_run(
+    def test_background_self_play_run(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """It trains with the self-play trainer, and its record names the last
         generation registered, not the next one."""
         from stable_baselines3.common.vec_env import DummyVecEnv, VecEnv
 
-        from bot.cli.commands.train import _run_training_background
         from bot.training.orchestrator import EnvSpec
         from bot.training.self_play import SelfPlayTrainer
         from tests.unit.fake_game_env import FakeGameEnv
@@ -1287,7 +1277,7 @@ class TestTrainResumeRun:
             return DummyVecEnv([FakeGameEnv for _ in range(spec.num_envs)])
 
         monkeypatch.setattr(
-            "bot.cli.commands.train.SelfPlayTrainer",
+            "bot.cli.run_session.SelfPlayTrainer",
             lambda config: SelfPlayTrainer(config, env_factory),
         )
         # Rollouts of 128 steps: snapshots at 256, 512 and 640, then progress
@@ -1308,9 +1298,8 @@ class TestTrainResumeRun:
         )
         tracker = RunTracker(str(tmp_path))
         run = tracker.create_run(config_snapshot=config.to_dict(), total_timesteps=768)
-        run.start()
 
-        await _run_training_background(config, run, tracker)
+        RunSession(tracker, run.run_id, background=True).run()
 
         models = ModelRegistry(tmp_path / "reg").list_models()
         assert [m.training_metrics.total_timesteps for m in models] == [256, 512, 640]
@@ -1324,7 +1313,7 @@ class TestTrainResumeRun:
     ) -> None:
         """The options set where a resumed run keeps its models and checkpoints,
         and are recorded."""
-        resumed = self._stub_resume(monkeypatch)
+        resumed = stub_training(monkeypatch)
         registry = str(tmp_path / "self_play_registry")
         checkpoints = str(tmp_path / "self_play_checkpoints")
         result = runner.invoke(
@@ -1343,7 +1332,7 @@ class TestTrainResumeRun:
             ],
         )
         assert result.exit_code == 0, result.output
-        assert [(c.registry_path, c.checkpoint_dir) for c in resumed] == [
+        assert [(c.registry_path, c.checkpoint_dir) for c, _ in resumed] == [
             (registry, checkpoints)
         ]
         [run] = self._runs(tmp_path)
@@ -1362,16 +1351,11 @@ class TestTrainResumeRun:
     def test_init_model_id_reaches_the_run(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        started: list[OrchestratorConfig] = []
-
-        async def fake_run(config: OrchestratorConfig, *args: object) -> None:
-            started.append(config)
-
-        monkeypatch.setattr("bot.cli.commands.train._run_training", fake_run)
+        started = stub_training(monkeypatch)
         options = ["--opponent", "self_play", "--init-model-id", "ppo_gen_000"]
         assert runner.invoke(app, ["train", "start", *options]).exit_code == 0
-        assert started[0].opponent == "self_play"
-        assert started[0].init_model_id == "ppo_gen_000"
+        assert started[0][0].opponent == "self_play"
+        assert started[0][0].init_model_id == "ppo_gen_000"
         # Without self-play the option is refused rather than ignored.
         assert runner.invoke(app, ["train", "start", *options[2:]]).exit_code == 1
 
@@ -1379,7 +1363,7 @@ class TestTrainResumeRun:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Settings the new opponent does not use are dropped."""
-        resumed = self._stub_resume(monkeypatch)
+        resumed = stub_training(monkeypatch)
         checkpoint = self._checkpoint(tmp_path, 64)
         for configured in (
             OrchestratorConfig(opponent_model_id="ppo_gen_000"),
@@ -1402,7 +1386,7 @@ class TestTrainResumeRun:
             )
             assert result.exit_code == 0, result.output
         assert [
-            (c.opponent, c.opponent_model_id, c.init_model_id) for c in resumed
+            (c.opponent, c.opponent_model_id, c.init_model_id) for c, _ in resumed
         ] == [("rule_based", None, None)] * 2
 
     @pytest.mark.parametrize("text", ["num_env: 4\n", "", "num_envs: [1\n"])
@@ -1435,7 +1419,7 @@ class TestTrainResumeRun:
             return DummyVecEnv([FakeGameEnv for _ in range(spec.num_envs)])
 
         monkeypatch.setattr(
-            "bot.cli.commands.train.TrainingOrchestrator",
+            "bot.cli.run_session.TrainingOrchestrator",
             partial(TrainingOrchestrator, env_factory=env_factory),
         )
         config_file = tmp_path / "training.yaml"
@@ -1499,12 +1483,7 @@ class TestTrainResumeRun:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """AC3.3 of #307: a run recorded with `auto` is not moved to the new default."""
-        resumed: list[OrchestratorConfig] = []
-
-        async def fake_resume(config: OrchestratorConfig, *args: object) -> None:
-            resumed.append(config)
-
-        monkeypatch.setattr("bot.cli.commands.train._resume_training", fake_resume)
+        resumed = stub_training(monkeypatch)
         checkpoint = tmp_path / "checkpoint_64.zip"
         PPO("MlpPolicy", DummyVecEnv([FakeGameEnv]), device="cpu").save(checkpoint)
         tracker = RunTracker(str(tmp_path))
@@ -1522,7 +1501,7 @@ class TestTrainResumeRun:
         result = runner.invoke(app, ["train", "resume", "--run-id", run.run_id])
 
         assert result.exit_code == 0, result.output
-        [config] = resumed
+        [(config, _)] = resumed
         assert config.ppo_config.training.device == "auto"
         saved = tracker.get_run(run.run_id)
         assert saved is not None
@@ -1550,7 +1529,7 @@ class TestTrainThreads:
             return DummyVecEnv([FakeGameEnv for _ in range(spec.num_envs)])
 
         monkeypatch.setattr(
-            "bot.cli.commands.train.TrainingOrchestrator",
+            "bot.cli.run_session.TrainingOrchestrator",
             partial(TrainingOrchestrator, env_factory=env_factory),
         )
         config_file = tmp_path / "training.yaml"
@@ -1586,7 +1565,7 @@ class TestTrainThreads:
             ppo_config=PPOConfig(training=TrainingConfig(device=device))
         )
 
-        _make_orchestrator(config)
+        make_orchestrator(config)
 
         assert torch.get_num_threads() == expected
 
@@ -1601,14 +1580,7 @@ class TestTrainStartPaths:
         default."""
         monkeypatch.chdir(tmp_path)
         monkeypatch.setattr("bot.cli.commands.train.DEFAULT_RUNS_DIR", "runs")
-        started: list[tuple[OrchestratorConfig, TrainingRun]] = []
-
-        async def fake_run(
-            config: OrchestratorConfig, run: TrainingRun, tracker: RunTracker
-        ) -> None:
-            started.append((config, run))
-
-        monkeypatch.setattr("bot.cli.commands.train._run_training", fake_run)
+        started = stub_training(monkeypatch)
         config_file = tmp_path / "training.yaml"
         OrchestratorConfig(checkpoint_dir="ck", registry_path="reg").to_yaml(
             config_file

@@ -1,0 +1,287 @@
+"""One training run from start to final state.
+
+`RunSession` trains a recorded run in this process: a new run or a resumed one,
+in the foreground or as a background trainer. `spawn_trainer` starts such a
+background trainer.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import signal
+import subprocess
+import sys
+from collections.abc import Generator
+from contextlib import contextmanager, nullcontext
+from typing import Any
+
+import torch
+from stable_baselines3.common.utils import get_device
+
+from bot.cli.run_tracker import RunTracker, TrainingRun
+from bot.cli.utils.output import console, print_error, print_success, print_warning
+from bot.cli.utils.progress import TrainingProgressDisplay
+from bot.gym.opponents import SELF_PLAY
+from bot.training.orchestrator import TrainingOrchestrator
+from bot.training.orchestrator_config import OrchestratorConfig
+from bot.training.registry import ModelMetadata
+from bot.training.self_play import SelfPlayTrainer
+
+# PyTorch threads of a training process whose model is on the CPU. The default
+# network is too small to gain from more: one 8,192-step iteration on a 24-thread
+# machine took 9.8 s with 1 thread and 13.8 s with PyTorch's 24, and three runs at
+# once took 9.7 s and 17.0 s each (issue #307). Revisit if the network grows: at
+# 256x256, four threads were about 8% faster than one.
+CPU_TRAINING_THREADS = 1
+
+
+def make_orchestrator(config: OrchestratorConfig) -> TrainingOrchestrator:
+    """The orchestrator a configuration calls for.
+
+    Every CLI training run is made here, so this also limits PyTorch's threads
+    when the run's model will be on the CPU.
+    """
+    if get_device(config.ppo_config.training.device).type == "cpu":
+        torch.set_num_threads(CPU_TRAINING_THREADS)
+    if config.opponent == SELF_PLAY:
+        return SelfPlayTrainer(config)
+    return TrainingOrchestrator(config)
+
+
+class RunSession:
+    """Trains one recorded run in this process, from start to final state.
+
+    The run's record says what to train: its configuration, and the checkpoint
+    to continue from if it names one. The session keeps the record up to date
+    and leaves the run completed, stopped or failed.
+    """
+
+    def __init__(
+        self, tracker: RunTracker, run_id: str, background: bool = False
+    ) -> None:
+        """Prepare to train a run.
+
+        Args:
+            tracker: Where the run is recorded
+            run_id: The run to train
+            background: Whether this process is a background trainer, which
+                has no terminal to show progress on
+        """
+        self._tracker = tracker
+        self._run_id = run_id
+        self._background = background
+        self._orchestrator: TrainingOrchestrator | None = None
+
+    def run(self) -> TrainingRun:
+        """Train the run and return its record in its final state."""
+        run = self._tracker.get_run(self._run_id)
+        if run is None:
+            raise ValueError(f"Run '{self._run_id}' not found")
+        self._run = run
+        pid = os.getpid() if self._background else None
+        if run.last_checkpoint is None:
+            run.start(pid=pid)
+        else:
+            run.resume()
+            run.pid = pid
+        self._save()
+        with self._signals_stop():
+            self._train()
+        return run
+
+    def _save(self) -> None:
+        self._tracker.save_run(self._run)
+
+    @contextmanager
+    def _signals_stop(self) -> Generator[None]:
+        """Take Ctrl-C, and SIGTERM where there is one, as a request to stop."""
+        signals = [signal.SIGINT]
+        if sys.platform != "win32":
+            signals.append(signal.SIGTERM)
+        originals = {s: signal.signal(s, self._on_signal) for s in signals}
+        try:
+            yield
+        finally:
+            for signum, original in originals.items():
+                signal.signal(signum, original)
+
+    def _on_signal(self, signum: int, frame: Any) -> None:
+        if self._orchestrator is None or not self._orchestrator.is_running:
+            return
+        if not self._background:
+            console.print(
+                "\n[yellow]Shutdown requested, finishing current step...[/yellow]"
+            )
+        self._orchestrator.stop()
+
+    def _train(self) -> None:
+        """Train, then record how the run ended and report it."""
+        run = self._run
+        try:
+            config = OrchestratorConfig.from_dict(run.config_snapshot)
+            orchestrator = self._orchestrator = make_orchestrator(config)
+            metadata = asyncio.run(self._learn(orchestrator))
+        except Exception as e:
+            run.fail(str(e))
+            self._save()
+            self._report_failure(e)
+            return
+        # The generation of the last model the run registered.
+        if metadata is not None:
+            run.generation = metadata.generation
+        # A self-play run stopped with steps or a snapshot left leaves a
+        # checkpoint rather than a final model.
+        if orchestrator.finished:
+            run.complete()
+        else:
+            run.stop()
+        self._save()
+        if not self._background:
+            _print_completion(metadata, run)
+
+    async def _learn(self, orchestrator: TrainingOrchestrator) -> ModelMetadata | None:
+        """Set the orchestrator up, load the run's checkpoint if any, and train."""
+        run = self._run
+        display = (
+            None
+            if self._background
+            else TrainingProgressDisplay(orchestrator.config.total_timesteps, console)
+        )
+        async with orchestrator:
+            orchestrator.register_callback(lambda event: self._on_event(event, display))
+            if run.last_checkpoint is not None:
+                self._load_checkpoint(orchestrator, run.last_checkpoint)
+            with display or nullcontext():
+                if display is not None:
+                    display.update_progress(orchestrator.total_timesteps)
+                return await orchestrator.train()
+
+    def _load_checkpoint(
+        self, orchestrator: TrainingOrchestrator, checkpoint: str
+    ) -> None:
+        run = self._run
+        replaced = orchestrator.load_checkpoint(checkpoint)
+        # Loading can drop a starting model that has been deleted.
+        run.config_snapshot = orchestrator.config.to_dict()
+        self._save()
+        if self._background:
+            return
+        if run.config_path and replaced:
+            print_warning(
+                "Keeping the checkpoint's PPO hyperparameters, which differ "
+                f"from the configuration's: {'; '.join(replaced)}"
+            )
+        console.print(
+            f"[green]Resumed at timestep {orchestrator.total_timesteps:,}[/green]"
+        )
+
+    def _on_event(
+        self, event: dict[str, Any], display: TrainingProgressDisplay | None
+    ) -> None:
+        """Record a training event on the run and show it.
+
+        A self-play run's record takes its generation from each snapshot; any
+        other run's gets it from the model registered at the end.
+        """
+        run = self._run
+        event_type = event.get("type")
+        metrics = event.get("metrics", {})
+
+        if event_type == "progress":
+            timesteps = metrics.get("timesteps", 0)
+            if display is not None:
+                display.update_progress(timesteps, metrics)
+            run.update_progress(timesteps=timesteps)
+            self._save()
+
+        elif event_type == "snapshot":
+            run.update_progress(
+                timesteps=metrics["timesteps"], generation=metrics["generation"]
+            )
+            self._save()
+
+        elif event_type == "evaluation" and display is not None:
+            display.show_evaluation(metrics)
+
+        elif event_type == "checkpoint":
+            run.update_progress(timesteps=run.timesteps, checkpoint=event["path"])
+            self._save()
+
+    def _report_failure(self, error: Exception) -> None:
+        """Report a failed run once: the orchestrator may have logged it already.
+
+        The text is left out only when this very error is the one the
+        orchestrator logged; a later error (a failed checkpoint save, a failure
+        in cleanup) is printed in full.
+        """
+        if self._background:
+            return
+        if self._orchestrator is not None and self._orchestrator.logged_error is error:
+            print_error("Training failed; the error is logged above")
+        else:
+            print_error(f"Training failed: {error}")
+
+
+def _print_completion(metadata: ModelMetadata | None, run: TrainingRun) -> None:
+    """Report a finished run's last registered model and its evaluations."""
+    console.print()
+    if run.state == "stopped":
+        print_warning(
+            f"Training stopped; continue with `train resume --run-id {run.run_id}`"
+        )
+    if metadata is None:
+        print_warning(
+            "No snapshot was taken in this session; the learner is in "
+            f"{run.last_checkpoint}"
+        )
+        return
+    if run.state == "stopped":
+        console.print(f"Last snapshot: [cyan]{metadata.model_id}[/cyan]")
+    else:
+        print_success(f"Training completed! Model: [cyan]{metadata.model_id}[/cyan]")
+    console.print(f"  Generation: {metadata.generation}")
+    console.print(f"  K/D Ratio: {metadata.training_metrics.kills_deaths_ratio:.2f}")
+    console.print(f"  Avg Reward: {metadata.training_metrics.average_reward:.2f}")
+    for evaluation in metadata.evaluations:
+        console.print(
+            f"  Win rate vs {evaluation.opponent}: {evaluation.win_rate:.3f} "
+            f"(95% CI {evaluation.win_rate_low:.3f} to "
+            f"{evaluation.win_rate_high:.3f}; {evaluation.wins} wins, "
+            f"{evaluation.losses} losses, {evaluation.draws} draws)"
+        )
+        if evaluation.play is not None:
+            console.print(f"    {evaluation.play.describe()}")
+
+
+def spawn_trainer(run_id: str) -> int:
+    """Spawn a detached process that trains a recorded run.
+
+    Returns:
+        Process ID of the spawned process
+    """
+    command = [
+        sys.executable,
+        "-m",
+        "bot.cli",
+        "train",
+        "run-background",
+        "--run-id",
+        run_id,
+    ]
+    detached: dict[str, Any]
+    if sys.platform == "win32":
+        detached = {
+            "creationflags": subprocess.CREATE_NEW_PROCESS_GROUP
+            | subprocess.DETACHED_PROCESS
+        }
+    else:
+        detached = {"start_new_session": True}
+    process = subprocess.Popen(  # noqa: S603  argv is sys.executable plus our CLI args, no shell
+        command,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        **detached,
+    )
+    return process.pid

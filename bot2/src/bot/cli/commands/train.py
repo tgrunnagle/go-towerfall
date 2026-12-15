@@ -2,22 +2,18 @@
 
 from __future__ import annotations
 
-import asyncio
 import os
 import signal
-import subprocess
 import sys
-from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Any
 
-import torch
 import typer
 from rich.table import Table
-from stable_baselines3.common.utils import get_device
 
+from bot.cli.run_session import RunSession, spawn_trainer
 from bot.cli.run_tracker import RunTracker, TrainingRun
 from bot.cli.utils.output import (
     console,
@@ -28,78 +24,21 @@ from bot.cli.utils.output import (
     print_success,
     print_warning,
 )
-from bot.cli.utils.progress import TrainingProgressDisplay
 from bot.gym.opponents import SELF_PLAY, TRAINING_OPPONENTS
 from bot.training.orchestrator import (
-    TrainingOrchestrator,
     checkpoint_timesteps,
     is_sb3_checkpoint,
 )
 from bot.training.orchestrator_config import OrchestratorConfig
-from bot.training.registry import ModelMetadata
-from bot.training.self_play import SelfPlayTrainer
 
 app = typer.Typer(no_args_is_help=True)
 
 DEFAULT_RUNS_DIR = "./.training_runs"
 
-# PyTorch threads of a training process whose model is on the CPU. The default
-# network is too small to gain from more: one 8,192-step iteration on a 24-thread
-# machine took 9.8 s with 1 thread and 13.8 s with PyTorch's 24, and three runs at
-# once took 9.7 s and 17.0 s each (issue #307). Revisit if the network grows: at
-# 256x256, four threads were about 8% faster than one.
-CPU_TRAINING_THREADS = 1
-
 
 def get_tracker() -> RunTracker:
     """Get the run tracker instance."""
     return RunTracker(DEFAULT_RUNS_DIR)
-
-
-def _spawn_background_training(run_id: str) -> int:
-    """Spawn training in a background process.
-
-    Args:
-        run_id: The run ID to resume training for
-
-    Returns:
-        Process ID of the spawned background process
-    """
-    # Build command to resume the run (which has config already saved)
-    cmd = [
-        sys.executable,
-        "-m",
-        "bot.cli",
-        "train",
-        "run-background",
-        "--run-id",
-        run_id,
-    ]
-
-    # Spawn detached process
-    if sys.platform == "win32":
-        # Windows: use CREATE_NEW_PROCESS_GROUP and DETACHED_PROCESS
-        creationflags = (
-            subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
-        )
-        process = subprocess.Popen(  # noqa: S603  argv is sys.executable plus our CLI args, no shell
-            cmd,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            creationflags=creationflags,
-        )
-    else:
-        # Unix: use start_new_session to detach
-        process = subprocess.Popen(  # noqa: S603  argv is sys.executable plus our CLI args, no shell
-            cmd,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
-        )
-
-    return process.pid
 
 
 @app.command("start")
@@ -230,7 +169,7 @@ def start(
 
     if background:
         # Spawn training in a background process
-        pid = _spawn_background_training(run.run_id)
+        pid = spawn_trainer(run.run_id)
         run.start(pid=pid)
         tracker.save_run(run)
 
@@ -245,14 +184,13 @@ def start(
         console.print(f"  uv run python -m bot.cli train stop --run-id {run.run_id}")
         return
 
-    # Run training in foreground
-    try:
-        asyncio.run(_run_training(orch_config, run, tracker))
-    except KeyboardInterrupt:
-        console.print("\n[yellow]Training interrupted by user[/yellow]")
-        run.stop()
-        tracker.save_run(run)
-        raise typer.Exit(0)
+    _train_in_foreground(tracker, run.run_id)
+
+
+def _train_in_foreground(tracker: RunTracker, run_id: str) -> None:
+    """Train a recorded run in this process, exiting non-zero if it fails."""
+    if RunSession(tracker, run_id).run().state == "failed":
+        raise typer.Exit(1)
 
 
 def _predates_sb3(subject: str) -> str:
@@ -263,184 +201,9 @@ def _predates_sb3(subject: str) -> str:
     )
 
 
-def _print_training_failure(
-    error: Exception, orchestrator: TrainingOrchestrator
-) -> None:
-    """Report a failed run once: the orchestrator may have logged it already.
-
-    The text is left out only when this very error is the one the
-    orchestrator logged; a later error (a failed checkpoint save, a failure
-    in cleanup) is printed in full.
-    """
-    if orchestrator.logged_error is error:
-        print_error("Training failed; the error is logged above")
-    else:
-        print_error(f"Training failed: {error}")
-
-
-def _progress_callback(
-    display: TrainingProgressDisplay | None, run: TrainingRun, tracker: RunTracker
-) -> Callable[[dict[str, Any]], None]:
-    """The callback that records training events on the run and shows them.
-
-    A background run has no display. A self-play run's record takes its
-    generation from each snapshot; any other run's gets it from the model
-    registered at the end (`_finish_run`).
-    """
-
-    def on_event(event: dict[str, Any]) -> None:
-        event_type = event.get("type")
-        metrics = event.get("metrics", {})
-
-        if event_type == "progress":
-            timesteps = metrics.get("timesteps", 0)
-            if display is not None:
-                display.update_progress(timesteps, metrics)
-            run.update_progress(timesteps=timesteps)
-            tracker.save_run(run)
-
-        elif event_type == "snapshot":
-            run.update_progress(
-                timesteps=metrics["timesteps"], generation=metrics["generation"]
-            )
-            tracker.save_run(run)
-
-        elif event_type == "evaluation" and display is not None:
-            display.show_evaluation(metrics)
-
-        elif event_type == "checkpoint":
-            checkpoint_path = event.get("path")
-            if checkpoint_path:
-                run.update_progress(timesteps=run.timesteps, checkpoint=checkpoint_path)
-                tracker.save_run(run)
-
-    return on_event
-
-
-def _make_orchestrator(config: OrchestratorConfig) -> TrainingOrchestrator:
-    """The orchestrator a configuration calls for.
-
-    Every CLI training run is made here, so this also limits PyTorch's threads
-    when the run's model will be on the CPU.
-    """
-    if get_device(config.ppo_config.training.device).type == "cpu":
-        torch.set_num_threads(CPU_TRAINING_THREADS)
-    if config.opponent == SELF_PLAY:
-        return SelfPlayTrainer(config)
-    return TrainingOrchestrator(config)
-
-
 def _generation_text(run: TrainingRun) -> str:
     """A run's generation for display ("-" while it has none)."""
     return "-" if run.generation is None else str(run.generation)
-
-
-def _finish_run(
-    run: TrainingRun,
-    tracker: RunTracker,
-    orchestrator: TrainingOrchestrator,
-    metadata: ModelMetadata | None,
-) -> None:
-    """Record how a run ended, and the generation of the last model it registered.
-
-    A self-play run stopped with steps or a snapshot left leaves a checkpoint
-    rather than a final model, so it is recorded as stopped, which `train
-    resume --run-id` accepts.
-    """
-    if metadata is not None:
-        run.generation = metadata.generation
-    if orchestrator.finished:
-        run.complete()
-    else:
-        run.stop()
-    tracker.save_run(run)
-
-
-def _print_completion(metadata: ModelMetadata | None, run: TrainingRun) -> None:
-    """Report a finished run's last registered model and its evaluations."""
-    console.print()
-    if run.state == "stopped":
-        print_warning(
-            f"Training stopped; continue with `train resume --run-id {run.run_id}`"
-        )
-    if metadata is None:
-        print_warning(
-            "No snapshot was taken in this session; the learner is in "
-            f"{run.last_checkpoint}"
-        )
-        return
-    if run.state == "stopped":
-        console.print(f"Last snapshot: [cyan]{metadata.model_id}[/cyan]")
-    else:
-        print_success(f"Training completed! Model: [cyan]{metadata.model_id}[/cyan]")
-    console.print(f"  Generation: {metadata.generation}")
-    console.print(f"  K/D Ratio: {metadata.training_metrics.kills_deaths_ratio:.2f}")
-    console.print(f"  Avg Reward: {metadata.training_metrics.average_reward:.2f}")
-    for evaluation in metadata.evaluations:
-        console.print(
-            f"  Win rate vs {evaluation.opponent}: {evaluation.win_rate:.3f} "
-            f"(95% CI {evaluation.win_rate_low:.3f} to "
-            f"{evaluation.win_rate_high:.3f}; {evaluation.wins} wins, "
-            f"{evaluation.losses} losses, {evaluation.draws} draws)"
-        )
-        if evaluation.play is not None:
-            console.print(f"    {evaluation.play.describe()}")
-
-
-async def _run_training(
-    config: OrchestratorConfig,
-    run: TrainingRun,
-    tracker: RunTracker,
-) -> None:
-    """Run the training loop with progress display."""
-    run.start()
-    tracker.save_run(run)
-
-    # Built before the try (its constructor does no I/O) so the signal handler
-    # and the failure report below can reach it.
-    orchestrator = _make_orchestrator(config)
-
-    # Setup signal handler for graceful shutdown
-    shutdown_requested = False
-
-    def handle_signal(signum: int, frame: Any) -> None:
-        nonlocal shutdown_requested
-        if not shutdown_requested:
-            shutdown_requested = True
-            console.print(
-                "\n[yellow]Shutdown requested, finishing current step...[/yellow]"
-            )
-            orchestrator.stop()
-
-    # Register signal handlers
-    original_sigint = signal.signal(signal.SIGINT, handle_signal)
-    if sys.platform != "win32":
-        original_sigterm = signal.signal(signal.SIGTERM, handle_signal)
-
-    try:
-        display = TrainingProgressDisplay(config.total_timesteps, console)
-
-        async with orchestrator:
-            orchestrator.register_callback(_progress_callback(display, run, tracker))
-
-            with display:
-                metadata = await orchestrator.train()
-
-        _finish_run(run, tracker, orchestrator, metadata)
-
-        _print_completion(metadata, run)
-
-    except Exception as e:
-        run.fail(str(e))
-        tracker.save_run(run)
-        _print_training_failure(e, orchestrator)
-        raise typer.Exit(1)
-
-    finally:
-        # Restore signal handlers
-        signal.signal(signal.SIGINT, original_sigint)
-        if sys.platform != "win32":
-            signal.signal(signal.SIGTERM, original_sigterm)
 
 
 def _set_opponent(config_dict: dict[str, Any], opponent: str) -> None:
@@ -708,58 +471,8 @@ def resume(
     if config.opponent == SELF_PLAY:
         console.print(f"[bold]Registry:[/bold] {config.registry_path}")
 
-    try:
-        asyncio.run(_resume_training(config, checkpoint_path, run, tracker))
-    except KeyboardInterrupt:
-        console.print("\n[yellow]Training interrupted by user[/yellow]")
-        run.stop()
-        tracker.save_run(run)
-        raise typer.Exit(0)
-
-
-async def _resume_training(
-    config: OrchestratorConfig,
-    checkpoint_path: Path,
-    run: TrainingRun,
-    tracker: RunTracker,
-) -> None:
-    """Resume training from a checkpoint."""
-    run.resume()
     tracker.save_run(run)
-    orchestrator = _make_orchestrator(config)
-
-    try:
-        display = TrainingProgressDisplay(config.total_timesteps, console)
-
-        async with orchestrator:
-            orchestrator.register_callback(_progress_callback(display, run, tracker))
-            replaced = orchestrator.load_checkpoint(str(checkpoint_path))
-            # Loading can drop a starting model that has been deleted.
-            run.config_snapshot = orchestrator.config.to_dict()
-            tracker.save_run(run)
-            if run.config_path and replaced:
-                print_warning(
-                    "Keeping the checkpoint's PPO hyperparameters, which differ "
-                    f"from the configuration's: {'; '.join(replaced)}"
-                )
-
-            console.print(
-                f"[green]Resumed at timestep {orchestrator.total_timesteps:,}[/green]"
-            )
-
-            with display:
-                display.update_progress(orchestrator.total_timesteps)
-                metadata = await orchestrator.train()
-
-        _finish_run(run, tracker, orchestrator, metadata)
-
-        _print_completion(metadata, run)
-
-    except Exception as e:
-        run.fail(str(e))
-        tracker.save_run(run)
-        _print_training_failure(e, orchestrator)
-        raise typer.Exit(1)
+    _train_in_foreground(tracker, run.run_id)
 
 
 @app.command("status")
@@ -876,8 +589,6 @@ def stop(
         return
 
     if run.pid is not None:
-        import os
-
         try:
             if force:
                 if sys.platform == "win32":
@@ -1061,55 +772,5 @@ def run_background(
         # Run was stopped or modified before background process started
         raise typer.Exit(1)
 
-    # Load config from the run's snapshot
-    config = OrchestratorConfig.from_dict(run.config_snapshot)
-
-    # Update PID to current process (the spawned one)
-    run.pid = os.getpid()
-    tracker.save_run(run)
-
-    # Run training (headless - no console output)
-    try:
-        asyncio.run(_run_training_background(config, run, tracker))
-    except Exception as e:
-        run.fail(str(e))
-        tracker.save_run(run)
+    if RunSession(tracker, run_id, background=True).run().state == "failed":
         raise typer.Exit(1)
-
-
-async def _run_training_background(
-    config: OrchestratorConfig,
-    run: TrainingRun,
-    tracker: RunTracker,
-) -> None:
-    """Run training in background mode (no console output)."""
-    orchestrator = _make_orchestrator(config)
-    shutdown_requested = False
-
-    def handle_signal(signum: int, frame: Any) -> None:
-        nonlocal shutdown_requested
-        if not shutdown_requested:
-            shutdown_requested = True
-            orchestrator.stop()
-
-    # Register signal handlers
-    original_sigint = signal.signal(signal.SIGINT, handle_signal)
-    if sys.platform != "win32":
-        original_sigterm = signal.signal(signal.SIGTERM, handle_signal)
-
-    try:
-        async with orchestrator:
-            orchestrator.register_callback(_progress_callback(None, run, tracker))
-            metadata = await orchestrator.train()
-
-        _finish_run(run, tracker, orchestrator, metadata)
-
-    except Exception as e:
-        run.fail(str(e))
-        tracker.save_run(run)
-        raise
-
-    finally:
-        signal.signal(signal.SIGINT, original_sigint)
-        if sys.platform != "win32":
-            signal.signal(signal.SIGTERM, original_sigterm)
