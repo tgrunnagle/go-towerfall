@@ -101,6 +101,8 @@ const GamePage = () => {
             <p>Take a black hole, and your next arrow opens one where it lands or hits: for 2 s it pulls in everyone near, you too, and the arrows on the ground. Dash to get out</p>
             <p>Take a recall arrow, and your next arrow flies back to you after it lands, through blocks, and kills on both trips</p>
             <p>Take feather boots, and for 8 s you have one more jump or dash in the air and fall slowly</p>
+            <p>Take a magnet, and for 5 s every arrow on the ground flies to you, until you have four</p>
+            <p>Take a cloak, and for 6 s the other players see only a shimmer of you once a second, unless you shoot</p>
             <p>Take the moon, and everyone, arrows too, falls in low gravity for 8 seconds</p>
             <p>Press <strong>M</strong> to mute or unmute the sound</p>
             <p>With an Xbox controller:</p>

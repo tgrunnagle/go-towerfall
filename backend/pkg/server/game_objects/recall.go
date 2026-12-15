@@ -17,7 +17,7 @@ const (
 
 // ResolveRecalls gives each recall arrow that got back to its shooter to that player. One with
 // no room for it finds it at its feet, as an ordinary arrow. It returns the objects it changed.
-// The room calls it last after a tick, when everyone who dies in it is dead.
+// The room calls it after the blinks of a tick, when everyone who dies in it is dead.
 //
 // An arrow that reached its shooter waits there for one tick: a player that it passed on its
 // way, and that handles a tick before the arrow, is hit first.
@@ -143,12 +143,14 @@ func (p *PlayerGameObject) takeBack(arrow *ArrowGameObject) {
 	p.eventMutex.Lock()
 	defer p.eventMutex.Unlock()
 
-	x, y, _ := p.Location()
 	if arrowCount, _ := p.GetStateValue(constants.StateArrowCount); arrowCount.(int) < constants.PlayerMaxArrows {
 		p.SetState(constants.StateArrowCount, arrowCount.(int)+1)
-		arrow.ReportCollision(p, x, y)
+		// Where the arrow is, not the player: everybody gets this, also while a cloak hides the player
+		at := arrow.position()
+		arrow.ReportCollision(p, at.X, at.Y)
 		return
 	}
+	x, y, _ := p.Location()
 	arrow.landedAt = arrow.clock.Now()
 	arrow.setStates(map[string]interface{}{
 		constants.StateKind:          "",
