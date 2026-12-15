@@ -89,6 +89,7 @@ ipython_config.py
 checkpoints/
 runs/
 .training_runs/
+.training_curricula/
 *.ckpt
 
 # Logs
