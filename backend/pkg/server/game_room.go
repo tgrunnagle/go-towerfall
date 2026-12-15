@@ -424,7 +424,8 @@ func (r *GameRoom) RemovePlayer(playerID string) {
 	r.simLock.Lock()
 	defer r.simLock.Unlock()
 
-	// Remove player's GameObject from the object manager, unless that happened before: it keeps nil
+	// Remove player's GameObject from the object manager. The manager keeps a nil entry for a
+	// removed object and reports it as existing, so only nil tells that it is already gone
 	playerObject, _ := r.ObjectManager.GetObject(playerID)
 	if playerObject != nil {
 		r.removeObject(playerObject)
