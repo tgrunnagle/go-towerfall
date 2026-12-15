@@ -514,6 +514,8 @@ Handlers: [http_handlers.go](../../backend/pkg/server/http_handlers.go)
 
 Message handlers: [message_handlers.go](../../backend/pkg/server/message_handlers.go)
 
+**Connection URL:** a client opens one connection per game and names its room in the URL, as `/ws?roomId=<roomId>`. The server does not read `roomId` yet: the `RejoinGame` message that follows joins the connection to the room, so a client that leaves `roomId` out works too.
+
 **Client -> Server:**
 | Type | Handler | Purpose |
 |------|---------|---------|
