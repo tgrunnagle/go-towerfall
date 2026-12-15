@@ -17,7 +17,7 @@
 
 .items-dialog-header {
   position: relative;
-  min-height: 3rem; /* the height of the X, which the text below must not run into */
+  min-height: 3rem; /* the height of the Ok, which the text below must not run into */
 }
 
 .items-dialog h2 {
@@ -27,30 +27,11 @@
   font-size: 1.8rem;
 }
 
+/* A gold button like the page's others, from index.css, in the top corner */
 .items-dialog-close {
   position: absolute;
   top: 0;
   right: 0;
-  min-width: 2.5rem;
-  border: calc(5 * var(--art-px)) solid transparent;
-  border-image: url('../assets/button-red.png') 5 fill;
-  image-rendering: pixelated;
-  padding: 0;
-  background: none;
-  color: #fff6e0;
-  font-family: var(--title-font);
-  font-size: 1.15rem;
-  font-weight: bold;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.items-dialog-close:hover {
-  filter: brightness(1.12);
-}
-
-.items-dialog-close:active {
-  border-image-source: url('../assets/button-red-pressed.png');
 }
 
 .items-grid {
