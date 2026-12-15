@@ -18,6 +18,7 @@ The backend is a multiplayer game server that:
 - **gorilla/websocket** - WebSocket support
 - **google/uuid** - Unique identifiers
 - **gonum** - Numerical/geometry computations
+- **OpenTelemetry Go** - Logs API and SDK, and the OTLP/HTTP exporter, for [SIEM events](#siem-events)
 
 ## Directory Structure
 
@@ -39,6 +40,7 @@ backend/
     │   ├── room_manager.go           # Room registry and lookup
     │   ├── object_manager.go         # Game object lifecycle management
     │   ├── event_manager.go          # Event subscription and dispatch
+    │   ├── siem_events.go            # The SIEM events: names, attributes, how one is emitted
     │   │
     │   ├── constants/
     │   │   └── constants.go          # Physics constants, object types, state keys
@@ -85,6 +87,9 @@ backend/
     │   └── types/
     │       └── api_types.go          # WebSocket message types, game state DTOs
     │
+    ├── siemexport/
+    │   └── export.go                 # Sends the SIEM events to an OTLP/HTTP endpoint
+    │
     └── util/
         └── util.go                   # Password/code generation, helpers
 ```
@@ -97,11 +102,11 @@ Central coordinator managing WebSocket connections and game state broadcasting.
 
 | Item | Location |
 |------|----------|
-| `Server` struct | [server.go:57-79](../../backend/pkg/server/server.go#L57-L79) |
-| `NewServer()` | [server.go:100-127](../../backend/pkg/server/server.go#L100-L127) |
-| `HandleWebSocket()` | [server.go:130-147](../../backend/pkg/server/server.go#L130-L147) |
-| WebSocket message routing | [server.go:174-217](../../backend/pkg/server/server.go#L174-L217) |
-| `sendGameUpdate()` | [server.go:264-315](../../backend/pkg/server/server.go#L264-L315) |
+| `Server` struct | [server.go:58-83](../../backend/pkg/server/server.go#L58-L83) |
+| `NewServer()` | [server.go:113-141](../../backend/pkg/server/server.go#L113-L141) |
+| `HandleWebSocket()` | [server.go:144-161](../../backend/pkg/server/server.go#L144-L161) |
+| WebSocket message routing | [server.go:188-231](../../backend/pkg/server/server.go#L188-L231) |
+| `sendGameUpdate()` | [server.go:278-329](../../backend/pkg/server/server.go#L278-L329) |
 
 **Background goroutines** (started on `NewServer()`):
 - `runProcessGameUpdateQueue()` - Broadcasts game state to room connections
@@ -121,13 +126,13 @@ Each room runs an independent tick loop with its own game state, except a steppe
 
 | Item | Location |
 |------|----------|
-| `GameRoom` struct | [game_room.go:85-162](../../backend/pkg/server/game_room.go#L85-L162) |
-| `NewGameRoomWithTrainingConfig()` | [game_room.go:266-358](../../backend/pkg/server/game_room.go#L266-L358) |
-| `WithClock()` / `AsStepped()` / `WithSeed()` / `WithItemDrops()` / `WithRounds()` room options | [game_room.go:206-245](../../backend/pkg/server/game_room.go#L206-L245) |
+| `GameRoom` struct | [game_room.go:85-165](../../backend/pkg/server/game_room.go#L85-L165) |
+| `NewGameRoomWithTrainingConfig()` | [game_room.go:278-371](../../backend/pkg/server/game_room.go#L278-L371) |
+| `WithClock()` / `AsStepped()` / `WithSeed()` / `WithItemDrops()` / `WithRounds()` room options | [game_room.go:210-249](../../backend/pkg/server/game_room.go#L210-L249) |
 | Item drops | [item_drops.go](../../backend/pkg/server/item_drops.go) |
-| `StartTickLoop()` | [game_room.go:627-656](../../backend/pkg/server/game_room.go#L627-L656) |
-| `Handle()` (event processing) | [game_room.go:464-529](../../backend/pkg/server/game_room.go#L464-L529) |
-| `Reset()` (training episode reset) | [game_room.go:816-881](../../backend/pkg/server/game_room.go#L816-L881) |
+| `StartTickLoop()` | [game_room.go:648-677](../../backend/pkg/server/game_room.go#L648-L677) |
+| `Handle()` (event processing) | [game_room.go:482-547](../../backend/pkg/server/game_room.go#L482-L547) |
+| `Reset()` (training episode reset) | [game_room.go:837-902](../../backend/pkg/server/game_room.go#L837-L902) |
 | `TrainingOptions` struct | [game_room.go:63-74](../../backend/pkg/server/game_room.go#L63-L74) |
 
 **Tick configuration:**
@@ -535,7 +540,7 @@ Message handlers: [message_handlers.go](../../backend/pkg/server/message_handler
 
 An update is written to a connection only while that connection is in the room. So after a `RejoinGameResponse` a client gets no update of the room it was in before, whose `seq` would be unrelated.
 
-**Event processing flow:** [message_handlers.go:241-358](../../backend/pkg/server/message_handlers.go#L241-L358)
+**Event processing flow:** [message_handlers.go:247-371](../../backend/pkg/server/message_handlers.go#L247-L371)
 
 ## Bot Action API
 
@@ -677,8 +682,8 @@ Each tick:
 | Item | Location |
 |------|----------|
 | `TrainingOptions` struct | [game_room.go:63-74](../../backend/pkg/server/game_room.go#L63-L74) |
-| `IsTrainingComplete()` | [game_room.go:694-718](../../backend/pkg/server/game_room.go#L694-L718) |
-| Spectator throttling | [game_room.go:896-907](../../backend/pkg/server/game_room.go#L896-L907) |
+| `IsTrainingComplete()` | [game_room.go:715-739](../../backend/pkg/server/game_room.go#L715-L739) |
+| Spectator throttling | [game_room.go:917-928](../../backend/pkg/server/game_room.go#L917-L928) |
 
 **Options:**
 - `TickMultiplier` (1.0-20.0x) - Raises tick frequency (a 20ms tick becomes 20ms / multiplier). It does not change game speed: objects still move by velocity times sim-clock time elapsed, so in a wall-clock room a game runs at real-time speed whatever the multiplier; more ticks only sample it more often.
@@ -707,18 +712,18 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 | Item | Location |
 |------|----------|
 | `SpectatorThrottler` struct | [game_room.go:78-82](../../backend/pkg/server/game_room.go#L78-L82) |
-| `ShouldThrottleSpectatorUpdate()` | [game_room.go:896-907](../../backend/pkg/server/game_room.go#L896-L907) |
+| `ShouldThrottleSpectatorUpdate()` | [game_room.go:917-928](../../backend/pkg/server/game_room.go#L917-L928) |
 
 ## Concurrency Model
 
 | Scope | Lock | Location | Protects |
 |-------|------|----------|----------|
-| Server | `serverLock` | [server.go:72](../../backend/pkg/server/server.go#L72) | Connection maps, activity tracking |
+| Server | `serverLock` | [server.go:73](../../backend/pkg/server/server.go#L73) | Connection maps, activity tracking |
 | Room | `simLock` | [game_room.go:97](../../backend/pkg/server/game_room.go#L97) | The room's simulation: one event, reset, join, leave or state read at a time. Also the state of its match |
 | Room | `LockObject` | [game_room.go:101](../../backend/pkg/server/game_room.go#L101) | Player list, stats, kill count, episode and training start time |
 | Stepped room | `stepLock` | [game_room.go](../../backend/pkg/server/game_room.go) | One step at a time per stepped room |
-| Room spawn random | `lockedRand.mu` | [game_room.go:167](../../backend/pkg/server/game_room.go#L167) | Per-room random source (`*rand.Rand` is not concurrency-safe) |
-| Connection | `WriteMutex` | [server.go:53](../../backend/pkg/server/server.go#L53) | Concurrent WebSocket writes |
+| Room spawn random | `lockedRand.mu` | [game_room.go:170](../../backend/pkg/server/game_room.go#L170) | Per-room random source (`*rand.Rand` is not concurrency-safe) |
+| Connection | `WriteMutex` | [server.go:54](../../backend/pkg/server/server.go#L54) | Concurrent WebSocket writes |
 | GameObject | `Mutex` | [base_game_object.go:69](../../backend/pkg/server/game_objects/base_game_object.go#L69) | State read/write |
 | Player | `eventMutex` | [player_game_object.go](../../backend/pkg/server/game_objects/player_game_object.go) | One event at a time per player: held keys, dash, wall jump, respawn deadline, and the state as a whole |
 | ObjectManager | `Mutex` | [object_manager.go:24](../../backend/pkg/server/object_manager.go#L24) | Object collection and its insertion order |
@@ -736,6 +741,54 @@ When ticks fall behind, the waiting ones run one after another. Each moves the r
 **One event at a time per player:** `Handle`, `GetState` and `Reset` of a player, and each step of the stomp check on it, hold its `eventMutex` from start to end, so a read that does not take the simulation lock sees no half-written state either. `Mutex` still guards each state value for readers that do not wait, such as another object's collision check. A player inside an event may take the ObjectManager's `Mutex` (a respawn looks for a free spawn location), so `GetState` is never called with that held, and an event never takes `simLock` or `LockObject` or calls a player's `GetState`. A respawn reads the other players through `Location()` instead. The stomp check after a tick takes one player's `eventMutex` at a time.
 
 **Pattern:** Per-room tick goroutine (none for stepped rooms, which advance on the request goroutine of `/api/training/step`) + per-connection read goroutine + worker goroutines for update queues.
+
+**SIEM events:** emitting one only puts a record into a queue in memory, so it is allowed while any lock is held. The queue's own lock comes last. A goroutine of its own sends what is queued (see [SIEM Events](#siem-events)).
+
+## SIEM Events
+
+The server reports what happens in its games to a SIEM (a security monitoring system), which derives its metrics from the events. It is off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
+
+- **SIEM event**: one OTLP log record about something that happened in the game. Not a game event (`GameEvent`, see [Event System](#event-system)), which drives the simulation.
+- **SIEM endpoint**: the base URL of an OTLP/HTTP receiver that feeds the SIEM, such as `http://collector.example.svc:4318`. The server posts to `<base>/v1/logs`.
+- **Room mode**: `training` for a training room, else `match` for a [match room](#matches), else `free_play`.
+- **Denied access**: a request refused for a wrong room code, room password, player or player token.
+
+| Item | Location |
+|------|----------|
+| `siemEvents` (every event, one method each) | [siem_events.go](../../backend/pkg/server/siem_events.go) |
+| `WithLoggerProvider()` server option | [server.go](../../backend/pkg/server/server.go) |
+| `ServerOptions()`, `newLoggerProvider()` (endpoint check, batches, failure log) | [siemexport/export.go](../../backend/pkg/siemexport/export.go) |
+
+The names and attributes are a contract with the SIEM's dashboards and rules. Adding one later is safe. Renaming or removing one is not.
+
+| Event | Attributes | Sent when |
+|---|---|---|
+| `towerfall.server.started` | none | The server starts. Rooms of the process before it are gone |
+| `towerfall.room.created` | `room.id`, `room.mode`, `room.map` | A room is created |
+| `towerfall.room.removed` | `room.id`, `room.mode`, `reason` (`inactive`, `empty`) | The cleanup removes a room, with everyone in it |
+| `towerfall.player.joined` | `room.id`, `room.mode`, `player.id`, `role` (`player`, `spectator`) | A create or a join succeeds. Bots are players. A rejoin sends nothing |
+| `towerfall.player.left` | `room.id`, `room.mode`, `player.id` | A player exits, or its connection moves to another player. Losing the connection sends nothing |
+| `towerfall.player.died` | `room.id`, `room.mode`, `player.id`, `cause` (`opponent`, `other`), `killer.id` | A death outside training rooms, whose deaths at 20x speed would drown the rest. `opponent` is one that gives another player a kill, and only it has `killer.id` |
+| `towerfall.match.won` | `room.id`, `player.id`, `rounds` | A match is won, also because the others left. `rounds` is how many were played |
+| `towerfall.access.denied` | `operation`, `reason`, `room.id` if the room exists | Access is denied |
+
+`operation` is `join`, `rejoin`, `state`, `stats`, `reset`, `action`, `add_bot` or `remove_bot`. `/api/training/step` sends no denied access. `reason` is one of:
+
+- `room_not_found`: an unknown room code on a join. Other requests that get "Room not found" send nothing: clients make them after a room expires.
+- `wrong_password`: on a join or a reset.
+- `player_not_found`: an unknown player on a rejoin or a bot action.
+- `missing_token`: no token, or an empty one. The token is checked before the room, so the room may not exist.
+- `invalid_token`: a token that is not the player's, or no player's of the room.
+
+Each record has the event name as its name and also as its body, for receivers that do not know the name field. Its time is wall-clock time, not sim time. Its severity is WARN for denied access and INFO for the rest. Records carry `service.name` `towerfall-backend` and a `service.instance.id` that is random for each process.
+
+**No text from a request goes into an event:** no player or room name, room code, password, token or address, and no ID as the client sent it. Room and player IDs are random UUIDs made for one room and one join, and come from the room and player that were found. `room.map` is the name of one of the server's maps.
+
+**Order:** `room.created` and the `player.joined` of its creator come before any other event of the room. A create that fails sends nothing.
+
+**Export:** events are sent as OTLP protobuf once a second, or as soon as 512 wait. At most 2048 wait, besides the batch being sent, and beyond that the oldest are dropped, so neither a slow nor a missing endpoint holds up a game. A batch that the endpoint answers with 429, 502, 503 or 504 is retried for up to 10 s, and holds back the next ones meanwhile. One that fails otherwise, or still fails then, is lost, and so is what is still queued when the process ends. The SIEM is not an exact record. Failed exports are logged at most once a minute, as one escaped and shortened line, since the error holds the receiver's response. With an invalid endpoint the server logs one error at the start, without the value, which could hold a password, and runs without an exporter.
+
+**Before turning it on for a public backend:** creates, joins and denied access need no login, so anyone who reaches the server can fill the queue and push out other events. Memory stays bounded, but the SIEM's volume does not. Add a rate limit first.
 
 ## Maps
 
@@ -760,6 +813,8 @@ The `theme` of the metadata names the art the game client draws the map with, a 
 | New kind of item | Add its kind to `constants.go` and its effect (for an arrow item, what an arrow with that `kind` does; for the others, what `takeItem()` starts), then list it in `item_kinds.go`, which makes it drop |
 | New HTTP endpoint | Add handler in `http_handlers.go`, register in `main.go` |
 | New WebSocket message | Add type to `types/api_types.go`, handler in `message_handlers.go` |
+| New check of a token, password or player | Report a refusal with `siem.accessDenied()`, as the handlers do, and list a new `operation` or `reason` in [SIEM Events](#siem-events) |
+| New SIEM event | Add a method to `siemEvents` in `siem_events.go`, with no text from a request, and a row in [SIEM Events](#siem-events) |
 | New event type | Add to `game_event.go`, subscribe in relevant objects, and add it to `isExternalEvent()` if clients need it |
 | New map | Add JSON + layout file to `game_maps/meta/`, with a `theme` from `ROOM_THEMES` |
 | New physics constant | Add to `constants/constants.go` |

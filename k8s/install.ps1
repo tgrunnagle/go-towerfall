@@ -14,6 +14,10 @@
 #                   through its own origin (nginx proxies /api/ and /ws).
 #   K8S_BOT2        "true" (default) or "false"; other values are an error. With "false", bot2 is not
 #                   rendered, and -Apply deletes any existing bot2 Deployment.
+#   SIEM_OTLP_ENDPOINT
+#                   Base URL of an OTLP/HTTP receiver that the backend sends its SIEM events
+#                   to, e.g. http://collector.example.svc:4318 (default: none, which sends no events).
+#                   Changing it restarts the backend, which ends the games in progress.
 param(
     [switch]$Apply
 )
@@ -48,14 +52,24 @@ if ($Bot2Setting -cne "true" -and $Bot2Setting -cne "false") {
     exit 1
 }
 $Bot2 = $Bot2Setting -ceq "true"
+$SiemEndpoint = Get-Setting "SIEM_OTLP_ENDPOINT"
 $Context = Get-Setting "K8S_CONTEXT"
+
+# It is substituted into YAML. The pattern is the same as in install.sh, but ends in \z, as $
+# also matches before a trailing newline. The message leaves the value out, as a refused one could
+# hold a password
+if ($SiemEndpoint -and $SiemEndpoint -cnotmatch '^https?://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?\z') {
+    Write-Error "ERROR: SIEM_OTLP_ENDPOINT is not http:// or https:// with a lowercase host and an optional port and path, such as http://collector.example.svc:4318"
+    exit 1
+}
 
 $Registry = Get-Setting "IMAGE_REGISTRY" "towerfall"
 $Tag = Get-Setting "IMAGE_TAG" "latest"
 $Values = [ordered]@{
-    BACKEND_IMAGE  = Get-Setting "BACKEND_IMAGE" "$Registry/backend:$Tag"
-    FRONTEND_IMAGE = Get-Setting "FRONTEND_IMAGE" "$Registry/frontend:$Tag"
-    BOT2_IMAGE     = Get-Setting "BOT2_IMAGE" "$Registry/bot2:$Tag"
+    BACKEND_IMAGE      = Get-Setting "BACKEND_IMAGE" "$Registry/backend:$Tag"
+    FRONTEND_IMAGE     = Get-Setting "FRONTEND_IMAGE" "$Registry/frontend:$Tag"
+    BOT2_IMAGE         = Get-Setting "BOT2_IMAGE" "$Registry/bot2:$Tag"
+    SIEM_OTLP_ENDPOINT = $SiemEndpoint
 }
 
 if ($Tunnel) {
