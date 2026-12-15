@@ -90,12 +90,6 @@
   cursor: pointer;
 }
 
-.item-description {
-  display: block;
-  color: #5f3a24;
-  font-size: 1.1rem;
-}
-
 .hint {
   margin: 0.5rem 0;
   color: #5f3a24;

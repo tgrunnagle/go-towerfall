@@ -68,5 +68,5 @@ func (p *PlayerGameObject) absorbArrow(roomID string, arrow *ArrowGameObject, po
 		return false, nil
 	}
 	arrow.ReportCollision(p, point.X, point.Y)
-	return true, append(events, p.dropArrow(roomID))
+	return true, append(events, p.replaceArrow(roomID, arrow))
 }

@@ -406,6 +406,7 @@ func TestHandleCreateGame_ItemKinds(t *testing.T) {
 		"bomb":     {fields: map[string]any{"itemDrops": true, "itemKinds": []string{"bomb"}}, want: []string{"bomb"}},
 		"shield":   {fields: map[string]any{"itemDrops": true, "itemKinds": []string{"shield"}}, want: []string{"shield"}},
 		"swap":     {fields: map[string]any{"itemDrops": true, "itemKinds": []string{"swap"}}, want: []string{"swap"}},
+		"mine":     {fields: map[string]any{"itemDrops": true, "itemKinds": []string{"mine"}}, want: []string{"mine"}},
 		"ghost":    {fields: map[string]any{"itemDrops": true, "itemKinds": []string{"ghost"}}, want: []string{"ghost"}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -504,7 +505,7 @@ func TestHandleGetItems(t *testing.T) {
 		}
 	}
 	// Each kind with its type, as clients know them
-	for kind, wantType := range map[string]string{"bomb": "arrow", "shield": "player", "swap": "arrow", "bouncy": "arrow", "ghost": "arrow"} {
+	for kind, wantType := range map[string]string{"bomb": "arrow", "shield": "player", "swap": "arrow", "bouncy": "arrow", "mine": "arrow", "split": "arrow", "ghost": "arrow"} {
 		at := slices.Index(listed, kind)
 		if at < 0 {
 			t.Errorf("the list has no %s", kind)

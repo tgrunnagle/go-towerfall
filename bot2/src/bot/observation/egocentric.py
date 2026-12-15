@@ -6,9 +6,9 @@ relative to it, and an occupancy patch of the map centred on it.
 
 The builder never reads a clock. The caller supplies the current time in
 milliseconds, on the same time base as the `shts` (shooting start time) the
-server reports, so training on a simulated clock and live play on the wall
-clock compute the same charge, over-charge, shot cooldown, catch cooldown and
-dash cooldown.
+server reports, so training on a stepped room's clock and live play on the
+server's sim clock (`GameState.sim_time_ms`) compute the same charge,
+over-charge, shot cooldown, catch cooldown and dash cooldown.
 
 Players and arrows are placed by `wrapped_displacement`: on each axis, the
 shorter of the way across the room and the way around its edge.

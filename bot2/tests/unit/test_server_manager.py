@@ -769,6 +769,7 @@ class TestResetGame:
                             "ac": 3,
                         }
                     },
+                    "simTimeMs": 1500,
                     "trainingComplete": False,
                 }
                 mock_state_response.raise_for_status = MagicMock()
@@ -779,6 +780,7 @@ class TestResetGame:
                 mock_post.assert_called_once()
                 assert "/api/rooms/room-123/reset" in mock_post.call_args[0][0]
                 assert state is not None
+                assert state.sim_time_ms == 1500
 
     @pytest.mark.asyncio
     async def test_reset_game_not_found(self) -> None:

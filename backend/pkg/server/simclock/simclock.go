@@ -10,17 +10,28 @@ import (
 	"time"
 )
 
-// WallClock is a sim clock that follows real time.
-type WallClock struct{}
+// WallClock is a sim clock that follows real time. It reads the host's wall clock
+// once, when it is made, and from then on advances by the monotonic time that has
+// passed. So it never runs backwards when the host's wall clock is set back, and it
+// stays apart from that clock by the size of each such step.
+type WallClock struct {
+	start time.Time
+	// since returns the monotonic time that has passed since start
+	since func(start time.Time) time.Duration
+}
 
 // NewWallClock returns a sim clock that follows real time.
 func NewWallClock() WallClock {
-	return WallClock{}
+	return newWallClock(time.Now, time.Since)
 }
 
-// Now returns the current real time.
-func (WallClock) Now() time.Time {
-	return time.Now()
+func newWallClock(now func() time.Time, since func(time.Time) time.Duration) WallClock {
+	return WallClock{start: now(), since: since}
+}
+
+// Now returns the time the clock was made plus the real time that has passed since.
+func (c WallClock) Now() time.Time {
+	return c.start.Add(c.since(c.start))
 }
 
 // ManualClock is a sim clock that only moves when Advance is called.

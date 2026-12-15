@@ -27,6 +27,7 @@ def bot_state(
     blocks: tuple[tuple[float, float], ...] = (),
     more_enemies: tuple[dict[str, Any], ...] = (),
     arrows: tuple[dict[str, Any], ...] = (),
+    sim_time_sec: float | None = None,
 ) -> GameState:
     """A room of 800 x 600 px with the bot ("bot") and, by default, one "enemy".
 
@@ -63,6 +64,7 @@ def bot_state(
         blocks=make_blocks(*blocks),
         canvas_size_x=800,
         canvas_size_y=600,
+        sim_time_ms=None if sim_time_sec is None else round(sim_time_sec * 1000),
     )
 
 

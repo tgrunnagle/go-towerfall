@@ -27,7 +27,7 @@ const update = (...states) => manager.handleGameStateUpdate({ objectStates: stat
 const draw = () => manager.render(canvas.ctx, clock.now);
 
 test('the ghost item, its holder and its arrow are drawn with sprites, the arrow half transparent', (t) => {
-    sprites.images = { items: { width: 64, height: 64 }, player: { width: 100, height: 40 } };
+    sprites.images = { items: { width: 64, height: 80 }, player: { width: 100, height: 40 } };
     let drawn = [];
     t.mock.method(canvas.ctx, 'drawImage', (image, x, y) => {
         if (image === sprites.images.items) drawn.push({ x, y, alpha: canvas.ctx.globalAlpha });

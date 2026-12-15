@@ -119,6 +119,7 @@
 
 .instructions,
 .spectator-instructions,
+.controller-hint,
 .connection-status,
 .error-message {
   padding: 0 0.5rem;
@@ -127,6 +128,7 @@
   image-rendering: pixelated;
 }
 
+.controller-hint,
 .connection-status,
 .error-message {
   width: fit-content;

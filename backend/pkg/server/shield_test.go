@@ -64,7 +64,7 @@ var deadlyHits = []struct {
 	{name: "own blast", x: openX + 50, y: groundY, wantLanded: 1, setUp: func(t *testing.T, room *GameRoom) {
 		t.Helper()
 		placePlayer(room, roomPlayer(t, room, "victim"), openX+50, groundY)
-		dropBombArrowOf(t, room, "bomb", "victim", openX)
+		dropArrowOf(t, room, "bomb", "victim", constants.ItemKindBomb, openX)
 	}},
 }
 

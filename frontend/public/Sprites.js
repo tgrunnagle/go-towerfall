@@ -61,9 +61,14 @@ export const FRAMES = {
     bouncyArrow: { sheet: 'items', x: 28, y: 32, w: 10, h: 7 },
     bouncy: { sheet: 'items', x: 40, y: 32, w: 12, h: 12 },
     bouncyIcon: { sheet: 'items', x: 54, y: 32, w: 5, h: 7 },
-    ghostArrow: { sheet: 'items', x: 0, y: 48, w: 10, h: 7 },
-    ghost: { sheet: 'items', x: 12, y: 48, w: 12, h: 12 },
-    ghostIcon: { sheet: 'items', x: 26, y: 48, w: 5, h: 7 },
+    mine: { sheet: 'items', x: 0, y: 48, w: 14, h: 10 },
+    mineIcon: { sheet: 'items', x: 16, y: 48, w: 5, h: 7 },
+    split: { sheet: 'items', x: 22, y: 48, w: 12, h: 11 },
+    splitArrow: { sheet: 'items', x: 36, y: 48, w: 10, h: 7 },
+    splitIcon: { sheet: 'items', x: 48, y: 48, w: 5, h: 7 },
+    ghostArrow: { sheet: 'items', x: 0, y: 64, w: 10, h: 7 },
+    ghost: { sheet: 'items', x: 12, y: 64, w: 12, h: 12 },
+    ghostIcon: { sheet: 'items', x: 26, y: 64, w: 5, h: 7 },
 
     ...Object.fromEntries(tileFrames),
 };
@@ -72,6 +77,7 @@ export class Sprites {
     constructor() {
         this.requested = false;
         this.images = {}; // loaded sheets by name
+        this.loading = {}; // promises by sheet name, each resolved when its sheet loads
         this.tinted = new Map(); // canvases by frame name and colour
     }
 
@@ -82,10 +88,21 @@ export class Sprites {
         this.requested = true;
         Object.entries(SHEETS).forEach(([sheet, file]) => {
             const image = new Image();
-            image.onload = () => { this.images[sheet] = image; };
+            this.loading[sheet] = new Promise(resolve => {
+                image.onload = () => {
+                    this.images[sheet] = image;
+                    resolve();
+                };
+            });
             image.onerror = () => console.error(`Failed to load sprite sheet ${file}, drawing plain shapes instead`);
             image.src = new URL(`./sprites/${file}`, import.meta.url).href;
         });
+    }
+
+    // Resolves once the sheet has loaded, and never if it fails to. Starts loading
+    whenLoaded(sheet) {
+        this.load();
+        return this.loading[sheet];
     }
 
     isLoaded(...sheets) {

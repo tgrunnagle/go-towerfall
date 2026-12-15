@@ -1,6 +1,7 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getMaps, getItems, createGame, joinGame } from '../Api';
+import ItemsDialog from '../components/ItemsDialog';
 import './LandingPage.css';
 
 // Map preselected when creating a game, if the server offers it
@@ -19,6 +20,9 @@ const PRESELECTED_ROUNDS_TO_WIN = 5;
 const ALL_ITEMS = 'all';
 const NO_ITEMS = 'none';
 const SELECTED_ITEMS = 'selected';
+// What the field shows once the window of items is closed. A select reports no
+// change when its own value is picked again, so "Select items" must not be it
+const CHOSEN_ITEMS = 'chosen';
 
 // The server refuses a longer player name
 const MAX_PLAYER_NAME_LENGTH = 64;
@@ -41,6 +45,7 @@ const LandingPage = () => {
   const [items, setItems] = useState([]);
   const [itemsFailed, setItemsFailed] = useState(false);
   const [untickedKinds, setUntickedKinds] = useState([]);
+  const [itemsDialogOpen, setItemsDialogOpen] = useState(false);
 
   const tickedKinds = items.map(item => item.kind).filter(kind => !untickedKinds.includes(kind));
   const noItemTicked = itemChoice === SELECTED_ITEMS && tickedKinds.length === 0;
@@ -76,6 +81,11 @@ const LandingPage = () => {
 
     loadItems();
   }, []);
+
+  const chooseItems = (choice) => {
+    setItemChoice(choice);
+    setItemsDialogOpen(choice === SELECTED_ITEMS);
+  };
 
   const toggleKind = (kind) => setUntickedKinds(unticked =>
     unticked.includes(kind) ? unticked.filter(other => other !== kind) : [...unticked, kind]);
@@ -232,35 +242,30 @@ const LandingPage = () => {
                   <label htmlFor="items-select">Items</label>
                   <select
                     id="items-select"
-                    value={itemChoice}
-                    onChange={(e) => setItemChoice(e.target.value)}
+                    value={itemChoice === SELECTED_ITEMS && !itemsDialogOpen ? CHOSEN_ITEMS : itemChoice}
+                    onChange={(e) => chooseItems(e.target.value)}
                     disabled={isLoading}
                   >
                     <option value={ALL_ITEMS}>All items</option>
                     <option value={NO_ITEMS}>No items</option>
                     <option value={SELECTED_ITEMS} disabled={items.length === 0}>Select items</option>
+                    {itemChoice === SELECTED_ITEMS && (
+                      <option value={CHOSEN_ITEMS} hidden>
+                        Selected items ({tickedKinds.length} of {items.length})
+                      </option>
+                    )}
                   </select>
                   {itemsFailed && <p className="hint">The list of items could not be loaded, so you cannot select from it</p>}
+                  {noItemTicked && <p className="hint">Pick at least one item, or choose "No items"</p>}
                 </div>
 
-                {itemChoice === SELECTED_ITEMS && (
-                  <div className="form-group" role="group" aria-label="Items that drop">
-                    {items.map(({ kind, name, description }) => (
-                      <label key={kind} className="checkbox-label">
-                        <input
-                          type="checkbox"
-                          checked={tickedKinds.includes(kind)}
-                          onChange={() => toggleKind(kind)}
-                          disabled={isLoading}
-                        />
-                        <span>
-                          {name}
-                          <span className="item-description">{description}</span>
-                        </span>
-                      </label>
-                    ))}
-                    {noItemTicked && <p className="hint">Pick at least one item, or choose "No items"</p>}
-                  </div>
+                {itemsDialogOpen && (
+                  <ItemsDialog
+                    items={items}
+                    enabledKinds={tickedKinds}
+                    onToggle={toggleKind}
+                    onClose={() => setItemsDialogOpen(false)}
+                  />
                 )}
                 
                 {error && <div className="error">{error}</div>}

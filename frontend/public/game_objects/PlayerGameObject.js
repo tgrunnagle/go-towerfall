@@ -65,7 +65,7 @@ export class PlayerGameObject extends GameObjectWithPosition {
         super.setServerState(state, key);
     }
 
-    // The client cannot read the server's clock, so the indicator times itself
+    // The client does not use the server's sim clock (simTimeMs), so the indicator times itself
     // from when it sees each transition, off by network latency.
     updateShotIndicator(prev, next) {
         const wasShooting = prev.sht === true;
