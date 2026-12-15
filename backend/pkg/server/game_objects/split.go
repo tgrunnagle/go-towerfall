@@ -46,9 +46,13 @@ func (a *ArrowGameObject) expired() bool {
 
 // replaceArrow is dropArrow for the arrow that takes the place of used, one that hit the
 // player. In the place of an extra arrow of a split shot lies another extra one, so that a
-// hit does not make a lasting arrow out of it.
+// hit does not make a lasting arrow out of it. In the place of a black hole arrow lies a black
+// hole arrow, which opens the hole at the player.
 func (p *PlayerGameObject) replaceArrow(roomID string, used *ArrowGameObject) *GameEvent {
 	arrow := newDroppedArrowGameObject(uuid.New().String(), p, p.wrapPosition, p.clock)
 	arrow.extra = used.extra
+	if used.isBlackHole() {
+		arrow.SetState(constants.StateKind, constants.ItemKindBlackHole)
+	}
 	return p.arrowCreated(roomID, arrow)
 }

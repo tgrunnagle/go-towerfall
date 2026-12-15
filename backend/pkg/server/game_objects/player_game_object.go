@@ -61,6 +61,11 @@ type PlayerGameObject struct {
 	stompCheck *stompCheckpoint
 	// shieldGraceEnd is the sim time until which the player cannot die, after its shield popped
 	shieldGraceEnd time.Time
+	// pullDx and pullDy are the velocity that black holes have given the player, on top of the
+	// one in its state, and pulledAt is when they last moved it by that (ResolveBlackHoles).
+	// pulledAt is zero while no hole pulls it
+	pullDx, pullDy float64
+	pulledAt       time.Time
 	// actionCounts is what the player has done since the room last cleared its stats
 	actionCounts ActionCounts
 
@@ -486,8 +491,8 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 			// A landed arrow is picked up, unless it flew through the player on its way
 			if grounded, exists := obj.GetStateValue(constants.StateArrowGrounded); exists && grounded.(bool) && !passed {
 				// A bomb arrow explodes, and a blink arrow moves its shooter, before anyone can pick
-				// it up, and nobody can pick up a mine
-				if arrow := obj.(*ArrowGameObject); arrow.isBomb() || arrow.isMine() || arrow.isBlink() {
+				// it up, and nobody can pick up a mine or a black hole arrow, open or not yet
+				if arrow := obj.(*ArrowGameObject); arrow.isBomb() || arrow.isMine() || arrow.isBlink() || arrow.isBlackHole() {
 					continue
 				}
 				// Pick up arrow if we have room
@@ -524,8 +529,9 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 					p.handleDeath()
 					died = true
 
-					// Create a grounded arrow if the player has any
-					if arrowCount, exists := p.GetStateValue(constants.StateArrowCount); exists && arrowCount.(int) > 0 {
+					// Create a grounded arrow if the player has any. In the place of a black hole
+					// arrow one always lies, which is the hole
+					if arrowCount, exists := p.GetStateValue(constants.StateArrowCount); (exists && arrowCount.(int) > 0) || arrow.isBlackHole() {
 						raisedEvents = append(raisedEvents, p.replaceArrow(event.RoomID, arrow))
 					}
 
@@ -676,6 +682,7 @@ func (p *PlayerGameObject) handleDeath() {
 	p.dashing = false
 	p.kicking = false
 	p.clearCatch()
+	p.dropPull()
 	// A shot held through death is gone: no arrow, no arrow loss, no cooldown
 	p.SetState(constants.StateShooting, false)
 	p.SetState(constants.StateItem, "")
@@ -713,9 +720,11 @@ func (p *PlayerGameObject) respawnIfDue() bool {
 }
 
 // clearMovement forgets how the player moved before it was placed somewhere new: the keys
-// it held, its dash, its wall jumps, the ground under it and its last stomp check.
+// it held, its dash, its wall jumps, the ground under it, its last stomp check and the pull of
+// black holes.
 func (p *PlayerGameObject) clearMovement() {
 	p.stompCheck = nil
+	p.dropPull()
 	p.held = heldKeys{}
 	p.dashing = false
 	p.kicking = false

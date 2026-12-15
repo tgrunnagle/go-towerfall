@@ -40,6 +40,7 @@ const (
 	ItemKindGhost  = "ghost"  // turns the next arrow its holder fires into a ghost arrow
 	ItemKindBlink  = "blink"  // turns the next arrow its holder fires into a blink arrow
 
+	ItemKindBlackHole  = "blackhole"  // turns the next arrow its holder fires into a black hole where it lands
 	ItemKindLowGravity = "lowgravity" // lowers the gravity of every player and arrow in the room for a while
 )
 
@@ -78,6 +79,7 @@ const (
 	StateKind               = "kind" // what an item is; of an arrow, the arrow item whose power it has, until that is used up, otherwise "" (string)
 	StateBounces            = "bnc"  // how often a bouncy arrow has bounced; other arrows have none (int)
 	StateArmed              = "arm"  // of an arrow, whether it is a mine that a player sets off by coming near (boolean)
+	StateReach              = "rch"  // of an arrow, the reach in px of the black hole it is, while that is open, otherwise 0 (float64)
 	StateShotCooldownUntil  = "shcd" // sim time in ms, same unit as shts, at which the current or last shot cooldown ends (float64)
 )
 
@@ -147,6 +149,13 @@ const (
 
 	SplitArrowAngleDeg         = 12.0 // from the middle arrow of a split shot to each of the other two
 	SplitArrowExtraLifetimeSec = 10.0 // how long those two lie before they vanish
+
+	BlackHoleLifetimeSec        = 2.0    // from when a black hole opens until it closes
+	BlackHoleReachPx            = 200.0  // from the centre of a black hole to the centre of a player or the point of an arrow it pulls
+	BlackHolePullPxPerSec2      = 7200.0 // the acceleration of a player at the centre of a black hole; it falls evenly to 0 at the edge of its reach
+	BlackHolePullDragPerSec     = 6.0    // the part of its pull velocity a player loses per second, so that the pull settles at a speed that falls towards the edge
+	BlackHoleMaxPullPxPerSec    = 600.0  // the fastest a black hole moves a player, as fast as a dash
+	BlackHoleArrowSpeedPxPerSec = 300.0  // of a landed arrow sliding towards a black hole
 
 	LowGravityDurationSec = 8.0 // from when it is taken; taking another starts it again
 	LowGravityRatio       = 0.4 // the part of their normal gravity that acts on players and arrows meanwhile

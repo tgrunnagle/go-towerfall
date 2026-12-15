@@ -78,6 +78,12 @@ var itemKinds = []ItemKind{
 		Description: "You teleport to where your next arrow lands or hits.",
 	},
 	{
+		Kind:        constants.ItemKindBlackHole,
+		Type:        ItemTypeArrow,
+		Name:        "Black hole",
+		Description: "Where it lands, everything falls in. Mind your own feet.",
+	},
+	{
 		Kind:        constants.ItemKindLowGravity,
 		Type:        ItemTypeRoom,
 		Name:        "Low gravity",
