@@ -4,6 +4,21 @@
 
 A Go-based WebSocket server with a React frontend designed for multiplayer online games. This server maintains state about connected players and provides real-time game state updates.
 
+## Screenshots
+
+![Hourglass, a desert map: a black hole's ring covers half the arena and pulls in two players while Robin takes aim](docs/images/hourglass-black-hole.png)
+
+*Hourglass: a black hole pulls in everyone within its ring. Marian leaves a trail while dashing.*
+
+| | |
+|---|---|
+| ![Sky Islands: a defeated player bursts into green particles while two others draw their bows](docs/images/sky-islands-kill.png) *Sky Islands: Marian takes out Scarlet* | ![The Keep, a castle hall: the score of the match at the top, and two players with their bows at full charge](docs/images/keep-match-score.png) *The Keep: Robin leads the match by two rounds* |
+| ![Switchback, a crystal cavern: an armed mine with a red light hangs under a ledge near Marian](docs/images/switchback-mine.png) *Switchback: a sticky mine waits under the ledge* | ![Ready player one, a meadow: Tuck stands at the centre of a black hole while two players jump clear of it](docs/images/meadow-black-hole.png) *Ready player one: Tuck is caught in a black hole* |
+
+![The landing page in front of a castle at dusk: the Create Game form with room name, player name, map, rounds and items, next to a preview of the chosen map](docs/images/landing-create-game.png)
+
+*The landing page: set up a game and preview its map, or join an existing one.*
+
 ## Features
 
 - WebSocket-based communication using Gorilla WebSocket
