@@ -58,7 +58,7 @@ func TestPlayer_RandomPlayOnEveryMap_NeverEntersWalls(t *testing.T) {
 						}
 						dashes, mapKicks := 0, 0
 						for seed := range int64(20) {
-							seedDashes, seedKicks := playRandomly(t, gameMap, seed, tick, false)
+							seedDashes, seedKicks, _ := playRandomly(t, gameMap, seed, tick, false)
 							dashes += seedDashes
 							mapKicks += seedKicks
 						}
@@ -94,8 +94,13 @@ func TestGiant_RandomPlayOnEveryMap_NeverEntersWalls(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				giantTicks := 0
 				for seed := range int64(20) {
-					playRandomly(t, gameMap, seed, tick, true)
+					_, _, seedTicks := playRandomly(t, gameMap, seed, tick, true)
+					giantTicks += seedTicks
+				}
+				if giantTicks == 0 {
+					t.Error("the player was never a giant")
 				}
 			})
 		}
@@ -119,8 +124,8 @@ func endsCommitmentAtWall(player *game_objects.PlayerGameObject, jumpsBefore int
 
 // playRandomly returns the number of keys after which the player was dashing, and of
 // those that kicked a committed player off a wall. With giant the player takes the giant item
-// every 10 s.
-func playRandomly(t *testing.T, gameMap *BaseMap, seed int64, tick time.Duration, giant bool) (dashes, kicks int) {
+// every 10 s, and giantTicks counts the ticks after which it was a giant.
+func playRandomly(t *testing.T, gameMap *BaseMap, seed int64, tick time.Duration, giant bool) (dashes, kicks, giantTicks int) {
 	t.Helper()
 	const ticks = 3000
 	rng := rand.New(rand.NewSource(seed)) //nolint:gosec // G404: seeded test input, not security-sensitive
@@ -174,8 +179,11 @@ func playRandomly(t *testing.T, gameMap *BaseMap, seed int64, tick time.Duration
 		}
 		player.Handle(game_objects.NewGameEvent("r", game_objects.EventGameTick, nil, 1, nil), tickObjects)
 		check(step, "a tick")
+		if radius, _ := player.GetStateValue(constants.StateRadius); radius == constants.GiantRadiusPx {
+			giantTicks++
+		}
 	}
-	return dashes, kicks
+	return dashes, kicks, giantTicks
 }
 
 // A key pressed while the player is past the wrap line above a roof, where a floor

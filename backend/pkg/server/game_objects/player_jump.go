@@ -24,6 +24,7 @@ const (
 func (m *playerMotion) jump(now time.Time) {
 	const jumpSpeed = constants.PlayerJumpSpeedMetersPerSec * constants.PxPerMeter
 	if side := m.kickableWall(); side != noWall {
+		m.thrown = false
 		m.dashing = false
 		m.dx = -float64(side) * constants.PlayerSpeedXMetersPerSec * constants.PxPerMeter
 		m.dy = -jumpSpeed
@@ -41,6 +42,7 @@ func (m *playerMotion) jump(now time.Time) {
 		m.endDash()
 	}
 	m.dy = -jumpSpeed
+	m.thrown = false
 	m.jumpCount++
 	if m.kicking && !m.committed() {
 		// Feather boots leave an air move, so the jump gives the steering back

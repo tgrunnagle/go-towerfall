@@ -52,6 +52,8 @@ type PlayerGameObject struct {
 	// lastWrap is the way the player last wrapped across the top or bottom edge since it
 	// landed or was placed somewhere new
 	lastWrap wrapWay
+	// thrown says that a giant's landing threw the player up (see playerMotion)
+	thrown bool
 	// catching says that the catch window is open until catchEnd, or was when the last tick ended
 	catching bool
 	catchEnd time.Time
@@ -252,6 +254,7 @@ func (p *PlayerGameObject) handlePlayerKeyInput(event *GameEvent, roomObjects []
 		// Never slows a faster fall, and costs no air move
 		if isDown && !motion.dashing && !motion.resting() {
 			motion.dy = math.Max(motion.dy, constants.PlayerJumpSpeedMetersPerSec*constants.PxPerMeter)
+			motion.thrown = false
 		}
 	case "A", "D": // Left and right
 		// A repeated press sets the velocity again: a wall may have stopped the player
@@ -756,6 +759,7 @@ func (p *PlayerGameObject) clearMovement() {
 	p.kicking = false
 	p.lastWall = noWall
 	p.lastWrap = noWrapYet
+	p.thrown = false
 	p.onGround = false
 }
 

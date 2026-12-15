@@ -68,7 +68,7 @@ func (cc *cornerContacts) add(c *contact, x, y float64) {
 // playerMotion is a player's position and velocity while it is being moved.
 type playerMotion struct {
 	x, y, dx, dy float64
-	// radius is that of the player's circle. A giant has a bigger one until giantEnd
+	// radius is the radius of the player's circle, which is bigger for a giant until giantEnd
 	radius   float64
 	giantEnd time.Time
 	// fallSpeed is how fast the player moves down in this part of its move, without what gravity
@@ -76,6 +76,9 @@ type playerMotion struct {
 	fallSpeed float64
 	// shakes says that the player, as a giant, has landed hard
 	shakes bool
+	// thrown says that a giant's landing threw the player up, and that it has neither landed
+	// nor jumped, dashed or fallen fast since
+	thrown bool
 	// startX and startY are the position the motion began at
 	startX, startY float64
 	onGround       bool
@@ -198,9 +201,13 @@ func (m *playerMotion) pushOut(solids []*geo.Polygon) bool {
 }
 
 // touchBetween applies the contacts of one push-out with corners. The player slides past one
-// corner, but two that hold it from both sides are a gap that it is too big for. Together they
-// stop it as a surface does, so a giant on a gap of three blocks stands there and can jump.
+// corner, but two that hold a giant from both sides are a gap that it is too big for. Together
+// they stop it as a surface does, so that it stands on a gap of three blocks and can jump. The gaps
+// that are too narrow for a player of the normal size never hold it by such corners alone.
 func (m *playerMotion) touchBetween(corners cornerContacts) {
+	if !m.isGiant() {
+		return
+	}
 	if corners.leftAbove != nil && corners.rightAbove != nil {
 		m.touch(&contact{point: corners.leftAbove, axisY: -1})
 	}
@@ -291,6 +298,7 @@ func (p *PlayerGameObject) moveTo(now time.Time, roomObjects []GameObject) *play
 		kickEnd:   p.kickEnd,
 		lastWall:  p.lastWall,
 		lastWrap:  p.lastWrap,
+		thrown:    p.thrown,
 		walkDx:    p.walkVelocity(),
 		effects:   p.roomEffects,
 		solids:    solidPolygons(roomObjects),
@@ -499,6 +507,7 @@ func (m *playerMotion) land() {
 	m.kicking = false
 	m.lastWall = noWall
 	m.lastWrap = noWrapYet
+	m.thrown = false
 	m.jumpCount = 0
 }
 
@@ -524,5 +533,6 @@ func (p *PlayerGameObject) storeMotion(m *playerMotion, now time.Time) {
 	p.dashing, p.dashEnd = m.dashing, m.dashEnd
 	p.kicking, p.kickEnd, p.lastWall = m.kicking, m.kickEnd, m.lastWall
 	p.lastWrap = m.lastWrap
+	p.thrown = m.thrown
 	p.onGround = m.resting()
 }

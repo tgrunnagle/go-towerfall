@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"math"
 	"testing"
 	"time"
@@ -326,6 +327,61 @@ func TestGiant_LandingShakes(t *testing.T) {
 		assertVelocity(t, room, "other", 0, throwDy)
 	})
 
+	t.Run("two giants do not throw each other in turn", func(t *testing.T) {
+		t.Parallel()
+		room, clock := newGiantRoom(t, openX)
+		joinAt(t, room, "other", openX+100, groundY)
+		makeGiant(t, room, "other")
+		startLanding(t, room, "giant", giantGroundY, hard)
+		throws := map[string]int{}
+		for elapsed := time.Duration(0); elapsed < giantTime-10*testTickInterval; elapsed += testTickInterval {
+			before := map[string]float64{}
+			for _, id := range []string{"giant", "other"} {
+				before[id] = storedFloat(t, roomPlayer(t, room, id), constants.StateDy)
+			}
+			runTicks(room, clock, testTickInterval)
+			for id, dy := range before {
+				if dy >= 0 && storedFloat(t, roomPlayer(t, room, id), constants.StateDy) < 0 {
+					throws[id]++
+				}
+			}
+		}
+		if throws["giant"] != 0 || throws["other"] != 1 {
+			t.Errorf("throws = %v, want only the other giant thrown, once", throws)
+		}
+		assertSize(t, room, "other", giantRadius, giantGroundY)
+
+		// Its next fall is its own
+		startLanding(t, room, "other", giantGroundY, hard)
+		runTicks(room, clock, testTickInterval)
+		assertVelocity(t, room, "giant", 0, throwDy)
+	})
+
+	for name, act := range map[string]func(room *GameRoom){
+		"a jump": func(room *GameRoom) { pressKey(room, "other", "W") },
+		// Upwards, as it aims
+		"a dash":      func(room *GameRoom) { dash(room, "other") },
+		"a fast-fall": func(room *GameRoom) { pressKey(room, "other", "S") },
+	} {
+		t.Run("a thrown giant shakes after "+name, func(t *testing.T) {
+			t.Parallel()
+			room, clock := newGiantRoom(t, openX)
+			joinAt(t, room, "other", openX+100, groundY)
+			makeGiant(t, room, "other")
+			startLanding(t, room, "giant", giantGroundY, hard)
+			runTicks(room, clock, 10*testTickInterval)
+			act(room)
+			thrown := false
+			for range 100 {
+				runTicks(room, clock, testTickInterval)
+				thrown = thrown || storedFloat(t, roomPlayer(t, room, "giant"), constants.StateDy) < 0
+			}
+			if !thrown {
+				t.Error("the first giant was not thrown up by the landing of the other one")
+			}
+		})
+	}
+
 	t.Run("a dash along the ground ends", func(t *testing.T) {
 		t.Parallel()
 		room, clock := newGiantRoom(t, openX)
@@ -355,7 +411,7 @@ func TestGiant_Stomps(t *testing.T) {
 	} {
 		for _, side := range []float64{-1, 1} {
 			for above, wantKill := range map[float64]bool{1: true, -1: false} {
-				t.Run(name, func(t *testing.T) {
+				t.Run(fmt.Sprintf("%s, side %v, height %v", name, side, tt.minHeight+above), func(t *testing.T) {
 					t.Parallel()
 					room, tick := newStompRoom(t, nil)
 					joinAt(t, room, "stomper", 200, 200)

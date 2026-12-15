@@ -225,12 +225,13 @@ func (p *PlayerGameObject) dieAndDropArrow(roomID, killerID string) (bool, []*Ga
 
 // bounce sends the player up after a stomp.
 func (p *PlayerGameObject) bounce() {
-	p.throwUp(constants.PlayerStompBounceMetersPerSec * constants.PxPerMeter)
+	p.throwUp(constants.PlayerStompBounceMetersPerSec*constants.PxPerMeter, false)
 }
 
 // throwUp sends the player up at speed, in px/s, off another player or the ground. That counts
-// as a landing: it gets its air moves back, and a commitment or a dash ends.
-func (p *PlayerGameObject) throwUp(speed float64) {
+// as a landing: it gets its air moves back, and a commitment or a dash ends. byGiant says that a
+// giant's landing threw it.
+func (p *PlayerGameObject) throwUp(speed float64, byGiant bool) {
 	p.eventMutex.Lock()
 	defer p.eventMutex.Unlock()
 
@@ -243,5 +244,6 @@ func (p *PlayerGameObject) throwUp(speed float64) {
 		motion.endDash()
 	}
 	motion.dy = -speed
+	motion.thrown = byGiant
 	p.storeMotion(motion, lastUpdate)
 }

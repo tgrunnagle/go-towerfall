@@ -21,12 +21,12 @@ const (
 // Every landing is found before anybody is thrown, so that two giants that land together throw
 // each other.
 func ResolveShakes(roomObjects []GameObject) []*PlayerGameObject {
-	type shake struct {
+	type landing struct {
 		giant *PlayerGameObject
 		at    *geo.Point
 	}
 	var players []*PlayerGameObject
-	var shakes []shake
+	var landings []landing
 	for _, obj := range roomObjects {
 		player, ok := obj.(*PlayerGameObject)
 		if !ok {
@@ -34,10 +34,10 @@ func ResolveShakes(roomObjects []GameObject) []*PlayerGameObject {
 		}
 		players = append(players, player)
 		if at := player.takeShake(); at != nil {
-			shakes = append(shakes, shake{giant: player, at: at})
+			landings = append(landings, landing{giant: player, at: at})
 		}
 	}
-	if len(shakes) == 0 {
+	if len(landings) == 0 {
 		return nil
 	}
 
@@ -47,9 +47,9 @@ func ResolveShakes(roomObjects []GameObject) []*PlayerGameObject {
 		if !standing {
 			continue
 		}
-		for _, shake := range shakes {
-			if shake.giant != player && math.Hypot(x-shake.at.X, y-shake.at.Y) <= constants.GiantShakeReachPx {
-				player.throwUp(constants.GiantThrowSpeedMetersPerSec * constants.PxPerMeter)
+		for _, landing := range landings {
+			if landing.giant != player && math.Hypot(x-landing.at.X, y-landing.at.Y) <= constants.GiantShakeReachPx {
+				player.throwUp(constants.GiantThrowSpeedMetersPerSec*constants.PxPerMeter, true)
 				thrown = append(thrown, player)
 				break
 			}
@@ -86,7 +86,8 @@ func (p *PlayerGameObject) fits(x, y, radius float64, solids []*geo.Polygon) boo
 	return wrappedX == x && wrappedY == y && !overlapsAny(x, y, radius, solids)
 }
 
-// grow makes the player as big as a giant, from its feet up, if it fits there.
+// grow makes the player as big as a giant in m, from its feet up, if it fits there. The caller
+// must hold eventMutex, and stores m.
 func (p *PlayerGameObject) grow(m *playerMotion) {
 	const radius = constants.GiantRadiusPx
 	y := m.y + m.radius - radius
@@ -123,15 +124,17 @@ func (m *playerMotion) expireGiant(now time.Time) {
 }
 
 // touchGround notes that the player has touched the ground under it. A giant that came down on it
-// fast enough shakes it.
+// fast enough shakes it, unless another giant's landing had thrown it up: two giants would
+// otherwise throw each other until their time ends.
 func (m *playerMotion) touchGround() {
 	m.onGround = true
-	if m.isGiant() && m.fallSpeed >= giantShakeMinFallPxPerSec {
+	if m.isGiant() && !m.thrown && m.fallSpeed >= giantShakeMinFallPxPerSec {
 		m.shakes = true
 	}
 }
 
 // shrinkNow gives the player its normal size at once, towards its feet, as when it dies.
+// The caller must hold eventMutex.
 func (p *PlayerGameObject) shrinkNow() {
 	_, y, _ := p.Location()
 	p.setStates(map[string]interface{}{
