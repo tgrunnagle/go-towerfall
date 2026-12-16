@@ -40,7 +40,9 @@ backend/
     │   ├── room_manager.go           # Room registry and lookup
     │   ├── object_manager.go         # Game object lifecycle management
     │   ├── event_manager.go          # Event subscription and dispatch
-    │   ├── siem_events.go            # The SIEM events: names, attributes, how one is emitted
+    │   ├── siem_events.go            # The SIEM events: names, attributes, how one is emitted, the limit of deaths
+    │   ├── client_address.go         # Which client a request comes from, also behind proxies
+    │   ├── client_limits.go          # Client limits: how often a client may do something, and how many clients are remembered
     │   │
     │   ├── constants/
     │   │   └── constants.go          # Physics constants, object types, state keys
@@ -106,11 +108,11 @@ Central coordinator managing WebSocket connections and game state broadcasting.
 
 | Item | Location |
 |------|----------|
-| `Server` struct | [server.go:59-85](../../backend/pkg/server/server.go#L59-L85) |
-| `NewServer()` | [server.go:120-148](../../backend/pkg/server/server.go#L120-L148) |
-| `HandleWebSocket()` | [server.go:151-168](../../backend/pkg/server/server.go#L151-L168) |
-| WebSocket message routing | [server.go:195-238](../../backend/pkg/server/server.go#L195-L238) |
-| `sendGameUpdate()` | [server.go:286-347](../../backend/pkg/server/server.go#L286-L347) |
+| `Server` struct | [server.go:63-92](../../backend/pkg/server/server.go#L63-L92) |
+| `NewServer()` | [server.go:127-158](../../backend/pkg/server/server.go#L127-L158) |
+| `HandleWebSocket()` | [server.go:161-179](../../backend/pkg/server/server.go#L161-L179) |
+| WebSocket message routing | [server.go:206-249](../../backend/pkg/server/server.go#L206-L249) |
+| `sendGameUpdate()` | [server.go:297-358](../../backend/pkg/server/server.go#L297-L358) |
 
 **Background goroutines** (started on `NewServer()`):
 - `runProcessGameUpdateQueue()` - Broadcasts game state to room connections, to each player without what a [cloak](#item) hides from it
@@ -130,14 +132,14 @@ Each room runs an independent tick loop with its own game state, except a steppe
 
 | Item | Location |
 |------|----------|
-| `GameRoom` struct | [game_room.go:85-165](../../backend/pkg/server/game_room.go#L85-L165) |
-| `NewGameRoomWithTrainingConfig()` | [game_room.go:278-371](../../backend/pkg/server/game_room.go#L278-L371) |
-| `WithClock()` / `AsStepped()` / `WithSeed()` / `WithItemDrops()` / `WithRounds()` room options | [game_room.go:210-249](../../backend/pkg/server/game_room.go#L210-L249) |
+| `GameRoom` struct | [game_room.go:86-173](../../backend/pkg/server/game_room.go#L86-L173) |
+| `NewGameRoomWithTrainingConfig()` | [game_room.go:294-388](../../backend/pkg/server/game_room.go#L294-L388) |
+| `WithClock()` / `AsStepped()` / `WithSeed()` / `WithItemDrops()` / `WithRounds()` room options | [game_room.go:219-258](../../backend/pkg/server/game_room.go#L219-L258) |
 | Item drops | [item_drops.go](../../backend/pkg/server/item_drops.go) |
-| `StartTickLoop()` | [game_room.go:704-733](../../backend/pkg/server/game_room.go#L704-L733) |
-| `Handle()` (event processing) | [game_room.go:528-605](../../backend/pkg/server/game_room.go#L528-L605) |
-| `Reset()` (training episode reset) | [game_room.go:893-958](../../backend/pkg/server/game_room.go#L893-L958) |
-| `TrainingOptions` struct | [game_room.go:63-74](../../backend/pkg/server/game_room.go#L63-L74) |
+| `StartTickLoop()` | [game_room.go:721-750](../../backend/pkg/server/game_room.go#L721-L750) |
+| `Handle()` (event processing) | [game_room.go:545-622](../../backend/pkg/server/game_room.go#L545-L622) |
+| `Reset()` (training episode reset) | [game_room.go:910-975](../../backend/pkg/server/game_room.go#L910-L975) |
+| `TrainingOptions` struct | [game_room.go:64-75](../../backend/pkg/server/game_room.go#L64-L75) |
 
 **Tick configuration:**
 - Default: 20ms (50 Hz)
@@ -551,6 +553,8 @@ Handlers: [http_handlers.go](../../backend/pkg/server/http_handlers.go)
 
 **Room limit:** at most 50 rooms, not counting stepped ones, may exist at once (`MaxRooms`). `POST /api/createGame` returns 503 with the error "The server is full, try again later" beyond that, until the cleanup removes a room. A server started with `TRAINING_STEP_API_ENABLED=true` is marked for training and has no room limit, only the one of 256 stepped rooms.
 
+**Client limits:** with the [client limits](#client-limits) on, `POST /api/createGame` and `POST /api/joinGame` return 429 with the error "Too many requests, try again later" to a client that is over its rate, and `Retry-After` says in how many seconds the next request is allowed. `POST /api/createGame` also returns 429 to a client with 10 open rooms, with the error "You have too many open games" and no `Retry-After`.
+
 **Accelerated rooms:** a training room with a `tickMultiplier` above 1 costs about as much as that many rooms. `POST /api/createGame` returns 400 for one unless the server was started with `TRAINING_STEP_API_ENABLED=true`. A `tickMultiplier` that is not between 1 and 20 gets 400 either way, and without `trainingMode` it is ignored.
 
 **Player limit:** a room holds at most 16 players and spectators together (`MaxRoomPlayers`). Bots count as players. A player that lost its connection stays in the room and keeps its place, so a rejoin works in a full room too. A bot that is removed (`DELETE /api/rooms/{id}/bots/{botId}`) exits the room and frees its place. `/api/joinGame` and `POST /api/rooms/{id}/bots` return 409 with the error "Room is full" for a full room, the first only if the password is right. The second checks before it asks the Bot Service. A bot joins only after that, so the room can fill up meanwhile, and then the bot's own join is refused.
@@ -561,7 +565,7 @@ Handlers: [http_handlers.go](../../backend/pkg/server/http_handlers.go)
 
 **Item drops:** `POST /api/createGame` accepts `itemDrops` (bool, default false), which makes items appear during play (see [GameRoom](#gameroom), Item drops). Together with `trainingMode` or `seed` it is refused with 400: whoever picked the seed could work out where the next item drops, and which. `itemKinds` (optional list of kinds, such as `["bomb"]`) limits the drops to those kinds; without it every kind drops, kinds added later included. An unknown or repeated kind, an empty list, and `itemKinds` without `itemDrops: true` get 400. `GET /api/items` returns every kind as `{items: [{kind, type, name, description}]}`, where `type` is `arrow`, `player` or `room` (see [Item](#item)).
 
-**Request/Response types:** [http_handlers.go:148-291](../../backend/pkg/server/http_handlers.go#L148-L291)
+**Request/Response types:** [http_handlers.go:149-292](../../backend/pkg/server/http_handlers.go#L149-L292)
 
 ## WebSocket Protocol
 
@@ -752,9 +756,9 @@ Each tick:
 
 | Item | Location |
 |------|----------|
-| `TrainingOptions` struct | [game_room.go:63-74](../../backend/pkg/server/game_room.go#L63-L74) |
-| `IsTrainingComplete()` | [game_room.go:771-795](../../backend/pkg/server/game_room.go#L771-L795) |
-| Spectator throttling | [game_room.go:973-984](../../backend/pkg/server/game_room.go#L973-L984) |
+| `TrainingOptions` struct | [game_room.go:64-75](../../backend/pkg/server/game_room.go#L64-L75) |
+| `IsTrainingComplete()` | [game_room.go:788-812](../../backend/pkg/server/game_room.go#L788-L812) |
+| Spectator throttling | [game_room.go:990-1001](../../backend/pkg/server/game_room.go#L990-L1001) |
 
 **Options:**
 - `TickMultiplier` (1.0-20.0x) - Raises tick frequency (a 20ms tick becomes 20ms / multiplier). It does not change game speed: objects still move by velocity times sim-clock time elapsed, so in a wall-clock room a game runs at real-time speed whatever the multiplier; more ticks only sample it more often. A room with one above 1 is an **accelerated room**, which `POST /api/createGame` makes only on a server started with `TRAINING_STEP_API_ENABLED=true` (400 otherwise).
@@ -782,19 +786,19 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 
 | Item | Location |
 |------|----------|
-| `SpectatorThrottler` struct | [game_room.go:78-82](../../backend/pkg/server/game_room.go#L78-L82) |
-| `ShouldThrottleSpectatorUpdate()` | [game_room.go:973-984](../../backend/pkg/server/game_room.go#L973-L984) |
+| `SpectatorThrottler` struct | [game_room.go:79-83](../../backend/pkg/server/game_room.go#L79-L83) |
+| `ShouldThrottleSpectatorUpdate()` | [game_room.go:990-1001](../../backend/pkg/server/game_room.go#L990-L1001) |
 
 ## Concurrency Model
 
 | Scope | Lock | Location | Protects |
 |-------|------|----------|----------|
-| Server | `serverLock` | [server.go:74](../../backend/pkg/server/server.go#L74) | Connection maps, activity tracking |
-| Room | `simLock` | [game_room.go:97](../../backend/pkg/server/game_room.go#L97) | The room's simulation: one event, reset, join, leave or state read at a time. Also the state of its match |
-| Room | `LockObject` | [game_room.go:101](../../backend/pkg/server/game_room.go#L101) | Player list, stats, kill count, episode and training start time |
+| Server | `serverLock` | [server.go:78](../../backend/pkg/server/server.go#L78) | Connection maps, activity tracking |
+| Room | `simLock` | [game_room.go:98](../../backend/pkg/server/game_room.go#L98) | The room's simulation: one event, reset, join, leave or state read at a time. Also the state of its match |
+| Room | `LockObject` | [game_room.go:102](../../backend/pkg/server/game_room.go#L102) | Player list, stats, kill count, episode and training start time |
 | Stepped room | `stepLock` | [game_room.go](../../backend/pkg/server/game_room.go) | One step at a time per stepped room |
-| Room spawn random | `lockedRand.mu` | [game_room.go:170](../../backend/pkg/server/game_room.go#L170) | Per-room random source (`*rand.Rand` is not concurrency-safe) |
-| Connection | `WriteMutex` | [server.go:55](../../backend/pkg/server/server.go#L55) | Concurrent WebSocket writes |
+| Room spawn random | `lockedRand.mu` | [game_room.go:178](../../backend/pkg/server/game_room.go#L178) | Per-room random source (`*rand.Rand` is not concurrency-safe) |
+| Connection | `WriteMutex` | [server.go:56](../../backend/pkg/server/server.go#L56) | Concurrent WebSocket writes |
 | GameObject | `Mutex` | [base_game_object.go:69](../../backend/pkg/server/game_objects/base_game_object.go#L69) | State read/write |
 | Player | `eventMutex` | [player_game_object.go](../../backend/pkg/server/game_objects/player_game_object.go) | One event at a time per player: held keys, dash, wall jump, respawn deadline, and the state as a whole |
 | ObjectManager | `Mutex` | [object_manager.go:24](../../backend/pkg/server/object_manager.go#L24) | Object collection and its insertion order |
@@ -812,6 +816,8 @@ When ticks fall behind, the waiting ones run one after another. Each moves the r
 **One event at a time per player:** `Handle`, `GetState` and `Reset` of a player, and each step of the stomp check on it, hold its `eventMutex` from start to end, so a read that does not take the simulation lock sees no half-written state either. `Mutex` still guards each state value for readers that do not wait, such as another object's collision check. A player inside an event may take the ObjectManager's `Mutex` (a respawn looks for a free spawn location), so `GetState` is never called with that held, and an event never takes `simLock` or `LockObject` or calls a player's `GetState`. A respawn reads the other players through `Location()` instead. The stomp check after a tick takes one player's `eventMutex` at a time.
 
 **Pattern:** Per-room tick goroutine (none for stepped rooms, which advance on the request goroutine of `/api/training/step`) + per-connection read goroutine + worker goroutines for update queues.
+
+**Client limits:** `clientLimits.mu` guards what is remembered of the clients ([client_limits.go](../../backend/pkg/server/client_limits.go)). Its holder takes no other lock but that of the SIEM queue. The open rooms of a client are counted under the `RoomManager`'s `roomLock`, in the same hold that adds the room. The holder of `roomLock` never takes `clientLimits.mu`.
 
 **SIEM events:** emitting one only puts a record into a queue in memory, so it is allowed while any lock is held. The queue's own lock comes last. A goroutine of its own sends what is queued (see [SIEM Events](#siem-events)).
 
@@ -839,9 +845,10 @@ The names and attributes are a contract with the SIEM's dashboards and rules. Ad
 | `towerfall.room.removed` | `room.id`, `room.mode`, `reason` (`inactive`, `empty`, `closed`) | The cleanup removes a room, with everyone in it, or a client closes its stepped room (`closed`) |
 | `towerfall.player.joined` | `room.id`, `room.mode`, `player.id`, `role` (`player`, `spectator`) | A create or a join succeeds. Bots are players. A rejoin sends nothing |
 | `towerfall.player.left` | `room.id`, `room.mode`, `player.id` | A player exits, or its connection moves to another player. Losing the connection sends nothing |
-| `towerfall.player.died` | `room.id`, `room.mode`, `player.id`, `cause` (`opponent`, `other`), `killer.id` | A death outside training rooms, whose deaths at 20x speed would drown the rest. `opponent` is one that gives another player a kill, and only it has `killer.id` |
+| `towerfall.player.died` | `room.id`, `room.mode`, `player.id`, `cause` (`opponent`, `other`), `killer.id` | A death outside training rooms, whose deaths at 20x speed would drown the rest. `opponent` is one that gives another player a kill, and only it has `killer.id`. A room sends at most 120 within any minute, also across resets, and further deaths only count in the stats |
 | `towerfall.match.won` | `room.id`, `player.id`, `rounds` | A match is won, also because the others left. `rounds` is how many were played |
-| `towerfall.access.denied` | `operation`, `reason`, `room.id` if the room exists | Access is denied |
+| `towerfall.access.denied` | `operation`, `reason`, `room.id` if the room exists | Access is denied, and the client is not over its `access` [limit](#client-limits) |
+| `towerfall.client.limited` | `limit` (`create`, `join`, `access`, `open_rooms`) | A client goes over a [client limit](#client-limits), and then at most once a minute for that client and limit while it stays over |
 
 `operation` is `join`, `rejoin`, `state`, `stats`, `reset`, `action`, `add_bot` or `remove_bot`. `/api/training/step` sends no denied access. `reason` is one of:
 
@@ -851,7 +858,7 @@ The names and attributes are a contract with the SIEM's dashboards and rules. Ad
 - `missing_token`: no token, or an empty one. The token is checked before the room, so the room may not exist.
 - `invalid_token`: a token that is not the player's, or no player's of the room.
 
-Each record has the event name as its name and also as its body, for receivers that do not know the name field. Its time is wall-clock time, not sim time. Its severity is WARN for denied access and INFO for the rest. Records carry `service.name` `towerfall-backend` and a `service.instance.id` that is random for each process.
+Each record has the event name as its name and also as its body, for receivers that do not know the name field. Its time is wall-clock time, not sim time. Its severity is WARN for denied access and limited clients, and INFO for the rest. Records carry `service.name` `towerfall-backend` and a `service.instance.id` that is random for each process.
 
 **No text from a request goes into an event:** no player or room name, room code, password, token or address, and no ID as the client sent it. Room and player IDs are random UUIDs made for one room and one join, and come from the room and player that were found. `room.map` is the name of one of the server's maps.
 
@@ -859,7 +866,45 @@ Each record has the event name as its name and also as its body, for receivers t
 
 **Export:** events are sent as OTLP protobuf once a second, or as soon as 512 wait. At most 2048 wait, besides the batch being sent, and beyond that the oldest are dropped, so neither a slow nor a missing endpoint holds up a game. A batch that the endpoint answers with 429, 502, 503 or 504 is retried for up to 10 s, and holds back the next ones meanwhile. One that fails otherwise, or still fails then, is lost, and so is what is still queued when the process ends. The SIEM is not an exact record. Failed exports are logged at most once a minute, as one escaped and shortened line, since the error holds the receiver's response. With an invalid endpoint the server logs one error at the start, without the value, which could hold a password, and runs without an exporter.
 
-**Before turning it on for a public backend:** creates, joins and denied access need no login, so anyone who reaches the server can fill the queue and push out other events. Memory stays bounded, but the SIEM's volume does not. Add a rate limit first.
+**Before turning it on for a public backend:** creates, joins and denied access need no login, so anyone who reaches the server can cause events. Turn the [client limits](#client-limits) on first. Without them one client can fill the queue and push out other events, and the SIEM's volume has no bound. With them each client causes only so many, and what is left is an attack from many addresses, which is for the proxy or the network in front. Deaths are limited for each room, whether the client limits are on or off.
+
+## Client Limits
+
+The server limits how often one client creates and joins games and causes SIEM events, and how many games it has open. It is off unless `RATE_LIMIT_PROXY_HOPS` is set: behind a proxy every request comes from the proxy's address, and only the number of proxies tells the server where the client's is.
+
+- **Client**: an IPv4 address, or the /64 network of an IPv6 address, that a request comes from. People behind one router are one client.
+- **Proxy hops**: how many proxies between the internet and the backend add the address they were called from to `X-Forwarded-For`.
+- **Client limit**: how often a client may do one thing: a burst, which fills up again at a steady rate.
+
+| Item | Location |
+|------|----------|
+| `clientAddress()` (the client of a request), `RateLimitProxyHopsEnvVar` | [client_address.go](../../backend/pkg/server/client_address.go) |
+| `clientLimits`, `ClientLimitOptions()`, `WithClientLimits()`, `MaxOpenRooms` | [client_limits.go](../../backend/pkg/server/client_limits.go) |
+| `AddGameRoomBelowLimit()` (the open rooms) | [room_manager.go](../../backend/pkg/server/room_manager.go) |
+| `reportDenied()` (the `access` limit) | [http_handlers.go](../../backend/pkg/server/http_handlers.go) |
+
+| Limit | Burst | Fills up by | Counts |
+|---|---|---|---|
+| `create` | 10 | 1 a minute | Each valid create |
+| `join` | 20 | 20 a minute | Each valid join, also with a wrong code or password |
+| `access` | 20 | 20 a minute | Each denied access event |
+
+Besides, at most 10 rooms that one client created exist at once (`open_rooms`), training and stepped rooms included. A rate alone would not do: one message every 10 minutes keeps a room alive, so a client could collect every room the server has. A room password has 36^4 values, so trying half of them for one room takes a client about 27 days.
+
+**Finding the client:** `RATE_LIMIT_PROXY_HOPS` is a whole number from 0 to 5, and any other value stops the server at the start. With 0 the client is the address of the connection. With `n` it is the `n`-th entry of `X-Forwarded-For` from the right, with all lines of the header joined. Each proxy adds one entry on the right, so the entries further left come from the client, and are never used. If there are too few entries, or that one is no IP address, the client is the address of the connection. A WebSocket connection keeps the client of the request that opened it.
+
+**A wrong number of hops** cannot be detected. With too few, all players share the limits of a proxy. With too many, a client can choose its own address and has no limits. A caller inside the cluster that goes past the proxies can always choose its address.
+
+**Over a limit:**
+- `create` and `join`: the request gets 429 with `Retry-After` (see [HTTP API](#http-api)), and no room is made or looked up. A request counts after its validation, so an invalid one and `OPTIONS` count for nothing.
+- `open_rooms`: a create gets 429 without `Retry-After`, until one of the client's rooms is removed. Joins still work. A client over both limits is told about the rate.
+- `access`: the event is not sent. The response stays as it is. Only a join gets 429, by its own limit.
+- A request that a client limit refuses does not count, so a client that keeps trying gets in as soon as the limit has filled up by one. A create that is refused because the server is full does count.
+- `towerfall.client.limited` tells the SIEM, without the address.
+
+**Memory:** at most 10,000 clients are remembered. Once a minute the server forgets those whose limits are full again, unless they were reported to the SIEM within the last minute. Beyond 10,000 it forgets the one unseen for longest. Addresses are kept only in memory: none goes into the log of the limits or into an event.
+
+**Bots** join from the address of the Bot Service, so all bots share the joins of one client. Beyond them a bot is reported as added, but does not appear.
 
 ## Maps
 
@@ -883,10 +928,10 @@ The `theme` of the metadata names the art the game client draws the map with, a 
 | New game object type | Implement `GameObject` interface, add to `game_objects/` |
 | New kind of item | Add its kind to `constants.go` and its effect (for an arrow item, what an arrow with that `kind` does; for the others, what `takeItem()` starts), then list it in `item_kinds.go`, which makes it drop |
 | New state key of a player | Add it to `constants.go`, and to `CloakedState()` in `cloak.go` if it tells where the player is or what it does |
-| New HTTP endpoint | Add handler in `http_handlers.go`, register in `main.go` |
+| New HTTP endpoint | Add handler in `http_handlers.go`, register in `main.go`. If it makes something without a login, count it towards a [client limit](#client-limits) after its validation, as `HandleCreateGame` does |
 | New WebSocket message | Add type to `types/api_types.go`, handler in `message_handlers.go` |
-| New check of a token, password or player | Report a refusal with `siem.accessDenied()`, as the handlers do, and list a new `operation` or `reason` in [SIEM Events](#siem-events) |
-| New SIEM event | Add a method to `siemEvents` in `siem_events.go`, with no text from a request, and a row in [SIEM Events](#siem-events) |
+| New check of a token, password or player | Report a refusal with `reportDenied()`, as the handlers do, and list a new `operation` or `reason` in [SIEM Events](#siem-events) |
+| New SIEM event | Add a method to `siemEvents` in `siem_events.go`, with no text from a request, and a row in [SIEM Events](#siem-events). If a client can cause it without a login, a [client limit](#client-limits) has to bound it |
 | New event type | Add to `game_event.go`, subscribe in relevant objects, and add it to `isExternalEvent()` if clients need it. Then list any position of a player in it in `PlayerPositions()` in `cloak.go`. If all it tells is what a player does, add it to `tellsActionOf()` in `types/api_types.go` too, which finds the player by that entry |
 | New map | Add JSON + layout file to `game_maps/meta/`, with a `theme` from `ROOM_THEMES` |
 | New physics constant | Add to `constants/constants.go` |
