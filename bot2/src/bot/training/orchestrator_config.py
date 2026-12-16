@@ -137,8 +137,9 @@ class OrchestratorConfig:
             are evaluated against "rule_based"
         opponent_model_id: Registry model to train and be evaluated against
             in place of the stage (None for the stage)
-        init_model_id: Registry model a self-play run's learner starts from
-            (None for a new network)
+        init_model_id: Registry model whose weights a new run's learner starts
+            from, with any opponent (None for a new network). A resumed run
+            keeps its checkpoint's weights
         snapshot_interval: Env steps between a self-play run's snapshots;
             each is taken at the first update boundary at or after a multiple
         opponent_sampling: Share of a self-play run's episodes each kind of
@@ -183,8 +184,10 @@ class OrchestratorConfig:
     opponent: TrainingOpponent = "stationary"
     opponent_model_id: str | None = None
 
-    # Self-play
+    # The learner's starting weights
     init_model_id: str | None = None
+
+    # Self-play
     snapshot_interval: int = 500_000
     opponent_sampling: OpponentSampling = field(default_factory=OpponentSampling)
 
@@ -211,11 +214,9 @@ class OrchestratorConfig:
         if self.opponent == SELF_PLAY and self.opponent_model_id is not None:
             raise ValueError(
                 "opponent_model_id names one fixed opponent, which self_play does "
-                "not use; remove one of them (init_model_id sets the model a "
-                "self-play run starts from)"
+                "not use; remove one of them (init_model_id sets the model the "
+                "learner starts from)"
             )
-        if self.opponent != SELF_PLAY and self.init_model_id is not None:
-            raise ValueError("init_model_id applies only with opponent: self_play")
         if self.snapshot_interval < 1:
             raise ValueError("snapshot_interval must be at least 1")
         if self.num_envs < 1:
