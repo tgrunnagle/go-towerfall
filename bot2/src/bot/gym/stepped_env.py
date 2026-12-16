@@ -104,6 +104,9 @@ TRAINING_STEP_API_FLAG: str = "TRAINING_STEP_API_ENABLED"
 
 STEP_ENDPOINT: str = "/api/training/step"
 
+CLOSE_TIMEOUT_SEC: float = 5.0
+"""Seconds `SteppedVecEnv.close` waits for the server to close its rooms."""
+
 
 class SteppedEnvError(RuntimeError):
     """The stepped environment cannot continue; training must stop."""
@@ -397,6 +400,8 @@ class SteppedVecEnv(VecEnv):
             transport=transport or CoalescingTransport(),
         )
         self._rooms: list[_Room] = []
+        # Every room created, also one whose setup failed later, for close()
+        self._created_rooms: list[_Room] = []
         self._actions: NDArray[np.int64] | None = None
         self._start_time = time.monotonic()
 
@@ -605,8 +610,18 @@ class SteppedVecEnv(VecEnv):
         }
 
     def close(self) -> None:
-        """Close the HTTP client. The server removes idle rooms on its own."""
-        self._client.close()
+        """Close the env's rooms on the server, then the HTTP client.
+
+        Open rooms count towards the server's limit on stepped rooms. Closing
+        them is best effort and never raises for a failed request: the server
+        removes idle rooms on its own, after some minutes.
+        """
+        rooms, self._created_rooms = self._created_rooms, []
+        try:
+            if rooms:
+                self._close_rooms(rooms)
+        finally:
+            self._client.close()
 
     def get_attr(self, attr_name: str, indices: VecEnvIndices = None) -> list[Any]:
         return [getattr(self, attr_name) for _ in self._get_indices(indices)]
@@ -685,6 +700,7 @@ class SteppedVecEnv(VecEnv):
             canvas_size_x=game.canvas_size_x,
             canvas_size_y=game.canvas_size_y,
         )
+        self._created_rooms.append(room)
         joined = self._setup_request(
             "/api/joinGame",
             {
@@ -695,6 +711,23 @@ class SteppedVecEnv(VecEnv):
         )
         room.opponent_id = JoinGameResponse.model_validate(joined).player_id
         return room
+
+    def _close_rooms(self, rooms: list[_Room]) -> None:
+        """Ask the server to remove the rooms; log a failure."""
+        body = {
+            "ticksPerStep": self.ticks_per_step,
+            "rooms": [
+                {"roomId": r.room_id, "playerToken": r.agent_token, "close": True}
+                for r in rooms
+            ],
+        }
+        try:
+            response = self._client.post(
+                STEP_ENDPOINT, json=body, timeout=CLOSE_TIMEOUT_SEC
+            )
+            response.raise_for_status()
+        except httpx.HTTPError as e:
+            logger.warning("Could not close %d stepped rooms: %s", len(rooms), e)
 
     def _setup_request(self, endpoint: str, body: dict[str, Any]) -> dict[str, Any]:
         """POST a room setup request, retrying transport errors.

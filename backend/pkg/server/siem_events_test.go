@@ -287,6 +287,14 @@ func TestSIEMEvents_RoomAndPlayers(t *testing.T) {
 		st.server.cleanupInactiveRooms()
 		st.assertEvents(t)
 	})
+
+	t.Run("close of a stepped room", func(t *testing.T) {
+		t.Parallel()
+		st := newSIEMTest(t)
+		created, room := st.create(CreateGameHTTPRequest{MapType: "default", PlayerName: "first", RoomName: "room", TrainingMode: true, Stepped: true})
+		mustStep(t, st.server, 1, TrainingStepRoomRequest{RoomID: room.ID, PlayerToken: created.PlayerToken, Close: true})
+		st.assertEvents(t, siemEvent{"towerfall.room.removed", map[string]any{"room.id": room.ID, "room.mode": "training", "reason": "closed"}})
+	})
 }
 
 func TestSIEMEvents_Deaths(t *testing.T) {

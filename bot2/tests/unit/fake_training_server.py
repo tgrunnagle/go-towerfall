@@ -9,7 +9,7 @@ it received from `requests`.
 The step endpoint validates requests as the real handler does (ticks range;
 a room list that is non-empty, at most 256 rooms and without repeats; a
 token of one of the room's players; reset entries without actions; seeds
-only on reset; actions only for the room's players, at most 16 each), so a
+only on reset; close entries with nothing else; actions only for the room's players, at most 16 each), so a
 client sending an invalid request fails in unit tests too.
 
 The opponent's keys and clicks show in its next reported state (horizontal
@@ -51,6 +51,7 @@ class _FakeRoom:
     opponent_id: str = ""
     opponent_token: str = ""
     sim_time_ms: int = START_SIM_TIME_MS
+    closed: bool = False
     kills: dict[str, int] = field(default_factory=dict)
     deaths: dict[str, int] = field(default_factory=dict)
     stomp_kills: Counter[str] = field(default_factory=Counter)
@@ -314,6 +315,10 @@ class FakeTrainingServer:
                     {"roomId": room.room_id, "errorCode": code, "error": message}
                 )
                 continue
+            if entry.get("close"):
+                room.closed = True
+                results.append({"roomId": room.room_id})
+                continue
             if entry.get("reset"):
                 for player_id in room.kills:
                     room.kills[player_id] = 0
@@ -384,12 +389,16 @@ class FakeTrainingServer:
         room: _FakeRoom, entry: dict[str, Any]
     ) -> tuple[str, str] | None:
         """The per-room errors the real handler reports with an error code."""
+        if room.closed:
+            return ("not_found", "room not found")
         tokens = {room.agent_token, room.opponent_token}
         if not entry.get("playerToken") or entry.get("playerToken") not in tokens:
             return (
                 "forbidden",
                 "player token does not belong to a player of this room",
             )
+        if entry.get("close") and (entry.keys() & {"reset", "seed", "actions"}):
+            return ("invalid", "a close entry must not carry reset, seed or actions")
         if entry.get("reset") and entry.get("actions"):
             return ("invalid", "a reset entry must not carry actions")
         if not entry.get("reset") and "seed" in entry:

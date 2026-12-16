@@ -47,8 +47,10 @@ func (s *RoomManager) addLocked(room *GameRoom) {
 	}
 }
 
-func (s *RoomManager) RemoveGameRoom(roomID string) {
+// RemoveGameRoom stops and removes a room, and reports whether it was there.
+func (s *RoomManager) RemoveGameRoom(roomID string) bool {
 	s.roomLock.Lock()
+	defer s.roomLock.Unlock()
 	room, exists := s.gameRooms[roomID]
 	if exists {
 		// Stop the room's tick loop before removing
@@ -58,7 +60,7 @@ func (s *RoomManager) RemoveGameRoom(roomID string) {
 			s.steppedRooms--
 		}
 	}
-	s.roomLock.Unlock()
+	return exists
 }
 
 func (s *RoomManager) GetGameRoom(roomID string) (*GameRoom, bool) {

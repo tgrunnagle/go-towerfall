@@ -25,6 +25,7 @@ const (
 const (
 	removedInactive = "inactive"
 	removedEmpty    = "empty"
+	removedClosed   = "closed"
 )
 
 // deniedOperation is what a refused request asked for.
