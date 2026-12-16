@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go-ws-server/pkg/server/constants"
+	"go-ws-server/pkg/server/geo"
 	"go-ws-server/pkg/server/simclock"
 )
 
@@ -526,7 +527,7 @@ func TestPlayerCommit_LoopThroughRoom_CountsFromLastLanding(t *testing.T) {
 		}},
 		{name: "swap", between: func(t *testing.T, player *PlayerGameObject, clock *simclock.ManualClock) {
 			t.Helper()
-			player.swapTo(300, 300)
+			player.swapTo(geo.NewCircle(geo.NewPoint(300, 300), constants.PlayerRadius), nil)
 		}},
 	}
 	for _, tt := range tests {

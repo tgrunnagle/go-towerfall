@@ -131,6 +131,14 @@ const ITEM_KINDS = {
         effectSec: Constants.CLOAK_TIME_SEC,
         effectColor: Constants.CLOAK_TIME_COLOR,
     },
+    giant: {
+        itemFrame: 'giant',
+        itemCentreY: 6, // the middle of the frame
+        drawPlain: drawPlainMushroom,
+        // No drawEffect: a giant is drawn as big as its rad says
+        effectSec: Constants.GIANT_TIME_SEC,
+        effectColor: Constants.GIANT_COLOR,
+    },
     hotpotato: {
         itemFrame: 'present',
         itemCentreY: 6, // the middle of the frame
@@ -452,6 +460,26 @@ function drawPlainCloak(canvasCtx, x, y, radius) {
     canvasCtx.stroke();
 }
 
+// A mushroom: half a disc on a stem
+function drawPlainMushroom(canvasCtx, x, y, radius) {
+    canvasCtx.strokeStyle = Constants.GIANT_PLAIN_RIM_COLOR;
+    canvasCtx.lineWidth = 2;
+    canvasCtx.beginPath();
+    canvasCtx.moveTo(x - radius / 3, y);
+    [[radius / 3, 0], [radius / 3, radius], [-radius / 3, radius]]
+        .forEach(([dx, dy]) => canvasCtx.lineTo(x + dx, y + dy));
+    canvasCtx.closePath();
+    canvasCtx.fillStyle = Constants.GIANT_PLAIN_STEM_COLOR;
+    canvasCtx.fill();
+    canvasCtx.stroke();
+    canvasCtx.beginPath();
+    canvasCtx.arc(x, y, radius, Math.PI, Math.PI * 2);
+    canvasCtx.closePath();
+    canvasCtx.fillStyle = Constants.GIANT_COLOR;
+    canvasCtx.fill();
+    canvasCtx.stroke();
+}
+
 // A wrapped present: a box with a ribbon around it and a bow on top
 function drawPlainPresent(canvasCtx, x, y, radius) {
     const top = y - radius / 2;
@@ -490,7 +518,8 @@ function drawHotPotato(canvasCtx, x, y, playerRadius, leftMs) {
     canvasCtx.fill();
     canvasCtx.restore();
 
-    const radius = Constants.HOT_POTATO_RADIUS_PX;
+    // As much bigger in the hands of a giant as the giant is
+    const radius = Constants.HOT_POTATO_RADIUS_PX * playerRadius / Constants.PLAYER_RADIUS_PX;
     const middle = y + playerRadius * 0.4;
     canvasCtx.beginPath();
     canvasCtx.ellipse(x, middle, radius * 1.3, radius, 0, 0, Math.PI * 2);

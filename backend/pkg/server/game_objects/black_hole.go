@@ -206,7 +206,7 @@ func (p *PlayerGameObject) pullTowards(centers []*geo.Point, solids []*geo.Polyg
 	}
 	jumpCount, _ := p.GetStateValue(constants.StateJumpCount)
 	m := &playerMotion{
-		x: x, y: y, startX: x, startY: y, dx: p.pullDx, dy: p.pullDy,
+		x: x, y: y, startX: x, startY: y, dx: p.pullDx, dy: p.pullDy, radius: p.radius(),
 		jumpCount: jumpCount.(int), kicking: p.kicking, lastWrap: p.lastWrap, walkDx: p.walkVelocity(),
 		solids: solids,
 	}

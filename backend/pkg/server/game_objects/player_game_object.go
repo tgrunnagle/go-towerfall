@@ -52,6 +52,8 @@ type PlayerGameObject struct {
 	// lastWrap is the way the player last wrapped across the top or bottom edge since it
 	// landed or was placed somewhere new
 	lastWrap wrapWay
+	// thrown says that a giant's landing threw the player up (see playerMotion)
+	thrown bool
 	// catching says that the catch window is open until catchEnd, or was when the last tick ended
 	catching bool
 	catchEnd time.Time
@@ -73,6 +75,9 @@ type PlayerGameObject struct {
 	// lastShimmer is the last one of the player's cloak. Its time is zero from when the player takes
 	// a cloak until the end of that tick
 	lastShimmer shimmer
+	// shakeAt is where the player, as a giant, has landed hard since the last ResolveShakes, and
+	// nil if it has not
+	shakeAt *geo.Point
 	// potato is the hot potato that the player holds, or nil. Nobody can give it one until
 	// potatoSafeUntil, after it passed one on (ResolveHotPotatoes)
 	potato          *hotPotato
@@ -193,6 +198,7 @@ func (p *PlayerGameObject) GetState() map[string]interface{} {
 	motion := p.moveTo(now, nil)
 	result[constants.StateX] = motion.x
 	result[constants.StateY] = motion.y
+	result[constants.StateRadius] = motion.radius
 	result[constants.StateDx] = motion.dx
 	result[constants.StateDy] = motion.dy
 	result[constants.StateDashing] = motion.dashing
@@ -257,6 +263,7 @@ func (p *PlayerGameObject) handlePlayerKeyInput(event *GameEvent, roomObjects []
 		// Never slows a faster fall, and costs no air move
 		if isDown && !motion.dashing && !motion.resting() {
 			motion.dy = math.Max(motion.dy, constants.PlayerJumpSpeedMetersPerSec*constants.PxPerMeter)
+			motion.thrown = false
 		}
 	case "A", "D": // Left and right
 		// A repeated press sets the velocity again: a wall may have stopped the player
@@ -440,7 +447,7 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 	now := p.clock.Now()
 	motion := p.moveTo(now, roomObjects)
 	raisedEvents := p.collisionEvents(event.RoomID, motion)
-	playerShape := p.getBoundingShapeFor(motion.x, motion.y)
+	playerShape := geo.NewCircle(geo.NewPoint(motion.x, motion.y), motion.radius)
 
 	x, exists := p.GetStateValue(constants.StateX)
 	if !exists {
@@ -491,6 +498,9 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 		}
 
 		collides, collisionPoints := otherShape.CollidesWith(playerShape)
+		if !collides && motion.isGiant() {
+			collides, collisionPoints = motion.encloses(otherShape)
+		}
 		passed, passedPoints := p.passedBy(obj, playerShape)
 		if passed {
 			collisionPoints = passedPoints
@@ -593,6 +603,9 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 	// Update location state
 	if !died {
 		p.settle(motion)
+		if giant, _ := p.timedEffect(constants.ItemKindGiant, now); giant {
+			p.grow(motion)
+		}
 		p.storeMotion(motion, now)
 	}
 
@@ -715,6 +728,8 @@ func (p *PlayerGameObject) handleDeath() {
 	p.SetState(constants.StateShooting, false)
 	p.SetState(constants.StateItem, "")
 	p.clearEffects()
+	p.shrinkNow()
+	p.shakeAt = nil
 	p.SetState(constants.StateDx, 0.0)
 	p.SetState(constants.StateDy, 0.0)
 	p.SetState(constants.StateLastLocUpdateTime, p.clock.Now())
@@ -748,16 +763,18 @@ func (p *PlayerGameObject) respawnIfDue() bool {
 }
 
 // clearMovement forgets how the player moved before it was placed somewhere new: the keys
-// it held, its dash, its wall jumps, the ground under it, its last stomp check and the pull of
-// black holes.
+// it held, its dash, its wall jumps, the ground under it, its last stomp check, a giant's landing
+// and the pull of black holes.
 func (p *PlayerGameObject) clearMovement() {
 	p.stompCheck = nil
+	p.shakeAt = nil
 	p.dropPull()
 	p.held = heldKeys{}
 	p.dashing = false
 	p.kicking = false
 	p.lastWall = noWall
 	p.lastWrap = noWrapYet
+	p.thrown = false
 	p.onGround = false
 }
 
@@ -862,6 +879,7 @@ func (p *PlayerGameObject) Reset(x, y float64) {
 	// Lose any item, and the effects of those taken
 	p.SetState(constants.StateItem, "")
 	p.clearEffects()
+	p.SetState(constants.StateRadius, constants.PlayerRadius)
 
 	// Update last location update time
 	p.SetState(constants.StateLastLocUpdateTime, p.clock.Now())
@@ -899,10 +917,11 @@ func (p *PlayerGameObject) GetBoundingShape() geo.Shape {
 		log.Printf("Player %s has no y state", p.GetID())
 		return nil
 	}
-	return p.getBoundingShapeFor(x.(float64), y.(float64))
+	return geo.NewCircle(geo.NewPoint(x.(float64), y.(float64)), p.radius())
 }
 
-func (p *PlayerGameObject) getBoundingShapeFor(x float64, y float64) geo.Shape {
-	point := geo.NewPoint(x, y)
-	return geo.NewCircle(point, constants.PlayerRadius)
+// radius returns the radius of the player's circle, for arrows, stomps, pickups and blocks alike.
+func (p *PlayerGameObject) radius() float64 {
+	radius, _ := p.GetStateValue(constants.StateRadius)
+	return radius.(float64)
 }

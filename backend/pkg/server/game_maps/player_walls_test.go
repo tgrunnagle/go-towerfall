@@ -3,6 +3,7 @@ package game_maps
 import (
 	"math"
 	"math/rand"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -13,9 +14,9 @@ import (
 	"go-ws-server/pkg/server/simclock"
 )
 
-// wallDepth returns how far a player centered at (x, y) reaches into the deepest
+// wallDepth returns how far a player of a radius centered at (x, y) reaches into the deepest
 // block; zero or less means it overlaps none.
-func wallDepth(x, y float64, blocks []game_objects.GameObject) float64 {
+func wallDepth(x, y, radius float64, blocks []game_objects.GameObject) float64 {
 	deepest := math.Inf(-1)
 	for _, block := range blocks {
 		corners := block.GetBoundingShape().(*geo.Polygon).Points
@@ -25,7 +26,7 @@ func wallDepth(x, y float64, blocks []game_objects.GameObject) float64 {
 		if offX < 0 && offY < 0 {
 			dist = math.Max(offX, offY)
 		}
-		deepest = math.Max(deepest, constants.PlayerRadius-dist)
+		deepest = math.Max(deepest, radius-dist)
 	}
 	return deepest
 }
@@ -57,7 +58,7 @@ func TestPlayer_RandomPlayOnEveryMap_NeverEntersWalls(t *testing.T) {
 						}
 						dashes, mapKicks := 0, 0
 						for seed := range int64(20) {
-							seedDashes, seedKicks := playRandomly(t, gameMap, seed, tick)
+							seedDashes, seedKicks, _ := playRandomly(t, gameMap, seed, tick, false)
 							dashes += seedDashes
 							mapKicks += seedKicks
 						}
@@ -77,6 +78,35 @@ func TestPlayer_RandomPlayOnEveryMap_NeverEntersWalls(t *testing.T) {
 	}
 }
 
+// The same for a player that grows to a giant and shrinks again, wherever that happens.
+func TestGiant_RandomPlayOnEveryMap_NeverEntersWalls(t *testing.T) {
+	t.Parallel()
+
+	mapTypes, err := GetValidMapTypes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tick := range []time.Duration{20 * time.Millisecond, 100 * time.Millisecond} {
+		for _, mapType := range mapTypes {
+			t.Run(tick.String()+" "+mapType, func(t *testing.T) {
+				t.Parallel()
+				gameMap, err := CreateMap(MapType("meta/" + mapType + ".json"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				giantTicks := 0
+				for seed := range int64(20) {
+					_, _, seedTicks := playRandomly(t, gameMap, seed, tick, true)
+					giantTicks += seedTicks
+				}
+				if giantTicks == 0 {
+					t.Error("the player was never a giant")
+				}
+			})
+		}
+	}
+}
+
 // endsCommitmentAtWall reports whether a player that had made jumpsBefore air moves has
 // just been kicked off a wall, as far as its state shows: committed before, with one air
 // move left now, and moving away from a block within 4 px of its side.
@@ -89,12 +119,13 @@ func endsCommitmentAtWall(player *game_objects.PlayerGameObject, jumpsBefore int
 	y, _ := player.GetStateValue(constants.StateY)
 	dx, _ := player.GetStateValue(constants.StateDx)
 	towardsWall := math.Copysign(constants.PlayerWallJumpReachPx, -dx.(float64))
-	return wallDepth(x.(float64)+towardsWall, y.(float64), blocks) > 0.01
+	return wallDepth(x.(float64)+towardsWall, y.(float64), constants.PlayerRadius, blocks) > 0.01
 }
 
 // playRandomly returns the number of keys after which the player was dashing, and of
-// those that kicked a committed player off a wall.
-func playRandomly(t *testing.T, gameMap *BaseMap, seed int64, tick time.Duration) (dashes, kicks int) {
+// those that kicked a committed player off a wall. With giant the player takes the giant item
+// every 10 s, and giantTicks counts the ticks after which it was a giant.
+func playRandomly(t *testing.T, gameMap *BaseMap, seed int64, tick time.Duration, giant bool) (dashes, kicks, giantTicks int) {
 	t.Helper()
 	const ticks = 3000
 	rng := rand.New(rand.NewSource(seed)) //nolint:gosec // G404: seeded test input, not security-sensitive
@@ -110,7 +141,8 @@ func playRandomly(t *testing.T, gameMap *BaseMap, seed int64, tick time.Duration
 		t.Helper()
 		x, _ := player.GetStateValue(constants.StateX)
 		y, _ := player.GetStateValue(constants.StateY)
-		if depth := wallDepth(x.(float64), y.(float64), blocks); depth > 0.01 {
+		radius, _ := player.GetStateValue(constants.StateRadius)
+		if depth := wallDepth(x.(float64), y.(float64), radius.(float64), blocks); depth > 0.01 {
 			t.Fatalf("seed %d, step %d: after %s the player at (%.2f, %.2f) is %.2f px inside a block",
 				seed, step, after, x, y, depth)
 		}
@@ -140,10 +172,18 @@ func playRandomly(t *testing.T, gameMap *BaseMap, seed int64, tick time.Duration
 			}
 		}
 		clock.Advance(tick - keyAt)
-		player.Handle(game_objects.NewGameEvent("r", game_objects.EventGameTick, nil, 1, nil), objects)
+		tickObjects := objects
+		if giant && step%int(10*time.Second/tick) == 0 {
+			x, y, _ := player.Location()
+			tickObjects = append(slices.Clone(objects), game_objects.NewItemGameObject("i", constants.ItemKindGiant, x, y))
+		}
+		player.Handle(game_objects.NewGameEvent("r", game_objects.EventGameTick, nil, 1, nil), tickObjects)
 		check(step, "a tick")
+		if radius, _ := player.GetStateValue(constants.StateRadius); radius == constants.GiantRadiusPx {
+			giantTicks++
+		}
 	}
-	return dashes, kicks
+	return dashes, kicks, giantTicks
 }
 
 // A key pressed while the player is past the wrap line above a roof, where a floor

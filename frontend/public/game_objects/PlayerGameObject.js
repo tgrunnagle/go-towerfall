@@ -232,14 +232,14 @@ export class PlayerGameObject extends GameObjectWithPosition {
         const { predictedX, predictedY } = this.interpPosition(timestamp);
         const dir = this.interpDirection();
 
-        const playerRadius = this.serverState.rad || 20.0;
+        const playerRadius = this.serverState.rad || Constants.PLAYER_RADIUS_PX;
         // The body and the bow are in different sheets, so the archer needs both
         const hasSprites = sprites.isLoaded('player', 'items');
 
         canvasCtx.save();
         canvasCtx.globalAlpha = this.bodyAlpha();
         if (hasSprites) {
-            this.drawArcher(canvasCtx, timestamp, predictedX, predictedY, dir);
+            this.drawArcher(canvasCtx, timestamp, predictedX, predictedY, playerRadius, dir);
         } else {
             this.drawPlainBody(canvasCtx, predictedX, predictedY, playerRadius);
         }
@@ -252,7 +252,7 @@ export class PlayerGameObject extends GameObjectWithPosition {
 
         const { isCurrentPlayer } = this.clientState;
         if (hasSprites && isCurrentPlayer) {
-            this.drawAimLine(canvasCtx, predictedX, predictedY, dir);
+            this.drawAimLine(canvasCtx, predictedX, predictedY, playerRadius, dir);
         }
 
         // Draw player name
@@ -295,7 +295,7 @@ export class PlayerGameObject extends GameObjectWithPosition {
         canvasCtx.save();
         canvasCtx.globalAlpha = Constants.CLOAK_SHIMMER_ALPHA * (1 - elapsedMs / Constants.CLOAK_SHIMMER_FADE_MS);
         canvasCtx.beginPath();
-        canvasCtx.arc(x, y, rad || 20.0, 0, Math.PI * 2);
+        canvasCtx.arc(x, y, rad || Constants.PLAYER_RADIUS_PX, 0, Math.PI * 2);
         // The same path twice, so that it shows over light and dark
         canvasCtx.lineWidth = Constants.CLOAK_SHIMMER_LINE_WIDTH * 2;
         canvasCtx.strokeStyle = Constants.CLOAK_SHIMMER_RIM_COLOR;
@@ -307,15 +307,19 @@ export class PlayerGameObject extends GameObjectWithPosition {
     }
 
     // Legs show how the player moves; head, torso and bow show where it aims
-    drawArcher(canvasCtx, timestamp, x, y, dir) {
+    drawArcher(canvasCtx, timestamp, x, y, playerRadius, dir) {
         const now = timestamp ?? performance.now();
         this.pose = nextPose(this.pose, this.serverState, now);
         this.bodySide = bodySide(this.bodySide, dir);
         const legsSide = Math.sign(this.serverState.dx ?? 0) || this.bodySide;
 
+        // A giant's sprites are as much bigger as it is
+        const scale = playerRadius / Constants.PLAYER_RADIUS_PX;
+
         const figure = {
             x,
             y,
+            scale,
             legs: legsFrame(this.pose.legs, now),
             flipLegs: legsSide < 0,
             flipBody: this.bodySide < 0,
@@ -331,19 +335,19 @@ export class PlayerGameObject extends GameObjectWithPosition {
         canvasCtx.save();
         canvasCtx.translate(x, y);
         canvasCtx.rotate(snapAim(dir));
-        canvasCtx.scale(1, this.bodySide);
+        canvasCtx.scale(scale, scale * this.bodySide);
         sprites.draw(canvasCtx, `bow${bowPullStep(this.shotIndicator, now)}`,
             -BOW_PIVOT_X * ART_SCALE, -FRAMES.bow0.h * ART_SCALE / 2);
         canvasCtx.restore();
     }
 
     // The archer without its bow
-    drawFigure(canvasCtx, { x, y, legs, flipLegs, flipBody, tint }) {
-        const left = x - FRAMES.body.w * ART_SCALE / 2;
-        const top = y - FRAMES.body.h * ART_SCALE / 2;
-        sprites.draw(canvasCtx, legs, left, top, { flip: flipLegs });
-        sprites.draw(canvasCtx, 'bodyTint', left, top, { flip: flipBody, tint });
-        sprites.draw(canvasCtx, 'body', left, top, { flip: flipBody });
+    drawFigure(canvasCtx, { x, y, scale, legs, flipLegs, flipBody, tint }) {
+        const left = x - FRAMES.body.w * ART_SCALE * scale / 2;
+        const top = y - FRAMES.body.h * ART_SCALE * scale / 2;
+        sprites.draw(canvasCtx, legs, left, top, { flip: flipLegs, scale });
+        sprites.draw(canvasCtx, 'bodyTint', left, top, { flip: flipBody, tint, scale });
+        sprites.draw(canvasCtx, 'body', left, top, { flip: flipBody, scale });
     }
 
     // Draws the copies a dash left behind, each fading from when it was recorded
@@ -424,14 +428,16 @@ export class PlayerGameObject extends GameObjectWithPosition {
     }
 
     // Draws a dotted line from the bow at the exact aim, for the current player
-    drawAimLine(canvasCtx, x, y, dir) {
+    drawAimLine(canvasCtx, x, y, playerRadius, dir) {
         const dot = Constants.AIM_LINE_DOT_PX;
+        // As far outside a giant's body as outside a normal one
+        const outwards = playerRadius - Constants.PLAYER_RADIUS_PX;
         canvasCtx.save();
         canvasCtx.translate(x, y);
         canvasCtx.rotate(dir);
         canvasCtx.fillStyle = Constants.AIM_LINE_COLOR;
         for (let d = Constants.AIM_LINE_START_PX; d < Constants.AIM_LINE_END_PX; d += Constants.AIM_LINE_SPACING_PX) {
-            canvasCtx.fillRect(d, -dot / 2, dot, dot);
+            canvasCtx.fillRect(d + outwards, -dot / 2, dot, dot);
         }
         canvasCtx.restore();
     }

@@ -86,7 +86,7 @@ def start(
         str | None,
         typer.Option(
             "--init-model-id",
-            help="Registry model a self_play run starts from",
+            help="Registry model whose weights the run starts from",
         ),
     ] = None,
     checkpoint_dir: Annotated[
@@ -218,11 +218,11 @@ def _train(
 
     if run.state == "failed":
         print_error(f"Run {run.run_id} failed to start. The end of {log_path}:")
-        typer.echo(_log_tail(log_path, log_start))
+        typer.echo(log_tail(log_path, log_start))
         raise typer.Exit(1)
     if run.state == "pending" and trainer.poll() is not None:
         print_error(f"The trainer ended before its first step. The end of {log_path}:")
-        typer.echo(_log_tail(log_path, log_start))
+        typer.echo(log_tail(log_path, log_start))
         print_warning(left_pending)
         raise typer.Exit(1)
     if run.state == "pending":
@@ -254,7 +254,7 @@ def _run_session(session: RunSession) -> None:
         raise typer.Exit(1)
 
 
-def _log_tail(path: Path, start: int) -> str:
+def log_tail(path: Path, start: int) -> str:
     """The last lines a run's log has gained since it was `start` bytes long."""
     with open(path, "rb") as log:
         log.seek(start)
@@ -270,7 +270,7 @@ def _predates_sb3(subject: str) -> str:
     )
 
 
-def _shown_state(tracker: RunTracker, run: TrainingRun) -> str:
+def shown_state(tracker: RunTracker, run: TrainingRun) -> str:
     """A run's state for display: the recorded one, or `stopping`.
 
     The record says running until the trainer, which alone writes it, has ended.
@@ -284,11 +284,9 @@ def _generation_text(run: TrainingRun) -> str:
 
 
 def _set_opponent(config_dict: dict[str, Any], opponent: str) -> None:
-    """Set the opponent, dropping the settings the new one does not use."""
+    """Set the opponent, which replaces a fixed model opponent."""
     config_dict["opponent"] = opponent
     config_dict["opponent_model_id"] = None
-    if opponent != SELF_PLAY:
-        config_dict["init_model_id"] = None
 
 
 def _with_overrides(
@@ -299,9 +297,11 @@ def _with_overrides(
     registry_path: str | None = None,
     checkpoint_dir: str | None = None,
 ) -> OrchestratorConfig:
-    """The configuration with the given command-line options applied.
+    """The configuration a run is resumed with, command-line options applied.
 
-    An opponent given on the command line replaces a fixed model opponent.
+    An opponent given on the command line replaces a fixed model opponent. A
+    resumed run never loads its starting model, and only self-play looks at it,
+    to tell its snapshots from earlier models, so it goes with self-play.
 
     Raises:
         ValueError: If the result is not a valid configuration
@@ -309,6 +309,8 @@ def _with_overrides(
     config_dict = config.to_dict()
     if opponent is not None:
         _set_opponent(config_dict, opponent)
+        if opponent != SELF_PLAY:
+            config_dict["init_model_id"] = None
     if total_timesteps is not None:
         config_dict["total_timesteps"] = total_timesteps
     if server_url is not None:
@@ -617,7 +619,7 @@ def status(
 
     status_data = {
         "run_id": run.run_id,
-        "state": _shown_state(tracker, run),
+        "state": shown_state(tracker, run),
         "timesteps": run.timesteps,
         "total_timesteps": run.total_timesteps,
         "generation": _generation_text(run),
@@ -739,7 +741,7 @@ def running() -> None:
 
         # Display run info
         console.print(f"[cyan bold]{run.run_id}[/cyan bold]")
-        console.print(f"  State: {_shown_state(tracker, run).upper()}")
+        console.print(f"  State: {shown_state(tracker, run).upper()}")
         console.print(
             f"  Progress: {run.timesteps:,} / {run.total_timesteps:,} ({progress_pct:.1f}%)"
         )
@@ -787,7 +789,7 @@ def list_runs(
     runs = [
         run
         for run in tracker.list_runs()
-        if state is None or _shown_state(tracker, run) == state
+        if state is None or shown_state(tracker, run) == state
     ][:limit]
 
     if not runs:
@@ -834,8 +836,8 @@ def list_runs(
         else:
             started = "-"
 
-        shown_state = _shown_state(tracker, run)
-        state_display = state_styles.get(shown_state, shown_state)
+        run_state = shown_state(tracker, run)
+        state_display = state_styles.get(run_state, run_state)
 
         table.add_row(
             run.run_id,

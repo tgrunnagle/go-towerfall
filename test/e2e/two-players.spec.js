@@ -1,8 +1,6 @@
 import {
-  createGame, expect, expectInGame, expectPlayers, fillJoinForm, heldPlayers, startTwoPlayerGame, submitJoinForm, test,
+  createGame, expect, expectInGame, expectPlayerMoves, expectPlayers, fillJoinForm, startTwoPlayerGame, submitJoinForm, test,
 } from './game.js';
-
-const playerX = async (page, name) => (await heldPlayers(page)).find(player => player.name === name)?.x;
 
 // Reports, for each player, whether the canvas is opaque at its centre and
 // whether the area around it differs from the backdrop and blocks alone. The
@@ -53,13 +51,7 @@ test('a second player joins with the displayed code and password, and both see b
 
 test('a player who holds a movement key moves in the other browser', async ({ newPlayerPage }) => {
   const { alice, bob } = await startTwoPlayerGame(newPlayerPage);
-  const startX = await playerX(bob, 'Alice');
-  const middleX = await bob.evaluate(() => window.gameInstance.canvasSizeX / 2);
-  const [key, direction] = startX < middleX ? ['d', 1] : ['a', -1];
-
-  await alice.keyboard.down(key);
-  await expect.poll(async () => (await playerX(bob, 'Alice') - startX) * direction).toBeGreaterThan(40);
-  await alice.keyboard.up(key);
+  await expectPlayerMoves(alice, 'Alice', bob);
 });
 
 test('a wrong password shows an error in the lobby, and the right one then joins', async ({ newPlayerPage }) => {

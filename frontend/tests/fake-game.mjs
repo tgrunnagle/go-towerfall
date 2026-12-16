@@ -21,18 +21,22 @@ export const managerWithPlayer = () => {
 };
 
 // Imports the game client with fakes for the browser globals it uses, and
-// returns it with a socket that records what it is sent. The module exports one
-// shared game, so the state a test leaves in it is reset here.
+// returns it with a socket that records what it is sent. A socket the game opens
+// itself records in the same list. The module exports one shared game, so the state
+// a test leaves in it is reset here.
 export const loadGame = async () => {
+    const sent = [];
     globalThis.window = new EventTarget();
     globalThis.document = Object.assign(new EventTarget(), { hasFocus: () => true });
     globalThis.requestAnimationFrame = () => 0;
+    globalThis.cancelAnimationFrame = () => {};
     globalThis.WebSocket = class {
         static OPEN = 1;
         static CLOSED = 3;
         readyState = 1;
-        sent = [];
+        sent = sent;
         send(message) { this.sent.push(JSON.parse(message)); }
+        close() {}
     };
     const { default: game } = await import('../public/GameModule.js');
     game.gameStateManager = managerWithPlayer();
@@ -45,8 +49,7 @@ export const loadGame = async () => {
     game.lastAimSentMs = null;
     game.lastSentAim = null;
     game.mousePosition = null;
-    game.socket.sent = [];
-    game.socket.readyState = WebSocket.OPEN;
+    game.socket = new WebSocket();
     return game;
 };
 
@@ -54,12 +57,14 @@ export const loadGame = async () => {
 // press and release return whether the browser's own reaction was prevented.
 export const loadGameWithInput = async (t) => {
     const game = await loadGame();
+    const { sent } = game.socket;
     const page = { hasFocus: true };
     document.hasFocus = () => page.hasFocus;
     t.mock.method(console, 'log', () => {});
-    t.mock.method(game, 'subscribeToConnectionReadyStateOpen', () => {});
     sprites.requested = true; // nothing to load here
+    // initGame connects, to a socket that is open at once and sends no events
     game.gameInitialized = false;
+    game.socket = null;
     const canvas = Object.assign(new EventTarget(), {
         style: {}, isConnected: true, getContext: () => ({}),
         clientLeft: 0, clientTop: 0, clientWidth: 800, clientHeight: 600,
@@ -91,7 +96,7 @@ export const loadGameWithInput = async (t) => {
             navigator.getGamepads = () => [held ? fakePad(held) : null];
             game.animate(timestamp);
         },
-        sent: () => game.socket.sent.splice(0),
+        sent: () => sent.splice(0),
     };
 };
 

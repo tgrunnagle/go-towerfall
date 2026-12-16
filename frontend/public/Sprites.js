@@ -82,7 +82,8 @@ export const FRAMES = {
     recallIcon: { sheet: 'items', x: 12, y: 96, w: 5, h: 7 },
     magnet: { sheet: 'items', x: 20, y: 96, w: 12, h: 12 },
     cloak: { sheet: 'items', x: 34, y: 96, w: 12, h: 12 },
-    present: { sheet: 'items', x: 48, y: 96, w: 12, h: 12 },
+    giant: { sheet: 'items', x: 48, y: 96, w: 12, h: 12 },
+    present: { sheet: 'items', x: 0, y: 112, w: 12, h: 12 },
 
     ...Object.fromEntries(tileFrames),
 };
@@ -124,11 +125,12 @@ export class Sprites {
     }
 
     // Draws a frame of a loaded sheet with its top left corner at (x, y),
-    // mirrored left to right if flip is set, and multiplied by tint if given
-    draw(canvasCtx, name, x, y, { flip = false, tint = null } = {}) {
+    // mirrored left to right if flip is set, multiplied by tint if given, and scale times
+    // its usual size
+    draw(canvasCtx, name, x, y, { flip = false, tint = null, scale = 1 } = {}) {
         const frame = FRAMES[name];
-        const width = frame.w * ART_SCALE;
-        const height = frame.h * ART_SCALE;
+        const width = frame.w * ART_SCALE * scale;
+        const height = frame.h * ART_SCALE * scale;
 
         canvasCtx.save();
         // Resizing a canvas turns smoothing back on, so this is set on every draw

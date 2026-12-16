@@ -40,6 +40,10 @@ export class Constants {
     static PLAYER_SIDE_MIN_COS = 0.1; // an aim closer to vertical keeps the last side
     static PLAYER_BOW_ANGLES = 32; // directions the bow is drawn at
 
+    // Radius of a player of the normal size, the server's PlayerRadius, which its sprites are drawn
+    // for. A giant's are bigger, as its rad is.
+    static PLAYER_RADIUS_PX = 20;
+
     // Air moves (jumps and dashes) a player can make before it lands or kicks off a wall.
     // Mirrors the server's PlayerMaxJumps. One that used them all is committed: it cannot steer.
     static PLAYER_MAX_AIR_MOVES = 2;
@@ -100,7 +104,7 @@ export class Constants {
     static CATCH_FLASH_COLOR = '#f1c40f';
 
     // Items, and what a bomb, a shield, a swap arrow, a mine, a blink arrow, a black hole, a recall
-    // arrow, feather boots, a magnet, a cloak, a hot potato and the low gravity do
+    // arrow, feather boots, a magnet, a cloak, a giant, a hot potato and the low gravity do
     static ITEM_BOB_PX = 3; // up and down from its place
     static ITEM_BOB_HZ = 0.8;
     static BOMB_PLAIN_COLOR = '#2b2233';
@@ -178,6 +182,10 @@ export class Constants {
     static CLOAK_SHIMMER_COLOR = '#ffffff';
     static CLOAK_SHIMMER_RIM_COLOR = '#2b2233';
     static CLOAK_SHIMMER_LINE_WIDTH = 2;
+    static GIANT_TIME_SEC = 8; // the server's GiantDurationSec
+    static GIANT_COLOR = '#f2b632'; // of the cap of the mushroom that is the item, and of the bar with the time left
+    static GIANT_PLAIN_STEM_COLOR = '#f4e3c1';
+    static GIANT_PLAIN_RIM_COLOR = '#2b2233';
     static HOT_POTATO_TIME_SEC = 6; // the server's HotPotatoFuseSec
     static HOT_POTATO_FIRST_TICKS_PER_SEC = 2; // of the fuse when it is lit; from then on it ticks faster and faster
     static HOT_POTATO_LAST_TICKS_PER_SEC = 10; // when it ends

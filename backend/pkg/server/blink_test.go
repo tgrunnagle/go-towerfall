@@ -125,7 +125,7 @@ func TestBlinkArrow_Lands_ShooterFits(t *testing.T) {
 			assertClearOfBlocks(t, room, "killer")
 			x, _ := arrow.GetStateValue(constants.StateX)
 			y, _ := arrow.GetStateValue(constants.StateY)
-			if distance := math.Hypot(at[0]-x.(float64), at[1]-y.(float64)); !tt.shortOfArrow && distance > constants.BlinkArrowMaxPushPx+1e-3 {
+			if distance := math.Hypot(at[0]-x.(float64), at[1]-y.(float64)); !tt.shortOfArrow && distance > constants.PlayerRadius+1e-3 {
 				t.Errorf("the shooter is %v px from the arrow, want it beside the arrow", distance)
 			}
 			b := blinks[0]

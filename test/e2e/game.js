@@ -29,9 +29,11 @@ export const test = base.extend({
   },
 });
 
+export const clickCreateNewGame = (page) => page.getByRole('button', { name: 'Create New Game' }).click();
+
 export async function openCreateForm(page) {
   await page.goto('/');
-  await page.getByRole('button', { name: 'Create New Game' }).click();
+  await clickCreateNewGame(page);
 }
 
 // Fills in the opened create form. firstTo is the label of an option of that field, which is
@@ -43,13 +45,17 @@ export async function fillCreateForm(page, playerName, { mapType = DEFAULT_MAP_T
   if (firstTo) await page.getByLabel('First to').selectOption(firstTo);
 }
 
+// Submits the opened create form
+export async function startGame(page, playerName, options) {
+  await fillCreateForm(page, playerName, options);
+  await page.getByRole('button', { name: 'Start Game' }).click();
+  await expectInGame(page, playerName);
+}
+
 // Creates a game in the lobby and returns the room code and password it displays
 export async function createGame(page, playerName, options) {
   await openCreateForm(page);
-  await fillCreateForm(page, playerName, options);
-  await page.getByRole('button', { name: 'Start Game' }).click();
-
-  await expectInGame(page, playerName);
+  await startGame(page, playerName, options);
   return {
     code: await page.locator('p', { hasText: 'Room Code:' }).locator('strong').innerText(),
     password: await page.locator('p', { hasText: 'Password:' }).locator('strong').innerText(),
@@ -94,6 +100,20 @@ export const heldPlayers = (page) => page.evaluate(() =>
 
 export async function expectPlayers(page, names) {
   await expect.poll(async () => (await heldPlayers(page)).map(player => player.name)).toEqual(names);
+}
+
+const playerX = async (page, name) => (await heldPlayers(page)).find(player => player.name === name)?.x;
+
+// The player in page moves as it holds a key, seen in the page watcher
+export async function expectPlayerMoves(page, name, watcher = page) {
+  await expect.poll(() => playerX(watcher, name)).toBeDefined();
+  const startX = await playerX(watcher, name);
+  const middleX = await watcher.evaluate(() => window.gameInstance.canvasSizeX / 2);
+  const [key, direction] = startX < middleX ? ['d', 1] : ['a', -1];
+
+  await page.keyboard.down(key);
+  await expect.poll(async () => (await playerX(watcher, name) - startX) * direction).toBeGreaterThan(40);
+  await page.keyboard.up(key);
 }
 
 // The players of the open map spawn in the air

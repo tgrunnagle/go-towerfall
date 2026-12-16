@@ -425,6 +425,105 @@ func TestHotPotato_HolderDiesInAnothersBlast_RespawnsWithoutOne(t *testing.T) {
 	r.assertHolders(t)
 }
 
+// A giant touches from further away, as its circle is bigger.
+func TestHotPotato_Giant_TouchesAtItsSize(t *testing.T) {
+	t.Parallel()
+	const twoSizes, twoGiants = giantRadius + normalRadius, 2 * giantRadius
+	for name, tt := range map[string]struct {
+		giants     []string
+		distance   float64
+		wantHolder string
+	}{
+		"giant holder, in touch":      {giants: []string{"holder"}, distance: twoSizes - 1, wantHolder: "victim"},
+		"giant holder, no touch":      {giants: []string{"holder"}, distance: twoSizes, wantHolder: "holder"},
+		"giant receiver, in touch":    {giants: []string{"victim"}, distance: twoSizes - 1, wantHolder: "victim"},
+		"giant receiver, no touch":    {giants: []string{"victim"}, distance: twoSizes, wantHolder: "holder"},
+		"two giants, in touch":        {giants: []string{"holder", "victim"}, distance: twoGiants - 1, wantHolder: "victim"},
+		"two giants, no touch":        {giants: []string{"holder", "victim"}, distance: twoGiants, wantHolder: "holder"},
+		"nobody is a giant, no touch": {distance: 2 * normalRadius, wantHolder: "holder"},
+		"the giant is another player": {giants: []string{"killer"}, distance: twoSizes - 1, wantHolder: "holder"},
+		"nobody is a giant, in touch": {distance: 2*normalRadius - 1, wantHolder: "victim"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newPotatoRoom(t)
+			for _, id := range tt.giants {
+				makeGiant(t, r.GameRoom, id)
+			}
+			r.at["victim"] = [2]float64{openX + tt.distance, openY}
+			r.tick(t)
+			r.assertHolders(t, tt.wantHolder)
+		})
+	}
+
+	t.Run("the giant is the nearer one if its circle is", func(t *testing.T) {
+		t.Parallel()
+		r := newPotatoRoom(t)
+		makeGiant(t, r.GameRoom, "victim")
+		r.at["killer"] = [2]float64{openX - 35, openY}
+		r.at["victim"] = [2]float64{openX + 45, openY}
+		r.tick(t)
+		r.assertHolders(t, "victim")
+	})
+}
+
+// A giant's stomp counts before the touch, like any other, and a pass before the shake.
+func TestHotPotato_Giant_StompPassAndShakeInOneTick(t *testing.T) {
+	t.Parallel()
+	setUp := func(t *testing.T) *potatoRoom {
+		t.Helper()
+		r := newPotatoRoom(t)
+		makeGiant(t, r.GameRoom, "holder")
+		return r
+	}
+
+	t.Run("a player that it stomps to death gets no potato", func(t *testing.T) {
+		t.Parallel()
+		r := setUp(t)
+		startStomp(t, r.GameRoom,
+			stompPlayer{id: "holder", x: openX, y: groundY - 61, dy: fastestFall},
+			stompPlayer{id: "victim", x: openX, y: groundY})
+
+		update := tickUpdate(t, r.GameRoom, r.clock)
+
+		if deaths := deathsInUpdate(update); !maps.Equal(deaths, map[string]int{"victim": 1}) {
+			t.Fatalf("deaths = %v, want the victim's", deaths)
+		}
+		r.assertHolders(t, "holder")
+	})
+
+	// land lets the holder come down hard on the ground, beside the victim and in touch with it
+	land := func(t *testing.T, r *potatoRoom) *types.GameUpdate {
+		t.Helper()
+		placePlayer(r.GameRoom, roomPlayer(t, r.GameRoom, "killer"), openX-120, groundY)
+		startStomp(t, r.GameRoom,
+			stompPlayer{id: "victim", x: openX + 55, y: groundY},
+			stompPlayer{id: "holder", x: openX, y: giantGroundY - 5, dy: fastestFall})
+		return tickUpdate(t, r.GameRoom, r.clock)
+	}
+
+	t.Run("a landing in touch passes it on and throws up who gets it", func(t *testing.T) {
+		t.Parallel()
+		r := setUp(t)
+		land(t, r)
+		r.assertHolders(t, "victim")
+		assertVelocity(t, r.GameRoom, "victim", 0, throwDy)
+		assertVelocity(t, r.GameRoom, "killer", 0, throwDy)
+	})
+
+	t.Run("a landing as the fuse ends kills, and shakes nothing as the giant is dead", func(t *testing.T) {
+		t.Parallel()
+		r := setUp(t)
+		r.runUntil(t, potatoFuse-testTickInterval)
+		update := land(t, r)
+		if deaths := deathsInUpdate(update); !maps.Equal(deaths, map[string]int{"holder": 1, "victim": 1}) {
+			t.Errorf("deaths = %v, want the giant's and that of the victim, who is in reach", deaths)
+		}
+		assertVelocity(t, r.GameRoom, "killer", 0, 0)
+		r.assertHolders(t)
+	})
+}
+
 // The place of the blast is no secret, unlike that of the holder that its shield saves from it.
 func TestHotPotato_CloakedHolder_BlastIsShown(t *testing.T) {
 	t.Parallel()

@@ -520,12 +520,13 @@ func (r *GameRoom) Handle(events []*game_objects.GameEvent) *HandleEventResult {
 	result.Events = append(result.Events, handleResults.Events...)
 
 	// Once every object has moved, let black holes pull, check the players against each other,
-	// resolve bombs and mines, set off or pass on hot potatoes, apply swaps and blinks, hand back
-	// recall arrows, and let magnets pull. Black holes come first, as they move players and arrows.
-	// Hot potatoes come after the stomps, bombs and mines, so that the dead get none. Swaps and
-	// blinks move players and come after every death, so that nobody is moved who died in this
-	// tick. So do recall arrows: only the living get one back. Magnets come last, and pull arrows
-	// to where their holders are by then
+	// resolve bombs and mines, set off or pass on hot potatoes, let the landings of giants shake,
+	// apply swaps and blinks, hand back recall arrows, and let magnets pull. Black holes come
+	// first, as they move players and arrows. Hot potatoes come after the stomps, bombs and mines,
+	// so that the dead get none. Shakes come after every death, and before anybody is moved away.
+	// Swaps and blinks move players and come after every death, so that nobody is moved who died in
+	// this tick. So do recall arrows: only the living get one back. Magnets come last, and pull
+	// arrows to where their holders are by then
 	if slices.ContainsFunc(events, func(e *game_objects.GameEvent) bool { return e.EventType == game_objects.EventGameTick }) {
 		for _, object := range game_objects.ResolveBlackHoles(roomObjects) {
 			result.UpdatedObjects[object.GetID()] = object
@@ -545,6 +546,9 @@ func (r *GameRoom) Handle(events []*game_objects.GameEvent) *HandleEventResult {
 			result.UpdatedObjects[object.GetID()] = object
 		}
 		result.Events = append(result.Events, potatoEvents...)
+		for _, player := range game_objects.ResolveShakes(roomObjects) {
+			result.UpdatedObjects[player.GetID()] = player
+		}
 		swapped, swapEvents := game_objects.ResolveSwaps(r.ID, roomObjects)
 		for _, object := range swapped {
 			result.UpdatedObjects[object.GetID()] = object

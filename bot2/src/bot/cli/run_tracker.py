@@ -68,11 +68,32 @@ RESUMABLE_STATES = ("paused", "stopped", "failed")
 
 
 class RunBusyError(Exception):
-    """Another process has the run, so this one left it alone."""
+    """Another process has the run or curriculum, so this one left it alone."""
 
 
 class NoTrainerError(Exception):
     """The run has no live trainer."""
+
+
+@contextlib.contextmanager
+def hold_lock(path: Path, timeout: float, refusal: str) -> Generator[None]:
+    """Hold the lock on a file, which the system releases if the process dies.
+
+    Raises:
+        RunBusyError: On entry, with `refusal` as its message, if another holder
+            keeps the lock for `timeout` seconds
+    """
+    # Without preserve_lock_file, Windows deletes the file on release, and
+    # two processes could then lock two files of the same name.
+    lock = filelock.FileLock(path, timeout=timeout, preserve_lock_file=True)
+    try:
+        lock.acquire()
+    except filelock.Timeout as e:
+        raise RunBusyError(refusal) from e
+    try:
+        yield
+    finally:
+        lock.release()
 
 
 @dataclass
@@ -161,6 +182,15 @@ class TrainingRun:
         return self.state in RESUMABLE_STATES or (
             self.state == "pending" and self.pid is None
         )
+
+    @property
+    def claims_trainer(self) -> bool:
+        """Whether the record says that a trainer has the run.
+
+        A running run without a process ID was recorded by an earlier version, in
+        the foreground.
+        """
+        return self.pid is not None or self.state == "running"
 
     def take(self, pid: int | None) -> None:
         """Record the trainer that has taken the run."""
@@ -375,7 +405,7 @@ class RunTracker:
 
     def active_runs(self) -> list[TrainingRun]:
         """The runs recorded as having a trainer, the latest first."""
-        return [run for run in self.list_runs() if _claims_trainer(run)]
+        return [run for run in self.list_runs() if run.claims_trainer]
 
     def get_active_run(self) -> TrainingRun | None:
         """Get the latest run recorded as having a trainer.
@@ -408,26 +438,12 @@ class RunTracker:
             path.parent.rmdir()
         return True
 
-    @contextlib.contextmanager
-    def _locked(self, path: Path, timeout: float, refusal: str) -> Generator[None]:
-        # Without preserve_lock_file, Windows deletes the file on release, and
-        # two processes could then lock two files of the same name.
-        lock = filelock.FileLock(path, timeout=timeout, preserve_lock_file=True)
-        try:
-            lock.acquire()
-        except filelock.Timeout as e:
-            raise RunBusyError(refusal) from e
-        try:
-            yield
-        finally:
-            lock.release()
-
     def _checks(self) -> contextlib.AbstractContextManager[None]:
         """Keep other processes from testing trainers' locks meanwhile.
 
         With this held, a trainer's lock that is held is held by a trainer.
         """
-        return self._locked(
+        return hold_lock(
             self.runs_dir / CHECKS_LOCK_FILENAME,
             CHECKS_TIMEOUT_SECONDS,
             "Another command is checking the training runs; try again",
@@ -441,7 +457,7 @@ class RunTracker:
         Raises:
             RunBusyError: On entry, if the lock stays held by another process
         """
-        return self._locked(
+        return hold_lock(
             self.run_dir(run_id) / TRAINER_LOCK_FILENAME,
             timeout,
             f"Run '{run_id}' is being trained by another process",
@@ -498,7 +514,7 @@ class RunTracker:
             with contextlib.suppress(OSError):
                 # Windows has no SIGKILL; there, SIGTERM ends a process at once.
                 os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
-            with self._locked(
+            with hold_lock(
                 self.run_dir(run_id) / TRAINER_LOCK_FILENAME,
                 KILL_TIMEOUT_SECONDS,
                 f"The trainer of run '{run_id}' (process {pid}) did not end",
@@ -578,7 +594,7 @@ class RunTracker:
                     return False
                 untaken = run.state == "pending" and run.pid is None
                 given_up = untaken and attempt is not None and run.attempt == attempt
-                if not (_claims_trainer(run) or given_up):
+                if not (run.claims_trainer or given_up):
                     return False
                 run.fail(error)
                 self.save_run(run)
@@ -596,12 +612,3 @@ class RunTracker:
             self.fail_dead_run(run.run_id, "Process terminated unexpectedly")
             for run in self.active_runs()
         )
-
-
-def _claims_trainer(run: TrainingRun) -> bool:
-    """Whether a record says that a trainer has the run.
-
-    A running run without a process ID was recorded by an earlier version, in
-    the foreground.
-    """
-    return run.pid is not None or run.state == "running"

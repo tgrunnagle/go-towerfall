@@ -113,14 +113,18 @@ func (p *PlayerGameObject) potatoReceiver(roomObjects []GameObject) *PlayerGameO
 	}
 	var nearest *PlayerGameObject
 	least := math.Inf(1)
-	for _, other := range livingPlayersWithin(roomObjects, geo.NewPoint(x, y), stompContactPx) {
-		otherX, otherY, _ := other.Location()
-		distance := math.Hypot(otherX-x, otherY-y)
-		// Players that are exactly this far apart do not touch yet
-		if other == p || distance >= stompContactPx || distance >= least || !other.canReceivePotato() {
+	for _, obj := range roomObjects {
+		other, ok := obj.(*PlayerGameObject)
+		if !ok || other == p {
 			continue
 		}
-		nearest, least = other, distance
+		otherX, otherY, otherAlive := other.Location()
+		// How far apart the circles of the two are, which a giant's is bigger for. Below 0 they touch
+		gap := math.Hypot(otherX-x, otherY-y) - p.radius() - other.radius()
+		if !otherAlive || gap >= 0 || gap >= least || !other.canReceivePotato() {
+			continue
+		}
+		nearest, least = other, gap
 	}
 	return nearest
 }
