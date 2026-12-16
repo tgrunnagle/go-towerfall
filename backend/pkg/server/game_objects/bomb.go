@@ -37,27 +37,37 @@ func ResolveBlasts(roomID string, roomObjects []GameObject) ([]GameObject, []*Ga
 		if center == nil {
 			continue
 		}
-		events = append(events, NewGameEvent(
-			roomID,
-			EventExplosion,
-			map[string]interface{}{
-				"x":      center.X,
-				"y":      center.Y,
-				"radius": constants.BombBlastRadiusPx,
-			},
-			10,
-			arrow,
-		))
-
 		// The player that the arrow hit is dead already, unless its shield saved it: then the
 		// blast cannot kill it either
-		for _, player := range livingPlayersWithin(roomObjects, center, constants.BombBlastRadiusPx) {
-			_, deathEvents := player.dieAndDropArrow(roomID, arrow.SourcePlayer.GetID())
-			events = append(events, deathEvents...)
-			changed = append(changed, player)
-		}
+		blasted, blastEvents := blast(roomID, roomObjects, center, arrow.SourcePlayer.GetID(), arrow)
+		changed = append(changed, blasted...)
+		events = append(events, blastEvents...)
 	}
 	return changed, events
+}
+
+// blast kills every living player whose centre is within the blast radius of center, unless a
+// shield saves it. The kills are those of the player killerID. It returns the players in reach
+// and the events that raises, first the explosion, whose source is source.
+func blast(roomID string, roomObjects []GameObject, center *geo.Point, killerID string, source GameObject) ([]GameObject, []*GameEvent) {
+	events := []*GameEvent{NewGameEvent(
+		roomID,
+		EventExplosion,
+		map[string]interface{}{
+			"x":      center.X,
+			"y":      center.Y,
+			"radius": constants.BombBlastRadiusPx,
+		},
+		10,
+		source,
+	)}
+	var reached []GameObject
+	for _, player := range livingPlayersWithin(roomObjects, center, constants.BombBlastRadiusPx) {
+		_, deathEvents := player.dieAndDropArrow(roomID, killerID)
+		events = append(events, deathEvents...)
+		reached = append(reached, player)
+	}
+	return reached, events
 }
 
 // livingPlayersWithin returns the living players whose centre is at most distance from

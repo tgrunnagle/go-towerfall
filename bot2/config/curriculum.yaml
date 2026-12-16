@@ -1,0 +1,23 @@
+# TowerFall ML Bot Curriculum
+#
+# The steps are trained in order from one command, each as one run that starts
+# from the model the one before it registered last.
+#
+# Usage:
+#   uv run python -m bot.cli train curriculum start config/curriculum.yaml
+
+# The training configuration of every step, relative to this file. Its
+# opponent and total_timesteps are replaced by each step's, and its
+# registry_path and checkpoint_dir do not apply. Its init_model_id, if set, is
+# where the first step starts.
+config: training.yaml
+
+# opponent: stationary, rule_based, rule_based_varied or self_play
+# timesteps: total environment steps of the step's run
+# min_win_rate: optional gate. The curriculum ends as failed unless the lower
+#   bound of the 95% interval of the model's win rate is at least this; with the
+#   default 100 evaluation episodes, 0.8 takes 88 wins.
+steps:
+  - {opponent: stationary, timesteps: 500000, min_win_rate: 0.8}
+  - {opponent: rule_based_varied, timesteps: 5000000}
+  - {opponent: self_play, timesteps: 5000000}

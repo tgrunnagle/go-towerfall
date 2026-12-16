@@ -463,7 +463,7 @@ An `emptyDir` hides what the image has at that path, and its contents are lost w
 
 ## Training Step API Must Stay Off
 
-Leave `TRAINING_STEP_API_ENABLED` unset on the backend Deployment. It enables stepped rooms and `POST /api/training/step`, which have no authentication beyond the player token that the unauthenticated `POST /api/createGame` hands out: anyone who can reach the backend could create up to 256 stepped rooms and keep the server busy stepping them. With the Cloudflare tunnel deployed, the public API hostname routes every path to the backend (`templates/tunnel/configmap.yaml`), so enabling it here would expose it to the internet. In-cluster training needs a backend that is not publicly routed first.
+Leave `TRAINING_STEP_API_ENABLED` unset on the backend Deployment. It enables stepped rooms and `POST /api/training/step`, which have no authentication beyond the player token that the unauthenticated `POST /api/createGame` hands out: anyone who can reach the backend could create up to 256 stepped rooms and keep the server busy stepping them. It also turns off two protections of the server's CPU: the limit of 50 rooms that are not stepped (503 beyond it), and the refusal of training rooms with a `tickMultiplier` above 1 (400), each of which costs about as much as that many rooms. Only the limit of 16 players and spectators in a room stays. With the Cloudflare tunnel deployed, the public API hostname routes every path to the backend (`templates/tunnel/configmap.yaml`), so enabling it here would expose it to the internet. In-cluster training needs a backend that is not publicly routed first.
 
 ## Key Design Decisions
 

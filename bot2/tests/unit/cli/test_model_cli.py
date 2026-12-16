@@ -319,8 +319,8 @@ class TestModelEvaluate:
             "to",
             "0.561",
         ]
-        # Three 5-step episodes, one per room: one reset, five steps, one reset.
-        assert len(server.step_requests()) == 1 + 5 + 1
+        # Three 5-step episodes, one per room: one reset, five steps, one reset, one close.
+        assert len(server.step_requests()) == 1 + 5 + 1 + 1
 
     def test_evaluate_checkpoint_file(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

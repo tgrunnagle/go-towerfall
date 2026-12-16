@@ -397,6 +397,7 @@ func TestItemDrops_OnlyChosenKinds(t *testing.T) {
 		"three":          {chosen: []string{"a", "b", "c"}, want: []string{"a", "b", "c"}},
 		"swap":           {chosen: []string{constants.ItemKindSwap}, want: []string{"swap"}},
 		"cloak":          {chosen: []string{constants.ItemKindCloak}, want: []string{"cloak"}},
+		"hot potato":     {chosen: []string{constants.ItemKindHotPotato}, want: []string{"hotpotato"}},
 		"low gravity":    {chosen: []string{constants.ItemKindLowGravity}, want: []string{"lowgravity"}},
 		"blink":          {chosen: []string{constants.ItemKindBlink}, want: []string{"blink"}},
 		"without a list": {want: all},
@@ -562,7 +563,7 @@ func TestHandleGetItems(t *testing.T) {
 		}
 	}
 	// Each kind with its type, as clients know them
-	for kind, wantType := range map[string]string{"bomb": "arrow", "shield": "player", "swap": "arrow", "bouncy": "arrow", "mine": "arrow", "split": "arrow", "ghost": "arrow", "blink": "arrow", "blackhole": "arrow", "recall": "arrow", "boots": "player", "magnet": "player", "cloak": "player", "lowgravity": "room"} {
+	for kind, wantType := range map[string]string{"bomb": "arrow", "shield": "player", "swap": "arrow", "bouncy": "arrow", "mine": "arrow", "split": "arrow", "ghost": "arrow", "blink": "arrow", "blackhole": "arrow", "recall": "arrow", "boots": "player", "magnet": "player", "cloak": "player", "giant": "player", "hotpotato": "player", "lowgravity": "room"} {
 		at := slices.Index(listed, kind)
 		if at < 0 {
 			t.Errorf("the list has no %s", kind)

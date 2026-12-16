@@ -381,8 +381,19 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 	return room, nil
 }
 
-// AddPlayer adds a connected player to the game room
-func (r *GameRoom) AddPlayer(playerID string, player *ConnectedPlayer) bool {
+// MaxRoomPlayers is the most players and spectators that a room holds together. The cost of a
+// room grows faster than its players.
+const MaxRoomPlayers = 16
+
+// errRoomFull is the error of AddPlayer for a room that holds MaxRoomPlayers.
+var errRoomFull = errors.New("room is full")
+
+// errPlayerExists is the error of AddPlayer for a player that is already in the room.
+var errPlayerExists = errors.New("player is already in the room")
+
+// AddPlayer adds a connected player to the game room, unless it is there already or the room
+// is full.
+func (r *GameRoom) AddPlayer(playerID string, player *ConnectedPlayer) error {
 	r.simLock.Lock()
 	defer r.simLock.Unlock()
 	r.LockObject.Lock()
@@ -390,7 +401,10 @@ func (r *GameRoom) AddPlayer(playerID string, player *ConnectedPlayer) bool {
 
 	// Check if player already exists
 	if _, exists := r.Players[playerID]; exists {
-		return false
+		return errPlayerExists
+	}
+	if len(r.Players) >= MaxRoomPlayers {
+		return errRoomFull
 	}
 
 	// Add player to the room
@@ -425,7 +439,13 @@ func (r *GameRoom) AddPlayer(playerID string, player *ConnectedPlayer) bool {
 		log.Printf("Added spectator %s to room %s", player.ID, r.ID)
 	}
 
-	return true
+	return nil
+}
+
+// isFull reports whether AddPlayer would refuse a new player now. Only AddPlayer decides, as
+// others may join or leave in between.
+func (r *GameRoom) isFull() bool {
+	return r.GetNumberOfConnectedPlayers() >= MaxRoomPlayers
 }
 
 func (r *GameRoom) GetPlayer(playerID string) (*ConnectedPlayer, bool) {
@@ -531,11 +551,13 @@ func (r *GameRoom) Handle(events []*game_objects.GameEvent) *HandleEventResult {
 	result.Events = append(result.Events, handleResults.Events...)
 
 	// Once every object has moved, let black holes pull, check the players against each other,
-	// resolve bombs and mines, apply swaps and blinks, hand back recall arrows, and let magnets
-	// pull. Black holes come first, as they move players and arrows. Swaps and blinks move
-	// players and come after every death, so that nobody is moved who died in this tick. So do
-	// recall arrows: only the living get one back. Magnets come last, and pull arrows to where
-	// their holders are by then
+	// resolve bombs and mines, set off or pass on hot potatoes, let the landings of giants shake,
+	// apply swaps and blinks, hand back recall arrows, and let magnets pull. Black holes come
+	// first, as they move players and arrows. Hot potatoes come after the stomps, bombs and mines,
+	// so that the dead get none. Shakes come after every death, and before anybody is moved away.
+	// Swaps and blinks move players and come after every death, so that nobody is moved who died in
+	// this tick. So do recall arrows: only the living get one back. Magnets come last, and pull
+	// arrows to where their holders are by then
 	if slices.ContainsFunc(events, func(e *game_objects.GameEvent) bool { return e.EventType == game_objects.EventGameTick }) {
 		for _, object := range game_objects.ResolveBlackHoles(roomObjects) {
 			result.UpdatedObjects[object.GetID()] = object
@@ -550,6 +572,14 @@ func (r *GameRoom) Handle(events []*game_objects.GameEvent) *HandleEventResult {
 			result.UpdatedObjects[object.GetID()] = object
 		}
 		result.Events = append(result.Events, blastEvents...)
+		heated, potatoEvents := game_objects.ResolveHotPotatoes(r.ID, roomObjects)
+		for _, object := range heated {
+			result.UpdatedObjects[object.GetID()] = object
+		}
+		result.Events = append(result.Events, potatoEvents...)
+		for _, player := range game_objects.ResolveShakes(roomObjects) {
+			result.UpdatedObjects[player.GetID()] = player
+		}
 		swapped, swapEvents := game_objects.ResolveSwaps(r.ID, roomObjects)
 		for _, object := range swapped {
 			result.UpdatedObjects[object.GetID()] = object
@@ -639,9 +669,8 @@ func NewGameWithPlayerAndTrainingConfig(roomName string, playerName string, mapT
 	}
 
 	// Add player to room
-	added := room.AddPlayer(player.ID, player)
-	if !added {
-		return nil, nil, errors.New("failed to add player to room")
+	if err := room.AddPlayer(player.ID, player); err != nil {
+		return nil, nil, fmt.Errorf("failed to add player to room: %w", err)
 	}
 	return room, player, nil
 }
@@ -667,9 +696,8 @@ func AddPlayerToGame(room *GameRoom, playerName string, roomPassword string, isS
 	}
 
 	// Add player to room
-	added := room.AddPlayer(player.ID, player)
-	if !added {
-		return nil, errors.New("failed to add player to room")
+	if err := room.AddPlayer(player.ID, player); err != nil {
+		return nil, fmt.Errorf("failed to add player to room: %w", err)
 	}
 
 	return player, nil

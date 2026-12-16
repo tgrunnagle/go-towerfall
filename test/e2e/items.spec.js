@@ -4,7 +4,8 @@ const BOMB = { kind: 'bomb', type: 'arrow', name: 'Bomb', description: 'It explo
 const TEAPOT = { kind: 'teapot', type: 'player', name: 'Teapot', description: 'Tea for one.' };
 
 const itemsField = (page) => page.getByLabel('Items', { exact: true });
-const dialog = (page) => page.getByRole('dialog', { name: 'Items' });
+// Also a hidden one: Escape hides the window before the page removes it, and getByLabel finds it until then
+const dialog = (page) => page.getByRole('dialog', { name: 'Items', includeHidden: true });
 const cards = (page) => page.getByRole('group', { name: 'Items that drop' }).getByRole('button');
 const card = (page, name) => dialog(page).getByRole('button', { name });
 const closeDialog = (page) => dialog(page).getByRole('button', { name: 'Ok' }).click();

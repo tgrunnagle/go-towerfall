@@ -1370,8 +1370,16 @@ class TestTrainResumeRun:
         assert runner.invoke(app, ["train", "start", *options]).exit_code == 0
         assert started[0][0].opponent == "self_play"
         assert started[0][0].init_model_id == "ppo_gen_000"
-        # Without self-play the option is refused rather than ignored.
-        assert runner.invoke(app, ["train", "start", *options[2:]]).exit_code == 1
+        # Every other opponent accepts it too, the config's own value included.
+        assert runner.invoke(app, ["train", "start", *options[2:]]).exit_code == 0
+        config_file = tmp_path / "training.yaml"
+        OrchestratorConfig(init_model_id="ppo_gen_001").to_yaml(config_file)
+        options = ["--config", str(config_file), "--opponent", "rule_based"]
+        assert runner.invoke(app, ["train", "start", *options]).exit_code == 0
+        assert [(c.opponent, c.init_model_id) for c, _ in started[1:]] == [
+            ("stationary", "ppo_gen_000"),
+            ("rule_based", "ppo_gen_001"),
+        ]
 
     def test_opponent_option_replaces_the_configured_one(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

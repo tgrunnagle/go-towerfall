@@ -54,10 +54,6 @@ class TestOrchestratorConfig:
                 {"opponent": "self_play", "opponent_model_id": "ppo_gen_003"},
                 "opponent_model_id names one fixed opponent",
             ),
-            (
-                {"opponent": "rule_based", "init_model_id": "ppo_gen_003"},
-                "init_model_id applies only with opponent: self_play",
-            ),
             ({"snapshot_interval": 0}, "snapshot_interval must be at least 1"),
             (
                 {"opponent_sampling": {"latest": 0.5, "earlier": 0.5}},

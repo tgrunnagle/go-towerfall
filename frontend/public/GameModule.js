@@ -21,6 +21,9 @@ const defaultOptions = () => {
   };
 }
 
+// How long after a connection dropped the client tries to get it back
+const RECONNECT_DELAY_MS = 2000;
+
 // What can hold a key down. The server holds one state per key, whichever device it is from
 const KEYBOARD = 'keyboard';
 const PAD = 'pad';
@@ -71,16 +74,13 @@ class Game {
     this.wsConnected = false;
     this.socket = null;
     this.reconnectTimeout = null;
-    this.isConnecting = false;
 
     // Client state update interval
     this.clientStateUpdateInterval = null;
 
     // Bind methods
-    this.initConnection = this.initConnection.bind(this);
     this.initGame = this.initGame.bind(this);
     this.cleanupGame = this.cleanupGame.bind(this);
-    this.subscribeToConnectionReadyStateOpen = this.subscribeToConnectionReadyStateOpen.bind(this);
     this.connect = this.connect.bind(this);
     this.exitGame = this.exitGame.bind(this);
     this.sendMessage = this.sendMessage.bind(this);
@@ -109,12 +109,8 @@ class Game {
     window.addEventListener('keydown', this.unlockSounds);
   }
 
-  initConnection() {
-    this.connect();
-    return this; // For chaining
-  }
-
-  // Initialize the game with a canvas element
+  // Initialize the game with a canvas element and connect to its room. For the game
+  // that is already open, only the canvas and the callbacks change.
   initGame(
     canvasElement,
     roomId,
@@ -124,6 +120,9 @@ class Game {
     canvasSizeY,
     callbacks = {}
   ) {
+    // The browser's Back button leaves a game without exiting it
+    if (this.gameInitialized && !this.isOpenGame(roomId, playerId)) this.exitGame();
+
     // Update canvas reference
     this.canvas = canvasElement;
     this.ctx = this.canvas.getContext('2d');
@@ -139,7 +138,7 @@ class Game {
     // Update callbacks
     if (callbacks.onConnectionChange) {
       this.options.onConnectionChange = callbacks.onConnectionChange;
-      this.subscribeToConnectionReadyStateOpen(() => this.options.onConnectionChange(true));
+      this.options.onConnectionChange(this.wsConnected);
     }
     if (callbacks.onGameInfoChange) this.options.onGameInfoChange = callbacks.onGameInfoChange;
     if (callbacks.onMutedChange) this.options.onMutedChange = callbacks.onMutedChange;
@@ -151,12 +150,7 @@ class Game {
       this.animationFrame = requestAnimationFrame(this.animate);
     }
 
-    if (this.gameInitialized) {
-      if (callbacks.onInitComplete) {
-        callbacks.onInitComplete();
-      }
-      return this;
-    }
+    if (this.gameInitialized) return this;
 
     this.gameInitialized = true;
     console.log("Initializing Game...");
@@ -170,22 +164,25 @@ class Game {
     document.addEventListener('mousedown', this.handleCanvasMouseDown);
     document.addEventListener('mouseup', this.handleCanvasMouseUp);
 
-    // Rejoin game when the connection is ready
-    this.subscribeToConnectionReadyStateOpen(() => {
-      this.rejoinGame(roomId, playerId, playerToken)
-
-      if (callbacks.onInitComplete) {
-        callbacks.onInitComplete();
-      }
-    });
+    this.playerInfo = { playerId, playerToken };
+    this.roomInfo = { roomId };
+    this.connect();
 
     return this; // For chaining
+  }
+
+  // Not a game that has given up on its connection, as after a refused rejoin
+  isOpenGame(roomId, playerId) {
+    return Boolean(this.socket || this.reconnectTimeout)
+      && this.roomInfo?.roomId === roomId
+      && this.playerInfo?.playerId === playerId;
   }
 
   // Clean up resources
   cleanupGame() {
     console.log("Cleaning up Game...")
     this.gameInitialized = false;
+    this.closeConnection();
 
     // Remove event listeners
     window.removeEventListener('keydown', this.handleKeyDown);
@@ -209,11 +206,10 @@ class Game {
     this.lastSentAim = null;
     this.gameStateManager.reset();
 
-    // Reset animation
+    // Reset animation. The next game can start before the requested frame, and requests its own.
     this.isRunning = false;
+    cancelAnimationFrame(this.animationFrame);
     this.animationFrame = null;
-
-    // Do not close ws connection
 
     // Options
     this.options = defaultOptions();
@@ -227,46 +223,32 @@ class Game {
     return this; // For chaining
   }
 
-  subscribeToConnectionReadyStateOpen(callback) {
-    let readyCheck = null;
-    const func = () => {
-      if (this.socket.readyState === WebSocket.OPEN) {
-        if (readyCheck) {
-          clearInterval(readyCheck);
-          readyCheck = null;
-        }
-      }
-      else {
-        console.log("Waiting on connection ready state OPEN (1)", this.socket.readyState)
-        return;
-      }
-
-      if (callback) {
-        callback();
-      }
-    };
-
-    // Poll for ready state
-    readyCheck = setInterval(func, 100);
-  }
-
   // WebSocket connection management
+  // Opens the connection of the game, whose URL names the room. Its events count only
+  // while it is the current one, since a closed connection can still deliver some.
   connect() {
     if (this.socket) {
       return;
     }
 
-    // Set connecting flag and lock
-    const ws = new WebSocket(this.options.serverUrl);
+    const ws = new WebSocket(`${this.options.serverUrl}?roomId=${encodeURIComponent(this.roomInfo.roomId)}`);
     this.socket = ws;
-
-    ws.onopen = () => {
-      console.log('WebSocket Connected');
-      this.wsConnected = true;
+    const whileCurrent = (handler) => (event) => {
+      if (this.socket === ws) handler(event);
     };
 
-    ws.onclose = (event) => {
+    ws.onopen = whileCurrent(() => {
+      console.log('WebSocket Connected');
+      this.wsConnected = true;
+      if (this.options.onConnectionChange) {
+        this.options.onConnectionChange(true);
+      }
+      this.rejoinGame();
+    });
+
+    ws.onclose = whileCurrent((event) => {
       console.log(`WebSocket Disconnected: Code ${event.code}, Reason: ${event.reason}`);
+      this.socket = null;
       this.wsConnected = false;
 
       // Notify connection change
@@ -279,27 +261,31 @@ class Game {
       if (event.code !== 1000 && event.code !== 1001) {
         console.log('Scheduling reconnect attempt...');
 
-        // Clear any existing timeout
-        if (this.reconnectTimeout) {
-          clearTimeout(this.reconnectTimeout);
-        }
-
-        // Set new timeout
         this.reconnectTimeout = setTimeout(() => {
           this.reconnectTimeout = null;
           this.connect();
-        }, 2000);
+        }, RECONNECT_DELAY_MS);
       }
-    };
+    });
 
-    ws.onerror = (error) => {
+    ws.onerror = whileCurrent((error) => {
       console.error('WebSocket Error:', error);
       if (this.options.onError) {
         this.options.onError('Connection error');
       }
-    };
+    });
 
-    ws.onmessage = this.handleMessage;
+    ws.onmessage = whileCurrent(this.handleMessage);
+  }
+
+  // Closes the connection normally, if there is one, and ends the attempts to get it back
+  closeConnection() {
+    clearTimeout(this.reconnectTimeout);
+    this.reconnectTimeout = null;
+    this.wsConnected = false;
+    const ws = this.socket;
+    this.socket = null;
+    ws?.close(1000);
   }
 
   exitGame() {
@@ -361,6 +347,8 @@ class Game {
 
   handleRejoinGameResponse(payload) {
     if (!payload.success) {
+      // Another attempt would be refused too. The page is not told of the close, or it would say it is connecting.
+      this.closeConnection();
       if (this.options.onError) {
         this.options.onError(payload.error || 'Failed to rejoin game');
       }
@@ -387,6 +375,12 @@ class Game {
 
     this.gameStateManager.setCurrentPlayerObjectId(payload.playerId);
     this.gameStateManager.blockLayer.setTheme(payload.mapTheme);
+
+    // After a dropped connection, the error is over and the server holds no key
+    if (this.options.onError) {
+      this.options.onError(null);
+    }
+    this.resendMoveKeys();
 
     // Notify game info change
     if (this.options.onGameInfoChange) {
@@ -435,24 +429,12 @@ class Game {
     });
   }
 
-  rejoinGame(roomId, playerId, playerToken) {
-    // Store player and room info
-    this.playerInfo = {
-      ...this.playerInfo,
-      playerId,
-      playerToken
-    };
-
-    this.roomInfo = {
-      ...this.roomInfo,
-      roomId
-    };
-
-    // Send rejoin message
+  // Joins the connection to the room as the player of the game
+  rejoinGame() {
     this.sendMessage('RejoinGame', {
-      roomId,
-      playerId,
-      playerToken
+      roomId: this.roomInfo.roomId,
+      playerId: this.playerInfo.playerId,
+      playerToken: this.playerInfo.playerToken
     });
   }
 
@@ -538,9 +520,9 @@ class Game {
     [...this.keysPressed.keys()].forEach(key => this.releaseKey(key, device));
   }
 
-  // The server forgets the held keys when it places the players for a round. Only the
-  // keys to walk are pressed again, in the order they were pressed: W, S and Space
-  // would act at once.
+  // The server forgets the held keys when it places the players for a round, and when a
+  // player rejoins. Only the keys to walk are pressed again, in the order they were
+  // pressed: W, S and Space would act at once.
   resendMoveKeys() {
     [...this.keysPressed.keys()]
       .filter(key => key === 'A' || key === 'D')
@@ -727,7 +709,6 @@ class Game {
 // Create a singleton instance
 const gameInstance = new Game();
 console.log("Game instance created");
-gameInstance.initConnection();
 window.gameInstance = gameInstance;
 // For the lobby, which is React's and cannot import from here
 window.drawItemIcon = drawItemIcon;

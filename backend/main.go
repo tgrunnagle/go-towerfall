@@ -16,7 +16,7 @@ func main() {
 		siemexport.ServerOptions(os.Getenv(siemexport.EndpointEnvVar))...)
 	srv := server.NewServer(options...)
 	if trainingStepAPIEnabled {
-		log.Printf("Training step API enabled (%s=true): stepped rooms and POST /api/training/step are available", server.TrainingStepAPIEnvVar)
+		log.Printf("Training step API enabled (%s=true): stepped and accelerated rooms and POST /api/training/step are available, and the limit of %d rooms is off", server.TrainingStepAPIEnvVar, server.MaxRooms)
 	}
 
 	mux := http.NewServeMux()

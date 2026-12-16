@@ -43,9 +43,7 @@ func newMatchTest(t *testing.T, roundsToWin int, otherPlayers ...string) *matchT
 
 func (m *matchTest) join(id string) {
 	m.t.Helper()
-	if !m.room.AddPlayer(id, &ConnectedPlayer{ID: id, Name: id, Token: id + "-token"}) {
-		m.t.Fatalf("Failed to add player %s", id)
-	}
+	addPlayer(m.t, m.room, id)
 }
 
 // tick moves the clock by d and applies one game tick.
@@ -463,7 +461,7 @@ func TestMatch_ConcurrentTicks_ScoreOnce(t *testing.T) {
 			case 1:
 				// Dead until the next round, so it changes no result
 				id := fmt.Sprintf("joined-%d-%d", i, worker)
-				room.AddPlayer(id, &ConnectedPlayer{ID: id, Name: id, Token: id})
+				addPlayer(t, room, id)
 				room.RemovePlayer(id)
 			case 2:
 				fullUpdate(room)

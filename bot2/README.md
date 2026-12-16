@@ -58,17 +58,51 @@ The opponent is a **stage**, set with `opponent` in the config or `--opponent`:
   Training on it is evaluated against `rule_based`, so win rates stay comparable.
 
 To train against one registry model instead of a stage, set `opponent_model_id` in
-the config; the run is then evaluated against that model. To train on two
-stages in turn, train against `stationary`, then continue from its final
-checkpoint against `rule_based` (`--timesteps` counts the steps already trained):
+the config; the run is then evaluated against that model. To start a run from a
+registry model's weights, set `init_model_id` (or `--init-model-id`), with any opponent.
+
+### Curriculum
+
+`train curriculum start` trains through several stages from one command. Its file
+([config/curriculum.yaml](config/curriculum.yaml) is an example) names a base training
+config and lists the steps:
+
+```yaml
+config: training.yaml          # base training config, relative to this file
+steps:
+  - {opponent: stationary, timesteps: 500000, min_win_rate: 0.8}
+  - {opponent: rule_based_varied, timesteps: 5000000}
+  - {opponent: self_play, timesteps: 5000000}
+```
 
 ```bash
-uv run python -m bot.cli train start --config config/training.yaml
-uv run python -m bot.cli train resume \
-    --checkpoint .training_runs/<run-id>/checkpoints/checkpoint_<steps>.zip \
-    --config config/training.yaml --opponent rule_based --timesteps 12000000
-uv run python -m bot.cli model evaluate <model-id> --opponent rule_based --episodes 200
+uv run python -m bot.cli train curriculum start config/curriculum.yaml --background
+uv run python -m bot.cli train curriculum status <curriculum-id>
+uv run python -m bot.cli train curriculum resume <curriculum-id>
 ```
+
+Each step is an ordinary run, which `train list` shows, and starts from the model the
+one before it registered last. The whole file is checked before anything is trained.
+`--server`, `--seed` and `--background` work as on `train start`, and `--registry` names
+a registry to use in place of the curriculum's own.
+
+`min_win_rate` is an optional **gate**: the lower bound of the 95% interval of the model's
+win rate must be at least this, or the curriculum ends there as failed. With the default
+100 evaluation episodes, 0.8 takes 88 wins. There is no retry. To train on from a model
+that failed its gate, start a new curriculum with `init_model_id` set to it in the base
+config and `--registry` naming its registry; the failure message gives both.
+
+Stopping the current run, with `train stop` or Ctrl-C, stops the curriculum.
+`train stop --force` kills its process, and its status is then `INTERRUPTED`.
+`train curriculum resume` continues it, also after a failed run or a killed process:
+completed steps are not trained again, and the unfinished run goes on from its
+checkpoint. It uses the steps and the config recorded at the start, whatever the files
+say now; `--server` gives it another server.
+
+The record, the background log and, unless `--registry` names another registry, the
+models (in `registry/`) are in `.training_curricula/<curriculum-id>/`. The base
+config's `registry_path` and `checkpoint_dir` do not apply, and it must not set
+`opponent_model_id`.
 
 ### Self-play
 
@@ -77,17 +111,15 @@ first PPO update at or after each `snapshot_interval` steps (default 500,000) th
 learner is evaluated against `rule_based` and against the latest model in the
 registry, and a copy of it is registered as the next generation. Each episode's
 opponent is the latest model (50%), a random earlier one (30%) or the rule-based bot
-with varied settings (20%); change the shares with `opponent_sampling`. With
-`init_model_id` (or `--init-model-id`) the learner starts from a registry model's
-weights.
+with varied settings (20%); change the shares with `opponent_sampling`.
 
 **A self-play run needs a registry directory of its own**: every model in the registry
 with the same observation and action spaces is in the pool. The `--registry` option
-or the config's `registry_path` sets it. Train the first model into that registry,
-then start self-play from it:
+or the config's `registry_path` sets it. A [curriculum](#curriculum) has one by default,
+and trains the models that its self-play step starts from into it. To start self-play
+alone, from a model in that registry:
 
 ```bash
-uv run python -m bot.cli train start --config config/training.yaml --registry ./self_play_registry
 uv run python -m bot.cli train start --config config/training.yaml --registry ./self_play_registry \
     --opponent self_play --init-model-id ppo_gen_000 --timesteps 5000000
 uv run python -m bot.cli model evaluate ppo_gen_010 --opponent ppo_gen_000 \
@@ -225,6 +257,9 @@ uv run python -m bot.cli train status                               # Check stat
 uv run python -m bot.cli train stop --run-id <id>                   # Stop gracefully, leaving a checkpoint
 uv run python -m bot.cli train stop --run-id <id> --force           # Kill the run
 uv run python -m bot.cli train list                                 # List all runs
+uv run python -m bot.cli train curriculum start config/curriculum.yaml  # Train several stages in order
+uv run python -m bot.cli train curriculum status <id>               # Its steps, with runs, states and win rates
+uv run python -m bot.cli train curriculum resume <id>               # Continue it after a stop or a failure
 ```
 
 ### Models

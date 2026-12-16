@@ -94,6 +94,8 @@ type TrainingStepRoomRequest struct {
 	PlayerToken string `json:"playerToken"`
 	// Reset resets the room for a new episode instead of advancing it
 	Reset bool `json:"reset,omitempty"`
+	// Close removes the room instead of advancing it; it is allowed only on its own
+	Close bool `json:"close,omitempty"`
 	// Seed reseeds the room's random source on a reset; it is allowed only with Reset
 	Seed *int64 `json:"seed,omitempty"`
 	// Actions maps a player ID to the actions to apply for that player before the ticks
@@ -110,6 +112,7 @@ type TrainingStepResponse struct {
 
 // TrainingStepRoomResult is one room's entry in a training step response. A room
 // that was stepped carries SimTimeMs, ObjectStates and PlayerStats; a room that
+// was closed carries only RoomID; a room that
 // failed validation carries ErrorCode and Error and was not changed.
 type TrainingStepRoomResult struct {
 	RoomID string `json:"roomId"`

@@ -36,6 +36,7 @@ export class FakeContext {
 
     fillRect(...args) { this.record('fillRect', args, args[0], args[1]); }
     arc(...args) { this.record('arc', args, args[0], args[1]); }
+    ellipse(...args) { this.record('ellipse', args, args[0], args[1]); }
     fillText(...args) { this.record('fillText', args, args[1], args[2]); }
     drawImage(...args) {
         // As in a browser, for a canvas without a size
@@ -78,9 +79,11 @@ export function installFakeBrowser() {
         static OPEN = 1;
         readyState = 1;
         send(message) { sent.push(JSON.parse(message)); }
+        close() {}
     };
     globalThis.Image = class {};
     globalThis.requestAnimationFrame = () => 1;
+    globalThis.cancelAnimationFrame = () => {};
     globalThis.document = { createElement: () => new FakeCanvas(), addEventListener, removeEventListener, hasFocus: () => true };
     globalThis.window = { addEventListener, removeEventListener };
 

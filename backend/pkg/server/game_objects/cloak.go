@@ -18,6 +18,8 @@ const (
 // shimmer is what the other players know of where a cloaked player is.
 type shimmer struct {
 	x, y float64
+	// radius is how big the player was there
+	radius float64
 	// at is when the player was there
 	at time.Time
 }
@@ -50,13 +52,13 @@ func (p *PlayerGameObject) shimmerIfDue(now time.Time) bool {
 		return false
 	}
 	x, y, _ := p.Location()
-	p.lastShimmer = shimmer{x: x, y: y, at: now}
+	p.lastShimmer = shimmer{x: x, y: y, radius: p.radius(), at: now}
 	return true
 }
 
 // CloakedState returns what the other players get in place of GetState while the player is
 // cloaked, and false while it is not. It has every key of GetState. What would tell where the
-// player is, how it moves, or that it draws, dashes, catches or aims has the value that it has
+// player is, how big it has become there, how it moves, or that it draws, dashes, catches or aims has the value that it has
 // for a player at rest, at the place of its last shimmer.
 func (p *PlayerGameObject) CloakedState() (state map[string]interface{}, cloaked bool) {
 	p.eventMutex.Lock()
@@ -71,6 +73,7 @@ func (p *PlayerGameObject) CloakedState() (state map[string]interface{}, cloaked
 		constants.StateCloaked:            true,
 		constants.StateX:                  p.lastShimmer.x,
 		constants.StateY:                  p.lastShimmer.y,
+		constants.StateRadius:             p.lastShimmer.radius,
 		constants.StateLastLocUpdateTime:  p.lastShimmer.at,
 		constants.StateDx:                 0.0,
 		constants.StateDy:                 0.0,

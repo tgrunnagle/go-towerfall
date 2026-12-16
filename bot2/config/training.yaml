@@ -68,8 +68,9 @@ registry_path: "./model_registry"     # Where to store trained models
 opponent: stationary                  # Stage trained against, or self_play
 opponent_model_id: null               # Registry model to train against instead of the stage (not with self_play)
 
+# init_model_id: ppo_gen_000          # Registry model whose weights a new run starts from (default: a new network)
+
 # Self-play settings (used only with opponent: self_play)
-# init_model_id: ppo_gen_000          # Registry model the learner starts from (default: a new network)
 snapshot_interval: 500000             # Steps between snapshots, each taken at the next PPO update boundary
 opponent_sampling:                    # Share of episodes per kind of opponent; must sum to 1
   latest: 0.5                         # The latest model in the registry

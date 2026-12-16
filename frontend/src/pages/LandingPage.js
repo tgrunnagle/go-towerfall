@@ -38,6 +38,12 @@ const PRESELECTED_ITEM_DROP_INTERVAL = 10;
 // The server refuses a longer player name
 const MAX_PLAYER_NAME_LENGTH = 64;
 
+// What the lobby shows when a request fails: the server's reason, if it answered with one
+const failureText = (error) => {
+  const reason = error.response?.data?.error;
+  return reason && typeof reason === 'string' ? reason : 'Failed to connect to server';
+};
+
 const LandingPage = () => {
   const navigate = useNavigate();
   
@@ -128,7 +134,7 @@ const LandingPage = () => {
       navigate(`/game?roomId=${response.roomId}&playerId=${response.playerId}&playerToken=${response.playerToken}&roomCode=${response.roomCode}&canvasSizeX=${response.canvasSizeX}&canvasSizeY=${response.canvasSizeY}`);
     } catch (error) {
       console.error('Error creating game:', error);
-      setError('Failed to connect to server');
+      setError(failureText(error));
       setIsLoading(false);
     }
   };
@@ -164,7 +170,7 @@ const LandingPage = () => {
       navigate(url);
     } catch (error) {
       console.error('Error joining game:', error);
-      setError('Failed to connect to server');
+      setError(failureText(error));
       setIsLoading(false);
     }
   }, [navigate, playerName, roomCode, roomPassword, isSpectator]);

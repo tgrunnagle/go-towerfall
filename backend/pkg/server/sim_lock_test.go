@@ -53,7 +53,7 @@ func TestGameRoom_ConcurrentEventsAndReset_NoLeftovers(t *testing.T) {
 					applyEvent(room, roomTick(room))
 				case 2:
 					id := fmt.Sprintf("joined-%d-%d", round, i)
-					room.AddPlayer(id, &ConnectedPlayer{ID: id, Name: id, Token: id})
+					addPlayer(t, room, id)
 					room.RemovePlayer(id)
 				case 3:
 					fullUpdate(room)

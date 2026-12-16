@@ -16,6 +16,7 @@ import logging
 import os
 from enum import Enum
 from typing import Awaitable, Callable
+from urllib.parse import urlencode, urlsplit, urlunsplit
 
 import websockets
 from websockets import ClientConnection
@@ -180,6 +181,7 @@ class GameClient:
             map_type: Map to use (e.g., "arena1").
             training_mode: Enable training mode options.
             tick_rate_multiplier: Speed multiplier for training (requires training_mode).
+                Above 1, the server must run with TRAINING_STEP_API_ENABLED=true.
             max_game_duration_sec: Maximum game duration in seconds.
             disable_respawn_timer: Disable respawn timer (training mode).
             max_kills: Maximum kills before game ends.
@@ -260,13 +262,21 @@ class GameClient:
     # WebSocket Methods (Real-time Mode)
     # =========================================================================
 
+    def _room_ws_url(self) -> str:
+        """Return ws_url with the room ID added to its query."""
+        url = urlsplit(self.ws_url)
+        room_query = urlencode({"roomId": self.room_id})
+        query = f"{url.query}&{room_query}" if url.query else room_query
+        return urlunsplit(url._replace(query=query))
+
     async def _connect_websocket(self) -> None:
         """Establish WebSocket connection and rejoin game."""
         if self._websocket is not None:
             return
 
-        self._logger.info("Connecting to WebSocket at %s", self.ws_url)
-        self._websocket = await websockets.connect(self.ws_url)
+        url = self._room_ws_url()
+        self._logger.info("Connecting to WebSocket at %s", url)
+        self._websocket = await websockets.connect(url)
 
         # Start message listener
         self._listener_task = asyncio.create_task(self._listen_for_messages())
