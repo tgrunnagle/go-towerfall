@@ -1,0 +1,243 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"time"
+)
+
+// PeersHostEnvVar is the environment variable with the host that main passes to WithPeers.
+const PeersHostEnvVar = "BACKEND_PEERS_HOST"
+
+const (
+	// forwardedHeader marks a request that a peer passed on. Anyone can send it, so it proves
+	// nothing about the sender.
+	forwardedHeader = "X-Towerfall-Forwarded"
+
+	// peerRoomsPath is where a peer says whether it holds a room.
+	peerRoomsPath = "/internal/rooms"
+
+	// findOwnerTimeout bounds resolving and asking the peers together.
+	findOwnerTimeout = 2 * time.Second
+	// peerConnectTimeout bounds connecting to a peer.
+	peerConnectTimeout = time.Second
+	// ownerAnswerTimeout bounds the wait for the owner to start its answer. Adding a bot may
+	// take it as long as botServiceClient waits.
+	ownerAnswerTimeout = 12 * time.Second
+
+	// maxPassedOnBodyBytes caps the body of a passed-on request, as HandleBotAction caps its own.
+	maxPassedOnBodyBytes = 1 << 20
+
+	// gameServerUnavailableMessage is the error in the response to a request whose room may
+	// exist on a peer that cannot be reached.
+	gameServerUnavailableMessage = "Game server unavailable"
+)
+
+// roomKey is what a request names its room by. It is also the name of the query parameter
+// that asks a peer for the room.
+type roomKey string
+
+const (
+	roomKeyCode roomKey = "code"
+	roomKeyID   roomKey = "id"
+)
+
+// peers finds the owner of a room: the server of the same deployment whose memory holds it.
+type peers struct {
+	// resolve returns the host:port of every peer, this server included
+	resolve func(ctx context.Context) ([]string, error)
+	// transport carries the lookups and the passed-on requests
+	transport http.RoundTripper
+}
+
+// WithPeers makes the server pass on requests for rooms it does not hold to the peer that
+// does. The peers are the addresses that host resolves to, each serving on port. With an
+// empty host, as without this option, the server never looks beyond itself.
+func WithPeers(host, port string) ServerOption {
+	return func(s *Server) {
+		if host == "" {
+			return
+		}
+		s.peers = &peers{
+			resolve: func(ctx context.Context) ([]string, error) {
+				return resolvePeers(ctx, host, port)
+			},
+			transport: &http.Transport{
+				DialContext:           (&net.Dialer{Timeout: peerConnectTimeout}).DialContext,
+				ResponseHeaderTimeout: ownerAnswerTimeout,
+				// A Transport sends a request again when a kept-alive connection turns out to
+				// be closed, but a join that got lost on the way back has added its player
+				DisableKeepAlives:  true,
+				DisableCompression: true,
+			},
+		}
+	}
+}
+
+func resolvePeers(ctx context.Context, host, port string) ([]string, error) {
+	ips, err := net.DefaultResolver.LookupHost(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	addresses := make([]string, 0, len(ips))
+	for _, ip := range ips {
+		addresses = append(addresses, net.JoinHostPort(ip, port))
+	}
+	return addresses, nil
+}
+
+// findOwner asks all peers at once for the room that key names as value. It returns the
+// address of the first that holds it, or "" if every peer answered that it does not. It
+// returns an error if none holds it and one could not be asked.
+func (p *peers) findOwner(ctx context.Context, key roomKey, value string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, findOwnerTimeout)
+	defer cancel()
+
+	addresses, err := p.resolve(ctx)
+	if err != nil {
+		return "", fmt.Errorf("resolve the peers: %w", err)
+	}
+	if len(addresses) == 0 {
+		return "", errors.New("resolve the peers: no address")
+	}
+
+	type answer struct {
+		address string
+		holds   bool
+		err     error
+	}
+	// Buffered, so that the answers after the first owner's hold up nobody
+	answers := make(chan answer, len(addresses))
+	for _, address := range addresses {
+		go func() {
+			holds, err := p.holdsRoom(ctx, address, key, value)
+			answers <- answer{address: address, holds: holds, err: err}
+		}()
+	}
+
+	var failed error
+	for range addresses {
+		a := <-answers
+		if a.holds {
+			return a.address, nil
+		}
+		if a.err != nil {
+			failed = fmt.Errorf("ask peer %s: %w", a.address, a.err)
+		}
+	}
+	return "", failed
+}
+
+// holdsRoom asks one peer whether it holds a room.
+func (p *peers) holdsRoom(ctx context.Context, address string, key roomKey, value string) (bool, error) {
+	target := url.URL{Scheme: "http", Host: address, Path: peerRoomsPath, RawQuery: url.Values{string(key): {value}}.Encode()}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
+	if err != nil {
+		return false, err
+	}
+	resp, err := p.transport.RoundTrip(req)
+	if err != nil {
+		return false, err
+	}
+	_ = resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusNoContent:
+		return true, nil
+	case http.StatusNotFound:
+		return false, nil
+	default:
+		return false, fmt.Errorf("unexpected status %d", resp.StatusCode)
+	}
+}
+
+// handlePeerRooms handles GET /internal/rooms?code=<code> and ?id=<roomId>, with which a peer
+// asks for a room: 204 if this server holds it, 404 if not.
+func (s *Server) handlePeerRooms(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	var holds bool
+	if code := query.Get(string(roomKeyCode)); code != "" {
+		_, holds = s.roomManager.GetGameRoomByCode(code)
+	} else {
+		_, holds = s.roomManager.GetGameRoom(query.Get(string(roomKeyID)))
+	}
+	if !holds {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// passOn handles a request for a room that this server does not hold, which key names as
+// value. It passes the request on to the room's owner and returns the owner's answer, or
+// answers 503 if the owner cannot be found or reached. It reports whether it answered: it
+// does not if no peer holds the room, if a peer passed the request on already, or if the
+// server has no peers. The caller then answers that there is no such room.
+func (s *Server) passOn(w http.ResponseWriter, r *http.Request, key roomKey, value string) bool {
+	if s.peers == nil || len(r.Header.Values(forwardedHeader)) > 0 {
+		return false
+	}
+	owner, err := s.peers.findOwner(r.Context(), key, value)
+	if err != nil {
+		refusePassOn(w, r, http.StatusServiceUnavailable, gameServerUnavailableMessage, err)
+		return true
+	}
+	if owner == "" {
+		return false
+	}
+
+	// Read the body first, so that a client that sends it badly is not mistaken for an owner
+	// that cannot be reached. ContentLength stays: the owner must see the request as it came.
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxPassedOnBodyBytes))
+	if err != nil {
+		refusePassOn(w, r, http.StatusBadRequest, "Invalid request format", fmt.Errorf("read the body: %w", err))
+		return true
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+
+	isWebSocket := false
+	proxy := &httputil.ReverseProxy{
+		Transport: s.peers.transport,
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.SetURL(&url.URL{Scheme: "http", Host: owner})
+			pr.Out.Header.Set(forwardedHeader, "1")
+		},
+		ModifyResponse: func(resp *http.Response) error {
+			// The proxy adds the owner's headers to those the handler has set. Two
+			// Access-Control-Allow-Origin headers make a browser refuse the answer
+			clear(w.Header())
+			if resp.StatusCode == http.StatusSwitchingProtocols {
+				isWebSocket = true
+				log.Printf("Passing on a connection for room %q to %s", value, owner) //nolint:gosec // G706: %q escapes control characters in the room ID
+			}
+			return nil
+		},
+		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
+			refusePassOn(w, r, http.StatusServiceUnavailable, gameServerUnavailableMessage, err)
+		},
+	}
+	proxy.ServeHTTP(w, r)
+	if isWebSocket {
+		log.Printf("The connection for room %q passed on to %s ended", value, owner) //nolint:gosec // G706: %q escapes control characters in the room ID
+	}
+	return true
+}
+
+// refusePassOn logs why a request could not be passed on, without its query, which can hold
+// a player token, and answers it with an error.
+func refusePassOn(w http.ResponseWriter, r *http.Request, status int, message string, err error) {
+	log.Printf("Could not pass on %s %q: %v", r.Method, r.URL.Path, err) //nolint:gosec // G706: %q escapes control characters in the path; the method is a token
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	writeJSON(w, struct {
+		Success bool   `json:"success"`
+		Error   string `json:"error"`
+	}{Error: message})
+}

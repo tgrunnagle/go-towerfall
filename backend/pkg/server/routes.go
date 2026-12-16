@@ -6,7 +6,8 @@ import (
 )
 
 // RegisterRoutes registers the server's HTTP and WebSocket endpoints on mux.
-// POST /api/training/step is registered only when the training step API is enabled.
+// POST /api/training/step is registered only when the training step API is enabled, and
+// GET /internal/rooms only when the server has peers.
 func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	// Health check endpoint
 	mux.HandleFunc("/health", s.HandleHealth)
@@ -26,6 +27,11 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 
 	// Route /api/rooms/ requests based on path pattern
 	mux.HandleFunc("/api/rooms/", s.routeRoomRequest)
+
+	// Where the peers ask for a room
+	if s.peers != nil {
+		mux.HandleFunc("GET "+peerRoomsPath, s.handlePeerRooms)
+	}
 }
 
 // routeRoomRequest dispatches a request under /api/rooms/ by its path.

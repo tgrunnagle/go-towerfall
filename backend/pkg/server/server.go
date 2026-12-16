@@ -82,6 +82,9 @@ type Server struct {
 
 	// siem sends SIEM events, and nothing without WithLoggerProvider
 	siem siemEvents
+
+	// peers finds the rooms this server does not hold. It is nil without WithPeers
+	peers *peers
 }
 
 // TrainingStepAPIEnvVar is the environment variable that does what WithTrainingStepAPI
