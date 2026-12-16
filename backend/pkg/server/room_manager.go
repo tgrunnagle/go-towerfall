@@ -29,7 +29,7 @@ func NewRoomManager() *RoomManager {
 
 // AddGameRoomBelowLimit adds a room. It returns errTooManyRooms if maxRooms rooms of its
 // kind, stepped or not, already exist, and errTooManyOpenRooms if the client that created it
-// has MaxOpenRooms. If the room is added, onAdd runs before anyone can find it. onAdd must
+// has MaxOpenRoomsPerClient. If the room is added, onAdd runs before anyone can find it. onAdd must
 // not use the RoomManager.
 func (s *RoomManager) AddGameRoomBelowLimit(room *GameRoom, maxRooms int, onAdd func()) error {
 	s.roomLock.Lock()
@@ -49,7 +49,7 @@ func (s *RoomManager) AddGameRoomBelowLimit(room *GameRoom, maxRooms int, onAdd 
 	return nil
 }
 
-// HasMaxOpenRooms reports whether MaxOpenRooms rooms that client created exist. It never
+// HasMaxOpenRooms reports whether MaxOpenRoomsPerClient rooms that client created exist. It never
 // does for the zero value, which is everyone while the client limits are off.
 func (s *RoomManager) HasMaxOpenRooms(client netip.Prefix) bool {
 	s.roomLock.Lock()
@@ -68,7 +68,7 @@ func (s *RoomManager) hasMaxOpenRoomsLocked(client netip.Prefix) bool {
 			open++
 		}
 	}
-	return open >= MaxOpenRooms
+	return open >= MaxOpenRoomsPerClient
 }
 
 // addLocked adds a room; the caller must hold roomLock.

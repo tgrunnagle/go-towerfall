@@ -879,7 +879,7 @@ The server limits how often one client creates and joins games and causes SIEM e
 | Item | Location |
 |------|----------|
 | `clientAddress()` (the client of a request), `RateLimitProxyHopsEnvVar` | [client_address.go](../../backend/pkg/server/client_address.go) |
-| `clientLimits`, `ClientLimitOptions()`, `WithClientLimits()`, `MaxOpenRooms` | [client_limits.go](../../backend/pkg/server/client_limits.go) |
+| `clientLimits`, `ClientLimitOptions()`, `WithClientLimits()`, `MaxOpenRoomsPerClient` | [client_limits.go](../../backend/pkg/server/client_limits.go) |
 | `AddGameRoomBelowLimit()` (the open rooms) | [room_manager.go](../../backend/pkg/server/room_manager.go) |
 | `reportDenied()` (the `access` limit) | [http_handlers.go](../../backend/pkg/server/http_handlers.go) |
 

@@ -35,9 +35,9 @@ var clientRates = map[clientLimit]struct {
 	limitAccess: {burst: 20, refill: rate.Every(time.Minute / 20)},
 }
 
-// MaxOpenRooms is the most rooms that one client created that may exist at once, with the
+// MaxOpenRoomsPerClient is the most rooms that one client created that may exist at once, with the
 // client limits on. A rate alone would let a client collect every room the server has.
-const MaxOpenRooms = 10
+const MaxOpenRoomsPerClient = 10
 
 const (
 	// maxClients is how many clients are remembered at most
@@ -147,7 +147,7 @@ func (l *clientLimits) count(client netip.Prefix, limit clientLimit) (giveBack f
 	return func() { use.CancelAt(now) }, 0
 }
 
-// reportOpenRooms reports that a client went over the limit of MaxOpenRooms.
+// reportOpenRooms reports that a client went over the limit of MaxOpenRoomsPerClient.
 func (l *clientLimits) reportOpenRooms(client netip.Prefix) {
 	if l == nil {
 		return
