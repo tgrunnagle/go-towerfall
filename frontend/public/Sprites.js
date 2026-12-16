@@ -83,6 +83,7 @@ export const FRAMES = {
     magnet: { sheet: 'items', x: 20, y: 96, w: 12, h: 12 },
     cloak: { sheet: 'items', x: 34, y: 96, w: 12, h: 12 },
     giant: { sheet: 'items', x: 48, y: 96, w: 12, h: 12 },
+    present: { sheet: 'items', x: 0, y: 112, w: 12, h: 12 },
 
     ...Object.fromEntries(tileFrames),
 };

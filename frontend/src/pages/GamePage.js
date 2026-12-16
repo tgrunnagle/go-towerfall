@@ -104,6 +104,7 @@ const GamePage = () => {
             <p>Take a magnet, and for 5 s every arrow on the ground flies to you, until you have four</p>
             <p>Take a cloak, and for 6 s the other players see only a shimmer of you once a second, unless you shoot</p>
             <p>Take the giant item, a mushroom, and for 8 s you are twice as big, once there is room, and your hard landings throw the others on the ground up</p>
+            <p>Take the present, and you hold a hot potato: in 6 s it explodes and kills you and everyone near. Touch another player to pass it on</p>
             <p>Take the moon, and everyone, arrows too, falls in low gravity for 8 seconds</p>
             <p>Press <strong>M</strong> to mute or unmute the sound</p>
             <p>With an Xbox controller:</p>

@@ -114,6 +114,12 @@ var itemKinds = []ItemKind{
 		Description: "Twice the size for eight seconds. Land hard, and the ground shakes.",
 	},
 	{
+		Kind:        constants.ItemKindHotPotato,
+		Type:        ItemTypePlayer,
+		Name:        "Hot potato",
+		Description: "A present! It goes boom in six seconds. Touch someone to share.",
+	},
+	{
 		Kind:        constants.ItemKindLowGravity,
 		Type:        ItemTypeRoom,
 		Name:        "Low gravity",

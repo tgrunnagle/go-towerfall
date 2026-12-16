@@ -39,6 +39,10 @@ export const SOUNDS = {
         { wave: 'sine', from: 400, to: 1500, sec: 0.12, gain: 0.7 },
         { noise: 'bandpass', from: 2600, to: 900, sec: 0.22, gain: 0.6, at: 0.06 },
     ],
+    // A short, dry tick
+    fuseTick: [
+        { wave: 'square', from: 1500, to: 900, sec: 0.04, gain: 0.35 },
+    ],
     // A long, deep crash
     kill: [
         { wave: 'square', from: 240, to: 40, sec: 0.8, gain: 0.5 },

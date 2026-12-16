@@ -14,7 +14,7 @@ import { Constants } from './Constants.js';
 //                            shows that, over the arrow at (x, y), from the arrow's server
 //                            state, with and without sprites
 //   drawEffect               draws a player item that acts on the player at (x, y), whose
-//                            circle has the radius playerRadius
+//                            circle has the radius playerRadius, from the ms it still acts
 //   effectSec, effectColor   for a player item with a time limit: how long it acts, and the
 //                            colour of the bar that shows its holder the time left
 //   wearerAlpha              for a player item: how opaque the body of a player is drawn while
@@ -138,6 +138,14 @@ const ITEM_KINDS = {
         // No drawEffect: a giant is drawn as big as its rad says
         effectSec: Constants.GIANT_TIME_SEC,
         effectColor: Constants.GIANT_COLOR,
+    },
+    hotpotato: {
+        itemFrame: 'present',
+        itemCentreY: 6, // the middle of the frame
+        drawPlain: drawPlainPresent,
+        drawEffect: drawHotPotato,
+        effectSec: Constants.HOT_POTATO_TIME_SEC,
+        effectColor: Constants.HOT_POTATO_GLOW_COLOR,
     },
     lowgravity: {
         itemFrame: 'lowGravity',
@@ -470,6 +478,68 @@ function drawPlainMushroom(canvasCtx, x, y, radius) {
     canvasCtx.fillStyle = Constants.GIANT_COLOR;
     canvasCtx.fill();
     canvasCtx.stroke();
+}
+
+// A wrapped present: a box with a ribbon around it and a bow on top
+function drawPlainPresent(canvasCtx, x, y, radius) {
+    const top = y - radius / 2;
+    canvasCtx.fillStyle = Constants.HOT_POTATO_PRESENT_COLOR;
+    canvasCtx.fillRect(x - radius, top, radius * 2, radius * 1.5);
+    canvasCtx.fillStyle = Constants.HOT_POTATO_RIBBON_COLOR;
+    canvasCtx.fillRect(x - radius / 4, top, radius / 2, radius * 1.5);
+    canvasCtx.beginPath();
+    [-1, 1].forEach((side) => {
+        canvasCtx.moveTo(x, top);
+        canvasCtx.lineTo(x + side * radius * 0.7, y - radius);
+        canvasCtx.lineTo(x + side * radius * 0.7, top);
+        canvasCtx.closePath();
+    });
+    canvasCtx.fill();
+}
+
+// How many times the fuse of a hot potato has ticked once it has leftMs left. The fraction is how
+// far it is towards its next tick. The ticks per second rise evenly while it burns
+export function fuseTicks(leftMs) {
+    const { HOT_POTATO_TIME_SEC: fuseSec, HOT_POTATO_FIRST_TICKS_PER_SEC: first, HOT_POTATO_LAST_TICKS_PER_SEC: last } = Constants;
+    const burntSec = Math.min(Math.max(fuseSec - leftMs / 1000, 0), fuseSec);
+    return first * burntSec + (last - first) * burntSec ** 2 / (2 * fuseSec);
+}
+
+// The potato in its holder's hands, with a spark at its fuse that flares up with each tick, and
+// a glow around the holder that grows stronger until the end
+function drawHotPotato(canvasCtx, x, y, playerRadius, leftMs) {
+    const burnt = 1 - Math.min(Math.max(leftMs / (Constants.HOT_POTATO_TIME_SEC * 1000), 0), 1);
+    const { HOT_POTATO_GLOW_MIN_ALPHA: minAlpha, HOT_POTATO_GLOW_MAX_ALPHA: maxAlpha } = Constants;
+    canvasCtx.save();
+    canvasCtx.globalAlpha *= minAlpha + (maxAlpha - minAlpha) * burnt;
+    canvasCtx.beginPath();
+    canvasCtx.arc(x, y, playerRadius + Constants.HOT_POTATO_GLOW_OFFSET_PX, 0, Math.PI * 2);
+    canvasCtx.fillStyle = Constants.HOT_POTATO_GLOW_COLOR;
+    canvasCtx.fill();
+    canvasCtx.restore();
+
+    // As much bigger in the hands of a giant as the giant is
+    const radius = Constants.HOT_POTATO_RADIUS_PX * playerRadius / Constants.PLAYER_RADIUS_PX;
+    const middle = y + playerRadius * 0.4;
+    canvasCtx.beginPath();
+    canvasCtx.ellipse(x, middle, radius * 1.3, radius, 0, 0, Math.PI * 2);
+    canvasCtx.fillStyle = Constants.HOT_POTATO_COLOR;
+    canvasCtx.fill();
+    canvasCtx.strokeStyle = Constants.HOT_POTATO_RIM_COLOR;
+    canvasCtx.lineWidth = 2;
+    canvasCtx.stroke();
+
+    // The fuse burns down to the potato
+    const fuseX = x + radius * (1 - burnt) * 0.8;
+    const fuseY = middle - radius * (1 + (1 - burnt) * 0.8);
+    canvasCtx.beginPath();
+    canvasCtx.moveTo(x, middle - radius);
+    canvasCtx.lineTo(fuseX, fuseY);
+    canvasCtx.stroke();
+    canvasCtx.beginPath();
+    canvasCtx.arc(fuseX, fuseY, radius * (0.6 - 0.35 * (fuseTicks(leftMs) % 1)), 0, Math.PI * 2);
+    canvasCtx.fillStyle = Constants.HOT_POTATO_SPARK_COLOR;
+    canvasCtx.fill();
 }
 
 // A disc with a rim
