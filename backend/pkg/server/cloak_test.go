@@ -133,7 +133,9 @@ func TestCloak_HidesPositionPerRecipient(t *testing.T) {
 	t.Parallel()
 	s := NewServer()
 	room, clock := newManualClockRoom(t, nil)
-	room.AddPlayer("spectator", &ConnectedPlayer{ID: "spectator", Name: "spectator", Token: "spectator-token", IsSpectator: true})
+	if err := room.AddPlayer("spectator", &ConnectedPlayer{ID: "spectator", Name: "spectator", Token: "spectator-token", IsSpectator: true}); err != nil {
+		t.Fatal(err)
+	}
 	placePlayer(room, roomPlayer(t, room, "killer"), 100, 100)
 	placePlayer(room, roomPlayer(t, room, "victim"), openX, openY)
 	s.roomManager.AddGameRoom(room) // no tick loop: the test sends every event

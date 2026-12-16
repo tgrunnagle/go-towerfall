@@ -118,7 +118,7 @@ Async communication with the Go backend.
 | Reference | Description |
 |-----------|-------------|
 | [game_client.py:36-40](../../bot2/src/bot/client/game_client.py#L36-L40) | `ClientMode` enum - WEBSOCKET or REST mode |
-| [game_client.py:56-674](../../bot2/src/bot/client/game_client.py#L56-L674) | `GameClient` - Unified HTTP/WebSocket client |
+| [game_client.py:56-675](../../bot2/src/bot/client/game_client.py#L56-L675) | `GameClient` - Unified HTTP/WebSocket client |
 | [http_client.py](../../bot2/src/bot/client/http_client.py) | `GameHTTPClient` - Low-level REST wrapper |
 
 **WebSocket URL:** in WebSocket mode the client opens one connection per game, to `ws_url` with `roomId=<room ID>` added to its query. A query that `ws_url` has already is kept. A dropped connection is not opened again.
@@ -137,16 +137,16 @@ One environment, built on the server's stepped rooms. The server must run with `
 
 | Reference | Description |
 |-----------|-------------|
-| [stepped_env.py:301](../../bot2/src/bot/gym/stepped_env.py#L301) | `SteppedVecEnv` - SB3 `VecEnv` over stepped rooms |
-| [stepped_env.py:425](../../bot2/src/bot/gym/stepped_env.py#L425) | `reset()` - Create rooms on first use, then one reset step |
-| [stepped_env.py:445](../../bot2/src/bot/gym/stepped_env.py#L445) | `step_wait()` - One step request, then one reset request for ended envs |
+| [stepped_env.py:304](../../bot2/src/bot/gym/stepped_env.py#L304) | `SteppedVecEnv` - SB3 `VecEnv` over stepped rooms |
+| [stepped_env.py:430](../../bot2/src/bot/gym/stepped_env.py#L430) | `reset()` - Create rooms on first use, then one reset step |
+| [stepped_env.py:450](../../bot2/src/bot/gym/stepped_env.py#L450) | `step_wait()` - One step request, then one reset request for ended envs |
 | [opponents.py](../../bot2/src/bot/gym/opponents.py) | `Opponent` Protocol, `StationaryOpponent`, `RuleBasedOpponent`, `VariedRuleBasedOpponent`, `make_opponent()`, `evaluation_stage()` |
-| [stepped_env.py:108](../../bot2/src/bot/gym/stepped_env.py#L108) | `SteppedEnvError` and its subclasses `TrainingStepAPIDisabledError`, `RoomStepError`, `SimTimeMismatchError` |
-| [stepped_env.py:225](../../bot2/src/bot/gym/stepped_env.py#L225) | `CoalescingTransport` - Sends each request in one write |
+| [stepped_env.py:111](../../bot2/src/bot/gym/stepped_env.py#L111) | `SteppedEnvError` and its subclasses `TrainingStepAPIDisabledError`, `RoomStepError`, `SimTimeMismatchError` |
+| [stepped_env.py:228](../../bot2/src/bot/gym/stepped_env.py#L228) | `CoalescingTransport` - Sends each request in one write |
 
 **Spaces:** `action_space = MultiDiscrete(CONTROL_DIMS)` = `MultiDiscrete([3, 2, 2, 2, 3, 16])`; `observation_space = Box([-1, 1], shape=(EgocentricObservationConfig().total_size,))`, 282 with the defaults.
 
-**Rooms.** Each env is one stepped room created through `POST /api/createGame` with `trainingMode`, `stepped`, `disableRespawnTimer` and a `seed`, with an opponent player joined through `POST /api/joinGame`. Rooms are created on the first `reset()` and reused afterwards. Every room seed derives from the run seed, the env index and the episode number (`derive_seed`), so two environments with the same run seed and the same actions see the same games. Creation and joining are safe to repeat and retry on transport errors.
+**Rooms.** Each env is one stepped room created through `POST /api/createGame` with `trainingMode`, `stepped`, `disableRespawnTimer` and a `seed`, with an opponent player joined through `POST /api/joinGame`. Rooms are created on the first `reset()` and reused afterwards. Every room seed derives from the run seed, the env index and the episode number (`derive_seed`), so two environments with the same run seed and the same actions see the same games. Creation and joining are safe to repeat and retry on transport errors. `close()` asks the server to remove the rooms, which count towards its limit of 256 stepped rooms; if that fails it logs a warning, and the server removes them after 10 idle minutes.
 
 **Steps.** `ticks_per_step` (default 4, 80 ms of sim time) sets how far each step advances every room. Each vector step is one `POST /api/training/step` covering every room: the agent's controls go through the control mapping, and the opponent (see [Opponents](#opponents)) adds its events. The response's object states (players and arrows; the blocks come with the reset step and are kept) become each room's `GameState`, the observation is built with the room's `simTimeMs` as the current time, and reward and termination come from `StandardRewardFunction` and `TerminationTracker`, fed from the response's player stats. Each episode starts with every control released.
 

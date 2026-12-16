@@ -40,6 +40,9 @@ func writeJSON(w http.ResponseWriter, v interface{}) {
 // errSteppedRoomInput is the error the legacy input endpoints return for a stepped room.
 const errSteppedRoomInput = "room is a stepped room; send its input through POST /api/training/step"
 
+// roomFullMessage is the error in the response to a join or a bot that a full room refuses.
+const roomFullMessage = "Room is full"
+
 // MaxPlayerNameLength is the most characters a player name may have. The score of a match
 // repeats the names in every update.
 const MaxPlayerNameLength = 64
@@ -149,7 +152,7 @@ type CreateGameHTTPRequest struct {
 	MapType    string `json:"mapType"`
 	// Training mode options (all optional)
 	TrainingMode        bool    `json:"trainingMode,omitempty"`
-	TickMultiplier      float64 `json:"tickMultiplier,omitempty"`      // e.g., 10.0 for 10x speed
+	TickMultiplier      float64 `json:"tickMultiplier,omitempty"`      // e.g., 10.0 for 10x speed; above 1 only with TRAINING_STEP_API_ENABLED=true
 	MaxGameDurationSec  int     `json:"maxGameDurationSec,omitempty"`  // Auto-terminate after N seconds
 	DisableRespawnTimer bool    `json:"disableRespawnTimer,omitempty"` // Instant respawn for faster episodes
 	MaxKills            int     `json:"maxKills,omitempty"`            // End game after N total kills
@@ -405,6 +408,15 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
+		// An accelerated room costs about as much as tickMultiplier rooms
+		if req.TickMultiplier > 1 && !s.trainingStepAPIEnabled {
+			w.WriteHeader(http.StatusBadRequest)
+			writeJSON(w, CreateGameHTTPResponse{
+				Success: false,
+				Error:   fmt.Sprintf("a tickMultiplier above 1 is disabled on this server; start it with %s=true to enable it", TrainingStepAPIEnvVar),
+			})
+			return
+		}
 		if req.MaxGameDurationSec < 0 || req.MaxGameDurationSec > 3600 {
 			w.WriteHeader(http.StatusBadRequest)
 			writeJSON(w, CreateGameHTTPResponse{
@@ -490,7 +502,7 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 	}
 	if room.IsStepped() {
 		// A stepped room has no tick loop; it advances only when stepped
-		if !s.roomManager.AddSteppedGameRoom(room, MaxSteppedRooms, reportCreated) {
+		if !s.roomManager.AddGameRoomBelowLimit(room, MaxSteppedRooms, reportCreated) {
 			w.WriteHeader(http.StatusTooManyRequests)
 			writeJSON(w, CreateGameHTTPResponse{
 				Success: false,
@@ -498,9 +510,13 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-	} else {
-		reportCreated()
-		s.AddGameRoomAndStartTick(room)
+	} else if !s.AddGameRoomAndStartTick(room, reportCreated) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		writeJSON(w, CreateGameHTTPResponse{
+			Success: false,
+			Error:   "The server is full, try again later",
+		})
+		return
 	}
 
 	s.serverLock.Lock()
@@ -610,6 +626,14 @@ func (s *Server) HandleJoinGame(w http.ResponseWriter, r *http.Request) {
 	isSpectator := req.IsSpectator || false
 	player, err := AddPlayerToGame(room, req.PlayerName, req.RoomPassword, isSpectator)
 	if err != nil {
+		if errors.Is(err, errRoomFull) {
+			w.WriteHeader(http.StatusConflict)
+			writeJSON(w, JoinGameHTTPResponse{
+				Success: false,
+				Error:   roomFullMessage,
+			})
+			return
+		}
 		if errors.Is(err, errWrongRoomPassword) {
 			s.siem.accessDenied(deniedJoin, deniedWrongPassword, room)
 		}
@@ -1273,7 +1297,7 @@ const (
 
 // HandleTrainingStep handles POST /api/training/step: for each listed stepped room it
 // applies the given inputs, advances the room ticksPerStep ticks of sim time (or
-// resets it), and returns its state and stats. Rooms are stepped one after another,
+// resets it), and returns its state and stats, or closes the room. Rooms are stepped one after another,
 // in request order. It is a training-only API: it sends no CORS headers and is
 // registered only when the training step API is enabled.
 func (s *Server) HandleTrainingStep(w http.ResponseWriter, r *http.Request) {
@@ -1307,7 +1331,7 @@ func (s *Server) HandleTrainingStep(w http.ResponseWriter, r *http.Request) {
 	steppedRoomIDs := make([]string, 0, len(req.Rooms))
 	for i, entry := range req.Rooms {
 		results[i] = s.stepRoom(entry, req.TicksPerStep)
-		if results[i].ErrorCode == "" {
+		if results[i].ErrorCode == "" && !entry.Close {
 			steppedRoomIDs = append(steppedRoomIDs, entry.RoomID)
 		}
 	}
@@ -1373,7 +1397,7 @@ func validateTrainingStepRequest(req *TrainingStepRequest) error {
 }
 
 // stepRoom validates one room entry and, when it is valid, applies it to the room:
-// a reset, or the entry's actions followed by ticks ticks of sim time. A room that
+// a close, a reset, or the entry's actions followed by ticks ticks of sim time. A room that
 // fails validation is left untouched.
 func (s *Server) stepRoom(entry TrainingStepRoomRequest, ticks int) TrainingStepRoomResult {
 	fail := func(code string, message string) TrainingStepRoomResult {
@@ -1396,11 +1420,21 @@ func (s *Server) stepRoom(entry TrainingStepRoomRequest, ticks int) TrainingStep
 	if !room.IsStepped() {
 		return fail(TrainingStepErrorInvalid, "room is not a stepped room")
 	}
+	if entry.Close && (entry.Reset || entry.Seed != nil || len(entry.Actions) > 0) {
+		return fail(TrainingStepErrorInvalid, "a close entry must not carry reset, seed or actions")
+	}
 	if entry.Reset && len(entry.Actions) > 0 {
 		return fail(TrainingStepErrorInvalid, "a reset entry must not carry actions")
 	}
 	if !entry.Reset && entry.Seed != nil {
 		return fail(TrainingStepErrorInvalid, "seed is allowed only with reset")
+	}
+
+	if entry.Close {
+		if !s.closeSteppedRoom(room) {
+			return fail(TrainingStepErrorNotFound, "room not found")
+		}
+		return TrainingStepRoomResult{RoomID: room.ID}
 	}
 
 	if entry.Reset {
@@ -1436,6 +1470,19 @@ func (s *Server) stepRoom(entry TrainingStepRoomRequest, ticks int) TrainingStep
 		stepTick(room)
 	}
 	return steppedRoomResult(room, room.GetDynamicObjectStates())
+}
+
+// closeSteppedRoom removes a stepped room that its client is done with, which frees its
+// place under MaxSteppedRooms. It reports whether the room was still there.
+func (s *Server) closeSteppedRoom(room *GameRoom) bool {
+	if !s.roomManager.RemoveGameRoom(room.ID) {
+		return false
+	}
+	s.serverLock.Lock()
+	delete(s.lastActivity, room.ID)
+	s.serverLock.Unlock()
+	s.siem.roomRemoved(room, removedClosed)
+	return true
 }
 
 // stepTick advances a stepped room by one tick. Its clock moves with the simulation
@@ -1658,13 +1705,22 @@ func (s *Server) HandleAddBot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The bot joins under this name only after the Bot Service has answered, too late for
-	// the caller to learn that the join was refused
+	// The bot joins only after the Bot Service has answered, too late for the caller to learn
+	// that the join was refused for its name or because the room is full
 	if err := validatePlayerName(req.PlayerName); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		writeJSON(w, AddBotResponse{
 			Success: false,
 			Error:   err.Error(),
+		})
+		return
+	}
+
+	if room.isFull() {
+		w.WriteHeader(http.StatusConflict)
+		writeJSON(w, AddBotResponse{
+			Success: false,
+			Error:   roomFullMessage,
 		})
 		return
 	}

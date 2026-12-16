@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -1229,6 +1230,14 @@ func newEmptyRoom(t *testing.T) *GameRoom {
 	return room
 }
 
+// addPlayer adds a player with the given ID to the room. It may be called on any goroutine.
+func addPlayer(t *testing.T, room *GameRoom, id string) {
+	t.Helper()
+	if err := room.AddPlayer(id, &ConnectedPlayer{ID: id, Name: id, Token: id + "-token"}); err != nil {
+		t.Errorf("AddPlayer(%q) = %v, want no error", id, err)
+	}
+}
+
 // runConcurrently calls fn with 0 to n-1, each on its own goroutine, releasing
 // them all at once, and waits for them to return.
 func runConcurrently(n int, fn func(i int)) {
@@ -1250,9 +1259,7 @@ func TestAddPlayer_ConcurrentJoins_AddsEveryPlayer(t *testing.T) {
 		room := newEmptyRoom(t)
 		runConcurrently(concurrentJoinsPerRun, func(i int) {
 			id := fmt.Sprintf("player-%d", i)
-			if !room.AddPlayer(id, &ConnectedPlayer{ID: id, Name: id, Token: id + "-token"}) {
-				t.Errorf("AddPlayer(%q) = false, want true", id)
-			}
+			addPlayer(t, room, id)
 			// A client looks its player up right after joining, while others still join
 			if _, exists := room.GetPlayer(id); !exists {
 				t.Errorf("GetPlayer(%q) found no player after it joined", id)
@@ -1275,13 +1282,16 @@ func TestAddPlayer_ConcurrentJoinsWithSameID_AddsExactlyOne(t *testing.T) {
 		var added atomic.Int32
 		runConcurrently(concurrentJoinsPerRun, func(i int) {
 			token := fmt.Sprintf("token-%d", i)
-			if room.AddPlayer("player", &ConnectedPlayer{ID: "player", Name: "player", Token: token}) {
+			err := room.AddPlayer("player", &ConnectedPlayer{ID: "player", Name: "player", Token: token})
+			if err == nil {
 				added.Add(1)
+			} else if !errors.Is(err, errPlayerExists) {
+				t.Errorf("AddPlayer = %v, want %v", err, errPlayerExists)
 			}
 		})
 
 		if got := added.Load(); got != 1 {
-			t.Fatalf("%d concurrent AddPlayer calls with the same ID returned true, want 1", got)
+			t.Fatalf("%d concurrent AddPlayer calls with the same ID succeeded, want 1", got)
 		}
 	}
 }

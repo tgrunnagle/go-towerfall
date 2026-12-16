@@ -1019,3 +1019,67 @@ func TestTrainingStep_HeldShot_BreaksAndCoolsDown(t *testing.T) {
 		t.Error("press after simTimeMs passed shcd was dropped, want a charge to start")
 	}
 }
+
+func TestHandleTrainingStep_Close_RemovesRoomAndFreesPlace(t *testing.T) {
+	t.Parallel()
+
+	s := newSteppedServer(t)
+	closed, kept := newSteppedPair(t, s, nil), newSteppedPair(t, s, nil)
+	entry := closed.entry(nil)
+	entry.Close = true
+
+	results := mustStep(t, s, 1, entry, kept.entry(nil))
+	if results[0].RoomID != entry.RoomID || results[0].ObjectStates != nil {
+		t.Errorf("close result = %+v, want only the room ID", results[0])
+	}
+	if _, exists := s.GetRoom(entry.RoomID); exists {
+		t.Error("the closed room still exists")
+	}
+	mustRoom(t, s, kept.entry(nil).RoomID)
+	if got := s.roomManager.steppedRooms; got != 1 {
+		t.Errorf("stepped rooms counted = %d, want 1", got)
+	}
+	s.serverLock.Lock()
+	_, tracked := s.lastActivity[entry.RoomID]
+	s.serverLock.Unlock()
+	if tracked {
+		t.Error("the closed room's last activity is still kept")
+	}
+
+	_, resp := postStep(t, s, TrainingStepRequest{TicksPerStep: 1, Rooms: []TrainingStepRoomRequest{entry}})
+	if len(resp.Rooms) != 1 || resp.Rooms[0].ErrorCode != TrainingStepErrorNotFound {
+		t.Errorf("second close = %+v, want %s", resp.Rooms, TrainingStepErrorNotFound)
+	}
+}
+
+func TestHandleTrainingStep_InvalidClose_KeepsRoom(t *testing.T) {
+	t.Parallel()
+
+	seed := int64(1)
+	tests := []struct {
+		name   string
+		change func(*TrainingStepRoomRequest)
+		want   string
+	}{
+		{"wrong token", func(e *TrainingStepRoomRequest) { e.PlayerToken = "wrong" }, TrainingStepErrorForbidden},
+		{"with reset", func(e *TrainingStepRoomRequest) { e.Reset = true }, TrainingStepErrorInvalid},
+		{"with seed", func(e *TrainingStepRoomRequest) { e.Seed = &seed }, TrainingStepErrorInvalid},
+		{"with actions", func(e *TrainingStepRoomRequest) {
+			e.Actions = map[string][]types.BotAction{"p": {keyAction("D", true)}}
+		}, TrainingStepErrorInvalid},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			s := newSteppedServer(t)
+			entry := newSteppedPair(t, s, nil).entry(nil)
+			entry.Close = true
+			tt.change(&entry)
+			_, resp := postStep(t, s, TrainingStepRequest{TicksPerStep: 1, Rooms: []TrainingStepRoomRequest{entry}})
+			if len(resp.Rooms) != 1 || resp.Rooms[0].ErrorCode != tt.want {
+				t.Errorf("close = %+v, want %s", resp.Rooms, tt.want)
+			}
+			mustRoom(t, s, entry.RoomID)
+		})
+	}
+}

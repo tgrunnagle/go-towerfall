@@ -107,11 +107,11 @@ Central coordinator managing WebSocket connections and game state broadcasting.
 
 | Item | Location |
 |------|----------|
-| `Server` struct | [server.go:58-83](../../backend/pkg/server/server.go#L58-L83) |
-| `NewServer()` | [server.go:113-141](../../backend/pkg/server/server.go#L113-L141) |
-| `HandleWebSocket()` | [server.go:144-161](../../backend/pkg/server/server.go#L144-L161) |
-| WebSocket message routing | [server.go:188-231](../../backend/pkg/server/server.go#L188-L231) |
-| `sendGameUpdate()` | [server.go:279-340](../../backend/pkg/server/server.go#L279-L340) |
+| `Server` struct | [server.go:59-85](../../backend/pkg/server/server.go#L59-L85) |
+| `NewServer()` | [server.go:120-148](../../backend/pkg/server/server.go#L120-L148) |
+| `HandleWebSocket()` | [server.go:151-168](../../backend/pkg/server/server.go#L151-L168) |
+| WebSocket message routing | [server.go:195-238](../../backend/pkg/server/server.go#L195-L238) |
+| `sendGameUpdate()` | [server.go:286-347](../../backend/pkg/server/server.go#L286-L347) |
 
 **Background goroutines** (started on `NewServer()`):
 - `runProcessGameUpdateQueue()` - Broadcasts game state to room connections, to each player without what a [cloak](#item) hides from it
@@ -135,9 +135,9 @@ Each room runs an independent tick loop with its own game state, except a steppe
 | `NewGameRoomWithTrainingConfig()` | [game_room.go:278-371](../../backend/pkg/server/game_room.go#L278-L371) |
 | `WithClock()` / `AsStepped()` / `WithSeed()` / `WithItemDrops()` / `WithRounds()` room options | [game_room.go:210-249](../../backend/pkg/server/game_room.go#L210-L249) |
 | Item drops | [item_drops.go](../../backend/pkg/server/item_drops.go) |
-| `StartTickLoop()` | [game_room.go:692-721](../../backend/pkg/server/game_room.go#L692-L721) |
-| `Handle()` (event processing) | [game_room.go:508-591](../../backend/pkg/server/game_room.go#L508-L591) |
-| `Reset()` (training episode reset) | [game_room.go:881-946](../../backend/pkg/server/game_room.go#L881-L946) |
+| `StartTickLoop()` | [game_room.go:710-739](../../backend/pkg/server/game_room.go#L710-L739) |
+| `Handle()` (event processing) | [game_room.go:528-611](../../backend/pkg/server/game_room.go#L528-L611) |
+| `Reset()` (training episode reset) | [game_room.go:899-964](../../backend/pkg/server/game_room.go#L899-L964) |
 | `TrainingOptions` struct | [game_room.go:63-74](../../backend/pkg/server/game_room.go#L63-L74) |
 
 **Tick configuration:**
@@ -564,13 +564,19 @@ Handlers: [http_handlers.go](../../backend/pkg/server/http_handlers.go)
 
 **Stepped rooms:** `POST /api/createGame` accepts `stepped` (bool) and `seed` (optional int64). `seed` seeds the room's random source (spawn locations); without it the room seeds itself from real entropy. `stepped: true` requires `trainingMode: true` and a server started with `TRAINING_STEP_API_ENABLED=true` (400 otherwise), and at most 256 stepped rooms may exist at once (429 beyond that). A stepped room accepts simulation input only through `/api/training/step`: `/api/rooms/{id}/players/{pid}/action` and `/api/rooms/{id}/reset` return 409 for it, and WebSocket `Key`, `Click` and `ClientState` messages for it are dropped. `/api/joinGame`, `/state` and `/stats` work as for any room.
 
+**Room limit:** at most 50 rooms, not counting stepped ones, may exist at once (`MaxRooms`). `POST /api/createGame` returns 503 with the error "The server is full, try again later" beyond that, until the cleanup removes a room. A server started with `TRAINING_STEP_API_ENABLED=true` is marked for training and has no room limit, only the one of 256 stepped rooms.
+
+**Accelerated rooms:** a training room with a `tickMultiplier` above 1 costs about as much as that many rooms. `POST /api/createGame` returns 400 for one unless the server was started with `TRAINING_STEP_API_ENABLED=true`. A `tickMultiplier` that is not between 1 and 20 gets 400 either way, and without `trainingMode` it is ignored.
+
+**Player limit:** a room holds at most 16 players and spectators together (`MaxRoomPlayers`). Bots count as players. A player that lost its connection stays in the room and keeps its place, so a rejoin works in a full room too. A bot that is removed (`DELETE /api/rooms/{id}/bots/{botId}`) exits the room and frees its place. `/api/joinGame` and `POST /api/rooms/{id}/bots` return 409 with the error "Room is full" for a full room, the first only if the password is right. The second checks before it asks the Bot Service. A bot joins only after that, so the room can fill up meanwhile, and then the bot's own join is refused.
+
 **Rounds:** `POST /api/createGame` accepts `roundsToWin`: 0 or absent is free play, and 1 to 10 makes a match room (see [Matches](#matches)). Any other value gets 400, and so does one above 0 together with `trainingMode`. `/api/rooms/{id}/reset` returns 409 for a match room.
 
 **Player names** have at most 64 characters (`MaxPlayerNameLength`). `/api/createGame`, `/api/joinGame` and `POST /api/rooms/{id}/bots` return 400 for a longer one. The first two do so for an empty one too, while a bot without a name is called "Bot".
 
 **Item drops:** `POST /api/createGame` accepts `itemDrops` (bool, default false), which makes items appear during play (see [GameRoom](#gameroom), Item drops). Together with `trainingMode` or `seed` it is refused with 400: whoever picked the seed could work out where the next item drops, and which. `itemKinds` (optional list of kinds, such as `["bomb"]`) limits the drops to those kinds; without it every kind drops, kinds added later included. An unknown or repeated kind, an empty list, and `itemKinds` without `itemDrops: true` get 400. `GET /api/items` returns every kind as `{items: [{kind, type, name, description}]}`, where `type` is `arrow`, `player` or `room` (see [Item](#item)).
 
-**Request/Response types:** [http_handlers.go:135-277](../../backend/pkg/server/http_handlers.go#L135-L277)
+**Request/Response types:** [http_handlers.go:148-291](../../backend/pkg/server/http_handlers.go#L148-L291)
 
 ## WebSocket Protocol
 
@@ -681,9 +687,10 @@ Response:
 ```
 
 **Per room**, in request order and one after another:
-1. Validate everything before changing anything. The room must exist (`not_found`). `playerToken` must belong to a non-spectator player of the room (`forbidden`). The room must be a stepped room; every key of `actions` must be a non-spectator player of the room; every action must be a valid `key`, `click` or `direction` action (the [Bot Action API](#bot-action-api) shapes); each player may send at most 16 actions; `actions` is not allowed with `reset`, and `seed` only with `reset` (all `invalid`). A room that fails gets an entry with `errorCode` and `error` and is not changed.
+1. Validate everything before changing anything. The room must exist (`not_found`). `playerToken` must belong to a non-spectator player of the room (`forbidden`). The room must be a stepped room; every key of `actions` must be a non-spectator player of the room; every action must be a valid `key`, `click` or `direction` action (the [Bot Action API](#bot-action-api) shapes); each player may send at most 16 actions; `actions` is not allowed with `reset`, `seed` only with `reset`, and neither of them nor `reset` with `close` (all `invalid`). A room that fails gets an entry with `errorCode` and `error` and is not changed.
 2. With `reset: true`, reset the room for a new episode (reseeding its random source with `seed` when given) and advance no ticks.
-3. Otherwise apply each player's actions through the same event path as `HandleBotAction`, players in the order they joined, then `ticksPerStep` times advance the room's manual clock 20 ms and handle one game tick. Kills and deaths are recorded by the same code as for wall-clock rooms (`applyEvent` in [message_handlers.go](../../backend/pkg/server/message_handlers.go)), so `playerStats` covers everything that happened in the step.
+3. With `close: true`, remove the room at once and advance no ticks. Its entry holds only `roomId`. A client that is done with its rooms closes them, so that they stop counting towards the 256 (`SteppedVecEnv.close()` does).
+4. Otherwise apply each player's actions through the same event path as `HandleBotAction`, players in the order they joined, then `ticksPerStep` times advance the room's manual clock 20 ms and handle one game tick. Kills and deaths are recorded by the same code as for wall-clock rooms (`applyEvent` in [message_handlers.go](../../backend/pkg/server/message_handlers.go)), so `playerStats` covers everything that happened in the step.
 
 **Player stats:** totals since the room's last reset, which clears them. In a match room the start of a match clears them too. A death or a new round does not. `kills` and `deaths` count `player_died` events. The player's game object counts the rest ([action_counts.go](../../backend/pkg/server/game_objects/action_counts.go)), each once, where the server applies the action: `stompKills` (the kills that were stomps; a kill by a [blast](#item) is not one), `catches` (arrows caught, also when the player had no room for them), `arrowsShot` (arrows fired, [special arrows](#arrow) included; a cancelled or broken shot fires none, and a dropped arrow is not shot) and `dashes` (dashes started; a refused one is not). `/api/rooms/{id}/stats` reports only `kills` and `deaths`.
 
@@ -761,11 +768,11 @@ Each tick:
 | Item | Location |
 |------|----------|
 | `TrainingOptions` struct | [game_room.go:63-74](../../backend/pkg/server/game_room.go#L63-L74) |
-| `IsTrainingComplete()` | [game_room.go:759-783](../../backend/pkg/server/game_room.go#L759-L783) |
-| Spectator throttling | [game_room.go:961-972](../../backend/pkg/server/game_room.go#L961-L972) |
+| `IsTrainingComplete()` | [game_room.go:777-801](../../backend/pkg/server/game_room.go#L777-L801) |
+| Spectator throttling | [game_room.go:979-990](../../backend/pkg/server/game_room.go#L979-L990) |
 
 **Options:**
-- `TickMultiplier` (1.0-20.0x) - Raises tick frequency (a 20ms tick becomes 20ms / multiplier). It does not change game speed: objects still move by velocity times sim-clock time elapsed, so in a wall-clock room a game runs at real-time speed whatever the multiplier; more ticks only sample it more often.
+- `TickMultiplier` (1.0-20.0x) - Raises tick frequency (a 20ms tick becomes 20ms / multiplier). It does not change game speed: objects still move by velocity times sim-clock time elapsed, so in a wall-clock room a game runs at real-time speed whatever the multiplier; more ticks only sample it more often. A room with one above 1 is an **accelerated room**, which `POST /api/createGame` makes only on a server started with `TRAINING_STEP_API_ENABLED=true` (400 otherwise).
 - `MaxGameDurationSec` - Auto-terminate after N seconds of sim time
 - `DisableRespawnTimer` - Instant respawn (0s instead of 5s)
 - `MaxKills` - End episode after N total kills
@@ -773,7 +780,7 @@ Each tick:
 ### Stepped Rooms
 
 - **Stepped room**: a training room with a manual clock and no tick goroutine. It advances only through the [Training Step API](#training-step-api). Created with `stepped: true` on `POST /api/createGame` (requires `trainingMode` and `TRAINING_STEP_API_ENABLED=true`; at most 256 at once).
-- **Step**: one request's advance of one stepped room: apply its inputs, then run N ticks of 20 ms sim time each. A reset step resets the room instead and runs no ticks.
+- **Step**: one request's advance of one stepped room: apply its inputs, then run N ticks of 20 ms sim time each. A reset step resets the room instead, a close step removes it, and both run no ticks.
 - **Ticks per step**: N above, 1 to 50 per request. It sets how often an agent decides: 4 ticks is 80 ms of sim time, 12.5 decisions per sim second.
 
 Stepped rooms run as fast as they are stepped, independent of real time. `TickMultiplier` has no effect on them, and `MaxGameDurationSec` is measured on their manual clock.
@@ -782,7 +789,7 @@ Stepped rooms run as fast as they are stepped, independent of real time. `TickMu
 |------|----------|
 | `AsStepped()` room option, `IsStepped()` | [game_room.go](../../backend/pkg/server/game_room.go) |
 | `HandleTrainingStep()`, `stepRoom()` | [http_handlers.go](../../backend/pkg/server/http_handlers.go) |
-| `RoomManager.AddSteppedGameRoom()` (the 256 cap) | [room_manager.go](../../backend/pkg/server/room_manager.go) |
+| `RoomManager.AddGameRoomBelowLimit()` (the 256 cap, and the [room limit](#http-api)) | [room_manager.go](../../backend/pkg/server/room_manager.go) |
 
 ### Spectator Throttling
 
@@ -791,18 +798,18 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 | Item | Location |
 |------|----------|
 | `SpectatorThrottler` struct | [game_room.go:78-82](../../backend/pkg/server/game_room.go#L78-L82) |
-| `ShouldThrottleSpectatorUpdate()` | [game_room.go:961-972](../../backend/pkg/server/game_room.go#L961-L972) |
+| `ShouldThrottleSpectatorUpdate()` | [game_room.go:979-990](../../backend/pkg/server/game_room.go#L979-L990) |
 
 ## Concurrency Model
 
 | Scope | Lock | Location | Protects |
 |-------|------|----------|----------|
-| Server | `serverLock` | [server.go:73](../../backend/pkg/server/server.go#L73) | Connection maps, activity tracking |
+| Server | `serverLock` | [server.go:74](../../backend/pkg/server/server.go#L74) | Connection maps, activity tracking |
 | Room | `simLock` | [game_room.go:97](../../backend/pkg/server/game_room.go#L97) | The room's simulation: one event, reset, join, leave or state read at a time. Also the state of its match |
 | Room | `LockObject` | [game_room.go:101](../../backend/pkg/server/game_room.go#L101) | Player list, stats, kill count, episode and training start time |
 | Stepped room | `stepLock` | [game_room.go](../../backend/pkg/server/game_room.go) | One step at a time per stepped room |
 | Room spawn random | `lockedRand.mu` | [game_room.go:170](../../backend/pkg/server/game_room.go#L170) | Per-room random source (`*rand.Rand` is not concurrency-safe) |
-| Connection | `WriteMutex` | [server.go:54](../../backend/pkg/server/server.go#L54) | Concurrent WebSocket writes |
+| Connection | `WriteMutex` | [server.go:55](../../backend/pkg/server/server.go#L55) | Concurrent WebSocket writes |
 | GameObject | `Mutex` | [base_game_object.go:69](../../backend/pkg/server/game_objects/base_game_object.go#L69) | State read/write |
 | Player | `eventMutex` | [player_game_object.go](../../backend/pkg/server/game_objects/player_game_object.go) | One event at a time per player: held keys, dash, wall jump, respawn deadline, and the state as a whole |
 | ObjectManager | `Mutex` | [object_manager.go:24](../../backend/pkg/server/object_manager.go#L24) | Object collection and its insertion order |
@@ -844,7 +851,7 @@ The names and attributes are a contract with the SIEM's dashboards and rules. Ad
 |---|---|---|
 | `towerfall.server.started` | none | The server starts. Rooms of the process before it are gone |
 | `towerfall.room.created` | `room.id`, `room.mode`, `room.map` | A room is created |
-| `towerfall.room.removed` | `room.id`, `room.mode`, `reason` (`inactive`, `empty`) | The cleanup removes a room, with everyone in it |
+| `towerfall.room.removed` | `room.id`, `room.mode`, `reason` (`inactive`, `empty`, `closed`) | The cleanup removes a room, with everyone in it, or a client closes its stepped room (`closed`) |
 | `towerfall.player.joined` | `room.id`, `room.mode`, `player.id`, `role` (`player`, `spectator`) | A create or a join succeeds. Bots are players. A rejoin sends nothing |
 | `towerfall.player.left` | `room.id`, `room.mode`, `player.id` | A player exits, or its connection moves to another player. Losing the connection sends nothing |
 | `towerfall.player.died` | `room.id`, `room.mode`, `player.id`, `cause` (`opponent`, `other`), `killer.id` | A death outside training rooms, whose deaths at 20x speed would drown the rest. `opponent` is one that gives another player a kill, and only it has `killer.id` |
@@ -863,7 +870,7 @@ Each record has the event name as its name and also as its body, for receivers t
 
 **No text from a request goes into an event:** no player or room name, room code, password, token or address, and no ID as the client sent it. Room and player IDs are random UUIDs made for one room and one join, and come from the room and player that were found. `room.map` is the name of one of the server's maps.
 
-**Order:** `room.created` and the `player.joined` of its creator come before any other event of the room. A create that fails sends nothing.
+**Order:** `room.created` and the `player.joined` of its creator come before any other event of the room. A create that fails sends nothing. Neither does a join to a full room: it is refused, but not denied access.
 
 **Export:** events are sent as OTLP protobuf once a second, or as soon as 512 wait. At most 2048 wait, besides the batch being sent, and beyond that the oldest are dropped, so neither a slow nor a missing endpoint holds up a game. A batch that the endpoint answers with 429, 502, 503 or 504 is retried for up to 10 s, and holds back the next ones meanwhile. One that fails otherwise, or still fails then, is lost, and so is what is still queued when the process ends. The SIEM is not an exact record. Failed exports are logged at most once a minute, as one escaped and shortened line, since the error holds the receiver's response. With an invalid endpoint the server logs one error at the start, without the value, which could hold a password, and runs without an exporter.
 

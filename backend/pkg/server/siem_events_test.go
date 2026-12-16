@@ -113,10 +113,11 @@ type siemTest struct {
 	http   *httptest.Server
 }
 
-func newSIEMTest(t *testing.T) *siemTest {
+// newSIEMTest enables the training step API, unless opts disable it.
+func newSIEMTest(t *testing.T, opts ...ServerOption) *siemTest {
 	t.Helper()
 	recorder := &siemRecorder{}
-	s := NewServer(WithTrainingStepAPI(true), WithLoggerProvider(recorder.provider()))
+	s := NewServer(append([]ServerOption{WithTrainingStepAPI(true), WithLoggerProvider(recorder.provider())}, opts...)...)
 	mux := http.NewServeMux()
 	s.RegisterRoutes(mux)
 	httpServer := httptest.NewServer(mux)
@@ -188,7 +189,7 @@ func TestSIEMEvents_RoomAndPlayers(t *testing.T) {
 			// Nobody can act on a room that cannot be found, so no other event of it comes first
 			st.onExport = func(record sdklog.Record) {
 				roomID, _ := recordAttributes(&record)["room.id"].(string)
-				// Without roomLock, which the create of a stepped room holds here
+				// Without roomLock, which the create holds here
 				if _, exists := st.server.roomManager.gameRooms[roomID]; exists {
 					t.Errorf("%s came after the room could be found", record.EventName())
 				}
@@ -285,6 +286,14 @@ func TestSIEMEvents_RoomAndPlayers(t *testing.T) {
 
 		st.server.cleanupInactiveRooms()
 		st.assertEvents(t)
+	})
+
+	t.Run("close of a stepped room", func(t *testing.T) {
+		t.Parallel()
+		st := newSIEMTest(t)
+		created, room := st.create(CreateGameHTTPRequest{MapType: "default", PlayerName: "first", RoomName: "room", TrainingMode: true, Stepped: true})
+		mustStep(t, st.server, 1, TrainingStepRoomRequest{RoomID: room.ID, PlayerToken: created.PlayerToken, Close: true})
+		st.assertEvents(t, siemEvent{"towerfall.room.removed", map[string]any{"room.id": room.ID, "room.mode": "training", "reason": "closed"}})
 	})
 }
 

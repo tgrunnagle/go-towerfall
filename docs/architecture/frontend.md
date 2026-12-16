@@ -516,13 +516,15 @@ Simple two-route setup using BrowserRouter (L9-16):
 
 Game lobby with create/join forms.
 
-**State** (L33-48): activeOption, roomName, roomCode, playerName, roomPassword, isSpectator, error, isLoading, maps, selectedMap, roundsToWin, itemChoice, items, itemsFailed, untickedKinds, itemsDialogOpen
+**State** (L40-55): activeOption, roomName, roomCode, playerName, roomPassword, isSpectator, error, isLoading, maps, selectedMap, roundsToWin, itemChoice, items, itemsFailed, untickedKinds, itemsDialogOpen
 
 **Key functions:**
-- `loadMaps()` (L53-69) - Fetches available maps on mount
-- `loadItems()` (L71-83) - Fetches the kinds of items on mount
-- `handleCreateGame()` (L93-120) - Validates fields, calls API, navigates to /game with query params
-- `handleJoinGame()` (L122-156) - Validates fields, calls API, includes training mode params if applicable
+- `loadMaps()` (L61-77) - Fetches available maps on mount
+- `loadItems()` (L79-91) - Fetches the kinds of items on mount
+- `handleCreateGame()` (L101-128) - Validates fields, calls API, navigates to /game with query params
+- `handleJoinGame()` (L130-164) - Validates fields, calls API, includes training mode params if applicable
+
+**Errors:** when a create or a join is refused, the form shows the `error` text of the server's response, such as "invalid room password" or "Room is full". Without a response, or when it has no such text, the form shows "Failed to connect to server". Either way it can be sent again.
 
 **Form fields:**
 
@@ -735,8 +737,8 @@ window.APP_CONFIG = {
 | Direction interp | GameObject.js | 116-146 | interpDirection |
 | Aim send decision | Aim.js | 14-19 | shouldSendAim |
 | React-game bridge | GameWrapper.js | 21-59 | useEffect init |
-| Create game form | LandingPage.js | 93-120 | handleCreateGame |
-| Join game form | LandingPage.js | 122-156 | handleJoinGame |
+| Create game form | LandingPage.js | 101-128 | handleCreateGame |
+| Join game form | LandingPage.js | 130-164 | handleJoinGame |
 | URL param extraction | GamePage.js | 14-25 | Query params parsing |
 
 ### Extension Points

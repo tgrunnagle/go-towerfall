@@ -159,7 +159,7 @@ func TestGameRoom_AllLocationsOccupied_StillSpawns(t *testing.T) {
 	spawns := make(map[game_maps.Coords]int)
 	for seed := range int64(spawnTestSeeds) {
 		room, _ := newManualClockRoom(t, nil, WithSeed(seed))
-		room.AddPlayer("third", &ConnectedPlayer{ID: "third", Name: "third", Token: "third-token"})
+		addPlayer(t, room, "third")
 		spawns[playerSpawn(t, room, "third")]++
 	}
 	if len(spawns) != 2 {
@@ -178,7 +178,7 @@ func TestGameRoom_DeadPlayer_DoesNotOccupyLocation(t *testing.T) {
 		placePlayer(room, victim, locations[1].X, locations[1].Y)
 		killer.SetState(constants.StateDead, true)
 
-		room.AddPlayer("third", &ConnectedPlayer{ID: "third", Name: "third", Token: "third-token"})
+		addPlayer(t, room, "third")
 		if got := playerSpawn(t, room, "third"); got != *locations[0] {
 			t.Errorf("seed %d: third player spawned at %+v, want the dead player's location %+v", seed, got, *locations[0])
 		}
@@ -235,7 +235,7 @@ func TestPlayerRespawn_ConcurrentRespawnsJoinsAndReads_DoNotDeadlock(t *testing.
 	victims := make([]*game_objects.PlayerGameObject, players)
 	for i := range victims {
 		id := fmt.Sprintf("victim-%d", i)
-		room.AddPlayer(id, &ConnectedPlayer{ID: id, Name: id, Token: id})
+		addPlayer(t, room, id)
 		victims[i] = roomPlayer(t, room, id)
 	}
 
@@ -256,7 +256,7 @@ func TestPlayerRespawn_ConcurrentRespawnsJoinsAndReads_DoNotDeadlock(t *testing.
 					room.GetAllGameObjectStates()
 				case 2:
 					id := fmt.Sprintf("joined-%d-%d", round, i)
-					room.AddPlayer(id, &ConnectedPlayer{ID: id, Name: id, Token: id})
+					addPlayer(t, room, id)
 					room.RemovePlayer(id)
 				}
 			})

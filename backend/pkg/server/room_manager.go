@@ -18,19 +18,17 @@ func NewRoomManager() *RoomManager {
 	}
 }
 
-func (s *RoomManager) AddGameRoom(room *GameRoom) {
-	s.roomLock.Lock()
-	s.addLocked(room)
-	s.roomLock.Unlock()
-}
-
-// AddSteppedGameRoom adds a stepped room unless maxStepped stepped rooms already
-// exist, and reports whether it was added. If it is, onAdd runs before anyone can find the
-// room. It must not use the RoomManager.
-func (s *RoomManager) AddSteppedGameRoom(room *GameRoom, maxStepped int, onAdd func()) bool {
+// AddGameRoomBelowLimit adds a room unless maxRooms rooms of its kind, stepped or not,
+// already exist, and reports whether it was added. If it is, onAdd runs before anyone can
+// find the room. It must not use the RoomManager.
+func (s *RoomManager) AddGameRoomBelowLimit(room *GameRoom, maxRooms int, onAdd func()) bool {
 	s.roomLock.Lock()
 	defer s.roomLock.Unlock()
-	if s.steppedRooms >= maxStepped {
+	existing := s.steppedRooms
+	if !room.IsStepped() {
+		existing = len(s.gameRooms) - s.steppedRooms
+	}
+	if existing >= maxRooms {
 		return false
 	}
 	onAdd()
@@ -49,8 +47,10 @@ func (s *RoomManager) addLocked(room *GameRoom) {
 	}
 }
 
-func (s *RoomManager) RemoveGameRoom(roomID string) {
+// RemoveGameRoom stops and removes a room, and reports whether it was there.
+func (s *RoomManager) RemoveGameRoom(roomID string) bool {
 	s.roomLock.Lock()
+	defer s.roomLock.Unlock()
 	room, exists := s.gameRooms[roomID]
 	if exists {
 		// Stop the room's tick loop before removing
@@ -60,7 +60,7 @@ func (s *RoomManager) RemoveGameRoom(roomID string) {
 			s.steppedRooms--
 		}
 	}
-	s.roomLock.Unlock()
+	return exists
 }
 
 func (s *RoomManager) GetGameRoom(roomID string) (*GameRoom, bool) {

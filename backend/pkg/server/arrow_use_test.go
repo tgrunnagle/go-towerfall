@@ -13,9 +13,7 @@ const openX, openY = 400.0, 200.0
 // joinAt adds a player to the room and puts it at (x, y).
 func joinAt(t *testing.T, room *GameRoom, id string, x, y float64) *game_objects.PlayerGameObject {
 	t.Helper()
-	if !room.AddPlayer(id, &ConnectedPlayer{ID: id, Name: id, Token: id + "-token"}) {
-		t.Fatalf("Failed to add player %s", id)
-	}
+	addPlayer(t, room, id)
 	player := roomPlayer(t, room, id)
 	placePlayer(room, player, x, y)
 	return player
