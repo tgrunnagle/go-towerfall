@@ -472,9 +472,36 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A create counts only if neither limit refuses it. The rate comes first: it can say
+	// when to try again. The open rooms are checked again when the room is added, but a client
+	// that has too many should not cost the server a room
+	client := s.limits.clientOf(r)
+	giveBack, wait := s.limits.count(client, limitCreate)
+	if wait > 0 {
+		setRetryAfter(w, wait)
+		w.WriteHeader(http.StatusTooManyRequests)
+		writeJSON(w, CreateGameHTTPResponse{
+			Success: false,
+			Error:   tooManyRequestsMessage,
+		})
+		return
+	}
+	refuseOpenRooms := func() {
+		giveBack()
+		w.WriteHeader(http.StatusTooManyRequests)
+		writeJSON(w, CreateGameHTTPResponse{
+			Success: false,
+			Error:   tooManyOpenRoomsMessage,
+		})
+	}
+	if s.roomManager.HasMaxOpenRooms(client) {
+		refuseOpenRooms()
+		return
+	}
+
 	// Create game with specified map type and training options
 	mapType := game_maps.MapType("meta/" + req.MapType + ".json")
-	roomOptions := []RoomOption{withSIEMEvents(s.siem)}
+	roomOptions := []RoomOption{withSIEMEvents(s.siem), withCreator(client)}
 	if req.Stepped {
 		roomOptions = append(roomOptions, AsStepped())
 	}
@@ -502,15 +529,23 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 	}
 	if room.IsStepped() {
 		// A stepped room has no tick loop; it advances only when stepped
-		if !s.roomManager.AddGameRoomBelowLimit(room, MaxSteppedRooms, reportCreated) {
-			w.WriteHeader(http.StatusTooManyRequests)
-			writeJSON(w, CreateGameHTTPResponse{
-				Success: false,
-				Error:   fmt.Sprintf("at most %d stepped rooms may exist at once", MaxSteppedRooms),
-			})
-			return
-		}
-	} else if !s.AddGameRoomAndStartTick(room, reportCreated) {
+		err = s.roomManager.AddGameRoomBelowLimit(room, MaxSteppedRooms, reportCreated)
+	} else {
+		err = s.AddGameRoomAndStartTick(room, reportCreated)
+	}
+	if errors.Is(err, errTooManyOpenRooms) {
+		refuseOpenRooms()
+		return
+	}
+	if err != nil && room.IsStepped() {
+		w.WriteHeader(http.StatusTooManyRequests)
+		writeJSON(w, CreateGameHTTPResponse{
+			Success: false,
+			Error:   fmt.Sprintf("at most %d stepped rooms may exist at once", MaxSteppedRooms),
+		})
+		return
+	}
+	if err != nil {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		writeJSON(w, CreateGameHTTPResponse{
 			Success: false,
@@ -606,6 +641,18 @@ func (s *Server) HandleJoinGame(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, JoinGameHTTPResponse{
 			Success: false,
 			Error:   err.Error(),
+		})
+		return
+	}
+
+	// Every join counts, also one with a wrong code or password, so that nobody can try them
+	// without end
+	if _, wait := s.limits.count(s.limits.clientOf(r), limitJoin); wait > 0 {
+		setRetryAfter(w, wait)
+		w.WriteHeader(http.StatusTooManyRequests)
+		writeJSON(w, JoinGameHTTPResponse{
+			Success: false,
+			Error:   tooManyRequestsMessage,
 		})
 		return
 	}

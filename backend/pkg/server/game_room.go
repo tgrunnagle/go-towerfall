@@ -16,6 +16,7 @@ import (
 	"maps"
 	"math"
 	"math/rand"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -162,6 +163,10 @@ type GameRoom struct {
 
 	// siem sends the SIEM events of the room. It is set once during construction
 	siem siemEvents
+
+	// creator is the client that created the room, and the zero value while the client
+	// limits are off. It is an address, so it goes nowhere. It is set once during construction
+	creator netip.Prefix
 }
 
 // lockedRand is a random source guarded by a mutex: *rand.Rand is not safe for
@@ -201,6 +206,7 @@ type roomConfig struct {
 	// roundsToWin makes a match room, unless it is 0
 	roundsToWin int
 	siem        siemEvents
+	creator     netip.Prefix
 }
 
 // RoomOption customizes a GameRoom at construction.
@@ -253,6 +259,13 @@ func WithRounds(roundsToWin int) RoomOption {
 func withSIEMEvents(siem siemEvents) RoomOption {
 	return func(c *roomConfig) {
 		c.siem = siem
+	}
+}
+
+// withCreator makes the room count as one of the open rooms of a client.
+func withCreator(client netip.Prefix) RoomOption {
+	return func(c *roomConfig) {
+		c.creator = client
 	}
 }
 
@@ -353,6 +366,7 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 		stepClock:          config.stepClock,
 		effects:            game_objects.NewRoomEffects(),
 		siem:               config.siem,
+		creator:            config.creator,
 	}
 	if config.itemDrops {
 		room.itemDrops = newItemDrops(config.itemKinds, config.clock.Now())

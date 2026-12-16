@@ -82,6 +82,9 @@ type Server struct {
 
 	// siem sends SIEM events, and nothing without WithLoggerProvider
 	siem siemEvents
+
+	// limits are the client limits, and nil without WithClientLimits
+	limits *clientLimits
 }
 
 // TrainingStepAPIEnvVar is the environment variable that does what WithTrainingStepAPI
@@ -481,21 +484,21 @@ func (s *Server) cleanupInactiveRooms() {
 }
 
 // AddGameRoomAndStartTick adds a room to the room manager and starts its tick loop, unless
-// the server is full, and reports whether it did. onAdd is that of AddGameRoomBelowLimit.
+// AddGameRoomBelowLimit refuses it, whose onAdd and errors these are.
 // Each tick runs on its own goroutine. Ticks that fall behind wait for the room's
 // simulation lock and run one after another, each up to the sim clock's time by then.
-func (s *Server) AddGameRoomAndStartTick(room *GameRoom, onAdd func()) bool {
+func (s *Server) AddGameRoomAndStartTick(room *GameRoom, onAdd func()) error {
 	maxRooms := MaxRooms
 	if s.trainingStepAPIEnabled {
 		maxRooms = math.MaxInt
 	}
-	if !s.roomManager.AddGameRoomBelowLimit(room, maxRooms, onAdd) {
-		return false
+	if err := s.roomManager.AddGameRoomBelowLimit(room, maxRooms, onAdd); err != nil {
+		return err
 	}
 	room.StartTickLoop(func(r *GameRoom, event *game_objects.GameEvent) {
 		go s.processEvent(r, event)
 	})
-	return true
+	return nil
 }
 
 // GetRoom returns a game room by ID. This is primarily intended for testing.
