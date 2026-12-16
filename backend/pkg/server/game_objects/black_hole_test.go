@@ -52,8 +52,10 @@ func TestPullTowards_SwapOrBlink_DropsPull(t *testing.T) {
 	t.Parallel()
 	for name, teleport := range map[string]func(p *PlayerGameObject, x, y float64){
 		"without a teleport": nil,
-		"after a swap":       (*PlayerGameObject).swapTo,
-		"after a blink":      (*PlayerGameObject).blinkTo,
+		"after a swap": func(p *PlayerGameObject, x, y float64) {
+			p.swapTo(geo.NewCircle(geo.NewPoint(x, y), constants.PlayerRadius), nil)
+		},
+		"after a blink": (*PlayerGameObject).blinkTo,
 	} {
 		swap := teleport != nil
 		t.Run(name, func(t *testing.T) {
