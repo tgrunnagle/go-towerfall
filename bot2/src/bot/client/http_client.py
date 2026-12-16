@@ -183,7 +183,8 @@ class GameHTTPClient:
             room_name: Display name for the game room.
             map_type: Type of map to use (e.g., "arena1").
             training_mode: Enable training mode for ML bots.
-            tick_multiplier: Game speed multiplier (training mode).
+            tick_multiplier: Game speed multiplier (training mode). Above 1, the
+                server must run with TRAINING_STEP_API_ENABLED=true.
             max_game_duration_sec: Maximum game duration in seconds.
             disable_respawn_timer: Disable respawn timer (training mode).
             max_kills: Maximum kills before game ends.

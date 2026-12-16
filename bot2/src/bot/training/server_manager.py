@@ -33,7 +33,11 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class TrainingGameConfig:
-    """Configuration for a training game instance."""
+    """Configuration for a training game instance.
+
+    A tick_multiplier above 1, as the default is, needs a server that runs with
+    TRAINING_STEP_API_ENABLED=true. Others refuse to create the room.
+    """
 
     room_name: str
     map_type: str = "default"

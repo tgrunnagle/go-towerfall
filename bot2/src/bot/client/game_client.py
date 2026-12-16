@@ -181,6 +181,7 @@ class GameClient:
             map_type: Map to use (e.g., "arena1").
             training_mode: Enable training mode options.
             tick_rate_multiplier: Speed multiplier for training (requires training_mode).
+                Above 1, the server must run with TRAINING_STEP_API_ENABLED=true.
             max_game_duration_sec: Maximum game duration in seconds.
             disable_respawn_timer: Disable respawn timer (training mode).
             max_kills: Maximum kills before game ends.

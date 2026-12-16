@@ -18,19 +18,17 @@ func NewRoomManager() *RoomManager {
 	}
 }
 
-func (s *RoomManager) AddGameRoom(room *GameRoom) {
-	s.roomLock.Lock()
-	s.addLocked(room)
-	s.roomLock.Unlock()
-}
-
-// AddSteppedGameRoom adds a stepped room unless maxStepped stepped rooms already
-// exist, and reports whether it was added. If it is, onAdd runs before anyone can find the
-// room. It must not use the RoomManager.
-func (s *RoomManager) AddSteppedGameRoom(room *GameRoom, maxStepped int, onAdd func()) bool {
+// AddGameRoomBelowLimit adds a room unless maxRooms rooms of its kind, stepped or not,
+// already exist, and reports whether it was added. If it is, onAdd runs before anyone can
+// find the room. It must not use the RoomManager.
+func (s *RoomManager) AddGameRoomBelowLimit(room *GameRoom, maxRooms int, onAdd func()) bool {
 	s.roomLock.Lock()
 	defer s.roomLock.Unlock()
-	if s.steppedRooms >= maxStepped {
+	existing := s.steppedRooms
+	if !room.IsStepped() {
+		existing = len(s.gameRooms) - s.steppedRooms
+	}
+	if existing >= maxRooms {
 		return false
 	}
 	onAdd()

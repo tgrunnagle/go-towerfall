@@ -262,7 +262,7 @@ func TestMine_OccupiesSpawnLocation(t *testing.T) {
 
 			spawns := 0
 			for range spawnTestSeeds {
-				room.AddPlayer("joiner", &ConnectedPlayer{ID: "joiner", Name: "joiner", Token: "joiner-token"})
+				addPlayer(t, room, "joiner")
 				if playerSpawn(t, room, "joiner") == mined {
 					spawns++
 				}
