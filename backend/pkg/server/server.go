@@ -87,6 +87,9 @@ type Server struct {
 	// siem sends SIEM events, and nothing without WithLoggerProvider
 	siem siemEvents
 
+	// peers finds the rooms this server does not hold. It is nil without WithPeers
+	peers *peers
+
 	// limits are the client limits, and nil without WithClientLimits
 	limits *clientLimits
 
@@ -161,8 +164,15 @@ func NewServer(opts ...ServerOption) *Server {
 	return server
 }
 
-// HandleWebSocket handles incoming WebSocket connections
+// HandleWebSocket handles incoming WebSocket connections. A connection for a room that a
+// peer holds, named by the query parameter roomId, is passed on to that peer.
 func (s *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
+	if roomID := r.URL.Query().Get("roomId"); roomID != "" && websocket.IsWebSocketUpgrade(r) {
+		if _, exists := s.roomManager.GetGameRoom(roomID); !exists && s.passOn(w, r, nil, roomKeyID, roomID) {
+			return
+		}
+	}
+
 	// Upgrade HTTP connection to WebSocket
 	ws, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {

@@ -38,6 +38,7 @@ backend/
     │   ├── routes.go                 # HTTP route registration (RegisterRoutes)
     │   ├── message_handlers.go       # WebSocket message routing & event processing
     │   ├── room_manager.go           # Room registry and lookup
+    │   ├── peers.go                  # Finds the pod that holds a room, and passes requests on to it
     │   ├── object_manager.go         # Game object lifecycle management
     │   ├── event_manager.go          # Event subscription and dispatch
     │   ├── siem_events.go            # The SIEM events: names, attributes, how one is emitted, the limit of deaths
@@ -109,11 +110,11 @@ Central coordinator managing WebSocket connections and game state broadcasting.
 
 | Item | Location |
 |------|----------|
-| `Server` struct | [server.go:63-96](../../backend/pkg/server/server.go#L63-L96) |
-| `NewServer()` | [server.go:131-162](../../backend/pkg/server/server.go#L131-L162) |
-| `HandleWebSocket()` | [server.go:165-183](../../backend/pkg/server/server.go#L165-L183) |
-| WebSocket message routing | [server.go:210-253](../../backend/pkg/server/server.go#L210-L253) |
-| `sendGameUpdate()` | [server.go:301-362](../../backend/pkg/server/server.go#L301-L362) |
+| `Server` struct | [server.go:63-99](../../backend/pkg/server/server.go#L63-L99) |
+| `NewServer()` | [server.go:134-165](../../backend/pkg/server/server.go#L134-L165) |
+| `HandleWebSocket()` | [server.go:169-193](../../backend/pkg/server/server.go#L169-L193) |
+| WebSocket message routing | [server.go:220-263](../../backend/pkg/server/server.go#L220-L263) |
+| `sendGameUpdate()` | [server.go:311-372](../../backend/pkg/server/server.go#L311-L372) |
 
 **Background goroutines** (started on `NewServer()`):
 - `runProcessGameUpdateQueue()` - Broadcasts game state to room connections, to each player without what a [cloak](#item) hides from it
@@ -561,6 +562,7 @@ Handlers: [http_handlers.go](../../backend/pkg/server/http_handlers.go)
 | `/api/rooms/{id}/players/{pid}/action` | POST | `HandleBotAction` | Submit bot actions |
 | `/api/training/sessions` | GET | `HandleGetTrainingSessions` | List training sessions |
 | `/api/training/step` | POST | `HandleTrainingStep` | Step many stepped rooms in one request (only with `TRAINING_STEP_API_ENABLED=true`; see [Training Step API](#training-step-api)) |
+| `/internal/rooms` | GET | `handlePeerRooms` | Tell a peer whether this pod holds a room: 204 or 404 (only with `BACKEND_PEERS_HOST`; see [Several Pods](#several-pods)) |
 
 **Authentication:** Player token via `X-Player-Token` header, query param `playerToken`, or Bearer token. `/api/training/step` takes a player token per room in its body instead.
 
@@ -580,13 +582,15 @@ Handlers: [http_handlers.go](../../backend/pkg/server/http_handlers.go)
 
 **Item drops:** `POST /api/createGame` accepts `itemDrops` (bool, default false), which makes items appear during play (see [GameRoom](#gameroom), Item drops). Together with `trainingMode` or `seed` it is refused with 400: whoever picked the seed could work out where the next item drops, and which. `itemKinds` (optional list of kinds, such as `["bomb"]`) limits the drops to those kinds; without it every kind drops, kinds added later included. An unknown or repeated kind, an empty list, and `itemKinds` without `itemDrops: true` get 400. `itemDropIntervalSec` (optional integer, 1 to 60) is the wait for the next item in seconds; 0 or absent is the default of 10. Any other value, and one above 0 without `itemDrops: true`, gets 400. `GET /api/items` returns every kind as `{items: [{kind, type, name, description}]}`, where `type` is `arrow`, `player` or `room` (see [Item](#item)).
 
+**Rooms on other pods:** with `BACKEND_PEERS_HOST` set, `/api/joinGame` and every `/api/rooms/{id}/...` endpoint return the answer of the pod that holds the room, whichever pod the request reached. They return 503 with the error "Game server unavailable" if that pod cannot be found or reached (see [Several Pods](#several-pods)).
+
 **Request/Response types:** [http_handlers.go:149-295](../../backend/pkg/server/http_handlers.go#L149-L295)
 
 ## WebSocket Protocol
 
 Message handlers: [message_handlers.go](../../backend/pkg/server/message_handlers.go)
 
-**Connection URL:** a client opens one connection per game and names its room in the URL, as `/ws?roomId=<roomId>`. The server does not read `roomId` yet: the `RejoinGame` message that follows joins the connection to the room, so a client that leaves `roomId` out works too.
+**Connection URL:** a client opens one connection per game and names its room in the URL, as `/ws?roomId=<roomId>`. The `RejoinGame` message that follows joins the connection to the room. With [several pods](#several-pods), `roomId` takes the connection to the pod that holds the room, and the upgrade is refused with 503 if that pod cannot be found or reached. A client that leaves `roomId` out stays on the pod it reached, which works only if that pod holds the room.
 
 **Client -> Server:**
 | Type | Handler | Purpose |
@@ -629,6 +633,43 @@ Message handlers: [message_handlers.go](../../backend/pkg/server/message_handler
 An update is written to a connection only while that connection is in the room. So after a `RejoinGameResponse` a client gets no update of the room it was in before, whose `seq` would be unrelated.
 
 **Event processing flow:** [message_handlers.go:247-374](../../backend/pkg/server/message_handlers.go#L247-L374)
+
+## Several Pods
+
+The backend can run as several pods behind one address, and a game can be joined and played through any of them. Implemented in [peers.go](../../backend/pkg/server/peers.go).
+
+- **Owner**: the backend pod whose memory holds a room. It is the pod that created it, for the room's whole life.
+- **Peer**: any backend pod of the same deployment, the asking one included.
+- **Pass on**: to send a request to the owner and return the owner's answer.
+
+`BACKEND_PEERS_HOST` names a DNS name that resolves to the address of every peer; in Kubernetes that is the headless Service `backend-peers` (see [k8s/README.md](../../k8s/README.md#key-design-decisions)). All peers serve on port 4000. Without the variable, as under docker compose and in training, a server never looks beyond itself.
+
+**Finding the owner:** a request for a room that the pod does not hold comes to `passOn` at the point where the answer would be "Room not found". All checks before that, such as of the method, the body of a join and the presence of a token, are made by the pod the request reached. The pod resolves the peers, asks all of them at once with `GET /internal/rooms?code=<code>` or `?id=<roomId>`, and takes the first that answers 204. A peer answers from its own memory only.
+
+| Peers | Answer to the client |
+|-------|----------------------|
+| One holds the room | The owner's |
+| All answer that they do not hold it | "Room not found", as from a single server |
+| None holds it and one could not be asked, or the name does not resolve | 503, "Game server unavailable" |
+| The owner cannot be reached, or closes the connection before it answers | 503, "Game server unavailable" |
+
+**Passing on:** the body goes along whole, up to 1 MiB; a longer one gets 400. The request carries `X-Towerfall-Forwarded: 1`, and a pod that receives the header answers by itself, so a request is passed on at most once. Anyone can send the header, so it proves nothing about the sender. A passed-on request is never sent again: a join whose answer was lost may have added its player. A request that could not be passed on leaves one line in the log, without its query, which can hold a player token.
+
+**WebSockets:** `/ws` does the same before the upgrade, for the room in `roomId`. The pod then copies the bytes of the connection both ways and reads no message. It logs one line when it passes a connection on and one when that ends. When either end closes, the other end closes too. If the owner is lost, the client sees a connection that ended without a close frame, and tries to connect again. If no peer holds the room, the pod takes the connection itself, and `RejoinGame` gets "Room not found".
+
+| Timeout | Time |
+|---------|------|
+| Resolving and asking the peers, together | 2 s |
+| Connecting to a peer | 1 s |
+| The owner's start of its answer. Adding a bot may take it 10 s | 12 s |
+
+**A lost pod** ends the games it owns, as rooms are only in memory. A player of another pod's game who plays through the lost pod loses the connection for a moment, and the client connects again through another pod. With N pods, about (N-1)/N of the players play through a second pod.
+
+**DNS lags behind the pods**, by about 2 s in kind, whose CoreDNS does not cache the names of the cluster. Where it does, the lag can reach the time to live of the cached answer. Until a new pod is listed, its rooms are "Room not found" on the others. While a deleted one is still listed, an unknown room gets 503 instead of 404.
+
+**What stays per pod:** the limit of 50 rooms, the [client limits](#client-limits), `/api/training/sessions` and `/api/training/step`. A refused request leaves its [SIEM event](#siem-events) on the pod that refused it, so one without a token for a room on another pod has no `room.id`.
+
+`/internal/rooms` is not authenticated. With the Cloudflare tunnel, which routes every path of the API hostname to the backend, anyone can call it. It tells no more than `/api/joinGame` does, which answers 404 only for an unknown code.
 
 ## Bot Action API
 
@@ -916,6 +957,8 @@ Besides, at most 10 rooms that one client created exist at once (`open_rooms`), 
 - `access`: the event is not sent. The response stays as it is. Only a join gets 429, by its own limit.
 - A request that a client limit refuses does not count, so a client that keeps trying gets in as soon as the limit has filled up by one. A create that is refused because the server is full does count.
 - `towerfall.client.limited` tells the SIEM, without the address.
+
+**Several pods:** each [pod](#several-pods) counts for itself, so the limits grow with the pods. A join that is passed on counts on both pods. The pod that passes a request on sets `X-Forwarded-For` so that the owner finds the same client. With 0 hops the owner does not read that header and takes the address of the pod that passed the request on, so all its clients share their limits there. Do not combine 0 hops with several pods.
 
 **Memory:** at most 10,000 clients are remembered. Once a minute the server forgets those whose limits are full again, unless they were reported to the SIEM within the last minute. Beyond 10,000 it forgets the one unseen for longest. Addresses are kept only in memory: none goes into the log of the limits or into an event.
 

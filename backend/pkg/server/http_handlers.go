@@ -640,9 +640,10 @@ func (s *Server) HandleJoinGame(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Parse request body
+	// Parse request body, and keep what was read of it for passing the request on
 	var req JoinGameHTTPRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	var readBody bytes.Buffer
+	if err := json.NewDecoder(io.TeeReader(r.Body, &readBody)).Decode(&req); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		writeJSON(w, JoinGameHTTPResponse{
 			Success: false,
@@ -685,6 +686,9 @@ func (s *Server) HandleJoinGame(w http.ResponseWriter, r *http.Request) {
 	// Find room by code
 	room, exists := s.roomManager.GetGameRoomByCode(req.RoomCode)
 	if !exists {
+		if s.passOn(w, r, readBody.Bytes(), roomKeyCode, req.RoomCode) {
+			return
+		}
 		s.reportDenied(client, deniedJoin, deniedRoomNotFound, nil)
 		w.WriteHeader(http.StatusNotFound)
 		writeJSON(w, JoinGameHTTPResponse{
@@ -839,6 +843,9 @@ func (s *Server) HandleGetRoomState(w http.ResponseWriter, r *http.Request) {
 	// Get room by ID
 	room, exists := s.roomManager.GetGameRoom(roomID)
 	if !exists {
+		if s.passOn(w, r, nil, roomKeyID, roomID) {
+			return
+		}
 		w.WriteHeader(http.StatusNotFound)
 		writeJSON(w, GetRoomStateResponse{
 			Success: false,
@@ -941,6 +948,9 @@ func (s *Server) HandleResetGame(w http.ResponseWriter, r *http.Request) {
 	// Get room by ID
 	room, exists := s.roomManager.GetGameRoom(roomID)
 	if !exists {
+		if s.passOn(w, r, nil, roomKeyID, roomID) {
+			return
+		}
 		w.WriteHeader(http.StatusNotFound)
 		writeJSON(w, ResetGameHTTPResponse{
 			Success: false,
@@ -1098,6 +1108,9 @@ func (s *Server) HandleGetRoomStats(w http.ResponseWriter, r *http.Request) {
 	// Get room by ID
 	room, exists := s.roomManager.GetGameRoom(roomID)
 	if !exists {
+		if s.passOn(w, r, nil, roomKeyID, roomID) {
+			return
+		}
 		w.WriteHeader(http.StatusNotFound)
 		writeJSON(w, GetRoomStatsHTTPResponse{
 			Success: false,
@@ -1228,6 +1241,9 @@ func (s *Server) HandleBotAction(w http.ResponseWriter, r *http.Request) {
 	// Get room by ID
 	room, exists := s.roomManager.GetGameRoom(roomID)
 	if !exists {
+		if s.passOn(w, r, nil, roomKeyID, roomID) {
+			return
+		}
 		w.WriteHeader(http.StatusNotFound)
 		writeJSON(w, types.BotActionResponse{
 			Success: false,
@@ -1744,6 +1760,9 @@ func (s *Server) HandleAddBot(w http.ResponseWriter, r *http.Request) {
 	// Get room by ID
 	room, exists := s.roomManager.GetGameRoom(roomID)
 	if !exists {
+		if s.passOn(w, r, nil, roomKeyID, roomID) {
+			return
+		}
 		w.WriteHeader(http.StatusNotFound)
 		writeJSON(w, AddBotResponse{
 			Success: false,
@@ -1990,6 +2009,9 @@ func (s *Server) HandleRemoveBot(w http.ResponseWriter, r *http.Request) {
 	// Get room by ID
 	room, exists := s.roomManager.GetGameRoom(roomID)
 	if !exists {
+		if s.passOn(w, r, nil, roomKeyID, roomID) {
+			return
+		}
 		w.WriteHeader(http.StatusNotFound)
 		writeJSON(w, RemoveBotResponse{
 			Success: false,

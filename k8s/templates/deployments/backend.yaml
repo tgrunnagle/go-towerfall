@@ -6,7 +6,7 @@ metadata:
   labels:
     app: backend
 spec:
-  replicas: 1
+  replicas: ${BACKEND_REPLICAS}
   selector:
     matchLabels:
       app: backend
@@ -34,6 +34,10 @@ spec:
             # limits off
             - name: RATE_LIMIT_PROXY_HOPS
               value: "${RATE_LIMIT_PROXY_HOPS}"
+            # The final dot makes the name absolute, so it is looked up once and not with
+            # each of the pod's search domains first
+            - name: BACKEND_PEERS_HOST
+              value: "backend-peers.towerfall.svc.cluster.local."
           securityContext:
             runAsUser: 10001
             runAsGroup: 10001

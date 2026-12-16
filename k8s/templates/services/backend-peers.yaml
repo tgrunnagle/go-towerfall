@@ -1,0 +1,21 @@
+# Headless: its name resolves to the address of every backend pod, so that a pod can ask
+# the others for a room (BACKEND_PEERS_HOST in deployments/backend.yaml).
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend-peers
+  namespace: towerfall
+  labels:
+    app: backend
+spec:
+  clusterIP: None
+  # A pod that misses its readiness probe still runs its games, and a new pod must be
+  # findable before it takes traffic
+  publishNotReadyAddresses: true
+  ports:
+    - port: 4000
+      targetPort: 4000
+      protocol: TCP
+      name: http
+  selector:
+    app: backend

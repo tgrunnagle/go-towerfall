@@ -6,7 +6,9 @@ import (
 	"math"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -123,6 +125,17 @@ func (l *clientLimits) clientOf(r *http.Request) netip.Prefix {
 		return netip.Prefix{}
 	}
 	return clientAddress(r, l.proxyHops)
+}
+
+// setClient makes a request that this server passes on come from client for the peer that
+// gets it, which looks for the client in the same place. It cannot without proxies in front
+// of the servers: the peer then takes the address of the connection, which is this server's.
+func (l *clientLimits) setClient(header http.Header, client netip.Prefix) {
+	if l == nil || l.proxyHops == 0 {
+		return
+	}
+	entries := slices.Repeat([]string{client.Addr().String()}, l.proxyHops)
+	header.Set("X-Forwarded-For", strings.Join(entries, ", "))
 }
 
 // count counts one use towards a limit of a client. If the client is over the limit it

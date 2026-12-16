@@ -11,6 +11,9 @@ import (
 	"go-ws-server/pkg/siemexport"
 )
 
+// port is the port the server listens on, and its peers too.
+const port = "4000"
+
 func main() {
 	srv, err := newServer(os.Getenv)
 	if err != nil {
@@ -20,8 +23,8 @@ func main() {
 	mux := http.NewServeMux()
 	srv.RegisterRoutes(mux)
 
-	log.Printf("Starting server on :4000")
-	if err := newHTTPServer(":4000", mux).ListenAndServe(); err != nil {
+	log.Printf("Starting server on :%s", port)
+	if err := newHTTPServer(":"+port, mux).ListenAndServe(); err != nil {
 		log.Fatal("ListenAndServe: ", err)
 	}
 }
@@ -33,7 +36,10 @@ func newServer(getenv func(string) string) (*server.Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("client limits: %w", err)
 	}
-	options := append([]server.ServerOption{server.WithTrainingStepAPI(trainingStepAPIEnabled)}, limitOptions...)
+	options := append([]server.ServerOption{
+		server.WithTrainingStepAPI(trainingStepAPIEnabled),
+		server.WithPeers(getenv(server.PeersHostEnvVar), port),
+	}, limitOptions...)
 	options = append(options, siemexport.ServerOptions(getenv(siemexport.EndpointEnvVar))...)
 	srv := server.NewServer(options...)
 	if trainingStepAPIEnabled {
