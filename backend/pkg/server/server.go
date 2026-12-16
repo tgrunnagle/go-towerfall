@@ -150,8 +150,15 @@ func NewServer(opts ...ServerOption) *Server {
 	return server
 }
 
-// HandleWebSocket handles incoming WebSocket connections
+// HandleWebSocket handles incoming WebSocket connections. One for a room that a peer holds,
+// which the query parameter roomId names, it passes on to the peer.
 func (s *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
+	if roomID := r.URL.Query().Get("roomId"); roomID != "" && websocket.IsWebSocketUpgrade(r) {
+		if _, exists := s.roomManager.GetGameRoom(roomID); !exists && s.passOn(w, r, roomKeyID, roomID) {
+			return
+		}
+	}
+
 	// Upgrade HTTP connection to WebSocket
 	ws, err := upgrader.Upgrade(w, r, nil)
 	if err != nil {

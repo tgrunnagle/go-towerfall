@@ -53,7 +53,7 @@ func startPeers(t *testing.T, n int, others ...string) []*peerPod {
 		addresses = append(addresses, servers[i].Listener.Addr().String())
 	}
 	for i, pod := range pods {
-		pod.peers.resolve = func(context.Context) ([]string, error) { return addresses, nil }
+		pod.peers.resolve = resolvesTo(addresses...)
 		servers[i].Start()
 		t.Cleanup(servers[i].Close)
 		pod.url = servers[i].URL
@@ -83,6 +83,11 @@ func fakePeer(t *testing.T, handle http.HandlerFunc) (string, *atomic.Int32) {
 	}))
 	t.Cleanup(server.Close)
 	return server.Listener.Addr().String(), &requests
+}
+
+// resolvesTo returns how peers with these addresses resolve.
+func resolvesTo(addresses ...string) func(context.Context) ([]string, error) {
+	return func(context.Context) ([]string, error) { return addresses, nil }
 }
 
 // hang answers nothing until the client gives up.
@@ -178,9 +183,10 @@ func TestPeers_JoinGame_ReachesOwner(t *testing.T) {
 		{"code", func(room *GameRoom) peerRequest { return joinRequest(room.RoomCode, room.Password) }, http.StatusOK},
 		{"code in lower case", func(room *GameRoom) peerRequest { return joinRequest(strings.ToLower(room.RoomCode), room.Password) }, http.StatusOK},
 		{"whole body", func(room *GameRoom) peerRequest {
-			// More than one read of the decoder, and bytes after the value it decodes
+			// More than one read of the decoder, and bytes after the value it decodes. Those are
+			// few enough (256 KiB) for net/http to read them, though the owner answers before
 			r := joinRequest(room.RoomCode, room.Password)
-			r.body = strings.Repeat(" ", 500_000) + r.body + strings.Repeat(" ", 500_000)
+			r.body = strings.Repeat(" ", 500_000) + r.body + strings.Repeat(" ", 100_000)
 			return r
 		}, http.StatusOK},
 		{"wrong password", func(room *GameRoom) peerRequest { return joinRequest(room.RoomCode, "wrong") }, http.StatusInternalServerError},
@@ -348,10 +354,6 @@ func TestPeers_UnknownRoom_NotFound(t *testing.T) {
 
 func TestPeers_PeerDown_Unavailable(t *testing.T) {
 	t.Parallel()
-	addressOf := func(address string) func(context.Context) ([]string, error) {
-		return func(context.Context) ([]string, error) { return []string{address}, nil }
-	}
-
 	tests := []struct {
 		name string
 		// resolve returns how the server's peers resolve, and the requests passed on to one
@@ -359,20 +361,20 @@ func TestPeers_PeerDown_Unavailable(t *testing.T) {
 		wantPassedOn int32
 	}{
 		{name: "refuses", resolve: func(t *testing.T) (func(context.Context) ([]string, error), *atomic.Int32) {
-			return addressOf(refusingAddress(t)), nil
+			return resolvesTo(refusingAddress(t)), nil
 		}},
 		{name: "refuses, another does not hold the room", resolve: func(t *testing.T) (func(context.Context) ([]string, error), *atomic.Int32) {
 			without, _ := fakePeer(t, http.NotFound)
 			refusing := refusingAddress(t)
-			return func(context.Context) ([]string, error) { return []string{refusing, without}, nil }, nil
+			return resolvesTo(refusing, without), nil
 		}},
 		{name: "hangs", resolve: func(t *testing.T) (func(context.Context) ([]string, error), *atomic.Int32) {
 			address, _ := fakePeer(t, hang)
-			return addressOf(address), nil
+			return resolvesTo(address), nil
 		}},
 		{name: "answers with an error", resolve: func(t *testing.T) (func(context.Context) ([]string, error), *atomic.Int32) {
 			address, _ := fakePeer(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) })
-			return addressOf(address), nil
+			return resolvesTo(address), nil
 		}},
 		{name: "holds the room, then resets", wantPassedOn: 1, resolve: func(t *testing.T) (func(context.Context) ([]string, error), *atomic.Int32) {
 			var passedOn atomic.Int32
@@ -390,7 +392,7 @@ func TestPeers_PeerDown_Unavailable(t *testing.T) {
 				_ = conn.(*net.TCPConn).SetLinger(0)
 				_ = conn.Close()
 			})
-			return addressOf(address), &passedOn
+			return resolvesTo(address), &passedOn
 		}},
 		{name: "holds the room, then refuses", resolve: func(t *testing.T) (func(context.Context) ([]string, error), *atomic.Int32) {
 			var server *httptest.Server
@@ -399,13 +401,13 @@ func TestPeers_PeerDown_Unavailable(t *testing.T) {
 				w.WriteHeader(http.StatusNoContent)
 			}))
 			t.Cleanup(server.Close)
-			return addressOf(server.Listener.Addr().String()), nil
+			return resolvesTo(server.Listener.Addr().String()), nil
 		}},
 		{name: "does not resolve", resolve: func(*testing.T) (func(context.Context) ([]string, error), *atomic.Int32) {
 			return func(context.Context) ([]string, error) { return nil, errors.New("no such host") }, nil
 		}},
 		{name: "resolves to no address", resolve: func(*testing.T) (func(context.Context) ([]string, error), *atomic.Int32) {
-			return func(context.Context) ([]string, error) { return nil, nil }, nil
+			return resolvesTo(), nil
 		}},
 		{name: "resolving hangs", resolve: func(*testing.T) (func(context.Context) ([]string, error), *atomic.Int32) {
 			return func(ctx context.Context) ([]string, error) { <-ctx.Done(); return nil, ctx.Err() }, nil
@@ -545,7 +547,7 @@ func TestPeers_FailureLog_HasNoToken(t *testing.T) {
 	for name, address := range map[string]string{"cannot be asked": refusingAddress(t), "closes the connection": resetting} {
 		t.Run(name, func(t *testing.T) {
 			pod := startPeers(t, 1)[0]
-			pod.peers.resolve = func(context.Context) ([]string, error) { return []string{address}, nil }
+			pod.peers.resolve = resolvesTo(address)
 
 			var mu sync.Mutex
 			var output bytes.Buffer
