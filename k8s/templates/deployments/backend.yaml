@@ -30,6 +30,10 @@ spec:
             # Empty sends no SIEM events
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: "${SIEM_OTLP_ENDPOINT}"
+            # How many proxies add an address to X-Forwarded-For. Empty turns the client
+            # limits off
+            - name: RATE_LIMIT_PROXY_HOPS
+              value: "${RATE_LIMIT_PROXY_HOPS}"
             # The final dot makes the name absolute, so it is looked up once and not with
             # each of the pod's search domains first
             - name: BACKEND_PEERS_HOST

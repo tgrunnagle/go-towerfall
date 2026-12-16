@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"reflect"
 	"slices"
 	"strings"
@@ -18,6 +19,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/gorilla/websocket"
 )
 
 // peerPod is a server that has peers, with its routes served on loopback.
@@ -589,5 +592,79 @@ func TestPeers_Disabled(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestClientLimits_SetClient_PeerFindsSameClient(t *testing.T) {
+	t.Parallel()
+	for _, proxyHops := range []int{1, 2, maxProxyHops} {
+		for name, forwarded := range map[string]string{
+			"IPv4":             "203.0.113.1, 203.0.113.2, 203.0.113.3, 203.0.113.4, 203.0.113.5, 203.0.113.6",
+			"IPv6":             "2001:db8:1::1, 2001:db8:2::1, 2001:db8:3::1, 2001:db8:4::1, 2001:db8:5::1, 2001:db8:6::1",
+			"no proxy entries": "",
+			"invalid entries":  "a, b, c, d, e",
+		} {
+			limits := newClientLimits(proxyHops)
+			request := httptest.NewRequest(http.MethodGet, "/", nil)
+			request.RemoteAddr = "198.51.100.1:1234"
+			request.Header.Set("X-Forwarded-For", forwarded)
+			client := limits.clientOf(request)
+
+			passedOn := httptest.NewRequest(http.MethodGet, "/", nil)
+			passedOn.RemoteAddr = "192.0.2.1:1234" // the pod that passes the request on
+			limits.setClient(passedOn.Header, client)
+			if got := limits.clientOf(passedOn); got != client {
+				t.Errorf("%s, %d hops: the client is %v for the peer, want %v", name, proxyHops, got, client)
+			}
+		}
+	}
+}
+
+// The owner counts a passed-on request for the client that sent it, not for the pod that
+// passed it on.
+func TestPeers_ClientLimits_ReachOwner(t *testing.T) {
+	t.Parallel()
+	pods := startPeers(t, 3)
+	for _, pod := range pods {
+		pod.limits = newClientLimits(1)
+	}
+	room, player := pods[0].addRoom(t)
+	const first, second = "203.0.113.1", "203.0.113.2"
+	// join is a join with a wrong password, which counts and adds no player
+	join := func(client string, pod *peerPod) peerResponse {
+		request := joinRequest(room.RoomCode, "wrong")
+		request.header = map[string]string{"X-Forwarded-For": "192.0.2.9, " + client}
+		return request.do(t, pod.url)
+	}
+
+	for i := range clientRates[limitJoin].burst {
+		if got := join(first, pods[1]); got.status != http.StatusInternalServerError {
+			t.Fatalf("join %d of the first client got %d %v, want 500 for the wrong password", i+1, got.status, got.body)
+		}
+	}
+	if got := join(second, pods[1]); got.status != http.StatusInternalServerError {
+		t.Errorf("a join of the second client got %d %v, want 500 for the wrong password", got.status, got.body)
+	}
+	// This pod has not seen the first client, but the owner has
+	got := join(first, pods[2])
+	got.checkError(t, http.StatusTooManyRequests, tooManyRequestsMessage)
+	if got.header.Get("Retry-After") == "" {
+		t.Error("the owner's Retry-After is missing")
+	}
+
+	ws, resp, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(pods[1].wsURL(room.ID), "http"), http.Header{"X-Forwarded-For": {first}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	t.Cleanup(func() { _ = ws.Close() })
+	client := &playerClient{t: t, ws: ws}
+	client.rejoin(room, player)
+	pods[0].serverLock.Lock()
+	defer pods[0].serverLock.Unlock()
+	for _, conn := range pods[0].connectionsByRoom[room.ID] {
+		if want := clientNetwork(netip.MustParseAddr(first)); conn.client != want {
+			t.Errorf("the client of the connection is %v for the owner, want %v", conn.client, want)
+		}
 	}
 }

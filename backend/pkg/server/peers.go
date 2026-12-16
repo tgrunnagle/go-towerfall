@@ -74,7 +74,7 @@ func WithPeers(host, port string) ServerOption {
 				DialContext:           (&net.Dialer{Timeout: peerConnectTimeout}).DialContext,
 				ResponseHeaderTimeout: ownerAnswerTimeout,
 				// A Transport sends a request again when a kept-alive connection turns out to
-				// be closed, but a join that got lost on the way back has added its player
+				// be closed, but a join that got lost on the way back has added its player.
 				DisableKeepAlives:  true,
 				DisableCompression: true,
 			},
@@ -211,6 +211,7 @@ func (s *Server) passOn(w http.ResponseWriter, r *http.Request, readBody []byte,
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(&url.URL{Scheme: "http", Host: owner})
 			pr.Out.Header.Set(forwardedHeader, "1")
+			s.limits.setClient(pr.Out.Header, s.limits.clientOf(pr.In))
 		},
 		ModifyResponse: func(resp *http.Response) error {
 			// The proxy adds the owner's headers to those the handler has set. Two

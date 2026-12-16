@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -14,15 +15,9 @@ import (
 const port = "4000"
 
 func main() {
-	trainingStepAPIEnabled := os.Getenv(server.TrainingStepAPIEnvVar) == "true"
-	options := append([]server.ServerOption{
-		server.WithTrainingStepAPI(trainingStepAPIEnabled),
-		server.WithPeers(os.Getenv(server.PeersHostEnvVar), port),
-	},
-		siemexport.ServerOptions(os.Getenv(siemexport.EndpointEnvVar))...)
-	srv := server.NewServer(options...)
-	if trainingStepAPIEnabled {
-		log.Printf("Training step API enabled (%s=true): stepped and accelerated rooms and POST /api/training/step are available, and the limit of %d rooms is off", server.TrainingStepAPIEnvVar, server.MaxRooms)
+	srv, err := newServer(os.Getenv)
+	if err != nil {
+		log.Fatal("The server does not start: ", err)
 	}
 
 	mux := http.NewServeMux()
@@ -32,6 +27,25 @@ func main() {
 	if err := newHTTPServer(":"+port, mux).ListenAndServe(); err != nil {
 		log.Fatal("ListenAndServe: ", err)
 	}
+}
+
+// newServer returns the game server that the environment variables read by getenv ask for.
+func newServer(getenv func(string) string) (*server.Server, error) {
+	trainingStepAPIEnabled := getenv(server.TrainingStepAPIEnvVar) == "true"
+	limitOptions, err := server.ClientLimitOptions(getenv(server.RateLimitProxyHopsEnvVar))
+	if err != nil {
+		return nil, fmt.Errorf("client limits: %w", err)
+	}
+	options := append([]server.ServerOption{
+		server.WithTrainingStepAPI(trainingStepAPIEnabled),
+		server.WithPeers(getenv(server.PeersHostEnvVar), port),
+	}, limitOptions...)
+	options = append(options, siemexport.ServerOptions(getenv(siemexport.EndpointEnvVar))...)
+	srv := server.NewServer(options...)
+	if trainingStepAPIEnabled {
+		log.Printf("Training step API enabled (%s=true): stepped and accelerated rooms and POST /api/training/step are available, and the limit of %d rooms is off", server.TrainingStepAPIEnvVar, server.MaxRooms)
+	}
+	return srv, nil
 }
 
 // readHeaderTimeout bounds how long a client may take to send its request headers.

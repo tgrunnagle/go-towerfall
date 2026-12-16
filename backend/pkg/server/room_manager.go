@@ -1,8 +1,17 @@
 package server
 
 import (
+	"errors"
+	"net/netip"
 	"strings"
 	"sync"
+)
+
+var (
+	// errTooManyRooms is the refusal of a room because too many of its kind exist
+	errTooManyRooms = errors.New("too many rooms")
+	// errTooManyOpenRooms is the refusal of a room because its creator has too many
+	errTooManyOpenRooms = errors.New("too many open rooms of one client")
 )
 
 type RoomManager struct {
@@ -18,22 +27,48 @@ func NewRoomManager() *RoomManager {
 	}
 }
 
-// AddGameRoomBelowLimit adds a room unless maxRooms rooms of its kind, stepped or not,
-// already exist, and reports whether it was added. If it is, onAdd runs before anyone can
-// find the room. It must not use the RoomManager.
-func (s *RoomManager) AddGameRoomBelowLimit(room *GameRoom, maxRooms int, onAdd func()) bool {
+// AddGameRoomBelowLimit adds a room. It returns errTooManyRooms if maxRooms rooms of its
+// kind, stepped or not, already exist, and errTooManyOpenRooms if the client that created it
+// has MaxOpenRoomsPerClient. If the room is added, onAdd runs before anyone can find it. onAdd must
+// not use the RoomManager.
+func (s *RoomManager) AddGameRoomBelowLimit(room *GameRoom, maxRooms int, onAdd func()) error {
 	s.roomLock.Lock()
 	defer s.roomLock.Unlock()
+	if s.hasMaxOpenRoomsLocked(room.creator) {
+		return errTooManyOpenRooms
+	}
 	existing := s.steppedRooms
 	if !room.IsStepped() {
 		existing = len(s.gameRooms) - s.steppedRooms
 	}
 	if existing >= maxRooms {
-		return false
+		return errTooManyRooms
 	}
 	onAdd()
 	s.addLocked(room)
-	return true
+	return nil
+}
+
+// HasMaxOpenRooms reports whether MaxOpenRoomsPerClient rooms that client created exist. It never
+// does for the zero value, which is everyone while the client limits are off.
+func (s *RoomManager) HasMaxOpenRooms(client netip.Prefix) bool {
+	s.roomLock.Lock()
+	defer s.roomLock.Unlock()
+	return s.hasMaxOpenRoomsLocked(client)
+}
+
+// hasMaxOpenRoomsLocked is HasMaxOpenRooms for a caller that holds roomLock.
+func (s *RoomManager) hasMaxOpenRoomsLocked(client netip.Prefix) bool {
+	if !client.IsValid() {
+		return false
+	}
+	open := 0
+	for _, room := range s.gameRooms {
+		if room.creator == client {
+			open++
+		}
+	}
+	return open >= MaxOpenRoomsPerClient
 }
 
 // addLocked adds a room; the caller must hold roomLock.
