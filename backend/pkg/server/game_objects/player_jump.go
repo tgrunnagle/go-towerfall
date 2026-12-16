@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"go-ws-server/pkg/server/constants"
-	"go-ws-server/pkg/server/geo"
 )
 
 // wallJumpLock is how long after a wall jump the player cannot steer.
@@ -25,6 +24,7 @@ const (
 func (m *playerMotion) jump(now time.Time) {
 	const jumpSpeed = constants.PlayerJumpSpeedMetersPerSec * constants.PxPerMeter
 	if side := m.kickableWall(); side != noWall {
+		m.thrown = false
 		m.dashing = false
 		m.dx = -float64(side) * constants.PlayerSpeedXMetersPerSec * constants.PxPerMeter
 		m.dy = -jumpSpeed
@@ -42,6 +42,7 @@ func (m *playerMotion) jump(now time.Time) {
 		m.endDash()
 	}
 	m.dy = -jumpSpeed
+	m.thrown = false
 	m.jumpCount++
 	if m.kicking && !m.committed() {
 		// Feather boots leave an air move, so the jump gives the steering back
@@ -57,8 +58,8 @@ func (m *playerMotion) kickableWall() wallSide {
 	if m.resting() {
 		return noWall
 	}
-	leftGap, left := wallGap(m.x, m.y, wallLeft, m.solids)
-	rightGap, right := wallGap(m.x, m.y, wallRight, m.solids)
+	leftGap, left := m.wallGap(wallLeft)
+	rightGap, right := m.wallGap(wallRight)
 	left = left && m.lastWall != wallLeft
 	right = right && m.lastWall != wallRight
 	switch {
@@ -71,15 +72,15 @@ func (m *playerMotion) kickableWall() wallSide {
 	}
 }
 
-// wallGap returns the horizontal gap between a player centered at (x, y) and the nearest
-// of solids on that side of it, and whether one is within reach.
-func wallGap(x, y float64, side wallSide, solids []*geo.Polygon) (gap float64, inReach bool) {
+// wallGap returns the horizontal gap between the player and the nearest solid on that side of
+// it, and whether one is within reach.
+func (m *playerMotion) wallGap(side wallSide) (gap float64, inReach bool) {
 	const reach = constants.PlayerWallJumpReachPx
 	gap = reach
-	for _, solid := range solids {
+	for _, solid := range m.solids {
 		// A player moved by its reach touches exactly the walls within it, and is pushed
 		// back by what the gap leaves of the reach
-		c := findContact(x+float64(side)*reach, y, solid)
+		c := findContact(m.x+float64(side)*reach, m.y, m.radius, solid)
 		if c == nil || c.axisX != -float64(side) {
 			continue
 		}

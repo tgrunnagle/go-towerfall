@@ -108,6 +108,12 @@ var itemKinds = []ItemKind{
 		Description: "Six seconds of nobody there, but for a shimmer. Shooting blows it.",
 	},
 	{
+		Kind:        constants.ItemKindGiant,
+		Type:        ItemTypePlayer,
+		Name:        "Giant",
+		Description: "Twice the size for eight seconds. Land hard, and the ground shakes.",
+	},
+	{
 		Kind:        constants.ItemKindLowGravity,
 		Type:        ItemTypeRoom,
 		Name:        "Low gravity",

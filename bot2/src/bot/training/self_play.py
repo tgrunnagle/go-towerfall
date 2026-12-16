@@ -49,8 +49,6 @@ class SelfPlayTrainer(TrainingOrchestrator):
         self._last_snapshot: ModelMetadata | None = None
         # Multiples of snapshot_interval whose snapshot has been taken.
         self._multiples_done = 0
-        # Set once the learner holds the weights it starts from.
-        self._learner_ready = False
 
     @property
     def finished(self) -> bool:
@@ -67,44 +65,6 @@ class SelfPlayTrainer(TrainingOrchestrator):
     @property
     def _snapshot_due(self) -> bool:
         return self._multiples_reached > self._multiples_done
-
-    async def train(self) -> ModelMetadata | None:
-        """Train as the orchestrator does, a new run from `init_model_id`.
-
-        A resumed run already has its learner, so it does not need that model.
-
-        Raises:
-            ModelNotFoundError: If `init_model_id` is not in the registry
-            ValueError: If that model's network differs from the configured one
-        """
-        if self.config.init_model_id is not None and not self._learner_ready:
-            self._init_learner(self.config.init_model_id)
-        self._learner_ready = True
-        return await super().train()
-
-    def _init_learner(self, model_id: str) -> None:
-        """Copy a registry model's weights into the learner."""
-        if self.model is None or self.policies is None:
-            raise RuntimeError("Must call setup() first")
-        source = self.policies(model_id)
-        # The weights say nothing of the activation, so loading them into a
-        # network with another one would succeed and change what it computes.
-        theirs = getattr(source, "activation_fn", None)
-        ours = getattr(self.model.policy, "activation_fn", None)
-        if theirs is not ours:
-            raise ValueError(
-                f"Cannot start from model '{model_id}': its activation "
-                f"{getattr(theirs, '__name__', theirs)} differs from "
-                f"ppo_config.network's {getattr(ours, '__name__', ours)}"
-            )
-        try:
-            self.model.policy.load_state_dict(source.state_dict())
-        except RuntimeError as e:
-            raise ValueError(
-                f"Cannot start from model '{model_id}': its network differs from "
-                f"ppo_config.network ({e})"
-            ) from e
-        logger.info("Learner starts from the weights of %s", model_id)
 
     def _build_training_opponent(self) -> Opponent:
         """Check the registry's model files, then open the pool to draw from.
@@ -131,18 +91,22 @@ class SelfPlayTrainer(TrainingOrchestrator):
         The pool was read from the registry in `setup`. The registry also
         tells whether the latest snapshot due by the checkpoint's step was
         taken; if not (its evaluation failed, or the run stopped within a
-        rollout), it is taken at the first update boundary.
+        rollout), it is taken at the first update boundary. Only models
+        registered after the starting model can be this run's snapshots: the
+        step counts of those before it are from other runs.
 
         If the starting model is no longer in the registry, `init_model_id` is
         cleared from `config`: a new snapshot can get that model's ID, and
         would be taken for it when the run resumes again.
         """
         replaced = super().load_checkpoint(checkpoint_path)
-        self._learner_ready = True
         if self.registry is None:
             raise RuntimeError("Must call setup() before load_checkpoint()")
         models = self.registry.list_models()
-        if self.config.init_model_id not in [m.model_id for m in models]:
+        start = next(
+            (m for m in models if m.model_id == self.config.init_model_id), None
+        )
+        if start is None:
             self.config = replace(self.config, init_model_id=None)
         step = self.total_timesteps
         reached = self._multiples_reached
@@ -151,8 +115,7 @@ class SelfPlayTrainer(TrainingOrchestrator):
             <= m.training_metrics.total_timesteps
             <= step
             for m in models
-            # The starting model's step count is from another run.
-            if m.model_id != self.config.init_model_id
+            if start is None or m.generation > start.generation
         )
         self._multiples_done = reached if taken or reached == 0 else reached - 1
         return replaced

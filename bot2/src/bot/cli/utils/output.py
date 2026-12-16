@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import Any
 
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
@@ -15,6 +16,14 @@ console = Console()
 def print_error(message: str) -> None:
     """Print an error message in red."""
     console.print(f"[bold red]Error:[/bold red] {message}")
+
+
+def print_plain_error(message: str) -> None:
+    """Print an error whose text is not markup and whose paths must stay whole.
+
+    Brackets in the text are shown as they are, and long lines are not broken.
+    """
+    console.print(f"[bold red]Error:[/bold red] {escape(message)}", soft_wrap=True)
 
 
 def print_warning(message: str) -> None:

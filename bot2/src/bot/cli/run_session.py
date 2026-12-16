@@ -15,7 +15,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Generator
-from contextlib import contextmanager, nullcontext
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from pathlib import Path
 from typing import Any, BinaryIO
 
@@ -39,7 +39,7 @@ STOP_CHECK_SECONDS = 1.0
 """The least time between two looks for a stop request."""
 
 FIRST_STEP_TIMEOUT_SECONDS = 60.0
-"""How long `wait_for_first_step` waits."""
+"""How long a command waits for a background trainer's first step."""
 
 # PyTorch threads of a training process whose model is on the CPU. The default
 # network is too small to gain from more: one 8,192-step iteration on a 24-thread
@@ -62,6 +62,32 @@ def make_orchestrator(config: OrchestratorConfig) -> TrainingOrchestrator:
     return TrainingOrchestrator(config)
 
 
+@contextmanager
+def log_bot_records(log: logging.Handler, *also: logging.Handler) -> Generator[None]:
+    """Send the `bot` logger's INFO records to a log, and to other handlers.
+
+    Not the root logger's: httpx logs every request, one per environment step.
+
+    Args:
+        log: Gets the log format, and is closed at the end
+        also: Only attached for the while; they stay as they are
+    """
+    handlers = (log, *also)
+    log.setFormatter(logging.Formatter(LOG_FORMAT))
+    bot_logger = logging.getLogger("bot")
+    level = bot_logger.level
+    bot_logger.setLevel(logging.INFO)
+    for handler in handlers:
+        bot_logger.addHandler(handler)
+    try:
+        yield
+    finally:
+        for handler in handlers:
+            bot_logger.removeHandler(handler)
+        log.close()
+        bot_logger.setLevel(level)
+
+
 class RunSession:
     """Trains one recorded run in this process, from start to final state.
 
@@ -82,6 +108,9 @@ class RunSession:
         run_id: str,
         background: bool = False,
         clock: Callable[[], float] = time.monotonic,
+        output_is_log: bool | None = None,
+        stop_wanted: Callable[[], bool] = lambda: False,
+        resume_command: str | None = None,
     ) -> None:
         """Prepare to train a run.
 
@@ -91,11 +120,21 @@ class RunSession:
             background: Whether this process is a background trainer, which
                 has no terminal to show progress on
             clock: Seconds that limit how often a stop request is looked for
+            output_is_log: Whether this process's output already goes to the
+                run's log, as that of the run's own background trainer does
+                (`background` if None)
+            stop_wanted: Says whether the caller wants the run to stop, asked
+                after each step
+            resume_command: What a stopped run says to continue with
+                (`train resume` with its ID if None)
         """
         self._tracker = tracker
         self._run_id = run_id
         self._background = background
         self._clock = clock
+        self._output_is_log = background if output_is_log is None else output_is_log
+        self._caller_wants_stop = stop_wanted
+        self._resume_command = resume_command or f"train resume --run-id {run_id}"
         self._last_stop_check = float("-inf")
         self._orchestrator: TrainingOrchestrator | None = None
         self._interrupts = 0
@@ -126,41 +165,36 @@ class RunSession:
                 self._train()
             return run
 
+    @property
+    def stop_asked(self) -> bool:
+        """Whether the run was asked to stop, even if it completed all the same.
+
+        A request made during the final evaluation comes too late for the run,
+        but a caller that trains runs in turn must not start the next one.
+        """
+        return self._signalled or self._tracker.stop_requested(self._run_id)
+
     def _save(self) -> None:
         self._tracker.save_run(self._run)
 
-    @contextmanager
-    def _logging(self) -> Generator[None]:
+    def _logging(self) -> AbstractContextManager[None]:
         """Append the `bot` logger's INFO records to the run's log.
 
-        Not the root logger's: httpx logs every request, one per environment
-        step. A background trainer's stderr is the run's log already, and it
-        writes there: on Windows a second handle on the file would overwrite
+        The stderr of the run's own background trainer is that log already, and
+        it writes there: on Windows a second handle on the file would overwrite
         what the first one wrote. In the foreground, warnings and errors also
         go where Python sends those of a program that sets up no logging: to
         stderr, above the progress display.
         """
-        handlers: list[logging.Handler]
-        if self._background:
-            handlers = [logging.StreamHandler()]
+        log: logging.Handler
+        if self._output_is_log:
+            log = logging.StreamHandler()
         else:
             log_path = self._tracker.log_path(self._run_id)
-            handlers = [logging.FileHandler(log_path, encoding="utf-8")]
-        handlers[0].setFormatter(logging.Formatter(LOG_FORMAT))
+            log = logging.FileHandler(log_path, encoding="utf-8")
         if not self._background and logging.lastResort is not None:
-            handlers.append(logging.lastResort)
-        bot_logger = logging.getLogger("bot")
-        level = bot_logger.level
-        bot_logger.setLevel(logging.INFO)
-        for handler in handlers:
-            bot_logger.addHandler(handler)
-        try:
-            yield
-        finally:
-            for handler in handlers:
-                bot_logger.removeHandler(handler)
-            handlers[0].close()
-            bot_logger.setLevel(level)
+            return log_bot_records(log, logging.lastResort)
+        return log_bot_records(log)
 
     @contextmanager
     def _signals_stop(self) -> Generator[None]:
@@ -181,6 +215,8 @@ class RunSession:
 
     def _on_interrupt(self, signum: int, frame: Any) -> None:
         if self._ended:
+            # Too late for this run, not for a caller that goes on to another.
+            self._signalled = True
             return
         self._interrupts += 1
         if self._interrupts > 1:
@@ -194,7 +230,7 @@ class RunSession:
 
     def _stop_wanted(self) -> bool:
         """Whether to stop: signalled, or asked to by a request in a file."""
-        if self._signalled:
+        if self._signalled or self._caller_wants_stop():
             return True
         now = self._clock()
         if now - self._last_stop_check < STOP_CHECK_SECONDS:
@@ -216,7 +252,7 @@ class RunSession:
             self._save()
             logger.info("Training interrupted")
             if not self._background:
-                _print_stopped(run)
+                _print_stopped(run, self._resume_command)
             return
         except Exception as e:
             self._ended = True
@@ -235,7 +271,7 @@ class RunSession:
             run.stop()
         self._save()
         if not self._background:
-            _print_completion(metadata, run)
+            _print_completion(metadata, run, self._resume_command)
 
     async def _learn(self, orchestrator: TrainingOrchestrator) -> ModelMetadata | None:
         """Set the orchestrator up, load the run's checkpoint if any, and train."""
@@ -334,11 +370,13 @@ class RunSession:
             print_error("Training failed; the error is logged above")
 
 
-def _print_completion(metadata: ModelMetadata | None, run: TrainingRun) -> None:
+def _print_completion(
+    metadata: ModelMetadata | None, run: TrainingRun, resume_command: str
+) -> None:
     """Report a finished run's last registered model and its evaluations."""
     console.print()
     if run.state == "stopped":
-        _print_stopped(run)
+        _print_stopped(run, resume_command)
     if metadata is None:
         if run.config_snapshot["opponent"] == SELF_PLAY:
             print_warning("No snapshot was taken in this session")
@@ -361,14 +399,12 @@ def _print_completion(metadata: ModelMetadata | None, run: TrainingRun) -> None:
             console.print(f"    {evaluation.play.describe()}")
 
 
-def _print_stopped(run: TrainingRun) -> None:
+def _print_stopped(run: TrainingRun, resume_command: str) -> None:
     """Say how to continue a stopped run."""
     if run.last_checkpoint is None:
         print_warning("Training stopped before its first checkpoint")
         return
-    print_warning(
-        f"Training stopped; continue with `train resume --run-id {run.run_id}`"
-    )
+    print_warning(f"Training stopped; continue with `{resume_command}`")
     console.print(f"Last checkpoint: {run.last_checkpoint}", soft_wrap=True)
 
 
@@ -402,25 +438,29 @@ def _open_to_append(path: Path) -> BinaryIO:
 def spawn_trainer(tracker: RunTracker, run_id: str) -> subprocess.Popen[bytes]:
     """Spawn a detached process that trains a pending run.
 
-    Its output goes to the end of the run's log. The process returned ends when
-    the trainer does, but need not be the trainer: in a virtual environment on
-    Windows it is a launcher, with an ID of its own.
+    Its output goes to the end of the run's log.
     """
-    command = [
-        sys.executable,
-        "-m",
-        "bot.cli",
-        "train",
-        "run-background",
-        "--run-id",
-        run_id,
-    ]
+    return spawn_train_command(
+        ["run-background", "--run-id", run_id], tracker.log_path(run_id)
+    )
+
+
+def spawn_train_command(
+    arguments: list[str], log_path: Path
+) -> subprocess.Popen[bytes]:
+    """Spawn a detached process for a `train` subcommand, logging to a file.
+
+    The process returned ends when the one that runs the command does, but need
+    not be that one: in a virtual environment on Windows it is a launcher, with
+    an ID of its own.
+    """
+    command = [sys.executable, "-m", "bot.cli", "train", *arguments]
     creationflags = 0
     if sys.platform == "win32":
         creationflags = (
             subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
         )
-    with _open_to_append(tracker.log_path(run_id)) as log:
+    with _open_to_append(log_path) as log:
         return subprocess.Popen(  # noqa: S603  argv is sys.executable plus our CLI args, no shell
             command,
             stdin=subprocess.DEVNULL,

@@ -195,11 +195,33 @@ class TestGameClientCreateGame:
                         assert client._websocket is None  # No WebSocket in REST mode
 
     @pytest.mark.asyncio
-    async def test_create_game_websocket_mode_connects_ws(self) -> None:
-        """Test create_game in WebSocket mode connects WebSocket."""
-        client = GameClient(mode=ClientMode.WEBSOCKET)
+    @pytest.mark.parametrize(
+        ("ws_url", "room_id", "expected_url"),
+        [
+            (
+                "ws://localhost:4000/ws",
+                "room-123",
+                "ws://localhost:4000/ws?roomId=room-123",
+            ),
+            (
+                "ws://localhost:4000/ws?region=eu",
+                "room-123",
+                "ws://localhost:4000/ws?region=eu&roomId=room-123",
+            ),
+            (
+                "ws://localhost:4000/ws",
+                "a&b c",
+                "ws://localhost:4000/ws?roomId=a%26b+c",
+            ),
+        ],
+    )
+    async def test_create_game_websocket_mode_connects_ws(
+        self, ws_url: str, room_id: str, expected_url: str
+    ) -> None:
+        """Test create_game in WebSocket mode connects to a URL with the room ID."""
+        client = GameClient(ws_url=ws_url, mode=ClientMode.WEBSOCKET)
 
-        mock_response = make_create_game_response()
+        mock_response = make_create_game_response(roomId=room_id)
 
         mock_ws = AsyncMock()
 
@@ -224,9 +246,7 @@ class TestGameClientCreateGame:
                             )
 
                             # WebSocket should be connected
-                            mock_connect.assert_called_once_with(
-                                "ws://localhost:4000/ws"
-                            )
+                            mock_connect.assert_called_once_with(expected_url)
 
     @pytest.mark.asyncio
     async def test_create_game_with_training_options(self) -> None:
