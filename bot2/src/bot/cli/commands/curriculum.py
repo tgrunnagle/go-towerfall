@@ -153,6 +153,7 @@ def resume(
         # Else a killed trainer's run still says "running", and `_train` would
         # take that for the new process's training.
         get_tracker().cleanup_stale_runs()
+        _refuse_if_run_is_trained(curriculum)
     except (RunBusyError, CurriculumRefusedError) as e:
         _refuse(str(e))
     _train(curricula, curriculum, background, server_url or None)
@@ -251,6 +252,25 @@ def _get(curricula: CurriculumTracker, curriculum_id: str) -> Curriculum:
     if curriculum is None:
         _refuse(f"Curriculum '{curriculum_id}' not found")
     return curriculum
+
+
+def _refuse_if_run_is_trained(curriculum: Curriculum) -> None:
+    """Refuse if a trainer has the current step's run, resumed by its own ID.
+
+    Dead trainers' runs must have been recorded as failed before.
+
+    Raises:
+        CurriculumRefusedError: If one has it
+    """
+    current = curriculum.current
+    if current is None or current.run_id is None:
+        return
+    run = get_tracker().get_run(current.run_id)
+    if run is not None and (run.state == "running" or run.pid is not None):
+        raise CurriculumRefusedError(
+            f"Run '{run.run_id}' of curriculum '{curriculum.curriculum_id}' is being "
+            "trained by another process; wait until it has ended, or stop it"
+        )
 
 
 def _print_registry(curriculum: Curriculum) -> None:

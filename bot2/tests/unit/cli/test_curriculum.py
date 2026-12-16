@@ -7,13 +7,14 @@ import subprocess
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 import yaml
 from stable_baselines3.common.vec_env import DummyVecEnv, VecEnv
 from typer.testing import CliRunner
 
-from bot.cli.curriculum_session import CurriculumSession
+from bot.cli.curriculum_session import CurriculumSession, wait_for_training
 from bot.cli.curriculum_tracker import Curriculum, CurriculumTracker
 from bot.cli.main import app
 from bot.cli.run_tracker import RunTracker, TrainingRun
@@ -398,6 +399,34 @@ class TestCurriculum:
         ]
         assert [m.model_id for m in models(resumed)] == ["ppo_gen_000", "ppo_gen_001"]
 
+    @pytest.mark.parametrize("gate", [None, 0.3])
+    def test_completed_run_without_its_model_fails(
+        self,
+        training: FakeTraining,
+        monkeypatch: pytest.MonkeyPatch,
+        gate: float | None,
+    ) -> None:
+        """Its model was deleted before the gate was checked."""
+
+        def killed(*args: object) -> None:
+            raise ProcessKilled
+
+        file = write_curriculum(("stationary", gate), ("rule_based", None))
+        with monkeypatch.context() as patch:
+            patch.setattr(CurriculumSession, "_check_gate", killed)
+            with pytest.raises(ProcessKilled):
+                invoke("start", file)
+        curriculum = only_curriculum()
+        assert ModelRegistry(curriculum.registry_path).delete_model("ppo_gen_000")
+
+        exit_code, output = invoke("resume", curriculum.curriculum_id)
+        assert exit_code == 1
+        assert "is not in the registry" in output
+        resumed = only_curriculum()
+        assert resumed.state == "failed"
+        assert resumed.steps[0].passed is None
+        assert resumed.steps[1].run_id is None
+
     def test_resume_refused(self, training: FakeTraining) -> None:
         """AC3.3: a live curriculum, one that failed its gate, and others that
         have nothing to go on with."""
@@ -440,7 +469,7 @@ class TestCurriculum:
         assert "'nosuch' not found" in invoke("resume", "nosuch")[1]
 
     def test_run_that_another_process_trains_is_left_alone(
-        self, training: FakeTraining
+        self, training: FakeTraining, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Someone may have resumed the current run by its own ID."""
         training.before_step = stop_at(N_STEPS)
@@ -449,10 +478,32 @@ class TestCurriculum:
         run = run_of(curriculum, 0)
         run.start(pid=1)
         tracker().save_run(run)
+        curriculum_id = curriculum.curriculum_id
+        spawned: list[str] = []
+        monkeypatch.setattr(
+            "bot.cli.commands.curriculum.spawn_curriculum",
+            lambda *args: spawned.append("spawned"),
+        )
         with tracker().hold(run.run_id):
-            exit_code, output = invoke("resume", curriculum.curriculum_id)
-        assert exit_code == 1
-        assert "another process may be training it" in output
+            for mode in ([], ["--background"]):
+                exit_code, output = invoke("resume", curriculum_id, *mode)
+                assert exit_code == 1
+                assert f"Run '{run.run_id}'" in output
+                assert "is being trained by another process" in output
+            assert spawned == []
+            assert only_curriculum() == curriculum
+
+            # The other process took the run just after that check.
+            exit_code, _ = invoke("run-background", curriculum_id, "--attempt", "late")
+            assert exit_code == 1
+            ended = only_curriculum()
+            assert ended.state == "failed"
+            assert "another process may be training it" in (ended.error_message or "")
+            # The process is seen alive once more after it has recorded that.
+            process = Mock(**{"poll.side_effect": [None, 1]})
+            assert wait_for_training(
+                curricula(), tracker(), curriculum_id, process, "late"
+            ) == (ended, None)
         assert run_of(curriculum, 0) == run
 
     @pytest.mark.parametrize("by", ["request", "interrupt"])

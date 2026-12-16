@@ -381,7 +381,9 @@ def wait_for_training(
         if ended or time.monotonic() >= deadline:
             return curriculum, None
         current = curriculum.current
-        if curriculum.attempt == attempt and current is not None and current.run_id:
+        # A curriculum that has ended can have a run that another process trains.
+        training = curriculum.attempt == attempt and curriculum.state == "running"
+        if training and current is not None and current.run_id:
             run = runs.get_run(current.run_id)
             if run is not None and run.state == "running":
                 return curriculum, run
