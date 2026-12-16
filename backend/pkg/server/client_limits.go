@@ -53,8 +53,8 @@ const (
 	tooManyOpenRoomsMessage = "You have too many open games"
 )
 
-// clientLimits counts what each client does. Nil, the limits are off and allow everything.
-// It holds addresses, so nothing in it may be logged or sent.
+// clientLimits counts what each client does. A nil one is for limits that are off:
+// it allows everything. It holds addresses, so nothing in it may be logged or sent.
 type clientLimits struct {
 	// proxyHops is how many proxies there are in front of the server, see clientAddress
 	proxyHops int
@@ -126,8 +126,8 @@ func (l *clientLimits) clientOf(r *http.Request) netip.Prefix {
 }
 
 // count counts one use towards a limit of a client. If the client is over the limit it
-// counts nothing, reports that, and returns how long until the next use is allowed, which is never 0.
-// Otherwise it returns 0, and giveBack undoes the count.
+// counts nothing, reports that, and returns how long until the next use is allowed, which
+// is never 0. Otherwise it returns 0, and giveBack undoes the count.
 func (l *clientLimits) count(client netip.Prefix, limit clientLimit) (giveBack func(), wait time.Duration) {
 	if l == nil {
 		return func() {}, 0
