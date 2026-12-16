@@ -47,6 +47,7 @@ const (
 	ItemKindFeatherBoots = "boots"      // gives its holder one more air move and a slower fall for a while
 	ItemKindMagnet       = "magnet"     // pulls the arrows on the ground to its holder for a while
 	ItemKindCloak        = "cloak"      // hides its holder from the other players for a while
+	ItemKindGiant        = "giant"      // makes its holder twice as big for a while
 	ItemKindLowGravity   = "lowgravity" // lowers the gravity of every player and arrow in the room for a while
 )
 
@@ -151,8 +152,7 @@ const (
 	MineTriggerRadiusPx   = 50.0 // from an armed mine to the centre of a player that sets it off
 	MineLifetimeSec       = 30.0 // from the landing, until a mine that nobody set off is an ordinary arrow
 
-	BlinkArrowStepPx    = 1.0          // how far apart the places are that are tried for a blink arrow's shooter, back along its way
-	BlinkArrowMaxPushPx = PlayerRadius // how far a blink arrow's shooter is pushed out of blocks to fit at such a place
+	BlinkArrowStepPx = 1.0 // how far apart the places are that are tried for a blink arrow's shooter, back along its way
 
 	SplitArrowAngleDeg         = 12.0 // from the middle arrow of a split shot to each of the other two
 	SplitArrowExtraLifetimeSec = 10.0 // how long those two lie before they vanish
@@ -177,6 +177,12 @@ const (
 
 	CloakDurationSec        = 6.0 // from when a cloak is taken; firing an arrow ends it
 	CloakShimmerIntervalSec = 1.0 // from one time the other players see where a cloaked player is to the next; the first is when it takes the cloak
+
+	GiantDurationSec              = 8.0              // from when the item is taken
+	GiantRadiusPx                 = 2 * PlayerRadius // of a player that it makes a giant
+	GiantShakeMinFallMetersPerSec = 10.0             // the slowest fall after which a giant's landing on the ground shakes it
+	GiantShakeReachPx             = 160.0            // from the centre of a giant that lands to the centre of a player it throws up
+	GiantThrowSpeedMetersPerSec   = 12.0             // up, of a player that is thrown
 
 	LowGravityDurationSec = 8.0 // from when it is taken; taking another starts it again
 	LowGravityRatio       = 0.4 // the part of their normal gravity that acts on players and arrows meanwhile

@@ -9,8 +9,8 @@ import (
 )
 
 const (
-	// maxMoveStepPx bounds each step of a player's movement. It is below the player's
-	// radius, so a step from a free position cannot put the player's center inside a solid.
+	// maxMoveStepPx bounds each step of a player's movement. It is below the radius of any
+	// player, so a step from a free position cannot put the player's center inside a solid.
 	maxMoveStepPx = constants.PlayerRadius / 2
 	// maxWrapPushPx is the furthest a player is pushed to fit in after a room wrap.
 	// A wrap that needs more is blocked.
@@ -42,9 +42,43 @@ type contact struct {
 	axisX, axisY float64
 }
 
+// cornerContacts holds a point of contact with a corner that is not close to either axis, or
+// nil, for each side the player can be on: left or right of the point, and above or below it.
+type cornerContacts struct {
+	leftAbove, leftBelow, rightAbove, rightBelow *geo.Point
+}
+
+// add records c if it is such a contact.
+func (cc *cornerContacts) add(c *contact, x, y float64) {
+	if c.axisX != 0 || c.axisY != 0 {
+		return
+	}
+	switch left, above := x < c.point.X, y < c.point.Y; {
+	case left && above:
+		cc.leftAbove = c.point
+	case left:
+		cc.leftBelow = c.point
+	case above:
+		cc.rightAbove = c.point
+	default:
+		cc.rightBelow = c.point
+	}
+}
+
 // playerMotion is a player's position and velocity while it is being moved.
 type playerMotion struct {
 	x, y, dx, dy float64
+	// radius is the radius of the player's circle, which is bigger for a giant until giantEnd
+	radius   float64
+	giantEnd time.Time
+	// fallSpeed is how fast the player moves down in this part of its move, without what gravity
+	// adds meanwhile, so that a resting player has none however long the tick
+	fallSpeed float64
+	// shakes says that the player, as a giant, has landed hard
+	shakes bool
+	// thrown says that a giant's landing threw the player up, and that it has neither landed
+	// nor jumped, dashed or fallen fast since
+	thrown bool
 	// startX and startY are the position the motion began at
 	startX, startY float64
 	onGround       bool
@@ -88,10 +122,9 @@ func solidPolygons(objects []GameObject) []*geo.Polygon {
 	return solids
 }
 
-// findContact returns the player's contact with solid when centered at (x, y), or
-// nil if they do not touch.
-func findContact(x, y float64, solid *geo.Polygon) *contact {
-	const radius = constants.PlayerRadius
+// findContact returns the contact of a player of a radius with solid when centered at
+// (x, y), or nil if they do not touch.
+func findContact(x, y, radius float64, solid *geo.Polygon) *contact {
 	center := geo.NewPoint(x, y)
 	nearest := solid.NearestBoundaryPoint(center)
 	offX, offY := x-nearest.X, y-nearest.Y
@@ -119,10 +152,10 @@ func findContact(x, y float64, solid *geo.Polygon) *contact {
 	switch {
 	case math.Abs(normX) > axisLimit:
 		c.axisX = math.Copysign(1, normX)
-		c.pushX = c.axisX * axisPush(dist, normX, offY)
+		c.pushX = c.axisX * axisPush(radius, dist, normX, offY)
 	case math.Abs(normY) > axisLimit:
 		c.axisY = math.Copysign(1, normY)
-		c.pushY = c.axisY * axisPush(dist, normY, offX)
+		c.pushY = c.axisY * axisPush(radius, dist, normY, offX)
 	default:
 		c.pushX = normX * math.Max(0, c.depth)
 		c.pushY = normY * math.Max(0, c.depth)
@@ -133,8 +166,7 @@ func findContact(x, y float64, solid *geo.Polygon) *contact {
 // axisPush returns how far the player must move along an axis to be one radius from
 // a contact point that is signedDist away, where norm is the contact normal's
 // component on that axis and cross is the offset on the other axis.
-func axisPush(signedDist, norm, cross float64) float64 {
-	const radius = constants.PlayerRadius
+func axisPush(radius, signedDist, norm, cross float64) float64 {
 	clearance := math.Sqrt(math.Max(0, radius*radius-cross*cross))
 	return math.Max(0, clearance-signedDist*math.Abs(norm))
 }
@@ -143,25 +175,51 @@ func axisPush(signedDist, norm, cross float64) float64 {
 // cancels its velocity into each surface it touches. It reports whether the player
 // ended up clear of every solid.
 func (m *playerMotion) pushOut(solids []*geo.Polygon) bool {
+	var corners cornerContacts
 	for range maxPushOuts {
 		var deepest *contact
 		for _, solid := range solids {
-			c := findContact(m.x, m.y, solid)
+			c := findContact(m.x, m.y, m.radius, solid)
 			if c == nil {
 				continue
 			}
 			m.touch(c)
+			corners.add(c, m.x, m.y)
 			if c.depth > contactSlopPx && (deepest == nil || c.depth > deepest.depth) {
 				deepest = c
 			}
 		}
 		if deepest == nil {
+			m.touchBetween(corners)
 			return true
 		}
 		m.x += deepest.pushX
 		m.y += deepest.pushY
 	}
-	return !overlapsAny(m.x, m.y, solids)
+	m.touchBetween(corners)
+	return !overlapsAny(m.x, m.y, m.radius, solids)
+}
+
+// touchBetween applies the contacts of one push-out with corners. The player slides past one
+// corner, but two that hold a giant from both sides are a gap that it is too big for. Together
+// they stop it as a surface does, so that it stands on a gap of three blocks and can jump. The gaps
+// that are too narrow for a player of the normal size never hold it by such corners alone.
+func (m *playerMotion) touchBetween(corners cornerContacts) {
+	if !m.isGiant() {
+		return
+	}
+	if corners.leftAbove != nil && corners.rightAbove != nil {
+		m.touch(&contact{point: corners.leftAbove, axisY: -1})
+	}
+	if corners.leftBelow != nil && corners.rightBelow != nil {
+		m.touch(&contact{point: corners.leftBelow, axisY: 1})
+	}
+	if corners.leftAbove != nil && corners.leftBelow != nil {
+		m.touch(&contact{point: corners.leftAbove, axisX: -1})
+	}
+	if corners.rightAbove != nil && corners.rightBelow != nil {
+		m.touch(&contact{point: corners.rightAbove, axisX: 1})
+	}
 }
 
 // touch applies a contact to the player's velocity.
@@ -173,7 +231,7 @@ func (m *playerMotion) touch(c *contact) {
 	}
 	// A player already moving up is leaving the ground, not standing on it
 	if c.axisY < 0 && m.dy >= 0 {
-		m.onGround = true
+		m.touchGround()
 	}
 	if m.dy*c.axisY < 0 {
 		m.dy = 0
@@ -186,10 +244,10 @@ func (m *playerMotion) touch(c *contact) {
 	}
 }
 
-// overlapsAny reports whether a player centered at (x, y) overlaps any of solids.
-func overlapsAny(x, y float64, solids []*geo.Polygon) bool {
+// overlapsAny reports whether a player of a radius centered at (x, y) overlaps any of solids.
+func overlapsAny(x, y, radius float64, solids []*geo.Polygon) bool {
 	for _, solid := range solids {
-		if c := findContact(x, y, solid); c != nil && c.depth > contactSlopPx {
+		if c := findContact(x, y, radius, solid); c != nil && c.depth > contactSlopPx {
 			return true
 		}
 	}
@@ -219,9 +277,9 @@ func (m *playerMotion) resting() bool {
 }
 
 // moveTo moves the player to now, stopping at the solid objects among roomObjects. A
-// dash, a wall jump's lock or feather boots that end on the way split the move at their end
-// time, and so does a change of the room's gravity. It reads the player's state but does not
-// change it.
+// dash, a wall jump's lock, feather boots or a giant's time that end on the way split the move at
+// their end time, and so does a change of the room's gravity. It reads the player's state but does
+// not change it.
 func (p *PlayerGameObject) moveTo(now time.Time, roomObjects []GameObject) *playerMotion {
 	number := func(key string) float64 {
 		value, _ := p.GetStateValue(key)
@@ -232,6 +290,7 @@ func (p *PlayerGameObject) moveTo(now time.Time, roomObjects []GameObject) *play
 	m := &playerMotion{
 		x: number(constants.StateX), y: number(constants.StateY),
 		dx: number(constants.StateDx), dy: number(constants.StateDy),
+		radius:    number(constants.StateRadius),
 		jumpCount: jumpCount.(int),
 		dashing:   p.dashing,
 		dashEnd:   p.dashEnd,
@@ -239,6 +298,7 @@ func (p *PlayerGameObject) moveTo(now time.Time, roomObjects []GameObject) *play
 		kickEnd:   p.kickEnd,
 		lastWall:  p.lastWall,
 		lastWrap:  p.lastWrap,
+		thrown:    p.thrown,
 		walkDx:    p.walkVelocity(),
 		effects:   p.roomEffects,
 		solids:    solidPolygons(roomObjects),
@@ -247,6 +307,8 @@ func (p *PlayerGameObject) moveTo(now time.Time, roomObjects []GameObject) *play
 
 	from := lastUpdate.(time.Time)
 	m.boots, m.bootsEnd = p.featherBoots(from)
+	_, m.giantEnd = p.timedEffect(constants.ItemKindGiant, from)
+	m.expireGiant(from)
 	if m.dashing {
 		from = m.dashTo(from, now)
 		if m.dashing || !from.Before(now) {
@@ -261,14 +323,15 @@ func (p *PlayerGameObject) moveTo(now time.Time, roomObjects []GameObject) *play
 		}
 		from = end
 		m.expireBoots(end)
+		m.expireGiant(end)
 		if m.kicking && !end.Before(m.kickEnd) {
 			m.endKick()
 		}
 	}
 }
 
-// nextEnd returns when the first of a wall jump's lock and feather boots ends, if one does so
-// by now, and whether one does. Otherwise the time is now.
+// nextEnd returns when the first of a wall jump's lock, feather boots and a giant's time ends, if
+// one does so by now, and whether one does. Otherwise the time is now.
 func (m *playerMotion) nextEnd(now time.Time) (end time.Time, ends bool) {
 	end = now
 	if m.kicking && !end.Before(m.kickEnd) {
@@ -276,6 +339,9 @@ func (m *playerMotion) nextEnd(now time.Time) (end time.Time, ends bool) {
 	}
 	if m.boots && !end.Before(m.bootsEnd) {
 		end, ends = m.bootsEnd, true
+	}
+	if m.isGiant() && !end.Before(m.giantEnd) {
+		end, ends = m.giantEnd, true
 	}
 	return end, ends
 }
@@ -289,6 +355,7 @@ func (m *playerMotion) dashTo(from, now time.Time) time.Time {
 		to = m.dashEnd
 	}
 	duration := to.Sub(from)
+	m.fallSpeed = m.dy
 	used := m.travel(m.dx*duration.Seconds(), m.dy*duration.Seconds())
 	if m.onGround {
 		m.jumpCount = 0
@@ -298,6 +365,7 @@ func (m *playerMotion) dashTo(from, now time.Time) time.Time {
 	}
 	// Before the end of the dash, which depends on the air moves the player then has
 	m.expireBoots(to)
+	m.expireGiant(to)
 	if m.stopped() || !now.Before(m.dashEnd) {
 		m.endDash()
 	}
@@ -318,6 +386,7 @@ func (m *playerMotion) fallFor(elapsedSec, ratio float64) {
 	const gravity = constants.PlayerGravityMetersPerSec2 * constants.PxPerMeter
 	const maxSpeed = constants.MaxVelocityMetersPerSec * constants.PxPerMeter
 	moveX, moveY := m.dx*elapsedSec, m.dy*elapsedSec
+	m.fallSpeed = m.dy
 	m.dx = capVelocity(m.dx, maxSpeed)
 	m.dy = capVelocity(m.pulledDown(gravity*ratio*elapsedSec), maxSpeed)
 	m.travel(moveX, moveY)
@@ -336,7 +405,7 @@ func (m *playerMotion) travel(moveX, moveY float64) float64 {
 		prevX, prevY := m.x, m.y
 		m.x += stepX
 		m.y += stepY
-		if !m.pushOut(m.solids) && !overlapsAny(prevX, prevY, m.solids) {
+		if !m.pushOut(m.solids) && !overlapsAny(prevX, prevY, m.radius, m.solids) {
 			// Nowhere to go: stay at the last free position
 			m.x, m.y = prevX, prevY
 			break
@@ -438,13 +507,22 @@ func (m *playerMotion) land() {
 	m.kicking = false
 	m.lastWall = noWall
 	m.lastWrap = noWrapYet
+	m.thrown = false
 	m.jumpCount = 0
 }
 
 // storeMotion makes m, with any change of velocity since moveTo, the player's
 // location at now.
 func (p *PlayerGameObject) storeMotion(m *playerMotion, now time.Time) {
+	if p.stompCheck != nil {
+		// To grow or to shrink is not to rise or to fall
+		p.stompCheck.y += p.radius() - m.radius
+	}
+	if m.shakes {
+		p.shakeAt = geo.NewPoint(m.x, m.y)
+	}
 	p.setStates(map[string]interface{}{
+		constants.StateRadius:            m.radius,
 		constants.StateX:                 m.x,
 		constants.StateY:                 m.y,
 		constants.StateDx:                m.dx,
@@ -455,5 +533,6 @@ func (p *PlayerGameObject) storeMotion(m *playerMotion, now time.Time) {
 	p.dashing, p.dashEnd = m.dashing, m.dashEnd
 	p.kicking, p.kickEnd, p.lastWall = m.kicking, m.kickEnd, m.lastWall
 	p.lastWrap = m.lastWrap
+	p.thrown = m.thrown
 	p.onGround = m.resting()
 }

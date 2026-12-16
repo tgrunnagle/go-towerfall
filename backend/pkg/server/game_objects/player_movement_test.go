@@ -84,7 +84,7 @@ func TestPlayerTick_HitsCornerDiagonally_SlidesPast(t *testing.T) {
 			clock.Advance(20 * time.Millisecond)
 			player.Handle(tickEvent(), []GameObject{player, block})
 			x, y := playerValue(t, player, constants.StateX), playerValue(t, player, constants.StateY)
-			if overlapsAny(x, y, solidPolygons([]GameObject{block})) {
+			if overlapsAny(x, y, constants.PlayerRadius, solidPolygons([]GameObject{block})) {
 				t.Fatalf("dy %v: player at (%v, %v) overlaps the block", dy, x, y)
 			}
 		}
