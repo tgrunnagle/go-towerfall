@@ -526,6 +526,7 @@ Game lobby with create/join forms.
 | Map Selection | Player Name |
 | First to | Join as Spectator checkbox |
 | Items | |
+| Item Drop Rate | |
 
 **First to** is the number of round wins that wins a match: 3, 5 (preselected) or 10, or free play, which is sent as `roundsToWin: 0`. The name fields take at most 64 characters, the server's limit.
 
@@ -533,11 +534,13 @@ Game lobby with create/join forms.
 
 | Option | Request |
 |--------|---------|
-| All items (preselected) | `itemDrops: true` alone, so that kinds added to the server later drop too |
+| All items (preselected) | `itemDrops: true` without `itemKinds`, so that kinds added to the server later drop too |
 | No items | `itemDrops: false` |
 | Select items | `itemDrops: true` and `itemKinds`, the kinds that are on |
 
 "Select items" opens [ItemsDialog](../../frontend/src/components/ItemsDialog.js), a `<dialog>` with a grid of a card per kind from `getItems()`: its picture, name and description. A click turns the card on or off, which shades it. All are on at first. The X or Escape closes the window. The field then reads "Selected items (n of m)", so that picking "Select items" again is a change, which opens the window again. The choices stay while the window is closed or another option is chosen. With every item off, "Start Game" is disabled and a hint says why. The option is disabled until the list is there. If the list cannot be loaded a note says so, and the other two options still work.
+
+**Item Drop Rate** is how long after the start, or after the last item was taken, the next one drops: 2, 5, 10 (preselected), 20 or 30 s, sent as `itemDropIntervalSec`. With "No items" it is disabled and not sent.
 
 A card's picture is drawn by `drawItemIcon()` of [ItemIcon.js](../../frontend/public/ItemIcon.js), which `GameModule.js` puts on `window`: the item's sprite, or its plain shape until the sheet loads and for a kind without a frame.
 
@@ -580,7 +583,7 @@ Axios instance with 5s timeout. Base URL from `window.APP_CONFIG.BACKEND_API_URL
 |----------|----------|---------|----------|
 | `getMaps()` | GET `/api/maps` | - | `{maps: [{type, name}]}` |
 | `getItems()` | GET `/api/items` | - | `{items: [{kind, type, name, description}]}` |
-| `createGame()` | POST `/api/createGame` | `{playerName, roomName, mapType, roundsToWin, itemDrops, itemKinds?}` | `{roomId, playerId, playerToken, roomCode, canvasSizeX, canvasSizeY}` |
+| `createGame()` | POST `/api/createGame` | `{playerName, roomName, mapType, roundsToWin, itemDrops, itemKinds?, itemDropIntervalSec?}` | `{roomId, playerId, playerToken, roomCode, canvasSizeX, canvasSizeY}` |
 | `joinGame()` | POST `/api/joinGame` | `{playerName, roomCode, roomPassword, isSpectator}` | `{roomId, playerId, playerToken, roomCode, isSpectator, canvasSizeX, canvasSizeY, trainingMode?, tickMultiplier?, maxGameDurationSec?, maxKills?}` |
 | `getTrainingSessions()` | GET `/api/training/sessions` | - | `{sessions: [...]}` |
 

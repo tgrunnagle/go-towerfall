@@ -25,6 +25,16 @@ const SELECTED_ITEMS = 'selected';
 // change when its own value is picked again, so "Select items" must not be it
 const CHOSEN_ITEMS = 'chosen';
 
+// Seconds until the next item drops, from the start or from when the last one was taken
+const ITEM_DROP_INTERVAL_OPTIONS = [
+  { value: 2, label: 'Very fast (2 seconds)' },
+  { value: 5, label: 'Fast (5 seconds)' },
+  { value: 10, label: 'Normal (10 seconds)' },
+  { value: 20, label: 'Slow (20 seconds)' },
+  { value: 30, label: 'Very slow (30 seconds)' },
+];
+const PRESELECTED_ITEM_DROP_INTERVAL = 10;
+
 // The server refuses a longer player name
 const MAX_PLAYER_NAME_LENGTH = 64;
 
@@ -43,6 +53,7 @@ const LandingPage = () => {
   const [selectedMap, setSelectedMap] = useState('');
   const [roundsToWin, setRoundsToWin] = useState(PRESELECTED_ROUNDS_TO_WIN);
   const [itemChoice, setItemChoice] = useState(ALL_ITEMS);
+  const [itemDropIntervalSec, setItemDropIntervalSec] = useState(PRESELECTED_ITEM_DROP_INTERVAL);
   const [items, setItems] = useState([]);
   const [itemsFailed, setItemsFailed] = useState(false);
   const [untickedKinds, setUntickedKinds] = useState([]);
@@ -109,6 +120,7 @@ const LandingPage = () => {
         mapType: selectedMap,
         roundsToWin,
         itemDrops: itemChoice !== NO_ITEMS,
+        ...(itemChoice !== NO_ITEMS && { itemDropIntervalSec }),
         ...(itemChoice === SELECTED_ITEMS && { itemKinds: tickedKinds })
       });
       
@@ -259,6 +271,22 @@ const LandingPage = () => {
                   </select>
                   {itemsFailed && <p className="hint">The list of items could not be loaded, so you cannot select from it</p>}
                   {noItemTicked && <p className="hint">Pick at least one item, or choose "No items"</p>}
+                </div>
+
+                <div className="form-group">
+                  <label htmlFor="item-drop-rate-select">Item Drop Rate</label>
+                  <select
+                    id="item-drop-rate-select"
+                    value={itemDropIntervalSec}
+                    onChange={(e) => setItemDropIntervalSec(Number(e.target.value))}
+                    disabled={isLoading || itemChoice === NO_ITEMS}
+                  >
+                    {ITEM_DROP_INTERVAL_OPTIONS.map(({ value, label }) => (
+                      <option key={value} value={value}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
                 </div>
 
                 {itemsDialogOpen && (

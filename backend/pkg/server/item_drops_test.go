@@ -99,6 +99,59 @@ func TestItemDrops_Timing_OneAtATime(t *testing.T) {
 	expectNextItem(t, room, clock, 10*time.Second)
 }
 
+func TestHandleCreateGame_ItemDropInterval(t *testing.T) {
+	t.Parallel()
+	s := NewServer()
+	for name, tt := range map[string]struct {
+		fields map[string]any
+		want   time.Duration // 0 if the request is refused
+	}{
+		"left out":          {fields: map[string]any{"itemDrops": true}, want: 10 * time.Second},
+		"zero":              {fields: map[string]any{"itemDrops": true, "itemDropIntervalSec": 0}, want: 10 * time.Second},
+		"shortest":          {fields: map[string]any{"itemDrops": true, "itemDropIntervalSec": 1}, want: time.Second},
+		"longest":           {fields: map[string]any{"itemDrops": true, "itemDropIntervalSec": 60}, want: time.Minute},
+		"negative":          {fields: map[string]any{"itemDrops": true, "itemDropIntervalSec": -1}},
+		"too long":          {fields: map[string]any{"itemDrops": true, "itemDropIntervalSec": 61}},
+		"without itemDrops": {fields: map[string]any{"itemDropIntervalSec": 5}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			request := map[string]any{"playerName": "player", "roomName": "room", "mapType": "default"}
+			maps.Copy(request, tt.fields)
+			recorder := doJSON(t, s.HandleCreateGame, http.MethodPost, "/api/createGame", request, nil)
+			if tt.want == 0 {
+				if recorder.Code != http.StatusBadRequest {
+					t.Errorf("status %d, want 400: %s", recorder.Code, recorder.Body)
+				}
+				return
+			}
+			if recorder.Code != http.StatusOK {
+				t.Fatalf("status %d, want 200: %s", recorder.Code, recorder.Body)
+			}
+			var created CreateGameHTTPResponse
+			if err := json.Unmarshal(recorder.Body.Bytes(), &created); err != nil {
+				t.Fatalf("Failed to decode create response: %v", err)
+			}
+			room := mustRoom(t, s, created.RoomID)
+			t.Cleanup(room.StopTickLoop)
+			if got := room.itemDrops.interval; got != tt.want {
+				t.Errorf("the room waits %v for an item, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestItemDrops_Interval_SetsEveryWait(t *testing.T) {
+	t.Parallel()
+	room, clock := newManualClockRoom(t, nil, WithItemDrops(constants.ItemKindBomb), WithItemDropInterval(3*time.Second))
+
+	expectNextItem(t, room, clock, 3*time.Second)
+	x, y := itemXY(t, onlyItem(t, room))
+	placePlayer(room, roomPlayer(t, room, "victim"), x, y)
+	tickUpdate(t, room, clock)
+	expectNextItem(t, room, clock, 3*time.Second)
+}
+
 func TestItemDrops_Item_AppearsAtFreeSpawnLocation(t *testing.T) {
 	t.Parallel()
 	for seed := range int64(20) {
