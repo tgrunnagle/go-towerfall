@@ -14,6 +14,8 @@
 #                   through its own origin (nginx proxies /api/ and /ws).
 #   K8S_BOT2        "true" (default) or "false"; other values are an error. With "false", bot2 is not
 #                   rendered, and --apply deletes any existing bot2 Deployment.
+#   BACKEND_REPLICAS
+#                   Number of backend pods (default: 1), a whole number of at least 1.
 #   SIEM_OTLP_ENDPOINT
 #                   Base URL of an OTLP/HTTP receiver that the backend sends its SIEM events
 #                   to, e.g. http://collector.example.svc:4318 (default: none, which sends no events).
@@ -30,7 +32,7 @@ command -v envsubst >/dev/null 2>&1 || {
 # the k8s:* tasks) win over .env, matching install.ps1.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SETTINGS=(IMAGE_REGISTRY IMAGE_TAG BACKEND_IMAGE FRONTEND_IMAGE BOT2_IMAGE
-  K8S_CONTEXT K8S_TUNNEL K8S_BOT2 SIEM_OTLP_ENDPOINT
+  K8S_CONTEXT K8S_TUNNEL K8S_BOT2 BACKEND_REPLICAS SIEM_OTLP_ENDPOINT
   CF_TUNNEL_ID CF_ACCOUNT_TAG CF_TUNNEL_SECRET API_DOMAIN FRONTEND_DOMAIN)
 if [[ -f "$SCRIPT_DIR/.env" ]]; then
   preset=()
@@ -50,11 +52,17 @@ export FRONTEND_IMAGE="${FRONTEND_IMAGE:-$IMAGE_REGISTRY/frontend:$IMAGE_TAG}"
 export BOT2_IMAGE="${BOT2_IMAGE:-$IMAGE_REGISTRY/bot2:$IMAGE_TAG}"
 K8S_TUNNEL="${K8S_TUNNEL:-true}"
 K8S_BOT2="${K8S_BOT2:-true}"
+export BACKEND_REPLICAS="${BACKEND_REPLICAS:-1}"
 export SIEM_OTLP_ENDPOINT="${SIEM_OTLP_ENDPOINT:-}"
 
 # Anything else would skip bot2 and delete it on --apply
 if [[ "$K8S_BOT2" != "true" && "$K8S_BOT2" != "false" ]]; then
   echo "ERROR: K8S_BOT2 must be true or false, got '$K8S_BOT2'"
+  exit 1
+fi
+
+if ! [[ "$BACKEND_REPLICAS" =~ ^[1-9][0-9]*$ ]]; then
+  echo "ERROR: BACKEND_REPLICAS must be a whole number of at least 1, got '$BACKEND_REPLICAS'"
   exit 1
 fi
 
@@ -71,7 +79,7 @@ if [[ -n "${K8S_CONTEXT:-}" ]]; then
   KUBECTL+=(--context "$K8S_CONTEXT")
 fi
 
-SUBST_VARS=(BACKEND_IMAGE FRONTEND_IMAGE BOT2_IMAGE SIEM_OTLP_ENDPOINT BACKEND_WS_URL_JS BACKEND_API_URL_JS BACKEND_PROXY_LOCATIONS)
+SUBST_VARS=(BACKEND_IMAGE FRONTEND_IMAGE BOT2_IMAGE BACKEND_REPLICAS SIEM_OTLP_ENDPOINT BACKEND_WS_URL_JS BACKEND_API_URL_JS BACKEND_PROXY_LOCATIONS)
 
 if [[ "$K8S_TUNNEL" == "true" ]]; then
   TUNNEL_VARS=(CF_TUNNEL_ID CF_ACCOUNT_TAG CF_TUNNEL_SECRET API_DOMAIN FRONTEND_DOMAIN)

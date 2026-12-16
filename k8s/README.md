@@ -29,6 +29,7 @@ This directory contains Kubernetes manifests for deploying the go-towerfall appl
 | `K8S_CONTEXT` | kubectl context to apply to (default: current; set by the tasks) | `kind-towerfall-my-worktree` |
 | `K8S_TUNNEL` | `true` to deploy the Cloudflare tunnel (default `true`; set by the tasks) | `false` |
 | `K8S_BOT2` | `true` (default) or `false`; any other value is an error. With `false`, bot2 is not rendered and `--apply` deletes any existing bot2 Deployment | `false` |
+| `BACKEND_REPLICAS` | Number of backend pods (default `1`); anything but a whole number of at least 1 is an error. With more than one, a game can be joined and played through any pod (see [Several Pods](../docs/architecture/backend.md#several-pods)). Each game still lives in the memory of one pod and ends with it. Lowering the number ends the games of the removed pods | `2` |
 | `SIEM_OTLP_ENDPOINT` | Base URL of an OTLP/HTTP receiver in the cluster that the backend sends its [SIEM events](../docs/architecture/backend.md#siem-events) to: `http://` or `https://`, a lowercase host, and an optional port and path, with no user name or password. It becomes `OTEL_EXPORTER_OTLP_ENDPOINT` on the backend. Unset (default), the backend sends none. Changing it restarts the backend, which ends the games in progress. Only the scripts in this directory read it: production is deployed from a private infrastructure repository, which would have to set `OTEL_EXPORTER_OTLP_ENDPOINT` on the backend itself. Before setting it on a public backend, add a rate limit: anyone can cause events | `http://collector.example.svc:4318` |
 
 ## Quick Start Using Task Commands
@@ -422,7 +423,13 @@ docker exec -it towerfall-control-plane kubectl get nodes
     |   +---------------+   +---------------+   |
     |   | backend       |   | frontend      |   |
     |   | (replica 1)   |   | (replica 2)   |   |
-    |   +---------------+   +---------------+   |
+    |   +---+-------^---+   +---------------+   |
+    |       |       |                           |
+    |       v       | requests for rooms        |
+    |   +-----------+---+ of other pods         |
+    |   | backend-peers |                       |
+    |   | (headless)    |                       |
+    |   +---------------+                       |
     |                                           |
     |   +---------------+                       |
     |   | bot2          |                       |
@@ -430,6 +437,8 @@ docker exec -it towerfall-control-plane kubectl get nodes
     |   +---------------+                       |
     +-------------------------------------------+
 ```
+
+The `backend` Deployment has one replica unless `BACKEND_REPLICAS` says otherwise. `backend-peers` is a headless Service: its name resolves to the address of every backend pod, ready or not. A backend pod that gets a request for a room it does not hold asks the pods at these addresses for it and passes the request on to the one that does (`BACKEND_PEERS_HOST`, see [Several Pods](../docs/architecture/backend.md#several-pods)).
 
 ## Container Security
 
@@ -470,6 +479,10 @@ Leave `TRAINING_STEP_API_ENABLED` unset on the backend Deployment. It enables st
 | Decision | Rationale |
 |----------|-----------|
 | ClusterIP services only | Cloudflared handles external exposure; no need for LoadBalancer/NodePort |
+| Backend pods pass requests on to each other | In tunnel mode cloudflared sends the API hostname straight to `backend-service`, without nginx, so only the backend can route a request to the pod that holds its room in every mode |
+| `backend` is a Deployment, not a StatefulSet | A StatefulSet, with the pod's number in the room code, would stop the old pod before the new one is ready on every deploy |
+| Backend pods find each other through DNS | The Kubernetes API would need a service account token, and no pod mounts one |
+| `backend-peers` publishes pods that are not ready | The games of a pod that misses its readiness probe go on, and a new pod can be found before it takes traffic |
 | Runtime config.js injection | Avoids rebuilding frontend image for URL changes |
 | Separate hostnames (api/game) | Clean routing; WebSocket support on api hostname |
 | bot2 serves bots on the CPU | The pod's live-bot inference runs on the CPU by default (`DEFAULT_DEVICE`); `DEFAULT_DEVICE=cuda` plus the GPU limit commented out in `bot2.yaml` selects a GPU |

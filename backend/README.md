@@ -67,6 +67,7 @@ task be:vet         # Static analysis with go vet
 | `/api/rooms/{id}/players/{pid}/action` | POST | Submit bot actions |
 | `/api/training/sessions` | GET | List training sessions |
 | `/api/training/step` | POST | Step many stepped rooms in one request (only with `TRAINING_STEP_API_ENABLED=true`) |
+| `/internal/rooms` | GET | Tell another backend pod whether this one holds a room (only with `BACKEND_PEERS_HOST`) |
 
 ## Environment Variables
 
@@ -75,4 +76,5 @@ task be:vet         # Static analysis with go vet
 | `TRAINING_STEP_API_ENABLED` | unset (off) | Set to `true` to allow stepped rooms (`stepped: true` on `/api/createGame`) and register `POST /api/training/step`. It also allows training rooms with a `tickMultiplier` above 1, and turns off the limit of 50 rooms. The limits of 256 stepped rooms and of 16 players and spectators in a room always apply. `createGame` is unauthenticated, so with the flag on anyone who can reach the port can create any number of rooms and step them; never set it on a publicly routed backend. See [docs/architecture/backend.md](../docs/architecture/backend.md#training-step-api). |
 | `DEV_MODE` | unset (off) | Not read yet. `docker-compose.yaml` sets it from `task compose DEV_MODE=...` (default `false`). |
 | `BOT_SERVICE_URL` | `http://localhost:8080` | Bot Service the add/remove bot endpoints forward to |
+| `BACKEND_PEERS_HOST` | unset (off) | DNS name that resolves to the address of every backend pod, this one included, each serving on port 4000. With it, a request for a room that another pod holds is passed on to that pod, so a game can be joined and played through any of them. See [docs/architecture/backend.md](../docs/architecture/backend.md#several-pods). |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | unset (off) | Base URL of an OTLP/HTTP receiver that gets the server's SIEM events, such as `http://localhost:4318`; the server posts them to `<base>/v1/logs`. Must be an absolute `http` or `https` URL; with an invalid value the server logs an error, without the value, and sends nothing. `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` has no effect. See [docs/architecture/backend.md](../docs/architecture/backend.md#siem-events). |

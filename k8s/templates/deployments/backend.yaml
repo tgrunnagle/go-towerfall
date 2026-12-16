@@ -6,7 +6,7 @@ metadata:
   labels:
     app: backend
 spec:
-  replicas: 1
+  replicas: ${BACKEND_REPLICAS}
   selector:
     matchLabels:
       app: backend
@@ -30,6 +30,10 @@ spec:
             # Empty sends no SIEM events
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: "${SIEM_OTLP_ENDPOINT}"
+            # The final dot makes the name absolute, so it is looked up once and not with
+            # each of the pod's search domains first
+            - name: BACKEND_PEERS_HOST
+              value: "backend-peers.towerfall.svc.cluster.local."
           securityContext:
             runAsUser: 10001
             runAsGroup: 10001

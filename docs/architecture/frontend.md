@@ -594,7 +594,7 @@ Axios instance with 5s timeout. Base URL from `window.APP_CONFIG.BACKEND_API_URL
 
 ### Connection
 
-Each game has a connection of its own, which `initGame()` opens and `exitGame()` closes. The lobby uses only HTTP. The URL names the room, as `/ws?roomId=<roomId>`. The server does not read it yet (see [backend.md](backend.md#websocket-protocol)).
+Each game has a connection of its own, which `initGame()` opens and `exitGame()` closes. The lobby uses only HTTP. The URL names the room, as `/ws?roomId=<roomId>`. With several backend pods, that takes the connection to the pod that holds the room (see [backend.md](backend.md#several-pods)).
 
 - **Join:** every time the connection opens, the client sends `RejoinGame` with the room, player and token of the game.
 - **Drop:** when the connection closes with any code but 1000 and 1001, the page shows "Connecting to server...", and the client tries again every 2 s (`RECONNECT_DELAY_MS`) until it connects or the player exits. At most one attempt is under way. The server keeps the player in the room meanwhile.

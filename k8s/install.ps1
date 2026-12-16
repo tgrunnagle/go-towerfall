@@ -14,6 +14,8 @@
 #                   through its own origin (nginx proxies /api/ and /ws).
 #   K8S_BOT2        "true" (default) or "false"; other values are an error. With "false", bot2 is not
 #                   rendered, and -Apply deletes any existing bot2 Deployment.
+#   BACKEND_REPLICAS
+#                   Number of backend pods (default: 1), a whole number of at least 1.
 #   SIEM_OTLP_ENDPOINT
 #                   Base URL of an OTLP/HTTP receiver that the backend sends its SIEM events
 #                   to, e.g. http://collector.example.svc:4318 (default: none, which sends no events).
@@ -52,6 +54,11 @@ if ($Bot2Setting -cne "true" -and $Bot2Setting -cne "false") {
     exit 1
 }
 $Bot2 = $Bot2Setting -ceq "true"
+$BackendReplicas = Get-Setting "BACKEND_REPLICAS" "1"
+if ($BackendReplicas -notmatch '^[1-9][0-9]*\z') {
+    Write-Error "ERROR: BACKEND_REPLICAS must be a whole number of at least 1, got '$BackendReplicas'"
+    exit 1
+}
 $SiemEndpoint = Get-Setting "SIEM_OTLP_ENDPOINT"
 $Context = Get-Setting "K8S_CONTEXT"
 
@@ -69,6 +76,7 @@ $Values = [ordered]@{
     BACKEND_IMAGE      = Get-Setting "BACKEND_IMAGE" "$Registry/backend:$Tag"
     FRONTEND_IMAGE     = Get-Setting "FRONTEND_IMAGE" "$Registry/frontend:$Tag"
     BOT2_IMAGE         = Get-Setting "BOT2_IMAGE" "$Registry/bot2:$Tag"
+    BACKEND_REPLICAS   = $BackendReplicas
     SIEM_OTLP_ENDPOINT = $SiemEndpoint
 }
 
