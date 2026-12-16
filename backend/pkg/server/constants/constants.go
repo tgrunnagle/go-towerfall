@@ -144,7 +144,7 @@ const (
 // Item constants
 const (
 	ItemRadius            = 12.0
-	ItemDropIntervalSec   = 10.0 // from the start of the room, or from when the last item was taken
+	ItemDropIntervalSec   = 10.0 // from the start of the room, or from when the last item was taken, unless the room sets its own
 	BombBlastRadiusPx     = 80.0 // from the centre of a blast, of a bomb, a mine or a hot potato, to the centre of a player it kills
 	BouncyArrowBounces    = 3    // contacts with a block that a bouncy arrow bounces off; the next one lands it
 	BouncyArrowSpeedRatio = 0.9  // the part of its speed that a bouncy arrow keeps at each bounce

@@ -198,6 +198,8 @@ type roomConfig struct {
 	itemDrops bool
 	// itemKinds are the kinds that drop, or every one if it is empty
 	itemKinds []string
+	// itemDropInterval is the wait for the next item, or 0 for the default one
+	itemDropInterval time.Duration
 	// roundsToWin makes a match room, unless it is 0
 	roundsToWin int
 	siem        siemEvents
@@ -237,6 +239,15 @@ func WithItemDrops(kinds ...string) RoomOption {
 	return func(c *roomConfig) {
 		c.itemDrops = true
 		c.itemKinds = kinds
+	}
+}
+
+// WithItemDropInterval sets how long after the start of the room, or after the last item was
+// taken, the next item appears. With 0 it is the default, constants.ItemDropIntervalSec. It
+// has no effect in a room without item drops.
+func WithItemDropInterval(interval time.Duration) RoomOption {
+	return func(c *roomConfig) {
+		c.itemDropInterval = interval
 	}
 }
 
@@ -355,7 +366,7 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 		siem:               config.siem,
 	}
 	if config.itemDrops {
-		room.itemDrops = newItemDrops(config.itemKinds, config.clock.Now())
+		room.itemDrops = newItemDrops(config.itemKinds, config.itemDropInterval, config.clock.Now())
 	}
 
 	if config.roundsToWin > 0 {

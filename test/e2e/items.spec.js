@@ -36,7 +36,7 @@ test('the lobby offers all, none or selected items, and preselects all', async (
   await expect(itemsField(page).getByRole('option')).toHaveText(['All items', 'No items', 'Select items']);
   await expect(itemsField(page)).toHaveValue('all');
   await expect(dialog(page)).toHaveCount(0);
-  expect(await startedItems(page)).toEqual({ itemDrops: true });
+  expect(await startedItems(page)).toEqual({ itemDrops: true, itemDropIntervalSec: 10 });
 });
 
 test('a game without items', async ({ newPlayerPage }) => {
@@ -44,6 +44,20 @@ test('a game without items', async ({ newPlayerPage }) => {
   await openFilledForm(page);
   await itemsField(page).selectOption('No items');
   expect(await startedItems(page)).toEqual({ itemDrops: false });
+});
+
+test('a game with another item drop rate, which no items disables', async ({ newPlayerPage }) => {
+  const page = await newPlayerPage();
+  await openFilledForm(page);
+  const rate = page.getByLabel('Item Drop Rate');
+  await expect(rate).toHaveValue('10');
+  await rate.selectOption('Fast (5 seconds)');
+
+  await itemsField(page).selectOption('No items');
+  await expect(rate).toBeDisabled();
+  await itemsField(page).selectOption('All items');
+  await expect(rate).toBeEnabled();
+  expect(await startedItems(page)).toEqual({ itemDrops: true, itemDropIntervalSec: 5 });
 });
 
 test('a game with every item of the server on', async ({ newPlayerPage }) => {
@@ -59,7 +73,7 @@ test('a game with every item of the server on', async ({ newPlayerPage }) => {
     await expectOn(page, `${name} ${description}`);
   }
   await closeDialog(page);
-  expect(await startedItems(page)).toEqual({ itemDrops: true, itemKinds: items.map(({ kind }) => kind) });
+  expect(await startedItems(page)).toEqual({ itemDrops: true, itemDropIntervalSec: 10, itemKinds: items.map(({ kind }) => kind) });
 });
 
 test('the window of items closes, and opens again when its option is picked again', async ({ newPlayerPage }) => {
@@ -101,7 +115,7 @@ test('a game with some items on, which another option does not forget', async ({
     await expectOn(page, 'Bomb');
     await closeDialog(page);
   }
-  expect(await startedItems(page)).toEqual({ itemDrops: true, itemKinds: ['bomb'] });
+  expect(await startedItems(page)).toEqual({ itemDrops: true, itemDropIntervalSec: 10, itemKinds: ['bomb'] });
 });
 
 test('with every item off no game can be started', async ({ newPlayerPage }) => {
@@ -131,7 +145,7 @@ test('with every item off no game can be started', async ({ newPlayerPage }) => 
   expect(await startedItems(page)).toEqual({ itemDrops: false });
 });
 
-for (const [option, itemDrops] of [['All items', true], ['No items', false]]) {
+for (const [option, request] of [['All items', { itemDrops: true, itemDropIntervalSec: 10 }], ['No items', { itemDrops: false }]]) {
   test(`${option} works when the list of items cannot be loaded`, async ({ newPlayerPage }) => {
     const page = await newPlayerPage();
     await page.route('**/api/items', route => route.abort());
@@ -139,6 +153,6 @@ for (const [option, itemDrops] of [['All items', true], ['No items', false]]) {
     await expect(page.getByText('The list of items could not be loaded')).toBeVisible();
     await expect(itemsField(page).getByRole('option', { name: 'Select items' })).toBeDisabled();
     await itemsField(page).selectOption(option);
-    expect(await startedItems(page)).toEqual({ itemDrops });
+    expect(await startedItems(page)).toEqual(request);
   });
 }

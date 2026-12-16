@@ -132,12 +132,12 @@ Each room runs an independent tick loop with its own game state, except a steppe
 | Item | Location |
 |------|----------|
 | `GameRoom` struct | [game_room.go:85-165](../../backend/pkg/server/game_room.go#L85-L165) |
-| `NewGameRoomWithTrainingConfig()` | [game_room.go:278-371](../../backend/pkg/server/game_room.go#L278-L371) |
-| `WithClock()` / `AsStepped()` / `WithSeed()` / `WithItemDrops()` / `WithRounds()` room options | [game_room.go:210-249](../../backend/pkg/server/game_room.go#L210-L249) |
+| `NewGameRoomWithTrainingConfig()` | [game_room.go:289-382](../../backend/pkg/server/game_room.go#L289-L382) |
+| `WithClock()` / `AsStepped()` / `WithSeed()` / `WithItemDrops()` / `WithItemDropInterval()` / `WithRounds()` room options | [game_room.go:212-260](../../backend/pkg/server/game_room.go#L212-L260) |
 | Item drops | [item_drops.go](../../backend/pkg/server/item_drops.go) |
-| `StartTickLoop()` | [game_room.go:710-739](../../backend/pkg/server/game_room.go#L710-L739) |
-| `Handle()` (event processing) | [game_room.go:528-611](../../backend/pkg/server/game_room.go#L528-L611) |
-| `Reset()` (training episode reset) | [game_room.go:899-964](../../backend/pkg/server/game_room.go#L899-L964) |
+| `StartTickLoop()` | [game_room.go:721-750](../../backend/pkg/server/game_room.go#L721-L750) |
+| `Handle()` (event processing) | [game_room.go:539-622](../../backend/pkg/server/game_room.go#L539-L622) |
+| `Reset()` (training episode reset) | [game_room.go:910-975](../../backend/pkg/server/game_room.go#L910-L975) |
 | `TrainingOptions` struct | [game_room.go:63-74](../../backend/pkg/server/game_room.go#L63-L74) |
 
 **Tick configuration:**
@@ -151,7 +151,7 @@ Each room runs an independent tick loop with its own game state, except a steppe
 - **Occupied location**: a spawn location within 100 px (`SpawnOccupiedDistancePx`) of a living player other than the one spawning, or of a landed [mine](#item), armed or not. The distance is direct and ignores the room wrap; positions are those of the players' last handled events.
 - During a reset or the start of a round (`restartPlayers()`) only the players it has already placed occupy a location, so after a seeded reset the spawn locations depend only on the seed, not on where players stood before it.
 
-**Item drops:** in a room with item drops an [item](#item) appears 10 s (`ItemDropIntervalSec`) after the room was created, and then 10 s after the last one was taken, on the sim clock. At most one lies in the room, and it stays until a player takes it. At the end of each game tick, after every death of that tick, `nextItemDrop()` puts one that is due at a spawn location drawn as for a respawn, with the living players, but not mines, as occupants. Its kind is drawn with the room's random source from the kinds the room was created with, all equally likely, but never the kind of the item before it, also across a reset or a new round, unless the room has only one. `Reset()` and the start of a round (`restartPlayers()`) remove the item and start the 10 s again. Rooms have no item drops unless they are created with them (`itemDrops`, and `itemKinds` for some kinds only, on `POST /api/createGame`), and training rooms never do, so in a training room only spawns draw from the random source.
+**Item drops:** in a room with item drops an [item](#item) appears some time after the room was created, and then the same time after the last one was taken, on the sim clock. That time is 10 s (`ItemDropIntervalSec`) unless the room sets its own (`WithItemDropInterval()`, `itemDropIntervalSec` on `POST /api/createGame`). At most one lies in the room, and it stays until a player takes it. At the end of each game tick, after every death of that tick, `nextItemDrop()` puts one that is due at a spawn location drawn as for a respawn, with the living players, but not mines, as occupants. Its kind is drawn with the room's random source from the kinds the room was created with, all equally likely, but never the kind of the item before it, also across a reset or a new round, unless the room has only one. `Reset()` and the start of a round (`restartPlayers()`) remove the item and start the wait again. Rooms have no item drops unless they are created with them (`itemDrops`, and `itemKinds` for some kinds only, on `POST /api/createGame`), and training rooms never do, so in a training room only spawns draw from the random source.
 
 ### Matches
 
@@ -574,9 +574,9 @@ Handlers: [http_handlers.go](../../backend/pkg/server/http_handlers.go)
 
 **Player names** have at most 64 characters (`MaxPlayerNameLength`). `/api/createGame`, `/api/joinGame` and `POST /api/rooms/{id}/bots` return 400 for a longer one. The first two do so for an empty one too, while a bot without a name is called "Bot".
 
-**Item drops:** `POST /api/createGame` accepts `itemDrops` (bool, default false), which makes items appear during play (see [GameRoom](#gameroom), Item drops). Together with `trainingMode` or `seed` it is refused with 400: whoever picked the seed could work out where the next item drops, and which. `itemKinds` (optional list of kinds, such as `["bomb"]`) limits the drops to those kinds; without it every kind drops, kinds added later included. An unknown or repeated kind, an empty list, and `itemKinds` without `itemDrops: true` get 400. `GET /api/items` returns every kind as `{items: [{kind, type, name, description}]}`, where `type` is `arrow`, `player` or `room` (see [Item](#item)).
+**Item drops:** `POST /api/createGame` accepts `itemDrops` (bool, default false), which makes items appear during play (see [GameRoom](#gameroom), Item drops). Together with `trainingMode` or `seed` it is refused with 400: whoever picked the seed could work out where the next item drops, and which. `itemKinds` (optional list of kinds, such as `["bomb"]`) limits the drops to those kinds; without it every kind drops, kinds added later included. An unknown or repeated kind, an empty list, and `itemKinds` without `itemDrops: true` get 400. `itemDropIntervalSec` (optional integer, 1 to 60) is the wait for the next item in seconds; 0 or absent is the default of 10. Any other value, and one above 0 without `itemDrops: true`, gets 400. `GET /api/items` returns every kind as `{items: [{kind, type, name, description}]}`, where `type` is `arrow`, `player` or `room` (see [Item](#item)).
 
-**Request/Response types:** [http_handlers.go:148-291](../../backend/pkg/server/http_handlers.go#L148-L291)
+**Request/Response types:** [http_handlers.go:148-294](../../backend/pkg/server/http_handlers.go#L148-L294)
 
 ## WebSocket Protocol
 
@@ -768,8 +768,8 @@ Each tick:
 | Item | Location |
 |------|----------|
 | `TrainingOptions` struct | [game_room.go:63-74](../../backend/pkg/server/game_room.go#L63-L74) |
-| `IsTrainingComplete()` | [game_room.go:777-801](../../backend/pkg/server/game_room.go#L777-L801) |
-| Spectator throttling | [game_room.go:979-990](../../backend/pkg/server/game_room.go#L979-L990) |
+| `IsTrainingComplete()` | [game_room.go:788-812](../../backend/pkg/server/game_room.go#L788-L812) |
+| Spectator throttling | [game_room.go:990-1001](../../backend/pkg/server/game_room.go#L990-L1001) |
 
 **Options:**
 - `TickMultiplier` (1.0-20.0x) - Raises tick frequency (a 20ms tick becomes 20ms / multiplier). It does not change game speed: objects still move by velocity times sim-clock time elapsed, so in a wall-clock room a game runs at real-time speed whatever the multiplier; more ticks only sample it more often. A room with one above 1 is an **accelerated room**, which `POST /api/createGame` makes only on a server started with `TRAINING_STEP_API_ENABLED=true` (400 otherwise).
@@ -798,7 +798,7 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 | Item | Location |
 |------|----------|
 | `SpectatorThrottler` struct | [game_room.go:78-82](../../backend/pkg/server/game_room.go#L78-L82) |
-| `ShouldThrottleSpectatorUpdate()` | [game_room.go:979-990](../../backend/pkg/server/game_room.go#L979-L990) |
+| `ShouldThrottleSpectatorUpdate()` | [game_room.go:990-1001](../../backend/pkg/server/game_room.go#L990-L1001) |
 
 ## Concurrency Model
 
