@@ -12,6 +12,7 @@
 #                   CF_TUNNEL_ID, CF_ACCOUNT_TAG, CF_TUNNEL_SECRET, API_DOMAIN and
 #                   FRONTEND_DOMAIN. With "false", the frontend reaches the backend
 #                   through its own origin (nginx proxies /api/ and /ws).
+#                   It also decides the backend's RATE_LIMIT_PROXY_HOPS, which is not a setting.
 #   K8S_BOT2        "true" (default) or "false"; other values are an error. With "false", bot2 is not
 #                   rendered, and --apply deletes any existing bot2 Deployment.
 #   SIEM_OTLP_ENDPOINT
@@ -71,7 +72,7 @@ if [[ -n "${K8S_CONTEXT:-}" ]]; then
   KUBECTL+=(--context "$K8S_CONTEXT")
 fi
 
-SUBST_VARS=(BACKEND_IMAGE FRONTEND_IMAGE BOT2_IMAGE SIEM_OTLP_ENDPOINT BACKEND_WS_URL_JS BACKEND_API_URL_JS BACKEND_PROXY_LOCATIONS)
+SUBST_VARS=(BACKEND_IMAGE FRONTEND_IMAGE BOT2_IMAGE SIEM_OTLP_ENDPOINT RATE_LIMIT_PROXY_HOPS BACKEND_WS_URL_JS BACKEND_API_URL_JS BACKEND_PROXY_LOCATIONS)
 
 if [[ "$K8S_TUNNEL" == "true" ]]; then
   TUNNEL_VARS=(CF_TUNNEL_ID CF_ACCOUNT_TAG CF_TUNNEL_SECRET API_DOMAIN FRONTEND_DOMAIN)
@@ -87,9 +88,13 @@ if [[ "$K8S_TUNNEL" == "true" ]]; then
   export BACKEND_API_URL_JS="\"https://${API_DOMAIN}\""
   # The backend is public on API_DOMAIN; don't also expose it via FRONTEND_DOMAIN
   export BACKEND_PROXY_LOCATIONS='# (disabled: tunnel mode)'
+  # Cloudflare adds the visitor's address to X-Forwarded-For, and cloudflared adds nothing
+  export RATE_LIMIT_PROXY_HOPS=1
 else
   export BACKEND_WS_URL_JS='(location.protocol === "https:" ? "wss://" : "ws://") + location.host'
   export BACKEND_API_URL_JS='location.origin'
+  # No client limits: everyone behind a port-forward has the same address
+  export RATE_LIMIT_PROXY_HOPS=""
   # One line so it substitutes cleanly into the indented nginx.conf block
   export BACKEND_PROXY_LOCATIONS='location ^~ /api/ { proxy_pass http://backend-service:4000; proxy_set_header Host $host; } location = /ws { proxy_pass http://backend-service:4000; proxy_http_version 1.1; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection "upgrade"; proxy_set_header Host $host; proxy_read_timeout 3600s; }'
 fi

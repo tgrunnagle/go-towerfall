@@ -5,6 +5,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -53,6 +54,9 @@ type Connection struct {
 	RoomID     string
 	PlayerID   string
 	WriteMutex sync.Mutex
+	// client is the client of the request that opened the connection, and the zero value
+	// while the client limits are off
+	client netip.Prefix
 }
 
 // Server handles WebSocket connections and game state
@@ -82,6 +86,13 @@ type Server struct {
 
 	// siem sends SIEM events, and nothing without WithLoggerProvider
 	siem siemEvents
+
+	// limits are the client limits, and nil without WithClientLimits
+	limits *clientLimits
+
+	// beforeAddRoom, unless it is nil, is called before a created room is added. Tests set it
+	// to change the rooms after HandleCreateGame has first checked them
+	beforeAddRoom func()
 }
 
 // TrainingStepAPIEnvVar is the environment variable that does what WithTrainingStepAPI
@@ -128,6 +139,9 @@ func NewServer(opts ...ServerOption) *Server {
 	for _, opt := range opts {
 		opt(server)
 	}
+	if server.limits != nil {
+		server.limits.onOver = server.siem.clientLimited
+	}
 	server.siem.serverStarted()
 
 	// Start the update worker
@@ -161,6 +175,7 @@ func (s *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	conn := &Connection{
 		ID:         connID,
 		connection: ws,
+		client:     s.limits.clientOf(r),
 	}
 
 	// Handle connection
@@ -481,21 +496,21 @@ func (s *Server) cleanupInactiveRooms() {
 }
 
 // AddGameRoomAndStartTick adds a room to the room manager and starts its tick loop, unless
-// the server is full, and reports whether it did. onAdd is that of AddGameRoomBelowLimit.
+// AddGameRoomBelowLimit refuses it, whose onAdd and errors these are.
 // Each tick runs on its own goroutine. Ticks that fall behind wait for the room's
 // simulation lock and run one after another, each up to the sim clock's time by then.
-func (s *Server) AddGameRoomAndStartTick(room *GameRoom, onAdd func()) bool {
+func (s *Server) AddGameRoomAndStartTick(room *GameRoom, onAdd func()) error {
 	maxRooms := MaxRooms
 	if s.trainingStepAPIEnabled {
 		maxRooms = math.MaxInt
 	}
-	if !s.roomManager.AddGameRoomBelowLimit(room, maxRooms, onAdd) {
-		return false
+	if err := s.roomManager.AddGameRoomBelowLimit(room, maxRooms, onAdd); err != nil {
+		return err
 	}
 	room.StartTickLoop(func(r *GameRoom, event *game_objects.GameEvent) {
 		go s.processEvent(r, event)
 	})
-	return true
+	return nil
 }
 
 // GetRoom returns a game room by ID. This is primarily intended for testing.

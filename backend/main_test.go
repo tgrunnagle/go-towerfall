@@ -1,9 +1,15 @@
 package main
 
 import (
+	"bytes"
 	"errors"
+	"log"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -126,5 +132,69 @@ func TestNewHTTPServer_IdleWebSocketSurvivesHeaderTimeout(t *testing.T) {
 		t.Fatalf("connection failed after idling: %v", err)
 	case <-time.After(5 * time.Second):
 		t.Fatal("no pong within 5s after idling")
+	}
+}
+
+func TestRateLimit_Setting(t *testing.T) {
+	// Stepped rooms have no tick loop, so the rooms that this leaves behind do nothing
+	const create = `{"playerName": "p", "roomName": "r", "mapType": "default", "trainingMode": true, "stepped": true}`
+	newTestServer := func(hops string, isSet bool) (*server.Server, error) {
+		return newServer(func(name string) string {
+			if name == server.TrainingStepAPIEnvVar {
+				return "true"
+			}
+			if name == server.RateLimitProxyHopsEnvVar && isSet {
+				return hops
+			}
+			return ""
+		})
+	}
+
+	valid := []struct {
+		name, hops string
+		isSet      bool
+		// created is how many of 100 creates in a row succeed
+		created int
+		log     string
+	}{
+		{"unset", "", false, 100, "Client limits are off"},
+		{"empty", "", true, 100, "Client limits are off"},
+		{"no proxies", "0", true, 10, "Client limits are on (RATE_LIMIT_PROXY_HOPS=0)"},
+		{"most proxies", "5", true, 10, "Client limits are on (RATE_LIMIT_PROXY_HOPS=5)"},
+	}
+	for _, tt := range valid {
+		t.Run(tt.name, func(t *testing.T) {
+			var logged bytes.Buffer
+			log.SetOutput(&logged)
+			srv, err := newTestServer(tt.hops, tt.isSet)
+			log.SetOutput(os.Stderr)
+			if err != nil {
+				t.Fatalf("newServer: %v", err)
+			}
+			if !strings.Contains(logged.String(), tt.log) {
+				t.Errorf("the log has %q, want %q in it", logged.String(), tt.log)
+			}
+
+			created := 0
+			for range 100 {
+				rr := httptest.NewRecorder()
+				srv.HandleCreateGame(rr, httptest.NewRequest(http.MethodPost, "/api/createGame", strings.NewReader(create)))
+				if rr.Code == http.StatusOK {
+					created++
+				}
+			}
+			if created != tt.created {
+				t.Errorf("%d of 100 creates succeeded, want %d", created, tt.created)
+			}
+		})
+	}
+
+	for _, hops := range []string{"-1", "6", "two", "10", "1.0", "+1", "01", " 1", " "} {
+		t.Run("invalid "+strconv.Quote(hops), func(t *testing.T) {
+			srv, err := newTestServer(hops, true)
+			if srv != nil || err == nil || !strings.Contains(err.Error(), "RATE_LIMIT_PROXY_HOPS") {
+				t.Errorf("server %v, error %v, want no server and an error that names RATE_LIMIT_PROXY_HOPS", srv, err)
+			}
+		})
 	}
 }

@@ -29,7 +29,7 @@ This directory contains Kubernetes manifests for deploying the go-towerfall appl
 | `K8S_CONTEXT` | kubectl context to apply to (default: current; set by the tasks) | `kind-towerfall-my-worktree` |
 | `K8S_TUNNEL` | `true` to deploy the Cloudflare tunnel (default `true`; set by the tasks) | `false` |
 | `K8S_BOT2` | `true` (default) or `false`; any other value is an error. With `false`, bot2 is not rendered and `--apply` deletes any existing bot2 Deployment | `false` |
-| `SIEM_OTLP_ENDPOINT` | Base URL of an OTLP/HTTP receiver in the cluster that the backend sends its [SIEM events](../docs/architecture/backend.md#siem-events) to: `http://` or `https://`, a lowercase host, and an optional port and path, with no user name or password. It becomes `OTEL_EXPORTER_OTLP_ENDPOINT` on the backend. Unset (default), the backend sends none. Changing it restarts the backend, which ends the games in progress. Only the scripts in this directory read it: production is deployed from a private infrastructure repository, which would have to set `OTEL_EXPORTER_OTLP_ENDPOINT` on the backend itself. Before setting it on a public backend, add a rate limit: anyone can cause events | `http://collector.example.svc:4318` |
+| `SIEM_OTLP_ENDPOINT` | Base URL of an OTLP/HTTP receiver in the cluster that the backend sends its [SIEM events](../docs/architecture/backend.md#siem-events) to: `http://` or `https://`, a lowercase host, and an optional port and path, with no user name or password. It becomes `OTEL_EXPORTER_OTLP_ENDPOINT` on the backend. Unset (default), the backend sends none. Changing it restarts the backend, which ends the games in progress. Only the scripts in this directory read it: production is deployed from a private infrastructure repository, which would have to set `OTEL_EXPORTER_OTLP_ENDPOINT` on the backend itself. Before setting it on a public backend, turn on its [client limits](#client-limits), since anyone can cause events. In tunnel mode they are on | `http://collector.example.svc:4318` |
 
 ## Quick Start Using Task Commands
 
@@ -464,6 +464,17 @@ An `emptyDir` hides what the image has at that path, and its contents are lost w
 ## Training Step API Must Stay Off
 
 Leave `TRAINING_STEP_API_ENABLED` unset on the backend Deployment. It enables stepped rooms and `POST /api/training/step`, which have no authentication beyond the player token that the unauthenticated `POST /api/createGame` hands out: anyone who can reach the backend could create up to 256 stepped rooms and keep the server busy stepping them. It also turns off two protections of the server's CPU: the limit of 50 rooms that are not stepped (503 beyond it), and the refusal of training rooms with a `tickMultiplier` above 1 (400), each of which costs about as much as that many rooms. Only the limit of 16 players and spectators in a room stays. With the Cloudflare tunnel deployed, the public API hostname routes every path to the backend (`templates/tunnel/configmap.yaml`), so enabling it here would expose it to the internet. In-cluster training needs a backend that is not publicly routed first.
+
+## Client Limits
+
+The install scripts set `RATE_LIMIT_PROXY_HOPS` on the backend Deployment, which turns on the [limits per client](../docs/architecture/backend.md#client-limits). It follows from the mode, so it is not a setting, and a value in the environment or `.env` has no effect:
+
+| Mode | Value | Why |
+|------|-------|-----|
+| Tunnel (`K8S_TUNNEL=true`) | `1` | Cloudflare adds the visitor's address to `X-Forwarded-For`, and `cloudflared` adds nothing of its own. The API hostname goes straight to the backend, without nginx |
+| Port-forward (`K8S_TUNNEL=false`) | empty (off) | Everyone who uses the port-forward has the same address |
+
+This comes from Cloudflare's documentation and the source of `cloudflared`, not from a test with a live tunnel. Check it on the first public deployment: two people on different networks have separate limits. A further proxy that adds an entry, in front or in between, needs a higher value. Production is deployed from a private infrastructure repository, which has to set the value itself.
 
 ## Key Design Decisions
 

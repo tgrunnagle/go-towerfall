@@ -49,7 +49,7 @@ func (s *Server) handleRejoinGame(conn *Connection, req types.RejoinGameRequest)
 	player, exists := room.GetPlayer(req.PlayerID)
 	if !exists {
 		log.Printf("handleRejoinGame: Player %s not found in room %s", req.PlayerID, req.RoomID)
-		s.siem.accessDenied(deniedRejoin, deniedPlayerNotFound, room)
+		s.reportDenied(conn.client, deniedRejoin, deniedPlayerNotFound, room)
 		conn.WriteMutex.Lock()
 		err := conn.connection.WriteJSON(types.Message{
 			Type:    "RejoinGameResponse",
@@ -68,7 +68,7 @@ func (s *Server) handleRejoinGame(conn *Connection, req types.RejoinGameRequest)
 		if req.PlayerToken == "" {
 			reason = deniedMissingToken
 		}
-		s.siem.accessDenied(deniedRejoin, reason, room)
+		s.reportDenied(conn.client, deniedRejoin, reason, room)
 		conn.WriteMutex.Lock()
 		err := conn.connection.WriteJSON(types.Message{
 			Type:    "RejoinGameResponse",
