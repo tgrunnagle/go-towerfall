@@ -96,16 +96,19 @@ func resolvesTo(addresses ...string) func(context.Context) ([]string, error) {
 // hang answers nothing until the client gives up.
 func hang(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }
 
-// refusingAddress returns an address that nobody listens on.
-func refusingAddress(t *testing.T) string {
-	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+// refusingAddress is an address that nobody listens on. The port of a listener that was
+// closed would not do: the server of a test that runs at the same time can get it.
+const refusingAddress = "127.0.0.1:1"
+
+// refusingOwner is a transport on which the peers answer lookups, but refuse what is passed on.
+type refusingOwner struct{ http.RoundTripper }
+
+func (o refusingOwner) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Path != peerRoomsPath {
+		r = r.Clone(r.Context())
+		r.URL.Host = refusingAddress
 	}
-	address := listener.Addr().String()
-	_ = listener.Close()
-	return address
+	return o.RoundTripper.RoundTrip(r)
 }
 
 // peerRequest is a request of a test, and peerResponse the answer to it.
@@ -362,14 +365,14 @@ func TestPeers_PeerDown_Unavailable(t *testing.T) {
 		// resolve returns how the server's peers resolve, and the requests passed on to one
 		resolve      func(t *testing.T) (func(context.Context) ([]string, error), *atomic.Int32)
 		wantPassedOn int32
+		ownerRefuses bool
 	}{
 		{name: "refuses", resolve: func(t *testing.T) (func(context.Context) ([]string, error), *atomic.Int32) {
-			return resolvesTo(refusingAddress(t)), nil
+			return resolvesTo(refusingAddress), nil
 		}},
 		{name: "refuses, another does not hold the room", resolve: func(t *testing.T) (func(context.Context) ([]string, error), *atomic.Int32) {
 			without, _ := fakePeer(t, http.NotFound)
-			refusing := refusingAddress(t)
-			return resolvesTo(refusing, without), nil
+			return resolvesTo(refusingAddress, without), nil
 		}},
 		{name: "hangs", resolve: func(t *testing.T) (func(context.Context) ([]string, error), *atomic.Int32) {
 			address, _ := fakePeer(t, hang)
@@ -397,14 +400,9 @@ func TestPeers_PeerDown_Unavailable(t *testing.T) {
 			})
 			return resolvesTo(address), &passedOn
 		}},
-		{name: "holds the room, then refuses", resolve: func(t *testing.T) (func(context.Context) ([]string, error), *atomic.Int32) {
-			var server *httptest.Server
-			server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				_ = server.Listener.Close()
-				w.WriteHeader(http.StatusNoContent)
-			}))
-			t.Cleanup(server.Close)
-			return resolvesTo(server.Listener.Addr().String()), nil
+		{name: "holds the room, then refuses", ownerRefuses: true, resolve: func(t *testing.T) (func(context.Context) ([]string, error), *atomic.Int32) {
+			address, _ := fakePeer(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+			return resolvesTo(address), nil
 		}},
 		{name: "does not resolve", resolve: func(*testing.T) (func(context.Context) ([]string, error), *atomic.Int32) {
 			return func(context.Context) ([]string, error) { return nil, errors.New("no such host") }, nil
@@ -424,6 +422,9 @@ func TestPeers_PeerDown_Unavailable(t *testing.T) {
 				pod := startPeers(t, 1)[0]
 				var passedOn *atomic.Int32
 				pod.peers.resolve, passedOn = tt.resolve(t)
+				if tt.ownerRefuses {
+					pod.peers.transport = refusingOwner{pod.peers.transport}
+				}
 
 				start := time.Now()
 				got := request.do(t, pod.url)
@@ -547,7 +548,7 @@ func TestPeers_FailureLog_HasNoToken(t *testing.T) {
 		}
 		panic(http.ErrAbortHandler)
 	})
-	for name, address := range map[string]string{"cannot be asked": refusingAddress(t), "closes the connection": resetting} {
+	for name, address := range map[string]string{"cannot be asked": refusingAddress, "closes the connection": resetting} {
 		t.Run(name, func(t *testing.T) {
 			pod := startPeers(t, 1)[0]
 			pod.peers.resolve = resolvesTo(address)

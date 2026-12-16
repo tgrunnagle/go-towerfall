@@ -200,7 +200,7 @@ func TestPeers_WebSocket_UnknownRoom(t *testing.T) {
 		name    string
 		resolve func(context.Context) ([]string, error)
 	}{
-		{"a peer refuses", resolvesTo(refusingAddress(t))},
+		{"a peer refuses", resolvesTo(refusingAddress)},
 		{"a peer hangs", resolvesTo(hanging)},
 		{"the owner closes the connection", resolvesTo(resetting)},
 		{"the peers do not resolve", func(context.Context) ([]string, error) { return nil, errors.New("no such host") }},
