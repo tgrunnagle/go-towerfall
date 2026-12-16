@@ -9,14 +9,19 @@ import (
 	"github.com/google/uuid"
 )
 
-// itemDropInterval is how long after the start of the room, or after the last item was
-// taken, the next item appears.
-const itemDropInterval = time.Duration(constants.ItemDropIntervalSec * float64(time.Second))
+// MaxItemDropIntervalSec is the longest wait for the next item a room can ask for.
+const MaxItemDropIntervalSec = 60
+
+// defaultItemDropInterval is the wait for the next item in a room that does not set its own.
+const defaultItemDropInterval = time.Duration(constants.ItemDropIntervalSec * float64(time.Second))
 
 // itemDrops is which items appear in a room with item drops, and when. It is guarded by simLock.
 type itemDrops struct {
 	// kinds are the kinds that drop, at least one
 	kinds []string
+	// interval is how long after the start of the room, or after the last item was taken,
+	// the next item appears
+	interval time.Duration
 	// last is the kind of the last item that appeared, or "". It outlives a restart
 	last string
 	// item is the one that lies in the room, or nil
@@ -26,14 +31,17 @@ type itemDrops struct {
 }
 
 // newItemDrops returns item drops of the given kinds, or of every kind if none is given, that
-// start the wait for the first item at now.
-func newItemDrops(kinds []string, now time.Time) *itemDrops {
+// start the wait for the first item at now. An interval of 0 is the default one.
+func newItemDrops(kinds []string, interval time.Duration, now time.Time) *itemDrops {
 	if len(kinds) == 0 {
 		for _, k := range game_objects.ItemKinds() {
 			kinds = append(kinds, k.Kind)
 		}
 	}
-	d := &itemDrops{kinds: kinds}
+	if interval == 0 {
+		interval = defaultItemDropInterval
+	}
+	d := &itemDrops{kinds: kinds, interval: interval}
 	d.restart(now)
 	return d
 }
@@ -41,7 +49,7 @@ func newItemDrops(kinds []string, now time.Time) *itemDrops {
 // restart forgets the item in the room and starts the wait for the next one at now.
 func (d *itemDrops) restart(now time.Time) {
 	d.item = nil
-	d.nextAt = now.Add(itemDropInterval)
+	d.nextAt = now.Add(d.interval)
 }
 
 // nextKind draws the kind of the next item, each equally likely, but never the last one

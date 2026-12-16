@@ -104,7 +104,7 @@ export class Constants {
     static CATCH_FLASH_COLOR = '#f1c40f';
 
     // Items, and what a bomb, a shield, a swap arrow, a mine, a blink arrow, a black hole, a recall
-    // arrow, feather boots, a magnet, a cloak, a giant and the low gravity do
+    // arrow, feather boots, a magnet, a cloak, a giant, a hot potato and the low gravity do
     static ITEM_BOB_PX = 3; // up and down from its place
     static ITEM_BOB_HZ = 0.8;
     static BOMB_PLAIN_COLOR = '#2b2233';
@@ -186,6 +186,19 @@ export class Constants {
     static GIANT_COLOR = '#f2b632'; // of the cap of the mushroom that is the item, and of the bar with the time left
     static GIANT_PLAIN_STEM_COLOR = '#f4e3c1';
     static GIANT_PLAIN_RIM_COLOR = '#2b2233';
+    static HOT_POTATO_TIME_SEC = 6; // the server's HotPotatoFuseSec
+    static HOT_POTATO_FIRST_TICKS_PER_SEC = 2; // of the fuse when it is lit; from then on it ticks faster and faster
+    static HOT_POTATO_LAST_TICKS_PER_SEC = 10; // when it ends
+    static HOT_POTATO_PRESENT_COLOR = '#d64545'; // of the item, which looks like a present
+    static HOT_POTATO_RIBBON_COLOR = '#ffd23e';
+    static HOT_POTATO_COLOR = '#b5793a'; // of the potato that its holder has
+    static HOT_POTATO_RIM_COLOR = '#2b2233';
+    static HOT_POTATO_RADIUS_PX = 9;
+    static HOT_POTATO_SPARK_COLOR = '#ffd23e'; // at the end of the fuse
+    static HOT_POTATO_GLOW_COLOR = '#ff2d2d'; // around the holder, and of the bar with the time left
+    static HOT_POTATO_GLOW_OFFSET_PX = 12; // outside the player radius
+    static HOT_POTATO_GLOW_MIN_ALPHA = 0.15; // when the fuse is lit
+    static HOT_POTATO_GLOW_MAX_ALPHA = 0.4; // when it ends
 
     // Bars under the current player, one for each item with a time limit that acts on it,
     // which shrink with the time left

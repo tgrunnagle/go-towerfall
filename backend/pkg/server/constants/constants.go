@@ -48,6 +48,7 @@ const (
 	ItemKindMagnet       = "magnet"     // pulls the arrows on the ground to its holder for a while
 	ItemKindCloak        = "cloak"      // hides its holder from the other players for a while
 	ItemKindGiant        = "giant"      // makes its holder twice as big for a while
+	ItemKindHotPotato    = "hotpotato"  // kills its holder after a while, unless it passes it on by touching another player
 	ItemKindLowGravity   = "lowgravity" // lowers the gravity of every player and arrow in the room for a while
 )
 
@@ -143,8 +144,8 @@ const (
 // Item constants
 const (
 	ItemRadius            = 12.0
-	ItemDropIntervalSec   = 10.0 // from the start of the room, or from when the last item was taken
-	BombBlastRadiusPx     = 80.0 // from the centre of a blast, of a bomb or a mine, to the centre of a player it kills
+	ItemDropIntervalSec   = 10.0 // from the start of the room, or from when the last item was taken, unless the room sets its own
+	BombBlastRadiusPx     = 80.0 // from the centre of a blast, of a bomb, a mine or a hot potato, to the centre of a player it kills
 	BouncyArrowBounces    = 3    // contacts with a block that a bouncy arrow bounces off; the next one lands it
 	BouncyArrowSpeedRatio = 0.9  // the part of its speed that a bouncy arrow keeps at each bounce
 	GhostArrowDurationSec = 2.0  // after the shot, a ghost arrow passes through blocks for this long
@@ -183,6 +184,9 @@ const (
 	GiantShakeMinFallMetersPerSec = 10.0             // the slowest fall after which a giant's landing on the ground shakes it
 	GiantShakeReachPx             = 160.0            // from the centre of a giant that lands to the centre of a player it throws up
 	GiantThrowSpeedMetersPerSec   = 12.0             // up, of a player that is thrown
+
+	HotPotatoFuseSec        = 6.0 // from when a hot potato is taken until it explodes, however often it is passed on
+	HotPotatoReturnDelaySec = 0.5 // after passing on a hot potato, a player cannot be given one for this long
 
 	LowGravityDurationSec = 8.0 // from when it is taken; taking another starts it again
 	LowGravityRatio       = 0.4 // the part of their normal gravity that acts on players and arrows meanwhile

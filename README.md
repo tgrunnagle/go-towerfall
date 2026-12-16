@@ -25,7 +25,7 @@ A Go-based WebSocket server with a React frontend designed for multiplayer onlin
 - Archery combat: charge your shots, catch arrows in flight, and stomp on other players
 - Dashes, double jumps and wall jumps
 - Six maps, each with its own pixel-art theme
-- 15 items, from bomb arrows and black holes to low gravity; choose which ones drop
+- 16 items, from bomb arrows and black holes to low gravity; choose which ones drop
 - Matches to 3, 5 or 10 rounds, or free play
 - Keyboard and mouse, or Xbox controller
 - Go game server that runs the simulation and sends real-time state over WebSockets
