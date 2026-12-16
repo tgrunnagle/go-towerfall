@@ -320,7 +320,7 @@ export class GameStateManager {
     }
 
     render(canvasCtx, timestamp) {
-        this.playFullChargeSounds(timestamp);
+        this.playTimedSounds(timestamp);
         this.renderWorld(canvasCtx, timestamp);
         this.drawSpectators(canvasCtx);
         const matchScoreBottom = this.match
@@ -333,12 +333,13 @@ export class GameStateManager {
         this.drawReticle(canvasCtx);
     }
 
-    // No message says that a shot is fully charged: the shot indicator tells, by time
-    playFullChargeSounds(timestamp) {
+    // No message says that a shot is fully charged or that a fuse ticks: the shot indicator and
+    // the time left tell. The fuse is heard from a player that a cloak hides too
+    playTimedSounds(timestamp) {
         Object.entries(this.gameObjects).forEach(([objectId, gameObject]) => {
-            if (gameObject instanceof PlayerGameObject && gameObject.takeFullCharge(timestamp)) {
-                this.sounds.play('fullCharge', this.isCurrentPlayer(objectId));
-            }
+            if (!(gameObject instanceof PlayerGameObject)) return;
+            if (gameObject.takeFullCharge(timestamp)) this.sounds.play('fullCharge', this.isCurrentPlayer(objectId));
+            if (gameObject.takeFuseTick(timestamp)) this.sounds.play('fuseTick', this.isCurrentPlayer(objectId));
         });
     }
 

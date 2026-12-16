@@ -206,6 +206,8 @@ type roomConfig struct {
 	itemDrops bool
 	// itemKinds are the kinds that drop, or every one if it is empty
 	itemKinds []string
+	// itemDropInterval is the wait for the next item, or 0 for the default one
+	itemDropInterval time.Duration
 	// roundsToWin makes a match room, unless it is 0
 	roundsToWin int
 	siem        siemEvents
@@ -246,6 +248,15 @@ func WithItemDrops(kinds ...string) RoomOption {
 	return func(c *roomConfig) {
 		c.itemDrops = true
 		c.itemKinds = kinds
+	}
+}
+
+// WithItemDropInterval sets how long after the start of the room, or after the last item was
+// taken, the next item appears. With 0 it is the default, constants.ItemDropIntervalSec. It
+// has no effect in a room without item drops.
+func WithItemDropInterval(interval time.Duration) RoomOption {
+	return func(c *roomConfig) {
+		c.itemDropInterval = interval
 	}
 }
 
@@ -372,7 +383,7 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 		creator:            config.creator,
 	}
 	if config.itemDrops {
-		room.itemDrops = newItemDrops(config.itemKinds, config.clock.Now())
+		room.itemDrops = newItemDrops(config.itemKinds, config.itemDropInterval, config.clock.Now())
 	}
 
 	if config.roundsToWin > 0 {
@@ -557,12 +568,13 @@ func (r *GameRoom) Handle(events []*game_objects.GameEvent) *HandleEventResult {
 	result.Events = append(result.Events, handleResults.Events...)
 
 	// Once every object has moved, let black holes pull, check the players against each other,
-	// resolve bombs and mines, let the landings of giants shake, apply swaps and blinks, hand back
-	// recall arrows, and let magnets pull. Black holes come first, as they move players and arrows.
-	// Shakes come after every death, and before anybody is moved away. Swaps and blinks move
-	// players and come after every death, so that nobody is moved who died in this tick. So do
-	// recall arrows: only the living get one back. Magnets come last, and pull arrows to where
-	// their holders are by then
+	// resolve bombs and mines, set off or pass on hot potatoes, let the landings of giants shake,
+	// apply swaps and blinks, hand back recall arrows, and let magnets pull. Black holes come
+	// first, as they move players and arrows. Hot potatoes come after the stomps, bombs and mines,
+	// so that the dead get none. Shakes come after every death, and before anybody is moved away.
+	// Swaps and blinks move players and come after every death, so that nobody is moved who died in
+	// this tick. So do recall arrows: only the living get one back. Magnets come last, and pull
+	// arrows to where their holders are by then
 	if slices.ContainsFunc(events, func(e *game_objects.GameEvent) bool { return e.EventType == game_objects.EventGameTick }) {
 		for _, object := range game_objects.ResolveBlackHoles(roomObjects) {
 			result.UpdatedObjects[object.GetID()] = object
@@ -577,6 +589,11 @@ func (r *GameRoom) Handle(events []*game_objects.GameEvent) *HandleEventResult {
 			result.UpdatedObjects[object.GetID()] = object
 		}
 		result.Events = append(result.Events, blastEvents...)
+		heated, potatoEvents := game_objects.ResolveHotPotatoes(r.ID, roomObjects)
+		for _, object := range heated {
+			result.UpdatedObjects[object.GetID()] = object
+		}
+		result.Events = append(result.Events, potatoEvents...)
 		for _, player := range game_objects.ResolveShakes(roomObjects) {
 			result.UpdatedObjects[player.GetID()] = player
 		}

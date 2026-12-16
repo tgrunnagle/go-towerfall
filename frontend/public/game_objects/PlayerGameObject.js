@@ -1,5 +1,5 @@
 import { GameObjectWithPosition } from "./GameObject.js";
-import { itemKind } from "../ItemKinds.js";
+import { fuseTicks, itemKind } from "../ItemKinds.js";
 import { Constants } from "../Constants.js";
 import { bodySide, bowPullStep, legsFrame, nextPose, snapAim } from "../PlayerPose.js";
 import { ART_SCALE, FRAMES, sprites } from "../Sprites.js";
@@ -52,6 +52,8 @@ export class PlayerGameObject extends GameObjectWithPosition {
         // When the last shimmer of a player that a cloak hides from this client was first
         // seen, with performance.now()
         this.shimmerStartMs = null;
+        // The last tick taken of the fuse of the hot potato it holds (see takeFuseTick())
+        this.fuseTick = null;
         this.updateShimmer({}, this.serverState);
     }
 
@@ -179,6 +181,21 @@ export class PlayerGameObject extends GameObjectWithPosition {
         return elapsedSec < Constants.SHOT_FULL_CHARGE_SEC + Constants.SHOT_OVERCHARGE_BREAK_SEC;
     }
 
+    // Returns true once per tick of the fuse of the player's hot potato, also when it has just
+    // got one. Several ticks between two calls, as when the page was hidden, count as one.
+    takeFuseTick(timestamp) {
+        const leftMs = this.effectLeftMs(this.serverState.fx?.hotpotato, timestamp);
+        if (!(leftMs > 0)) {
+            this.fuseTick = null;
+            return false;
+        }
+        const tick = Math.floor(fuseTicks(leftMs));
+        // An update that came faster than the last one can set the time left back a little
+        if (this.fuseTick !== null && tick <= this.fuseTick) return false;
+        this.fuseTick = tick;
+        return true;
+    }
+
     // A committed player used its last air move and cannot steer until it lands, kicks off a wall or loops through the room
     isCommitted() {
         const airMoves = this.serverState.fx?.boots ? Constants.BOOTS_AIR_MOVES : Constants.PLAYER_MAX_AIR_MOVES;
@@ -228,7 +245,7 @@ export class PlayerGameObject extends GameObjectWithPosition {
         }
 
         // Drawn before the name and arrow count so they stay readable over it
-        this.drawEffects(canvasCtx, predictedX, predictedY, playerRadius);
+        this.drawEffects(canvasCtx, timestamp, predictedX, predictedY, playerRadius);
         canvasCtx.restore();
         this.renderCatchRing(canvasCtx, timestamp, predictedX, predictedY, playerRadius);
         this.renderShotIndicator(canvasCtx, timestamp, predictedX, predictedY, playerRadius);
@@ -378,10 +395,17 @@ export class PlayerGameObject extends GameObjectWithPosition {
     }
 
     // Draws the player items that act on the player, such as a shield
-    drawEffects(canvasCtx, x, y, playerRadius) {
-        Object.keys(this.serverState.fx ?? {}).forEach(kind => {
-            itemKind(kind).drawEffect?.(canvasCtx, x, y, playerRadius);
+    drawEffects(canvasCtx, timestamp, x, y, playerRadius) {
+        Object.entries(this.serverState.fx ?? {}).forEach(([kind, endMs]) => {
+            itemKind(kind).drawEffect?.(canvasCtx, x, y, playerRadius, this.effectLeftMs(endMs, timestamp));
         });
+    }
+
+    // The time until an item with a time limit, which ends at endMs, stops acting. The end is on
+    // the server's sim clock, which has gone on since the last update
+    effectLeftMs(endMs, timestamp) {
+        const { simTimeMs, lastUpdateFromServer } = this.clientState;
+        return endMs - simTimeMs - ((timestamp ?? performance.now()) - lastUpdateFromServer);
     }
 
     // Draws a bar for each item with a time limit that acts on the player, with the part of
@@ -393,9 +417,7 @@ export class PlayerGameObject extends GameObjectWithPosition {
         Object.entries(this.serverState.fx ?? {}).forEach(([kind, endMs]) => {
             const { effectSec, effectColor } = itemKind(kind);
             if (!effectSec) return;
-            // The end is on the server's sim clock, which has gone on since the last update
-            const { simTimeMs, lastUpdateFromServer } = this.clientState;
-            const leftMs = endMs - simTimeMs - ((timestamp ?? performance.now()) - lastUpdateFromServer);
+            const leftMs = this.effectLeftMs(endMs, timestamp);
             if (!(leftMs > 0)) return;
             canvasCtx.fillStyle = Constants.EFFECT_BAR_TRACK_COLOR;
             canvasCtx.fillRect(left - 1, top - 1, width + 2, height + 2);

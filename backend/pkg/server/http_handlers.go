@@ -168,6 +168,9 @@ type CreateGameHTTPRequest struct {
 	// ItemKinds are the kinds of items that drop, from GET /api/items; without it every kind
 	// does. It requires itemDrops.
 	ItemKinds []string `json:"itemKinds,omitempty"`
+	// ItemDropIntervalSec is how many seconds after the start, or after the last item was
+	// taken, the next item appears. 0 is the default of 10. It requires itemDrops.
+	ItemDropIntervalSec int `json:"itemDropIntervalSec,omitempty"`
 	// RoundsToWin makes a match room, where the first player to win that many rounds wins
 	// the match. 0 is free play. It cannot be combined with trainingMode.
 	RoundsToWin int `json:"roundsToWin,omitempty"`
@@ -314,6 +317,12 @@ func validateItemDrops(req *CreateGameHTTPRequest) error {
 	if req.ItemDrops && (req.TrainingMode || req.Seed != nil) {
 		return errors.New("itemDrops cannot be combined with trainingMode or seed")
 	}
+	if req.ItemDropIntervalSec < 0 || req.ItemDropIntervalSec > MaxItemDropIntervalSec {
+		return fmt.Errorf("itemDropIntervalSec must be between 0 and %d", MaxItemDropIntervalSec)
+	}
+	if req.ItemDropIntervalSec > 0 && !req.ItemDrops {
+		return errors.New("itemDropIntervalSec requires itemDrops")
+	}
 	if req.ItemKinds == nil {
 		return nil
 	}
@@ -339,7 +348,10 @@ func itemDropOptions(req *CreateGameHTTPRequest) []RoomOption {
 	if !req.ItemDrops {
 		return nil
 	}
-	return []RoomOption{WithItemDrops(req.ItemKinds...)}
+	return []RoomOption{
+		WithItemDrops(req.ItemKinds...),
+		WithItemDropInterval(time.Duration(req.ItemDropIntervalSec) * time.Second),
+	}
 }
 
 // HandleCreateGame handles HTTP requests to create a new game
