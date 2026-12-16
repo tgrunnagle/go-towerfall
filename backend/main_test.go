@@ -189,7 +189,7 @@ func TestRateLimit_Setting(t *testing.T) {
 		})
 	}
 
-	for _, hops := range []string{"-1", "6", "two", "10", "1.0", "+1", " 1", " "} {
+	for _, hops := range []string{"-1", "6", "two", "10", "1.0", "+1", "01", " 1", " "} {
 		t.Run("invalid "+strconv.Quote(hops), func(t *testing.T) {
 			srv, err := newTestServer(hops, true)
 			if srv != nil || err == nil || !strings.Contains(err.Error(), "RATE_LIMIT_PROXY_HOPS") {

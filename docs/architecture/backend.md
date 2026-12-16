@@ -108,11 +108,11 @@ Central coordinator managing WebSocket connections and game state broadcasting.
 
 | Item | Location |
 |------|----------|
-| `Server` struct | [server.go:63-92](../../backend/pkg/server/server.go#L63-L92) |
-| `NewServer()` | [server.go:127-158](../../backend/pkg/server/server.go#L127-L158) |
-| `HandleWebSocket()` | [server.go:161-179](../../backend/pkg/server/server.go#L161-L179) |
-| WebSocket message routing | [server.go:206-249](../../backend/pkg/server/server.go#L206-L249) |
-| `sendGameUpdate()` | [server.go:297-358](../../backend/pkg/server/server.go#L297-L358) |
+| `Server` struct | [server.go:63-96](../../backend/pkg/server/server.go#L63-L96) |
+| `NewServer()` | [server.go:131-162](../../backend/pkg/server/server.go#L131-L162) |
+| `HandleWebSocket()` | [server.go:165-183](../../backend/pkg/server/server.go#L165-L183) |
+| WebSocket message routing | [server.go:210-253](../../backend/pkg/server/server.go#L210-L253) |
+| `sendGameUpdate()` | [server.go:301-362](../../backend/pkg/server/server.go#L301-L362) |
 
 **Background goroutines** (started on `NewServer()`):
 - `runProcessGameUpdateQueue()` - Broadcasts game state to room connections, to each player without what a [cloak](#item) hides from it
@@ -553,7 +553,7 @@ Handlers: [http_handlers.go](../../backend/pkg/server/http_handlers.go)
 
 **Room limit:** at most 50 rooms, not counting stepped ones, may exist at once (`MaxRooms`). `POST /api/createGame` returns 503 with the error "The server is full, try again later" beyond that, until the cleanup removes a room. A server started with `TRAINING_STEP_API_ENABLED=true` is marked for training and has no room limit, only the one of 256 stepped rooms.
 
-**Client limits:** with the [client limits](#client-limits) on, `POST /api/createGame` and `POST /api/joinGame` return 429 with the error "Too many requests, try again later" to a client that is over its rate, and `Retry-After` says in how many seconds the next request is allowed. `POST /api/createGame` also returns 429 to a client with 10 open rooms, with the error "You have too many open games" and no `Retry-After`.
+**Client limits:** with the [client limits](#client-limits) on, `POST /api/createGame` and `POST /api/joinGame` return 429 with the error "Too many requests, try again later" to a client that is over its rate, and `Retry-After` says in how many seconds the next request is allowed. A script in a browser can read that header only from its own origin: in tunnel mode, where the API has another one, it sees just the status and the error. `POST /api/createGame` also returns 429 to a client with 10 open rooms, with the error "You have too many open games" and no `Retry-After`.
 
 **Accelerated rooms:** a training room with a `tickMultiplier` above 1 costs about as much as that many rooms. `POST /api/createGame` returns 400 for one unless the server was started with `TRAINING_STEP_API_ENABLED=true`. A `tickMultiplier` that is not between 1 and 20 gets 400 either way, and without `trainingMode` it is ignored.
 

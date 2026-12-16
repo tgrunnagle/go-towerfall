@@ -139,9 +139,9 @@ func (l *clientLimits) count(client netip.Prefix, limit clientLimit) (giveBack f
 	limiter := known.rates[limit]
 	// A reservation that has to wait would change what a later CancelAt of another restores
 	missing := 1 - limiter.TokensAt(now)
-	if wait := time.Duration(missing / float64(limiter.Limit()) * float64(time.Second)); wait > 0 {
+	if needed := time.Duration(missing / float64(limiter.Limit()) * float64(time.Second)); needed > 0 {
 		l.report(known, limit, now)
-		return nil, wait
+		return nil, needed
 	}
 	use := limiter.ReserveN(now, 1)
 	return func() { use.CancelAt(now) }, 0

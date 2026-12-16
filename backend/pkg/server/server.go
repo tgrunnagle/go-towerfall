@@ -89,6 +89,10 @@ type Server struct {
 
 	// limits are the client limits, and nil without WithClientLimits
 	limits *clientLimits
+
+	// beforeAddRoom, unless it is nil, is called before a created room is added. Tests set it
+	// to change the rooms after HandleCreateGame has first checked them
+	beforeAddRoom func()
 }
 
 // TrainingStepAPIEnvVar is the environment variable that does what WithTrainingStepAPI

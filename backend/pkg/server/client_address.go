@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/netip"
+	"strconv"
 	"strings"
 )
 
@@ -20,12 +21,13 @@ const maxProxyHops = 5
 const clientIPv6Bits = 64
 
 // parseProxyHops returns the proxy hops that value, that of RateLimitProxyHopsEnvVar, sets.
-// The value must not be empty.
+// The value must not be empty. It has to be the number as Go writes it, so "+1" is invalid.
 func parseProxyHops(value string) (int, error) {
-	if len(value) != 1 || value[0] < '0' || value[0] > '0'+maxProxyHops {
+	proxyHops, err := strconv.Atoi(value)
+	if err != nil || strconv.Itoa(proxyHops) != value || proxyHops < 0 || proxyHops > maxProxyHops {
 		return 0, fmt.Errorf("%s is %q, want a whole number from 0 to %d, or nothing to turn the client limits off", RateLimitProxyHopsEnvVar, value, maxProxyHops)
 	}
-	return int(value[0] - '0'), nil
+	return proxyHops, nil
 }
 
 // clientAddress returns the client that a request comes from: an IPv4 address, or the /64

@@ -529,29 +529,39 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 		s.siem.roomCreated(room, req.MapType)
 		s.siem.playerJoined(room, player)
 	}
+	if s.beforeAddRoom != nil {
+		s.beforeAddRoom()
+	}
 	if room.IsStepped() {
 		// A stepped room has no tick loop; it advances only when stepped
 		err = s.roomManager.AddGameRoomBelowLimit(room, MaxSteppedRooms, reportCreated)
 	} else {
 		err = s.AddGameRoomAndStartTick(room, reportCreated)
 	}
-	if errors.Is(err, errTooManyOpenRooms) {
+	switch {
+	case err == nil:
+	case errors.Is(err, errTooManyOpenRooms):
 		refuseOpenRooms()
 		return
-	}
-	if err != nil && room.IsStepped() {
+	case errors.Is(err, errTooManyRooms) && room.IsStepped():
 		w.WriteHeader(http.StatusTooManyRequests)
 		writeJSON(w, CreateGameHTTPResponse{
 			Success: false,
 			Error:   fmt.Sprintf("at most %d stepped rooms may exist at once", MaxSteppedRooms),
 		})
 		return
-	}
-	if err != nil {
+	case errors.Is(err, errTooManyRooms):
 		w.WriteHeader(http.StatusServiceUnavailable)
 		writeJSON(w, CreateGameHTTPResponse{
 			Success: false,
 			Error:   "The server is full, try again later",
+		})
+		return
+	default:
+		w.WriteHeader(http.StatusInternalServerError)
+		writeJSON(w, CreateGameHTTPResponse{
+			Success: false,
+			Error:   err.Error(),
 		})
 		return
 	}

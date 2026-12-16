@@ -379,19 +379,40 @@ func TestRateLimit_OpenRooms(t *testing.T) {
 		}
 	})
 
-	t.Run("added past the first check", func(t *testing.T) {
+	t.Run("made between the two checks", func(t *testing.T) {
 		t.Parallel()
 		lt := newLimitsTest(t)
+		for range 9 {
+			lt.mustCreate(firstClient)
+		}
+		lt.clock.Advance(time.Hour)
+		lt.take()
+
+		lt.server.beforeAddRoom = func() {
+			room, _, err := NewGameWithPlayerAndTrainingConfig("room", "player", "meta/default.json", nil, nil, withCreator(netip.MustParsePrefix(firstClient+"/32")))
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			lt.server.roomManager.AddGameRoom(room)
+		}
+		rr := lt.create(firstClient)
+		lt.server.beforeAddRoom = nil
+		assertRefused(t, rr, http.StatusTooManyRequests, tooManyOpenRoomsError)
+		if got, isSet := rr.Header()["Retry-After"]; isSet {
+			t.Errorf("Retry-After is %q, want none", got)
+		}
+		lt.assertEvents(t, limitedEvent("open_rooms"))
+		if got := len(lt.server.roomManager.GetGameRoomIDs()); got != 10 {
+			t.Errorf("%d rooms exist, want 10", got)
+		}
+
+		// The refused create did not count, so the whole burst is left
+		lt.closeRooms()
 		for range 10 {
 			lt.mustCreate(firstClient)
 		}
-		room, _, err := NewGameWithPlayerAndTrainingConfig("room", "player", "meta/default.json", nil, nil, withCreator(netip.MustParsePrefix(firstClient+"/32")))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := lt.server.roomManager.AddGameRoomBelowLimit(room, MaxRooms, func() { t.Error("onAdd ran") }); err != errTooManyOpenRooms {
-			t.Errorf("error %v, want %v", err, errTooManyOpenRooms)
-		}
+		assertLimited(t, lt.create(firstClient), 60)
 	})
 }
 

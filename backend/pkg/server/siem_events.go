@@ -144,7 +144,8 @@ func (l *deathEventLimit) allow(now time.Time) bool {
 
 // playerDied reports a death, unless the room has reported too many. The caller must hold
 // the room's simulation lock. killerID is the other player who gets a kill for it, or empty.
-// A training room reports none: at up to 20x speed they would drown all other events.
+// A training room reports none: at up to 20x speed they would drown all other events. While
+// events are off, the room keeps no times of deaths that nobody would hear of.
 func (e siemEvents) playerDied(room *GameRoom, playerID, killerID string) {
 	if e.logger == nil || room.IsTrainingMode() || !room.deathEvents.allow(room.clock.Now()) {
 		return
