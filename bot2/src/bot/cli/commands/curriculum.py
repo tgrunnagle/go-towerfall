@@ -266,7 +266,7 @@ def _refuse_if_run_is_trained(curriculum: Curriculum) -> None:
     if current is None or current.run_id is None:
         return
     run = get_tracker().get_run(current.run_id)
-    if run is not None and (run.state == "running" or run.pid is not None):
+    if run is not None and run.claims_trainer:
         raise CurriculumRefusedError(
             f"Run '{run.run_id}' of curriculum '{curriculum.curriculum_id}' is being "
             "trained by another process; wait until it has ended, or stop it"

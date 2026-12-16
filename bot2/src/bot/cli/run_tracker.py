@@ -183,6 +183,15 @@ class TrainingRun:
             self.state == "pending" and self.pid is None
         )
 
+    @property
+    def claims_trainer(self) -> bool:
+        """Whether the record says that a trainer has the run.
+
+        A running run without a process ID was recorded by an earlier version, in
+        the foreground.
+        """
+        return self.pid is not None or self.state == "running"
+
     def take(self, pid: int | None) -> None:
         """Record the trainer that has taken the run."""
         self.pid = pid
@@ -396,7 +405,7 @@ class RunTracker:
 
     def active_runs(self) -> list[TrainingRun]:
         """The runs recorded as having a trainer, the latest first."""
-        return [run for run in self.list_runs() if _claims_trainer(run)]
+        return [run for run in self.list_runs() if run.claims_trainer]
 
     def get_active_run(self) -> TrainingRun | None:
         """Get the latest run recorded as having a trainer.
@@ -585,7 +594,7 @@ class RunTracker:
                     return False
                 untaken = run.state == "pending" and run.pid is None
                 given_up = untaken and attempt is not None and run.attempt == attempt
-                if not (_claims_trainer(run) or given_up):
+                if not (run.claims_trainer or given_up):
                     return False
                 run.fail(error)
                 self.save_run(run)
@@ -603,12 +612,3 @@ class RunTracker:
             self.fail_dead_run(run.run_id, "Process terminated unexpectedly")
             for run in self.active_runs()
         )
-
-
-def _claims_trainer(run: TrainingRun) -> bool:
-    """Whether a record says that a trainer has the run.
-
-    A running run without a process ID was recorded by an earlier version, in
-    the foreground.
-    """
-    return run.pid is not None or run.state == "running"
