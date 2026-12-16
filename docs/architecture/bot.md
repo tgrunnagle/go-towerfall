@@ -117,9 +117,11 @@ Async communication with the Go backend.
 
 | Reference | Description |
 |-----------|-------------|
-| [game_client.py:35-39](../../bot2/src/bot/client/game_client.py#L35-L39) | `ClientMode` enum - WEBSOCKET or REST mode |
-| [game_client.py:55-665](../../bot2/src/bot/client/game_client.py#L55-L665) | `GameClient` - Unified HTTP/WebSocket client |
+| [game_client.py:36-40](../../bot2/src/bot/client/game_client.py#L36-L40) | `ClientMode` enum - WEBSOCKET or REST mode |
+| [game_client.py:56-674](../../bot2/src/bot/client/game_client.py#L56-L674) | `GameClient` - Unified HTTP/WebSocket client |
 | [http_client.py](../../bot2/src/bot/client/http_client.py) | `GameHTTPClient` - Low-level REST wrapper |
+
+**WebSocket URL:** in WebSocket mode the client opens one connection per game, to `ws_url` with `roomId=<room ID>` added to its query. A query that `ws_url` has already is kept. A dropped connection is not opened again.
 
 **Key methods:** `create_game()`, `join_game()`, `get_game_state()`, `step()`, `send_keyboard_input()`, `send_direction()`
 
