@@ -180,7 +180,9 @@ func (s *Server) handlePeerRooms(w http.ResponseWriter, r *http.Request) {
 // answers 503 if the owner cannot be found or reached. It reports whether it answered: it
 // does not if no peer holds the room, if a peer passed the request on already, or if the
 // server has no peers. The caller then answers that there is no such room.
-func (s *Server) passOn(w http.ResponseWriter, r *http.Request, key roomKey, value string) bool {
+//
+// readBody is what the caller has read of the request's body already.
+func (s *Server) passOn(w http.ResponseWriter, r *http.Request, readBody []byte, key roomKey, value string) bool {
 	if s.peers == nil || len(r.Header.Values(forwardedHeader)) > 0 {
 		return false
 	}
@@ -193,9 +195,10 @@ func (s *Server) passOn(w http.ResponseWriter, r *http.Request, key roomKey, val
 		return false
 	}
 
-	// Read the body first, so that a client that sends it badly is not mistaken for an owner
+	// Read the rest of the body first, so that a client that sends it badly is not mistaken for an owner
 	// that cannot be reached. ContentLength stays: the owner must see the request as it came.
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxPassedOnBodyBytes))
+	wholeBody := io.NopCloser(io.MultiReader(bytes.NewReader(readBody), r.Body))
+	body, err := io.ReadAll(http.MaxBytesReader(w, wholeBody, maxPassedOnBodyBytes))
 	if err != nil {
 		refusePassOn(w, r, http.StatusBadRequest, "Invalid request format", fmt.Errorf("read the body: %w", err))
 		return true

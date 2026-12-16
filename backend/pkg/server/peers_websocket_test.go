@@ -1,12 +1,15 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -102,6 +105,41 @@ func TestPeers_WebSocket_ClientGone(t *testing.T) {
 	}
 }
 
+// Not parallel: it reads the log output.
+func TestPeers_WebSocket_LogsStartAndEnd(t *testing.T) {
+	pods := startPeers(t, 2)
+	room, player := pods[0].addRoom(t)
+	object := roomPlayer(t, room, player.ID)
+
+	var mu sync.Mutex
+	var output bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&lockedWriter{mu: &mu, w: &output})
+	defer log.SetOutput(previous)
+
+	client := connectPlayer(t, pods[1].wsURL(room.ID), room, player)
+	for _, direction := range []float64{0.5, 1, 1.5} {
+		client.send("ClientState", types.ClientStateRequest{Direction: direction})
+		waitForState(t, object, constants.StateDir, direction)
+	}
+	_ = client.ws.Close()
+	waitUntil(t, "the other pod is done with the connection", func() bool { return pods[1].openRequests.Load() == 0 })
+
+	mu.Lock()
+	defer mu.Unlock()
+	// Only the lines about passing on name the owner's address
+	owner := strings.TrimPrefix(pods[0].url, "http://")
+	var lines []string
+	for line := range strings.Lines(output.String()) {
+		if strings.Contains(line, owner) {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) != 2 || !strings.Contains(lines[0], "Passing on a connection") || !strings.Contains(lines[1], "ended") {
+		t.Errorf("the log has the lines %q, want one when the connection starts and one when it ends", lines)
+	}
+}
+
 func TestPeers_WebSocket_OwnerGone(t *testing.T) {
 	t.Parallel()
 	pods := startPeers(t, 2)
@@ -187,6 +225,40 @@ func TestPeers_WebSocket_UnknownRoom(t *testing.T) {
 				t.Errorf("got %d %q, want 503", resp.StatusCode, body)
 			}
 		})
+	}
+}
+
+func TestPeers_WebSocket_HeldRoom_StaysLocal(t *testing.T) {
+	t.Parallel()
+	pods := startPeers(t, 2)
+	room, player := pods[0].addRoom(t)
+	client := connectPlayer(t, pods[0].wsURL(room.ID), room, player)
+	if response := client.rejoin(room, player); !response.Success {
+		t.Errorf("rejoin reply = %+v, want success", response)
+	}
+	if n := pods[0].lookups.Load() + pods[1].lookups.Load(); n != 0 {
+		t.Errorf("the peers were asked %d times, want 0", n)
+	}
+}
+
+func TestPeers_WebSocket_NoUpgrade_StaysLocal(t *testing.T) {
+	t.Parallel()
+	pods := startPeers(t, 2)
+	room, _ := pods[0].addRoom(t)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, pods[1].wsURL(room.ID), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("status = %d, want 400", resp.StatusCode)
+	}
+	if n := pods[0].lookups.Load() + pods[1].lookups.Load(); n != 0 {
+		t.Errorf("the peers were asked %d times, want 0", n)
 	}
 }
 

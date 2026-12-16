@@ -425,8 +425,8 @@ docker exec -it towerfall-control-plane kubectl get nodes
     |   | (replica 1)   |   | (replica 2)   |   |
     |   +---+-------^---+   +---------------+   |
     |       |       |                           |
-    |       v       | requests for rooms        |
-    |   +-----------+---+ of other pods         |
+    |       v       |                           |
+    |   +-----------+---+                       |
     |   | backend-peers |                       |
     |   | (headless)    |                       |
     |   +---------------+                       |

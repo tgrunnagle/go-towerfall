@@ -614,8 +614,7 @@ func (s *Server) HandleJoinGame(w http.ResponseWriter, r *http.Request) {
 	// Find room by code
 	room, exists := s.roomManager.GetGameRoomByCode(req.RoomCode)
 	if !exists {
-		r.Body = io.NopCloser(io.MultiReader(&readBody, r.Body))
-		if s.passOn(w, r, roomKeyCode, req.RoomCode) {
+		if s.passOn(w, r, readBody.Bytes(), roomKeyCode, req.RoomCode) {
 			return
 		}
 		s.siem.accessDenied(deniedJoin, deniedRoomNotFound, nil)
@@ -764,7 +763,7 @@ func (s *Server) HandleGetRoomState(w http.ResponseWriter, r *http.Request) {
 	// Get room by ID
 	room, exists := s.roomManager.GetGameRoom(roomID)
 	if !exists {
-		if s.passOn(w, r, roomKeyID, roomID) {
+		if s.passOn(w, r, nil, roomKeyID, roomID) {
 			return
 		}
 		w.WriteHeader(http.StatusNotFound)
@@ -869,7 +868,7 @@ func (s *Server) HandleResetGame(w http.ResponseWriter, r *http.Request) {
 	// Get room by ID
 	room, exists := s.roomManager.GetGameRoom(roomID)
 	if !exists {
-		if s.passOn(w, r, roomKeyID, roomID) {
+		if s.passOn(w, r, nil, roomKeyID, roomID) {
 			return
 		}
 		w.WriteHeader(http.StatusNotFound)
@@ -1029,7 +1028,7 @@ func (s *Server) HandleGetRoomStats(w http.ResponseWriter, r *http.Request) {
 	// Get room by ID
 	room, exists := s.roomManager.GetGameRoom(roomID)
 	if !exists {
-		if s.passOn(w, r, roomKeyID, roomID) {
+		if s.passOn(w, r, nil, roomKeyID, roomID) {
 			return
 		}
 		w.WriteHeader(http.StatusNotFound)
@@ -1162,7 +1161,7 @@ func (s *Server) HandleBotAction(w http.ResponseWriter, r *http.Request) {
 	// Get room by ID
 	room, exists := s.roomManager.GetGameRoom(roomID)
 	if !exists {
-		if s.passOn(w, r, roomKeyID, roomID) {
+		if s.passOn(w, r, nil, roomKeyID, roomID) {
 			return
 		}
 		w.WriteHeader(http.StatusNotFound)
@@ -1681,7 +1680,7 @@ func (s *Server) HandleAddBot(w http.ResponseWriter, r *http.Request) {
 	// Get room by ID
 	room, exists := s.roomManager.GetGameRoom(roomID)
 	if !exists {
-		if s.passOn(w, r, roomKeyID, roomID) {
+		if s.passOn(w, r, nil, roomKeyID, roomID) {
 			return
 		}
 		w.WriteHeader(http.StatusNotFound)
@@ -1930,7 +1929,7 @@ func (s *Server) HandleRemoveBot(w http.ResponseWriter, r *http.Request) {
 	// Get room by ID
 	room, exists := s.roomManager.GetGameRoom(roomID)
 	if !exists {
-		if s.passOn(w, r, roomKeyID, roomID) {
+		if s.passOn(w, r, nil, roomKeyID, roomID) {
 			return
 		}
 		w.WriteHeader(http.StatusNotFound)
