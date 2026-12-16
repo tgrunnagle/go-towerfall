@@ -345,6 +345,8 @@ Every snapshot stays in the registry and, once drawn, in memory on the training 
 |-----------|-------------|
 | [policy_rollout.py](../../bot2/src/bot/training/policy_rollout.py) | `run_policy_episodes()`, `PolicyEvaluation` - Play and summarise episodes: outcomes, win rate, decisive win rate, Wilson intervals, play counts |
 
+**Pretrained model.** `bot2/pretrained/` is a committed registry with one model that beats `rule_based`, as a start for further training with `config/from_pretrained.yaml`. Runs write to their registry, so they use a copy of it (see the [bot2 README](../../bot2/README.md#training-on-from-the-pretrained-model)).
+
 `bot model evaluate <id>` loads the SB3 model (a registry model ID, or the path of an SB3 checkpoint such as `checkpoint_2000000.zip`, so a model can be evaluated at a chosen step count), plays `--episodes` (default 100) one-life episodes on `--num-envs` (default 4) stepped rooms against `--opponent`, a stage (default `stationary`) or a registry model's ID, sampling actions from the policy, and prints the wins, losses, draws, the win rate and the decisive win rate with their 95% Wilson intervals, then the play counts, kills, deaths, K/D ratio and rewards. It records nothing in the registry, whatever the opponent.
 
 **Play counts** (`PlayCounts`) say how the episodes were decided and what the agent did in them: wins by arrow and by stomp (which sum to the wins), losses by arrow and by stomp (which sum to the losses), trades, and the agent's catches, shots and dashes per episode. They tell a policy that wins by shooting from one that wins by falling on its opponent.

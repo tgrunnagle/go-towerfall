@@ -140,6 +140,41 @@ uv run python -m bot.cli train resume \
     --timesteps 10000000
 ```
 
+### Training on from the pretrained model
+
+[pretrained/](pretrained/) is a committed registry with one model, `ppo_gen_000`, trained
+for 16M steps. Over 1,000 one-life episodes each on the default map, it won 86.2% against
+`rule_based` (95% CI 83.9% to 88.2%) and 69.7% against `rule_based_varied` (66.8% to
+72.5%). Nearly all its wins are stomps and most of its losses are to arrows; it hardly
+ever shoots.
+
+A run registers its models beside the one it starts from, so train in a copy:
+
+```bash
+cp -r pretrained model_registry
+uv run python -m bot.cli train start --config config/from_pretrained.yaml
+```
+
+[config/from_pretrained.yaml](config/from_pretrained.yaml) sets the model's network
+size, which a run that starts from it must have, and trains against `rule_based_varied`.
+For self-play, give the run a copy of its own:
+
+```bash
+cp -r pretrained self_play_registry
+uv run python -m bot.cli train start --config config/from_pretrained.yaml \
+    --opponent self_play --registry ./self_play_registry
+```
+
+To measure the model, or to play a new one against it, name it as the ID or the opponent:
+
+```bash
+uv run python -m bot.cli model evaluate ppo_gen_000 --registry ./pretrained \
+    --opponent rule_based --episodes 500
+```
+
+A change to the observation or the controls makes the model unusable, and
+`tests/unit/training/test_pretrained.py` then fails: replace the model or remove it.
+
 ### Stopping and resuming
 
 `train stop --run-id <run-id>` asks a run to stop, on every platform. It stops after
