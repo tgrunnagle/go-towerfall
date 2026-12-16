@@ -50,6 +50,7 @@ from bot.training.policy_rollout import wilson_interval
 from bot.training.registry import (
     ModelFormat,
     ModelMetadata,
+    ModelNotFoundError,
     ModelRegistry,
     ModelSpaceMismatchError,
     PlayCounts,
@@ -59,6 +60,12 @@ from bot.training.registry import (
 from tests.unit.capturing_metrics_logger import CapturingMetricsLogger
 from tests.unit.fake_game_env import EPISODE_LENGTH, FakeGameEnv
 from tests.unit.fixed_spaces_env import OLD_SPACES, FixedSpacesEnv
+from tests.unit.learner_weights import (
+    record_update_starts,
+    registered_weights,
+    same,
+    weights,
+)
 from tests.unit.registry_models import add_sb3_model
 from tests.unit.scripted_episode_env import ScriptedEpisode, ScriptedEpisodeEnv
 
@@ -307,6 +314,47 @@ class TestOrchestrator:
         models = ModelRegistry(config.registry_path).list_models()
         assert [m.model_id for m in models] == [metadata.model_id]
         assert metadata.training_metrics.total_timesteps == 8192
+
+    async def test_init_model_with_any_opponent(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """AC1.3 of #309: a new run starts from the model's weights at step 0, and
+        a resumed one keeps its checkpoint's."""
+        update_starts = record_update_starts(monkeypatch)
+        registry = ModelRegistry(tmp_path / "registry")
+        model_id = add_sb3_model(registry, seed=7, total_timesteps=5000)
+        init_weights = registered_weights(registry, model_id)
+        config = make_config(
+            tmp_path,
+            opponent="rule_based",
+            init_model_id=model_id,
+            total_timesteps=2 * ROLLOUT,
+            checkpoint_interval=ROLLOUT,
+        )
+        async with TrainingOrchestrator(config, fake_env_factory()) as first:
+            assert first.total_timesteps == 0
+            await first.train()
+        assert [start.timesteps for start in update_starts] == [ROLLOUT, 2 * ROLLOUT]
+        assert same(update_starts[0].weights, init_weights)
+
+        # Saved after an update, so its weights are no longer the init model's.
+        checkpoint = config.resolved_checkpoint_dir / f"checkpoint_{2 * ROLLOUT}.zip"
+        config.total_timesteps = 3 * ROLLOUT
+        async with TrainingOrchestrator(config, fake_env_factory()) as second:
+            second.load_checkpoint(str(checkpoint))
+            await second.train()
+        resumed = update_starts[2]
+        assert resumed.timesteps == 3 * ROLLOUT
+        saved = weights(PPO.load(checkpoint, device="cpu").policy)
+        assert same(resumed.weights, saved)
+        assert not same(resumed.weights, init_weights)
+
+        update_starts.clear()
+        config.init_model_id = "ppo_gen_042"
+        async with TrainingOrchestrator(config, fake_env_factory()) as missing:
+            with pytest.raises(ModelNotFoundError, match="ppo_gen_042"):
+                await missing.train()
+        assert update_starts == []
 
     @pytest.mark.parametrize("seed", [5, None])
     async def test_resume_uses_configured_seed(

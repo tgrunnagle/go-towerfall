@@ -71,6 +71,7 @@ frontend/
 │   ├── boots.test.mjs
 │   ├── bouncy.test.mjs
 │   ├── cloak.test.mjs
+│   ├── connection.test.mjs
 │   ├── game-object.test.mjs
 │   ├── gamepad.test.mjs
 │   ├── game-state-manager.test.mjs
@@ -149,37 +150,37 @@ React handles static UI (lobby, forms, routing) while vanilla JS handles real-ti
 
 ### GameModule ([GameModule.js](../../frontend/public/GameModule.js))
 
-Singleton `Game` class exposed as `window.gameInstance`. Manages WebSocket connection, input handling, and animation loop.
+Singleton `Game` class exposed as `window.gameInstance`. Manages the WebSocket connection of the open game, input handling, and animation loop. Loading the module connects to nothing.
 
-**Key properties** (lines 33-108):
+**Key properties** (lines 37-110):
 - `canvas`, `ctx` - Canvas element and 2D context
 - `gameStateManager` - GameStateManager instance
 - `keysPressed` - Map of the held keys, by the names sent to the server (`W`, `A`, `S`, `D`, `SPACE`), to the devices that hold each one (keyboard, pad), in the order they were pressed
 - `padState` - What the controller did in the last frame, null while it is not read
-- `socket`, `wsConnected` - WebSocket connection state
-- `playerInfo`, `roomInfo` - Current session data
+- `socket`, `wsConnected` - The connection of the open game (null without one), and whether it is open
+- `playerInfo`, `roomInfo` - Player and room of the open game, with the credentials for `RejoinGame`
 
 **Key methods:**
 
 | Method | Location | Purpose |
 |--------|----------|---------|
-| `initConnection()` | L110-113 | Opens WebSocket to backend |
-| `initGame()` | L116-181 | Binds canvas, sets up input handlers, starts render loop |
-| `connect()` | L252-301 | WebSocket connection with auto-reconnect (2s backoff) |
-| `handleMessage()` | L333-358 | Routes incoming messages by type |
-| `animate()` | L709-722 | requestAnimationFrame render loop |
-| `exitGame()` | L303-309 | Cleanup and disconnect |
-| `rejoinGame()` | L436-455 | Send RejoinGame message to server |
+| `initGame()` | L114-172 | Binds canvas, sets up input handlers, starts render loop, connects. For the room and player already open it changes only the canvas and the callbacks. For another one it first exits the open game, which the browser's Back button leaves open |
+| `connect()` | L229-279 | Opens the connection of the game and keeps it (see [Connection](#connection)) |
+| `closeConnection()` | L282-289 | Closes the connection normally and ends the attempts to get it back |
+| `handleMessage()` | L321-346 | Routes incoming messages by type |
+| `animate()` | L693-706 | requestAnimationFrame render loop |
+| `exitGame()` | L291-297 | Sends `ExitGame`, then `cleanupGame()` (L182-224), which closes the connection |
+| `rejoinGame()` | L433-439 | Sends `RejoinGame`, each time the connection opens |
 
-**Input handling** (lines 473-688):
-- `handleKeyDown/Up` (L481-510) - W, A, S, D and Space (sent as `SPACE`) -> one `Key` WebSocket message per press and per release, without auto-repeat. Space neither scrolls the page nor presses a focused button. These presses are ignored once the canvas has left the page. M mutes or unmutes (see Sounds below)
-- `pressKey/releaseKey` (L520-533) - Press or release a key for one device. The server holds one state per key, so a key is sent as pressed by the first device that holds it, and as released once none does
-- `handleBlur` (L514-517) - When the window loses focus, releases every key of the keyboard and loses the pad (see Controller below). The key-ups would otherwise be lost, and the server steers by the keys it believes are held
-- `resendMoveKeys` (L542-546) - When a round starts, sends a key-down for A and D if any device holds them (see Match score below)
-- `handleCanvasMouseMove` (L558-562) - Stores the mouse position in the window (`mousePosition`) and makes the mouse the aim device (`aimWithMouse()`, L564-567)
-- `handleCanvasMouseDown/Up` (L569-588) - `Click` WebSocket message with position and button, through `startDraw()`, `releaseDraw()` and `catchOrCancel()` (L591-603), which the pad calls too
-- `updatePad` (L617-628), `sendPadChanges` (L631-640), `losePad` (L644-648) - Controller input (see Controller below)
-- `sendDirection` (L674-688) - Current player's aim -> `ClientState` WebSocket message, called each frame and before each Space press (see Aim below)
+**Input handling** (lines 457-672):
+- `handleKeyDown/Up` (L465-494) - W, A, S, D and Space (sent as `SPACE`) -> one `Key` WebSocket message per press and per release, without auto-repeat. Space neither scrolls the page nor presses a focused button. These presses are ignored once the canvas has left the page. M mutes or unmutes (see Sounds below)
+- `pressKey/releaseKey` (L504-517) - Press or release a key for one device. The server holds one state per key, so a key is sent as pressed by the first device that holds it, and as released once none does
+- `handleBlur` (L498-501) - When the window loses focus, releases every key of the keyboard and loses the pad (see Controller below). The key-ups would otherwise be lost, and the server steers by the keys it believes are held
+- `resendMoveKeys` (L526-530) - When a round starts, and after each rejoin, sends a key-down for A and D if any device holds them (see Match score below)
+- `handleCanvasMouseMove` (L542-546) - Stores the mouse position in the window (`mousePosition`) and makes the mouse the aim device (`aimWithMouse()`, L548-551)
+- `handleCanvasMouseDown/Up` (L553-572) - `Click` WebSocket message with position and button, through `startDraw()`, `releaseDraw()` and `catchOrCancel()` (L575-587), which the pad calls too
+- `updatePad` (L601-612), `sendPadChanges` (L615-624), `losePad` (L628-632) - Controller input (see Controller below)
+- `sendDirection` (L658-672) - Current player's aim -> `ClientState` WebSocket message, called each frame and before each Space press (see Aim below)
 
 **Controller** ([Gamepad.js](../../frontend/public/Gamepad.js)). The client sends the same messages for a controller as for the keyboard and the mouse, so the server does not know of it. `animate()` runs these each frame:
 
@@ -187,7 +188,7 @@ Singleton `Game` class exposed as `window.gameInstance`. Manages WebSocket conne
 2. The aim is updated and sent, at once if the frame presses a dash (see Aim below).
 3. `sendPadChanges()` sends the rest of what changed: key releases, then A, D and S, W, Space, and clicks last. A dash therefore follows the direction pushed in the same frame. The left stick pushed up is `W`, so a dash with it jumps first, as on the keyboard.
 
-A control that is held when the reading starts counts only after it has been released. That covers the window getting focus back, a reconnect, and the press that first makes the browser report the controller.
+A control that is held when the reading starts counts only after it has been released. That covers the window getting focus back, a reload, and the press that first makes the browser report the controller.
 
 When the controller disconnects, or the window loses focus, or the canvas leaves the page, `losePad()` releases the keys it holds. If it holds a draw, it sends the right click that cancels the shot, since the release would shoot. If the server had already ended that shot, the click opens a catch window instead.
 
@@ -465,7 +466,7 @@ The sounds come from the change between an object's old and new server state, li
 - The same sound does not start twice within `SOUND_REPEAT_MS` (50 ms).
 - Browsers allow sound only after a click or a key, so `unlock()` (L61-72) runs on each one on the page, the lobby included, and on each button press of a controller that is read. A browser may still refuse a controller's. Until then, and in a browser without Web Audio, `play()` (L75-85) does nothing.
 
-**Mute.** M and the button below the canvas call `Game.toggleMuted()` (GameModule.js L466-471), which tells React through the `onMutedChange` callback. The choice is kept in `localStorage` under `towerfall.muted`. If it cannot be stored, it holds until the page closes.
+**Mute.** M and the button below the canvas call `Game.toggleMuted()` (GameModule.js L450-455), which tells React through the `onMutedChange` callback. The choice is kept in `localStorage` under `towerfall.muted`. If it cannot be stored, it holds until the page closes.
 
 ### Constants ([Constants.js](../../frontend/public/Constants.js))
 
@@ -566,13 +567,13 @@ Bridge between React and game engine.
 **Initialization** (L21-76):
 - Creates canvas ref
 - Calls `window.gameInstance.initGame()` with callbacks for connection status, game info, mute changes, and errors
-- Cleans up on unmount
+- Does nothing on unmount: the browser's Back button leaves the game open, and the Exit Game button calls `exitGame()`
 
 **Callbacks:**
-- `onConnectionChange` (L42-44) - Updates connected state
+- `onConnectionChange` (L42-44) - Updates connected state. While it is false the page shows "Connecting to server..."
 - `onGameInfoChange` (L45-50) - Propagates room/player info to parent
 - `onMutedChange` (L51-53) - Updates the label of the mute button
-- `onError` (L54-56) - Sets error state
+- `onError` (L54-56) - Sets the error the page shows. Each successful rejoin clears it with null
 
 ## API Client ([Api.js](../../frontend/src/Api.js))
 
@@ -588,27 +589,37 @@ Axios instance with 5s timeout. Base URL from `window.APP_CONFIG.BACKEND_API_URL
 
 ## WebSocket Communication
 
+### Connection
+
+Each game has a connection of its own, which `initGame()` opens and `exitGame()` closes. The lobby uses only HTTP. The URL names the room, as `/ws?roomId=<roomId>`. The server does not read it yet (see [backend.md](backend.md#websocket-protocol)).
+
+- **Join:** every time the connection opens, the client sends `RejoinGame` with the room, player and token of the game.
+- **Drop:** when the connection closes with any code but 1000 and 1001, the page shows "Connecting to server...", and the client tries again every 2 s (`RECONNECT_DELAY_MS`) until it connects or the player exits. At most one attempt is under way. The server keeps the player in the room meanwhile.
+- **After a successful rejoin** the error on the page goes away. The server starts a rejoined player with no key held, so `resendMoveKeys()` sends a key-down for A and D if they are still held. A shot drawn before the drop has to be drawn again.
+- **A refused rejoin**, such as "Room not found" after a server restart, shows the server's error. The client closes the connection and does not try again.
+- **Late events:** a message or event of a connection that is no longer the current one is ignored.
+
 ### Message Types
 
 **Client -> Server:**
 
 | Type | Payload | Location |
 |------|---------|----------|
-| `RejoinGame` | `{roomId, playerId, playerToken}` | GameModule.js:450-454 |
-| `Key` | `{key: "W"/"A"/"S"/"D"/"SPACE", isDown: bool}` | GameModule.js:524, 532, 545 |
-| `Click` | `{x, y, isDown, button}` (0=left, 2=right) | GameModule.js:606 |
-| `ClientState` | `{dir}` (aim in radians), while the server's aim for the living player differs, at most every 50 ms, or at once before a Space press (see Aim) | GameModule.js:687 |
-| `ExitGame` | `{}` | GameModule.js:306 |
+| `RejoinGame` | `{roomId, playerId, playerToken}` | GameModule.js:435-437 |
+| `Key` | `{key: "W"/"A"/"S"/"D"/"SPACE", isDown: bool}` | GameModule.js:508, 516, 529 |
+| `Click` | `{x, y, isDown, button}` (0=left, 2=right) | GameModule.js:590 |
+| `ClientState` | `{dir}` (aim in radians), while the server's aim for the living player differs, at most every 50 ms, or at once before a Space press (see Aim) | GameModule.js:671 |
+| `ExitGame` | `{}` | GameModule.js:294 |
 
 **Server -> Client:**
 
 | Type | Handler | Purpose |
 |------|---------|---------|
-| `RejoinGameResponse` | L360-396 | Auth confirmation, room/player info, `mapTheme` (see Blocks and backdrop) |
-| `GameState` | L398-402 | Object states + events + training info or match + room effects, numbered by `seq` (see Order of updates). Also carries `simTimeMs`, which each object named in it keeps in its `clientState`, for the time left of an item, and which times the room effects (see Items) |
-| `Spectators` | L404-406 | Spectator list update |
-| `ExitGameResponse` | L408-410 | Exit confirmation |
-| `Error` | L412-418 | Error message |
+| `RejoinGameResponse` | L348-392 | Auth confirmation, room/player info, `mapTheme` (see Blocks and backdrop) |
+| `GameState` | L394-398 | Object states + events + training info or match + room effects, numbered by `seq` (see Order of updates). Also carries `simTimeMs`, which each object named in it keeps in its `clientState`, for the time left of an item, and which times the room effects (see Items) |
+| `Spectators` | L400-402 | Spectator list update |
+| `ExitGameResponse` | L404-406 | Exit confirmation |
+| `Error` | L408-414 | Error message |
 
 ### Order of updates
 
@@ -636,7 +647,7 @@ Game session data passed as query parameters (survives page refresh):
 
 ### Render Loop
 
-60 FPS via `requestAnimationFrame` ([GameModule.js:709-722](../../frontend/public/GameModule.js#L709-L722)):
+60 FPS via `requestAnimationFrame` ([GameModule.js:693-706](../../frontend/public/GameModule.js#L693-L706)):
 
 ```javascript
 animate(timestamp) {
@@ -703,9 +714,9 @@ window.APP_CONFIG = {
 
 | Area | File | Lines | Notes |
 |------|------|-------|-------|
-| Game singleton | GameModule.js | 33-108 | Constructor, properties |
-| WebSocket connect | GameModule.js | 252-301 | Connection with auto-reconnect |
-| Message routing | GameModule.js | 333-358 | handleMessage switch |
+| Game singleton | GameModule.js | 37-110 | Constructor, properties |
+| WebSocket connect | GameModule.js | 229-279 | One connection per game, with reconnect |
+| Message routing | GameModule.js | 321-346 | handleMessage switch |
 | State updates | GameStateManager.js | 127-279 | handleGameStateUpdate |
 | Canvas rendering | GameStateManager.js | 322-390 | render, renderWorld, drawWorld |
 | Kill effects | KillEffects.js | 5-70 | createBurstAnimation, Impact |
@@ -729,7 +740,7 @@ window.APP_CONFIG = {
 | To add... | Modify |
 |-----------|--------|
 | New game object type | Create class in `public/game_objects/`, add case in GameStateManager.js:150-189 |
-| New WebSocket message | Add case in GameModule.js:handleMessage (L336-354), add handler method |
+| New WebSocket message | Add case in GameModule.js:handleMessage (L324-342), add handler method |
 | New REST endpoint | Add function to src/Api.js |
 | New page/route | Add component to src/pages/, add Route in App.js:11-14 |
 | Game constants | Update public/Constants.js |
