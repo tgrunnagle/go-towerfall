@@ -19,6 +19,7 @@ const (
 	siemPlayerDied    = "towerfall.player.died"
 	siemMatchWon      = "towerfall.match.won"
 	siemAccessDenied  = "towerfall.access.denied"
+	siemClientLimited = "towerfall.client.limited"
 )
 
 // The values of the reason attribute of siemRoomRemoved.
@@ -112,10 +113,40 @@ func (e siemEvents) playerLeft(room *GameRoom, playerID string) {
 	e.emit(siemPlayerLeft, otellog.SeverityInfo, roomIDAttribute(room), roomModeAttribute(room), playerIDAttribute(playerID))
 }
 
-// playerDied reports a death. killerID is the other player who gets a kill for it, or empty.
+// maxDeathEvents is the most deaths that a room reports within any deathEventWindow. Without
+// it, one client could send any number of events with full rooms that it resets.
+const (
+	maxDeathEvents   = 120
+	deathEventWindow = time.Minute
+)
+
+// deathEventLimit limits the deaths that a room reports. The zero value is ready for use.
+type deathEventLimit struct {
+	// sentAt holds the times of the last maxDeathEvents reports, the oldest at next once it
+	// is full
+	sentAt []time.Time
+	next   int
+}
+
+// allow reports whether one more death may be reported now, and counts it if so.
+func (l *deathEventLimit) allow(now time.Time) bool {
+	if len(l.sentAt) < maxDeathEvents {
+		l.sentAt = append(l.sentAt, now)
+		return true
+	}
+	if now.Sub(l.sentAt[l.next]) < deathEventWindow {
+		return false
+	}
+	l.sentAt[l.next] = now
+	l.next = (l.next + 1) % maxDeathEvents
+	return true
+}
+
+// playerDied reports a death, unless the room has reported too many. The caller must hold
+// the room's simulation lock. killerID is the other player who gets a kill for it, or empty.
 // A training room reports none: at up to 20x speed they would drown all other events.
 func (e siemEvents) playerDied(room *GameRoom, playerID, killerID string) {
-	if room.IsTrainingMode() {
+	if e.logger == nil || room.IsTrainingMode() || !room.deathEvents.allow(room.clock.Now()) {
 		return
 	}
 	attributes := []attribute.KeyValue{roomIDAttribute(room), roomModeAttribute(room), playerIDAttribute(playerID)}
@@ -133,13 +164,19 @@ func (e siemEvents) matchWon(room *GameRoom, playerID string, rounds int) {
 }
 
 // accessDenied reports a refused request. room is the room it was for, or nil if there is
-// none.
+// none. Handlers call Server.reportDenied instead, which limits these events.
 func (e siemEvents) accessDenied(operation deniedOperation, reason deniedReason, room *GameRoom) {
 	attributes := []attribute.KeyValue{attribute.String("operation", string(operation)), attribute.String("reason", string(reason))}
 	if room != nil {
 		attributes = append(attributes, roomIDAttribute(room))
 	}
 	e.emit(siemAccessDenied, otellog.SeverityWarn, attributes...)
+}
+
+// clientLimited reports that a client went over a limit. It does not say which client: that
+// would be an address.
+func (e siemEvents) clientLimited(limit clientLimit) {
+	e.emit(siemClientLimited, otellog.SeverityWarn, attribute.String("limit", string(limit)))
 }
 
 func roomIDAttribute(room *GameRoom) attribute.KeyValue {

@@ -13,6 +13,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -488,6 +489,7 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 	}
 	refuseOpenRooms := func() {
 		giveBack()
+		s.limits.reportOpenRooms(client)
 		w.WriteHeader(http.StatusTooManyRequests)
 		writeJSON(w, CreateGameHTTPResponse{
 			Success: false,
@@ -647,7 +649,8 @@ func (s *Server) HandleJoinGame(w http.ResponseWriter, r *http.Request) {
 
 	// Every join counts, also one with a wrong code or password, so that nobody can try them
 	// without end
-	if _, wait := s.limits.count(s.limits.clientOf(r), limitJoin); wait > 0 {
+	client := s.limits.clientOf(r)
+	if _, wait := s.limits.count(client, limitJoin); wait > 0 {
 		setRetryAfter(w, wait)
 		w.WriteHeader(http.StatusTooManyRequests)
 		writeJSON(w, JoinGameHTTPResponse{
@@ -660,7 +663,7 @@ func (s *Server) HandleJoinGame(w http.ResponseWriter, r *http.Request) {
 	// Find room by code
 	room, exists := s.roomManager.GetGameRoomByCode(req.RoomCode)
 	if !exists {
-		s.siem.accessDenied(deniedJoin, deniedRoomNotFound, nil)
+		s.reportDenied(client, deniedJoin, deniedRoomNotFound, nil)
 		w.WriteHeader(http.StatusNotFound)
 		writeJSON(w, JoinGameHTTPResponse{
 			Success: false,
@@ -682,7 +685,7 @@ func (s *Server) HandleJoinGame(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if errors.Is(err, errWrongRoomPassword) {
-			s.siem.accessDenied(deniedJoin, deniedWrongPassword, room)
+			s.reportDenied(client, deniedJoin, deniedWrongPassword, room)
 		}
 		w.WriteHeader(http.StatusInternalServerError)
 		writeJSON(w, JoinGameHTTPResponse{
@@ -730,9 +733,17 @@ func (s *Server) HandleJoinGame(w http.ResponseWriter, r *http.Request) {
 
 // reportMissingToken reports a request without a player token as denied access. It comes
 // before the room is looked up, so the room may not exist.
-func (s *Server) reportMissingToken(operation deniedOperation, roomID string) {
+func (s *Server) reportMissingToken(r *http.Request, operation deniedOperation, roomID string) {
 	room, _ := s.roomManager.GetGameRoom(roomID)
-	s.siem.accessDenied(operation, deniedMissingToken, room)
+	s.reportDenied(s.limits.clientOf(r), operation, deniedMissingToken, room)
+}
+
+// reportDenied reports a refused request of a client as denied access, unless the client has
+// caused too many of these events. room is that of siemEvents.accessDenied.
+func (s *Server) reportDenied(client netip.Prefix, operation deniedOperation, reason deniedReason, room *GameRoom) {
+	if _, wait := s.limits.count(client, limitAccess); wait == 0 {
+		s.siem.accessDenied(operation, reason, room)
+	}
 }
 
 // HandleGetRoomState handles HTTP requests to get the current game state for a room
@@ -794,7 +805,7 @@ func (s *Server) HandleGetRoomState(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if playerToken == "" {
-		s.reportMissingToken(deniedState, roomID)
+		s.reportMissingToken(r, deniedState, roomID)
 		w.WriteHeader(http.StatusUnauthorized)
 		writeJSON(w, GetRoomStateResponse{
 			Success: false,
@@ -817,7 +828,7 @@ func (s *Server) HandleGetRoomState(w http.ResponseWriter, r *http.Request) {
 	// Verify player token belongs to a player in the room (thread-safe)
 	viewer := room.playerByToken(playerToken)
 	if viewer == nil {
-		s.siem.accessDenied(deniedState, deniedInvalidToken, room)
+		s.reportDenied(s.limits.clientOf(r), deniedState, deniedInvalidToken, room)
 		w.WriteHeader(http.StatusForbidden)
 		writeJSON(w, GetRoomStateResponse{
 			Success: false,
@@ -896,7 +907,7 @@ func (s *Server) HandleResetGame(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if playerToken == "" {
-		s.reportMissingToken(deniedReset, roomID)
+		s.reportMissingToken(r, deniedReset, roomID)
 		w.WriteHeader(http.StatusUnauthorized)
 		writeJSON(w, ResetGameHTTPResponse{
 			Success: false,
@@ -918,7 +929,7 @@ func (s *Server) HandleResetGame(w http.ResponseWriter, r *http.Request) {
 
 	// Verify player token belongs to a player in the room (thread-safe)
 	if !room.IsPlayerTokenValid(playerToken) {
-		s.siem.accessDenied(deniedReset, deniedInvalidToken, room)
+		s.reportDenied(s.limits.clientOf(r), deniedReset, deniedInvalidToken, room)
 		w.WriteHeader(http.StatusForbidden)
 		writeJSON(w, ResetGameHTTPResponse{
 			Success: false,
@@ -961,7 +972,7 @@ func (s *Server) HandleResetGame(w http.ResponseWriter, r *http.Request) {
 
 		// Validate room password if provided
 		if req.RoomPassword != "" && room.Password != strings.ToUpper(req.RoomPassword) {
-			s.siem.accessDenied(deniedReset, deniedWrongPassword, room)
+			s.reportDenied(s.limits.clientOf(r), deniedReset, deniedWrongPassword, room)
 			w.WriteHeader(http.StatusUnauthorized)
 			writeJSON(w, ResetGameHTTPResponse{
 				Success: false,
@@ -1053,7 +1064,7 @@ func (s *Server) HandleGetRoomStats(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if playerToken == "" {
-		s.reportMissingToken(deniedStats, roomID)
+		s.reportMissingToken(r, deniedStats, roomID)
 		w.WriteHeader(http.StatusUnauthorized)
 		writeJSON(w, GetRoomStatsHTTPResponse{
 			Success: false,
@@ -1075,7 +1086,7 @@ func (s *Server) HandleGetRoomStats(w http.ResponseWriter, r *http.Request) {
 
 	// Verify player token belongs to a player in the room (thread-safe)
 	if !room.IsPlayerTokenValid(playerToken) {
-		s.siem.accessDenied(deniedStats, deniedInvalidToken, room)
+		s.reportDenied(s.limits.clientOf(r), deniedStats, deniedInvalidToken, room)
 		w.WriteHeader(http.StatusForbidden)
 		writeJSON(w, GetRoomStatsHTTPResponse{
 			Success: false,
@@ -1182,7 +1193,7 @@ func (s *Server) HandleBotAction(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if playerToken == "" {
-		s.reportMissingToken(deniedAction, roomID)
+		s.reportMissingToken(r, deniedAction, roomID)
 		log.Printf("HandleBotAction: Missing player token for room %q, player %q", roomID, playerID) //nolint:gosec // G706: %q escapes control characters in the path values
 		w.WriteHeader(http.StatusUnauthorized)
 		writeJSON(w, types.BotActionResponse{
@@ -1206,7 +1217,7 @@ func (s *Server) HandleBotAction(w http.ResponseWriter, r *http.Request) {
 	// Get player by ID
 	player, exists := room.GetPlayer(playerID)
 	if !exists {
-		s.siem.accessDenied(deniedAction, deniedPlayerNotFound, room)
+		s.reportDenied(s.limits.clientOf(r), deniedAction, deniedPlayerNotFound, room)
 		w.WriteHeader(http.StatusNotFound)
 		writeJSON(w, types.BotActionResponse{
 			Success: false,
@@ -1217,7 +1228,7 @@ func (s *Server) HandleBotAction(w http.ResponseWriter, r *http.Request) {
 
 	// Validate player token
 	if player.Token != playerToken {
-		s.siem.accessDenied(deniedAction, deniedInvalidToken, room)
+		s.reportDenied(s.limits.clientOf(r), deniedAction, deniedInvalidToken, room)
 		log.Printf("HandleBotAction: Invalid player token for room %s, player %s", roomID, playerID) //nolint:gosec // G706: roomID and playerID matched an existing room and player above
 		w.WriteHeader(http.StatusUnauthorized)
 		writeJSON(w, types.BotActionResponse{
@@ -1699,7 +1710,7 @@ func (s *Server) HandleAddBot(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if playerToken == "" {
-		s.reportMissingToken(deniedAddBot, roomID)
+		s.reportMissingToken(r, deniedAddBot, roomID)
 		w.WriteHeader(http.StatusUnauthorized)
 		writeJSON(w, AddBotResponse{
 			Success: false,
@@ -1721,7 +1732,7 @@ func (s *Server) HandleAddBot(w http.ResponseWriter, r *http.Request) {
 
 	// Verify player token belongs to a player in the room
 	if !room.IsPlayerTokenValid(playerToken) {
-		s.siem.accessDenied(deniedAddBot, deniedInvalidToken, room)
+		s.reportDenied(s.limits.clientOf(r), deniedAddBot, deniedInvalidToken, room)
 		w.WriteHeader(http.StatusForbidden)
 		writeJSON(w, AddBotResponse{
 			Success: false,
@@ -1945,7 +1956,7 @@ func (s *Server) HandleRemoveBot(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if playerToken == "" {
-		s.reportMissingToken(deniedRemoveBot, roomID)
+		s.reportMissingToken(r, deniedRemoveBot, roomID)
 		w.WriteHeader(http.StatusUnauthorized)
 		writeJSON(w, RemoveBotResponse{
 			Success: false,
@@ -1967,7 +1978,7 @@ func (s *Server) HandleRemoveBot(w http.ResponseWriter, r *http.Request) {
 
 	// Verify player token belongs to a player in the room
 	if !room.IsPlayerTokenValid(playerToken) {
-		s.siem.accessDenied(deniedRemoveBot, deniedInvalidToken, room)
+		s.reportDenied(s.limits.clientOf(r), deniedRemoveBot, deniedInvalidToken, room)
 		w.WriteHeader(http.StatusForbidden)
 		writeJSON(w, RemoveBotResponse{
 			Success: false,

@@ -5,6 +5,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -53,6 +54,9 @@ type Connection struct {
 	RoomID     string
 	PlayerID   string
 	WriteMutex sync.Mutex
+	// client is the client of the request that opened the connection, and the zero value
+	// while the client limits are off
+	client netip.Prefix
 }
 
 // Server handles WebSocket connections and game state
@@ -131,6 +135,9 @@ func NewServer(opts ...ServerOption) *Server {
 	for _, opt := range opts {
 		opt(server)
 	}
+	if server.limits != nil {
+		server.limits.onOver = server.siem.clientLimited
+	}
 	server.siem.serverStarted()
 
 	// Start the update worker
@@ -164,6 +171,7 @@ func (s *Server) HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 	conn := &Connection{
 		ID:         connID,
 		connection: ws,
+		client:     s.limits.clientOf(r),
 	}
 
 	// Handle connection

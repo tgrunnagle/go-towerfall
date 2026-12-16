@@ -163,6 +163,9 @@ type GameRoom struct {
 
 	// siem sends the SIEM events of the room. It is set once during construction
 	siem siemEvents
+	// deathEvents limits the deaths that siem reports, also across resets. It is guarded by
+	// simLock
+	deathEvents deathEventLimit
 
 	// creator is the client that created the room, and the zero value while the client
 	// limits are off. It is an address, so it goes nowhere. It is set once during construction

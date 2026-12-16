@@ -86,7 +86,7 @@ func (r *siemRecorder) takeEvents(t *testing.T) []siemEvent {
 			t.Errorf("%s has time %v, want the wall-clock time", name, record.Timestamp())
 		}
 		severity := otellog.SeverityInfo
-		if name == "towerfall.access.denied" {
+		if name == "towerfall.access.denied" || name == "towerfall.client.limited" {
 			severity = otellog.SeverityWarn
 		}
 		if record.Severity() != severity || record.SeverityText() != severity.String() {
@@ -352,6 +352,47 @@ func TestSIEMEvents_Deaths(t *testing.T) {
 			assertDeath(t, recorder, "killer", map[string]any{"cause": "other"})
 		})
 	}
+
+	t.Run("more than a room may send", func(t *testing.T) {
+		t.Parallel()
+		recorder := &siemRecorder{}
+		room, clock := newManualClockRoom(t, nil, withSIEMEvents(newSIEMEvents(recorder.provider())))
+		m := &matchTest{t: t, room: room, clock: clock}
+		// deaths kills the victim n times, 250 ms apart, and returns how many events that sends
+		deaths := func(n int) int {
+			t.Helper()
+			for range n {
+				clock.Advance(250 * time.Millisecond)
+				m.kill("killer", "victim")
+				// Brings the victim back, and keeps the stats
+				room.restartPlayers()
+			}
+			events := recorder.takeEvents(t)
+			for _, event := range events {
+				if event.name != "towerfall.player.died" {
+					t.Errorf("event %v, want only deaths", event)
+				}
+			}
+			return len(events)
+		}
+
+		// The last one is 49.75 s after the first
+		if got := deaths(200); got != 120 {
+			t.Errorf("200 deaths sent %d events, want 120", got)
+		}
+		assertStats(t, room, "victim", PlayerStats{Deaths: 200})
+		assertStats(t, room, "killer", PlayerStats{Kills: 200})
+
+		// A reset does not start the minute over
+		room.Reset()
+		if got := deaths(40); got != 0 {
+			t.Errorf("40 deaths within the same minute sent %d events, want 0", got)
+		}
+		// The minute after the first has passed, so each death may follow one of the first
+		if got := deaths(200); got != 120 {
+			t.Errorf("200 deaths after the first minute sent %d events, want 120", got)
+		}
+	})
 }
 
 func TestSIEMEvents_MatchWon(t *testing.T) {

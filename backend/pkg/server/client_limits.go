@@ -20,6 +20,7 @@ type clientLimit string
 const (
 	limitCreate    clientLimit = "create"
 	limitJoin      clientLimit = "join"
+	limitAccess    clientLimit = "access"
 	limitOpenRooms clientLimit = "open_rooms"
 )
 
@@ -31,6 +32,7 @@ var clientRates = map[clientLimit]struct {
 }{
 	limitCreate: {burst: 10, refill: rate.Every(time.Minute)},
 	limitJoin:   {burst: 20, refill: rate.Every(time.Minute / 20)},
+	limitAccess: {burst: 20, refill: rate.Every(time.Minute / 20)},
 }
 
 // MaxOpenRooms is the most rooms that one client created that may exist at once, with the
@@ -42,6 +44,8 @@ const (
 	maxClients = 10_000
 	// forgetInterval is the least time between two searches for clients to forget
 	forgetInterval = time.Minute
+	// reportInterval is the least time between two reports that a client is over a limit
+	reportInterval = time.Minute
 )
 
 const (
@@ -55,13 +59,16 @@ type clientLimits struct {
 	// proxyHops is how many proxies there are in front of the server, see clientAddress
 	proxyHops int
 	now       func() time.Time
+	// onOver is called when a client goes over a limit, and at most once per reportInterval
+	// while it stays over. mu is held then
+	onOver func(clientLimit)
 
 	// mu guards what follows. Its holder takes no other lock of the server
 	mu      sync.Mutex
 	clients map[netip.Prefix]*list.Element
 	// bySeen has the *limitedClient of every client, the one seen last at the front
 	bySeen *list.List
-	// lastForgot is when forgetFull last ran
+	// lastForgot is when forgetIdle last ran
 	lastForgot time.Time
 }
 
@@ -69,12 +76,15 @@ type clientLimits struct {
 type limitedClient struct {
 	address netip.Prefix
 	rates   map[clientLimit]*rate.Limiter
+	// reportedAt is when the client was last reported for each limit that it went over
+	reportedAt map[clientLimit]time.Time
 }
 
 func newClientLimits(proxyHops int) *clientLimits {
 	return &clientLimits{
 		proxyHops: proxyHops,
 		now:       time.Now,
+		onOver:    func(clientLimit) {},
 		clients:   make(map[netip.Prefix]*list.Element),
 		bySeen:    list.New(),
 	}
@@ -116,7 +126,7 @@ func (l *clientLimits) clientOf(r *http.Request) netip.Prefix {
 }
 
 // count counts one use towards a limit of a client. If the client is over the limit it
-// counts nothing and returns how long until the next use is allowed, which is never 0.
+// counts nothing, reports that, and returns how long until the next use is allowed, which is never 0.
 // Otherwise it returns 0, and giveBack undoes the count.
 func (l *clientLimits) count(client netip.Prefix, limit clientLimit) (giveBack func(), wait time.Duration) {
 	if l == nil {
@@ -125,21 +135,44 @@ func (l *clientLimits) count(client netip.Prefix, limit clientLimit) (giveBack f
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
-	limiter := l.seen(client, now).rates[limit]
+	known := l.seen(client, now)
+	limiter := known.rates[limit]
 	// A reservation that has to wait would change what a later CancelAt of another restores
 	missing := 1 - limiter.TokensAt(now)
 	if wait := time.Duration(missing / float64(limiter.Limit()) * float64(time.Second)); wait > 0 {
+		l.report(known, limit, now)
 		return nil, wait
 	}
 	use := limiter.ReserveN(now, 1)
 	return func() { use.CancelAt(now) }, 0
 }
 
+// reportOpenRooms reports that a client went over the limit of MaxOpenRooms.
+func (l *clientLimits) reportOpenRooms(client netip.Prefix) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	l.report(l.seen(client, now), limitOpenRooms, now)
+}
+
+// report reports that a client went over a limit, unless it was reported for that within
+// reportInterval. The caller must hold mu.
+func (l *clientLimits) report(client *limitedClient, limit clientLimit, now time.Time) {
+	if last, wasReported := client.reportedAt[limit]; wasReported && now.Sub(last) < reportInterval {
+		return
+	}
+	client.reportedAt[limit] = now
+	l.onOver(limit)
+}
+
 // seen returns what is remembered of a client that has just been seen, and forgets others
 // to make room. The caller must hold mu.
 func (l *clientLimits) seen(client netip.Prefix, now time.Time) *limitedClient {
 	if now.Sub(l.lastForgot) >= forgetInterval {
-		l.forgetFull(now)
+		l.forgetIdle(now)
 	}
 	if element, isKnown := l.clients[client]; isKnown {
 		l.bySeen.MoveToFront(element)
@@ -148,7 +181,11 @@ func (l *clientLimits) seen(client netip.Prefix, now time.Time) *limitedClient {
 	if l.bySeen.Len() >= maxClients {
 		l.forget(l.bySeen.Back())
 	}
-	known := &limitedClient{address: client, rates: make(map[clientLimit]*rate.Limiter, len(clientRates))}
+	known := &limitedClient{
+		address:    client,
+		rates:      make(map[clientLimit]*rate.Limiter, len(clientRates)),
+		reportedAt: make(map[clientLimit]time.Time),
+	}
 	for limit, r := range clientRates {
 		known.rates[limit] = rate.NewLimiter(r.refill, r.burst)
 	}
@@ -156,13 +193,13 @@ func (l *clientLimits) seen(client netip.Prefix, now time.Time) *limitedClient {
 	return known
 }
 
-// forgetFull forgets the clients that a new one would not differ from. The caller must hold
+// forgetIdle forgets the clients that a new one would not differ from. The caller must hold
 // mu.
-func (l *clientLimits) forgetFull(now time.Time) {
+func (l *clientLimits) forgetIdle(now time.Time) {
 	l.lastForgot = now
 	for element := l.bySeen.Back(); element != nil; {
 		next := element.Prev()
-		if element.Value.(*limitedClient).isFull(now) {
+		if element.Value.(*limitedClient).isIdle(now) {
 			l.forget(element)
 		}
 		element = next
@@ -175,8 +212,14 @@ func (l *clientLimits) forget(element *list.Element) {
 	delete(l.clients, element.Value.(*limitedClient).address)
 }
 
-// isFull reports whether every limit of the client has filled up again.
-func (c *limitedClient) isFull(now time.Time) bool {
+// isIdle reports whether every limit of the client has filled up again, and no report is so
+// recent that it holds up the next.
+func (c *limitedClient) isIdle(now time.Time) bool {
+	for _, last := range c.reportedAt {
+		if now.Sub(last) < reportInterval {
+			return false
+		}
+	}
 	for _, limiter := range c.rates {
 		if limiter.TokensAt(now) < float64(limiter.Burst()) {
 			return false

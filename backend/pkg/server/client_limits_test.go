@@ -4,20 +4,26 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/netip"
 	"net/url"
+	"os"
+	"reflect"
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"go-ws-server/pkg/server/simclock"
+
+	"github.com/gorilla/websocket"
 )
 
 const tooManyRequestsError = "Too many requests, try again later"
@@ -279,6 +285,25 @@ func TestRateLimit_Clients(t *testing.T) {
 		}
 	})
 
+	t.Run("a client that was just reported is not forgotten", func(t *testing.T) {
+		t.Parallel()
+		limits, clock := newLimits()
+		var reports []clientLimit
+		limits.onOver = func(limit clientLimit) { reports = append(reports, limit) }
+		joins(limits, client(0), 20)
+		clock.Advance(2 * time.Second)
+		joins(limits, client(0), 1)
+		// The limit is full again 58 s after the report
+		clock.Advance(58 * time.Second)
+		joins(limits, client(1), 1)
+		if got := joins(limits, client(0), 21); got != 20 {
+			t.Errorf("%d joins allowed, want 20", got)
+		}
+		if want := []clientLimit{limitJoin}; !slices.Equal(reports, want) {
+			t.Errorf("reports %v within a minute, want %v", reports, want)
+		}
+	})
+
 	t.Run("no more than the burst at once", func(t *testing.T) {
 		t.Parallel()
 		limits, _ := newLimits()
@@ -441,5 +466,234 @@ func TestRateLimit_BehindProxies(t *testing.T) {
 	}
 	if got := create(second, "198.51.100.10"); got != http.StatusOK {
 		t.Errorf("create of the second client: status %d, want 200", got)
+	}
+}
+
+func limitedEvent(limit string) siemEvent {
+	return siemEvent{"towerfall.client.limited", map[string]any{"limit": limit}}
+}
+
+// connectAs opens a WebSocket connection as a client.
+func (lt *limitsTest) connectAs(client string) *playerClient {
+	lt.t.Helper()
+	ws, resp, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(lt.http.URL, "http")+"/ws", http.Header{"X-Forwarded-For": {client}})
+	if err != nil {
+		lt.t.Fatalf("dial: %v", err)
+	}
+	_ = resp.Body.Close()
+	lt.t.Cleanup(func() { _ = ws.Close() })
+	return &playerClient{t: lt.t, ws: ws}
+}
+
+func TestRateLimit_AccessDenied(t *testing.T) {
+	t.Parallel()
+	lt := newLimitsTest(t)
+	created := lt.mustCreate(secondClient)
+	room := mustRoom(t, lt.server, created.RoomID)
+	lt.take()
+
+	ws := lt.connectAs(firstClient)
+	rejoin := func(playerID, wantError string) func() {
+		return func() {
+			if response := ws.rejoin(room, &ConnectedPlayer{ID: playerID, Token: "wrong"}); response.Success || response.Error != wantError {
+				t.Errorf("rejoin: response %+v, want error %q", response, wantError)
+			}
+		}
+	}
+	request := func(client, method, path, token string, status int, wantError string) func() {
+		return func() {
+			code, message := lt.do(siemRequest{method, "/api/rooms/" + room.ID + path, map[string]string{"X-Forwarded-For": client, "X-Player-Token": token}, nil})
+			if code != status || message != wantError {
+				t.Errorf("%s %s: status %d with error %q, want %d with %q", method, path, code, message, status, wantError)
+			}
+		}
+	}
+	const (
+		missing       = "Player token is required (provide via X-Player-Token header or Authorization: Bearer header)"
+		notAuthorized = "Player token is not authorized for this room"
+	)
+	kinds := []func(){
+		rejoin("nobody", "Player not found in room"),
+		request(firstClient, "POST", "/reset", "", 401, missing),
+		rejoin(created.PlayerID, "Invalid player token"),
+		request(firstClient, "GET", "/state", "wrong", 403, notAuthorized),
+		request(firstClient, "GET", "/stats", "wrong", 403, notAuthorized),
+		request(firstClient, "DELETE", "/bots/bot", "", 401, missing),
+		request(firstClient, "POST", "/players/nobody/action", "wrong", 404, "Player not found"),
+	}
+	for i := range 100 {
+		kinds[i%len(kinds)]()
+	}
+	events := lt.takeEvents(t)
+	if len(events) != 21 {
+		t.Fatalf("%d events, want 21: %v", len(events), events)
+	}
+	for _, event := range events[:20] {
+		if event.name != "towerfall.access.denied" {
+			t.Errorf("event %v, want only denied access before the limit", event)
+		}
+	}
+	if want := limitedEvent("access"); !reflect.DeepEqual(events[20], want) {
+		t.Errorf("last event %v, want %v", events[20], want)
+	}
+
+	request(secondClient, "GET", "/state", "wrong", 403, notAuthorized)()
+	lt.assertEvents(t, siemEvent{"towerfall.access.denied", map[string]any{"operation": "state", "reason": "invalid_token", "room.id": room.ID}})
+
+	// One more after 3 s, over the same connection
+	lt.clock.Advance(3 * time.Second)
+	kinds[0]()
+	kinds[0]()
+	lt.assertEvents(t, siemEvent{"towerfall.access.denied", map[string]any{"operation": "rejoin", "reason": "player_not_found", "room.id": room.ID}})
+
+	// The limits of joins and of denied access are apart
+	assertRefused(t, lt.join(firstClient, created, "wrong"), http.StatusInternalServerError, "invalid room password")
+	lt.assertEvents(t)
+}
+
+func TestRateLimit_ClientLimitedEvent(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		limit string
+		// prepare takes the client to its limit
+		prepare func(lt *limitsTest)
+		// exceed goes over the limit
+		exceed func(lt *limitsTest)
+	}{
+		{"create", func(lt *limitsTest) {
+			for range 10 {
+				lt.mustCreate(firstClient)
+			}
+			lt.closeRooms()
+		}, func(lt *limitsTest) {
+			lt.create(firstClient)
+			lt.create(firstClient)
+			lt.closeRooms()
+		}},
+		{"join", func(lt *limitsTest) {
+			for range 20 {
+				lt.join(firstClient, CreateGameHTTPResponse{RoomCode: "no-such-code"}, "x")
+			}
+		}, func(lt *limitsTest) {
+			lt.join(firstClient, CreateGameHTTPResponse{RoomCode: "no-such-code"}, "x")
+			lt.join(firstClient, CreateGameHTTPResponse{RoomCode: "no-such-code"}, "x")
+		}},
+		{"access", func(lt *limitsTest) {
+			for range 20 {
+				lt.post(firstClient, "/api/rooms/no-such-room/reset", nil)
+			}
+		}, func(lt *limitsTest) {
+			lt.post(firstClient, "/api/rooms/no-such-room/reset", nil)
+			lt.post(firstClient, "/api/rooms/no-such-room/reset", nil)
+		}},
+		{"open_rooms", func(lt *limitsTest) {
+			for range 10 {
+				lt.mustCreate(firstClient)
+				lt.clock.Advance(time.Minute)
+			}
+		}, func(lt *limitsTest) {
+			lt.create(firstClient)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.limit, func(t *testing.T) {
+			t.Parallel()
+			lt := newLimitsTest(t)
+			tt.prepare(lt)
+			// limited returns the events since the last call that say the client is limited
+			limited := func() []siemEvent {
+				var events []siemEvent
+				for _, event := range lt.takeEvents(t) {
+					if event.name == "towerfall.client.limited" {
+						events = append(events, event)
+					}
+				}
+				return events
+			}
+			if events := limited(); len(events) != 0 {
+				t.Errorf("events %v at the limit, want none", events)
+			}
+
+			tt.exceed(lt)
+			if events := limited(); !slices.EqualFunc(events, []siemEvent{limitedEvent(tt.limit)}, func(a, b siemEvent) bool { return reflect.DeepEqual(a, b) }) {
+				t.Errorf("events %v when the client first goes over the limit, want one for %s", events, tt.limit)
+			}
+			for range 299 {
+				lt.clock.Advance(time.Second)
+				tt.exceed(lt)
+			}
+			// With the first one, 5 in 5 minutes
+			events := limited()
+			if len(events) != 4 {
+				t.Errorf("%d events in the rest of the 5 minutes, want 4", len(events))
+			}
+			for _, event := range events {
+				if !reflect.DeepEqual(event, limitedEvent(tt.limit)) {
+					t.Errorf("event %v, want one for %s", event, tt.limit)
+				}
+			}
+		})
+	}
+}
+
+// Not parallel: it captures the log.
+func TestRateLimit_NoAddresses(t *testing.T) {
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	defer log.SetOutput(os.Stderr)
+
+	options, err := ClientLimitOptions("1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lt := newLimitsTest(t, options...)
+	const ipv6Client = "2001:db8:a:b:c:d:e:f"
+	for _, client := range []string{firstClient, ipv6Client, "203.0.113.1, " + secondClient} {
+		var created CreateGameHTTPResponse
+		for range 10 {
+			created = lt.mustCreate(client)
+		}
+		assertLimited(t, lt.create(client), 60)
+		lt.clock.Advance(time.Minute)
+		assertStatus(t, lt.create(client), http.StatusTooManyRequests)
+		for range 30 {
+			lt.join(client, created, "wrong")
+			lt.post(client, "/api/rooms/"+created.RoomID+"/reset", nil)
+		}
+		ws := lt.connectAs(client)
+		ws.rejoin(&GameRoom{ID: created.RoomID}, &ConnectedPlayer{ID: "nobody"})
+		ws.rejoin(&GameRoom{ID: created.RoomID}, &ConnectedPlayer{ID: created.PlayerID, Token: created.PlayerToken})
+		ws.exit()
+		lt.closeRooms()
+	}
+	records := lt.take()
+	log.SetOutput(os.Stderr)
+
+	// The last one is the address of the connection of every request that a recorder answers
+	addresses := []string{firstClient, secondClient, "203.0.113.1", "2001:db8", "192.0.2.1"}
+	limits := map[any]int{}
+	for _, record := range records {
+		attributes := recordAttributes(&record)
+		if record.EventName() == "towerfall.client.limited" {
+			limits[attributes["limit"]]++
+		}
+		dump := fmt.Sprint(record.EventName(), record.Body(), record.SeverityText(), attributes, record.InstrumentationScope(), record.Resource())
+		for _, address := range addresses {
+			if strings.Contains(dump, address) {
+				t.Errorf("a record holds %s: %s", address, dump)
+			}
+		}
+	}
+	if want := map[any]int{"create": 3, "join": 3, "access": 3, "open_rooms": 3}; !reflect.DeepEqual(limits, want) {
+		t.Errorf("client.limited events by limit %v, want %v", limits, want)
+	}
+	if !strings.Contains(logged.String(), "Client limits are on (RATE_LIMIT_PROXY_HOPS=1)") {
+		t.Error("the log does not say that the limits are on")
+	}
+	for _, address := range addresses {
+		if strings.Contains(logged.String(), address) {
+			t.Errorf("the log holds %s:\n%s", address, logged.String())
+		}
 	}
 }
