@@ -74,9 +74,12 @@ func WithPeers(host, port string) ServerOption {
 				DialContext:           (&net.Dialer{Timeout: peerConnectTimeout}).DialContext,
 				ResponseHeaderTimeout: ownerAnswerTimeout,
 				// A Transport sends a request again when a kept-alive connection turns out to
-				// be closed, but a join that got lost on the way back has added its player.
-				DisableKeepAlives:  true,
-				DisableCompression: true,
+				// be closed, but a join that got lost on the way back has added its player. So
+				// no connection is kept. DisableKeepAlives would do that too, but tell the peer
+				// to close the connection, and then net/http does not read the rest of a body
+				// that a handler left, which can reset the connection and lose the answer
+				MaxIdleConnsPerHost: -1,
+				DisableCompression:  true,
 			},
 		}
 	}

@@ -668,3 +668,20 @@ func TestPeers_ClientLimits_ReachOwner(t *testing.T) {
 		}
 	}
 }
+
+// An owner that answers before it has read the body must not cut the connection, which
+// could lose its answer.
+func TestPeers_OwnerLeavesBodyUnread_AnswerArrives(t *testing.T) {
+	t.Parallel()
+	pods := startPeers(t, 2)
+	room, player := pods[0].addRoom(t)
+	request := peerRequest{
+		method: http.MethodPost,
+		path:   "/api/rooms/" + room.ID + "/players/" + player.ID + "/action",
+		body:   strings.Repeat(" ", 200_000),
+		header: map[string]string{"X-Player-Token": "wrong"},
+	}
+	for range 5 {
+		request.do(t, pods[1].url).checkError(t, http.StatusUnauthorized, "Invalid player token")
+	}
+}
