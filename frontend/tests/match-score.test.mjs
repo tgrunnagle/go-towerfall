@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 
+import { Constants } from '../public/Constants.js';
 import { GameStateManager } from '../public/GameStateManager.js';
+import { playerColor } from '../public/game_objects/PlayerGameObject.js';
+import { AWARD_TITLES, drawMatchScore } from '../public/MatchScore.js';
 import { sprites } from '../public/Sprites.js';
-import { FakeCanvas, fakeClock, installFakeBrowser, playerDied, playerState, statesById } from './fake-browser.mjs';
+import { FakeCanvas, FakeContext, fakeClock, installFakeBrowser, playerDied, playerState, statesById } from './fake-browser.mjs';
 
 installFakeBrowser();
 
@@ -59,6 +62,67 @@ test('free play shows no score, also after a match', () => {
     assert.equal(centredTexts(manager).length, 2);
     manager.startUpdateOrder(); // joined another room
     assert.deepEqual(centredTexts(manager), []);
+});
+
+test('the awards of a match', async (t) => {
+    const award = (kind, playerId, name, count) => ({ kind, playerId, name, count });
+    const awards = [
+        award('catches', 'p1', 'Ann', 3),
+        award('stomps', 'p2', LONG_NAME, 1),
+        award('cartwheels', 'p1', 'Ann', 9),
+        award('shots', 'p1', 'Ann', 12),
+        award('dashes', 'p2', LONG_NAME, 20),
+        award('self_kills', 'gone', 'Cy', 2),
+    ];
+    // The texts drawn at the horizontal centre, from the top, below the scores and the status
+    const awardTexts = (manager) => {
+        const { ctx } = new FakeCanvas(800, 600);
+        manager.render(ctx, performance.now());
+        return ctx.drawn
+            .filter(({ name, x }) => name === 'fillText' && x === 400)
+            .slice(3)
+            .map(({ args, fillStyle }) => ({ text: args[0], color: fillStyle }));
+    };
+
+    await t.test('each kind the client knows has its title, in the order sent, in the colour of its player', () => {
+        const manager = managerWith(matchState('match_over', { winnerName: 'Ann', awards }));
+        const color = (id) => manager.gameObjects[id].getPlayerColor();
+        assert.deepEqual(awardTexts(manager), [
+            { text: 'Best catcher  Ann  3', color: color('p1') },
+            { text: 'Head stomper  A name longer th  1', color: color('p2') },
+            { text: 'Trigger-happy  Ann  12', color: color('p1') },
+            { text: 'Always dashing  A name longer th  20', color: color('p2') },
+            { text: 'Own worst enemy  Cy  2', color: playerColor('gone') }, // left the room
+        ]);
+    });
+
+    await t.test('every kind the server gives has a title', () => {
+        assert.deepEqual(Object.keys(AWARD_TITLES), ['catches', 'stomps', 'shots', 'dashes', 'self_kills']);
+        for (const title of Object.values(AWARD_TITLES)) assert.ok(title.length > 0);
+    });
+
+    await t.test('an unknown kind draws nothing, and no awards draw no lines', () => {
+        for (const only of [[award('cartwheels', 'p1', 'Ann', 9)], [], undefined]) {
+            const manager = managerWith(matchState('match_over', { winnerName: 'Ann', awards: only }));
+            assert.deepEqual(awardTexts(manager), [], JSON.stringify(only));
+        }
+    });
+
+    await t.test('five awards and 16 players fit on the canvas', () => {
+        const scores = Array.from({ length: 16 }, (_, i) => ({ playerId: `player-${i}`, name: `${LONG_NAME} ${i}`, wins: 10 }));
+        const longest = (kind) => award(kind, 'player-0', `${LONG_NAME} 0`, 99999);
+        const match = matchState('match_over', {
+            winnerName: LONG_NAME, scores, awards: Object.keys(AWARD_TITLES).map(longest),
+        });
+        const ctx = new FakeContext(new FakeCanvas(800, 600));
+        const bottom = drawMatchScore(ctx, match, 400, Constants.OVERLAY_MARGIN_PX);
+        const [box] = ctx.drawn.filter(({ name }) => name === 'fillRect');
+        const [, , width, height] = box.args;
+        assert.equal(ctx.drawn.filter(({ name }) => name === 'fillText').length, 16 + 1 + 5);
+        assert.ok(bottom <= 600, `the box ends at ${bottom}`);
+        assert.equal(box.y + height, bottom);
+        assert.ok(box.x >= 0 && box.x + width <= 800, `the box spans ${box.x} to ${box.x + width}`);
+    });
 });
 
 test('an older message does not change the score', () => {
