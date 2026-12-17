@@ -2,11 +2,11 @@ import { Constants } from './Constants.js';
 import { playerColor } from './game_objects/PlayerGameObject.js';
 import { shortenName } from './PlayerName.js';
 
-// Whether a round has started between two match states, each null without a match.
-// Messages can be missed, so a new round counts also if its start was not seen.
+// Whether the countdown of a round has started between two match states, each null without a
+// match. Messages can be missed, so a new round counts also if the end of the last was not seen.
 export function isRoundStart(previous, next) {
-    return next?.phase === 'playing'
-        && !(previous?.phase === 'playing' && previous.round === next.round);
+    return next?.phase === 'countdown'
+        && !(previous?.phase === 'countdown' && previous.round === next.round);
 }
 
 // The line below the scores: what the game waits for, or how the round or match ended

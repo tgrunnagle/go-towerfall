@@ -327,7 +327,7 @@ func TestBombArrow_LastTwoInOneBlast_RoundIsDraw(t *testing.T) {
 	room, clock := newManualClockRoom(t, nil, WithRounds(3))
 	m := &matchTest{t: t, room: room, clock: clock}
 	m.tick(0)
-	m.assertPhase(types.MatchPhasePlaying, 1)
+	m.playRound(1)
 	placePlayer(room, roomPlayer(t, room, "killer"), openX-50, 520)
 	placePlayer(room, roomPlayer(t, room, "victim"), openX+50, 520)
 	dropBombArrow(t, room)

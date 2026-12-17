@@ -37,6 +37,8 @@ type PlayerGameObject struct {
 	respawns func() bool
 	// held is the movement keys the player holds down
 	held heldKeys
+	// inCountdown says that the player waits for the countdown of a round to end and cannot act
+	inCountdown bool
 	// onGround says that the player's stored location is at rest on a solid, so it
 	// is not falling between ticks.
 	onGround bool
@@ -166,6 +168,10 @@ func (p *PlayerGameObject) Handle(event *GameEvent, roomObjects []GameObject) *G
 	// Skip event handling if player is dead
 	dead, exists := p.GetStateValue(constants.StateDead)
 	if exists && dead.(bool) {
+		return NewGameObjectHandleEventResult(false, nil)
+	}
+
+	if p.inCountdown && p.dropInCountdown(event) {
 		return NewGameObjectHandleEventResult(false, nil)
 	}
 
@@ -847,6 +853,7 @@ func (p *PlayerGameObject) Reset(x, y float64) {
 	p.respawnDeadline = time.Time{}
 
 	p.clearMovement()
+	p.inCountdown = false
 
 	// Reset position to the spawn location
 	p.SetState(constants.StateX, x)

@@ -177,6 +177,7 @@ type MatchPhase string
 
 const (
 	MatchPhaseWaiting   MatchPhase = "waiting"    // For a second player
+	MatchPhaseCountdown MatchPhase = "countdown"  // The start of a round, in which nobody can act
 	MatchPhasePlaying   MatchPhase = "playing"    // A round: a dead player stays dead
 	MatchPhaseRoundOver MatchPhase = "round_over" // The result of a round, before the next one
 	MatchPhaseMatchOver MatchPhase = "match_over" // The result of the match, before a new one
@@ -187,6 +188,9 @@ type MatchStateInfo struct {
 	Phase       MatchPhase `json:"phase"`
 	Round       int        `json:"round"` // From 1, and 0 while waiting
 	RoundsToWin int        `json:"roundsToWin"`
+	// CountdownEndMs is the sim time at which the countdown ends, in the unit of SimTimeMs,
+	// and 0 in the other phases
+	CountdownEndMs int64 `json:"countdownEndMs,omitempty"`
 	// The winner of the round or match that is over, also after it left. Empty in a draw
 	// and in the other phases
 	WinnerID   string       `json:"winnerId"`

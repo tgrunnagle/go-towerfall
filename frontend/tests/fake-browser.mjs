@@ -51,6 +51,7 @@ export class FakeContext {
     moveTo() {}
     lineTo() {}
     stroke() {}
+    strokeText() {}
     fill() {}
 }
 
