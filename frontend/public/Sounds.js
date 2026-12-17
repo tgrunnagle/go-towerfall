@@ -43,6 +43,14 @@ export const SOUNDS = {
     fuseTick: [
         { wave: 'square', from: 1500, to: 900, sec: 0.04, gain: 0.35 },
     ],
+    // A short beep for 3, 2 and 1
+    countdown: [
+        { wave: 'square', from: 440, to: 440, sec: 0.12, gain: 0.3 },
+    ],
+    // A longer one, an octave higher, as the round starts
+    go: [
+        { wave: 'square', from: 880, to: 880, sec: 0.35, gain: 0.3 },
+    ],
     // A long, deep crash
     kill: [
         { wave: 'square', from: 240, to: 40, sec: 0.8, gain: 0.5 },

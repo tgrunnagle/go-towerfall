@@ -35,6 +35,7 @@ const centredTexts = (manager) => {
 test('the score shows each player in its colour, and how the round ended', () => {
     const cases = [
         { phase: 'waiting', status: 'Waiting for a second player' },
+        { phase: 'countdown', status: null },
         { phase: 'playing', status: null },
         { phase: 'round_over', winnerName: 'Ann', status: 'Ann wins the round' },
         { phase: 'round_over', winnerName: '', status: 'Draw' },
@@ -102,4 +103,82 @@ test('the death animation ends when the player lives again', (t) => {
     setDead(true, [playerDied('p1', 'p2')]);
     assert.ok(blinks(secondDeath + 2500, secondDeath + 3000) > 0, 'blinks for 3 s in free play');
     assert.equal(blinks(secondDeath + 3000, secondDeath + 4900), 0);
+});
+
+test('a countdown shows the step of its end time', (t) => {
+    const clock = fakeClock(t);
+    // The server's clock reads 50 s when the countdown ends. The client's is another one
+    const END_MS = 50_000;
+    const start = clock.now;
+    const manager = new GameStateManager();
+    manager.setCanvasSize(800, 600);
+    const sounds = t.mock.method(manager.sounds, 'play', () => {});
+    let seq = 0;
+    const receive = (phase, simTimeMs, round = 1) => manager.handleGameStateUpdate({
+        seq: ++seq, simTimeMs, objectStates: statesById(playerState('p1'), playerState('p2')),
+        match: matchState(phase, { round, ...(phase === 'countdown' && { countdownEndMs: END_MS }) }),
+    });
+    // The text in the middle of the canvas at this time after the start, and the sounds of that frame
+    const frame = (afterMs) => {
+        clock.now = start + afterMs;
+        sounds.mock.resetCalls();
+        const { ctx } = new FakeCanvas();
+        manager.render(ctx, clock.now);
+        const shown = ctx.drawn.filter(({ name, x, y }) => name === 'fillText' && x === 400 && y === 300).map(({ args }) => args[0]);
+        return [shown, sounds.mock.calls.map(({ arguments: [name] }) => name)];
+    };
+
+    // The first update comes 1 s into the 1.8 s
+    receive('countdown', END_MS - 800);
+    assert.deepEqual(frame(0), [['2'], ['countdown']]);
+    assert.equal(centredTexts(manager).length, 2, 'the score stays');
+    assert.deepEqual(frame(199), [['2'], []], 'one sound per step');
+    assert.deepEqual(frame(200), [['1'], ['countdown']]);
+
+    // An update that was held up for 300 ms does not turn it back
+    clock.now = start + 250;
+    receive('countdown', END_MS - 850);
+    assert.deepEqual(frame(250), [['1'], []]);
+
+    assert.deepEqual(frame(799), [['1'], []]);
+    assert.deepEqual(frame(800), [['Go!'], ['go']]);
+    receive('playing', END_MS + 20);
+    assert.deepEqual(frame(1299), [['Go!'], []]);
+    assert.deepEqual(frame(1300), [[], []]);
+
+    receive('round_over', END_MS + 3000);
+    assert.deepEqual(frame(2000), [[], []]);
+});
+
+test('a countdown starts at 3, again in each round, and ends with the phase', (t) => {
+    const clock = fakeClock(t);
+    const manager = new GameStateManager();
+    let seq = 0;
+    const receive = (phase, leftMs, endMs) => manager.handleGameStateUpdate({
+        seq: ++seq, simTimeMs: endMs - leftMs, objectStates: {}, match: matchState(phase, phase === 'countdown' ? { countdownEndMs: endMs } : {}),
+    });
+    const shown = () => manager.countdown.step(clock.now);
+    assert.equal(shown(), null);
+    receive('playing', 0, 1800);
+    assert.equal(shown(), null, 'joined after the countdown');
+
+    receive('countdown', 1800, 5000);
+    assert.equal(shown(), '3');
+    clock.now += 600;
+    assert.equal(shown(), '2');
+    receive('playing', 0, 5000);
+    assert.equal(shown(), 'Go!', 'the players can act');
+    clock.now += 400;
+    receive('playing', -400, 5000);
+    clock.now += 100;
+    assert.equal(shown(), null, 'later updates do not start it again');
+
+    receive('countdown', 1800, 60_000);
+    assert.equal(shown(), '3', 'the next round');
+    receive('match_over', 0, 60_000);
+    assert.equal(shown(), null, 'a player left');
+
+    receive('countdown', 1800, 90_000);
+    manager.startUpdateOrder();
+    assert.equal(shown(), null, 'joined another room');
 });
