@@ -15,6 +15,32 @@ services:
       TRAINING_STEP_API_ENABLED: "true"
       # Debugging aids. The backend does not read it yet.
       DEV_MODE: "${DEV_MODE:-false}"
+      # Without a running bot-service, adding a bot gets 503. It is not under
+      # depends_on, so that `docker compose up game-server` starts this service alone.
+      BOT_SERVICE_URL: http://bot-service:8080
+    restart: always
+
+  # Live bots. It has no authentication, so it gets no host port: players reach it
+  # through the game server, which checks their token.
+  bot-service:
+    build:
+      context: ./bot2
+    environment:
+      GAME_SERVER_HTTP_URL: http://game-server:4000
+      GAME_SERVER_WS_URL: ws://game-server:4000/ws
+    healthcheck:
+      # The image has no curl
+      test:
+        - CMD
+        - uv
+        - run
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"
+      interval: 5s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
     restart: always
 
   frontend:

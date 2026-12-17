@@ -70,7 +70,7 @@ jobs:
           component backend backend/
           component bot2 bot2/
           component frontend frontend/
-          component frontend-e2e frontend/ backend/ test/e2e/ docker-compose.yaml
+          component frontend-e2e frontend/ backend/ bot2/ test/e2e/ docker-compose.yaml
           component integration backend/ bot2/ docker-compose.yaml
           component k8s k8s/
           component workflows .github/workflows/

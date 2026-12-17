@@ -26,7 +26,7 @@ jobs:
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Deploy the frontend and the game server
+      - name: Deploy the frontend, the game server and the Bot Service
         run: task compose
 
       - name: Run browser tests
@@ -41,11 +41,11 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Print the game server log
+      - name: Print the logs of the game server and the Bot Service
         if: failure()
         run: |
           . ./.compose-deployment.env
-          docker compose -p "$DEPLOY_PROJECT" logs --no-color game-server
+          docker compose -p "$DEPLOY_PROJECT" logs --no-color game-server bot-service
 
       - name: Cleanup
         if: always()
