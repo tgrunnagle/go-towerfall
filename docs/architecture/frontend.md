@@ -377,7 +377,7 @@ Until the sprites load, the plain circle has the same tint and no trail.
 
 `BlockLayer` draws the backdrop and every block once to an offscreen canvas, which `render()` (L89-103) copies to the screen each frame. It redraws only when the blocks' points, the canvas size or the theme change, or the tile sheet or the theme's backdrop loads, so the periodic full update does not redraw it.
 
-**Theme.** `ROOM_THEMES` in [RoomThemes.js](../../frontend/public/RoomThemes.js) lists the themes a room can be drawn with. Each map of the server names one, which arrives as `mapTheme` in `RejoinGameResponse` and goes to `setTheme()` (L76-78). A name this client does not know, or none, gives `DEFAULT_THEME`. `GameStateManager.reset()` forgets the theme. Until it is known the backdrop is `BACKDROP_COLOR`, and until its sheet loads the theme's own `backdropColor`, which also fills the edges that a shake uncovers.
+**Theme.** `ROOM_THEMES` in [RoomThemes.js](../../frontend/public/RoomThemes.js) lists the themes a room can be drawn with. Each map of the server names one, which arrives as `mapTheme` in `RejoinGameResponse` and in every full update, and goes to `setTheme()` (L76-78). A full update carries the theme of the blocks it carries, so the theme changes with them when a [match room](backend.md#matches) with map rotation starts a round on another map. `handleGameStateUpdate()` ignores the `mapTheme` of a full update older than the last full one it applied, like its blocks (see Order of updates). A name this client does not know, or none, gives `DEFAULT_THEME`. `GameStateManager.reset()` forgets the theme. Until it is known the backdrop is `BACKDROP_COLOR`, and until its sheet loads the theme's own `backdropColor`, which also fills the edges that a shake uncovers.
 
 **Backdrop.** 400×300 art pixels, the 800×600 px of every current map. A room of another size stretches it. Its colours are pale, since arrows, the aim line and names are dark: `generate-room-art.js` fails on one that is too dark.
 
@@ -650,7 +650,7 @@ Each game has a connection of its own, which `initGame()` opens and `exitGame()`
 | Type | Handler | Purpose |
 |------|---------|---------|
 | `RejoinGameResponse` | L348-392 | Auth confirmation, room/player info, `mapTheme` (see Blocks and backdrop) |
-| `GameState` | L394-398 | Object states + events + training info or match + room effects, numbered by `seq` (see Order of updates). Also carries `simTimeMs`, which each object named in it keeps in its `clientState`, for the time left of an item, and which times the room effects (see Items) and the countdown of a round (see Match score) |
+| `GameState` | L394-398 | Object states + events + training info or match + room effects, numbered by `seq` (see Order of updates). A full update also carries `mapTheme` (see Blocks and backdrop). Also carries `simTimeMs`, which each object named in it keeps in its `clientState`, for the time left of an item, and which times the room effects (see Items) and the countdown of a round (see Match score) |
 | `Spectators` | L400-402 | Spectator list update |
 | `ExitGameResponse` | L404-406 | Exit confirmation |
 | `Error` | L408-414 | Error message |
@@ -661,6 +661,7 @@ The server sends updates in parallel, so two of them can arrive in the wrong ord
 
 - What a message says about an object is dropped if a message with a higher `seq` about that object has been applied (`isOutdated()`). The rest of the message still applies, and its events still play.
 - A full update says something about every object: one it leaves out is gone. So neither a removed object nor one missing from a newer full update comes back, and an older full update does not remove an object a newer message added.
+- The theme follows the newest full update that carried `mapTheme`, so a late full update of a map the room has left changes neither the blocks nor the theme.
 - `trainingInfo` and `match` each follow the newest message that carried them. The room effects follow the newest message, and one without them ends them.
 - A successful `RejoinGameResponse` and `reset()` start over (`startUpdateOrder()`), since another room counts from 1 again. They also drop `match`, the countdown, the room effects and the pictures for a replay: the next room may be in free play, and has none. The server sends no update of the room before after that response.
 - A message without `seq` always applies.

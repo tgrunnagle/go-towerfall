@@ -133,6 +133,10 @@ class GameClient:
 
         # Cached game state (updated by WebSocket messages or REST polling)
         self._game_state: GameState | None = None
+        # seq of the newest full update applied to the cached state, 0 for none. Updates
+        # can arrive out of order, and a late full one could bring back the blocks of a
+        # map the room has left
+        self._full_update_seq: int = 0
 
         self._logger = logging.getLogger(__name__)
 
@@ -291,6 +295,8 @@ class GameClient:
 
         url = self._room_ws_url()
         self._logger.info("Connecting to WebSocket at %s", url)
+        # The updates of this connection are numbered from the room's own count
+        self._full_update_seq = 0
         self._websocket = await websockets.connect(url)
 
         # Start message listener
@@ -370,12 +376,21 @@ class GameClient:
             if data.get("type") == "GameState":
                 payload = data.get("payload", {})
                 game_update = GameUpdate.model_validate(payload)
-                self._game_state = GameState.from_update(
-                    game_update,
-                    existing_state=self._game_state,
-                    canvas_size_x=self.canvas_size_x,
-                    canvas_size_y=self.canvas_size_y,
-                )
+                if self._is_late_full_update(game_update):
+                    self._logger.debug(
+                        "Dropped full update %s, older than %s",
+                        game_update.seq,
+                        self._full_update_seq,
+                    )
+                else:
+                    self._game_state = GameState.from_update(
+                        game_update,
+                        existing_state=self._game_state,
+                        canvas_size_x=self.canvas_size_x,
+                        canvas_size_y=self.canvas_size_y,
+                    )
+                    if game_update.full_update and game_update.seq is not None:
+                        self._full_update_seq = game_update.seq
 
             # Call registered handlers
             for handler in self._message_handlers:
@@ -386,6 +401,14 @@ class GameClient:
 
         except json.JSONDecodeError:
             self._logger.error("Failed to parse message: %s", message)
+
+    def _is_late_full_update(self, update: GameUpdate) -> bool:
+        """Whether update is a full one older than the last full one applied."""
+        return (
+            update.full_update
+            and update.seq is not None
+            and update.seq < self._full_update_seq
+        )
 
     def register_message_handler(
         self,
@@ -724,4 +747,5 @@ class GameClient:
         self.room_id = None
         self.room_code = None
         self._game_state = None
+        self._full_update_seq = 0
         self._message_handlers.clear()

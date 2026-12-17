@@ -224,6 +224,11 @@ export class GameStateManager {
             }
             this.animationManager.reset();
         }
+        // A full update says which theme its blocks are drawn with. One older than the last full
+        // update applied may be of a map the room has left
+        if (payload.fullUpdate && payload.mapTheme && !(payload.seq < this.fullUpdateSeq)) {
+            this.blockLayer.setTheme(payload.mapTheme);
+        }
         this.recordUpdateOrder(payload);
 
         if (payload.events) {
