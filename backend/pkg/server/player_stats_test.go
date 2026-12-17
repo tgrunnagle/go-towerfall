@@ -63,6 +63,8 @@ func TestStats_SelfKills_NotSent(t *testing.T) {
 			want: []string{"arrowsShot", "catches", "dashes", "deaths", "kills", "stompKills"},
 		},
 		{
+			// PlayerStatsDTO copies the fields it sends, so the json tag of SelfKills plays no
+			// part here: this case guards the mapping to the DTO
 			name: "room stats API",
 			body: func(t *testing.T) []byte {
 				t.Helper()
