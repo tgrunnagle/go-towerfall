@@ -40,11 +40,14 @@ class RewardConfig:
         kill_reward: Reward for each kill. Default: +1.0
         death_penalty: Penalty for each death (negative value). Default: -1.0
         timestep_penalty: Small penalty per step to encourage efficiency. Default: -0.001
+        stomp_kill_reward: Reward for a kill by landing on the opponent, in place
+            of kill_reward. Default: None, the same as kill_reward
     """
 
     kill_reward: float = 1.0
     death_penalty: float = -1.0
     timestep_penalty: float = -0.001
+    stomp_kill_reward: float | None = None
 
 
 class RewardFunction(Protocol):
@@ -78,7 +81,8 @@ class StandardRewardFunction:
     """Standard reward function for TowerFall training.
 
     Calculates rewards based on:
-    - Kill deltas: +kill_reward for each new kill
+    - Kill deltas: +kill_reward for each new kill, or +stomp_kill_reward for a
+      stomp when it is set
     - Death deltas: +death_penalty (negative) for each new death
     - Timestep penalty: Small negative reward each step
 
@@ -103,6 +107,7 @@ class StandardRewardFunction:
         self.config = config or RewardConfig()
         self._prev_kills: int = 0
         self._prev_deaths: int = 0
+        self._prev_stomp_kills: int = 0
 
     def reset(self, initial_stats: PlayerStatsDTO | None) -> None:
         """Reset tracking for new episode.
@@ -114,15 +119,18 @@ class StandardRewardFunction:
         if initial_stats is not None:
             self._prev_kills = initial_stats.kills
             self._prev_deaths = initial_stats.deaths
+            self._prev_stomp_kills = initial_stats.stomp_kills
         else:
             self._prev_kills = 0
             self._prev_deaths = 0
+            self._prev_stomp_kills = 0
 
     def calculate(self, current_stats: PlayerStatsDTO | None) -> float:
         """Calculate reward based on current statistics.
 
         The reward is computed as:
-            reward = (kill_delta * kill_reward) +
+            reward = (arrow_kill_delta * kill_reward) +
+                     (stomp_kill_delta * stomp_kill_reward) +
                      (death_delta * death_penalty) +
                      timestep_penalty
 
@@ -141,7 +149,15 @@ class StandardRewardFunction:
 
             # Reward for kills (delta-based)
             kill_diff = current_kills - self._prev_kills
-            reward += kill_diff * self.config.kill_reward
+            # A step's kills can be fewer than its stomps: the environment drops
+            # the kills after the episode ended.
+            stomp_diff = current_stats.stomp_kills - self._prev_stomp_kills
+            stomp_diff = max(0, min(stomp_diff, kill_diff))
+            stomp_reward = self.config.stomp_kill_reward
+            if stomp_reward is None:
+                stomp_reward = self.config.kill_reward
+            reward += (kill_diff - stomp_diff) * self.config.kill_reward
+            reward += stomp_diff * stomp_reward
 
             # Penalty for deaths (delta-based)
             death_diff = current_deaths - self._prev_deaths
@@ -150,6 +166,7 @@ class StandardRewardFunction:
             # Update tracking for next step
             self._prev_kills = current_kills
             self._prev_deaths = current_deaths
+            self._prev_stomp_kills = current_stats.stomp_kills
 
         # Always apply timestep penalty
         reward += self.config.timestep_penalty

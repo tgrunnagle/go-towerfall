@@ -164,7 +164,7 @@ One environment, built on the server's stepped rooms. The server must run with `
 | [reward.py:50-74](../../bot2/src/bot/gym/reward.py#L50-L74) | `RewardFunction` Protocol |
 | [reward.py:77-178](../../bot2/src/bot/gym/reward.py#L77-L178) | `StandardRewardFunction` - Default implementation |
 
-**Defaults:** kill_reward=1.0, death_penalty=-1.0, timestep_penalty=-0.001
+**Defaults:** kill_reward=1.0, death_penalty=-1.0, timestep_penalty=-0.001, stomp_kill_reward=None (a stomp earns `kill_reward`). A training config's `stomp_kill_reward` sets the last one; a value below 1.0 trains a bot that wins more by arrow and less by landing on the opponent.
 
 #### Termination (`gym/termination.py`)
 

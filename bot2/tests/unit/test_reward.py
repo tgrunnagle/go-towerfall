@@ -311,6 +311,36 @@ class TestStandardRewardFunctionCustomConfig:
         # 2.0 - 0.5 - 0.001 = 1.499
         assert reward == pytest.approx(1.499, abs=0.0001)
 
+    def test_stomp_earns_the_kill_reward_by_default(self) -> None:
+        reward_fn = StandardRewardFunction(RewardConfig(kill_reward=3.0))
+        reward_fn.reset(make_player_stats())
+
+        reward = reward_fn.calculate(make_player_stats(kills=1, stompKills=1))
+
+        assert reward == pytest.approx(3.0 - 0.001)
+
+    def test_custom_stomp_kill_reward(self) -> None:
+        """Only stomps earn it, and a stomp pays out once."""
+        reward_fn = StandardRewardFunction(RewardConfig(stomp_kill_reward=0.2))
+        reward_fn.reset(make_player_stats(kills=4, stompKills=2))
+
+        arrow = reward_fn.calculate(make_player_stats(kills=5, stompKills=2))
+        stomp = reward_fn.calculate(make_player_stats(kills=6, stompKills=3))
+        idle = reward_fn.calculate(make_player_stats(kills=6, stompKills=3))
+        both = reward_fn.calculate(make_player_stats(kills=8, stompKills=4))
+
+        assert [arrow, stomp, idle, both] == pytest.approx(
+            [0.999, 0.199, -0.001, 1.199]
+        )
+
+    def test_stomps_past_the_credited_kills_earn_nothing(self) -> None:
+        reward_fn = StandardRewardFunction(RewardConfig(stomp_kill_reward=0.2))
+        reward_fn.reset(make_player_stats())
+
+        reward = reward_fn.calculate(make_player_stats(kills=1, stompKills=2))
+
+        assert reward == pytest.approx(0.199)
+
 
 class TestImports:
     """Tests for module imports."""

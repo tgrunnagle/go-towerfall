@@ -68,6 +68,7 @@ registry_path: "./model_registry"     # Where to store trained models
 opponent: stationary                  # Stage trained against, or self_play
 opponent_model_id: null               # Registry model to train against instead of the stage (not with self_play)
 
+# stomp_kill_reward: 0.2              # Reward for a kill by landing on the opponent (default: 1.0, as for an arrow)
 # init_model_id: ppo_gen_000          # Registry model whose weights a new run starts from (default: a new network)
 
 # Self-play settings (used only with opponent: self_play)

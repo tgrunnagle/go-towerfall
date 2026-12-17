@@ -137,6 +137,9 @@ class OrchestratorConfig:
             are evaluated against "rule_based"
         opponent_model_id: Registry model to train and be evaluated against
             in place of the stage (None for the stage)
+        stomp_kill_reward: Reward for killing the opponent by landing on it, in
+            training and evaluation (None for the 1.0 an arrow kill earns).
+            Lower it to train a bot that shoots more
         init_model_id: Registry model whose weights a new run's learner starts
             from, with any opponent (None for a new network). A resumed run
             keeps its checkpoint's weights
@@ -183,6 +186,9 @@ class OrchestratorConfig:
     # Opponent settings
     opponent: TrainingOpponent = "stationary"
     opponent_model_id: str | None = None
+
+    # Reward
+    stomp_kill_reward: float | None = None
 
     # The learner's starting weights
     init_model_id: str | None = None
@@ -289,6 +295,7 @@ class OrchestratorConfig:
             "registry_path": self.registry_path,
             "opponent": self.opponent,
             "opponent_model_id": self.opponent_model_id,
+            "stomp_kill_reward": self.stomp_kill_reward,
             "init_model_id": self.init_model_id,
             "snapshot_interval": self.snapshot_interval,
             "opponent_sampling": asdict(self.opponent_sampling),
