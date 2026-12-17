@@ -84,7 +84,7 @@ updates:
       prefix: build
 
   # The base image the Bot Service (bot2) ships on. Patch versions of python only:
-  # a minor or major version is a change by hand (see above).
+  # a minor or major version is a change by hand (see above), and so is uv.
   - package-ecosystem: docker
     directory: /bot2
     schedule:
@@ -94,6 +94,8 @@ updates:
     ignore:
       - dependency-name: python
         update-types: [version-update:semver-major, version-update:semver-minor]
+      # The uv binary copied in with COPY --from is bumped by hand (see CLAUDE.md)
+      - dependency-name: "*astral-sh/uv"
     groups:
       minor-and-patch:
         update-types: [minor, patch]

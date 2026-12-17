@@ -156,10 +156,10 @@ A release is a `vX.Y.Z` tag, a GitHub Release (marked a pre-release when the ver
 `-` suffix), and one `linux/amd64` image per component (`backend`, `frontend`, and `bot2`,
 the Bot Service), all from the head of `main`. The run first runs the backend, bot2, frontend,
 browser test, and integration workflows on that commit, tests included, and publishes nothing
-if any of them fails. Pushes to `main` never
-release, and releasing never deploys: deployments are managed in a private infrastructure
-repository, which pins a release's digests. Releases up to v0.1.0 have `linux/arm64` images,
-not `linux/amd64`, and the earlier releases, up to at least v0.1.2, have no `bot2` image.
+if any of them fails. Pushes to `main` never release, and releasing never deploys: deployments
+are managed in a private infrastructure repository, which pins a release's digests. Releases
+up to v0.1.0 have `linux/arm64` images, not `linux/amd64`, and the earlier releases, up to at
+least v0.1.2, have no `bot2` image.
 
 The images are public:
 
