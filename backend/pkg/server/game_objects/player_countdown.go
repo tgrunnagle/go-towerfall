@@ -40,8 +40,9 @@ func (p *PlayerGameObject) dropInCountdown(event *GameEvent) bool {
 			return true
 		}
 		key, _ := event.Data["key"].(string)
+		key = strings.ToUpper(key)
 		isDown, ok := event.Data["isDown"].(bool)
-		if key = strings.ToUpper(key); ok && (key == "A" || key == "D") {
+		if ok && (key == "A" || key == "D") {
 			p.held.set(key, isDown)
 		}
 		return true

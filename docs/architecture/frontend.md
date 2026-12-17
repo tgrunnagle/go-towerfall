@@ -740,7 +740,7 @@ window.APP_CONFIG = {
 | Kill effects | KillEffects.js | 5-70 | createBurstAnimation, Impact |
 | Kill feed | KillFeed.js | 9-50 | KillFeed |
 | Match score | MatchScore.js | 7-46 | isRoundStart, drawMatchScore |
-| Countdown | Countdown.js | 6-71 | Countdown |
+| Countdown | Countdown.js | 4-74 | GO_STEP, Countdown |
 | Room effects | RoomEffects.js | 9-94 | RoomEffects: banners and tint; drawIcon |
 | Sounds and mute | Sounds.js | 8-152 | SOUNDS, SoundPlayer |
 | Sprite frames and drawing | Sprites.js | 32-174 | FRAMES, sprites |

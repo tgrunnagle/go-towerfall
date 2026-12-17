@@ -186,6 +186,7 @@ func (r *GameRoom) playerLeftMatch(playerID string) {
 	}
 	if players := r.playerObjects(); len(players) == 1 {
 		r.winMatch(players[0], r.clock.Now())
+		// If the leave came in a countdown, the player that is left can act now
 		r.endCountdown()
 	}
 }

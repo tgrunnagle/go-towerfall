@@ -1,5 +1,8 @@
 import { Constants } from './Constants.js';
 
+// The last step, as the round starts
+export const GO_STEP = 'Go!';
+
 // The countdown at the start of each round of a match, from the match state of the server's
 // updates, which has the sim time at which it ends. The client does not keep the sim clock, so
 // it times the end from when the updates arrived, off by network latency.
@@ -34,7 +37,7 @@ export class Countdown {
         }
     }
 
-    // What the countdown shows at timestamp: 3, 2 or 1 until its end, "Go!" for a moment after
+    // What the countdown shows at timestamp: 3, 2 or 1 until its end, GO_STEP for a moment after
     // it, or null
     step(timestamp) {
         if (this.endMs == null) return null;
@@ -42,7 +45,7 @@ export class Countdown {
         if (leftMs > 0) {
             return String(Math.min(Constants.COUNTDOWN_STEPS, Math.ceil(leftMs / Constants.COUNTDOWN_STEP_MS)));
         }
-        return leftMs > -Constants.COUNTDOWN_GO_MS ? 'Go!' : null;
+        return leftMs > -Constants.COUNTDOWN_GO_MS ? GO_STEP : null;
     }
 
     // The step that started since the last call, or null

@@ -5,7 +5,7 @@ import { ArrowGameObject } from './game_objects/ArrowGameObject.js';
 import { ItemGameObject } from './game_objects/ItemGameObject.js';
 import { AnimationsManager, createBlinkPuff, createCatchFlash, createExplosionRing, createShieldPop, createSwapRing } from './AnimationsManager.js';
 import { BlockLayer } from './BlockLayer.js';
-import { Countdown } from './Countdown.js';
+import { Countdown, GO_STEP } from './Countdown.js';
 import { isDevMode } from './DevMode.js';
 import { Constants } from './Constants.js';
 import { createBurstAnimation, Impact, isReducedMotion } from './KillEffects.js';
@@ -343,7 +343,7 @@ export class GameStateManager {
     // player that a cloak hides too
     playTimedSounds(timestamp) {
         const step = this.countdown.takeStep(timestamp);
-        if (step) this.sounds.play(step === 'Go!' ? 'go' : 'countdown', true);
+        if (step) this.sounds.play(step === GO_STEP ? 'go' : 'countdown', true);
         Object.entries(this.gameObjects).forEach(([objectId, gameObject]) => {
             if (!(gameObject instanceof PlayerGameObject)) return;
             if (gameObject.takeFullCharge(timestamp)) this.sounds.play('fullCharge', this.isCurrentPlayer(objectId));
