@@ -87,6 +87,7 @@ ipython_config.py
 
 # Model checkpoints (ML trained models, not Python modules)
 checkpoints/
+/*_registry/
 runs/
 .training_runs/
 .training_curricula/

@@ -1,22 +1,18 @@
-# Train on from the committed model, pretrained/models/ppo_gen_000, which beats
-# the rule-based bot. Settings left out have the defaults of training.yaml.
+# Train on from a committed model, pretrained/models/ppo_gen_001. Settings left out
+# have the defaults of OrchestratorConfig, not the values in training.yaml.
 #
 # The run registers its models beside the one it starts from, so copy the
-# committed registry first and leave `pretrained/` as it is:
-#   cp -r pretrained model_registry
-#   uv run python -m bot.cli train start --config config/from_pretrained.yaml
-#
-# For self-play, give each run a copy of its own:
-#   cp -r pretrained self_play_registry
-#   uv run python -m bot.cli train start --config config/from_pretrained.yaml \
-#       --opponent self_play --registry ./self_play_registry
+# committed registry to registry_path first. The README's "Training on from the
+# pretrained models" has the commands, also for self-play.
 
-init_model_id: ppo_gen_000
-registry_path: "./model_registry"
-opponent: rule_based_varied           # Its weaker opponent so far; evaluated against rule_based
+init_model_id: ppo_gen_001
+registry_path: "./from_pretrained_registry"
+opponent: rule_based_varied           # The model wins less against it than against rule_based; evaluated against rule_based
 
 num_envs: 16
 total_timesteps: 5000000
+checkpoint_interval: 50000
+eval_interval: 100000
 
 ppo_config:
   core:

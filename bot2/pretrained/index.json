@@ -91,7 +91,100 @@
         }
       ],
       "git_commit": "07b9e25a706228432451119ff0da11e56df5752e"
+    },
+    "ppo_gen_001": {
+      "model_id": "ppo_gen_001",
+      "generation": 1,
+      "created_at": "2026-12-17T05:11:19.741946Z",
+      "training_duration_seconds": 0.0,
+      "opponent_model_id": null,
+      "training_metrics": {
+        "total_episodes": 0,
+        "total_timesteps": 28767360,
+        "average_reward": 0.978562,
+        "average_episode_length": 13.438,
+        "win_rate": 0.996,
+        "average_kills": 0.996,
+        "average_deaths": 0.004,
+        "kills_deaths_ratio": 249.0
+      },
+      "hyperparameters": {
+        "n_steps": 256,
+        "batch_size": 4096,
+        "n_epochs": 5,
+        "learning_rate": "3e-4, linear decay",
+        "gamma": 0.995,
+        "gae_lambda": 0.95,
+        "ent_coef": 0.01,
+        "stomp_kill_reward": 0.2,
+        "hidden_sizes": [
+          256,
+          256
+        ],
+        "num_envs": 96
+      },
+      "architecture": {
+        "observation_size": 282,
+        "action_size": 28,
+        "action_dims": [
+          3,
+          2,
+          2,
+          2,
+          3,
+          16
+        ],
+        "hidden_size": 256,
+        "actor_hidden": 128,
+        "critic_hidden": 128
+      },
+      "checkpoint_path": "models/ppo_gen_001/model.zip",
+      "format": "sb3",
+      "notes": "Trained on from ppo_gen_000 (16.0M steps) on 96 stepped one-life rooms with stomp_kill_reward 0.2: ent_coef 0.02 and 5/6 of rooms vs rule_based to 19.9M steps, then ent_coef 0.01 and 4/6 vs rule_based_varied. Trained outside the CLI, so the training episodes and duration were not recorded (0).",
+      "evaluations": [
+        {
+          "opponent": "rule_based",
+          "episodes": 1000,
+          "wins": 996,
+          "losses": 4,
+          "draws": 0,
+          "win_rate": 0.996,
+          "win_rate_low": 0.9897604437227377,
+          "win_rate_high": 0.9984434118595916,
+          "play": {
+            "wins_by_arrow": 995,
+            "wins_by_stomp": 1,
+            "losses_by_arrow": 4,
+            "losses_by_stomp": 0,
+            "trades": 0,
+            "avg_catches": 0.002,
+            "avg_shots": 1.049,
+            "avg_dashes": 1.041
+          }
+        },
+        {
+          "opponent": "rule_based_varied",
+          "episodes": 1000,
+          "wins": 978,
+          "losses": 22,
+          "draws": 0,
+          "win_rate": 0.978,
+          "win_rate_low": 0.9669143266526004,
+          "win_rate_high": 0.985427292235209,
+          "play": {
+            "wins_by_arrow": 949,
+            "wins_by_stomp": 29,
+            "losses_by_arrow": 22,
+            "losses_by_stomp": 0,
+            "trades": 1,
+            "avg_catches": 0.015,
+            "avg_shots": 3.553,
+            "avg_dashes": 2.264
+          }
+        }
+      ],
+      "git_commit": "295f55d883f35dad8d24e67e6fc49825f38e6083"
     }
   },
-  "last_updated": "2026-12-16T05:46:59.975150+00:00"
+  "last_updated": "2026-12-17T05:11:19.774502+00:00"
 }

@@ -160,9 +160,9 @@ One environment, built on the server's stepped rooms. The server must run with `
 
 | Reference | Description |
 |-----------|-------------|
-| [reward.py:35-47](../../bot2/src/bot/gym/reward.py#L35-L47) | `RewardConfig` - Reward parameters |
-| [reward.py:50-74](../../bot2/src/bot/gym/reward.py#L50-L74) | `RewardFunction` Protocol |
-| [reward.py:77-178](../../bot2/src/bot/gym/reward.py#L77-L178) | `StandardRewardFunction` - Default implementation |
+| [reward.py:35-50](../../bot2/src/bot/gym/reward.py#L35-L50) | `RewardConfig` - Reward parameters |
+| [reward.py:53-77](../../bot2/src/bot/gym/reward.py#L53-L77) | `RewardFunction` Protocol |
+| [reward.py:80-195](../../bot2/src/bot/gym/reward.py#L80-L195) | `StandardRewardFunction` - Default implementation |
 
 **Defaults:** kill_reward=1.0, death_penalty=-1.0, timestep_penalty=-0.001, stomp_kill_reward=None (a stomp earns `kill_reward`). A training config's `stomp_kill_reward` sets the last one; a value below 1.0 trains a bot that wins more by arrow and less by landing on the opponent.
 
@@ -345,7 +345,7 @@ Every snapshot stays in the registry and, once drawn, in memory on the training 
 |-----------|-------------|
 | [policy_rollout.py](../../bot2/src/bot/training/policy_rollout.py) | `run_policy_episodes()`, `PolicyEvaluation` - Play and summarise episodes: outcomes, win rate, decisive win rate, Wilson intervals, play counts |
 
-**Pretrained model.** `bot2/pretrained/` is a committed registry with one model that beats `rule_based`, as a start for further training with `config/from_pretrained.yaml`. Runs write to their registry, so they use a copy of it (see the [bot2 README](../../bot2/README.md#training-on-from-the-pretrained-model)).
+**Pretrained models.** `bot2/pretrained/` is a committed registry with two models that beat `rule_based`, one that wins by stomps and one that wins by arrows, as a start for further training with `config/from_pretrained.yaml`. Runs write to their registry, so they use a copy of it (see the [bot2 README](../../bot2/README.md#training-on-from-the-pretrained-models)).
 
 `bot model evaluate <id>` loads the SB3 model (a registry model ID, or the path of an SB3 checkpoint such as `checkpoint_2000000.zip`, so a model can be evaluated at a chosen step count), plays `--episodes` (default 100) one-life episodes on `--num-envs` (default 4) stepped rooms against `--opponent`, a stage (default `stationary`) or a registry model's ID, sampling actions from the policy, and prints the wins, losses, draws, the win rate and the decisive win rate with their 95% Wilson intervals, then the play counts, kills, deaths, K/D ratio and rewards. It records nothing in the registry, whatever the opponent.
 
