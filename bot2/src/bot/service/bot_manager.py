@@ -13,9 +13,8 @@ from collections.abc import Coroutine
 from functools import partial
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
-
 from httpx import Response
+from pydantic import BaseModel, Field, model_validator
 
 from bot.bots.neural_net_bot import NeuralNetBotConfig, NeuralNetBotRunner
 from bot.bots.rule_based_bot import LIVE_RULE_BASED_CONFIG, RuleBasedBotRunner
