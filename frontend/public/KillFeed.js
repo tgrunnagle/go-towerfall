@@ -3,6 +3,48 @@ import { shortenName } from './PlayerName.js';
 
 const UNKNOWN_PLAYER = { name: '?', color: Constants.KILL_FEED_TEXT_COLOR };
 const ARROW = { name: ' \u2192 ', color: Constants.KILL_FEED_TEXT_COLOR };
+const SPACE = { name: ' ', color: Constants.KILL_FEED_TEXT_COLOR };
+
+// What the line of a kill can call out
+export const REVENGE = 'Revenge!';
+export const DOUBLE_KILL = 'Double kill!';
+
+// Works out the feats that the kill feed calls out, from the deaths this client has seen, so one
+// who joined late sees fewer calls. Times are on the server's sim clock.
+export class KillCalls {
+    constructor() {
+        this.forgetMatch();
+    }
+
+    // Forgets every kill, as when a new match starts
+    forgetMatch() {
+        // victim ID -> the ID of the player who killed it last, until it takes revenge
+        this.lastKillerOf = new Map();
+        this.forgetRound();
+    }
+
+    // Forgets when each player last killed, as when a round starts
+    forgetRound() {
+        // killer ID -> the time of its last kill
+        this.lastKillMs = new Map();
+    }
+
+    // Records a death at timeMs and returns what its line calls out, or null. A death that gives
+    // nobody a kill, such as a suicide, calls out nothing and changes nothing. A kill of the player
+    // who killed the killer last is a revenge, which settles the score, and one at most
+    // DOUBLE_KILL_MS after the killer's last kill is a double kill, which wins if it is both.
+    call(killerId, victimId, timeMs) {
+        if (!killerId || killerId === victimId) return null;
+        const lastKillMs = this.lastKillMs.get(killerId);
+        const isDoubleKill = lastKillMs !== undefined && timeMs - lastKillMs <= Constants.DOUBLE_KILL_MS;
+        const isRevenge = this.lastKillerOf.get(killerId) === victimId;
+        if (isRevenge) this.lastKillerOf.delete(killerId);
+        this.lastKillerOf.set(victimId, killerId);
+        this.lastKillMs.set(killerId, timeMs);
+        if (isDoubleKill) return DOUBLE_KILL;
+        return isRevenge ? REVENGE : null;
+    }
+}
 
 // The last few kills, newest first. A line keeps the names and colours from the
 // time of the kill, so a player who leaves later stays named.
@@ -15,11 +57,14 @@ export class KillFeed {
         this.lines = [];
     }
 
-    // Adds a line. killer and victim are {name, color}, or null if unknown.
-    add(killer, victim) {
+    // Adds a line. killer and victim are {name, color}, or null if unknown. call is what the line
+    // calls out at its end, such as REVENGE, or null.
+    add(killer, victim, call = null) {
         const [from, to] = [killer, victim].map(player =>
             player?.name ? { name: shortenName(player.name), color: player.color } : UNKNOWN_PLAYER);
-        this.lines.unshift({ startMs: performance.now(), parts: [from, ARROW, to] });
+        const parts = [from, ARROW, to];
+        if (call) parts.push(SPACE, { name: call, color: Constants.KILL_FEED_CALL_COLOR });
+        this.lines.unshift({ startMs: performance.now(), parts });
         this.lines.length = Math.min(this.lines.length, Constants.KILL_FEED_MAX_LINES);
     }
 

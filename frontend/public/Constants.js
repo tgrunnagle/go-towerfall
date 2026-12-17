@@ -283,6 +283,8 @@ export class Constants {
     static KILL_FEED_PADDING_PX = 8;
     static KILL_FEED_LINE_HEIGHT_PX = 24;
     static KILL_FEED_LINE_GAP_PX = 4;
+    static KILL_FEED_CALL_COLOR = '#ffd23e'; // of a call such as "Revenge!"
+    static DOUBLE_KILL_MS = 2000; // at most between two kills of a player in a round that make a double kill
 
     // Plain reticle, drawn until its sprite is loaded
     static RETICLE_RADIUS_PX = 9;

@@ -112,3 +112,119 @@ test('the kill feed starts below the training box, and is empty after a reset', 
     manager.reset();
     assert.deepEqual(texts(manager, clock.now), []);
 });
+
+// What each line of the feed calls out at its end, from the top, or null
+const callsShown = (manager, now) => {
+    const { ctx } = new FakeCanvas();
+    manager.render(ctx, now);
+    const { drawn } = ctx;
+    return drawn.flatMap(({ name, args }, i) => {
+        if (name !== 'fillText' || args[0] !== ' \u2192 ') return [];
+        const [space, call] = drawn.slice(i + 2, i + 4);
+        return [space?.name === 'fillText' && space.args[0] === ' ' ? { text: call.args[0], color: call.fillStyle } : null];
+    });
+};
+// Applies one update with the deaths of a tick, at simTimeMs on the server's sim clock
+const killAt = (manager, simTimeMs, ...deaths) => manager.handleGameStateUpdate({
+    simTimeMs, objectStates: {}, events: deaths.map(([killer, victim]) => playerDied(victim, killer)),
+});
+// The text the newest line calls out, or null
+const newestCall = (manager) => callsShown(manager, performance.now())[0]?.text ?? null;
+const matchState = (phase, round) => ({ phase, round, roundsToWin: 5, winnerId: '', winnerName: '', scores: [] });
+// The countdown of a round starts
+const roundOf = (manager, round, simTimeMs) =>
+    manager.handleGameStateUpdate({ simTimeMs, objectStates: {}, match: matchState('countdown', round) });
+
+test('the kill feed calls out a revenge', (t) => {
+    fakeClock(t);
+    const manager = managerWith('Ann', 'Bob', 'Cat');
+    roundOf(manager, 1, 0);
+    killAt(manager, 1_000, ['Ann', 'Bob']);
+    assert.equal(newestCall(manager), null);
+
+    // Also in a later round
+    roundOf(manager, 2, 10_000);
+    killAt(manager, 15_000, ['Bob', 'Ann']);
+    assert.deepEqual(callsShown(manager, performance.now())[0], { text: 'Revenge!', color: '#ffd23e' });
+    // The revenge settled the score: no death of Bob came in between
+    killAt(manager, 20_000, ['Bob', 'Ann']);
+    assert.equal(newestCall(manager), null);
+    // Bob killed Ann last
+    killAt(manager, 30_000, ['Ann', 'Bob']);
+    assert.equal(newestCall(manager), 'Revenge!');
+
+    // Who killed the killer last counts, not who did so before
+    killAt(manager, 40_000, ['Bob', 'Cat']);
+    killAt(manager, 50_000, ['Ann', 'Cat']);
+    killAt(manager, 60_000, ['Cat', 'Bob']);
+    assert.equal(newestCall(manager), null);
+    killAt(manager, 70_000, ['Cat', 'Ann']);
+    assert.equal(newestCall(manager), 'Revenge!');
+    assert.deepEqual(texts(manager, performance.now())[0], 'Cat \u2192 Ann', 'the names come first');
+
+    // Free play has the same calls
+    const freePlay = managerWith('Ann', 'Bob');
+    killAt(freePlay, 1_000, ['Ann', 'Bob']);
+    killAt(freePlay, 9_000, ['Bob', 'Ann']);
+    assert.deepEqual(callsShown(freePlay, performance.now()).map(call => call?.text ?? null), ['Revenge!', null]);
+});
+
+test('the kill feed calls out a double kill', (t) => {
+    fakeClock(t);
+    const manager = managerWith('Ann', 'Bob', 'Cat', 'Dan');
+    roundOf(manager, 1, 0);
+    killAt(manager, 1_000, ['Ann', 'Bob']);
+    killAt(manager, 3_000, ['Ann', 'Cat']);
+    assert.deepEqual(callsShown(manager, performance.now()).map(call => call?.text ?? null), ['Double kill!', null]);
+
+    // Once also when one blast makes both
+    roundOf(manager, 2, 10_000);
+    killAt(manager, 12_000, ['Dan', 'Ann'], ['Dan', 'Cat']);
+    assert.deepEqual(callsShown(manager, performance.now()).slice(0, 2).map(call => call?.text ?? null), ['Double kill!', null]);
+
+    // Not 2.1 s apart
+    roundOf(manager, 3, 20_000);
+    killAt(manager, 22_000, ['Bob', 'Cat']);
+    killAt(manager, 24_100, ['Bob', 'Dan']);
+    assert.equal(newestCall(manager), null);
+
+    // A double kill that is also a revenge says "Double kill!": Dan killed Ann last
+    roundOf(manager, 4, 30_000);
+    killAt(manager, 31_000, ['Dan', 'Ann']);
+    roundOf(manager, 5, 40_000);
+    killAt(manager, 41_000, ['Ann', 'Bob']);
+    killAt(manager, 42_000, ['Ann', 'Dan']);
+    assert.equal(newestCall(manager), 'Double kill!');
+    // It settled the score all the same
+    killAt(manager, 50_000, ['Ann', 'Dan']);
+    assert.equal(newestCall(manager), null);
+});
+
+test('what the kill feed does not call out', (t) => {
+    fakeClock(t);
+    const manager = managerWith('Ann', 'Bob', 'Cat');
+    roundOf(manager, 1, 0);
+
+    // A suicide gives nobody a kill: it is no revenge and no first kill of a double one
+    killAt(manager, 1_000, ['Bob', 'Ann']);
+    killAt(manager, 2_000, ['Ann', 'Ann'], ['', 'Cat']);
+    assert.deepEqual(callsShown(manager, performance.now()).slice(0, 2), [null, null]);
+    killAt(manager, 2_500, ['Ann', 'Bob']);
+    assert.equal(newestCall(manager), 'Revenge!');
+    killAt(manager, 10_000, ['Cat', 'Cat']);
+    killAt(manager, 11_000, ['Cat', 'Ann']);
+    assert.equal(newestCall(manager), null);
+
+    // The first kills of a new match: Cat killed Ann and Ann killed Bob in the last one
+    manager.handleGameStateUpdate({ simTimeMs: 20_000, objectStates: {}, match: matchState('match_over', 1) });
+    roundOf(manager, 1, 30_000);
+    killAt(manager, 31_000, ['Ann', 'Cat']);
+    killAt(manager, 31_500, ['Bob', 'Ann']);
+    assert.deepEqual(callsShown(manager, performance.now()).slice(0, 2), [null, null]);
+
+    // Nor after joining another room
+    manager.reset();
+    manager.handleGameStateUpdate({ fullUpdate: true, objectStates: statesById(playerState('Ann'), playerState('Cat')) });
+    killAt(manager, 32_000, ['Cat', 'Ann']);
+    assert.deepEqual(callsShown(manager, performance.now()), [null]);
+});

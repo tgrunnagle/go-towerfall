@@ -10,8 +10,8 @@ import { matchLeader } from './Crown.js';
 import { isDevMode } from './DevMode.js';
 import { Constants } from './Constants.js';
 import { createBurstAnimation, Impact, isReducedMotion } from './KillEffects.js';
-import { KillFeed } from './KillFeed.js';
-import { drawMatchScore } from './MatchScore.js';
+import { KillCalls, KillFeed } from './KillFeed.js';
+import { drawMatchScore, isRoundStart } from './MatchScore.js';
 import { isWinningKill, Replay } from './Replay.js';
 import { RoomEffects } from './RoomEffects.js';
 import { SoundPlayer } from './Sounds.js';
@@ -44,6 +44,7 @@ export class GameStateManager {
         this.blockLayer = new BlockLayer();
         this.sounds = new SoundPlayer();
         this.killFeed = new KillFeed();
+        this.killCalls = new KillCalls();
         this.roomEffects = new RoomEffects();
         this.countdown = new Countdown();
         this.impact = new Impact();
@@ -100,6 +101,8 @@ export class GameStateManager {
         this.roomEffects.reset();
         // Pictures of a match, which the next room may not have
         this.replay.reset();
+        // The kills of the last room
+        this.killCalls.forgetMatch();
         this.markLeader();
     }
 
@@ -241,7 +244,7 @@ export class GameStateManager {
                         if (!this.isOutdated(destroyedId, payload.seq)) delete this.gameObjects[destroyedId];
                         break;
                     case "player_died":
-                        this.handlePlayerDied(event.data);
+                        this.handlePlayerDied(event.data, payload.simTimeMs ?? performance.now());
                         break;
                     case "arrow_caught":
                         this.animationManager.registerAnimation(createCatchFlash(event.data.x, event.data.y));
@@ -285,6 +288,10 @@ export class GameStateManager {
             this.matchSeq = payload.seq ?? this.matchSeq;
             if (this.match.phase !== previousMatch?.phase) this.replay.end();
             if (isWinningKill(previousMatch, this.match, payload.events)) this.replay.start(performance.now());
+            if (isRoundStart(previousMatch, this.match)) {
+                if (this.match.round === 1) this.killCalls.forgetMatch();
+                else this.killCalls.forgetRound();
+            }
             this.countdown.update(payload.match, payload.simTimeMs);
         }
 
@@ -300,7 +307,8 @@ export class GameStateManager {
         });
     }
 
-    handlePlayerDied(data) {
+    // timeMs is when the player died, on the server's sim clock
+    handlePlayerDied(data, timeMs) {
         const { objectID: victimId, killerID: killerId, x, y } = data;
         const victim = this.gameObjects[victimId];
         if (victim instanceof PlayerGameObject) {
@@ -308,7 +316,8 @@ export class GameStateManager {
             this.animationManager.registerAnimation(createBurstAnimation(x, y, victim.getPlayerColor()));
         }
 
-        this.killFeed.add(this.describePlayer(killerId), this.describePlayer(victimId));
+        this.killFeed.add(this.describePlayer(killerId), this.describePlayer(victimId),
+            this.killCalls.call(killerId, victimId, timeMs));
         this.playSoundOf(killerId, 'kill');
 
         if (!isReducedMotion()) {

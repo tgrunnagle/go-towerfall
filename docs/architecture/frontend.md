@@ -465,7 +465,15 @@ The server sends nothing for it: the client shows pictures of what it has drawn 
 
 The last kills, at the top right, below the training box if there is one. A line shows the killer's name, an arrow and the victim's name, each in the player's colour and cut to `OVERLAY_NAME_LENGTH` (16) characters. It stays for `KILL_FEED_TIME_MS` (4 s), the newest is first, and there are at most `KILL_FEED_MAX_LINES` (4).
 
-`add()` (L19-24) stores the names and colours when the event arrives, so a player who leaves later stays named. A player the client does not hold at that time, such as a killer who has left, is shown as "?".
+`add()` (L62-69) stores the names and colours when the event arrives, so a player who leaves later stays named. A player the client does not hold at that time, such as a killer who has left, is shown as "?".
+
+**Calls.** A line can end with a call in `KILL_FEED_CALL_COLOR`, a gold. `KillCalls.call()` (L36-46) works it out from the `player_died` events this client has seen, so who joined late sees fewer calls, and the server sends nothing for it:
+
+- **Revenge**: a kill of the player who killed the killer last in this match, also in an earlier round. The line says "Revenge!". A revenge settles the score: the same death does not count for a second one, so if B kills A again, with no death of B in between, that line says nothing.
+- **Double kill**: a kill at most `DOUBLE_KILL_MS` (2 s) after the killer's last kill in this round. The line says "Double kill!", also when it is a revenge too, and also for the second of two deaths one blast makes. Times are on the server's sim clock, the `simTimeMs` of the message that carries the event, so network latency does not count. A third kill as soon after gets the same call: there are no calls for three or more.
+- A death that gives nobody a kill, such as a suicide, calls out nothing and counts for neither.
+
+`KillCalls` forgets the last kills when a round's countdown starts, and everything when a new match starts (the countdown of round 1, see `isRoundStart()` below), when the client joins another room, and on `reset()`. Free play has the same calls, and only forgets on a join or a reset.
 
 ### Match score ([MatchScore.js](../../frontend/public/MatchScore.js))
 
@@ -760,7 +768,7 @@ window.APP_CONFIG = {
 | State updates | GameStateManager.js | 134-290 | handleGameStateUpdate |
 | Canvas rendering | GameStateManager.js | 333-419 | render, renderWorldOrReplay, renderWorld, drawWorld |
 | Kill effects | KillEffects.js | 5-70 | createBurstAnimation, Impact |
-| Kill feed | KillFeed.js | 9-50 | KillFeed |
+| Kill feed | KillFeed.js | 6-95 | KillCalls, KillFeed |
 | Replay | Replay.js | 12-107 | isWinningKill, Replay |
 | Match score | MatchScore.js | 8-56 | isRoundStart, drawMatchScore |
 | Crown of the leader | Crown.js | 4-48 | matchLeader, drawCrown |
