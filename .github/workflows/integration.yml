@@ -11,6 +11,31 @@ permissions:
   contents: read
 
 jobs:
+  # Runs beside the tests rather than before them, so a finding does not keep
+  # the tests from running.
+  game-server-image-scan:
+    if: github.event.pull_request.draft != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The same image, and tag, that the tests' game server runs
+      - name: Build game-server image
+        run: docker compose build game-server
+
+      # Fails on a fixable High or Critical vulnerability in the image that
+      # backend/.grype.yaml does not list as accepted.
+      - name: Scan game-server image
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: go-towerfall/game-server:ci
+          config: backend/.grype.yaml
+          severity-cutoff: high
+          only-fixed: true
+          fail-build: true
+          output-format: table
+
   bot2-integration:
     if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
@@ -31,18 +56,6 @@ jobs:
 
       - name: Start game server
         run: docker compose up --build -d game-server
-
-      # Fails on a fixable High or Critical vulnerability in the image that
-      # backend/.grype.yaml does not list as accepted.
-      - name: Scan game-server image
-        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
-        with:
-          image: go-towerfall/game-server:ci
-          config: backend/.grype.yaml
-          severity-cutoff: high
-          only-fixed: true
-          fail-build: true
-          output-format: table
 
       - name: Wait for game server to be healthy
         run: |
@@ -70,7 +83,7 @@ jobs:
         run: docker compose down
 
   # The Bot Service image, which a release publishes as bot2. Its own job, so it
-  # builds next to the integration tests rather than after them.
+  # builds beside the integration tests and the game-server scan.
   bot2-image-scan:
     if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
