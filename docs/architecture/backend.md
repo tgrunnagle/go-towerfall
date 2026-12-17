@@ -149,7 +149,7 @@ Each room runs an independent tick loop with its own game state, except a steppe
 - Min: 1ms (1000 Hz) - the highest tick frequency, used by `TickMultiplier` 20x
 - Max: 1000ms (1 Hz)
 
-**Construction options:** `NewGameRoom`, `NewGameRoomWithTickConfig` and `NewGameRoomWithTrainingConfig` build wall-clock rooms. `WithClock(clock)` runs the room on a different sim clock (see [Extrapolation](#extrapolation)). `WithSeed(seed)` seeds the room's random source, which picks spawn locations and the kinds of items; without it the room seeds itself from real entropy. `AsStepped()` makes a stepped room on a new manual clock. `WithRounds(n)` makes a match room (see [Matches](#matches)). `WithItemDrops(kinds...)` turns on item drops (see below), of every kind if none is given; a training room refuses it. Within a tick, objects are visited in insertion order, so two rooms with the same seed, map and manual clock, fed the same inputs at the same ticks, play out the same game.
+**Construction options:** `NewGameRoom`, `NewGameRoomWithTickConfig` and `NewGameRoomWithTrainingConfig` build wall-clock rooms. `WithClock(clock)` runs the room on a different sim clock (see [Extrapolation](#extrapolation)). `WithSeed(seed)` seeds the room's random source, which picks spawn locations and the kinds of items; without it the room seeds itself from real entropy. `AsStepped()` makes a stepped room on a new manual clock. `WithRounds(n)` makes a match room (see [Matches](#matches)), and `WithMapRotation()` gives it map rotation. `WithItemDrops(kinds...)` turns on item drops (see below), of every kind if none is given; a training room refuses it. Within a tick, objects are visited in insertion order, so two rooms with the same seed, map and manual clock, fed the same inputs at the same ticks, play out the same game.
 
 **Spawn locations:** a join, a respawn, a reset and the start of a round each draw a spawn location with the room's random source, uniformly among the map's unoccupied locations, or among all of them when every one is occupied.
 - **Occupied location**: a spawn location within 100 px (`SpawnOccupiedDistancePx`) of a living player other than the one spawning, or of a landed [mine](#item), armed or not. The distance is direct and ignores the room wrap; positions are those of the players' last handled events.
@@ -167,6 +167,7 @@ A room created with `roundsToWin` plays rounds. The last one standing scores, an
 - **To act**: to walk, jump, dash, fall fast, shoot or catch. Aiming is not acting.
 - **Match**: rounds until one player has won the set number of them.
 - **Match room**: a room created with rounds. A training room cannot be one.
+- **Map rotation**: a setting of a match room that gives every round but the first a new map.
 
 | Item | Location |
 |------|----------|
@@ -185,6 +186,7 @@ A room created with `roundsToWin` plays rounds. The last one standing scores, an
 | `match_over` | After 6 s | A new match, with the `countdown` of round 1, or `waiting` with fewer than two players |
 
 - **Score**: the one living player wins the round. If nobody lives, or the 60 s ran out with several alive, the round is a draw and nobody scores. The limit keeps players who hide, or whose connection is lost, from holding everyone else dead. Kills after the round change no wins.
+- **Map rotation**: in a room with map rotation (`mapRotation` on `POST /api/createGame`), the start of every round but the room's first, also of the first round of a later match, draws a map with the room's random source: any of the server's maps but the one just played, all equally likely. The map the room was created with is that of its first round. The room reads all maps when it is created, so a round starts without reading a file, and it cannot be created if they differ in [canvas size](#maps). `changeMap()` takes the old map's blocks out of the room with their event subscriptions and puts the new map's in, before the players are placed. The [object manager](#object-management) is the one owner of the room's map (`CurrentMap()`), and holds its lock while it swaps it, so a join, a rejoin or a state request can read the map while a round starts. The start of a round sends a full update, which carries the new blocks and their `mapTheme` (see [WebSocket Protocol](#websocket-protocol)). A room without map rotation keeps its map.
 - **Starting a round** starts its countdown. It places every player, alive, at a spawn location with 4 arrows and no key held, and leaves no arrows on the map, nor an [item](#item) in the arena or with anybody. Starting a match also clears the wins and the player stats (kills, deaths and action counts). The stats otherwise add up over the match.
 - **During the countdown** the physics run as always, so a player placed in the air falls to the ground, and the aim follows the input. Of the keys the server only remembers which of A and D are held, and when the countdown ends a player that holds one walks (`EndCountdown()`). A press of W, S, Space or a mouse button is dropped, not saved up ([player_countdown.go](../../backend/pkg/server/game_objects/player_countdown.go)). Dropped and remembered input sends no update. The 60 s of the round and the wait for its first item start when the countdown ends.
 - **Entering `waiting`** clears the wins and places the player that is left the same way.
@@ -601,7 +603,7 @@ Handlers: [http_handlers.go](../../backend/pkg/server/http_handlers.go)
 | The answer of the Bot Service is no JSON, or is no success though its status says so | 502 |
 | The Bot Service cannot be reached, or does not answer within 10 s | 503, "Bot Service unavailable" |
 
-**Rounds:** `POST /api/createGame` accepts `roundsToWin`: 0 or absent is free play, and 1 to 10 makes a match room (see [Matches](#matches)). Any other value gets 400, and so does one above 0 together with `trainingMode`. `/api/rooms/{id}/reset` returns 409 for a match room.
+**Rounds:** `POST /api/createGame` accepts `roundsToWin`: 0 or absent is free play, and 1 to 10 makes a match room (see [Matches](#matches)). Any other value gets 400, and so does one above 0 together with `trainingMode`. `mapRotation` (bool, default false) gives every round but the first a new map, and `mapType` is then the map of the first round (see Map rotation under [Matches](#matches)). Without `roundsToWin` it gets 400. `/api/rooms/{id}/reset` returns 409 for a match room.
 
 **Player names** have at most 64 characters (`MaxPlayerNameLength`). `/api/createGame`, `/api/joinGame` and `POST /api/rooms/{id}/bots` return 400 for a longer one. The first two do so for an empty one too, while a bot without a name is called "Bot".
 
@@ -944,7 +946,7 @@ The names and attributes are a contract with the SIEM's dashboards and rules. Ad
 
 Each record has the event name as its name and also as its body, for receivers that do not know the name field. Its time is wall-clock time, not sim time. Its severity is WARN for denied access and limited clients, and INFO for the rest. Records carry `service.name` `towerfall-backend` and a `service.instance.id` that is random for each process.
 
-**No text from a request goes into an event:** no player or room name, room code, password, token or address, and no ID as the client sent it. Room and player IDs are random UUIDs made for one room and one join, and come from the room and player that were found. `room.map` is the name of one of the server's maps.
+**No text from a request goes into an event:** no player or room name, room code, password, token or address, and no ID as the client sent it. Room and player IDs are random UUIDs made for one room and one join, and come from the room and player that were found. `room.map` is the name of one of the server's maps, the one the room was created with. With [map rotation](#matches) that is the map of its first round.
 
 **Order:** `room.created` and the `player.joined` of its creator come before any other event of the room. A create that fails sends nothing. Neither does a join to a full room: it is refused, but not denied access.
 
@@ -1003,6 +1005,8 @@ Besides, at most 10 rooms that one client created exist at once (`open_rooms`), 
 
 Maps are defined as JSON metadata + ASCII layout files. Layout format: 'B' = block, '.' or space = empty.
 
+Every map has the same canvas size, 40×30 cells, which a test checks (`TestGetAllMapsMetadata_ShippedMaps_OneCanvasSize`): a room with [map rotation](#matches) plays them all, and its players and arrows wrap to one canvas, that of the map the room was created with.
+
 The `theme` of the metadata names the art the game client draws the map with, a key of `ROOM_THEMES` in [RoomThemes.js](../../frontend/public/RoomThemes.js) (see [frontend.md](frontend.md#blocks-and-backdrop-blocklayerjs)). It changes nothing in the game. The client draws a theme it does not know as its default one, so a test on each side checks that every map names a known theme.
 
 `CreateMapFromFile` merges `B` cells into rectangles with a greedy row-major scan (extend right, then down) and creates one block per rectangle, in scan order. Rectangles match bot2's `MapEncoder`, which reads each block as its bounding box.
@@ -1019,5 +1023,5 @@ The `theme` of the metadata names the art the game client draws the map with, a 
 | New check of a token, password or player | Report a refusal with `reportDenied()`, as the handlers do, and list a new `operation` or `reason` in [SIEM Events](#siem-events) |
 | New SIEM event | Add a method to `siemEvents` in `siem_events.go`, with no text from a request, and a row in [SIEM Events](#siem-events). If a client can cause it without a login, a [client limit](#client-limits) has to bound it |
 | New event type | Add to `game_event.go`, subscribe in relevant objects, and add it to `isExternalEvent()` if clients need it. Then list any position of a player in it in `PlayerPositions()` in `cloak.go`. If all it tells is what a player does, add it to `tellsActionOf()` in `types/api_types.go` too, which finds the player by that entry |
-| New map | Add JSON + layout file to `game_maps/meta/`, with a `theme` from `ROOM_THEMES` |
+| New map | Add JSON + layout file to `game_maps/meta/`, with a `theme` from `ROOM_THEMES` and the canvas size of the other maps. Rooms with map rotation play it too |
 | New physics constant | Add to `constants/constants.go` |

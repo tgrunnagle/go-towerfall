@@ -175,6 +175,9 @@ type CreateGameHTTPRequest struct {
 	// RoundsToWin makes a match room, where the first player to win that many rounds wins
 	// the match. 0 is free play. It cannot be combined with trainingMode.
 	RoundsToWin int `json:"roundsToWin,omitempty"`
+	// MapRotation gives every round but the first a new map; mapType is the map of the first
+	// round. It requires roundsToWin.
+	MapRotation bool `json:"mapRotation,omitempty"`
 }
 
 // CreateGameResponse represents the response to a create game request
@@ -313,6 +316,9 @@ func validateRounds(req *CreateGameHTTPRequest) error {
 	}
 	if req.RoundsToWin > 0 && req.TrainingMode {
 		return errors.New("roundsToWin cannot be combined with trainingMode")
+	}
+	if req.MapRotation && req.RoundsToWin == 0 {
+		return errors.New("mapRotation requires roundsToWin")
 	}
 	return nil
 }
@@ -540,6 +546,9 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 	roomOptions = append(roomOptions, itemDropOptions(&req)...)
 	if req.RoundsToWin > 0 {
 		roomOptions = append(roomOptions, WithRounds(req.RoundsToWin))
+	}
+	if req.MapRotation {
+		roomOptions = append(roomOptions, WithMapRotation())
 	}
 	room, player, err := NewGameWithPlayerAndTrainingConfig(req.RoomName, req.PlayerName, mapType, nil, trainingOptions, roomOptions...)
 	if err != nil {
