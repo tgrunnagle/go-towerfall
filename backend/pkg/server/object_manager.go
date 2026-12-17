@@ -22,14 +22,16 @@ type GameObjectManager struct {
 	// order, so a tick visits objects in the same order in every room.
 	order []string
 	Mutex sync.RWMutex
-	Map   game_maps.Map
+	// gameMap is the map whose objects the room holds besides Objects, the one owner of
+	// the room's map. It is guarded by Mutex
+	gameMap game_maps.Map
 }
 
 // NewGameObjectManager creates a new GameObjectManager
 func NewGameObjectManager(gameMap game_maps.Map) *GameObjectManager {
 	return &GameObjectManager{
 		Objects: make(map[string]game_objects.GameObject),
-		Map:     gameMap,
+		gameMap: gameMap,
 	}
 }
 
@@ -62,6 +64,14 @@ func (m *GameObjectManager) removeLocked(id string) {
 	m.Objects[id] = nil
 }
 
+// CurrentMap returns the map whose objects the manager holds. It may be called on any
+// goroutine.
+func (m *GameObjectManager) CurrentMap() game_maps.Map {
+	m.Mutex.RLock()
+	defer m.Mutex.RUnlock()
+	return m.gameMap
+}
+
 // GetObject gets a game object by ID
 func (m *GameObjectManager) GetObject(id string) (game_objects.GameObject, bool) {
 	m.Mutex.RLock()
@@ -73,8 +83,8 @@ func (m *GameObjectManager) GetObject(id string) (game_objects.GameObject, bool)
 	}
 
 	// Check map objects
-	if m.Map != nil {
-		if obj, exists := m.Map.GetObjects()[id]; exists {
+	if m.gameMap != nil {
+		if obj, exists := m.gameMap.GetObjects()[id]; exists {
 			return obj, true
 		}
 	}
@@ -92,8 +102,8 @@ func (m *GameObjectManager) GetObjectIDs() []string {
 		ids = append(ids, id)
 	}
 	// Add map objects
-	if m.Map != nil {
-		for id := range m.Map.GetObjects() {
+	if m.gameMap != nil {
+		for id := range m.gameMap.GetObjects() {
 			ids = append(ids, id)
 		}
 	}
@@ -107,8 +117,8 @@ func (m *GameObjectManager) GetAllObjects() []game_objects.GameObject {
 	defer m.Mutex.RUnlock()
 
 	var mapObjects []game_objects.GameObject
-	if m.Map != nil {
-		mapObjects = m.Map.GetOrderedObjects()
+	if m.gameMap != nil {
+		mapObjects = m.gameMap.GetOrderedObjects()
 	}
 	result := make([]game_objects.GameObject, 0, len(mapObjects)+len(m.order))
 	result = append(result, mapObjects...)

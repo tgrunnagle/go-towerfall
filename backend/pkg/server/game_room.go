@@ -119,7 +119,9 @@ type GameRoom struct {
 	Players map[string]*ConnectedPlayer
 	// Map of player ID -> stats (kills/deaths, without the action counts)
 	PlayerStats map[string]*PlayerStats
-	Map         game_maps.Map
+	// wrapPosition wraps a position to the room's canvas, which is the same for every map
+	// the room plays on. It is set once during construction
+	wrapPosition func(float64, float64) (float64, float64)
 
 	// Tick configuration
 	TickInterval   time.Duration
@@ -375,7 +377,7 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 		LastUpdateTime:     now,
 		Players:            make(map[string]*ConnectedPlayer),
 		PlayerStats:        make(map[string]*PlayerStats),
-		Map:                baseMap,
+		wrapPosition:       baseMap.WrapPosition,
 		TickInterval:       tickInterval,
 		TickMultiplier:     tickMultiplier,
 		TrainingOptions:    trainingOptions,
@@ -448,7 +450,7 @@ func (r *GameRoom) AddPlayer(playerID string, player *ConnectedPlayer) error {
 		getRespawnLocation := func() (float64, float64) {
 			return r.spawnLocation(append(r.livingPlayerPositions(player.ID), r.minePositions()...))
 		}
-		gameObject := game_objects.NewPlayerGameObjectWithRespawnTime(player.ID, player.Name, player.Token, getRespawnLocation, r.Map.WrapPosition, respawnTime, r.clock)
+		gameObject := game_objects.NewPlayerGameObjectWithRespawnTime(player.ID, player.Name, player.Token, getRespawnLocation, r.wrapPosition, respawnTime, r.clock)
 		gameObject.SetRoomEffects(r.effects)
 		if r.match != nil {
 			// In a match a dead player stays dead until the next round, and a player
@@ -1126,7 +1128,7 @@ func (r *GameRoom) GetPlayerCount() int {
 // source, uniformly among those no occupant is within SpawnOccupiedDistancePx of,
 // or among all of them when every one is occupied.
 func (r *GameRoom) spawnLocation(occupants []game_maps.Coords) (float64, float64) {
-	locations := r.Map.GetRespawnLocations()
+	locations := r.currentMap().GetRespawnLocations()
 	free := make([]*game_maps.Coords, 0, len(locations))
 	for _, location := range locations {
 		occupied := slices.ContainsFunc(occupants, func(occupant game_maps.Coords) bool {
@@ -1226,6 +1228,11 @@ func (r *GameRoom) isActivePlayerToken(token string) bool {
 		}
 	}
 	return false
+}
+
+// currentMap returns the map the room plays on now. It may be called on any goroutine.
+func (r *GameRoom) currentMap() game_maps.Map {
+	return r.ObjectManager.CurrentMap()
 }
 
 // Clock returns the room's sim clock.

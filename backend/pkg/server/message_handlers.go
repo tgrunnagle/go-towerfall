@@ -107,7 +107,7 @@ func (s *Server) handleRejoinGame(conn *Connection, req types.RejoinGameRequest)
 					RoomPassword: room.Password,
 					PlayerName:   player.Name,
 					PlayerID:     player.ID,
-					MapTheme:     room.ObjectManager.Map.GetTheme(),
+					MapTheme:     room.currentMap().GetTheme(),
 				},
 			),
 		),

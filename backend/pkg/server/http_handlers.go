@@ -598,7 +598,7 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 	s.serverLock.Unlock()
 
 	// Build response
-	canvasSizeX, canvasSizeY := room.ObjectManager.Map.GetCanvasSize()
+	canvasSizeX, canvasSizeY := room.currentMap().GetCanvasSize()
 	response := CreateGameHTTPResponse{
 		Success:      true,
 		RoomID:       room.ID,
@@ -754,7 +754,7 @@ func (s *Server) HandleJoinGame(w http.ResponseWriter, r *http.Request) {
 	s.siem.playerJoined(room, player)
 
 	// Get canvas size
-	canvasSizeX, canvasSizeY := room.ObjectManager.Map.GetCanvasSize()
+	canvasSizeX, canvasSizeY := room.currentMap().GetCanvasSize()
 
 	// update last activity for the room
 	s.serverLock.Lock()
