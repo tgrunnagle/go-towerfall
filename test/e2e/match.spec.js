@@ -63,10 +63,10 @@ test('two players play a round, and both see the countdowns and the score', asyn
   const countdown = (...score) => ['3', '2', '1', 'Go!'].map(step => [step, ...score]);
   const first = countdown('Alice  0', 'Bob  0');
   await expect.poll(() => countdownSteps(alice)).toEqual(first);
-  // It starts as Bob joins, before his page has loaded the game, so he can miss its first steps
+  // It starts as Bob joins, before his page has loaded the game, so how many of its first steps
+  // he misses depends on how fast that is
   await expect.poll(async () => (await countdownSteps(bob)).at(-1)).toEqual(first.at(-1));
   const firstOfBob = await countdownSteps(bob);
-  expect(firstOfBob.length).toBeGreaterThan(1);
   expect(firstOfBob).toEqual(first.slice(-firstOfBob.length));
 
   await expectPlaying(alice);
