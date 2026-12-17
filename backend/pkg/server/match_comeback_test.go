@@ -22,7 +22,7 @@ func (m *matchTest) killThroughShield(killer, victim string) {
 }
 
 // winRound plays the round that has just started to a win by winner, which kills every other
-// player, and ticks on to the countdown of the next one.
+// player.
 func (m *matchTest) winRound(round int, winner string, players []string) {
 	m.t.Helper()
 	m.playRound(round)
@@ -31,10 +31,15 @@ func (m *matchTest) winRound(round int, winner string, players []string) {
 			m.killThroughShield(winner, player)
 		}
 	}
+}
+
+// nextRound ticks on from the end of a round or match to the countdown of the next round.
+func (m *matchTest) nextRound() {
+	m.t.Helper()
 	if m.room.match.phase == types.MatchPhaseMatchOver {
 		m.tick(matchOverTime)
 	} else {
-		m.assertPhase(types.MatchPhaseRoundOver, round)
+		m.assertPhase(types.MatchPhaseRoundOver, m.room.match.round)
 		m.tick(roundOverTime)
 	}
 }
@@ -49,6 +54,8 @@ func TestMatch_ComebackShield(t *testing.T) {
 		players     []string
 		// winners are the winners of the rounds played before the one checked
 		winners []string
+		// afterWins, if set, runs after the last of those rounds ends, before the next starts
+		afterWins func(m *matchTest)
 		// wantRound is the number of the round checked, in the match that is played then
 		wantRound   int
 		wantShields map[string]bool
@@ -86,6 +93,19 @@ func TestMatch_ComebackShield(t *testing.T) {
 			wantRound: 4, wantShields: map[string]bool{"killer": false, "victim": false, "third": true},
 		},
 		{
+			name:        "a player that joins at 2 to 0 is 2 behind",
+			roundsToWin: 3, players: twoPlayers, winners: []string{"killer", "killer"},
+			afterWins: func(m *matchTest) { m.join("late") },
+			wantRound: 3, wantShields: map[string]bool{"killer": false, "victim": true, "late": true},
+		},
+		{
+			// The most wins are those of the players in the room
+			name:        "nobody is 2 behind once the leader leaves",
+			roundsToWin: 5, players: []string{"killer", "victim", "third"}, winners: []string{"killer", "killer"},
+			afterWins: func(m *matchTest) { m.room.RemovePlayer("killer") },
+			wantRound: 3, wantShields: map[string]bool{"victim": false, "third": false},
+		},
+		{
 			name:        "a room without item drops gives none",
 			roundsToWin: 3, noItemDrops: true, players: twoPlayers, winners: []string{"killer", "killer"},
 			wantRound: 3, wantShields: map[string]bool{"killer": false, "victim": false},
@@ -113,10 +133,14 @@ func TestMatch_ComebackShield(t *testing.T) {
 
 			for i, winner := range tt.winners {
 				m.winRound(i+1, winner, tt.players)
+				if i == len(tt.winners)-1 && tt.afterWins != nil {
+					tt.afterWins(m)
+				}
+				m.nextRound()
 			}
 			m.assertPhase(types.MatchPhaseCountdown, tt.wantRound)
-			m.assertPlaced(tt.players...)
 			for id, want := range tt.wantShields {
+				m.assertPlaced(id)
 				assertShield(t, room, id, want)
 			}
 		})

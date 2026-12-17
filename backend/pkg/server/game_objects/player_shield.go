@@ -16,13 +16,12 @@ func (p *PlayerGameObject) hasShield() bool {
 	return active
 }
 
-// GiveShield gives the player an ordinary shield, as if it took the item, unless it has one.
+// GiveShield gives the player an ordinary shield, as if it took the item. One that has a shield
+// keeps that one: a player has at most one.
 func (p *PlayerGameObject) GiveShield() {
 	p.eventMutex.Lock()
 	defer p.eventMutex.Unlock()
-	if !p.hasShield() {
-		p.startEffect(constants.ItemKindShield, noEffectEnd)
-	}
+	p.startEffect(constants.ItemKindShield, noEffectEnd)
 }
 
 // absorbDeath reports whether the player survives what would kill it at (x, y) at now: its
