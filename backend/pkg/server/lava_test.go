@@ -128,11 +128,13 @@ func TestLava_EveryMap_RoundEndsInTime(t *testing.T) {
 				m.join("victim")
 				m.tick(0)
 
+				died := 0
 				for m.room.match.phase == types.MatchPhasePlaying && m.elapsed() < lavaEnd {
 					deaths := deathEventsOf(m.update(tick))
 					if len(deaths) > 0 && m.elapsed() < lavaStart {
 						t.Fatalf("deaths %v after %v", deaths, m.elapsed())
 					}
+					died += len(deaths)
 					for id, death := range deaths {
 						if death["cause"] != "lava" {
 							t.Errorf("%s died of %v, want the lava", id, death["cause"])
@@ -142,6 +144,10 @@ func TestLava_EveryMap_RoundEndsInTime(t *testing.T) {
 				m.assertPhase(types.MatchPhaseRoundOver, 1)
 				if m.elapsed() < lavaStart {
 					t.Errorf("the round ended after %v, before the lava rose", m.elapsed())
+				}
+				// The time limit alone would end it too
+				if died == 0 {
+					t.Error("the round ended with nobody dead in the lava")
 				}
 			})
 		}
@@ -162,6 +168,78 @@ func TestLava_SameTick_Draw(t *testing.T) {
 	m.assertPhase(types.MatchPhaseRoundOver, 1)
 	m.assertWinner("")
 	m.assertWins(map[string]int{})
+}
+
+// The tick that brings the surface to a player on the ground also has it killed by another one.
+func TestLava_KillInTheSameTick_Counts(t *testing.T) {
+	t.Parallel()
+	// The surface is just below the centre of a player on the ground at first, and above it a tick later
+	const before = 42940 * time.Millisecond
+	tests := []struct {
+		name string
+		// setUp sets up the kill for the tick that ends at before + testTickInterval
+		setUp func(m *lavaTest)
+	}{
+		{name: "stomp", setUp: func(m *lavaTest) {
+			m.clock.Advance(before)
+			startStomp(m.t, m.room,
+				stompPlayer{id: "killer", x: openX, y: groundY - 41, dy: fastestFall},
+				stompPlayer{id: "victim", x: openX, y: groundY})
+		}},
+		{name: "blast", setUp: func(m *lavaTest) {
+			m.clock.Advance(before)
+			m.hold("killer", 600, 100)
+			m.hold("victim", openX+50, groundY)
+			dropBombArrow(m.t, m.room)
+		}},
+		{name: "hot potato", setUp: func(m *lavaTest) {
+			const fuse = time.Duration(constants.HotPotatoFuseSec * float64(time.Second))
+			m.clock.Advance(before + testTickInterval - fuse)
+			m.hold("killer", 200, 100)
+			m.hold("victim", 600, 100)
+			giveRoomPotato(m, "killer", 200, 100)
+			m.hold("victim", 210, 100)
+			m.hold("killer", 200, 100)
+			m.tick(0) // passes it on
+			m.clock.Advance(before - m.elapsed())
+			m.hold("killer", 200, 100)
+			m.hold("victim", 600, groundY)
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			m := newLavaTest(t)
+			tt.setUp(m)
+			m.assertDead("victim", false)
+
+			deaths := deathEventsOf(m.update(testTickInterval))
+			if surface := surfaceY(m.elapsed()); surface >= groundY {
+				t.Fatalf("the surface is at %v, want it above the victim", surface)
+			}
+			if len(deaths) != 1 || deaths["victim"]["killerID"] != "killer" {
+				t.Fatalf("deaths %v, want the killer to kill the victim", deaths)
+			}
+			if cause, exists := deaths["victim"]["cause"]; exists {
+				t.Errorf("the cause is %v, want none", cause)
+			}
+			m.assertWinner("killer")
+			if stats, _ := m.room.GetPlayerStats("killer"); stats.Kills != 1 || stats.Deaths != 0 {
+				t.Errorf("stats of the killer %+v, want one kill", *stats)
+			}
+		})
+	}
+}
+
+// giveRoomPotato lets a player at (x, y) take a hot potato from the room, without time passing.
+func giveRoomPotato(m *lavaTest, id string, x, y float64) {
+	m.t.Helper()
+	item := game_objects.NewItemGameObject("potato", constants.ItemKindHotPotato, x, y)
+	m.room.addObject(item)
+	m.tick(0)
+	if potatoEnd(m.t, m.room, id) == 0 {
+		m.t.Fatalf("%s has no hot potato", id)
+	}
 }
 
 func TestLava_Shield_SavesOnce(t *testing.T) {
@@ -418,6 +496,18 @@ func TestLava_Items_NoneAppear(t *testing.T) {
 	m.assertPhase(types.MatchPhaseRoundOver, 1)
 	m.tick(roundOverTime - time.Millisecond)
 	none()
+
+	// The one left alone after the lava rose gets items while it waits
+	m = newLavaTest(t, WithItemDrops(constants.ItemKindBomb), WithItemDropInterval(lavaStart))
+	m.clock.Advance(lavaStart)
+	high()
+	m.tick(0)
+	none()
+	m.room.RemovePlayer("victim")
+	m.tick(matchOverTime)
+	m.assertPhase(types.MatchPhaseWaiting, 0)
+	m.tick(lavaStart)
+	onlyItem(t, m.room)
 }
 
 // The surface that kills moves along the line that clients draw.

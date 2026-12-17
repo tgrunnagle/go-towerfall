@@ -17,8 +17,8 @@ const (
 
 // ResolveShakes throws up the living players that stand on the ground near where a giant has
 // landed hard since the last call. It returns the players it changed. The room calls it after
-// all its players have handled a tick and those who die by a stomp or a blast in it are dead.
-// Every landing is found before anybody is thrown, so that two giants that land together throw
+// all its players have handled a tick and those who die by a stomp, a blast or the lava in it
+// are dead. Every landing is found before anybody is thrown, so that two giants that land together throw
 // each other.
 func ResolveShakes(roomObjects []GameObject) []*PlayerGameObject {
 	type giantLanding struct {
