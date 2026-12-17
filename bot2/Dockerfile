@@ -18,6 +18,10 @@ RUN uv sync --frozen --no-install-project --no-default-groups --group cpu --no-c
 COPY src/ ./src/
 RUN uv sync --frozen --no-default-groups --group cpu --no-cache
 
+# The shipped models
+COPY models/ ./models/
+ENV MODEL_REGISTRY_PATH=/app/models
+
 ENV GAME_SERVER_HTTP_URL="http://backend-service:4000"
 ENV GAME_SERVER_WS_URL="ws://backend-service:4000/ws"
 

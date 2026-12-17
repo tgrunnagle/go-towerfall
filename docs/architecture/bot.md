@@ -363,7 +363,9 @@ A registered model's metadata names the stage its final evaluation played, which
 | [code_version.py](../../bot2/src/bot/training/registry/code_version.py) | `checkout_commit()` - The commit of the checkout the process runs from |
 | [storage_backend.py](../../bot2/src/bot/training/registry/storage_backend.py) | `StorageBackend` - File-based persistence |
 
-**Key methods:** `register_sb3_model()`, `get_sb3_model()`, `get_metadata()`, `get_best_metadata()`, `get_latest_metadata()`, `list_models()`, `get_next_generation()`, `check_model_files()`, `delete_model()`
+**Key methods:** `register_sb3_model()`, `get_sb3_model()`, `get_metadata()`, `get_best_metadata()`, `get_latest_metadata()`, `list_models()`, `get_next_generation()`, `check_model_files()`, `copy_model()`, `delete_model()`
+
+**Copying:** `copy_model()` (`bot model copy`) copies a model's file and metadata to another registry under the same ID. A target that has that ID refuses it with `ModelAlreadyExistsError`.
 
 **Model ID format:** `ppo_gen_XXX`
 
@@ -374,7 +376,7 @@ A registered model's metadata names the stage its final evaluation played, which
 - **SB3 model** (`format: sb3`): the archive written by Stable-Baselines3's `PPO.save`, stored as `models/<id>/model.zip`. It is the only format that can be registered or loaded: `register_sb3_model(model: PPO, ...)` and `get_sb3_model(model_id, env=None)`, which returns `(PPO, ModelMetadata)`. Pass a vector env (or a gymnasium env) to `get_sb3_model` to continue training the loaded model.
 - **Native model** (`format: native`): a checkpoint of the in-repo network this project used before SB3, stored as `models/<id>/model.pt`. Every entry written before the `format` field existed parses as native. Native entries still parse and list (`bot model list`, `show`, `compare`); loading one raises `LegacyModelError`, naming the model ID and saying it predates the SB3 format.
 
-**Space checks on load.** A model plays only with the observation and controls it was trained with, so loading one compares its observation size and action dims with the current `EgocentricObservationConfig().total_size` and `CONTROL_DIMS`. A model that differs, such as one trained with an earlier layout, is refused with a `ModelSpaceMismatchError` that names the model and gives the expected and found shapes; there is no conversion, so train a new one. `get_sb3_model()` checks the entry's metadata before it reads any weights, which covers the live bot and `bot model evaluate <id>`. `check_checkpoint_spaces(path)` reads the spaces stored in an SB3 archive, for `bot train resume` and for `bot model evaluate` on a checkpoint file. Every path checks before any game is created or joined. Such models can still be registered, listed and compared.
+**Space checks on load.** A model plays only with the observation and controls it was trained with, so loading one compares its observation size and action dims with the current `EgocentricObservationConfig().total_size` and `CONTROL_DIMS`. A model that differs, such as one trained with an earlier layout, is refused with a `ModelSpaceMismatchError` that names the model and gives the expected and found shapes; there is no conversion, so train a new one. `get_sb3_model()` checks the entry's metadata before it reads any weights, and the spaces of the model itself after, which covers the live bot and `bot model evaluate <id>`. `check_checkpoint_spaces(path)` reads the spaces stored in an SB3 archive, for `bot train resume` and for `bot model evaluate` on a checkpoint file. Every path checks before any game is created or joined. Such models can still be registered, listed and compared.
 
 `get_latest_metadata()` and `get_best_metadata()` read only the index (optionally filtered to one `model_format`), and `bot model list --latest/--best` uses them. Both formats share generation numbering, model IDs and `ModelAlreadyExistsError`.
 
@@ -469,15 +471,21 @@ The Bot Service runs live bots: it joins games with them and plays until they le
 | `/bots/spawn` | POST | Add a bot to a room |
 | `/bots/{bot_id}` | DELETE | Remove a bot from its room |
 | `/bots`, `/bots/{bot_id}` | GET | The bots that have joined, and one of them |
-| `/bots/models` | GET | The models of the registry |
+| `/bots/models` | GET | The models that loaded |
 | `/health` | GET | Health check |
 
 | Variable | Default | Meaning |
 |----------|---------|---------|
 | `BOT_SERVICE_HOST`, `BOT_SERVICE_PORT` | `0.0.0.0`, `8080` | Where the service listens |
 | `GAME_SERVER_HTTP_URL`, `GAME_SERVER_WS_URL` | `http://localhost:4000`, `ws://localhost:4000/ws` | The game server |
-| `MODEL_REGISTRY_PATH` | none | The [model registry](#model-registry-trainingregistry). Without it there are only rule-based bots |
-| `DEFAULT_DEVICE` | `cpu` | Where neural network bots run |
+| `MODEL_REGISTRY_PATH` | none | The [model registry](#model-registry-trainingregistry). Without it there are only rule-based bots. The image sets it to its [shipped models](#bot-service-service) |
+| `DEFAULT_DEVICE` | `cpu` | Where neural network bots run. The image has no CUDA |
+
+**Models** are loaded once, when the service starts, and all bots of a model share it. A model that does not load, or does not fit the observation and the controls, is left out with one line in the log. A model added to the registry later is not seen until a restart. Reading a registry writes nothing, so it can be on a read-only filesystem. The process uses one torch thread, as one process has one CPU.
+
+**Shipped model:** a trained model in `bot2/models/`, a model registry in the repository that the service's image contains. There is none yet. Loading a model can run code from its file, so models come only through a reviewed PR, which copies one there from the registry it was trained in (see the [bot2 README](../../bot2/README.md#shipping-a-model)). `TestShippedModels` fails if one does not load or fit. [Pretrained models](#evaluation-trainingpolicy_rolloutpy) are a start for training, and are not in the image.
+
+**Deployment:** `task compose` and the [kind deployment](../../k8s/README.md) run the image built from `bot2/Dockerfile` and set `BOT_SERVICE_URL` on the backend. It is never published to a host port or routed to by the tunnel.
 
 **Adding a bot:** `/bots/spawn` answers once the bot has joined (its WebSocket connection included) or was refused, and after 8 s at the latest (`SPAWN_TIMEOUT_SEC`), below the 10 s for which the backend waits. A bot that has not joined by then is given up, and what it holds is closed after the answer. If its join did succeed, the server removes the player that never connected. The join is sent once and never retried, as a lost answer may hide a join that succeeded. A refusal has the body `{"success": false, "bot_id": null, "error": "..."}`:
 
@@ -486,7 +494,7 @@ The Bot Service runs live bots: it joins games with them and plays until they le
 | The bot joined | 200 |
 | The bot's join was refused | That of the join, with its error and `Retry-After` |
 | A limit of the service | 409 for the room, 503 for the service |
-| Unknown model, one that live bots cannot play, or no registry | 400 |
+| A model that did not load or does not exist | 400 |
 | A model for a rule-based bot, or none for a neural network bot | 422, FastAPI's own answer, without `error` |
 | Any other failure | 500, "The bot could not be added" |
 | Joining took over 8 s, or the game server did not answer | 504 |
@@ -533,7 +541,7 @@ OrchestratorConfig
 | [main.py:15-43](../../bot2/src/bot/cli/main.py#L15-L43) | Main Typer application entry point |
 | [commands/train.py](../../bot2/src/bot/cli/commands/train.py) | Training commands (start, resume, status, stop) |
 | [commands/curriculum.py](../../bot2/src/bot/cli/commands/curriculum.py) | `train curriculum` commands (start, resume, status) |
-| [commands/model.py](../../bot2/src/bot/cli/commands/model.py) | Model registry commands (list, info, export) |
+| [commands/model.py](../../bot2/src/bot/cli/commands/model.py) | Model registry commands (list, show, compare, evaluate, copy, export, delete) |
 | [commands/config.py](../../bot2/src/bot/cli/commands/config.py) | Config commands (validate, generate, show) |
 | [run_session.py](../../bot2/src/bot/cli/run_session.py) | `RunSession` - Trains one run from start to final state; spawns background trainers |
 | [run_tracker.py](../../bot2/src/bot/cli/run_tracker.py) | Training run records, the trainer lock and stop requests |
@@ -668,16 +676,28 @@ checkpoint (no further registration)
 
 ## Dependencies
 
+The project's own dependencies are what the Bot Service needs:
+
 - **torch**: Neural networks
 - **gymnasium**: RL environment interface
 - **stable-baselines3**: The PPO learner (installed without the Atari/OpenCV extras)
+- **fastapi/uvicorn**: The Bot Service's HTTP API
 - **httpx**: HTTP client (async for the game client, sync for the stepped environment)
-- **httpcore**: httpx's transport layer, used directly by `CoalescingTransport`
+- **websockets**: The game client's connection
 - **pydantic**: Data validation
 - **filelock**: The model registry's lock between processes
+
+The **`training` dependency group** has what only training and the command line use:
+
+- **httpcore**: httpx's transport layer, used directly by `CoalescingTransport`
+- **pyyaml**: Configuration files
 - **typer/rich**: CLI framework
 - **tensorboard**: Metrics visualization
-- **plotly**: Dashboard charts
+- **matplotlib**: Dashboard charts
+
+`uv sync` installs `training` and `dev` by default. The Bot Service's image has neither, so code that the service imports must not need them: `bot.training` imports nothing itself, so that `bot.training.registry` can be imported alone. `TestServiceWithoutTraining` runs the service with these packages blocked.
+
+**Two builds of torch.** `uv.lock` holds the same version of torch as a CUDA build, which the `training` group selects, and as a CPU build, which the `cpu` group selects. The two groups exclude each other. The image is installed with `uv sync --no-default-groups --group cpu`. The lock file also has the build on PyPI, for an install with neither group, which nothing uses. The exact version in `pyproject.toml` keeps the builds the same, so both indexes must have a version before it can be raised.
 
 ---
 

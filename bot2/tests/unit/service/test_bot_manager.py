@@ -11,7 +11,7 @@ Tests cover:
 - get_bot() returns BotInfo for active bots
 - get_bot() returns None for unknown bot_id
 - list_bots() returns all active bots
-- list_models() returns models from registry
+- Loading the registry's models at the start, and list_models()
 - shutdown() stops all active bots
 - Failing, hanging and unfinished starts
 - Refusals of the game server, and errors that only the log learns of
@@ -21,7 +21,6 @@ Tests cover:
 """
 
 import asyncio
-import threading
 from collections.abc import AsyncGenerator, Generator
 from datetime import datetime
 from pathlib import Path
@@ -37,7 +36,6 @@ from bot.bots import (
     RuleBasedBotConfig,
     RuleBasedBotRunner,
 )
-from bot.bots.neural_net_bot import NeuralNetBotRunner
 from bot.controls import CONTROL_DIMS
 from bot.gym import RuleBasedOpponent, make_opponent
 from bot.models import GameState
@@ -53,22 +51,22 @@ from bot.service.bot_manager import (
 from bot.service.bot_service import app, get_bot_manager
 from bot.service.websocket_bot import GAME_STATE_TIMEOUT_SEC, WebSocketBotClient
 from bot.training.registry import (
-    ModelFileMissingError,
     ModelFormat,
     ModelMetadata,
-    ModelNotFoundError,
     ModelRegistry,
     NetworkArchitecture,
+    StorageBackend,
     TrainingMetrics,
 )
 from tests.unit.fixed_spaces_env import FixedSpacesEnv
 from tests.unit.native_registry_entry import add_native_entry
+from tests.unit.registry_models import add_sb3_model
 from tests.unit.service.fake_game_server import FakeGameServer
 
 CONTROLS_OBSERVATION_SIZE = EgocentricObservationConfig().total_size
 
 
-def _manager(registry: "MockModelRegistry | None" = None) -> BotManager:
+def _manager(registry: "ModelRegistry | MockModelRegistry | None" = None) -> BotManager:
     """A manager for tests that reach no game server."""
     return BotManager(
         registry=registry,  # ty: ignore[invalid-argument-type]
@@ -95,7 +93,6 @@ class MockModelRegistry:
     """Mock ModelRegistry for testing."""
 
     def __init__(self) -> None:
-        self.get_metadata = MagicMock()
         self.get_sb3_model = MagicMock()
         self.list_models = MagicMock(return_value=[])
 
@@ -127,7 +124,7 @@ class MockModelRegistry:
             checkpoint_path="models/test/model.zip",
             format=ModelFormat.SB3,
         )
-        self.get_metadata.return_value = metadata
+        self.list_models.return_value = [metadata]
         self.get_sb3_model.return_value = (model, metadata)
         return model, metadata
 
@@ -144,10 +141,8 @@ class TestBotManagerInit:
             ws_url="ws://localhost:4000/ws",
         )
 
-        assert manager._registry is registry
         assert manager._http_url == "http://localhost:4000"
         assert manager._ws_url == "ws://localhost:4000/ws"
-        assert manager._device == "cpu"
         assert manager._bots == {}
 
     def test_init_without_registry(self) -> None:
@@ -158,20 +153,21 @@ class TestBotManagerInit:
             ws_url="ws://localhost:4000/ws",
         )
 
-        assert manager._registry is None
         assert manager._http_url == "http://localhost:4000"
         assert manager._ws_url == "ws://localhost:4000/ws"
 
     def test_init_custom_device(self) -> None:
         """Initialize with custom device."""
-        manager = BotManager(
-            registry=None,
+        registry = MockModelRegistry()
+        registry.setup_model("ppo_gen_001")
+        BotManager(
+            registry=registry,  # ty: ignore[invalid-argument-type]
             http_url="http://localhost:4000",
             ws_url="ws://localhost:4000/ws",
             default_device="cuda",
         )
 
-        assert manager._device == "cuda"
+        registry.get_sb3_model.assert_called_once_with("ppo_gen_001", device="cuda")
 
 
 class TestBotManagerSpawnBot:
@@ -337,7 +333,6 @@ class TestBotManagerSpawnBot:
         assert response.error is None
 
         # Verify the generation's model was loaded
-        registry.get_metadata.assert_called_once_with("ppo_gen_003")
         registry.get_sb3_model.assert_called_once_with("ppo_gen_003", device="cpu")
 
     @pytest.mark.asyncio
@@ -355,7 +350,7 @@ class TestBotManagerSpawnBot:
         mock_runner_class.return_value = mock_runner
 
         registry = MockModelRegistry()
-        registry.setup_model("ppo_gen_005", generation=5)
+        model, _ = registry.setup_model("ppo_gen_005", generation=5)
 
         manager = BotManager(
             registry=registry,  # ty: ignore[invalid-argument-type]
@@ -379,9 +374,8 @@ class TestBotManagerSpawnBot:
         assert response.success is True
         assert response.bot_id is not None
 
-        # Verify model was loaded by model_id (not generation)
-        registry.get_metadata.assert_called_once_with("ppo_gen_005")
-        registry.get_sb3_model.assert_called_once_with("ppo_gen_005", device="cpu")
+        # Verify the bot got the model of model_id (not generation)
+        assert mock_runner_class.call_args.kwargs["model"] is model
 
     @pytest.mark.asyncio
     async def test_spawn_neural_network_bot_no_registry(self) -> None:
@@ -405,16 +399,14 @@ class TestBotManagerSpawnBot:
         assert response.success is False
         assert response.bot_id is None
         assert response.error is not None
-        assert "ModelRegistry" in response.error
+        assert "'ppo_gen_001' is not available" in response.error
         assert len(manager._bots) == 0
 
     @pytest.mark.asyncio
     async def test_spawn_neural_network_bot_invalid_model_id(self) -> None:
         """spawn_bot() with invalid model_id returns error."""
         registry = MockModelRegistry()
-        registry.get_metadata.side_effect = ModelNotFoundError(
-            "Model 'invalid' not found"
-        )
+        registry.setup_model("ppo_gen_001")
 
         manager = BotManager(
             registry=registry,  # ty: ignore[invalid-argument-type]
@@ -435,16 +427,14 @@ class TestBotManagerSpawnBot:
         assert response.success is False
         assert response.bot_id is None
         assert response.error is not None
-        assert "not found" in response.error
+        assert "'invalid' is not available" in response.error
         assert len(manager._bots) == 0
 
     @pytest.mark.asyncio
     async def test_spawn_neural_network_bot_invalid_generation(self) -> None:
         """spawn_bot() with invalid generation returns error."""
         registry = MockModelRegistry()
-        registry.get_metadata.side_effect = ModelNotFoundError(
-            "Model 'ppo_gen_999' not found"
-        )
+        registry.setup_model("ppo_gen_001", generation=1)
 
         manager = BotManager(
             registry=registry,  # ty: ignore[invalid-argument-type]
@@ -563,27 +553,6 @@ class TestBotManagerSpawnBot:
                 await manager.await_pending_tasks()
             client.stop.assert_awaited_once()
 
-    async def test_slow_model_times_out(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Loading a model blocks neither the answer nor the other bots."""
-        monkeypatch.setattr("bot.service.bot_manager.SPAWN_TIMEOUT_SEC", 0.1)
-        release = threading.Event()
-        registry = MockModelRegistry()
-        loaded = registry.setup_model("ppo_gen_001")
-
-        def load(*_: object, **__: object) -> object:
-            release.wait(5)
-            return loaded
-
-        registry.get_sb3_model.side_effect = load
-        manager = _manager(registry)
-        try:
-            async with asyncio.timeout(1):
-                response = await manager.spawn_bot(_spawn_request("ppo_gen_001"))
-        finally:
-            release.set()
-        assert response.status_code == 504
-        await manager.shutdown()
-
     @pytest.mark.parametrize(
         ("status", "body", "headers", "error"),
         [
@@ -623,22 +592,14 @@ class TestBotManagerSpawnBot:
         await manager.shutdown()
 
     @pytest.mark.parametrize(
-        "error",
-        [
-            OSError("/secret/path"),
-            ValueError("secret value"),
-            ModelFileMissingError("ppo_gen_001", Path("/secret/path")),
-        ],
+        "error", [OSError("/secret/path"), ValueError("secret value")]
     )
     async def test_unexpected_error_is_only_logged(
         self, error: Exception, caplog: pytest.LogCaptureFixture
     ) -> None:
-        registry = MockModelRegistry()
-        registry.setup_model("ppo_gen_001")
-        registry.get_sb3_model.side_effect = error
-        manager = _manager(registry)
-
-        response = await manager.spawn_bot(_spawn_request("ppo_gen_001"))
+        manager = _manager()
+        with patch("bot.service.bot_manager.WebSocketBotClient", side_effect=error):
+            response = await manager.spawn_bot(_rule_based_request())
 
         assert response == SpawnBotResponse(
             success=False, error="The bot could not be added", status_code=500
@@ -648,7 +609,6 @@ class TestBotManagerSpawnBot:
     @pytest.mark.parametrize("has_registry", [True, False])
     async def test_unknown_model_is_a_bad_request(self, has_registry: bool) -> None:
         registry = MockModelRegistry()
-        registry.get_metadata.side_effect = ModelNotFoundError("Model 'x' not found")
         manager = _manager(registry if has_registry else None)
         response = await manager.spawn_bot(_spawn_request("x"))
         assert response.status_code == 400
@@ -1053,25 +1013,6 @@ class TestBotManagerListBots:
 class TestBotManagerListModels:
     """Tests for BotManager.list_models() method."""
 
-    def test_list_models_returns_from_registry(self) -> None:
-        """list_models() returns models from registry."""
-        registry = MockModelRegistry()
-        _, metadata1 = registry.setup_model("ppo_gen_001", generation=1)
-        _, metadata2 = registry.setup_model("ppo_gen_002", generation=2)
-        registry.list_models.return_value = [metadata1, metadata2]
-
-        manager = BotManager(
-            registry=registry,  # ty: ignore[invalid-argument-type]
-            http_url="http://localhost:4000",
-            ws_url="ws://localhost:4000/ws",
-        )
-
-        models = manager.list_models()
-
-        assert len(models) == 2
-        assert models[0].model_id == "ppo_gen_001"
-        assert models[1].model_id == "ppo_gen_002"
-
     def test_list_models_returns_empty_when_no_registry(self) -> None:
         """list_models() returns empty list when no registry."""
         manager = BotManager(
@@ -1454,25 +1395,6 @@ _METRICS = TrainingMetrics(
 )
 
 
-def _register_sb3(
-    registry: ModelRegistry,
-    generation: int,
-    observation_size: int,
-    action_dims: list[int],
-) -> str:
-    model = PPO(
-        "MlpPolicy", FixedSpacesEnv(observation_size, action_dims), seed=0, device="cpu"
-    )
-    return registry.register_sb3_model(
-        model=model,
-        generation=generation,
-        opponent_model_id=None,
-        training_metrics=_METRICS,
-        hyperparameters={},
-        training_duration_seconds=1.0,
-    )
-
-
 def _spawn_request(model_id: str | None = None, generation: int | None = None):
     return SpawnBotRequest(
         room_code="ABC123",
@@ -1482,91 +1404,122 @@ def _spawn_request(model_id: str | None = None, generation: int | None = None):
     )
 
 
-class TestBotManager:
-    """Spawning neural network bots from a temp registry."""
+class TestBotManagerModels:
+    """The models are loaded when the manager is created."""
 
     @pytest.fixture
     def registry(self, tmp_path: Path) -> ModelRegistry:
         return ModelRegistry(tmp_path / "registry")
 
-    @pytest.fixture
-    def manager(self, registry: ModelRegistry) -> BotManager:
-        return BotManager(
-            registry=registry,
-            http_url="http://localhost:4000",
-            ws_url="ws://localhost:4000/ws",
-        )
-
-    async def test_native_model_rejected(
-        self, registry: ModelRegistry, manager: BotManager
+    @staticmethod
+    def _assert_left_out(
+        manager: BotManager, caplog: pytest.LogCaptureFixture, model_id: str, why: str
     ) -> None:
-        """AC3.2: a native model is refused, naming the model and its format."""
-        model_id = add_native_entry(registry, 0, _METRICS)
+        """The model is not listed, and one line in the log says why."""
+        assert model_id not in [model.model_id for model in manager.list_models()]
+        lines = [r.getMessage() for r in caplog.records if "left out" in r.msg]
+        assert len(lines) == 1
+        assert model_id in lines[0]
+        assert why in lines[0]
+        assert "\n" not in lines[0]
 
-        for request in (
-            _spawn_request(model_id=model_id),
-            _spawn_request(generation=0),
+    async def test_bots_share_a_model_that_is_read_once(
+        self, registry: ModelRegistry
+    ) -> None:
+        """AC2.3: two bots of one model read its file once."""
+        model_id = add_sb3_model(registry)
+        with (
+            patch.object(PPO, "load", wraps=PPO.load) as load,
+            patch("bot.service.bot_manager.WebSocketBotClient") as client_class,
         ):
-            response = await manager.spawn_bot(request)
+            client_class.side_effect = lambda **_: AsyncMock()
+            manager = _manager(registry)
+            assert load.call_count == 1
+            responses = [
+                await manager.spawn_bot(_spawn_request(model_id=model_id)),
+                await manager.spawn_bot(_spawn_request(generation=0)),
+            ]
 
-            assert response.success is False
-            assert response.bot_id is None
-            assert response.error is not None
-            assert model_id in response.error
-            assert "'native'" in response.error
-            assert "predates the controls format" in response.error
-            assert manager.list_bots() == []
-
-    async def test_shape_mismatch_rejected(
-        self, registry: ModelRegistry, manager: BotManager
-    ) -> None:
-        """AC3.3: a wrong observation size is refused with both sizes."""
-        wrong_size = CONTROLS_OBSERVATION_SIZE + 5
-        model_id = _register_sb3(registry, 0, wrong_size, list(CONTROL_DIMS))
-
-        response = await manager.spawn_bot(_spawn_request(model_id=model_id))
-
-        assert response.success is False
-        assert response.error is not None
-        assert model_id in response.error
-        assert f"observation size {wrong_size}" in response.error
-        assert f"(expected {CONTROLS_OBSERVATION_SIZE})" in response.error
-        assert manager.list_bots() == []
-
-    async def test_action_dims_mismatch_rejected(
-        self, registry: ModelRegistry, manager: BotManager
-    ) -> None:
-        model_id = _register_sb3(registry, 0, CONTROLS_OBSERVATION_SIZE, [3, 2, 16])
-
-        response = await manager.spawn_bot(_spawn_request(model_id=model_id))
-
-        assert response.success is False
-        assert response.error is not None
-        assert "action dims [3, 2, 16]" in response.error
-        assert f"(expected {list(CONTROL_DIMS)})" in response.error
-        assert manager.list_bots() == []
-
-    @patch("bot.service.bot_manager.WebSocketBotClient")
-    async def test_controls_model_spawns(
-        self,
-        mock_client_class: MagicMock,
-        registry: ModelRegistry,
-        manager: BotManager,
-    ) -> None:
-        """An SB3 model with the controls' shapes is loaded into the runner."""
-        mock_client_class.return_value = AsyncMock()
-        model_id = _register_sb3(
-            registry, 0, CONTROLS_OBSERVATION_SIZE, list(CONTROL_DIMS)
-        )
-
-        response = await manager.spawn_bot(_spawn_request(generation=0))
-
-        assert response.success is True
-        assert response.bot_id is not None
-        info = manager.get_bot(response.bot_id)
-        assert info is not None
-        assert info.model_id == model_id
-        runner = mock_client_class.call_args.kwargs["runner"]
-        assert isinstance(runner, NeuralNetBotRunner)
-        assert isinstance(runner.model, PPO)
+        assert load.call_count == 1
+        assert [response.success for response in responses] == [True, True]
+        assert [bot.model_id for bot in manager.list_bots()] == [model_id, model_id]
+        first, second = [
+            call.kwargs["runner"].model for call in client_class.call_args_list
+        ]
+        assert isinstance(first, PPO)
+        assert first is second
         await manager.shutdown()
+
+    @pytest.mark.parametrize("broken", ["not an archive", None])
+    async def test_broken_model_is_left_out(
+        self,
+        registry: ModelRegistry,
+        caplog: pytest.LogCaptureFixture,
+        broken: str | None,
+    ) -> None:
+        """AC2.3: a broken model is not listed, and the others are."""
+        model_ids = [add_sb3_model(registry) for _ in range(3)]
+        archive = registry.registry_path / "models" / model_ids[1] / "model.zip"
+        if broken is None:
+            archive.unlink()
+        else:
+            archive.write_text(broken)
+
+        manager = _manager(registry)
+
+        listed = [model.model_id for model in manager.list_models()]
+        assert listed == [model_ids[0], model_ids[2]]
+        self._assert_left_out(manager, caplog, model_ids[1], "")
+        response = await manager.spawn_bot(_spawn_request(model_id=model_ids[1]))
+        assert response.status_code == 400
+        assert response.error == f"Model '{model_ids[1]}' is not available"
+
+    async def test_native_model_is_left_out(
+        self, registry: ModelRegistry, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        model_id = add_native_entry(registry, 0, _METRICS)
+        manager = _manager(registry)
+        self._assert_left_out(manager, caplog, model_id, "predates the SB3 format")
+        response = await manager.spawn_bot(_spawn_request(generation=0))
+        assert response.status_code == 400
+
+    @pytest.mark.parametrize(
+        ("env", "why"),
+        [
+            (
+                FixedSpacesEnv(observation_size=CONTROLS_OBSERVATION_SIZE + 5),
+                f"observation size {CONTROLS_OBSERVATION_SIZE + 5} "
+                f"(expected {CONTROLS_OBSERVATION_SIZE})",
+            ),
+            (
+                FixedSpacesEnv(action_dims=[3, 2, 16]),
+                f"action dims [3, 2, 16] (expected {list(CONTROL_DIMS)})",
+            ),
+        ],
+    )
+    @pytest.mark.parametrize("metadata_is_current", [False, True])
+    async def test_model_of_other_spaces_is_left_out(
+        self,
+        registry: ModelRegistry,
+        caplog: pytest.LogCaptureFixture,
+        env: FixedSpacesEnv,
+        why: str,
+        metadata_is_current: bool,
+    ) -> None:
+        """Also one whose metadata claims the current spaces."""
+        model_id = add_sb3_model(registry, env=env)
+        if metadata_is_current:
+            architecture = NetworkArchitecture(
+                observation_size=CONTROLS_OBSERVATION_SIZE,
+                action_size=sum(CONTROL_DIMS),
+                action_dims=list(CONTROL_DIMS),
+            )
+            StorageBackend(registry.registry_path).save_metadata(
+                registry.get_metadata(model_id).model_copy(
+                    update={"architecture": architecture}
+                )
+            )
+
+        manager = _manager(registry)
+
+        self._assert_left_out(manager, caplog, model_id, why)

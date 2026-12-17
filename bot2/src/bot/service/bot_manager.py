@@ -1,9 +1,9 @@
 """Bot manager for coordinating bot lifecycle in the Bot Service.
 
 This module provides the BotManager class that serves as the central coordinator
-for bot lifecycle management. It tracks active bot instances, loads trained
-Stable-Baselines3 models from the ModelRegistry, and handles spawning/destroying
-bot connections.
+for bot lifecycle management. It loads the trained Stable-Baselines3 models of the
+ModelRegistry once, tracks active bot instances, and handles spawning/destroying bot
+connections.
 """
 
 import asyncio
@@ -21,14 +21,7 @@ from bot.bots.rule_based_bot import LIVE_RULE_BASED_CONFIG, RuleBasedBotRunner
 from bot.client import GameAPIError, GameConnectionError
 from bot.observation.egocentric import EgocentricObservationConfig
 from bot.service.websocket_bot import WebSocketBotClient, WebSocketBotClientConfig
-from bot.training.registry import (
-    LegacyModelError,
-    ModelFormat,
-    ModelMetadata,
-    ModelNotFoundError,
-    ModelRegistry,
-    ModelSpaceMismatchError,
-)
+from bot.training.registry import ModelMetadata, ModelRegistry
 
 if TYPE_CHECKING:
     from stable_baselines3 import PPO
@@ -156,8 +149,8 @@ class _BotEntry:
 class BotManager:
     """Manages bot lifecycle for the Bot Service.
 
-    Tracks active bots, loads models from ModelRegistry, and coordinates
-    spawning/destroying bot connections.
+    Tracks active bots and coordinates spawning/destroying bot connections. Loads
+    every model of the registry when it is created, and all bots of a model share it.
 
     Example:
         registry = ModelRegistry("/path/to/registry")
@@ -204,10 +197,8 @@ class BotManager:
             max_bots_per_room: The most bots in one room
             max_bots: The most bots in all rooms together
         """
-        self._registry = registry
         self._http_url = http_url
         self._ws_url = ws_url
-        self._device = default_device
         self._observation_config = EgocentricObservationConfig()
         self._max_bots_per_room = max_bots_per_room
         self._max_bots = max_bots
@@ -216,6 +207,9 @@ class BotManager:
         self._bots: dict[str, _BotEntry] = {}
         self._tasks: set[asyncio.Task] = set()
         self._logger = logging.getLogger(__name__)
+        self._models = (
+            {} if registry is None else self._load_models(registry, default_device)
+        )
 
     async def spawn_bot(
         self, request: SpawnBotRequest, forwarded_for: str | None = None
@@ -269,7 +263,7 @@ class BotManager:
         self, entry: _BotEntry, request: SpawnBotRequest, forwarded_for: str | None
     ) -> None:
         """Create a bot's client and join the room with it."""
-        entry.client, entry.model_id = await self._create_bot_client(
+        entry.client, entry.model_id = self._create_bot_client(
             entry.bot_id, request.bot_config, forwarded_for
         )
         await entry.client.start(request.room_code, request.room_password)
@@ -297,12 +291,7 @@ class BotManager:
             case None:
                 # It lost its game as soon as it had joined
                 return self._refuse(entry, 500, SPAWN_FAILED_MESSAGE)
-            case (
-                ModelNotFoundError()
-                | LegacyModelError()
-                | ModelSpaceMismatchError()
-                | _ModelRefusedError()
-            ) as error:
+            case _ModelRefusedError() as error:
                 return self._refuse(entry, 400, str(error))
             case GameAPIError(status_code=int(status), response=Response() as answer):
                 return self._refuse(
@@ -424,14 +413,12 @@ class BotManager:
         return result
 
     def list_models(self) -> list[ModelMetadata]:
-        """List available trained models.
+        """List the models that loaded.
 
         Returns:
-            List of ModelMetadata from the registry
+            List of ModelMetadata, sorted by generation
         """
-        if self._registry is None:
-            return []
-        return self._registry.list_models()
+        return [metadata for _, metadata in self._models.values()]
 
     async def await_pending_tasks(self) -> None:
         """Await completion of pending background tasks.
@@ -467,7 +454,7 @@ class BotManager:
         """Generate a unique bot ID."""
         return f"bot_{uuid.uuid4().hex[:12]}"
 
-    async def _create_bot_client(
+    def _create_bot_client(
         self, bot_id: str, config: BotConfig, forwarded_for: str | None
     ) -> tuple[WebSocketBotClient, str | None]:
         """Create a WebSocket bot client with appropriate runner.
@@ -481,7 +468,7 @@ class BotManager:
             Tuple of (WebSocketBotClient, model_id or None)
 
         Raises:
-            As _load_model
+            _ModelRefusedError: If there is no such model
         """
         # Create WebSocket config
         ws_config = WebSocketBotClientConfig(
@@ -500,9 +487,7 @@ class BotManager:
                 config=LIVE_RULE_BASED_CONFIG,
             )
         else:  # neural_network
-            # Load the model in a thread: it can take seconds, in which the other bots
-            # play on and the spawn can still time out
-            model, metadata = await asyncio.to_thread(self._load_model, config)
+            model, metadata = self._find_model(config)
             model_id = metadata.model_id
 
             # Create neural network bot runner
@@ -519,57 +504,44 @@ class BotManager:
         )
         return client, model_id
 
-    def _load_model(self, config: BotConfig) -> tuple["PPO", ModelMetadata]:
-        """Load an SB3 model trained on controls from the registry.
-
-        The entry's metadata is checked before any weights are read.
-
-        Args:
-            config: Bot configuration with model_id or generation
+    def _load_models(
+        self, registry: ModelRegistry, device: str
+    ) -> dict[str, tuple["PPO", ModelMetadata]]:
+        """Load the registry's models, leaving out those that bots cannot play.
 
         Returns:
-            Tuple of (PPO, ModelMetadata)
-
-        Raises:
-            ModelNotFoundError: If model not found
-            _ModelRefusedError: If no registry, or a native model
-            ModelSpaceMismatchError: If the model's shapes differ from the
-                observation and controls
+            The models and their metadata by model ID, sorted by generation
         """
-        if self._registry is None:
-            raise _ModelRefusedError("Neural network bot requires a ModelRegistry")
-
-        if config.model_id:
-            model_id = config.model_id
-            metadata = self._registry.get_metadata(model_id)
-        elif config.generation is not None:
-            model_id = ModelRegistry.MODEL_ID_FORMAT.format(
-                generation=config.generation
-            )
+        models = {}
+        for metadata in registry.list_models():
+            model_id = metadata.model_id
             try:
-                metadata = self._registry.get_metadata(model_id)
-            except ModelNotFoundError:
-                raise ModelNotFoundError(
-                    f"No model found for generation {config.generation}"
-                ) from None
-        else:
-            raise ValueError("Neural network bot requires model_id or generation")
+                models[model_id] = registry.get_sb3_model(model_id, device=device)
+            except Exception as e:
+                # The text of an error can have several lines
+                reason = " ".join(str(e).split())
+                self._logger.warning(
+                    "Model %s left out: %s: %s", model_id, type(e).__name__, reason
+                )
+        self._logger.info("Models loaded: %s", ", ".join(models) or "none")
+        return models
 
-        self._check_controls_format(metadata)
-        return self._registry.get_sb3_model(model_id, device=self._device)
-
-    def _check_controls_format(self, metadata: ModelMetadata) -> None:
-        """Refuse a model stored in a format that predates the controls.
+    def _find_model(self, config: BotConfig) -> tuple["PPO", ModelMetadata]:
+        """Return the model that a neural network bot's configuration names.
 
         Raises:
-            _ModelRefusedError: If the model is not an SB3 model
+            _ModelRefusedError: If it is not among the loaded ones
         """
-        if metadata.format != ModelFormat.SB3:
-            raise _ModelRefusedError(
-                f"Model '{metadata.model_id}' has format '{metadata.format}', "
-                "which predates the controls format; neural network bots need "
-                f"a '{ModelFormat.SB3}' model trained on controls"
-            )
+        if config.model_id:
+            if config.model_id in self._models:
+                return self._models[config.model_id]
+            raise _ModelRefusedError(f"Model '{config.model_id}' is not available")
+        for model, metadata in self._models.values():
+            if metadata.generation == config.generation:
+                return model, metadata
+        raise _ModelRefusedError(
+            f"No model of generation {config.generation} is available"
+        )
 
 
 def _error_text(answer: Response) -> str | None:

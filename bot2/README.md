@@ -12,6 +12,18 @@ For detailed architecture information, see [docs/architecture/bot.md](../docs/ar
 task bot2:install
 ```
 
+This installs the project with its `dev` and `training` dependency groups, which uv
+installs by default, and the CUDA build of torch on Linux and Windows. The `training`
+group has what only training and the command line use. Put a package there if the Bot
+Service does not import it: the service's image ([Dockerfile](Dockerfile)) is installed
+without both groups, with the CPU build of torch from the `cpu` group:
+
+```bash
+uv sync --no-default-groups --group cpu
+```
+
+That command changes `.venv` in a checkout too; `task bot2:install` changes it back.
+
 ### Running Training
 
 Training runs on **stepped rooms**: training rooms that advance only when the
@@ -189,6 +201,26 @@ observation or the controls makes the models unusable: replace or remove them.
 `tests/unit/training/test_pretrained.py` fails if the observation's size or the controls'
 dimensions change, but not if a feature changes its meaning at the same size.
 
+### Shipping a model
+
+A **shipped model** is a trained model in [models/](models/), which the image of the Bot
+Service contains. Live bots can play only these in a deployment, and there is none yet.
+[pretrained/](#training-on-from-the-pretrained-models) is separate: its models are a start
+for training. To add a model, copy it from its registry and commit the result in a PR of
+its own:
+
+```bash
+uv run python -m bot.cli model copy ppo_gen_003 --registry ./model_registry --to ./models
+```
+
+The copy keeps its ID and metadata. `tests/unit/service/test_shipped_models.py` fails if a
+model in `models/` does not load or does not fit the live game, so replace or remove it
+after a change to the observation or the controls. Two things to know before adding one:
+
+- Loading a model can run code from its file. Add only models you trained yourself.
+- Models stay in the git history for good. The default network is small (two layers of 64);
+  a large model needs another place.
+
 ### Stopping and resuming
 
 `train stop --run-id <run-id>` asks a run to stop, on every platform. It stops after
@@ -322,6 +354,7 @@ uv run python -m bot.cli model evaluate <id> --opponent rule_based --episodes 20
 uv run python -m bot.cli model evaluate .training_runs/<run-id>/checkpoints/checkpoint_2000000.zip --episodes 200  # Evaluate a checkpoint
 uv run python -m bot.cli model evaluate <id> --opponent <other-id> --episodes 200  # vs another registry model
 uv run python -m bot.cli model export <id> --output model.zip  # Export model
+uv run python -m bot.cli model copy <id> --registry <from> --to <registry>  # Copy a model to another registry
 ```
 
 ### Configuration
