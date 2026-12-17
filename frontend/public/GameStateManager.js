@@ -11,6 +11,7 @@ import { Constants } from './Constants.js';
 import { createBurstAnimation, Impact, isReducedMotion } from './KillEffects.js';
 import { KillFeed } from './KillFeed.js';
 import { drawMatchScore } from './MatchScore.js';
+import { isWinningKill, Replay } from './Replay.js';
 import { RoomEffects } from './RoomEffects.js';
 import { SoundPlayer } from './Sounds.js';
 import { ART_SCALE, FRAMES, sprites } from './Sprites.js';
@@ -45,6 +46,7 @@ export class GameStateManager {
         this.roomEffects = new RoomEffects();
         this.countdown = new Countdown();
         this.impact = new Impact();
+        this.replay = new Replay();
         // The picture of the world shown during a hit-pause, and the start of
         // the hit-pause it was drawn for
         this.heldCanvas = null;
@@ -95,6 +97,8 @@ export class GameStateManager {
         this.countdown.reset();
         // The effects of room items, which the next room may not have
         this.roomEffects.reset();
+        // Pictures of a match, which the next room may not have
+        this.replay.reset();
     }
 
     // Whether a newer update than seq has been applied to the object. Never for an
@@ -274,8 +278,11 @@ export class GameStateManager {
 
         // Store how the match stands for the score and the countdown
         if (payload.match && !(payload.seq < this.matchSeq)) {
+            const previousMatch = this.match;
             this.match = payload.match;
             this.matchSeq = payload.seq ?? this.matchSeq;
+            if (this.match.phase !== previousMatch?.phase) this.replay.end();
+            if (isWinningKill(previousMatch, this.match, payload.events)) this.replay.start(performance.now());
             this.countdown.update(payload.match, payload.simTimeMs);
         }
 
@@ -325,7 +332,7 @@ export class GameStateManager {
 
     render(canvasCtx, timestamp) {
         this.playTimedSounds(timestamp);
-        this.renderWorld(canvasCtx, timestamp);
+        this.renderWorldOrReplay(canvasCtx, timestamp);
         this.drawSpectators(canvasCtx);
         const matchScoreBottom = this.match
             ? drawMatchScore(canvasCtx, this.match, this.canvasSizeX / 2, Constants.OVERLAY_MARGIN_PX)
@@ -349,6 +356,19 @@ export class GameStateManager {
             if (gameObject.takeFullCharge(timestamp)) this.sounds.play('fullCharge', this.isCurrentPlayer(objectId));
             if (gameObject.takeFuseTick(timestamp)) this.sounds.play('fuseTick', this.isCurrentPlayer(objectId));
         });
+    }
+
+    // Draws the replay of a winning kill, or the world, which in a match is kept for a replay
+    // as it was drawn, without the overlays
+    renderWorldOrReplay(canvasCtx, timestamp) {
+        const { canvas } = canvasCtx;
+        const isOnPage = canvas.width > 0 && canvas.height > 0;
+        // The browser's Back button leaves the game without a cleanup
+        if (!isOnPage) this.replay.reset();
+        if (this.replay.draw(canvasCtx, timestamp, this.canvasSizeX, this.canvasSizeY)) return;
+
+        this.renderWorld(canvasCtx, timestamp);
+        if (this.match && isOnPage) this.replay.keep(canvas, timestamp, this.canvasSizeX, this.canvasSizeY);
     }
 
     // Draws the world, or during a hit-pause the picture of it from the first

@@ -17,7 +17,7 @@ const (
 	// shows it in three steps (COUNTDOWN_STEP_MS in frontend/public/Constants.js)
 	roundCountdown = 1800 * time.Millisecond
 	roundTimeLimit = 60 * time.Second
-	roundOverTime  = 2 * time.Second
+	roundOverTime  = 3 * time.Second // the client's replay of a winning kill fits in it
 	matchOverTime  = 6 * time.Second
 )
 

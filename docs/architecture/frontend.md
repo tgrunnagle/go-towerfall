@@ -25,6 +25,7 @@ frontend/
 │   ├── KillFeed.js                 # Who killed whom, at the top right
 │   ├── MatchScore.js               # Score of a match at the top centre, when a round starts
 │   ├── Countdown.js                # 3, 2, 1, Go! at the start of a round
+│   ├── Replay.js                   # Pictures of a match, the replay of the kill that wins a round
 │   ├── RoomEffects.js              # Effects of room items: a banner at the top centre, a tint
 │   ├── PlayerName.js               # Cuts a name for the kill feed and the score
 │   ├── Sounds.js                   # Sounds made with the Web Audio API, mute
@@ -201,7 +202,7 @@ Browsers report a controller only after a button on it has been pressed, and som
 
 Manages game object instances, processes server updates, and renders to canvas.
 
-**Key properties** (lines 18-57):
+**Key properties** (lines 19-59):
 - `gameObjects` - Map of objectId -> GameObject instance
 - `spectators` - List of spectator names
 - `trainingInfo` - Training mode overlay data
@@ -215,6 +216,7 @@ Manages game object instances, processes server updates, and renders to canvas.
 - `blockLayer` - BlockLayer instance (see Blocks and backdrop below)
 - `impact` - Impact instance, the shake and hit-pause of the last kill (see Kill effects below)
 - `killFeed` - KillFeed instance (see Kill feed below)
+- `replay` - Replay instance, the last pictures of the world and the replay of a winning kill (see Replay below)
 - `roomEffects` - RoomEffects instance, the effects of room items (see Items below)
 - `sounds` - SoundPlayer instance (see Sounds below)
 
@@ -222,31 +224,32 @@ Manages game object instances, processes server updates, and renders to canvas.
 
 | Method | Location | Purpose |
 |--------|----------|---------|
-| `handleGameStateUpdate()` | L130-283 | Processes full/partial state updates, creates/updates/destroys objects |
-| `handlePlayerDied()` | L285-299 | Starts everything that shows a kill: the blink, the particles, the kill feed line, the sound, the shake and the hit-pause |
-| `render()` | L326-339 | Draws the world, then the overlays and the reticle. Also plays the sounds of a full charge, of a hot potato's fuse and of a countdown that are due (`playTimedSounds()`, L341-352) |
-| `renderWorld()` | L356-376 | Draws the world, or the picture held during a hit-pause |
-| `drawWorld()` | L379-399 | Draws the cached backdrop and blocks, then objects and animations, all moved by the shake |
-| `handleMouseMove()` | L462-465 | Stores the pointer position and lets the mouse aim |
-| `handlePadAim()` | L473-477 | Lets the controller aim, at an angle or at the aim the player has |
-| `endPadAim()` | L480-482 | Lets the mouse aim again, called by `aimWithMouse()` when the mouse moves or a button of it is pressed |
-| `updateAim()` | L487-500 | Points the current player at the pointer or along the controller's angle, each frame |
-| `pointAlongAim()` | L504-510 | The point at a distance from the player along its aim |
-| `getAimState()` | L514-523 | Current player's aim, the server's aim for it, and whether it is alive |
-| `drawSpectators()` | L401-415 | Renders spectator list (top-left) |
-| `drawTrainingInfo()` | L418-460 | Renders training mode overlay (top-right) and returns where it ends, so that the kill feed starts below it |
-| `isReticleShown()` | L532-534 | Whether there is a pointer position and a current player to aim |
-| `drawReticle()` | L537-547 | Draws the reticle at the pointer, or a plain ring until `items.png` loads (`drawPlainReticle()`, L549-569) |
+| `handleGameStateUpdate()` | L134-290 | Processes full/partial state updates, creates/updates/destroys objects |
+| `handlePlayerDied()` | L292-306 | Starts everything that shows a kill: the blink, the particles, the kill feed line, the sound, the shake and the hit-pause |
+| `render()` | L333-346 | Draws the world or a replay, then the overlays and the reticle. Also plays the sounds of a full charge, of a hot potato's fuse and of a countdown that are due (`playTimedSounds()`, L348-359) |
+| `renderWorldOrReplay()` | L363-372 | Draws the replay of a winning kill, or the world, which it keeps as a picture in a match |
+| `renderWorld()` | L376-396 | Draws the world, or the picture held during a hit-pause |
+| `drawWorld()` | L399-419 | Draws the cached backdrop and blocks, then objects and animations, all moved by the shake |
+| `handleMouseMove()` | L482-485 | Stores the pointer position and lets the mouse aim |
+| `handlePadAim()` | L493-497 | Lets the controller aim, at an angle or at the aim the player has |
+| `endPadAim()` | L500-502 | Lets the mouse aim again, called by `aimWithMouse()` when the mouse moves or a button of it is pressed |
+| `updateAim()` | L507-520 | Points the current player at the pointer or along the controller's angle, each frame |
+| `pointAlongAim()` | L524-530 | The point at a distance from the player along its aim |
+| `getAimState()` | L534-543 | Current player's aim, the server's aim for it, and whether it is alive |
+| `drawSpectators()` | L421-435 | Renders spectator list (top-left) |
+| `drawTrainingInfo()` | L438-480 | Renders training mode overlay (top-right) and returns where it ends, so that the kill feed starts below it |
+| `isReticleShown()` | L552-554 | Whether there is a pointer position and a current player to aim |
+| `drawReticle()` | L557-567 | Draws the reticle at the pointer, or a plain ring until `items.png` loads (`drawPlainReticle()`, L569-589) |
 
-**State update flow** (`handleGameStateUpdate`, L130-283):
+**State update flow** (`handleGameStateUpdate`, L134-290):
 Steps 1 to 3, and the removal by `object_destroyed` in step 5, skip an object that a newer message has been applied to, and step 6 skips training info or a match older than the one shown (see [Order of updates](#order-of-updates)).
 
-1. For `fullUpdate`: Remove objects not in payload, except those that an `object_destroyed` event of the same message names, which step 5 removes (L133-142)
-2. Create new `GameObject` instances by `objectType` (L145-193)
-3. Update existing objects with `setServerState()`, and play the sounds of the change (L194-205)
-4. Record the message's `seq` (`recordUpdateOrder()`, L223)
-5. Process events: object_created, object_destroyed, player_died, arrow_caught, explosion, shield_popped, swap, blink, collision (L225-267). One that names an object the client does not hold is ignored, except that a kill of an unknown player still gets its line, sound, shake and hit-pause, and a catch or a shield pop of an unknown player its ring. An explosion names no object
-6. Store training info for overlay (L269-273), how the match stands for the score and the countdown (L275-280), and the room effects (L282)
+1. For `fullUpdate`: Remove objects not in payload, except those that an `object_destroyed` event of the same message names, which step 5 removes (L137-146)
+2. Create new `GameObject` instances by `objectType` (L149-197)
+3. Update existing objects with `setServerState()`, and play the sounds of the change (L198-209)
+4. Record the message's `seq` (`recordUpdateOrder()`, L227)
+5. Process events: object_created, object_destroyed, player_died, arrow_caught, explosion, shield_popped, swap, blink, collision (L229-271). One that names an object the client does not hold is ignored, except that a kill of an unknown player still gets its line, sound, shake and hit-pause, and a catch or a shield pop of an unknown player its ring. An explosion names no object
+6. Store training info for overlay (L273-277), how the match stands for the score and the countdown (L279-287), which can end or start a replay, and the room effects (L289)
 
 ### Aim ([Aim.js](../../frontend/public/Aim.js))
 
@@ -440,7 +443,20 @@ A `player_died` event makes a kill felt, on top of the blink of the body:
 - **Shake.** `Impact.shakeOffset()` (L58-69) moves the world by at most `SHAKE_MAX_PX` (6 px), fading to nothing in `SHAKE_TIME_SEC` (0.25 s). Another kill restarts it and does not add to it. Only what `drawWorld()` draws moves, the names above the players included. The overlays and the reticle stay, and the aim is computed without it. The theme's plain backdrop colour is first filled over the whole canvas, so the moved world leaves no earlier frame at the edges.
 - **Hit-pause.** A few frames held still at a kill, for `HIT_PAUSE_MS` (60 ms), only if the current player is the killer or the victim. `renderWorld()` draws the world once to an offscreen canvas, on the first frame after the kill, and copies that picture until the pause ends. Messages, keys, the aim, the reticle and the overlays go on, and the next frame shows the newest state. A kill during a hit-pause does not make it longer.
 
-**Reduced motion.** While the system asks for less motion (`prefers-reduced-motion`, read by `isReducedMotion()`, L5-7), a kill causes neither a shake nor a hit-pause. The particles and the quiver stay.
+**Reduced motion.** While the system asks for less motion (`prefers-reduced-motion`, read by `isReducedMotion()`, L5-7), a kill causes neither a shake nor a hit-pause, and there is no [replay](#replay-replayjs). The particles and the quiver stay.
+
+### Replay ([Replay.js](../../frontend/public/Replay.js))
+
+- **Winning kill**: the death that ends a round with a winner, the last round of a match included.
+- **Replay**: the last moments around a winning kill, shown again at half speed, with the word "Replay" at the bottom centre.
+
+The server sends nothing for it: the client shows pictures of what it has drawn itself, so a replay shows a cloaked player only as this client saw it then, and includes the shake and the hit-pause.
+
+- **Pictures.** In a match room, `keep()` (L86-98) copies the canvas after `renderWorld()` and before the overlays, for the last 1.2 s, at most `REPLAY_PICTURES_PER_SEC` (60) a second. Each has half the size of the room in game pixels (400x300), which is the size of the art's own pixels. The at most 72 canvases are used again and take about 35 MB. `reset()` frees them: when the game is left, also with the browser's Back button, and when the client joins or rejoins a room. In free play and with reduced motion none are kept.
+- **Start.** `isWinningKill()` (L12-17) finds it in the update that ends the round, which carries the new phase and the deaths of its tick: the phase leaves `playing`, somebody has won, and somebody other than the winner has died. So there is no replay after a draw, or after a win because the others left. `start()` (L42-51) also refuses one with reduced motion, or with less than `REPLAY_MIN_MS` (0.5 s) of pictures, as after a join or on a page that was hidden.
+- **Times.** It begins `REPLAY_DELAY_MS` (0.4 s) after that update, and shows what happened from `REPLAY_BEFORE_MS` (1 s) before the update to `REPLAY_AFTER_MS` (0.2 s) after it at `REPLAY_SPEED` (0.5), so it takes 2.4 s. With fewer pictures it begins with the oldest one and is shorter. It is over 2.8 s after the update, which fits in the 3 s of `round_over` (see [backend.md](backend.md#matches)).
+- **Meanwhile** it stands in for the world only. The overlays and the reticle are drawn over it, and messages, keys, the aim and the sounds of the game go on. No sound plays again, and no pictures are taken. It ends at once when the phase changes, as at the start of the next round's [countdown](#match-score-matchscorejs), or when the game is left.
+- **Soon after a countdown** the pictures from before the kill show the players as they waited for it to end. The numbers are an overlay, so they are not in them.
 
 ### Kill feed ([KillFeed.js](../../frontend/public/KillFeed.js))
 
@@ -511,6 +527,7 @@ Game timing and rendering constants:
 - Room effect banner settings (L263-270): font, colours, padding, height, gaps
 - Kill feed settings (L272-280)
 - Plain reticle settings (L282-288): size, line and outline widths, colours
+- Replay settings (L290-302): times, speed, pictures per second, the label
 
 ## React Application
 
@@ -645,7 +662,7 @@ The server sends updates in parallel, so two of them can arrive in the wrong ord
 - What a message says about an object is dropped if a message with a higher `seq` about that object has been applied (`isOutdated()`). The rest of the message still applies, and its events still play.
 - A full update says something about every object: one it leaves out is gone. So neither a removed object nor one missing from a newer full update comes back, and an older full update does not remove an object a newer message added.
 - `trainingInfo` and `match` each follow the newest message that carried them. The room effects follow the newest message, and one without them ends them.
-- A successful `RejoinGameResponse` and `reset()` start over (`startUpdateOrder()`), since another room counts from 1 again. They also drop `match`, the countdown and the room effects: the next room may be in free play, and has none. The server sends no update of the room before after that response.
+- A successful `RejoinGameResponse` and `reset()` start over (`startUpdateOrder()`), since another room counts from 1 again. They also drop `match`, the countdown, the room effects and the pictures for a replay: the next room may be in free play, and has none. The server sends no update of the room before after that response.
 - A message without `seq` always applies.
 
 `objectSeqs` holds the `seq` of the newest message about an object only until a newer full update covers it, so it does not grow.
@@ -681,19 +698,19 @@ animate(timestamp) {
 }
 ```
 
-### Render Order ([GameStateManager.js:326-399](../../frontend/public/GameStateManager.js#L326-L399))
+### Render Order ([GameStateManager.js:333-419](../../frontend/public/GameStateManager.js#L333-L419))
 
-Steps 1 to 3 are the world, which a kill can shake, and hold still as one picture (see Kill effects above).
+Steps 1 to 3 are the world, which a kill can shake, and hold still as one picture (see Kill effects above). During a [replay](#replay-replayjs) a picture from before and its label are drawn instead (L368). In a match the world is kept as a picture after step 3, before the overlays (L371).
 
-1. Copy the cached backdrop and block layer (L390-391), which covers the whole canvas, and tint it while a room effect lasts (L392)
-2. Render all other game objects (L394-396)
-3. Render animations (L397)
-4. Draw spectator list - top-left (L329)
-5. Draw the match score - top centre (L330-332)
-6. Draw the banners of the room effects - top centre, below the match score (L333)
-7. Draw training info overlay, then the kill feed below it - top-right (L334-336)
-8. Draw the countdown of a round - centre (L337)
-9. Draw the reticle at the pointer (L338), over everything else
+1. Copy the cached backdrop and block layer (L410-411), which covers the whole canvas, and tint it while a room effect lasts (L412)
+2. Render all other game objects (L414-416)
+3. Render animations (L417)
+4. Draw spectator list - top-left (L336)
+5. Draw the match score - top centre (L337-339)
+6. Draw the banners of the room effects - top centre, below the match score (L340)
+7. Draw training info overlay, then the kill feed below it - top-right (L341-343)
+8. Draw the countdown of a round - centre (L344)
+9. Draw the reticle at the pointer (L345), over everything else
 
 ## Build Configuration
 
@@ -735,10 +752,11 @@ window.APP_CONFIG = {
 | Game singleton | GameModule.js | 37-110 | Constructor, properties |
 | WebSocket connect | GameModule.js | 229-279 | One connection per game, with reconnect |
 | Message routing | GameModule.js | 321-346 | handleMessage switch |
-| State updates | GameStateManager.js | 130-283 | handleGameStateUpdate |
-| Canvas rendering | GameStateManager.js | 326-398 | render, renderWorld, drawWorld |
+| State updates | GameStateManager.js | 134-290 | handleGameStateUpdate |
+| Canvas rendering | GameStateManager.js | 333-419 | render, renderWorldOrReplay, renderWorld, drawWorld |
 | Kill effects | KillEffects.js | 5-70 | createBurstAnimation, Impact |
 | Kill feed | KillFeed.js | 9-50 | KillFeed |
+| Replay | Replay.js | 12-107 | isWinningKill, Replay |
 | Match score | MatchScore.js | 7-46 | isRoundStart, drawMatchScore |
 | Countdown | Countdown.js | 4-74 | GO_STEP, Countdown |
 | Room effects | RoomEffects.js | 9-94 | RoomEffects: banners and tint; drawIcon |
@@ -758,7 +776,7 @@ window.APP_CONFIG = {
 
 | To add... | Modify |
 |-----------|--------|
-| New game object type | Create class in `public/game_objects/`, add case in GameStateManager.js:150-189 |
+| New game object type | Create class in `public/game_objects/`, add case in GameStateManager.js:154-193 |
 | New WebSocket message | Add case in GameModule.js:handleMessage (L324-342), add handler method |
 | New REST endpoint | Add function to src/Api.js |
 | New page/route | Add component to src/pages/, add Route in App.js:11-14 |
