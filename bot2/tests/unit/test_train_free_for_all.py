@@ -1,0 +1,287 @@
+"""Unit tests for scripts/train_free_for_all.py, which made ppo_gen_002.
+
+Tests cover:
+- The numpy copy of a policy: its logits, and the distribution it samples
+- Who plays each seat
+- A worker on the stubs that replace torch, and closing workers after one failed
+- The phases' rooms and rewards, against what ppo_gen_002's metadata records
+- The arguments that are refused
+"""
+
+import importlib.util
+import json
+import multiprocessing
+import os
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from unittest import mock
+
+import numpy as np
+import pytest
+import torch
+from stable_baselines3 import PPO
+
+from bot.controls import CONTROL_DIMS
+from bot.gym.opponents import VariedRuleBasedOpponent
+from bot.observation.egocentric import EgocentricObservationBuilder
+
+_BOT2 = Path(__file__).resolve().parents[2]
+_SCRIPT = _BOT2 / "scripts" / "train_free_for_all.py"
+_spec = importlib.util.spec_from_file_location("train_free_for_all", _SCRIPT)
+assert _spec is not None and _spec.loader is not None
+script = importlib.util.module_from_spec(_spec)
+# Its dataclass looks its own module up.
+sys.modules[_spec.name] = script
+# It limits the threads of the process's BLAS, which is not for the other tests.
+with mock.patch.dict(os.environ):
+    _spec.loader.exec_module(script)
+
+
+@pytest.fixture(scope="module")
+def model() -> PPO:
+    path = _BOT2 / "pretrained" / "models" / "ppo_gen_001" / "model.zip"
+    return PPO.load(path, device="cpu")
+
+
+@pytest.fixture
+def observations() -> np.ndarray:
+    shape = EgocentricObservationBuilder().observation_space().shape
+    assert shape is not None
+    rng = np.random.default_rng(0)
+    return rng.uniform(-1, 1, (8, *shape)).astype(np.float32)
+
+
+class TestNumpyPolicy:
+    def test_matches_the_model(
+        self, tmp_path: Path, model: PPO, observations: np.ndarray
+    ) -> None:
+        path = tmp_path / "policy.npz"
+        script.export_policy(model, path)
+        policy = script.NumpyPolicy(path, CONTROL_DIMS, seed=0)
+
+        with torch.no_grad():
+            distribution = model.policy.get_distribution(torch.as_tensor(observations))
+        expected = [
+            part.probs.numpy()  # ty: ignore[missing-attribute]
+            for part in distribution.distribution  # ty: ignore[not-iterable]
+        ]
+        logits = np.split(
+            policy.logits(observations), np.cumsum(CONTROL_DIMS)[:-1], axis=1
+        )
+        for part, probabilities in zip(logits, expected, strict=True):
+            ours = np.exp(part) / np.exp(part).sum(axis=1, keepdims=True)
+            np.testing.assert_allclose(ours, probabilities, atol=1e-4)
+
+        # The same observation many times: the samples follow the distribution.
+        samples, _ = policy.predict(np.repeat(observations[:1], 20_000, axis=0))
+        for component, probabilities in enumerate(expected):
+            counts = np.bincount(
+                samples[:, component], minlength=CONTROL_DIMS[component]
+            )
+            np.testing.assert_allclose(counts / 20_000, probabilities[0], atol=0.02)
+
+        greedy, _ = policy.predict(observations, deterministic=True)
+        np.testing.assert_array_equal(
+            greedy, model.predict(observations, deterministic=True)[0]
+        )
+
+
+class TestSeats:
+    def test_seat_draws_each_of_its_players(self, tmp_path: Path) -> None:
+        opponent = script.make_seat(script.MIXED, 0, 1, tmp_path)
+        drawn = {opponent._choose_model(0, episode) for episode in range(50)}
+        assert drawn == {script.GEN_0, script.GEN_1, None}
+        assert isinstance(opponent._rule_based, VariedRuleBasedOpponent)
+
+    def test_seat_with_both_rule_based_bots_is_refused(self, tmp_path: Path) -> None:
+        seat = (script.RULE_BASED, script.RULE_BASED_VARIED)
+        with pytest.raises(ValueError, match="only one"):
+            script.make_seat(seat, 0, 1, tmp_path)
+
+
+class TestPhases:
+    @pytest.fixture
+    def hyperparameters(self) -> dict[str, Any]:
+        path = _BOT2 / "pretrained" / "models" / "ppo_gen_002" / "metadata.json"
+        return json.loads(path.read_text(encoding="utf-8"))["hyperparameters"]
+
+    @pytest.mark.parametrize("number", script.PHASES)
+    def test_phase_has_the_rooms_of_ppo_gen_002(
+        self, number: int, hyperparameters: dict[str, Any]
+    ) -> None:
+        lineups = script.PHASES[number].lineups
+        rooms = len(lineups) * script.ROOMS_PER_WORKER
+        assert rooms == hyperparameters["num_envs"]
+        assert {len(lineup) for lineup in lineups} == {1, 2}
+
+    def test_settings_are_those_of_ppo_gen_002(
+        self, hyperparameters: dict[str, Any]
+    ) -> None:
+        assert script.N_STEPS == hyperparameters["n_steps"]
+        assert script.BATCH_SIZE == hyperparameters["batch_size"]
+        rewards = hyperparameters["free_for_all_reward"]
+        assert script.FREE_FOR_ALL_KILL_REWARD == rewards["kill_reward"]
+        assert script.FREE_FOR_ALL_WIN_REWARD == rewards["win_reward"]
+
+
+# Runs a worker on a fake server in a fresh process, since the stubs stay for good.
+_WORKER_PROGRAM = """
+import functools, importlib.util, sys
+from pathlib import Path
+
+spec = importlib.util.spec_from_file_location("train_free_for_all", sys.argv[1])
+script = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = script
+spec.loader.exec_module(script)
+script.stub_torch()
+
+import numpy as np
+import torch
+from unittest.mock import MagicMock
+import bot.gym
+from tests.unit.fake_training_server import FakeTrainingServer
+
+assert isinstance(torch, MagicMock)
+server = FakeTrainingServer()
+bot.gym.SteppedVecEnv = functools.partial(
+    bot.gym.SteppedVecEnv, transport=server.transport
+)
+
+
+class Connection:
+    commands = [("reset", None), *[("step", np.zeros((2, 6), int))] * 3, ("close", None)]
+    sent = []
+
+    def recv(self):
+        return self.commands.pop(0)
+
+    def send(self, result):
+        if isinstance(result, Exception):
+            raise result
+        self.sent.append(result)
+
+
+lineup = ((script.GEN_1,), (script.RULE_BASED_VARIED,))
+script.worker(Connection(), "http://fake", 2, 0, lineup, Path(sys.argv[2]))
+first, *steps = Connection.sent
+assert first.shape[0] == 2 and len(steps) == 3
+for observations, rewards, dones, infos in steps:
+    assert observations.shape == first.shape
+    assert len(rewards) == len(dones) == len(infos) == 2
+assert [len(room.kills) for room in server.rooms] == [3, 3]
+assert all(room.closed for room in server.rooms)
+print("worker ok")
+"""
+
+
+class _ThreadContext:
+    """A multiprocessing context whose processes are threads, with real pipes."""
+
+    def __init__(self) -> None:
+        self.threads: list[threading.Thread] = []
+
+    def Pipe(self) -> tuple[Any, Any]:
+        ours, theirs = multiprocessing.Pipe()
+        # The parent closes its copy of the worker's end; a thread shares it.
+        shared = SimpleNamespace(
+            send=theirs.send,
+            recv=theirs.recv,
+            close=lambda: None,
+            exit=theirs.close,
+        )
+        return ours, shared
+
+    def Process(self, **kwargs: Any) -> threading.Thread:
+        self.threads.append(threading.Thread(**kwargs))
+        return self.threads[-1]
+
+
+class TestWorkers:
+    def test_worker_steps_its_rooms_without_torch(
+        self, tmp_path: Path, model: PPO
+    ) -> None:
+        script.export_policy(model, tmp_path / f"{script.GEN_1}.npz")
+        result = subprocess.run(  # noqa: S603  argv is fixed, no shell
+            [sys.executable, "-c", _WORKER_PROGRAM, str(_SCRIPT), str(tmp_path)],
+            cwd=_BOT2,
+            env={**os.environ, "PYTHONPATH": os.pathsep.join(["src", "."])},
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        assert result.returncode == 0, result.stderr
+        assert "worker ok" in result.stdout
+
+    def test_close_after_a_failed_worker_lets_the_others_finish(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A worker whose result no one read is blocked until close reads it."""
+        closed: list[int] = []
+
+        def fake_worker(
+            connection: Any, url: str, num_envs: int, seed: int, *rest: Any
+        ) -> None:
+            connection.recv()
+            if seed == 0:
+                connection.send(RuntimeError("worker 0 failed"))
+            else:
+                # Larger than any pipe's buffer.
+                connection.send(np.zeros(4_000_000))
+                assert connection.recv()[0] == "close"
+                closed.append(seed)
+            connection.exit()
+
+        context = _ThreadContext()
+        monkeypatch.setattr(script, "worker", fake_worker)
+        monkeypatch.setattr(
+            script, "multiprocessing", SimpleNamespace(get_context=lambda _: context)
+        )
+        env = script.make_worker_env("", [script.ONE_GEN_1] * 3, 1, 0, tmp_path)
+        with pytest.raises(RuntimeError, match="worker 0 failed"):
+            env.reset()
+
+        started = time.monotonic()
+        env.close()
+        assert time.monotonic() - started < script.CLOSE_TIMEOUT_SEC / 2
+        assert sorted(closed) == [1, 2]
+        assert not any(thread.is_alive() for thread in context.threads)
+
+
+class TestArguments:
+    @pytest.mark.parametrize(
+        ("arguments", "message"),
+        [
+            (["--phase", "2"], "phase 2 needs --init"),
+            (["--phase", "1", "--rooms", "0"], "--rooms must be at least 1"),
+        ],
+    )
+    def test_bad_arguments_are_refused(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        arguments: list[str],
+        message: str,
+    ) -> None:
+        argv = ["train", "--url", "http://fake", "--out", str(tmp_path), *arguments]
+        monkeypatch.setattr(sys, "argv", argv)
+        with pytest.raises(SystemExit):
+            script.main()
+        assert message in capsys.readouterr().err
+
+    @pytest.mark.parametrize("stop_at", [0, 28_767_360, 70_000_001])
+    def test_stop_outside_the_phase_is_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stop_at: int
+    ) -> None:
+        """Phase 1 starts at ppo_gen_001's 28,767,360 steps and plans 70M."""
+        argv = ["train", "--url", "http://fake", "--out", str(tmp_path)]
+        monkeypatch.setattr(
+            sys, "argv", [*argv, "--phase", "1", "--stop-at", str(stop_at)]
+        )
+        with pytest.raises(ValueError, match=f"got {stop_at:,}"):
+            script.main()

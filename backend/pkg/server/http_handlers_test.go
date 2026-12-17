@@ -362,10 +362,11 @@ func TestHandleCreateGame_RoundsToWin(t *testing.T) {
 func TestHandleResetGame_MatchRoom_Conflict(t *testing.T) {
 	t.Parallel()
 	server := NewServer()
-	room, _ := newManualClockRoom(t, nil, WithRounds(2))
+	room, clock := newManualClockRoom(t, nil, WithRounds(2))
 	server.roomManager.AddGameRoom(room) // no tick loop: the test sends every event
-	applyEvent(room, roomTick(room))
-	m := &matchTest{t: t, room: room}
+	m := &matchTest{t: t, room: room, clock: clock}
+	m.tick(0)
+	m.playRound(1)
 	m.shoot("killer", "victim")
 	applyEvent(room, roomTick(room))
 	m.assertPhase(types.MatchPhaseRoundOver, 1)

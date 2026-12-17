@@ -66,7 +66,7 @@ def health_check() -> dict[str, str]:
 def list_models(
     manager: Annotated[BotManager, Depends(get_bot_manager)],
 ) -> list[ModelMetadata]:
-    """List available trained models."""
+    """List the models that neural network bots can play."""
     return manager.list_models()
 
 

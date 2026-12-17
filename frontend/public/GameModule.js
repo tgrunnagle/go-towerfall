@@ -522,7 +522,7 @@ class Game {
 
   // The server forgets the held keys when it places the players for a round, and when a
   // player rejoins. Only the keys to walk are pressed again, in the order they were
-  // pressed: W, S and Space would act at once.
+  // pressed: W, S and Space act when they are pressed, not while they are held.
   resendMoveKeys() {
     [...this.keysPressed.keys()]
       .filter(key => key === 'A' || key === 'D')

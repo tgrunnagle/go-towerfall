@@ -6,7 +6,10 @@ metadata:
   labels:
     app: bot2
 spec:
+  # Each pod knows only its own bots, so there must never be two, not even during an update
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: bot2
@@ -42,13 +45,12 @@ spec:
               drop: ["ALL"]
           resources:
             requests:
-              cpu: "1000m"
-              memory: "2Gi"
+              cpu: "100m"
+              memory: "512Mi"
             limits:
-              cpu: "4000m"
-              memory: "8Gi"
-              # GPU support (uncomment if NVIDIA GPU available)
-              # nvidia.com/gpu: "1"
+              # All that one Python process can use
+              cpu: "1000m"
+              memory: "1Gi"
           volumeMounts:
             - name: tmp
               mountPath: /tmp

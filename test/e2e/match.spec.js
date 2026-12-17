@@ -1,6 +1,6 @@
 import {
-  aimAt, DRAW_MS, expect, expectOnGround, expectPlayers, expectShown, fillCreateForm, heldPlayers, OPEN_MAP_TYPE,
-  openCreateForm, shownTexts, startedRequest, startTwoPlayerGame, test,
+  aimAt, DRAW_MS, expect, expectOnGround, expectPlayers, expectPlaying, expectShown, fillCreateForm, heldPlayers,
+  OPEN_MAP_TYPE, openCreateForm, shownTexts, startedRequest, startTwoPlayerGame, test,
 } from './game.js';
 
 // Points the mouse of shooter at target and shoots at full charge. Both stand on the ground.
@@ -20,6 +20,30 @@ async function shoot(page, shooter, target) {
   await page.waitForTimeout(DRAW_MS);
   await page.mouse.up();
 }
+
+// Records each step of a countdown that the page draws from now on, with the lines of the score
+// in the first frame that shows it, as in ['3', 'Alice  0', 'Bob  0']
+const recordCountdowns = (page) => page.addInitScript(() => {
+  window.countdownSteps = [];
+  let frame = [];
+  const { fillText } = CanvasRenderingContext2D.prototype;
+  CanvasRenderingContext2D.prototype.fillText = function (text, ...args) {
+    // The game draws a whole frame before any microtask runs
+    if (frame.length === 0) {
+      queueMicrotask(() => {
+        const step = frame.find(drawn => /^([321]|Go!)$/.test(drawn));
+        if (step && window.countdownSteps.at(-1)?.[0] !== step) {
+          window.countdownSteps.push([step, ...frame.filter(drawn => /^(Alice|Bob) {2}\d/.test(drawn))]);
+        }
+        frame = [];
+      });
+    }
+    frame.push(text);
+    fillText.call(this, text, ...args);
+  };
+});
+
+const countdownSteps = (page) => page.evaluate(() => window.countdownSteps);
 
 test('the lobby offers a match to 3, 5 or 10 rounds or free play, and preselects 5', async ({ page }) => {
   await openCreateForm(page);
@@ -79,11 +103,24 @@ test('two players who stand still see the lava come, and it ends the round', asy
   await expectShown(pages, 'Lava', 'Draw', 'Alice  0', 'Bob  0');
 });
 
-test('two players play a round, and both see the score', async ({ newPlayerPage }) => {
-  const { alice, bob } = await startTwoPlayerGame(newPlayerPage, { mapType: OPEN_MAP_TYPE, firstTo: '3 rounds' });
+test('two players play a round, and both see the countdowns and the score', async ({ newPlayerPage }) => {
+  const { alice, bob } = await startTwoPlayerGame(async () => {
+    const page = await newPlayerPage();
+    await recordCountdowns(page);
+    return page;
+  }, { mapType: OPEN_MAP_TYPE, firstTo: '3 rounds' });
   const pages = [alice, bob];
   await expectShown(pages, 'Alice  0', 'Bob  0');
+  const countdown = (...score) => ['3', '2', '1', 'Go!'].map(step => [step, ...score]);
+  const first = countdown('Alice  0', 'Bob  0');
+  await expect.poll(() => countdownSteps(alice)).toEqual(first);
+  // It starts as Bob joins, before his page has loaded the game, so how many of its first steps
+  // he misses depends on how fast that is
+  await expect.poll(async () => (await countdownSteps(bob)).at(-1)).toEqual(first.at(-1));
+  const firstOfBob = await countdownSteps(bob);
+  expect(firstOfBob).toEqual(first.slice(-firstOfBob.length));
 
+  await expectPlaying(alice);
   await expectOnGround(alice);
   await shoot(alice, 'Alice', 'Bob');
   await expectShown(pages, 'Replay', 'Alice wins the round', 'Alice  1', 'Bob  0');
@@ -96,6 +133,10 @@ test('two players play a round, and both see the score', async ({ newPlayerPage 
     expect(texts).not.toContain('Alice wins the round');
     expect(texts).not.toContain('Replay');
   }
+
+  const second = countdown('Alice  1', 'Bob  0');
+  await expect.poll(() => countdownSteps(alice)).toEqual([...first, ...second]);
+  await expect.poll(() => countdownSteps(bob)).toEqual([...firstOfBob, ...second]);
 });
 
 test('a free-play game shows no score', async ({ newPlayerPage }) => {

@@ -9,13 +9,14 @@ from tests.unit.fixed_spaces_env import FixedSpacesEnv
 def add_sb3_model(
     registry: ModelRegistry,
     *,
+    generation: int | None = None,
     seed: int = 0,
     hidden_sizes: tuple[int, ...] = (16,),
     total_timesteps: int = 0,
     env: FixedSpacesEnv | None = None,
     evaluations: list[OpponentEvaluation] | None = None,
 ) -> str:
-    """Register an untrained model as the next generation and return its ID."""
+    """Register an untrained model, as the next generation if None, and return its ID."""
     model = PPO(
         "MlpPolicy",
         env or FixedSpacesEnv(),
@@ -27,7 +28,7 @@ def add_sb3_model(
     )
     return registry.register_sb3_model(
         model=model,
-        generation=registry.get_next_generation(),
+        generation=generation,
         opponent_model_id=None,
         training_metrics=TrainingMetrics(
             total_episodes=0,

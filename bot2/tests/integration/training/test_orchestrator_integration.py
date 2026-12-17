@@ -23,15 +23,10 @@ from bot.client import ClientMode, GameClient
 from bot.config import NetworkConfig, PPOConfig, PPOCoreConfig, TrainingConfig
 from bot.controls import RADIANS_PER_AIM_BUCKET
 from bot.service.websocket_bot import WebSocketBotClient, WebSocketBotClientConfig
-from bot.training import (
-    ModelRegistry,
-    OrchestratorConfig,
-    TrainingGameConfig,
-    TrainingOrchestrator,
-)
-from bot.training.orchestrator import is_sb3_checkpoint
-from bot.training.orchestrator_config import MetricsLoggerConfig
-from bot.training.registry import ModelFormat
+from bot.training.orchestrator import TrainingOrchestrator, is_sb3_checkpoint
+from bot.training.orchestrator_config import MetricsLoggerConfig, OrchestratorConfig
+from bot.training.registry import ModelFormat, ModelRegistry
+from bot.training.server_manager import TrainingGameConfig
 from tests.conftest import requires_server, unique_room_name
 
 ROLLOUT = 2 * 64

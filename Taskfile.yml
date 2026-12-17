@@ -31,7 +31,7 @@ tasks:
   #
   compose:
     desc: >-
-      Deploy backend and frontend with docker compose. Default is a parallel-safe
+      Deploy backend, frontend and Bot Service with docker compose. Default is a parallel-safe
       deployment named after this checkout on free ports (DEPLOY_NAME=... to rename,
       BACKEND_PORT=/FRONTEND_PORT= to pin ports). FIXED=true deploys on {{.COMPOSE_FIXED_BACKEND_PORT}}/{{.COMPOSE_FIXED_FRONTEND_PORT}}.
       DEV_MODE=true shows debugging aids in the game client.
@@ -78,6 +78,10 @@ tasks:
         if [ "$be_req" = "0" ]; then
           BACKEND_HOST_PORT=$be docker compose -p {{.PROJECT}} up -d game-server
         fi
+
+        # Started by itself: an up that covers game-server too, without BACKEND_HOST_PORT,
+        # would recreate it on port 4000.
+        docker compose -p {{.PROJECT}} up --build -d --no-deps bot-service
 
         # --no-deps leaves the running game-server untouched.
         fe_req={{.FRONTEND_PORT}}
@@ -468,6 +472,15 @@ tasks:
         for url in "http://localhost:$DEPLOY_BACKEND_PORT/health" "$TOWERFALL_FRONTEND_URL"; do
           curl -fs --max-time 5 --retry 30 --retry-delay 1 --retry-max-time 30 --retry-all-errors "$url" > /dev/null ||
             { echo "$url did not respond within 30 seconds" >&2; exit 1; }
+        done
+        # It has no host port
+        deadline=$((SECONDS + 60))
+        until docker compose -p "$DEPLOY_PROJECT" ps bot-service --format '{{`{{.Health}}`}}' | grep -qx healthy; do
+          if [ "$SECONDS" -ge "$deadline" ]; then
+            echo "bot-service was not healthy within 60 seconds" >&2
+            exit 1
+          fi
+          sleep 1
         done
 
         cd test/e2e

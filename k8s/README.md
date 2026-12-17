@@ -28,7 +28,7 @@ This directory contains Kubernetes manifests for deploying the go-towerfall appl
 | `BOT2_IMAGE` | Full bot2 image reference (default `${IMAGE_REGISTRY}/bot2:${IMAGE_TAG}`) | `towerfall/bot2:latest` |
 | `K8S_CONTEXT` | kubectl context to apply to (default: current; set by the tasks) | `kind-towerfall-my-worktree` |
 | `K8S_TUNNEL` | `true` to deploy the Cloudflare tunnel (default `true`; set by the tasks) | `false` |
-| `K8S_BOT2` | `true` (default) or `false`; any other value is an error. With `false`, bot2 is not rendered and `--apply` deletes any existing bot2 Deployment | `false` |
+| `K8S_BOT2` | `true` (default) or `false`; any other value is an error. With `false`, bot2 is not rendered and `--apply` deletes any existing bot2 Deployment and Service. Adding a bot to a game then gets 503 | `false` |
 | `BACKEND_REPLICAS` | Number of backend pods (default `1`); anything but a whole number of at least 1 is an error. With more than one, a game can be joined and played through any pod (see [Several Pods](../docs/architecture/backend.md#several-pods)). Each game still lives in the memory of one pod and ends with it. Lowering the number ends the games of the removed pods | `2` |
 | `SIEM_OTLP_ENDPOINT` | Base URL of an OTLP/HTTP receiver in the cluster that the backend sends its [SIEM events](../docs/architecture/backend.md#siem-events) to: `http://` or `https://`, a lowercase host, and an optional port and path, with no user name or password. It becomes `OTEL_EXPORTER_OTLP_ENDPOINT` on the backend. Unset (default), the backend sends none. Changing it restarts the backend, which ends the games in progress. Only the scripts in this directory read it: production is deployed from a private infrastructure repository, which would have to set `OTEL_EXPORTER_OTLP_ENDPOINT` on the backend itself. Before setting it on a public backend, turn on its [client limits](#client-limits), since anyone can cause events. In tunnel mode they are on | `http://collector.example.svc:4318` |
 
@@ -133,7 +133,7 @@ docker exec -it towerfall-control-plane crictl images | grep towerfall
 | **Images must be reloaded after rebuild** | After `docker build`, always run `kind load` again |
 | **Image tags must match** | Use the same tag in `docker build`, `kind load`, and deployment manifests |
 | **imagePullPolicy** | Deployments use `IfNotPresent` to prefer local images over pulling |
-| **Large images take time** | The bot2 image (with CUDA) may take several minutes to load |
+| **Large images take time** | The bot2 image (1.5 GB, most of it PyTorch) takes longest to load |
 | **Cluster name matters** | Use `--name towerfall` to target the correct cluster |
 
 **Quick reload script** (after code changes):
@@ -431,14 +431,24 @@ docker exec -it towerfall-control-plane kubectl get nodes
     |   | (headless)    |                       |
     |   +---------------+                       |
     |                                           |
-    |   +---------------+                       |
-    |   | bot2          |                       |
-    |   | (ML training) |                       |
-    |   +---------------+                       |
+    |     from backend                          |
+    |           |                               |
+    |           v                               |
+    |   +---------------+   +---------------+   |
+    |   | bot2-service  +-->| bot2          |   |
+    |   | :8080         |   | (1 replica)   |   |
+    |   +---------------+   +-------+-------+   |
+    |                               |           |
+    |                               v           |
+    |                        to backend-svc     |
     +-------------------------------------------+
 ```
 
 The `backend` Deployment has one replica unless `BACKEND_REPLICAS` says otherwise. `backend-peers` is a headless Service: its name resolves to the address of every backend pod, ready or not. A backend pod that gets a request for a room it does not hold asks the pods at these addresses for it and passes the request on to the one that does (`BACKEND_PEERS_HOST`, see [Several Pods](../docs/architecture/backend.md#several-pods)).
+
+`bot2` runs the [Bot Service](../docs/architecture/bot.md#bot-service-service). To add a bot to a game, the backend asks it through `bot2-service` (`BOT_SERVICE_URL`), and the bot then joins the game through `backend-service` like any player. The service has no authentication, since the backend checks the player's token, so the tunnel routes nothing to it. It always has one replica: each pod knows only its own bots, and the limits on bots are per pod. An update stops the old pod before it starts the new one (`Recreate`), which ends the bots in all games; players can add new ones once the new pod is ready.
+
+It requests 100m CPU and 512Mi of memory, and is limited to 1 CPU, all that one Python process can use, and 1Gi.
 
 ## Container Security
 
@@ -496,7 +506,8 @@ This comes from Cloudflare's documentation and the source of `cloudflared`, not 
 | `backend-peers` publishes pods that are not ready | The games of a pod that misses its readiness probe go on, and a new pod can be found before it takes traffic |
 | Runtime config.js injection | Avoids rebuilding frontend image for URL changes |
 | Separate hostnames (api/game) | Clean routing; WebSocket support on api hostname |
-| bot2 serves bots on the CPU | The pod's live-bot inference runs on the CPU by default (`DEFAULT_DEVICE`); `DEFAULT_DEVICE=cuda` plus the GPU limit commented out in `bot2.yaml` selects a GPU |
+| bot2 serves bots on the CPU | Its image has the CPU build of PyTorch, which makes it several gigabytes smaller than one with CUDA. The models are small enough for one CPU to run every bot. Training, which can use a GPU, runs from a checkout |
+| bot2 has one replica and the strategy `Recreate` | A pod knows only the bots it runs, so with two pods a request to remove a bot could reach the wrong one, and each would allow the full number of bots |
 | 2 cloudflared replicas | High availability for tunnel |
 | envsubst for templating | Simple, standard tool for environment variable substitution in manifests (restricted to our variables so nginx's `$uri` etc. survive; `install.ps1` does the same substitution natively) |
 | Per-checkout clusters by default | Parallel worktrees and coding agents don't collide on cluster names, image tags, kubectl context, or the tunnel |

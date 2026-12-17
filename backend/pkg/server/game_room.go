@@ -76,6 +76,9 @@ type TrainingOptions struct {
 	MaxGameDurationSec int
 	// DisableRespawnTimer enables instant respawn when true
 	DisableRespawnTimer bool
+	// DisableRespawn keeps a dead player dead until the room is reset, as in a round of a
+	// match. It overrides DisableRespawnTimer
+	DisableRespawn bool
 	// MaxKills is the maximum number of kills before game ends (0 = unlimited)
 	MaxKills int
 }
@@ -464,6 +467,8 @@ func (r *GameRoom) AddPlayer(playerID string, player *ConnectedPlayer) error {
 			if !r.match.waiting() {
 				gameObject.StartDead()
 			}
+		} else if r.TrainingOptions != nil && r.TrainingOptions.Enabled && r.TrainingOptions.DisableRespawn {
+			gameObject.SetRespawnCondition(func() bool { return false })
 		}
 
 		// Add player's GameObject to the object manager if it exists

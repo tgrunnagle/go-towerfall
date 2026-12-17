@@ -20,23 +20,35 @@ const (
 	lavaEnd   = 60 * time.Second
 )
 
-// lavaTest plays a match with sudden death whose first round starts at sim time 0.
+// lavaTest plays a match with sudden death.
 type lavaTest struct {
 	*matchTest
+	// playingAt is when the current round began to be played, after its countdown
+	playingAt time.Time
 }
 
 func newLavaTest(t *testing.T, opts ...RoomOption) *lavaTest {
 	t.Helper()
 	room, clock := newManualClockRoom(t, nil, append([]RoomOption{WithRounds(3), WithSuddenDeath()}, opts...)...)
-	m := &lavaTest{&matchTest{t: t, room: room, clock: clock}}
-	m.tick(0)
-	m.assertPhase(types.MatchPhasePlaying, 1)
+	m := &lavaTest{matchTest: &matchTest{t: t, room: room, clock: clock}}
+	m.startPlaying(1)
 	return m
 }
 
-// elapsed is how long ago the test began.
+// startPlaying ticks through the countdown of a round that begins now, and takes the time from
+// then on.
+func (m *lavaTest) startPlaying(round int) {
+	m.t.Helper()
+	m.tick(0)
+	m.assertPhase(types.MatchPhaseCountdown, round)
+	m.tick(roundCountdown)
+	m.assertPhase(types.MatchPhasePlaying, round)
+	m.playingAt = m.clock.Now()
+}
+
+// elapsed is how long the round has been played.
 func (m *lavaTest) elapsed() time.Duration {
-	return m.clock.Now().Sub(time.Unix(0, 0))
+	return m.clock.Now().Sub(m.playingAt)
 }
 
 // update ticks the room d later and returns what the server sends for that, or nil.
@@ -123,10 +135,10 @@ func TestLava_EveryMap_RoundEndsInTime(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				m := &lavaTest{&matchTest{t: t, room: room, clock: clock}}
+				m := &lavaTest{matchTest: &matchTest{t: t, room: room, clock: clock}}
 				m.join("killer")
 				m.join("victim")
-				m.tick(0)
+				m.startPlaying(1)
 
 				died := 0
 				for m.room.match.phase == types.MatchPhasePlaying && m.elapsed() < lavaEnd {
@@ -404,8 +416,8 @@ func TestLava_OnlyWithSuddenDeath(t *testing.T) {
 	t.Run("without it", func(t *testing.T) {
 		t.Parallel()
 		room, clock := newManualClockRoom(t, nil, WithRounds(3))
-		m := &lavaTest{&matchTest{t: t, room: room, clock: clock}}
-		m.tick(0)
+		m := &lavaTest{matchTest: &matchTest{t: t, room: room, clock: clock}}
+		m.startPlaying(1)
 		for m.elapsed() < lavaEnd {
 			// Below where the surface would be from 43 s on
 			m.hold("killer", 200, groundY)
@@ -433,7 +445,7 @@ func TestLava_OnlyWithSuddenDeath(t *testing.T) {
 	t.Run("sent while playing only", func(t *testing.T) {
 		t.Parallel()
 		room, clock := newManualClockRoom(t, nil, WithRounds(3), WithSuddenDeath())
-		m := &lavaTest{&matchTest{t: t, room: room, clock: clock}}
+		m := &lavaTest{matchTest: &matchTest{t: t, room: room, clock: clock}}
 		assertLava := func(want *types.LavaInfo) {
 			t.Helper()
 			if got := room.matchInfo().Lava; !reflect.DeepEqual(got, want) {
@@ -442,12 +454,18 @@ func TestLava_OnlyWithSuddenDeath(t *testing.T) {
 		}
 		assertLava(nil)
 		m.tick(5 * time.Second)
-		assertLava(&types.LavaInfo{StartMs: 45_000, EndMs: 65_000, FromY: 640, ToY: -40})
+		m.assertPhase(types.MatchPhaseCountdown, 1)
+		assertLava(nil)
+		m.tick(roundCountdown)
+		// From the end of the countdown, at 6.8 s
+		assertLava(&types.LavaInfo{StartMs: 46_800, EndMs: 66_800, FromY: 640, ToY: -40})
 		m.kill("killer", "victim")
 		m.assertPhase(types.MatchPhaseRoundOver, 1)
 		assertLava(nil)
 		m.tick(roundOverTime)
-		assertLava(&types.LavaInfo{StartMs: 48_000, EndMs: 68_000, FromY: 640, ToY: -40})
+		assertLava(nil)
+		m.tick(roundCountdown)
+		assertLava(&types.LavaInfo{StartMs: 51_600, EndMs: 71_600, FromY: 640, ToY: -40})
 	})
 }
 
@@ -470,8 +488,8 @@ func TestLava_Items_NoneAppear(t *testing.T) {
 
 	// The next round has items again
 	m.tick(time.Second) // over: both die in the last tick
-	m.tick(roundOverTime)
-	m.assertPhase(types.MatchPhasePlaying, 2)
+	m.clock.Advance(roundOverTime)
+	m.startPlaying(2)
 	m.tick(39 * time.Second)
 	onlyItem(t, m.room)
 

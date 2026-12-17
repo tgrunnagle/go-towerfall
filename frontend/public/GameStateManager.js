@@ -5,6 +5,7 @@ import { ArrowGameObject } from './game_objects/ArrowGameObject.js';
 import { ItemGameObject } from './game_objects/ItemGameObject.js';
 import { AnimationsManager, createBlinkPuff, createCatchFlash, createExplosionRing, createShieldPop, createSwapRing } from './AnimationsManager.js';
 import { BlockLayer } from './BlockLayer.js';
+import { Countdown, GO_STEP } from './Countdown.js';
 import { isDevMode } from './DevMode.js';
 import { Constants } from './Constants.js';
 import { createBurstAnimation, Impact, isReducedMotion } from './KillEffects.js';
@@ -45,6 +46,7 @@ export class GameStateManager {
         this.killFeed = new KillFeed();
         this.roomEffects = new RoomEffects();
         this.lava = new Lava();
+        this.countdown = new Countdown();
         this.impact = new Impact();
         this.replay = new Replay();
         // The picture of the world shown during a hit-pause, and the start of
@@ -96,6 +98,7 @@ export class GameStateManager {
         this.matchSeq = 0;
         // The lava of that match
         this.lava.reset();
+        this.countdown.reset();
         // The effects of room items, which the next room may not have
         this.roomEffects.reset();
         // Pictures of a match, which the next room may not have
@@ -277,7 +280,7 @@ export class GameStateManager {
             this.trainingInfoSeq = payload.seq ?? this.trainingInfoSeq;
         }
 
-        // Store how the match stands for the score
+        // Store how the match stands for the score and the countdown
         if (payload.match && !(payload.seq < this.matchSeq)) {
             const previousMatch = this.match;
             this.match = payload.match;
@@ -285,6 +288,7 @@ export class GameStateManager {
             this.lava.update(payload.match.lava, payload.simTimeMs);
             if (this.match.phase !== previousMatch?.phase) this.replay.end();
             if (isWinningKill(previousMatch, this.match, payload.events)) this.replay.start(performance.now());
+            this.countdown.update(payload.match, payload.simTimeMs);
         }
 
         this.roomEffects.update(payload);
@@ -344,12 +348,16 @@ export class GameStateManager {
         const trainingInfoBottom = this.drawTrainingInfo(canvasCtx);
         this.killFeed.render(canvasCtx, timestamp, this.canvasSizeX - Constants.OVERLAY_MARGIN_PX,
             trainingInfoBottom + Constants.OVERLAY_MARGIN_PX);
+        this.countdown.draw(canvasCtx, timestamp, this.canvasSizeX / 2, this.canvasSizeY / 2);
         this.drawReticle(canvasCtx);
     }
 
-    // No message says that a shot is fully charged or that a fuse ticks: the shot indicator and
-    // the time left tell. The fuse is heard from a player that a cloak hides too
+    // No message says that a shot is fully charged, that a fuse ticks or that a step of the
+    // countdown starts: the shot indicator and the time left tell. The fuse is heard from a
+    // player that a cloak hides too
     playTimedSounds(timestamp) {
+        const step = this.countdown.takeStep(timestamp);
+        if (step) this.sounds.play(step === GO_STEP ? 'go' : 'countdown', true);
         Object.entries(this.gameObjects).forEach(([objectId, gameObject]) => {
             if (!(gameObject instanceof PlayerGameObject)) return;
             if (gameObject.takeFullCharge(timestamp)) this.sounds.play('fullCharge', this.isCurrentPlayer(objectId));

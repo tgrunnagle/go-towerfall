@@ -4,6 +4,7 @@ This module provides the main ModelRegistry class for managing trained models
 with associated metadata. A self-play run's registry is also its opponent pool.
 """
 
+import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
@@ -307,6 +308,50 @@ class ModelRegistry:
 
         return model_id
 
+    def copy_model(self, model_id: str, target: "ModelRegistry") -> None:
+        """Copy a model to another registry, under the same ID.
+
+        Args:
+            model_id: Unique model identifier
+            target: Registry to add the copy to
+
+        Raises:
+            ModelNotFoundError: If model is not found
+            ModelFileMissingError: If the model's file is not on disk
+            ModelAlreadyExistsError: If the target has a model with this ID
+            ValueError: If the metadata names another model, or a file outside the
+                model's directory, as the copy is written to where it says
+        """
+        metadata = self.get_metadata(model_id)
+        model_dir = Path(StorageBackend.MODELS_DIR, model_id)
+        if (
+            metadata.model_id != model_id
+            or Path(metadata.checkpoint_path).parent != model_dir
+        ):
+            raise ValueError(
+                f"The metadata of model '{model_id}' names model "
+                f"'{metadata.model_id}' and file '{metadata.checkpoint_path}'"
+            )
+        source_path = self.registry_path / metadata.checkpoint_path
+        if not source_path.is_file():
+            raise ModelFileMissingError(model_id, source_path)
+
+        backend = target._backend
+        with backend.lock:
+            if backend.get_model_dir(model_id).exists():
+                raise ModelAlreadyExistsError(
+                    f"Model with ID '{model_id}' already exists in "
+                    f"{target.registry_path}"
+                )
+            target_path = target.registry_path / metadata.checkpoint_path
+            target_path.parent.mkdir(parents=True)
+            try:
+                shutil.copyfile(source_path, target_path)
+                backend.save_metadata(metadata)
+            except BaseException:
+                backend.delete_model(model_id)
+                raise
+
     def get_sb3_model(
         self,
         model_id: str,
@@ -317,7 +362,7 @@ class ModelRegistry:
         """Load a Stable-Baselines3 PPO model and its metadata by ID.
 
         The spaces recorded in the entry's metadata are checked before any
-        weights are read.
+        weights are read, and those of the model itself after.
 
         Args:
             model_id: Unique model identifier
@@ -353,6 +398,11 @@ class ModelRegistry:
         if not checkpoint_path.is_file():
             raise ModelFileMissingError(model_id, checkpoint_path)
         model = PPO.load(checkpoint_path, env=env, device=device, seed=seed)
+        check_model_spaces(
+            f"Model '{model_id}'",
+            _sb3_observation_size(model.observation_space),
+            _sb3_action_dims(model.action_space),
+        )
 
         return model, metadata
 

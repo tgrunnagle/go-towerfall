@@ -911,10 +911,10 @@ class TestBotManagerErrorHandling:
                 )
             )
 
-            # Should fail because no registry
+            # Should fail because no model is loaded without a registry
             assert response.success is False
-            assert response.error is not None
-            assert "registry" in response.error.lower()
+            assert response.status_code == 400
+            assert response.error == "Model 'some_model' is not available"
 
         finally:
             await manager.shutdown()

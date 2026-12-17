@@ -165,13 +165,17 @@ test('a winning kill is shown again at half speed: the game goes on', () => {
     kill();
     assert.ok(replayTimes(1000).length > 0);
 
-    // Messages go on, and the next round ends the replay at once
+    // Messages go on, and the countdown of the next round ends the replay at once
     update({ objectStates: statesById(playerState('p2', { x: 350 })), match: won() });
     assert.ok(replayed(frame(clock.now + 10)));
-    update({ fullUpdate: true, objectStates: statesById(playerState('p1'), playerState('p2', { x: 400 })), match: matchState('playing', { round: 2 }) });
+    const players = statesById(playerState('p1'), playerState('p2', { x: 400 }));
+    update({ fullUpdate: true, objectStates: players, simTimeMs: 0, match: matchState('countdown', { round: 2, countdownEndMs: 1800 }) });
     const drawn = frame(clock.now + 10);
     assert.equal(replayed(drawn), undefined);
     assert.ok(showsWorld(drawn));
+    assert.ok(texts(drawn).includes('3'));
+    play(1790);
+    update({ fullUpdate: true, objectStates: players, simTimeMs: 1800, match: matchState('playing', { round: 2 }) });
     assert.deepEqual(replayTimes(3000), []);
 
     // So does leaving the game
@@ -180,6 +184,23 @@ test('a winning kill is shown again at half speed: the game goes on', () => {
     game.exitGame();
     startGame(playing);
     assert.deepEqual(replayTimes(3000), []);
+});
+
+test('a kill soon after a countdown is shown with its end, without the numbers', () => {
+    startGame(matchState('countdown', { countdownEndMs: 1800 }));
+    update({ objectStates: {}, simTimeMs: 0, match: matchState('countdown', { countdownEndMs: 1800 }) });
+    play(1800);
+    const startedAt = clock.now;
+    update({ objectStates: {}, simTimeMs: 1800, match: playing });
+    play(300);
+    const killedAt = clock.now;
+    kill();
+
+    const pictures = new Set();
+    for (let ms = REPLAY_STARTS_MS; ms < REPLAY_ENDS_MS; ms += 10) pictures.add(replayed(frame(killedAt + ms)));
+    assert.ok([...pictures].some(({ takenMs }) => takenMs < startedAt));
+    assert.ok([...pictures].some(({ takenMs }) => takenMs > startedAt));
+    for (const picture of pictures) assert.deepEqual(texts(picture.shows).filter(text => !['p1', 'p2'].includes(text)), []);
 });
 
 test('what shows no replay', () => {

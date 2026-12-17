@@ -24,6 +24,7 @@ frontend/
 │   ├── KillEffects.js              # A kill's particles, shake and hit-pause, reduced motion
 │   ├── KillFeed.js                 # Who killed whom, at the top right
 │   ├── MatchScore.js               # Score of a match at the top centre, when a round starts
+│   ├── Countdown.js                # 3, 2, 1, Go! at the start of a round
 │   ├── Replay.js                   # Pictures of a match, the replay of the kill that wins a round
 │   ├── Lava.js                     # The lava of a match with sudden death, and its notice
 │   ├── RoomEffects.js              # Effects of room items: a banner at the top centre, a tint
@@ -181,7 +182,7 @@ Singleton `Game` class exposed as `window.gameInstance`. Manages the WebSocket c
 - `handleKeyDown/Up` (L465-494) - W, A, S, D and Space (sent as `SPACE`) -> one `Key` WebSocket message per press and per release, without auto-repeat. Space neither scrolls the page nor presses a focused button. These presses are ignored once the canvas has left the page. M mutes or unmutes (see Sounds below)
 - `pressKey/releaseKey` (L504-517) - Press or release a key for one device. The server holds one state per key, so a key is sent as pressed by the first device that holds it, and as released once none does
 - `handleBlur` (L498-501) - When the window loses focus, releases every key of the keyboard and loses the pad (see Controller below). The key-ups would otherwise be lost, and the server steers by the keys it believes are held
-- `resendMoveKeys` (L526-530) - When a round starts, and after each rejoin, sends a key-down for A and D if any device holds them (see Match score below)
+- `resendMoveKeys` (L526-530) - When the countdown of a round starts, and after each rejoin, sends a key-down for A and D if any device holds them (see Match score below)
 - `handleCanvasMouseMove` (L542-546) - Stores the mouse position in the window (`mousePosition`) and makes the mouse the aim device (`aimWithMouse()`, L548-551)
 - `handleCanvasMouseDown/Up` (L553-572) - `Click` WebSocket message with position and button, through `startDraw()`, `releaseDraw()` and `catchOrCancel()` (L575-587), which the pad calls too
 - `updatePad` (L601-612), `sendPadChanges` (L615-624), `losePad` (L628-632) - Controller input (see Controller below)
@@ -203,11 +204,12 @@ Browsers report a controller only after a button on it has been pressed, and som
 
 Manages game object instances, processes server updates, and renders to canvas.
 
-**Key properties** (lines 18-57):
+**Key properties** (lines 19-59):
 - `gameObjects` - Map of objectId -> GameObject instance
 - `spectators` - List of spectator names
 - `trainingInfo` - Training mode overlay data
 - `match` - How the match stands, null in free play (see Match score below)
+- `countdown` - Countdown instance, the countdown of the last round that started (see Match score below)
 - `currentPlayerObjectId` - Player's own object ID
 - `pointer` - Where the reticle is in game coordinates, updated each frame: the mouse position, or a point along the controller's aim. Null until the player aims and after `reset()`
 - `aimAngle` - The angle a controller aims at, null while the mouse aims (see Aim below)
@@ -225,32 +227,32 @@ Manages game object instances, processes server updates, and renders to canvas.
 
 | Method | Location | Purpose |
 |--------|----------|---------|
-| `handleGameStateUpdate()` | L135-291 | Processes full/partial state updates, creates/updates/destroys objects |
-| `handlePlayerDied()` | L293-308 | Starts everything that shows a kill: the blink, the particles, the kill feed line, the sound, the shake and the hit-pause |
-| `render()` | L335-348 | Draws the world or a replay, then the overlays and the reticle. Also plays the sounds of a full charge and of a hot potato's fuse that are due (`playTimedSounds()`, L350-358) |
-| `renderWorldOrReplay()` | L362-371 | Draws the replay of a winning kill, or the world, which it keeps as a picture in a match |
-| `renderWorld()` | L375-395 | Draws the world, or the picture held during a hit-pause |
-| `drawWorld()` | L398-420 | Draws the cached backdrop and blocks, then objects, the lava and animations, all moved by the shake |
-| `handleMouseMove()` | L483-486 | Stores the pointer position and lets the mouse aim |
-| `handlePadAim()` | L494-498 | Lets the controller aim, at an angle or at the aim the player has |
-| `endPadAim()` | L501-503 | Lets the mouse aim again, called by `aimWithMouse()` when the mouse moves or a button of it is pressed |
-| `updateAim()` | L508-521 | Points the current player at the pointer or along the controller's angle, each frame |
-| `pointAlongAim()` | L525-531 | The point at a distance from the player along its aim |
-| `getAimState()` | L535-544 | Current player's aim, the server's aim for it, and whether it is alive |
-| `drawSpectators()` | L422-436 | Renders spectator list (top-left) |
-| `drawTrainingInfo()` | L439-481 | Renders training mode overlay (top-right) and returns where it ends, so that the kill feed starts below it |
-| `isReticleShown()` | L553-555 | Whether there is a pointer position and a current player to aim |
-| `drawReticle()` | L558-568 | Draws the reticle at the pointer, or a plain ring until `items.png` loads (`drawPlainReticle()`, L570-590) |
+| `handleGameStateUpdate()` | L138-295 | Processes full/partial state updates, creates/updates/destroys objects |
+| `handlePlayerDied()` | L297-312 | Starts everything that shows a kill: the blink, the particles, the kill feed line, the sound, the shake and the hit-pause |
+| `render()` | L339-353 | Draws the world or a replay, then the overlays and the reticle. Also plays the sounds of a full charge, of a hot potato's fuse and of a countdown that are due (`playTimedSounds()`, L355-366) |
+| `renderWorldOrReplay()` | L370-379 | Draws the replay of a winning kill, or the world, which it keeps as a picture in a match |
+| `renderWorld()` | L383-403 | Draws the world, or the picture held during a hit-pause |
+| `drawWorld()` | L406-428 | Draws the cached backdrop and blocks, then objects, the lava and animations, all moved by the shake |
+| `handleMouseMove()` | L491-494 | Stores the pointer position and lets the mouse aim |
+| `handlePadAim()` | L502-506 | Lets the controller aim, at an angle or at the aim the player has |
+| `endPadAim()` | L509-511 | Lets the mouse aim again, called by `aimWithMouse()` when the mouse moves or a button of it is pressed |
+| `updateAim()` | L516-529 | Points the current player at the pointer or along the controller's angle, each frame |
+| `pointAlongAim()` | L533-539 | The point at a distance from the player along its aim |
+| `getAimState()` | L543-552 | Current player's aim, the server's aim for it, and whether it is alive |
+| `drawSpectators()` | L430-444 | Renders spectator list (top-left) |
+| `drawTrainingInfo()` | L447-489 | Renders training mode overlay (top-right) and returns where it ends, so that the kill feed starts below it |
+| `isReticleShown()` | L561-563 | Whether there is a pointer position and a current player to aim |
+| `drawReticle()` | L566-576 | Draws the reticle at the pointer, or a plain ring until `items.png` loads (`drawPlainReticle()`, L578-598) |
 
-**State update flow** (`handleGameStateUpdate`, L135-291):
+**State update flow** (`handleGameStateUpdate`, L138-295):
 Steps 1 to 3, and the removal by `object_destroyed` in step 5, skip an object that a newer message has been applied to, and step 6 skips training info or a match older than the one shown (see [Order of updates](#order-of-updates)).
 
-1. For `fullUpdate`: Remove objects not in payload, except those that an `object_destroyed` event of the same message names, which step 5 removes (L138-147)
-2. Create new `GameObject` instances by `objectType` (L150-198)
-3. Update existing objects with `setServerState()`, and play the sounds of the change (L199-210)
-4. Record the message's `seq` (`recordUpdateOrder()`, L228)
-5. Process events: object_created, object_destroyed, player_died, arrow_caught, explosion, shield_popped, swap, blink, collision (L230-272). One that names an object the client does not hold is ignored, except that a kill of an unknown player still gets its line, sound, shake and hit-pause, and a catch or a shield pop of an unknown player its ring. An explosion names no object
-6. Store training info for overlay (L274-278), how the match stands for the score (L280-288), which can end or start a replay, and the room effects (L290)
+1. For `fullUpdate`: Remove objects not in payload, except those that an `object_destroyed` event of the same message names, which step 5 removes (L141-150)
+2. Create new `GameObject` instances by `objectType` (L153-201)
+3. Update existing objects with `setServerState()`, and play the sounds of the change (L202-213)
+4. Record the message's `seq` (`recordUpdateOrder()`, L231)
+5. Process events: object_created, object_destroyed, player_died, arrow_caught, explosion, shield_popped, swap, blink, collision (L233-275). One that names an object the client does not hold is ignored, except that a kill of an unknown player still gets its line, sound, shake and hit-pause, and a catch or a shield pop of an unknown player its ring. An explosion names no object
+6. Store training info for overlay (L277-281), how the match stands for the score and the countdown (L283-292), which can end or start a replay, and the room effects (L294)
 
 ### Aim ([Aim.js](../../frontend/public/Aim.js))
 
@@ -456,7 +458,8 @@ The server sends nothing for it: the client shows pictures of what it has drawn 
 - **Pictures.** In a match room, `keep()` (L86-98) copies the canvas after `renderWorld()` and before the overlays, for the last 1.2 s, at most `REPLAY_PICTURES_PER_SEC` (60) a second. Each has half the size of the room in game pixels (400x300), which is the size of the art's own pixels. The at most 72 canvases are used again and take about 35 MB. `reset()` frees them: when the game is left, also with the browser's Back button, and when the client joins or rejoins a room. In free play and with reduced motion none are kept.
 - **Start.** `isWinningKill()` (L12-17) finds it in the update that ends the round, which carries the new phase and the deaths of its tick: the phase leaves `playing`, somebody has won, and somebody other than the winner has died. So there is no replay after a draw, or after a win because the others left. `start()` (L42-51) also refuses one with reduced motion, or with less than `REPLAY_MIN_MS` (0.5 s) of pictures, as after a join or on a page that was hidden.
 - **Times.** It begins `REPLAY_DELAY_MS` (0.4 s) after that update, and shows what happened from `REPLAY_BEFORE_MS` (1 s) before the update to `REPLAY_AFTER_MS` (0.2 s) after it at `REPLAY_SPEED` (0.5), so it takes 2.4 s. With fewer pictures it begins with the oldest one and is shorter. It is over 2.8 s after the update, which fits in the 3 s of `round_over` (see [backend.md](backend.md#matches)).
-- **Meanwhile** it stands in for the world only. The overlays and the reticle are drawn over it, and messages, keys, the aim and the sounds of the game go on. No sound plays again, and no pictures are taken. It ends at once when the phase changes or the game is left.
+- **Meanwhile** it stands in for the world only. The overlays and the reticle are drawn over it, and messages, keys, the aim and the sounds of the game go on. No sound plays again, and no pictures are taken. It ends at once when the phase changes, as at the start of the next round's [countdown](#match-score-matchscorejs), or when the game is left.
+- **Soon after a countdown** the pictures from before the kill show the players as they waited for it to end. The numbers are an overlay, so they are not in them.
 
 ### Kill feed ([KillFeed.js](../../frontend/public/KillFeed.js))
 
@@ -468,7 +471,9 @@ The last kills, at the top right, below the training box if there is one. A line
 
 In a match room every `GameState` message carries `match` (see [backend.md](backend.md#matches)). `drawMatchScore()` (L25-46) draws it at the top centre, and returns where it ends, for players and spectators: a line per player with its name, cut to `OVERLAY_NAME_LENGTH` (16) characters, and its wins, in the player's colour. Below them it says that the game waits for a second player, who won the round or the match, or "Draw". In free play there is no `match` and nothing is drawn.
 
-**Round start.** The server forgets the held keys when it places the players. So when `isRoundStart()` (L7-10) finds that a round has started, `Game.resendMoveKeys()` sends a key-down for A and D if they are still held, the last pressed one last, and the player walks on without a new press. W, S and Space are not sent again, since they would act at once.
+**Round start.** The server forgets the held keys when it places the players, at the start of the countdown of a round. So when `isRoundStart()` (L7-10) finds that a countdown has started, `Game.resendMoveKeys()` sends a key-down for A and D if they are still held, the last pressed one last. The server remembers them, and the player walks as soon as the countdown ends, without a new press. Nothing is sent again when `playing` starts. W, S and Space are not sent again, since they act when they are pressed, not while they are held.
+
+**Countdown.** During the countdown `match` carries `countdownEndMs`, the sim time at which it ends. `Countdown` in [Countdown.js](../../frontend/public/Countdown.js) times that end from when each message arrived, `simTimeMs` before it, so it is off by the network latency. Of the messages of one countdown the one that puts the end earliest counts, so one that was held up on its way does not turn the countdown back. `draw()` shows 3, 2 and 1 large in the middle of the canvas, `COUNTDOWN_STEP_MS` (0.6 s) each, and then "Go!" for `COUNTDOWN_GO_MS` (0.5 s), also to spectators. A client whose first message comes later starts at the step that is due. A match that ends during the countdown, since a player left, ends it without "Go!". Each step has a sound (see Sounds below).
 
 ### Lava ([Lava.js](../../frontend/public/Lava.js))
 
@@ -480,7 +485,7 @@ In a match with sudden death `match` carries `lava` during a round: when its sur
 
 ### Sounds ([Sounds.js](../../frontend/public/Sounds.js))
 
-The sounds come from the change between an object's old and new server state, like the shot indicator, so the server sends nothing for them, except for a kill and the pop of a shield, which have events. `SOUNDS` (L8-51) describes each as layers of tones and filtered noise, which `SoundPlayer` makes with the Web Audio API. There are no sound files.
+The sounds come from the change between an object's old and new server state, like the shot indicator, so the server sends nothing for them, except for a kill and the pop of a shield, which have events, and for a countdown, whose end is in `match`. `SOUNDS` (L8-59) describes each as layers of tones and filtered noise, which `SoundPlayer` makes with the Web Audio API. There are no sound files.
 
 | Sound | When | Found by |
 |-------|------|----------|
@@ -491,13 +496,14 @@ The sounds come from the change between an object's old and new server state, li
 | `bounce` | A bouncy arrow's `bnc` grows. Several bounces in one update make one sound | `ArrowGameObject.changeSounds()` |
 | `pickup` | `ac` grows on a player that lives and lived before, and `shcd` did not change (a room reset refills the arrows too, but it also moves `shcd`) | `PlayerGameObject.changeSounds()` |
 | `fuseTick` | The fuse of a hot potato ticks, or a player has just got one | `PlayerGameObject.takeFuseTick()`, asked each frame |
+| `countdown`, `go` | A countdown shows 3, 2 or 1, or "Go!" | `Countdown.takeStep()`, asked each frame |
 | `kill` | `player_died` | `GameStateManager.handlePlayerDied()` |
 | `shieldPop` | `shield_popped` | `GameStateManager.handleGameStateUpdate()` |
 
 - Every player's sounds play, except those of a player that a cloak hides from this client: `GameStateManager.playSoundOf()` drops them, a kill by such a player included. Only the fuse of a hot potato is heard from it too. Those that another player causes are quieter (`SOUND_OTHERS_VOLUME_RATIO`): an arrow's landing or bounce is caused by its owner, a kill by the killer, and the pop of a shield and the ticks of a fuse by its holder.
 - The first state seen of an object makes no sound, so joining a game is silent.
 - The same sound does not start twice within `SOUND_REPEAT_MS` (50 ms).
-- Browsers allow sound only after a click or a key, so `unlock()` (L65-76) runs on each one on the page, the lobby included, and on each button press of a controller that is read. A browser may still refuse a controller's. Until then, and in a browser without Web Audio, `play()` (L79-89) does nothing.
+- Browsers allow sound only after a click or a key, so `unlock()` (L73-84) runs on each one on the page, the lobby included, and on each button press of a controller that is read. A browser may still refuse a controller's. Until then, and in a browser without Web Audio, `play()` (L87-97) does nothing.
 
 **Mute.** M and the button below the canvas call `Game.toggleMuted()` (GameModule.js L450-455), which tells React through the `onMutedChange` callback. The choice is kept in `localStorage` under `towerfall.muted`. If it cannot be stored, it holds until the page closes.
 
@@ -528,11 +534,12 @@ Game timing and rendering constants:
 - Training overlay settings (L235-240)
 - Overlay margin and name length (L242-244)
 - Match score settings (L246-251)
-- Room effect banner settings (L253-260): font, colours, padding, height, gaps
-- Lava settings (L262-276): colours, waves, the notice and how long it shows
-- Kill feed settings (L278-286)
-- Plain reticle settings (L288-294): size, line and outline widths, colours
-- Replay settings (L296-308): times, speed, pictures per second, the label
+- Countdown settings (L253-261): number and time of the steps, which mirror the server's `roundCountdown`, time of "Go!", font, colours, outline
+- Room effect banner settings (L263-270): font, colours, padding, height, gaps
+- Lava settings (L272-286): colours, waves, the notice and how long it shows
+- Kill feed settings (L288-296)
+- Plain reticle settings (L298-304): size, line and outline widths, colours
+- Replay settings (L306-318): times, speed, pictures per second, the label
 
 ## React Application
 
@@ -658,7 +665,7 @@ Each game has a connection of its own, which `initGame()` opens and `exitGame()`
 | Type | Handler | Purpose |
 |------|---------|---------|
 | `RejoinGameResponse` | L348-392 | Auth confirmation, room/player info, `mapTheme` (see Blocks and backdrop) |
-| `GameState` | L394-398 | Object states + events + training info or match + room effects, numbered by `seq` (see Order of updates). Also carries `simTimeMs`, which each object named in it keeps in its `clientState`, for the time left of an item, and which times the room effects (see Items) and the lava (see Lava) |
+| `GameState` | L394-398 | Object states + events + training info or match + room effects, numbered by `seq` (see Order of updates). Also carries `simTimeMs`, which each object named in it keeps in its `clientState`, for the time left of an item, and which times the room effects (see Items) the countdown of a round (see Match score) and the lava (see Lava) |
 | `Spectators` | L400-402 | Spectator list update |
 | `ExitGameResponse` | L404-406 | Exit confirmation |
 | `Error` | L408-414 | Error message |
@@ -670,7 +677,7 @@ The server sends updates in parallel, so two of them can arrive in the wrong ord
 - What a message says about an object is dropped if a message with a higher `seq` about that object has been applied (`isOutdated()`). The rest of the message still applies, and its events still play.
 - A full update says something about every object: one it leaves out is gone. So neither a removed object nor one missing from a newer full update comes back, and an older full update does not remove an object a newer message added.
 - `trainingInfo` and `match` each follow the newest message that carried them. The room effects follow the newest message, and one without them ends them.
-- A successful `RejoinGameResponse` and `reset()` start over (`startUpdateOrder()`), since another room counts from 1 again. They also drop `match`, the room effects and the pictures for a replay: the next room may be in free play, and has none. The server sends no update of the room before after that response.
+- A successful `RejoinGameResponse` and `reset()` start over (`startUpdateOrder()`), since another room counts from 1 again. They also drop `match`, the countdown, the room effects and the pictures for a replay: the next room may be in free play, and has none. The server sends no update of the room before after that response.
 - A message without `seq` always applies.
 
 `objectSeqs` holds the `seq` of the newest message about an object only until a newer full update covers it, so it does not grow.
@@ -706,19 +713,20 @@ animate(timestamp) {
 }
 ```
 
-### Render Order ([GameStateManager.js:335-420](../../frontend/public/GameStateManager.js#L335-L420))
+### Render Order ([GameStateManager.js:339-428](../../frontend/public/GameStateManager.js#L339-L428))
 
-Steps 1 to 3 are the world, which a kill can shake, and hold still as one picture (see Kill effects above). During a [replay](#replay-replayjs) a picture from before and its label are drawn instead (L367). In a match the world is kept as a picture after step 3, before the overlays (L370).
+Steps 1 to 3 are the world, which a kill can shake, and hold still as one picture (see Kill effects above). During a [replay](#replay-replayjs) a picture from before and its label are drawn instead (L375). In a match the world is kept as a picture after step 3, before the overlays (L378).
 
-1. Copy the cached backdrop and block layer (L409-410), which covers the whole canvas, and tint it while a room effect lasts (L411)
-2. Render all other game objects (L413-415)
-3. Render the lava over the blocks and all of these (L417), then the animations (L418), so that a death in it is seen
-4. Draw spectator list - top-left (L338)
-5. Draw the match score - top centre (L339-341)
-6. Draw the banners of the room effects - top centre, below the match score (L342)
-7. Announce the lava - centre, in the upper half (L343)
-8. Draw training info overlay, then the kill feed below it - top-right (L344-346)
-9. Draw the reticle at the pointer (L347), over everything else
+1. Copy the cached backdrop and block layer (L417-418), which covers the whole canvas, and tint it while a room effect lasts (L419)
+2. Render all other game objects (L421-423)
+3. Render the lava over the blocks and all of these (L425), then the animations (L426), so that a death in it is seen
+4. Draw spectator list - top-left (L342)
+5. Draw the match score - top centre (L343-345)
+6. Draw the banners of the room effects - top centre, below the match score (L346)
+7. Announce the lava - centre, in the upper half (L347)
+8. Draw training info overlay, then the kill feed below it - top-right (L348-350)
+9. Draw the countdown of a round - centre (L351)
+10. Draw the reticle at the pointer (L352), over everything else
 
 ## Build Configuration
 
@@ -760,15 +768,16 @@ window.APP_CONFIG = {
 | Game singleton | GameModule.js | 37-110 | Constructor, properties |
 | WebSocket connect | GameModule.js | 229-279 | One connection per game, with reconnect |
 | Message routing | GameModule.js | 321-346 | handleMessage switch |
-| State updates | GameStateManager.js | 135-291 | handleGameStateUpdate |
-| Canvas rendering | GameStateManager.js | 335-420 | render, renderWorldOrReplay, renderWorld, drawWorld |
+| State updates | GameStateManager.js | 138-295 | handleGameStateUpdate |
+| Canvas rendering | GameStateManager.js | 339-428 | render, renderWorldOrReplay, renderWorld, drawWorld |
 | Kill effects | KillEffects.js | 5-70 | createBurstAnimation, Impact |
 | Kill feed | KillFeed.js | 11-53 | KillFeed |
 | Replay | Replay.js | 12-107 | isWinningKill, Replay |
 | Match score | MatchScore.js | 7-46 | isRoundStart, drawMatchScore |
+| Countdown | Countdown.js | 4-74 | GO_STEP, Countdown |
 | Lava | Lava.js | 8-103 | Lava: surface, waves and notice |
 | Room effects | RoomEffects.js | 9-94 | RoomEffects: banners and tint; drawIcon |
-| Sounds and mute | Sounds.js | 8-144 | SOUNDS, SoundPlayer |
+| Sounds and mute | Sounds.js | 8-152 | SOUNDS, SoundPlayer |
 | Sprite frames and drawing | Sprites.js | 32-174 | FRAMES, sprites |
 | Player pose rule | PlayerPose.js | 16-39 | nextPose |
 | Backdrop and blocks | BlockLayer.js | 63-131 | BlockLayer |

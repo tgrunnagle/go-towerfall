@@ -250,6 +250,16 @@ export class Constants {
     static MATCH_SCORE_PADDING_PX = 6;
     static MATCH_SCORE_LINE_HEIGHT_PX = 22;
 
+    // Countdown of a round (see Countdown.js). The steps mirror roundCountdown, 1.8 s, in
+    // backend/pkg/server/match.go
+    static COUNTDOWN_STEPS = 3;
+    static COUNTDOWN_STEP_MS = 600;
+    static COUNTDOWN_GO_MS = 500;
+    static COUNTDOWN_FONT = '160px VT323, Arial';
+    static COUNTDOWN_COLOR = '#FFFFFF';
+    static COUNTDOWN_OUTLINE_COLOR = '#2b2233';
+    static COUNTDOWN_OUTLINE_WIDTH = 12;
+
     // Banners of the room effects, such as the low gravity, in a row at the top centre, below
     // the score of a match (see RoomEffects.js)
     static ROOM_EFFECT_FONT = '20px VT323, Arial';

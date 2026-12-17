@@ -14,9 +14,10 @@ from bot.config import NetworkConfig, PPOConfig, PPOCoreConfig, TrainingConfig
 from bot.controls import CONTROL_DIMS
 from bot.gym import SteppedVecEnv, TerminationConfig
 from bot.gym.model_opponent import ModelOpponent
-from bot.training import OrchestratorConfig, SelfPlayTrainer, TrainingGameConfig
-from bot.training.orchestrator_config import MetricsLoggerConfig
+from bot.training.orchestrator_config import MetricsLoggerConfig, OrchestratorConfig
 from bot.training.registry import ModelRegistry
+from bot.training.self_play import SelfPlayTrainer
+from bot.training.server_manager import TrainingGameConfig
 from tests.conftest import requires_server
 
 NUM_ENVS = 4

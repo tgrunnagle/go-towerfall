@@ -42,12 +42,15 @@ class RewardConfig:
         timestep_penalty: Small penalty per step to encourage efficiency. Default: -0.001
         stomp_kill_reward: Reward for a kill by landing on the opponent, in place
             of kill_reward. Default: None, the same as kill_reward
+        win_reward: Reward for winning the episode, on top of its kills. The
+            environment adds it. Default: 0.0
     """
 
     kill_reward: float = 1.0
     death_penalty: float = -1.0
     timestep_penalty: float = -0.001
     stomp_kill_reward: float | None = None
+    win_reward: float = 0.0
 
 
 class RewardFunction(Protocol):
