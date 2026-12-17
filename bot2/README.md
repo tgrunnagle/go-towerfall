@@ -160,8 +160,9 @@ hardly use.
 earlier models, the rule-based bots and itself. It beats `ppo_gen_001` in 98.5% of episodes
 (97.5% to 99.1%) and `ppo_gen_000` in 98.1% (97.1% to 98.8%), and is the last one standing
 in 92.7% (90.9% to 94.2%) of free-for-alls against two `ppo_gen_001`, where an equal player
-would win about a third. The CLI trains against one opponent only, so it does not reproduce
-this model.
+would win about a third. The CLI trains against one opponent only, so this model was made
+with [scripts/train_free_for_all.py](scripts/train_free_for_all.py), in two phases that its
+docstring describes. It writes checkpoints and registers nothing.
 
 A run registers its models beside the one it starts from, so train in a copy. The copy's
 directory must not exist yet, or `cp -r` puts the copy inside it:
