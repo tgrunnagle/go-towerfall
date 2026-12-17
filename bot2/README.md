@@ -142,18 +142,26 @@ uv run python -m bot.cli train resume \
 
 ### Training on from the pretrained models
 
-[pretrained/](pretrained/) is a committed registry with two models. Win rates (with 95%
+[pretrained/](pretrained/) is a committed registry with three models. Win rates (with 95%
 CI) are over 1,000 one-life episodes each on the default map:
 
 | Model | Steps | vs `rule_based` | vs `rule_based_varied` | Wins by stomp |
 |---|---|---|---|---|
 | `ppo_gen_000` | 16M | 86.5% (84.2% to 88.5%) | 68.5% (65.6% to 71.3%) | 99% |
 | `ppo_gen_001` | 29M | 99.7% (99.1% to 99.9%) | 96.2% (94.8% to 97.2%) | 0.2% and 3% |
+| `ppo_gen_002` | 60M | 99.5% (98.8% to 99.8%) | 99.1% (98.3% to 99.5%) | 0.2% and 0.5% |
 
 `ppo_gen_001` was trained on from `ppo_gen_000` with `stomp_kill_reward: 0.2`, where an
 arrow kill earns 1.0, and wins by shooting. It beats `ppo_gen_000` in 60.7% of episodes
 (57.6% to 63.7%), and nearly all its losses there are to stomps, which the rule-based bots
 hardly use.
+
+`ppo_gen_002` was trained on from `ppo_gen_001`, alone and in free-for-alls, against both
+earlier models, the rule-based bots and itself. It beats `ppo_gen_001` in 98.5% of episodes
+(97.5% to 99.1%) and `ppo_gen_000` in 98.1% (97.1% to 98.8%), and is the last one standing
+in 92.7% (90.9% to 94.2%) of free-for-alls against two `ppo_gen_001`, where an equal player
+would win about a third. The CLI trains against one opponent only, so it does not reproduce
+this model.
 
 A run registers its models beside the one it starts from, so train in a copy. The copy's
 directory must not exist yet, or `cp -r` puts the copy inside it:
@@ -165,7 +173,7 @@ uv run python -m bot.cli train start --config config/from_pretrained.yaml
 
 [config/from_pretrained.yaml](config/from_pretrained.yaml) starts from `ppo_gen_001`, sets
 its network size, which a run that starts from it must have, and trains against
-`rule_based_varied`. For self-play, which draws both models as opponents, give the run a
+`rule_based_varied`. For self-play, which draws all the models as opponents, give the run a
 copy of its own:
 
 ```bash
@@ -321,6 +329,7 @@ uv run python -m bot.cli model evaluate <id>            # Win rate (95% CI), and
 uv run python -m bot.cli model evaluate <id> --opponent rule_based --episodes 200  # vs the rule-based stage
 uv run python -m bot.cli model evaluate .training_runs/<run-id>/checkpoints/checkpoint_2000000.zip --episodes 200  # Evaluate a checkpoint
 uv run python -m bot.cli model evaluate <id> --opponent <other-id> --episodes 200  # vs another registry model
+uv run python -m bot.cli model evaluate <id> --opponent <other-id> --num-opponents 2  # free-for-all against two of them; the last one standing wins
 uv run python -m bot.cli model export <id> --output model.zip  # Export model
 ```
 

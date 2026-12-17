@@ -1,0 +1,157 @@
+{
+  "model_id": "ppo_gen_002",
+  "generation": 2,
+  "created_at": "2026-12-17T06:47:51.894239Z",
+  "training_duration_seconds": 0.0,
+  "opponent_model_id": "ppo_gen_001",
+  "training_metrics": {
+    "total_episodes": 0,
+    "total_timesteps": 59540032,
+    "average_reward": 0.951855,
+    "average_episode_length": 19.145,
+    "win_rate": 0.985,
+    "average_kills": 0.986,
+    "average_deaths": 0.015,
+    "kills_deaths_ratio": 65.73333333333333
+  },
+  "hyperparameters": {
+    "n_steps": 128,
+    "batch_size": 4096,
+    "n_epochs": 5,
+    "learning_rate": "3e-4, linear decay",
+    "gamma": 0.995,
+    "gae_lambda": 0.95,
+    "ent_coef": "0.01, linear decay towards 0.003",
+    "hidden_sizes": [
+      256,
+      256
+    ],
+    "num_envs": 224,
+    "free_for_all_reward": {
+      "kill_reward": 0.3,
+      "win_reward": 1.0,
+      "death_penalty": -1.0
+    }
+  },
+  "architecture": {
+    "observation_size": 282,
+    "action_size": 28,
+    "action_dims": [
+      3,
+      2,
+      2,
+      2,
+      3,
+      16
+    ],
+    "hidden_size": 256,
+    "actor_hidden": 128,
+    "critic_hidden": 128
+  },
+  "checkpoint_path": "models/ppo_gen_002/model.zip",
+  "format": "sb3",
+  "notes": "Trained on from ppo_gen_001 (28.8M steps) on 224 stepped rooms, 1v1 and free-for-all with two opponents. To 36.8M steps mostly against ppo_gen_001, alone and as two opponents; after that also against ppo_gen_000, the rule-based bots and its own latest weights. Trained outside the CLI, so the training episodes and duration were not recorded (0).",
+  "evaluations": [
+    {
+      "opponent": "ppo_gen_001",
+      "episodes": 1000,
+      "wins": 985,
+      "losses": 15,
+      "draws": 0,
+      "win_rate": 0.985,
+      "win_rate_low": 0.9753990230730932,
+      "win_rate_high": 0.9908890211959184,
+      "play": {
+        "wins_by_arrow": 911,
+        "wins_by_stomp": 74,
+        "losses_by_arrow": 12,
+        "losses_by_stomp": 3,
+        "trades": 1,
+        "avg_catches": 0.003,
+        "avg_shots": 3.4,
+        "avg_dashes": 1.965
+      }
+    },
+    {
+      "opponent": "ppo_gen_001 x2 (free-for-all)",
+      "episodes": 1000,
+      "wins": 927,
+      "losses": 73,
+      "draws": 0,
+      "win_rate": 0.927,
+      "win_rate_low": 0.9091909744657494,
+      "win_rate_high": 0.9415409737875866,
+      "play": {
+        "wins_by_arrow": 587,
+        "wins_by_stomp": 257,
+        "losses_by_arrow": 52,
+        "losses_by_stomp": 21,
+        "trades": 3,
+        "avg_catches": 0.011,
+        "avg_shots": 3.495,
+        "avg_dashes": 2.115
+      }
+    },
+    {
+      "opponent": "ppo_gen_000",
+      "episodes": 1000,
+      "wins": 981,
+      "losses": 19,
+      "draws": 0,
+      "win_rate": 0.981,
+      "win_rate_low": 0.9705155440876868,
+      "win_rate_high": 0.9878031142492091,
+      "play": {
+        "wins_by_arrow": 928,
+        "wins_by_stomp": 53,
+        "losses_by_arrow": 1,
+        "losses_by_stomp": 18,
+        "trades": 0,
+        "avg_catches": 0.0,
+        "avg_shots": 3.685,
+        "avg_dashes": 1.949
+      }
+    },
+    {
+      "opponent": "rule_based",
+      "episodes": 1000,
+      "wins": 995,
+      "losses": 5,
+      "draws": 0,
+      "win_rate": 0.995,
+      "win_rate_low": 0.9883490446266249,
+      "win_rate_high": 0.9978624644726756,
+      "play": {
+        "wins_by_arrow": 993,
+        "wins_by_stomp": 2,
+        "losses_by_arrow": 4,
+        "losses_by_stomp": 1,
+        "trades": 0,
+        "avg_catches": 0.001,
+        "avg_shots": 3.647,
+        "avg_dashes": 2.212
+      }
+    },
+    {
+      "opponent": "rule_based_varied",
+      "episodes": 1000,
+      "wins": 991,
+      "losses": 9,
+      "draws": 0,
+      "win_rate": 0.991,
+      "win_rate_low": 0.982984183834662,
+      "win_rate_high": 0.9952579393325229,
+      "play": {
+        "wins_by_arrow": 986,
+        "wins_by_stomp": 5,
+        "losses_by_arrow": 9,
+        "losses_by_stomp": 0,
+        "trades": 0,
+        "avg_catches": 0.0,
+        "avg_shots": 3.675,
+        "avg_dashes": 2.206
+      }
+    }
+  ],
+  "git_commit": "dde9ff35637fbf498b5ba2406c82a10c3cab5759"
+}

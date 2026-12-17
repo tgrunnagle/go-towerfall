@@ -840,6 +840,7 @@ Each tick:
 - `TickMultiplier` (1.0-20.0x) - Raises tick frequency (a 20ms tick becomes 20ms / multiplier). It does not change game speed: objects still move by velocity times sim-clock time elapsed, so in a wall-clock room a game runs at real-time speed whatever the multiplier; more ticks only sample it more often. A room with one above 1 is an **accelerated room**, which `POST /api/createGame` makes only on a server started with `TRAINING_STEP_API_ENABLED=true` (400 otherwise).
 - `MaxGameDurationSec` - Auto-terminate after N seconds of sim time
 - `DisableRespawnTimer` - Instant respawn (0s instead of 5s)
+- `DisableRespawn` - A dead player stays dead until the room is reset, as in a round of a [match](#matches). `POST /api/createGame` accepts `disableRespawn` only with `stepped` (400 otherwise). It overrides `DisableRespawnTimer`
 - `MaxKills` - End episode after N total kills
 
 ### Stepped Rooms

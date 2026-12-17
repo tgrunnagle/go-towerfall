@@ -156,6 +156,7 @@ type CreateGameHTTPRequest struct {
 	TickMultiplier      float64 `json:"tickMultiplier,omitempty"`      // e.g., 10.0 for 10x speed; above 1 only with TRAINING_STEP_API_ENABLED=true
 	MaxGameDurationSec  int     `json:"maxGameDurationSec,omitempty"`  // Auto-terminate after N seconds
 	DisableRespawnTimer bool    `json:"disableRespawnTimer,omitempty"` // Instant respawn for faster episodes
+	DisableRespawn      bool    `json:"disableRespawn,omitempty"`      // The dead stay dead until the room is reset; only with stepped
 	MaxKills            int     `json:"maxKills,omitempty"`            // End game after N total kills
 	// Stepped makes a stepped room, which advances only through POST /api/training/step.
 	// It requires trainingMode and a server started with TRAINING_STEP_API_ENABLED=true.
@@ -455,6 +456,7 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 			TickMultiplier:      req.TickMultiplier,
 			MaxGameDurationSec:  req.MaxGameDurationSec,
 			DisableRespawnTimer: req.DisableRespawnTimer,
+			DisableRespawn:      req.DisableRespawn,
 			MaxKills:            req.MaxKills,
 		}
 	}
@@ -473,6 +475,15 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, CreateGameHTTPResponse{
 			Success: false,
 			Error:   fmt.Sprintf("stepped rooms are disabled on this server; start it with %s=true to enable them", TrainingStepAPIEnvVar),
+		})
+		return
+	}
+
+	if req.DisableRespawn && !req.Stepped {
+		w.WriteHeader(http.StatusBadRequest)
+		writeJSON(w, CreateGameHTTPResponse{
+			Success: false,
+			Error:   "disableRespawn requires stepped",
 		})
 		return
 	}

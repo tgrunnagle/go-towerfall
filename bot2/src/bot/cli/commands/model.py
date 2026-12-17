@@ -287,6 +287,16 @@ def evaluate_model(
             help=f"Opponent: {' or '.join(OPPONENT_STAGES)}, or a registry model's ID",
         ),
     ] = "stationary",
+    num_opponents: Annotated[
+        int,
+        typer.Option(
+            "--num-opponents",
+            min=1,
+            max=3,
+            help="Opponents in each room. With more than one it is a free-for-all, "
+            "which the last one standing wins",
+        ),
+    ] = 1,
     num_envs: Annotated[
         int,
         typer.Option(
@@ -309,9 +319,15 @@ def evaluate_model(
         uv run python -m bot.cli model evaluate ppo_gen_003 --episodes 100
         uv run python -m bot.cli model evaluate ppo_gen_003 --opponent rule_based
         uv run python -m bot.cli model evaluate ppo_gen_003 --opponent ppo_gen_000
+        uv run python -m bot.cli model evaluate ppo_gen_003 --opponent ppo_gen_000 --num-opponents 2
         uv run python -m bot.cli model evaluate .training_runs/abc123/checkpoints/checkpoint_2000000.zip
     """
-    opponent_player = _evaluation_opponent(opponent, registry_path, seed)
+    opponent_players = [
+        _evaluation_opponent(
+            opponent, registry_path, None if seed is None else seed + seat
+        )
+        for seat in range(num_opponents)
+    ]
 
     checkpoint = Path(model_id)
     try:
@@ -340,9 +356,10 @@ def evaluate_model(
         print_error(f"Failed to load model: {e}")
         raise typer.Exit(1)
 
+    players = f" x{num_opponents}" if num_opponents > 1 else ""
     console.print(f"[bold]Evaluating:[/bold] {model_id}")
     console.print(f"[bold]Steps trained:[/bold] {model.num_timesteps:,}")
-    console.print(f"[bold]Opponent:[/bold] {opponent}")
+    console.print(f"[bold]Opponent:[/bold] {opponent}{players}")
     console.print(f"[bold]Episodes:[/bold] {episodes}")
     console.print()
 
@@ -352,8 +369,13 @@ def evaluate_model(
         seed=seed,
         ticks_per_step=ticks_per_step,
         max_episode_steps=max_steps,
-        termination_config=TerminationConfig.one_life(max_steps),
-        opponent=opponent_player,
+        termination_config=(
+            TerminationConfig.one_life(max_steps)
+            if num_opponents == 1
+            else TerminationConfig.last_one_standing(num_opponents, max_steps)
+        ),
+        opponent=opponent_players[0],
+        extra_opponents=opponent_players[1:],
         room_name_prefix="Evaluation",
         player_name="EvalBot",
     )

@@ -50,6 +50,8 @@ class _FakeRoom:
     agent_token: str
     opponent_id: str = ""
     opponent_token: str = ""
+    extra_opponent_ids: list[str] = field(default_factory=list)
+    dead: set[str] = field(default_factory=set)
     sim_time_ms: int = START_SIM_TIME_MS
     closed: bool = False
     kills: dict[str, int] = field(default_factory=dict)
@@ -193,6 +195,14 @@ class FakeTrainingServer:
         if stomp:
             self._pending_agent_stomp_kills[room_index] += 1
 
+    def kill(self, room_index: int, killer_id: str, victim_id: str) -> None:
+        """Count a kill between two players of a free-for-all room at once. The next
+        step reports it, and the victim dead until the room's reset."""
+        room = self.rooms[room_index]
+        room.kills[killer_id] += 1
+        room.deaths[victim_id] += 1
+        room.dead.add(victim_id)
+
     def count_agent_action(self, room_index: int, name: str) -> None:
         """Count one more "catches", "arrowsShot" or "dashes" for the room's
         agent on its next step."""
@@ -266,15 +276,20 @@ class FakeTrainingServer:
 
     def _join_game(self, body: dict[str, Any]) -> httpx.Response:
         room = next(r for r in self.rooms if r.room_code == body["roomCode"])
-        room.opponent_id = f"opponent-{self.room_index(room.room_id)}"
-        room.opponent_token = f"opponent-token-{room.room_id}"
-        room.kills[room.opponent_id] = 0
-        room.deaths[room.opponent_id] = 0
+        player_id = f"opponent-{self.room_index(room.room_id)}"
+        if room.opponent_id:
+            player_id += f"-{len(room.extra_opponent_ids) + 1}"
+            room.extra_opponent_ids.append(player_id)
+        else:
+            room.opponent_id = player_id
+            room.opponent_token = f"opponent-token-{room.room_id}"
+        room.kills[player_id] = 0
+        room.deaths[player_id] = 0
         return httpx.Response(
             200,
             json={
                 "success": True,
-                "playerId": room.opponent_id,
+                "playerId": player_id,
                 "playerToken": room.opponent_token,
                 "roomId": room.room_id,
                 "roomCode": room.room_code,
@@ -326,6 +341,7 @@ class FakeTrainingServer:
                 room.stomp_kills.clear()
                 room.agent_actions.clear()
                 room.opponent_state = {}
+                room.dead.clear()
                 results.append(self._result(room, include_blocks=True))
                 continue
             room.received_actions.append(entry.get("actions", {}))
@@ -403,7 +419,7 @@ class FakeTrainingServer:
             return ("invalid", "a reset entry must not carry actions")
         if not entry.get("reset") and "seed" in entry:
             return ("invalid", "seed is allowed only with reset")
-        players = {room.agent_id, room.opponent_id}
+        players = {room.agent_id, room.opponent_id, *room.extra_opponent_ids}
         for player_id, actions in entry.get("actions", {}).items():
             if player_id not in players:
                 return ("invalid", f"actions name {player_id!r}, which is not a player")
@@ -446,6 +462,10 @@ class FakeTrainingServer:
                     **player_state(room.opponent_id, x=600.0),
                     **room.opponent_state,
                 }
+            for player_id in room.extra_opponent_ids:
+                states[player_id] = player_state(player_id, x=400.0)
+            for player_id in room.dead:
+                states[player_id]["dead"] = True
         if include_blocks:
             for i in range(20):
                 states[f"block-{i}"] = block_state(f"block-{i}", i * 40.0, 560.0, 40.0)

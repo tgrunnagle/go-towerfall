@@ -800,6 +800,103 @@ class TestOneLifeEpisode:
         env.close()
 
 
+class TestFreeForAll:
+    """Rooms with several opponents: the last one standing wins."""
+
+    REWARDS = RewardConfig(
+        kill_reward=0.5, win_reward=2.0, death_penalty=-1.0, timestep_penalty=0.0
+    )
+
+    def make_free_for_all(
+        self, server: FakeTrainingServer, num_envs: int = 1, **kwargs: object
+    ) -> tuple[SteppedVecEnv, list[RecordingOpponent]]:
+        opponents = [RecordingOpponent(), RecordingOpponent()]
+        env = make_env(
+            server,
+            num_envs,
+            opponent=opponents[0],
+            extra_opponents=opponents[1:],
+            reward_config=self.REWARDS,
+            **kwargs,
+        )
+        env.reset()
+        return env, opponents
+
+    @staticmethod
+    def step(env: SteppedVecEnv) -> tuple[float, bool, dict]:
+        _, rewards, dones, infos = env.step(idle_actions(env.num_envs))
+        return float(rewards[0]), bool(dones[0]), infos[0]
+
+    def test_dead_players_stay_dead_only_in_a_free_for_all(self) -> None:
+        server = FakeTrainingServer()
+        self.make_free_for_all(server)
+        make_env(server, 1).reset()
+
+        created = [b for path, b in server.requests if path == "/api/createGame"]
+        assert [body.get("disableRespawn") for body in created] == [True, None]
+
+    def test_each_opponent_plays_its_own_player(self) -> None:
+        server = FakeTrainingServer()
+        env, opponents = self.make_free_for_all(server)
+        self.step(env)
+
+        seats = [opponent.calls[0][1][0] for opponent in opponents]
+        everyone = {env.agent_id(0), *seats}
+        assert everyone == set(server.rooms[0].kills)
+        assert set(server.rooms[0].received_actions[0]) >= set(seats)
+        assert [opponent.resets for opponent in opponents] == [[[0]], [[0]]]
+
+    def test_wins_when_every_opponent_is_dead(self) -> None:
+        server = FakeTrainingServer()
+        env, opponents = self.make_free_for_all(server)
+        self.step(env)
+        first, second = (opponent.calls[0][1][0] for opponent in opponents)
+        agent = env.agent_id(0)
+
+        server.kill(0, second, first)
+        reward, done, _ = self.step(env)
+        assert (reward, done) == (0.0, False)
+
+        server.kill(0, agent, second)
+        reward, done, info = self.step(env)
+        assert (reward, done) == (2.5, True)
+        assert info["episode"]["outcome"] == "win"
+        assert info["episode"]["kills"] == 1
+
+    def test_dying_is_a_loss_whatever_the_kills(self) -> None:
+        server = FakeTrainingServer()
+        env, opponents = self.make_free_for_all(server)
+        self.step(env)
+        first, second = (opponent.calls[0][1][0] for opponent in opponents)
+        agent = env.agent_id(0)
+
+        server.kill(0, agent, first)
+        server.kill(0, agent, second)
+        server.kill(0, second, agent)
+        reward, done, info = self.step(env)
+        assert (reward, done) == (0.0, True)
+        assert info["episode"]["outcome"] == "loss"
+
+    def test_step_limit_is_a_draw(self) -> None:
+        server = FakeTrainingServer()
+        env, opponents = self.make_free_for_all(server, max_episode_steps=2)
+        self.step(env)
+        server.kill(0, env.agent_id(0), opponents[0].calls[0][1][0])
+        _, done, info = self.step(env)
+        assert done
+        assert info["episode"]["outcome"] == "draw"
+
+    def test_agent_takes_every_seat(self) -> None:
+        """An agent that always joined first would have the best spawns."""
+        server = FakeTrainingServer()
+        env, _ = self.make_free_for_all(server, 60)
+        seats = [
+            list(room.kills).index(env.agent_id(i))
+            for i, room in enumerate(server.rooms)
+        ]
+        assert min(seats.count(seat) for seat in range(3)) >= 10
+
+
 class TestHelpers:
     """Seed derivation, event JSON and the coalescing stream."""
 

@@ -169,6 +169,61 @@ func TestHandleTrainingStep_Kill_StatsAndEventInSameResponse(t *testing.T) {
 	}
 }
 
+func TestHandleTrainingStep_DisableRespawn_DeadUntilReset(t *testing.T) {
+	t.Parallel()
+
+	s := newSteppedServer(t)
+	rr := doJSON(t, s.HandleCreateGame, http.MethodPost, "/api/createGame", CreateGameHTTPRequest{
+		PlayerName:          "first",
+		RoomName:            "stepped",
+		MapType:             "default",
+		TrainingMode:        true,
+		Stepped:             true,
+		DisableRespawnTimer: true,
+		DisableRespawn:      true,
+	}, nil)
+	var created CreateGameHTTPResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &created); err != nil || rr.Code != http.StatusOK {
+		t.Fatalf("create stepped room: status %d, error %v, body %s", rr.Code, err, rr.Body.String())
+	}
+	victimID := joinRoom(t, s, created, "second", false).PlayerID
+	room := mustRoom(t, s, created.RoomID)
+	placeArrowOnVictim(t, room, roomPlayer(t, room, created.PlayerID), roomPlayer(t, room, victimID))
+	entry := TrainingStepRoomRequest{RoomID: room.ID, PlayerToken: created.PlayerToken}
+
+	// 10 s of sim time, twice the respawn time
+	var result stepRoomResult
+	for range 10 {
+		result = mustStep(t, s, 50, entry)[0]
+	}
+	if !stateBool(t, result.ObjectStates, victimID, constants.StateDead) {
+		t.Error("the victim has respawned, want it dead until the reset")
+	}
+	if deaths := result.PlayerStats[victimID].Deaths; deaths != 1 {
+		t.Errorf("victim deaths = %d, want 1", deaths)
+	}
+
+	entry.Reset = true
+	if result = mustStep(t, s, 1, entry)[0]; stateBool(t, result.ObjectStates, victimID, constants.StateDead) {
+		t.Error("the victim is dead after the reset, want it alive")
+	}
+}
+
+func TestHandleCreateGame_DisableRespawnWithoutStepped_BadRequest(t *testing.T) {
+	t.Parallel()
+
+	rr := doJSON(t, newSteppedServer(t).HandleCreateGame, http.MethodPost, "/api/createGame", CreateGameHTTPRequest{
+		PlayerName:     "first",
+		RoomName:       "training",
+		MapType:        "default",
+		TrainingMode:   true,
+		DisableRespawn: true,
+	}, nil)
+	if rr.Code != http.StatusBadRequest || !strings.Contains(rr.Body.String(), "disableRespawn requires stepped") {
+		t.Errorf("status %d, body %s, want 400 naming stepped", rr.Code, rr.Body.String())
+	}
+}
+
 func TestHandleTrainingStep_Stomp_CountsOnce(t *testing.T) {
 	t.Parallel()
 

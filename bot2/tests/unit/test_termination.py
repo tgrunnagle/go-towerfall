@@ -89,6 +89,12 @@ class TestTerminationConfig:
         with pytest.raises(ValueError, match="target_kills must be positive"):
             TerminationConfig(target_kills=0)
 
+    def test_last_standing_needs_both_limits(self) -> None:
+        with pytest.raises(ValueError, match="last_standing needs"):
+            TerminationConfig(last_standing=True, max_deaths=1)
+        with pytest.raises(ValueError, match="last_standing needs"):
+            TerminationConfig(last_standing=True, max_deaths=2, max_opponent_deaths=2)
+
     def test_validation_target_score_diff_positive(self) -> None:
         """Test validation rejects non-positive target_score_diff."""
         with pytest.raises(ValueError, match="target_score_diff must be positive"):
