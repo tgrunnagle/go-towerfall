@@ -1,11 +1,13 @@
-// Draws the castle-themed pixel art of the pages into src/assets/. The images are
-// checked in; run `node scripts/generate-art.js` from frontend/ after changing this file.
+// Draws the castle-themed pixel art of the pages into src/assets/, and the crown sheet of the
+// game into public/sprites/. The images are checked in; run `node scripts/generate-art.js` from
+// frontend/ after changing this file.
 const fs = require('fs');
 const path = require('path');
 
 const { BAYER, Picture, createRandom } = require('./pixel-art');
 
 const OUT_DIR = path.join(__dirname, '../src/assets');
+const SPRITES_DIR = path.join(__dirname, '../public/sprites');
 
 const { random, randomInt, pick } = createRandom(7);
 
@@ -386,6 +388,36 @@ function drawFormMarks() {
     right.save(path.join(OUT_DIR, 'arrow-right.png'));
 }
 
+// ---------------------------------------------------------------- game
+
+// The crown of the leader of a match, over its head and next to its name in the score: gold with
+// two red stones and a blue one, and a dark outline so that it shows on light and dark
+function drawCrown() {
+    const shape = [
+        'y...y...y',
+        'y..yyy..y',
+        'yy.yyy.yy',
+        'lyyyyyyyy',
+        'lryybyyry',
+        'lyyyyyyyy',
+        'ddddddddd',
+    ];
+    const colors = { y: '#e5a536', l: '#ffe07a', d: '#a8641f', r: '#b93a45', b: '#3f7fd0' };
+    const outline = '#2a1a1c';
+    const filled = (x, y) => shape[y]?.[x] in colors;
+    const p = new Picture(shape[0].length + 2, shape.length + 2);
+    for (let y = -1; y <= shape.length; y++) {
+        for (let x = -1; x <= shape[0].length; x++) {
+            if (filled(x, y)) {
+                p.set(x + 1, y + 1, colors[shape[y][x]]);
+            } else if ([[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => filled(x + dx, y + dy))) {
+                p.set(x + 1, y + 1, outline);
+            }
+        }
+    }
+    p.save(path.join(SPRITES_DIR, 'crown.png'));
+}
+
 fs.mkdirSync(OUT_DIR, { recursive: true });
 drawLandingScene();
 drawWall();
@@ -402,3 +434,4 @@ Object.entries({ gold: GOLD, stone: GREY, red: RED }).forEach(([name, colors]) =
 drawFrame('field.png', { outline: '#5f3a24', light: '#fffaf0', base: '#fbf1d3', dark: '#cdb88a', pressed: true });
 drawFrame('plaque.png', { outline: '#120f20', light: '#5d5675', base: '#262138', dark: '#1b172b' });
 drawFormMarks();
+drawCrown();

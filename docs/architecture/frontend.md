@@ -24,6 +24,7 @@ frontend/
 │   ├── KillEffects.js              # A kill's particles, shake and hit-pause, reduced motion
 │   ├── KillFeed.js                 # Who killed whom, at the top right
 │   ├── MatchScore.js               # Score of a match at the top centre, when a round starts
+│   ├── Crown.js                    # Who leads a match, and the crown drawn for the leader
 │   ├── Countdown.js                # 3, 2, 1, Go! at the start of a round
 │   ├── Replay.js                   # Pictures of a match, the replay of the kill that wins a round
 │   ├── RoomEffects.js              # Effects of room items: a banner at the top centre, a tint
@@ -42,6 +43,7 @@ frontend/
 │   │   ├── player.png              # Legs, head and torso, tinted hood and tunic
 │   │   ├── items.png               # Bow, arrows, arrow icon, marker, reticle, and each kind's item and icon
 │   │   ├── tiles.png               # Tiles and decorations, a row per room theme (generated)
+│   │   ├── crown.png               # The crown of the leader of a match (generated)
 │   │   └── backdrop-<theme>.png    # Backdrop of each room theme (generated)
 │   └── game_objects/
 │       ├── GameObject.js           # Base class with state management
@@ -74,6 +76,7 @@ frontend/
 │   ├── bouncy.test.mjs
 │   ├── cloak.test.mjs
 │   ├── connection.test.mjs
+│   ├── crown.test.mjs
 │   ├── game-object.test.mjs
 │   ├── gamepad.test.mjs
 │   ├── game-state-manager.test.mjs
@@ -98,7 +101,7 @@ frontend/
 │
 ├── scripts/
 │   ├── generate-config.js          # .env -> public/config.js generator
-│   ├── generate-art.js             # Draws the pages' images in src/assets/, run by hand
+│   ├── generate-art.js             # Draws the pages' images in src/assets/ and crown.png, run by hand
 │   ├── generate-room-art.js        # Draws tiles.png and the backdrops, run by hand
 │   ├── room-tiles.js               # The tiles of each room theme, as text
 │   └── pixel-art.js                # What the two art scripts share
@@ -323,7 +326,7 @@ GameObject                        # Server/client state separation (L12-74)
 
 | Class | File | Purpose |
 |-------|------|---------|
-| **PlayerGameObject** | [PlayerGameObject.js](../../frontend/public/game_objects/PlayerGameObject.js) | Renders as an archer (`drawArcher()`, L310-342, see Player sprite below) tinted by `getPlayerColor()` (L206-208), which turns the player ID into a hue at a fixed saturation and lightness, or with most of that colour gone while it is committed (see Dash and commitment below). Around and above it: the shot indicator (see below), the name, and an icon per arrow (L375-395). Only the current player gets a marker above its name and a short dotted line from the bow at the exact aim (L431-443). Death animation with blinking where the player died, for 3 s or until the player lives again (L602-629): `setServerState()` ignores the velocity of a dead player, which a full update reports as falling. |
+| **PlayerGameObject** | [PlayerGameObject.js](../../frontend/public/game_objects/PlayerGameObject.js) | Renders as an archer (`drawArcher()`, L310-342, see Player sprite below) tinted by `getPlayerColor()` (L206-208), which turns the player ID into a hue at a fixed saturation and lightness, or with most of that colour gone while it is committed (see Dash and commitment below). Around and above it: the shot indicator (see below), the name, and an icon per arrow (L375-395). Only the current player gets a marker above its name and a short dotted line from the bow at the exact aim (L431-443). The leader of a match wears a crown above that (see [Match score](#match-score-matchscorejs)). Death animation with blinking where the player died, for 3 s or until the player lives again (L602-629): `setServerState()` ignores the velocity of a dead player, which a full update reports as falling. |
 | **BulletGameObject** | [BulletGameObject.js](../../frontend/public/game_objects/BulletGameObject.js) | Create animation shows predicted trajectory (L6-24). Destroy animation shows expanding red circle (L26-44). |
 | **ArrowGameObject** | [ArrowGameObject.js](../../frontend/public/game_objects/ArrowGameObject.js) | Renders as a sprite with its tail at the position and its tip 20 px ahead (L71-89), like the server's hitbox, turned to the last `dir` the server sent. A landed arrow's state has no `dir`, except that of a bouncy arrow, so it keeps that angle, and one first seen landed points straight down (L10-12, kept by `setServerState()`, L18-24). One seen landing **quivers**: `quiverAngle()` (L93-98) turns it by up to `ARROW_QUIVER_MAX_RAD` (8 degrees) around its tip, settling within `ARROW_QUIVER_TIME_SEC` (0.25 s). Destroy animation shows an expanding 'X' for `ARROW_DESTROY_ANIMATION_TIME` (L146-173). |
 | **ItemGameObject** | [ItemGameObject.js](../../frontend/public/game_objects/ItemGameObject.js) | An item that lies in the arena, drawn by its kind (see Items below). No animations. |
@@ -331,7 +334,7 @@ GameObject                        # Server/client state separation (L12-74)
 
 ### Sprites ([Sprites.js](../../frontend/public/Sprites.js))
 
-The art is PNG sheets in `frontend/public/sprites/`: `player.png`, `items.png`, `tiles.png`, and a backdrop per room theme. They are at one image pixel per **art pixel**, with every pixel fully opaque or fully transparent. An art pixel is drawn as 2×2 canvas pixels in game coordinates (`ART_SCALE`), without smoothing. `FRAMES` (L32-103) names each sprite's rectangle in its sheet. A backdrop has no frames: it is drawn whole. `player.png` and `items.png` are drawn by hand. `scripts/generate-room-art.js` writes `tiles.png` and the backdrops, so a change made to those files by hand is lost on its next run.
+The art is PNG sheets in `frontend/public/sprites/`: `player.png`, `items.png`, `tiles.png`, `crown.png`, and a backdrop per room theme. They are at one image pixel per **art pixel**, with every pixel fully opaque or fully transparent. An art pixel is drawn as 2×2 canvas pixels in game coordinates (`ART_SCALE`), without smoothing. `FRAMES` (L32-103) names each sprite's rectangle in its sheet. A backdrop has no frames: it is drawn whole. `player.png` and `items.png` are drawn by hand. `scripts/generate-room-art.js` writes `tiles.png` and the backdrops, and `scripts/generate-art.js` writes `crown.png`, so a change made to those files by hand is lost on its next run.
 
 The shared `sprites` instance:
 
@@ -466,7 +469,9 @@ The last kills, at the top right, below the training box if there is one. A line
 
 ### Match score ([MatchScore.js](../../frontend/public/MatchScore.js))
 
-In a match room every `GameState` message carries `match` (see [backend.md](backend.md#matches)). `drawMatchScore()` (L25-46) draws it at the top centre, and returns where it ends, for players and spectators: a line per player with its name, cut to `OVERLAY_NAME_LENGTH` (16) characters, and its wins, in the player's colour. Below them it says that the game waits for a second player, who won the round or the match, or "Draw". In free play there is no `match` and nothing is drawn.
+In a match room every `GameState` message carries `match` (see [backend.md](backend.md#matches)). `drawMatchScore()` (L26-56) draws it at the top centre, and returns where it ends, for players and spectators: a line per player with its name, cut to `OVERLAY_NAME_LENGTH` (16) characters, and its wins, in the player's colour. Below them it says that the game waits for a second player, who won the round or the match, or "Draw". In free play there is no `match` and nothing is drawn.
+
+**Crown.** The [leader](backend.md#matches) of a match wears a crown. `matchLeader()` in [Crown.js](../../frontend/public/Crown.js) works it out from `match.scores`: the one player with the most wins, and nobody with a tie for the most, before anybody has won, or in free play. No message names it. The score draws the crown to the left of the leader's line, and leaves as much room at the right, so that the names stay centred. `GameStateManager.markLeader()` tells each player whether it leads after every update, and `PlayerGameObject.drawLeaderCrown()` draws the crown centred above its head: over the arrow icons, or for the current player over its marker. A player that a [cloak](#items) hides from this client is drawn as a shimmer only, so it has no crown in the arena, and the score does not tell where it is. The crown is the `crown` frame of `crown.png`, which `scripts/generate-art.js` draws, or a plain gold shape with three points until the sheet loads.
 
 **Round start.** The server forgets the held keys when it places the players, at the start of the countdown of a round. So when `isRoundStart()` (L7-10) finds that a countdown has started, `Game.resendMoveKeys()` sends a key-down for A and D if they are still held, the last pressed one last. The server remembers them, and the player walks as soon as the countdown ends, without a new press. Nothing is sent again when `playing` starts. W, S and Space are not sent again, since they act when they are pressed, not while they are held.
 
@@ -757,7 +762,8 @@ window.APP_CONFIG = {
 | Kill effects | KillEffects.js | 5-70 | createBurstAnimation, Impact |
 | Kill feed | KillFeed.js | 9-50 | KillFeed |
 | Replay | Replay.js | 12-107 | isWinningKill, Replay |
-| Match score | MatchScore.js | 7-46 | isRoundStart, drawMatchScore |
+| Match score | MatchScore.js | 8-56 | isRoundStart, drawMatchScore |
+| Crown of the leader | Crown.js | 4-48 | matchLeader, drawCrown |
 | Countdown | Countdown.js | 4-74 | GO_STEP, Countdown |
 | Room effects | RoomEffects.js | 9-94 | RoomEffects: banners and tint; drawIcon |
 | Sounds and mute | Sounds.js | 8-152 | SOUNDS, SoundPlayer |

@@ -13,6 +13,7 @@ export const SHEETS = {
     player: 'player.png',
     items: 'items.png',
     tiles: 'tiles.png',
+    crown: 'crown.png', // drawn by scripts/generate-art.js
     // The backdrop of each room theme, the size of a room. Drawn whole, so without frames
     ...Object.fromEntries(Object.keys(ROOM_THEMES).map(theme => [backdropSheet(theme), `${backdropSheet(theme)}.png`])),
 };
@@ -85,6 +86,7 @@ export const FRAMES = {
     giant: { sheet: 'items', x: 48, y: 96, w: 12, h: 12 },
     present: { sheet: 'items', x: 0, y: 112, w: 12, h: 12 },
     dynamite: { sheet: 'items', x: 14, y: 112, w: 13, h: 16 }, // a hot potato in its holder's hands
+    crown: { sheet: 'crown', x: 0, y: 0, w: 11, h: 9 }, // of the leader of a match
 
     // What items show while they act
     mineLight: { sheet: 'items', x: 28, y: 112, w: 5, h: 5 },
