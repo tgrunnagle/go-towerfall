@@ -12,7 +12,7 @@ import logging
 import os
 from typing import Any, TypeVar
 
-from httpx import AsyncClient, HTTPError, TimeoutException
+from httpx import AsyncClient, HTTPError, Response, TimeoutException
 from pydantic import BaseModel, ValidationError
 
 from bot.models import (
@@ -56,9 +56,16 @@ class GameHTTPClientError(Exception):
 class GameAPIError(GameHTTPClientError):
     """Raised when the game server returns an error response."""
 
-    def __init__(self, message: str, status_code: int | None = None):
+    def __init__(
+        self,
+        message: str,
+        status_code: int | None = None,
+        response: Response | None = None,
+    ):
         super().__init__(message)
         self.status_code = status_code
+        # The answer with that status code, if there was one
+        self.response = response
 
 
 class GameConnectionError(GameHTTPClientError):
@@ -222,6 +229,8 @@ class GameHTTPClient:
         room_password: str = "",
         *,
         is_spectator: bool = False,
+        is_bot: bool = False,
+        forwarded_for: str | None = None,
     ) -> JoinGameResponse:
         """Join an existing game room.
 
@@ -230,6 +239,13 @@ class GameHTTPClient:
             room_code: Room code to join.
             room_password: Password for the room (if required).
             is_spectator: Whether to join as spectator.
+            is_bot: Whether to join as a bot player, which does not keep its room
+                alive and leaves it with its connection. Not for training clients.
+                Its join is sent once and never retried: a lost answer may hide a
+                join that succeeded.
+            forwarded_for: X-Forwarded-For header for the join, which tells the
+                server whose joins it counts towards. It holds an address, so it
+                must not be logged.
 
         Returns:
             JoinGameResponse with player credentials.
@@ -245,9 +261,17 @@ class GameHTTPClient:
         }
         if is_spectator:
             request_data["isSpectator"] = is_spectator
+        if is_bot:
+            request_data["isBot"] = is_bot
 
         request = JoinGameRequest.model_validate(request_data)
-        return await self._post("/api/joinGame", request, JoinGameResponse)
+        return await self._post(
+            "/api/joinGame",
+            request,
+            JoinGameResponse,
+            headers={"X-Forwarded-For": forwarded_for} if forwarded_for else None,
+            retry=not is_bot,
+        )
 
     # =========================================================================
     # Training Mode API Methods
@@ -363,6 +387,9 @@ class GameHTTPClient:
         endpoint: str,
         request_data: BaseModel,
         response_model: type[T],
+        *,
+        headers: dict[str, str] | None = None,
+        retry: bool = True,
     ) -> T:
         """Perform POST request with retry logic.
 
@@ -370,6 +397,8 @@ class GameHTTPClient:
             endpoint: API endpoint path.
             request_data: Pydantic model instance for request body.
             response_model: Pydantic model class for response parsing.
+            headers: Additional request headers.
+            retry: Whether to retry a transient failure.
 
         Returns:
             Parsed response as the specified model type.
@@ -378,6 +407,8 @@ class GameHTTPClient:
             "POST",
             endpoint,
             response_model,
+            retry=retry,
+            headers=headers or {},
             json=request_data.model_dump(by_alias=True, exclude_none=True),
         )
 
@@ -386,6 +417,8 @@ class GameHTTPClient:
         method: str,
         endpoint: str,
         response_model: type[T],
+        *,
+        retry: bool = True,
         **kwargs: Any,
     ) -> T:
         """Execute HTTP request with error handling and retries.
@@ -394,6 +427,7 @@ class GameHTTPClient:
             method: HTTP method (GET, POST, etc.).
             endpoint: API endpoint path.
             response_model: Pydantic model class for response parsing.
+            retry: Whether to retry a transient failure.
             **kwargs: Additional arguments passed to httpx request.
 
         Returns:
@@ -414,15 +448,16 @@ class GameHTTPClient:
             headers["Authorization"] = f"Bearer {self._player_token}"
 
         last_error: Exception | None = None
+        attempts = self.max_retries if retry else 1
 
-        for attempt in range(self.max_retries):
+        for attempt in range(attempts):
             try:
                 logger.debug(
                     "Request %s %s (attempt %d/%d)",
                     method,
                     endpoint,
                     attempt + 1,
-                    self.max_retries,
+                    attempts,
                 )
 
                 response = await self._client.request(
@@ -436,6 +471,7 @@ class GameHTTPClient:
                     raise GameAPIError(
                         f"API error: {error_text}",
                         status_code=response.status_code,
+                        response=response,
                     )
 
                 data = response.json()
@@ -469,7 +505,7 @@ class GameHTTPClient:
                 logger.warning("Unexpected error on attempt %d: %s", attempt + 1, e)
 
             # Exponential backoff before retry
-            if attempt < self.max_retries - 1:
+            if attempt < attempts - 1:
                 backoff = 2**attempt * 0.1
                 logger.debug("Retrying in %.1f seconds...", backoff)
                 await asyncio.sleep(backoff)

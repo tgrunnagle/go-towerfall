@@ -29,6 +29,12 @@ type ConnectedPlayer struct {
 	Name        string
 	Token       string
 	IsSpectator bool
+	// IsBot marks a bot player: one that joined with isBot. It is the client's own word, so it
+	// only takes rights away. A bot player does not keep its room alive, and leaves it with
+	// its last connection
+	IsBot bool
+	// joinedAt is the wall-clock time at which the player was added to its room
+	joinedAt time.Time
 }
 
 // PlayerStats holds the statistics of a player since the room's last reset or the start of
@@ -425,6 +431,7 @@ func (r *GameRoom) AddPlayer(playerID string, player *ConnectedPlayer) error {
 	}
 
 	// Add player to the room
+	player.joinedAt = time.Now()
 	r.Players[playerID] = player
 
 	// Initialize player stats (only for non-spectators)
@@ -654,6 +661,31 @@ func (r *GameRoom) GetNumberOfConnectedPlayers() int {
 	return len(r.Players)
 }
 
+// hasPeople reports whether a player or spectator that is no bot player is in the room.
+func (r *GameRoom) hasPeople() bool {
+	r.LockObject.Lock()
+	defer r.LockObject.Unlock()
+	for _, player := range r.Players {
+		if !player.IsBot {
+			return true
+		}
+	}
+	return false
+}
+
+// botsJoinedBefore returns the IDs of the bot players that joined the room before a time.
+func (r *GameRoom) botsJoinedBefore(before time.Time) []string {
+	r.LockObject.Lock()
+	defer r.LockObject.Unlock()
+	var ids []string
+	for id, player := range r.Players {
+		if player.IsBot && player.joinedAt.Before(before) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
 func NewGameWithPlayer(roomName string, playerName string, mapType game_maps.MapType) (*GameRoom, *ConnectedPlayer, error) {
 	return NewGameWithPlayerAndTickConfig(roomName, playerName, mapType, nil)
 }
@@ -696,21 +728,23 @@ func NewGameWithPlayerAndTrainingConfig(roomName string, playerName string, mapT
 var errWrongRoomPassword = errors.New("invalid room password")
 
 func AddPlayerToGame(room *GameRoom, playerName string, roomPassword string, isSpectator bool) (*ConnectedPlayer, error) {
+	return joinWithPassword(room, roomPassword, &ConnectedPlayer{Name: playerName, IsSpectator: isSpectator})
+}
+
+// AddBotToGame adds a bot player to a room.
+func AddBotToGame(room *GameRoom, playerName string, roomPassword string) (*ConnectedPlayer, error) {
+	return joinWithPassword(room, roomPassword, &ConnectedPlayer{Name: playerName, IsBot: true})
+}
+
+// joinWithPassword gives a new player its ID and token, and adds it to a room if the password
+// is right.
+func joinWithPassword(room *GameRoom, roomPassword string, player *ConnectedPlayer) (*ConnectedPlayer, error) {
 	if room.Password != strings.ToUpper(roomPassword) {
 		return nil, errWrongRoomPassword
 	}
 
-	// Create player
-	playerID := uuid.New().String()
-	playerToken := uuid.New().String()
-
-	// Create player
-	player := &ConnectedPlayer{
-		ID:          playerID,
-		Name:        playerName,
-		Token:       playerToken,
-		IsSpectator: isSpectator,
-	}
+	player.ID = uuid.New().String()
+	player.Token = uuid.New().String()
 
 	// Add player to room
 	if err := room.AddPlayer(player.ID, player); err != nil {

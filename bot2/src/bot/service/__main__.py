@@ -65,8 +65,9 @@ def main() -> None:
     logger.info(f"Starting Bot Service on {host}:{port}")
     logger.info(f"Game server: HTTP={http_url}, WS={ws_url}")
 
-    # Run uvicorn server
-    uvicorn.run(app, host=host, port=port)
+    # With proxy_headers, uvicorn would write the address in X-Forwarded-For, which the
+    # backend sends for the bot's join, into its access log
+    uvicorn.run(app, host=host, port=port, proxy_headers=False)
 
 
 if __name__ == "__main__":

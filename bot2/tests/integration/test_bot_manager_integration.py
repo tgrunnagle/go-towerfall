@@ -4,6 +4,8 @@ Tests cover:
 - Spawning rule-based bots and verifying connection to game server
 - Bot lifecycle management (spawn, query status, destroy)
 - Multiple bots in the same or different rooms
+- The Bot Service over its HTTP API: a bot that joined, one that was refused, and
+  a room that all people left
 - Error handling for invalid room codes and configurations
 - Rule-based bots fighting in a live room: firing, and their input rate
 - Rule-based bots fighting on from round to round in a room with rounds
@@ -16,7 +18,8 @@ import asyncio
 import json
 import time
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -33,7 +36,149 @@ from bot.service.bot_manager import (
     BotManager,
     SpawnBotRequest,
 )
+from bot.service.bot_service import app, get_bot_manager
 from tests.conftest import requires_server, unique_room_name
+
+
+def _game_client(manager: BotManager, bot_id: str) -> GameClient:
+    """The connection of a bot that has joined."""
+    client = manager._bots[bot_id].client
+    assert client is not None and client._client is not None
+    return client._client
+
+
+@asynccontextmanager
+async def _bot_service(server_url: str) -> AsyncGenerator[httpx.AsyncClient]:
+    """The HTTP API of a Bot Service for the game server."""
+    manager = BotManager(
+        registry=None,
+        http_url=server_url,
+        ws_url=server_url.replace("http://", "ws://") + "/ws",
+    )
+    app.dependency_overrides[get_bot_manager] = lambda: manager
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://bot-service"
+        ) as service:
+            yield service
+    finally:
+        app.dependency_overrides.clear()
+        await manager.shutdown()
+
+
+async def _create_free_play_room(http: httpx.AsyncClient, prefix: str) -> dict:
+    """Create a room over the API of the game server, and return the answer."""
+    response = await http.post(
+        "/api/createGame",
+        json={
+            "playerName": "Host",
+            "roomName": unique_room_name(prefix),
+            "mapType": "default",
+        },
+    )
+    return response.raise_for_status().json()
+
+
+async def _leave(ws_url: str, room: dict[str, Any]) -> None:
+    """Take the player who created the room out of it."""
+    credentials = {key: room[key] for key in ("roomId", "playerId", "playerToken")}
+    async with websockets.connect(ws_url) as ws:
+        await ws.send(json.dumps({"type": "RejoinGame", "payload": credentials}))
+        await ws.send(json.dumps({"type": "ExitGame", "payload": {}}))
+        async with asyncio.timeout(10.0):
+            async for message in ws:
+                if json.loads(message)["type"] == "ExitGameResponse":
+                    return
+
+
+@pytest.mark.integration
+class TestBotServiceApi:
+    """The Bot Service over its HTTP API (issue #353)."""
+
+    @requires_server
+    async def test_spawned_bot_is_in_the_room(self, server_url: str) -> None:
+        """AC2.1: when the spawn answers, the bot is in the room's state."""
+        async with (
+            httpx.AsyncClient(base_url=server_url) as http,
+            _bot_service(server_url) as service,
+        ):
+            room = await _create_free_play_room(http, "BotApi")
+            response = await service.post(
+                "/bots/spawn",
+                json={
+                    "room_code": room["roomCode"],
+                    "room_password": room["roomPassword"],
+                    "bot_config": {"bot_type": "rule_based", "player_name": "ApiBot"},
+                },
+            )
+            state = await http.get(
+                f"/api/rooms/{room['roomId']}/state",
+                headers={"X-Player-Token": room["playerToken"]},
+            )
+
+            assert response.status_code == 200, response.text
+            assert "ApiBot" in state.text
+            assert len(state.json()["objectStates"]) > 0
+            bots = (await service.get("/bots")).json()
+            assert [bot["bot_id"] for bot in bots] == [response.json()["bot_id"]]
+
+    @requires_server
+    async def test_spawn_bot_invalid_room_code(self, server_url: str) -> None:
+        """AC2.2: the caller gets the server's 404 and its error."""
+        async with _bot_service(server_url) as service:
+            response = await service.post(
+                "/bots/spawn",
+                json={
+                    "room_code": "INVALID_ROOM_CODE_12345",
+                    "room_password": "FAKE",
+                    "bot_config": {"bot_type": "rule_based"},
+                },
+            )
+
+            assert response.status_code == 404
+            assert response.json() == {
+                "success": False,
+                "bot_id": None,
+                "error": "Room not found",
+            }
+            assert (await service.get("/bots")).json() == []
+
+    @requires_server
+    @pytest.mark.slow
+    async def test_room_is_gone_after_the_last_person(self, server_url: str) -> None:
+        """AC1.6: the bot plays on, and the cleanup removes the room. The bot then
+        leaves the service, as no GameState comes."""
+        async with (
+            httpx.AsyncClient(base_url=server_url) as http,
+            _bot_service(server_url) as service,
+        ):
+            room = await _create_free_play_room(http, "BotAlone")
+            response = await service.post(
+                "/bots/spawn",
+                json={
+                    "room_code": room["roomCode"],
+                    "room_password": room["roomPassword"],
+                    "bot_config": {"bot_type": "rule_based"},
+                },
+            )
+            assert response.status_code == 200, response.text
+            await _leave(server_url.replace("http://", "ws://") + "/ws", room)
+
+            async def state() -> int:
+                answer = await http.get(
+                    f"/api/rooms/{room['roomId']}/state",
+                    headers={"X-Player-Token": room["playerToken"]},
+                )
+                return answer.status_code
+
+            # The room exists, but its creator is no longer in it
+            assert await state() == 403
+            async with asyncio.timeout(120):
+                while await state() != 404:
+                    await asyncio.sleep(1)
+            async with asyncio.timeout(45):
+                while (await service.get("/bots")).json():
+                    await asyncio.sleep(1)
 
 
 @pytest.mark.integration
@@ -84,9 +229,6 @@ class TestBotManagerSpawnRuleBasedBot:
                 assert response.success is True
                 assert response.bot_id is not None
                 assert response.bot_id.startswith("bot_")
-
-                # Wait for background connection to complete
-                await manager.await_pending_tasks()
 
                 # Verify bot is tracked and connected
                 bot_info = manager.get_bot(response.bot_id)
@@ -148,9 +290,6 @@ class TestBotManagerSpawnRuleBasedBot:
                 response = await manager.spawn_bot(request)
                 assert response.success is True
 
-                # Wait for connection
-                await manager.await_pending_tasks()
-
                 # Give bot time to receive game state and potentially send actions
                 await asyncio.sleep(0.5)
 
@@ -208,9 +347,6 @@ class TestBotManagerLifecycle:
                 assert response.success is True
                 bot_id = response.bot_id
                 assert bot_id is not None
-
-                # Wait for connection
-                await manager.await_pending_tasks()
 
                 # Verify bot exists
                 assert manager.get_bot(bot_id) is not None
@@ -291,9 +427,6 @@ class TestBotManagerLifecycle:
                 )
                 assert response2.success is True
 
-                # Wait for connections
-                await manager.await_pending_tasks()
-
                 # List should have 2 bots
                 bots = manager.list_bots()
                 assert len(bots) == 2
@@ -365,9 +498,6 @@ class TestBotManagerMultipleBots:
 
                 # All bot IDs should be unique
                 assert len(set(bot_ids)) == 3
-
-                # Wait for all connections
-                await manager.await_pending_tasks()
 
                 # All bots should be connected
                 for bot_id in bot_ids:
@@ -452,9 +582,6 @@ class TestBotManagerMultipleBots:
                 )
                 assert spawn2.success is True
 
-                # Wait for connections
-                await manager.await_pending_tasks()
-
                 # Verify bots are in different rooms
                 assert spawn1.bot_id is not None
                 assert spawn2.bot_id is not None
@@ -533,7 +660,6 @@ class TestRuleBasedBotFights:
             )
         )
         assert response.bot_id is not None
-        await manager.await_pending_tasks()
         info = manager.get_bot(response.bot_id)
         assert info is not None and info.is_connected
         return response.bot_id
@@ -547,7 +673,7 @@ class TestRuleBasedBotFights:
             room = await self._create_room(host, "BotFires")
             try:
                 bot_id = await self._spawn(manager, room, "FiringBot")
-                player_id = manager._bots[bot_id].client.player_id
+                player_id = _game_client(manager, bot_id).player_id
                 deadline = time.monotonic() + 10.0
                 fired = False
                 while not fired and time.monotonic() < deadline:
@@ -613,12 +739,10 @@ class TestRuleBasedBotFights:
         async with GameClient(http_url=server_url, mode=ClientMode.REST) as host:
             room = await self._create_room(host, "BotRate")
             bot_ids = [await self._spawn(manager, room, "One")]
-            one = manager._bots[bot_ids[0]].client._client
-            assert one is not None
+            one = _game_client(manager, bot_ids[0])
             await self._wait_until_centred(one)
             bot_ids.append(await self._spawn(manager, room, "Two"))
-            two = manager._bots[bot_ids[1]].client._client
-            assert two is not None
+            two = _game_client(manager, bot_ids[1])
             approach = await self._measure_approach(one, two, sends)
             # Shows that the sends are counted. A bot may send nothing during the
             # approach itself: it presses its key before, and then holds it.
@@ -738,9 +862,8 @@ class TestRuleBasedBotRounds:
                         )
                     )
                     assert spawned.bot_id is not None
-                    await manager.await_pending_tasks()
-                    bot_ids.add(manager._bots[spawned.bot_id].client.player_id)
-                await self._leave(ws_url, room)
+                    bot_ids.add(_game_client(manager, spawned.bot_id).player_id)
+                await _leave(ws_url, room)
 
                 def fought_again() -> bool:
                     """Two rounds ended in a kill, and both bots shot in a later one."""
@@ -754,65 +877,10 @@ class TestRuleBasedBotRounds:
         finally:
             await manager.shutdown()
 
-    @staticmethod
-    async def _leave(ws_url: str, room: dict[str, Any]) -> None:
-        """Take the player who created the room out of it, so the bots are alone."""
-        credentials = {key: room[key] for key in ("roomId", "playerId", "playerToken")}
-        async with websockets.connect(ws_url) as ws:
-            await ws.send(json.dumps({"type": "RejoinGame", "payload": credentials}))
-            await ws.send(json.dumps({"type": "ExitGame", "payload": {}}))
-            async with asyncio.timeout(10.0):
-                async for message in ws:
-                    if json.loads(message)["type"] == "ExitGameResponse":
-                        return
-
 
 @pytest.mark.integration
 class TestBotManagerErrorHandling:
     """Integration tests for error handling scenarios."""
-
-    @requires_server
-    @pytest.mark.asyncio
-    async def test_spawn_bot_invalid_room_code(self, server_url: str) -> None:
-        """Spawning a bot with invalid room code should fail gracefully."""
-        ws_url = server_url.replace("http://", "ws://") + "/ws"
-
-        manager = BotManager(
-            registry=None,
-            http_url=server_url,
-            ws_url=ws_url,
-        )
-
-        try:
-            # Spawn with a non-existent room code
-            response = await manager.spawn_bot(
-                SpawnBotRequest(
-                    room_code="INVALID_ROOM_CODE_12345",
-                    room_password="FAKE",  # Need non-empty password for server
-                    bot_config=BotConfig(
-                        bot_type="rule_based",
-                        player_name="InvalidRoomBot",
-                    ),
-                )
-            )
-
-            # Spawn should initially succeed (background connection)
-            assert response.success is True
-            bot_id = response.bot_id
-            assert bot_id is not None
-
-            # Wait for background connection to fail
-            await manager.await_pending_tasks()
-
-            # Bot should be removed after failed connection
-            bot_info = manager.get_bot(bot_id)
-            assert bot_info is None
-
-            # List should be empty
-            assert manager.list_bots() == []
-
-        finally:
-            await manager.shutdown()
 
     @requires_server
     @pytest.mark.asyncio
@@ -896,9 +964,6 @@ class TestBotManagerShutdown:
                 )
                 assert response.success is True
 
-            # Wait for connections
-            await manager.await_pending_tasks()
-
             # Verify bots are active
             assert len(manager.list_bots()) == 3
 
@@ -956,6 +1021,7 @@ class TestBotManagerConcurrency:
                 registry=None,
                 http_url=server_url,
                 ws_url=ws_url,
+                max_bots_per_room=5,
             )
 
             try:
@@ -984,9 +1050,6 @@ class TestBotManagerConcurrency:
                 # All bot IDs should be unique
                 bot_ids = [r.bot_id for r in responses]
                 assert len(set(bot_ids)) == 5
-
-                # Wait for all connections
-                await manager.await_pending_tasks()
 
                 # All bots should be connected
                 bots = manager.list_bots()
@@ -1036,7 +1099,6 @@ class TestBotManagerConcurrency:
                     )
                 )
                 assert response1.success is True
-                await manager.await_pending_tasks()
 
                 # Spawn second bot
                 response2 = await manager.spawn_bot(
@@ -1050,7 +1112,6 @@ class TestBotManagerConcurrency:
                     )
                 )
                 assert response2.success is True
-                await manager.await_pending_tasks()
 
                 # Destroy first bot
                 assert response1.bot_id is not None
@@ -1068,7 +1129,6 @@ class TestBotManagerConcurrency:
                     )
                 )
                 assert response3.success is True
-                await manager.await_pending_tasks()
 
                 # Should have 2 bots (bot2 and bot3)
                 bots = manager.list_bots()

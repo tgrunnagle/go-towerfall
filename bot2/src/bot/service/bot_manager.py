@@ -9,23 +9,41 @@ bot connections.
 import asyncio
 import logging
 import uuid
-from typing import TYPE_CHECKING, Literal
+from collections.abc import Coroutine
+from functools import partial
+from typing import TYPE_CHECKING, Any, Literal
 
+from httpx import Response
 from pydantic import BaseModel, Field, model_validator
 
 from bot.bots.neural_net_bot import NeuralNetBotConfig, NeuralNetBotRunner
 from bot.bots.rule_based_bot import LIVE_RULE_BASED_CONFIG, RuleBasedBotRunner
+from bot.client import GameAPIError, GameConnectionError
 from bot.observation.egocentric import EgocentricObservationConfig
 from bot.service.websocket_bot import WebSocketBotClient, WebSocketBotClientConfig
 from bot.training.registry import (
+    LegacyModelError,
     ModelFormat,
     ModelMetadata,
     ModelNotFoundError,
     ModelRegistry,
+    ModelSpaceMismatchError,
 )
 
 if TYPE_CHECKING:
     from stable_baselines3 import PPO
+
+# How long a spawn may take before it answers that it failed. The backend waits 10 s
+# for the answer (botServiceClient in http_handlers.go).
+SPAWN_TIMEOUT_SEC = 8.0
+
+# The most bots in one room, and in all.
+MAX_BOTS_PER_ROOM = 4
+MAX_BOTS = 50
+
+# What the caller learns of an error whose text could hold internal addresses or paths.
+SPAWN_FAILED_MESSAGE = "The bot could not be added"
+NO_ANSWER_MESSAGE = "The game server did not answer"
 
 
 class BotConfig(BaseModel):
@@ -81,14 +99,18 @@ class SpawnBotResponse(BaseModel):
     """Response from spawning a bot.
 
     Attributes:
-        success: Whether the spawn was initiated successfully
+        success: Whether the bot has joined the room
         bot_id: Unique identifier for the spawned bot (if success)
-        error: Error message (if not success)
+        error: Why the bot was not added, in words the caller may see (if not success)
+        status_code: HTTP status of the answer. Not part of its body.
+        retry_after: Retry-After header of a refused join. Not part of the body.
     """
 
     success: bool
     bot_id: str | None = None
     error: str | None = None
+    status_code: int = Field(default=200, exclude=True)
+    retry_after: str | None = Field(default=None, exclude=True)
 
 
 class BotInfo(BaseModel):
@@ -111,22 +133,24 @@ class BotInfo(BaseModel):
     is_connected: bool
 
 
-class _BotEntry:
-    """Internal tracking entry for active bots."""
+class _ModelRefusedError(ValueError):
+    """A neural network bot cannot get its model, for a reason the caller may see."""
 
-    def __init__(
-        self,
-        bot_id: str,
-        client: WebSocketBotClient,
-        bot_config: BotConfig,
-        room_code: str,
-        model_id: str | None = None,
-    ) -> None:
+
+class _BotEntry:
+    """Internal tracking entry for a bot that is starting or has joined."""
+
+    def __init__(self, bot_id: str, bot_config: BotConfig, room_code: str) -> None:
         self.bot_id = bot_id
-        self.client = client
         self.bot_config = bot_config
         self.room_code = room_code
-        self.model_id = model_id
+        # The start of the bot, done or not. None only until spawn_bot() begins it
+        self.start: asyncio.Task[None] | None = None
+        # Both are set by the start
+        self.client: WebSocketBotClient | None = None
+        self.model_id: str | None = None
+        # Whether the bot has joined. Until then nobody is told of it
+        self.joined = False
 
 
 class BotManager:
@@ -167,6 +191,8 @@ class BotManager:
         http_url: str,
         ws_url: str,
         default_device: str = "cpu",
+        max_bots_per_room: int = MAX_BOTS_PER_ROOM,
+        max_bots: int = MAX_BOTS,
     ) -> None:
         """Initialize the BotManager.
 
@@ -175,63 +201,143 @@ class BotManager:
             http_url: Base URL for game server REST API
             ws_url: WebSocket URL for game server
             default_device: Device for neural network inference ("cpu" or "cuda")
+            max_bots_per_room: The most bots in one room
+            max_bots: The most bots in all rooms together
         """
         self._registry = registry
         self._http_url = http_url
         self._ws_url = ws_url
         self._device = default_device
         self._observation_config = EgocentricObservationConfig()
+        self._max_bots_per_room = max_bots_per_room
+        self._max_bots = max_bots
+        # The bots that are starting and those that have joined. Each holds a place in
+        # the limits
         self._bots: dict[str, _BotEntry] = {}
         self._tasks: set[asyncio.Task] = set()
         self._logger = logging.getLogger(__name__)
 
-    async def spawn_bot(self, request: SpawnBotRequest) -> SpawnBotResponse:
+    async def spawn_bot(
+        self, request: SpawnBotRequest, forwarded_for: str | None = None
+    ) -> SpawnBotResponse:
         """Spawn a bot to join a game room.
 
-        Creates the bot instance and starts connecting in the background.
-        Returns immediately with the bot_id.
+        Returns once the bot has joined or was refused, and after SPAWN_TIMEOUT_SEC
+        at the latest. What a failed spawn leaves behind is closed afterwards.
 
         Args:
             request: Spawn request with room info and bot config
+            forwarded_for: X-Forwarded-For header for the bot's join. It holds an
+                address, so it must not be logged
 
         Returns:
-            SpawnBotResponse with success status and bot_id
+            SpawnBotResponse with the bot_id, or with the error and its HTTP status
         """
-        bot_id = self._generate_bot_id()
-
+        entry = _BotEntry(
+            self._generate_bot_id(), request.bot_config, request.room_code
+        )
+        # No await from the check of the limits to the taking of the place, so spawns at
+        # the same moment cannot pass them
+        if refusal := self._check_limits(entry):
+            return refusal
+        self._bots[entry.bot_id] = entry
+        entry.start = self._run_in_background(
+            self._start_bot(entry, request, forwarded_for)
+        )
         try:
-            # Create bot client
-            client, model_id = self._create_bot_client(request.bot_config)
+            await asyncio.wait({entry.start}, timeout=SPAWN_TIMEOUT_SEC)
+            return self._spawn_result(entry, entry.start)
+        finally:
+            if not entry.joined:
+                self._bots.pop(entry.bot_id, None)
+                self._run_in_background(self._close(entry))
 
-            # Track the bot
-            entry = _BotEntry(
-                bot_id=bot_id,
-                client=client,
-                bot_config=request.bot_config,
-                room_code=request.room_code,
-                model_id=model_id,
+    def _check_limits(self, entry: _BotEntry) -> SpawnBotResponse | None:
+        """Return the refusal of one more bot, or None if there is a place for it."""
+        # The game server finds a room by its code in any case
+        room_code = entry.room_code.upper()
+        in_room = sum(e.room_code.upper() == room_code for e in self._bots.values())
+        if in_room >= self._max_bots_per_room:
+            return self._refuse(entry, 409, "This game has the most bots it can have")
+        if len(self._bots) >= self._max_bots:
+            return self._refuse(
+                entry, 503, "No more bots are available, try again later"
             )
-            self._bots[bot_id] = entry
+        return None
 
-            # Start connection in background - don't await
-            task = asyncio.create_task(self._connect_bot(bot_id, client, request))
-            self._tasks.add(task)
-            task.add_done_callback(self._tasks.discard)
+    async def _start_bot(
+        self, entry: _BotEntry, request: SpawnBotRequest, forwarded_for: str | None
+    ) -> None:
+        """Create a bot's client and join the room with it."""
+        entry.client, entry.model_id = await self._create_bot_client(
+            entry.bot_id, request.bot_config, forwarded_for
+        )
+        await entry.client.start(request.room_code, request.room_password)
 
-            self._logger.info(
-                "Bot spawned: %s (%s)", bot_id, request.bot_config.bot_type
-            )
-            return SpawnBotResponse(success=True, bot_id=bot_id)
+    def _spawn_result(
+        self, entry: _BotEntry, start: asyncio.Task[None]
+    ) -> SpawnBotResponse:
+        """Return the answer to a spawn whose start has ended or taken too long."""
+        if not start.done():
+            return self._refuse(entry, 504, NO_ANSWER_MESSAGE)
+        if start.cancelled():
+            # By shutdown()
+            return self._refuse(entry, 500, SPAWN_FAILED_MESSAGE)
 
-        except ModelNotFoundError as e:
-            return SpawnBotResponse(success=False, error=str(e))
-        except ValueError as e:
-            return SpawnBotResponse(success=False, error=str(e))
-        except Exception as e:
-            # Clean up if bot was added before the exception
-            self._bots.pop(bot_id, None)
-            self._logger.error("Failed to spawn bot: %s", e)
-            return SpawnBotResponse(success=False, error=str(e))
+        match start.exception():
+            case None if entry.bot_id in self._bots:
+                entry.joined = True
+                self._logger.info(
+                    "Bot spawned: %s (%s) in room %s",
+                    entry.bot_id,
+                    entry.bot_config.bot_type,
+                    entry.room_code,
+                )
+                return SpawnBotResponse(success=True, bot_id=entry.bot_id)
+            case None:
+                # It lost its game as soon as it had joined
+                return self._refuse(entry, 500, SPAWN_FAILED_MESSAGE)
+            case (
+                ModelNotFoundError()
+                | LegacyModelError()
+                | ModelSpaceMismatchError()
+                | _ModelRefusedError()
+            ) as error:
+                return self._refuse(entry, 400, str(error))
+            case GameAPIError(status_code=int(status), response=Response() as answer):
+                return self._refuse(
+                    entry,
+                    status,
+                    _error_text(answer) or SPAWN_FAILED_MESSAGE,
+                    answer.headers.get("Retry-After"),
+                )
+            case GameConnectionError():
+                return self._refuse(entry, 504, NO_ANSWER_MESSAGE)
+            case error:
+                self._logger.error("Bot %s failed", entry.bot_id, exc_info=error)
+                return self._refuse(entry, 500, SPAWN_FAILED_MESSAGE)
+
+    def _refuse(
+        self,
+        entry: _BotEntry,
+        status_code: int,
+        error: str,
+        retry_after: str | None = None,
+    ) -> SpawnBotResponse:
+        """Return the answer to a spawn that failed."""
+        self._logger.info(
+            "Bot %s not added to room %s: %d %s",
+            entry.bot_id,
+            entry.room_code,
+            status_code,
+            error,
+        )
+        return SpawnBotResponse(
+            success=False,
+            error=error,
+            status_code=status_code,
+            retry_after=retry_after,
+        )
 
     async def destroy_bot(self, bot_id: str) -> bool:
         """Stop and remove a bot.
@@ -242,17 +348,44 @@ class BotManager:
         Returns:
             True if bot was found and destroyed, False if not found
         """
+        entry = self._bots.get(bot_id)
+        if entry is None or not entry.joined:
+            return False
+        del self._bots[bot_id]
+
+        await self._close(entry)
+        self._logger.info("Bot destroyed: %s", bot_id)
+        return True
+
+    def _drop_lost_bot(self, bot_id: str, reason: str) -> None:
+        """Stop tracking a bot that has lost its game, and close what it holds."""
         entry = self._bots.pop(bot_id, None)
         if entry is None:
-            return False
+            return
+        self._logger.info("Bot %s lost its game: %s", bot_id, reason)
+        self._run_in_background(self._close(entry))
 
+    async def _close(self, entry: _BotEntry) -> None:
+        """End a bot's start if it goes on, and close what the bot holds.
+
+        An error is logged only.
+        """
+        if entry.start is not None:
+            entry.start.cancel()
+            await asyncio.gather(entry.start, return_exceptions=True)
+        if entry.client is None:
+            return
         try:
             await entry.client.stop()
-            self._logger.info("Bot destroyed: %s", bot_id)
         except Exception as e:
-            self._logger.warning("Error stopping bot %s: %s", bot_id, e)
+            self._logger.warning("Error stopping bot %s: %s", entry.bot_id, e)
 
-        return True
+    def _run_in_background(self, work: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
+        """Run work in a task that shutdown() waits for."""
+        task = asyncio.create_task(work)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+        return task
 
     def get_bot(self, bot_id: str) -> BotInfo | None:
         """Get information about a specific bot.
@@ -261,10 +394,11 @@ class BotManager:
             bot_id: ID of the bot to look up
 
         Returns:
-            BotInfo if found, None otherwise
+            BotInfo if found, None otherwise. A bot that has not joined yet is not
+            found.
         """
         entry = self._bots.get(bot_id)
-        if entry is None:
+        if entry is None or not entry.joined or entry.client is None:
             return None
 
         return BotInfo(
@@ -280,7 +414,7 @@ class BotManager:
         """List all active bots.
 
         Returns:
-            List of BotInfo for all tracked bots
+            List of BotInfo for all bots that have joined
         """
         result = []
         for bot_id in self._bots:
@@ -302,9 +436,8 @@ class BotManager:
     async def await_pending_tasks(self) -> None:
         """Await completion of pending background tasks.
 
-        This method allows callers to wait for background connection tasks to
-        complete. Useful for testing or when you need to ensure bots are fully
-        connected before proceeding.
+        These are the starts of bots, and the closing of what failed spawns and lost
+        bots leave behind. Useful for testing.
         """
         if self._tasks:
             await asyncio.gather(*self._tasks, return_exceptions=True)
@@ -318,10 +451,10 @@ class BotManager:
             "Shutting down BotManager with %d active bots", len(self._bots)
         )
 
-        # Stop all bots concurrently
-        bot_ids = list(self._bots.keys())
-        tasks = [self.destroy_bot(bot_id) for bot_id in bot_ids]
-        await asyncio.gather(*tasks, return_exceptions=True)
+        # Stop all bots concurrently, also those that are starting
+        entries = list(self._bots.values())
+        self._bots.clear()
+        await asyncio.gather(*(self._close(entry) for entry in entries))
 
         # Wait for any pending background tasks to complete
         if self._tasks:
@@ -334,26 +467,28 @@ class BotManager:
         """Generate a unique bot ID."""
         return f"bot_{uuid.uuid4().hex[:12]}"
 
-    def _create_bot_client(
-        self, config: BotConfig
+    async def _create_bot_client(
+        self, bot_id: str, config: BotConfig, forwarded_for: str | None
     ) -> tuple[WebSocketBotClient, str | None]:
         """Create a WebSocket bot client with appropriate runner.
 
         Args:
+            bot_id: Unique bot identifier
             config: Bot configuration
+            forwarded_for: X-Forwarded-For header for the bot's join
 
         Returns:
             Tuple of (WebSocketBotClient, model_id or None)
 
         Raises:
-            ModelNotFoundError: If neural network model not found
-            ValueError: If invalid configuration
+            As _load_model
         """
         # Create WebSocket config
         ws_config = WebSocketBotClientConfig(
             http_url=self._http_url,
             ws_url=self._ws_url,
             player_name=config.player_name,
+            forwarded_for=forwarded_for,
         )
 
         model_id = None
@@ -365,8 +500,9 @@ class BotManager:
                 config=LIVE_RULE_BASED_CONFIG,
             )
         else:  # neural_network
-            # Load model from registry
-            model, metadata = self._load_model(config)
+            # Load the model in a thread: it can take seconds, in which the other bots
+            # play on and the spawn can still time out
+            model, metadata = await asyncio.to_thread(self._load_model, config)
             model_id = metadata.model_id
 
             # Create neural network bot runner
@@ -376,7 +512,12 @@ class BotManager:
                 config=NeuralNetBotConfig(observation_config=self._observation_config),
             )
 
-        return WebSocketBotClient(runner=runner, config=ws_config), model_id
+        client = WebSocketBotClient(
+            runner=runner,
+            config=ws_config,
+            on_lost=partial(self._drop_lost_bot, bot_id),
+        )
+        return client, model_id
 
     def _load_model(self, config: BotConfig) -> tuple["PPO", ModelMetadata]:
         """Load an SB3 model trained on controls from the registry.
@@ -391,11 +532,12 @@ class BotManager:
 
         Raises:
             ModelNotFoundError: If model not found
-            ValueError: If no registry, invalid config, a native model, or a
-                model whose shapes differ from the observation and controls
+            _ModelRefusedError: If no registry, or a native model
+            ModelSpaceMismatchError: If the model's shapes differ from the
+                observation and controls
         """
         if self._registry is None:
-            raise ValueError("Neural network bot requires a ModelRegistry")
+            raise _ModelRefusedError("Neural network bot requires a ModelRegistry")
 
         if config.model_id:
             model_id = config.model_id
@@ -420,32 +562,21 @@ class BotManager:
         """Refuse a model stored in a format that predates the controls.
 
         Raises:
-            ValueError: If the model is not an SB3 model
+            _ModelRefusedError: If the model is not an SB3 model
         """
         if metadata.format != ModelFormat.SB3:
-            raise ValueError(
+            raise _ModelRefusedError(
                 f"Model '{metadata.model_id}' has format '{metadata.format}', "
                 "which predates the controls format; neural network bots need "
                 f"a '{ModelFormat.SB3}' model trained on controls"
             )
 
-    async def _connect_bot(
-        self,
-        bot_id: str,
-        client: WebSocketBotClient,
-        request: SpawnBotRequest,
-    ) -> None:
-        """Connect bot in background with error handling.
 
-        Args:
-            bot_id: Unique bot identifier
-            client: WebSocket bot client to connect
-            request: Spawn request with room details
-        """
-        try:
-            await client.start(request.room_code, request.room_password)
-            self._logger.info("Bot %s connected to room %s", bot_id, request.room_code)
-        except Exception as e:
-            self._logger.error("Bot %s failed to connect: %s", bot_id, e)
-            # Remove from tracking on failure
-            self._bots.pop(bot_id, None)
+def _error_text(answer: Response) -> str | None:
+    """Return the error text in an answer of the game server, or None without one."""
+    try:
+        body = answer.json()
+    except ValueError:
+        return None
+    error = body.get("error") if isinstance(body, dict) else None
+    return error if isinstance(error, str) else None

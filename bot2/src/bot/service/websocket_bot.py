@@ -8,12 +8,19 @@ bot runner for action decisions.
 
 import asyncio
 import logging
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from typing import Protocol
 
-from bot.client import ClientMode, GameClient
+from websockets.exceptions import ConnectionClosed, InvalidMessage
+
+from bot.client import ClientMode, GameClient, GameConnectionError
 from bot.client.game_client import DEFAULT_HTTP_URL, DEFAULT_WS_URL
 from bot.models import GameState
+
+# How long a bot goes without a GameState before it counts as lost. The server sends
+# every room a full update each 10 s, and removing a room closes no connection.
+GAME_STATE_TIMEOUT_SEC = 30.0
 
 
 class BotRunnerProtocol(Protocol):
@@ -50,12 +57,16 @@ class WebSocketBotClientConfig:
         ws_url: WebSocket URL for real-time communication.
         player_name: Display name for the bot in the game.
         timeout: Connection timeout in seconds.
+        forwarded_for: X-Forwarded-For header for the bot's join, so that the join
+            counts for the client that added the bot. It holds an address, so it
+            is left out of the repr and must not be logged.
     """
 
     http_url: str = DEFAULT_HTTP_URL
     ws_url: str = DEFAULT_WS_URL
     player_name: str = "Bot"
     timeout: float = 30.0
+    forwarded_for: str | None = field(default=None, repr=False)
 
 
 class WebSocketBotClient:
@@ -86,16 +97,25 @@ class WebSocketBotClient:
         self,
         runner: BotRunnerProtocol,
         config: WebSocketBotClientConfig | None = None,
+        on_lost: Callable[[str], None] | None = None,
     ) -> None:
         """Initialize the WebSocket bot client.
 
         Args:
             runner: Bot runner that will process game state and decide actions.
             config: Optional configuration for connection settings.
+            on_lost: Called with the reason once the started bot has lost its
+                game: the connection closed, or no GameState came for
+                GAME_STATE_TIMEOUT_SEC. It must not block. The bot still has to
+                be stopped, though not from within the call.
         """
         self.runner = runner
         self.config = config or WebSocketBotClientConfig()
         self._client: GameClient | None = None
+        self._on_lost = on_lost
+        self._watch_task: asyncio.Task[None] | None = None
+        # The event loop's time of the last GameState
+        self._last_state_at = 0.0
         self._running = False
         # Held for the whole of start() and of stop()
         self._lifecycle_lock = asyncio.Lock()
@@ -106,6 +126,7 @@ class WebSocketBotClient:
 
         Creates a GameClient in WebSocket mode, connects to the server,
         joins the specified room, and begins receiving game state updates.
+        When it fails or is cancelled, stop() has to clean up.
 
         Args:
             room_code: Room code to join.
@@ -113,6 +134,8 @@ class WebSocketBotClient:
 
         Raises:
             RuntimeError: If the client is already started.
+            GameAPIError: If the server refuses the join.
+            GameConnectionError: If the server cannot be reached or does not answer.
         """
         async with self._lifecycle_lock:
             # Check if already started to prevent resource leaks
@@ -136,17 +159,24 @@ class WebSocketBotClient:
             await self._client.connect()
 
             # Join the game room
-            await self._client.join_game(
-                room_code=room_code,
-                player_name=self.config.player_name,
-                room_password=room_password,
-                is_spectator=False,
-            )
+            try:
+                await self._client.join_game(
+                    room_code=room_code,
+                    player_name=self.config.player_name,
+                    room_password=room_password,
+                    is_spectator=False,
+                    is_bot=True,
+                    forwarded_for=self.config.forwarded_for,
+                )
+            except (OSError, ConnectionClosed, InvalidMessage) as e:
+                raise GameConnectionError(f"No WebSocket connection: {e}") from e
 
             # Register message handler for WebSocket updates
             self._client.register_message_handler(self._handle_message)
 
             self._running = True
+            self._last_state_at = asyncio.get_running_loop().time()
+            self._watch_task = asyncio.create_task(self._watch(self._client))
             self._logger.info(
                 "WebSocketBotClient started: joined room %s as %s",
                 room_code,
@@ -165,11 +195,33 @@ class WebSocketBotClient:
         async with self._lifecycle_lock:
             self._running = False
 
+            if self._watch_task is not None:
+                self._watch_task.cancel()
+                await asyncio.wait({self._watch_task})
+                self._watch_task = None
+
             if self._client is not None:
                 await self._client.exit_game()
                 self._client = None
 
         self._logger.info("WebSocketBotClient stopped")
+
+    async def _watch(self, client: GameClient) -> None:
+        """Report once that the game is lost. stop() cancels it."""
+        loop = asyncio.get_running_loop()
+        closed = asyncio.create_task(client.wait_closed())
+        try:
+            reason = "its connection closed"
+            while not closed.done():
+                patience = self._last_state_at + GAME_STATE_TIMEOUT_SEC - loop.time()
+                if patience <= 0:
+                    reason = f"it got no GameState for {GAME_STATE_TIMEOUT_SEC:g} s"
+                    break
+                await asyncio.wait({closed}, timeout=patience)
+        finally:
+            closed.cancel()
+        if self._on_lost is not None:
+            self._on_lost(reason)
 
     def reset(self) -> None:
         """Reset the bot runner state for a new game/episode.
@@ -194,6 +246,7 @@ class WebSocketBotClient:
         # Filter for GameState messages
         if message.get("type") != "GameState":
             return
+        self._last_state_at = asyncio.get_running_loop().time()
 
         # Get the cached game state from the client
         # The client automatically parses GameState messages and caches them

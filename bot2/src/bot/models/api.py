@@ -92,6 +92,7 @@ class JoinGameRequest(BaseModel):
     player_name: str = Field(alias="playerName")
     room_password: str = Field(alias="roomPassword")
     is_spectator: bool | None = Field(default=None, alias="isSpectator")
+    is_bot: bool | None = Field(default=None, alias="isBot")
 
 
 class JoinGameResponse(BaseModel):
