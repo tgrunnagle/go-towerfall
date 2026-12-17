@@ -633,7 +633,7 @@ Message handlers: [message_handlers.go](../../backend/pkg/server/message_handler
 |------|---------|
 | `GameState` | Object states + events + training info or match + room effects, numbered by `seq` and timed by `simTimeMs` |
 | `Spectators` | Spectator list update |
-| `RejoinGameResponse` | Reconnection confirmation, with the room and player info and `mapTheme`, the theme of the room's map (see [Maps](#maps)). It keeps the field, though every full update carries it too |
+| `RejoinGameResponse` | Reconnection confirmation, with the room and player info and `mapTheme`, the theme of the room's map at the time of the rejoin (see [Maps](#maps)); full updates carry it too |
 | `ErrorMessage` | Error notification |
 
 **Order of updates:** each update is sent on goroutines of its own, so a slow client does not hold up the others, and two updates can arrive in the wrong order. Every `GameState` message carries `seq`, an integer that grows with each update of its room, from 1. It is taken in the same hold of the simulation lock as the states the message carries (`eventUpdate` and `fullUpdate`), so of two updates the one whose states were read later has the higher `seq`. A client may miss numbers, such as those of updates throttled for spectators. The game client drops what a message says about an object when it has applied a newer message about it (see [frontend.md](frontend.md#order-of-updates)). bot2 drops a full update older than the last full one it applied, and otherwise ignores `seq` (see [bot.md](bot.md#game-client-client)).

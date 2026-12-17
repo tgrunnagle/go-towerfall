@@ -104,9 +104,14 @@ async function expectMovesEitherWay(page, name, watcher) {
   for (const key of ['d', 'a']) {
     const startX = await x();
     await page.keyboard.down(key);
-    await page.waitForTimeout(500);
-    await page.keyboard.up(key);
-    if (Math.abs(await x() - startX) > 10) return;
+    try {
+      await expect.poll(async () => Math.abs(await x() - startX), { timeout: 3000 }).toBeGreaterThan(10);
+      return;
+    } catch {
+      // A wall on this side; try the other one
+    } finally {
+      await page.keyboard.up(key);
+    }
   }
   throw new Error(`${name} moved neither way`);
 }
