@@ -206,6 +206,26 @@ class TestSteppedEnvFactory:
         assert env._termination_config == TerminationConfig.one_life(750)
         env.close()
 
+    @pytest.mark.parametrize("stomp_kill_reward", [None, 0.2])
+    def test_stomp_kill_reward_reaches_the_rooms(
+        self, tmp_path: Path, stomp_kill_reward: float | None
+    ) -> None:
+        config = make_config(tmp_path, stomp_kill_reward=stomp_kill_reward)
+        config = OrchestratorConfig.from_dict(config.to_dict())
+        spec = EnvSpec(
+            role="train",
+            num_envs=2,
+            seed=3,
+            max_episode_steps=750,
+            opponent="stationary",
+        )
+        env = stepped_env_factory(config, spec)
+        assert isinstance(env, SteppedVecEnv)
+        assert [fn.config.stomp_kill_reward for fn in env._reward_fns] == [
+            stomp_kill_reward
+        ] * 2
+        env.close()
+
 
 class TestOrchestrator:
     """Training, checkpoints, resume and errors."""

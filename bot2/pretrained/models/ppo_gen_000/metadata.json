@@ -1,0 +1,92 @@
+{
+  "model_id": "ppo_gen_000",
+  "generation": 0,
+  "created_at": "2026-12-16T05:46:59.942888Z",
+  "training_duration_seconds": 0.0,
+  "opponent_model_id": null,
+  "training_metrics": {
+    "total_episodes": 0,
+    "total_timesteps": 15973056,
+    "average_reward": 0.643414,
+    "average_episode_length": 80.586,
+    "win_rate": 0.862,
+    "average_kills": 0.862,
+    "average_deaths": 0.138,
+    "kills_deaths_ratio": 6.246376811594203
+  },
+  "hyperparameters": {
+    "n_steps": 256,
+    "batch_size": 4096,
+    "n_epochs": 5,
+    "learning_rate": "3e-4, linear decay",
+    "gamma": 0.995,
+    "gae_lambda": 0.95,
+    "ent_coef": 0.01,
+    "hidden_sizes": [
+      256,
+      256
+    ],
+    "num_envs": 96
+  },
+  "architecture": {
+    "observation_size": 282,
+    "action_size": 28,
+    "action_dims": [
+      3,
+      2,
+      2,
+      2,
+      3,
+      16
+    ],
+    "hidden_size": 256,
+    "actor_hidden": 128,
+    "critic_hidden": 128
+  },
+  "checkpoint_path": "models/ppo_gen_000/model.zip",
+  "format": "sb3",
+  "notes": "Trained by PPO on 96 stepped rooms, 5/6 against rule_based and 1/6 against rule_based_varied: episodes of up to 5 deaths to 11.5M steps, one-life after. Trained outside the CLI, so the training episodes and duration were not recorded (0).",
+  "evaluations": [
+    {
+      "opponent": "rule_based",
+      "episodes": 1000,
+      "wins": 862,
+      "losses": 138,
+      "draws": 0,
+      "win_rate": 0.862,
+      "win_rate_low": 0.8392340001264323,
+      "win_rate_high": 0.8819954267300257,
+      "play": {
+        "wins_by_arrow": 6,
+        "wins_by_stomp": 856,
+        "losses_by_arrow": 119,
+        "losses_by_stomp": 19,
+        "trades": 0,
+        "avg_catches": 0.061,
+        "avg_shots": 0.141,
+        "avg_dashes": 6.815
+      }
+    },
+    {
+      "opponent": "rule_based_varied",
+      "episodes": 1000,
+      "wins": 697,
+      "losses": 303,
+      "draws": 0,
+      "win_rate": 0.697,
+      "win_rate_low": 0.6678076814786311,
+      "win_rate_high": 0.72468457567806,
+      "play": {
+        "wins_by_arrow": 6,
+        "wins_by_stomp": 691,
+        "losses_by_arrow": 277,
+        "losses_by_stomp": 26,
+        "trades": 5,
+        "avg_catches": 0.138,
+        "avg_shots": 0.127,
+        "avg_dashes": 5.011
+      }
+    }
+  ],
+  "git_commit": "07b9e25a706228432451119ff0da11e56df5752e"
+}

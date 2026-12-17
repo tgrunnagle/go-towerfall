@@ -33,6 +33,7 @@ from bot.gym.opponents import (
     evaluation_stage,
     make_opponent,
 )
+from bot.gym.reward import RewardConfig
 from bot.gym.stepped_env import SteppedVecEnv
 from bot.gym.termination import TerminationConfig
 from bot.training.metrics import EpisodeMetrics, MetricsLogger, TrainingStepMetrics
@@ -101,6 +102,7 @@ def stepped_env_factory(config: OrchestratorConfig, spec: EnvSpec) -> VecEnv:
         map_type=config.game_config.map_type,
         max_episode_steps=spec.max_episode_steps,
         disable_respawn_timer=config.game_config.disable_respawn_timer,
+        reward_config=RewardConfig(stomp_kill_reward=config.stomp_kill_reward),
         termination_config=TerminationConfig.one_life(spec.max_episode_steps),
         opponent=spec.model_opponent or make_opponent(spec.opponent, spec.seed),
         room_name_prefix=prefix,

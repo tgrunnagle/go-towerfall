@@ -140,6 +140,55 @@ uv run python -m bot.cli train resume \
     --timesteps 10000000
 ```
 
+### Training on from the pretrained models
+
+[pretrained/](pretrained/) is a committed registry with two models. Win rates (with 95%
+CI) are over 1,000 one-life episodes each on the default map:
+
+| Model | Steps | vs `rule_based` | vs `rule_based_varied` | Wins by stomp |
+|---|---|---|---|---|
+| `ppo_gen_000` | 16M | 86.5% (84.2% to 88.5%) | 68.5% (65.6% to 71.3%) | 99% |
+| `ppo_gen_001` | 29M | 99.7% (99.1% to 99.9%) | 96.2% (94.8% to 97.2%) | 0.2% and 3% |
+
+`ppo_gen_001` was trained on from `ppo_gen_000` with `stomp_kill_reward: 0.2`, where an
+arrow kill earns 1.0, and wins by shooting. It beats `ppo_gen_000` in 60.7% of episodes
+(57.6% to 63.7%), and nearly all its losses there are to stomps, which the rule-based bots
+hardly use.
+
+A run registers its models beside the one it starts from, so train in a copy. The copy's
+directory must not exist yet, or `cp -r` puts the copy inside it:
+
+```bash
+cp -r pretrained from_pretrained_registry
+uv run python -m bot.cli train start --config config/from_pretrained.yaml
+```
+
+[config/from_pretrained.yaml](config/from_pretrained.yaml) starts from `ppo_gen_001`, sets
+its network size, which a run that starts from it must have, and trains against
+`rule_based_varied`. For self-play, which draws both models as opponents, give the run a
+copy of its own:
+
+```bash
+cp -r pretrained self_play_registry
+uv run python -m bot.cli train start --config config/from_pretrained.yaml \
+    --opponent self_play --registry ./self_play_registry
+```
+
+To measure a model, name it as the ID. An opponent given by its ID comes from the same
+registry, so play a new model against a pretrained one in the copy:
+
+```bash
+uv run python -m bot.cli model evaluate ppo_gen_001 --registry ./pretrained \
+    --opponent rule_based --episodes 500
+uv run python -m bot.cli model evaluate ppo_gen_002 \
+    --registry ./from_pretrained_registry --opponent ppo_gen_001 --episodes 500
+```
+
+The files in `pretrained/` are registry output; don't edit them by hand. A change to the
+observation or the controls makes the models unusable: replace or remove them.
+`tests/unit/training/test_pretrained.py` fails if the observation's size or the controls'
+dimensions change, but not if a feature changes its meaning at the same size.
+
 ### Stopping and resuming
 
 `train stop --run-id <run-id>` asks a run to stop, on every platform. It stops after

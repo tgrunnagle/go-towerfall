@@ -1,0 +1,26 @@
+# Train on from a committed model, pretrained/models/ppo_gen_001. Settings left out
+# have the defaults of OrchestratorConfig, not the values in training.yaml.
+#
+# The run registers its models beside the one it starts from, so copy the
+# committed registry to registry_path first. The README's "Training on from the
+# pretrained models" has the commands, also for self-play.
+
+init_model_id: ppo_gen_001
+registry_path: "./from_pretrained_registry"
+opponent: rule_based_varied           # The model wins less against it than against rule_based; evaluated against rule_based
+
+num_envs: 16
+total_timesteps: 5000000
+checkpoint_interval: 50000
+eval_interval: 100000
+
+ppo_config:
+  core:
+    n_steps: 512
+    batch_size: 1024
+    n_epochs: 5
+    learning_rate: 0.0001             # Below the 0.0003 it was first trained with, to keep what it learned
+    gamma: 0.995
+  network:
+    hidden_sizes: [256, 256]          # Must match the pretrained model
+    activation: tanh                  # Must match the pretrained model
