@@ -4,7 +4,7 @@
 stepped rooms. Every room advances by the same number of 20 ms ticks per
 step, and one `POST /api/training/step` request steps every room at once,
 carrying the agent's events (its controls through the control mapping) and
-the opponent's events for each room (see `bot.gym.opponents`).
+each opponent's events for each room (see `bot.gym.opponents`).
 
 The environment is synchronous and owns one `httpx.Client`. Nothing in it
 uses asyncio.
@@ -16,8 +16,8 @@ only the ended rooms. The returned observation is the new episode's first;
 `infos[i]["TimeLimit.truncated"]` says whether it was cut off by the time
 limit rather than terminated. `infos[i]["episode"]` holds the ended episode's
 return (`r`), length in steps (`l`), kills, deaths, outcome (`win`, `loss` or
-`draw`, see `episode_outcome`) and its cause (`arrow`, `stomp` or None), whether
-it was a trade, and the agent's catches, shots and dashes.
+`draw`, see `TerminationTracker.outcome`) and its cause (`arrow`, `stomp`, or None
+for a draw or a free-for-all won without a kill), whether it was a trade, and the agent's catches, shots and dashes.
 
 Errors stop the run. A step is not idempotent (replaying one advances the
 room twice), so a step request is sent exactly once and any failure, room
@@ -459,7 +459,7 @@ class SteppedVecEnv(VecEnv):
     def reset(self) -> VecEnvObs:
         """Reset every room for a new episode and return the first observations.
 
-        The first call creates the rooms and joins an opponent to each.
+        The first call creates the rooms and joins the opponents to each.
 
         Raises:
             TrainingStepAPIDisabledError: If the server lacks the step API

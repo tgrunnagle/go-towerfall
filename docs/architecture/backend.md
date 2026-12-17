@@ -134,14 +134,14 @@ Each room runs an independent tick loop with its own game state, except a steppe
 
 | Item | Location |
 |------|----------|
-| `GameRoom` struct | [game_room.go:92-179](../../backend/pkg/server/game_room.go#L92-L179) |
-| `NewGameRoomWithTrainingConfig()` | [game_room.go:311-405](../../backend/pkg/server/game_room.go#L311-L405) |
-| `WithClock()` / `AsStepped()` / `WithSeed()` / `WithItemDrops()` / `WithItemDropInterval()` / `WithRounds()` room options | [game_room.go:227-275](../../backend/pkg/server/game_room.go#L227-L275) |
+| `GameRoom` struct | [game_room.go:95-182](../../backend/pkg/server/game_room.go#L95-L182) |
+| `NewGameRoomWithTrainingConfig()` | [game_room.go:314-408](../../backend/pkg/server/game_room.go#L314-L408) |
+| `WithClock()` / `AsStepped()` / `WithSeed()` / `WithItemDrops()` / `WithItemDropInterval()` / `WithRounds()` room options | [game_room.go:230-278](../../backend/pkg/server/game_room.go#L230-L278) |
 | Item drops | [item_drops.go](../../backend/pkg/server/item_drops.go) |
-| `StartTickLoop()` | [game_room.go:772-801](../../backend/pkg/server/game_room.go#L772-L801) |
-| `Handle()` (event processing) | [game_room.go:563-646](../../backend/pkg/server/game_room.go#L563-L646) |
-| `Reset()` (training episode reset) | [game_room.go:961-1026](../../backend/pkg/server/game_room.go#L961-L1026) |
-| `TrainingOptions` struct | [game_room.go:70-81](../../backend/pkg/server/game_room.go#L70-L81) |
+| `StartTickLoop()` | [game_room.go:777-806](../../backend/pkg/server/game_room.go#L777-L806) |
+| `Handle()` (event processing) | [game_room.go:568-651](../../backend/pkg/server/game_room.go#L568-L651) |
+| `Reset()` (training episode reset) | [game_room.go:966-1031](../../backend/pkg/server/game_room.go#L966-L1031) |
+| `TrainingOptions` struct | [game_room.go:70-84](../../backend/pkg/server/game_room.go#L70-L84) |
 
 **Tick configuration:**
 - Default: 20ms (50 Hz)
@@ -604,7 +604,7 @@ Handlers: [http_handlers.go](../../backend/pkg/server/http_handlers.go)
 
 **Rooms on other pods:** with `BACKEND_PEERS_HOST` set, `/api/joinGame` and every `/api/rooms/{id}/...` endpoint return the answer of the pod that holds the room, whichever pod the request reached. They return 503 with the error "Game server unavailable" if that pod cannot be found or reached (see [Several Pods](#several-pods)).
 
-**Request/Response types:** [http_handlers.go:149-298](../../backend/pkg/server/http_handlers.go#L149-L298)
+**Request/Response types:** [http_handlers.go:149-300](../../backend/pkg/server/http_handlers.go#L149-L300)
 
 ## WebSocket Protocol
 
@@ -832,15 +832,15 @@ Each tick:
 
 | Item | Location |
 |------|----------|
-| `TrainingOptions` struct | [game_room.go:70-81](../../backend/pkg/server/game_room.go#L70-L81) |
-| `IsTrainingComplete()` | [game_room.go:839-863](../../backend/pkg/server/game_room.go#L839-L863) |
-| Spectator throttling | [game_room.go:1041-1052](../../backend/pkg/server/game_room.go#L1041-L1052) |
+| `TrainingOptions` struct | [game_room.go:70-84](../../backend/pkg/server/game_room.go#L70-L84) |
+| `IsTrainingComplete()` | [game_room.go:844-868](../../backend/pkg/server/game_room.go#L844-L868) |
+| Spectator throttling | [game_room.go:1046-1057](../../backend/pkg/server/game_room.go#L1046-L1057) |
 
 **Options:**
 - `TickMultiplier` (1.0-20.0x) - Raises tick frequency (a 20ms tick becomes 20ms / multiplier). It does not change game speed: objects still move by velocity times sim-clock time elapsed, so in a wall-clock room a game runs at real-time speed whatever the multiplier; more ticks only sample it more often. A room with one above 1 is an **accelerated room**, which `POST /api/createGame` makes only on a server started with `TRAINING_STEP_API_ENABLED=true` (400 otherwise).
 - `MaxGameDurationSec` - Auto-terminate after N seconds of sim time
 - `DisableRespawnTimer` - Instant respawn (0s instead of 5s)
-- `DisableRespawn` - A dead player stays dead until the room is reset, as in a round of a [match](#matches). `POST /api/createGame` accepts `disableRespawn` only with `stepped` (400 otherwise). It overrides `DisableRespawnTimer`
+- `DisableRespawn` - A dead player stays dead until the room is reset, as in a round of a [match](#matches). `POST /api/createGame` accepts `disableRespawn` only with `stepped` (400 otherwise), and its response confirms it. It overrides `DisableRespawnTimer`
 - `MaxKills` - End episode after N total kills
 
 ### Stepped Rooms
@@ -863,18 +863,18 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 
 | Item | Location |
 |------|----------|
-| `SpectatorThrottler` struct | [game_room.go:85-89](../../backend/pkg/server/game_room.go#L85-L89) |
-| `ShouldThrottleSpectatorUpdate()` | [game_room.go:1041-1052](../../backend/pkg/server/game_room.go#L1041-L1052) |
+| `SpectatorThrottler` struct | [game_room.go:88-92](../../backend/pkg/server/game_room.go#L88-L92) |
+| `ShouldThrottleSpectatorUpdate()` | [game_room.go:1046-1057](../../backend/pkg/server/game_room.go#L1046-L1057) |
 
 ## Concurrency Model
 
 | Scope | Lock | Location | Protects |
 |-------|------|----------|----------|
 | Server | `serverLock` | [server.go:82](../../backend/pkg/server/server.go#L82) | Connection maps, activity tracking |
-| Room | `simLock` | [game_room.go:104](../../backend/pkg/server/game_room.go#L104) | The room's simulation: one event, reset, join, leave or state read at a time. Also the state of its match |
-| Room | `LockObject` | [game_room.go:108](../../backend/pkg/server/game_room.go#L108) | Player list, stats, kill count, episode and training start time |
+| Room | `simLock` | [game_room.go:107](../../backend/pkg/server/game_room.go#L107) | The room's simulation: one event, reset, join, leave or state read at a time. Also the state of its match |
+| Room | `LockObject` | [game_room.go:111](../../backend/pkg/server/game_room.go#L111) | Player list, stats, kill count, episode and training start time |
 | Stepped room | `stepLock` | [game_room.go](../../backend/pkg/server/game_room.go) | One step at a time per stepped room |
-| Room spawn random | `lockedRand.mu` | [game_room.go:184](../../backend/pkg/server/game_room.go#L184) | Per-room random source (`*rand.Rand` is not concurrency-safe) |
+| Room spawn random | `lockedRand.mu` | [game_room.go:187](../../backend/pkg/server/game_room.go#L187) | Per-room random source (`*rand.Rand` is not concurrency-safe) |
 | Connection | `WriteMutex` | [server.go:60](../../backend/pkg/server/server.go#L60) | Concurrent WebSocket writes |
 | GameObject | `Mutex` | [base_game_object.go:69](../../backend/pkg/server/game_objects/base_game_object.go#L69) | State read/write |
 | Player | `eventMutex` | [player_game_object.go](../../backend/pkg/server/game_objects/player_game_object.go) | One event at a time per player: held keys, dash, wall jump, respawn deadline, and the state as a whole |

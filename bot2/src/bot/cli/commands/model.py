@@ -312,7 +312,7 @@ def evaluate_model(
     Plays one-life episodes, sampling actions from the policy. Prints the
     wins, losses and draws, the win rate and the decisive win rate (draws left
     out) with their 95% Wilson intervals, the wins and losses by arrow and by
-    stomp, the trades, the agent's shots, catches and dashes per episode, and
+    stomp (and a free-for-all's wins without a kill), the trades, the agent's shots, catches and dashes per episode, and
     kills, deaths and rewards.
 
     Examples:
@@ -414,6 +414,8 @@ def evaluate_model(
     )
     table.add_row("Wins by Arrow", str(play.wins_by_arrow))
     table.add_row("Wins by Stomp", str(play.wins_by_stomp))
+    if num_opponents > 1:
+        table.add_row("Wins without a Kill", str(play.wins_without_kill))
     table.add_row("Losses by Arrow", str(play.losses_by_arrow))
     table.add_row("Losses by Stomp", str(play.losses_by_stomp))
     table.add_row("Trades", str(play.trades))

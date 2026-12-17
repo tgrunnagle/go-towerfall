@@ -59,16 +59,19 @@ class TrainingMetrics(BaseModel):
 class PlayCounts(BaseModel):
     """How an evaluation's episodes were decided, and what the agent did in them.
 
-    wins_by_arrow and wins_by_stomp sum to the evaluation's wins, and
-    losses_by_arrow and losses_by_stomp to its losses.
+    wins_by_arrow, wins_by_stomp and wins_without_kill sum to the evaluation's
+    wins, and losses_by_arrow and losses_by_stomp to its losses.
 
     Attributes:
         wins_by_arrow: Episodes won with an arrow
         wins_by_stomp: Episodes won by landing on the opponent
+        wins_without_kill: Episodes won by outliving opponents that others
+            killed, which only a free-for-all has; 0 in metadata written before
+            it existed
         losses_by_arrow: Episodes lost to an arrow
         losses_by_stomp: Episodes lost to the opponent landing on the agent
-        trades: Episodes in which both players died in the same step; they
-            are losses too
+        trades: Episodes in which the agent and an opponent died in the same
+            step; they are losses too
         avg_catches: Arrows the agent caught per episode
         avg_shots: Arrows the agent shot per episode
         avg_dashes: Dashes the agent started per episode
@@ -78,17 +81,28 @@ class PlayCounts(BaseModel):
 
     wins_by_arrow: int = Field(ge=0, description="Episodes won with an arrow")
     wins_by_stomp: int = Field(ge=0, description="Episodes won with a stomp")
+    wins_without_kill: int = Field(
+        default=0, ge=0, description="Free-for-alls won without a kill"
+    )
     losses_by_arrow: int = Field(ge=0, description="Episodes lost to an arrow")
     losses_by_stomp: int = Field(ge=0, description="Episodes lost to a stomp")
-    trades: int = Field(ge=0, description="Episodes both players died in at once")
+    trades: int = Field(
+        ge=0, description="Episodes the agent and an opponent died in at once"
+    )
     avg_catches: float = Field(ge=0, description="Arrows caught per episode")
     avg_shots: float = Field(ge=0, description="Arrows shot per episode")
     avg_dashes: float = Field(ge=0, description="Dashes started per episode")
 
     def describe(self) -> str:
         """The counts in one line."""
+        without_kill = (
+            f" and {self.wins_without_kill} without a kill"
+            if self.wins_without_kill
+            else ""
+        )
         return (
-            f"wins {self.wins_by_arrow} by arrow and {self.wins_by_stomp} by stomp, "
+            f"wins {self.wins_by_arrow} by arrow and {self.wins_by_stomp} by stomp"
+            f"{without_kill}, "
             f"losses {self.losses_by_arrow} by arrow and {self.losses_by_stomp} by "
             f"stomp, {self.trades} trades; per episode {self.avg_shots:.2f} shots, "
             f"{self.avg_catches:.2f} catches, {self.avg_dashes:.2f} dashes"
@@ -96,7 +110,7 @@ class PlayCounts(BaseModel):
 
 
 class OpponentEvaluation(BaseModel):
-    """A model's measured win rate against one opponent.
+    """A model's measured win rate against one opponent, or several copies of it.
 
     Counts come from one-life evaluation episodes, with actions sampled from
     the policy; the interval is the 95% Wilson score interval of the win
@@ -105,8 +119,11 @@ class OpponentEvaluation(BaseModel):
     Attributes:
         opponent: The opponent evaluated against (a stage name, such as
             "stationary" or "rule_based", or a registry model's ID)
+        num_opponents: Players of that opponent in each room. With more than one
+            the episodes were free-for-alls, which the last one standing wins
         episodes: Episodes completed
-        wins: Episodes the agent killed the opponent in, with an arrow or a stomp
+        wins: Episodes the agent killed the opponent in, with an arrow or a
+            stomp; in a free-for-all, episodes it outlived every opponent in
         losses: Episodes the agent died in
         draws: Episodes that reached the step limit, or ended in an
             opponent death the agent did not cause
@@ -120,6 +137,7 @@ class OpponentEvaluation(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     opponent: str = Field(description="Opponent evaluated against")
+    num_opponents: int = Field(default=1, ge=1, description="Opponents in each room")
     episodes: int = Field(ge=0, description="Episodes completed")
     wins: int = Field(ge=0, description="Episodes won")
     losses: int = Field(ge=0, description="Episodes lost")
@@ -130,6 +148,13 @@ class OpponentEvaluation(BaseModel):
     play: PlayCounts | None = Field(
         default=None, description="How the episodes were decided"
     )
+
+    @property
+    def opponent_label(self) -> str:
+        """The opponent for display, with how many there were if several."""
+        if self.num_opponents == 1:
+            return self.opponent
+        return f"{self.opponent} x{self.num_opponents}"
 
 
 class NetworkArchitecture(BaseModel):

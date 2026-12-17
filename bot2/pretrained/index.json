@@ -241,6 +241,7 @@
       "evaluations": [
         {
           "opponent": "ppo_gen_001",
+          "num_opponents": 1,
           "episodes": 1000,
           "wins": 985,
           "losses": 15,
@@ -251,6 +252,7 @@
           "play": {
             "wins_by_arrow": 911,
             "wins_by_stomp": 74,
+            "wins_without_kill": 0,
             "losses_by_arrow": 12,
             "losses_by_stomp": 3,
             "trades": 1,
@@ -260,7 +262,8 @@
           }
         },
         {
-          "opponent": "ppo_gen_001 x2 (free-for-all)",
+          "opponent": "ppo_gen_001",
+          "num_opponents": 2,
           "episodes": 1000,
           "wins": 927,
           "losses": 73,
@@ -271,6 +274,7 @@
           "play": {
             "wins_by_arrow": 587,
             "wins_by_stomp": 257,
+            "wins_without_kill": 83,
             "losses_by_arrow": 52,
             "losses_by_stomp": 21,
             "trades": 3,
@@ -281,6 +285,7 @@
         },
         {
           "opponent": "ppo_gen_000",
+          "num_opponents": 1,
           "episodes": 1000,
           "wins": 981,
           "losses": 19,
@@ -291,6 +296,7 @@
           "play": {
             "wins_by_arrow": 928,
             "wins_by_stomp": 53,
+            "wins_without_kill": 0,
             "losses_by_arrow": 1,
             "losses_by_stomp": 18,
             "trades": 0,
@@ -301,6 +307,7 @@
         },
         {
           "opponent": "rule_based",
+          "num_opponents": 1,
           "episodes": 1000,
           "wins": 995,
           "losses": 5,
@@ -311,6 +318,7 @@
           "play": {
             "wins_by_arrow": 993,
             "wins_by_stomp": 2,
+            "wins_without_kill": 0,
             "losses_by_arrow": 4,
             "losses_by_stomp": 1,
             "trades": 0,
@@ -321,6 +329,7 @@
         },
         {
           "opponent": "rule_based_varied",
+          "num_opponents": 1,
           "episodes": 1000,
           "wins": 991,
           "losses": 9,
@@ -331,6 +340,7 @@
           "play": {
             "wins_by_arrow": 986,
             "wins_by_stomp": 5,
+            "wins_without_kill": 0,
             "losses_by_arrow": 9,
             "losses_by_stomp": 0,
             "trades": 0,

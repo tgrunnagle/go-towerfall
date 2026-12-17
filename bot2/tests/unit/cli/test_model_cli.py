@@ -254,6 +254,31 @@ class TestNewEntry:
         text = " ".join(result.stdout.replace("│", " ").split())
         assert f"Code Commit: {'c0ffee' * 6}" in text
         assert play.describe() in text
+        assert "vs rule_based: win rate" in text
+
+    def test_show_names_how_many_opponents_a_free_for_all_had(
+        self, tmp_path: Path
+    ) -> None:
+        registry = ModelRegistry(tmp_path / "registry")
+        evaluation = OpponentEvaluation(
+            opponent="rule_based",
+            num_opponents=2,
+            episodes=1,
+            wins=1,
+            losses=0,
+            draws=0,
+            win_rate=1.0,
+            win_rate_low=0.2,
+            win_rate_high=1.0,
+        )
+        model_id = add_sb3_model(registry, evaluations=[evaluation])
+
+        result = runner.invoke(
+            app, ["model", "show", model_id, "--registry", str(registry.registry_path)]
+        )
+
+        assert result.exit_code == 0, result.stdout
+        assert "vs rule_based x2: win rate" in result.stdout
 
 
 class TestModelEvaluate:
@@ -459,6 +484,7 @@ class TestModelEvaluate:
         table = result.stdout.split("Evaluation Results")[1]
         assert _row(table, "│ Wins  ").split()[-2] == "1"
         assert _row(table, "│ Kills").split()[-2] == "2"
+        assert _row(table, "Wins without a Kill").split()[-2] == "0"
         assert _row(table, "Avg Episode Length").split()[-2] == "2.0"
 
     def test_evaluate_rejects_more_opponents_than_the_observation_holds(self) -> None:

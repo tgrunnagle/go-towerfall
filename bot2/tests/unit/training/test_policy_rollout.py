@@ -148,6 +148,19 @@ class TestPlayCounts:
         assert counts.avg_dashes == pytest.approx(0.1)
         assert counts.avg_catches == pytest.approx(0.1)
 
+    def test_wins_without_a_kill_are_counted(self) -> None:
+        """A free-for-all is also won when the opponents kill each other."""
+        result = PolicyEvaluation(
+            rewards=[1.0, 1.0, 1.0, 0.0],
+            outcomes=["win", "win", "win", "draw"],
+            causes=["arrow", None, None, None],
+        )
+        counts = result.play_counts()
+        assert (counts.wins_by_arrow, counts.wins_without_kill) == (1, 2)
+        assert "wins 1 by arrow and 0 by stomp and 2 without a kill" in (
+            counts.describe()
+        )
+
     def test_no_episodes(self) -> None:
         assert set(PolicyEvaluation().play_counts().model_dump().values()) == {0}
 
