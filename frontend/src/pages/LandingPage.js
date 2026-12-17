@@ -58,6 +58,7 @@ const LandingPage = () => {
   const [maps, setMaps] = useState([]);
   const [selectedMap, setSelectedMap] = useState('');
   const [roundsToWin, setRoundsToWin] = useState(PRESELECTED_ROUNDS_TO_WIN);
+  const [isSuddenDeathTicked, setIsSuddenDeathTicked] = useState(false);
   const [itemChoice, setItemChoice] = useState(ALL_ITEMS);
   const [itemDropIntervalSec, setItemDropIntervalSec] = useState(PRESELECTED_ITEM_DROP_INTERVAL);
   const [items, setItems] = useState([]);
@@ -65,6 +66,8 @@ const LandingPage = () => {
   const [untickedKinds, setUntickedKinds] = useState([]);
   const [itemsDialogOpen, setItemsDialogOpen] = useState(false);
 
+  // Free play has no rounds for the lava to end
+  const suddenDeath = roundsToWin > 0 && isSuddenDeathTicked;
   const tickedKinds = items.map(item => item.kind).filter(kind => !untickedKinds.includes(kind));
   const noItemTicked = itemChoice === SELECTED_ITEMS && tickedKinds.length === 0;
   const previewedMap = activeOption === 'create' ? maps.find(map => map.type === selectedMap) : undefined;
@@ -125,6 +128,7 @@ const LandingPage = () => {
         roomName,
         mapType: selectedMap,
         roundsToWin,
+        suddenDeath,
         itemDrops: itemChoice !== NO_ITEMS,
         ...(itemChoice !== NO_ITEMS && { itemDropIntervalSec }),
         ...(itemChoice === SELECTED_ITEMS && { itemKinds: tickedKinds })
@@ -256,6 +260,20 @@ const LandingPage = () => {
                       </option>
                     ))}
                   </select>
+                </div>
+
+                <div className="form-group">
+                  <label className="checkbox-label">
+                    <input
+                      type="checkbox"
+                      checked={suddenDeath}
+                      onChange={(e) => setIsSuddenDeathTicked(e.target.checked)}
+                      disabled={isLoading || roundsToWin === 0}
+                      aria-describedby="sudden-death-hint"
+                    />
+                    Sudden death
+                  </label>
+                  <p id="sudden-death-hint" className="hint">Lava rises after 40 seconds</p>
                 </div>
 
                 <div className="form-group">

@@ -21,12 +21,13 @@ export const getItems = async () => {
 
 // Without itemKinds, item drops are of every kind. itemDropIntervalSec is the wait for the
 // next item, from the start or from when the last one was taken
-export const createGame = async ({ playerName, roomName, mapType, roundsToWin, itemDrops, itemKinds, itemDropIntervalSec }) => {
+export const createGame = async ({ playerName, roomName, mapType, roundsToWin, suddenDeath, itemDrops, itemKinds, itemDropIntervalSec }) => {
   const response = await api.post('/api/createGame', {
     playerName,
     roomName,
     mapType,
     roundsToWin,
+    suddenDeath,
     itemDrops,
     itemKinds,
     itemDropIntervalSec
