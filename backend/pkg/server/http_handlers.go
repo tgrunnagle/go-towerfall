@@ -203,6 +203,9 @@ type JoinGameHTTPRequest struct {
 	RoomCode     string `json:"roomCode"`
 	RoomPassword string `json:"roomPassword"`
 	IsSpectator  bool   `json:"isSpectator,omitempty"`
+	// IsBot joins as a bot player, see ConnectedPlayer.IsBot. It cannot be combined with
+	// isSpectator
+	IsBot bool `json:"isBot,omitempty"`
 }
 
 // JoinGameResponse represents the response to a join game request
@@ -670,6 +673,15 @@ func (s *Server) HandleJoinGame(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if req.IsBot && req.IsSpectator {
+		w.WriteHeader(http.StatusBadRequest)
+		writeJSON(w, JoinGameHTTPResponse{
+			Success: false,
+			Error:   "isBot cannot be combined with isSpectator",
+		})
+		return
+	}
+
 	// Every join counts, also one with a wrong code or password, so that nobody can try them
 	// without end
 	client := s.limits.clientOf(r)
@@ -699,8 +711,14 @@ func (s *Server) HandleJoinGame(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Add player to room
-	isSpectator := req.IsSpectator || false
-	player, err := AddPlayerToGame(room, req.PlayerName, req.RoomPassword, isSpectator)
+	isSpectator := req.IsSpectator
+	var player *ConnectedPlayer
+	var err error
+	if req.IsBot {
+		player, err = AddBotToGame(room, req.PlayerName, req.RoomPassword)
+	} else {
+		player, err = AddPlayerToGame(room, req.PlayerName, req.RoomPassword, isSpectator)
+	}
 	if err != nil {
 		if errors.Is(err, errRoomFull) {
 			w.WriteHeader(http.StatusConflict)
@@ -727,7 +745,7 @@ func (s *Server) HandleJoinGame(w http.ResponseWriter, r *http.Request) {
 
 	// update last activity for the room
 	s.serverLock.Lock()
-	s.lastActivity[room.ID] = time.Now()
+	s.recordActivityLocked(room.ID, player.IsBot)
 	s.serverLock.Unlock()
 
 	// Build response
@@ -1318,7 +1336,7 @@ func (s *Server) HandleBotAction(w http.ResponseWriter, r *http.Request) {
 
 	// Update room activity
 	s.serverLock.Lock()
-	s.lastActivity[roomID] = time.Now()
+	s.recordActivityLocked(roomID, player.IsBot)
 	s.serverLock.Unlock()
 
 	// Return success response

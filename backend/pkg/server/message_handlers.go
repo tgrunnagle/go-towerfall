@@ -6,7 +6,6 @@ import (
 	"go-ws-server/pkg/server/types"
 	"go-ws-server/pkg/util"
 	"log"
-	"time"
 )
 
 // handleRejoinGame handles a player rejoining a game
@@ -85,6 +84,7 @@ func (s *Server) handleRejoinGame(conn *Connection, req types.RejoinGameRequest)
 	s.serverLock.Lock()
 	conn.RoomID = room.ID
 	conn.PlayerID = player.ID
+	conn.isBot = player.IsBot
 	s.serverLock.Unlock()
 
 	// Add connection to room
@@ -411,7 +411,7 @@ func (s *Server) addConnectionForRoom(conn *Connection, room *GameRoom) {
 		s.connectionsByRoom[room.ID] = make(map[string]*Connection)
 	}
 	s.connectionsByRoom[room.ID][conn.ID] = conn
-	s.lastActivity[room.ID] = time.Now()
+	s.recordActivityLocked(room.ID, conn.isBot)
 	s.serverLock.Unlock()
 }
 
@@ -423,13 +423,13 @@ func (s *Server) removeConnectionForRoom(conn *Connection, room *GameRoom) {
 			delete(s.connectionsByRoom, room.ID)
 		}
 	}
-	s.lastActivity[room.ID] = time.Now()
+	s.recordActivityLocked(room.ID, conn.isBot)
 	s.serverLock.Unlock()
 }
 
 func (s *Server) updateConnectionActivity(conn *Connection) {
 	s.serverLock.Lock()
-	s.lastActivity[conn.RoomID] = time.Now()
+	s.recordActivityLocked(conn.RoomID, conn.isBot)
 	s.serverLock.Unlock()
 }
 

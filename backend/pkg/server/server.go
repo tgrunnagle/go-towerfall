@@ -24,6 +24,8 @@ const (
 	// Time to keep inactive rooms before cleanup
 	ROOM_CLEANUP_INTERVAL = 1 * time.Minute
 	ROOM_INACTIVE_TIMEOUT = 10 * time.Minute
+	// Time a bot player may be in a room without a connection
+	BOT_CONNECT_TIMEOUT = 30 * time.Second
 )
 
 var upgrader = websocket.Upgrader{
@@ -53,6 +55,8 @@ type Connection struct {
 	connection *websocket.Conn
 	RoomID     string
 	PlayerID   string
+	// isBot is whether the player is a bot player
+	isBot      bool
 	WriteMutex sync.Mutex
 	// client is the client of the request that opened the connection, and the zero value
 	// while the client limits are off
@@ -273,9 +277,8 @@ func (s *Server) handleDisconnect(conn *Connection) {
 
 	log.Printf("Handling disconnect for connection %s from room %s", conn.ID, conn.RoomID)
 
-	// Update last activity time
 	s.serverLock.Lock()
-	s.lastActivity[conn.RoomID] = time.Now()
+	s.recordActivityLocked(conn.RoomID, conn.isBot)
 	delete(s.connectionsByRoom[conn.RoomID], conn.ID)
 	playerConnected := false
 	for _, other := range s.connectionsByRoom[conn.RoomID] {
@@ -283,13 +286,34 @@ func (s *Server) handleDisconnect(conn *Connection) {
 	}
 	s.serverLock.Unlock()
 
-	// The key releases can no longer arrive. A player that has already rejoined on
-	// another connection started over there, and keeps the keys it pressed since.
 	if room, exists := s.roomManager.GetGameRoom(conn.RoomID); exists && !playerConnected {
-		s.releaseHeldKeys(room, conn.PlayerID)
+		if conn.isBot {
+			// A bot player never rejoins, so it would only hold a place
+			s.removeBotPlayer(room, conn.PlayerID)
+		} else {
+			// The key releases can no longer arrive. A player that has already rejoined on
+			// another connection started over there, and keeps the keys it pressed since.
+			s.releaseHeldKeys(room, conn.PlayerID)
+		}
 	}
 
 	s.spectatorUpdateQueue <- SpectatorUpdateQueueItem{RoomID: conn.RoomID}
+}
+
+// removeBotPlayer removes a bot player from a room and shows that to the others.
+func (s *Server) removeBotPlayer(room *GameRoom, playerID string) {
+	room.RemovePlayer(playerID)
+	s.gameStateUpdateQueue <- GameUpdateQueueItem{RoomID: room.ID, Update: &types.GameUpdate{FullUpdate: true}}
+	log.Printf("Removed bot player %s, which has no connection, from room %s", playerID, room.ID)
+}
+
+// recordActivityLocked records that something happened in a room, which keeps the cleanup from
+// removing it, unless a bot player did it: only people keep a room alive. The caller must hold
+// serverLock.
+func (s *Server) recordActivityLocked(roomID string, byBot bool) {
+	if !byBot {
+		s.lastActivity[roomID] = time.Now()
+	}
 }
 
 // runProcessGameUpdateQueue processes the game update queue
@@ -480,8 +504,14 @@ func (s *Server) runCleanupInactiveRooms() {
 	}
 }
 
-// cleanupInactiveRooms removes inactive rooms
+// cleanupInactiveRooms removes the rooms that are inactive or have no people in them, and in
+// the other rooms the bot players that never connected
 func (s *Server) cleanupInactiveRooms() {
+	s.removeInactiveRooms()
+	s.removeUnconnectedBots()
+}
+
+func (s *Server) removeInactiveRooms() {
 	roomIDs := s.roomManager.GetGameRoomIDs()
 
 	s.serverLock.Lock()
@@ -497,10 +527,38 @@ func (s *Server) cleanupInactiveRooms() {
 			s.roomManager.RemoveGameRoom(roomID)
 			s.siem.roomRemoved(room, removedInactive)
 			log.Printf("Removed inactive game room: %s", roomID)
-		} else if room.GetNumberOfConnectedPlayers() == 0 {
+		} else if !room.hasPeople() {
 			s.roomManager.RemoveGameRoom(roomID)
 			s.siem.roomRemoved(room, removedEmpty)
 			log.Printf("Removed empty game room: %s", roomID)
+		}
+	}
+}
+
+// removeUnconnectedBots removes the bot players that have no connection BOT_CONNECT_TIMEOUT
+// after they joined. A bot joins before it connects, so one that never did has no connection to
+// lose.
+func (s *Server) removeUnconnectedBots() {
+	for _, roomID := range s.roomManager.GetGameRoomIDs() {
+		room, exists := s.roomManager.GetGameRoom(roomID)
+		if !exists {
+			continue
+		}
+		botIDs := room.botsJoinedBefore(time.Now().Add(-BOT_CONNECT_TIMEOUT))
+		if len(botIDs) == 0 {
+			continue
+		}
+		connected := make(map[string]bool)
+		s.serverLock.Lock()
+		for _, conn := range s.connectionsByRoom[roomID] {
+			connected[conn.PlayerID] = true
+		}
+		s.serverLock.Unlock()
+		// Removing a player waits for the simulation lock, so never while holding serverLock
+		for _, botID := range botIDs {
+			if !connected[botID] {
+				s.removeBotPlayer(room, botID)
+			}
 		}
 	}
 }
