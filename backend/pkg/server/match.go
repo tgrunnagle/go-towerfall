@@ -13,9 +13,12 @@ const (
 	MaxRoundsToWin = 10
 
 	matchMinPlayers = 2
-	roundTimeLimit  = 60 * time.Second
-	roundOverTime   = 2 * time.Second
-	matchOverTime   = 6 * time.Second
+	// roundCountdown is the time at the start of a round in which nobody can act. The client
+	// shows it in three steps (COUNTDOWN_STEP_MS in frontend/public/Constants.js)
+	roundCountdown = 1800 * time.Millisecond
+	roundTimeLimit = 60 * time.Second
+	roundOverTime  = 2 * time.Second
+	matchOverTime  = 6 * time.Second
 )
 
 // match is the state of the rounds played in a match room. The room's simulation lock
@@ -74,6 +77,11 @@ func (r *GameRoom) advanceMatch() {
 		if len(players) >= matchMinPlayers {
 			r.startMatch(now)
 		}
+	case types.MatchPhaseCountdown:
+		if elapsed >= roundCountdown {
+			m.enter(types.MatchPhasePlaying, now)
+			r.endCountdown()
+		}
 	case types.MatchPhasePlaying:
 		var living []*game_objects.PlayerGameObject
 		for _, player := range players {
@@ -112,11 +120,25 @@ func (r *GameRoom) startMatch(now time.Time) {
 	r.startRound(now)
 }
 
-// startRound starts the next round of the match. The caller must hold simLock.
+// startRound starts the countdown of the next round of the match, with the players in place.
+// The caller must hold simLock.
 func (r *GameRoom) startRound(now time.Time) {
 	r.match.round++
-	r.match.enter(types.MatchPhasePlaying, now)
+	r.match.enter(types.MatchPhaseCountdown, now)
 	r.restartPlayers()
+	for _, player := range r.playerObjects() {
+		player.StartCountdown()
+	}
+	if r.itemDrops != nil {
+		r.itemDrops.restart(now.Add(roundCountdown))
+	}
+}
+
+// endCountdown lets the players act. The caller must hold simLock.
+func (r *GameRoom) endCountdown() {
+	for _, player := range r.playerObjects() {
+		player.EndCountdown()
+	}
 }
 
 // waitForPlayers ends the match for good, with the player that is left, if any, alive.
@@ -159,11 +181,12 @@ func (r *GameRoom) playerLeftMatch(playerID string) {
 		return
 	}
 	delete(m.wins, playerID)
-	if m.phase != types.MatchPhasePlaying && m.phase != types.MatchPhaseRoundOver {
+	if m.phase != types.MatchPhaseCountdown && m.phase != types.MatchPhasePlaying && m.phase != types.MatchPhaseRoundOver {
 		return
 	}
 	if players := r.playerObjects(); len(players) == 1 {
 		r.winMatch(players[0], r.clock.Now())
+		r.endCountdown()
 	}
 }
 
@@ -187,6 +210,9 @@ func (r *GameRoom) matchInfo() *types.MatchStateInfo {
 		WinnerID:    m.winnerID,
 		WinnerName:  m.winnerName,
 		Scores:      []types.MatchScore{},
+	}
+	if m.phase == types.MatchPhaseCountdown {
+		info.CountdownEndMs = m.phaseStart.Add(roundCountdown).UnixMilli()
 	}
 	for _, player := range r.playerObjects() {
 		info.Scores = append(info.Scores, types.MatchScore{PlayerID: player.GetID(), Name: player.Name, Wins: m.wins[player.GetID()]})

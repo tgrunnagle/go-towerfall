@@ -56,6 +56,7 @@ backend/
     │   │   ├── player_dash.go        # Dash: start, direction, end rule
     │   │   ├── player_jump.go        # Jump and wall jump
     │   │   ├── player_catch.go       # Arrow catch: window, cooldown
+    │   │   ├── player_countdown.go   # What a player can do during the countdown of a round
     │   │   ├── player_keys.go        # Held movement keys
     │   │   ├── player_stomp.go       # Stomps: the check after a tick, death, bounce
     │   │   ├── arrow_game_object.go  # Arrow projectile with physics
@@ -154,7 +155,7 @@ Each room runs an independent tick loop with its own game state, except a steppe
 - **Occupied location**: a spawn location within 100 px (`SpawnOccupiedDistancePx`) of a living player other than the one spawning, or of a landed [mine](#item), armed or not. The distance is direct and ignores the room wrap; positions are those of the players' last handled events.
 - During a reset or the start of a round (`restartPlayers()`) only the players it has already placed occupy a location, so after a seeded reset the spawn locations depend only on the seed, not on where players stood before it.
 
-**Item drops:** in a room with item drops an [item](#item) appears some time after the room was created, and then the same time after the last one was taken, on the sim clock. That time is 10 s (`ItemDropIntervalSec`) unless the room sets its own (`WithItemDropInterval()`, `itemDropIntervalSec` on `POST /api/createGame`). At most one lies in the room, and it stays until a player takes it. At the end of each game tick, after every death of that tick, `nextItemDrop()` puts one that is due at a spawn location drawn as for a respawn, with the living players, but not mines, as occupants. Its kind is drawn with the room's random source from the kinds the room was created with, all equally likely, but never the kind of the item before it, also across a reset or a new round, unless the room has only one. `Reset()` and the start of a round (`restartPlayers()`) remove the item and start the wait again. Rooms have no item drops unless they are created with them (`itemDrops`, and `itemKinds` for some kinds only, on `POST /api/createGame`), and training rooms never do, so in a training room only spawns draw from the random source.
+**Item drops:** in a room with item drops an [item](#item) appears some time after the room was created, and then the same time after the last one was taken, on the sim clock. That time is 10 s (`ItemDropIntervalSec`) unless the room sets its own (`WithItemDropInterval()`, `itemDropIntervalSec` on `POST /api/createGame`). At most one lies in the room, and it stays until a player takes it. At the end of each game tick, after every death of that tick, `nextItemDrop()` puts one that is due at a spawn location drawn as for a respawn, with the living players, but not mines, as occupants. Its kind is drawn with the room's random source from the kinds the room was created with, all equally likely, but never the kind of the item before it, also across a reset or a new round, unless the room has only one. `Reset()` and the start of a round (`restartPlayers()`) remove the item and start the wait again, in a round from the end of its [countdown](#matches). Rooms have no item drops unless they are created with them (`itemDrops`, and `itemKinds` for some kinds only, on `POST /api/createGame`), and training rooms never do, so in a training room only spawns draw from the random source.
 
 ### Matches
 
@@ -162,6 +163,8 @@ A room created with `roundsToWin` plays rounds. The last one standing scores, an
 
 - **Free play**: a room with no rounds. Dead players respawn after 5 s, and nothing below applies.
 - **Round**: a fight in which a dead player stays dead. It ends when at most one player lives.
+- **Countdown**: the time at the start of a round, 1.8 s (`roundCountdown`), in which the players are in place and nobody can act.
+- **To act**: to walk, jump, dash, fall fast, shoot or catch. Aiming is not acting.
 - **Match**: rounds until one player has won the set number of them.
 - **Match room**: a room created with rounds. A training room cannot be one.
 
@@ -175,17 +178,19 @@ A room created with `roundsToWin` plays rounds. The last one standing scores, an
 
 | Phase | Ends | Then |
 |---|---|---|
-| `waiting` | Two players are in the room | A new match, round 1 |
+| `waiting` | Two players are in the room | A new match, with the `countdown` of round 1 |
+| `countdown` | After 1.8 s | `playing`, the same round |
 | `playing` | At most one player lives, or 60 s have passed | `round_over`, or `match_over` if that win was the last one needed |
-| `round_over` | After 2 s | The next round |
-| `match_over` | After 6 s | A new match, round 1, or `waiting` with fewer than two players |
+| `round_over` | After 2 s | The `countdown` of the next round |
+| `match_over` | After 6 s | A new match, with the `countdown` of round 1, or `waiting` with fewer than two players |
 
 - **Score**: the one living player wins the round. If nobody lives, or the 60 s ran out with several alive, the round is a draw and nobody scores. The limit keeps players who hide, or whose connection is lost, from holding everyone else dead. Kills after the round change no wins.
-- **Starting a round** places every player, alive, at a spawn location with 4 arrows and no key held, and leaves no arrows on the map, nor an [item](#item) in the arena or with anybody. Starting a match also clears the wins and the player stats (kills, deaths and action counts). The stats otherwise add up over the match.
+- **Starting a round** starts its countdown. It places every player, alive, at a spawn location with 4 arrows and no key held, and leaves no arrows on the map, nor an [item](#item) in the arena or with anybody. Starting a match also clears the wins and the player stats (kills, deaths and action counts). The stats otherwise add up over the match.
+- **During the countdown** the physics run as always, so a player placed in the air falls to the ground, and the aim follows the input. Of the keys the server only remembers which of A and D are held, and when the countdown ends a player that holds one walks (`EndCountdown()`). A press of W, S, Space or a mouse button is dropped, not saved up ([player_countdown.go](../../backend/pkg/server/game_objects/player_countdown.go)). Dropped and remembered input sends no update. The 60 s of the round and the wait for its first item start when the countdown ends.
 - **Entering `waiting`** clears the wins and places the player that is left the same way.
 - **Respawn**: a death sets no respawn deadline, except while `waiting`, where the player respawns after 5 s.
 - **Joining** in any phase but `waiting`, a player is dead until the next round.
-- **Leaving**: while players remain, the round goes on or ends by who lives. A leave that brings a match in `playing` or `round_over` down to one player makes that player, dead or alive, the winner of the match at once, in `RemovePlayer`. So nobody escapes a loss by leaving and joining again. It adds no round win.
+- **Leaving**: while players remain, the round goes on or ends by who lives. A leave that brings a match in `countdown`, `playing` or `round_over` down to one player makes that player, dead or alive, the winner of the match at once, in `RemovePlayer`. So nobody escapes a loss by leaving and joining again. It adds no round win. It also ends a countdown, so that the player that is left can act.
 - **Reset**: `POST /api/rooms/{id}/reset` is refused, since any player may call it and it would undo a lost round.
 - The server writes one log line per finished match, and none per round.
 
@@ -631,7 +636,7 @@ Message handlers: [message_handlers.go](../../backend/pkg/server/message_handler
 
 **Order of updates:** each update is sent on goroutines of its own, so a slow client does not hold up the others, and two updates can arrive in the wrong order. Every `GameState` message carries `seq`, an integer that grows with each update of its room, from 1. It is taken in the same hold of the simulation lock as the states the message carries (`eventUpdate` and `fullUpdate`), so of two updates the one whose states were read later has the higher `seq`. A client may miss numbers, such as those of updates throttled for spectators. The game client drops what a message says about an object when it has applied a newer message about it (see [frontend.md](frontend.md#order-of-updates)). bot2 ignores `seq`.
 
-**Sim time:** every `GameState` message carries `simTimeMs`, the room's sim clock (see [Extrapolation](#extrapolation)) in milliseconds, read in the same hold of the simulation lock as its states. The response of `/api/rooms/{id}/state` carries it too. It is the time base of the `shts`, `shcd`, `dcd`, `ccd` and `fx` values in player states, so a client that needs to know how long a shot has been held, or what is left of a cooldown, compares them with it and never with its own clock. Live bots do (see [bot.md](bot.md#bot-implementations-bots)). The game client uses it only for the time left of a player item.
+**Sim time:** every `GameState` message carries `simTimeMs`, the room's sim clock (see [Extrapolation](#extrapolation)) in milliseconds, read in the same hold of the simulation lock as its states. The response of `/api/rooms/{id}/state` carries it too. It is the time base of the `shts`, `shcd`, `dcd`, `ccd` and `fx` values in player states, so a client that needs to know how long a shot has been held, or what is left of a cooldown, compares them with it and never with its own clock. Live bots do (see [bot.md](bot.md#bot-implementations-bots)). The game client uses it for the time left of a player item, of a room effect and of a countdown.
 
 **Room effects:** every `GameState` message carries `roomEffects` while a [room item](#item) acts, full updates included, so a player who joins sees it at once. It maps each kind to the sim time in milliseconds, in the unit of `simTimeMs`, at which it ends, as `{"lowgravity": 9280}`. It is left out when none acts, so a message without it says that none does.
 
@@ -648,7 +653,7 @@ Message handlers: [message_handlers.go](../../backend/pkg/server/message_handler
 }
 ```
 
-`round` counts from 1, and is 0 while `waiting`. `winnerId` and `winnerName` name the winner of the round or match that is over, also after it left; they are empty in a draw, while `waiting` and while `playing`. `scores` lists the players in the room in join order. A change of the phase always sends an update, also in a tick that changed no object, as when everybody is dead. It is a full one, and carries the events of its tick.
+`round` counts from 1, and is 0 while `waiting`. `winnerId` and `winnerName` name the winner of the round or match that is over, also after it left; they are empty in a draw and in the other phases. During `countdown`, and in no other phase, `match` also carries `countdownEndMs`, the sim time in milliseconds, in the unit of `simTimeMs`, at which the countdown ends. `scores` lists the players in the room in join order. A change of the phase always sends an update, also in a tick that changed no object, as when everybody is dead. It is a full one, and carries the events of its tick.
 
 An update is written to a connection only while that connection is in the room. So after a `RejoinGameResponse` a client gets no update of the room it was in before, whose `seq` would be unrelated.
 

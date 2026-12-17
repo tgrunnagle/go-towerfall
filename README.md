@@ -161,6 +161,7 @@ task release:verify VERSION=X.Y.Z
 
 ## Game Rules
 
+- Each round starts with a countdown: 3, 2, 1. You can aim, but not move or shoot until it is over
 - The last player standing wins the round. If nobody is left, or 60 seconds pass, it is a draw
 - The first to win the chosen number of rounds wins the match. In free play there are no rounds, and killed players come back after 5 seconds
 - Kill other players with an arrow, or by landing on them from above

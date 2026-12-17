@@ -6,7 +6,6 @@ import (
 
 	"go-ws-server/pkg/server/constants"
 	"go-ws-server/pkg/server/game_objects"
-	"go-ws-server/pkg/server/types"
 )
 
 const featherBootsTime = 8 * time.Second
@@ -82,15 +81,15 @@ func TestTimedEffect_RestartAndClear(t *testing.T) {
 		"reset": {end: func(m *matchTest) { m.room.Reset() }},
 		"new round": {opts: match, end: func(m *matchTest) {
 			m.kill("victim", "killer")
-			runTicks(m.room, m.clock, 2*time.Second)
-			m.assertPhase(types.MatchPhasePlaying, 2)
+			runTicks(m.room, m.clock, roundOverTime)
+			m.playRound(2)
 		}},
 	} {
 		t.Run(name+" ends it", func(t *testing.T) {
 			t.Parallel()
 			room, clock := newManualClockRoom(t, nil, tt.opts...)
-			// The first tick starts a match, which resets the players
-			runTicks(room, clock, testTickInterval)
+			// The first tick starts a match, which resets the players, and its countdown
+			runTicks(room, clock, testTickInterval+roundCountdown)
 			placeBoots(t, room, "victim")
 			runTicks(room, clock, testTickInterval)
 			if _, worn := bootsEnd(t, room, "victim"); !worn {

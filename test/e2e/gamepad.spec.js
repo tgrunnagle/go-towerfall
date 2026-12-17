@@ -1,5 +1,5 @@
 import {
-  aimAt, createGame, DRAW_MS, expect, expectOnGround, expectShown, heldPlayers, OPEN_MAP_TYPE, startTwoPlayerGame, test,
+  aimAt, createGame, DRAW_MS, expect, expectOnGround, expectPlaying, expectShown, heldPlayers, OPEN_MAP_TYPE, startTwoPlayerGame, test,
 } from './game.js';
 
 // Gives the page a controller that a test holds with holdPad(). It stands in for the
@@ -35,6 +35,7 @@ const aliceX = async (page) => (await heldPlayers(page)).find(({ name }) => name
 
 test('a player who holds the left stick moves in the other browser', async ({ newPlayerPage }) => {
   const { alice, bob } = await startGameWithPads(newPlayerPage);
+  await expectPlaying(alice);
   const startX = await aliceX(bob);
   const middleX = await bob.evaluate(() => window.gameInstance.canvasSizeX / 2);
   const direction = startX < middleX ? 1 : -1;
@@ -46,6 +47,7 @@ test('a player who holds the left stick moves in the other browser', async ({ ne
 
 test('a player kills another with the right stick and the right trigger', async ({ newPlayerPage }) => {
   const { alice, bob } = await startGameWithPads(newPlayerPage, { mapType: OPEN_MAP_TYPE, firstTo: '3 rounds' });
+  await expectPlaying(alice);
   await expectOnGround(alice);
 
   const { angle } = await aimAt(alice, 'Alice', 'Bob');

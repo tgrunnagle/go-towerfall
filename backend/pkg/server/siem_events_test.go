@@ -404,7 +404,7 @@ func TestSIEMEvents_MatchWon(t *testing.T) {
 		room, clock := newManualClockRoom(t, nil, WithRounds(2), withSIEMEvents(newSIEMEvents(recorder.provider())))
 		m := &matchTest{t: t, room: room, clock: clock}
 		m.tick(0)
-		m.assertPhase(types.MatchPhasePlaying, 1)
+		m.playRound(1)
 		return recorder, m
 	}
 	// assertWon checks that the events since the last call have one won match, or none
@@ -430,6 +430,7 @@ func TestSIEMEvents_MatchWon(t *testing.T) {
 		m.kill("killer", "victim")
 		assertWon(t, recorder)
 		m.tick(roundOverTime)
+		m.playRound(2)
 		m.kill("killer", "victim")
 		assertWon(t, recorder, wonBy("killer", 2))
 		// Neither a later tick nor a leave wins it again

@@ -20,8 +20,9 @@ const lowGravityTime = 8 * time.Second
 func newLowGravityRoom(t *testing.T, opts ...RoomOption) (*GameRoom, *simclock.ManualClock, time.Time, *types.GameUpdate) {
 	t.Helper()
 	room, clock := newManualClockRoom(t, nil, append([]RoomOption{WithItemDrops(constants.ItemKindLowGravity)}, opts...)...)
-	// A match room starts its first round, and the wait for an item, on its first tick
-	runTicks(room, clock, 11*time.Second)
+	// A match room starts the countdown of its first round on its first tick, and the wait for an
+	// item after it
+	runTicks(room, clock, roundCountdown+11*time.Second)
 	item := onlyItem(t, room)
 	if item.Kind() != constants.ItemKindLowGravity {
 		t.Fatalf("a %s dropped, want a low gravity item", item.Kind())
@@ -183,8 +184,8 @@ func TestLowGravity_NewRound_EndsIt(t *testing.T) {
 
 	m.kill("killer", "victim")
 	m.assertPhase(types.MatchPhaseRoundOver, 1)
-	runTicks(room, clock, 2*time.Second)
-	m.assertPhase(types.MatchPhasePlaying, 2)
+	runTicks(room, clock, roundOverTime)
+	m.playRound(2)
 
 	assertRoomEffects(t, fullUpdate(room), time.Time{})
 	playerDy, arrowDy, _ := fallOneTick(t, room, clock, "victim")

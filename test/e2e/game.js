@@ -116,6 +116,10 @@ export async function expectPlayerMoves(page, name, watcher = page) {
   await page.keyboard.up(key);
 }
 
+// The countdown of the round is over, so that the players can act
+export const expectPlaying = (page) =>
+  expect.poll(() => page.evaluate(() => window.gameInstance.gameStateManager.match?.phase)).toBe('playing');
+
 // The players of the open map spawn in the air
 export async function expectOnGround(page) {
   await expect.poll(async () => (await heldPlayers(page)).map(({ y }) => Math.round(y))).toEqual([540, 540]);
