@@ -14,7 +14,7 @@
 #                   through its own origin (nginx proxies /api/ and /ws).
 #                   It also decides the backend's RATE_LIMIT_PROXY_HOPS, which is not a setting.
 #   K8S_BOT2        "true" (default) or "false"; other values are an error. With "false", bot2 is not
-#                   rendered, and -Apply deletes any existing bot2 Deployment.
+#                   rendered, and -Apply deletes any existing bot2 Deployment and Service.
 #   BACKEND_REPLICAS
 #                   Number of backend pods (default: 1), a whole number of at least 1.
 #   SIEM_OTLP_ENDPOINT
@@ -114,12 +114,11 @@ New-Item -ItemType Directory -Force -Path $GeneratedDir | Out-Null
 # through untouched, which a general-purpose envsubst would not do)
 $TemplatesDir = Join-Path $ScriptDir "templates"
 $TunnelDir = Join-Path $TemplatesDir "tunnel"
-$Bot2Template = Join-Path $TemplatesDir (Join-Path "deployments" "bot2.yaml")
 $Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 $filesProcessed = 0
 Get-ChildItem -Path $TemplatesDir -Filter "*.yaml" -Recurse | ForEach-Object {
     if (-not $Tunnel -and $_.FullName.StartsWith($TunnelDir + [IO.Path]::DirectorySeparatorChar)) { return }
-    if (-not $Bot2 -and $_.FullName -eq $Bot2Template) { return }
+    if (-not $Bot2 -and $_.Name -eq "bot2.yaml") { return }
     $relativePath = $_.FullName.Substring($TemplatesDir.Length + 1)
     $outputFile = Join-Path $GeneratedDir $relativePath
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $outputFile) | Out-Null
@@ -162,7 +161,7 @@ if ($Apply) {
     }
     if (-not $Bot2) {
         # Remove a bot2 left over from an earlier deployment with it
-        Invoke-Kubectl delete -n towerfall --ignore-not-found deployment/bot2
+        Invoke-Kubectl delete -n towerfall --ignore-not-found deployment/bot2 service/bot2-service
     }
     # config.js and nginx.conf are mounted with subPath, which never picks up
     # ConfigMap changes, so restart the frontend to load the applied config

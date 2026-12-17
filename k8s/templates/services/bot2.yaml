@@ -1,0 +1,18 @@
+# Only the backend calls it, which checks the player's token first. The service has no
+# authentication, so the tunnel must not route to it.
+apiVersion: v1
+kind: Service
+metadata:
+  name: bot2-service
+  namespace: towerfall
+  labels:
+    app: bot2
+spec:
+  type: ClusterIP
+  ports:
+    - port: 8080
+      targetPort: 8080
+      protocol: TCP
+      name: http
+  selector:
+    app: bot2
