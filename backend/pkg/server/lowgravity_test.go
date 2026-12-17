@@ -183,7 +183,7 @@ func TestLowGravity_NewRound_EndsIt(t *testing.T) {
 
 	m.kill("killer", "victim")
 	m.assertPhase(types.MatchPhaseRoundOver, 1)
-	runTicks(room, clock, 2*time.Second)
+	runTicks(room, clock, roundOverTime)
 	m.assertPhase(types.MatchPhasePlaying, 2)
 
 	assertRoomEffects(t, fullUpdate(room), time.Time{})

@@ -14,7 +14,7 @@ const (
 
 	matchMinPlayers = 2
 	roundTimeLimit  = 60 * time.Second
-	roundOverTime   = 2 * time.Second
+	roundOverTime   = 3 * time.Second // the client's replay of a winning kill fits in it
 	matchOverTime   = 6 * time.Second
 )
 

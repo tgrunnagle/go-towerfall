@@ -10,7 +10,7 @@ import { Constants } from './Constants.js';
 import { createBurstAnimation, Impact, isReducedMotion } from './KillEffects.js';
 import { KillFeed } from './KillFeed.js';
 import { drawMatchScore } from './MatchScore.js';
-import { Replay } from './Replay.js';
+import { isWinningKill, Replay } from './Replay.js';
 import { RoomEffects } from './RoomEffects.js';
 import { SoundPlayer } from './Sounds.js';
 import { ART_SCALE, FRAMES, sprites } from './Sprites.js';
@@ -275,8 +275,11 @@ export class GameStateManager {
 
         // Store how the match stands for the score
         if (payload.match && !(payload.seq < this.matchSeq)) {
+            const previousMatch = this.match;
             this.match = payload.match;
             this.matchSeq = payload.seq ?? this.matchSeq;
+            if (this.match.phase !== previousMatch?.phase) this.replay.end();
+            if (isWinningKill(previousMatch, this.match, payload.events)) this.replay.start(performance.now());
         }
 
         this.roomEffects.update(payload);
@@ -325,8 +328,7 @@ export class GameStateManager {
 
     render(canvasCtx, timestamp) {
         this.playTimedSounds(timestamp);
-        this.renderWorld(canvasCtx, timestamp);
-        this.keepPicture(canvasCtx.canvas, timestamp);
+        this.renderWorldOrReplay(canvasCtx, timestamp);
         this.drawSpectators(canvasCtx);
         const matchScoreBottom = this.match
             ? drawMatchScore(canvasCtx, this.match, this.canvasSizeX / 2, Constants.OVERLAY_MARGIN_PX)
@@ -346,6 +348,19 @@ export class GameStateManager {
             if (gameObject.takeFullCharge(timestamp)) this.sounds.play('fullCharge', this.isCurrentPlayer(objectId));
             if (gameObject.takeFuseTick(timestamp)) this.sounds.play('fuseTick', this.isCurrentPlayer(objectId));
         });
+    }
+
+    // Draws the replay of a winning kill, or the world, which in a match is kept for a replay
+    // as it was drawn, without the overlays
+    renderWorldOrReplay(canvasCtx, timestamp) {
+        const { canvas } = canvasCtx;
+        const isOnPage = canvas.width > 0 && canvas.height > 0;
+        // The browser's Back button leaves the game without a cleanup
+        if (!isOnPage) this.replay.reset();
+        if (this.replay.draw(canvasCtx, timestamp, this.canvasSizeX, this.canvasSizeY)) return;
+
+        this.renderWorld(canvasCtx, timestamp);
+        if (this.match && isOnPage) this.replay.keep(canvas, timestamp, this.canvasSizeX, this.canvasSizeY);
     }
 
     // Draws the world, or during a hit-pause the picture of it from the first
@@ -370,16 +385,6 @@ export class GameStateManager {
         }
         canvasCtx.imageSmoothingEnabled = false;
         canvasCtx.drawImage(this.heldCanvas, 0, 0, this.canvasSizeX, this.canvasSizeY);
-    }
-
-    // Keeps the world just drawn, without the overlays, for a replay. Only in a match
-    keepPicture(canvas, timestamp) {
-        if (!canvas.width || !canvas.height) {
-            // Off the page, so the player has left the game, or at least sees nothing of it
-            this.replay.reset();
-        } else if (this.match) {
-            this.replay.keep(canvas, timestamp, this.canvasSizeX, this.canvasSizeY);
-        }
     }
 
     // Draws everything in the game, moved as one by the shake of a kill
