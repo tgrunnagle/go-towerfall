@@ -15,11 +15,22 @@ export class Lava {
         this.course = null;
         // What to add to a performance.now() time for the sim time
         this.simOffsetMs = 0;
+        // Where the surface was when the round ended, and until when it is drawn there, as
+        // {surfaceY, untilMs}. Null if there was none
+        this.last = null;
     }
 
     // Takes the lava of the newest match state, undefined without one, and the sim time at
     // which the server read it
     update(course, simTimeMs) {
+        if (course) {
+            this.last = null;
+        } else if (this.course) {
+            // It kills nobody any more, but the pause and the replay of the last kill show the
+            // moment after it too
+            const nowMs = performance.now();
+            this.last = { surfaceY: this.surfaceY(nowMs), untilMs: nowMs + Constants.REPLAY_AFTER_MS };
+        }
         const isSameRise = course?.startMs === this.course?.startMs;
         this.course = simTimeMs == null ? null : course ?? null;
         if (!this.course) return;
@@ -31,7 +42,7 @@ export class Lava {
 
     // The y of the surface at timestamp, or null while there is no lava
     surfaceY(timestamp) {
-        if (!this.course) return null;
+        if (!this.course) return this.last && timestamp <= this.last.untilMs ? this.last.surfaceY : null;
         const { startMs, endMs, fromY, toY } = this.course;
         const risen = (timestamp + this.simOffsetMs - startMs) / (endMs - startMs);
         return risen < 0 ? null : fromY + Math.min(risen, 1) * (toY - fromY);

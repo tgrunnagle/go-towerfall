@@ -133,6 +133,35 @@ test('"Sudden death" shows for the 3 s before the lava rises', () => {
     assert.deepEqual(shownAt(42_000), { notice: false, lava: true });
 });
 
+test('the lava stays where it was for the moment after the round that the replay shows', () => {
+    const start = clock.now;
+    const manager = newManager();
+    receive(manager, 1, 50_000);
+    receive(manager, 2, 50_000, { phase: 'round_over', winnerId: 'p1', winnerName: 'p1' });
+    receive(manager, 3, 50_100, { phase: 'round_over', winnerId: 'p1', winnerName: 'p1' });
+    for (const ms of [0, 100, Constants.REPLAY_AFTER_MS]) {
+        clock.now = start + ms;
+        const { surface } = drawFrame(manager);
+        assert.ok(surface.length > 0, `${ms} ms after the round`);
+        assert.ok(surface.every(({ y }) => Math.abs(y - serverSurfaceY(ROUND_START_MS + 50_000)) <= 2));
+    }
+    clock.now = start + Constants.REPLAY_AFTER_MS + 1;
+    assert.equal(drawFrame(manager).surface.length, 0);
+
+    // A round that ended before the lava rose leaves none
+    const early = newManager();
+    receive(early, 1, 20_000);
+    receive(early, 2, 20_000, { phase: 'round_over' });
+    assert.equal(drawFrame(early).surface.length, 0);
+
+    // Nor does it show in a round that starts at once
+    const next = newManager();
+    receive(next, 1, 50_000);
+    receive(next, 2, 50_000, { phase: 'round_over' });
+    receive(next, 3, 50_000, { round: 2, lava: { ...COURSE, startMs: ROUND_START_MS + 90_000, endMs: ROUND_START_MS + 110_000 } });
+    assert.equal(drawFrame(next).surface.length, 0);
+});
+
 test('there is no lava after the round, in a match without it, or in the next room', () => {
     const surfaceOf = (manager) => drawFrame(manager).surface.length;
     const manager = newManager();
@@ -140,6 +169,7 @@ test('there is no lava after the round, in a match without it, or in the next ro
     assert.ok(surfaceOf(manager) > 0);
 
     receive(manager, 6, 50_000, { phase: 'round_over' });
+    clock.now += 1000;
     assert.equal(surfaceOf(manager), 0, 'the round is over');
     receive(manager, 4, 50_000);
     assert.equal(surfaceOf(manager), 0, 'an older update changes nothing');

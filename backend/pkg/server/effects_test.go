@@ -82,7 +82,7 @@ func TestTimedEffect_RestartAndClear(t *testing.T) {
 		"reset": {end: func(m *matchTest) { m.room.Reset() }},
 		"new round": {opts: match, end: func(m *matchTest) {
 			m.kill("victim", "killer")
-			runTicks(m.room, m.clock, 2*time.Second)
+			runTicks(m.room, m.clock, roundOverTime)
 			m.assertPhase(types.MatchPhasePlaying, 2)
 		}},
 	} {

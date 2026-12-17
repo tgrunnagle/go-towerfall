@@ -161,7 +161,7 @@ export const shownTexts = (page) => page.evaluate(() => new Promise((resolve) =>
 }));
 
 // Both pages show the texts. They are checked at once, since the result of a round is
-// shown for 2 s only
+// shown for 3 s only
 export const expectShown = (pages, ...texts) => Promise.all(pages.map(page =>
   expect.poll(() => shownTexts(page), { intervals: [100] }).toEqual(expect.arrayContaining(texts))));
 

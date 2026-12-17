@@ -447,7 +447,7 @@ func TestLava_OnlyWithSuddenDeath(t *testing.T) {
 		m.assertPhase(types.MatchPhaseRoundOver, 1)
 		assertLava(nil)
 		m.tick(roundOverTime)
-		assertLava(&types.LavaInfo{StartMs: 47_000, EndMs: 67_000, FromY: 640, ToY: -40})
+		assertLava(&types.LavaInfo{StartMs: 48_000, EndMs: 68_000, FromY: 640, ToY: -40})
 	})
 }
 

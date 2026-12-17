@@ -183,7 +183,7 @@ A room created with `roundsToWin` plays rounds. The last one standing scores, an
 |---|---|---|
 | `waiting` | Two players are in the room | A new match, round 1 |
 | `playing` | At most one player lives, or 60 s have passed | `round_over`, or `match_over` if that win was the last one needed |
-| `round_over` | After 2 s | The next round |
+| `round_over` | After 3 s, so that the client's [replay](frontend.md#replay-replayjs) of the winning kill fits | The next round |
 | `match_over` | After 6 s | A new match, round 1, or `waiting` with fewer than two players |
 
 - **Score**: the one living player wins the round. If nobody lives, or the 60 s ran out with several alive, the round is a draw and nobody scores. The limit keeps players who hide, or whose connection is lost, from holding everyone else dead. Kills after the round change no wins.

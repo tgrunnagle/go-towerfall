@@ -18,7 +18,7 @@ const (
 	// With sudden death the lava begins to rise this long into a round, and has covered the
 	// room when its time runs out
 	lavaDelay     = 40 * time.Second
-	roundOverTime = 2 * time.Second
+	roundOverTime = 3 * time.Second // the client's replay of a winning kill fits in it
 	matchOverTime = 6 * time.Second
 )
 

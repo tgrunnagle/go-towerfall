@@ -292,4 +292,18 @@ export class Constants {
     static RETICLE_OUTLINE_PX = 1.5; // outline on each side of the line
     static RETICLE_COLOR = '#d6203a';
     static RETICLE_OUTLINE_COLOR = '#ffffff';
+
+    // Replay of the kill that wins a round (see Replay.js)
+    static REPLAY_BEFORE_MS = 1000; // what it shows from before the kill
+    static REPLAY_AFTER_MS = 200; // and from after it
+    static REPLAY_DELAY_MS = 400; // from the kill to its replay
+    static REPLAY_SPEED = 0.5;
+    static REPLAY_MIN_MS = 500; // without pictures of this long before the kill there is no replay
+    static REPLAY_PICTURES_PER_SEC = 60; // at most, also on a faster display
+    static REPLAY_LABEL = 'Replay';
+    static REPLAY_FONT = '32px VT323, Arial';
+    static REPLAY_TEXT_COLOR = '#FFFFFF';
+    static REPLAY_BG_COLOR = 'rgba(0, 0, 0, 0.7)';
+    static REPLAY_PADDING_PX = 10;
+    static REPLAY_HEIGHT_PX = 36; // of the label
 }
