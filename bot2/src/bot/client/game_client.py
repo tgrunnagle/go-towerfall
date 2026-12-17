@@ -22,7 +22,11 @@ import websockets
 from websockets import ClientConnection
 from websockets.exceptions import ConnectionClosed
 
-from bot.client.http_client import GameHTTPClient, GameHTTPClientError
+from bot.client.http_client import (
+    GameConnectionError,
+    GameHTTPClient,
+    GameHTTPClientError,
+)
 from bot.models import (
     BotAction,
     CreateGameResponse,
@@ -225,6 +229,7 @@ class GameClient:
         room_password: str = "",
         is_spectator: bool = False,
         is_bot: bool = False,
+        forwarded_for: str | None = None,
     ) -> JoinGameResponse:
         """Join an existing game room.
 
@@ -233,7 +238,10 @@ class GameClient:
             room_code: Room code to join.
             room_password: Optional room password.
             is_spectator: Join as spectator (watch only).
-            is_bot: Join as a bot player (see GameHTTPClient.join_game).
+            is_bot: Join as a bot player (see GameHTTPClient.join_game). In
+                WEBSOCKET mode this returns only once the server has connected the
+                player to the room.
+            forwarded_for: See GameHTTPClient.join_game.
 
         Returns:
             JoinGameResponse with player credentials.
@@ -244,6 +252,7 @@ class GameClient:
             room_password=room_password,
             is_spectator=is_spectator,
             is_bot=is_bot,
+            forwarded_for=forwarded_for,
         )
 
         self.player_id = response.player_id
@@ -257,7 +266,10 @@ class GameClient:
         self._http_client.set_player_token(self.player_token)
 
         if self.mode == ClientMode.WEBSOCKET:
-            await self._connect_websocket()
+            if is_bot:
+                await self._connect_websocket_and_confirm()
+            else:
+                await self._connect_websocket()
 
         return response
 
@@ -295,6 +307,35 @@ class GameClient:
         }
         await self._websocket.send(json.dumps(rejoin_message))
         self._logger.info("Rejoined game via WebSocket")
+
+    async def _connect_websocket_and_confirm(self) -> None:
+        """Connect as _connect_websocket does, and wait for the server's answer.
+
+        Raises:
+            GameConnectionError: If the connection closes before the answer.
+            GameClientError: If the server refuses the rejoin.
+        """
+        answer: asyncio.Future[dict] = asyncio.get_running_loop().create_future()
+
+        async def on_message(message: dict) -> None:
+            if message.get("type") == "RejoinGameResponse" and not answer.done():
+                answer.set_result(message.get("payload") or {})
+
+        self.register_message_handler(on_message)
+        try:
+            await self._connect_websocket()
+            if self._listener_task is not None:
+                await asyncio.wait(
+                    {answer, self._listener_task}, return_when=asyncio.FIRST_COMPLETED
+                )
+        finally:
+            self.unregister_message_handler(on_message)
+        if not answer.done():
+            raise GameConnectionError(
+                "Connection closed before the rejoin was answered"
+            )
+        if answer.result().get("success") is not True:
+            raise GameClientError(f"Rejoin refused: {answer.result().get('error')}")
 
     async def _listen_for_messages(self) -> None:
         """Listen for incoming WebSocket messages."""

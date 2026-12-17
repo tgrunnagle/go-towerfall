@@ -13,15 +13,18 @@ Tests cover:
 - list_bots() returns all active bots
 - list_models() returns models from registry
 - shutdown() stops all active bots
-- Background connection failure handling
+- Failing, hanging and unfinished starts
+- Refusals of the game server, and errors that only the log learns of
 - Bots that lost their game
 - Pydantic model validation
 """
 
 import asyncio
+import threading
 from collections.abc import AsyncGenerator
 from datetime import datetime
 from pathlib import Path
+from typing import Literal
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
@@ -39,6 +42,7 @@ from bot.gym import RuleBasedOpponent, make_opponent
 from bot.models import GameState
 from bot.observation.egocentric import EgocentricObservationConfig
 from bot.service.bot_manager import (
+    SPAWN_TIMEOUT_SEC,
     BotConfig,
     BotInfo,
     BotManager,
@@ -48,6 +52,7 @@ from bot.service.bot_manager import (
 from bot.service.bot_service import app, get_bot_manager
 from bot.service.websocket_bot import GAME_STATE_TIMEOUT_SEC, WebSocketBotClient
 from bot.training.registry import (
+    ModelFileMissingError,
     ModelFormat,
     ModelMetadata,
     ModelNotFoundError,
@@ -60,6 +65,15 @@ from tests.unit.native_registry_entry import add_native_entry
 from tests.unit.service.fake_game_server import FakeGameServer
 
 CONTROLS_OBSERVATION_SIZE = EgocentricObservationConfig().total_size
+
+
+def _manager(registry: "MockModelRegistry | None" = None) -> BotManager:
+    """A manager for tests that reach no game server."""
+    return BotManager(
+        registry=registry,  # ty: ignore[invalid-argument-type]
+        http_url="http://localhost:4000",
+        ws_url="ws://localhost:4000/ws",
+    )
 
 
 def _manager_for(server: FakeGameServer) -> BotManager:
@@ -496,6 +510,165 @@ class TestBotManagerSpawnBot:
         assert response1.bot_id != response3.bot_id
         assert len(manager._bots) == 3
 
+    @pytest.mark.parametrize("hang_at", ["join", "websocket", "rejoin"])
+    async def test_hanging_server_times_out(
+        self,
+        hang_at: Literal["join", "websocket", "rejoin"],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """AC2.5 of #353: the spawn answers at its limit, and cleans up after."""
+        assert SPAWN_TIMEOUT_SEC == 8.0
+        monkeypatch.setattr("bot.service.bot_manager.SPAWN_TIMEOUT_SEC", 0.3)
+        async with FakeGameServer(hang_at) as server:
+            manager = _manager_for(server)
+            async with asyncio.timeout(1.3):
+                response = await manager.spawn_bot(_rule_based_request())
+            assert response == SpawnBotResponse(
+                success=False, error="The game server did not answer", status_code=504
+            )
+            # Its place is free at once, before the cleanup
+            assert manager._bots == {}
+            assert len(server.joins) == 1
+
+            async with asyncio.timeout(5):
+                await manager.await_pending_tasks()
+                while server.connections:
+                    await asyncio.sleep(0.01)
+
+    async def test_slow_cleanup_does_not_delay_the_answer(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A start that does not end when cancelled holds up nothing."""
+        monkeypatch.setattr("bot.service.bot_manager.SPAWN_TIMEOUT_SEC", 0.1)
+        release = asyncio.Event()
+
+        async def stubborn(*_: str) -> None:
+            try:
+                await asyncio.Event().wait()
+            finally:
+                await release.wait()
+
+        client = AsyncMock()
+        client.start.side_effect = stubborn
+        with patch("bot.service.bot_manager.WebSocketBotClient", return_value=client):
+            manager = _manager()
+            async with asyncio.timeout(1):
+                response = await manager.spawn_bot(_rule_based_request())
+            assert response.status_code == 504
+            client.stop.assert_not_awaited()
+
+            release.set()
+            async with asyncio.timeout(5):
+                await manager.await_pending_tasks()
+            client.stop.assert_awaited_once()
+
+    async def test_slow_model_times_out(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Loading a model blocks neither the answer nor the other bots."""
+        monkeypatch.setattr("bot.service.bot_manager.SPAWN_TIMEOUT_SEC", 0.1)
+        release = threading.Event()
+        registry = MockModelRegistry()
+        loaded = registry.setup_model("ppo_gen_001")
+
+        def load(*_: object, **__: object) -> object:
+            release.wait(5)
+            return loaded
+
+        registry.get_sb3_model.side_effect = load
+        manager = _manager(registry)
+        try:
+            async with asyncio.timeout(1):
+                response = await manager.spawn_bot(_spawn_request("ppo_gen_001"))
+        finally:
+            release.set()
+        assert response.status_code == 504
+        await manager.shutdown()
+
+    @pytest.mark.parametrize(
+        ("status", "body", "headers", "error"),
+        [
+            (404, '{"error": "Room not found"}', {}, "Room not found"),
+            (409, '{"error": "Room is full"}', {}, "Room is full"),
+            (429, '{"error": "Too many"}', {"Retry-After": "3"}, "Too many"),
+            (503, '{"error": "Unavailable"}', {}, "Unavailable"),
+            (500, "{}", {}, "The bot could not be added"),
+            (502, "<html>secret</html>", {}, "The bot could not be added"),
+        ],
+    )
+    async def test_refused_join(
+        self, status: int, body: str, headers: dict[str, str], error: str
+    ) -> None:
+        async with FakeGameServer() as server:
+            server.join_status, server.join_headers = status, headers
+            server.join_body = body
+            manager = _manager_for(server)
+            response = await manager.spawn_bot(_rule_based_request())
+            await manager.await_pending_tasks()
+
+        assert response == SpawnBotResponse(
+            success=False,
+            error=error,
+            status_code=status,
+            retry_after=headers.get("Retry-After"),
+        )
+        assert len(server.joins) == 1
+        assert manager._bots == {}
+
+    async def test_unreachable_server(self) -> None:
+        async with FakeGameServer() as server:
+            manager = _manager_for(server)
+        response = await manager.spawn_bot(_rule_based_request())
+        assert response.status_code == 504
+        assert response.error == "The game server did not answer"
+        await manager.shutdown()
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            OSError("/secret/path"),
+            ValueError("secret value"),
+            ModelFileMissingError("ppo_gen_001", Path("/secret/path")),
+        ],
+    )
+    async def test_unexpected_error_is_only_logged(
+        self, error: Exception, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        registry = MockModelRegistry()
+        registry.setup_model("ppo_gen_001")
+        registry.get_sb3_model.side_effect = error
+        manager = _manager(registry)
+
+        response = await manager.spawn_bot(_spawn_request("ppo_gen_001"))
+
+        assert response == SpawnBotResponse(
+            success=False, error="The bot could not be added", status_code=500
+        )
+        assert str(error) in caplog.text
+
+    @pytest.mark.parametrize("has_registry", [True, False])
+    async def test_unknown_model_is_a_bad_request(self, has_registry: bool) -> None:
+        registry = MockModelRegistry()
+        registry.get_metadata.side_effect = ModelNotFoundError("Model 'x' not found")
+        manager = _manager(registry if has_registry else None)
+        response = await manager.spawn_bot(_spawn_request("x"))
+        assert response.status_code == 400
+
+    async def test_bot_lost_before_the_answer_is_not_added(self) -> None:
+        with patch("bot.service.bot_manager.WebSocketBotClient") as client_class:
+            client = client_class.return_value = AsyncMock()
+
+            async def start(*_: str) -> None:
+                client_class.call_args.kwargs["on_lost"]("its connection closed")
+
+            client.start.side_effect = start
+            manager = _manager()
+            response = await manager.spawn_bot(_rule_based_request())
+
+        assert response.success is False
+        assert response.status_code == 500
+        assert manager._bots == {}
+        await manager.shutdown()
+        client.stop.assert_awaited()
+
 
 class TestBotManagerLostGame:
     """Bots that lose their game leave the service (AC1.7 of #353)."""
@@ -525,9 +698,6 @@ class TestBotManagerLostGame:
     ) -> WebSocketBotClient:
         response = await manager.spawn_bot(_rule_based_request())
         assert response.bot_id is not None
-        async with asyncio.timeout(5):
-            while not server.connections:
-                await asyncio.sleep(0.01)
         assert await self._listed_bots() == [response.bot_id]
         client = manager._bots[response.bot_id].client
         assert client is not None
@@ -899,7 +1069,7 @@ class TestBotManagerShutdown:
 
 
 class TestBotManagerBackgroundConnection:
-    """Tests for background bot connection handling."""
+    """Tests for failing, concurrent and unfinished starts."""
 
     @pytest.mark.asyncio
     @patch("bot.service.bot_manager.WebSocketBotClient")
@@ -909,7 +1079,7 @@ class TestBotManagerBackgroundConnection:
         mock_runner_class: MagicMock,
         mock_client_class: MagicMock,
     ) -> None:
-        """Background connection failure removes bot from tracking."""
+        """A failed start is reported, without its text, and leaves no bot."""
         mock_client = AsyncMock()
         mock_client.start = AsyncMock(side_effect=Exception("Connection failed"))
         mock_client_class.return_value = mock_client
@@ -928,14 +1098,14 @@ class TestBotManagerBackgroundConnection:
 
         response = await manager.spawn_bot(request)
 
-        assert response.success is True
-        assert len(manager._bots) == 1
-
-        # Wait for background task to complete
-        await manager.await_pending_tasks()
-
-        # Bot should be removed from tracking
+        assert response == SpawnBotResponse(
+            success=False, error="The bot could not be added", status_code=500
+        )
         assert len(manager._bots) == 0
+
+        # What the start left behind is closed
+        await manager.await_pending_tasks()
+        mock_client.stop.assert_awaited_once()
 
     @pytest.mark.asyncio
     @patch("bot.service.bot_manager.WebSocketBotClient")
@@ -1027,16 +1197,16 @@ class TestBotManagerBackgroundConnection:
         mock_runner_class: MagicMock,
         mock_client_class: MagicMock,
     ) -> None:
-        """shutdown() waits for pending background connection tasks."""
-        # Create a mock client that takes time to start
+        """shutdown() ends a spawn in progress, and closes its client."""
+        # Create a mock client whose start never ends
         mock_client = AsyncMock()
-        connection_started = asyncio.Event()
+        starting = asyncio.Event()
 
-        async def slow_start(room_code: str, room_password: str) -> None:
-            await asyncio.sleep(0.05)  # Simulate slow connection
-            connection_started.set()
+        async def hang(room_code: str, room_password: str) -> None:
+            starting.set()
+            await asyncio.Event().wait()
 
-        mock_client.start = AsyncMock(side_effect=slow_start)
+        mock_client.start = AsyncMock(side_effect=hang)
         mock_client.stop = AsyncMock()
         mock_client_class.return_value = mock_client
         mock_runner_class.return_value = MagicMock()
@@ -1047,21 +1217,22 @@ class TestBotManagerBackgroundConnection:
             ws_url="ws://localhost:4000/ws",
         )
 
-        # Spawn a bot (connection starts in background)
         request = SpawnBotRequest(
             room_code="ABC123",
             bot_config=BotConfig(bot_type="rule_based"),
         )
-        await manager.spawn_bot(request)
+        async with asyncio.timeout(5):
+            spawn = asyncio.create_task(manager.spawn_bot(request))
+            await starting.wait()
+            assert manager.list_bots() == []
+            await manager.shutdown()
+            response = await spawn
+            await manager.await_pending_tasks()
 
-        # Immediately call shutdown (while connection is pending)
-        assert not connection_started.is_set()
-        await manager.shutdown()
-
-        # Connection should have completed during shutdown
-        assert connection_started.is_set()
-
-        # All tasks should be complete
+        assert response.success is False
+        assert response.status_code == 500
+        mock_client.stop.assert_awaited()
+        assert manager._bots == {}
         assert len(manager._tasks) == 0
 
 

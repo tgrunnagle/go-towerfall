@@ -9,10 +9,12 @@ bot runner for action decisions.
 import asyncio
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
-from bot.client import ClientMode, GameClient
+from websockets.exceptions import ConnectionClosed, InvalidMessage
+
+from bot.client import ClientMode, GameClient, GameConnectionError
 from bot.client.game_client import DEFAULT_HTTP_URL, DEFAULT_WS_URL
 from bot.models import GameState
 
@@ -55,12 +57,16 @@ class WebSocketBotClientConfig:
         ws_url: WebSocket URL for real-time communication.
         player_name: Display name for the bot in the game.
         timeout: Connection timeout in seconds.
+        forwarded_for: X-Forwarded-For header for the bot's join, so that the join
+            counts for the client that added the bot. It holds an address, so it
+            is left out of the repr and must not be logged.
     """
 
     http_url: str = DEFAULT_HTTP_URL
     ws_url: str = DEFAULT_WS_URL
     player_name: str = "Bot"
     timeout: float = 30.0
+    forwarded_for: str | None = field(default=None, repr=False)
 
 
 class WebSocketBotClient:
@@ -120,6 +126,7 @@ class WebSocketBotClient:
 
         Creates a GameClient in WebSocket mode, connects to the server,
         joins the specified room, and begins receiving game state updates.
+        When it fails or is cancelled, stop() has to clean up.
 
         Args:
             room_code: Room code to join.
@@ -127,6 +134,8 @@ class WebSocketBotClient:
 
         Raises:
             RuntimeError: If the client is already started.
+            GameAPIError: If the server refuses the join.
+            GameConnectionError: If the server cannot be reached or does not answer.
         """
         async with self._lifecycle_lock:
             # Check if already started to prevent resource leaks
@@ -150,13 +159,17 @@ class WebSocketBotClient:
             await self._client.connect()
 
             # Join the game room
-            await self._client.join_game(
-                room_code=room_code,
-                player_name=self.config.player_name,
-                room_password=room_password,
-                is_spectator=False,
-                is_bot=True,
-            )
+            try:
+                await self._client.join_game(
+                    room_code=room_code,
+                    player_name=self.config.player_name,
+                    room_password=room_password,
+                    is_spectator=False,
+                    is_bot=True,
+                    forwarded_for=self.config.forwarded_for,
+                )
+            except (OSError, ConnectionClosed, InvalidMessage) as e:
+                raise GameConnectionError(f"No WebSocket connection: {e}") from e
 
             # Register message handler for WebSocket updates
             self._client.register_message_handler(self._handle_message)

@@ -13,7 +13,8 @@ Tests cover:
 - reset() is safe before start
 - Game state forwarded to runner.on_game_state()
 - Runner errors are caught and logged (don't crash client)
-- The join is that of a bot player
+- The join is that of a bot player, is sent once, and has the header of the client
+- start() raises when the server refuses the rejoin or cannot be reached
 - The bot reports that it lost its game
 - player_id property returns client's player_id
 - is_connected property reflects connection state
@@ -21,12 +22,18 @@ Tests cover:
 """
 
 import asyncio
+import logging
 from collections.abc import Callable
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from bot.client import ClientMode, GameClient
+from bot.client import (
+    ClientMode,
+    GameClient,
+    GameClientError,
+    GameConnectionError,
+)
 from bot.models import GameState
 from bot.service.websocket_bot import (
     WebSocketBotClient,
@@ -53,12 +60,6 @@ def _bot_client(
         config=WebSocketBotClientConfig(http_url=server.http_url, ws_url=server.ws_url),
         on_lost=on_lost,
     )
-
-
-async def _until_connected(server: FakeGameServer) -> None:
-    async with asyncio.timeout(5):
-        while not server.connections:
-            await asyncio.sleep(0.01)
 
 
 class TestWebSocketBotClientInit:
@@ -152,6 +153,7 @@ class TestWebSocketBotClientStart:
             room_password="secret",
             is_spectator=False,
             is_bot=True,
+            forwarded_for=None,
         )
 
     @pytest.mark.asyncio
@@ -221,20 +223,64 @@ class TestWebSocketBotClientStart:
         with pytest.raises(RuntimeError, match="already started"):
             await bot_client.start(room_code="ROOM456")
 
-    async def test_joins_as_bot_player(self) -> None:
-        """The request of the join has isBot."""
+    async def test_join_is_a_bots_and_has_the_client(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """AC2.4 of #353: the join has isBot and the header of the config, which is
+        logged nowhere."""
+        caplog.set_level(logging.DEBUG)
         async with FakeGameServer() as server:
             bot_client = _bot_client(server)
+            bot_client.config.forwarded_for = "198.51.100.1"
             await bot_client.start(room_code="ABCD", room_password="secret")
             await bot_client.stop()
 
-        [(_, body)] = server.joins
+        [(headers, body)] = server.joins
+        assert headers["x-forwarded-for"] == "198.51.100.1"
+        assert "198.51.100.1" not in caplog.text
+        assert "198.51.100.1" not in repr(bot_client.config)
         assert body == {
             "playerName": "Bot",
             "roomCode": "ABCD",
             "roomPassword": "secret",
             "isBot": True,
         }
+
+    async def test_join_without_client_has_no_header(self) -> None:
+        async with FakeGameServer() as server:
+            bot_client = _bot_client(server)
+            await bot_client.start(room_code="ABCD")
+            await bot_client.stop()
+
+        assert "x-forwarded-for" not in server.joins[0][0]
+
+    async def test_lost_answer_is_not_retried(self) -> None:
+        """The server may have added the bot before its answer was lost."""
+        async with FakeGameServer() as server:
+            server.join_status = None
+            bot_client = _bot_client(server)
+            with pytest.raises(GameConnectionError):
+                await bot_client.start(room_code="ABCD")
+            await bot_client.stop()
+
+        assert len(server.joins) == 1
+
+    async def test_refused_rejoin_raises(self) -> None:
+        async with FakeGameServer() as server:
+            server.rejoin = {"success": False, "error": "Player not found in room"}
+            bot_client = _bot_client(server)
+            with pytest.raises(GameClientError, match="Player not found in room"):
+                await bot_client.start(room_code="ABCD")
+            await bot_client.stop()
+
+    async def test_unreachable_websocket_raises_connection_error(self) -> None:
+        async with FakeGameServer() as server:
+            bot_client = _bot_client(server)
+            async with FakeGameServer() as closed:
+                bot_client.config.ws_url = closed.ws_url
+            with pytest.raises(GameConnectionError):
+                await bot_client.start(room_code="ABCD")
+            await bot_client.stop()
 
 
 class TestWebSocketBotClientLost:
@@ -245,7 +291,6 @@ class TestWebSocketBotClientLost:
             lost: asyncio.Queue[str] = asyncio.Queue()
             bot_client = _bot_client(server, on_lost=lost.put_nowait)
             await bot_client.start(room_code="ABCD")
-            await _until_connected(server)
             await server.close_connections()
             async with asyncio.timeout(5):
                 assert await lost.get() == "its connection closed"
@@ -259,7 +304,6 @@ class TestWebSocketBotClientLost:
             lost: asyncio.Queue[str] = asyncio.Queue()
             bot_client = _bot_client(server, on_lost=lost.put_nowait)
             await bot_client.start(room_code="ABCD")
-            await _until_connected(server)
             for _ in range(10):
                 await asyncio.sleep(0.1)
                 await server.send_game_state()
@@ -278,7 +322,6 @@ class TestWebSocketBotClientLost:
             lost: list[str] = []
             bot_client = _bot_client(server, on_lost=lost.append)
             await bot_client.start(room_code="ABCD")
-            await _until_connected(server)
             await bot_client.stop()
             await asyncio.sleep(0.05)
             assert lost == []

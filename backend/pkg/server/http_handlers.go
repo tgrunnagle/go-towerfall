@@ -1822,8 +1822,8 @@ func (s *Server) HandleAddBot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The bot joins only after the Bot Service has answered, too late for the caller to learn
-	// that the join was refused for its name or because the room is full
+	// The bot's own join checks its name and the room too. Checking here first saves the Bot
+	// Service the work
 	if err := validatePlayerName(req.PlayerName); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		writeJSON(w, AddBotResponse{
@@ -1883,6 +1883,9 @@ func (s *Server) HandleAddBot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	proxyReq.Header.Set("Content-Type", "application/json")
+	// The Bot Service sends this along with the bot's join, which then counts for the client
+	// that added the bot
+	s.limits.setClient(proxyReq.Header, s.limits.clientOf(r))
 
 	resp, err := botServiceClient.Do(proxyReq)
 	if err != nil {
@@ -1907,31 +1910,9 @@ func (s *Server) HandleAddBot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Handle Bot Service errors
-	if resp.StatusCode == http.StatusNotFound {
-		w.WriteHeader(http.StatusNotFound)
-		writeJSON(w, AddBotResponse{
-			Success: false,
-			Error:   "Room not found in Bot Service",
-		})
-		return
-	}
-
-	// Handle other non-success status codes from Bot Service
-	if resp.StatusCode >= 400 {
-		log.Printf("HandleAddBot: Bot Service returned status %d", resp.StatusCode)
-		w.WriteHeader(resp.StatusCode)
-		writeJSON(w, AddBotResponse{
-			Success: false,
-			Error:   fmt.Sprintf("Bot Service error (status %d)", resp.StatusCode),
-		})
-		return
-	}
-
-	// Parse Bot Service response
-	var botServiceResp botServiceSpawnResponse
-	if err := json.Unmarshal(respBody, &botServiceResp); err != nil {
-		w.WriteHeader(http.StatusInternalServerError)
+	if !json.Valid(respBody) {
+		log.Printf("HandleAddBot: Bot Service returned status %d and no JSON", resp.StatusCode)
+		w.WriteHeader(http.StatusBadGateway)
 		writeJSON(w, AddBotResponse{
 			Success: false,
 			Error:   "Failed to parse Bot Service response",
@@ -1939,7 +1920,28 @@ func (s *Server) HandleAddBot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Update room activity
+	// Return why the Bot Service refused, so that the caller learns it. Fields of another type
+	// than expected, as in an answer that is not from the service's own code, stay empty
+	var botServiceResp botServiceSpawnResponse
+	_ = json.Unmarshal(respBody, &botServiceResp)
+	if resp.StatusCode >= 400 || !botServiceResp.Success {
+		log.Printf("HandleAddBot: Bot Service returned status %d", resp.StatusCode)
+		status := resp.StatusCode
+		if status < 400 {
+			status = http.StatusBadGateway
+		}
+		if retryAfter := resp.Header.Get("Retry-After"); retryAfter != "" {
+			w.Header().Set("Retry-After", retryAfter)
+		}
+		w.WriteHeader(status)
+		writeJSON(w, AddBotResponse{
+			Success: false,
+			Error:   cmp.Or(botServiceResp.Error, fmt.Sprintf("Bot Service error (status %d)", resp.StatusCode)),
+		})
+		return
+	}
+
+	// Adding a bot is activity of the room, though what the bot does is not
 	s.serverLock.Lock()
 	s.lastActivity[roomID] = time.Now()
 	s.serverLock.Unlock()
@@ -1947,10 +1949,7 @@ func (s *Server) HandleAddBot(w http.ResponseWriter, r *http.Request) {
 	// Return response
 	w.WriteHeader(http.StatusOK)
 	writeJSON(w, AddBotResponse(botServiceResp))
-
-	if botServiceResp.Success {
-		log.Printf("Bot %q added to room %s via HTTP API", botServiceResp.BotID, roomID) //nolint:gosec // G706: roomID matched an existing room above; %q escapes the Bot Service's bot ID
-	}
+	log.Printf("Bot %q added to room %s via HTTP API", botServiceResp.BotID, roomID) //nolint:gosec // G706: roomID matched an existing room above; %q escapes the Bot Service's bot ID
 }
 
 // HandleRemoveBot handles DELETE /api/rooms/{roomId}/bots/{botId}

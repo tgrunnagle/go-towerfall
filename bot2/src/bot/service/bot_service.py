@@ -8,7 +8,8 @@ import logging
 from contextlib import asynccontextmanager
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, HTTPException, status
+from fastapi import Depends, FastAPI, Header, HTTPException, status
+from fastapi.responses import JSONResponse
 
 from bot.service.bot_manager import (
     BotInfo,
@@ -73,12 +74,18 @@ def list_models(
 async def spawn_bot(
     request: SpawnBotRequest,
     manager: Annotated[BotManager, Depends(get_bot_manager)],
-) -> SpawnBotResponse:
+    x_forwarded_for: Annotated[str | None, Header()] = None,
+) -> JSONResponse:
     """Spawn a bot to join a game room.
 
-    Returns immediately with bot_id. Bot connects in background.
+    Answers once the bot has joined, or with an error status and the reason. The
+    bot's join carries the X-Forwarded-For of this request.
     """
-    return await manager.spawn_bot(request)
+    response = await manager.spawn_bot(request, x_forwarded_for)
+    headers = {"Retry-After": response.retry_after} if response.retry_after else None
+    return JSONResponse(
+        response.model_dump(), status_code=response.status_code, headers=headers
+    )
 
 
 @app.delete("/bots/{bot_id}")

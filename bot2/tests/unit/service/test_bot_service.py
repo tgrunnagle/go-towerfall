@@ -177,9 +177,9 @@ class TestSpawnBotEndpoint:
     def test_spawn_bot_failure_returns_error(
         self, client: TestClient, mock_manager: MagicMock
     ) -> None:
-        """POST /bots/spawn returns error message on failure."""
+        """POST /bots/spawn returns the status and error of a refusal."""
         mock_manager.spawn_bot.return_value = SpawnBotResponse(
-            success=False, error="Model not found"
+            success=False, error="Model not found", status_code=400
         )
 
         response = client.post(
@@ -193,11 +193,46 @@ class TestSpawnBotEndpoint:
             },
         )
 
-        assert response.status_code == 200
-        data = response.json()
-        assert data["success"] is False
-        assert data["bot_id"] is None
-        assert data["error"] == "Model not found"
+        assert response.status_code == 400
+        assert response.json() == {
+            "success": False,
+            "bot_id": None,
+            "error": "Model not found",
+        }
+        assert "retry-after" not in response.headers
+
+    def test_spawn_bot_passes_retry_after(
+        self, client: TestClient, mock_manager: MagicMock
+    ) -> None:
+        """A join over a client limit keeps its Retry-After."""
+        mock_manager.spawn_bot.return_value = SpawnBotResponse(
+            success=False, error="Too many", status_code=429, retry_after="3"
+        )
+
+        response = client.post(
+            "/bots/spawn",
+            json={"room_code": "ABC123", "bot_config": {"bot_type": "rule_based"}},
+        )
+
+        assert response.status_code == 429
+        assert response.headers["retry-after"] == "3"
+
+    @pytest.mark.parametrize("header", ["198.51.100.1, 198.51.100.2", None])
+    def test_spawn_bot_passes_the_client(
+        self, client: TestClient, mock_manager: MagicMock, header: str | None
+    ) -> None:
+        """The X-Forwarded-For of the spawn goes to the manager as it came."""
+        mock_manager.spawn_bot.return_value = SpawnBotResponse(
+            success=True, bot_id="bot_123"
+        )
+
+        client.post(
+            "/bots/spawn",
+            json={"room_code": "ABC123", "bot_config": {"bot_type": "rule_based"}},
+            headers={"X-Forwarded-For": header} if header else {},
+        )
+
+        assert mock_manager.spawn_bot.call_args.args[1] == header
 
     def test_spawn_bot_invalid_request_returns_422(
         self, client: TestClient, mock_manager: MagicMock
@@ -524,9 +559,10 @@ class TestMainEntry:
 
         captured_args: dict = {}
 
-        def mock_uvicorn_run(app, host: str, port: int) -> None:
+        def mock_uvicorn_run(app, host: str, port: int, proxy_headers: bool) -> None:
             captured_args["host"] = host
             captured_args["port"] = port
+            captured_args["proxy_headers"] = proxy_headers
 
         monkeypatch.setattr("bot.service.__main__.uvicorn.run", mock_uvicorn_run)
         monkeypatch.setattr(
@@ -539,6 +575,8 @@ class TestMainEntry:
 
         assert captured_args["host"] == "0.0.0.0"
         assert captured_args["port"] == 8080
+        # They would put the address in X-Forwarded-For into the access log
+        assert captured_args["proxy_headers"] is False
 
     def test_main_uses_custom_environment_values(
         self, monkeypatch: pytest.MonkeyPatch
@@ -555,7 +593,7 @@ class TestMainEntry:
         captured_args: dict = {}
         captured_manager_args: dict = {}
 
-        def mock_uvicorn_run(app, host: str, port: int) -> None:
+        def mock_uvicorn_run(app, host: str, port: int, proxy_headers: bool) -> None:
             captured_args["host"] = host
             captured_args["port"] = port
 
