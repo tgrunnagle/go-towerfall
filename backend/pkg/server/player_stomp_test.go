@@ -663,6 +663,7 @@ func TestPlayerStomp_OneDeathOneArrow(t *testing.T) {
 		{name: "one stomper, no arrow", stompers: []stompPlayer{first}, arrows: 0, wantArrows: 0, wantDrop: 0, wantKiller: "first"},
 		{name: "two stompers", stompers: []stompPlayer{first, second}, arrows: 3, wantArrows: 2, wantDrop: 1, wantKiller: "first"},
 		{name: "two stompers, other order", stompers: []stompPlayer{second, first}, arrows: 3, wantArrows: 2, wantDrop: 1, wantKiller: "second"},
+		{name: "arrow, no arrow left", stompers: []stompPlayer{first}, arrow: true, arrows: 0, wantArrows: 0, wantDrop: 0, wantKiller: "shooter"},
 		// The arrow comes first and is used up, so the victim keeps its count
 		{name: "arrow and stomper", stompers: []stompPlayer{first}, arrow: true, arrows: 3, wantArrows: 3, wantDrop: 1, wantKiller: "shooter"},
 	}
@@ -692,8 +693,12 @@ func TestPlayerStomp_OneDeathOneArrow(t *testing.T) {
 					wantStats = PlayerStats{Kills: 1}
 				}
 				assertStats(t, room, tt.wantKiller, wantStats)
-				if got := storedArrowCount(t, victim); got != tt.wantArrows {
-					t.Errorf("victim has %d arrows, want %d", got, tt.wantArrows)
+				wantArrows := tt.wantArrows
+				if !playerDead(t, victim) {
+					wantArrows = constants.PlayerStartingArrows
+				}
+				if got := storedArrowCount(t, victim); got != wantArrows {
+					t.Errorf("victim has %d arrows, want %d", got, wantArrows)
 				}
 				if flying, dropped := usableArrows(room); flying != 0 || dropped != tt.wantDrop {
 					t.Errorf("%d arrows flying and %d dropped, want 0 and %d", flying, dropped, tt.wantDrop)

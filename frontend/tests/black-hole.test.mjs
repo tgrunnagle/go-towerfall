@@ -41,6 +41,10 @@ const draw = (ms = 0) => {
 // How often a frame of the items sheet was drawn
 const framesDrawn = (drawn, frame) => drawn.filter(({ name, args }) => name === 'drawImage'
     && args[0] === sprites.images.items && args[1] === FRAMES[frame].x && args[2] === FRAMES[frame].y).length;
+// The core of an open hole, in any of its four turns
+const CORE_FRAMES = [0, 1, 2, 3].map(i => FRAMES[`blackHoleCore${i}`]);
+const cores = (drawn) => drawn.filter(({ name, args }) => name === 'drawImage'
+    && args[0] === sprites.images.items && CORE_FRAMES.some(({ x, y }) => args[1] === x && args[2] === y));
 // The radii of the circles drawn around the hole's place
 const ringsAtHole = (drawn) => drawn
     .filter(({ name, args }) => name === 'arc' && args[0] === 600 && args[1] === 400)
@@ -86,15 +90,24 @@ for (const [name, images] of [['with', SHEETS], ['without', {}]]) {
         drawn = draw();
         const rings = ringsAtHole(drawn);
         assert.ok(rings.includes(200), `the reach the server sent, exactly: ${rings}`);
-        assert.ok(rings.includes(Constants.BLACK_HOLE_CORE_RADIUS_PX), 'and the core');
         assert.ok(fills.includes(Constants.BLACK_HOLE_REACH_FILL_COLOR), 'the reach is shaded');
         assert.ok(strokes.includes(Constants.BLACK_HOLE_REACH_COLOR), 'and has a ring');
-        assert.ok(fills.includes(Constants.BLACK_HOLE_CORE_COLOR), 'the core');
+        if (images === SHEETS) {
+            assert.equal(cores(drawn).length, 1, 'the core');
+            const [{ x, y, args }] = cores(drawn);
+            assert.deepEqual([x + args[7] / 2, y + args[8] / 2], [600, 400], 'at the hole');
+        } else {
+            assert.ok(rings.includes(Constants.BLACK_HOLE_CORE_RADIUS_PX), 'the core');
+            assert.ok(fills.includes(Constants.BLACK_HOLE_CORE_COLOR), 'the core');
+        }
 
         // The swirl turns
-        const swirl = (ms) => draw(ms).filter(({ name, args }) => name === 'arc' && args[2] === Constants.BLACK_HOLE_CORE_RADIUS_PX)
-            .map(({ args }) => args[3]);
-        assert.notDeepEqual(swirl(0), swirl(100));
+        const swirl = (ms) => {
+            const shown = draw(ms);
+            return images === SHEETS ? cores(shown).map(({ args }) => args[1])
+                : shown.filter(({ name, args }) => name === 'arc' && args[2] === Constants.BLACK_HOLE_CORE_RADIUS_PX).map(({ args }) => args[3]);
+        };
+        assert.notDeepEqual(swirl(0), swirl(200));
 
         // Another reach is drawn as sent
         update(holeArrow({ ag: true, rch: 150 }));

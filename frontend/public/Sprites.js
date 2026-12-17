@@ -84,6 +84,20 @@ export const FRAMES = {
     cloak: { sheet: 'items', x: 34, y: 96, w: 12, h: 12 },
     giant: { sheet: 'items', x: 48, y: 96, w: 12, h: 12 },
     present: { sheet: 'items', x: 0, y: 112, w: 12, h: 12 },
+    dynamite: { sheet: 'items', x: 14, y: 112, w: 13, h: 16 }, // a hot potato in its holder's hands
+
+    // What items show while they act
+    mineLight: { sheet: 'items', x: 28, y: 112, w: 5, h: 5 },
+    mineLightOff: { sheet: 'items', x: 34, y: 112, w: 5, h: 5 },
+    bootWing: { sheet: 'items', x: 28, y: 118, w: 9, h: 8 }, // of the right foot
+    recallMark: { sheet: 'items', x: 40, y: 112, w: 11, h: 10 },
+    shieldBubble: { sheet: 'items', x: 0, y: 130, w: 36, h: 36 },
+    magnetArcs: { sheet: 'items', x: 38, y: 130, w: 8, h: 20 }, // at the right side of a player
+    // An open black hole, each turned an eighth further. The fifth would be the first again
+    blackHoleCore0: { sheet: 'items', x: 0, y: 168, w: 16, h: 16 },
+    blackHoleCore1: { sheet: 'items', x: 16, y: 168, w: 16, h: 16 },
+    blackHoleCore2: { sheet: 'items', x: 32, y: 168, w: 16, h: 16 },
+    blackHoleCore3: { sheet: 'items', x: 48, y: 168, w: 16, h: 16 },
 
     ...Object.fromEntries(tileFrames),
 };

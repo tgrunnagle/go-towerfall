@@ -75,7 +75,12 @@ for (const images of [sheets, {}]) {
 
         // 0 means that it has no end
         update({ ...me, fx: { shield: 0 } }, { ...other, fx: { shield: 0 } });
-        assert.deepEqual(circles(draw(), BUBBLE_RADIUS), [[100, 100], [500, 300]]);
+        const drawn = draw();
+        assert.deepEqual(circles(drawn, BUBBLE_RADIUS), [[100, 100], [500, 300]]);
+        const { x: frameX, y: frameY } = FRAMES.shieldBubble;
+        const rims = drawn.filter(({ name, args }) => name === 'drawImage' && args[1] === frameX && args[2] === frameY)
+            .map(({ x, y, args }) => [x + args[7] / 2, y + args[8] / 2]);
+        assert.deepEqual(rims, images === sheets ? [[100, 100], [500, 300]] : [], 'the rim of the bubble');
 
         update({ ...me, fx: {} });
         assert.deepEqual(circles(draw(), BUBBLE_RADIUS), [[500, 300]]);

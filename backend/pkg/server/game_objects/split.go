@@ -34,16 +34,6 @@ func splitExtras(middle *ArrowGameObject) []*ArrowGameObject {
 	return extras
 }
 
-// expired reports whether the arrow is an extra one of a split shot that landed
-// splitExtraLifetime ago or earlier. The time goes on while a magnet moves or drops it.
-func (a *ArrowGameObject) expired() bool {
-	if !a.extra {
-		return false
-	}
-	grounded, _ := a.GetStateValue(constants.StateArrowGrounded)
-	return (grounded.(bool) || a.falling.Load()) && a.clock.Now().Sub(a.landedAt) >= splitExtraLifetime
-}
-
 // replaceArrow is dropArrow for the arrow that takes the place of used, one that hit the
 // player. In the place of an extra arrow of a split shot lies another extra one, so that a
 // hit does not make a lasting arrow out of it. In the place of a black hole arrow lies a black

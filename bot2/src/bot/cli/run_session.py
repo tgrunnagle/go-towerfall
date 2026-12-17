@@ -457,8 +457,10 @@ def spawn_train_command(
     command = [sys.executable, "-m", "bot.cli", "train", *arguments]
     creationflags = 0
     if sys.platform == "win32":
+        # Not DETACHED_PROCESS: a virtual environment's launcher would then have no
+        # console to pass on, and Windows would open a visible one for its child.
         creationflags = (
-            subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS
+            subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
         )
     with _open_to_append(log_path) as log:
         return subprocess.Popen(  # noqa: S603  argv is sys.executable plus our CLI args, no shell

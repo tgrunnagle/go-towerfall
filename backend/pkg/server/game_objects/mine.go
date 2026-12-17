@@ -65,8 +65,9 @@ func (a *ArrowGameObject) updateMine(roomObjects []GameObject) (center *geo.Poin
 	return nil, !armed.(bool)
 }
 
-// endMine makes a mine an ordinary arrow.
+// endMine makes a mine an ordinary arrow, which lies for landedLifetime from now on.
 func (a *ArrowGameObject) endMine() {
+	a.landedAt = a.clock.Now()
 	a.setStates(map[string]interface{}{
 		constants.StateKind:  "",
 		constants.StateArmed: false,

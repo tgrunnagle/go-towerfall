@@ -36,10 +36,15 @@ const draw = () => {
     return canvas.ctx.drawn;
 };
 // The arcs of a magnet that acts on the player at (x, 100), as [radius, middle]
-const magnetArcs = (drawn, x) => drawn
+const plainArcs = (drawn, x) => drawn
     .filter(({ name, args }) => name === 'arc' && args[0] === x
         && Math.abs(args[4] - args[3] - 2 * Constants.MAGNET_ARC_HALF_RAD) < 1e-9)
     .map(({ args }) => [args[2], (args[3] + args[4]) / 2]);
+// Where the near edges of the arcs' frames are, beside the middle of the player at (x, 100)
+const arcFrames = (drawn, x) => drawn
+    .filter(({ name, args, x: left }) => name === 'drawImage' && args[1] === FRAMES.magnetArcs.x
+        && args[2] === FRAMES.magnetArcs.y && Math.abs(left - x) < 50)
+    .map(({ x: left }) => left - x);
 const timeBars = (drawn) => drawn
     .filter(({ name, fillStyle }) => name === 'fillRect' && fillStyle === Constants.MAGNET_COLOR)
     .map(({ args }) => args[2]);
@@ -65,7 +70,8 @@ for (const [name, images] of [['with', SHEETS], ['without', {}]]) {
     test(`a magnet in effect is drawn on every player that has one ${name} sprites, and only the holder sees the time left`, () => {
         sprites.images = images;
         const fx = { magnet: SIM_MS + 5000 };
-        const arcs = [[38, 0], [44, 0], [38, Math.PI], [44, Math.PI]];
+        const arcs = images === SHEETS ? [32, -32] : [[38, 0], [44, 0], [38, Math.PI], [44, Math.PI]];
+        const magnetArcs = images === SHEETS ? arcFrames : plainArcs;
         update(SIM_MS, playerState('me', { fx: {} }), playerState('other', { x: 500, fx }));
         let drawn = draw();
         assert.deepEqual(magnetArcs(drawn, 100), []);

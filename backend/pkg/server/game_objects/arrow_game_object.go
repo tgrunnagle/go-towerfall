@@ -38,8 +38,8 @@ type ArrowGameObject struct {
 	// extra says that the arrow is one of the two that a split shot fires besides its
 	// middle arrow, or lies in the place of one. It is set before the arrow enters the room
 	extra bool
-	// landedAt is the sim time at which the arrow landed, if it has. A fall after a magnet
-	// dropped it does not count
+	// landedAt is the sim time at which the arrow landed, or at which it was made if it has not.
+	// A fall after a magnet dropped it does not count. For a mine that has ended it is the end
 	landedAt time.Time
 	// way is the way a blink arrow has flown, one straight line for each tick. The arrow's
 	// ticks write it, and ResolveBlinks reads it after them
@@ -135,6 +135,7 @@ func NewArrowGameObject(
 		BaseGameObject: base,
 		SourcePlayer:   source,
 		CreatedAt:      now,
+		landedAt:       now,
 		wrapPosition:   wrapPosition,
 		clock:          clock,
 		roomEffects:    roomEffects,
@@ -144,6 +145,9 @@ func NewArrowGameObject(
 	}
 	return arrow
 }
+
+// landedLifetime is how long a landed arrow lies before it vanishes.
+const landedLifetime = time.Duration(constants.ArrowLandedLifetimeSec * float64(time.Second))
 
 // newDroppedArrowGameObject creates an arrow lying at rest at source's position,
 // ready to be picked up.
@@ -161,7 +165,6 @@ func newDroppedArrowGameObject(
 	arrow.SetState(constants.StateDx, 0.0)
 	arrow.SetState(constants.StateDy, 0.0)
 	arrow.SetState(constants.StateArrowGrounded, true)
-	arrow.landedAt = arrow.CreatedAt
 	return arrow
 }
 
@@ -186,6 +189,21 @@ func (a *ArrowGameObject) GetState() map[string]interface{} {
 		state[constants.StateDir] = math.Atan2(dy, dx)
 	}
 	return state
+}
+
+// expired reports whether the arrow has lain for its whole lifetime: landedLifetime, or
+// splitExtraLifetime for an extra arrow of a split shot. The time goes on while a magnet moves
+// or drops it. A mine does not expire: its time starts when it becomes an ordinary arrow.
+func (a *ArrowGameObject) expired() bool {
+	grounded, _ := a.GetStateValue(constants.StateArrowGrounded)
+	if (!grounded.(bool) && !a.falling.Load()) || a.isMine() {
+		return false
+	}
+	lifetime := landedLifetime
+	if a.extra {
+		lifetime = splitExtraLifetime
+	}
+	return a.clock.Now().Sub(a.landedAt) >= lifetime
 }
 
 func (a *ArrowGameObject) Handle(event *GameEvent, roomObjects []GameObject) *GameObjectHandleEventResult {

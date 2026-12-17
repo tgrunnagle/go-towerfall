@@ -191,10 +191,10 @@ export class Constants {
     static HOT_POTATO_LAST_TICKS_PER_SEC = 10; // when it ends
     static HOT_POTATO_PRESENT_COLOR = '#d64545'; // of the item, which looks like a present
     static HOT_POTATO_RIBBON_COLOR = '#ffd23e';
-    static HOT_POTATO_COLOR = '#b5793a'; // of the potato that its holder has
+    static HOT_POTATO_STICK_COLOR = '#e0322b'; // of the dynamite that its holder has, until the sprites are loaded
+    static HOT_POTATO_FACE_COLOR = '#fff8e1'; // of the watch on the dynamite
     static HOT_POTATO_RIM_COLOR = '#2b2233';
-    static HOT_POTATO_RADIUS_PX = 9;
-    static HOT_POTATO_SPARK_COLOR = '#ffd23e'; // at the end of the fuse
+    static HOT_POTATO_RADIUS_PX = 12; // half the width of that dynamite
     static HOT_POTATO_GLOW_COLOR = '#ff2d2d'; // around the holder, and of the bar with the time left
     static HOT_POTATO_GLOW_OFFSET_PX = 12; // outside the player radius
     static HOT_POTATO_GLOW_MIN_ALPHA = 0.15; // when the fuse is lit

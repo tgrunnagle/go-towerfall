@@ -8,7 +8,7 @@ import { FakeCanvas, fakeClock, installFakeBrowser, playerState, statesById } fr
 
 installFakeBrowser();
 
-const SHEETS = { items: { width: 64, height: 124 }, player: { width: 100, height: 40 } };
+const SHEETS = { items: { width: 64, height: 128 }, player: { width: 100, height: 40 } };
 // The server's sim clock is apart from the page's
 const SIM_MS = 1_700_000_000_000;
 const FUSE_MS = 6000;
@@ -35,8 +35,17 @@ const draw = () => {
     manager.render(canvas.ctx, clock.now);
     return canvas.ctx.drawn;
 };
-// Where potatoes are drawn, and how wide the glows around their holders are
-const potatoes = (drawn) => drawn.filter(({ name }) => name === 'ellipse').map(({ x }) => x);
+// The dynamite that holders have in their hands, as the x of its middle and its width, and
+// how wide the glows around their holders are
+const dynamite = (drawn) => drawn.flatMap(({ name, args, x, fillStyle }) => {
+    const { x: frameX, y: frameY } = FRAMES.dynamite;
+    if (name === 'drawImage' && args[0] === SHEETS.items && args[1] === frameX && args[2] === frameY) {
+        return [{ x: x + args[7] / 2, width: args[7] }];
+    }
+    const isPlain = name === 'fillRect' && fillStyle === Constants.HOT_POTATO_STICK_COLOR;
+    return isPlain ? [{ x: x + args[2] / 2, width: args[2] }] : [];
+});
+const potatoes = (drawn) => dynamite(drawn).map(({ x }) => x);
 const glows = (drawn) => drawn
     .filter(({ name, args }) => name === 'arc' && args[2] === 20 + Constants.HOT_POTATO_GLOW_OFFSET_PX)
     .map(({ x }) => x);
@@ -85,19 +94,21 @@ for (const [name, images] of [['with', SHEETS], ['without', {}]]) {
     });
 }
 
-test('on a giant the potato is twice as big, and the glow is around all of it', () => {
-    const sizes = (rad) => {
-        update(SIM_MS, playerState('me', { rad, fx }));
-        const drawn = draw();
-        const [potato] = drawn.filter(({ name }) => name === 'ellipse');
-        return {
-            potato: potato.args[3],
-            glows: drawn.some(({ name, args }) => name === 'arc' && args[2] === rad + Constants.HOT_POTATO_GLOW_OFFSET_PX),
+for (const [name, images, width] of [['with', SHEETS, 26], ['without', {}, Constants.HOT_POTATO_RADIUS_PX * 2]]) {
+    test(`on a giant the potato is twice as big, and the glow is around all of it, ${name} sprites`, () => {
+        sprites.images = images;
+        const sizes = (rad) => {
+            update(SIM_MS, playerState('me', { rad, fx }));
+            const drawn = draw();
+            return {
+                widths: dynamite(drawn).map((potato) => potato.width),
+                glows: drawn.some(({ name, args }) => name === 'arc' && args[2] === rad + Constants.HOT_POTATO_GLOW_OFFSET_PX),
+            };
         };
-    };
-    assert.deepEqual(sizes(20), { potato: Constants.HOT_POTATO_RADIUS_PX, glows: true });
-    assert.deepEqual(sizes(40), { potato: Constants.HOT_POTATO_RADIUS_PX * 2, glows: true });
-});
+        assert.deepEqual(sizes(20), { widths: [width], glows: true });
+        assert.deepEqual(sizes(40), { widths: [width * 2], glows: true });
+    });
+}
 
 test('the fuse ticks faster towards the end, for whoever holds the potato', () => {
     update(SIM_MS, playerState('me', { fx: {} }), playerState('other', { fx }));
