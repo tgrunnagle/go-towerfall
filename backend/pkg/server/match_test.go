@@ -138,6 +138,21 @@ func TestMatch_RoundWon_ScoresAndRestarts(t *testing.T) {
 	m.assertWins(map[string]int{"killer": 1})
 }
 
+// The client's replay of a winning kill needs 2.8 s of it: it starts after 0.4 s and shows 1.2 s
+// at half speed (REPLAY_DELAY_MS, REPLAY_BEFORE_MS, REPLAY_AFTER_MS and REPLAY_SPEED in
+// frontend/public/Constants.js).
+func TestMatch_RoundOver_LastsThreeSeconds(t *testing.T) {
+	t.Parallel()
+	m := newMatchTest(t, 2)
+	m.kill("killer", "victim")
+	m.assertPhase(types.MatchPhaseRoundOver, 1)
+
+	m.tick(3*time.Second - time.Millisecond)
+	m.assertPhase(types.MatchPhaseRoundOver, 1)
+	m.tick(time.Millisecond)
+	m.assertPhase(types.MatchPhasePlaying, 2)
+}
+
 func TestMatch_LastRoundWon_StartsNewMatch(t *testing.T) {
 	t.Parallel()
 	m := newMatchTest(t, 2)
@@ -624,7 +639,7 @@ func TestPlayerEffects_Cleared(t *testing.T) {
 		"reset": {end: func(m *matchTest) { m.room.Reset() }},
 		"new round": {opts: match, end: func(m *matchTest) {
 			m.kill("victim", "killer")
-			runTicks(m.room, m.clock, 2*time.Second)
+			runTicks(m.room, m.clock, roundOverTime)
 			m.assertPhase(types.MatchPhasePlaying, 2)
 		}},
 	} {

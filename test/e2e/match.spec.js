@@ -35,7 +35,7 @@ test('two players play a round, and both see the score', async ({ newPlayerPage 
 
   await expectOnGround(alice);
   await shoot(alice, 'Alice', 'Bob');
-  await expectShown(pages, 'Alice wins the round', 'Alice  1', 'Bob  0');
+  await expectShown(pages, 'Replay', 'Alice wins the round', 'Alice  1', 'Bob  0');
 
   for (const page of pages) {
     await expect.poll(async () => (await heldPlayers(page)).map(({ name, dead }) => ({ name, dead })))
@@ -43,6 +43,7 @@ test('two players play a round, and both see the score', async ({ newPlayerPage 
     const texts = await shownTexts(page);
     expect(texts).toEqual(expect.arrayContaining(['Alice  1', 'Bob  0']));
     expect(texts).not.toContain('Alice wins the round');
+    expect(texts).not.toContain('Replay');
   }
 });
 

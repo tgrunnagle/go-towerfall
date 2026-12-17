@@ -349,7 +349,7 @@ func TestItemDrops_NewRound_StartsOver(t *testing.T) {
 
 			m.kill("killer", "victim")
 			m.assertPhase(types.MatchPhaseRoundOver, 1)
-			runTicks(room, clock, 2*time.Second)
+			runTicks(room, clock, roundOverTime)
 
 			m.assertPhase(types.MatchPhasePlaying, 2)
 			if items := roomItems(room); len(items) != 0 {
