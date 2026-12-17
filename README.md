@@ -166,7 +166,7 @@ task release:verify VERSION=X.Y.Z
 - The last player standing wins the round. If nobody is left, or 60 seconds pass, it is a draw
 - The first to win the chosen number of rounds wins the match. In free play there are no rounds, and killed players come back after 5 seconds
 - Kill other players with an arrow, or by landing on them from above
-- You start with four arrows and can carry no more than that. Pick up arrows from the ground, or catch them in flight
+- You start each life with four arrows and can carry no more than that. Pick up arrows from the ground before they vanish after 15 seconds, or catch them in flight
 - Hold a shot longer for more power, but not too long, or it breaks
 - You have two moves in the air, each a jump or a dash, until you land. You can also kick off walls
 - Items drop into the arena. Take one to find out what it does

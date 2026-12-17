@@ -41,6 +41,15 @@ const framesDrawn = (drawn, frame) => drawn.filter(({ name, args }) => name === 
 // The colours of the mine's light over half a second, at each 10 ms
 const lights = () => Array.from({ length: 50 }, (_, i) => {
     const drawn = draw(i * 10);
+    if (sprites.images.items) {
+        const frames = drawn.filter(({ name, args }) => name === 'drawImage' && args[2] === FRAMES.mineLight.y
+            && [FRAMES.mineLight.x, FRAMES.mineLightOff.x].includes(args[1]));
+        assert.ok(frames.length <= 1, 'one light at most');
+        const [frame] = frames;
+        if (!frame) return undefined;
+        assert.deepEqual([frame.x + frame.args[7] / 2, frame.y + frame.args[8] / 2], [600, 400], 'at the mine');
+        return frame.args[1] === FRAMES.mineLight.x ? Constants.MINE_LIGHT_COLOR : Constants.MINE_LIGHT_OFF_COLOR;
+    }
     const colours = fills.filter(colour => [Constants.MINE_LIGHT_COLOR, Constants.MINE_LIGHT_OFF_COLOR].includes(colour));
     assert.ok(colours.length <= 1, 'one light at most');
     if (colours.length) {

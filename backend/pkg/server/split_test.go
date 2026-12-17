@@ -10,7 +10,10 @@ import (
 	"go-ws-server/pkg/server/game_objects"
 )
 
-const splitExtraLifetime = 10 * time.Second
+const (
+	landedLifetime     = 15 * time.Second
+	splitExtraLifetime = 10 * time.Second
+)
 
 // roomArrows returns the room's arrows in the order they entered it.
 func roomArrows(room *GameRoom) []*game_objects.ArrowGameObject {
@@ -135,7 +138,8 @@ func TestSplitArrow_SendsThreeArrows(t *testing.T) {
 	}
 }
 
-func TestSplitArrow_ExtrasVanish(t *testing.T) {
+// The extra arrows vanish sooner than the middle one, which is like any other.
+func TestSplitArrow_ArrowsVanish(t *testing.T) {
 	t.Parallel()
 	room, clock := newManualClockRoom(t, nil)
 	clock.Advance(testTickInterval)
@@ -167,18 +171,15 @@ func TestSplitArrow_ExtrasVanish(t *testing.T) {
 	if len(landedAt) != 3 {
 		t.Fatalf("%d arrows landed, want 3", len(landedAt))
 	}
-	if !inRoom(room, arrows[0]) || destroyed[arrows[0].GetID()] {
-		t.Error("the middle arrow vanished")
-	}
 	if got := arrowKind(arrows[0]); got != "" {
 		t.Errorf("the landed middle arrow has kind %q, want none", got)
 	}
-	for _, i := range []int{1, 2} {
-		if got, want := goneAt[i], landedAt[i]+splitExtraLifetime; got != want {
-			t.Errorf("extra arrow %d landed at %v and was gone at %v, want %v", i, landedAt[i], got, want)
+	for i, lifetime := range []time.Duration{landedLifetime, splitExtraLifetime, splitExtraLifetime} {
+		if got, want := goneAt[i], landedAt[i]+lifetime; got != want {
+			t.Errorf("arrow %d landed at %v and was gone at %v, want %v", i, landedAt[i], got, want)
 		}
 		if !destroyed[arrows[i].GetID()] {
-			t.Errorf("no object_destroyed event for extra arrow %d", i)
+			t.Errorf("no object_destroyed event for arrow %d", i)
 		}
 	}
 }
@@ -266,7 +267,7 @@ func TestSplitArrow_HitByAllThree_DiesOnce(t *testing.T) {
 	}
 }
 
-// The arrow that lies in the place of one that hit a player lasts only if that one would have.
+// The arrow that lies in the place of one that hit a player lasts as long as that one would have.
 func TestSplitArrow_Hit_ReplacementLastsAsTheArrowDid(t *testing.T) {
 	t.Parallel()
 	for name, hit := range map[string]struct {

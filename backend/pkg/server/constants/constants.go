@@ -113,7 +113,7 @@ const (
 	PlayerRespawnTimeSec           = 5.0
 	PlayerShieldGraceSec           = 0.5 // after its shield popped, a player cannot die for this long
 	PlayerMassKg                   = 50.0
-	PlayerStartingArrows           = 4
+	PlayerStartingArrows           = 4 // also after each respawn
 	PlayerMaxArrows                = 4
 	SpawnOccupiedDistancePx        = 100.0 // a living player this close to a spawn location occupies it
 )
@@ -139,6 +139,7 @@ const (
 	ArrowDestroyDistancePx          = ArrowDestroyDistanceMeters * PxPerMeter
 	ArrowGroundedRadiusMeters       = 0.5
 	ArrowGroundedRadiusPx           = ArrowGroundedRadiusMeters * PxPerMeter
+	ArrowLandedLifetimeSec          = 15.0 // how long a landed arrow lies before it vanishes; a mine lies for MineLifetimeSec first
 )
 
 // Item constants

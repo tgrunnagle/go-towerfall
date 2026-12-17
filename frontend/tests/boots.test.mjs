@@ -35,7 +35,10 @@ const draw = () => {
     manager.render(canvas.ctx, clock.now);
     return canvas.ctx.drawn;
 };
-const wingsDrawn = () => fills.filter(colour => colour === Constants.BOOTS_WING_COLOR).length;
+const wingsDrawn = () => (sprites.images.items
+    ? canvas.ctx.drawn.filter(({ name, args }) => name === 'drawImage'
+        && args[1] === FRAMES.bootWing.x && args[2] === FRAMES.bootWing.y)
+    : fills.filter(colour => colour === Constants.BOOTS_WING_COLOR)).length;
 // The bars with the time left, as [left, top, width]
 const timeBars = (drawn) => drawn
     .filter(({ name, fillStyle }) => name === 'fillRect' && fillStyle === Constants.BOOTS_TIME_COLOR)

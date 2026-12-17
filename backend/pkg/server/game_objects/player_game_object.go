@@ -554,12 +554,14 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 						stateChanged = true
 						continue
 					}
+					// Before the death, which can respawn the player with new arrows at once
+					arrowCount, _ := p.GetStateValue(constants.StateArrowCount)
 					p.handleDeath()
 					died = true
 
 					// Create a grounded arrow if the player has any. In the place of a black hole
 					// arrow one always lies, which is the hole
-					if arrowCount, exists := p.GetStateValue(constants.StateArrowCount); (exists && arrowCount.(int) > 0) || arrow.isBlackHole() {
+					if arrowCount.(int) > 0 || arrow.isBlackHole() {
 						raisedEvents = append(raisedEvents, p.replaceArrow(event.RoomID, arrow))
 					}
 
@@ -791,13 +793,14 @@ func (p *PlayerGameObject) clearEffects() {
 	p.potatoSafeUntil = time.Time{}
 }
 
-// doRespawn revives the player at a respawn location with full health.
+// doRespawn revives the player at a respawn location with full health and all its arrows.
 func (p *PlayerGameObject) doRespawn() {
 	respawnX, respawnY := p.getRespawnLocation()
 	p.clearMovement()
 	p.setStates(map[string]interface{}{
 		constants.StateDead:              false,
 		constants.StateHealth:            constants.PlayerStartingHealth,
+		constants.StateArrowCount:        constants.PlayerStartingArrows,
 		constants.StateX:                 respawnX,
 		constants.StateY:                 respawnY,
 		constants.StateDx:                0.0,
