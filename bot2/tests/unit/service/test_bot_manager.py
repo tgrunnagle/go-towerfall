@@ -16,12 +16,13 @@ Tests cover:
 - Failing, hanging and unfinished starts
 - Refusals of the game server, and errors that only the log learns of
 - Bots that lost their game
+- The limits on bots
 - Pydantic model validation
 """
 
 import asyncio
 import threading
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Generator
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
@@ -740,6 +741,82 @@ class TestBotManagerLostGame:
         await self._assert_dropped(client, before)
         assert server.connections == set()
         assert server.exits == 1
+
+
+class TestBotManagerLimits:
+    """The number of bots is bounded (AC3.1 and AC3.2 of #353)."""
+
+    @pytest.fixture(autouse=True)
+    def clients(self) -> Generator[MagicMock, None, None]:
+        """The class of the clients, whose start takes a moment."""
+
+        async def start(*_: str) -> None:
+            await asyncio.sleep(0.01)
+
+        def client(**_: object) -> AsyncMock:
+            return AsyncMock(start=AsyncMock(side_effect=start))
+
+        with patch(
+            "bot.service.bot_manager.WebSocketBotClient", side_effect=client
+        ) as client_class:
+            yield client_class
+
+    async def test_room_limit(self) -> None:
+        manager = _manager()
+        for _ in range(4):
+            assert (await manager.spawn_bot(_rule_based_request("ROOM"))).success
+
+        # The server finds a room by its code in any case
+        for code in ("ROOM", "room"):
+            response = await manager.spawn_bot(_rule_based_request(code))
+            assert response == SpawnBotResponse(
+                success=False,
+                error="This game has the most bots it can have",
+                status_code=409,
+            )
+        assert (await manager.spawn_bot(_rule_based_request("MORE"))).success
+
+    async def test_service_limit(self) -> None:
+        manager = _manager()
+        for i in range(50):
+            request = _rule_based_request(f"ROOM{i // 4}")
+            assert (await manager.spawn_bot(request)).success
+
+        response = await manager.spawn_bot(_rule_based_request("MORE"))
+        assert response == SpawnBotResponse(
+            success=False,
+            error="No more bots are available, try again later",
+            status_code=503,
+        )
+        assert len(manager.list_bots()) == 50
+
+    async def test_spawns_at_once(self) -> None:
+        manager = _manager()
+        responses = await asyncio.gather(
+            *(manager.spawn_bot(_rule_based_request()) for _ in range(20))
+        )
+        added = [r.bot_id for r in responses if r.bot_id is not None]
+        assert len(added) == 4
+        assert [r.status_code for r in responses if not r.success] == [409] * 16
+
+        assert await manager.destroy_bot(added[0])
+        responses = await asyncio.gather(
+            *(manager.spawn_bot(_rule_based_request()) for _ in range(5))
+        )
+        assert sum(r.success for r in responses) == 1
+
+    async def test_failed_spawn_frees_its_place(self, clients: MagicMock) -> None:
+        manager = _manager()
+        working = clients.side_effect
+        clients.side_effect = lambda **_: AsyncMock(
+            start=AsyncMock(side_effect=Exception("Connection failed"))
+        )
+        for _ in range(6):
+            response = await manager.spawn_bot(_rule_based_request())
+            assert response.status_code == 500
+        clients.side_effect = working
+        for _ in range(4):
+            assert (await manager.spawn_bot(_rule_based_request())).success
 
 
 class TestBotManagerDestroyBot:

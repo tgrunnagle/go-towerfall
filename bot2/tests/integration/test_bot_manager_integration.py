@@ -1021,6 +1021,7 @@ class TestBotManagerConcurrency:
                 registry=None,
                 http_url=server_url,
                 ws_url=ws_url,
+                max_bots_per_room=5,
             )
 
             try:

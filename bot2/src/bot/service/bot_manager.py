@@ -38,6 +38,10 @@ if TYPE_CHECKING:
 # for the answer (botServiceClient in http_handlers.go).
 SPAWN_TIMEOUT_SEC = 8.0
 
+# The most bots in one room, and in all.
+MAX_BOTS_PER_ROOM = 4
+MAX_BOTS = 50
+
 # What the caller learns of an error whose text could hold internal addresses or paths.
 SPAWN_FAILED_MESSAGE = "The bot could not be added"
 NO_ANSWER_MESSAGE = "The game server did not answer"
@@ -188,6 +192,8 @@ class BotManager:
         http_url: str,
         ws_url: str,
         default_device: str = "cpu",
+        max_bots_per_room: int = MAX_BOTS_PER_ROOM,
+        max_bots: int = MAX_BOTS,
     ) -> None:
         """Initialize the BotManager.
 
@@ -196,13 +202,18 @@ class BotManager:
             http_url: Base URL for game server REST API
             ws_url: WebSocket URL for game server
             default_device: Device for neural network inference ("cpu" or "cuda")
+            max_bots_per_room: The most bots in one room
+            max_bots: The most bots in all rooms together
         """
         self._registry = registry
         self._http_url = http_url
         self._ws_url = ws_url
         self._device = default_device
         self._observation_config = EgocentricObservationConfig()
-        # The bots that are starting and those that have joined
+        self._max_bots_per_room = max_bots_per_room
+        self._max_bots = max_bots
+        # The bots that are starting and those that have joined. Each holds a place in
+        # the limits
         self._bots: dict[str, _BotEntry] = {}
         self._tasks: set[asyncio.Task] = set()
         self._logger = logging.getLogger(__name__)
@@ -226,6 +237,10 @@ class BotManager:
         entry = _BotEntry(
             self._generate_bot_id(), request.bot_config, request.room_code
         )
+        # No await from the check of the limits to the taking of the place, so spawns at
+        # the same moment cannot pass them
+        if refusal := self._check_limits(entry):
+            return refusal
         self._bots[entry.bot_id] = entry
         entry.start = self._run_in_background(
             self._start_bot(entry, request, forwarded_for)
@@ -237,6 +252,19 @@ class BotManager:
             if not entry.joined:
                 self._bots.pop(entry.bot_id, None)
                 self._run_in_background(self._close(entry))
+
+    def _check_limits(self, entry: _BotEntry) -> SpawnBotResponse | None:
+        """Return the refusal of one more bot, or None if there is a place for it."""
+        # The game server finds a room by its code in any case
+        room_code = entry.room_code.upper()
+        in_room = sum(e.room_code.upper() == room_code for e in self._bots.values())
+        if in_room >= self._max_bots_per_room:
+            return self._refuse(entry, 409, "This game has the most bots it can have")
+        if len(self._bots) >= self._max_bots:
+            return self._refuse(
+                entry, 503, "No more bots are available, try again later"
+            )
+        return None
 
     async def _start_bot(
         self, entry: _BotEntry, request: SpawnBotRequest, forwarded_for: str | None
