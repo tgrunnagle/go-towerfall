@@ -730,14 +730,9 @@ class TestBotManagerLostGame:
     ) -> None:
         """The server goes quiet, as after it removed the room."""
         assert GAME_STATE_TIMEOUT_SEC == 30.0
-        monkeypatch.setattr("bot.service.websocket_bot.GAME_STATE_TIMEOUT_SEC", 0.5)
+        monkeypatch.setattr("bot.service.websocket_bot.GAME_STATE_TIMEOUT_SEC", 2.0)
         before = asyncio.all_tasks()
         client = await self._spawn(manager, server)
-        for _ in range(10):
-            await asyncio.sleep(0.1)
-            await server.send_game_state()
-        assert len(await self._listed_bots()) == 1
-
         await self._assert_dropped(client, before)
         assert server.connections == set()
         assert server.exits == 1

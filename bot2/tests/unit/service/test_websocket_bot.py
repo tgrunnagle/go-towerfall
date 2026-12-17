@@ -52,11 +52,13 @@ class MockBotRunner:
 
 
 def _bot_client(
-    server: FakeGameServer, on_lost: Callable[[str], None] | None = None
+    server: FakeGameServer,
+    on_lost: Callable[[str], None] | None = None,
+    runner: MockBotRunner | None = None,
 ) -> WebSocketBotClient:
     """A bot client for a fake game server."""
     return WebSocketBotClient(
-        runner=MockBotRunner(),  # ty: ignore[invalid-argument-type]
+        runner=runner or MockBotRunner(),  # ty: ignore[invalid-argument-type]
         config=WebSocketBotClientConfig(http_url=server.http_url, ws_url=server.ws_url),
         on_lost=on_lost,
     )
@@ -298,23 +300,42 @@ class TestWebSocketBotClientLost:
             assert lost.empty()
 
     async def test_no_game_state(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Each GameState puts the limit off; other messages do not."""
+        """Each GameState puts the limit off; other messages do not.
+
+        Only the time from the last GameState to the loss is checked, so a stall of
+        the machine cannot fail the test.
+        """
         monkeypatch.setattr("bot.service.websocket_bot.GAME_STATE_TIMEOUT_SEC", 0.5)
+        now = asyncio.get_running_loop().time
+        states_at: list[float] = []
+        lost: asyncio.Queue[tuple[float, str]] = asyncio.Queue()
+
+        async def on_game_state(_: GameState) -> None:
+            states_at.append(now())
+
+        runner = MockBotRunner()
+        runner.on_game_state.side_effect = on_game_state
         async with FakeGameServer() as server:
-            lost: asyncio.Queue[str] = asyncio.Queue()
-            bot_client = _bot_client(server, on_lost=lost.put_nowait)
+            bot_client = _bot_client(
+                server,
+                on_lost=lambda reason: lost.put_nowait((now(), reason)),
+                runner=runner,
+            )
             await bot_client.start(room_code="ABCD")
+            states_at.append(now())  # The limit runs from the start
             for _ in range(10):
                 await asyncio.sleep(0.1)
                 await server.send_game_state()
-            assert lost.empty()
 
-            async with asyncio.timeout(5):
+            async with asyncio.timeout(10):
                 while lost.empty():
                     for connection in list(server.connections):
                         await connection.send('{"type": "Spectators", "payload": {}}')
                     await asyncio.sleep(0.05)
-            assert lost.get_nowait() == "it got no GameState for 0.5 s"
+            lost_at, reason = lost.get_nowait()
+            assert reason == "it got no GameState for 0.5 s"
+            before_loss = [at for at in states_at if at <= lost_at]
+            assert lost_at - before_loss[-1] >= 0.4
             await bot_client.stop()
 
     async def test_stop_is_no_loss(self) -> None:

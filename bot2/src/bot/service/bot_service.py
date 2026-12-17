@@ -70,7 +70,15 @@ def list_models(
     return manager.list_models()
 
 
-@app.post("/bots/spawn", response_model=SpawnBotResponse)
+@app.post(
+    "/bots/spawn",
+    response_model=SpawnBotResponse,
+    # The refusals; that of a join can have any status the game server answers with
+    responses={
+        code: {"model": SpawnBotResponse}
+        for code in (400, 404, 409, 429, 500, 503, 504)
+    },
+)
 async def spawn_bot(
     request: SpawnBotRequest,
     manager: Annotated[BotManager, Depends(get_bot_manager)],

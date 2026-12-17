@@ -511,6 +511,7 @@ func (s *Server) cleanupInactiveRooms() {
 	s.removeUnconnectedBots()
 }
 
+// removeInactiveRooms removes the rooms that are inactive or have no people in them.
 func (s *Server) removeInactiveRooms() {
 	roomIDs := s.roomManager.GetGameRoomIDs()
 
