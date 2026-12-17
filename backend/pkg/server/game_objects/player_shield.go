@@ -16,6 +16,15 @@ func (p *PlayerGameObject) hasShield() bool {
 	return active
 }
 
+// GiveShield gives the player an ordinary shield, as if it took the item, unless it has one.
+func (p *PlayerGameObject) GiveShield() {
+	p.eventMutex.Lock()
+	defer p.eventMutex.Unlock()
+	if !p.hasShield() {
+		p.startEffect(constants.ItemKindShield, noEffectEnd)
+	}
+}
+
 // absorbDeath reports whether the player survives what would kill it at (x, y) at now: its
 // shield pops, or the last one did so at most shieldGrace ago. It returns the events that a
 // pop raises. The caller must hold eventMutex.

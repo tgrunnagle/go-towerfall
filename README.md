@@ -181,6 +181,7 @@ task release:verify VERSION=X.Y.Z
 - Each round starts with a countdown: 3, 2, 1. You can aim, but not move or shoot until it is over
 - The last player standing wins the round. If nobody is left, or 60 seconds pass, it is a draw
 - The first to win the chosen number of rounds wins the match. In free play there are no rounds, and killed players come back after 5 seconds
+- The leader of a match wears a crown. If items drop, a player 2 or more wins behind whoever has the most starts each round with a shield, which saves you from one death
 - Kill other players with an arrow, or by landing on them from above
 - You start each life with four arrows and can carry no more than that. Pick up arrows from the ground before they vanish after 15 seconds, or catch them in flight
 - Hold a shot longer for more power, but not too long, or it breaks

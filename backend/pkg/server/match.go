@@ -13,6 +13,9 @@ const (
 	MaxRoundsToWin = 10
 
 	matchMinPlayers = 2
+	// comebackWinsBehind is how many wins fewer than the player with the most a player has at
+	// least, to start a round with a comeback shield
+	comebackWinsBehind = 2
 	// roundCountdown is the time at the start of a round in which nobody can act. The client
 	// shows it in three steps (COUNTDOWN_STEP_MS in frontend/public/Constants.js)
 	roundCountdown = 1800 * time.Millisecond
@@ -126,11 +129,32 @@ func (r *GameRoom) startRound(now time.Time) {
 	r.match.round++
 	r.match.enter(types.MatchPhaseCountdown, now)
 	r.restartPlayers()
+	r.giveComebackShields()
 	for _, player := range r.playerObjects() {
 		player.StartCountdown()
 	}
 	if r.itemDrops != nil {
 		r.itemDrops.restart(now.Add(roundCountdown))
+	}
+}
+
+// giveComebackShields gives a shield to every player that has at least comebackWinsBehind wins
+// fewer than the player with the most, in a room with item drops: who turned items off wants
+// none. It follows restartPlayers, which takes away any shield of the last round. The caller
+// must hold simLock.
+func (r *GameRoom) giveComebackShields() {
+	if r.itemDrops == nil {
+		return
+	}
+	players := r.playerObjects()
+	most := 0
+	for _, player := range players {
+		most = max(most, r.match.wins[player.GetID()])
+	}
+	for _, player := range players {
+		if r.match.wins[player.GetID()] <= most-comebackWinsBehind {
+			player.GiveShield()
+		}
 	}
 }
 
