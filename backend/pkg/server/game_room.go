@@ -216,6 +216,8 @@ type roomConfig struct {
 	itemDropInterval time.Duration
 	// roundsToWin makes a match room, unless it is 0
 	roundsToWin int
+	// suddenDeath makes lava rise in the rounds of a match room
+	suddenDeath bool
 	siem        siemEvents
 	creator     netip.Prefix
 }
@@ -271,6 +273,14 @@ func WithItemDropInterval(interval time.Duration) RoomOption {
 func WithRounds(roundsToWin int) RoomOption {
 	return func(c *roomConfig) {
 		c.roundsToWin = roundsToWin
+	}
+}
+
+// WithSuddenDeath makes lava rise late in every round of a match room. It has no effect in a
+// room in free play.
+func WithSuddenDeath() RoomOption {
+	return func(c *roomConfig) {
+		c.suddenDeath = true
 	}
 }
 
@@ -393,7 +403,7 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 	}
 
 	if config.roundsToWin > 0 {
-		room.match = newMatch(config.roundsToWin)
+		room.match = newMatch(config.roundsToWin, config.suddenDeath)
 	}
 
 	// Initialize map objects
@@ -575,10 +585,12 @@ func (r *GameRoom) Handle(events []*game_objects.GameEvent) *HandleEventResult {
 	result.Events = append(result.Events, handleResults.Events...)
 
 	// Once every object has moved, let black holes pull, check the players against each other,
-	// resolve bombs and mines, set off or pass on hot potatoes, let the landings of giants shake,
-	// apply swaps and blinks, hand back recall arrows, and let magnets pull. Black holes come
-	// first, as they move players and arrows. Hot potatoes come after the stomps, bombs and mines,
-	// so that the dead get none. Shakes come after every death, and before anybody is moved away.
+	// resolve bombs and mines, set off or pass on hot potatoes, let the lava of a match with sudden
+	// death kill, let the landings of giants shake, apply swaps and blinks, hand back recall arrows,
+	// and let magnets pull. Black holes come first, as they move players and arrows. Hot potatoes
+	// come after the stomps, bombs and mines, so that the dead get none. The lava comes after them,
+	// so that a kill in the same tick counts. Shakes come after every death, and before anybody is
+	// moved away.
 	// Swaps and blinks move players and come after every death, so that nobody is moved who died in
 	// this tick. So do recall arrows: only the living get one back. Magnets come last, and pull
 	// arrows to where their holders are by then
@@ -601,6 +613,11 @@ func (r *GameRoom) Handle(events []*game_objects.GameEvent) *HandleEventResult {
 			result.UpdatedObjects[object.GetID()] = object
 		}
 		result.Events = append(result.Events, potatoEvents...)
+		burnt, lavaEvents := r.resolveLava(roomObjects)
+		for _, player := range burnt {
+			result.UpdatedObjects[player.GetID()] = player
+		}
+		result.Events = append(result.Events, lavaEvents...)
 		for _, player := range game_objects.ResolveShakes(roomObjects) {
 			result.UpdatedObjects[player.GetID()] = player
 		}

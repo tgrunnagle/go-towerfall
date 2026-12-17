@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"go-ws-server/pkg/server/constants"
 	"go-ws-server/pkg/server/types"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -222,6 +223,57 @@ func TestHandleCreateGame_TrainingModeValidation(t *testing.T) {
 				if response.TrainingMode {
 					t.Error("Response should have TrainingMode=false for non-training requests")
 				}
+			}
+		})
+	}
+}
+
+func TestHandleCreateGame_SuddenDeath(t *testing.T) {
+	t.Parallel()
+	server := NewServer()
+
+	const needsRounds = "suddenDeath requires roundsToWin"
+	tests := []struct {
+		name      string
+		settings  map[string]any
+		want      bool
+		wantError string
+	}{
+		{name: "absent", settings: map[string]any{"roundsToWin": 3}},
+		{name: "off", settings: map[string]any{"roundsToWin": 3, "suddenDeath": false}},
+		{name: "off in free play", settings: map[string]any{"suddenDeath": false}},
+		{name: "on", settings: map[string]any{"roundsToWin": 3, "suddenDeath": true}, want: true},
+		{name: "on in free play", settings: map[string]any{"suddenDeath": true}, wantError: needsRounds},
+		{name: "on with no rounds", settings: map[string]any{"roundsToWin": 0, "suddenDeath": true}, wantError: needsRounds},
+		{name: "on in training mode", settings: map[string]any{"trainingMode": true, "suddenDeath": true}, wantError: needsRounds},
+		{
+			name:      "on in training mode with rounds",
+			settings:  map[string]any{"trainingMode": true, "roundsToWin": 3, "suddenDeath": true},
+			wantError: "roundsToWin cannot be combined with trainingMode",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			body := map[string]any{"playerName": "player", "roomName": "room", "mapType": "default"}
+			maps.Copy(body, tt.settings)
+			rr := doJSON(t, server.HandleCreateGame, http.MethodPost, "/api/createGame", body, nil)
+			var resp CreateGameHTTPResponse
+			if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+				t.Fatal(err)
+			}
+			if tt.wantError != "" {
+				if rr.Code != http.StatusBadRequest || resp.Error != tt.wantError {
+					t.Errorf("status %d, error %q, want 400 and %q", rr.Code, resp.Error, tt.wantError)
+				}
+				return
+			}
+			if rr.Code != http.StatusOK {
+				t.Fatalf("status %d, want 200; body %s", rr.Code, rr.Body.String())
+			}
+			room := mustRoom(t, server, resp.RoomID)
+			if got := room.match != nil && room.match.suddenDeath; got != tt.want {
+				t.Errorf("sudden death = %v, want %v", got, tt.want)
 			}
 		})
 	}
