@@ -1,7 +1,9 @@
 name: Integration
 
 # PRs run this through ci.yml, which holds its path list; releases run it
-# through release.yml.
+# through release.yml. Besides the integration tests, it scans the game-server
+# and bot2 images with Grype, so a fixable High or Critical finding stops a
+# release.
 on:
   workflow_call:
 
@@ -66,3 +68,27 @@ jobs:
       - name: Cleanup
         if: always()
         run: docker compose down
+
+  # The Bot Service image, which a release publishes as bot2. Its own job, so it
+  # builds next to the integration tests rather than after them.
+  bot2-image-scan:
+    if: github.event.pull_request.draft != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build bot2 image
+        run: docker build -t go-towerfall/bot2:ci ./bot2
+
+      # Fails on a fixable High or Critical vulnerability in the image that
+      # bot2/.grype.yaml does not list as accepted.
+      - name: Scan bot2 image
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: go-towerfall/bot2:ci
+          config: bot2/.grype.yaml
+          severity-cutoff: high
+          only-fixed: true
+          fail-build: true
+          output-format: table

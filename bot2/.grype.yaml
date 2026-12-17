@@ -1,0 +1,19 @@
+# Grype configuration for the bot2 (Bot Service) image scan in integration.yml.
+#
+# Accepted findings: one entry per vulnerability the gate should let through,
+# each with a comment giving the reason it is accepted. For example:
+#
+#   ignore:
+#     # <reason, e.g. the affected code path is not reachable in this image>
+#     - vulnerability: CVE-YYYY-NNNNN
+#       package:
+#         name: <package>
+ignore:
+  # CVE-2026-24747, torch < 2.10.0: a crafted checkpoint can corrupt memory in
+  # torch.load(..., weights_only=True). The service loads only the shipped models
+  # in the image (bot2/models/), which come through a reviewed PR, as a model file
+  # can run code anyway; it loads nothing a client sends. Remove this with the
+  # upgrade of torch (pinned in bot2/pyproject.toml) to 2.10.0 or later.
+  - vulnerability: GHSA-63cw-57p8-fm3p
+    package:
+      name: torch

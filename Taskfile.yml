@@ -506,8 +506,9 @@ tasks:
   #
   release:verify:
     desc: >-
-      Verify a release's backend and frontend images (VERSION=X.Y.Z or X.Y.Z-<pre>): for each digest in
-      the release's digests.json, the cosign signature, the build provenance attestation,
+      Verify a release's images (VERSION=X.Y.Z or X.Y.Z-<pre>): backend and frontend, and bot2 when
+      the release has it (releases before bot2 was released do not). For each digest in the
+      release's digests.json, the cosign signature, the build provenance attestation,
       and the SBOM attestation, all from release.yml on main. Needs gh (logged in),
       cosign v3, and jq. RELEASE_WORKFLOW=<path> or RELEASE_REPO=<owner/repo> checks against
       another identity (a workflow path that must fail, or a fork).
@@ -543,8 +544,16 @@ tasks:
             failed=1
           fi
         }
-        for component in backend frontend; do
-          digest=$(echo "$digests" | jq -er --arg c "$component" '.[$c]')
+        # backend and frontend are in every release; bot2 only in releases since it was released.
+        components=(backend frontend)
+        if echo "$digests" | jq -e 'has("bot2")' >/dev/null; then
+          components+=(bot2)
+        else
+          echo "v$version has no bot2 image (its digests.json names none); checking backend and frontend."
+        fi
+        for component in "${components[@]}"; do
+          # A native jq on Windows ends its output with CRLF, which would end up in the reference.
+          digest=$(echo "$digests" | jq -er --arg c "$component" '.[$c]' | tr -d '\r')
           # Image paths are lowercase (release.yml pushes to ghcr.io/${GITHUB_REPOSITORY,,});
           # the certificate identity and --repo keep the repository name as given.
           ref="ghcr.io/${repo,,}/$component@$digest"
@@ -562,7 +571,7 @@ tasks:
           echo "v$version failed verification." >&2
           exit 1
         fi
-        echo "v$version verified."
+        echo "v$version verified: ${components[*]}."
 
   #
   # kubernetes (kind) tasks
