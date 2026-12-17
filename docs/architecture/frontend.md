@@ -24,6 +24,7 @@ frontend/
 │   ├── KillEffects.js              # A kill's particles, shake and hit-pause, reduced motion
 │   ├── KillFeed.js                 # Who killed whom, at the top right
 │   ├── MatchScore.js               # Score of a match at the top centre, when a round starts
+│   ├── Lava.js                     # The lava of a match with sudden death, and its notice
 │   ├── RoomEffects.js              # Effects of room items: a banner at the top centre, a tint
 │   ├── PlayerName.js               # Cuts a name for the kill feed and the score
 │   ├── Sounds.js                   # Sounds made with the Web Audio API, mute
@@ -82,6 +83,7 @@ frontend/
 │   ├── input.test.mjs
 │   ├── kill-effects.test.mjs
 │   ├── kill-feed.test.mjs
+│   ├── lava.test.mjs
 │   ├── lowgravity.test.mjs
 │   ├── magnet.test.mjs
 │   ├── match-score.test.mjs
@@ -214,37 +216,38 @@ Manages game object instances, processes server updates, and renders to canvas.
 - `impact` - Impact instance, the shake and hit-pause of the last kill (see Kill effects below)
 - `killFeed` - KillFeed instance (see Kill feed below)
 - `roomEffects` - RoomEffects instance, the effects of room items (see Items below)
+- `lava` - Lava instance, the lava of a match with sudden death (see Lava below)
 - `sounds` - SoundPlayer instance (see Sounds below)
 
 **Key methods:**
 
 | Method | Location | Purpose |
 |--------|----------|---------|
-| `handleGameStateUpdate()` | L127-279 | Processes full/partial state updates, creates/updates/destroys objects |
-| `handlePlayerDied()` | L281-295 | Starts everything that shows a kill: the blink, the particles, the kill feed line, the sound, the shake and the hit-pause |
-| `render()` | L322-334 | Draws the world, then the overlays and the reticle. Also plays the sounds of a full charge and of a hot potato's fuse that are due (`playTimedSounds()`, L336-344) |
-| `renderWorld()` | L348-368 | Draws the world, or the picture held during a hit-pause |
-| `drawWorld()` | L371-391 | Draws the cached backdrop and blocks, then objects and animations, all moved by the shake |
-| `handleMouseMove()` | L454-457 | Stores the pointer position and lets the mouse aim |
-| `handlePadAim()` | L465-469 | Lets the controller aim, at an angle or at the aim the player has |
-| `endPadAim()` | L472-474 | Lets the mouse aim again, called by `aimWithMouse()` when the mouse moves or a button of it is pressed |
-| `updateAim()` | L479-492 | Points the current player at the pointer or along the controller's angle, each frame |
-| `pointAlongAim()` | L496-502 | The point at a distance from the player along its aim |
-| `getAimState()` | L506-515 | Current player's aim, the server's aim for it, and whether it is alive |
-| `drawSpectators()` | L393-407 | Renders spectator list (top-left) |
-| `drawTrainingInfo()` | L410-452 | Renders training mode overlay (top-right) and returns where it ends, so that the kill feed starts below it |
-| `isReticleShown()` | L524-526 | Whether there is a pointer position and a current player to aim |
-| `drawReticle()` | L529-539 | Draws the reticle at the pointer, or a plain ring until `items.png` loads (`drawPlainReticle()`, L541-561) |
+| `handleGameStateUpdate()` | L131-284 | Processes full/partial state updates, creates/updates/destroys objects |
+| `handlePlayerDied()` | L286-301 | Starts everything that shows a kill: the blink, the particles, the kill feed line, the sound, the shake and the hit-pause |
+| `render()` | L328-341 | Draws the world, then the overlays and the reticle. Also plays the sounds of a full charge and of a hot potato's fuse that are due (`playTimedSounds()`, L343-351) |
+| `renderWorld()` | L355-375 | Draws the world, or the picture held during a hit-pause |
+| `drawWorld()` | L378-400 | Draws the cached backdrop and blocks, then objects, the lava and animations, all moved by the shake |
+| `handleMouseMove()` | L463-466 | Stores the pointer position and lets the mouse aim |
+| `handlePadAim()` | L474-478 | Lets the controller aim, at an angle or at the aim the player has |
+| `endPadAim()` | L481-483 | Lets the mouse aim again, called by `aimWithMouse()` when the mouse moves or a button of it is pressed |
+| `updateAim()` | L488-501 | Points the current player at the pointer or along the controller's angle, each frame |
+| `pointAlongAim()` | L505-511 | The point at a distance from the player along its aim |
+| `getAimState()` | L515-524 | Current player's aim, the server's aim for it, and whether it is alive |
+| `drawSpectators()` | L402-416 | Renders spectator list (top-left) |
+| `drawTrainingInfo()` | L419-461 | Renders training mode overlay (top-right) and returns where it ends, so that the kill feed starts below it |
+| `isReticleShown()` | L533-535 | Whether there is a pointer position and a current player to aim |
+| `drawReticle()` | L538-548 | Draws the reticle at the pointer, or a plain ring until `items.png` loads (`drawPlainReticle()`, L550-570) |
 
-**State update flow** (`handleGameStateUpdate`, L127-279):
+**State update flow** (`handleGameStateUpdate`, L131-284):
 Steps 1 to 3, and the removal by `object_destroyed` in step 5, skip an object that a newer message has been applied to, and step 6 skips training info or a match older than the one shown (see [Order of updates](#order-of-updates)).
 
-1. For `fullUpdate`: Remove objects not in payload, except those that an `object_destroyed` event of the same message names, which step 5 removes (L130-139)
-2. Create new `GameObject` instances by `objectType` (L142-190)
-3. Update existing objects with `setServerState()`, and play the sounds of the change (L191-202)
-4. Record the message's `seq` (`recordUpdateOrder()`, L220)
-5. Process events: object_created, object_destroyed, player_died, arrow_caught, explosion, shield_popped, swap, blink, collision (L222-264). One that names an object the client does not hold is ignored, except that a kill of an unknown player still gets its line, sound, shake and hit-pause, and a catch or a shield pop of an unknown player its ring. An explosion names no object
-6. Store training info for overlay (L266-270), how the match stands for the score (L272-276), and the room effects (L278)
+1. For `fullUpdate`: Remove objects not in payload, except those that an `object_destroyed` event of the same message names, which step 5 removes (L134-143)
+2. Create new `GameObject` instances by `objectType` (L146-194)
+3. Update existing objects with `setServerState()`, and play the sounds of the change (L195-206)
+4. Record the message's `seq` (`recordUpdateOrder()`, L224)
+5. Process events: object_created, object_destroyed, player_died, arrow_caught, explosion, shield_popped, swap, blink, collision (L226-268). One that names an object the client does not hold is ignored, except that a kill of an unknown player still gets its line, sound, shake and hit-pause, and a catch or a shield pop of an unknown player its ring. An explosion names no object
+6. Store training info for overlay (L270-274), how the match stands for the score (L276-281), and the room effects (L283)
 
 ### Aim ([Aim.js](../../frontend/public/Aim.js))
 
@@ -444,13 +447,21 @@ A `player_died` event makes a kill felt, on top of the blink of the body:
 
 The last kills, at the top right, below the training box if there is one. A line shows the killer's name, an arrow and the victim's name, each in the player's colour and cut to `OVERLAY_NAME_LENGTH` (16) characters. It stays for `KILL_FEED_TIME_MS` (4 s), the newest is first, and there are at most `KILL_FEED_MAX_LINES` (4).
 
-`add()` (L19-24) stores the names and colours when the event arrives, so a player who leaves later stays named. A player the client does not hold at that time, such as a killer who has left, is shown as "?".
+`add()` (L22-27) stores the names and colours when the event arrives, so a player who leaves later stays named. A player the client does not hold at that time, such as a killer who has left, is shown as "?". For a death in the lava (`cause` `lava`) "Lava", in its own colour, stands in place of the killer.
 
 ### Match score ([MatchScore.js](../../frontend/public/MatchScore.js))
 
 In a match room every `GameState` message carries `match` (see [backend.md](backend.md#matches)). `drawMatchScore()` (L25-46) draws it at the top centre, and returns where it ends, for players and spectators: a line per player with its name, cut to `OVERLAY_NAME_LENGTH` (16) characters, and its wins, in the player's colour. Below them it says that the game waits for a second player, who won the round or the match, or "Draw". In free play there is no `match` and nothing is drawn.
 
 **Round start.** The server forgets the held keys when it places the players. So when `isRoundStart()` (L7-10) finds that a round has started, `Game.resendMoveKeys()` sends a key-down for A and D if they are still held, the last pressed one last, and the player walks on without a new press. W, S and Space are not sent again, since they would act at once.
+
+### Lava ([Lava.js](../../frontend/public/Lava.js))
+
+In a match with sudden death `match` carries `lava` during a round: when its surface starts and ends, in sim time, and where (see [backend.md](backend.md#websocket-protocol)). `Lava` works out where the surface is in each frame, also for a client that joined while it rose.
+
+- **Clock.** The client does not keep the sim clock, so it counts on from when an update with `simTimeMs` arrived. Of the updates of one round the one that took the least time to arrive counts, so that a late one does not move the lava back.
+- **Surface.** `draw()` fills the room below it, see-through, so that what lies there shows faintly. Its waves are at most `LAVA_WAVE_HEIGHT_PX` (1.5 px) off the height that kills. With reduced motion it is flat, and still rises.
+- **Notice.** `drawWarning()` shows "Sudden death" for the 3 s (`LAVA_WARNING_MS`) before it rises.
 
 ### Sounds ([Sounds.js](../../frontend/public/Sounds.js))
 
@@ -503,8 +514,9 @@ Game timing and rendering constants:
 - Overlay margin and name length (L242-244)
 - Match score settings (L246-251)
 - Room effect banner settings (L253-260): font, colours, padding, height, gaps
-- Kill feed settings (L262-270)
-- Plain reticle settings (L272-278): size, line and outline widths, colours
+- Lava settings (L262-276): colours, waves, the notice and how long it shows
+- Kill feed settings (L278-286)
+- Plain reticle settings (L288-294): size, line and outline widths, colours
 
 ## React Application
 
@@ -518,13 +530,13 @@ Simple two-route setup using BrowserRouter (L9-16):
 
 Game lobby with create/join forms.
 
-**State** (L40-55): activeOption, roomName, roomCode, playerName, roomPassword, isSpectator, error, isLoading, maps, selectedMap, roundsToWin, itemChoice, items, itemsFailed, untickedKinds, itemsDialogOpen
+**State** (L50-67): activeOption, roomName, roomCode, playerName, roomPassword, isSpectator, error, isLoading, maps, selectedMap, roundsToWin, isSuddenDeathTicked, itemChoice, items, itemsFailed, untickedKinds, itemsDialogOpen
 
 **Key functions:**
-- `loadMaps()` (L61-77) - Fetches available maps on mount
-- `loadItems()` (L79-91) - Fetches the kinds of items on mount
-- `handleCreateGame()` (L101-128) - Validates fields, calls API, navigates to /game with query params
-- `handleJoinGame()` (L130-164) - Validates fields, calls API, includes training mode params if applicable
+- `loadMaps()` (L75-91) - Fetches available maps on mount
+- `loadItems()` (L93-105) - Fetches the kinds of items on mount
+- `handleCreateGame()` (L115-144) - Validates fields, calls API, navigates to /game with query params
+- `handleJoinGame()` (L146-180) - Validates fields, calls API, includes training mode params if applicable
 
 **Errors:** when a create or a join is refused, the form shows the `error` text of the server's response, such as "invalid room password" or "Room is full". Without a response, or when it has no such text, the form shows "Failed to connect to server". Either way it can be sent again.
 
@@ -536,10 +548,13 @@ Game lobby with create/join forms.
 | Player Name | Room Password |
 | Map Selection | Player Name |
 | First to | Join as Spectator checkbox |
+| Sudden death checkbox | |
 | Items | |
 | Item Drop Rate | |
 
 **First to** is the number of round wins that wins a match: 3, 5 (preselected) or 10, or free play, which is sent as `roundsToWin: 0`. The name fields take at most 64 characters, the server's limit.
+
+**Sudden death** makes lava rise after 40 s of each round, as its hint says. It is sent as `suddenDeath`, and is not ticked at first. In free play it is off, disabled and sent as `false`, and it has its tick back when rounds are chosen again.
 
 **Items** says which items drop:
 
@@ -594,7 +609,7 @@ Axios instance with 5s timeout. Base URL from `window.APP_CONFIG.BACKEND_API_URL
 |----------|----------|---------|----------|
 | `getMaps()` | GET `/api/maps` | - | `{maps: [{type, name}]}` |
 | `getItems()` | GET `/api/items` | - | `{items: [{kind, type, name, description}]}` |
-| `createGame()` | POST `/api/createGame` | `{playerName, roomName, mapType, roundsToWin, itemDrops, itemKinds?, itemDropIntervalSec?}` | `{roomId, playerId, playerToken, roomCode, canvasSizeX, canvasSizeY}` |
+| `createGame()` | POST `/api/createGame` | `{playerName, roomName, mapType, roundsToWin, suddenDeath, itemDrops, itemKinds?, itemDropIntervalSec?}` | `{roomId, playerId, playerToken, roomCode, canvasSizeX, canvasSizeY}` |
 | `joinGame()` | POST `/api/joinGame` | `{playerName, roomCode, roomPassword, isSpectator}` | `{roomId, playerId, playerToken, roomCode, isSpectator, canvasSizeX, canvasSizeY, trainingMode?, tickMultiplier?, maxGameDurationSec?, maxKills?}` |
 | `getTrainingSessions()` | GET `/api/training/sessions` | - | `{sessions: [...]}` |
 
@@ -627,7 +642,7 @@ Each game has a connection of its own, which `initGame()` opens and `exitGame()`
 | Type | Handler | Purpose |
 |------|---------|---------|
 | `RejoinGameResponse` | L348-392 | Auth confirmation, room/player info, `mapTheme` (see Blocks and backdrop) |
-| `GameState` | L394-398 | Object states + events + training info or match + room effects, numbered by `seq` (see Order of updates). Also carries `simTimeMs`, which each object named in it keeps in its `clientState`, for the time left of an item, and which times the room effects (see Items) |
+| `GameState` | L394-398 | Object states + events + training info or match + room effects, numbered by `seq` (see Order of updates). Also carries `simTimeMs`, which each object named in it keeps in its `clientState`, for the time left of an item, and which times the room effects (see Items) and the lava (see Lava) |
 | `Spectators` | L400-402 | Spectator list update |
 | `ExitGameResponse` | L404-406 | Exit confirmation |
 | `Error` | L408-414 | Error message |
@@ -675,18 +690,19 @@ animate(timestamp) {
 }
 ```
 
-### Render Order ([GameStateManager.js:322-391](../../frontend/public/GameStateManager.js#L322-L391))
+### Render Order ([GameStateManager.js:328-400](../../frontend/public/GameStateManager.js#L328-L400))
 
 Steps 1 to 3 are the world, which a kill can shake, and hold still as one picture (see Kill effects above).
 
-1. Copy the cached backdrop and block layer (L382-383), which covers the whole canvas, and tint it while a room effect lasts (L384)
-2. Render all other game objects (L386-388)
-3. Render animations (L389)
-4. Draw spectator list - top-left (L325)
-5. Draw the match score - top centre (L326-328)
-6. Draw the banners of the room effects - top centre, below the match score (L329)
-7. Draw training info overlay, then the kill feed below it - top-right (L330-332)
-8. Draw the reticle at the pointer (L333), over everything else
+1. Copy the cached backdrop and block layer (L389-390), which covers the whole canvas, and tint it while a room effect lasts (L391)
+2. Render all other game objects (L393-395)
+3. Render the lava over the blocks and all of these (L397), then the animations (L398), so that a death in it is seen
+4. Draw spectator list - top-left (L331)
+5. Draw the match score - top centre (L332-334)
+6. Draw the banners of the room effects - top centre, below the match score (L335)
+7. Announce the lava - centre, in the upper half (L336)
+8. Draw training info overlay, then the kill feed below it - top-right (L337-339)
+9. Draw the reticle at the pointer (L340), over everything else
 
 ## Build Configuration
 
@@ -728,11 +744,12 @@ window.APP_CONFIG = {
 | Game singleton | GameModule.js | 37-110 | Constructor, properties |
 | WebSocket connect | GameModule.js | 229-279 | One connection per game, with reconnect |
 | Message routing | GameModule.js | 321-346 | handleMessage switch |
-| State updates | GameStateManager.js | 127-279 | handleGameStateUpdate |
-| Canvas rendering | GameStateManager.js | 322-390 | render, renderWorld, drawWorld |
+| State updates | GameStateManager.js | 131-284 | handleGameStateUpdate |
+| Canvas rendering | GameStateManager.js | 328-399 | render, renderWorld, drawWorld |
 | Kill effects | KillEffects.js | 5-70 | createBurstAnimation, Impact |
-| Kill feed | KillFeed.js | 9-50 | KillFeed |
+| Kill feed | KillFeed.js | 11-53 | KillFeed |
 | Match score | MatchScore.js | 7-46 | isRoundStart, drawMatchScore |
+| Lava | Lava.js | 8-92 | Lava: surface, waves and notice |
 | Room effects | RoomEffects.js | 9-94 | RoomEffects: banners and tint; drawIcon |
 | Sounds and mute | Sounds.js | 8-144 | SOUNDS, SoundPlayer |
 | Sprite frames and drawing | Sprites.js | 32-174 | FRAMES, sprites |
@@ -742,15 +759,15 @@ window.APP_CONFIG = {
 | Direction interp | GameObject.js | 116-146 | interpDirection |
 | Aim send decision | Aim.js | 14-19 | shouldSendAim |
 | React-game bridge | GameWrapper.js | 21-59 | useEffect init |
-| Create game form | LandingPage.js | 101-128 | handleCreateGame |
-| Join game form | LandingPage.js | 130-164 | handleJoinGame |
+| Create game form | LandingPage.js | 115-144 | handleCreateGame |
+| Join game form | LandingPage.js | 146-180 | handleJoinGame |
 | URL param extraction | GamePage.js | 14-25 | Query params parsing |
 
 ### Extension Points
 
 | To add... | Modify |
 |-----------|--------|
-| New game object type | Create class in `public/game_objects/`, add case in GameStateManager.js:150-189 |
+| New game object type | Create class in `public/game_objects/`, add case in GameStateManager.js:154-193 |
 | New WebSocket message | Add case in GameModule.js:handleMessage (L324-342), add handler method |
 | New REST endpoint | Add function to src/Api.js |
 | New page/route | Add component to src/pages/, add Route in App.js:11-14 |
