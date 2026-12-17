@@ -28,6 +28,7 @@ bot2/src/bot/
 ├── gym/                    # Stepped vector environment, opponents, reward, termination
 ├── models/                 # Pydantic data models for game state
 ├── observation/            # State-to-observation conversion
+├── service/                # The Bot Service: live bots, over an HTTP API
 └── training/               # Orchestration, metrics, model registry
     ├── metrics/            # Logging infrastructure
     └── registry/           # Model persistence and versioning
@@ -117,8 +118,8 @@ Async communication with the Go backend.
 
 | Reference | Description |
 |-----------|-------------|
-| [game_client.py:36-40](../../bot2/src/bot/client/game_client.py#L36-L40) | `ClientMode` enum - WEBSOCKET or REST mode |
-| [game_client.py:56-675](../../bot2/src/bot/client/game_client.py#L56-L675) | `GameClient` - Unified HTTP/WebSocket client |
+| [game_client.py:40-44](../../bot2/src/bot/client/game_client.py#L40-L44) | `ClientMode` enum - WEBSOCKET or REST mode |
+| [game_client.py:60-727](../../bot2/src/bot/client/game_client.py#L60-L727) | `GameClient` - Unified HTTP/WebSocket client |
 | [http_client.py](../../bot2/src/bot/client/http_client.py) | `GameHTTPClient` - Low-level REST wrapper |
 
 **WebSocket URL:** in WebSocket mode the client opens one connection per game, to `ws_url` with `roomId=<room ID>` added to its query. A query that `ws_url` has already is kept. A dropped connection is not opened again.
@@ -447,6 +448,54 @@ It does not find a way around platforms or dash to attack.
 **NeuralNetBot** takes an SB3 model (anything with `predict(observation, deterministic=...)`, the `ControlsModel` protocol). Each step it builds the egocentric observation at the sim time of the state and with the controls it chose last, takes controls from the model (deterministically by default), returns the control mapping's events, and keeps `controls_in_effect()` as the next previous controls; `NeuralNetBotRunner` sends every one of them. The bot service (`service/bot_manager.py`) loads neural network bots with `ModelRegistry.get_sb3_model()`. Before loading weights it checks the registry entry: a native model is refused with an error naming the model ID and saying its format predates the controls format, and `get_sb3_model()` refuses an SB3 model whose spaces differ from the current ones (see [Model Registry](#model-registry-trainingregistry)). Rule-based bots are unaffected.
 
 **Decision interval:** the least wall time between two decisions of a live bot. `NeuralNetBotRunner` skips a state that arrives sooner than that after its last decision, sends nothing for it, and leaves the previous controls unchanged; it decides on the first state after the interval, and at once after `reset()`. The interval is `NeuralNetBotConfig.decision_interval_ms`, 80 ms by default, timed on a monotonic clock. It equals one training step (`TICK_MS * DEFAULT_TICKS_PER_STEP`), so the policy decides at close to the cadence it was trained at, and a jump or dive edge lasts a whole step. It is a minimum, checked only when a state arrives: a state that comes slightly early is skipped, and the next interval starts from the decision that was made, so a live step runs somewhat longer than a training step, about 90 ms on average in a local room. It also breaks a feedback loop: the server broadcasts a state for every key event, so a bot that decided on every state and re-sent its held move key each time would prompt its own next decision without limit.
+
+---
+
+### Bot Service (`service/`)
+
+The Bot Service runs live bots: it joins games with them and plays until they leave. Players reach it only through the backend, whose `POST /api/rooms/{id}/bots` and `DELETE /api/rooms/{id}/bots/{botId}` ask it (see [backend.md](backend.md#http-api)). It has no authentication, so it must not be public. `task bot2:service` starts it.
+
+| Reference | Description |
+|-----------|-------------|
+| [bot_service.py](../../bot2/src/bot/service/bot_service.py) | The HTTP API (FastAPI) |
+| [bot_manager.py](../../bot2/src/bot/service/bot_manager.py) | `BotManager` - Adds and removes bots, and keeps the limits |
+| [websocket_bot.py](../../bot2/src/bot/service/websocket_bot.py) | `WebSocketBotClient` - The connection of one bot |
+| [\_\_main\_\_.py](../../bot2/src/bot/service/__main__.py) | Entry point, reads the environment variables |
+
+| Endpoint | Method | Purpose |
+|----------|--------|---------|
+| `/bots/spawn` | POST | Add a bot to a room |
+| `/bots/{bot_id}` | DELETE | Remove a bot from its room |
+| `/bots`, `/bots/{bot_id}` | GET | The bots that have joined, and one of them |
+| `/bots/models` | GET | The models of the registry |
+| `/health` | GET | Health check |
+
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `BOT_SERVICE_HOST`, `BOT_SERVICE_PORT` | `0.0.0.0`, `8080` | Where the service listens |
+| `GAME_SERVER_HTTP_URL`, `GAME_SERVER_WS_URL` | `http://localhost:4000`, `ws://localhost:4000/ws` | The game server |
+| `MODEL_REGISTRY_PATH` | none | The [model registry](#model-registry-trainingregistry). Without it there are only rule-based bots |
+| `DEFAULT_DEVICE` | `cpu` | Where neural network bots run |
+
+**Adding a bot:** `/bots/spawn` answers once the bot has joined (its WebSocket connection included) or was refused, and after 8 s at the latest (`SPAWN_TIMEOUT_SEC`), below the 10 s for which the backend waits. A bot that has not joined by then is given up, and what it holds is closed after the answer. If its join did succeed, the server removes the player that never connected. The join is sent once and never retried, as a lost answer may hide a join that succeeded. A refusal has the body `{"success": false, "bot_id": null, "error": "..."}`:
+
+| Case | Status |
+|------|--------|
+| The bot joined | 200 |
+| The bot's join was refused | That of the join, with its error and `Retry-After` |
+| A limit of the service | 409 for the room, 503 for the service |
+| Unknown model, one that live bots cannot play, or no registry | 400 |
+| A model for a rule-based bot, or none for a neural network bot | 422, FastAPI's own answer, without `error` |
+| Any other failure | 500, "The bot could not be added" |
+| Joining took over 8 s, or the game server did not answer | 504 |
+
+Any other exception is only logged, as its text can hold internal addresses.
+
+**Limits:** at most 4 bots in a room (`MAX_BOTS_PER_ROOM`) and 50 in all (`MAX_BOTS`). A bot holds its place from the start of the spawn until the spawn fails or the bot leaves.
+
+**When a bot leaves:** a bot joins with `isBot: true`, as a [bot player](backend.md#http-api), so it does not keep its room alive. It leaves the service when it is removed, when its connection closes, or when it got no `GameState` for 30 s (`GAME_STATE_TIMEOUT_SEC`). The server sends every room a full update each 10 s, and removing a room closes no connection, so that is how a bot notices that its room is gone.
+
+**The client of a join:** the bot's join carries the `X-Forwarded-For` of the spawn request, so that it counts for the client that added the bot (see [Client Limits](backend.md#client-limits)). The header holds an address, so it is logged nowhere. uvicorn runs without proxy headers for that reason: with them it would write the address into its access log.
 
 ---
 
