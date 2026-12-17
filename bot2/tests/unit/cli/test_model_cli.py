@@ -1,6 +1,7 @@
 """Tests for `bot model` commands on a registry holding both model formats."""
 
 import json
+import shutil
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
@@ -696,8 +697,55 @@ class TestModelCopy:
         assert result.exit_code == 1
         assert "not found" in result.output
 
+    def test_copy_of_a_model_without_its_file(self, tmp_path: Path) -> None:
+        source = ModelRegistry(tmp_path / "source")
+        target = ModelRegistry(tmp_path / "target")
+        model_id = add_sb3_model(source)
+        (source.registry_path / "models" / model_id / "model.zip").unlink()
+
+        result = self._copy(model_id, source.registry_path, target.registry_path)
+
+        assert result.exit_code == 1
+        assert "is missing" in result.output
+        assert target.list_models() == []
+        assert list(target.registry_path.glob("models/*")) == []
+
+    @pytest.mark.parametrize(
+        "update",
+        [
+            {"checkpoint_path": "models/../../outside/model.zip"},
+            {"model_id": "../../outside"},
+        ],
+    )
+    def test_copy_stays_in_the_target(
+        self, tmp_path: Path, update: dict[str, str]
+    ) -> None:
+        source = ModelRegistry(tmp_path / "source")
+        target = ModelRegistry(tmp_path / "target")
+        model_id = add_sb3_model(source)
+        metadata = source.get_metadata(model_id).model_copy(update=update)
+        metadata_path = source.registry_path / "models" / model_id / "metadata.json"
+        metadata_path.write_text(metadata.model_dump_json(), encoding="utf-8")
+        # The file is there, so only the check of the path refuses it
+        (tmp_path / "outside").mkdir()
+        (tmp_path / "outside" / "model.zip").touch()
+
+        result = self._copy(model_id, source.registry_path, target.registry_path)
+
+        assert result.exit_code == 1
+        assert "The metadata of model" in result.output
+        assert list(target.registry_path.glob("models/*")) == []
+
+    @pytest.mark.parametrize(
+        ("owner", "function"),
+        [(shutil, "copyfile"), (StorageBackend, "save_metadata")],
+    )
     def test_failed_copy_leaves_nothing(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        owner: object,
+        function: str,
     ) -> None:
         source = ModelRegistry(tmp_path / "source")
         target = ModelRegistry(tmp_path / "target")
@@ -706,7 +754,7 @@ class TestModelCopy:
         def fail(*_: object) -> None:
             raise OSError("disk full")
 
-        monkeypatch.setattr(StorageBackend, "save_metadata", fail)
+        monkeypatch.setattr(owner, function, fail)
         result = self._copy(model_id, source.registry_path, target.registry_path)
 
         assert result.exit_code == 1

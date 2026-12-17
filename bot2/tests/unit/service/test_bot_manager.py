@@ -1450,6 +1450,12 @@ class TestBotManagerModels:
         assert first is second
         await manager.shutdown()
 
+    def test_models_are_listed_by_generation(self, registry: ModelRegistry) -> None:
+        for generation in (2, 0, 1):
+            add_sb3_model(registry, generation=generation)
+        manager = _manager(registry)
+        assert [model.generation for model in manager.list_models()] == [0, 1, 2]
+
     @pytest.mark.parametrize("broken", ["not an archive", None])
     async def test_broken_model_is_left_out(
         self,

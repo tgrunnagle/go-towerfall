@@ -319,8 +319,19 @@ class ModelRegistry:
             ModelNotFoundError: If model is not found
             ModelFileMissingError: If the model's file is not on disk
             ModelAlreadyExistsError: If the target has a model with this ID
+            ValueError: If the metadata names another model, or a file outside the
+                model's directory, as the copy is written to where it says
         """
         metadata = self.get_metadata(model_id)
+        model_dir = Path(StorageBackend.MODELS_DIR, model_id)
+        if (
+            metadata.model_id != model_id
+            or Path(metadata.checkpoint_path).parent != model_dir
+        ):
+            raise ValueError(
+                f"The metadata of model '{model_id}' names model "
+                f"'{metadata.model_id}' and file '{metadata.checkpoint_path}'"
+            )
         source_path = self.registry_path / metadata.checkpoint_path
         if not source_path.is_file():
             raise ModelFileMissingError(model_id, source_path)
