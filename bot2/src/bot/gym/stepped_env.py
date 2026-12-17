@@ -288,6 +288,9 @@ class _Room:
     canvas_size_x: int
     canvas_size_y: int
     opponent_ids: list[str] = field(default_factory=list)
+    # Every player, in the order they joined, which is the order the server
+    # places them in. Unlike agent_id and opponent_ids it never changes.
+    player_ids: list[str] = field(default_factory=list)
     sim_time_ms: int = 0
     episode: int = 0
     episode_steps: int = 0
@@ -365,7 +368,8 @@ class SteppedVecEnv(VecEnv):
 
         Raises:
             ValueError: If num_envs, ticks_per_step, seed or setup_retries is
-                out of range
+                out of range, or a last_standing termination_config does not
+                wait for every opponent's death
         """
         if num_envs < 1:
             raise ValueError(f"num_envs must be at least 1, got {num_envs}")
@@ -400,6 +404,14 @@ class SteppedVecEnv(VecEnv):
                 )
                 if extra_opponents
                 else TerminationConfig(max_timesteps=max_episode_steps)
+            )
+        elif (
+            termination_config.last_standing
+            and termination_config.max_opponent_deaths != len(self.opponents)
+        ):
+            raise ValueError(
+                f"last_standing needs max_opponent_deaths {len(self.opponents)}, the "
+                f"number of opponents, got {termination_config.max_opponent_deaths}"
             )
         self._termination_config = termination_config
         self._win_reward = reward_config.win_reward if reward_config else 0.0
@@ -700,7 +712,12 @@ class SteppedVecEnv(VecEnv):
     # ------------------------------------------------------------------
 
     def _create_room(self, env_index: int) -> _Room:
-        """Create one stepped room and join the opponent players to it."""
+        """Create one stepped room and join the opponent players to it.
+
+        Raises:
+            SteppedEnvError: If a request fails, or the server would respawn the
+                dead in a free-for-all
+        """
         free_for_all = {"disableRespawn": True} if len(self.opponents) > 1 else {}
         created = self._setup_request(
             "/api/createGame",
@@ -724,8 +741,16 @@ class SteppedVecEnv(VecEnv):
             agent_token=game.player_token,
             canvas_size_x=game.canvas_size_x,
             canvas_size_y=game.canvas_size_y,
+            player_ids=[game.player_id],
         )
         self._created_rooms.append(room)
+        if free_for_all and not game.disable_respawn:
+            # One opponent dying twice would count as two dead opponents.
+            raise SteppedEnvError(
+                f"Room {room.room_id} does not confirm disableRespawn, which a "
+                "free-for-all needs: the game server predates it; rebuild it from "
+                "this checkout"
+            )
         for seat in range(len(self.opponents)):
             suffix = f"_{seat}" if seat else ""
             joined = self._setup_request(
@@ -736,7 +761,9 @@ class SteppedVecEnv(VecEnv):
                     "roomPassword": room.room_password,
                 },
             )
-            room.opponent_ids.append(JoinGameResponse.model_validate(joined).player_id)
+            opponent_id = JoinGameResponse.model_validate(joined).player_id
+            room.opponent_ids.append(opponent_id)
+            room.player_ids.append(opponent_id)
         return room
 
     def _close_rooms(self, rooms: list[_Room]) -> None:
@@ -834,10 +861,13 @@ class SteppedVecEnv(VecEnv):
         locations than players the last ones start on top of another player and
         die first more often, so an agent that always joined first would have
         an easier game than its opponents. Any player's token steps the room.
+
+        The draw is over the join order, not the IDs, which the server makes at
+        random, so a seed gives the same seats in every run.
         """
-        players = sorted([room.agent_id, *room.opponent_ids])
-        order = np.random.default_rng([seed, _SEAT_STREAM]).permutation(len(players))
-        room.agent_id, *room.opponent_ids = (players[i] for i in order)
+        rng = np.random.default_rng([seed, _SEAT_STREAM])
+        order = rng.permutation(len(room.player_ids))
+        room.agent_id, *room.opponent_ids = (room.player_ids[i] for i in order)
 
     def _post_step(self, entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Send one training step request, exactly once, and check its rooms.
@@ -908,7 +938,10 @@ class SteppedVecEnv(VecEnv):
         """Build a room's game state from a step result.
 
         A reset result carries the map's blocks; later results carry only
-        players and arrows, so the blocks are kept from the reset.
+        players and arrows, so the blocks are kept from the reset. The players
+        are listed in join order: the response sorts them by their random IDs,
+        which would decide the order of two at the same distance in an
+        observation, so a seed would not repeat.
         """
         players: dict[str, PlayerState] = {}
         arrows: dict[str, ArrowState] = {}
@@ -931,7 +964,7 @@ class SteppedVecEnv(VecEnv):
                     f"Room {room.room_id} returned no state for its {role} {player_id}"
                 )
         return GameState(
-            players=players,
+            players={player_id: players[player_id] for player_id in room.player_ids},
             arrows=arrows,
             blocks=room.blocks,
             canvas_size_x=room.canvas_size_x,

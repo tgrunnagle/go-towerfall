@@ -186,6 +186,9 @@ func TestHandleTrainingStep_DisableRespawn_DeadUntilReset(t *testing.T) {
 	if err := json.Unmarshal(rr.Body.Bytes(), &created); err != nil || rr.Code != http.StatusOK {
 		t.Fatalf("create stepped room: status %d, error %v, body %s", rr.Code, err, rr.Body.String())
 	}
+	if !created.DisableRespawn {
+		t.Error("the response does not confirm disableRespawn")
+	}
 	victimID := joinRoom(t, s, created, "second", false).PlayerID
 	room := mustRoom(t, s, created.RoomID)
 	placeArrowOnVictim(t, room, roomPlayer(t, room, created.PlayerID), roomPlayer(t, room, victimID))

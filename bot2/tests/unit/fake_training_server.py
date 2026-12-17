@@ -16,14 +16,16 @@ The opponent's keys and clicks show in its next reported state (horizontal
 velocity, shooting and its start time), since the rule-based bot acts on what
 it observes. Its position never changes.
 
-Deaths change only the stats: the training rooms respawn a killed player
-within the tick, so a step never reports a dead player there. What the
-respawn does to the agent's state (position, velocity, aim) is covered by
+Deaths scripted with `kill_agent` and `kill_opponent` change only the stats:
+the training rooms respawn a killed player within the tick, so a step never
+reports a dead player there. `kill` is for free-for-all rooms, which do not
+respawn: its victim is reported dead until the room's reset. What the respawn does to the agent's state (position, velocity, aim) is covered by
 the integration tests against the real server.
 """
 
 import json
 import math
+import uuid
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from typing import Any
@@ -143,6 +145,10 @@ class FakeTrainingServer:
             next createGame/joinGame requests
         setup_error: Answer the next createGame with this HTTP 500 error text
         agent_state: Extra agent state fields reported on every result
+        random_player_ids: Name players by random IDs, as the real server does,
+            instead of readable ones
+        ignores_disable_respawn: Answer createGame as a server from before
+            disableRespawn, which does not echo it
         malform_next_step: Break the next step response: "non_json",
             "drop_room", "no_sim_time", "no_opponent" or "old_player_stats" (the
             stats of a server from before #280)
@@ -161,6 +167,8 @@ class FakeTrainingServer:
         self.fail_setup_transport = 0
         self.setup_error: str | None = None
         self.agent_state: dict[str, Any] = {}
+        self.random_player_ids = False
+        self.ignores_disable_respawn = False
         self.malform_next_step: str | None = None
         self._pending_agent_deaths: Counter[int] = Counter()
         self._pending_opponent_deaths: Counter[int] = Counter()
@@ -251,7 +259,7 @@ class FakeTrainingServer:
         room = _FakeRoom(
             room_id=f"room-{index}",
             room_code=f"CODE{index}",
-            agent_id=f"agent-{index}",
+            agent_id=self._player_id(f"agent-{index}"),
             agent_token=f"token-{index}",
         )
         room.kills[room.agent_id] = 0
@@ -271,16 +279,27 @@ class FakeTrainingServer:
                 "canvasSizeY": ROOM_HEIGHT,
                 "trainingMode": True,
                 "stepped": True,
+                **(
+                    {"disableRespawn": True}
+                    if body.get("disableRespawn") and not self.ignores_disable_respawn
+                    else {}
+                ),
             },
         )
+
+    def _player_id(self, readable: str) -> str:
+        return uuid.uuid4().hex if self.random_player_ids else readable
 
     def _join_game(self, body: dict[str, Any]) -> httpx.Response:
         room = next(r for r in self.rooms if r.room_code == body["roomCode"])
         player_id = f"opponent-{self.room_index(room.room_id)}"
         if room.opponent_id:
-            player_id += f"-{len(room.extra_opponent_ids) + 1}"
+            player_id = self._player_id(
+                f"{player_id}-{len(room.extra_opponent_ids) + 1}"
+            )
             room.extra_opponent_ids.append(player_id)
         else:
+            player_id = self._player_id(player_id)
             room.opponent_id = player_id
             room.opponent_token = f"opponent-token-{room.room_id}"
         room.kills[player_id] = 0
@@ -472,7 +491,8 @@ class FakeTrainingServer:
         return {
             "roomId": room.room_id,
             "simTimeMs": room.sim_time_ms,
-            "objectStates": states,
+            # The real server's JSON encoder sorts them by ID.
+            "objectStates": dict(sorted(states.items())),
             "playerStats": {
                 player_id: {
                     "kills": room.kills[player_id],

@@ -194,6 +194,7 @@ type CreateGameHTTPResponse struct {
 	TickMultiplier      float64 `json:"tickMultiplier,omitempty"`
 	MaxGameDurationSec  int     `json:"maxGameDurationSec,omitempty"`
 	DisableRespawnTimer bool    `json:"disableRespawnTimer,omitempty"`
+	DisableRespawn      bool    `json:"disableRespawn,omitempty"`
 	MaxKills            int     `json:"maxKills,omitempty"`
 	Stepped             bool    `json:"stepped,omitempty"`
 }
@@ -618,6 +619,7 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 		response.TickMultiplier = room.TickMultiplier
 		response.MaxGameDurationSec = room.TrainingOptions.MaxGameDurationSec
 		response.DisableRespawnTimer = room.TrainingOptions.DisableRespawnTimer
+		response.DisableRespawn = room.TrainingOptions.DisableRespawn
 		response.MaxKills = room.TrainingOptions.MaxKills
 		response.Stepped = room.IsStepped()
 	}

@@ -6,7 +6,7 @@ import httpcore
 import numpy as np
 import pytest
 
-from bot.bots.base_bot import BotAction
+from bot.bots.base_bot import BotAction, KeyboardKey
 from bot.controls import CONTROL_DIMS, Controls, Move, Shoot
 from bot.gym.reward import RewardConfig
 from bot.gym.stepped_env import (
@@ -45,9 +45,10 @@ def make_env(
 
 
 class RecordingOpponent:
-    """Presses A in every room; records its calls and resets."""
+    """Presses one key in every room; records its calls and resets."""
 
-    def __init__(self) -> None:
+    def __init__(self, key: KeyboardKey = "a") -> None:
+        self.key = key
         self.calls: list[tuple[int, list[str], list[int]]] = []
         self.resets: list[list[int]] = []
 
@@ -60,7 +61,7 @@ class RecordingOpponent:
         self.calls.append((len(states), list(player_ids), list(sim_times_ms)))
         batch: list[list[BotAction]] = []
         for _ in states:
-            batch.append([("a", True)])
+            batch.append([(self.key, True)])
         return batch
 
     def reset(self, env_indices: Sequence[int]) -> None:
@@ -810,7 +811,7 @@ class TestFreeForAll:
     def make_free_for_all(
         self, server: FakeTrainingServer, num_envs: int = 1, **kwargs: object
     ) -> tuple[SteppedVecEnv, list[RecordingOpponent]]:
-        opponents = [RecordingOpponent(), RecordingOpponent()]
+        opponents = [RecordingOpponent("a"), RecordingOpponent("d")]
         env = make_env(
             server,
             num_envs,
@@ -843,7 +844,10 @@ class TestFreeForAll:
         seats = [opponent.calls[0][1][0] for opponent in opponents]
         everyone = {env.agent_id(0), *seats}
         assert everyone == set(server.rooms[0].kills)
-        assert set(server.rooms[0].received_actions[0]) >= set(seats)
+        received = server.rooms[0].received_actions[0]
+        assert [received[seat] for seat in seats] == [
+            [{"type": "key", "key": key, "isDown": True}] for key in ("A", "D")
+        ]
         assert [opponent.resets for opponent in opponents] == [[[0]], [[0]]]
 
     def test_wins_when_every_opponent_is_dead(self) -> None:
@@ -862,6 +866,24 @@ class TestFreeForAll:
         assert (reward, done) == (2.5, True)
         assert info["episode"]["outcome"] == "win"
         assert info["episode"]["kills"] == 1
+
+    def test_wins_when_the_opponents_kill_each_other(self) -> None:
+        """Outliving them is enough; such a win has no kill and no cause."""
+        server = FakeTrainingServer()
+        env, opponents = self.make_free_for_all(server)
+        self.step(env)
+        first, second = (opponent.calls[0][1][0] for opponent in opponents)
+
+        server.kill(0, first, second)
+        server.kill(0, second, first)
+        reward, done, info = self.step(env)
+        assert (reward, done) == (2.0, True)
+        episode = info["episode"]
+        assert (episode["outcome"], episode["kills"], episode["cause"]) == (
+            "win",
+            0,
+            None,
+        )
 
     def test_dying_is_a_loss_whatever_the_kills(self) -> None:
         server = FakeTrainingServer()
@@ -895,6 +917,81 @@ class TestFreeForAll:
             for i, room in enumerate(server.rooms)
         ]
         assert min(seats.count(seat) for seat in range(3)) >= 10
+
+    def test_seat_changes_between_episodes_and_is_scored(self) -> None:
+        """Each episode is scored for the player the agent is in it."""
+        server = FakeTrainingServer()
+        env, _ = self.make_free_for_all(server)
+        players = list(server.rooms[0].kills)
+        seats = set()
+        for episode in range(12):
+            agent = env.agent_id(0)
+            seats.add(agent)
+            others = [player for player in players if player != agent]
+            if episode % 2:
+                server.kill(0, others[0], agent)
+                expected = (-1.0, "loss", 0, 1)
+            else:
+                for other in others:
+                    server.kill(0, agent, other)
+                expected = (3.0, "win", 2, 0)
+            reward, done, info = self.step(env)
+            assert done
+            result = info["episode"]
+            assert (
+                reward,
+                result["outcome"],
+                result["kills"],
+                result["deaths"],
+            ) == expected
+        assert seats == set(players)
+
+    def test_seed_fixes_the_seats_whatever_the_player_ids(self) -> None:
+        """The server makes the IDs at random, and places players as they joined."""
+
+        def seats(seed: int) -> list[list[int]]:
+            server = FakeTrainingServer()
+            server.random_player_ids = True
+            env, opponents = self.make_free_for_all(server, 20, seed=seed)
+            self.step(env)
+            return [
+                [
+                    list(room.kills).index(player)
+                    for player in (
+                        env.agent_id(i),
+                        *(opponent.calls[0][1][i] for opponent in opponents),
+                    )
+                ]
+                for i, room in enumerate(server.rooms)
+            ]
+
+        assert seats(3) == seats(3) != seats(4)
+
+    def test_players_are_listed_in_join_order(self) -> None:
+        """Their order breaks ties in observations, so it must not be the IDs'."""
+        server = FakeTrainingServer()
+        server.random_player_ids = True
+        env, _ = self.make_free_for_all(server, 20)
+        for i, room in enumerate(server.rooms):
+            assert list(env.game_state(i).players) == list(room.kills)
+
+    def test_server_that_would_respawn_the_dead_is_refused(self) -> None:
+        server = FakeTrainingServer()
+        server.ignores_disable_respawn = True
+        env = make_env(server, 1, extra_opponents=[RecordingOpponent()])
+        with pytest.raises(SteppedEnvError, match="disableRespawn"):
+            env.reset()
+        # The room exists by then, and is not left on the server.
+        env.close()
+        assert server.rooms[0].closed
+
+    def test_last_standing_must_wait_for_every_opponent(self) -> None:
+        with pytest.raises(ValueError, match="max_opponent_deaths 2"):
+            make_env(
+                FakeTrainingServer(),
+                extra_opponents=[RecordingOpponent()],
+                termination_config=TerminationConfig.last_one_standing(1, 100),
+            )
 
 
 class TestHelpers:
