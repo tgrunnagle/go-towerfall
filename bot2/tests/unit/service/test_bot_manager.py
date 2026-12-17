@@ -14,14 +14,17 @@ Tests cover:
 - list_models() returns models from registry
 - shutdown() stops all active bots
 - Background connection failure handling
+- Bots that lost their game
 - Pydantic model validation
 """
 
 import asyncio
+from collections.abc import AsyncGenerator
 from datetime import datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 from stable_baselines3 import PPO
 
@@ -42,6 +45,8 @@ from bot.service.bot_manager import (
     SpawnBotRequest,
     SpawnBotResponse,
 )
+from bot.service.bot_service import app, get_bot_manager
+from bot.service.websocket_bot import GAME_STATE_TIMEOUT_SEC, WebSocketBotClient
 from bot.training.registry import (
     ModelFormat,
     ModelMetadata,
@@ -52,8 +57,19 @@ from bot.training.registry import (
 )
 from tests.unit.fixed_spaces_env import FixedSpacesEnv
 from tests.unit.native_registry_entry import add_native_entry
+from tests.unit.service.fake_game_server import FakeGameServer
 
 CONTROLS_OBSERVATION_SIZE = EgocentricObservationConfig().total_size
+
+
+def _manager_for(server: FakeGameServer) -> BotManager:
+    return BotManager(registry=None, http_url=server.http_url, ws_url=server.ws_url)
+
+
+def _rule_based_request(room_code: str = "ABCD") -> SpawnBotRequest:
+    return SpawnBotRequest(
+        room_code=room_code, bot_config=BotConfig(bot_type="rule_based")
+    )
 
 
 class MockSb3Model:
@@ -479,6 +495,81 @@ class TestBotManagerSpawnBot:
         assert response2.bot_id != response3.bot_id
         assert response1.bot_id != response3.bot_id
         assert len(manager._bots) == 3
+
+
+class TestBotManagerLostGame:
+    """Bots that lose their game leave the service (AC1.7 of #353)."""
+
+    @pytest.fixture
+    async def server(self) -> AsyncGenerator[FakeGameServer, None]:
+        async with FakeGameServer() as server:
+            yield server
+
+    @pytest.fixture
+    async def manager(self, server: FakeGameServer) -> AsyncGenerator[BotManager, None]:
+        manager = _manager_for(server)
+        app.dependency_overrides[get_bot_manager] = lambda: manager
+        yield manager
+        app.dependency_overrides.clear()
+        await manager.shutdown()
+
+    @staticmethod
+    async def _listed_bots() -> list[str]:
+        """The IDs in the answer of GET /bots."""
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://bot") as api:
+            return [bot["bot_id"] for bot in (await api.get("/bots")).json()]
+
+    async def _spawn(
+        self, manager: BotManager, server: FakeGameServer
+    ) -> WebSocketBotClient:
+        response = await manager.spawn_bot(_rule_based_request())
+        assert response.bot_id is not None
+        async with asyncio.timeout(5):
+            while not server.connections:
+                await asyncio.sleep(0.01)
+        assert await self._listed_bots() == [response.bot_id]
+        client = manager._bots[response.bot_id].client
+        assert client is not None
+        return client
+
+    async def _assert_dropped(
+        self, client: WebSocketBotClient, before: set[asyncio.Task]
+    ) -> None:
+        """Wait until the bot is gone, with its connection and every task."""
+        async with asyncio.timeout(5):
+            while await self._listed_bots() or asyncio.all_tasks() - before:
+                await asyncio.sleep(0.02)
+        assert client.is_connected is False
+        assert client._client is None
+
+    async def test_closed_connection(
+        self, server: FakeGameServer, manager: BotManager
+    ) -> None:
+        before = asyncio.all_tasks()
+        client = await self._spawn(manager, server)
+        await server.close_connections()
+        await self._assert_dropped(client, before)
+
+    async def test_no_game_state(
+        self,
+        server: FakeGameServer,
+        manager: BotManager,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The server goes quiet, as after it removed the room."""
+        assert GAME_STATE_TIMEOUT_SEC == 30.0
+        monkeypatch.setattr("bot.service.websocket_bot.GAME_STATE_TIMEOUT_SEC", 0.5)
+        before = asyncio.all_tasks()
+        client = await self._spawn(manager, server)
+        for _ in range(10):
+            await asyncio.sleep(0.1)
+            await server.send_game_state()
+        assert len(await self._listed_bots()) == 1
+
+        await self._assert_dropped(client, before)
+        assert server.connections == set()
+        assert server.exits == 1
 
 
 class TestBotManagerDestroyBot:

@@ -224,6 +224,7 @@ class GameClient:
         room_code: str,
         room_password: str = "",
         is_spectator: bool = False,
+        is_bot: bool = False,
     ) -> JoinGameResponse:
         """Join an existing game room.
 
@@ -232,6 +233,7 @@ class GameClient:
             room_code: Room code to join.
             room_password: Optional room password.
             is_spectator: Join as spectator (watch only).
+            is_bot: Join as a bot player (see GameHTTPClient.join_game).
 
         Returns:
             JoinGameResponse with player credentials.
@@ -241,6 +243,7 @@ class GameClient:
             room_code=room_code,
             room_password=room_password,
             is_spectator=is_spectator,
+            is_bot=is_bot,
         )
 
         self.player_id = response.player_id
@@ -307,6 +310,14 @@ class GameClient:
             self._logger.warning("WebSocket connection closed")
         except Exception as e:
             self._logger.exception("Error in WebSocket listener: %s", e)
+
+    async def wait_closed(self) -> None:
+        """Wait until the WebSocket connection has ended, for whatever reason.
+
+        Returns at once if there is none.
+        """
+        if self._listener_task is not None:
+            await asyncio.wait({self._listener_task})
 
     async def _handle_message(self, message: str) -> None:
         """Process incoming WebSocket message."""

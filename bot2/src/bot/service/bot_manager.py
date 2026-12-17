@@ -9,7 +9,9 @@ bot connections.
 import asyncio
 import logging
 import uuid
-from typing import TYPE_CHECKING, Literal
+from collections.abc import Coroutine
+from functools import partial
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -201,7 +203,7 @@ class BotManager:
 
         try:
             # Create bot client
-            client, model_id = self._create_bot_client(request.bot_config)
+            client, model_id = self._create_bot_client(bot_id, request.bot_config)
 
             # Track the bot
             entry = _BotEntry(
@@ -214,9 +216,7 @@ class BotManager:
             self._bots[bot_id] = entry
 
             # Start connection in background - don't await
-            task = asyncio.create_task(self._connect_bot(bot_id, client, request))
-            self._tasks.add(task)
-            task.add_done_callback(self._tasks.discard)
+            self._run_in_background(self._connect_bot(bot_id, client, request))
 
             self._logger.info(
                 "Bot spawned: %s (%s)", bot_id, request.bot_config.bot_type
@@ -246,13 +246,30 @@ class BotManager:
         if entry is None:
             return False
 
+        await self._stop_client(entry)
+        self._logger.info("Bot destroyed: %s", bot_id)
+        return True
+
+    def _drop_lost_bot(self, bot_id: str, reason: str) -> None:
+        """Stop tracking a bot that has lost its game, and close what it holds."""
+        entry = self._bots.pop(bot_id, None)
+        if entry is None:
+            return
+        self._logger.info("Bot %s lost its game: %s", bot_id, reason)
+        self._run_in_background(self._stop_client(entry))
+
+    async def _stop_client(self, entry: _BotEntry) -> None:
+        """Stop a bot's client. An error is logged only."""
         try:
             await entry.client.stop()
-            self._logger.info("Bot destroyed: %s", bot_id)
         except Exception as e:
-            self._logger.warning("Error stopping bot %s: %s", bot_id, e)
+            self._logger.warning("Error stopping bot %s: %s", entry.bot_id, e)
 
-        return True
+    def _run_in_background(self, work: Coroutine[Any, Any, None]) -> None:
+        """Run work in a task that shutdown() waits for."""
+        task = asyncio.create_task(work)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
 
     def get_bot(self, bot_id: str) -> BotInfo | None:
         """Get information about a specific bot.
@@ -335,11 +352,12 @@ class BotManager:
         return f"bot_{uuid.uuid4().hex[:12]}"
 
     def _create_bot_client(
-        self, config: BotConfig
+        self, bot_id: str, config: BotConfig
     ) -> tuple[WebSocketBotClient, str | None]:
         """Create a WebSocket bot client with appropriate runner.
 
         Args:
+            bot_id: Unique bot identifier
             config: Bot configuration
 
         Returns:
@@ -376,7 +394,12 @@ class BotManager:
                 config=NeuralNetBotConfig(observation_config=self._observation_config),
             )
 
-        return WebSocketBotClient(runner=runner, config=ws_config), model_id
+        client = WebSocketBotClient(
+            runner=runner,
+            config=ws_config,
+            on_lost=partial(self._drop_lost_bot, bot_id),
+        )
+        return client, model_id
 
     def _load_model(self, config: BotConfig) -> tuple["PPO", ModelMetadata]:
         """Load an SB3 model trained on controls from the registry.

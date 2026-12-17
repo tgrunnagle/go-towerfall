@@ -222,6 +222,7 @@ class GameHTTPClient:
         room_password: str = "",
         *,
         is_spectator: bool = False,
+        is_bot: bool = False,
     ) -> JoinGameResponse:
         """Join an existing game room.
 
@@ -230,6 +231,8 @@ class GameHTTPClient:
             room_code: Room code to join.
             room_password: Password for the room (if required).
             is_spectator: Whether to join as spectator.
+            is_bot: Whether to join as a bot player, which does not keep its room
+                alive and leaves it with its connection. Not for training clients.
 
         Returns:
             JoinGameResponse with player credentials.
@@ -245,6 +248,8 @@ class GameHTTPClient:
         }
         if is_spectator:
             request_data["isSpectator"] = is_spectator
+        if is_bot:
+            request_data["isBot"] = is_bot
 
         request = JoinGameRequest.model_validate(request_data)
         return await self._post("/api/joinGame", request, JoinGameResponse)
