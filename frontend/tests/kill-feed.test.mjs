@@ -77,6 +77,16 @@ test('the kill feed survives an unknown player', (t) => {
     assert.equal('a1' in manager.gameObjects, false, 'later events still apply');
 });
 
+test('the kill feed names the lava in place of a killer', (t) => {
+    const clock = fakeClock(t);
+    const manager = managerWith('Ann');
+    const inLava = playerDied('Ann', '');
+    inLava.data.cause = 'lava';
+    kill(manager, inLava);
+    kill(manager, playerDied('Ann', ''));
+    assert.deepEqual(texts(manager, clock.now), ['? \u2192 Ann', 'Lava \u2192 Ann']);
+});
+
 test('a player who leaves after a kill stays named', (t) => {
     const clock = fakeClock(t);
     const manager = managerWith('Ann', 'Bob');
