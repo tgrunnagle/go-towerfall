@@ -276,4 +276,9 @@ export class Constants {
     static RETICLE_OUTLINE_PX = 1.5; // outline on each side of the line
     static RETICLE_COLOR = '#d6203a';
     static RETICLE_OUTLINE_COLOR = '#ffffff';
+
+    // Replay of the kill that wins a round (see Replay.js)
+    static REPLAY_BEFORE_MS = 1000; // what it shows from before the kill
+    static REPLAY_AFTER_MS = 200; // and from after it
+    static REPLAY_PICTURES_PER_SEC = 60; // at most, also on a faster display
 }
