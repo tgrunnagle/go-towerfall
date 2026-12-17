@@ -138,12 +138,12 @@ One environment, built on the server's stepped rooms. The server must run with `
 
 | Reference | Description |
 |-----------|-------------|
-| [stepped_env.py:310](../../bot2/src/bot/gym/stepped_env.py#L310) | `SteppedVecEnv` - SB3 `VecEnv` over stepped rooms |
-| [stepped_env.py:459](../../bot2/src/bot/gym/stepped_env.py#L459) | `reset()` - Create rooms on first use, then one reset step |
-| [stepped_env.py:479](../../bot2/src/bot/gym/stepped_env.py#L479) | `step_wait()` - One step request, then one reset request for ended envs |
+| [stepped_env.py:311](../../bot2/src/bot/gym/stepped_env.py#L311) | `SteppedVecEnv` - SB3 `VecEnv` over stepped rooms |
+| [stepped_env.py:460](../../bot2/src/bot/gym/stepped_env.py#L460) | `reset()` - Create rooms on first use, then one reset step |
+| [stepped_env.py:480](../../bot2/src/bot/gym/stepped_env.py#L480) | `step_wait()` - One step request, then one reset request for ended envs |
 | [opponents.py](../../bot2/src/bot/gym/opponents.py) | `Opponent` Protocol, `StationaryOpponent`, `RuleBasedOpponent`, `VariedRuleBasedOpponent`, `make_opponent()`, `evaluation_stage()` |
-| [stepped_env.py:114](../../bot2/src/bot/gym/stepped_env.py#L114) | `SteppedEnvError` and its subclasses `TrainingStepAPIDisabledError`, `RoomStepError`, `SimTimeMismatchError` |
-| [stepped_env.py:231](../../bot2/src/bot/gym/stepped_env.py#L231) | `CoalescingTransport` - Sends each request in one write |
+| [stepped_env.py:115](../../bot2/src/bot/gym/stepped_env.py#L115) | `SteppedEnvError` and its subclasses `TrainingStepAPIDisabledError`, `RoomStepError`, `SimTimeMismatchError` |
+| [stepped_env.py:232](../../bot2/src/bot/gym/stepped_env.py#L232) | `CoalescingTransport` - Sends each request in one write |
 
 **Spaces:** `action_space = MultiDiscrete(CONTROL_DIMS)` = `MultiDiscrete([3, 2, 2, 2, 3, 16])`; `observation_space = Box([-1, 1], shape=(EgocentricObservationConfig().total_size,))`, 282 with the defaults.
 
@@ -163,7 +163,7 @@ One environment, built on the server's stepped rooms. The server must run with `
 
 | Reference | Description |
 |-----------|-------------|
-| [reward.py:35-52](../../bot2/src/bot/gym/reward.py#L35-L52) | `RewardConfig` - Reward parameters |
+| [reward.py:35-53](../../bot2/src/bot/gym/reward.py#L35-L53) | `RewardConfig` - Reward parameters |
 | [reward.py:56-80](../../bot2/src/bot/gym/reward.py#L56-L80) | `RewardFunction` Protocol |
 | [reward.py:83-198](../../bot2/src/bot/gym/reward.py#L83-L198) | `StandardRewardFunction` - Default implementation |
 

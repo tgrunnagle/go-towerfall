@@ -12,8 +12,13 @@ Usage, from bot2/, against a server with TRAINING_STEP_API_ENABLED=true:
     uv run python scripts/train_free_for_all.py --url http://localhost:<port> \\
         --phase 2 --out checkpoints/phase2 --init checkpoints/phase1/<last checkpoint>
 
-It writes SB3 checkpoints to --out, also on Ctrl+C and once a file named STOP is
-there, and registers nothing. Evaluate one with `bot model evaluate <path>`.
+Phase 1 trains on from ppo_gen_001, mostly against one and two copies of it. That
+was enough to beat it, but the model forgot how to play the rule-based bots, so
+phase 2 trains on against a broader mix of both earlier models, the rule-based bots
+and itself. `PHASES` has the rooms, steps and seeds of each.
+
+It writes SB3 checkpoints to --out, also when it ends early: on Ctrl+C, on an
+error, and once a file named STOP is there, and registers nothing. Evaluate one with `bot model evaluate <path>`.
 
 A run does not repeat exactly: self-play opponents change weights by wall-clock
 time. ppo_gen_002 was also trained before the agent's seat in a free-for-all
@@ -51,7 +56,10 @@ RULE_BASED_VARIED = "rule_based_varied"
 GEN_0 = "ppo_gen_000"
 GEN_1 = "ppo_gen_001"
 
+ROOMS_PER_WORKER = 16
 MAX_EPISODE_STEPS = 750
+CLOSE_TIMEOUT_SEC = 15.0
+"""Seconds the workers have to close their rooms and exit."""
 SELF_EXPORT_INTERVAL = 1_000_000
 CHECKPOINT_INTERVAL = 2_000_000
 LOG_INTERVAL_ROLLOUTS = 50
@@ -95,7 +103,8 @@ TWO_GEN_1: Lineup = ((GEN_1,), (GEN_1,))
 MIXED: Seat = (GEN_1, GEN_0, RULE_BASED_VARIED)
 
 PHASES = {
-    # Mostly gen 1. It reached both targets but played worse against rule_based.
+    # Mostly gen 1, alone and as two opponents. The result beat it in 1v1 and in
+    # free-for-alls, but its win rate against rule_based fell from 99.7% to 56%.
     1: Phase(
         lineups=(
             *[ONE_GEN_1] * 5,
@@ -108,7 +117,7 @@ PHASES = {
         stop_at=36_763_264,
         seed=2000,
     ),
-    # A broader mix, which recovered that.
+    # Every opponent it should beat, which brought rule_based back to 99%.
     2: Phase(
         lineups=(
             *[ONE_GEN_1] * 2,
@@ -401,8 +410,19 @@ def make_worker_env(
                     connection.send(("close", None))
                 except OSError:
                     pass
+            # After an error or an interrupt, results may be left unread. A worker
+            # blocked on sending one would never read the command to close, so
+            # read until each has exited, which closes its end.
+            deadline = time.monotonic() + CLOSE_TIMEOUT_SEC
+            for connection in self._connections:
+                try:
+                    while connection.poll(max(deadline - time.monotonic(), 0.0)):
+                        connection.recv()
+                except (EOFError, OSError):
+                    pass
+                connection.close()
             for process in self._processes:
-                process.join(15)
+                process.join(max(deadline - time.monotonic(), 0.0))
 
         def seed(self, seed: int | None = None) -> Sequence[int | None]:
             return [None] * self.num_envs
@@ -491,11 +511,15 @@ def train(
     stop_at: int,
     device: str,
 ) -> Path:
-    """Run a phase and return its last checkpoint."""
+    """Run a phase and return its last checkpoint.
+
+    Raises:
+        ValueError: If stop_at is not between the starting model's steps and the
+            phase's planned ones
+    """
     import torch
     from stable_baselines3 import PPO
 
-    torch.set_num_threads(2)
     pool = out / "pool"
     pool.mkdir(parents=True, exist_ok=True)
     for name in (GEN_0, GEN_1):
@@ -509,6 +533,7 @@ def train(
             f"{phase.planned_steps:,}, got {stop_at:,}"
         )
     export_policy(learner, pool / f"{SELF}.npz")
+    torch.set_num_threads(2)
 
     def left(steps: float) -> float:
         """The share of the planned training still ahead."""
@@ -550,8 +575,10 @@ def train(
             )
         except KeyboardInterrupt:
             print("Interrupted", flush=True)
-        last = out / f"checkpoint_{model.num_timesteps}.zip"
-        model.save(last)
+        finally:
+            # Also when a worker failed: the weights are still good.
+            last = out / f"checkpoint_{model.num_timesteps}.zip"
+            model.save(last)
         return last
     finally:
         env.close()
@@ -570,7 +597,10 @@ def main() -> None:
         help="SB3 model to train on from (phase 1: ppo_gen_001 by default)",
     )
     parser.add_argument(
-        "--rooms", type=int, default=16, help="Rooms in each worker process"
+        "--rooms",
+        type=int,
+        default=ROOMS_PER_WORKER,
+        help="Rooms in each worker process",
     )
     parser.add_argument(
         "--stop-at", type=int, help="Total steps to stop at (default: the phase's)"
@@ -580,6 +610,8 @@ def main() -> None:
 
     if args.init is None and args.phase != 1:
         parser.error("phase 2 needs --init, phase 1's last checkpoint")
+    if args.rooms < 1:
+        parser.error(f"--rooms must be at least 1, got {args.rooms}")
     phase = PHASES[args.phase]
     last = train(
         url=args.url,
@@ -587,7 +619,7 @@ def main() -> None:
         out=args.out,
         init=args.init or REGISTRY_DIR / "models" / GEN_1 / "model.zip",
         rooms=args.rooms,
-        stop_at=args.stop_at or phase.stop_at,
+        stop_at=phase.stop_at if args.stop_at is None else args.stop_at,
         device=args.device,
     )
     print(f"Saved {last}", flush=True)

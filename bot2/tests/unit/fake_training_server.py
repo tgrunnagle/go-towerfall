@@ -9,8 +9,9 @@ it received from `requests`.
 The step endpoint validates requests as the real handler does (ticks range;
 a room list that is non-empty, at most 256 rooms and without repeats; a
 token of one of the room's players; reset entries without actions; seeds
-only on reset; close entries with nothing else; actions only for the room's players, at most 16 each), so a
-client sending an invalid request fails in unit tests too.
+only on reset; close entries with nothing else; actions only for the room's
+players, at most 16 each), so a client sending an invalid request fails in unit
+tests too.
 
 The opponent's keys and clicks show in its next reported state (horizontal
 velocity, shooting and its start time), since the rule-based bot acts on what
@@ -19,8 +20,9 @@ it observes. Its position never changes.
 Deaths scripted with `kill_agent` and `kill_opponent` change only the stats:
 the training rooms respawn a killed player within the tick, so a step never
 reports a dead player there. `kill` is for free-for-all rooms, which do not
-respawn: its victim is reported dead until the room's reset. What the respawn does to the agent's state (position, velocity, aim) is covered by
-the integration tests against the real server.
+respawn: its victim is reported dead until the room's reset. What the respawn
+does to the agent's state (position, velocity, aim) is covered by the
+integration tests against the real server.
 """
 
 import json

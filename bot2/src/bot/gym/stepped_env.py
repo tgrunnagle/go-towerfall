@@ -17,7 +17,8 @@ only the ended rooms. The returned observation is the new episode's first;
 limit rather than terminated. `infos[i]["episode"]` holds the ended episode's
 return (`r`), length in steps (`l`), kills, deaths, outcome (`win`, `loss` or
 `draw`, see `TerminationTracker.outcome`) and its cause (`arrow`, `stomp`, or None
-for a draw or a free-for-all won without a kill), whether it was a trade, and the agent's catches, shots and dashes.
+for a draw or a free-for-all won without a kill), whether it was a trade, and
+the agent's catches, shots and dashes.
 
 Errors stop the run. A step is not idempotent (replaying one advances the
 room twice), so a step request is sent exactly once and any failure, room

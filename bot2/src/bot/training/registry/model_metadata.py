@@ -125,8 +125,8 @@ class OpponentEvaluation(BaseModel):
         wins: Episodes the agent killed the opponent in, with an arrow or a
             stomp; in a free-for-all, episodes it outlived every opponent in
         losses: Episodes the agent died in
-        draws: Episodes that reached the step limit, or ended in an
-            opponent death the agent did not cause
+        draws: Episodes that reached the step limit, or, against one opponent,
+            ended in a death of it that the agent did not cause
         win_rate: wins / episodes
         win_rate_low: Lower bound of the 95% Wilson interval
         win_rate_high: Upper bound of the 95% Wilson interval

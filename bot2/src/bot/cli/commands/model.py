@@ -312,8 +312,8 @@ def evaluate_model(
     Plays one-life episodes, sampling actions from the policy. Prints the
     wins, losses and draws, the win rate and the decisive win rate (draws left
     out) with their 95% Wilson intervals, the wins and losses by arrow and by
-    stomp (and a free-for-all's wins without a kill), the trades, the agent's shots, catches and dashes per episode, and
-    kills, deaths and rewards.
+    stomp (and a free-for-all's wins without a kill), the trades, the agent's
+    shots, catches and dashes per episode, and kills, deaths and rewards.
 
     Examples:
         uv run python -m bot.cli model evaluate ppo_gen_003 --episodes 100
