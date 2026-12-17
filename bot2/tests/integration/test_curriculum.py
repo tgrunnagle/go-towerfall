@@ -17,9 +17,10 @@ import yaml
 from bot.cli.curriculum_tracker import Curriculum, CurriculumTracker
 from bot.cli.run_tracker import RunTracker, TrainingRun
 from bot.config import PPOConfig, PPOCoreConfig
-from bot.training import OrchestratorConfig, TrainingGameConfig
 from bot.training.orchestrator import checkpoint_timesteps
+from bot.training.orchestrator_config import OrchestratorConfig
 from bot.training.registry import ModelRegistry
+from bot.training.server_manager import TrainingGameConfig
 from tests.conftest import requires_server
 
 NUM_ENVS = 2

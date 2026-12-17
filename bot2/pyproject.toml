@@ -5,21 +5,16 @@ description = "ML reinforcement learning bot for go-towerfall"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "torch>=2.7.0",
+    # An exact version, so that the CUDA and the CPU build in uv.lock are of the same one
+    "torch==2.9.1",
     "httpx>=0.29.0",
     "pydantic>=2.14.4",
     "gymnasium>=1.4.0",
     "numpy>=2.4.6",
     "websockets>=17.4",
-    "pyyaml>=6.0.4",
-    "typer>=0.29.3",
-    "rich>=15.0.0",
-    "tensorboard>=2.22.0",
-    "matplotlib>=3.11.2",
     "fastapi>=0.115.0",
     "uvicorn>=0.55.0",
     "stable-baselines3>=2.9.2",
-    "httpcore>=1.0.9",
     "filelock>=4.4.2",
 ]
 
@@ -30,12 +25,25 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/bot"]
 
+[tool.uv]
+default-groups = ["dev", "training"]
+conflicts = [[{ group = "training" }, { group = "cpu" }]]
+
 [tool.uv.sources]
-torch = { index = "pytorch-cuda" }
+# An install with neither group gets the build on PyPI, which nothing here uses.
+torch = [
+    { index = "pytorch-cuda", group = "training" },
+    { index = "pytorch-cpu", group = "cpu" },
+]
 
 [[tool.uv.index]]
 name = "pytorch-cuda"
 url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
 [tool.pytest.ini_options]
@@ -82,3 +90,15 @@ dev = [
     "hatchling>=1.33.0",
     "pytest-cov>=7.1.0",
 ]
+# What only training and the command line use, and the CUDA build of torch
+training = [
+    "httpcore>=1.0.9",
+    "matplotlib>=3.11.2",
+    "pyyaml>=6.0.4",
+    "rich>=15.0.0",
+    "tensorboard>=2.22.0",
+    "torch",
+    "typer>=0.29.3",
+]
+# The CPU build of torch, for an install without `training`, as in the Dockerfile
+cpu = ["torch"]

@@ -1,23 +1,23 @@
-FROM nvidia/cuda:12.1.0-runtime-ubuntu22.04
+# The Bot Service, which runs live bots on the CPU. Training runs from a checkout.
+FROM python:3.11.18-slim-trixie
 
-RUN apt-get update && apt-get install -y \
-    python3.11 python3.11-venv python3-pip curl \
-    && rm -rf /var/lib/apt/lists/*
-
-# uv, and any Python it downloads, go outside /root so that a non-root user can run them
-ENV UV_PYTHON_INSTALL_DIR=/opt/uv/python
-RUN curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh
+COPY --from=ghcr.io/astral-sh/uv:0.13.17 /uv /usr/local/bin/
 
 WORKDIR /app
+
+# The image's own Python. The packages are compiled now, as the filesystem is read-only under
+# Kubernetes.
+ENV UV_PYTHON_DOWNLOADS=never
+ENV UV_COMPILE_BYTECODE=1
+
+# No default group, so no training or development packages, and the CPU build of torch.
 # README.md is package metadata that pyproject.toml names
 COPY pyproject.toml uv.lock README.md ./
-RUN uv sync --frozen --no-install-project --no-cache
+RUN uv sync --frozen --no-install-project --no-default-groups --group cpu --no-cache
 
 COPY src/ ./src/
-RUN uv sync --frozen --no-cache
+RUN uv sync --frozen --no-default-groups --group cpu --no-cache
 
-# bot.service provides a FastAPI wrapper around ML bots for Kubernetes orchestration
-# It exposes /health on port 8080 for liveness/readiness probes
 ENV GAME_SERVER_HTTP_URL="http://backend-service:4000"
 ENV GAME_SERVER_WS_URL="ws://backend-service:4000/ws"
 
@@ -28,5 +28,7 @@ ENV UV_CACHE_DIR=/tmp/uv-cache
 
 # Numeric, so that Kubernetes can tell it is not root
 USER 10001:10001
+
+EXPOSE 8080
 
 CMD ["uv", "run", "python", "-m", "bot.service"]
