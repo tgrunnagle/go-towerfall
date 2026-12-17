@@ -14,13 +14,15 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from httpx import HTTPStatusError, RequestError, Response
 
-from bot.training import (
+from bot.training.exceptions import (
     GameCreationError,
-    GameInstance,
     GameNotFoundError,
     GameServerError,
-    GameServerManager,
     MaxGamesExceededError,
+)
+from bot.training.server_manager import (
+    GameInstance,
+    GameServerManager,
     TrainingGameConfig,
 )
 
@@ -830,27 +832,3 @@ class TestExceptionHierarchy:
         error = GameNotFoundError("Not found")
         assert isinstance(error, GameServerError)
         assert isinstance(error, Exception)
-
-
-class TestImports:
-    """Tests that all imports work correctly."""
-
-    def test_imports_from_bot_training(self) -> None:
-        """Test importing from bot.training works."""
-        from bot.training import (
-            GameCreationError,
-            GameInstance,
-            GameNotFoundError,
-            GameServerError,
-            GameServerManager,
-            MaxGamesExceededError,
-            TrainingGameConfig,
-        )
-
-        assert GameServerManager is not None
-        assert TrainingGameConfig is not None
-        assert GameInstance is not None
-        assert GameServerError is not None
-        assert GameCreationError is not None
-        assert MaxGamesExceededError is not None
-        assert GameNotFoundError is not None

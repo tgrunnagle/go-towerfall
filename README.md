@@ -28,7 +28,7 @@ A Go-based WebSocket server with a React frontend designed for multiplayer onlin
 - Keyboard and mouse, or Xbox controller
 - Go game server that runs the simulation and sends real-time state over WebSockets
 - React frontend with a canvas game client that interpolates movement
-- Rule-based bots, and tools to train bots with reinforcement learning (`bot2/`)
+- Rule-based bots to play against, and tools to train bots with reinforcement learning (`bot2/`)
 
 ## Project Structure
 
@@ -46,11 +46,11 @@ A Go-based WebSocket server with a React frontend designed for multiplayer onlin
 Requires Docker with Docker Compose 2.23.1 or later (`docker compose version`), whose
 inline `configs` the compose file uses, and [go-task](https://taskfile.dev/installation/).
 
-`task compose` starts the backend server and frontend application. By default each
-checkout (e.g. each git worktree) gets its own deployment, named after its directory
-plus a short hash of its path, and published on free host ports, so several can run
-side by side. The task prints the URLs when it finishes. The ports stay fixed across
-container restarts.
+`task compose` starts the backend server, the frontend application and the Bot Service,
+which runs bots. By default each checkout (e.g. each git worktree) gets its own
+deployment, named after its directory plus a short hash of its path, and published on free
+host ports, so several can run side by side. The task prints the URLs when it finishes.
+The ports stay fixed across container restarts.
 
 ```bash
 task compose                                   # parallel deployment on free ports
@@ -73,11 +73,28 @@ With `FIXED=true`, the backend server is available at `ws://localhost:24000/ws` 
 frontend at `http://localhost:24001`. A plain `docker compose up --build -d` uses
 `ws://localhost:4000/ws` and `http://localhost:4001` instead.
 
-`DEV_MODE` (default `false`) reaches both containers. With `true`, the game client shows
-the points where blocks stop players; the backend does not read it yet. To set it when
-running the frontend locally, put `DEV_MODE=true` in `frontend/.env`. `npm start` and
-`npm run build` then write it to the tracked `frontend/public/config.js`; don't commit
-that change.
+The Bot Service has no host port: players reach it through the backend. There is no button
+for bots yet, so add one through the API, as a player of the game. The room ID and the
+player's token are in the address of the game page (`roomId` and `playerToken`):
+
+```bash
+curl -X POST http://localhost:<backend port>/api/rooms/<roomId>/bots \
+  -H 'X-Player-Token: <playerToken>' -d '{"botType": "rule_based", "playerName": "Robot"}'
+```
+
+A bot leaves its game once all people have. To see the bots that are playing, ask the
+service from its container, with the project name that `task compose` prints:
+
+```bash
+docker compose -p <project> exec bot-service uv run python -c \
+  "import urllib.request as r; print(r.urlopen('http://127.0.0.1:8080/bots').read().decode())"
+```
+
+`DEV_MODE` (default `false`) reaches the backend and the frontend. With `true`, the game
+client shows the points where blocks stop players; the backend does not read it yet. To
+set it when running the frontend locally, put `DEV_MODE=true` in `frontend/.env`. `npm
+start` and `npm run build` then write it to the tracked `frontend/public/config.js`; don't
+commit that change.
 
 **Upgrading:** the old `task compose` started a project named after the checkout
 directory (e.g. `go-towerfall`) on 4000/4001 with `restart: always`. The new tasks never
@@ -109,8 +126,8 @@ The frontend will be available at `http://localhost:4001`
 
 The browser tests (`test/e2e/`) play a two-player game in headless Chromium with
 [Playwright](https://playwright.dev/): one player creates a game, another joins it, and
-they move and play a round. They need Node and run against the deployment that `task compose` made from
-this checkout:
+they move and play a round. A player also adds a bot, which then plays. They need Node and
+run against the deployment that `task compose` made from this checkout:
 
 ```bash
 task compose

@@ -12,6 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 
+import filelock
 import numpy as np
 import pytest
 from gymnasium import spaces
@@ -27,6 +28,7 @@ from bot.training.registry import (
     StorageBackend,
     TrainingMetrics,
     checkout_commit,
+    storage_backend,
 )
 from bot.training.registry.code_version import read_commit
 from tests.unit.fixed_spaces_env import (
@@ -203,6 +205,30 @@ class TestModelRegistrySb3:
         assert metadata.checkpoint_path == f"models/{model_id}/model.zip"
         assert (registry.registry_path / metadata.checkpoint_path).is_file()
         assert registry.get_metadata(model_id) == metadata
+
+    def test_reading_writes_nothing(
+        self,
+        registry: ModelRegistry,
+        metrics: TrainingMetrics,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The Bot Service's image has its registry on a read-only filesystem."""
+        model = PPO("MlpPolicy", FixedSpacesEnv(), device="cpu")
+        model_id = _register_sb3(registry, model, 0, metrics)
+        empty = ModelRegistry(registry.registry_path / "empty")
+        (empty.registry_path / "models").rmdir()
+
+        def refuse(*_: object, **__: object) -> None:
+            raise OSError("Read-only file system")
+
+        monkeypatch.setattr(filelock.FileLock, "acquire", refuse)
+        monkeypatch.setattr(storage_backend, "replace_text", refuse)
+
+        reopened = ModelRegistry(registry.registry_path)
+        assert [m.model_id for m in reopened.list_models()] == [model_id]
+        reopened.get_sb3_model(model_id, device="cpu")
+        assert ModelRegistry(empty.registry_path).list_models() == []
+        assert not (empty.registry_path / "models").exists()
 
     def test_legacy_metadata_is_native(self) -> None:
         """A registry written before the format field lists its entries as native."""

@@ -14,7 +14,7 @@
 #                   through its own origin (nginx proxies /api/ and /ws).
 #                   It also decides the backend's RATE_LIMIT_PROXY_HOPS, which is not a setting.
 #   K8S_BOT2        "true" (default) or "false"; other values are an error. With "false", bot2 is not
-#                   rendered, and --apply deletes any existing bot2 Deployment.
+#                   rendered, and --apply deletes any existing bot2 Deployment and Service.
 #   BACKEND_REPLICAS
 #                   Number of backend pods (default: 1), a whole number of at least 1.
 #   SIEM_OTLP_ENDPOINT
@@ -120,7 +120,7 @@ while IFS= read -r -d '' template; do
   if [[ "$relative_path" == tunnel/* && "$K8S_TUNNEL" != "true" ]]; then
     continue
   fi
-  if [[ "$relative_path" == deployments/bot2.yaml && "$K8S_BOT2" != "true" ]]; then
+  if [[ "$relative_path" == */bot2.yaml && "$K8S_BOT2" != "true" ]]; then
     continue
   fi
   output_file="$SCRIPT_DIR/generated/$relative_path"
@@ -153,7 +153,7 @@ if [[ "${1:-}" == "--apply" ]]; then
   fi
   if [[ "$K8S_BOT2" != "true" ]]; then
     # Remove a bot2 left over from an earlier deployment with it
-    "${KUBECTL[@]}" delete -n towerfall --ignore-not-found deployment/bot2
+    "${KUBECTL[@]}" delete -n towerfall --ignore-not-found deployment/bot2 service/bot2-service
   fi
   # config.js and nginx.conf are mounted with subPath, which never picks up
   # ConfigMap changes, so restart the frontend to load the applied config

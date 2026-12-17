@@ -1,15 +1,17 @@
 """Tests for `bot model` commands on a registry holding both model formats."""
 
 import json
+import shutil
 import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+import torch
 from stable_baselines3 import PPO
 from stable_baselines3.common.vec_env import DummyVecEnv
-from typer.testing import CliRunner
+from typer.testing import CliRunner, Result
 
 from bot.cli.commands import model as model_cli
 from bot.cli.main import app
@@ -19,6 +21,7 @@ from bot.training.registry import (
     ModelRegistry,
     OpponentEvaluation,
     PlayCounts,
+    StorageBackend,
     TrainingMetrics,
     model_registry,
 )
@@ -726,3 +729,125 @@ class TestModelEvaluate:
         assert result.exit_code == 1
         output = " ".join(result.stdout.split())
         assert "predates the SB3 format" in output
+
+
+class TestModelCopy:
+    """`bot model copy` between two registries."""
+
+    @staticmethod
+    def _copy(model_id: str, source: Path, target: Path) -> Result:
+        return runner.invoke(
+            app,
+            [
+                "model",
+                "copy",
+                model_id,
+                "--registry",
+                str(source),
+                "--to",
+                str(target),
+            ],
+        )
+
+    def test_copy_keeps_the_metadata_and_the_other_models(self, tmp_path: Path) -> None:
+        """AC2.5: the copy's metadata is the original's, and it loads."""
+        source = ModelRegistry(tmp_path / "source")
+        target = ModelRegistry(tmp_path / "target")
+        kept = add_sb3_model(target)
+        kept_metadata = target.get_metadata(kept)
+        add_sb3_model(source)
+        model_id = add_sb3_model(source, seed=1, total_timesteps=2048)
+
+        result = self._copy(model_id, source.registry_path, target.registry_path)
+
+        assert result.exit_code == 0, result.output
+        original, metadata = source.get_sb3_model(model_id, device="cpu")
+        copy, copied_metadata = target.get_sb3_model(model_id, device="cpu")
+        assert copied_metadata == metadata
+        assert target.list_models() == [kept_metadata, metadata]
+        target.get_sb3_model(kept, device="cpu")
+        for name, weights in original.policy.state_dict().items():
+            assert torch.equal(copy.policy.state_dict()[name], weights)
+
+    def test_copy_replaces_no_model(self, tmp_path: Path) -> None:
+        source = ModelRegistry(tmp_path / "source")
+        target = ModelRegistry(tmp_path / "target")
+        model_id = add_sb3_model(source)
+        assert add_sb3_model(target, seed=1) == model_id
+        before = target.get_metadata(model_id)
+
+        result = self._copy(model_id, source.registry_path, target.registry_path)
+
+        assert result.exit_code == 1
+        assert "already exists" in result.output
+        assert target.get_metadata(model_id) == before
+
+    def test_copy_of_an_unknown_model(self, tmp_path: Path) -> None:
+        result = self._copy("ppo_gen_007", tmp_path / "source", tmp_path / "target")
+        assert result.exit_code == 1
+        assert "not found" in result.output
+
+    def test_copy_of_a_model_without_its_file(self, tmp_path: Path) -> None:
+        source = ModelRegistry(tmp_path / "source")
+        target = ModelRegistry(tmp_path / "target")
+        model_id = add_sb3_model(source)
+        (source.registry_path / "models" / model_id / "model.zip").unlink()
+
+        result = self._copy(model_id, source.registry_path, target.registry_path)
+
+        assert result.exit_code == 1
+        assert "is missing" in result.output
+        assert target.list_models() == []
+        assert list(target.registry_path.glob("models/*")) == []
+
+    @pytest.mark.parametrize(
+        "update",
+        [
+            {"checkpoint_path": "models/../../outside/model.zip"},
+            {"model_id": "../../outside"},
+        ],
+    )
+    def test_copy_stays_in_the_target(
+        self, tmp_path: Path, update: dict[str, str]
+    ) -> None:
+        source = ModelRegistry(tmp_path / "source")
+        target = ModelRegistry(tmp_path / "target")
+        model_id = add_sb3_model(source)
+        metadata = source.get_metadata(model_id).model_copy(update=update)
+        metadata_path = source.registry_path / "models" / model_id / "metadata.json"
+        metadata_path.write_text(metadata.model_dump_json(), encoding="utf-8")
+        # The file is there, so only the check of the path refuses it
+        (tmp_path / "outside").mkdir()
+        (tmp_path / "outside" / "model.zip").touch()
+
+        result = self._copy(model_id, source.registry_path, target.registry_path)
+
+        assert result.exit_code == 1
+        assert "The metadata of model" in result.output
+        assert list(target.registry_path.glob("models/*")) == []
+
+    @pytest.mark.parametrize(
+        ("owner", "function"),
+        [(shutil, "copyfile"), (StorageBackend, "save_metadata")],
+    )
+    def test_failed_copy_leaves_nothing(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        owner: object,
+        function: str,
+    ) -> None:
+        source = ModelRegistry(tmp_path / "source")
+        target = ModelRegistry(tmp_path / "target")
+        model_id = add_sb3_model(source)
+
+        def fail(*_: object) -> None:
+            raise OSError("disk full")
+
+        monkeypatch.setattr(owner, function, fail)
+        result = self._copy(model_id, source.registry_path, target.registry_path)
+
+        assert result.exit_code == 1
+        assert "disk full" in result.output
+        assert target.list_models() == []
+        assert list(target.registry_path.glob("models/*")) == []

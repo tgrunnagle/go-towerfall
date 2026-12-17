@@ -523,3 +523,35 @@ def export_model(
     shutil.copy2(source_path, output)
 
     print_success(f"Model exported to {output}")
+
+
+@app.command("copy")
+def copy_model(
+    model_id: Annotated[
+        str,
+        typer.Argument(help="Model ID to copy"),
+    ],
+    target_path: Annotated[
+        str,
+        typer.Option("--to", "-t", help="Path to the registry to copy it to"),
+    ],
+    registry_path: Annotated[
+        str,
+        typer.Option("--registry", "-r", help="Path to model registry"),
+    ] = DEFAULT_REGISTRY_PATH,
+) -> None:
+    """Copy a model to another registry, under the same ID.
+
+    Examples:
+        uv run python -m bot.cli model copy ppo_gen_003 --registry ./model_registry --to ./models
+    """
+    try:
+        get_registry(registry_path).copy_model(model_id, get_registry(target_path))
+    except ModelNotFoundError:
+        print_error(f"Model '{model_id}' not found in registry")
+        raise typer.Exit(1)
+    except Exception as e:
+        print_error(f"Failed to copy model: {e}")
+        raise typer.Exit(1)
+
+    print_success(f"Model '{model_id}' copied to {target_path}")
