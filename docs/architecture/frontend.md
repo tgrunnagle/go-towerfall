@@ -23,6 +23,7 @@ frontend/
 │   ├── AnimationsManager.js        # Short-lived visual effects
 │   ├── KillEffects.js              # A kill's particles, shake and hit-pause, reduced motion
 │   ├── KillFeed.js                 # Who killed whom, at the top right
+│   ├── KillCalls.js                # Which kills the kill feed calls out: revenge, double kill
 │   ├── MatchScore.js               # Score of a match at the top centre, when a round starts
 │   ├── Crown.js                    # Who leads a match, and the crown drawn for the leader
 │   ├── Countdown.js                # 3, 2, 1, Go! at the start of a round
@@ -465,9 +466,9 @@ The server sends nothing for it: the client shows pictures of what it has drawn 
 
 The last kills, at the top right, below the training box if there is one. A line shows the killer's name, an arrow and the victim's name, each in the player's colour and cut to `OVERLAY_NAME_LENGTH` (16) characters. It stays for `KILL_FEED_TIME_MS` (4 s), the newest is first, and there are at most `KILL_FEED_MAX_LINES` (4).
 
-`add()` (L62-69) stores the names and colours when the event arrives, so a player who leaves later stays named. A player the client does not hold at that time, such as a killer who has left, is shown as "?".
+`add()` (L21-28) stores the names and colours when the event arrives, so a player who leaves later stays named. A player the client does not hold at that time, such as a killer who has left, is shown as "?".
 
-**Calls.** A line can end with a call in `KILL_FEED_CALL_COLOR`, a gold. `KillCalls.call()` (L36-46) works it out from the `player_died` events this client has seen, so who joined late sees fewer calls, and the server sends nothing for it:
+**Calls.** A line can end with a call in `KILL_FEED_CALL_COLOR`, a gold. `KillCalls.call()` in [KillCalls.js](../../frontend/public/KillCalls.js) (L27-41) works it out from the `player_died` events this client has seen, so who joined late sees fewer calls, and the server sends nothing for it:
 
 - **Revenge**: a kill of the player who killed the killer last in this match, also in an earlier round. The line says "Revenge!". A revenge settles the score: the same death does not count for a second one, so if B kills A again, with no death of B in between, that line says nothing.
 - **Double kill**: a kill at most `DOUBLE_KILL_MS` (2 s) after the killer's last kill in this round. The line says "Double kill!", also when it is a revenge too, and also for the second of two deaths one blast makes. Times are on the server's sim clock, the `simTimeMs` of the message that carries the event, so network latency does not count. A third kill as soon after gets the same call: there are no calls for three or more.
@@ -481,7 +482,7 @@ In a match room every `GameState` message carries `match` (see [backend.md](back
 
 **Crown.** The [leader](backend.md#matches) of a match wears a crown. `matchLeader()` in [Crown.js](../../frontend/public/Crown.js) works it out from `match.scores`: the one player with the most wins, and nobody with a tie for the most, before anybody has won, or in free play. No message names it. The score draws the crown to the left of the leader's line, and leaves as much room at the right, so that the names stay centred. `GameStateManager.markLeader()` tells each player whether it leads after every update, and `PlayerGameObject.drawLeaderCrown()` draws the crown centred above its head: over the arrow icons, or for the current player over its marker. A player that a [cloak](#items) hides from this client is drawn as a shimmer only, so it has no crown in the arena, and the score does not tell where it is. The crown is the `crown` frame of `crown.png`, which `scripts/generate-art.js` draws, or a plain gold shape with three points until the sheet loads.
 
-**Round start.** The server forgets the held keys when it places the players, at the start of the countdown of a round. So when `isRoundStart()` (L7-10) finds that a countdown has started, `Game.resendMoveKeys()` sends a key-down for A and D if they are still held, the last pressed one last. The server remembers them, and the player walks as soon as the countdown ends, without a new press. Nothing is sent again when `playing` starts. W, S and Space are not sent again, since they act when they are pressed, not while they are held.
+**Round start.** The server forgets the held keys when it places the players, at the start of the countdown of a round. So when `isRoundStart()` (L8-11) finds that a countdown has started, `Game.resendMoveKeys()` sends a key-down for A and D if they are still held, the last pressed one last. The server remembers them, and the player walks as soon as the countdown ends, without a new press. Nothing is sent again when `playing` starts. W, S and Space are not sent again, since they act when they are pressed, not while they are held.
 
 **Countdown.** During the countdown `match` carries `countdownEndMs`, the sim time at which it ends. `Countdown` in [Countdown.js](../../frontend/public/Countdown.js) times that end from when each message arrived, `simTimeMs` before it, so it is off by the network latency. Of the messages of one countdown the one that puts the end earliest counts, so one that was held up on its way does not turn the countdown back. `draw()` shows 3, 2 and 1 large in the middle of the canvas, `COUNTDOWN_STEP_MS` (0.6 s) each, and then "Go!" for `COUNTDOWN_GO_MS` (0.5 s), also to spectators. A client whose first message comes later starts at the step that is due. A match that ends during the countdown, since a player left, ends it without "Go!". Each step has a sound (see Sounds below).
 
@@ -768,7 +769,8 @@ window.APP_CONFIG = {
 | State updates | GameStateManager.js | 134-290 | handleGameStateUpdate |
 | Canvas rendering | GameStateManager.js | 333-419 | render, renderWorldOrReplay, renderWorld, drawWorld |
 | Kill effects | KillEffects.js | 5-70 | createBurstAnimation, Impact |
-| Kill feed | KillFeed.js | 6-95 | KillCalls, KillFeed |
+| Kill feed | KillFeed.js | 4-54 | KillFeed |
+| Kill feed calls | KillCalls.js | 3-42 | REVENGE, DOUBLE_KILL, KillCalls |
 | Replay | Replay.js | 12-107 | isWinningKill, Replay |
 | Match score | MatchScore.js | 8-56 | isRoundStart, drawMatchScore |
 | Crown of the leader | Crown.js | 4-48 | matchLeader, drawCrown |

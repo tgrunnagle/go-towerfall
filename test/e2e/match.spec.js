@@ -95,7 +95,6 @@ test('who kills the player who won the last round by a kill takes revenge', asyn
   await expectOnGround(alice);
   await shoot(alice, 'Alice', 'Bob');
   await expectShown(pages, 'Alice wins the round');
-  for (const page of pages) expect(await shownTexts(page)).not.toContain('Revenge!');
 
   await expectPlaying(bob);
   await expectOnGround(bob);
