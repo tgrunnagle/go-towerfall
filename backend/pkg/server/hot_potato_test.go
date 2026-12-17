@@ -281,7 +281,7 @@ func TestHotPotato_Explodes_CreditsPasser(t *testing.T) {
 		r.touch("victim", "holder")
 
 		r.runUntil(t, potatoFuse)
-		r.assertKills(t, map[string]PlayerStats{"holder": {Kills: 1, Deaths: 1}, "victim": {Deaths: 1}})
+		r.assertKills(t, map[string]PlayerStats{"holder": {Kills: 1, Deaths: 1, SelfKills: 1}, "victim": {Deaths: 1}})
 	})
 
 	t.Run("never passed on", func(t *testing.T) {
@@ -292,7 +292,7 @@ func TestHotPotato_Explodes_CreditsPasser(t *testing.T) {
 		update := r.runUntil(t, potatoFuse)
 
 		assertExplosion(t, update, openX, openY)
-		r.assertKills(t, map[string]PlayerStats{"holder": {Kills: 1, Deaths: 1}, "victim": {Deaths: 1}})
+		r.assertKills(t, map[string]PlayerStats{"holder": {Kills: 1, Deaths: 1, SelfKills: 1}, "victim": {Deaths: 1}})
 	})
 
 	t.Run("no pass in the tick that it explodes", func(t *testing.T) {
@@ -304,7 +304,7 @@ func TestHotPotato_Explodes_CreditsPasser(t *testing.T) {
 		update := r.tick(t)
 
 		assertExplosion(t, update, openX, openY)
-		r.assertKills(t, map[string]PlayerStats{"holder": {Kills: 1, Deaths: 1}, "victim": {Deaths: 1}})
+		r.assertKills(t, map[string]PlayerStats{"holder": {Kills: 1, Deaths: 1, SelfKills: 1}, "victim": {Deaths: 1}})
 		r.assertHolders(t)
 	})
 

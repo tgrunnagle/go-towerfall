@@ -70,7 +70,7 @@ func TestBouncyArrow_HitsShooterAfterBounce(t *testing.T) {
 				if deadAt < 0 {
 					t.Fatal("the arrow did not hit its shooter on its way back")
 				}
-				assertStats(t, room, "killer", PlayerStats{Deaths: 1})
+				assertStats(t, room, "killer", PlayerStats{Deaths: 1, SelfKills: 1})
 				// The arrow is used up, and the dead player dropped one of its own
 				if flying, grounded := usableArrows(room); flying != 0 || grounded != 1 {
 					t.Errorf("%d arrows flying and %d landed, want 0 and 1", flying, grounded)
