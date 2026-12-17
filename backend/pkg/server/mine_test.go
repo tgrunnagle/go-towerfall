@@ -172,6 +172,22 @@ func TestMine_Expires_OrdinaryArrow(t *testing.T) {
 	}
 }
 
+func TestMine_Expired_LiesAsLongAsALandedArrow(t *testing.T) {
+	t.Parallel()
+	room, clock := newManualClockRoom(t, nil)
+	placePlayer(room, roomPlayer(t, room, "victim"), besideMine(200), besideMineY)
+	arrow := landMine(t, room, clock)
+
+	runTicks(room, clock, 30*time.Second+landedLifetime-testTickInterval)
+	if !inRoom(room, arrow) {
+		t.Fatal("the arrow vanished early")
+	}
+	runTicks(room, clock, testTickInterval)
+	if inRoom(room, arrow) {
+		t.Error("the arrow is still there")
+	}
+}
+
 func TestMineArrow_HitsPlayer_LeavesNoMine(t *testing.T) {
 	t.Parallel()
 	room, clock := newManualClockRoom(t, nil)

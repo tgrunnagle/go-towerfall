@@ -39,7 +39,10 @@ const framesDrawn = (drawn, frame) => drawn.filter(({ name, args }) => name === 
     && args[0] === sprites.images.items && args[1] === FRAMES[frame].x && args[2] === FRAMES[frame].y).length;
 const recallFills = () => fills.filter(colour => colour === Constants.RECALL_COLOR).length;
 // How often the mark was drawn at the place of the arrow
-const marks = (drawn) => drawn.filter(({ name, args }) => name === 'arc' && args[0] === 600 && args[1] === 400).length;
+const marks = (drawn) => drawn.filter(({ name, args, x, y }) => (sprites.images.items
+    ? name === 'drawImage' && args[1] === FRAMES.recallMark.x && args[2] === FRAMES.recallMark.y
+        && x + args[7] / 2 === 600 && y + args[8] / 2 === 400
+    : name === 'arc' && args[0] === 600 && args[1] === 400)).length;
 
 for (const [name, images] of [['with', SHEETS], ['without', {}]]) {
     test(`a recall arrow is drawn ${name} sprites, as an item and in effect`, () => {

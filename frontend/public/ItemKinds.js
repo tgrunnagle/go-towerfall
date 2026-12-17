@@ -1,4 +1,5 @@
 import { Constants } from './Constants.js';
+import { ART_SCALE, FRAMES, sprites } from './Sprites.js';
 
 // How each kind of item is drawn, by the kind the server sends:
 //   itemFrame, itemCentreY   frame of the item in the arena, and the art pixel row of it
@@ -165,6 +166,12 @@ const UNKNOWN_KIND = {
 
 export const itemKind = (kind) => Object.hasOwn(ITEM_KINDS, kind) ? ITEM_KINDS[kind] : UNKNOWN_KIND;
 
+// Draws a frame of the item sheet, which must be loaded, with its middle at (x, y)
+function drawCentred(canvasCtx, name, x, y, scale = 1) {
+    const { w, h } = FRAMES[name];
+    sprites.draw(canvasCtx, name, x - w * ART_SCALE * scale / 2, y - h * ART_SCALE * scale / 2, { scale });
+}
+
 // A disc with a fuse
 function drawPlainBomb(canvasCtx, x, y, radius) {
     canvasCtx.beginPath();
@@ -192,6 +199,10 @@ function drawPlainMine(canvasCtx, x, y, radius) {
 // The light of a mine at (x, y): steady until it is armed, and blinking from then on
 function drawMineLight(canvasCtx, x, y, { arm }, timestamp) {
     const isOn = !arm || Math.floor(timestamp / Constants.MINE_BLINK_MS) % 2 === 0;
+    if (sprites.isLoaded('items')) {
+        drawCentred(canvasCtx, isOn ? 'mineLight' : 'mineLightOff', x, y);
+        return;
+    }
     canvasCtx.beginPath();
     canvasCtx.arc(x, y, Constants.MINE_LIGHT_RADIUS_PX, 0, Math.PI * 2);
     canvasCtx.fillStyle = isOn ? Constants.MINE_LIGHT_COLOR : Constants.MINE_LIGHT_OFF_COLOR;
@@ -219,10 +230,16 @@ function drawPlainShield(canvasCtx, x, y, radius) {
 
 // A bubble around the player
 function drawShieldBubble(canvasCtx, x, y, playerRadius) {
+    const radius = playerRadius + Constants.SHIELD_BUBBLE_OFFSET_PX;
     canvasCtx.beginPath();
-    canvasCtx.arc(x, y, playerRadius + Constants.SHIELD_BUBBLE_OFFSET_PX, 0, Math.PI * 2);
+    canvasCtx.arc(x, y, radius, 0, Math.PI * 2);
     canvasCtx.fillStyle = Constants.SHIELD_BUBBLE_FILL_COLOR;
     canvasCtx.fill();
+    if (sprites.isLoaded('items')) {
+        // Drawn for a player of the normal size
+        drawCentred(canvasCtx, 'shieldBubble', x, y, radius / (Constants.PLAYER_RADIUS_PX + Constants.SHIELD_BUBBLE_OFFSET_PX));
+        return;
+    }
     canvasCtx.strokeStyle = Constants.SHIELD_BUBBLE_COLOR;
     canvasCtx.lineWidth = Constants.SHIELD_BUBBLE_LINE_WIDTH;
     canvasCtx.stroke();
@@ -339,12 +356,17 @@ function drawBlackHole(canvasCtx, x, y, { rch }, timestamp) {
     canvasCtx.lineWidth = Constants.BLACK_HOLE_REACH_LINE_WIDTH;
     canvasCtx.stroke();
 
+    const turns = (timestamp / 1000) * Constants.BLACK_HOLE_SWIRL_HZ;
+    if (sprites.isLoaded('items')) {
+        drawCentred(canvasCtx, `blackHoleCore${Math.floor(turns * 8) % 4}`, x, y);
+        return;
+    }
     const radius = Constants.BLACK_HOLE_CORE_RADIUS_PX;
     canvasCtx.beginPath();
     canvasCtx.arc(x, y, radius, 0, Math.PI * 2);
     canvasCtx.fillStyle = Constants.BLACK_HOLE_CORE_COLOR;
     canvasCtx.fill();
-    const turn = (timestamp / 1000) * Constants.BLACK_HOLE_SWIRL_HZ * Math.PI * 2;
+    const turn = turns * Math.PI * 2;
     canvasCtx.strokeStyle = Constants.BLACK_HOLE_PLAIN_COLOR;
     canvasCtx.lineWidth = 3;
     [0, Math.PI].forEach((offset) => {
@@ -373,7 +395,11 @@ function drawPlainRecall(canvasCtx, x, y, radius) {
 
 // The mark on a landed arrow that is about to fly back: nobody can pick it up
 function drawRecallMark(canvasCtx, x, y) {
-    drawPlainRecall(canvasCtx, x, y, Constants.RECALL_MARK_RADIUS_PX);
+    if (sprites.isLoaded('items')) {
+        drawCentred(canvasCtx, 'recallMark', x, y);
+    } else {
+        drawPlainRecall(canvasCtx, x, y, Constants.RECALL_MARK_RADIUS_PX);
+    }
 }
 
 // A boot that points right, with a wing at its heel
@@ -394,7 +420,17 @@ function drawPlainBoot(canvasCtx, x, y, radius) {
 // A wing at each foot of a player
 function drawBootWings(canvasCtx, x, y, playerRadius) {
     [-1, 1].forEach((side) => {
-        drawWing(canvasCtx, x + side * playerRadius * 0.45, y + playerRadius * 0.8, side, playerRadius * 0.7);
+        const rootX = x + side * playerRadius * 0.45;
+        const rootY = y + playerRadius * 0.8;
+        if (sprites.isLoaded('items')) {
+            // The root is in the lower corner of the frame that is nearer to the player
+            const scale = playerRadius / Constants.PLAYER_RADIUS_PX;
+            const { w, h } = FRAMES.bootWing;
+            const left = side > 0 ? rootX : rootX - w * ART_SCALE * scale;
+            sprites.draw(canvasCtx, 'bootWing', left, rootY - h * ART_SCALE * scale, { flip: side < 0, scale });
+        } else {
+            drawWing(canvasCtx, rootX, rootY, side, playerRadius * 0.7);
+        }
     });
 }
 
@@ -432,8 +468,22 @@ function drawPlainMagnet(canvasCtx, x, y, radius) {
     canvasCtx.stroke();
 }
 
+// From the middle of a player to the near edge of the magnetArcs frame, in art pixels
+const MAGNET_ARCS_GAP = 16;
+
 // Two arcs at each side of a player, one outside the other
 function drawMagnetArcs(canvasCtx, x, y, playerRadius) {
+    if (sprites.isLoaded('items')) {
+        // Drawn for a player of the normal size, with the inner arc at the first offset
+        const [offset] = Constants.MAGNET_ARC_OFFSETS_PX;
+        const scale = (playerRadius + offset) / (Constants.PLAYER_RADIUS_PX + offset);
+        const { w, h } = FRAMES.magnetArcs;
+        const top = y - h * ART_SCALE * scale / 2;
+        const gap = MAGNET_ARCS_GAP * ART_SCALE * scale;
+        sprites.draw(canvasCtx, 'magnetArcs', x + gap, top, { scale });
+        sprites.draw(canvasCtx, 'magnetArcs', x - gap - w * ART_SCALE * scale, top, { flip: true, scale });
+        return;
+    }
     canvasCtx.strokeStyle = Constants.MAGNET_COLOR;
     canvasCtx.lineWidth = Constants.MAGNET_ARC_LINE_WIDTH;
     [0, Math.PI].forEach((middle) => {
@@ -505,8 +555,8 @@ export function fuseTicks(leftMs) {
     return first * burntSec + (last - first) * burntSec ** 2 / (2 * fuseSec);
 }
 
-// The potato in its holder's hands, with a spark at its fuse that flares up with each tick, and
-// a glow around the holder that grows stronger until the end
+// The hot potato in its holder's hands, which is dynamite with a watch on it, and a glow around the
+// holder that grows stronger until the end
 function drawHotPotato(canvasCtx, x, y, playerRadius, leftMs) {
     const burnt = 1 - Math.min(Math.max(leftMs / (Constants.HOT_POTATO_TIME_SEC * 1000), 0), 1);
     const { HOT_POTATO_GLOW_MIN_ALPHA: minAlpha, HOT_POTATO_GLOW_MAX_ALPHA: maxAlpha } = Constants;
@@ -519,27 +569,26 @@ function drawHotPotato(canvasCtx, x, y, playerRadius, leftMs) {
     canvasCtx.restore();
 
     // As much bigger in the hands of a giant as the giant is
-    const radius = Constants.HOT_POTATO_RADIUS_PX * playerRadius / Constants.PLAYER_RADIUS_PX;
+    const scale = playerRadius / Constants.PLAYER_RADIUS_PX;
     const middle = y + playerRadius * 0.4;
+    if (sprites.isLoaded('items')) {
+        drawCentred(canvasCtx, 'dynamite', x, middle, scale);
+    } else {
+        drawPlainDynamite(canvasCtx, x, middle, Constants.HOT_POTATO_RADIUS_PX * scale);
+    }
+}
+
+// A red box with a watch on it
+function drawPlainDynamite(canvasCtx, x, y, radius) {
+    canvasCtx.fillStyle = Constants.HOT_POTATO_STICK_COLOR;
+    canvasCtx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
     canvasCtx.beginPath();
-    canvasCtx.ellipse(x, middle, radius * 1.3, radius, 0, 0, Math.PI * 2);
-    canvasCtx.fillStyle = Constants.HOT_POTATO_COLOR;
+    canvasCtx.arc(x, y, radius * 0.6, 0, Math.PI * 2);
+    canvasCtx.fillStyle = Constants.HOT_POTATO_FACE_COLOR;
     canvasCtx.fill();
     canvasCtx.strokeStyle = Constants.HOT_POTATO_RIM_COLOR;
     canvasCtx.lineWidth = 2;
     canvasCtx.stroke();
-
-    // The fuse burns down to the potato
-    const fuseX = x + radius * (1 - burnt) * 0.8;
-    const fuseY = middle - radius * (1 + (1 - burnt) * 0.8);
-    canvasCtx.beginPath();
-    canvasCtx.moveTo(x, middle - radius);
-    canvasCtx.lineTo(fuseX, fuseY);
-    canvasCtx.stroke();
-    canvasCtx.beginPath();
-    canvasCtx.arc(fuseX, fuseY, radius * (0.6 - 0.35 * (fuseTicks(leftMs) % 1)), 0, Math.PI * 2);
-    canvasCtx.fillStyle = Constants.HOT_POTATO_SPARK_COLOR;
-    canvasCtx.fill();
 }
 
 // A disc with a rim
