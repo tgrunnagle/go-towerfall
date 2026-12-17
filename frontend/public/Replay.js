@@ -31,7 +31,10 @@ export class Replay {
         this.spareCanvases = [];
         // When the next picture is due
         this.dueMs = 0;
-        this.end();
+        // When the kill happened that is replayed, or will be. Null without a replay
+        this.killMs = null;
+        // When the first moment that the replay shows was
+        this.fromMs = null;
     }
 
     // Starts the replay of a kill at nowMs, which begins a little later. None with reduced
@@ -48,9 +51,7 @@ export class Replay {
     }
 
     end() {
-        // When the kill happened that is replayed, or will be
         this.killMs = null;
-        // When the first moment shown was
         this.fromMs = null;
     }
 

@@ -450,8 +450,8 @@ A `player_died` event makes a kill felt, on top of the blink of the body:
 
 The server sends nothing for it: the client shows pictures of what it has drawn itself, so a replay shows a cloaked player only as this client saw it then, and includes the shake and the hit-pause.
 
-- **Pictures.** In a match room, `keep()` (L85-97) copies the canvas after `renderWorld()` and before the overlays, for the last 1.2 s, at most `REPLAY_PICTURES_PER_SEC` (60) a second. Each has half the size of the room in game pixels (400x300), which is the size of the art's own pixels. The at most 72 canvases are used again and take about 35 MB. `reset()` frees them: when the game is left, also with the browser's Back button, and when the client joins or rejoins a room. In free play and with reduced motion none are kept.
-- **Start.** `isWinningKill()` (L12-17) finds it in the update that ends the round, which carries the new phase and the deaths of its tick: the phase leaves `playing`, somebody has won, and somebody other than the winner has died. So there is no replay after a draw, or after a win because the others left. `start()` (L39-48) also refuses one with reduced motion, or with less than `REPLAY_MIN_MS` (0.5 s) of pictures, as after a join or on a page that was hidden.
+- **Pictures.** In a match room, `keep()` (L86-98) copies the canvas after `renderWorld()` and before the overlays, for the last 1.2 s, at most `REPLAY_PICTURES_PER_SEC` (60) a second. Each has half the size of the room in game pixels (400x300), which is the size of the art's own pixels. The at most 72 canvases are used again and take about 35 MB. `reset()` frees them: when the game is left, also with the browser's Back button, and when the client joins or rejoins a room. In free play and with reduced motion none are kept.
+- **Start.** `isWinningKill()` (L12-17) finds it in the update that ends the round, which carries the new phase and the deaths of its tick: the phase leaves `playing`, somebody has won, and somebody other than the winner has died. So there is no replay after a draw, or after a win because the others left. `start()` (L42-51) also refuses one with reduced motion, or with less than `REPLAY_MIN_MS` (0.5 s) of pictures, as after a join or on a page that was hidden.
 - **Times.** It begins `REPLAY_DELAY_MS` (0.4 s) after that update, and shows what happened from `REPLAY_BEFORE_MS` (1 s) before the update to `REPLAY_AFTER_MS` (0.2 s) after it at `REPLAY_SPEED` (0.5), so it takes 2.4 s. With fewer pictures it begins with the oldest one and is shorter. It is over 2.8 s after the update, which fits in the 3 s of `round_over` (see [backend.md](backend.md#matches)).
 - **Meanwhile** it stands in for the world only. The overlays and the reticle are drawn over it, and messages, keys, the aim and the sounds of the game go on. No sound plays again, and no pictures are taken. It ends at once when the phase changes or the game is left.
 
@@ -520,7 +520,7 @@ Game timing and rendering constants:
 - Room effect banner settings (L253-260): font, colours, padding, height, gaps
 - Kill feed settings (L262-270)
 - Plain reticle settings (L272-278): size, line and outline widths, colours
-- Replay settings (L280-291): times, speed, pictures per second, the label
+- Replay settings (L280-292): times, speed, pictures per second, the label
 
 ## React Application
 
@@ -748,7 +748,7 @@ window.APP_CONFIG = {
 | Canvas rendering | GameStateManager.js | 329-411 | render, renderWorldOrReplay, renderWorld, drawWorld |
 | Kill effects | KillEffects.js | 5-70 | createBurstAnimation, Impact |
 | Kill feed | KillFeed.js | 9-50 | KillFeed |
-| Replay | Replay.js | 12-106 | isWinningKill, Replay |
+| Replay | Replay.js | 12-107 | isWinningKill, Replay |
 | Match score | MatchScore.js | 7-46 | isRoundStart, drawMatchScore |
 | Room effects | RoomEffects.js | 9-94 | RoomEffects: banners and tint; drawIcon |
 | Sounds and mute | Sounds.js | 8-144 | SOUNDS, SoundPlayer |

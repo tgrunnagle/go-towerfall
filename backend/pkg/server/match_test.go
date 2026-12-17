@@ -138,7 +138,9 @@ func TestMatch_RoundWon_ScoresAndRestarts(t *testing.T) {
 	m.assertWins(map[string]int{"killer": 1})
 }
 
-// The client's replay of a winning kill needs 2.8 s of it.
+// The client's replay of a winning kill needs 2.8 s of it: it starts after 0.4 s and shows 1.2 s
+// at half speed (REPLAY_DELAY_MS, REPLAY_BEFORE_MS, REPLAY_AFTER_MS and REPLAY_SPEED in
+// frontend/public/Constants.js).
 func TestMatch_RoundOver_LastsThreeSeconds(t *testing.T) {
 	t.Parallel()
 	m := newMatchTest(t, 2)
