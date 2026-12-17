@@ -137,7 +137,7 @@ def create_model_detail_panel(model: Any) -> Panel:
         content += "\n\n[bold cyan]Evaluations[/bold cyan]"
         for evaluation in model.evaluations:
             content += (
-                f"\n  vs {evaluation.opponent}: win rate {evaluation.win_rate:.1%} "
+                f"\n  vs {evaluation.opponent_label}: win rate {evaluation.win_rate:.1%} "
                 f"(95% CI {evaluation.win_rate_low:.1%} to "
                 f"{evaluation.win_rate_high:.1%}), {evaluation.wins}/"
                 f"{evaluation.losses}/{evaluation.draws} W/L/D over "

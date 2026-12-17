@@ -83,6 +83,10 @@ class TerminationConfig:
             Useful for competitive scenarios. Set to None to disable.
         use_game_over_signal: Honor game's own termination signal (round/match over).
             This catches server-side game endings.
+        last_standing: Judge the episode as a round of a match: the agent wins
+            when every opponent is dead and it is not, whoever killed them.
+            Needs max_deaths 1 and max_opponent_deaths set to the number of
+            opponents, in rooms where the dead stay dead.
     """
 
     # Time-based termination
@@ -101,6 +105,9 @@ class TerminationConfig:
     # Game-level signals
     use_game_over_signal: bool = True  # Honor game's own termination signal
 
+    # How the outcome is judged
+    last_standing: bool = False  # Win by outliving every opponent, not by kills
+
     @classmethod
     def one_life(cls, max_timesteps: int | None) -> TerminationConfig:
         """The one-life preset: terminate on the first agent or opponent death.
@@ -112,6 +119,23 @@ class TerminationConfig:
             max_timesteps=max_timesteps,
             max_deaths=1,
             max_opponent_deaths=1,
+        )
+
+    @classmethod
+    def last_one_standing(
+        cls, opponents: int, max_timesteps: int | None
+    ) -> TerminationConfig:
+        """The free-for-all preset: play until the agent or every opponent is dead.
+
+        Args:
+            opponents: Number of opponents in the room
+            max_timesteps: Steps before the episode is truncated (a draw)
+        """
+        return cls(
+            max_timesteps=max_timesteps,
+            max_deaths=1,
+            max_opponent_deaths=opponents,
+            last_standing=True,
         )
 
     def __post_init__(self) -> None:
@@ -126,6 +150,12 @@ class TerminationConfig:
             raise ValueError("target_kills must be positive or None")
         if self.target_score_diff is not None and self.target_score_diff <= 0:
             raise ValueError("target_score_diff must be positive or None")
+        if self.last_standing and (
+            self.max_deaths != 1 or self.max_opponent_deaths is None
+        ):
+            raise ValueError(
+                "last_standing needs max_deaths 1 and max_opponent_deaths set"
+            )
 
 
 class TerminationTracker:
@@ -297,10 +327,23 @@ class TerminationTracker:
         return self._episode_opponent_deaths
 
     @property
+    def outcome(self) -> Outcome:
+        """The episode's outcome: see `episode_outcome`, or with `last_standing`
+        a loss if the agent died, a win if every opponent did, else a draw."""
+        if not self.config.last_standing:
+            return episode_outcome(self._episode_kills, self._episode_deaths)
+        if self._episode_deaths > 0:
+            return "loss"
+        needed = self.config.max_opponent_deaths
+        if needed is not None and self._episode_opponent_deaths >= needed:
+            return "win"
+        return "draw"
+
+    @property
     def episode_cause(self) -> KillCause | None:
         """What decided the episode: the agent's last kill in a win, its last
-        death in a loss, and None in a draw."""
-        match episode_outcome(self._episode_kills, self._episode_deaths):
+        death in a loss, and None in a draw or a win without a kill."""
+        match self.outcome:
             case "win":
                 return self._last_kill_cause
             case "loss":

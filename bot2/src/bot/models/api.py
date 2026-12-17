@@ -75,6 +75,7 @@ class CreateGameResponse(BaseModel):
     disable_respawn_timer: bool | None = Field(
         default=None, alias="disableRespawnTimer"
     )
+    disable_respawn: bool | None = Field(default=None, alias="disableRespawn")
     max_kills: int | None = Field(default=None, alias="maxKills")
 
 

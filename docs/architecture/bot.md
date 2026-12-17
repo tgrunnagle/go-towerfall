@@ -138,12 +138,12 @@ One environment, built on the server's stepped rooms. The server must run with `
 
 | Reference | Description |
 |-----------|-------------|
-| [stepped_env.py:304](../../bot2/src/bot/gym/stepped_env.py#L304) | `SteppedVecEnv` - SB3 `VecEnv` over stepped rooms |
-| [stepped_env.py:430](../../bot2/src/bot/gym/stepped_env.py#L430) | `reset()` - Create rooms on first use, then one reset step |
-| [stepped_env.py:450](../../bot2/src/bot/gym/stepped_env.py#L450) | `step_wait()` - One step request, then one reset request for ended envs |
+| [stepped_env.py:311](../../bot2/src/bot/gym/stepped_env.py#L311) | `SteppedVecEnv` - SB3 `VecEnv` over stepped rooms |
+| [stepped_env.py:460](../../bot2/src/bot/gym/stepped_env.py#L460) | `reset()` - Create rooms on first use, then one reset step |
+| [stepped_env.py:480](../../bot2/src/bot/gym/stepped_env.py#L480) | `step_wait()` - One step request, then one reset request for ended envs |
 | [opponents.py](../../bot2/src/bot/gym/opponents.py) | `Opponent` Protocol, `StationaryOpponent`, `RuleBasedOpponent`, `VariedRuleBasedOpponent`, `make_opponent()`, `evaluation_stage()` |
-| [stepped_env.py:111](../../bot2/src/bot/gym/stepped_env.py#L111) | `SteppedEnvError` and its subclasses `TrainingStepAPIDisabledError`, `RoomStepError`, `SimTimeMismatchError` |
-| [stepped_env.py:228](../../bot2/src/bot/gym/stepped_env.py#L228) | `CoalescingTransport` - Sends each request in one write |
+| [stepped_env.py:115](../../bot2/src/bot/gym/stepped_env.py#L115) | `SteppedEnvError` and its subclasses `TrainingStepAPIDisabledError`, `RoomStepError`, `SimTimeMismatchError` |
+| [stepped_env.py:232](../../bot2/src/bot/gym/stepped_env.py#L232) | `CoalescingTransport` - Sends each request in one write |
 
 **Spaces:** `action_space = MultiDiscrete(CONTROL_DIMS)` = `MultiDiscrete([3, 2, 2, 2, 3, 16])`; `observation_space = Box([-1, 1], shape=(EgocentricObservationConfig().total_size,))`, 282 with the defaults.
 
@@ -151,7 +151,9 @@ One environment, built on the server's stepped rooms. The server must run with `
 
 **Steps.** `ticks_per_step` (default 4, 80 ms of sim time) sets how far each step advances every room. Each vector step is one `POST /api/training/step` covering every room: the agent's controls go through the control mapping, and the opponent (see [Opponents](#opponents)) adds its events. The response's object states (players and arrows; the blocks come with the reset step and are kept) become each room's `GameState`, the observation is built with the room's `simTimeMs` as the current time, and reward and termination come from `StandardRewardFunction` and `TerminationTracker`, fed from the response's player stats. Each episode starts with every control released.
 
-**Auto-reset.** An env whose episode ended is reset within the same step, in SB3's convention: one more request resets only the ended rooms; the returned observation is the new episode's first; `infos[i]["terminal_observation"]` holds the ended episode's last; `infos[i]["TimeLimit.truncated"]` is true when the time limit cut it off rather than a termination rule; and `infos[i]["episode"]` holds its return (`r`, the sum of its rewards), length in steps (`l`), kills, deaths, outcome (`win`, `loss` or `draw`) and its `cause` (`arrow`, `stomp`, or `None` for a draw), whether it was a `trade` (see [Termination](#termination-gymterminationpy)), and the agent's `catches`, `shots` and `dashes`. The opponent is reset for the ended envs.
+**Free-for-all.** `extra_opponents` adds an opponent player per entry, each played by an opponent of its own. Such a room is created with `disableRespawn`, so the dead stay dead as in a round of a match (a server whose response does not confirm it raises a `SteppedEnvError`), and by default it uses `TerminationConfig.last_one_standing()`; a `last_standing` config for another number of opponents is refused. Which of the players the agent is, is drawn for each episode: players are placed in the order they joined, and on a map with fewer spawn locations than players (the default map has two) the last one starts on top of another and dies first more often, so an agent that always joined first would have an easier game than its opponents. The draw depends only on the run seed, the env and the episode. `bot model evaluate --num-opponents 2` plays one. Training through the CLI has one opponent.
+
+**Auto-reset.** An env whose episode ended is reset within the same step, in SB3's convention: one more request resets only the ended rooms; the returned observation is the new episode's first; `infos[i]["terminal_observation"]` holds the ended episode's last; `infos[i]["TimeLimit.truncated"]` is true when the time limit cut it off rather than a termination rule; and `infos[i]["episode"]` holds its return (`r`, the sum of its rewards), length in steps (`l`), kills, deaths, outcome (`win`, `loss` or `draw`) and its `cause` (`arrow`, `stomp`, or `None` for a draw or a free-for-all won without a kill), whether it was a `trade` (see [Termination](#termination-gymterminationpy)), and the agent's `catches`, `shots` and `dashes`. The opponent is reset for the ended envs.
 
 **Errors stop the run.** A step is not idempotent (replaying one advances the room twice), so it is sent exactly once. A transport failure, a non-200 response, a room entry with an `errorCode`, or a `simTimeMs` that did not rise by exactly 20 ms × `ticks_per_step` raises a `SteppedEnvError` naming the room and the values; no observation is returned. So do player stats without `stompKills`, `catches`, `arrowsShot` or `dashes`: the server predates them, and reading them as 0 would record its stomps as arrow kills and the agent's actions as none. A server without the step API fails at reset with `TrainingStepAPIDisabledError`, whose message names `TRAINING_STEP_API_ENABLED`.
 
@@ -161,27 +163,29 @@ One environment, built on the server's stepped rooms. The server must run with `
 
 | Reference | Description |
 |-----------|-------------|
-| [reward.py:35-50](../../bot2/src/bot/gym/reward.py#L35-L50) | `RewardConfig` - Reward parameters |
-| [reward.py:53-77](../../bot2/src/bot/gym/reward.py#L53-L77) | `RewardFunction` Protocol |
-| [reward.py:80-195](../../bot2/src/bot/gym/reward.py#L80-L195) | `StandardRewardFunction` - Default implementation |
+| [reward.py:35-53](../../bot2/src/bot/gym/reward.py#L35-L53) | `RewardConfig` - Reward parameters |
+| [reward.py:56-80](../../bot2/src/bot/gym/reward.py#L56-L80) | `RewardFunction` Protocol |
+| [reward.py:83-198](../../bot2/src/bot/gym/reward.py#L83-L198) | `StandardRewardFunction` - Default implementation |
 
-**Defaults:** kill_reward=1.0, death_penalty=-1.0, timestep_penalty=-0.001, stomp_kill_reward=None (a stomp earns `kill_reward`). A training config's `stomp_kill_reward` sets the last one; a value below 1.0 trains a bot that wins more by arrow and less by landing on the opponent.
+**Defaults:** kill_reward=1.0, death_penalty=-1.0, timestep_penalty=-0.001, stomp_kill_reward=None (a stomp earns `kill_reward`). A training config's `stomp_kill_reward` sets the last one; a value below 1.0 trains a bot that wins more by arrow and less by landing on the opponent. `win_reward` (0.0), which the environment adds when the agent wins the episode, is for free-for-alls, where a kill is not yet a win.
 
 #### Termination (`gym/termination.py`)
 
 | Reference | Description |
 |-----------|-------------|
 | [termination.py:66](../../bot2/src/bot/gym/termination.py#L66) | `TerminationConfig` - Episode end conditions; `one_life()` preset |
-| [termination.py:131](../../bot2/src/bot/gym/termination.py#L131) | `TerminationTracker` - Track and check conditions |
+| [termination.py:161](../../bot2/src/bot/gym/termination.py#L161) | `TerminationTracker` - Track and check conditions |
 | [termination.py:49](../../bot2/src/bot/gym/termination.py#L49) | `episode_outcome()` - Win, loss or draw from an episode's kills and deaths |
 
 **Defaults:** max_timesteps=10000, max_deaths=5, use_game_over_signal=True. A termination condition met on the step that also reaches `max_timesteps` terminates the episode rather than truncating it.
 
 **One-life episodes.** Training and evaluation use `TerminationConfig.one_life(max_timesteps)`: the episode terminates at the first agent death or the first opponent death, and is truncated at the step limit: `OrchestratorConfig.max_episode_steps` (750 steps with the defaults) in training, and `min(max_episode_steps, max_eval_episode_steps)` in the orchestrator's evaluations (`max_eval_episode_steps` defaults to 10,000, so it only matters when set lower). `bot model evaluate` uses its `--max-steps` (default 750). The rooms respawn a killed player within the tick (`disableRespawnTimer`), and the room is reset for the next episode. Because one step spans several ticks, the step that ends an episode can report the opponent killed, respawned and killed again; kills past `max_opponent_deaths` (or `target_kills`) and deaths past `max_deaths` happen after the episode ended, so they earn no reward and are not counted. A one-life win therefore counts one kill.
 
+**Last one standing.** `TerminationConfig.last_one_standing(opponents, max_timesteps)` is for free-for-alls: the episode terminates when the agent or every opponent is dead. It is a loss if the agent died, also together with the last opponent, a win if every opponent died, whoever killed them, and a draw at the step limit. A win without a kill has no cause.
+
 **Cause and trades.** The server counts stomp kills apart from kills, so `TerminationTracker` knows what decided an episode: in a win the agent's last kill, in a loss its last death, each an `arrow` or a `stomp`. When one step reports several kills the step's order is unknown, and it counts as a stomp if any of them was one. A `trade` is an episode in which the agent and the opponent died in the same step. A one-life trade is a loss, by whatever killed the agent. A bomb's blast, the server's third way to die, has no cause of its own: training rooms refuse item drops.
 
-- **Outcome**: how an episode ended for the agent. `win`: the agent killed the opponent, with an arrow or a stomp. `loss`: the agent died; a step in which both players die is a loss, so trading lives is not rewarded. `draw`: the step limit was reached (or, rarely, the opponent died to its own arrow). With several lives, the agent won when it killed more often than it died.
+- **Outcome**: how an episode ended for the agent. `win`: the agent killed the opponent, with an arrow or a stomp, or in a free-for-all outlived every opponent. `loss`: the agent died; a step in which both players die is a loss, so trading lives is not rewarded. `draw`: the step limit was reached (or, rarely, the opponent died to its own arrow). With several lives, the agent won when it killed more often than it died.
 - **Win rate**: wins divided by completed episodes, draws counted as not won.
 - **Decisive win rate**: wins divided by wins plus losses, draws left out. Used to compare two policies; `bot model evaluate` prints it with its 95% Wilson interval.
 
@@ -293,7 +297,7 @@ High-level training coordination and self-play.
 | [orchestrator.py:143](../../bot2/src/bot/training/orchestrator.py#L143) | `_TrainingCallback` - SB3 callback feeding the orchestrator |
 | [orchestrator.py:62](../../bot2/src/bot/training/orchestrator.py#L62) | `EnvSpec`, `EnvFactory`, `stepped_env_factory` - How the environments are built |
 | [orchestrator.py:355](../../bot2/src/bot/training/orchestrator.py#L355) | `load_checkpoint()` - Resume from an SB3 archive |
-| [policy_rollout.py:193](../../bot2/src/bot/training/policy_rollout.py#L193) | `run_policy_episodes()` - Play whole episodes with a policy; `wilson_interval()` |
+| [policy_rollout.py:195](../../bot2/src/bot/training/policy_rollout.py#L195) | `run_policy_episodes()` - Play whole episodes with a policy; `wilson_interval()` |
 
 **Key methods:** `setup()`, `train()`, `load_checkpoint()`, `register_callback()`, `register_step_callback()`, `stop()`, `cleanup()`
 
@@ -346,11 +350,11 @@ Every snapshot stays in the registry and, once drawn, in memory on the training 
 |-----------|-------------|
 | [policy_rollout.py](../../bot2/src/bot/training/policy_rollout.py) | `run_policy_episodes()`, `PolicyEvaluation` - Play and summarise episodes: outcomes, win rate, decisive win rate, Wilson intervals, play counts |
 
-**Pretrained models.** `bot2/pretrained/` is a committed registry with two models that beat `rule_based`, one that wins by stomps and one that wins by arrows, as a start for further training with `config/from_pretrained.yaml`. Runs write to their registry, so they use a copy of it (see the [bot2 README](../../bot2/README.md#training-on-from-the-pretrained-models)).
+**Pretrained models.** `bot2/pretrained/` is a committed registry with three models that beat `rule_based`, as a start for further training with `config/from_pretrained.yaml`: `ppo_gen_000` wins by stomps, `ppo_gen_001` by arrows, and `ppo_gen_002`, trained on from it, beats it alone and in free-for-alls against two of it. Runs write to their registry, so they use a copy of it (see the [bot2 README](../../bot2/README.md#training-on-from-the-pretrained-models)).
 
 `bot model evaluate <id>` loads the SB3 model (a registry model ID, or the path of an SB3 checkpoint such as `checkpoint_2000000.zip`, so a model can be evaluated at a chosen step count), plays `--episodes` (default 100) one-life episodes on `--num-envs` (default 4) stepped rooms against `--opponent`, a stage (default `stationary`) or a registry model's ID, sampling actions from the policy, and prints the wins, losses, draws, the win rate and the decisive win rate with their 95% Wilson intervals, then the play counts, kills, deaths, K/D ratio and rewards. It records nothing in the registry, whatever the opponent.
 
-**Play counts** (`PlayCounts`) say how the episodes were decided and what the agent did in them: wins by arrow and by stomp (which sum to the wins), losses by arrow and by stomp (which sum to the losses), trades, and the agent's catches, shots and dashes per episode. They tell a policy that wins by shooting from one that wins by falling on its opponent.
+**Play counts** (`PlayCounts`) say how the episodes were decided and what the agent did in them: wins by arrow, by stomp and, in free-for-alls, without a kill (which sum to the wins), losses by arrow and by stomp (which sum to the losses), trades, and the agent's catches, shots and dashes per episode. They tell a policy that wins by shooting from one that wins by falling on its opponent.
 
 A registered model's metadata names the stage its final evaluation played, which for a model trained on `rule_based_varied` is `rule_based`, so its win rate can be compared with other runs'. A self-play snapshot has two evaluations, against `rule_based` and against the model before it (see Self-Play).
 
@@ -378,7 +382,7 @@ A registered model's metadata names the stage its final evaluation played, which
 
 `get_latest_metadata()` and `get_best_metadata()` read only the index (optionally filtered to one `model_format`), and `bot model list --latest/--best` uses them. Both formats share generation numbering, model IDs and `ModelAlreadyExistsError`.
 
-`ModelMetadata.evaluations` is a list of `OpponentEvaluation` (opponent, episodes, wins, losses, draws, win rate, Wilson interval, and the play counts as `play`); metadata written before it existed loads with an empty list, and an evaluation written before `play` existed loads with `None` there.
+`ModelMetadata.evaluations` is a list of `OpponentEvaluation` (opponent, how many of it played in each room as `num_opponents`, episodes, wins, losses, draws, win rate, Wilson interval, and the play counts as `play`); metadata written before it existed loads with an empty list, and an evaluation written before `play` existed loads with `None` there. One without `num_opponents` had one opponent.
 
 `ModelMetadata.git_commit` is the commit of the checkout that trained the model, read once per process when training is set up. It is `None` when git or the repository is not there, as in the bot's container image, and in metadata written before it existed. It does not say whether the checkout had uncommitted changes.
 

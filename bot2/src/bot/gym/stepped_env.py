@@ -4,7 +4,7 @@
 stepped rooms. Every room advances by the same number of 20 ms ticks per
 step, and one `POST /api/training/step` request steps every room at once,
 carrying the agent's events (its controls through the control mapping) and
-the opponent's events for each room (see `bot.gym.opponents`).
+each opponent's events for each room (see `bot.gym.opponents`).
 
 The environment is synchronous and owns one `httpx.Client`. Nothing in it
 uses asyncio.
@@ -16,8 +16,9 @@ only the ended rooms. The returned observation is the new episode's first;
 `infos[i]["TimeLimit.truncated"]` says whether it was cut off by the time
 limit rather than terminated. `infos[i]["episode"]` holds the ended episode's
 return (`r`), length in steps (`l`), kills, deaths, outcome (`win`, `loss` or
-`draw`, see `episode_outcome`) and its cause (`arrow`, `stomp` or None), whether
-it was a trade, and the agent's catches, shots and dashes.
+`draw`, see `TerminationTracker.outcome`) and its cause (`arrow`, `stomp`, or None
+for a draw or a free-for-all won without a kill), whether it was a trade, and
+the agent's catches, shots and dashes.
 
 Errors stop the run. A step is not idempotent (replaying one advances the
 room twice), so a step request is sent exactly once and any failure, room
@@ -61,7 +62,6 @@ from bot.gym.reward import RewardConfig, StandardRewardFunction
 from bot.gym.termination import (
     TerminationConfig,
     TerminationTracker,
-    episode_outcome,
 )
 from bot.models import (
     DEFAULT_TICKS_PER_STEP,
@@ -106,6 +106,10 @@ STEP_ENDPOINT: str = "/api/training/step"
 
 CLOSE_TIMEOUT_SEC: float = 5.0
 """Seconds `SteppedVecEnv.close` waits for the server to close its rooms."""
+
+
+_SEAT_STREAM: int = 2
+"""Keeps the draws of the agent's seat apart from the room's own."""
 
 
 class SteppedEnvError(RuntimeError):
@@ -284,7 +288,10 @@ class _Room:
     agent_token: str
     canvas_size_x: int
     canvas_size_y: int
-    opponent_id: str = ""
+    opponent_ids: list[str] = field(default_factory=list)
+    # Every player, in the order they joined, which is the order the server
+    # places them in. Unlike agent_id and opponent_ids it never changes.
+    player_ids: list[str] = field(default_factory=list)
     sim_time_ms: int = 0
     episode: int = 0
     episode_steps: int = 0
@@ -304,7 +311,10 @@ class _Room:
 class SteppedVecEnv(VecEnv):
     """SB3 vector environment over the server's stepped training rooms.
 
-    Each env is one stepped room holding the agent and one opponent player.
+    Each env is one stepped room holding the agent and one opponent player, or
+    several with `extra_opponents`. Such a room is a free-for-all: the dead stay
+    dead, and by default the last one standing wins. Which of the players the
+    agent is, is drawn for each episode.
     The action space is `MultiDiscrete(CONTROL_DIMS)` and the observation is
     the agent's egocentric observation, built with the room's sim time.
     """
@@ -320,6 +330,7 @@ class SteppedVecEnv(VecEnv):
         max_episode_steps: int = DEFAULT_MAX_EPISODE_STEPS,
         disable_respawn_timer: bool = True,
         opponent: Opponent = stationary_opponent,
+        extra_opponents: Sequence[Opponent] = (),
         room_name_prefix: str = "Training",
         player_name: str = "MLBot",
         opponent_name: str = "Opponent",
@@ -343,6 +354,9 @@ class SteppedVecEnv(VecEnv):
             disable_respawn_timer: Respawn killed players within the tick
             opponent: Chooses the opponent's events each step; reset for an
                 env whenever that env's episode ends
+            extra_opponents: Choose the events of further opponent players, one
+                player each. They must not share state with each other or with
+                `opponent`
             room_name_prefix: Prefix of the room names
             player_name: Name prefix of the agent players
             opponent_name: Name prefix of the opponent players
@@ -355,7 +369,8 @@ class SteppedVecEnv(VecEnv):
 
         Raises:
             ValueError: If num_envs, ticks_per_step, seed or setup_retries is
-                out of range
+                out of range, or a last_standing termination_config does not
+                wait for every opponent's death
         """
         if num_envs < 1:
             raise ValueError(f"num_envs must be at least 1, got {num_envs}")
@@ -374,7 +389,7 @@ class SteppedVecEnv(VecEnv):
         self.step_ms = TICK_MS * ticks_per_step
         self.map_type = map_type
         self.disable_respawn_timer = disable_respawn_timer
-        self.opponent = opponent
+        self.opponents: list[Opponent] = [opponent, *extra_opponents]
         self.room_name_prefix = room_name_prefix
         self.player_name = player_name
         self.opponent_name = opponent_name
@@ -383,9 +398,24 @@ class SteppedVecEnv(VecEnv):
         self.run_seed = seed_or_random(seed)
 
         self._observation_builder = EgocentricObservationBuilder(observation_config)
-        self._termination_config = termination_config or TerminationConfig(
-            max_timesteps=max_episode_steps
-        )
+        if termination_config is None:
+            termination_config = (
+                TerminationConfig.last_one_standing(
+                    len(self.opponents), max_episode_steps
+                )
+                if extra_opponents
+                else TerminationConfig(max_timesteps=max_episode_steps)
+            )
+        elif (
+            termination_config.last_standing
+            and termination_config.max_opponent_deaths != len(self.opponents)
+        ):
+            raise ValueError(
+                f"last_standing needs max_opponent_deaths {len(self.opponents)}, the "
+                f"number of opponents, got {termination_config.max_opponent_deaths}"
+            )
+        self._termination_config = termination_config
+        self._win_reward = reward_config.win_reward if reward_config else 0.0
         self._reward_fns = [
             StandardRewardFunction(reward_config) for _ in range(num_envs)
         ]
@@ -430,7 +460,7 @@ class SteppedVecEnv(VecEnv):
     def reset(self) -> VecEnvObs:
         """Reset every room for a new episode and return the first observations.
 
-        The first call creates the rooms and joins an opponent to each.
+        The first call creates the rooms and joins the opponents to each.
 
         Raises:
             TrainingStepAPIDisabledError: If the server lacks the step API
@@ -456,16 +486,18 @@ class SteppedVecEnv(VecEnv):
         """
         actions = self._take_actions()
         states = [self._state(room) for room in self._rooms]
-        opponent_events = self.opponent(
-            states,
-            [r.opponent_id for r in self._rooms],
-            [r.sim_time_ms for r in self._rooms],
-        )
-        if len(opponent_events) != self.num_envs:
-            raise ValueError(
-                f"Opponent returned {len(opponent_events)} event lists for "
-                f"{self.num_envs} rooms"
+        sim_times = [r.sim_time_ms for r in self._rooms]
+        opponent_events: list[list[list[BotAction]]] = []
+        for seat, opponent in enumerate(self.opponents):
+            events = opponent(
+                states, [r.opponent_ids[seat] for r in self._rooms], sim_times
             )
+            if len(events) != self.num_envs:
+                raise ValueError(
+                    f"Opponent returned {len(events)} event lists for "
+                    f"{self.num_envs} rooms"
+                )
+            opponent_events.append(events)
 
         results = self._post_step(self._step_entries(states, actions, opponent_events))
 
@@ -511,16 +543,16 @@ class SteppedVecEnv(VecEnv):
         self,
         states: list[GameState],
         actions: NDArray[np.int64],
-        opponent_events: list[list[BotAction]],
+        opponent_events: list[list[list[BotAction]]],
     ) -> list[dict[str, Any]]:
-        """One step request entry per room: the agent's and opponent's events.
+        """One step request entry per room: the agent's and opponents' events.
 
         The agent's controls go through the control mapping, and the controls
         in effect afterwards become the room's previous controls.
         """
         entries: list[dict[str, Any]] = []
-        for room, state, action, theirs in zip(
-            self._rooms, states, actions, opponent_events, strict=True
+        for room, state, action, *theirs in zip(
+            self._rooms, states, actions, *opponent_events, strict=True
         ):
             wanted = Controls.from_action(action)
             agent = state.players[room.agent_id]
@@ -537,10 +569,9 @@ class SteppedVecEnv(VecEnv):
             entry_actions: dict[str, list[dict[str, Any]]] = {}
             if ours:
                 entry_actions[room.agent_id] = [bot_action_to_json(a) for a in ours]
-            if theirs:
-                entry_actions[room.opponent_id] = [
-                    bot_action_to_json(a) for a in theirs
-                ]
+            for opponent_id, events in zip(room.opponent_ids, theirs, strict=True):
+                if events:
+                    entry_actions[opponent_id] = [bot_action_to_json(a) for a in events]
             entry: dict[str, Any] = {
                 "roomId": room.room_id,
                 "playerToken": room.agent_token,
@@ -572,6 +603,8 @@ class SteppedVecEnv(VecEnv):
         room.state = self._parse_state(room, result)
         stats = self._player_stats(result)
         reward, terminated, truncated, reason = self._score(env_index, room, stats)
+        if terminated and self._trackers[env_index].outcome == "win":
+            reward += self._win_reward
         room.episode_steps += 1
         room.episode_return += reward
         return reward, terminated, truncated, reason
@@ -598,9 +631,7 @@ class SteppedVecEnv(VecEnv):
                 "t": round(time.monotonic() - self._start_time, 6),
                 "kills": tracker.episode_kills,
                 "deaths": tracker.episode_deaths,
-                "outcome": episode_outcome(
-                    tracker.episode_kills, tracker.episode_deaths
-                ),
+                "outcome": tracker.outcome,
                 "cause": tracker.episode_cause,
                 "trade": tracker.episode_trade,
                 "catches": stats.catches if stats else 0,
@@ -652,6 +683,11 @@ class SteppedVecEnv(VecEnv):
     # Inspection, for tests and evaluation
     # ------------------------------------------------------------------
 
+    @property
+    def opponent(self) -> Opponent:
+        """The (first) opponent."""
+        return self.opponents[0]
+
     def game_state(self, env_index: int) -> GameState:
         """The latest game state of one env's room."""
         return self._state(self._rooms[env_index])
@@ -661,8 +697,8 @@ class SteppedVecEnv(VecEnv):
         return self._rooms[env_index].agent_id
 
     def opponent_id(self, env_index: int) -> str:
-        """The opponent's player ID in one env's room."""
-        return self._rooms[env_index].opponent_id
+        """The (first) opponent's player ID in one env's room."""
+        return self._rooms[env_index].opponent_ids[0]
 
     def episode_stats(self, env_index: int) -> dict[str, int]:
         """One env's current episode: timesteps, deaths, kills, opponent deaths."""
@@ -677,10 +713,17 @@ class SteppedVecEnv(VecEnv):
     # ------------------------------------------------------------------
 
     def _create_room(self, env_index: int) -> _Room:
-        """Create one stepped room and join the opponent player to it."""
+        """Create one stepped room and join the opponent players to it.
+
+        Raises:
+            SteppedEnvError: If a request fails, or the server would respawn the
+                dead in a free-for-all
+        """
+        free_for_all = {"disableRespawn": True} if len(self.opponents) > 1 else {}
         created = self._setup_request(
             "/api/createGame",
             {
+                **free_for_all,
                 "playerName": f"{self.player_name}_{env_index}",
                 "roomName": f"{self.room_name_prefix}_{self._session}_{env_index}",
                 "mapType": self.map_type,
@@ -699,17 +742,29 @@ class SteppedVecEnv(VecEnv):
             agent_token=game.player_token,
             canvas_size_x=game.canvas_size_x,
             canvas_size_y=game.canvas_size_y,
+            player_ids=[game.player_id],
         )
         self._created_rooms.append(room)
-        joined = self._setup_request(
-            "/api/joinGame",
-            {
-                "playerName": f"{self.opponent_name}_{env_index}",
-                "roomCode": room.room_code,
-                "roomPassword": room.room_password,
-            },
-        )
-        room.opponent_id = JoinGameResponse.model_validate(joined).player_id
+        if free_for_all and not game.disable_respawn:
+            # One opponent dying twice would count as two dead opponents.
+            raise SteppedEnvError(
+                f"Room {room.room_id} does not confirm disableRespawn, which a "
+                "free-for-all needs: the game server predates it; rebuild it from "
+                "this checkout"
+            )
+        for seat in range(len(self.opponents)):
+            suffix = f"_{seat}" if seat else ""
+            joined = self._setup_request(
+                "/api/joinGame",
+                {
+                    "playerName": f"{self.opponent_name}_{env_index}{suffix}",
+                    "roomCode": room.room_code,
+                    "roomPassword": room.room_password,
+                },
+            )
+            opponent_id = JoinGameResponse.model_validate(joined).player_id
+            room.opponent_ids.append(opponent_id)
+            room.player_ids.append(opponent_id)
         return room
 
     def _close_rooms(self, rooms: list[_Room]) -> None:
@@ -764,16 +819,19 @@ class SteppedVecEnv(VecEnv):
         )
 
     def _reset_rooms(self, indices: list[int]) -> None:
-        """Reset the given rooms, and the opponent for them, in one request."""
+        """Reset the given rooms, and the opponents for them, in one request."""
         entries: list[dict[str, Any]] = []
         for i in indices:
             room = self._rooms[i]
+            seed = derive_seed(self.run_seed, i, room.episode)
+            if len(self.opponents) > 1:
+                self._draw_seat(room, seed)
             entries.append(
                 {
                     "roomId": room.room_id,
                     "playerToken": room.agent_token,
                     "reset": True,
-                    "seed": derive_seed(self.run_seed, i, room.episode),
+                    "seed": seed,
                 }
             )
         results = self._post_step(entries)
@@ -793,7 +851,24 @@ class SteppedVecEnv(VecEnv):
             room.agent_stats = self._agent_stats(room, self._player_stats(result))
             self._reward_fns[i].reset(room.agent_stats)
             self._trackers[i].reset()
-        self.opponent.reset(indices)
+        for opponent in self.opponents:
+            opponent.reset(indices)
+
+    @staticmethod
+    def _draw_seat(room: _Room, seed: int) -> None:
+        """Draw which of the room's players the agent is, for a free-for-all.
+
+        Players are placed in the order they joined. On a map with fewer spawn
+        locations than players the last ones start on top of another player and
+        die first more often, so an agent that always joined first would have
+        an easier game than its opponents. Any player's token steps the room.
+
+        The draw is over the join order, not the IDs, which the server makes at
+        random, so a seed gives the same seats in every run.
+        """
+        rng = np.random.default_rng([seed, _SEAT_STREAM])
+        order = rng.permutation(len(room.player_ids))
+        room.agent_id, *room.opponent_ids = (room.player_ids[i] for i in order)
 
     def _post_step(self, entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Send one training step request, exactly once, and check its rooms.
@@ -864,7 +939,10 @@ class SteppedVecEnv(VecEnv):
         """Build a room's game state from a step result.
 
         A reset result carries the map's blocks; later results carry only
-        players and arrows, so the blocks are kept from the reset.
+        players and arrows, so the blocks are kept from the reset. The players
+        are listed in join order: the response sorts them by their random IDs,
+        which would decide the order of two at the same distance in an
+        observation, so a seed would not repeat.
         """
         players: dict[str, PlayerState] = {}
         arrows: dict[str, ArrowState] = {}
@@ -880,14 +958,14 @@ class SteppedVecEnv(VecEnv):
                 room.blocks[object_id] = BlockState.model_validate(state)
         for player_id, role in (
             (room.agent_id, "agent"),
-            (room.opponent_id, "opponent"),
+            *((opponent_id, "opponent") for opponent_id in room.opponent_ids),
         ):
             if player_id not in players:
                 raise SteppedEnvError(
                     f"Room {room.room_id} returned no state for its {role} {player_id}"
                 )
         return GameState(
-            players=players,
+            players={player_id: players[player_id] for player_id in room.player_ids},
             arrows=arrows,
             blocks=room.blocks,
             canvas_size_x=room.canvas_size_x,
@@ -960,8 +1038,9 @@ class SteppedVecEnv(VecEnv):
                 current_opponent_deaths=opponent_deaths,
                 prev_opponent_deaths=room.opponent_deaths,
                 new_stomp_kills=current.stomp_kills - stomp_kills_before,
-                # The room holds two players: whom the opponent lands on is
-                # the agent.
+                # With one opponent, whom it lands on is the agent. With several
+                # this can miscount a step in which one lands on another while
+                # the agent dies by an arrow.
                 new_stomp_deaths=opponent_stomp_kills - room.opponent_stomp_kills,
             )
             room.agent_stats = reported

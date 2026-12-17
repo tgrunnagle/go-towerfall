@@ -254,6 +254,31 @@ class TestNewEntry:
         text = " ".join(result.stdout.replace("│", " ").split())
         assert f"Code Commit: {'c0ffee' * 6}" in text
         assert play.describe() in text
+        assert "vs rule_based: win rate" in text
+
+    def test_show_names_how_many_opponents_a_free_for_all_had(
+        self, tmp_path: Path
+    ) -> None:
+        registry = ModelRegistry(tmp_path / "registry")
+        evaluation = OpponentEvaluation(
+            opponent="rule_based",
+            num_opponents=2,
+            episodes=1,
+            wins=1,
+            losses=0,
+            draws=0,
+            win_rate=1.0,
+            win_rate_low=0.2,
+            win_rate_high=1.0,
+        )
+        model_id = add_sb3_model(registry, evaluations=[evaluation])
+
+        result = runner.invoke(
+            app, ["model", "show", model_id, "--registry", str(registry.registry_path)]
+        )
+
+        assert result.exit_code == 0, result.stdout
+        assert "vs rule_based x2: win rate" in result.stdout
 
 
 class TestModelEvaluate:
@@ -402,6 +427,71 @@ class TestModelEvaluate:
         [env] = envs
         assert type(env.opponent) is type(make_opponent(stage))
         assert [env.run_seed] == seeds == [3]
+
+    def test_evaluate_free_for_all(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Each opponent has a player and a seed, and one kill does not win."""
+        checkpoint = tmp_path / "checkpoint_0.zip"
+        PPO("MlpPolicy", DummyVecEnv([FakeGameEnv]), device="cpu").save(checkpoint)
+        server = FakeTrainingServer()
+        real_env = model_cli.SteppedVecEnv
+        envs: list[SteppedVecEnv] = []
+        seeds: list[int | None] = []
+
+        def recording_make_opponent(stage: OpponentStage, seed: int | None) -> Opponent:
+            seeds.append(seed)
+            return make_opponent(stage, seed)
+
+        class KillingEnv(real_env):
+            """The agent kills one opponent in each step."""
+
+            def step_wait(self) -> Any:
+                agent = self.agent_id(0)
+                room = server.rooms[0]
+                victim = next(p for p in room.kills if p not in {agent, *room.dead})
+                server.kill(0, agent, victim)
+                return super().step_wait()
+
+        def env_on_fake_server(*args: Any, **kwargs: Any) -> object:
+            envs.append(KillingEnv(*args, transport=server.transport, **kwargs))
+            return envs[-1]
+
+        monkeypatch.setattr(model_cli, "SteppedVecEnv", env_on_fake_server)
+        monkeypatch.setattr(model_cli, "make_opponent", recording_make_opponent)
+        result = runner.invoke(
+            app,
+            [
+                "model",
+                "evaluate",
+                str(checkpoint),
+                "--opponent",
+                "rule_based",
+                "--num-opponents",
+                "2",
+                "--seed",
+                "3",
+                "--episodes",
+                "1",
+            ],
+        )
+
+        assert result.exit_code == 0, result.stdout
+        assert "Opponent: rule_based x2\n" in result.stdout
+        [env] = envs
+        assert len(env.opponents) == 2
+        assert seeds == [3, 4]
+        table = result.stdout.split("Evaluation Results")[1]
+        assert _row(table, "│ Wins  ").split()[-2] == "1"
+        assert _row(table, "│ Kills").split()[-2] == "2"
+        assert _row(table, "Wins without a Kill").split()[-2] == "0"
+        assert _row(table, "Avg Episode Length").split()[-2] == "2.0"
+
+    def test_evaluate_rejects_more_opponents_than_the_observation_holds(self) -> None:
+        result = runner.invoke(
+            app, ["model", "evaluate", "ppo_gen_000", "--num-opponents", "4"]
+        )
+        assert result.exit_code == 2
 
     @pytest.mark.parametrize("source", ["registry", "checkpoint"])
     def test_evaluate_seed_fixes_the_sampled_actions(
