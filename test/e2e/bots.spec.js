@@ -1,4 +1,4 @@
-import { createGame, expect, expectPlayers, heldPlayers, OPEN_MAP_TYPE, test } from './game.js';
+import { createGame, expect, expectPlayers, heldPlayers, OPEN_MAP_TYPE, startTwoPlayerGame, test } from './game.js';
 
 // Asks the server for a bot, as the player of the page
 async function addBot(page, bot) {
@@ -26,4 +26,17 @@ test('a player adds a bot, sees it in the game, and it moves', async ({ newPlaye
   await alice.keyboard.down('d');
   await expect.poll(async () => Math.abs(await robotX() - startX)).toBeGreaterThan(40);
   await alice.keyboard.up('d');
+});
+
+test('only the game master adds bots, and the second player is one once the creator exits', async ({ newPlayerPage }) => {
+  const { alice, bob } = await startTwoPlayerGame(newPlayerPage, { mapType: OPEN_MAP_TYPE });
+  const refused = await addBot(bob, { botType: 'rule_based', playerName: 'Robot' });
+  expect(refused.status()).toBe(403);
+  expect(await refused.json()).toMatchObject({ success: false, error: 'Only the game master can do that' });
+
+  await alice.getByRole('button', { name: 'Exit Game' }).click();
+  await expect(bob.getByText('Game master: you')).toBeVisible();
+  const added = await addBot(bob, { botType: 'rule_based', playerName: 'Robot' });
+  expect(await added.json()).toMatchObject({ success: true });
+  await expectPlayers(bob, ['Bob', 'Robot']);
 });

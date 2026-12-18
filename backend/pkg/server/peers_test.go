@@ -296,6 +296,28 @@ func TestPeers_RoomRequests_ReachOwner(t *testing.T) {
 		}
 	}
 
+	// Another player of the room may read the room, but not manage its bots
+	second, err := AddPlayerToGame(room, "second", room.Password, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, endpoint := range endpoints {
+		if endpoint.name != "add bot" && endpoint.name != "remove bot" {
+			continue
+		}
+		t.Run(endpoint.name+", not the game master", func(t *testing.T) {
+			request := peerRequest{method: endpoint.method, path: endpoint.path, body: endpoint.body, header: map[string]string{"X-Player-Token": second.Token}}
+			direct, passedOn := request.do(t, owner.url), request.do(t, other.url)
+			if passedOn.status != http.StatusForbidden || direct.status != http.StatusForbidden {
+				t.Errorf("status = %d, and %d from the owner, want %d", passedOn.status, direct.status, http.StatusForbidden)
+			}
+			passedOn.checkCORS(t)
+			if !reflect.DeepEqual(passedOn.body, direct.body) || passedOn.body["error"] != notGameMasterMessage {
+				t.Errorf("body = %v, want %v as from the owner, with the error %q", passedOn.body, direct.body, notGameMasterMessage)
+			}
+		})
+	}
+
 	t.Run("state, token in the query", func(t *testing.T) {
 		request := peerRequest{method: http.MethodGet, path: path + "/state?playerToken=" + player.Token}
 		if got := request.do(t, other.url); got.status != http.StatusOK || got.body["roomId"] != room.ID {

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -459,4 +460,61 @@ func TestGameMaster_FullUpdate(t *testing.T) {
 	if update.GameMasterID != "" {
 		t.Errorf("game master of a room without one = %q, want none", update.GameMasterID)
 	}
+}
+
+// Not parallel: it sets BOT_SERVICE_URL.
+func TestBots_OnlyGameMaster(t *testing.T) {
+	var requests atomic.Int32
+	botService := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		writeJSON(w, botServiceSpawnResponse{Success: true, BotID: "bot"})
+	}))
+	t.Cleanup(botService.Close)
+	t.Setenv("BOT_SERVICE_URL", botService.URL)
+
+	st := newSIEMTest(t)
+	created, room := st.create(freePlayRequest)
+	second := joinRoom(t, st.server, created, "second", false)
+	spectator := joinRoom(t, st.server, created, "spectator", true)
+	addBot := func(token string) *httptest.ResponseRecorder {
+		return doJSON(t, st.server.HandleAddBot, http.MethodPost, "/api/rooms/"+room.ID+"/bots",
+			AddBotRequest{BotType: "rule_based"}, map[string]string{"X-Player-Token": token})
+	}
+	removeBot := func(token string) *httptest.ResponseRecorder {
+		return doJSON(t, st.server.HandleRemoveBot, http.MethodDelete, "/api/rooms/"+room.ID+"/bots/bot",
+			nil, map[string]string{"X-Player-Token": token})
+	}
+
+	for _, refused := range []struct {
+		name  string
+		token string
+	}{
+		{"second player", second.PlayerToken},
+		{"spectator", spectator.PlayerToken},
+	} {
+		t.Run(refused.name, func(t *testing.T) {
+			assertRefused(t, addBot(refused.token), http.StatusForbidden, notGameMasterMessage)
+			assertRefused(t, removeBot(refused.token), http.StatusForbidden, notGameMasterMessage)
+			if got := requests.Load(); got != 0 {
+				t.Errorf("the Bot Service got %d requests, want none", got)
+			}
+		})
+	}
+
+	t.Run("game master", func(t *testing.T) {
+		assertStatus(t, addBot(created.PlayerToken), http.StatusOK)
+		assertStatus(t, removeBot(created.PlayerToken), http.StatusOK)
+		if got := requests.Load(); got != 2 {
+			t.Errorf("the Bot Service got %d requests, want 2", got)
+		}
+	})
+
+	t.Run("second player after the creator exits", func(t *testing.T) {
+		secondClient := st.connect(room, second.PlayerID, second.PlayerToken)
+		st.connect(room, created.PlayerID, created.PlayerToken).exit()
+		secondClient.fullUpdateWhere(2*time.Second, func(update types.GameUpdate) bool {
+			return update.GameMasterID == second.PlayerID
+		})
+		assertStatus(t, addBot(second.PlayerToken), http.StatusOK)
+	})
 }

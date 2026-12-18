@@ -36,6 +36,16 @@ func (r *GameRoom) GameMasterID() string {
 	return r.gameMasterID
 }
 
+// gameMasterByToken returns the player or spectator of this room that a token belongs to, or
+// nil if there is none, and whether it is the game master.
+func (r *GameRoom) gameMasterByToken(token string) (*ConnectedPlayer, bool) {
+	player := r.playerByToken(token)
+	if player == nil {
+		return nil, false
+	}
+	return player, player.ID == r.GameMasterID()
+}
+
 // setGameMaster makes a player the game master. It is for the creator of the room.
 func (r *GameRoom) setGameMaster(playerID string) {
 	r.LockObject.Lock()

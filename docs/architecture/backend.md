@@ -631,10 +631,12 @@ Handlers: [http_handlers.go](../../backend/pkg/server/http_handlers.go)
 | Case | Status |
 |------|--------|
 | The bot is in the room | 200 |
-| The server refuses by itself: an invalid request, a wrong token, an unknown or full room | 400, 401, 403, 404, 409 |
+| The server refuses by itself: an invalid request, a wrong token, a player that is not the game master, an unknown or full room | 400, 401, 403, 404, 409 |
 | The Bot Service refuses, because the bot's join was refused, a limit of the service is reached, the model is unknown, or joining took too long | The status, error and `Retry-After` of the Bot Service. Without an error text in its answer, the error is "Bot Service error (status N)" |
 | The answer of the Bot Service is no JSON, or is no success though its status says so | 502 |
 | The Bot Service cannot be reached, or does not answer within 10 s | 503, "Bot Service unavailable" |
+
+**Only the game master manages bots:** `POST /api/rooms/{id}/bots` and `DELETE /api/rooms/{id}/bots/{botId}` answer 403 with the error "Only the game master can do that" to the token of any other player or spectator of the room (see [Game master](#game-master)). The check comes after that of the token, which answers 403 "Player token is not authorized for this room" to a token of nobody in the room, and before any request to the Bot Service. With [several pods](#several-pods) the owner of the room decides, as for every request about a room.
 
 **Rounds:** `POST /api/createGame` accepts `roundsToWin`: 0 or absent is free play, and 1 to 10 makes a match room (see [Matches](#matches)). Any other value gets 400, and so does one above 0 together with `trainingMode`. `/api/rooms/{id}/reset` returns 409 for a match room. `mapRotation` (bool, default false) gives every round but the first a new map, and `mapType` is then the map of the first round (see Map rotation under [Matches](#matches)). `suddenDeath` (bool, default false) gives a match room sudden death. Without `roundsToWin` either gets 400.
 
@@ -951,7 +953,7 @@ The server reports what happens in its games to a SIEM (a security monitoring sy
 - **SIEM event**: one OTLP log record about something that happened in the game. Not a game event (`GameEvent`, see [Event System](#event-system)), which drives the simulation.
 - **SIEM endpoint**: the base URL of an OTLP/HTTP receiver that feeds the SIEM, such as `http://collector.example.svc:4318`. The server posts to `<base>/v1/logs`.
 - **Room mode**: `training` for a training room, else `match` for a [match room](#matches), else `free_play`.
-- **Denied access**: a request refused for a wrong room code, room password, player or player token.
+- **Denied access**: a request refused for a wrong room code, room password, player or player token, or for a player that is not the [game master](#game-master).
 
 | Item | Location |
 |------|----------|
@@ -980,6 +982,7 @@ The names and attributes are a contract with the SIEM's dashboards and rules. Ad
 - `player_not_found`: an unknown player on a rejoin or a bot action.
 - `missing_token`: no token, or an empty one. The token is checked before the room, so the room may not exist.
 - `invalid_token`: a token that is not the player's, or no player's of the room.
+- `not_game_master`: on `add_bot` or `remove_bot`, a token of a player or spectator of the room that is not its [game master](#game-master).
 
 Each record has the event name as its name and also as its body, for receivers that do not know the name field. Its time is wall-clock time, not sim time. Its severity is WARN for denied access and limited clients, and INFO for the rest. Records carry `service.name` `towerfall-backend` and a `service.instance.id` that is random for each process.
 
