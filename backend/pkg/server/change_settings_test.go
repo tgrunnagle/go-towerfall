@@ -239,6 +239,35 @@ func TestChangeSettings_MatchRoom_BetweenRounds(t *testing.T) {
 	})
 }
 
+// Items turned off between rounds leave no item vote open in the next round, and none can be cast:
+// no item drops after it.
+func TestChangeSettings_ItemsTurnedOff_NoVote(t *testing.T) {
+	t.Parallel()
+	v := newVoteTest(t)
+	v.room.setGameMaster("killer")
+	if len(v.candidates()) == 0 {
+		t.Fatal("round 1 has no vote")
+	}
+	v.kill("killer", "victim")
+	v.assertPhase(types.MatchPhaseRoundOver, 1)
+	mustChange(t, v.room, "killer", func(settings *types.RoomSettings) {
+		settings.ItemDrops = false
+		settings.ItemKinds = nil
+		settings.ItemDropIntervalSec = nil
+	})
+	v.endRoundWait()
+	v.playRound(2)
+	v.room.simLock.Lock()
+	info := v.room.itemVoteInfo()
+	v.room.simLock.Unlock()
+	if info != nil {
+		t.Errorf("round 2 has the item vote %+v after items were turned off, want none", info)
+	}
+	if v.room.castItemVote("victim", game_objects.ItemKinds()[0].Kind) {
+		t.Error("a vote counts after items were turned off")
+	}
+}
+
 func TestChangeSettings_RoundsToWin(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct {

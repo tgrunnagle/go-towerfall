@@ -247,10 +247,10 @@ func (r *GameRoom) itemVoteInfo() *types.ItemVoteInfo {
 }
 
 // openItemVote returns the room's item drops while a vote on the next item is open, which is
-// only in playing, and nil otherwise. The caller must hold simLock.
+// only in playing and while items drop, and nil otherwise. The caller must hold simLock.
 func (r *GameRoom) openItemVote() *itemDrops {
 	d := r.itemDrops
-	if d == nil || len(d.candidates) == 0 || r.match == nil || r.match.phase != types.MatchPhasePlaying {
+	if !r.itemDropsOn() || len(d.candidates) == 0 || r.match == nil || r.match.phase != types.MatchPhasePlaying {
 		return nil
 	}
 	return d
