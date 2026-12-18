@@ -43,6 +43,16 @@ type itemDrops struct {
 // newItemDrops returns item drops of the given kinds, or of every kind if none is given, that
 // start the wait for the first item at now. An interval of 0 is the default one.
 func newItemDrops(kinds []string, interval time.Duration, now time.Time) *itemDrops {
+	d := &itemDrops{}
+	d.setKinds(kinds, interval)
+	d.restart(now)
+	return d
+}
+
+// setKinds makes the next items of the given kinds, or of every kind if none is given, and
+// sets the wait for each later one. An interval of 0 is the default one. The running wait stays
+// as it is.
+func (d *itemDrops) setKinds(kinds []string, interval time.Duration) {
 	if len(kinds) == 0 {
 		for _, k := range game_objects.ItemKinds() {
 			kinds = append(kinds, k.Kind)
@@ -51,9 +61,7 @@ func newItemDrops(kinds []string, interval time.Duration, now time.Time) *itemDr
 	if interval == 0 {
 		interval = defaultItemDropInterval
 	}
-	d := &itemDrops{kinds: kinds, interval: interval}
-	d.restart(now)
-	return d
+	d.kinds, d.interval = kinds, interval
 }
 
 // restart forgets the item in the room and the vote on the next one, and starts the wait for
@@ -156,8 +164,15 @@ func (r *GameRoom) itemVoteFits() bool {
 	return !dueAt.After(playingAt.Add(roundTimeLimit))
 }
 
+// itemDropsOn reports whether items drop in the room now, by its settings. The caller must hold
+// simLock.
+func (r *GameRoom) itemDropsOn() bool {
+	return r.itemDrops != nil && r.settings != nil && r.settings.ItemDrops
+}
+
 // nextItemDrop returns the event that puts an item into the room if one is due, and nil
-// otherwise. Once the lava has begun to rise in a round, none is due until the next one. The room
+// otherwise. Once the lava has begun to rise in a round, none is due until the next one. With
+// items off, an item that lies in the room stays until it is taken, and none is due. The room
 // calls it at the end of each game tick, holding simLock.
 func (r *GameRoom) nextItemDrop() *game_objects.GameEvent {
 	if r.itemDrops == nil {
@@ -165,12 +180,16 @@ func (r *GameRoom) nextItemDrop() *game_objects.GameEvent {
 	}
 	now := r.clock.Now()
 	if r.itemDrops.item != nil {
-		if r.itemDrops.item.Taken() {
+		switch {
+		case !r.itemDrops.item.Taken():
+		case r.itemDropsOn():
 			r.restartItemDrops(now)
+		default:
+			r.itemDrops.item = nil
 		}
 		return nil
 	}
-	if now.Before(r.itemDrops.nextAt) || (r.match != nil && r.match.lavaRose) {
+	if !r.itemDropsOn() || now.Before(r.itemDrops.nextAt) || (r.match != nil && r.match.lavaRose) {
 		return nil
 	}
 

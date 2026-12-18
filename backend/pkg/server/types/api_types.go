@@ -215,6 +215,9 @@ const (
 	MatchPhasePlaying   MatchPhase = "playing"    // A round: a dead player stays dead
 	MatchPhaseRoundOver MatchPhase = "round_over" // The result of a round, before the next one
 	MatchPhaseMatchOver MatchPhase = "match_over" // The result of the match, before a new one
+	// MatchPhasePaused follows match_over while the game master changes the settings, before a
+	// new match. It has no end time
+	MatchPhasePaused MatchPhase = "paused"
 )
 
 // MatchStateInfo says how the match of a match room stands

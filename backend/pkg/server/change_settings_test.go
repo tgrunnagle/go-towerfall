@@ -1,0 +1,698 @@
+package server
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"go-ws-server/pkg/server/constants"
+	"go-ws-server/pkg/server/game_objects"
+	"go-ws-server/pkg/server/types"
+)
+
+// roomSettings returns a copy of the room's settings.
+func roomSettings(room *GameRoom) *types.RoomSettings {
+	room.simLock.Lock()
+	defer room.simLock.Unlock()
+	return cloneSettings(room.settings)
+}
+
+// changeAs asks, as the player with the ID given, for the room's settings as edit leaves them,
+// which must be valid, as the handler does after its checks.
+func changeAs(t *testing.T, room *GameRoom, playerID string, edit func(*types.RoomSettings)) (bool, error) {
+	t.Helper()
+	settings := roomSettings(room)
+	edit(settings)
+	if err := room.validateSettings(settings); err != nil {
+		t.Fatalf("the settings %+v are invalid: %v", settings, err)
+	}
+	return room.changeSettings(playerID, normalizeSettings(settings))
+}
+
+// mustChange is changeAs for a change that the room accepts.
+func mustChange(t *testing.T, room *GameRoom, playerID string, edit func(*types.RoomSettings)) {
+	t.Helper()
+	if changed, err := changeAs(t, room, playerID, edit); err != nil || !changed {
+		t.Fatalf("the change was accepted = %v with error %v, want it accepted", changed, err)
+	}
+}
+
+// featureTurnedOff returns an edit of settings that turns an optional feature off.
+func featureTurnedOff(name string) func(*types.RoomSettings) {
+	return func(settings *types.RoomSettings) {
+		settings.DisabledFeatures = append(settings.DisabledFeatures, name)
+	}
+}
+
+// matchInPhase returns a match room whose game master is "killer", in phase, where the killer
+// has won every round so far. A match that is over or paused was of one round, every other of
+// 3. The room reads a wall clock that stands still, unless opts give it another.
+func matchInPhase(t *testing.T, phase types.MatchPhase, opts ...RoomOption) *matchTest {
+	t.Helper()
+	roundsToWin := 3
+	if phase == types.MatchPhaseMatchOver || phase == types.MatchPhasePaused {
+		roundsToWin = 1
+	}
+	opts = append([]RoomOption{WithRounds(roundsToWin), withWallClock(newWallClock().Now)}, opts...)
+	room, clock := newManualClockRoom(t, nil, opts...)
+	room.setGameMaster("killer")
+	m := &matchTest{t: t, room: room, clock: clock}
+	if phase == types.MatchPhaseWaiting {
+		return m
+	}
+	m.tick(0)
+	if phase == types.MatchPhaseCountdown {
+		return m
+	}
+	m.playRound(1)
+	if phase == types.MatchPhasePlaying {
+		return m
+	}
+	m.kill("killer", "victim")
+	if phase == types.MatchPhaseRoundOver {
+		m.assertPhase(types.MatchPhaseRoundOver, 1)
+		return m
+	}
+	m.assertPhase(types.MatchPhaseMatchOver, 1)
+	if phase == types.MatchPhasePaused {
+		if err := room.pauseMatch("killer"); err != nil {
+			t.Fatalf("pausing at the end of the match: %v", err)
+		}
+		m.assertPhase(types.MatchPhasePaused, 1)
+	}
+	return m
+}
+
+func TestChangeSettings_FreePlay(t *testing.T) {
+	t.Parallel()
+
+	t.Run("jump pads turned off stop the next tick's throw", func(t *testing.T) {
+		t.Parallel()
+		walkToPad := func() (*GameRoom, *game_objects.PlayerGameObject, func() *types.GameUpdate) {
+			room, clock, player := tileRoom(t, 300, groundY)
+			room.setGameMaster("killer")
+			addPad(room, "pad", 340, groundY)
+			pressKey(room, "player", "D")
+			return room, player, func() *types.GameUpdate { return tickUpdate(t, room, clock) }
+		}
+		// With jump pads on, the tick in which the player reaches the pad throws it
+		_, _, tick := walkToPad()
+		throwTick := 0
+		for i := 1; i <= 40 && throwTick == 0; i++ {
+			if len(eventsOf(tick(), game_objects.EventJumpPadUsed)) > 0 {
+				throwTick = i
+			}
+		}
+		if throwTick == 0 {
+			t.Fatal("the pad threw nobody in 40 ticks with jump pads on")
+		}
+
+		room, player, tick := walkToPad()
+		for range throwTick - 1 {
+			tick()
+		}
+		mustChange(t, room, "killer", featureTurnedOff(FeatureJumpPads))
+		for range 40 {
+			if len(eventsOf(tick(), game_objects.EventJumpPadUsed)) > 0 || stateNumber(t, player, constants.StateDy) == padThrowDy {
+				t.Fatal("the pad threw the player after jump pads were turned off")
+			}
+		}
+	})
+
+	t.Run("items turned on drop one an interval after the change", func(t *testing.T) {
+		t.Parallel()
+		room, clock := newManualClockRoom(t, nil)
+		room.setGameMaster("killer")
+		runTicks(room, clock, time.Second)
+		if items := roomItems(room); len(items) != 0 {
+			t.Fatalf("%d items in a room created without items", len(items))
+		}
+		mustChange(t, room, "killer", func(settings *types.RoomSettings) {
+			settings.ItemDrops = true
+			settings.ItemKinds = []string{constants.ItemKindBomb}
+			intervalSec := 5
+			settings.ItemDropIntervalSec = &intervalSec
+		})
+		expectNextItem(t, room, clock, 5*time.Second)
+		if kind := onlyItem(t, room).Kind(); kind != constants.ItemKindBomb {
+			t.Errorf("the item is a %q, want a bomb, the one kind of the change", kind)
+		}
+	})
+
+	t.Run("crumbling platforms turned off let a platform set off go and come back, and set none off", func(t *testing.T) {
+		t.Parallel()
+		room, clock, player, crumble := crumbleRoom(t)
+		room.setGameMaster("killer")
+		tickUpdate(t, room, clock)
+		goesAt := clock.Now().Add(crumbleGoDelay)
+		if _, goesMs := crumbleState(t, crumble); goesMs != goesAt.UnixMilli() {
+			t.Fatalf("goesMs = %d after the first tick on it, want %d", goesMs, goesAt.UnixMilli())
+		}
+
+		mustChange(t, room, "killer", featureTurnedOff(FeatureCrumblingPlatforms))
+		tickUntil(t, room, clock, goesAt, nil)
+		if gone, _ := crumbleState(t, crumble); !gone || isSolid(crumble) {
+			t.Fatal("the platform that was set off did not go")
+		}
+		tickUntil(t, room, clock, goesAt.Add(crumbleBackDelay+testTickInterval), nil)
+		if gone, goesMs := crumbleState(t, crumble); gone || goesMs != 0 || !isSolid(crumble) {
+			t.Fatalf("the platform has gone = %v and goesMs = %d after it went, want it back", gone, goesMs)
+		}
+
+		placePlayer(room, player, crumbleMidX, onCrumbleY)
+		tickUntil(t, room, clock, clock.Now().Add(crumbleGoDelay+2*testTickInterval), nil)
+		if gone, goesMs := crumbleState(t, crumble); gone || goesMs != 0 {
+			t.Errorf("the platform has gone = %v and goesMs = %d with a player on it, want it solid and not set off", gone, goesMs)
+		}
+	})
+}
+
+func TestChangeSettings_MatchRoom_BetweenRounds(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		phase   types.MatchPhase
+		wantErr error
+	}{
+		{phase: types.MatchPhaseWaiting},
+		{phase: types.MatchPhaseCountdown, wantErr: errSettingsDuringRound},
+		{phase: types.MatchPhasePlaying, wantErr: errSettingsDuringRound},
+		{phase: types.MatchPhaseRoundOver},
+		{phase: types.MatchPhaseMatchOver},
+		{phase: types.MatchPhasePaused},
+	} {
+		t.Run(string(tt.phase), func(t *testing.T) {
+			t.Parallel()
+			m := matchInPhase(t, tt.phase)
+			before := roomSettings(m.room)
+			changed, err := changeAs(t, m.room, "killer", featureTurnedOff(FeatureSpikes))
+			if !errors.Is(err, tt.wantErr) || changed != (tt.wantErr == nil) {
+				t.Fatalf("change in %s: changed = %v, error %v, want error %v", tt.phase, changed, err, tt.wantErr)
+			}
+			after := roomSettings(m.room)
+			if tt.wantErr != nil && !reflect.DeepEqual(after, before) {
+				t.Errorf("a refused change left the settings %+v, want %+v", after, before)
+			}
+			if tt.wantErr == nil && !slices.Contains(after.DisabledFeatures, FeatureSpikes) {
+				t.Errorf("an accepted change left the settings %+v, want spikes off", after)
+			}
+		})
+	}
+
+	t.Run("a change in round_over is in effect for the next round", func(t *testing.T) {
+		t.Parallel()
+		m := matchInPhase(t, types.MatchPhaseWaiting, WithItemDrops(constants.ItemKindBomb), WithItemDropInterval(MaxItemDropIntervalSec*time.Second))
+		first := m.room.currentMap()
+		m.tick(0)
+		players := []string{"killer", "victim"}
+		m.winRound(1, "killer", players)
+		m.endRoundWait()
+		if got := m.room.currentMap(); got != first {
+			t.Fatalf("round 2 is on %q without map rotation, want %q", got.GetName(), first.GetName())
+		}
+		m.winRound(2, "killer", players)
+		m.assertPhase(types.MatchPhaseRoundOver, 2)
+
+		// The victim is 2 behind, so round 3 would give it a comeback shield
+		mustChange(t, m.room, "killer", func(settings *types.RoomSettings) {
+			settings.MapRotation = true
+			featureTurnedOff(FeatureComebackShields)(settings)
+		})
+		m.endRoundWait()
+		m.assertPhase(types.MatchPhaseCountdown, 3)
+		if got := m.room.currentMap(); got == first {
+			t.Errorf("round 3 is on %q after map rotation was turned on, want another map", got.GetName())
+		}
+		for _, id := range players {
+			effects := roomPlayer(t, m.room, id).GetState()[constants.StateEffects].(map[string]float64)
+			if _, shielded := effects[constants.ItemKindShield]; shielded {
+				t.Errorf("%s starts round 3 with a shield after comeback shields were turned off", id)
+			}
+		}
+	})
+}
+
+func TestChangeSettings_RoundsToWin(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		phase types.MatchPhase
+		// startNext goes on from the change to the countdown of round 1 of the next match
+		startNext func(m *matchTest)
+	}{
+		{types.MatchPhaseMatchOver, func(m *matchTest) { m.tick(matchOverTime) }},
+		{types.MatchPhasePaused, func(m *matchTest) {
+			if err := m.room.resumeMatch("killer"); err != nil {
+				m.t.Fatalf("resume: %v", err)
+			}
+		}},
+		{types.MatchPhaseWaiting, func(m *matchTest) { m.tick(0) }},
+	} {
+		t.Run(string(tt.phase), func(t *testing.T) {
+			t.Parallel()
+			m := matchInPhase(t, tt.phase)
+			mustChange(t, m.room, "killer", func(settings *types.RoomSettings) { settings.RoundsToWin = 2 })
+			if got := m.room.match.roundsToWin; got != 2 {
+				t.Fatalf("the match counts to %d after the change, want 2", got)
+			}
+			tt.startNext(m)
+			m.playRound(1)
+			m.kill("killer", "victim")
+			m.assertPhase(types.MatchPhaseRoundOver, 1)
+			m.endRoundWait()
+			m.playRound(2)
+			m.kill("killer", "victim")
+			m.assertPhase(types.MatchPhaseMatchOver, 2)
+		})
+	}
+
+	t.Run(string(types.MatchPhaseRoundOver), func(t *testing.T) {
+		t.Parallel()
+		m := matchInPhase(t, types.MatchPhaseRoundOver)
+		before := roomSettings(m.room)
+		changed, err := changeAs(t, m.room, "killer", func(settings *types.RoomSettings) { settings.RoundsToWin = 2 })
+		if changed || !errors.Is(err, errRoundsToWinDuringMatch) {
+			t.Fatalf("changed = %v with error %v, want %v", changed, err, errRoundsToWinDuringMatch)
+		}
+		if after := roomSettings(m.room); !reflect.DeepEqual(after, before) || m.room.match.roundsToWin != 3 {
+			t.Errorf("the refused change left the settings %+v and a match to %d", after, m.room.match.roundsToWin)
+		}
+	})
+
+	t.Run("invalid counts", func(t *testing.T) {
+		t.Parallel()
+		matchRoom, _ := newManualClockRoom(t, nil, WithRounds(3))
+		freeRoom, _ := newManualClockRoom(t, nil)
+		for _, tc := range []struct {
+			name     string
+			room     *GameRoom
+			edit     func(*types.RoomSettings)
+			wantText string
+		}{
+			{"0 in a match room", matchRoom, func(s *types.RoomSettings) { s.RoundsToWin = 0 }, "roundsToWin must be above 0 in a match room"},
+			{"above 0 in free play", freeRoom, func(s *types.RoomSettings) { s.RoundsToWin = 2 }, "roundsToWin must be 0 in free play"},
+			{"above the most", matchRoom, func(s *types.RoomSettings) { s.RoundsToWin = MaxRoundsToWin + 1 }, "roundsToWin must be between 0 and 10"},
+			{"teams turned on", matchRoom, func(s *types.RoomSettings) { s.Teams = true }, "teams cannot be changed"},
+		} {
+			settings := roomSettings(tc.room)
+			tc.edit(settings)
+			if err := tc.room.validateSettings(settings); err == nil || err.Error() != tc.wantText {
+				t.Errorf("%s: error %v, want %q", tc.name, err, tc.wantText)
+			}
+		}
+	})
+}
+
+// doRaw sends a request with a raw body to the server of a siemTest, and returns the status and
+// the error of the answer.
+func (st *siemTest) doRaw(method, path, token string, body []byte) (int, string) {
+	st.t.Helper()
+	req := httptest.NewRequest(method, path, bytes.NewReader(body))
+	if token != "" {
+		req.Header.Set("X-Player-Token", token)
+	}
+	rr := httptest.NewRecorder()
+	st.http.Config.Handler.ServeHTTP(rr, req)
+	var response struct {
+		Success bool   `json:"success"`
+		Error   string `json:"error"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &response); err != nil {
+		st.t.Fatalf("%s %s: status %d, body %s", method, path, rr.Code, rr.Body.String())
+	}
+	if response.Success != (rr.Code == http.StatusOK) {
+		st.t.Errorf("%s %s: status %d with success %v", method, path, rr.Code, response.Success)
+	}
+	return rr.Code, response.Error
+}
+
+// deniedEvent is the SIEM event of a denied access to a room.
+func deniedEvent(operation deniedOperation, reason deniedReason, room *GameRoom) siemEvent {
+	return siemEvent{"towerfall.access.denied", map[string]any{"operation": string(operation), "reason": string(reason), "room.id": room.ID}}
+}
+
+func TestHandleChangeSettings(t *testing.T) {
+	t.Parallel()
+	st := newSIEMTest(t)
+	created, room := st.create(freePlayRequest)
+	second := joinRoom(t, st.server, created, "second", false)
+	spectator := joinRoom(t, st.server, created, "spectator", true)
+	trainingCreated, trainingRoom := st.create(CreateGameHTTPRequest{PlayerName: "trainer", RoomName: "training", MapType: "default", TrainingMode: true})
+	trainingSecond := joinRoom(t, st.server, trainingCreated, "second", false)
+	st.take()
+
+	initial := roomSettings(room)
+	spikesOff := cloneSettings(initial)
+	spikesOff.DisabledFeatures = []string{FeatureSpikes}
+	valid, err := json.Marshal(spikesOff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invalid := []byte(`{"disabledFeatures": ["dash"]}`)
+	noJSON := []byte(`spikes off`)
+	tooLarge := []byte(`{"itemKinds": ["` + strings.Repeat("a", maxSettingsBodyBytes) + `"]}`)
+	path := func(roomID string) string { return "/api/rooms/" + roomID + "/settings" }
+
+	const missing = "Player token is required (provide via X-Player-Token header or Authorization: Bearer header)"
+	for _, tt := range []struct {
+		name   string
+		roomID string
+		token  string
+		body   []byte
+		status int
+		err    string
+		want   []siemEvent
+	}{
+		{"another player", room.ID, second.PlayerToken, valid, 403, notGameMasterMessage, []siemEvent{deniedEvent(deniedChangeSettings, deniedNotGameMaster, room)}},
+		{"another player with an invalid body", room.ID, second.PlayerToken, invalid, 403, notGameMasterMessage, []siemEvent{deniedEvent(deniedChangeSettings, deniedNotGameMaster, room)}},
+		{"a spectator", room.ID, spectator.PlayerToken, valid, 403, notGameMasterMessage, []siemEvent{deniedEvent(deniedChangeSettings, deniedNotGameMaster, room)}},
+		{"no token", room.ID, "", valid, 401, missing, []siemEvent{deniedEvent(deniedChangeSettings, deniedMissingToken, room)}},
+		{"a token of nobody in the room", room.ID, "wrong", valid, 403, "Player token is not authorized for this room", []siemEvent{deniedEvent(deniedChangeSettings, deniedInvalidToken, room)}},
+		{"another player of a training room", trainingRoom.ID, trainingSecond.PlayerToken, valid, 403, notGameMasterMessage, []siemEvent{deniedEvent(deniedChangeSettings, deniedNotGameMaster, trainingRoom)}},
+		{"the game master of a training room", trainingRoom.ID, trainingCreated.PlayerToken, valid, 409, "A training room has no settings", nil},
+		{"a body over 1 MiB", room.ID, created.PlayerToken, tooLarge, 400, "Invalid request format", nil},
+		{"no JSON", room.ID, created.PlayerToken, noJSON, 400, "Invalid request format", nil},
+		{"invalid settings", room.ID, created.PlayerToken, invalid, 400, `disabledFeatures has an unknown feature "dash"`, nil},
+		{"an unknown room", "no-such-room", created.PlayerToken, valid, 404, "Room not found", nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			status, message := st.doRaw(http.MethodPut, path(tt.roomID), tt.token, tt.body)
+			if status != tt.status || message != tt.err {
+				t.Errorf("status %d with error %q, want %d with %q", status, message, tt.status, tt.err)
+			}
+			st.assertEvents(t, tt.want...)
+			if got := roomSettings(room); !reflect.DeepEqual(got, initial) {
+				t.Errorf("the settings are %+v, want them unchanged", got)
+			}
+			if got := roomSettings(trainingRoom); got != nil {
+				t.Errorf("the training room has the settings %+v, want none", got)
+			}
+		})
+	}
+
+	t.Run("the game master", func(t *testing.T) {
+		if status, message := st.doRaw(http.MethodPut, path(room.ID), created.PlayerToken, valid); status != 200 || message != "" {
+			t.Fatalf("status %d with error %q, want 200", status, message)
+		}
+		st.assertEvents(t)
+		if got := roomSettings(room); !reflect.DeepEqual(got, spikesOff) {
+			t.Errorf("the settings are %+v, want %+v", got, spikesOff)
+		}
+	})
+}
+
+// fullUpdatesFor reads the updates that reach the connection for d, and returns how many of them
+// are full. A room sends an update every tick while a player stands, so the reads do not wait
+// long.
+func (c *playerClient) fullUpdatesFor(d time.Duration) int {
+	c.t.Helper()
+	full := 0
+	for deadline := time.Now().Add(d); time.Now().Before(deadline); {
+		if update, _ := c.nextGameState(2 * time.Second); update.FullUpdate {
+			full++
+		}
+	}
+	return full
+}
+
+func TestChangeSettings_RoundTrip(t *testing.T) {
+	t.Parallel()
+	st := newSIEMTest(t)
+	// A match room that waits for a second player, without items, so that nothing happens in it
+	created, room := st.create(CreateGameHTTPRequest{
+		PlayerName: "first", RoomName: "room", MapType: "default", RoundsToWin: 3, MapRotation: true,
+		DisabledFeatures: []string{FeatureAwards, FeatureSpikes},
+	})
+	client := st.connect(room, created.PlayerID, created.PlayerToken)
+	update := client.fullUpdateWhere(5*time.Second, func(update types.GameUpdate) bool { return update.Settings != nil })
+	// Joins and connections send full updates of their own; then only the ticks send updates
+	for client.fullUpdatesFor(500*time.Millisecond) > 0 {
+	}
+	before := roomSettings(room)
+
+	sent, err := json.Marshal(update.Settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/rooms/" + room.ID + "/settings"
+	if status, message := st.doRaw(http.MethodPut, path, created.PlayerToken, sent); status != 200 {
+		t.Fatalf("the settings sent back: status %d with error %q, want 200", status, message)
+	}
+	if got := roomSettings(room); !reflect.DeepEqual(got, before) {
+		t.Errorf("the settings are %+v after they were sent back, want %+v", got, before)
+	}
+	if full := client.fullUpdatesFor(500 * time.Millisecond); full != 0 {
+		t.Errorf("the settings sent back unchanged sent %d full updates, want none", full)
+	}
+
+	// A change sends a full update at once
+	update.Settings.SuddenDeath = true
+	if sent, err = json.Marshal(update.Settings); err != nil {
+		t.Fatal(err)
+	}
+	if status, message := st.doRaw(http.MethodPut, path, created.PlayerToken, sent); status != 200 {
+		t.Fatalf("a change: status %d with error %q, want 200", status, message)
+	}
+	changed := client.fullUpdateWhere(2*time.Second, func(types.GameUpdate) bool { return true })
+	if changed.Settings == nil || !changed.Settings.SuddenDeath {
+		t.Errorf("the full update after a change has the settings %+v, want sudden death", changed.Settings)
+	}
+}
+
+// Changes of settings race ticks that start rounds and the game master's exit. Run under the race
+// detector (task be:test:race).
+func TestChangeSettings_Concurrent(t *testing.T) {
+	t.Parallel()
+	for range 20 {
+		room, clock := newManualClockRoom(t, nil, WithRounds(3), WithItemDrops(constants.ItemKindBomb), withWallClock(newWallClock().Now))
+		addPlayer(t, room, "third")
+		room.setGameMaster("killer")
+		room.setConnectedPlayers(map[string]bool{"killer": true, "victim": true, "third": true})
+
+		initial := roomSettings(room)
+		suddenDeath := cloneSettings(initial)
+		suddenDeath.SuddenDeath = true
+		suddenDeath.MapRotation = true
+		suddenDeath.DisabledFeatures = []string{FeatureComebackShields, FeatureSpikes}
+		fewerRounds := cloneSettings(initial)
+		fewerRounds.RoundsToWin = 2
+		fewerRounds.ItemDrops = false
+		fewerRounds.ItemDropIntervalSec = nil
+		options := []*types.RoomSettings{initial, suddenDeath, fewerRounds}
+
+		runConcurrently(5, func(i int) {
+			switch i {
+			case 0:
+				// Each tick moves on half a second, so the rounds run out and new ones start
+				for range 400 {
+					clock.Advance(500 * time.Millisecond)
+					applyEvent(room, roomTick(room))
+				}
+			case 1:
+				for range 50 {
+					runtime.Gosched()
+				}
+				room.RemovePlayer("killer")
+			default:
+				for j := range 200 {
+					settings := cloneSettings(options[(i+j)%len(options)])
+					_, err := room.changeSettings(room.GameMasterID(), settings)
+					var conflict roomConflict
+					if err != nil && !errors.Is(err, errNotGameMaster) && !errors.As(err, &conflict) {
+						t.Errorf("change: unexpected error %v", err)
+					}
+				}
+			}
+		})
+
+		room.simLock.Lock()
+		settings := cloneSettings(room.settings)
+		roundsToWin, suddenDeathOn := room.match.roundsToWin, room.match.suddenDeath
+		itemsOn := room.itemDropsOn()
+		room.simLock.Unlock()
+		if !slices.ContainsFunc(options, func(option *types.RoomSettings) bool { return reflect.DeepEqual(option, settings) }) {
+			t.Fatalf("the settings are %+v, want one of the changes", settings)
+		}
+		if roundsToWin != settings.RoundsToWin || suddenDeathOn != settings.SuddenDeath || itemsOn != settings.ItemDrops {
+			t.Fatalf("the match counts to %d with sudden death %v and items %v, want the settings %+v", roundsToWin, suddenDeathOn, itemsOn, settings)
+		}
+	}
+}
+
+func TestPeers_ChangeSettings(t *testing.T) {
+	t.Parallel()
+	pods := startPeers(t, 2)
+	owner, other := pods[0], pods[1]
+	room, player := owner.addRoom(t)
+	settings := roomSettings(room)
+	settings.DisabledFeatures = []string{FeatureJumpPads}
+	body, err := json.Marshal(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wrong := peerRequest{method: http.MethodPut, path: "/api/rooms/" + room.ID + "/settings", body: string(body), header: map[string]string{"X-Player-Token": "wrong"}}
+	wrong.do(t, other.url).checkError(t, http.StatusForbidden, "Player token is not authorized for this room")
+
+	request := peerRequest{method: http.MethodPut, path: "/api/rooms/" + room.ID + "/settings", body: string(body), header: map[string]string{"X-Player-Token": player.Token}}
+	got := request.do(t, other.url)
+	if got.status != http.StatusOK || got.body["success"] != true {
+		t.Fatalf("got %d %v, want the change accepted", got.status, got.body)
+	}
+	got.checkCORS(t)
+	if after := roomSettings(room); !reflect.DeepEqual(after, settings) {
+		t.Errorf("the room on its owner has the settings %+v, want %+v", after, settings)
+	}
+}
+
+func TestPause_MatchOver_Resume(t *testing.T) {
+	t.Parallel()
+	// The killer dashes, so the match it wins has an award
+	m := matchInPhase(t, types.MatchPhasePlaying, WithRounds(1))
+	dash(m.room, "killer")
+	m.kill("killer", "victim")
+	m.assertPhase(types.MatchPhaseMatchOver, 1)
+	m.room.simLock.Lock()
+	awards := slices.Clone(m.room.match.awards)
+	m.room.simLock.Unlock()
+	if len(awards) == 0 {
+		t.Fatal("the match has no awards")
+	}
+
+	if err := m.room.pauseMatch("killer"); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+	if !m.room.matchPhaseUnsent() {
+		t.Error("the pause is not sent in the next update")
+	}
+	m.tick(3 * matchOverTime)
+	m.assertPhase(types.MatchPhasePaused, 1)
+	m.assertWinner("killer")
+	info := fullUpdate(m.room).Match
+	if info.Phase != types.MatchPhasePaused || !reflect.DeepEqual(info.Awards, awards) {
+		t.Errorf("the update during the pause has phase %s and awards %v, want paused and %v", info.Phase, info.Awards, awards)
+	}
+	// Who joins during the pause waits for the next round, as in match_over
+	m.join("late")
+	m.assertDead("late", true)
+
+	mustChange(t, m.room, "killer", func(settings *types.RoomSettings) {
+		settings.RoundsToWin = 2
+		settings.SuddenDeath = true
+	})
+	if err := m.room.resumeMatch("killer"); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	m.assertPhase(types.MatchPhaseCountdown, 1)
+	m.assertPlaced("killer", "victim", "late")
+	m.playRound(1)
+	m.room.simLock.Lock()
+	lava, roundsToWin := m.room.lavaInfo(), m.room.match.roundsToWin
+	m.room.simLock.Unlock()
+	if lava == nil || roundsToWin != 2 {
+		t.Errorf("the new match has lava %+v and counts to %d, want sudden death and 2", lava, roundsToWin)
+	}
+}
+
+func TestPause_GameMasterLeaves(t *testing.T) {
+	t.Parallel()
+
+	t.Run("the game master exits and two players are left", func(t *testing.T) {
+		t.Parallel()
+		m := matchInPhase(t, types.MatchPhasePaused)
+		m.join("third")
+		m.room.RemovePlayer("killer")
+		m.tick(testTickInterval)
+		m.assertPhase(types.MatchPhaseCountdown, 1)
+	})
+
+	t.Run("the game master exits and one player is left", func(t *testing.T) {
+		t.Parallel()
+		m := matchInPhase(t, types.MatchPhasePaused)
+		m.room.RemovePlayer("killer")
+		m.tick(testTickInterval)
+		m.assertPhase(types.MatchPhaseWaiting, 0)
+	})
+
+	t.Run("the game master has had no connection for 30 s", func(t *testing.T) {
+		t.Parallel()
+		wall := newWallClock()
+		m := matchInPhase(t, types.MatchPhasePaused, withWallClock(wall.Now))
+		m.room.setConnectedPlayers(map[string]bool{"killer": true, "victim": true})
+		m.room.setConnectedPlayers(map[string]bool{"victim": true})
+		wall.Advance(GameMasterTimeout - time.Second)
+		m.tick(testTickInterval)
+		m.assertPhase(types.MatchPhasePaused, 1)
+
+		wall.Advance(time.Second)
+		if !m.room.updateGameMaster() || m.room.GameMasterID() != "victim" {
+			t.Fatalf("the game master is %q 30 s after it lost its connection, want victim", m.room.GameMasterID())
+		}
+		m.tick(testTickInterval)
+		m.assertPhase(types.MatchPhaseCountdown, 1)
+	})
+}
+
+func TestHandlePause(t *testing.T) {
+	t.Parallel()
+	st := newSIEMTest(t)
+	freeCreated, freeRoom := st.create(freePlayRequest)
+	second := joinRoom(t, st.server, freeCreated, "second", false)
+	matchCreated, matchRoom := st.create(CreateGameHTTPRequest{PlayerName: "first", RoomName: "match", MapType: "default", RoundsToWin: 3})
+	st.take()
+	path := func(room *GameRoom, action string) string { return "/api/rooms/" + room.ID + "/" + action }
+
+	for _, tt := range []struct {
+		name   string
+		room   *GameRoom
+		action string
+		token  string
+		status int
+		err    string
+		want   []siemEvent
+	}{
+		{"pause in free play", freeRoom, "pause", freeCreated.PlayerToken, 409, string(errNoMatch), nil},
+		{"resume in free play", freeRoom, "resume", freeCreated.PlayerToken, 409, string(errNoMatch), nil},
+		{"pause while waiting", matchRoom, "pause", matchCreated.PlayerToken, 409, string(errPauseOutsideMatchOver), nil},
+		{"resume while waiting", matchRoom, "resume", matchCreated.PlayerToken, 409, string(errNotPaused), nil},
+		{"pause by another player", freeRoom, "pause", second.PlayerToken, 403, notGameMasterMessage, []siemEvent{deniedEvent(deniedPause, deniedNotGameMaster, freeRoom)}},
+		{"resume by another player", freeRoom, "resume", second.PlayerToken, 403, notGameMasterMessage, []siemEvent{deniedEvent(deniedResume, deniedNotGameMaster, freeRoom)}},
+		{"pause without token", matchRoom, "pause", "", 401, "Player token is required (provide via X-Player-Token header or Authorization: Bearer header)", []siemEvent{deniedEvent(deniedPause, deniedMissingToken, matchRoom)}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			status, message := st.doRaw(http.MethodPost, path(tt.room, tt.action), tt.token, nil)
+			if status != tt.status || message != tt.err {
+				t.Errorf("status %d with error %q, want %d with %q", status, message, tt.status, tt.err)
+			}
+			st.assertEvents(t, tt.want...)
+		})
+	}
+
+	t.Run("pause at the end of a match, and resume", func(t *testing.T) {
+		matchRoom.simLock.Lock()
+		matchRoom.match.enter(types.MatchPhaseMatchOver, matchRoom.clock.Now())
+		matchRoom.simLock.Unlock()
+		if status, message := st.doRaw(http.MethodPost, path(matchRoom, "pause"), matchCreated.PlayerToken, nil); status != 200 {
+			t.Fatalf("pause: status %d with error %q, want 200", status, message)
+		}
+		matchRoom.simLock.Lock()
+		phase := matchRoom.match.phase
+		matchRoom.simLock.Unlock()
+		if phase != types.MatchPhasePaused {
+			t.Fatalf("phase %s after the pause, want paused", phase)
+		}
+		if status, message := st.doRaw(http.MethodPost, path(matchRoom, "resume"), matchCreated.PlayerToken, nil); status != 200 {
+			t.Fatalf("resume: status %d with error %q, want 200", status, message)
+		}
+		if status, message := st.doRaw(http.MethodPost, path(matchRoom, "resume"), matchCreated.PlayerToken, nil); status != 409 || message != string(errNotPaused) {
+			t.Errorf("a second resume: status %d with error %q, want 409", status, message)
+		}
+		st.assertEvents(t)
+	})
+}

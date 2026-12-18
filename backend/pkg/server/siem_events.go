@@ -44,6 +44,11 @@ const (
 	deniedAddBot    deniedOperation = "add_bot"
 	deniedRemoveBot deniedOperation = "remove_bot"
 	deniedListBots  deniedOperation = "list_bots"
+	// deniedChangeSettings, deniedPause and deniedResume are the requests of the game master to
+	// change the settings, pause at the end of a match and resume
+	deniedChangeSettings deniedOperation = "change_settings"
+	deniedPause          deniedOperation = "pause"
+	deniedResume         deniedOperation = "resume"
 )
 
 // deniedReason is why a request was refused.
