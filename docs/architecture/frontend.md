@@ -608,13 +608,15 @@ Container component that extracts URL parameters and renders GameWrapper.
 
 Redirects to `/` if required parameters missing (L28-32).
 
+Above the game the page shows "Game master: <name>" for the room's [game master](backend.md#game-master), the player who may manage its bots, and "Game master: you" to the game master itself. With none it shows nothing. `GameModule` takes it from the newest full update (`gameMasterId`, with the name from that player's state in the same update) and passes each change to the page through `onGameMasterChange`, as it passes the room's name through `onGameInfoChange`. An update that is not full, or a full one older than the last applied, leaves it as it is.
+
 Below the game a player sees how to connect an Xbox controller, since the browser reports none before a button on it is pressed, and the controls of all devices in a `<details>` that starts collapsed. A spectator sees neither.
 
 ### GameWrapper ([components/GameWrapper.js](../../frontend/src/components/GameWrapper.js))
 
 Bridge between React and game engine.
 
-**Props** (L3-14): roomId, playerId, playerToken, canvasSizeX, canvasSizeY, setPlayerName, setRoomName, setRoomCode, setRoomPassword, onExitGame
+**Props** (L3-15): roomId, playerId, playerToken, canvasSizeX, canvasSizeY, setPlayerName, setRoomName, setRoomCode, setRoomPassword, setGameMaster, onExitGame
 
 **Initialization** (L21-76):
 - Creates canvas ref
@@ -623,7 +625,8 @@ Bridge between React and game engine.
 
 **Callbacks:**
 - `onConnectionChange` (L42-44) - Updates connected state. While it is false the page shows "Connecting to server..."
-- `onGameInfoChange` (L45-50) - Propagates room/player info to parent
+- `onGameInfoChange` (L46-51) - Propagates room/player info to parent
+- `onGameMasterChange` (L52-54) - Propagates the game master, as `{id, name, isYou}` or null, to parent
 - `onMutedChange` (L51-53) - Updates the label of the mute button
 - `onError` (L54-56) - Sets the error the page shows. Each successful rejoin clears it with null
 
@@ -680,6 +683,7 @@ The server sends updates in parallel, so two of them can arrive in the wrong ord
 - What a message says about an object is dropped if a message with a higher `seq` about that object has been applied (`isOutdated()`). The rest of the message still applies, and its events still play.
 - A full update says something about every object: one it leaves out is gone. So neither a removed object nor one missing from a newer full update comes back, and an older full update does not remove an object a newer message added.
 - The theme follows the newest full update that carried `mapTheme`, so a late full update of a map the room has left changes neither the blocks nor the theme.
+- The game master follows the newest full update, which carries `gameMasterId` unless the room has none (see GamePage).
 - `trainingInfo` and `match` each follow the newest message that carried them. The room effects follow the newest message, and one without them ends them.
 - A successful `RejoinGameResponse` and `reset()` start over (`startUpdateOrder()`), since another room counts from 1 again. They also drop `match`, the countdown, the room effects and the pictures for a replay: the next room may be in free play, and has none. The server sends no update of the room before after that response.
 - A message without `seq` always applies.

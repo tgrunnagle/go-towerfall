@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"go-ws-server/pkg/server/types"
 )
 
 // wallClock is a wall clock that a test sets.
@@ -370,5 +373,90 @@ func TestGameMaster_Connections_Server(t *testing.T) {
 	s.checkGameMasters()
 	if got := room.GameMasterID(); got != bob.ID {
 		t.Errorf("game master 30 s after the creator lost its connection = %q, want bob %q", got, bob.ID)
+	}
+}
+
+// nextGameState reads a connection up to its next GameState message, for at most within, and
+// fails the test if none comes. It returns the update and its raw JSON.
+func (c *playerClient) nextGameState(within time.Duration) (types.GameUpdate, json.RawMessage) {
+	c.t.Helper()
+	if err := c.ws.SetReadDeadline(time.Now().Add(within)); err != nil {
+		c.t.Fatal(err)
+	}
+	defer func() { _ = c.ws.SetReadDeadline(time.Time{}) }()
+	for {
+		var msg types.Message
+		if err := c.ws.ReadJSON(&msg); err != nil {
+			c.t.Fatalf("waiting for an update: %v", err)
+		}
+		if msg.Type != "GameState" {
+			continue
+		}
+		var update types.GameUpdate
+		if err := json.Unmarshal(msg.Payload, &update); err != nil {
+			c.t.Fatal(err)
+		}
+		return update, msg.Payload
+	}
+}
+
+// fullUpdateWhere reads a connection up to a full update that meets a condition, which has to
+// come within the time given.
+func (c *playerClient) fullUpdateWhere(within time.Duration, condition func(types.GameUpdate) bool) types.GameUpdate {
+	c.t.Helper()
+	deadline := time.Now().Add(within)
+	for {
+		update, _ := c.nextGameState(time.Until(deadline))
+		if update.FullUpdate && condition(update) {
+			return update
+		}
+	}
+}
+
+// updateNotFull reads a connection up to an update that is not full, and returns its raw JSON.
+func (c *playerClient) updateNotFull() json.RawMessage {
+	c.t.Helper()
+	for {
+		if update, raw := c.nextGameState(5 * time.Second); !update.FullUpdate {
+			return raw
+		}
+	}
+}
+
+// Every full update names the game master, a change of the role sends one at once, and other
+// updates leave it out.
+func TestGameMaster_FullUpdate(t *testing.T) {
+	t.Parallel()
+	st := newSIEMTest(t)
+	created, room := st.create(freePlayRequest)
+	bob := joinRoom(t, st.server, created, "bob", false)
+	alice := st.connect(room, created.PlayerID, created.PlayerToken)
+	bobClient := st.connect(room, bob.PlayerID, bob.PlayerToken)
+
+	bobClient.fullUpdateWhere(5*time.Second, func(update types.GameUpdate) bool {
+		return update.GameMasterID == created.PlayerID
+	})
+	// Moving makes updates that are not full
+	alice.key("D", true)
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(bobClient.updateNotFull(), &fields); err != nil {
+		t.Fatal(err)
+	}
+	if raw, has := fields["gameMasterId"]; has {
+		t.Errorf("an update that is not full has gameMasterId %s", raw)
+	}
+
+	alice.exit()
+	bobClient.fullUpdateWhere(2*time.Second, func(update types.GameUpdate) bool {
+		return update.GameMasterID == bob.PlayerID
+	})
+
+	// Without a game master the field is left out
+	bobClient.exit()
+	spectator := joinRoom(t, st.server, created, "spectator", true)
+	spectatorClient := st.connect(room, spectator.PlayerID, spectator.PlayerToken)
+	update := spectatorClient.fullUpdateWhere(5*time.Second, func(types.GameUpdate) bool { return true })
+	if update.GameMasterID != "" {
+		t.Errorf("game master of a room without one = %q, want none", update.GameMasterID)
 	}
 }

@@ -224,6 +224,7 @@ The server keeps no other role for players. A closed browser tab sends no exit, 
 - A player that lost the role and comes back is an ordinary player. A player that rejoins within 30 s keeps it.
 - Choosing and setting the role is one step, under `LockObject`, in the same hold that removes a player that exits. So two exits at the same moment leave exactly one game master, who is in the room.
 - The role ends with the room. A reset of the room and a new match do not change it.
+- Every full update names the game master (`gameMasterId`, see [WebSocket Protocol](#websocket-protocol)), and a change of the role sends one at once.
 - The room learns who has a connection from the server: after each change to `connectionsByRoom`, and under `serverLock`, the server hands it the set of players with a connection (`syncConnectedPlayersLocked()`), so the two never disagree, also when a connection moves to another player. It reads the wall clock for this, which tests replace (`withWallClock()`).
 
 ### Event System
@@ -673,6 +674,8 @@ Message handlers: [message_handlers.go](../../backend/pkg/server/message_handler
 **Sim time:** every `GameState` message carries `simTimeMs`, the room's sim clock (see [Extrapolation](#extrapolation)) in milliseconds, read in the same hold of the simulation lock as its states. The response of `/api/rooms/{id}/state` carries it too. It is the time base of the `shts`, `shcd`, `dcd`, `ccd` and `fx` values in player states, so a client that needs to know how long a shot has been held, or what is left of a cooldown, compares them with it and never with its own clock. Live bots do (see [bot.md](bot.md#bot-implementations-bots)). The game client uses it for the time left of a player item, of a room effect and of a countdown, and for the surface of the lava.
 
 **Map theme:** every full update carries `mapTheme`, the theme of the map whose blocks it carries (see [Maps](#maps)), so that the theme changes with the blocks when a round starts on another map. Other updates leave it out.
+
+**Game master:** every full update carries `gameMasterId`, the ID of the room's [game master](#game-master), and leaves it out while the room has none. Other updates always leave it out. A change of the role sends a full update at once. It names a player, which every update does anyway, so it tells nothing about where a cloaked one is.
 
 **Room effects:** every `GameState` message carries `roomEffects` while a [room item](#item) acts, full updates included, so a player who joins sees it at once. It maps each kind to the sim time in milliseconds, in the unit of `simTimeMs`, at which it ends, as `{"lowgravity": 9280}`. It is left out when none acts, so a message without it says that none does.
 

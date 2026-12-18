@@ -327,6 +327,7 @@ func fullUpdateLocked(room *GameRoom) *types.GameUpdate {
 		MapTheme:     room.currentMap().GetTheme(),
 		RoomEffects:  room.effects.Active(room.clock.Now()),
 		Cloaked:      room.cloakedStates(),
+		GameMasterID: room.GameMasterID(),
 	}
 }
 
