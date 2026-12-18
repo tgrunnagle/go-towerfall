@@ -182,18 +182,35 @@ class LearningRate:
         return self.schedule.value(steps, self.start_steps, self.planned_steps)
 
 
-class _Callback(BaseCallback):
-    """Feeds SB3's training loop into the trainer."""
+@dataclass
+class _Run:
+    """What `LineupTrainer.run` sets up before it trains."""
 
-    def __init__(self, trainer: LineupTrainer) -> None:
+    registry: ModelRegistry
+    policies: FrozenPolicies
+    pool: OpponentPool
+    start: ModelMetadata
+    env: LineupVecEnv
+    learner: PPO
+
+
+class _Callback(BaseCallback):
+    """Feeds SB3's training loop into the trainer's hooks."""
+
+    def __init__(
+        self,
+        on_update_boundary: Callable[[], None],
+        on_step: Callable[[np.ndarray, list[dict[str, Any]]], bool],
+    ) -> None:
         super().__init__()
-        self._trainer = trainer
+        self._on_update_boundary = on_update_boundary
+        self._on_step_hook = on_step
 
     def _on_rollout_start(self) -> None:
-        self._trainer._on_update_boundary()
+        self._on_update_boundary()
 
     def _on_step(self) -> bool:
-        return self._trainer._on_step(self.locals["dones"], self.locals["infos"])
+        return self._on_step_hook(self.locals["dones"], self.locals["infos"])
 
 
 class LineupTrainer:
@@ -201,9 +218,6 @@ class LineupTrainer:
 
     Attributes:
         spec_file: The spec and what identifies its file
-        registry: The run's registry (set by `run`)
-        learner: The model being trained (set by `run`)
-        env: The workers' vector environment (set by `run`)
         latest: The run's newest snapshot, or the starting model before the first
         start_steps: The starting model's steps, where the schedules start
         stop_step: The step the run stops at
@@ -267,15 +281,10 @@ class LineupTrainer:
         )
         self._context = context
 
-        self.registry: ModelRegistry | None = None
-        self.learner: PPO | None = None
-        self.env: LineupVecEnv | None = None
         self.latest = self._init_model_id
         self.start_steps = 0
         self.stop_step = 0
-        self._start: ModelMetadata | None = None
-        self._policies: FrozenPolicies | None = None
-        self._pool: OpponentPool | None = None
+        self._run: _Run | None = None
         self._multiples_done = 0
         self._last_checkpoint_step = 0
         self._rollouts = 0
@@ -286,9 +295,30 @@ class LineupTrainer:
         self._result = LineupRunResult()
 
     @property
+    def registry(self) -> ModelRegistry | None:
+        """The run's registry, once `run` has opened it."""
+        return None if self._run is None else self._run.registry
+
+    @property
+    def env(self) -> LineupVecEnv | None:
+        """The workers' vector environment, once `run` has started it."""
+        return None if self._run is None else self._run.env
+
+    @property
+    def learner(self) -> PPO | None:
+        """The model being trained, once `run` has loaded it."""
+        return None if self._run is None else self._run.learner
+
+    @property
     def steps(self) -> int:
         """Environment steps the learner has been trained on, the starting model's too."""
-        return 0 if self.learner is None else self.learner.num_timesteps
+        return 0 if self._run is None else self._run.learner.num_timesteps
+
+    @property
+    def _state(self) -> _Run:
+        if self._run is None:
+            raise RuntimeError("Must call run() first")
+        return self._run
 
     def run(self) -> LineupRunResult:
         """Train until the stop step, a STOP file, Ctrl+C or an error.
@@ -302,10 +332,19 @@ class LineupTrainer:
             ValueError: If the checkpoint to resume is not an SB3 archive or is
                 already at the stop step
         """
-        registry = self.registry = ModelRegistry(self._registry_path)
+        self._prepare()
+        return self._train()
+
+    # ------------------------------------------------------------------
+    # Setup
+    # ------------------------------------------------------------------
+
+    def _prepare(self) -> None:
+        """Check the spec, start the workers and load the learner."""
+        registry = ModelRegistry(self._registry_path)
         registry.check_model_files()
-        policies = self._policies = FrozenPolicies(registry, "cpu")
-        start = self._start = check_spec(
+        policies = FrozenPolicies(registry, "cpu")
+        start = check_spec(
             self.spec,
             registry,
             policies,
@@ -318,72 +357,46 @@ class LineupTrainer:
             if self._stop_after is None
             else self.start_steps + self._stop_after
         )
-        if self._resume is not None and not is_sb3_checkpoint(self._resume):
-            raise ValueError(f"{self._resume} is not an SB3 checkpoint")
+        snapshots: list[ModelMetadata] = []
         if self._resume is not None:
+            if not is_sb3_checkpoint(self._resume):
+                raise ValueError(f"{self._resume} is not an SB3 checkpoint")
             check_checkpoint_spaces(self._resume)
-        self._pool = OpponentPool(registry, seed=self.spec.seed)
-        snapshots = self._snapshots_of_this_run(start) if self._resume else []
+            snapshots = self._snapshots_of_this_run(registry, start)
+        pool = OpponentPool(registry, seed=self.spec.seed)
         self.latest = snapshots[-1].model_id if snapshots else start.model_id
         self._out_dir.mkdir(parents=True, exist_ok=True)
 
-        self.env = LineupVecEnv(self._worker_configs(), self._context)
+        env = LineupVecEnv(self._worker_configs(policies, pool), self._context)
+        try:
+            learner = self._load_learner(registry, start, env)
+        except BaseException:
+            env.close()
+            raise
+        self._run = _Run(registry, policies, pool, start, env, learner)
         self._recent = [deque(maxlen=RECENT_EPISODES) for _ in self.spec.lineups]
         self._result.episodes = [0] * len(self.spec.lineups)
-        try:
-            self.learner = self._load_learner()
-            self._init_progress(start)
-            logger.info(
-                "Training from %s steps to %s, %d lineups of %d rooms",
-                f"{self.steps:,}",
-                f"{self.stop_step:,}",
-                len(self.spec.lineups),
-                self.spec.rooms_per_worker,
-            )
-            try:
-                self.learner.learn(
-                    # SB3 adds the steps already done, so the schedules end at the
-                    # planned steps whatever step a resumed run starts from.
-                    self.spec.planned_steps - self.steps,
-                    callback=_Callback(self),
-                    reset_num_timesteps=False,
-                    log_interval=sys.maxsize,
-                )
-            except KeyboardInterrupt:
-                logger.warning("Interrupted")
-                self._result.interrupted = True
-            finally:
-                # Also after an error: the weights are still good.
-                self._result.checkpoint = self._save_checkpoint()
-        finally:
-            self.env.close()
-        return self._result
+        self._init_progress()
 
-    # ------------------------------------------------------------------
-    # Setup
-    # ------------------------------------------------------------------
-
-    def _snapshots_of_this_run(self, start: ModelMetadata) -> list[ModelMetadata]:
+    def _snapshots_of_this_run(
+        self, registry: ModelRegistry, start: ModelMetadata
+    ) -> list[ModelMetadata]:
         """The snapshots this run registered before it was resumed, in order.
 
         They are the models registered after the starting model by a run of this
         spec. Other models a copy of the pretrained registry holds, or another
         spec's run registered, can be later generations too.
         """
-        if self.registry is None:
-            raise RuntimeError("Must call run() first")
         return [
             m
-            for m in self.registry.list_models()
+            for m in registry.list_models()
             if m.generation > start.generation
             and m.hyperparameters.get("lineup_spec", {}).get("name")
             == self.spec_file.name
         ]
 
-    def _needed_models(self) -> list[str]:
+    def _needed_models(self, pool: OpponentPool) -> list[str]:
         """Every model a seat may draw: those named, the latest, and the pool's."""
-        if self._pool is None:
-            raise RuntimeError("Must call run() first")
         needed = {
             name
             for lineup in self.spec.lineups
@@ -394,15 +407,15 @@ class LineupTrainer:
         if self.spec.uses_latest():
             needed.add(self.latest)
         if self.spec.uses_pool():
-            needed.update(self._pool.model_ids)
+            needed.update(pool.model_ids)
         return sorted(needed)
 
-    def _worker_configs(self) -> list[WorkerConfig]:
-        if self._policies is None or self._pool is None:
-            raise RuntimeError("Must call run() first")
+    def _worker_configs(
+        self, policies: FrozenPolicies, pool: OpponentPool
+    ) -> list[WorkerConfig]:
         weights: dict[str, PolicyWeights] = {
-            model_id: export_weights(self._policies(model_id))
-            for model_id in self._needed_models()
+            model_id: export_weights(policies(model_id))
+            for model_id in self._needed_models(pool)
         }
         spec = self.spec
         return [
@@ -420,7 +433,7 @@ class LineupTrainer:
                 ).model_dump(),
                 sampling=spec.opponent_sampling.to_sampling(),
                 policies=weights,
-                pool=PoolState(list(self._pool.model_ids), self.latest),
+                pool=PoolState(list(pool.model_ids), self.latest),
                 env_factory=self._worker_env_factory,
             )
             for index, lineup in enumerate(spec.lineups)
@@ -429,24 +442,24 @@ class LineupTrainer:
     def _entropy(self, steps: int) -> float:
         return self.spec.entropy.value(steps, self.start_steps, self.spec.planned_steps)
 
-    def _load_learner(self) -> PPO:
+    def _load_learner(
+        self, registry: ModelRegistry, start: ModelMetadata, env: LineupVecEnv
+    ) -> PPO:
         """The learner: the checkpoint to resume, or the starting model."""
-        if self.registry is None or self._start is None or self.env is None:
-            raise RuntimeError("Must call run() first")
-        path = self._resume or self.registry.registry_path / self._start.checkpoint_path
+        path = self._resume or registry.registry_path / start.checkpoint_path
         learning_rate = LearningRate(
             self.spec.learning_rate, self.start_steps, self.spec.planned_steps
         )
         learner = PPO.load(
             path,
-            env=self.env,
+            env=env,
             device=self._device,
             seed=self.spec.seed,
             custom_objects={
                 "learning_rate": learning_rate,
                 "lr_schedule": learning_rate,
                 "ent_coef": self.spec.entropy.start,
-                "n_envs": self.env.num_envs,
+                "n_envs": env.num_envs,
                 **self.spec.ppo.overrides(),
             },
         )
@@ -460,10 +473,9 @@ class LineupTrainer:
         )
         return learner
 
-    def _init_progress(self, start: ModelMetadata) -> None:
+    def _init_progress(self) -> None:
         """Count the snapshots already due, and start the clocks."""
-        if self.registry is None:
-            raise RuntimeError("Must call run() first")
+        state = self._state
         interval = self.spec.snapshot_interval
         steps = self.steps
         reached = steps // interval
@@ -473,7 +485,7 @@ class LineupTrainer:
             # if its evaluation failed or the run stopped within a rollout.
             taken = any(
                 reached * interval <= m.training_metrics.total_timesteps <= steps
-                for m in self._snapshots_of_this_run(start)
+                for m in self._snapshots_of_this_run(state.registry, state.start)
             )
             done = reached if taken else reached - 1
         self._multiples_done = done
@@ -485,12 +497,40 @@ class LineupTrainer:
     # Training loop
     # ------------------------------------------------------------------
 
-    def _on_update_boundary(self) -> None:
+    def _train(self) -> LineupRunResult:
+        """Run `learn` to the stop step, checkpoint, and close the workers."""
+        state = self._state
+        try:
+            logger.info(
+                "Training from %s steps to %s, %d lineups of %d rooms",
+                f"{self.steps:,}",
+                f"{self.stop_step:,}",
+                len(self.spec.lineups),
+                self.spec.rooms_per_worker,
+            )
+            try:
+                state.learner.learn(
+                    # SB3 adds the steps already done, so the schedules end at the
+                    # planned steps whatever step a resumed run starts from.
+                    self.spec.planned_steps - self.steps,
+                    callback=_Callback(self.on_update_boundary, self.on_step),
+                    reset_num_timesteps=False,
+                    log_interval=sys.maxsize,
+                )
+            except KeyboardInterrupt:
+                logger.warning("Interrupted")
+                self._result.interrupted = True
+            finally:
+                # Also after an error: the weights are still good.
+                self._result.checkpoint = self._save_checkpoint()
+        finally:
+            state.env.close()
+        return self._result
+
+    def on_update_boundary(self) -> None:
         """Before each rollout: entropy, snapshot, checkpoint and logging."""
-        if self.learner is None:
-            raise RuntimeError("Must call run() first")
         steps = self.steps
-        self.learner.ent_coef = self._entropy(steps)
+        self._state.learner.ent_coef = self._entropy(steps)
         if steps // self.spec.snapshot_interval > self._multiples_done:
             self._take_snapshot()
             self._multiples_done = steps // self.spec.snapshot_interval
@@ -501,8 +541,8 @@ class LineupTrainer:
             self._log_progress()
         self._rollouts += 1
 
-    def _on_step(self, dones: np.ndarray, infos: list[dict[str, Any]]) -> bool:
-        """Record finished episodes; whether to go on."""
+    def on_step(self, dones: np.ndarray, infos: list[dict[str, Any]]) -> bool:
+        """After each step: record finished episodes; whether to go on."""
         rooms = self.spec.rooms_per_worker
         for i in np.flatnonzero(dones):
             episode = infos[i].get("episode")
@@ -533,12 +573,12 @@ class LineupTrainer:
 
     def _save_checkpoint(self) -> Path | None:
         """Save the learner as `checkpoint_<steps>.zip`, renamed into place once whole."""
-        if self.learner is None:
+        if self._run is None:
             return None
         path = self._out_dir / f"checkpoint_{self.steps}.zip"
         partial = path.with_name(f".{path.name}.tmp")
         try:
-            self.learner.save(partial)
+            self._run.learner.save(partial)
             move_into_place(partial, path)
         finally:
             partial.unlink(missing_ok=True)
@@ -554,13 +594,7 @@ class LineupTrainer:
 
         A failed evaluation registers nothing; its error stops the run.
         """
-        if (
-            self.learner is None
-            or self.registry is None
-            or self._pool is None
-            or self.env is None
-        ):
-            raise RuntimeError("Must call run() first")
+        state = self._state
         previous = self.latest
         logger.info("Taking a snapshot at %s steps", f"{self.steps:,}")
         evaluations = [
@@ -576,33 +610,29 @@ class LineupTrainer:
         ]
         metadata = self._register(evaluations, previous)
         self._result.snapshots.append(metadata)
-        self._pool.refresh()
+        state.pool.refresh()
         self.latest = metadata.model_id
-        self.env.send_snapshot(
+        state.env.send_snapshot(
             SnapshotUpdate(
                 model_id=metadata.model_id,
-                weights=export_weights(self.learner.policy),
-                pool=list(self._pool.model_ids),
+                weights=export_weights(state.learner.policy),
+                pool=list(state.pool.model_ids),
                 latest=self.latest,
             )
         )
         logger.info("Registered snapshot %s", metadata.model_id)
 
     def _eval_opponent(self, opponent: str, seat: int) -> Opponent:
-        if self._policies is None:
-            raise RuntimeError("Must call run() first")
         if opponent == RULE_BASED:
             return RuleBasedOpponent()
         if opponent == RULE_BASED_VARIED:
             return VariedRuleBasedOpponent(self.spec.seed + 1 + seat)
-        return fixed_model_opponent(self._policies, opponent)
+        return fixed_model_opponent(self._state.policies, opponent)
 
     def _evaluate(
         self, opponent: str, num_opponents: int
     ) -> tuple[OpponentEvaluation, dict[str, float]]:
         """Play the spec's evaluation episodes against an opponent."""
-        if self.learner is None:
-            raise RuntimeError("Must call run() first")
         episodes = self.spec.eval_episodes
         env = self._eval_env_factory(
             EvalEnvSpec(
@@ -617,7 +647,7 @@ class LineupTrainer:
             )
         )
         try:
-            result = run_policy_episodes(self.learner, env, episodes)
+            result = run_policy_episodes(self._state.learner, env, episodes)
         finally:
             env.close()
         summary = result.summary()
@@ -650,13 +680,18 @@ class LineupTrainer:
         evaluations: list[tuple[OpponentEvaluation, dict[str, float]]],
         previous: str,
     ) -> ModelMetadata:
-        """Register the learner as the registry's next generation."""
-        if self.learner is None or self.registry is None or self.env is None:
-            raise RuntimeError("Must call run() first")
+        """Register the learner as the registry's next generation.
+
+        Its `total_episodes` and `training_duration_seconds` count this process's
+        training only: a resumed run starts both at 0, as `SelfPlayTrainer` does,
+        so a snapshot taken just after a resume can record few episodes and
+        seconds for a model trained for millions of steps.
+        """
+        state = self._state
         summary = evaluations[0][1]
         spec = self.spec
         hyperparameters = {
-            **model_hyperparameters(self.learner, self._device),
+            **model_hyperparameters(state.learner, self._device),
             "lineup_spec": {
                 "name": self.spec_file.name,
                 "sha256": self.spec_file.sha256,
@@ -664,12 +699,12 @@ class LineupTrainer:
             "learning_rate_schedule": spec.learning_rate.model_dump(),
             "entropy_schedule": spec.entropy.model_dump(),
             "planned_steps": spec.planned_steps,
-            "num_envs": self.env.num_envs,
+            "num_envs": state.env.num_envs,
             "one_v_one_reward": spec.one_v_one_reward.model_dump(),
             "free_for_all_reward": spec.free_for_all_reward.model_dump(),
         }
-        model_id = self.registry.register_sb3_model(
-            model=self.learner,
+        model_id = state.registry.register_sb3_model(
+            model=state.learner,
             opponent_model_id=previous,
             training_metrics=TrainingMetrics(
                 total_episodes=self._completed_episodes,
@@ -686,4 +721,4 @@ class LineupTrainer:
             notes=spec.notes,
             evaluations=[evaluation for evaluation, _ in evaluations],
         )
-        return self.registry.get_metadata(model_id)
+        return state.registry.get_metadata(model_id)

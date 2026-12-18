@@ -63,7 +63,9 @@ class LearningRateSchedule(BaseModel):
 
     def value(self, steps: float, start_steps: int, planned_steps: int) -> float:
         """The learning rate at a step count."""
-        return self.start * max(left(steps, start_steps, planned_steps), self.floor)
+        return self.start * max(
+            _fraction_remaining(steps, start_steps, planned_steps), self.floor
+        )
 
 
 class EntropySchedule(BaseModel):
@@ -79,12 +81,12 @@ class EntropySchedule(BaseModel):
 
     def value(self, steps: float, start_steps: int, planned_steps: int) -> float:
         """The entropy coefficient at a step count."""
-        return self.end + (self.start - self.end) * left(
+        return self.end + (self.start - self.end) * _fraction_remaining(
             steps, start_steps, planned_steps
         )
 
 
-def left(steps: float, start_steps: int, planned_steps: int) -> float:
+def _fraction_remaining(steps: float, start_steps: int, planned_steps: int) -> float:
     """The share of the planned training still ahead at a step count, at most 1."""
     return min(1.0, (planned_steps - steps) / (planned_steps - start_steps))
 

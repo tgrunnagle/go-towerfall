@@ -254,7 +254,8 @@ uv run python scripts/train_lineups.py config/lineups/ppo_gen_002_phase2.yaml \
 ```
 
 The learning rate and entropy continue on the spec's schedules, measured from the
-starting model's steps. The full phase-2 run has 14 lineups of 16 rooms, 224 stepped rooms.
+starting model's steps. A snapshot's recorded episodes and training duration count only
+the process that took it, so after a resume they start again from 0. The full phase-2 run has 14 lineups of 16 rooms, 224 stepped rooms.
 
 The files in `pretrained/` are registry output; don't edit them by hand. A change to the
 observation or the controls makes the models unusable: replace or remove them.
