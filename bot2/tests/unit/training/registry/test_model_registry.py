@@ -10,7 +10,6 @@ import pytest
 import yaml
 from stable_baselines3 import PPO
 
-from bot.training.registry import storage_backend
 from bot.training.registry import (
     LegacyModelError,
     ModelAlreadyExistsError,
@@ -23,6 +22,7 @@ from bot.training.registry import (
     RegistryIndex,
     StorageBackend,
     TrainingMetrics,
+    storage_backend,
 )
 from tests.unit.fixed_spaces_env import (
     GAME_ACTION_DIMS,
