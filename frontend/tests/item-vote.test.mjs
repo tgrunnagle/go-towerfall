@@ -128,3 +128,25 @@ test('a spectator sees the row without keys', async (t) => {
     assert.deepEqual(rowTexts(drawn), [`${Constants.ITEM_VOTE_TITLE}  10`]);
     assert.equal(manager.itemVoteKind(0, clock.now), null, 'it cannot vote');
 });
+
+test('a key votes only on its own, in the game', async (t) => {
+    const { game, press, sent } = await loadGameWithInput(t);
+    game.gameStateManager.handleGameStateUpdate(voteUpdate({ seq: 1, dead: true }));
+    const field = (tag) => ({ closest: (selector) => (selector.split(', ').includes(tag) ? {} : null) });
+
+    for (const modifier of ['ctrlKey', 'metaKey', 'altKey']) {
+        press('1', { [modifier]: true });
+        assert.deepEqual(sent(), [], `with ${modifier}`);
+    }
+    for (const tag of ['input', 'select', 'textarea']) {
+        press('1', { target: field(tag) });
+        assert.deepEqual(sent(), [], `typed into a ${tag}`);
+    }
+    press('1', { target: field('div') });
+    assert.deepEqual(sent(), [itemVoteMessage(VOTE_KINDS[0])], 'pressed on the page');
+
+    // The browser's Back button leaves the game without a cleanup
+    game.canvas.isConnected = false;
+    press('2');
+    assert.deepEqual(sent(), [], 'with the game off the page');
+});

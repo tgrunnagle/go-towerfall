@@ -88,8 +88,10 @@ export const loadGameWithInput = async (t) => {
         game.cleanupGame();
     });
 
-    const keyEvent = (type) => (key, { repeat = false } = {}) => {
-        const event = Object.assign(new Event(type, { cancelable: true }), { key, repeat });
+    // A target, such as a text field, stands in for the window as the element the key went to
+    const keyEvent = (type) => (key, { repeat = false, target, ...modifiers } = {}) => {
+        const event = Object.assign(new Event(type, { cancelable: true }), { key, repeat, ...modifiers });
+        if (target) Object.defineProperty(event, 'target', { value: target });
         window.dispatchEvent(event);
         return event.defaultPrevented;
     };
