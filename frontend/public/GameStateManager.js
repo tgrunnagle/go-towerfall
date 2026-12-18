@@ -3,6 +3,7 @@ import { BulletGameObject } from './game_objects/BulletGameObject.js';
 import { BlockGameObject } from './game_objects/BlockGameObject.js';
 import { ArrowGameObject } from './game_objects/ArrowGameObject.js';
 import { ItemGameObject } from './game_objects/ItemGameObject.js';
+import { JumpPadGameObject, SpikesGameObject, TileGameObject } from './game_objects/TileGameObject.js';
 import { AnimationsManager, createBlinkPuff, createCatchFlash, createExplosionRing, createShieldPop, createSwapRing } from './AnimationsManager.js';
 import { BlockLayer } from './BlockLayer.js';
 import { Countdown, GO_STEP } from './Countdown.js';
@@ -11,7 +12,7 @@ import { isDevMode } from './DevMode.js';
 import { Constants } from './Constants.js';
 import { createBurstAnimation, Impact, isReducedMotion } from './KillEffects.js';
 import { KillCalls } from './KillCalls.js';
-import { KillFeed, LAVA_KILLER } from './KillFeed.js';
+import { KillFeed, LAVA_KILLER, SPIKES_KILLER } from './KillFeed.js';
 import { Lava } from './Lava.js';
 import { drawMatchScore, isRoundStart } from './MatchScore.js';
 import { ItemVote } from './ItemVote.js';
@@ -203,6 +204,12 @@ export class GameStateManager {
                                 },
                             );
                             break;
+                        case 'jump_pad':
+                            this.gameObjects[objectId] = new JumpPadGameObject({ ...payload.objectStates[objectId] });
+                            break;
+                        case 'spikes':
+                            this.gameObjects[objectId] = new SpikesGameObject({ ...payload.objectStates[objectId] });
+                            break;
                         default:
                             console.error('Unknown object type: ' + payload.objectStates[objectId].objectType);
                             return;
@@ -277,6 +284,9 @@ export class GameStateManager {
                         this.animationManager.registerAnimation(createBlinkPuff(event.data.x1, event.data.y1));
                         this.animationManager.registerAnimation(createBlinkPuff(event.data.x2, event.data.y2));
                         break;
+                    case "jump_pad_used":
+                        this.handleJumpPadUsed(event.data);
+                        break;
                     case "collision":
                         // Where a block stopped a player, a debugging aid
                         if (isDevMode()) this.animationManager.registerAnimation(this.animationManager.createCollisionAnimation(event.data));
@@ -322,8 +332,17 @@ export class GameStateManager {
         });
     }
 
-    // timeMs is when the player died, on the server's sim clock. A death in the lava gives nobody
-    // a kill, so it calls out nothing
+    // A pad threw a player up: the pad at (x, y) springs open, and sounds. The server does not
+    // send it to the others while a cloak hides the player
+    handleJumpPadUsed({ objectID, x, y }) {
+        const pad = Object.values(this.gameObjects).find(gameObject =>
+            gameObject instanceof JumpPadGameObject && gameObject.serverState.x === x && gameObject.serverState.y === y);
+        pad?.throwSomebody(performance.now());
+        this.playSoundOf(objectID, 'jumpPad');
+    }
+
+    // timeMs is when the player died, on the server's sim clock. A death in the lava or in spikes
+    // gives nobody a kill, so it calls out nothing
     handlePlayerDied(data, timeMs) {
         const { objectID: victimId, killerID: killerId, cause, x, y } = data;
         const victim = this.gameObjects[victimId];
@@ -332,7 +351,9 @@ export class GameStateManager {
             this.animationManager.registerAnimation(createBurstAnimation(x, y, victim.getPlayerColor()));
         }
 
-        const killer = cause === 'lava' ? LAVA_KILLER : this.describePlayer(killerId);
+        const killer = cause === 'lava' ? LAVA_KILLER
+            : cause === 'spikes' ? SPIKES_KILLER
+                : this.describePlayer(killerId);
         this.killFeed.add(killer, this.describePlayer(victimId), this.killCalls.call(killerId, victimId, timeMs));
         this.playSoundOf(killerId, 'kill');
 
@@ -449,8 +470,11 @@ export class GameStateManager {
 
         // Covers the whole canvas unless shaken (see above), so there is no need to clear it
         const blocks = Object.values(this.gameObjects).filter(gameObject => gameObject instanceof BlockGameObject);
-        this.blockLayer.render(canvasCtx, blocks, this.canvasSizeX, this.canvasSizeY);
+        const tiles = Object.values(this.gameObjects).filter(gameObject => gameObject instanceof TileGameObject);
+        this.blockLayer.render(canvasCtx, blocks, this.canvasSizeX, this.canvasSizeY, tiles.map(tile => tile.cell()));
         this.roomEffects.drawTint(canvasCtx, timestamp, this.canvasSizeX, this.canvasSizeY);
+        // Jump pads and spikes, over the blocks they stand on and under the players in them
+        tiles.forEach(tile => tile.drawTile(canvasCtx, timestamp, this.blockLayer.theme ?? undefined));
 
         Object.values(this.gameObjects).forEach(gameObject => {
             gameObject.render(canvasCtx, timestamp);

@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { FakeCanvas, installFakeBrowser } from './fake-browser.mjs';
-import { drawMapPreview, layoutCells } from '../public/MapPreview.js';
+import { drawMapPreview, layoutCells, layoutTiles } from '../public/MapPreview.js';
+import { Constants } from '../public/Constants.js';
+import { FRAMES } from '../public/Sprites.js';
 import { ROOM_THEMES } from '../public/RoomThemes.js';
 import { sprites } from '../public/Sprites.js';
 
@@ -45,4 +47,29 @@ test('a map without a layout is an empty room', () => {
     const canvas = new FakeCanvas();
     drawMapPreview(canvas, { theme: 'sky' });
     assert.deepEqual([canvas.width, canvas.height], [20, 20]);
+});
+
+test('the preview shows pads and spikes, and a character it does not know as open space', async () => {
+    const tiled = ['J.SX', 'BBBB'];
+    assert.deepEqual(layoutTiles(tiled), [{ column: 0, row: 0, tile: 'JumpPad' }, { column: 2, row: 0, tile: 'Spikes' }]);
+    assert.deepEqual(layoutCells(tiled), [[0, 1], [1, 1], [2, 1], [3, 1]]);
+
+    // In plain colours: the backdrop, four blocks, then a pad and spikes, and nothing for 'X'
+    sprites.images = {};
+    const plain = new FakeCanvas();
+    drawMapPreview(plain, { theme: 'castle', layout: tiled });
+    const rects = drawn(plain, 'fillRect').slice(5).map(({ x, y, fillStyle }) => [x, y, fillStyle]);
+    assert.deepEqual(rects, [[0, 0, Constants.JUMP_PAD_PLAIN_COLOR], [40, 0, Constants.SPIKES_PLAIN_COLOR]]);
+
+    // With the sheets, each in its tile of the theme
+    images.forEach(image => image.onload?.());
+    await sprites.whenLoaded('tiles');
+    const canvas = new FakeCanvas();
+    drawMapPreview(canvas, { theme: 'castle', layout: tiled });
+    const at = (x, y) => drawn(canvas, 'drawImage').filter(call => call.x === x && call.y === y && call.args.length > 5)
+        .map(({ args }) => [args[1], args[2]]);
+    for (const [x, tile] of [[0, 'castleJumpPad'], [40, 'castleSpikes']]) {
+        assert.deepEqual(at(x, 0).at(-1), [FRAMES[tile].x, FRAMES[tile].y], tile);
+    }
+    assert.deepEqual(at(60, 0), [], 'nothing where the layout has X');
 });

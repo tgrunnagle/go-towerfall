@@ -284,6 +284,13 @@ export class Constants {
     static ITEM_VOTE_CHOSEN_COLOR = '#ffd23e';
     static ITEM_VOTE_CHOSEN_LINE_WIDTH = 3;
 
+    // Jump pads and spikes, cells of a map (see game_objects/TileGameObject.js)
+    static JUMP_PAD_OPEN_MS = 250; // how long a pad that threw somebody stays open
+    static JUMP_PAD_PLAIN_COLOR = '#f6a13a'; // of the plate, drawn without the tiles
+    static JUMP_PAD_PLAIN_FOOT_COLOR = '#4c525c';
+    static SPIKES_PLAIN_COLOR = '#8e99a6'; // drawn without the tiles
+    static SPIKES_COLOR = '#c9d1da'; // of the spikes in the kill feed
+
     // Lava of a match with sudden death (see Lava.js)
     static LAVA_COLOR = '#ff8a3d'; // of the notice, and of the lava in the kill feed
     static LAVA_FILL_COLOR = 'rgba(214, 52, 18, 0.8)'; // what is below the surface shows faintly

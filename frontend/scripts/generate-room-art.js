@@ -4,7 +4,7 @@
 const path = require('path');
 
 const { BAYER, Picture, createRandom } = require('./pixel-art');
-const { TILE_ART } = require('./room-tiles');
+const { PLAY_TILE_ART, TILE_ART } = require('./room-tiles');
 const { ROOM_THEMES } = require('../public/RoomThemes.js');
 
 const OUT_DIR = path.join(__dirname, '../public/sprites');
@@ -452,11 +452,16 @@ function checkBrightness(p, theme) {
     }
 }
 
-// The sheet of tiles: a row per theme, with the columns of TILES in public/Sprites.js
+// The columns of a theme's own tiles in the sheet: the entries of TILES in public/Sprites.js
+// before JumpPad, which are fills, tops, plants and hang
+const THEME_TILE_COLUMNS = 8;
+
+// The sheet of tiles: a row per theme, with the columns of TILES in public/Sprites.js. The
+// last columns of every row are the same tiles of the cells in play
 function drawTiles() {
     const size = 10;
     const themes = Object.keys(ROOM_THEMES);
-    const p = new Picture(8 * size, themes.length * size);
+    const p = new Picture((THEME_TILE_COLUMNS + PLAY_TILE_ART.tiles.length) * size, themes.length * size);
     themes.forEach((theme, row) => {
         const { colors, fills, tops, plants, hang } = TILE_ART[theme];
         const onFill = (top) => fills[0].map((line, y) => [...line].map((c, x) => {
@@ -467,6 +472,7 @@ function drawTiles() {
         [...fills, ...tops.map(onFill), ...plants.map(onFloor), hang].forEach((rows, column) => {
             p.stamp(column * size, row * size, rows, colors);
         });
+        PLAY_TILE_ART.tiles.forEach((rows, i) => p.stamp((THEME_TILE_COLUMNS + i) * size, row * size, rows, PLAY_TILE_ART.colors));
     });
     p.save(path.join(OUT_DIR, 'tiles.png'));
 }

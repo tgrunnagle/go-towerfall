@@ -71,6 +71,7 @@ backend/
     │   │   ├── giant.go              # Giants: how one grows and shrinks, and the shake of its landing after a tick
     │   │   ├── hot_potato.go         # Hot potatoes: how one is passed on and explodes, the check after a tick
     │   │   ├── lava.go               # Who the lava of a match with sudden death kills, the check after a tick
+    │   │   ├── tiles.go              # Jump pads and spikes of a map: whom they throw up and kill, the checks after a tick
     │   │   ├── swap.go               # Swaps of swap arrows: the check after a tick
     │   │   ├── bouncy.go             # Flight of bouncy arrows: where they meet a block, the bounce
     │   │   ├── blink.go              # Teleports of blink arrows: the check after a tick
@@ -270,20 +271,25 @@ Subscription-based event model with priority queue processing.
 | `player_direction` | Aim direction update |
 | `collision` | Object collision detected |
 | `object_created` / `object_destroyed` | Lifecycle events |
-| `player_died` | Player death (triggers respawn, stats update). `cause` is `lava` for one in the [lava](#matches), and left out for any other |
+| `player_died` | Player death (triggers respawn, stats update). `cause` is `lava` for one in the [lava](#matches), `spikes` for one in [spikes](#jump-pad-and-spikes), and left out for any other |
 | `explosion` | A bomb arrow, a mine or a hot potato exploded. `x` and `y` are the centre of the blast and `radius` its reach in px (see [Item](#item)) |
 | `shield_popped` | A player's shield saved it from a death and is gone. `objectID` is the player; `x` and `y` are where it was (see [Item](#item)) |
 | `swap` | A swap arrow traded the places of its shooter and the player it hit. `x1` and `y1` are where the shooter was, `x2` and `y2` where the other player was (see [Item](#item)) |
 | `blink` | A blink arrow teleported its shooter. `x1` and `y1` are where the shooter was, `x2` and `y2` where it is now (see [Item](#item)) |
 | `arrow_caught` | A player caught another player's arrow. `objectID` is the player; `x` and `y` are where the arrow touched it |
+| `jump_pad_used` | A [jump pad](#jump-pad-and-spikes) threw a player up, one event per throw. `objectID` is the player; `x` and `y` are the top left corner of the pad's cell, not where the player is |
 
 **Black holes after a tick:** once every object has handled a `game_tick`, `GameRoom.Handle()` first calls `ResolveBlackHoles`. It opens the [black holes](#item) of the black hole arrows that have landed, moves the players and the loose arrows they pull, and closes those whose time is up. It raises no events: the changed objects go out in the update. It runs before the checks below, so they see the players where the pull put them.
+
+**Jump pads after a tick:** `ResolveJumpPads` runs right after the black holes, so a pull onto a [jump pad](#jump-pad-and-spikes) counts. It throws up each living player that touches a pad and does not move up, in the order they joined, and adds a `jump_pad_used` event for each throw. A player is thrown by one pad per tick.
 
 **Stomps after a tick:** objects handle a tick one after another, in the order they subscribed, so a check inside a player's own handler would compare a player that has moved with one that has not. So the room checks players against each other itself: after the black holes, `GameRoom.Handle()` calls `ResolveStomps`. It finds every stomp first, then kills the victims in the order they joined, except those that a [shield](#item) saves, then bounces the stompers that did not die themselves. The `player_died`, `shield_popped` and `object_created` events it returns join those of the tick, so stats and updates treat a stomp like any other kill. [Player](#player) has the rule.
 
 **Blasts after a tick:** `ResolveBlasts` runs next, for the same reason: whether a bomb arrow lands, hits or is caught depends on the arrow and on every player, and they handle the tick one after another. It sets off each bomb arrow that landed or hit a player and each mine that a player is near, in the order the arrows entered the room, and kills the living players in reach that no [shield](#item) saves. Its `explosion`, `player_died`, `shield_popped` and `object_created` events join those of the tick too. [Item](#item) has the rule.
 
 **Hot potatoes after a tick:** `ResolveHotPotatoes` runs after the stomps and blasts, so that nobody who died in the tick is given a [hot potato](#item), and the potato of a holder who died is gone. It first sets off those whose fuse has burnt down, in the order their holders joined, with the same events as any blast. Then each other holder that touches a player passes its potato on, which raises no event: the `fx` of the two go out in the update.
+
+**Spikes after a tick:** `ResolveSpikes` runs after the stomps, blasts and hot potatoes, like the lava, so that a player who dies in one of those gives its killer the kill. It kills the living players that touch [spikes](#jump-pad-and-spikes), in the order they joined, except those that a [shield](#item) saves, with the same events as a stomp, before the lava.
 
 **Lava after a tick:** in a match with [sudden death](#matches), once the lava has begun to rise, `ResolveLava` runs after the stomps, blasts and hot potatoes, so that a player who dies in one of those gives its killer the kill. It kills the players that the lava has reached, in the order they joined, except those that a [shield](#item) saves, with the same events as a stomp. The player notes when it wraps across the lower edge (`fellOutAt`), and `ResolveLava` uses that up.
 
@@ -297,9 +303,9 @@ Subscription-based event model with priority queue processing.
 
 **Magnets after a tick:** `ResolveMagnets` runs last, so it pulls arrows to where their holders are once everything else has moved them, and sees the [magnets](#item) of those who died in the tick as ended. It raises no events: the moved arrows go out in the update, and a player picks one up in its own next tick.
 
-**Counting kills:** `player_died` names the victim (`objectID`) and the killer (`killerID`). A shooter that dies in the blast of its own bomb arrow or mine, or by its own [bouncy arrow](#item), is both, and so is who dies in the blast of a [hot potato](#item) that counts for it: it gets a death and no kill. That death is a self-kill. The room counts self-kills in its player stats (`RecordSelfKill`) for the [awards](#matches) of a match, and sends them nowhere: the training step API and `/api/rooms/{id}/stats` do not have them. A death in the [lava](#matches) has an empty `killerID`, so it is no self-kill.
+**Counting kills:** `player_died` names the victim (`objectID`) and the killer (`killerID`). A shooter that dies in the blast of its own bomb arrow or mine, or by its own [bouncy arrow](#item), is both, and so is who dies in the blast of a [hot potato](#item) that counts for it: it gets a death and no kill. That death is a self-kill. The room counts self-kills in its player stats (`RecordSelfKill`) for the [awards](#matches) of a match, and sends them nowhere: the training step API and `/api/rooms/{id}/stats` do not have them. A death in the [lava](#matches) or in [spikes](#jump-pad-and-spikes) has an empty `killerID`, so it is no self-kill.
 
-**Events sent to clients:** `GameEventManager` passes on only the event types in `isExternalEvent()`: `object_created`, `object_destroyed`, `player_died`, `arrow_caught`, `explosion`, `shield_popped`, `swap`, `blink` and `collision`.
+**Events sent to clients:** `GameEventManager` passes on only the event types in `isExternalEvent()`: `object_created`, `object_destroyed`, `player_died`, `arrow_caught`, `explosion`, `shield_popped`, `swap`, `blink`, `jump_pad_used` and `collision`.
 
 ### Object Management
 
@@ -335,7 +341,7 @@ All game entities implement this interface.
 - Starting arrows: 4 (max 4), also after each respawn, whatever the player had when it died
 - Respawn time: 5s (0 in training with instant respawn)
 - Respawn (for a match room see [Matches](#matches)): death records a respawn deadline on the room's sim clock (death time + respawn time); the player respawns on the first game tick at or after it. There is no timer: a dead player stays dead until a tick sees the deadline. A respawn time of 0 respawns the player within the tick that killed them. `Reset()` clears a pending deadline. The respawn location avoids living players and landed mines when the map has a free one (see [GameRoom](#gameroom), Spawn locations).
-- Death: an arrow in flight shot by another player, or the player's own [bouncy arrow](#item) after its first bounce, kills on contact, unless the player catches it (see Catching below) or it is a swap arrow (see [Item](#item)), and so do a stomp (see Stomp below) and the blast of a bomb arrow, a mine or a hot potato (see [Item](#item)) and the [lava](#matches) of a match with sudden death, which cannot be caught. A [shield](#item) saves the player from any of them once. A player dies at most once per tick: the first arrow that touches it, in the order the arrows entered the room, gets the kill, and the player takes no further part in that tick, also when it respawned at once. Other arrows that touch it fly on.
+- Death: an arrow in flight shot by another player, or the player's own [bouncy arrow](#item) after its first bounce, kills on contact, unless the player catches it (see Catching below) or it is a swap arrow (see [Item](#item)), and so do a stomp (see Stomp below) and the blast of a bomb arrow, a mine or a hot potato (see [Item](#item)) and the [lava](#matches) of a match with sudden death, which cannot be caught. So do [spikes](#jump-pad-and-spikes). A [shield](#item) saves the player from any of them once. A player dies at most once per tick: the first arrow that touches it, in the order the arrows entered the room, gets the kill, and the player takes no further part in that tick, also when it respawned at once. Other arrows that touch it fly on.
 - Bounding shape: Circle (radius `rad`, 20 px, or 40 px for a [giant](#item)), for arrows, stomps, pickups and blocks alike. Players pass through each other, except for a stomp
 
 **Moving:** the server tracks which of W, A, S and D each player holds, and nothing about other keys.
@@ -464,7 +470,7 @@ All game entities implement this interface.
 - **Left the room**: a bomb arrow that leaves the room without landing is destroyed without a blast.
 - **Late tick**: an arrow that flew further than its length in its last tick can have passed a player that handled that tick before it. That player finds out one tick later (see [Arrow](#arrow)), so the bomb waits for that tick before it explodes where it landed.
 
-**Absorbed death:** what would kill a player that has a shield pops the shield instead, whatever it is: an arrow, a stomp, the [lava](#matches) or a blast, its own included. The shield leaves `fx`, a `shield_popped` event says so, and the player carries on where it is, with its arrows, its shot and its movement as they were. It is no death and no kill, and no stomp kill either.
+**Absorbed death:** what would kill a player that has a shield pops the shield instead, whatever it is: an arrow, a stomp, the [lava](#matches), [spikes](#jump-pad-and-spikes) or a blast, its own included. The shield leaves `fx`, a `shield_popped` event says so, and the player carries on where it is, with its arrows, its shot and its movement as they were. It is no death and no kill, and no stomp kill either.
 - **Arrow**: the arrow that hit is used up as by a kill, and an ordinary one lies there instead, so the room loses no arrow. It does not come out of the player's own count. A bomb arrow explodes as on any hit.
 - **Stomp**: the stomper bounces as after a kill. A player that its shield saved from a stomp also bounces off one that it stomped itself at that moment.
 - **Grace**: for 0.5 s after the pop (`PlayerShieldGraceSec`), on the room's sim clock, the player cannot die. Hits in that time are absorbed in the same way, with no pop, and do not use up a new shield. Without it the blast of a bomb arrow would kill the player that just absorbed its hit, in the same tick.
@@ -492,7 +498,7 @@ All game entities implement this interface.
 - **Hidden state**: what the others get in place of the holder's state (`CloakedState()`). It has every key, so that clients and bots can read it. `clk` is true, `x` and `y` are the last shimmer, `rad` is the radius that the holder had there, and `llut` is its time, so a new `llut` means a new shimmer. `dx`, `dy`, `jc`, `shts`, `shcd`, `dcd` and `ccd` are 0, `sht`, `dsh` and `cth` are false, and `dir` points straight up. The name, the arrow count, the held item and `fx` stay true.
 - **Who gets what**: the holder and spectators get the true state, and every other player the hidden one. Of two cloaked players each gets its own true state and the other's hidden one. A spectator could tell a player where the holder is, and a changed client can join as one by itself, with the room code and password that every player has. That is accepted.
 - **Ways out**: updates for events, full updates and `GET /api/rooms/{id}/state` all do this. An update holds the true states, and the hidden ones of the cloaked players in `Cloaked`, read in the same hold of the simulation lock. `GameUpdate.For(playerID)` makes what one player may see of it. `sendGameUpdate` marshals an update once while nobody is cloaked, and otherwise once for the players without a cloak, once for each with one, and once for spectators. The training step API does not need it, as a training room has no items.
-- **Events**: the others do not get the holder's `collision` and `arrow_caught` events, which only tell what it does: `tellsActionOf()` in [api_types.go](../../backend/pkg/server/types/api_types.go) says which are left out. Its positions in `shield_popped`, `swap` and `blink` events are its last shimmer for them. `PlayerPositions()` says which those are. A new event with the position of a player must be listed there, and one that only tells what a player does in both.
+- **Events**: the others do not get the holder's `collision`, `arrow_caught` and `jump_pad_used` events, which only tell what it does: `tellsActionOf()` in [api_types.go](../../backend/pkg/server/types/api_types.go) says which are left out. Its positions in `shield_popped`, `swap` and `blink` events are its last shimmer for them. `PlayerPositions()` says which those are. A new event with the position of a player must be listed there, and one that only tells what a player does in both.
 - **The end**: firing an arrow ends it, and the update of that shot has the true state for everybody. Drawing, cancelling and a broken shot do not. A death, `Reset()` and the start of a round end it too.
 - **Still shows**: arrows and items are not hidden, so these tell where the holder is or was, or that it did something. A hit kills as usual.
   - An arrow or item that it takes vanishes, and so does an arrow that it catches, which also raises its arrow count. An arrow that hits it stops there, and after a swap or a popped shield an arrow lies where it was.
@@ -596,6 +602,21 @@ All game entities implement this interface.
 | `BlockGameObject` | [block_game_object.go](../../backend/pkg/server/game_objects/block_game_object.go) |
 
 Static geometry from the map layout: each block is one axis-aligned rectangle merged from adjacent `B` cells, given as four corner points (top-left, top-right, bottom-right, bottom-left). Grid-based: 20px = 1 meter.
+
+### Jump pad and spikes
+
+| Item | Location |
+|------|----------|
+| `TileGameObject`, `ResolveJumpPads()`, `ResolveSpikes()` | [tiles.go](../../backend/pkg/server/game_objects/tiles.go) |
+
+- **Jump pad** (`jump_pad`): a cell of a map that throws up who touches it. A `J` in the layout.
+- **Spikes** (`spikes`): a cell of a map that kills who touches it. An `S` in the layout.
+
+Each such cell is one object of its own. Its state has the cell's top left corner, `x` and `y`, and its size, `w` and `h` (20 px). Neither is solid and neither is a block, so players, arrows and items pass through them, and an arrow lands on the block behind. They never change and handle no events, so like the blocks they go out in full updates only.
+
+- **Throw**: a living player whose circle overlaps a pad's cell after a tick, and that does not move up (`dy` is not below 0), gets a velocity of 30 m/s up (`JumpPadSpeedMetersPerSec`, the velocity cap). It keeps its `dx`. That counts as a landing, as a stomp's bounce does: the player gets its air moves back and a dash ends. It rises about 257 px, against 200 px for a jump. A player that jumps through a pad from below is not changed, and one that falls back onto the pad is thrown again. Each throw raises one `jump_pad_used` event, which a [cloak](#item) hides from the others.
+- **Spikes**: a living player whose circle overlaps the cell of spikes without 4 px on each side (`SpikesInsetPx`) after a tick dies, so that a player next to the cell, or whose circle ends where the cell begins, lives. Nobody gets a kill: `player_died` has an empty `killerID` and the `cause` `spikes`, and the [SIEM event](#siem-events) has the cause `other`. A [shield](#item) saves once; a player that stays in the spikes dies once its grace is over. As any death does, it leaves an arrow if the player had one.
+- The checks run after a tick on the stored positions, so a walk, a fall, a dash and the pull of a black hole all count (see [Event System](#event-system)).
 
 ### Bullet
 
@@ -1067,19 +1088,21 @@ Besides, at most 10 rooms that one client created exist at once (`open_rooms`), 
 | Map metadata parsing | [game_maps/map_metadata.go](../../backend/pkg/server/game_maps/map_metadata.go) |
 | Map definition files | [game_maps/meta/](../../backend/pkg/server/game_maps/meta/) |
 
-Maps are defined as JSON metadata + ASCII layout files. Layout format: 'B' = block, '.' or space = empty.
+Maps are defined as JSON metadata + ASCII layout files. Layout format: 'B' = block, 'J' = [jump pad](#jump-pad-and-spikes), 'S' = spikes, '.' or any other character = empty. `GET /api/maps` sends each map's layout with `B`, `J`, `S` and `.`.
+
+Seven maps are shipped. The Foundry (`foundry`, theme `castle`) is the one with jump pads and spikes: two pads on its floor that lift a player to the ledges beside them, and three groups of spikes, one in the middle of the floor and one at each end. The others have blocks only, as bots train on them. A test checks that a player falling straight down from each spawn location of every map lands on a block and passes no pad and no spikes on the way (`TestCreateMapFromFile_ShippedMaps_FallFromSpawnMissesPadsAndSpikes`).
 
 Every map has the same canvas size, 40×30 cells, which a test checks (`TestGetAllMapsMetadata_ShippedMaps_OneCanvasSize`): a room with [map rotation](#matches) plays them all, and its players and arrows wrap to one canvas, that of the map the room was created with.
 
 The `theme` of the metadata names the art the game client draws the map with, a key of `ROOM_THEMES` in [RoomThemes.js](../../frontend/public/RoomThemes.js) (see [frontend.md](frontend.md#blocks-and-backdrop-blocklayerjs)). It changes nothing in the game. The client draws a theme it does not know as its default one, so a test on each side checks that every map names a known theme.
 
-`CreateMapFromFile` merges `B` cells into rectangles with a greedy row-major scan (extend right, then down) and creates one block per rectangle, in scan order. Rectangles match bot2's `MapEncoder`, which reads each block as its bounding box.
+`CreateMapFromFile` merges `B` cells into rectangles with a greedy row-major scan (extend right, then down) and creates one block per rectangle, in scan order. Rectangles match bot2's `MapEncoder`, which reads each block as its bounding box. Then it creates one jump pad per `J` cell and one spikes object per `S` cell, in row-major order, so a map without them builds as before. Bots skip object types they do not know, so a bot can walk into spikes.
 
 ## Extension Points
 
 | To add... | Modify |
 |-----------|--------|
-| New game object type | Implement `GameObject` interface, add to `game_objects/` |
+| New game object type | Implement `GameObject` interface, add to `game_objects/`. One that a map places goes in `CreateMapFromFile()`, with a character of the layout, as the jump pads and spikes do, and in `ViewLayout()` if the map preview should show it |
 | New kind of item | Add its kind to `constants.go` and its effect (for an arrow item, what an arrow with that `kind` does; for the others, what `takeItem()` starts), then list it in `item_kinds.go`, which makes it drop |
 | New state key of a player | Add it to `constants.go`, and to `CloakedState()` in `cloak.go` if it tells where the player is or what it does |
 | New HTTP endpoint | Add handler in `http_handlers.go`, register in `main.go`. If it makes something without a login, count it towards a [client limit](#client-limits) after its validation, as `HandleCreateGame` does |

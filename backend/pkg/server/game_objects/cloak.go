@@ -92,7 +92,7 @@ func (p *PlayerGameObject) CloakedState() (state map[string]interface{}, cloaked
 }
 
 // PlayerPosition says that the values of XKey and YKey in the data of an event are where a
-// player was.
+// player was. Both are empty for an event about a player whose data has no position of it.
 type PlayerPosition struct {
 	PlayerID   string
 	XKey, YKey string
@@ -103,6 +103,10 @@ type PlayerPosition struct {
 func (e *GameEvent) PlayerPositions() []PlayerPosition {
 	switch source := e.SourceObject.(type) {
 	case *PlayerGameObject:
+		if e.EventType == EventJumpPadUsed {
+			// Its x and y are those of the pad
+			return []PlayerPosition{{PlayerID: source.GetID()}}
+		}
 		return []PlayerPosition{{PlayerID: source.GetID(), XKey: "x", YKey: "y"}}
 	case *ArrowGameObject:
 		if source.SourcePlayer == nil {

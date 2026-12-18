@@ -15,10 +15,14 @@ import (
 )
 
 // wallDepth returns how far a player of a radius centered at (x, y) reaches into the deepest
-// block; zero or less means it overlaps none.
-func wallDepth(x, y, radius float64, blocks []game_objects.GameObject) float64 {
+// solid object among objects; zero or less means it overlaps none. Jump pads and spikes are not
+// solid, and a player may be in them.
+func wallDepth(x, y, radius float64, objects []game_objects.GameObject) float64 {
 	deepest := math.Inf(-1)
-	for _, block := range blocks {
+	for _, block := range objects {
+		if solid, exists := block.GetProperty(game_objects.GameObjectPropertyIsSolid); !exists || !solid.(bool) {
+			continue
+		}
 		corners := block.GetBoundingShape().(*geo.Polygon).Points
 		offX := math.Max(corners[0].X-x, x-corners[2].X)
 		offY := math.Max(corners[0].Y-y, y-corners[2].Y)

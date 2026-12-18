@@ -711,13 +711,14 @@ func (r *GameRoom) Handle(events []*game_objects.GameEvent) *HandleEventResult {
 	// Add raised events
 	result.Events = append(result.Events, handleResults.Events...)
 
-	// Once every object has moved, let black holes pull, check the players against each other,
-	// resolve bombs and mines, set off or pass on hot potatoes, let the lava of a match with sudden
-	// death kill, let the landings of giants shake, apply swaps and blinks, hand back recall arrows,
-	// and let magnets pull. Black holes come first, as they move players and arrows. Hot potatoes
-	// come after the stomps, bombs and mines, so that the dead get none. The lava comes after them,
-	// so that a kill in the same tick counts. Shakes come after every death, and before anybody is
-	// moved away.
+	// Once every object has moved, let black holes pull, let jump pads throw, check the players
+	// against each other, resolve bombs and mines, set off or pass on hot potatoes, let spikes and
+	// the lava of a match with sudden death kill, let the landings of giants shake, apply swaps and
+	// blinks, hand back recall arrows, and let magnets pull. Black holes come first, as they move
+	// players and arrows, and jump pads next, at the place a pull left a player. Hot potatoes
+	// come after the stomps, bombs and mines, so that the dead get none. Spikes and the lava come
+	// after them, so that a kill in the same tick counts. Shakes come after every death, and before
+	// anybody is moved away.
 	// Swaps and blinks move players and come after every death, so that nobody is moved who died in
 	// this tick. So do recall arrows: only the living get one back. Magnets come last, and pull
 	// arrows to where their holders are by then
@@ -725,6 +726,11 @@ func (r *GameRoom) Handle(events []*game_objects.GameEvent) *HandleEventResult {
 		for _, object := range game_objects.ResolveBlackHoles(roomObjects) {
 			result.UpdatedObjects[object.GetID()] = object
 		}
+		thrown, padEvents := game_objects.ResolveJumpPads(r.ID, roomObjects)
+		for _, player := range thrown {
+			result.UpdatedObjects[player.GetID()] = player
+		}
+		result.Events = append(result.Events, padEvents...)
 		players, stompEvents := game_objects.ResolveStomps(r.ID, roomObjects)
 		for _, player := range players {
 			result.UpdatedObjects[player.GetID()] = player
@@ -740,6 +746,11 @@ func (r *GameRoom) Handle(events []*game_objects.GameEvent) *HandleEventResult {
 			result.UpdatedObjects[object.GetID()] = object
 		}
 		result.Events = append(result.Events, potatoEvents...)
+		spiked, spikeEvents := game_objects.ResolveSpikes(r.ID, roomObjects)
+		for _, player := range spiked {
+			result.UpdatedObjects[player.GetID()] = player
+		}
+		result.Events = append(result.Events, spikeEvents...)
 		burnt, lavaEvents := r.resolveLava(roomObjects)
 		for _, player := range burnt {
 			result.UpdatedObjects[player.GetID()] = player

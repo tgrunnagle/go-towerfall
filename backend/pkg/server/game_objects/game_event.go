@@ -16,6 +16,7 @@ const (
 	EventShieldPopped       EventType = "shield_popped"
 	EventSwap               EventType = "swap"
 	EventBlink              EventType = "blink"
+	EventJumpPadUsed        EventType = "jump_pad_used"
 	EventPlayerJoin         EventType = "player_join"
 	EventPlayerLeave        EventType = "player_leave"
 	EventGameStart          EventType = "game_start"
