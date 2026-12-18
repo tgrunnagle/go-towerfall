@@ -208,8 +208,80 @@ func TestCrumble_ReturnsWhenFree(t *testing.T) {
 	}
 }
 
+// distanceTo returns how far a point is from a rectangle, 0 inside it.
+func distanceTo(x, y, left, top, width, height float64) float64 {
+	dx := math.Max(0, math.Max(left-x, x-(left+width)))
+	dy := math.Max(0, math.Max(top-y, y-(top+height)))
+	return math.Hypot(dx, dy)
+}
+
+func TestCrumble_ReturnsWhenFree_DeadPlayersDoNotHoldIt(t *testing.T) {
+	t.Parallel()
+	room, clock, player, crumble := crumbleRoom(t)
+	tickUpdate(t, room, clock)
+	goesAt := clock.Now().Add(crumbleGoDelay)
+	tickUntil(t, room, clock, goesAt, nil)
+	if !crumble.Gone() {
+		t.Fatal("the platform has not gone")
+	}
+	placePlayer(room, player, 100, groundY)
+	// A dead player lies in its place
+	placePlayer(room, roomPlayer(t, room, "killer"), crumbleMidX, crumbleTop+tileSize/2)
+	tickUntil(t, room, clock, goesAt.Add(crumbleBackDelay), nil)
+	if crumble.Gone() {
+		t.Error("the platform waits for a dead player to leave its place")
+	}
+}
+
 func TestCrumble_Arrows(t *testing.T) {
 	t.Parallel()
+
+	t.Run("an arrow stuck in a block beside it stays, and one that landed on it goes", func(t *testing.T) {
+		t.Parallel()
+		room, clock, player, crumble := crumbleRoom(t)
+		right := crumbleLeft + crumbleCells*tileSize
+		room.addObject(game_objects.NewBlockGameObject("next block", rectAt(right, crumbleTop, 2*tileSize, tileSize)))
+		tickUpdate(t, room, clock)
+		goesAt := clock.Now().Add(crumbleGoDelay)
+		placePlayer(room, player, 100, groundY)
+		fly := func(id string, x, dx float64) *game_objects.ArrowGameObject {
+			placeArrow(room, id, roomPlayer(t, room, "killer"), x, crumbleTop-28, false)
+			arrow := storedArrow(t, room, id)
+			arrow.SetState(constants.StateDx, dx)
+			arrow.SetState(constants.StateDy, 400.0)
+			return arrow
+		}
+		on := fly("on", crumbleMidX, 0)
+		beside := fly("beside", right-4, 150)
+		runTicks(room, clock, 5*testTickInterval)
+		for _, arrow := range []*game_objects.ArrowGameObject{on, beside} {
+			if grounded, _ := arrow.GetStateValue(constants.StateArrowGrounded); grounded != true {
+				t.Fatalf("arrow %s has not landed", arrow.GetID())
+			}
+		}
+		// Its place is as near the platform as that of one that lies on it
+		state := beside.GetState()
+		x, y := state[constants.StateX].(float64), state[constants.StateY].(float64)
+		if d := distanceTo(x, y, crumbleLeft, crumbleTop, crumbleCells*tileSize, tileSize); d > constants.ArrowLengthPx {
+			t.Fatalf("the arrow beside the platform lies %v px from it, want an arrow's length at most", d)
+		}
+
+		tickUntil(t, room, clock, goesAt.Add(-testTickInterval), nil)
+		going := tickUpdate(t, room, clock)
+		if !crumble.Gone() {
+			t.Fatal("the platform has not gone")
+		}
+		var destroyed []string
+		for _, data := range eventsOf(going, game_objects.EventObjectDestroyed) {
+			destroyed = append(destroyed, data["objectID"].(string))
+		}
+		if want := []string{"on"}; !reflect.DeepEqual(destroyed, want) {
+			t.Errorf("object_destroyed for %v as the platform goes, want %v", destroyed, want)
+		}
+		if obj, _ := room.ObjectManager.GetObject("beside"); obj == nil {
+			t.Error("the arrow stuck in the block beside the platform has gone")
+		}
+	})
 
 	t.Run("an arrow flies through while it is gone", func(t *testing.T) {
 		t.Parallel()
@@ -342,6 +414,15 @@ func TestCrumble_OnlyFromAbove(t *testing.T) {
 			},
 		},
 		{
+			name: "a dead player on it",
+			setUp: func(t *testing.T, room *GameRoom, player *game_objects.PlayerGameObject) {
+				t.Helper()
+				player.StartDead()
+				// A living player elsewhere, so that every tick sends an update
+				joinAt(t, room, "watcher", 100, groundY)
+			},
+		},
+		{
 			name: "a wall jump off its side",
 			setUp: func(t *testing.T, room *GameRoom, player *game_objects.PlayerGameObject) {
 				t.Helper()
@@ -466,8 +547,11 @@ func TestCrumble_Deterministic(t *testing.T) {
 		gone   bool
 		goesMs int64
 	}
-	run := func() []change {
+	// startAt moves the clock before anything happens, so that a read of any other clock than the
+	// room's would show as a difference
+	run := func(startAt time.Duration) []change {
 		room, clock := foundryRoom(t, WithSeed(7))
+		clock.Advance(startAt)
 		start := clock.Now().UnixMilli()
 		crumbles := mapCrumbles(t, room)
 		placePlayer(room, roomPlayer(t, room, "victim"), foundryCrumbleX-30, foundryFloorY)
@@ -498,7 +582,7 @@ func TestCrumble_Deterministic(t *testing.T) {
 		return changes
 	}
 
-	first, second := run(), run()
+	first, second := run(0), run(37*time.Hour)
 	if len(first) < 3 {
 		t.Fatalf("%d changes %v, want the platform set off, gone and back", len(first), first)
 	}

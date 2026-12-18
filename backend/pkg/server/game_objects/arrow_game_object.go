@@ -60,6 +60,10 @@ type ArrowGameObject struct {
 	// lastClear is the last place outside blocks on the way of an arrow that magnets pull, and
 	// nil for one that none has pulled since it landed. Only ResolveMagnets uses it
 	lastClear *geo.Point
+	// landDir is the unit direction from the arrow's place to its point as it landed from a flight
+	// of its own, and nil for one that did not, such as one a dying player dropped, or that a black
+	// hole or a magnet has moved since. Its ticks write it, and ResolveCrumbles reads it after them
+	landDir *geo.Point
 	// falling says that the arrow falls from where a magnet dropped it, until the tick after it
 	// landed. While it does, it hits nobody, and a player with room that it touches takes it.
 	// Player ticks read it, and they can overlap the arrow's
@@ -320,6 +324,10 @@ func (a *ArrowGameObject) handleGameTick(event *GameEvent, roomObjects []GameObj
 		falling := a.falling.Load()
 		if !falling {
 			a.landedAt = now
+		}
+		a.landDir = nil
+		if speed := math.Hypot(nextDx, nextDy); speed > 0 {
+			a.landDir = geo.NewPoint(nextDx/speed, nextDy/speed)
 		}
 		a.SetState(constants.StateArrowGrounded, true)
 		if a.isBouncy() || falling {

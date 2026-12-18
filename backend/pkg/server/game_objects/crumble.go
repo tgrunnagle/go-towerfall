@@ -14,10 +14,13 @@ const (
 	// crumbleBackDelay is how long after it goes a crumbling platform comes back, if its place is
 	// free by then.
 	crumbleBackDelay = time.Duration(constants.CrumbleBackSec * float64(time.Second))
+	// arrowPointSlopPx is how far past its point an arrow that landed from a flight of its own may
+	// touch a crumbling platform and still lie on it: the shape that stopped it pointed along its
+	// way in that tick, which can differ a little from its velocity at the end.
+	arrowPointSlopPx = 2.0
 	// arrowRestReachPx is how far from a crumbling platform the place of an arrow that lies on it
-	// can be. An arrow's place is its tail, and it lands where its point touches the platform, an
-	// arrow's length away at most. An arrow that a dying player drops lies at the player's centre,
-	// a radius above the ground.
+	// can be, for an arrow that did not land from a flight of its own, whose point is not known. An
+	// arrow that a dying player drops lies at the player's centre, a radius above the ground.
 	arrowRestReachPx = max(constants.ArrowLengthPx, constants.PlayerRadius)
 )
 
@@ -183,7 +186,9 @@ func (c *CrumbleGameObject) takeArrows(roomID string, roomObjects []GameObject) 
 }
 
 // carriesArrow reports whether an arrow lies on the platform: it has landed, nobody has used it,
-// and its place is within arrowRestReachPx of the platform.
+// and the arrow, from its place, the tail, to its point, touches the platform. For an arrow that
+// did not land from a flight of its own, whose point is not known, its place is within
+// arrowRestReachPx of the platform instead.
 func (c *CrumbleGameObject) carriesArrow(arrow *ArrowGameObject) bool {
 	if destroyed, _ := arrow.GetStateValue(constants.StateDestroyed); destroyed == true {
 		return false
@@ -192,6 +197,11 @@ func (c *CrumbleGameObject) carriesArrow(arrow *ArrowGameObject) bool {
 		return false
 	}
 	at := arrow.position()
+	if dir := arrow.landDir; dir != nil {
+		reach := constants.ArrowLengthPx + arrowPointSlopPx
+		touches, _ := geo.NewLine(at, geo.NewPoint(at.X+dir.X*reach, at.Y+dir.Y*reach)).CollidesWith(c.shape)
+		return touches
+	}
 	if c.shape.Contains(at) {
 		return true
 	}

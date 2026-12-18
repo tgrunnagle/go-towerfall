@@ -711,19 +711,20 @@ func (r *GameRoom) Handle(events []*game_objects.GameEvent) *HandleEventResult {
 	// Add raised events
 	result.Events = append(result.Events, handleResults.Events...)
 
-	// Once every object has moved, let crumbling platforms go and come back, let black holes pull,
-	// let jump pads throw, check the players against each other, resolve bombs and mines, set off or
-	// pass on hot potatoes, let spikes and the lava of a match with sudden death kill, let the
-	// landings of giants shake, apply swaps and blinks, hand back recall arrows, and let magnets
-	// pull. Crumbling platforms come first, so that the rest sees the ground as it is now and none of
-	// the arrows that went with a platform. Black holes come next, as they move players and arrows,
-	// and jump pads next, at the place a pull left a player. Hot potatoes come after the stomps,
-	// bombs and mines, so that the dead get none. Spikes and the lava come after them, so that a kill
-	// in the same tick counts. Shakes come after every death, and before anybody is moved away.
+	// Once every object has moved, let black holes pull, let jump pads throw, check the players
+	// against each other, resolve bombs and mines, set off or pass on hot potatoes, let spikes and
+	// the lava of a match with sudden death kill, let the landings of giants shake, apply swaps and
+	// blinks, hand back recall arrows, and let magnets pull. Black holes come first, as they move
+	// players and arrows, and jump pads next, at the place a pull left a player. Hot potatoes
+	// come after the stomps, bombs and mines, so that the dead get none. Spikes and the lava come
+	// after them, so that a kill in the same tick counts. Shakes come after every death, and before
+	// anybody is moved away.
 	// Swaps and blinks move players and come after every death, so that nobody is moved who died in
 	// this tick. So do recall arrows: only the living get one back. Magnets come last, and pull
 	// arrows to where their holders are by then
 	if slices.ContainsFunc(events, func(e *game_objects.GameEvent) bool { return e.EventType == game_objects.EventGameTick }) {
+		// Crumbling platforms go and come back before all of that, so that the rest of the tick sees
+		// the ground as it is now and none of the arrows that went with a platform
 		crumbled, crumbleEvents := game_objects.ResolveCrumbles(r.ID, roomObjects, r.clock.Now())
 		for _, object := range crumbled {
 			result.UpdatedObjects[object.GetID()] = object

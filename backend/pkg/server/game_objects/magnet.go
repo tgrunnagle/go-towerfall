@@ -150,6 +150,7 @@ func (a *ArrowGameObject) followMagnet(pull magnetPull, takers []*geo.Circle, so
 		return false
 	}
 	a.lastClear = lastClear
+	a.landDir = nil
 	a.setStates(map[string]interface{}{
 		constants.StateX: at.X,
 		constants.StateY: at.Y,
