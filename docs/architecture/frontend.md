@@ -37,7 +37,8 @@ frontend/
 │   ├── Gamepad.js                  # Turns an Xbox controller's state into held controls
 │   ├── Sprites.js                  # Sprite sheets: frame names, loading, drawing, tinting
 │   ├── ItemKinds.js                # How each kind of item is drawn
-│   ├── ItemIcon.js                 # A picture of an item, for the lobby
+│   ├── ItemIcon.js                 # A picture of an item, for the lobby, the banner of a room item and the item vote
+│   ├── ItemVote.js                 # The vote of the dead players on the next item, a row at the bottom
 │   ├── PlayerPose.js               # What a player's sprite shows, from its state
 │   ├── RoomThemes.js               # The room themes and a plain colour for each
 │   ├── BlockLayer.js               # Cached backdrop and tiled blocks, in the room's theme
@@ -436,6 +437,7 @@ The server decides everything about items (see [backend.md](backend.md#item)). E
 - **Cloak.** The server hides a cloaked player from the other players: it sends them the place of its last shimmer, with `clk` true (see [backend.md](backend.md#item)). `renderInternal()` then draws nothing but `drawShimmer()`: a faint outline of the player's circle at that place, which starts when the `llut` of the state changes and fades in `CLOAK_SHIMMER_FADE_MS` (800 ms). So it shows once a second, also when the player stands still, the same with and without sprites. There is no name, arrow icon, effect, dash trail, shot indicator or catch ring, and no sound (see Sounds below). The client needs no rule about who sees what: the player itself and spectators get the true state, with `clk` false, and draw its body and effects half transparent (the kind's `wearerAlpha`, `CLOAK_WEARER_ALPHA`) while its `fx` has `cloak`. When the player shows again in the middle of a draw, its shot indicator stays away until the next one, since nobody else knows when that draw started.
 - **Giant.** Nothing is drawn for the `giant` in a player's `fx` besides the holder's time left: the player is as big as its `rad` says, 40 instead of 20 px, from the moment the server finds room for it. With sprites the archer is scaled (see Player sprite above), and without them the circle has that radius. Everything around a player, such as the rings, the shield's bubble, the name and the start of the aim line, keeps its distance from the edge of the body. The server moves `y` as it changes `rad`, so the feet stay where they are. A landing that throws players up has no event and no effect of its own: the players are drawn on their way up.
 - **Hot potato.** The item is drawn as a wrapped present (the `present` frame), so a new player finds out what it is by taking it. While a player's `fx` has `hotpotato`, `drawHotPotato()` in [ItemKinds.js](../../frontend/public/ItemKinds.js) draws it in the player's hands for every viewer: three red sticks of dynamite with a watch on them (the `dynamite` frame), or a red box with a watch until the sprites are loaded. The picture does not move. A bar shows the holder the time left, and a red glow around the holder (`HOT_POTATO_GLOW_OFFSET_PX`, 12 px outside its body) grows stronger until the end. The glow does not flash. A [giant](#items) has a bomb twice as big, and the glow is around all of it. `fuseTicks()` works out from the time left how often the fuse has ticked: 2 times a second when it is lit (`HOT_POTATO_FIRST_TICKS_PER_SEC`), rising evenly to 10 at the end (`HOT_POTATO_LAST_TICKS_PER_SEC`). Each tick makes a sound (see Sounds below), also the first one at a player who was just given it. No event tells of a pass: the bomb is drawn at whoever has it in `fx`. An `explosion` event draws the blast as for a bomb.
+- **Item vote.** In a match with item drops the dead players vote on the kind of the next item (see [backend.md](backend.md#gameroom)). While a vote is open, `match` carries `itemVote` with the candidates and the sim time at which the item is due, `endMs`. `ItemVote` in [ItemVote.js](../../frontend/public/ItemVote.js) times that end from when the message arrived, the earliest of a vote counting, as for the countdown. While the current player is dead, and for a spectator, `draw()` draws the candidates as a row of slots centred at the bottom of the canvas, each with the kind's icon (`drawItemAt()` in [ItemIcon.js](../../frontend/public/ItemIcon.js), as in the banner of a room item), and above the row "Next item" with the whole seconds left. For a dead player each slot has the number of its key, 1 to 3 (`ITEM_VOTE_KEYS`), and the one it chose has a yellow frame. A spectator gets no numbers, since it cannot vote. The keys 1 to 3, and on a controller D-pad left, up and right, send `ItemVote` with that candidate (`voteForItem()` in GameModule.js); the D-pad does that instead of moving while the player is dead (`readPad(pad, previous, { votes })` in [Gamepad.js](../../frontend/public/Gamepad.js)). For a living player, or once the vote has ended, they send nothing. The row goes when the vote ends, when an update has no `itemVote`, and when the player lives again. The vote on the next item starts with no choice marked.
 - **Time left.** `drawEffectBars()` (L413-428) draws a bar under the current player for each entry of its `fx` whose kind has a time limit (`effectSec`), one below the other, that shrinks to nothing as the time runs out. Nobody else's is drawn. The end in `fx` is on the server's sim clock, so `effectLeftMs()` compares it with the `simTimeMs` of the last update that had the player, plus the time since that update came. So it is right too after a reload of the page, off by network latency.
 
 **Sprites or shapes.** Whatever an item looks like is a sprite, with a plain shape until the sheet loads. Shapes stay for what marks an exact reach, fades or is see-through: the rings of an explosion, a pop and a swap, the puff of a blink, the reach of a black hole, the fill of a shield's bubble, the glow of a hot potato, the shimmer of a cloak and the bars with the time left.
@@ -680,6 +682,7 @@ Each game has a connection of its own, which `initGame()` opens and `exitGame()`
 | `Key` | `{key: "W"/"A"/"S"/"D"/"SPACE", isDown: bool}` | GameModule.js:532, 540, 553 |
 | `Click` | `{x, y, isDown, button}` (0=left, 2=right) | GameModule.js:614 |
 | `ClientState` | `{dir}` (aim in radians), while the server's aim for the living player differs, at most every 50 ms, or at once before a Space press (see Aim) | GameModule.js:695 |
+| `ItemVote` | `{kind}`, a candidate of the item vote, when a dead player presses 1 to 3 or D-pad left, up or right while the vote is open (see Items) | GameModule.js `voteForItem()` |
 | `ExitGame` | `{}` | GameModule.js:302 |
 
 **Server -> Client:**
@@ -687,7 +690,7 @@ Each game has a connection of its own, which `initGame()` opens and `exitGame()`
 | Type | Handler | Purpose |
 |------|---------|---------|
 | `RejoinGameResponse` | L356-400 | Auth confirmation, room/player info, `mapTheme` (see Blocks and backdrop) |
-| `GameState` | L402-422 | Object states + events + training info or match + room effects, numbered by `seq` (see Order of updates). A full update also carries `mapTheme` (see Blocks and backdrop). Also carries `simTimeMs`, which each object named in it keeps in its `clientState`, for the time left of an item, and which times the room effects (see Items) the countdown of a round (see Match score) and the lava (see Lava) |
+| `GameState` | L402-422 | Object states + events + training info or match + room effects, numbered by `seq` (see Order of updates). A full update also carries `mapTheme` (see Blocks and backdrop). Also carries `simTimeMs`, which each object named in it keeps in its `clientState`, for the time left of an item, and which times the room effects (see Items) the countdown of a round (see Match score), the lava (see Lava) and the item vote (see Items) |
 | `Spectators` | L424-426 | Spectator list update |
 | `ExitGameResponse` | L428-430 | Exit confirmation |
 | `Error` | L432-438 | Error message |
@@ -748,9 +751,10 @@ Steps 1 to 3 are the world, which a kill can shake, and hold still as one pictur
 5. Draw the match score - top centre (L343-345)
 6. Draw the banners of the room effects - top centre, below the match score (L346)
 7. Announce the lava - centre, in the upper half (L347)
-8. Draw training info overlay, then the kill feed below it - top-right (L348-350)
-9. Draw the countdown of a round - centre (L351)
-10. Draw the reticle at the pointer (L352), over everything else
+8. Draw the item vote for a dead player or a spectator - bottom centre
+9. Draw training info overlay, then the kill feed below it - top-right (L348-350)
+10. Draw the countdown of a round - centre (L351)
+11. Draw the reticle at the pointer (L352), over everything else
 
 ## Build Configuration
 

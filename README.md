@@ -195,6 +195,7 @@ task release:verify VERSION=X.Y.Z
 - Hold a shot longer for more power, but not too long, or it breaks
 - You have two moves in the air, each a jump or a dash, until you land. You can also kick off walls
 - Items drop into the arena. Take one to find out what it does
+- In a match with items, you choose the next item while you are dead: three kinds show at the bottom of the screen, and the one with the most votes drops. Vote with 1, 2 or 3, or on a controller with left, up or right on the D-pad, and vote again to change your mind
 
 | Action | Keyboard and mouse | Xbox controller |
 |---|---|---|
@@ -206,3 +207,4 @@ task release:verify VERSION=X.Y.Z
 | Shoot | Hold and release left click | Hold and release RT |
 | Catch an arrow, or cancel a shot | Right click | LT or B |
 | Mute | M | |
+| Vote for the next item, while dead | 1, 2 or 3 | D-pad left, up or right |

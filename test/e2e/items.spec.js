@@ -1,4 +1,7 @@
-import { expect, fillCreateForm, openCreateForm, startedRequest, test } from './game.js';
+import {
+  createGame, expect, expectInGame, expectPlayers, fillCreateForm, fillJoinForm, OPEN_MAP_TYPE, openCreateForm, shownTexts, startedRequest,
+  submitJoinForm, test,
+} from './game.js';
 
 const BOMB = { kind: 'bomb', type: 'arrow', name: 'Bomb', description: 'It explodes.' };
 const TEAPOT = { kind: 'teapot', type: 'player', name: 'Teapot', description: 'Tea for one.' };
@@ -153,3 +156,54 @@ for (const [option, request] of [['All items', { itemDrops: true, itemDropInterv
     expect(await startedItems(page)).toEqual(request);
   });
 }
+
+// The kinds of the items that the game client in page has been sent since this was called, in the
+// order they appeared
+const recordDroppedItems = (page) => page.evaluate(() => {
+  const manager = window.gameInstance.gameStateManager;
+  const seen = new Set(Object.keys(manager.gameObjects));
+  window.droppedItems = [];
+  const handle = manager.handleGameStateUpdate;
+  manager.handleGameStateUpdate = (payload) => {
+    Object.entries(payload.objectStates ?? {}).forEach(([id, state]) => {
+      if (state?.objectType !== 'item' || seen.has(id)) return;
+      seen.add(id);
+      window.droppedItems.push(state.kind);
+    });
+    handle(payload);
+  };
+});
+
+const showsItemVote = async (page) => (await shownTexts(page)).some(text => String(text).startsWith('Next item'));
+
+test('of three players the dead one votes with 2, and the second candidate drops', async ({ newPlayerPage }) => {
+  const [alice, bob, carol] = [await newPlayerPage(), await newPlayerPage(), await newPlayerPage()];
+  // Every item, one every 10 s
+  const room = await createGame(alice, 'Alice', { mapType: OPEN_MAP_TYPE, firstTo: '3 rounds' });
+  await fillJoinForm(bob, 'Bob', room);
+  await fillJoinForm(carol, 'Carol', room);
+  // Bob starts round 1, so Carol joins during it and is dead until the next one. The wait for
+  // the first item begins with the round, so she has about 10 s to vote
+  await submitJoinForm(bob);
+  await submitJoinForm(carol);
+  await expectInGame(carol, 'Carol');
+  await expectPlayers(carol, ['Alice', 'Bob', 'Carol']);
+  await recordDroppedItems(carol);
+
+  const vote = () => carol.evaluate(() => {
+    const manager = window.gameInstance.gameStateManager;
+    const { kinds, endMs } = manager.itemVote;
+    return { dead: manager.isCurrentPlayerDead(), kinds, msLeft: endMs - performance.now() };
+  });
+  await expect.poll(async () => (await vote()).kinds?.length).toBe(3);
+  const { dead, kinds, msLeft } = await vote();
+  expect(dead).toBe(true);
+  expect(msLeft).toBeGreaterThan(1000);
+  await expect.poll(() => shownTexts(carol)).toEqual(expect.arrayContaining(['1', '2', '3']));
+  // The living see no row
+  for (const page of [alice, bob]) expect(await showsItemVote(page)).toBe(false);
+
+  await carol.keyboard.press('2');
+  await expect.poll(() => carol.evaluate(() => window.droppedItems), { timeout: 15_000 }).toEqual([kinds[1]]);
+  await expect.poll(() => showsItemVote(carol)).toBe(false);
+});

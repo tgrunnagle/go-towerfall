@@ -13,6 +13,18 @@ export const playerUpdate = (state) => ({
     },
 });
 
+// The candidates of the item vote of voteUpdate
+export const VOTE_KINDS = ['bomb', 'shield', 'swap'];
+
+// An update of a round in play, with an item vote that ends 10 s after it was read, now, and
+// the current player dead or alive
+export const voteUpdate = ({ seq, dead, itemVote = { kinds: VOTE_KINDS, endMs: 70_000 } }) => ({
+    seq,
+    simTimeMs: 60_000,
+    ...playerUpdate({ dead }),
+    match: { phase: 'playing', round: 1, roundsToWin: 3, winnerId: '', winnerName: '', scores: [], itemVote },
+});
+
 export const managerWithPlayer = () => {
     const manager = new GameStateManager();
     manager.setCurrentPlayerObjectId(PLAYER_ID);
@@ -109,6 +121,7 @@ export const assertSameAngle = (actual, expected, message) => {
 export const aimStick = (angle, length = 1) => ({ 2: length * Math.cos(angle), 3: length * Math.sin(angle) });
 
 export const keyMessage = (key, isDown) => ({ type: 'Key', payload: { key, isDown } });
+export const itemVoteMessage = (kind) => ({ type: 'ItemVote', payload: { kind } });
 export const aimMessage = (dir) => ({ type: 'ClientState', payload: { dir } });
 export const clickMessage = (button, isDown, { x, y }) => ({ type: 'Click', payload: { x, y, isDown, button } });
 

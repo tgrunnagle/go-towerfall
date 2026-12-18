@@ -29,3 +29,15 @@ export function drawItemIcon(canvas, kind) {
     drawPlain(canvasCtx, centre, centre, PLAIN_RADIUS);
     if (itemFrame) sprites.whenLoaded('items').then(drawSprite);
 }
+
+// Draws the item of a kind centred at (x, y) within size each way: its sprite, or a plain
+// shape until the sprites are loaded
+export function drawItemAt(canvasCtx, kind, x, y, size) {
+    const { itemFrame, drawPlain } = itemKind(kind);
+    if (itemFrame && sprites.isLoaded('items')) {
+        const { w, h } = FRAMES[itemFrame];
+        sprites.draw(canvasCtx, itemFrame, x - w * ART_SCALE / 2, y - h * ART_SCALE / 2);
+    } else {
+        drawPlain(canvasCtx, x, y, size / 2);
+    }
+}
