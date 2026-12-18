@@ -1,7 +1,42 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import GameWrapper from '@/components/GameWrapper';
 import BotsPanel from '@/components/BotsPanel';
+
+// Keeps --reserved-height on the container at the height that the page takes besides the
+// canvas, with the controls list closed, so that App.css can size the canvas to fit the window
+// without a scroll bar. Opening the list scrolls the page rather than shrinking the canvas.
+const useReservedHeight = (containerRef) => {
+  useLayoutEffect(() => {
+    const container = containerRef.current;
+    if (!container) return undefined;
+
+    const measure = () => {
+      const canvas = container.querySelector('.game-canvas');
+      const last = container.lastElementChild;
+      if (!canvas || !last) return;
+      const style = getComputedStyle(container);
+      let height = last.getBoundingClientRect().bottom - container.getBoundingClientRect().top
+        + parseFloat(style.paddingBottom) - canvas.getBoundingClientRect().height;
+      const details = container.querySelector('details.instructions');
+      if (details?.open) {
+        const summary = details.querySelector('summary');
+        const closed = summary.offsetHeight + details.offsetHeight - details.clientHeight;
+        height -= details.offsetHeight - closed;
+      }
+      container.style.setProperty('--reserved-height', `${Math.ceil(height)}px`);
+    };
+
+    measure();
+    const observer = new ResizeObserver(measure);
+    for (const child of container.children) observer.observe(child);
+    window.addEventListener('resize', measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [containerRef]);
+};
 
 const GamePage = () => {
   const navigate = useNavigate();
@@ -12,7 +47,9 @@ const GamePage = () => {
   const [roomPassword, setRoomPassword] = useState('');
   // Who may manage the room's bots, as { id, name, isYou }, or null when the room has none
   const [gameMaster, setGameMaster] = useState(null);
-  
+  const containerRef = useRef(null);
+  useReservedHeight(containerRef);
+
   // Extract game parameters from URL query parameters
   const queryParams = new URLSearchParams(location.search);
   const queryRoomId = queryParams.get('roomId');
@@ -50,7 +87,7 @@ const GamePage = () => {
   }
   
   return (
-    <div className="game-container">
+    <div className="game-container" ref={containerRef}>
       <div className="game-info">
         <div>
           <h2>Game Room: {roomName ? roomName : 'Loading...'}</h2>
