@@ -47,8 +47,8 @@ func ResolveBlasts(roomID string, roomObjects []GameObject) ([]GameObject, []*Ga
 }
 
 // blast kills every living player whose centre is within the blast radius of center, unless a
-// shield saves it or it is a teammate of killer, which is the player killerID, or nil if that has
-// left. The kills are those of the player killerID. It returns the players in reach and the
+// shield saves it or it is a teammate of killer, which is the player killerID, or nil if the
+// blast has no player as its source. The kills are those of the player killerID. It returns the players in reach and the
 // events that raises, first the explosion, whose source is source.
 func blast(roomID string, roomObjects []GameObject, center *geo.Point, killerID string, killer *PlayerGameObject, source GameObject) ([]GameObject, []*GameEvent) {
 	events := []*GameEvent{NewGameEvent(

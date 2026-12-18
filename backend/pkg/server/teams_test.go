@@ -16,7 +16,7 @@ import (
 )
 
 // newTeamCountdownTest returns a match with teams whose first countdown has just started. The
-// killer and the third play the victim and the fourth, unless players says otherwise.
+// killer and the third play the victim and the fourth.
 func newTeamCountdownTest(t *testing.T, roundsToWin int, opts ...RoomOption) *matchTest {
 	t.Helper()
 	room, clock := newManualClockRoom(t, nil, append([]RoomOption{WithRounds(roundsToWin), WithTeams()}, opts...)...)
@@ -281,7 +281,7 @@ func TestTeams_ComebackShield(t *testing.T) {
 	}
 }
 
-// teamFight is a match with teams in its first round, where the killer and the third play the
+// newTeamFight returns a match with teams in its first round, where the killer and the third play the
 // victim and the fourth, and nobody is near the middle of the map.
 func newTeamFight(t *testing.T) *matchTest {
 	t.Helper()
@@ -484,6 +484,41 @@ func TestTeams_Concurrent(t *testing.T) {
 	room, clock := newManualClockRoom(t, nil, WithRounds(3), WithTeams())
 	var arrows atomic.Int64
 
+	// totalWins counts the round wins of the match. The caller must hold simLock
+	totalWins := func() int {
+		total := 0
+		for _, wins := range room.match.teamWins {
+			total += wins
+		}
+		return total
+	}
+	// wonRound is the round of the match that last gained a win, or 0 if none has since the match
+	// started. Only tick reads and writes it, under simLock
+	wonRound := 0
+	// tick applies one tick, and checks that it gave at most one round win, and none to a round
+	// that has one already. Only ticks add wins: a leave ends a match without one
+	tick := func() {
+		room.simLock.Lock()
+		defer room.simLock.Unlock()
+		m := room.match
+		before, roundBefore := totalWins(), m.round
+		clock.Advance(5 * testTickInterval)
+		applyEventLocked(room, roomTick(room))
+		after := totalWins()
+		switch {
+		case after < before || m.round < roundBefore:
+			// A new match
+			wonRound = 0
+		case after == before+1:
+			if wonRound == m.round {
+				t.Errorf("round %d was won twice", m.round)
+			}
+			wonRound = m.round
+		case after > before+1:
+			t.Errorf("one tick gave %d round wins", after-before)
+		}
+	}
+
 	// check reads the match as one tick leaves it
 	check := func() {
 		room.simLock.Lock()
@@ -540,8 +575,7 @@ func TestTeams_Concurrent(t *testing.T) {
 		for step := range steps {
 			switch i % 4 {
 			case 0:
-				clock.Advance(5 * testTickInterval)
-				applyEvent(room, roomTick(room))
+				tick()
 			case 1:
 				id := fmt.Sprintf("joined-%d-%d", i, step)
 				addPlayer(t, room, id)

@@ -384,25 +384,35 @@ func (r *GameRoom) playerLeftMatch(playerID string) {
 	if m.phase != types.MatchPhaseCountdown && m.phase != types.MatchPhasePlaying && m.phase != types.MatchPhaseRoundOver {
 		return
 	}
-	players := r.playerObjects()
-	switch {
-	case m.teams:
-		team1, team2 := len(r.teamMembers(game_objects.Team1)), len(r.teamMembers(game_objects.Team2))
-		switch {
-		case team1 == 0 && team2 > 0:
-			r.winTeamMatch(game_objects.Team2, r.clock.Now())
-		case team2 == 0 && team1 > 0:
-			r.winTeamMatch(game_objects.Team1, r.clock.Now())
-		default:
+	if m.teams {
+		team, won := r.teamLeftAlone()
+		if !won {
 			return
 		}
-	case len(players) == 1:
+		r.winTeamMatch(team, r.clock.Now())
+	} else {
+		players := r.playerObjects()
+		if len(players) != 1 {
+			return
+		}
 		r.winMatch(players[0], r.clock.Now())
-	default:
-		return
 	}
 	// If the leave came in a countdown, the players that are left can act now
 	r.endCountdown()
+}
+
+// teamLeftAlone returns the team that still has players when the other has none, and whether
+// there is one. The caller must hold simLock.
+func (r *GameRoom) teamLeftAlone() (int, bool) {
+	team1, team2 := len(r.teamMembers(game_objects.Team1)), len(r.teamMembers(game_objects.Team2))
+	switch {
+	case team1 == 0 && team2 > 0:
+		return game_objects.Team2, true
+	case team2 == 0 && team1 > 0:
+		return game_objects.Team1, true
+	default:
+		return game_objects.NoTeam, false
+	}
 }
 
 // matchPhaseUnsent reports whether the match entered a phase that no update has carried
