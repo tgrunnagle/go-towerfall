@@ -4,15 +4,15 @@ version: 2
 # commit prefix makes each PR title a Conventional Commit, which pr-title.yml
 # requires. Security updates are a repository setting, not configured here.
 #
-# Toolchain images are bumped by hand, so golang is ignored below, and
-# frontend/Dockerfile and bot2/Dockerfile have no entry. Dependabot would change only
-# the FROM line:
+# Toolchain images are bumped by hand, so golang is ignored below, frontend/Dockerfile
+# has no entry, and the bot2 entry takes only patch versions of python. Dependabot
+# would change only the FROM line:
 # - Go: also bump go-version in backend.yml and toolchain in backend/go.mod, or
 #   CI tests one version and ships another.
 # - Node: also bump node-version in frontend.yml and frontend-e2e.yml, for the
 #   same reason.
-# - Python: for a minor version, also bump bot2/.python-version. The entry for
-#   patch versions of bot2/Dockerfile's images comes with #355.
+# - Python: for a minor version, also bump bot2/.python-version, which uv reads.
+#   A patch version changes only the image, which stays pinned to one.
 #
 # nginx:alpine is left out too, as it has no version to bump.
 updates:
@@ -77,6 +77,25 @@ updates:
       default-days: 7
     ignore:
       - dependency-name: golang
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: build
+
+  # The base image the Bot Service (bot2) ships on. Patch versions of python only:
+  # a minor or major version is a change by hand (see above), and so is uv.
+  - package-ecosystem: docker
+    directory: /bot2
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: python
+        update-types: [version-update:semver-major, version-update:semver-minor]
+      # The uv binary copied in with COPY --from is bumped by hand (see CLAUDE.md)
+      - dependency-name: "*astral-sh/uv"
     groups:
       minor-and-patch:
         update-types: [minor, patch]
