@@ -7,6 +7,8 @@ const FLOOR_Y = 480;
 const JUMP_RISE_PX = 200;
 // How close to the centre of a cell a player lets go of its key to fall onto it
 const OVER_CELL_PX = 6;
+// The middle of the map, which is 800 px wide
+const MIDDLE_X = 400;
 
 // The x of the centre of a cell, which is 20 px wide
 const centreOf = (cell) => cell.x + 10;
@@ -60,21 +62,36 @@ async function steer(page, held, key) {
   held.key = key;
 }
 
-// Steers the player until done() is true: once it has been on the floor, towards the centre of
-// the nearest of cells, and before that to the right, which takes it down from the platforms.
-// Over the cell it lets go, and falls onto it. A wall stops a player until its key is pressed
-// again, as a person would
+// Steers the player until done() is true: once it has stood on the floor in this life, towards
+// the centre of the nearest of cells. Over the cell it lets go, and falls onto it. Before that it
+// walks off its platform towards the middle of the map, and lets go while it falls, so that it
+// drops onto the floor between the spikes at the edges: one that holds its key flies off the side,
+// comes back on the other one, and lands in spikes. A player that dies respawns on any spawn
+// point, a platform too, and starts again: a body on the floor has not reached it. A wall stops a
+// player until its key is pressed again, as a person would
 async function steerTo(page, name, cells, done, timeout) {
   const held = { key: null };
   const deadline = Date.now() + timeout;
   let reachedFloor = false;
+  // The key that takes the player off its platform in this life
+  let downKey = null;
   let still = 0;
   let lastX = null;
+  let lastY = null;
   while (!await done() && Date.now() < deadline) {
-    const { x, y } = await ownState(page, name);
-    reachedFloor ||= Math.abs(y - FLOOR_Y) < 2;
-    let key = 'd';
-    if (reachedFloor) {
+    const { x, y, dead } = await ownState(page, name);
+    const falling = lastY !== null && y > lastY;
+    lastY = dead ? null : y;
+    let key = null;
+    if (dead) {
+      reachedFloor = false;
+      downKey = null;
+    } else {
+      reachedFloor ||= Math.abs(y - FLOOR_Y) < 2;
+      downKey ??= x < MIDDLE_X ? 'd' : 'a';
+      if (!falling) key = downKey;
+    }
+    if (reachedFloor && !dead) {
       const nearest = cells.reduce((best, cell) => Math.abs(centreOf(cell) - x) < Math.abs(centreOf(best) - x) ? cell : best);
       const gap = centreOf(nearest) - x;
       if (Math.abs(gap) < OVER_CELL_PX) key = null;
