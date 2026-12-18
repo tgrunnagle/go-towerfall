@@ -36,8 +36,8 @@ test('a player adds a neural network bot that plays a shipped model, and it move
   expect(await added.json()).toMatchObject({ success: true });
   await expectPlayers(alice, ['Alice', 'Neural']);
 
-  // The bar of the rule-based test above: falling from its spawn changes only y, so a
-  // bot whose policy does nothing fails it.
+  // Same check as the rule-based test above: a bot that only falls from its spawn changes
+  // y but not x, so a bot whose policy does nothing fails it.
   const neuralX = async () => (await heldPlayers(alice)).find(({ name }) => name === 'Neural').x;
   const startX = await neuralX();
   await alice.keyboard.down('d');

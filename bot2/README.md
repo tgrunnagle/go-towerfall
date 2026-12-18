@@ -302,7 +302,8 @@ uv run python -m bot.cli model copy ppo_gen_003 --registry ./pretrained --to ./m
 
 The copy keeps its ID and metadata. `.gitattributes` puts each `model.zip` in `models/` in
 Git LFS, so `git add` stores it there with no extra step, and the image build needs the LFS
-objects: it fails, naming the file, when a `model.zip` is an LFS pointer.
+objects: it fails, naming the file, when a `model.zip` is an LFS pointer, and when it finds
+no `model.zip` at all.
 `tests/unit/service/test_shipped_models.py` fails if a model in `models/` does not load or
 does not fit the live game, so replace or remove it after a change to the observation or
 the controls. Two things to know before adding one:
