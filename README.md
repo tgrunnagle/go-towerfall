@@ -60,12 +60,14 @@ task compose BACKEND_PORT=4100 FRONTEND_PORT=4101  # pin the host ports
 task compose FIXED=true                        # the shared "fixed" slot on 24000/24001
 task compose DEV_MODE=true                     # show debugging aids in the game client
 task compose:ls                                # list towerfall deployments on this machine
-task compose:down                              # tear down whatever this checkout deployed
+task compose:down                              # tear down what this checkout deployed last
 task compose:down DEPLOY_NAME=demo             # or tear down a specific deployment
 ```
 
-Each checkout records its deployment in `.compose-deployment.env` (gitignored).
-Running `task compose` again replaces that deployment, and `task compose:down` removes it.
+Each checkout records each of its deployments in `.compose-deployments/` and the last one
+in `.compose-deployment.env` (both gitignored). Running `task compose` again with the same
+name replaces that deployment; deployments under other names keep running, so one checkout
+can run several. `task compose:down` removes the last one (run it again for the next).
 Neither touches a deployment started from another checkout: `task compose` refuses to
 replace one, and a bare `task compose:down` skips it. `FIXED=true` always uses the project
 name `towerfall-fixed`, so only one checkout can hold 24000/24001 at a time.

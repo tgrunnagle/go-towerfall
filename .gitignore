@@ -33,8 +33,9 @@ backend/coverage.txt
 backend/coverage.md
 *.egg-info/
 
-# Local docker compose deployment record (task compose)
+# Local docker compose deployment records (task compose)
 .compose-deployment.env
+.compose-deployments/
 .k8s-deployment.env
 
 # Cluster-admin kubeconfig of the former prod cluster, which old checkouts may still hold

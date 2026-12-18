@@ -11,9 +11,12 @@ vars:
   COMPOSE_FIXED_BACKEND_PORT: "24000"
   COMPOSE_FIXED_FRONTEND_PORT: "24001"
   K8S_FIXED_CLUSTER: towerfall
-  # Records the docker compose deployment made from this checkout so that
-  # compose:down knows what to remove. Gitignored.
+  # Records the docker compose deployment this checkout made last, which a bare
+  # compose:down removes and fe:test:e2e tests. Gitignored.
   COMPOSE_STATE_FILE: '{{.ROOT_DIR | toSlash}}/.compose-deployment.env'
+  # Holds one <project>.env record per compose deployment made from this checkout,
+  # so several named deployments can coexist. Gitignored.
+  COMPOSE_STATE_DIR: '{{.ROOT_DIR | toSlash}}/.compose-deployments'
   # Records the kind cluster created by this checkout (k8s:* tasks). Gitignored.
   K8S_STATE_FILE: '{{.ROOT_DIR | toSlash}}/.k8s-deployment.env'
   # Prints the checkout directory a compose project was started from ("" if it has no containers).
@@ -35,7 +38,8 @@ tasks:
       deployment named after this checkout on free ports (DEPLOY_NAME=... to rename,
       BACKEND_PORT=/FRONTEND_PORT= to pin ports). FIXED=true deploys on {{.COMPOSE_FIXED_BACKEND_PORT}}/{{.COMPOSE_FIXED_FRONTEND_PORT}}.
       DEV_MODE=true shows debugging aids in the game client.
-      Replaces any deployment previously made from this checkout.
+      Replaces a deployment of the same name made from this checkout; deployments under other
+      names keep running.
     vars: &compose_vars
       FIXED: '{{.FIXED | default "false"}}'
       DEV_MODE: '{{.DEV_MODE | default "false"}}'
@@ -55,14 +59,19 @@ tasks:
           echo "Tear it down from there, or run 'task compose:down {{if eq .FIXED "true"}}FIXED=true{{else}}DEPLOY_NAME=...{{end}}' to remove it explicitly."
           exit 1
         fi
-      # Remove whatever this checkout deployed last (which may have had another name).
-      - task: compose:teardown
-        vars:
-          TARGET: ""
+        # A redeploy: remove the earlier deployment of this name. Deployments of this
+        # checkout under other names keep running.
+        if [ -n "$owner" ] || [ -f "{{.COMPOSE_STATE_DIR}}/{{.PROJECT}}.env" ]; then
+          echo "Tearing down {{.PROJECT}}"
+          docker compose -p {{.PROJECT}} down --remove-orphans
+        fi
       - |
         set -e
         # Record the deployment before starting it, so a failed start can still be torn down.
-        echo "DEPLOY_PROJECT={{.PROJECT}}" > "{{.COMPOSE_STATE_FILE}}"
+        mkdir -p "{{.COMPOSE_STATE_DIR}}"
+        record="{{.COMPOSE_STATE_DIR}}/{{.PROJECT}}.env"
+        echo "DEPLOY_PROJECT={{.PROJECT}}" > "$record"
+        cp "$record" "{{.COMPOSE_STATE_FILE}}"
 
         # Tag the game-server image with this deployment's name (docker-compose.yaml
         # defaults to :ci), so another checkout's build never retags it.
@@ -95,7 +104,8 @@ tasks:
         fi
 
         printf 'DEPLOY_PROJECT=%s\nDEPLOY_BACKEND_PORT=%s\nDEPLOY_FRONTEND_PORT=%s\n' \
-          {{.PROJECT}} "$be" "$fe" > "{{.COMPOSE_STATE_FILE}}"
+          {{.PROJECT}} "$be" "$fe" > "$record"
+        cp "$record" "{{.COMPOSE_STATE_FILE}}"
         echo ""
         echo "Deployed {{.PROJECT}}"
         echo "  Frontend: http://localhost:$fe"
@@ -103,8 +113,9 @@ tasks:
 
   compose:down:
     desc: >-
-      Tear down the docker compose deployment made from this checkout. Pass DEPLOY_NAME=...
-      or FIXED=true to tear down a specific deployment instead.
+      Tear down the docker compose deployment this checkout made last (run again to remove
+      the next one it recorded). Pass DEPLOY_NAME=... or FIXED=true to tear down a specific
+      deployment instead.
     vars: *compose_vars
     cmds:
       - task: compose:teardown
@@ -118,41 +129,67 @@ tasks:
       - |
         set -e
         state="{{.COMPOSE_STATE_FILE}}"
-        recorded=""
+        records="{{.COMPOSE_STATE_DIR}}"
+        last=""
         if [ -f "$state" ]; then
           . "$state"
-          recorded=$DEPLOY_PROJECT
+          last=$DEPLOY_PROJECT
         fi
+        # Forget a deployment; if it was the last one, point the state file at the most
+        # recent deployment still recorded, so a bare compose:down removes that next.
+        forget() {
+          rm -f "$records/$1.env"
+          if [ "$1" = "$last" ]; then
+            rm -f "$state"
+            next=""
+            for f in "$records"/*.env; do
+              [ -f "$f" ] || continue
+              if [ -z "$next" ] || [ "$f" -nt "$next" ]; then next=$f; fi
+            done
+            if [ -n "$next" ]; then cp "$next" "$state"; fi
+          fi
+        }
         target="{{.TARGET}}"
         if [ -z "$target" ]; then
-          if [ -z "$recorded" ]; then
+          if [ -z "$last" ]; then
             echo "No compose deployment recorded for this checkout."
             exit 0
           fi
           # Implicit teardown: only remove the recorded project if this checkout still owns it.
           here="{{.ROOT_DIR}}"; here=${here//\\//}
-          owner=$({{.COMPOSE_OWNER_CMD}}$recorded)
+          owner=$({{.COMPOSE_OWNER_CMD}}$last)
           owner=${owner//\\//}
           if [ -n "$owner" ] && [ "$owner" != "$here" ]; then
-            echo "Not tearing down $recorded: it is now deployed from $owner."
-            rm -f "$state"
+            echo "Not tearing down $last: it is now deployed from $owner."
+            forget "$last"
             exit 0
           fi
-          target=$recorded
+          target=$last
         fi
         echo "Tearing down $target"
         docker compose -p "$target" down --remove-orphans
-        if [ "$target" = "$recorded" ]; then rm -f "$state"; fi
+        forget "$target"
 
   compose:ls:
     desc: List all towerfall docker compose deployments on this machine
     cmds:
       - docker compose ls -a --filter name=towerfall
       - cmd: |
+          header=""
+          for f in "{{.COMPOSE_STATE_DIR}}"/*.env; do
+            [ -f "$f" ] || continue
+            if [ -z "$header" ]; then
+              echo ""
+              echo "Recorded for this checkout:"
+              header=1
+            fi
+            . "$f"
+            echo "  $DEPLOY_PROJECT  backend=${DEPLOY_BACKEND_PORT:-?} frontend=${DEPLOY_FRONTEND_PORT:-?}"
+            unset DEPLOY_BACKEND_PORT DEPLOY_FRONTEND_PORT
+          done
           if [ -f "{{.COMPOSE_STATE_FILE}}" ]; then
-            echo ""
-            echo "Recorded for this checkout:"
-            cat "{{.COMPOSE_STATE_FILE}}"
+            . "{{.COMPOSE_STATE_FILE}}"
+            echo "Last deployed (task compose:down removes it): $DEPLOY_PROJECT"
           fi
         silent: true
 
