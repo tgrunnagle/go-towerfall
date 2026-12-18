@@ -12,6 +12,8 @@ Tests cover:
 """
 
 import os
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +34,8 @@ from tests.unit.training.lineup_helpers import (
     record_updates,
 )
 from tests.unit.training.lineup_specs import EVAL_EPISODES, make_registry, write_spec
+
+_BOT2 = Path(__file__).resolve().parents[3]
 
 
 @pytest.fixture(scope="module")
@@ -171,6 +175,33 @@ class TestLineupTrainer:
         assert [m.training_metrics.total_timesteps for m in result.snapshots] == [1200]
         assert [m.model_id for m in new_models(tmp_path)] == ["ppo_gen_001"]
 
+    def test_failed_evaluation_exits_non_zero(self, tmp_path: Path) -> None:
+        """AC3.5: the script exits non-zero when the run stops on an error."""
+        spec = write_spec(tmp_path / "spec.yaml")
+        make_registry(tmp_path / "registry")
+        result = subprocess.run(  # noqa: S603  argv is fixed, no shell
+            [
+                sys.executable,
+                str(_BOT2 / "scripts" / "train_lineups.py"),
+                str(spec),
+                "--url",
+                "http://127.0.0.1:9",
+                "--registry",
+                str(tmp_path / "registry"),
+                "--out",
+                str(tmp_path / "out"),
+                "--device",
+                "cpu",
+            ],
+            cwd=_BOT2,
+            env={**os.environ, "PYTHONPATH": os.pathsep.join(["src", "."])},
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+        assert result.returncode != 0
+        assert "Worker 0 failed" in result.stderr
+
     @pytest.mark.parametrize(
         "path",
         [
@@ -198,3 +229,27 @@ class TestLineupTrainer:
                 server_url="http://fake",
             ).run()
         assert started == []
+
+    def test_committed_registry_is_refused_by_the_script(self, tmp_path: Path) -> None:
+        """AC3.6: from bot2/, `--registry pretrained` fails with the message."""
+        result = subprocess.run(  # noqa: S603  argv is fixed, no shell
+            [
+                sys.executable,
+                str(_BOT2 / "scripts" / "train_lineups.py"),
+                "config/lineups/ppo_gen_002_phase2.yaml",
+                "--url",
+                "http://127.0.0.1:9",
+                "--registry",
+                "pretrained",
+                "--out",
+                str(tmp_path / "out"),
+            ],
+            cwd=_BOT2,
+            env={**os.environ, "PYTHONPATH": "src"},
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        assert result.returncode == 2
+        assert "Copy it" in result.stderr
+        assert not (tmp_path / "out").exists()

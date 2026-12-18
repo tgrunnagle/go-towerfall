@@ -174,7 +174,9 @@ earlier models, the rule-based bots and itself. It beats `ppo_gen_001` in 98.5% 
 in 92.7% (90.9% to 94.2%) of free-for-alls against two `ppo_gen_001`, where an equal player
 would win about a third. The CLI trains against one opponent only, so this model was made
 with [scripts/train_free_for_all.py](scripts/train_free_for_all.py), in two phases that its
-docstring describes. It writes checkpoints and registers nothing.
+docstring describes. It writes checkpoints and registers nothing; the
+[lineup trainer](#the-lineup-trainer) below runs the same design from a spec file and
+registers its snapshots.
 
 A run registers its models beside the one it starts from, so train in a copy. The copy's
 directory must not exist yet, or `cp -r` puts the copy inside it:
@@ -204,6 +206,55 @@ uv run python -m bot.cli model evaluate ppo_gen_001 --registry ./pretrained \
 uv run python -m bot.cli model evaluate ppo_gen_003 \
     --registry ./from_pretrained_registry --opponent ppo_gen_001 --episodes 500
 ```
+
+#### The lineup trainer
+
+The lineup trainer trains one model on many kinds of room at once, 1v1 and free-for-all,
+against frozen models, the rule-based bots and its own snapshots. Each **lineup**, the
+seats of one kind of room, is stepped in a worker process of its own, and a **lineup
+spec** (a YAML file) names the run's starting model, lineups, schedules, rewards,
+intervals and seed. Like self-play, it registers a snapshot, evaluated against
+`rule_based`, its latest model and the spec's extra evaluations, at each multiple of the
+snapshot interval, and draws `latest` and `pool` seats from them. The game server needs
+`TRAINING_STEP_API_ENABLED=true`, which `task compose` sets; its port is the backend's.
+
+A run registers its snapshots in its registry, so give it a copy; it refuses
+`pretrained/` itself. [config/lineups/](config/lineups/) holds `ppo_gen_002`'s two phases
+as specs. Run the second, stopped 2,000,000 steps after its starting model, with a
+snapshot every 1,000,000:
+
+```bash
+cp -r pretrained lineup_registry
+uv run python scripts/train_lineups.py config/lineups/ppo_gen_002_phase2.yaml \
+    --url http://localhost:<backend port> --registry ./lineup_registry \
+    --out checkpoints/phase2 --stop-after 2000000
+uv run python -m bot.cli model show ppo_gen_003 --registry ./lineup_registry
+```
+
+To write a spec, copy one of those and change it. Each lineup is a list of seats, and
+each seat a list of what may play it, drawn per episode: a model ID from the registry,
+`rule_based`, `rule_based_varied`, `latest` (the run's newest snapshot) or `pool` (drawn
+from the registry's models and the rule-based bot as self-play draws). A lineup of one
+seat is a 1v1 room; more seats make a free-for-all. A spec that names a model the
+registry does not hold, or one whose network does not fit the starting model, is refused
+with the field named. `--init-model-id` starts from another registry model, such as a
+snapshot of an earlier run, and `--stop-after` stops a number of steps after it.
+
+The run saves a checkpoint in `--out` when it reaches the stop step, on Ctrl+C, on an
+error, and once a file named `STOP` is there. Stop it and continue from its last
+checkpoint, which takes any snapshot that was due and not registered first:
+
+```bash
+touch checkpoints/phase2/STOP     # stops at the next step
+rm checkpoints/phase2/STOP
+uv run python scripts/train_lineups.py config/lineups/ppo_gen_002_phase2.yaml \
+    --url http://localhost:<backend port> --registry ./lineup_registry \
+    --out checkpoints/phase2 --stop-after 2000000 \
+    --resume checkpoints/phase2/checkpoint_<steps>.zip
+```
+
+The learning rate and entropy continue on the spec's schedules, measured from the
+starting model's steps. The full phase-2 run has 14 lineups of 16 rooms, 224 stepped rooms.
 
 The files in `pretrained/` are registry output; don't edit them by hand. A change to the
 observation or the controls makes the models unusable: replace or remove them.
