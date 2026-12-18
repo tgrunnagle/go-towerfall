@@ -331,7 +331,10 @@ class TestSteppedEnvBehaviour:
             http_url=server_url,
             seed=4,
             decision_steps=3,
-            termination_config=TerminationConfig(max_timesteps=max_steps),
+            # Only the time limit ends an episode, whatever the random actions do.
+            termination_config=TerminationConfig(
+                max_timesteps=max_steps, max_deaths=None
+            ),
             room_name_prefix=unique_room_name("Decisions"),
         )
         rng = np.random.default_rng(0)

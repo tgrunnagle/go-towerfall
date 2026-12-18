@@ -582,11 +582,12 @@ class TestSteppedVecEnvDecisionSteps:
         assert rewards[1] == pytest.approx(3 * REWARDS.timestep_penalty)
         env.close()
 
-    def test_episode_ending_inside_decision(self) -> None:
-        """AC1.4: a room whose episode ends on the second of three server steps
-        takes the third without the agent's events, reports the second's
-        terminal observation and reward, and returns its new episode's first
-        observation."""
+    @pytest.mark.parametrize("end_on", [1, 2, 3])
+    def test_episode_ending_inside_decision(self, end_on: int) -> None:
+        """AC1.4: a room whose episode ends on a server step of a decision takes
+        the rest without the agent's events, reports that step's terminal
+        observation and reward, and returns its new episode's first observation.
+        The issue's case is the second of three."""
         server = FakeTrainingServer()
         env = make_env(
             server,
@@ -600,12 +601,12 @@ class TestSteppedVecEnvDecisionSteps:
         action = held_actions(2)
         chosen = Controls.from_action(action[1])
         first = len(server.step_requests()) + 1
-        server.before_step[first + 1] = lambda: server.kill_agent(1)
+        server.before_step[first + end_on - 1] = lambda: server.kill_agent(1)
         expected_terminal: list[np.ndarray] = []
         sim_at_end: list[int] = []
 
-        def at_third_request() -> None:
-            # The second server step's result is in: the room's terminal state.
+        def after_the_ending_step() -> None:
+            # The ending server step's result is in: the room's terminal state.
             sim_at_end.append(env.sim_time_ms(1))
             expected_terminal.append(
                 builder.build(
@@ -616,24 +617,27 @@ class TestSteppedVecEnvDecisionSteps:
                 )
             )
 
-        server.before_step[first + 2] = at_third_request
+        # The next request: a later server step, or the reset after the third.
+        server.before_step[first + end_on] = after_the_ending_step
         start_sim = env.sim_time_ms(1)
         obs, rewards, dones, infos = env.step(action)
 
         requests = server.step_requests()[first - 1 :]
         # Three server steps of both rooms, then the reset of room 1 alone.
         assert len(requests) == 4
-        assert [e["roomId"] for e in requests[2]["rooms"]] == ["room-0", "room-1"]
-        assert agent_events(requests[2], 1, env.agent_id(1)) == []
+        assert agent_events(requests[0], 1, env.agent_id(1))
+        for body in requests[1:3]:
+            assert [e["roomId"] for e in body["rooms"]] == ["room-0", "room-1"]
+            assert agent_events(body, 1, env.agent_id(1)) == []
         assert [e["roomId"] for e in requests[3]["rooms"]] == ["room-1"]
         assert requests[3]["rooms"][0]["reset"] is True
 
         assert dones.tolist() == [False, True]
-        assert sim_at_end == [start_sim + 2 * 80]
+        assert sim_at_end == [start_sim + end_on * 80]
         assert rewards[1] == pytest.approx(
-            REWARDS.death_penalty + 2 * REWARDS.timestep_penalty
+            REWARDS.death_penalty + end_on * REWARDS.timestep_penalty
         )
-        assert infos[1]["episode"]["l"] == 2
+        assert infos[1]["episode"]["l"] == end_on
         assert infos[1]["episode"]["deaths"] == 1
         np.testing.assert_array_equal(
             infos[1]["terminal_observation"], expected_terminal[0]
@@ -649,6 +653,65 @@ class TestSteppedVecEnvDecisionSteps:
         # pace with the third server step.
         assert env.sim_time_ms(1) == start_sim + 3 * 80
         assert rewards[0] == pytest.approx(3 * REWARDS.timestep_penalty)
+        env.close()
+
+    def test_rooms_ending_on_different_server_steps(self) -> None:
+        """Two rooms whose episodes end on the first and the third server step of
+        one decision each report their own step, and are reset together."""
+        server = FakeTrainingServer()
+        env = make_env(
+            server,
+            num_envs=2,
+            decision_steps=3,
+            reward_config=REWARDS,
+            termination_config=TerminationConfig(max_deaths=1),
+        )
+        env.reset()
+        first = len(server.step_requests()) + 1
+        server.before_step[first] = lambda: server.kill_agent(0)
+        server.before_step[first + 2] = lambda: server.kill_agent(1)
+        _, rewards, dones, infos = env.step(idle_actions(2))
+        assert dones.tolist() == [True, True]
+        assert [info["episode"]["l"] for info in infos] == [1, 3]
+        assert rewards.tolist() == pytest.approx(
+            [
+                REWARDS.death_penalty + REWARDS.timestep_penalty,
+                REWARDS.death_penalty + 3 * REWARDS.timestep_penalty,
+            ]
+        )
+        reset = server.step_requests()[-1]
+        assert [e["roomId"] for e in reset["rooms"]] == ["room-0", "room-1"]
+        assert all(e["reset"] for e in reset["rooms"])
+        env.close()
+
+    def test_time_limit_inside_decision(self) -> None:
+        """An episode cut off by the time limit on a decision's first server step
+        is truncated there: the limit counts server steps, not decisions."""
+        server = FakeTrainingServer()
+        env = make_env(
+            server,
+            num_envs=1,
+            decision_steps=3,
+            reward_config=REWARDS,
+            termination_config=TerminationConfig(max_timesteps=4),
+        )
+        env.reset()
+        _, _, dones, _ = env.step(held_actions(1))
+        assert not dones[0]
+        before = len(server.step_requests())
+        _, rewards, dones, infos = env.step(held_actions(1))
+        requests = server.step_requests()[before:]
+        assert dones[0]
+        assert infos[0]["TimeLimit.truncated"] is True
+        assert infos[0]["episode"]["l"] == 4
+        assert rewards[0] == pytest.approx(REWARDS.timestep_penalty)
+        # The decision's other two server steps carry no agent events, then the
+        # room is reset.
+        assert len(requests) == 4
+        assert agent_events(requests[0], 0, env.agent_id(0))
+        assert agent_events(requests[1], 0, env.agent_id(0)) == []
+        assert agent_events(requests[2], 0, env.agent_id(0)) == []
+        assert requests[3]["rooms"][0]["reset"] is True
         env.close()
 
     def test_no_mapping_between_decisions(self) -> None:
@@ -681,17 +744,33 @@ class TestSteppedVecEnvDecisionSteps:
         )
 
     @pytest.mark.parametrize(
-        ("ticks_per_step", "decision_steps"), [(4, 0), (4, 13), (50, 2)]
+        ("ticks_per_step", "decision_steps"), [(4, 0), (4, 13), (50, 2), (10, 6)]
     )
     def test_decision_steps_out_of_range(
         self, ticks_per_step: int, decision_steps: int
     ) -> None:
+        """No decision steps, or a decision past 50 ticks (1 s), is refused."""
         with pytest.raises(ValueError, match="decision_steps"):
             make_env(
                 FakeTrainingServer(),
                 ticks_per_step=ticks_per_step,
                 decision_steps=decision_steps,
             )
+
+    @pytest.mark.parametrize(
+        ("ticks_per_step", "decision_steps"), [(4, 1), (4, 12), (10, 5), (50, 1)]
+    )
+    def test_decision_steps_in_range(
+        self, ticks_per_step: int, decision_steps: int
+    ) -> None:
+        """Every decision up to exactly 50 ticks is accepted."""
+        env = make_env(
+            FakeTrainingServer(),
+            ticks_per_step=ticks_per_step,
+            decision_steps=decision_steps,
+        )
+        assert env.decision_steps == decision_steps
+        env.close()
 
 
 class TestSteppedVecEnvSetupAndResponses:

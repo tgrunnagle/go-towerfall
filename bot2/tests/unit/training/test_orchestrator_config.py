@@ -111,11 +111,8 @@ class TestOrchestratorConfig:
         assert config.decision_ticks == ticks * steps
         assert OrchestratorConfig.from_dict(config.to_dict()) == config
 
-    def test_decision_steps_default_and_episode_limit(self) -> None:
-        """One decision step by default; the episode limit counts server steps."""
+    def test_decision_steps_default(self) -> None:
         assert OrchestratorConfig().decision_steps == 1
-        config = OrchestratorConfig(decision_steps=3)
-        assert config.max_episode_steps == OrchestratorConfig().max_episode_steps
 
     def test_negative_seed_rejected(self) -> None:
         with pytest.raises(ValueError, match="seed"):

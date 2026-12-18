@@ -839,8 +839,10 @@ class TestEvaluateCommand:
     """`bot model evaluate` plays each model at its decision interval."""
 
     @staticmethod
-    def _record_envs(monkeypatch: pytest.MonkeyPatch) -> list[SteppedVecEnv]:
-        server = FakeTrainingServer()
+    def _record_envs(
+        monkeypatch: pytest.MonkeyPatch, server: FakeTrainingServer | None = None
+    ) -> list[SteppedVecEnv]:
+        server = server or FakeTrainingServer()
         real_env = model_cli.SteppedVecEnv
         envs: list[SteppedVecEnv] = []
 
@@ -943,7 +945,8 @@ class TestEvaluateCommand:
         learner = add_sb3_model(registry)
         six = add_sb3_model(registry, decision_ticks=6)
         twelve = add_sb3_model(registry, decision_ticks=12)
-        envs = self._record_envs(monkeypatch)
+        server = FakeTrainingServer()
+        self._record_envs(monkeypatch, server)
         result = self._evaluate(learner, registry.registry_path, "--opponent", six)
         assert result.exit_code == 1
         output = " ".join(result.stdout.split())
@@ -952,10 +955,15 @@ class TestEvaluateCommand:
 
         result = self._evaluate(learner, registry.registry_path, "--opponent", twelve)
         assert result.exit_code == 0, result.stdout
-        opponent = envs[0].opponent
-        assert isinstance(opponent, ModelOpponent)
-        assert opponent._decision_ticks is not None
-        assert opponent._decision_ticks(twelve) == 12
+        # Two rooms of one 3-step episode each: the 12-tick model decides on the
+        # first server step only, and sends nothing on the other two.
+        for room in server.rooms:
+            received = room.received_actions
+            assert len(received) == 3
+            assert all(room.opponent_id not in actions for actions in received[1:])
+        assert any(
+            room.opponent_id in room.received_actions[0] for room in server.rooms
+        )
 
 
 class TestModelCopy:

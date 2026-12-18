@@ -3,9 +3,13 @@
 import logging
 from collections import Counter
 from pathlib import Path
+from typing import Any
 
+import numpy as np
 import pytest
 
+from bot.controls import CONTROL_DIMS
+from bot.gym import SteppedVecEnv, TerminationConfig
 from bot.training.opponent_pool import (
     DecisionIntervalError,
     FrozenPolicies,
@@ -19,6 +23,7 @@ from bot.training.orchestrator_config import (
     OrchestratorConfig,
 )
 from bot.training.registry import ModelRegistry, TrainingMetrics, model_registry
+from tests.unit.fake_training_server import FakeTrainingServer
 from tests.unit.fixed_spaces_env import OLD_SPACES, FixedSpacesEnv
 from tests.unit.native_registry_entry import add_native_entry
 from tests.unit.registry_models import add_sb3_model
@@ -157,14 +162,45 @@ class TestOpponentPool:
         ]
 
     def test_fixed_opponent_plays_at_the_models_interval(
-        self, registry: ModelRegistry
+        self, registry: ModelRegistry, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        """A 12-tick model as the fixed opponent in rooms of 4 ticks per step runs
+        its policy, and sends events, only on server steps 1, 4 and 7."""
         model_id = add_sb3_model(registry, decision_ticks=12)
         policies = FrozenPolicies(registry, "cpu")
         assert policies.decision_ticks(model_id) == 12
         opponent = fixed_model_opponent(policies, model_id, ticks_per_step=4)
-        assert opponent._decision_ticks is not None
-        assert opponent._decision_ticks(model_id) == 12
+        policy = policies(model_id)
+        predict = policy.predict
+        decided_on: list[int] = []
+
+        def recording_predict(*args: Any, **kwargs: Any) -> Any:
+            decided_on.append(step)
+            return predict(*args, **kwargs)
+
+        monkeypatch.setattr(policy, "predict", recording_predict)
+        server = FakeTrainingServer()
+        env = SteppedVecEnv(
+            num_envs=1,
+            http_url="http://fake",
+            transport=server.transport,
+            seed=0,
+            ticks_per_step=4,
+            termination_config=TerminationConfig(max_timesteps=100),
+            opponent=opponent,
+        )
+        env.reset()
+        for step in range(1, 10):
+            env.step(np.zeros((1, len(CONTROL_DIMS)), dtype=np.int64))
+        env.close()
+        assert decided_on == [1, 4, 7]
+        room = server.rooms[0]
+        sent = [
+            k + 1
+            for k, actions in enumerate(room.received_actions)
+            if room.opponent_id in actions
+        ]
+        assert set(sent) <= {1, 4, 7}
         with pytest.raises(DecisionIntervalError, match="every 12 ticks"):
             fixed_model_opponent(policies, model_id, ticks_per_step=8)
 
