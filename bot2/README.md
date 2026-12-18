@@ -24,10 +24,12 @@ uv sync --no-default-groups --group cpu
 
 That command changes `.venv` in a checkout too; `task bot2:install` changes it back.
 
-The pretrained models (`pretrained/models/*/model.zip`) are stored in Git LFS. Install
+The pretrained models (`pretrained/models/*/model.zip`) and the shipped models
+(`models/models/*/model.zip`) are stored in Git LFS. Install
 [Git LFS](https://git-lfs.com) and run `git lfs install` once before cloning, or run
 `git lfs pull` in a clone made without it. Without them the model files are small text
-pointers, and loading a model or running the unit tests fails.
+pointers: loading a model, the unit tests, the image build, `task compose` and the e2e
+tests all fail.
 
 ### Running Training
 
@@ -287,22 +289,27 @@ dimensions change, but not if a feature changes its meaning at the same size.
 ### Shipping a model
 
 A **shipped model** is a trained model in [models/](models/), which the image of the Bot
-Service contains. Live bots can play only these in a deployment, and there is none yet.
-[pretrained/](#training-on-from-the-pretrained-models) is separate: its models are a start
-for training. To add a model, copy it from its registry and commit the result in a PR of
-its own:
+Service contains. Live bots can play only these in a deployment. The image ships
+`ppo_gen_002` and `ppo_gen_003`, copied from [pretrained/](#training-on-from-the-pretrained-models):
+`ppo_gen_003` is the strongest, and `ppo_gen_002`, which it beats 84% of the time one on
+one, is a somewhat easier opponent. `pretrained/` stays separate: its models are a start
+for training. To add a model, copy it from the registry it was trained in, or from
+`pretrained/`, and commit the result in a PR of its own:
 
 ```bash
-uv run python -m bot.cli model copy ppo_gen_003 --registry ./model_registry --to ./models
+uv run python -m bot.cli model copy ppo_gen_003 --registry ./pretrained --to ./models
 ```
 
-The copy keeps its ID and metadata. `tests/unit/service/test_shipped_models.py` fails if a
-model in `models/` does not load or does not fit the live game, so replace or remove it
-after a change to the observation or the controls. Two things to know before adding one:
+The copy keeps its ID and metadata. `.gitattributes` puts each `model.zip` in `models/` in
+Git LFS, so `git add` stores it there with no extra step, and the image build needs the LFS
+objects: it fails, naming the file, when a `model.zip` is an LFS pointer.
+`tests/unit/service/test_shipped_models.py` fails if a model in `models/` does not load or
+does not fit the live game, so replace or remove it after a change to the observation or
+the controls. Two things to know before adding one:
 
-- Loading a model can run code from its file. Add only models you trained yourself.
-- Models stay in the git history for good. The default network is small (two layers of 64);
-  a large model needs another place.
+- Loading a model can run code from its file. Add only models trained by this project.
+- Each model is in the image and fetched by every job that builds it. The shipped models
+  have two layers of 256, about 4 MB each.
 
 ### Stopping and resuming
 
