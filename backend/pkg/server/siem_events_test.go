@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"go-ws-server/pkg/server/game_objects"
 	"go-ws-server/pkg/server/types"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -445,6 +446,51 @@ func TestSIEMEvents_MatchWon(t *testing.T) {
 		recorder, m := newMatch(t)
 		m.room.RemovePlayer("killer")
 		assertWon(t, recorder, wonBy("victim", 1))
+		m.tick(testTickInterval)
+		assertWon(t, recorder)
+	})
+
+	// With teams the killer and the third play the victim and the fourth
+	newTeamMatch := func(t *testing.T) (*siemRecorder, *matchTest) {
+		t.Helper()
+		recorder := &siemRecorder{}
+		room, clock := newManualClockRoom(t, nil, WithRounds(2), WithTeams(), withSIEMEvents(newSIEMEvents(recorder.provider())))
+		m := &matchTest{t: t, room: room, clock: clock}
+		m.join("third")
+		m.join("fourth")
+		m.tick(0)
+		m.playRound(1)
+		return recorder, m
+	}
+	wonByTeam := func(playerID string, team, rounds int64) siemEvent {
+		return siemEvent{"towerfall.match.won", map[string]any{"room.id": "room-id", "player.id": playerID, "rounds": rounds, "team": team}}
+	}
+
+	t.Run("last round won by a team", func(t *testing.T) {
+		t.Parallel()
+		recorder, m := newTeamMatch(t)
+		for round := 1; round <= 2; round++ {
+			if round > 1 {
+				m.tick(roundOverTime)
+				m.playRound(round)
+			}
+			// The third, who joined after the killer, takes both kills
+			m.kill("third", "victim")
+			m.kill("third", "fourth")
+		}
+		assertWon(t, recorder, wonByTeam("killer", game_objects.Team1, 2))
+		m.tick(testTickInterval)
+		m.room.RemovePlayer("victim")
+		assertWon(t, recorder)
+	})
+
+	t.Run("won by the team that joined second", func(t *testing.T) {
+		t.Parallel()
+		recorder, m := newTeamMatch(t)
+		m.room.RemovePlayer("killer")
+		assertWon(t, recorder)
+		m.room.RemovePlayer("third")
+		assertWon(t, recorder, wonByTeam("victim", game_objects.Team2, 1))
 		m.tick(testTickInterval)
 		assertWon(t, recorder)
 	})
