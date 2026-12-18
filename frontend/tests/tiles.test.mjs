@@ -120,6 +120,27 @@ const takenCells = () => {
     return taken;
 };
 
+// A crumbling platform of 4 cells, from (100, 520)
+const CRUMBLE = {
+    id: 'crumble-1', objectType: 'crumble', gone: false, goesMs: 0,
+    pts: [{ X: 100, Y: 520 }, { X: 180, Y: 520 }, { X: 180, Y: 540 }, { X: 100, Y: 540 }],
+};
+const CRUMBLE_CELLS = ['5,26', '6,26', '7,26', '8,26'];
+
+// Whether the next frame draws the crumbling platform
+const crumbleDrawn = () => {
+    const crumble = manager.gameObjects['crumble-1'];
+    let drawn = false;
+    const draw = crumble.drawCrumble;
+    crumble.drawCrumble = (...args) => {
+        drawn = true;
+        draw.apply(crumble, args);
+    };
+    manager.render(canvas.ctx, clock.now);
+    crumble.drawCrumble = draw;
+    return drawn;
+};
+
 for (const { name, settings, pads, spikes } of [
     { name: 'no settings', settings: undefined, pads: true, spikes: true },
     { name: 'settings with nothing off', settings: { itemDrops: false }, pads: true, spikes: true },
@@ -131,13 +152,15 @@ for (const { name, settings, pads, spikes } of [
     test(`with ${name}, pads are ${pads ? '' : 'not '}drawn and spikes are ${spikes ? '' : 'not '}drawn`, () => {
         manager.handleGameStateUpdate({
             seq: 1, fullUpdate: true, mapTheme: 'castle', settings,
-            objectStates: statesById(...PADS, SPIKES, playerState('me', { x: 100, y: 100 })),
+            objectStates: statesById(...PADS, SPIKES, CRUMBLE, playerState('me', { x: 100, y: 100 })),
         });
         assert.deepEqual(tilesAt(200, 480), pads ? ['castleJumpPad'] : []);
         assert.deepEqual(tilesAt(580, 480), pads ? ['castleJumpPad'] : []);
         assert.deepEqual(tilesAt(360, 480), spikes ? ['castleSpikes'] : []);
+        // A crumbling platform is drawn whatever the settings, as off it stays solid
+        assert.equal(crumbleDrawn(), true);
         // The cells of the tiles that are off are left to the backdrop
-        assert.deepEqual(takenCells(), [...(pads ? ['10,24', '29,24'] : []), ...(spikes ? ['18,24'] : [])]);
+        assert.deepEqual(takenCells(), [...(pads ? ['10,24', '29,24'] : []), ...(spikes ? ['18,24'] : []), ...CRUMBLE_CELLS]);
     });
 }
 

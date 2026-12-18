@@ -22,7 +22,7 @@ const ITEM_DROP_INTERVAL_OPTIONS = [
 // The optional features a room can turn off, by the names of the server's disabledFeatures,
 // in the order the window lists them. matchOnly ones exist only in a game with rounds
 export const OPTIONAL_FEATURES = [
-  { name: 'comeback_shields', label: 'Comeback shields', hint: 'Who is two wins behind starts a round with a shield', matchOnly: true },
+  { name: 'comeback_shields', label: 'Comeback shields', hint: 'Who is behind in wins starts a round with a shield', matchOnly: true },
   { name: 'item_vote', label: 'Item vote', hint: 'The dead vote on the next item', matchOnly: true },
   { name: 'awards', label: 'Awards', hint: 'Titles at the end of a match', matchOnly: true },
   { name: 'jump_pads', label: 'Jump pads', matchOnly: false },
@@ -51,13 +51,17 @@ const applies = (key, { isMatch, options }) => {
   return true;
 };
 
+// The optional features that are off and apply: in free play none of a match's. The line under
+// the button counts them and the request sends them, so both read them here
+const appliedDisabledFeatures = (options, isMatch) => options.disabledFeatures
+  .filter(name => isMatch || !OPTIONAL_FEATURES.find(feature => feature.name === name)?.matchOnly);
+
 // How many settings differ from their defaults, of those that apply
 export function changedSettings(options, isMatch) {
   const context = { isMatch, options };
   const changed = ['mapRotation', 'suddenDeath', 'itemChoice', 'itemDropIntervalSec']
     .filter(key => applies(key, context) && options[key] !== DEFAULT_OPTIONS[key]).length;
-  return changed + options.disabledFeatures
-    .filter(name => isMatch || !OPTIONAL_FEATURES.find(feature => feature.name === name)?.matchOnly).length;
+  return changed + appliedDisabledFeatures(options, isMatch).length;
 }
 
 // What the line under the button to open the window says
@@ -73,9 +77,7 @@ export const settingsSummary = (options, isMatch) => {
 export function requestSettings(options, isMatch, items) {
   const { itemChoice } = options;
   const tickedKinds = items.map(item => item.kind).filter(kind => !options.untickedKinds.includes(kind));
-  const disabledFeatures = options.disabledFeatures
-    .filter(name => isMatch || !OPTIONAL_FEATURES.find(feature => feature.name === name)?.matchOnly)
-    .sort();
+  const disabledFeatures = appliedDisabledFeatures(options, isMatch).sort();
   return {
     mapRotation: isMatch && options.mapRotation,
     suddenDeath: isMatch && options.suddenDeath,

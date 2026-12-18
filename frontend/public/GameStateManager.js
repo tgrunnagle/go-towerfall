@@ -256,7 +256,8 @@ export class GameStateManager {
         if (payload.fullUpdate && payload.mapTheme && !(payload.seq < this.fullUpdateSeq)) {
             this.blockLayer.setTheme(payload.mapTheme);
         }
-        // So does it say which settings the room has
+        // A full update also carries the room's settings, and one older than the last applied
+        // may be of settings the room no longer has
         if (payload.fullUpdate && !(payload.seq < this.fullUpdateSeq)) {
             this.settings = payload.settings ?? null;
         }
