@@ -1,8 +1,13 @@
 import React, { useState } from 'react';
 import { setPlayerTeam } from '@/Api';
 
-// The names of the teams, as the game draws them (Constants.TEAM_NAMES in public/Constants.js)
+// The teams, 1 and 2, and their names as the game draws them (Constants.TEAM_NAMES in
+// public/Constants.js, which src/ cannot import)
+const TEAMS = [1, 2];
 const TEAM_NAMES = { 1: 'Orange', 2: 'Blue' };
+
+// The team that is not team
+const otherTeam = (team) => TEAMS.find(other => other !== team);
 
 // The error to show for a refused request: the server's own, if it gave one
 const errorOf = (err) => err.response?.data?.error || 'The request failed';
@@ -23,7 +28,7 @@ const TeamsPanel = ({ roomId, playerToken, teams, isGameMaster }) => {
     setRunning(ids => new Set(ids).add(player.playerId));
     setError(null);
     try {
-      await setPlayerTeam(roomId, playerToken, player.playerId, player.team === 1 ? 2 : 1);
+      await setPlayerTeam(roomId, playerToken, player.playerId, otherTeam(player.team));
     } catch (err) {
       setError(errorOf(err));
     }
@@ -36,7 +41,7 @@ const TeamsPanel = ({ roomId, playerToken, teams, isGameMaster }) => {
 
   return (
     <section className="teams-panel" aria-label="Teams">
-      {[1, 2].map(team => (
+      {TEAMS.map(team => (
         <div key={team} className="teams-team">
           <span className={`teams-title teams-title-${team}`} id={`teams-title-${team}`}>{TEAM_NAMES[team]}:</span>
           <ul className="teams-list" aria-labelledby={`teams-title-${team}`}>
