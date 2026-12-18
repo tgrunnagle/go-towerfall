@@ -55,6 +55,7 @@ frontend/
 │       ├── ArrowGameObject.js      # Collectable arrows
 │       ├── ItemGameObject.js       # Items that lie in the arena
 │       ├── TileGameObject.js       # Jump pads and spikes, cells of a map
+│       ├── CrumbleGameObject.js    # Crumbling platforms, which shake, go and come back
 │       └── BlockGameObject.js      # Static platforms
 │
 ├── src/                            # React application
@@ -308,6 +309,7 @@ GameObject                        # Server/client state separation (L12-74)
 ├── TileGameObject                # Cell of a map, drawn by GameStateManager over the blocks
 │   ├── JumpPadGameObject         # Jump pad, which opens when it throws somebody
 │   └── SpikesGameObject          # Spikes
+├── CrumbleGameObject             # Crumbling platform, drawn by GameStateManager over the blocks
 └── GameObjectWithPosition        # Position + direction interpolation (L76-147)
     ├── PlayerGameObject          # Archer + name + arrow icons + shot indicator
     ├── BulletGameObject          # Fast projectile with trajectory
@@ -343,6 +345,7 @@ GameObject                        # Server/client state separation (L12-74)
 | **ArrowGameObject** | [ArrowGameObject.js](../../frontend/public/game_objects/ArrowGameObject.js) | Renders as a sprite with its tail at the position and its tip 20 px ahead (L71-89), like the server's hitbox, turned to the last `dir` the server sent. A landed arrow's state has no `dir`, except that of a bouncy arrow, so it keeps that angle, and one first seen landed points straight down (L10-12, kept by `setServerState()`, L18-24). One seen landing **quivers**: `quiverAngle()` (L93-98) turns it by up to `ARROW_QUIVER_MAX_RAD` (8 degrees) around its tip, settling within `ARROW_QUIVER_TIME_SEC` (0.25 s). Destroy animation shows an expanding 'X' for `ARROW_DESTROY_ANIMATION_TIME` (L146-173). |
 | **ItemGameObject** | [ItemGameObject.js](../../frontend/public/game_objects/ItemGameObject.js) | An item that lies in the arena, drawn by its kind (see Items below). No animations. |
 | **JumpPadGameObject**, **SpikesGameObject** | [TileGameObject.js](../../frontend/public/game_objects/TileGameObject.js) | A jump pad and spikes, cells of a map (see Blocks and backdrop below). Keep the base class's empty `render()`: `drawTile()` draws them. |
+| **CrumbleGameObject** | [CrumbleGameObject.js](../../frontend/public/game_objects/CrumbleGameObject.js) | A crumbling platform (see Blocks and backdrop below). Keeps the base class's empty `render()`: `GameStateManager.drawWorld()` calls `drawCrumble()`, which draws its cells with cracks, shaking until `goesMs`, or only its outline while it is gone. `changeSounds()` plays `crumble` as it goes. |
 | **BlockGameObject** | [BlockGameObject.js](../../frontend/public/game_objects/BlockGameObject.js) | Static polygon from a points array. Keeps the base class's empty `render()`: `BlockLayer` tiles it, or calls `drawFlat()` (L6-18) for a flat green fill. No animations. |
 
 ### Sprites ([Sprites.js](../../frontend/public/Sprites.js))
@@ -401,7 +404,9 @@ Until the sprites load, the plain circle has the same tint and no trail.
 
 **Jump pads and spikes.** The cells of a map that do something to a player, `jump_pad` and `spikes` objects with the top left corner `x`, `y` and the size `w`, `h` of their cell (see [backend.md](backend.md#jump-pad-and-spikes)). They come in full updates, like the blocks. Their tiles are the last columns of `TILES`, `JumpPad`, `JumpPadUp` and `Spikes`, which `generate-room-art.js` draws from `PLAY_TILE_ART` in [room-tiles.js](../../frontend/scripts/room-tiles.js), the same in every theme's row, so a player knows them on any map. `GameStateManager.drawWorld()` draws them each frame, after the block layer and before every other object, and passes their cells to `BlockLayer.render()`, whose decorations keep out of them. Until the tile sheet loads a pad is a grey foot under an orange plate, and spikes are three grey triangles. On `jump_pad_used`, `handleJumpPadUsed()` opens the pad at the event's `x` and `y`: it shows `JumpPadUp`, its plate up, for `JUMP_PAD_OPEN_MS` (250 ms), and the `jumpPad` sound plays. The server does not send the event to the others while a cloak hides the player.
 
-**Map preview.** `drawMapPreview()` in [MapPreview.js](../../frontend/public/MapPreview.js) draws the layout of `GET /api/maps` in the lobby: `B` as blocks, `J` and `S` with the same tiles, and any other character as open space.
+**Crumbling platforms.** A `crumble` object is a run of cells in one row that is solid until a player has rested on it, then gone for a while (see [backend.md](backend.md#crumbling-platform)). Its state has the corner points `pts`, like a block's, `gone`, and `goesMs`, the sim time at which it goes, or 0 while nobody has set it off. Unlike the blocks it changes, so `BlockLayer` does not draw it, and an update carries it whenever it changes. `GameStateManager.drawWorld()` draws it each frame with `CrumbleGameObject.drawCrumble()`, after the jump pads and spikes and before every other object, and passes its cells to `BlockLayer.render()` too, whose decorations keep out of them. It is drawn with the theme's top tiles, or plain brown cells until the tile sheet loads, with a crack through each cell. While `goesMs` is ahead of the server's sim clock, worked out from `simTimeMs` and the time since the update that carried its state, it shakes left and right by `CRUMBLE_SHAKE_PX` every `CRUMBLE_SHAKE_STEP_MS`, also for a client that joined after it was set off, as a full update carries `goesMs`. With reduced motion it does not shake. While it is gone only its outline is drawn, and as it goes the `crumble` sound plays.
+
+**Map preview.** `drawMapPreview()` in [MapPreview.js](../../frontend/public/MapPreview.js) draws the layout of `GET /api/maps` in the lobby: `B` as blocks, `J` and `S` with the same tiles, `C` as crumbling platforms in place, one per run in a row, drawn as in the arena (`layoutCrumbles()`), and any other character as open space.
 
 ### Shot indicator ([PlayerGameObject.js](../../frontend/public/game_objects/PlayerGameObject.js))
 
@@ -515,7 +520,7 @@ In a match with sudden death `match` carries `lava` during a round: when its sur
 
 ### Sounds ([Sounds.js](../../frontend/public/Sounds.js))
 
-The sounds come from the change between an object's old and new server state, like the shot indicator, so the server sends nothing for them, except for a kill, the pop of a shield and the throw of a jump pad, which have events, and for a countdown, whose end is in `match`. `SOUNDS` (L8-59) describes each as layers of tones and filtered noise, which `SoundPlayer` makes with the Web Audio API. There are no sound files.
+The sounds come from the change between an object's old and new server state, like the shot indicator and a crumbling platform that goes, so the server sends nothing for them, except for a kill, the pop of a shield and the throw of a jump pad, which have events, and for a countdown, whose end is in `match`. `SOUNDS` (L8-59) describes each as layers of tones and filtered noise, which `SoundPlayer` makes with the Web Audio API. There are no sound files.
 
 | Sound | When | Found by |
 |-------|------|----------|
@@ -530,6 +535,7 @@ The sounds come from the change between an object's old and new server state, li
 | `kill` | `player_died` | `GameStateManager.handlePlayerDied()` |
 | `shieldPop` | `shield_popped` | `GameStateManager.handleGameStateUpdate()` |
 | `jumpPad` | `jump_pad_used` | `GameStateManager.handleJumpPadUsed()` |
+| `crumble` | A crumbling platform's `gone` becomes true | `CrumbleGameObject.changeSounds()` |
 
 - Every player's sounds play, except those of a player that a cloak hides from this client: `GameStateManager.playSoundOf()` drops them, a kill by such a player included. Only the fuse of a hot potato is heard from it too. Those that another player causes are quieter (`SOUND_OTHERS_VOLUME_RATIO`): an arrow's landing or bounce is caused by its owner, a kill by the killer, the pop of a shield and the ticks of a fuse by its holder, and a jump pad's throw by who it throws.
 - The first state seen of an object makes no sound, so joining a game is silent.
@@ -775,7 +781,7 @@ animate(timestamp) {
 Steps 1 to 3 are the world, which a kill can shake, and hold still as one picture (see Kill effects above). During a [replay](#replay-replayjs) a picture from before and its label are drawn instead (L375). In a match the world is kept as a picture after step 3, before the overlays (L378).
 
 1. Copy the cached backdrop and block layer (L417-418), which covers the whole canvas, and tint it while a room effect lasts (L419)
-2. Draw the jump pads and spikes, then render all other game objects
+2. Draw the jump pads and spikes, then the crumbling platforms, then render all other game objects
 3. Render the lava over the blocks and all of these (L425), then the animations (L426), so that a death in it is seen
 4. Draw spectator list - top-left (L342)
 5. Draw the match score - top centre (L343-345)

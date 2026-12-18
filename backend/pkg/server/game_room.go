@@ -723,6 +723,13 @@ func (r *GameRoom) Handle(events []*game_objects.GameEvent) *HandleEventResult {
 	// this tick. So do recall arrows: only the living get one back. Magnets come last, and pull
 	// arrows to where their holders are by then
 	if slices.ContainsFunc(events, func(e *game_objects.GameEvent) bool { return e.EventType == game_objects.EventGameTick }) {
+		// Crumbling platforms go and come back before all of that, so that the rest of the tick sees
+		// the ground as it is now and none of the arrows that went with a platform
+		crumbled, crumbleEvents := game_objects.ResolveCrumbles(r.ID, roomObjects, r.clock.Now())
+		for _, object := range crumbled {
+			result.UpdatedObjects[object.GetID()] = object
+		}
+		result.Events = append(result.Events, crumbleEvents...)
 		for _, object := range game_objects.ResolveBlackHoles(roomObjects) {
 			result.UpdatedObjects[object.GetID()] = object
 		}
@@ -1168,13 +1175,19 @@ func (r *GameRoom) clearPlayerStats() {
 	}
 }
 
-// restartPlayers clears the arrows and everything else that is not a player, ends the effects
-// of room items, starts the wait for the next item again, and puts each player, alive and in
-// its initial state, at a spawn location. The caller must hold simLock.
+// restartPlayers clears the arrows and everything else that is not a player, puts back the
+// crumbling platforms of the map, ends the effects of room items, starts the wait for the next
+// item again, and puts each player, alive and in its initial state, at a spawn location. The
+// caller must hold simLock.
 func (r *GameRoom) restartPlayers() {
 	// Clear all non-player objects (arrows, bullets, etc.) and drop their subscriptions
 	for _, id := range r.ObjectManager.ClearNonPlayerObjects() {
 		r.EventManager.UnsubscribeAll(id)
+	}
+	for _, object := range r.currentMap().GetOrderedObjects() {
+		if crumble, ok := object.(*game_objects.CrumbleGameObject); ok {
+			crumble.Restore()
+		}
 	}
 	r.effects.Clear()
 	if r.itemDrops != nil {

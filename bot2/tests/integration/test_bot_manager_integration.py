@@ -987,6 +987,8 @@ class TileLog:
     # The object types of the newest full update
     object_types: Counter[str] = field(default_factory=Counter)
     shooters: set[str] = field(default_factory=set)
+    # The IDs of the crumbling platforms seen, which bots count as blocks while they are there
+    crumbles: set[str] = field(default_factory=set)
 
     async def on_message(self, message: dict[str, Any]) -> None:
         if message.get("type") != "GameState":
@@ -996,6 +998,8 @@ class TileLog:
         if payload["fullUpdate"]:
             self.object_types = Counter(state["objectType"] for state in states)
         for state in states:
+            if state["objectType"] == "crumble":
+                self.crumbles.add(state["id"])
             # A dead player's dropped arrow is grounded from the start
             if state["objectType"] == "arrow" and not state["ag"]:
                 self.shooters.add(state["own"])
@@ -1055,13 +1059,17 @@ class TestRuleBasedBotOnFoundry:
 
                 assert log.object_types["jump_pad"] >= 2, log.object_types
                 assert log.object_types["spikes"] >= 2, log.object_types
+                assert log.object_types["crumble"] >= 1, log.object_types
                 assert set(bot_ids.values()) <= log.shooters, log
                 for bot_id in bot_ids:
                     info = manager.get_bot(bot_id)
                     assert info is not None and info.is_connected, bot_id
                     state = _game_client(manager, bot_id)._game_state
                     assert state is not None
-                    assert len(state.blocks) == log.object_types["block"]
+                    # Every block, and the crumbling platforms only while they are there
+                    plain = set(state.blocks) - log.crumbles
+                    assert len(plain) == log.object_types["block"]
+                    assert set(state.blocks) - plain <= log.crumbles
         finally:
             await manager.shutdown()
 

@@ -145,6 +145,7 @@ func (a *ArrowGameObject) slideTowards(center *geo.Point, distance float64, soli
 	if x == from.X && y == from.Y {
 		return false
 	}
+	a.landDir = nil
 	a.setStates(map[string]interface{}{
 		constants.StateX: x,
 		constants.StateY: y,

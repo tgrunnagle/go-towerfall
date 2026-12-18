@@ -109,6 +109,8 @@ Pydantic v2 models for type-safe game state serialization. All models use `model
 | [game_state.py:43-158](../../bot2/src/bot/models/game_state.py#L43-L158) | `GameState` - High-level state container |
 | [game_state.py:72-133](../../bot2/src/bot/models/game_state.py#L72-L133) | `GameState.from_update()` - Parse GameUpdate |
 
+`from_update()` keeps objects of the types `player`, `arrow`, `block` and `bullet`, and skips the others, such as jump pads and spikes. A [crumbling platform](backend.md#crumbling-platform) (`crumble`) that is not gone is one of the `blocks`, kept under its ID with its `pts`, so bots do not aim through it or step into its gap, and one that is gone is not: a full update or any other update that carries it with `gone` true takes it out, and one with `gone` false puts it back. A `goesMs` that is set changes nothing until it goes. Updates apply in the order they arrive, so a late one can show a bot an old `gone` until the next full update, at most 10 s later. The [stepped environment](#stepped-vector-environment-gymstepped_envpy) reads blocks only at a reset and keeps them, so it does not see crumbling platforms; the maps bots train on have none.
+
 #### API Models (`models/api.py`)
 
 Request/response models for REST API: `CreateGameRequest`, `JoinGameRequest`, `GetGameStateResponse`, `BotActionRequest`, etc.
@@ -131,7 +133,7 @@ Async communication with the Go backend.
 
 **WebSocket URL:** in WebSocket mode the client opens one connection per game, to `ws_url` with `roomId=<room ID>` added to its query. A query that `ws_url` has already is kept. A dropped connection is not opened again.
 
-**Order of full updates:** updates can arrive in another order than the server read their states in (see [backend.md](backend.md#websocket-protocol)). The client drops a full update whose `seq` is lower than that of the last full one it applied to its cached state, so a late one cannot bring back the blocks of a map the room has left in a [match with map rotation](backend.md#matches). It still passes the message to its handlers, which read the cached state. Other updates apply whatever their `seq`: they carry no blocks. A new connection starts the order again.
+**Order of full updates:** updates can arrive in another order than the server read their states in (see [backend.md](backend.md#websocket-protocol)). The client drops a full update whose `seq` is lower than that of the last full one it applied to its cached state, so a late one cannot bring back the blocks of a map the room has left in a [match with map rotation](backend.md#matches). It still passes the message to its handlers, which read the cached state. Other updates apply whatever their `seq`: they carry no blocks, only the [crumbling platforms](#game-state-modelsgame_statepy) that changed. A new connection starts the order again.
 
 **Key methods:** `create_game()`, `join_game()`, `get_game_state()`, `step()`, `send_keyboard_input()`, `send_direction()`
 

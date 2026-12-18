@@ -37,7 +37,7 @@ function cellNumber(column, row) {
 // The tiles of a theme that show blocks, as {column, row, frame}, given the cells
 // of every block: one per cell, and decorations in some of the free cells above
 // and below them. None goes in the cells of taken, as [column, row], where a jump
-// pad or spikes are
+// pad, spikes or a crumbling platform are
 export function tileCells(cells, theme, taken = []) {
     const key = (column, row) => `${column},${row}`;
     const filled = new Set(cells.map(([column, row]) => key(column, row)));
@@ -88,8 +88,8 @@ export class BlockLayer {
         return this.theme !== null && sprites.isLoaded(backdropSheet(this.theme));
     }
 
-    // taken are the cells, as [column, row], of the room's jump pads and spikes, which are
-    // drawn over this layer and keep its decorations out
+    // taken are the cells, as [column, row], of the room's jump pads, spikes and crumbling
+    // platforms, which are drawn over this layer and keep its decorations out
     render(canvasCtx, blocks, width, height, taken = []) {
         // What the canvas shows. Not the block objects or IDs: a full update
         // replaces every block's state, usually with the same points.

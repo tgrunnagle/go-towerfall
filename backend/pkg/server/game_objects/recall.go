@@ -152,6 +152,8 @@ func (p *PlayerGameObject) takeBack(arrow *ArrowGameObject) {
 	}
 	x, y, _ := p.Location()
 	arrow.landedAt = arrow.clock.Now()
+	// It lies at the player's centre, not where its flight ended
+	arrow.landDir = nil
 	arrow.setStates(map[string]interface{}{
 		constants.StateKind:          "",
 		constants.StateArrowGrounded: true,

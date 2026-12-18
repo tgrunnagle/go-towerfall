@@ -71,6 +71,8 @@ class GameState(BaseModel):
     OBJECT_TYPE_ARROW: ClassVar[str] = "arrow"
     OBJECT_TYPE_BLOCK: ClassVar[str] = "block"
     OBJECT_TYPE_BULLET: ClassVar[str] = "bullet"
+    # A crumbling platform: a block while it is there, and nothing while it is gone
+    OBJECT_TYPE_CRUMBLE: ClassVar[str] = "crumble"
 
     @classmethod
     def from_update(
@@ -122,6 +124,11 @@ class GameState(BaseModel):
                 arrows[object_id] = ArrowState.model_validate(state)
             elif object_type == cls.OBJECT_TYPE_BLOCK:
                 blocks[object_id] = BlockState.model_validate(state)
+            elif object_type == cls.OBJECT_TYPE_CRUMBLE:
+                if state.get("gone"):
+                    blocks.pop(object_id, None)
+                else:
+                    blocks[object_id] = BlockState.model_validate(state)
             elif object_type == cls.OBJECT_TYPE_BULLET:
                 bullets[object_id] = BulletState.model_validate(state)
 

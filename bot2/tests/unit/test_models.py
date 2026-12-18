@@ -606,6 +606,74 @@ class TestGameStateModel:
         assert len(active) == 0
 
 
+class TestGameStateCrumble:
+    """A crumbling platform is a block of the game state while it is there."""
+
+    @staticmethod
+    def crumble(*, gone: bool, goes_ms: int = 0) -> dict:
+        return {
+            "id": "crumble-1",
+            "objectType": "crumble",
+            "pts": [
+                {"X": 340.0, "Y": 500.0},
+                {"X": 460.0, "Y": 500.0},
+                {"X": 460.0, "Y": 520.0},
+                {"X": 340.0, "Y": 520.0},
+            ],
+            "gone": gone,
+            "goesMs": goes_ms,
+        }
+
+    @staticmethod
+    def update(*, full: bool, state: dict | None) -> GameUpdate:
+        return GameUpdate.model_validate(
+            {"fullUpdate": full, "objectStates": {"crumble-1": state}}
+        )
+
+    def test_full_update_has_it_while_solid(self) -> None:
+        state = GameState.from_update(
+            self.update(full=True, state=self.crumble(gone=False))
+        )
+        block = state.blocks["crumble-1"]
+        assert isinstance(block, BlockState)
+        assert block.bounds == (340.0, 500.0, 460.0, 520.0)
+
+    def test_full_update_leaves_it_out_while_gone(self) -> None:
+        state = GameState.from_update(
+            self.update(full=True, state=self.crumble(gone=True))
+        )
+        assert "crumble-1" not in state.blocks
+
+    def test_set_off_is_still_a_block(self) -> None:
+        state = GameState.from_update(
+            self.update(full=True, state=self.crumble(gone=False, goes_ms=1520))
+        )
+        assert "crumble-1" in state.blocks
+
+    def test_other_updates_take_it_away_and_bring_it_back(self) -> None:
+        state = GameState.from_update(
+            self.update(full=True, state=self.crumble(gone=False))
+        )
+        state = GameState.from_update(
+            self.update(full=False, state=self.crumble(gone=True)), existing_state=state
+        )
+        assert "crumble-1" not in state.blocks
+        state = GameState.from_update(
+            self.update(full=False, state=self.crumble(gone=False)),
+            existing_state=state,
+        )
+        assert "crumble-1" in state.blocks
+
+    def test_a_full_update_while_gone_replaces_the_block(self) -> None:
+        state = GameState.from_update(
+            self.update(full=True, state=self.crumble(gone=False))
+        )
+        state = GameState.from_update(
+            self.update(full=True, state=self.crumble(gone=True)), existing_state=state
+        )
+        assert "crumble-1" not in state.blocks
+
+
 class TestHTTPAPIModels:
     """Tests for HTTP API request/response models."""
 
