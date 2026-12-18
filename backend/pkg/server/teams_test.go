@@ -730,3 +730,54 @@ func TestTeams_SwitchTeam_KeepsBothTeams(t *testing.T) {
 		team.switchTeam("unknown", false)
 	})
 }
+
+func TestTeams_FillEmptyTeam_AtMatchStart(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		// end ends the first match, from its countdown
+		end  func(m *matchTest)
+		want map[string]int
+	}{
+		{
+			// The third joined last of team 1, which is all that is left
+			name: "team 2 left",
+			end: func(m *matchTest) {
+				m.room.RemovePlayer("victim")
+				m.room.RemovePlayer("fourth")
+			},
+			want: map[string]int{"killer": team1, "third": team2},
+		},
+		{
+			// The fourth joined last of team 2, which is all that is left
+			name: "team 1 left",
+			end: func(m *matchTest) {
+				m.room.RemovePlayer("killer")
+				m.room.RemovePlayer("third")
+			},
+			want: map[string]int{"victim": team2, "fourth": team1},
+		},
+		{
+			// Three against one, as chosen, stays so
+			name: "three against one",
+			end: func(m *matchTest) {
+				m.switchTeam("fourth", true)
+				m.playRound(1)
+				m.kill("killer", "victim")
+				m.assertPhase(types.MatchPhaseMatchOver, 1)
+			},
+			want: map[string]int{"killer": team1, "victim": team2, "third": team1, "fourth": team1},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			m := newTeamCountdownTest(t, 1)
+			tt.end(m)
+			m.assertPhase(types.MatchPhaseMatchOver, 1)
+			m.tick(matchOverTime)
+			m.assertPhase(types.MatchPhaseCountdown, 1)
+			m.assertTeams(tt.want)
+		})
+	}
+}
