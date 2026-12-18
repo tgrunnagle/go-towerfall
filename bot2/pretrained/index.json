@@ -372,9 +372,9 @@
         "average_reward": 0.65,
         "average_episode_length": 35.6,
         "win_rate": 0.836,
-        "average_kills": 0.85,
-        "average_deaths": 0.16,
-        "kills_deaths_ratio": 5.16
+        "average_kills": 0.847,
+        "average_deaths": 0.164,
+        "kills_deaths_ratio": 5.164634146341464
       },
       "hyperparameters": {
         "n_steps": 128,

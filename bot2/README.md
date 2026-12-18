@@ -204,7 +204,7 @@ registry, so play a new model against a pretrained one in the copy:
 ```bash
 uv run python -m bot.cli model evaluate ppo_gen_001 --registry ./pretrained \
     --opponent rule_based --episodes 500
-uv run python -m bot.cli model evaluate ppo_gen_003 \
+uv run python -m bot.cli model evaluate ppo_gen_004 \
     --registry ./from_pretrained_registry --opponent ppo_gen_001 --episodes 500
 ```
 

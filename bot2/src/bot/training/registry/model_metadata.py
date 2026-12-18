@@ -4,6 +4,7 @@ This module defines the data models for tracking model versions, training metric
 and metadata in the model registry system.
 """
 
+from collections.abc import Sequence
 from datetime import datetime
 from enum import StrEnum
 
@@ -156,10 +157,21 @@ class OpponentEvaluation(BaseModel):
     def opponent_label(self) -> str:
         """The opponent for display, with how many there were if several."""
         if "," in self.opponent:
-            return " + ".join(self.opponent.split(","))
-        if self.num_opponents == 1:
-            return self.opponent
-        return f"{self.opponent} x{self.num_opponents}"
+            return seats_label(self.opponent.split(","))
+        return seats_label([self.opponent] * self.num_opponents)
+
+
+def seats_label(seats: Sequence[str]) -> str:
+    """Who played the opponent seats, for display.
+
+    One opponent shows as its name, several copies of one as "name xN", and
+    different ones as "a + b".
+    """
+    if len(set(seats)) > 1:
+        return " + ".join(seats)
+    if len(seats) == 1:
+        return seats[0]
+    return f"{seats[0]} x{len(seats)}"
 
 
 class NetworkArchitecture(BaseModel):

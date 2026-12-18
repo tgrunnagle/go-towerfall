@@ -1,4 +1,4 @@
-"""Unit tests for scripts/train_free_for_all.py, which made ppo_gen_002.
+"""Unit tests for scripts/train_free_for_all.py, which made ppo_gen_002 and ppo_gen_003.
 
 Tests cover:
 - The numpy copy of a policy: its logits, and the distribution it samples
@@ -140,6 +140,23 @@ MADE_BY_PHASE = {1: "ppo_gen_002", 2: "ppo_gen_002", 3: "ppo_gen_003"}
 class TestPhases:
     def test_every_phase_made_a_model(self) -> None:
         assert set(script.PHASES) == set(MADE_BY_PHASE)
+
+    def test_lineups_name_only_players_the_workers_can_load(self) -> None:
+        """`train` exports only the FROZEN models, so another would fail late."""
+        known = {
+            *script.FROZEN,
+            script.SELF,
+            script.RULE_BASED,
+            script.RULE_BASED_VARIED,
+        }
+        named = {
+            name
+            for phase in script.PHASES.values()
+            for lineup in phase.lineups
+            for seat in lineup
+            for name in seat
+        }
+        assert named <= known
 
     @pytest.mark.parametrize("number", script.PHASES)
     def test_phase_has_the_rooms_of_its_model(self, number: int) -> None:

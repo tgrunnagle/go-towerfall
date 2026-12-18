@@ -28,6 +28,7 @@ from bot.training.registry import (
     ModelRegistry,
     check_checkpoint_spaces,
 )
+from bot.training.registry.model_metadata import seats_label
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -384,14 +385,9 @@ def evaluate_model(
         print_error(f"Failed to load model: {e}")
         raise typer.Exit(1)
 
-    if len(set(seats)) == 1:
-        players = f" x{num_opponents}" if num_opponents > 1 else ""
-        opponents_text = f"{seats[0]}{players}"
-    else:
-        opponents_text = " + ".join(seats)
     console.print(f"[bold]Evaluating:[/bold] {model_id}")
     console.print(f"[bold]Steps trained:[/bold] {model.num_timesteps:,}")
-    console.print(f"[bold]Opponent:[/bold] {opponents_text}")
+    console.print(f"[bold]Opponent:[/bold] {seats_label(seats)}")
     console.print(f"[bold]Episodes:[/bold] {episodes}")
     console.print()
 
