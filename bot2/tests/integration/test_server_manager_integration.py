@@ -8,10 +8,10 @@ Run with: pytest tests/integration/test_server_manager_integration.py -v
 
 import pytest
 
-from bot.training import (
+from bot.training.exceptions import MaxGamesExceededError
+from bot.training.server_manager import (
     GameInstance,
     GameServerManager,
-    MaxGamesExceededError,
     TrainingGameConfig,
 )
 from tests.conftest import requires_server, unique_room_name

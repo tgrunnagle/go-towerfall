@@ -38,6 +38,9 @@ spec:
             # each of the pod's search domains first
             - name: BACKEND_PEERS_HOST
               value: "backend-peers.towerfall.svc.cluster.local."
+            # Set without bot2 (K8S_BOT2=false) too: adding a bot then gets 503
+            - name: BOT_SERVICE_URL
+              value: "http://bot2-service:8080"
           securityContext:
             runAsUser: 10001
             runAsGroup: 10001

@@ -17,6 +17,8 @@ func (s *Server) handleRejoinGame(conn *Connection, req types.RejoinGameRequest)
 		if exists {
 			log.Printf("handleRejoinGame: Removing player %s from room %s", conn.PlayerID, oldRoom.ID)
 			oldRoom.RemovePlayer(conn.PlayerID)
+			// The others see that it left, and who is the game master then
+			s.queueFullUpdate(oldRoom.ID)
 		}
 	}
 
@@ -107,7 +109,7 @@ func (s *Server) handleRejoinGame(conn *Connection, req types.RejoinGameRequest)
 					RoomPassword: room.Password,
 					PlayerName:   player.Name,
 					PlayerID:     player.ID,
-					MapTheme:     room.ObjectManager.Map.GetTheme(),
+					MapTheme:     room.currentMap().GetTheme(),
 				},
 			),
 		),
@@ -322,8 +324,10 @@ func fullUpdateLocked(room *GameRoom) *types.GameUpdate {
 		ObjectStates: room.ObjectManager.GetAllStates(),
 		TrainingInfo: room.trainingInfo(),
 		Match:        room.matchInfo(),
+		MapTheme:     room.currentMap().GetTheme(),
 		RoomEffects:  room.effects.Active(room.clock.Now()),
 		Cloaked:      room.cloakedStates(),
+		GameMasterID: room.GameMasterID(),
 	}
 }
 
@@ -354,6 +358,9 @@ func applyEventLocked(room *GameRoom, event *game_objects.GameEvent) *HandleEven
 		killerID, _ := raised.Data["killerID"].(string)
 		if killerID == victimID {
 			killerID = ""
+			if victimID != "" {
+				room.RecordSelfKill(victimID)
+			}
 		}
 		if killerID != "" {
 			room.RecordKill(killerID)
@@ -412,7 +419,11 @@ func (s *Server) addConnectionForRoom(conn *Connection, room *GameRoom) {
 	}
 	s.connectionsByRoom[room.ID][conn.ID] = conn
 	s.recordActivityLocked(room.ID, conn.isBot)
+	gameMasterChanged := s.syncConnectedPlayersLocked(room.ID)
 	s.serverLock.Unlock()
+	if gameMasterChanged {
+		s.queueFullUpdate(room.ID)
+	}
 }
 
 func (s *Server) removeConnectionForRoom(conn *Connection, room *GameRoom) {
@@ -424,7 +435,11 @@ func (s *Server) removeConnectionForRoom(conn *Connection, room *GameRoom) {
 		}
 	}
 	s.recordActivityLocked(room.ID, conn.isBot)
+	gameMasterChanged := s.syncConnectedPlayersLocked(room.ID)
 	s.serverLock.Unlock()
+	if gameMasterChanged {
+		s.queueFullUpdate(room.ID)
+	}
 }
 
 func (s *Server) updateConnectionActivity(conn *Connection) {

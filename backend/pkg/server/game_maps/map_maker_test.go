@@ -380,6 +380,33 @@ func TestGetAllMapsMetadata_ShippedMaps_ThemeIsKnownToClient(t *testing.T) {
 	}
 }
 
+// A room with map rotation plays every shipped map, and its players and arrows wrap to one
+// canvas, so every map must have the same size.
+func TestGetAllMapsMetadata_ShippedMaps_OneCanvasSize(t *testing.T) {
+	t.Parallel()
+	maps, err := GetAllMapsMetadata()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(maps) < 2 {
+		t.Fatalf("%d maps shipped, want several", len(maps))
+	}
+	first, err := CreateMap(maps[0].MapType)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantX, wantY := first.GetCanvasSize()
+	for _, md := range maps[1:] {
+		gameMap, err := CreateMap(md.MapType)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if x, y := gameMap.GetCanvasSize(); x != wantX || y != wantY {
+			t.Errorf("map %q is %dx%d px, but %q is %dx%d px", md.MapName, x, y, maps[0].MapName, wantX, wantY)
+		}
+	}
+}
+
 func TestCreateMapFromFile_ShippedMaps_SolidAreaUnchanged(t *testing.T) {
 	t.Parallel()
 

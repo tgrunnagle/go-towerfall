@@ -4,15 +4,17 @@ version: 2
 # commit prefix makes each PR title a Conventional Commit, which pr-title.yml
 # requires. Security updates are a repository setting, not configured here.
 #
-# Toolchain images are bumped by hand, so golang is ignored below and
-# frontend/Dockerfile has no entry. Dependabot would change only the FROM line:
+# Toolchain images are bumped by hand, so golang is ignored below, frontend/Dockerfile
+# has no entry, and the bot2 entry takes only patch versions of python. Dependabot
+# would change only the FROM line:
 # - Go: also bump go-version in backend.yml and toolchain in backend/go.mod, or
 #   CI tests one version and ships another.
 # - Node: also bump node-version in frontend.yml and frontend-e2e.yml, for the
 #   same reason.
+# - Python: for a minor version, also bump bot2/.python-version, which uv reads.
+#   A patch version changes only the image, which stays pinned to one.
 #
-# Two other Dockerfile images are left out: CI never builds bot2/Dockerfile, so
-# an update would be untested, and nginx:alpine has no version to bump.
+# nginx:alpine is left out too, as it has no version to bump.
 updates:
   # The actions the workflows use, pinned by SHA with the version in a comment
   - package-ecosystem: github-actions
@@ -75,6 +77,25 @@ updates:
       default-days: 7
     ignore:
       - dependency-name: golang
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: build
+
+  # The base image the Bot Service (bot2) ships on. Patch versions of python only:
+  # a minor or major version is a change by hand (see above), and so is uv.
+  - package-ecosystem: docker
+    directory: /bot2
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: python
+        update-types: [version-update:semver-major, version-update:semver-minor]
+      # The uv binary copied in with COPY --from is bumped by hand (see CLAUDE.md)
+      - dependency-name: "*astral-sh/uv"
     groups:
       minor-and-patch:
         update-types: [minor, patch]

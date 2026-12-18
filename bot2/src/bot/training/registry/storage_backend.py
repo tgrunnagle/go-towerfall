@@ -119,12 +119,13 @@ class StorageBackend:
         """Initialize the storage directory structure.
 
         Creates the registry directory and initializes an empty index
-        if they don't exist.
+        if they don't exist. Writes nothing to a registry that has an index, so
+        that one on a read-only filesystem can be read.
         """
         self.registry_path.mkdir(parents=True, exist_ok=True)
-        self._models_dir.mkdir(exist_ok=True)
 
         if not self._index_path.exists():
+            self._models_dir.mkdir(exist_ok=True)
             # Checked again under the lock, so that a process that found no
             # index cannot replace one that another has since written to.
             with self._lock:
@@ -135,15 +136,13 @@ class StorageBackend:
         """Read the registry index from disk.
 
         Returns:
-            RegistryIndex with all registered models
-
-        Raises:
-            FileNotFoundError: If index file doesn't exist
+            RegistryIndex with all registered models, empty if there is no index
         """
-        if not self._index_path.exists():
+        try:
+            text = read_text(self._index_path)
+        except FileNotFoundError:
             return RegistryIndex()
-
-        return RegistryIndex.from_dict(json.loads(read_text(self._index_path)))
+        return RegistryIndex.from_dict(json.loads(text))
 
     def _write_index(self, index: RegistryIndex) -> None:
         """Replace the registry index on disk, whole.
@@ -258,14 +257,13 @@ class StorageBackend:
     def list_all_metadata(self) -> list[ModelMetadata]:
         """List metadata for all registered models.
 
-        Uses the index for fast access without loading individual files.
+        Uses the index for fast access without loading individual files. Takes no
+        lock, which would write a file: every write replaces the index whole.
 
         Returns:
             List of ModelMetadata for all registered models
         """
-        with self._lock:
-            index = self._read_index()
-        return list(index.models.values())
+        return list(self._read_index().models.values())
 
     def delete_model(self, model_id: str) -> bool:
         """Delete a model from the registry.

@@ -24,7 +24,7 @@ func joinAt(t *testing.T, room *GameRoom, id string, x, y float64) *game_objects
 func placeArrow(room *GameRoom, id string, source *game_objects.PlayerGameObject, x, y float64, grounded bool) {
 	sourceX, _ := source.GetStateValue(constants.StateX)
 	sourceY, _ := source.GetStateValue(constants.StateY)
-	arrow := game_objects.NewArrowGameObject(id, source, sourceX.(float64)+100, sourceY.(float64), 0.5, room.Map.WrapPosition, room.Clock())
+	arrow := game_objects.NewArrowGameObject(id, source, sourceX.(float64)+100, sourceY.(float64), 0.5, room.wrapPosition, room.Clock())
 	arrow.SetState(constants.StateX, x)
 	arrow.SetState(constants.StateY, y)
 	arrow.SetState(constants.StateArrowGrounded, grounded)

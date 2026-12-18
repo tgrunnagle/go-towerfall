@@ -9,6 +9,7 @@ Tests cover:
 - Error handling for invalid room codes and configurations
 - Rule-based bots fighting in a live room: firing, and their input rate
 - Rule-based bots fighting on from round to round in a room with rounds
+- A bot in a room with map rotation, which knows the blocks of the current map only
 - Graceful shutdown of BotManager with active bots
 
 AC numbers refer to issue #168, except where a test names another.
@@ -878,6 +879,106 @@ class TestRuleBasedBotRounds:
             await manager.shutdown()
 
 
+@dataclass
+class MapLog:
+    """The blocks of each round, from the full updates to a spectator."""
+
+    blocks: dict[int, set[str]] = field(default_factory=dict)
+    # The blocks of the newest full update, and its seq
+    current: set[str] = field(default_factory=set)
+    current_seq: int = 0
+
+    async def on_message(self, message: dict[str, Any]) -> None:
+        if message.get("type") != "GameState":
+            return
+        payload = message["payload"]
+        if not payload["fullUpdate"] or payload["seq"] < self.current_seq:
+            return
+        blocks = {
+            object_id
+            for object_id, state in payload["objectStates"].items()
+            if state and state["objectType"] == "block"
+        }
+        self.current, self.current_seq = blocks, payload["seq"]
+        round_ = payload["match"]["round"]
+        if round_ > 0:
+            self.blocks.setdefault(round_, blocks)
+
+
+@pytest.mark.integration
+class TestRuleBasedBotMapRotation:
+    """A bot in a room with map rotation (issue #366)."""
+
+    @requires_server
+    async def test_bot_knows_only_the_current_map(self, server_url: str) -> None:
+        """AC2.4: over two rounds on different maps, a live bot holds only the
+        blocks of the map being played."""
+        ws_url = server_url.replace("http://", "ws://") + "/ws"
+        async with httpx.AsyncClient(base_url=server_url) as http:
+            response = await http.post(
+                "/api/createGame",
+                json={
+                    "playerName": HOST_NAME,
+                    "roomName": unique_room_name("BotRotation"),
+                    "mapType": "default",
+                    "roundsToWin": 10,
+                    "mapRotation": True,
+                },
+            )
+            room = response.raise_for_status().json()
+
+        manager = BotManager(registry=None, http_url=server_url, ws_url=ws_url)
+        log = MapLog()
+        try:
+            async with GameClient(http_url=server_url, ws_url=ws_url) as watcher:
+                watcher.register_message_handler(log.on_message)
+                await watcher.join_game(
+                    "Watcher", room["roomCode"], room["roomPassword"], is_spectator=True
+                )
+                bots = []
+                for name in ("One", "Two"):
+                    spawned = await manager.spawn_bot(
+                        SpawnBotRequest(
+                            room_code=room["roomCode"],
+                            room_password=room["roomPassword"],
+                            bot_config=BotConfig(
+                                bot_type="rule_based", player_name=name
+                            ),
+                        )
+                    )
+                    assert spawned.bot_id is not None
+                    bots.append(_game_client(manager, spawned.bot_id))
+                await _leave(ws_url, room)
+
+                def bot_blocks(bot: GameClient) -> set[str]:
+                    state = bot._game_state
+                    return set(state.blocks) if state is not None else set()
+
+                def on_second_map() -> bool:
+                    """A later round is on another map, and each bot holds just its blocks."""
+                    later = [round_ for round_ in log.blocks if round_ > 1]
+                    return (
+                        bool(later)
+                        and bool(log.current)
+                        and log.current != log.blocks.get(1)
+                        and all(bot_blocks(bot) == log.current for bot in bots)
+                    )
+
+                # A round lasts at most 60 s, and the next starts 3 s after it
+                deadline = time.monotonic() + 90.0
+                while not on_second_map() and time.monotonic() < deadline:
+                    await asyncio.sleep(0.1)
+                assert on_second_map(), (
+                    log.blocks.keys(),
+                    [len(bot_blocks(bot)) for bot in bots],
+                )
+                first = log.blocks[1]
+                for bot in bots:
+                    assert not bot_blocks(bot) & first
+        finally:
+            await manager.shutdown()
+
+
 @pytest.mark.integration
 class TestBotManagerErrorHandling:
     """Integration tests for error handling scenarios."""
@@ -911,10 +1012,10 @@ class TestBotManagerErrorHandling:
                 )
             )
 
-            # Should fail because no registry
+            # Should fail because no model is loaded without a registry
             assert response.success is False
-            assert response.error is not None
-            assert "registry" in response.error.lower()
+            assert response.status_code == 400
+            assert response.error == "Model 'some_model' is not available"
 
         finally:
             await manager.shutdown()

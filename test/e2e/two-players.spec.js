@@ -1,6 +1,6 @@
 import {
-  createGame, expect, expectInGame, expectPlayerMoves, expectPlayers, fillCreateForm, fillJoinForm, openCreateForm,
-  startTwoPlayerGame, submitJoinForm, test,
+  createGame, expect, expectInGame, expectPlayerMoves, expectPlayers, expectPlaying, fillCreateForm, fillJoinForm,
+  openCreateForm, startTwoPlayerGame, submitJoinForm, test,
 } from './game.js';
 
 // Reports, for each player, whether the canvas is opaque at its centre and
@@ -52,6 +52,7 @@ test('a second player joins with the displayed code and password, and both see b
 
 test('a player who holds a movement key moves in the other browser', async ({ newPlayerPage }) => {
   const { alice, bob } = await startTwoPlayerGame(newPlayerPage);
+  await expectPlaying(alice);
   await expectPlayerMoves(alice, 'Alice', bob);
 });
 

@@ -31,7 +31,7 @@ tasks:
   #
   compose:
     desc: >-
-      Deploy backend and frontend with docker compose. Default is a parallel-safe
+      Deploy backend, frontend and Bot Service with docker compose. Default is a parallel-safe
       deployment named after this checkout on free ports (DEPLOY_NAME=... to rename,
       BACKEND_PORT=/FRONTEND_PORT= to pin ports). FIXED=true deploys on {{.COMPOSE_FIXED_BACKEND_PORT}}/{{.COMPOSE_FIXED_FRONTEND_PORT}}.
       DEV_MODE=true shows debugging aids in the game client.
@@ -78,6 +78,10 @@ tasks:
         if [ "$be_req" = "0" ]; then
           BACKEND_HOST_PORT=$be docker compose -p {{.PROJECT}} up -d game-server
         fi
+
+        # Started by itself: an up that covers game-server too, without BACKEND_HOST_PORT,
+        # would recreate it on port 4000.
+        docker compose -p {{.PROJECT}} up --build -d --no-deps bot-service
 
         # --no-deps leaves the running game-server untouched.
         fe_req={{.FRONTEND_PORT}}
@@ -469,6 +473,15 @@ tasks:
           curl -fs --max-time 5 --retry 30 --retry-delay 1 --retry-max-time 30 --retry-all-errors "$url" > /dev/null ||
             { echo "$url did not respond within 30 seconds" >&2; exit 1; }
         done
+        # It has no host port
+        deadline=$((SECONDS + 60))
+        until docker compose -p "$DEPLOY_PROJECT" ps bot-service --format '{{`{{.Health}}`}}' | grep -qx healthy; do
+          if [ "$SECONDS" -ge "$deadline" ]; then
+            echo "bot-service was not healthy within 60 seconds" >&2
+            exit 1
+          fi
+          sleep 1
+        done
 
         cd test/e2e
         npm ci
@@ -493,8 +506,9 @@ tasks:
   #
   release:verify:
     desc: >-
-      Verify a release's backend and frontend images (VERSION=X.Y.Z or X.Y.Z-<pre>): for each digest in
-      the release's digests.json, the cosign signature, the build provenance attestation,
+      Verify a release's images (VERSION=X.Y.Z or X.Y.Z-<pre>): backend and frontend, and bot2 when
+      the release has it (releases before bot2 was released do not). For each digest in the
+      release's digests.json, the cosign signature, the build provenance attestation,
       and the SBOM attestation, all from release.yml on main. Needs gh (logged in),
       cosign v3, and jq. RELEASE_WORKFLOW=<path> or RELEASE_REPO=<owner/repo> checks against
       another identity (a workflow path that must fail, or a fork).
@@ -530,8 +544,16 @@ tasks:
             failed=1
           fi
         }
-        for component in backend frontend; do
-          digest=$(echo "$digests" | jq -er --arg c "$component" '.[$c]')
+        # backend and frontend are in every release; bot2 only in releases since it was released.
+        components=(backend frontend)
+        if echo "$digests" | jq -e 'has("bot2")' >/dev/null; then
+          components+=(bot2)
+        else
+          echo "v$version has no bot2 image (its digests.json names none); checking backend and frontend."
+        fi
+        for component in "${components[@]}"; do
+          # A native jq on Windows ends its output with CRLF, which would end up in the reference.
+          digest=$(echo "$digests" | jq -er --arg c "$component" '.[$c]' | tr -d '\r')
           # Image paths are lowercase (release.yml pushes to ghcr.io/${GITHUB_REPOSITORY,,});
           # the certificate identity and --repo keep the repository name as given.
           ref="ghcr.io/${repo,,}/$component@$digest"
@@ -549,7 +571,7 @@ tasks:
           echo "v$version failed verification." >&2
           exit 1
         fi
-        echo "v$version verified."
+        echo "v$version verified: ${components[*]}."
 
   #
   # kubernetes (kind) tasks

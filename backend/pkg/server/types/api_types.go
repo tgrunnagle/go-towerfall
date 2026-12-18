@@ -102,6 +102,9 @@ type GameUpdate struct {
 	TrainingInfo     *TrainingStateInfo `json:"trainingInfo,omitempty"`     // Training metadata for spectators
 	// Match is the score, in every update of a match room and in no other
 	Match *MatchStateInfo `json:"match,omitempty"`
+	// MapTheme is the theme of the map the states were read on, the art to draw it with. Every
+	// full update has it, so that it changes with the blocks; other updates leave it out
+	MapTheme string `json:"mapTheme,omitempty"`
 	// RoomEffects are the effects of room items that act on everyone in the room, each kind
 	// with the sim time in milliseconds, in the unit of SimTimeMs, at which it ends. Every
 	// update has them, so that a player who joins sees them; it is left out when none acts
@@ -110,6 +113,9 @@ type GameUpdate struct {
 	// its ID. The rest of the update is the truth, for spectators only: send a player what For
 	// returns
 	Cloaked map[string]map[string]interface{} `json:"-"`
+	// GameMasterID is the ID of the player who may manage the room's bots. Every full update has
+	// it, and leaves it out while the room has none; other updates always leave it out
+	GameMasterID string `json:"gameMasterId,omitempty"`
 }
 
 // For returns the update as a player may see it: every other player that is cloaked has the
@@ -177,6 +183,7 @@ type MatchPhase string
 
 const (
 	MatchPhaseWaiting   MatchPhase = "waiting"    // For a second player
+	MatchPhaseCountdown MatchPhase = "countdown"  // The start of a round, in which nobody can act
 	MatchPhasePlaying   MatchPhase = "playing"    // A round: a dead player stays dead
 	MatchPhaseRoundOver MatchPhase = "round_over" // The result of a round, before the next one
 	MatchPhaseMatchOver MatchPhase = "match_over" // The result of the match, before a new one
@@ -187,11 +194,46 @@ type MatchStateInfo struct {
 	Phase       MatchPhase `json:"phase"`
 	Round       int        `json:"round"` // From 1, and 0 while waiting
 	RoundsToWin int        `json:"roundsToWin"`
+	// CountdownEndMs is the sim time at which the countdown ends, in the unit of SimTimeMs,
+	// and 0 in the other phases
+	CountdownEndMs int64 `json:"countdownEndMs,omitempty"`
 	// The winner of the round or match that is over, also after it left. Empty in a draw
 	// and in the other phases
 	WinnerID   string       `json:"winnerId"`
 	WinnerName string       `json:"winnerName"`
 	Scores     []MatchScore `json:"scores"` // Of the players in the room, in join order
+	// Awards are given when a match is won, in the order of the award kinds, and kept until
+	// match_over ends. Left out in the other phases and when there are none
+	Awards []MatchAward `json:"awards,omitempty"`
+	// Lava is how the lava rises in this round, while playing in a room with sudden death
+	Lava *LavaInfo `json:"lava,omitempty"`
+}
+
+// The kinds of award, in the order an update lists them
+const (
+	AwardCatches   = "catches"    // Most arrows caught
+	AwardStomps    = "stomps"     // Most kills by stomping
+	AwardShots     = "shots"      // Most arrows shot
+	AwardDashes    = "dashes"     // Most dashes
+	AwardSelfKills = "self_kills" // Most self-kills: deaths whose killer is the victim
+)
+
+// MatchAward names the one player in the room with the highest count of something in the
+// match that is over
+type MatchAward struct {
+	Kind     string `json:"kind"`
+	PlayerID string `json:"playerId"`
+	Name     string `json:"name"`
+	Count    int    `json:"count"`
+}
+
+// LavaInfo says how the surface of the lava moves in a round: evenly from FromY at StartMs to ToY
+// at EndMs. The times are sim times in milliseconds, in the unit of GameUpdate.SimTimeMs
+type LavaInfo struct {
+	StartMs int64   `json:"startMs"`
+	EndMs   int64   `json:"endMs"`
+	FromY   float64 `json:"fromY"`
+	ToY     float64 `json:"toY"`
 }
 
 // MatchScore is one player's rounds won in the match

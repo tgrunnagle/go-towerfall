@@ -12,6 +12,18 @@ For detailed architecture information, see [docs/architecture/bot.md](../docs/ar
 task bot2:install
 ```
 
+This installs the project with its `dev` and `training` dependency groups, which uv
+installs by default, and the CUDA build of torch on Linux and Windows. The `training`
+group has what only training and the command line use. Put a package there if the Bot
+Service does not import it: the service's image ([Dockerfile](Dockerfile)) is installed
+without both groups, with the CPU build of torch from the `cpu` group:
+
+```bash
+uv sync --no-default-groups --group cpu
+```
+
+That command changes `.venv` in a checkout too; `task bot2:install` changes it back.
+
 The pretrained models (`pretrained/models/*/model.zip`) are stored in Git LFS. Install
 [Git LFS](https://git-lfs.com) and run `git lfs install` once before cloning, or run
 `git lfs pull` in a clone made without it. Without them the model files are small text
@@ -168,7 +180,9 @@ earlier models, the rule-based bots and itself. It beats `ppo_gen_001` in 98.5% 
 in 92.7% (90.9% to 94.2%) of free-for-alls against two `ppo_gen_001`, where an equal player
 would win about a third. The CLI trains against one opponent only, so this model was made
 with [scripts/train_free_for_all.py](scripts/train_free_for_all.py), in two phases that its
-docstring describes. It writes checkpoints and registers nothing.
+docstring describes. It writes checkpoints and registers nothing; the
+[lineup trainer](#the-lineup-trainer) below runs the same design from a spec file and
+registers its snapshots.
 
 `ppo_gen_003` was trained on from `ppo_gen_002` by the script's phase 3, mostly against
 `ppo_gen_002`: alone, two of it, and with `ppo_gen_001`. Its win rates in the formats it
@@ -213,12 +227,82 @@ uv run python -m bot.cli model evaluate ppo_gen_004 \
     --registry ./from_pretrained_registry --opponent ppo_gen_001 --episodes 500
 ```
 
+#### The lineup trainer
+
+The lineup trainer trains one model on many kinds of room at once, 1v1 and free-for-all,
+against frozen models, the rule-based bots and its own snapshots. Each **lineup**, the
+seats of one kind of room, is stepped in a worker process of its own, and a **lineup
+spec** (a YAML file) names the run's starting model, lineups, schedules, rewards,
+intervals and seed. Like self-play, it registers a snapshot, evaluated against
+`rule_based`, its latest model and the spec's extra evaluations, at each multiple of the
+snapshot interval, and draws `latest` and `pool` seats from them. The game server needs
+`TRAINING_STEP_API_ENABLED=true`, which `task compose` sets; its port is the backend's.
+
+A run registers its snapshots in its registry, so give it a copy; it refuses
+`pretrained/` itself. [config/lineups/](config/lineups/) holds `ppo_gen_002`'s two phases
+as specs. Run the second, stopped 2,000,000 steps after its starting model, with a
+snapshot every 1,000,000:
+
+```bash
+cp -r pretrained lineup_registry
+uv run python scripts/train_lineups.py config/lineups/ppo_gen_002_phase2.yaml \
+    --url http://localhost:<backend port> --registry ./lineup_registry \
+    --out checkpoints/phase2 --stop-after 2000000
+uv run python -m bot.cli model show ppo_gen_004 --registry ./lineup_registry
+```
+
+To write a spec, copy one of those and change it. Each lineup is a list of seats, and
+each seat a list of what may play it, drawn per episode: a model ID from the registry,
+`rule_based`, `rule_based_varied`, `latest` (the run's newest snapshot) or `pool` (drawn
+from the registry's models and the rule-based bot as self-play draws). A lineup of one
+seat is a 1v1 room; more seats make a free-for-all. A spec that names a model the
+registry does not hold, or one whose network does not fit the starting model, is refused
+with the field named. `--init-model-id` starts from another registry model, such as a
+snapshot of an earlier run, and `--stop-after` stops a number of steps after it.
+
+The run saves a checkpoint in `--out` when it reaches the stop step, on Ctrl+C, on an
+error, and once a file named `STOP` is there. Stop it and continue from its last
+checkpoint, which takes any snapshot that was due and not registered first:
+
+```bash
+touch checkpoints/phase2/STOP     # stops at the next step
+rm checkpoints/phase2/STOP
+uv run python scripts/train_lineups.py config/lineups/ppo_gen_002_phase2.yaml \
+    --url http://localhost:<backend port> --registry ./lineup_registry \
+    --out checkpoints/phase2 --stop-after 2000000 \
+    --resume checkpoints/phase2/checkpoint_<steps>.zip
+```
+
+The learning rate and entropy continue on the spec's schedules, measured from the
+starting model's steps. A snapshot's recorded episodes and training duration count only
+the process that took it, so after a resume they start again from 0. The full phase-2 run has 14 lineups of 16 rooms, 224 stepped rooms.
+
 The files in `pretrained/` are registry output; don't edit them by hand. `.gitattributes`
 puts each `model.zip` in Git LFS, so `git add` stores a new model there with no extra step.
 A change to the observation or the controls makes the models unusable: replace or remove
 them.
 `tests/unit/training/test_pretrained.py` fails if the observation's size or the controls'
 dimensions change, but not if a feature changes its meaning at the same size.
+
+### Shipping a model
+
+A **shipped model** is a trained model in [models/](models/), which the image of the Bot
+Service contains. Live bots can play only these in a deployment, and there is none yet.
+[pretrained/](#training-on-from-the-pretrained-models) is separate: its models are a start
+for training. To add a model, copy it from its registry and commit the result in a PR of
+its own:
+
+```bash
+uv run python -m bot.cli model copy ppo_gen_003 --registry ./model_registry --to ./models
+```
+
+The copy keeps its ID and metadata. `tests/unit/service/test_shipped_models.py` fails if a
+model in `models/` does not load or does not fit the live game, so replace or remove it
+after a change to the observation or the controls. Two things to know before adding one:
+
+- Loading a model can run code from its file. Add only models you trained yourself.
+- Models stay in the git history for good. The default network is small (two layers of 64);
+  a large model needs another place.
 
 ### Stopping and resuming
 
@@ -355,6 +439,7 @@ uv run python -m bot.cli model evaluate <id> --opponent <other-id> --episodes 20
 uv run python -m bot.cli model evaluate <id> --opponent <other-id> --num-opponents 2  # free-for-all against two of them; the last one standing wins
 uv run python -m bot.cli model evaluate <id> --opponent <id-a>,<id-b>  # free-for-all against two different opponents
 uv run python -m bot.cli model export <id> --output model.zip  # Export model
+uv run python -m bot.cli model copy <id> --registry <from> --to <registry>  # Copy a model to another registry
 ```
 
 ### Configuration

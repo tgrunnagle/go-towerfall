@@ -163,6 +163,9 @@ func NewServer(opts ...ServerOption) *Server {
 	// Start the inactive room cleanup worker
 	go server.runCleanupInactiveRooms()
 
+	// Start the worker that passes on the role of game masters without a connection
+	go server.runGameMasterChecks()
+
 	// Note: Per-room tick loops are started when rooms are added via AddGameRoomAndStartTick
 
 	return server
@@ -284,7 +287,11 @@ func (s *Server) handleDisconnect(conn *Connection) {
 	for _, other := range s.connectionsByRoom[conn.RoomID] {
 		playerConnected = playerConnected || other.PlayerID == conn.PlayerID
 	}
+	gameMasterChanged := s.syncConnectedPlayersLocked(conn.RoomID)
 	s.serverLock.Unlock()
+	if gameMasterChanged {
+		s.queueFullUpdate(conn.RoomID)
+	}
 
 	if room, exists := s.roomManager.GetGameRoom(conn.RoomID); exists && !playerConnected {
 		if conn.isBot {
@@ -305,6 +312,48 @@ func (s *Server) removeBotPlayer(room *GameRoom, playerID string) {
 	room.RemovePlayer(playerID)
 	s.gameStateUpdateQueue <- GameUpdateQueueItem{RoomID: room.ID, Update: &types.GameUpdate{FullUpdate: true}}
 	log.Printf("Removed bot player %s, which has no connection, from room %s", playerID, room.ID)
+}
+
+// syncConnectedPlayersLocked tells a room which of its players have a connection, from the
+// connections the server holds for it, and reports whether its game master changed. Telling the
+// room the whole set under serverLock keeps it in step with connectionsByRoom, also when a
+// connection moves to another player. The caller must hold serverLock, which comes before the
+// room's LockObject.
+func (s *Server) syncConnectedPlayersLocked(roomID string) bool {
+	room, exists := s.roomManager.GetGameRoom(roomID)
+	if !exists {
+		return false
+	}
+	connected := make(map[string]bool)
+	for _, conn := range s.connectionsByRoom[roomID] {
+		connected[conn.PlayerID] = true
+	}
+	return room.setConnectedPlayers(connected)
+}
+
+// queueFullUpdate asks for a full update of a room, read when it is sent.
+func (s *Server) queueFullUpdate(roomID string) {
+	s.gameStateUpdateQueue <- GameUpdateQueueItem{RoomID: roomID, Update: &types.GameUpdate{FullUpdate: true}}
+}
+
+// runGameMasterChecks passes on, once a second, the role of each game master that has been
+// without a connection for GameMasterTimeout.
+func (s *Server) runGameMasterChecks() {
+	for {
+		time.Sleep(GameMasterCheckInterval)
+		s.checkGameMasters()
+	}
+}
+
+// checkGameMasters passes on the role of each game master that has been without a connection for
+// GameMasterTimeout, if there is a candidate, and shows the change to the room.
+func (s *Server) checkGameMasters() {
+	for _, roomID := range s.roomManager.GetGameRoomIDs() {
+		room, exists := s.roomManager.GetGameRoom(roomID)
+		if exists && room.updateGameMaster() {
+			s.queueFullUpdate(roomID)
+		}
+	}
 }
 
 // recordActivityLocked records that something happened in a room, which keeps the cleanup from

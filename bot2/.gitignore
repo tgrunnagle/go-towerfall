@@ -110,3 +110,6 @@ Thumbs.db
 
 # Temporary requirements file written by task bot2:audit
 .pip-audit-requirements.*
+
+# Lock file of a model registry
+index.json.lock

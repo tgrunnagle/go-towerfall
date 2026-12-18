@@ -27,8 +27,8 @@ type matchTest struct {
 	arrows int
 }
 
-// newMatchTest returns a match whose first round has just started.
-func newMatchTest(t *testing.T, roundsToWin int, otherPlayers ...string) *matchTest {
+// newCountdownTest returns a match whose first countdown has just started.
+func newCountdownTest(t *testing.T, roundsToWin int, otherPlayers ...string) *matchTest {
 	t.Helper()
 	room, clock := newManualClockRoom(t, nil, WithRounds(roundsToWin))
 	m := &matchTest{t: t, room: room, clock: clock}
@@ -37,8 +37,24 @@ func newMatchTest(t *testing.T, roundsToWin int, otherPlayers ...string) *matchT
 	}
 	m.assertPhase(types.MatchPhaseWaiting, 0)
 	m.tick(0)
-	m.assertPhase(types.MatchPhasePlaying, 1)
+	m.assertPhase(types.MatchPhaseCountdown, 1)
 	return m
+}
+
+// newMatchTest returns a match whose first round is being played.
+func newMatchTest(t *testing.T, roundsToWin int, otherPlayers ...string) *matchTest {
+	t.Helper()
+	m := newCountdownTest(t, roundsToWin, otherPlayers...)
+	m.playRound(1)
+	return m
+}
+
+// playRound ticks through the countdown of a round, which has just started.
+func (m *matchTest) playRound(round int) {
+	m.t.Helper()
+	m.assertPhase(types.MatchPhaseCountdown, round)
+	runTicks(m.room, m.clock, roundCountdown)
+	m.assertPhase(types.MatchPhasePlaying, round)
 }
 
 func (m *matchTest) join(id string) {
@@ -117,8 +133,9 @@ func (m *matchTest) assertPlaced(ids ...string) {
 
 func TestMatch_RoundWon_ScoresAndRestarts(t *testing.T) {
 	t.Parallel()
-	m := newMatchTest(t, 2)
+	m := newCountdownTest(t, 2)
 	m.assertPlaced("killer", "victim")
+	m.playRound(1)
 
 	m.kill("killer", "victim") // the victim drops an arrow
 	placeArrow(m.room, "late", roomPlayer(t, m.room, "killer"), openX, openY, true)
@@ -132,10 +149,11 @@ func TestMatch_RoundWon_ScoresAndRestarts(t *testing.T) {
 	m.assertDead("victim", true)
 
 	m.tick(time.Millisecond)
-	m.assertPhase(types.MatchPhasePlaying, 2)
+	m.assertPhase(types.MatchPhaseCountdown, 2)
 	m.assertPlaced("killer", "victim")
 	m.assertWinner("")
 	m.assertWins(map[string]int{"killer": 1})
+	m.playRound(2)
 }
 
 // The client's replay of a winning kill needs 2.8 s of it: it starts after 0.4 s and shows 1.2 s
@@ -150,7 +168,7 @@ func TestMatch_RoundOver_LastsThreeSeconds(t *testing.T) {
 	m.tick(3*time.Second - time.Millisecond)
 	m.assertPhase(types.MatchPhaseRoundOver, 1)
 	m.tick(time.Millisecond)
-	m.assertPhase(types.MatchPhasePlaying, 2)
+	m.assertPhase(types.MatchPhaseCountdown, 2)
 }
 
 func TestMatch_LastRoundWon_StartsNewMatch(t *testing.T) {
@@ -159,6 +177,7 @@ func TestMatch_LastRoundWon_StartsNewMatch(t *testing.T) {
 	dash(m.room, "killer")
 	m.kill("killer", "victim")
 	m.tick(roundOverTime)
+	m.playRound(2)
 	dash(m.room, "killer")
 	m.kill("killer", "victim")
 	m.assertPhase(types.MatchPhaseMatchOver, 2)
@@ -172,12 +191,13 @@ func TestMatch_LastRoundWon_StartsNewMatch(t *testing.T) {
 	m.assertPhase(types.MatchPhaseMatchOver, 2)
 
 	m.tick(time.Millisecond)
-	m.assertPhase(types.MatchPhasePlaying, 1)
+	m.assertPhase(types.MatchPhaseCountdown, 1)
 	m.assertPlaced("killer", "victim")
 	m.assertWinner("")
 	m.assertWins(map[string]int{})
 	assertStats(t, m.room, "killer", PlayerStats{})
 	assertStats(t, m.room, "victim", PlayerStats{})
+	m.playRound(1)
 }
 
 func TestMatch_Draw_NobodyScores(t *testing.T) {
@@ -215,8 +235,9 @@ func TestMatch_Draw_NobodyScores(t *testing.T) {
 			m.assertWins(map[string]int{})
 
 			m.tick(roundOverTime)
-			m.assertPhase(types.MatchPhasePlaying, 2)
+			m.assertPhase(types.MatchPhaseCountdown, 2)
 			m.assertPlaced("killer", "victim")
+			m.playRound(2)
 		})
 	}
 }
@@ -259,8 +280,9 @@ func TestMatch_JoinMidRound_WaitsForNextRound(t *testing.T) {
 	m.assertDead("fourth", true)
 
 	m.tick(roundOverTime)
-	m.assertPhase(types.MatchPhasePlaying, 2)
+	m.assertPhase(types.MatchPhaseCountdown, 2)
 	m.assertPlaced("killer", "victim", "third", "fourth")
+	m.playRound(2)
 }
 
 func TestMatch_Spectator_IsNoPlayer(t *testing.T) {
@@ -276,7 +298,7 @@ func TestMatch_Spectator_IsNoPlayer(t *testing.T) {
 
 	m.join("victim")
 	m.tick(testTickInterval)
-	m.assertPhase(types.MatchPhasePlaying, 1)
+	m.playRound(1)
 	var scored []string
 	for _, score := range room.matchInfo().Scores {
 		scored = append(scored, score.PlayerID)
@@ -325,11 +347,13 @@ func TestMatch_PlayerLeaves_EndsOrWaits(t *testing.T) {
 	t.Run("one of two", func(t *testing.T) {
 		t.Parallel()
 		tests := []struct {
-			name    string
-			prepare func(m *matchTest)
-			leaver  string
-			stays   string
+			name        string
+			inCountdown bool
+			prepare     func(m *matchTest)
+			leaver      string
+			stays       string
 		}{
+			{name: "in the countdown", inCountdown: true, prepare: func(*matchTest) {}, leaver: "victim", stays: "killer"},
 			{name: "both alive", prepare: func(*matchTest) {}, leaver: "victim", stays: "killer"},
 			{
 				name:    "between rounds, the one that lost stays",
@@ -356,7 +380,12 @@ func TestMatch_PlayerLeaves_EndsOrWaits(t *testing.T) {
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
 				t.Parallel()
-				m := newMatchTest(t, 2)
+				m := newCountdownTest(t, 2)
+				if tt.inCountdown {
+					m.tick(roundCountdown / 2)
+				} else {
+					m.playRound(1)
+				}
 				tt.prepare(m)
 				m.room.RemovePlayer(tt.leaver)
 				// At once: who joins now does not bring the match back
@@ -378,9 +407,32 @@ func TestMatch_PlayerLeaves_EndsOrWaits(t *testing.T) {
 				m.join("next")
 				m.assertDead("next", false)
 				m.tick(testTickInterval)
-				m.assertPhase(types.MatchPhasePlaying, 1)
+				m.playRound(1)
 			})
 		}
+	})
+
+	t.Run("the one left in the countdown can act", func(t *testing.T) {
+		t.Parallel()
+		m := newCountdownTest(t, 2)
+		pressKey(m.room, "killer", "D")
+		m.room.RemovePlayer("victim")
+		if dx := roomPlayer(t, m.room, "killer").GetState()[constants.StateDx]; dx != walkPxPerSec {
+			t.Errorf("the player that holds D has dx %v, want %v", dx, walkPxPerSec)
+		}
+		dash(m.room, "killer")
+		assertAir(t, m.room, "killer", true, 1)
+	})
+
+	t.Run("the awards go to who is still there", func(t *testing.T) {
+		t.Parallel()
+		m := newMatchTest(t, 2)
+		dash(m.room, "killer")
+		shoot(t, m.room, "victim", openX, openY)
+		m.room.RemovePlayer("victim")
+		m.assertPhase(types.MatchPhaseMatchOver, 1)
+		m.assertWinner("killer")
+		m.assertAwards(award(types.AwardDashes, "killer", 1))
 	})
 
 	t.Run("the winner, after the match", func(t *testing.T) {
@@ -511,10 +563,11 @@ func TestMatch_ConcurrentTicks_ScoreOnce(t *testing.T) {
 				applyEvent(room, leftClick(room.ID, "killer", false))
 			}
 		})
-		if room.match.phase != types.MatchPhasePlaying {
-			t.Fatalf("phase %s, want the next round", room.match.phase)
+		if room.match.phase != types.MatchPhaseCountdown {
+			t.Fatalf("phase %s, want the countdown of the next round", room.match.phase)
 		}
 		m.assertPlaced("killer", "victim")
+		m.playRound(room.match.round)
 	}
 }
 
@@ -565,7 +618,11 @@ func TestMatch_PhaseChange_AlwaysSent(t *testing.T) {
 		}
 	}
 
-	assertSent(tick(roundOverTime), types.MatchStateInfo{Phase: types.MatchPhasePlaying, Round: 2, RoundsToWin: 1, Scores: scores(0, 0)})
+	countdownEnd := func() int64 { return m.clock.Now().Add(roundCountdown).UnixMilli() }
+	countdown := tick(roundOverTime)
+	assertSent(countdown, types.MatchStateInfo{Phase: types.MatchPhaseCountdown, Round: 2, RoundsToWin: 1, CountdownEndMs: countdownEnd(), Scores: scores(0, 0)})
+	runTicks(m.room, m.clock, roundCountdown-testTickInterval)
+	assertSent(tick(testTickInterval), types.MatchStateInfo{Phase: types.MatchPhasePlaying, Round: 2, RoundsToWin: 1, Scores: scores(0, 0)})
 	m.shoot("killer", "victim")
 	assertSent(tick(testTickInterval), types.MatchStateInfo{
 		Phase: types.MatchPhaseMatchOver, Round: 2, RoundsToWin: 1, WinnerID: "killer", WinnerName: "killer", Scores: scores(1, 0),
@@ -575,7 +632,8 @@ func TestMatch_PhaseChange_AlwaysSent(t *testing.T) {
 	}
 
 	// A leave changes the phase outside of a tick
-	assertSent(tick(matchOverTime), types.MatchStateInfo{Phase: types.MatchPhasePlaying, Round: 1, RoundsToWin: 1, Scores: scores(0, 0)})
+	newMatch := tick(matchOverTime)
+	assertSent(newMatch, types.MatchStateInfo{Phase: types.MatchPhaseCountdown, Round: 1, RoundsToWin: 1, CountdownEndMs: countdownEnd(), Scores: scores(0, 0)})
 	m.room.RemovePlayer("killer")
 	victimScore := scores(0, 0)[1:]
 	assertSent(tick(testTickInterval), types.MatchStateInfo{
@@ -640,7 +698,7 @@ func TestPlayerEffects_Cleared(t *testing.T) {
 		"new round": {opts: match, end: func(m *matchTest) {
 			m.kill("victim", "killer")
 			runTicks(m.room, m.clock, roundOverTime)
-			m.assertPhase(types.MatchPhasePlaying, 2)
+			m.playRound(2)
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -654,8 +712,8 @@ func TestPlayerEffects_Cleared(t *testing.T) {
 				t.Errorf("a new player has effects %v, want an empty map", got)
 			}
 
-			// The first tick starts a match, which resets the players
-			runTicks(room, clock, testTickInterval)
+			// The first tick starts a match, which resets the players, and its countdown
+			runTicks(room, clock, testTickInterval+roundCountdown)
 			victim.SetState(constants.StateEffects, map[string]float64{"a": 0, "b": 1e15})
 			runTicks(room, clock, testTickInterval)
 			if got := effects(); len(got) != 2 {
@@ -667,4 +725,160 @@ func TestPlayerEffects_Cleared(t *testing.T) {
 			}
 		})
 	}
+}
+
+func (m *matchTest) assertAwards(want ...types.MatchAward) {
+	m.t.Helper()
+	m.room.simLock.Lock()
+	got := m.room.matchInfo().Awards
+	m.room.simLock.Unlock()
+	if len(got) == 0 && len(want) == 0 {
+		return
+	}
+	if !reflect.DeepEqual(got, want) {
+		m.t.Errorf("awards = %+v, want %+v", got, want)
+	}
+}
+
+// award is the award of kind for the player id, whose name is its ID in the tests.
+func award(kind, id string, count int) types.MatchAward {
+	return types.MatchAward{Kind: kind, PlayerID: id, Name: id, Count: count}
+}
+
+func TestMatch_Awards(t *testing.T) {
+	t.Parallel()
+
+	counts := func(id string, stats PlayerStats) awardee { return awardee{id: id, name: id, stats: stats} }
+	actions := func(catches, stomps, shots, dashes, selfKills int) PlayerStats {
+		return PlayerStats{SelfKills: selfKills, ActionCounts: game_objects.ActionCounts{
+			Catches: catches, StompKills: stomps, ArrowsShot: shots, Dashes: dashes,
+		}}
+	}
+	tests := []struct {
+		name    string
+		players []awardee
+		want    []types.MatchAward
+	}{
+		{
+			name: "different counts",
+			players: []awardee{
+				counts("ann", actions(3, 0, 9, 1, 2)),
+				counts("bob", actions(1, 2, 4, 7, 0)),
+				counts("cy", actions(0, 1, 5, 2, 1)),
+			},
+			want: []types.MatchAward{
+				award(types.AwardCatches, "ann", 3),
+				award(types.AwardStomps, "bob", 2),
+				award(types.AwardShots, "ann", 9),
+				award(types.AwardDashes, "bob", 7),
+				award(types.AwardSelfKills, "ann", 2),
+			},
+		},
+		{
+			name: "the highest counts are tied",
+			players: []awardee{
+				counts("ann", actions(2, 1, 4, 0, 1)),
+				counts("bob", actions(2, 0, 3, 0, 0)),
+				counts("cy", actions(1, 0, 4, 0, 1)),
+			},
+			want: []types.MatchAward{award(types.AwardStomps, "ann", 1)},
+		},
+		{
+			name: "a tie below the highest count",
+			players: []awardee{
+				counts("ann", actions(1, 0, 0, 0, 0)),
+				counts("bob", actions(1, 0, 0, 0, 0)),
+				counts("cy", actions(2, 0, 0, 0, 0)),
+			},
+			want: []types.MatchAward{award(types.AwardCatches, "cy", 2)},
+		},
+		{
+			name:    "all counts are 0",
+			players: []awardee{counts("ann", PlayerStats{Kills: 3}), counts("bob", PlayerStats{Deaths: 3})},
+			want:    nil,
+		},
+		{
+			name:    "one player",
+			players: []awardee{counts("ann", actions(0, 0, 1, 0, 0))},
+			want:    []types.MatchAward{award(types.AwardShots, "ann", 1)},
+		},
+		{name: "no players", want: nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := awardsFor(tt.players); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("awards = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+
+	t.Run("given when a match is won", func(t *testing.T) {
+		t.Parallel()
+		m := newMatchTest(t, 2)
+		dash(m.room, "killer")
+		m.kill("killer", "victim")
+		m.assertPhase(types.MatchPhaseRoundOver, 1)
+		m.assertAwards()
+		m.tick(roundOverTime)
+		m.playRound(2)
+		m.assertAwards()
+		shoot(t, m.room, "victim", openX, openY)
+		m.kill("killer", "victim")
+		m.assertPhase(types.MatchPhaseMatchOver, 2)
+		m.assertAwards(award(types.AwardShots, "victim", 1), award(types.AwardDashes, "killer", 1))
+	})
+
+	t.Run("a match without any has no awards", func(t *testing.T) {
+		t.Parallel()
+		m := newMatchTest(t, 1)
+		m.kill("killer", "victim")
+		m.assertPhase(types.MatchPhaseMatchOver, 1)
+		m.room.simLock.Lock()
+		encoded, err := json.Marshal(m.room.matchInfo())
+		m.room.simLock.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var raw map[string]json.RawMessage
+		if err := json.Unmarshal(encoded, &raw); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := raw["awards"]; ok {
+			t.Errorf("match %s carries awards", encoded)
+		}
+	})
+}
+
+func TestMatch_Awards_FixedUntilNextMatch(t *testing.T) {
+	t.Parallel()
+	m := newMatchTest(t, 1, "third")
+	dash(m.room, "killer")
+	m.kill("killer", "victim")
+	m.kill("killer", "third")
+	m.assertPhase(types.MatchPhaseMatchOver, 1)
+	want := award(types.AwardDashes, "killer", 1)
+	m.assertAwards(want)
+
+	// The winner goes on playing, and a player leaves
+	m.tick(time.Second)
+	shoot(t, m.room, "killer", openX, openY)
+	dash(m.room, "killer")
+	assertStats(t, m.room, "killer", PlayerStats{Kills: 2, ActionCounts: game_objects.ActionCounts{ArrowsShot: 1, Dashes: 2}})
+	m.room.RemovePlayer("victim")
+	m.tick(testTickInterval)
+	m.assertPhase(types.MatchPhaseMatchOver, 1)
+	m.assertAwards(want)
+
+	m.tick(matchOverTime)
+	m.assertPhase(types.MatchPhaseCountdown, 1)
+	m.assertAwards()
+	assertStats(t, m.room, "killer", PlayerStats{})
+	assertStats(t, m.room, "third", PlayerStats{})
+
+	m.playRound(1)
+	dash(m.room, "third")
+	m.kill("third", "killer")
+	m.assertPhase(types.MatchPhaseMatchOver, 1)
+	m.assertAwards(award(types.AwardDashes, "third", 1))
 }

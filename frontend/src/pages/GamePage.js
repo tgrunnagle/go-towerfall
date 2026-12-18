@@ -9,6 +9,8 @@ const GamePage = () => {
   const [roomName, setRoomName] = useState('');
   const [roomCode, setRoomCode] = useState('');
   const [roomPassword, setRoomPassword] = useState('');
+  // Who may manage the room's bots, as { id, name, isYou }, or null when the room has none
+  const [gameMaster, setGameMaster] = useState(null);
   
   // Extract game parameters from URL query parameters
   const queryParams = new URLSearchParams(location.search);
@@ -37,6 +39,7 @@ const GamePage = () => {
     setRoomCode && setRoomCode(null);
     setRoomPassword && setRoomPassword(null);
     setPlayerName && setPlayerName(null);
+    setGameMaster(null);
     navigate('/');
   }, [navigate]);
 
@@ -59,6 +62,9 @@ const GamePage = () => {
           {roomPassword && (
             <p>Password: <strong>{roomPassword}</strong></p>
           )}
+          {gameMaster && (gameMaster.isYou || gameMaster.name) && (
+            <p>Game master: <strong>{gameMaster.isYou ? 'you' : gameMaster.name}</strong></p>
+          )}
         </div>
       </div>
       
@@ -73,6 +79,7 @@ const GamePage = () => {
         setRoomName={setRoomName}
         setRoomCode={setRoomCode}
         setRoomPassword={setRoomPassword}
+        setGameMaster={setGameMaster}
         onExitGame={handleExitGame}
       />
       

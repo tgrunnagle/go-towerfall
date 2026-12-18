@@ -37,6 +37,8 @@ type PlayerGameObject struct {
 	respawns func() bool
 	// held is the movement keys the player holds down
 	held heldKeys
+	// inCountdown says that the player waits for the countdown of a round to end and cannot act
+	inCountdown bool
 	// onGround says that the player's stored location is at rest on a solid, so it
 	// is not falling between ticks.
 	onGround bool
@@ -52,6 +54,9 @@ type PlayerGameObject struct {
 	// lastWrap is the way the player last wrapped across the top or bottom edge since it
 	// landed or was placed somewhere new
 	lastWrap wrapWay
+	// fellOutAt is when the player last wrapped across the lower edge, to the top of the room. It is
+	// zero if it has not since it was placed somewhere new, or since ResolveLava looked
+	fellOutAt time.Time
 	// thrown says that a giant's landing threw the player up (see playerMotion)
 	thrown bool
 	// catching says that the catch window is open until catchEnd, or was when the last tick ended
@@ -166,6 +171,10 @@ func (p *PlayerGameObject) Handle(event *GameEvent, roomObjects []GameObject) *G
 	// Skip event handling if player is dead
 	dead, exists := p.GetStateValue(constants.StateDead)
 	if exists && dead.(bool) {
+		return NewGameObjectHandleEventResult(false, nil)
+	}
+
+	if p.inCountdown && p.dropInCountdown(event) {
 		return NewGameObjectHandleEventResult(false, nil)
 	}
 
@@ -577,7 +586,7 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 						killerID = arrow.SourcePlayer.GetID()
 					}
 
-					raisedEvents = append(raisedEvents, p.diedEvent(event.RoomID, killerID, motion.x, motion.y))
+					raisedEvents = append(raisedEvents, p.diedEvent(event.RoomID, killerID, "", motion.x, motion.y))
 					stateChanged = true
 				}
 			}
@@ -702,20 +711,19 @@ func (p *PlayerGameObject) arrowCreated(roomID string, arrow *ArrowGameObject) *
 	)
 }
 
-// diedEvent returns the event that says that the player died at (x, y).
-func (p *PlayerGameObject) diedEvent(roomID, killerID string, x, y float64) *GameEvent {
-	return NewGameEvent(
-		roomID,
-		EventPlayerDied,
-		map[string]interface{}{
-			"objectID": p.GetID(),
-			"killerID": killerID,
-			"x":        x,
-			"y":        y,
-		},
-		10,
-		p,
-	)
+// diedEvent returns the event that says that the player died at (x, y). It names cause unless
+// that is empty.
+func (p *PlayerGameObject) diedEvent(roomID, killerID, cause string, x, y float64) *GameEvent {
+	data := map[string]interface{}{
+		"objectID": p.GetID(),
+		"killerID": killerID,
+		"x":        x,
+		"y":        y,
+	}
+	if cause != "" {
+		data["cause"] = cause
+	}
+	return NewGameEvent(roomID, EventPlayerDied, data, 10, p)
 }
 
 func (p *PlayerGameObject) handleDeath() {
@@ -765,8 +773,8 @@ func (p *PlayerGameObject) respawnIfDue() bool {
 }
 
 // clearMovement forgets how the player moved before it was placed somewhere new: the keys
-// it held, its dash, its wall jumps, the ground under it, its last stomp check, a giant's landing
-// and the pull of black holes.
+// it held, its dash, its wall jumps, the ground under it, its last stomp check, its fall out of the
+// room, a giant's landing and the pull of black holes.
 func (p *PlayerGameObject) clearMovement() {
 	p.stompCheck = nil
 	p.shakeAt = nil
@@ -776,6 +784,7 @@ func (p *PlayerGameObject) clearMovement() {
 	p.kicking = false
 	p.lastWall = noWall
 	p.lastWrap = noWrapYet
+	p.fellOutAt = time.Time{}
 	p.thrown = false
 	p.onGround = false
 }
@@ -847,6 +856,7 @@ func (p *PlayerGameObject) Reset(x, y float64) {
 	p.respawnDeadline = time.Time{}
 
 	p.clearMovement()
+	p.inCountdown = false
 
 	// Reset position to the spawn location
 	p.SetState(constants.StateX, x)

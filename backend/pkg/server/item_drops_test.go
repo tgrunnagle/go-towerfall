@@ -157,7 +157,7 @@ func TestItemDrops_Item_AppearsAtFreeSpawnLocation(t *testing.T) {
 	for seed := range int64(20) {
 		room, clock := newManualClockRoom(t, nil, WithItemDrops(constants.ItemKindBomb), WithSeed(seed))
 		runTicks(room, clock, 10*time.Second-testTickInterval)
-		occupied := room.Map.GetRespawnLocations()[0]
+		occupied := room.currentMap().GetRespawnLocations()[0]
 		placePlayer(room, roomPlayer(t, room, "victim"), occupied.X, occupied.Y)
 		update := tickUpdate(t, room, clock)
 
@@ -337,7 +337,7 @@ func TestItemDrops_NewRound_StartsOver(t *testing.T) {
 			t.Parallel()
 			room, clock := newManualClockRoom(t, nil, WithRounds(3), WithItemDrops(constants.ItemKindBomb))
 			m := &matchTest{t: t, room: room, clock: clock}
-			runTicks(room, clock, 11*time.Second)
+			runTicks(room, clock, roundCountdown+11*time.Second)
 			m.assertPhase(types.MatchPhasePlaying, 1)
 			item := onlyItem(t, room)
 			if take {
@@ -351,7 +351,7 @@ func TestItemDrops_NewRound_StartsOver(t *testing.T) {
 			m.assertPhase(types.MatchPhaseRoundOver, 1)
 			runTicks(room, clock, roundOverTime)
 
-			m.assertPhase(types.MatchPhasePlaying, 2)
+			m.playRound(2)
 			if items := roomItems(room); len(items) != 0 {
 				t.Errorf("%d items in the room at the start of the round, want none", len(items))
 			}

@@ -16,6 +16,7 @@ from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+import torch
 from fastapi.testclient import TestClient
 
 from bot.service.bot_manager import BotInfo, SpawnBotResponse
@@ -577,6 +578,20 @@ class TestMainEntry:
         assert captured_args["port"] == 8080
         # They would put the address in X-Forwarded-For into the access log
         assert captured_args["proxy_headers"] is False
+
+    def test_main_uses_one_torch_thread(
+        self, mock_env_defaults: None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from bot.service import __main__ as main_module
+
+        threads = torch.get_num_threads()
+        torch.set_num_threads(2)
+        monkeypatch.setattr("bot.service.__main__.uvicorn.run", lambda *a, **kw: None)
+        try:
+            main_module.main()
+            assert torch.get_num_threads() == 1
+        finally:
+            torch.set_num_threads(threads)
 
     def test_main_uses_custom_environment_values(
         self, monkeypatch: pytest.MonkeyPatch

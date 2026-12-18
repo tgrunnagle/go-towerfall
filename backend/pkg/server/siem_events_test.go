@@ -348,7 +348,7 @@ func TestSIEMEvents_Deaths(t *testing.T) {
 			placePlayer(m.room, roomPlayer(t, m.room, "victim"), openX-300, 520)
 			dropBombArrow(t, m.room)
 			tickUpdate(t, m.room, m.clock)
-			assertStats(t, m.room, "killer", PlayerStats{Deaths: 1})
+			assertStats(t, m.room, "killer", PlayerStats{Deaths: 1, SelfKills: 1})
 			assertDeath(t, recorder, "killer", map[string]any{"cause": "other"})
 		})
 	}
@@ -404,7 +404,7 @@ func TestSIEMEvents_MatchWon(t *testing.T) {
 		room, clock := newManualClockRoom(t, nil, WithRounds(2), withSIEMEvents(newSIEMEvents(recorder.provider())))
 		m := &matchTest{t: t, room: room, clock: clock}
 		m.tick(0)
-		m.assertPhase(types.MatchPhasePlaying, 1)
+		m.playRound(1)
 		return recorder, m
 	}
 	// assertWon checks that the events since the last call have one won match, or none
@@ -430,6 +430,7 @@ func TestSIEMEvents_MatchWon(t *testing.T) {
 		m.kill("killer", "victim")
 		assertWon(t, recorder)
 		m.tick(roundOverTime)
+		m.playRound(2)
 		m.kill("killer", "victim")
 		assertWon(t, recorder, wonBy("killer", 2))
 		// Neither a later tick nor a leave wins it again
@@ -472,6 +473,8 @@ func TestSIEMEvents_AccessDenied(t *testing.T) {
 	t.Parallel()
 	st := newSIEMTest(t)
 	created, room := st.create(freePlayRequest)
+	second := joinRoom(t, st.server, created, "second", false)
+	st.take()
 
 	const (
 		missingWithQuery = "Player token is required (provide via playerToken query param, X-Player-Token header, or Authorization: Bearer header)"
@@ -487,6 +490,7 @@ func TestSIEMEvents_AccessDenied(t *testing.T) {
 	}
 	wrongToken := map[string]string{"X-Player-Token": "wrong"}
 	token := map[string]string{"X-Player-Token": created.PlayerToken}
+	notGameMaster := map[string]string{"X-Player-Token": second.PlayerToken}
 	inRoom, noRoom := "/api/rooms/"+room.ID, "/api/rooms/no-such-room"
 	action := "/players/" + created.PlayerID + "/action"
 	join := func(code, password string) JoinGameHTTPRequest {
@@ -517,6 +521,8 @@ func TestSIEMEvents_AccessDenied(t *testing.T) {
 		{"add bot with wrong token", siemRequest{"POST", inRoom + "/bots", wrongToken, nil}, 403, notAuthorized, []siemEvent{denied("add_bot", "invalid_token", room.ID)}},
 		{"remove bot without token", siemRequest{"DELETE", inRoom + "/bots/bot", nil, nil}, 401, missing, []siemEvent{denied("remove_bot", "missing_token", room.ID)}},
 		{"remove bot with wrong token", siemRequest{"DELETE", inRoom + "/bots/bot", wrongToken, nil}, 403, notAuthorized, []siemEvent{denied("remove_bot", "invalid_token", room.ID)}},
+		{"add bot not as game master", siemRequest{"POST", inRoom + "/bots", notGameMaster, nil}, 403, notGameMasterMessage, []siemEvent{denied("add_bot", "not_game_master", room.ID)}},
+		{"remove bot not as game master", siemRequest{"DELETE", inRoom + "/bots/bot", notGameMaster, nil}, 403, notGameMasterMessage, []siemEvent{denied("remove_bot", "not_game_master", room.ID)}},
 
 		{"state of missing room without token", siemRequest{"GET", noRoom + "/state", nil, nil}, 401, missingWithQuery, []siemEvent{denied("state", "missing_token")}},
 

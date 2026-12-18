@@ -142,7 +142,7 @@ func TestMine_OwnerDies_NoKillCredit(t *testing.T) {
 		t.Errorf("deaths = %v, want one each", deaths)
 	}
 	// A kill for the other one only
-	assertStats(t, room, "killer", PlayerStats{Kills: 1, Deaths: 1})
+	assertStats(t, room, "killer", PlayerStats{Kills: 1, Deaths: 1, SelfKills: 1})
 	assertStats(t, room, "victim", PlayerStats{Deaths: 1})
 }
 
@@ -272,7 +272,7 @@ func TestMine_OccupiesSpawnLocation(t *testing.T) {
 			killer := roomPlayer(t, room, "killer")
 			placePlayer(room, killer, openX, openY)
 			placePlayer(room, roomPlayer(t, room, "victim"), openX, openY)
-			mined := *room.Map.GetRespawnLocations()[0]
+			mined := *room.currentMap().GetRespawnLocations()[0]
 			placeArrow(room, "arrow", killer, mined.X+60, mined.Y+80, tt.grounded)
 			storedArrow(t, room, "arrow").SetState(constants.StateKind, tt.kind)
 

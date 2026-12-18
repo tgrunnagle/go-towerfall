@@ -28,7 +28,7 @@ A Go-based WebSocket server with a React frontend designed for multiplayer onlin
 - Keyboard and mouse, or Xbox controller
 - Go game server that runs the simulation and sends real-time state over WebSockets
 - React frontend with a canvas game client that interpolates movement
-- Rule-based bots, and tools to train bots with reinforcement learning (`bot2/`)
+- Rule-based bots to play against, and tools to train bots with reinforcement learning (`bot2/`)
 
 ## Project Structure
 
@@ -46,11 +46,11 @@ A Go-based WebSocket server with a React frontend designed for multiplayer onlin
 Requires Docker with Docker Compose 2.23.1 or later (`docker compose version`), whose
 inline `configs` the compose file uses, and [go-task](https://taskfile.dev/installation/).
 
-`task compose` starts the backend server and frontend application. By default each
-checkout (e.g. each git worktree) gets its own deployment, named after its directory
-plus a short hash of its path, and published on free host ports, so several can run
-side by side. The task prints the URLs when it finishes. The ports stay fixed across
-container restarts.
+`task compose` starts the backend server, the frontend application and the Bot Service,
+which runs bots. By default each checkout (e.g. each git worktree) gets its own
+deployment, named after its directory plus a short hash of its path, and published on free
+host ports, so several can run side by side. The task prints the URLs when it finishes.
+The ports stay fixed across container restarts.
 
 ```bash
 task compose                                   # parallel deployment on free ports
@@ -73,11 +73,28 @@ With `FIXED=true`, the backend server is available at `ws://localhost:24000/ws` 
 frontend at `http://localhost:24001`. A plain `docker compose up --build -d` uses
 `ws://localhost:4000/ws` and `http://localhost:4001` instead.
 
-`DEV_MODE` (default `false`) reaches both containers. With `true`, the game client shows
-the points where blocks stop players; the backend does not read it yet. To set it when
-running the frontend locally, put `DEV_MODE=true` in `frontend/.env`. `npm start` and
-`npm run build` then write it to the tracked `frontend/public/config.js`; don't commit
-that change.
+The Bot Service has no host port: players reach it through the backend. There is no button
+for bots yet, so add one through the API, as a player of the game. The room ID and the
+player's token are in the address of the game page (`roomId` and `playerToken`):
+
+```bash
+curl -X POST http://localhost:<backend port>/api/rooms/<roomId>/bots \
+  -H 'X-Player-Token: <playerToken>' -d '{"botType": "rule_based", "playerName": "Robot"}'
+```
+
+A bot leaves its game once all people have. To see the bots that are playing, ask the
+service from its container, with the project name that `task compose` prints:
+
+```bash
+docker compose -p <project> exec bot-service uv run python -c \
+  "import urllib.request as r; print(r.urlopen('http://127.0.0.1:8080/bots').read().decode())"
+```
+
+`DEV_MODE` (default `false`) reaches the backend and the frontend. With `true`, the game
+client shows the points where blocks stop players; the backend does not read it yet. To
+set it when running the frontend locally, put `DEV_MODE=true` in `frontend/.env`. `npm
+start` and `npm run build` then write it to the tracked `frontend/public/config.js`; don't
+commit that change.
 
 **Upgrading:** the old `task compose` started a project named after the checkout
 directory (e.g. `go-towerfall`) on 4000/4001 with `restart: always`. The new tasks never
@@ -109,8 +126,8 @@ The frontend will be available at `http://localhost:4001`
 
 The browser tests (`test/e2e/`) play a two-player game in headless Chromium with
 [Playwright](https://playwright.dev/): one player creates a game, another joins it, and
-they move and play a round. They need Node and run against the deployment that `task compose` made from
-this checkout:
+they move and play a round. A player also adds a bot, which then plays. They need Node and
+run against the deployment that `task compose` made from this checkout:
 
 ```bash
 task compose
@@ -136,24 +153,31 @@ gh workflow run release.yml --ref main -f version=X.Y.Z
 ```
 
 A release is a `vX.Y.Z` tag, a GitHub Release (marked a pre-release when the version has a
-`-` suffix), and one `linux/amd64` image per component, all from the head of `main`. The run
-first runs the backend, frontend, browser test, and integration workflows on that commit,
-tests included, and publishes nothing if any of them fails. Pushes to `main` never
-release, and releasing never deploys: deployments are managed in a private infrastructure
-repository, which pins a release's digests. Releases up to v0.1.0 have `linux/arm64` images,
-not `linux/amd64`.
+`-` suffix), and one `linux/amd64` image per component (`backend`, `frontend`, and `bot2`,
+the Bot Service), all from the head of `main`. The run first runs the backend, bot2, frontend,
+browser test, and integration workflows on that commit, tests included, and publishes nothing
+if any of them fails. Pushes to `main` never release, and releasing never deploys: deployments
+are managed in a private infrastructure repository, which pins a release's digests. Releases
+up to v0.1.0 have `linux/arm64` images, not `linux/amd64`, and the earlier releases, up to at
+least v0.1.2, have no `bot2` image.
 
 The images are public:
 
 ```bash
 docker pull ghcr.io/tgrunnagle/go-towerfall/backend:X.Y.Z
 docker pull ghcr.io/tgrunnagle/go-towerfall/frontend:X.Y.Z
+docker pull ghcr.io/tgrunnagle/go-towerfall/bot2:X.Y.Z
 ```
+
+The `bot2` image carries the shipped models, so a new model ships with the next release. It
+needs the `backend` of the same release; [k8s/README.md](k8s/README.md#running-the-bot-service-from-a-release)
+says how a cluster runs it.
 
 Each image digest is signed with cosign (keyless, from `release.yml` on `main`) and carries
 GitHub attestations for its build provenance and its SPDX SBOM. The release lists the digests
-in `digests.json`, next to `backend.spdx.json` and `frontend.spdx.json`. To check all of it
-(needs `gh` logged in, cosign v3, and `jq`):
+in `digests.json`, next to `backend.spdx.json`, `frontend.spdx.json`, and `bot2.spdx.json`. To
+check all of it (needs `gh` logged in, cosign v3, and `jq`; for a release without `bot2` it
+checks the other two and says so):
 
 ```bash
 task release:verify VERSION=X.Y.Z
@@ -161,8 +185,11 @@ task release:verify VERSION=X.Y.Z
 
 ## Game Rules
 
+- Each round starts with a countdown: 3, 2, 1. You can aim, but not move or shoot until it is over
 - The last player standing wins the round. If nobody is left, or 60 seconds pass, it is a draw
+- With sudden death, which you can turn on when you create a match, lava rises from the bottom of the room after 40 seconds and has covered it by 60. It kills who is below its surface, so get to high ground
 - The first to win the chosen number of rounds wins the match. In free play there are no rounds, and killed players come back after 5 seconds
+- The leader of a match wears a crown. If items drop, a player 2 or more wins behind whoever has the most starts each round with a shield, which saves you from one death
 - Kill other players with an arrow, or by landing on them from above
 - You start each life with four arrows and can carry no more than that. Pick up arrows from the ground before they vanish after 15 seconds, or catch them in flight
 - Hold a shot longer for more power, but not too long, or it breaks

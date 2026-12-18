@@ -1,0 +1,364 @@
+"""The lineup spec: a YAML file naming everything a lineup trainer run trains with.
+
+A spec names the run's starting model (a registry ID in the run's registry), its
+lineups (one worker process each, a list of seats; see `seats`), the rooms per
+worker, the planned and stop steps, the seed, the learning-rate and entropy
+schedules, PPO settings, the 1v1 and free-for-all rewards, the snapshot and
+checkpoint intervals, the evaluation episodes, extra evaluations and notes.
+
+`load_spec` reads and validates what the file alone settles. `check_spec` checks
+the rest against the run's registry: the models it names, their networks, and the
+stop step against the starting model's steps.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import math
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from bot.training.lineups.seats import (
+    LATEST,
+    POOL,
+    RULE_BASED,
+    RULE_BASED_VARIED,
+    SEAT_KEYWORDS,
+    PoolSampling,
+    seat_rule_based,
+)
+
+if TYPE_CHECKING:
+    from bot.training.registry import ModelMetadata, ModelRegistry
+
+EVALUATION_KEYWORDS: tuple[str, ...] = (RULE_BASED, RULE_BASED_VARIED, LATEST)
+"""What an extra evaluation may name besides a registry model: a rule-based stage,
+or the model that was the run's latest when the snapshot was taken."""
+
+
+class LineupSpecError(ValueError):
+    """A lineup spec that cannot be run; the message names the field."""
+
+
+class LearningRateSchedule(BaseModel):
+    """A learning rate that falls linearly from `start` to 0 at the planned steps.
+
+    It never falls below `floor` times `start`. The fall is measured from the
+    starting model's steps, so a resumed run continues on it.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    start: float = Field(
+        gt=0, description="Learning rate at the starting model's steps"
+    )
+    floor: float = Field(
+        0.1, ge=0, le=1, description="Lowest learning rate, as a fraction of start"
+    )
+
+    def value(self, steps: float, start_steps: int, planned_steps: int) -> float:
+        """The learning rate at a step count."""
+        return self.start * max(
+            _fraction_remaining(steps, start_steps, planned_steps), self.floor
+        )
+
+
+class EntropySchedule(BaseModel):
+    """An entropy coefficient that moves linearly from `start` to `end`.
+
+    It reaches `end` at the planned steps, measured from the starting model's steps.
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    start: float = Field(ge=0, description="Coefficient at the starting model's steps")
+    end: float = Field(ge=0, description="Coefficient at the planned steps")
+
+    def value(self, steps: float, start_steps: int, planned_steps: int) -> float:
+        """The entropy coefficient at a step count."""
+        return self.end + (self.start - self.end) * _fraction_remaining(
+            steps, start_steps, planned_steps
+        )
+
+
+def _fraction_remaining(steps: float, start_steps: int, planned_steps: int) -> float:
+    """The share of the planned training still ahead at a step count, at most 1."""
+    return min(1.0, (planned_steps - steps) / (planned_steps - start_steps))
+
+
+class PPOSettings(BaseModel):
+    """PPO settings the learner trains with; each one left out keeps the starting model's."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    n_steps: int | None = Field(None, ge=1, description="Steps per env per rollout")
+    batch_size: int | None = Field(None, ge=1, description="Minibatch size")
+    n_epochs: int | None = Field(None, ge=1, description="Epochs per update")
+    gamma: float | None = Field(None, ge=0, le=1, description="Discount factor")
+    gae_lambda: float | None = Field(None, ge=0, le=1, description="GAE lambda")
+    clip_range: float | None = Field(None, gt=0, le=1, description="PPO clip range")
+    vf_coef: float | None = Field(None, ge=0, description="Value loss coefficient")
+    max_grad_norm: float | None = Field(None, ge=0, description="Gradient norm limit")
+
+    def overrides(self) -> dict[str, Any]:
+        """The settings the spec gives, by SB3 attribute name."""
+        return self.model_dump(exclude_none=True)
+
+
+class Rewards(BaseModel):
+    """The reward function's settings (`RewardConfig`), for one kind of room."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    kill_reward: float = 1.0
+    death_penalty: float = -1.0
+    timestep_penalty: float = -0.001
+    stomp_kill_reward: float | None = None
+    win_reward: float = 0.0
+
+
+class ExtraEvaluation(BaseModel):
+    """One more evaluation of every snapshot.
+
+    Attributes:
+        opponent: A registry model's ID, `rule_based`, `rule_based_varied` or
+            `latest` (the run's latest model when the snapshot is taken)
+        num_opponents: Opponents in each room; with more than one, a free-for-all
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    opponent: str = Field(min_length=1)
+    num_opponents: int = Field(1, ge=1, le=3)
+
+
+class OpponentSamplingSpec(BaseModel):
+    """Share of a `pool` seat's draws each kind of opponent plays."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    latest: float = Field(0.5, ge=0)
+    earlier: float = Field(0.3, ge=0)
+    rule_based: float = Field(0.2, ge=0)
+
+    @model_validator(mode="after")
+    def _sum_to_one(self) -> OpponentSamplingSpec:
+        if not math.isclose(
+            self.latest + self.earlier + self.rule_based, 1.0, abs_tol=1e-6
+        ):
+            raise ValueError("opponent_sampling shares must sum to 1")
+        return self
+
+    def to_sampling(self) -> PoolSampling:
+        return PoolSampling(self.latest, self.earlier, self.rule_based)
+
+
+Seat = list[str]
+Lineup = list[Seat]
+
+
+class LineupSpec(BaseModel):
+    """A lineup trainer run, as its spec file describes it."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    init_model_id: str = Field(
+        min_length=1, description="Registry ID of the model the learner starts from"
+    )
+    lineups: list[Lineup] = Field(
+        min_length=1, description="One worker process each: its rooms' seats"
+    )
+    rooms_per_worker: int = Field(16, ge=1, description="Rooms each worker steps")
+    planned_steps: int = Field(gt=0, description="Where the schedules end")
+    stop_step: int = Field(
+        gt=0, description="Where the run stops, counting the starting model's steps"
+    )
+    seed: int = Field(
+        ge=0, description="The first worker's seed; each further one adds 1"
+    )
+    learning_rate: LearningRateSchedule
+    entropy: EntropySchedule
+    ppo: PPOSettings = Field(default_factory=PPOSettings)
+    one_v_one_reward: Rewards = Field(default_factory=Rewards)
+    free_for_all_reward: Rewards = Field(default_factory=Rewards)
+    max_episode_steps: int = Field(750, ge=1, description="Steps before a draw")
+    snapshot_interval: int = Field(1_000_000, ge=1)
+    checkpoint_interval: int = Field(2_000_000, ge=1)
+    eval_episodes: int = Field(200, ge=1)
+    extra_evaluations: list[ExtraEvaluation] = Field(default_factory=list)
+    opponent_sampling: OpponentSamplingSpec = Field(
+        default_factory=OpponentSamplingSpec
+    )
+    notes: str | None = None
+
+    @model_validator(mode="after")
+    def _check_lineups_and_steps(self) -> LineupSpec:
+        for i, lineup in enumerate(self.lineups):
+            if not lineup:
+                raise ValueError(f"lineups[{i}]: a lineup needs at least one seat")
+            for j, seat in enumerate(lineup):
+                if not seat:
+                    raise ValueError(
+                        f"lineups[{i}][{j}]: a seat needs at least one opponent"
+                    )
+                try:
+                    seat_rule_based(seat)
+                except ValueError as e:
+                    raise ValueError(f"lineups[{i}][{j}]: {e}") from e
+        if self.stop_step > self.planned_steps:
+            raise ValueError(
+                f"stop_step: {self.stop_step:,} exceeds planned_steps "
+                f"{self.planned_steps:,}"
+            )
+        return self
+
+    def named_models(self) -> list[tuple[str, str]]:
+        """Every registry model the spec names, with the field naming it."""
+        named = [("init_model_id", self.init_model_id)]
+        for i, lineup in enumerate(self.lineups):
+            for j, seat in enumerate(lineup):
+                named.extend(
+                    (f"lineups[{i}][{j}]", name)
+                    for name in seat
+                    if name not in SEAT_KEYWORDS
+                )
+        named.extend(
+            (f"extra_evaluations[{k}].opponent", extra.opponent)
+            for k, extra in enumerate(self.extra_evaluations)
+            if extra.opponent not in EVALUATION_KEYWORDS
+        )
+        return named
+
+    def uses_pool(self) -> bool:
+        """Whether a seat draws from the pool."""
+        return any(POOL in seat for lineup in self.lineups for seat in lineup)
+
+    def uses_latest(self) -> bool:
+        """Whether a seat plays the run's latest snapshot."""
+        return any(LATEST in seat for lineup in self.lineups for seat in lineup)
+
+
+@dataclass(frozen=True)
+class SpecFile:
+    """A loaded spec and what identifies its file.
+
+    Attributes:
+        path: The file
+        name: The file's name without its extension
+        sha256: SHA-256 of the file's bytes, in hex
+        spec: The validated spec
+    """
+
+    path: Path
+    name: str
+    sha256: str
+    spec: LineupSpec
+
+
+def load_spec(path: str | Path) -> SpecFile:
+    """Read and validate a spec file, with `yaml.safe_load`.
+
+    Raises:
+        LineupSpecError: If the file is not valid YAML or not a valid spec; the
+            message names the file and the field
+        OSError: If the file cannot be read
+    """
+    path = Path(path)
+    data = path.read_bytes()
+    try:
+        values = yaml.safe_load(data)
+    except yaml.YAMLError as e:
+        raise LineupSpecError(f"{path}: not valid YAML: {e}") from e
+    try:
+        spec = LineupSpec.model_validate(values or {})
+    except ValidationError as e:
+        raise LineupSpecError(f"{path}: {e}") from e
+    return SpecFile(path, path.stem, hashlib.sha256(data).hexdigest(), spec)
+
+
+def check_spec(
+    spec: LineupSpec,
+    registry: ModelRegistry,
+    load_policy: Callable[[str], Any],
+    *,
+    init_model_id: str | None = None,
+    stop_after: int | None = None,
+) -> ModelMetadata:
+    """Check a spec against the run's registry, and return the starting model's metadata.
+
+    Every model the spec names must be in the registry, an SB3 model with the
+    starting model's observation size, action dims and activation. The stop step
+    must be above the starting model's steps and at most the planned steps.
+
+    Args:
+        spec: The spec
+        registry: The run's registry
+        load_policy: The SB3 policy of a registry model, such as `FrozenPolicies`
+        init_model_id: The starting model, if not the spec's
+        stop_after: Steps to train from the starting model's steps, in place of
+            the spec's stop step
+
+    Raises:
+        LineupSpecError: Naming the field of the first problem found
+    """
+    from bot.training.registry import ModelFormat, ModelNotFoundError
+
+    init_model_id = init_model_id or spec.init_model_id
+    named = [("init_model_id", init_model_id)] + spec.named_models()[1:]
+
+    metadata: dict[str, ModelMetadata] = {}
+    for field, model_id in named:
+        if model_id in metadata:
+            continue
+        try:
+            metadata[model_id] = registry.get_metadata(model_id)
+        except ModelNotFoundError:
+            raise LineupSpecError(
+                f"{field}: model {model_id!r} is not in the registry "
+                f"{registry.registry_path}"
+            ) from None
+        if metadata[model_id].format != ModelFormat.SB3:
+            raise LineupSpecError(f"{field}: model {model_id!r} is not an SB3 model")
+
+    start = metadata[init_model_id]
+    learner = start.architecture
+    learner_activation = _activation(load_policy(init_model_id))
+    for field, model_id in named[1:]:
+        architecture = metadata[model_id].architecture
+        if architecture.observation_size != learner.observation_size:
+            raise LineupSpecError(
+                f"{field}: model {model_id!r} has observation size "
+                f"{architecture.observation_size}, the learner "
+                f"{learner.observation_size}"
+            )
+        if architecture.action_dims != learner.action_dims:
+            raise LineupSpecError(
+                f"{field}: model {model_id!r} has action dims "
+                f"{architecture.action_dims}, the learner {learner.action_dims}"
+            )
+        activation = _activation(load_policy(model_id))
+        if activation != learner_activation:
+            raise LineupSpecError(
+                f"{field}: model {model_id!r} has activation {activation}, the "
+                f"learner {learner_activation}"
+            )
+
+    start_steps = start.training_metrics.total_timesteps
+    stop_step = spec.stop_step if stop_after is None else start_steps + stop_after
+    if not start_steps < stop_step <= spec.planned_steps:
+        raise LineupSpecError(
+            f"stop_step: {stop_step:,} must be above the {start_steps:,} steps of "
+            f"{init_model_id} and at most planned_steps {spec.planned_steps:,}"
+        )
+    return start
+
+
+def _activation(policy: Any) -> str:
+    """The name of an SB3 policy's activation class."""
+    activation = getattr(policy, "activation_fn", None)
+    return getattr(activation, "__name__", str(activation))

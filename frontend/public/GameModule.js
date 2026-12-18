@@ -15,6 +15,7 @@ const defaultOptions = () => {
     onGameInfoChange: null,
     onPlayerInfoChange: null,
     onRoomInfoChange: null,
+    onGameMasterChange: null,
     onMutedChange: null,
     onError: null,
     clientStateUpdateInterval: 5000,
@@ -54,6 +55,8 @@ class Game {
     // Game state
     this.playerInfo = null;
     this.roomInfo = null;
+    // Who may manage the room's bots, as { id, name, isYou }, or null when the room has none
+    this.gameMaster = null;
     // The held keys, in the order they were pressed: key -> Set of the devices that hold it
     this.keysPressed = new Map();
     // What the controller did in the last frame (see readPad in Gamepad.js), null while it is not read
@@ -141,6 +144,10 @@ class Game {
       this.options.onConnectionChange(this.wsConnected);
     }
     if (callbacks.onGameInfoChange) this.options.onGameInfoChange = callbacks.onGameInfoChange;
+    if (callbacks.onGameMasterChange) {
+      this.options.onGameMasterChange = callbacks.onGameMasterChange;
+      this.options.onGameMasterChange(this.gameMaster);
+    }
     if (callbacks.onMutedChange) this.options.onMutedChange = callbacks.onMutedChange;
     if (callbacks.onError) this.options.onError = callbacks.onError;
 
@@ -200,6 +207,7 @@ class Game {
     // Reset game state
     this.playerInfo = null;
     this.roomInfo = null;
+    this.setGameMaster(null);
     this.keysPressed.clear();
     this.padState = null;
     this.mousePosition = null;
@@ -393,8 +401,24 @@ class Game {
 
   handleGameStateUpdate(payload) {
     const previousMatch = this.gameStateManager.match;
+    // Only a full update says who the game master is, and one older than the last full update
+    // applied may be out of date
+    const namesGameMaster = payload.fullUpdate && !(payload.seq < this.gameStateManager.fullUpdateSeq);
     this.gameStateManager.handleGameStateUpdate(payload);
+    if (namesGameMaster) {
+      const id = payload.gameMasterId;
+      this.setGameMaster(id ? { id, name: payload.objectStates?.[id]?.name ?? '', isYou: id === this.playerInfo?.playerId } : null);
+    }
     if (isRoundStart(previousMatch, this.gameStateManager.match)) this.resendMoveKeys();
+  }
+
+  // Sets who the game master is, and tells the page if that changed
+  setGameMaster(gameMaster) {
+    const same = gameMaster === this.gameMaster || (gameMaster && this.gameMaster
+      && gameMaster.id === this.gameMaster.id && gameMaster.name === this.gameMaster.name && gameMaster.isYou === this.gameMaster.isYou);
+    if (same) return;
+    this.gameMaster = gameMaster;
+    if (this.options.onGameMasterChange) this.options.onGameMasterChange(gameMaster);
   }
 
   handleSpectatorsUpdate(payload) {
@@ -522,7 +546,7 @@ class Game {
 
   // The server forgets the held keys when it places the players for a round, and when a
   // player rejoins. Only the keys to walk are pressed again, in the order they were
-  // pressed: W, S and Space would act at once.
+  // pressed: W, S and Space act when they are pressed, not while they are held.
   resendMoveKeys() {
     [...this.keysPressed.keys()]
       .filter(key => key === 'A' || key === 'D')

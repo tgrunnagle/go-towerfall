@@ -206,3 +206,40 @@ func TestHandleGetRoomState_SimTime_IsTheRoomsClock(t *testing.T) {
 		})
 	}
 }
+
+// A full update says which theme to draw its blocks with, and no other update does, so that
+// the theme changes with the blocks.
+func TestGameUpdate_MapTheme_OnlyInFullUpdates(t *testing.T) {
+	t.Parallel()
+	room, clock := newManualClockRoom(t, nil)
+	wantTheme := room.currentMap().GetTheme()
+	if wantTheme == "" {
+		t.Fatal("the map has no theme")
+	}
+
+	themeOf := func(update *types.GameUpdate) (string, bool) {
+		t.Helper()
+		payload, err := json.Marshal(update)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var fields map[string]any
+		if err := json.Unmarshal(payload, &fields); err != nil {
+			t.Fatal(err)
+		}
+		theme, has := fields["mapTheme"].(string)
+		return theme, has
+	}
+
+	if theme, has := themeOf(fullUpdate(room)); !has || theme != wantTheme {
+		t.Errorf("full update mapTheme = %q (present %v), want %q", theme, has, wantTheme)
+	}
+	clock.Advance(testTickInterval)
+	update := eventUpdate(room, roomTick(room))
+	if update == nil || update.FullUpdate {
+		t.Fatalf("tick gave %+v, want an update that is not full", update)
+	}
+	if theme, has := themeOf(update); has {
+		t.Errorf("update that is not full has mapTheme %q, want none", theme)
+	}
+}

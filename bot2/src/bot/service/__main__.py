@@ -15,6 +15,7 @@ Environment variables:
 import logging
 import os
 
+import torch
 import uvicorn
 
 from bot.service.bot_manager import BotManager
@@ -29,6 +30,9 @@ def main() -> None:
         format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     )
     logger = logging.getLogger(__name__)
+
+    # One process has one CPU, and more threads only compete for it
+    torch.set_num_threads(1)
 
     # Load configuration from environment
     port_str = os.environ.get("BOT_SERVICE_PORT", "8080")
@@ -53,7 +57,7 @@ def main() -> None:
     else:
         logger.warning("MODEL_REGISTRY_PATH not set - neural network bots unavailable")
 
-    # Initialize BotManager
+    # Initialize BotManager, which loads the models
     manager = BotManager(
         registry=registry,
         http_url=http_url,

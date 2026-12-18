@@ -56,6 +56,7 @@ backend/
     │   │   ├── player_dash.go        # Dash: start, direction, end rule
     │   │   ├── player_jump.go        # Jump and wall jump
     │   │   ├── player_catch.go       # Arrow catch: window, cooldown
+    │   │   ├── player_countdown.go   # What a player can do during the countdown of a round
     │   │   ├── player_keys.go        # Held movement keys
     │   │   ├── player_stomp.go       # Stomps: the check after a tick, death, bounce
     │   │   ├── arrow_game_object.go  # Arrow projectile with physics
@@ -69,6 +70,7 @@ backend/
     │   │   ├── cloak.go              # Cloaks: the shimmer, and what the other players get instead of the truth
     │   │   ├── giant.go              # Giants: how one grows and shrinks, and the shake of its landing after a tick
     │   │   ├── hot_potato.go         # Hot potatoes: how one is passed on and explodes, the check after a tick
+    │   │   ├── lava.go               # Who the lava of a match with sudden death kills, the check after a tick
     │   │   ├── swap.go               # Swaps of swap arrows: the check after a tick
     │   │   ├── bouncy.go             # Flight of bouncy arrows: where they meet a block, the bounce
     │   │   ├── blink.go              # Teleports of blink arrows: the check after a tick
@@ -121,6 +123,7 @@ Central coordinator managing WebSocket connections and game state broadcasting.
 - `runProcessSpectatorUpdateQueue()` - Broadcasts spectator list updates
 - `runPeriodicUpdates()` - Sends full state snapshot every 10 seconds
 - `runCleanupInactiveRooms()` - Once a minute, removes the rooms that were inactive for 10 minutes or have no people in them, and then the [bot players](#http-api) that never connected
+- `runGameMasterChecks()` - Once a second, passes on the role of each [game master](#game-master) that has had no connection for 30 s
 
 **Key fields:**
 - `gameStateUpdateQueue` (chan, buffer 100) - Queues game state broadcasts
@@ -134,27 +137,27 @@ Each room runs an independent tick loop with its own game state, except a steppe
 
 | Item | Location |
 |------|----------|
-| `GameRoom` struct | [game_room.go:95-182](../../backend/pkg/server/game_room.go#L95-L182) |
-| `NewGameRoomWithTrainingConfig()` | [game_room.go:314-408](../../backend/pkg/server/game_room.go#L314-L408) |
-| `WithClock()` / `AsStepped()` / `WithSeed()` / `WithItemDrops()` / `WithItemDropInterval()` / `WithRounds()` room options | [game_room.go:230-278](../../backend/pkg/server/game_room.go#L230-L278) |
+| `GameRoom` struct | [game_room.go:105-204](../../backend/pkg/server/game_room.go#L105-L204) |
+| `NewGameRoomWithTrainingConfig()` | [game_room.go:362-470](../../backend/pkg/server/game_room.go#L362-L470) |
+| `WithClock()` / `AsStepped()` / `WithSeed()` / `WithItemDrops()` / `WithItemDropInterval()` / `WithRounds()` / `WithSuddenDeath()` room options | [game_room.go:258-326](../../backend/pkg/server/game_room.go#L258-L326) |
 | Item drops | [item_drops.go](../../backend/pkg/server/item_drops.go) |
-| `StartTickLoop()` | [game_room.go:777-806](../../backend/pkg/server/game_room.go#L777-L806) |
-| `Handle()` (event processing) | [game_room.go:568-651](../../backend/pkg/server/game_room.go#L568-L651) |
-| `Reset()` (training episode reset) | [game_room.go:966-1031](../../backend/pkg/server/game_room.go#L966-L1031) |
-| `TrainingOptions` struct | [game_room.go:70-84](../../backend/pkg/server/game_room.go#L70-L84) |
+| `StartTickLoop()` | [game_room.go:893-922](../../backend/pkg/server/game_room.go#L893-L922) |
+| `Handle()` (event processing) | [game_room.go:677-767](../../backend/pkg/server/game_room.go#L677-L767) |
+| `Reset()` (training episode reset) | [game_room.go:1093-1158](../../backend/pkg/server/game_room.go#L1093-L1158) |
+| `TrainingOptions` struct | [game_room.go:74-88](../../backend/pkg/server/game_room.go#L74-L88) |
 
 **Tick configuration:**
 - Default: 20ms (50 Hz)
 - Min: 1ms (1000 Hz) - the highest tick frequency, used by `TickMultiplier` 20x
 - Max: 1000ms (1 Hz)
 
-**Construction options:** `NewGameRoom`, `NewGameRoomWithTickConfig` and `NewGameRoomWithTrainingConfig` build wall-clock rooms. `WithClock(clock)` runs the room on a different sim clock (see [Extrapolation](#extrapolation)). `WithSeed(seed)` seeds the room's random source, which picks spawn locations and the kinds of items; without it the room seeds itself from real entropy. `AsStepped()` makes a stepped room on a new manual clock. `WithRounds(n)` makes a match room (see [Matches](#matches)). `WithItemDrops(kinds...)` turns on item drops (see below), of every kind if none is given; a training room refuses it. Within a tick, objects are visited in insertion order, so two rooms with the same seed, map and manual clock, fed the same inputs at the same ticks, play out the same game.
+**Construction options:** `NewGameRoom`, `NewGameRoomWithTickConfig` and `NewGameRoomWithTrainingConfig` build wall-clock rooms. `WithClock(clock)` runs the room on a different sim clock (see [Extrapolation](#extrapolation)). `WithSeed(seed)` seeds the room's random source, which picks spawn locations and the kinds of items; without it the room seeds itself from real entropy. `AsStepped()` makes a stepped room on a new manual clock. `WithRounds(n)` makes a match room, `WithMapRotation()` gives it map rotation and `WithSuddenDeath()` sudden death (see [Matches](#matches)). `WithItemDrops(kinds...)` turns on item drops (see below), of every kind if none is given; a training room refuses it. Within a tick, objects are visited in insertion order, so two rooms with the same seed, map and manual clock, fed the same inputs at the same ticks, play out the same game.
 
 **Spawn locations:** a join, a respawn, a reset and the start of a round each draw a spawn location with the room's random source, uniformly among the map's unoccupied locations, or among all of them when every one is occupied.
 - **Occupied location**: a spawn location within 100 px (`SpawnOccupiedDistancePx`) of a living player other than the one spawning, or of a landed [mine](#item), armed or not. The distance is direct and ignores the room wrap; positions are those of the players' last handled events.
 - During a reset or the start of a round (`restartPlayers()`) only the players it has already placed occupy a location, so after a seeded reset the spawn locations depend only on the seed, not on where players stood before it.
 
-**Item drops:** in a room with item drops an [item](#item) appears some time after the room was created, and then the same time after the last one was taken, on the sim clock. That time is 10 s (`ItemDropIntervalSec`) unless the room sets its own (`WithItemDropInterval()`, `itemDropIntervalSec` on `POST /api/createGame`). At most one lies in the room, and it stays until a player takes it. At the end of each game tick, after every death of that tick, `nextItemDrop()` puts one that is due at a spawn location drawn as for a respawn, with the living players, but not mines, as occupants. Its kind is drawn with the room's random source from the kinds the room was created with, all equally likely, but never the kind of the item before it, also across a reset or a new round, unless the room has only one. `Reset()` and the start of a round (`restartPlayers()`) remove the item and start the wait again. Rooms have no item drops unless they are created with them (`itemDrops`, and `itemKinds` for some kinds only, on `POST /api/createGame`), and training rooms never do, so in a training room only spawns draw from the random source.
+**Item drops:** in a room with item drops an [item](#item) appears some time after the room was created, and then the same time after the last one was taken, on the sim clock. That time is 10 s (`ItemDropIntervalSec`) unless the room sets its own (`WithItemDropInterval()`, `itemDropIntervalSec` on `POST /api/createGame`). At most one lies in the room, and it stays until a player takes it. At the end of each game tick, after every death of that tick, `nextItemDrop()` puts one that is due at a spawn location drawn as for a respawn, with the living players, but not mines, as occupants. Its kind is drawn with the room's random source from the kinds the room was created with, all equally likely, but never the kind of the item before it, also across a reset or a new round, unless the room has only one. `Reset()` and the start of a round (`restartPlayers()`) remove the item and start the wait again, in a round from the end of its [countdown](#matches). Once the [lava](#matches) has begun to rise in a round, none appears until the next one. Rooms have no item drops unless they are created with them (`itemDrops`, and `itemKinds` for some kinds only, on `POST /api/createGame`), and training rooms never do, so in a training room only spawns draw from the random source.
 
 ### Matches
 
@@ -162,12 +165,24 @@ A room created with `roundsToWin` plays rounds. The last one standing scores, an
 
 - **Free play**: a room with no rounds. Dead players respawn after 5 s, and nothing below applies.
 - **Round**: a fight in which a dead player stays dead. It ends when at most one player lives.
+- **Countdown**: the time at the start of a round, 1.8 s (`roundCountdown`), in which the players are in place and nobody can act.
+- **To act**: to walk, jump, dash, fall fast, shoot or catch. Aiming is not acting.
 - **Match**: rounds until one player has won the set number of them.
 - **Match room**: a room created with rounds. A training room cannot be one.
+- **Self-kill**: a death whose killer is the victim (see Counting kills in [Event System](#event-system)).
+- **Award**: a title for the one player with the most of something in a match.
+- **Leader**: the one player with the most wins in the match. With a tie for the most, or before anybody has won, there is none. No message names it: clients work it out from the wins in `match` (see [frontend.md](frontend.md#match-score-matchscorejs)).
+- **Comeback shield**: the [shield](#item) that a player far behind starts a round with.
+- **Map rotation**: a setting of a match room that gives every round but the first a new map.
+- **Sudden death**: a setting of a match room that makes lava rise in every round, so that a round ends in a fight for the high ground.
+- **Lava**: what rises through the room in the last part of a round and kills who is below its surface.
+- **Surface**: the height of the lava, as a `y` in px. `y` grows downwards.
 
 | Item | Location |
 |------|----------|
 | `match` struct, `advanceMatch()`, times | [match.go](../../backend/pkg/server/match.go) |
+| `lavaInfo()` (when and where the lava rises), `resolveLava()` (where it is now) | [match.go](../../backend/pkg/server/match.go) |
+| `ResolveLava()` (whom it kills) | [lava.go](../../backend/pkg/server/game_objects/lava.go) |
 | `restartPlayers()` (clears the arrows and the item, places the players) | [game_room.go](../../backend/pkg/server/game_room.go) |
 | `MatchStateInfo` (the state clients get) | [api_types.go](../../backend/pkg/server/types/api_types.go) |
 
@@ -175,19 +190,56 @@ A room created with `roundsToWin` plays rounds. The last one standing scores, an
 
 | Phase | Ends | Then |
 |---|---|---|
-| `waiting` | Two players are in the room | A new match, round 1 |
+| `waiting` | Two players are in the room | A new match, with the `countdown` of round 1 |
+| `countdown` | After 1.8 s | `playing`, the same round |
 | `playing` | At most one player lives, or 60 s have passed | `round_over`, or `match_over` if that win was the last one needed |
-| `round_over` | After 3 s, so that the client's [replay](frontend.md#replay-replayjs) of the winning kill fits | The next round |
-| `match_over` | After 6 s | A new match, round 1, or `waiting` with fewer than two players |
+| `round_over` | After 3 s, so that the client's [replay](frontend.md#replay-replayjs) of the winning kill fits | The `countdown` of the next round |
+| `match_over` | After 6 s | A new match, with the `countdown` of round 1, or `waiting` with fewer than two players |
 
 - **Score**: the one living player wins the round. If nobody lives, or the 60 s ran out with several alive, the round is a draw and nobody scores. The limit keeps players who hide, or whose connection is lost, from holding everyone else dead. Kills after the round change no wins.
-- **Starting a round** places every player, alive, at a spawn location with 4 arrows and no key held, and leaves no arrows on the map, nor an [item](#item) in the arena or with anybody. Starting a match also clears the wins and the player stats (kills, deaths and action counts). The stats otherwise add up over the match.
+- **Map rotation**: in a room with map rotation (`mapRotation` on `POST /api/createGame`), the start of every round but the room's first, also of the first round of a later match, draws a map with the room's random source: any of the server's maps but the one just played, all equally likely. The map the room was created with is that of its first round. The room reads all maps when it is created, so a round starts without reading a file, and it cannot be created if they differ in [canvas size](#maps). `changeMap()` takes the old map's blocks out of the room with their event subscriptions and puts the new map's in, before the players are placed. The [object manager](#object-management) is the one owner of the room's map (`CurrentMap()`), and holds its lock while it swaps it, so a join, a rejoin or a state request can read the map while a round starts. The start of a round sends a full update, which carries the new blocks and their `mapTheme` (see [WebSocket Protocol](#websocket-protocol)). A room without map rotation keeps its map.
+- **Sudden death**: from 40 s to 60 s after `playing` began (`lavaDelay`, `roundTimeLimit`) the surface moves evenly from the lower wrap line of the room to the upper one, from `y` 640 to -40 at 34 px/s on today's maps.
+  - A living player whose centre is below the surface after a tick dies. So does one that has wrapped across the lower edge since the lava began to rise, wherever the surface is: the wrap happens inside the player's own move, and would otherwise carry it over the lava.
+  - It is a death like any other, with the `cause` `lava`, and nobody gets a kill for it. A [shield](#item) and its grace save from it, but the lava is still there after that.
+  - Arrows and an item below the surface stay as they are, and no new item appears until the next round.
+  - The lava is gone when the round is over. If it reaches the last living players in the same tick, they all die and the round is a draw. Without sudden death there is no lava.
+- **Starting a round** starts its countdown. It places every player, alive, at a spawn location with 4 arrows and no key held, and leaves no arrows on the map, nor an [item](#item) in the arena or with anybody. Starting a match also clears the wins and the player stats (kills, deaths, self-kills and action counts). The stats otherwise add up over the match.
+- **Comeback shields**: then, in a room with item drops, whatever kinds it drops, every player with at least 2 wins fewer than the player with the most (`comebackWinsBehind`) gets a shield (`giveComebackShields()`, `GiveShield()`). It is an ordinary one, in `fx`, that saves from one death. Who turned items off wants none. So at 2 to 0 the player with 0 wins has one, and at 2 to 1 nobody does. The start of the next round takes it away, used or not, and gives it again only to a player still 2 behind, so a player never has more than one. Round 1 of a match has no wins, so nobody gets one then.
+- **During the countdown** the physics run as always, so a player placed in the air falls to the ground, and the aim follows the input. Of the keys the server only remembers which of A and D are held, and when the countdown ends a player that holds one walks (`EndCountdown()`). A press of W, S, Space or a mouse button is dropped, not saved up ([player_countdown.go](../../backend/pkg/server/game_objects/player_countdown.go)). Dropped and remembered input sends no update. The 60 s of the round and the wait for its first item start when the countdown ends.
 - **Entering `waiting`** clears the wins and places the player that is left the same way.
 - **Respawn**: a death sets no respawn deadline, except while `waiting`, where the player respawns after 5 s.
 - **Joining** in any phase but `waiting`, a player is dead until the next round.
-- **Leaving**: while players remain, the round goes on or ends by who lives. A leave that brings a match in `playing` or `round_over` down to one player makes that player, dead or alive, the winner of the match at once, in `RemovePlayer`. So nobody escapes a loss by leaving and joining again. It adds no round win.
+- **Leaving**: while players remain, the round goes on or ends by who lives. A leave that brings a match in `countdown`, `playing` or `round_over` down to one player makes that player, dead or alive, the winner of the match at once, in `RemovePlayer`. So nobody escapes a loss by leaving and joining again. It adds no round win. It also ends a countdown, so that the player that is left can act.
 - **Reset**: `POST /api/rooms/{id}/reset` is refused, since any player may call it and it would undo a lost round.
+- **Awards**: when a match is won, also by a leave, the server gives the awards once, from the stats of that moment (`matchAwards()`). Each goes to the one player in the room with the highest count, so a player that has left gets none. With a tie for the highest count, or a count of 0, nobody gets it. They stay the same until `match_over` ends, also when a player leaves or goes on playing, and the next match starts its counts at 0.
+
+  | `kind` | Most |
+  |---|---|
+  | `catches` | arrows caught |
+  | `stomps` | kills by stomping |
+  | `shots` | arrows shot |
+  | `dashes` | dashes |
+  | `self_kills` | self-kills |
 - The server writes one log line per finished match, and none per round.
+
+### Game master
+
+Each room has a game master, and only it may add and remove the room's bots. Implemented in [game_master.go](../../backend/pkg/server/game_master.go).
+
+- **Game master**: the player of a room who may manage its bots. Not the owner of a room, which is the pod that holds it (see [Several Pods](#several-pods)), nor its creator, the client that the limit of open rooms counts (see [Client Limits](#client-limits)).
+- **Candidate**: a player with an open connection that is no spectator and no [bot player](#http-api).
+
+The server keeps no other role for players. A closed browser tab sends no exit, so its player stays in the room without a connection, and the role also passes on after a time without one:
+
+- The player who created the room is its game master from the start.
+- The role passes to a random candidate when the game master exits (`RemovePlayer`), or has had no connection for 30 s (`GameMasterTimeout`). A creator that has not connected yet counts as without a connection from its join on. `runGameMasterChecks()` looks once a second, so the role passes 30 to 31 s after the loss.
+- Without a candidate, a game master that is still in the room keeps the role. After 30 s without a connection, the next candidate to connect gets it, which may be the same player.
+- If the game master exits and there is no candidate, the room has none. The next candidate to connect gets the role.
+- A player that lost the role and comes back is an ordinary player. A player that rejoins within 30 s keeps it.
+- Choosing and setting the role is one step, under `LockObject`, in the same hold that removes a player that exits. So two exits at the same moment leave exactly one game master, who is in the room.
+- The role ends with the room. A reset of the room and a new match do not change it.
+- Every full update names the game master (`gameMasterId`, see [WebSocket Protocol](#websocket-protocol)), and a change of the role sends one at once.
+- The room learns who has a connection from the server: after each change to `connectionsByRoom`, and under `serverLock`, the server hands it the set of players with a connection (`syncConnectedPlayersLocked()`), so the two never disagree, also when a connection moves to another player. It reads the wall clock for this, which tests replace (`withWallClock()`).
 
 ### Event System
 
@@ -211,7 +263,7 @@ Subscription-based event model with priority queue processing.
 | `player_direction` | Aim direction update |
 | `collision` | Object collision detected |
 | `object_created` / `object_destroyed` | Lifecycle events |
-| `player_died` | Player death (triggers respawn, stats update) |
+| `player_died` | Player death (triggers respawn, stats update). `cause` is `lava` for one in the [lava](#matches), and left out for any other |
 | `explosion` | A bomb arrow, a mine or a hot potato exploded. `x` and `y` are the centre of the blast and `radius` its reach in px (see [Item](#item)) |
 | `shield_popped` | A player's shield saved it from a death and is gone. `objectID` is the player; `x` and `y` are where it was (see [Item](#item)) |
 | `swap` | A swap arrow traded the places of its shooter and the player it hit. `x1` and `y1` are where the shooter was, `x2` and `y2` where the other player was (see [Item](#item)) |
@@ -226,9 +278,11 @@ Subscription-based event model with priority queue processing.
 
 **Hot potatoes after a tick:** `ResolveHotPotatoes` runs after the stomps and blasts, so that nobody who died in the tick is given a [hot potato](#item), and the potato of a holder who died is gone. It first sets off those whose fuse has burnt down, in the order their holders joined, with the same events as any blast. Then each other holder that touches a player passes its potato on, which raises no event: the `fx` of the two go out in the update.
 
-**Shakes after a tick:** `ResolveShakes` runs after the stomps, blasts and hot potatoes, so it throws up only the living, and before the swaps and blinks, so it finds the players where they were when the giant landed. A [giant](#item) notes a hard landing as it moves, also one between two ticks, and the next `ResolveShakes` finds every one before it throws anybody. It raises no events: the changed players go out in the update.
+**Lava after a tick:** in a match with [sudden death](#matches), once the lava has begun to rise, `ResolveLava` runs after the stomps, blasts and hot potatoes, so that a player who dies in one of those gives its killer the kill. It kills the players that the lava has reached, in the order they joined, except those that a [shield](#item) saves, with the same events as a stomp. The player notes when it wraps across the lower edge (`fellOutAt`), and `ResolveLava` uses that up.
 
-**Swaps after a tick:** `ResolveSwaps` runs after the stomps, blasts, hot potatoes and shakes, when everyone who dies in the tick is dead. A player that a swap arrow hits only notes it on the arrow, so every other check of the tick sees the players where they moved to. `ResolveSwaps` then trades the places, in the order the arrows entered the room, and adds a `swap` event for each. [Item](#item) has the rule.
+**Shakes after a tick:** `ResolveShakes` runs after the stomps, blasts, hot potatoes and lava, so it throws up only the living, and before the swaps and blinks, so it finds the players where they were when the giant landed. A [giant](#item) notes a hard landing as it moves, also one between two ticks, and the next `ResolveShakes` finds every one before it throws anybody. It raises no events: the changed players go out in the update.
+
+**Swaps after a tick:** `ResolveSwaps` runs after the stomps, blasts, hot potatoes, lava and shakes, when everyone who dies in the tick is dead. A player that a swap arrow hits only notes it on the arrow, so every other check of the tick sees the players where they moved to. `ResolveSwaps` then trades the places, in the order the arrows entered the room, and adds a `swap` event for each. [Item](#item) has the rule.
 
 **Blinks after a tick:** `ResolveBlinks` runs after the swaps, so it too moves nobody who died in the tick, and the next stomp check skips the shooter it moved. It adds a `blink` event for each.
 
@@ -236,7 +290,7 @@ Subscription-based event model with priority queue processing.
 
 **Magnets after a tick:** `ResolveMagnets` runs last, so it pulls arrows to where their holders are once everything else has moved them, and sees the [magnets](#item) of those who died in the tick as ended. It raises no events: the moved arrows go out in the update, and a player picks one up in its own next tick.
 
-**Counting kills:** `player_died` names the victim (`objectID`) and the killer (`killerID`). A shooter that dies in the blast of its own bomb arrow or mine, or by its own [bouncy arrow](#item), is both, and so is who dies in the blast of a [hot potato](#item) that counts for it: it gets a death and no kill.
+**Counting kills:** `player_died` names the victim (`objectID`) and the killer (`killerID`). A shooter that dies in the blast of its own bomb arrow or mine, or by its own [bouncy arrow](#item), is both, and so is who dies in the blast of a [hot potato](#item) that counts for it: it gets a death and no kill. That death is a self-kill. The room counts self-kills in its player stats (`RecordSelfKill`) for the [awards](#matches) of a match, and sends them nowhere: the training step API and `/api/rooms/{id}/stats` do not have them. A death in the [lava](#matches) has an empty `killerID`, so it is no self-kill.
 
 **Events sent to clients:** `GameEventManager` passes on only the event types in `isExternalEvent()`: `object_created`, `object_destroyed`, `player_died`, `arrow_caught`, `explosion`, `shield_popped`, `swap`, `blink` and `collision`.
 
@@ -274,7 +328,7 @@ All game entities implement this interface.
 - Starting arrows: 4 (max 4), also after each respawn, whatever the player had when it died
 - Respawn time: 5s (0 in training with instant respawn)
 - Respawn (for a match room see [Matches](#matches)): death records a respawn deadline on the room's sim clock (death time + respawn time); the player respawns on the first game tick at or after it. There is no timer: a dead player stays dead until a tick sees the deadline. A respawn time of 0 respawns the player within the tick that killed them. `Reset()` clears a pending deadline. The respawn location avoids living players and landed mines when the map has a free one (see [GameRoom](#gameroom), Spawn locations).
-- Death: an arrow in flight shot by another player, or the player's own [bouncy arrow](#item) after its first bounce, kills on contact, unless the player catches it (see Catching below) or it is a swap arrow (see [Item](#item)), and so do a stomp (see Stomp below) and the blast of a bomb arrow or a mine (see [Item](#item)), which cannot be caught. A [shield](#item) saves the player from any of them once. A player dies at most once per tick: the first arrow that touches it, in the order the arrows entered the room, gets the kill, and the player takes no further part in that tick, also when it respawned at once. Other arrows that touch it fly on.
+- Death: an arrow in flight shot by another player, or the player's own [bouncy arrow](#item) after its first bounce, kills on contact, unless the player catches it (see Catching below) or it is a swap arrow (see [Item](#item)), and so do a stomp (see Stomp below) and the blast of a bomb arrow, a mine or a hot potato (see [Item](#item)) and the [lava](#matches) of a match with sudden death, which cannot be caught. A [shield](#item) saves the player from any of them once. A player dies at most once per tick: the first arrow that touches it, in the order the arrows entered the room, gets the kill, and the player takes no further part in that tick, also when it respawned at once. Other arrows that touch it fly on.
 - Bounding shape: Circle (radius `rad`, 20 px, or 40 px for a [giant](#item)), for arrows, stomps, pickups and blocks alike. Players pass through each other, except for a stomp
 
 **Moving:** the server tracks which of W, A, S and D each player holds, and nothing about other keys.
@@ -403,12 +457,12 @@ All game entities implement this interface.
 - **Left the room**: a bomb arrow that leaves the room without landing is destroyed without a blast.
 - **Late tick**: an arrow that flew further than its length in its last tick can have passed a player that handled that tick before it. That player finds out one tick later (see [Arrow](#arrow)), so the bomb waits for that tick before it explodes where it landed.
 
-**Absorbed death:** what would kill a player that has a shield pops the shield instead, whatever it is: an arrow, a stomp or a blast, its own included. The shield leaves `fx`, a `shield_popped` event says so, and the player carries on where it is, with its arrows, its shot and its movement as they were. It is no death and no kill, and no stomp kill either.
+**Absorbed death:** what would kill a player that has a shield pops the shield instead, whatever it is: an arrow, a stomp, the [lava](#matches) or a blast, its own included. The shield leaves `fx`, a `shield_popped` event says so, and the player carries on where it is, with its arrows, its shot and its movement as they were. It is no death and no kill, and no stomp kill either.
 - **Arrow**: the arrow that hit is used up as by a kill, and an ordinary one lies there instead, so the room loses no arrow. It does not come out of the player's own count. A bomb arrow explodes as on any hit.
 - **Stomp**: the stomper bounces as after a kill. A player that its shield saved from a stomp also bounces off one that it stomped itself at that moment.
 - **Grace**: for 0.5 s after the pop (`PlayerShieldGraceSec`), on the room's sim clock, the player cannot die. Hits in that time are absorbed in the same way, with no pop, and do not use up a new shield. Without it the blast of a bomb arrow would kill the player that just absorbed its hit, in the same tick.
 - **Catching** goes first: an arrow caught in an open catch window does not use up the shield.
-- `Reset()` and the start of a round take the shield away without a pop, and end the grace.
+- `Reset()` and the start of a round take the shield away without a pop, and end the grace. A player far behind in a match then starts the round with a new one (see [Matches](#matches)).
 
 **Feather boots:** for 8 s of sim time from the tick that took them, the player moves by other rules.
 - **Air moves**: it has 3 (`FeatherBootsAirMoves`) instead of 2, so it is committed only once `jc` is 3. A wall jump, and a loop through the room, still set `jc` to 1, which leaves it two.
@@ -591,12 +645,14 @@ Handlers: [http_handlers.go](../../backend/pkg/server/http_handlers.go)
 | Case | Status |
 |------|--------|
 | The bot is in the room | 200 |
-| The server refuses by itself: an invalid request, a wrong token, an unknown or full room | 400, 401, 403, 404, 409 |
+| The server refuses by itself: an invalid request, a wrong token, a player that is not the game master, an unknown or full room | 400, 401, 403, 404, 409 |
 | The Bot Service refuses, because the bot's join was refused, a limit of the service is reached, the model is unknown, or joining took too long | The status, error and `Retry-After` of the Bot Service. Without an error text in its answer, the error is "Bot Service error (status N)" |
 | The answer of the Bot Service is no JSON, or is no success though its status says so | 502 |
 | The Bot Service cannot be reached, or does not answer within 10 s | 503, "Bot Service unavailable" |
 
-**Rounds:** `POST /api/createGame` accepts `roundsToWin`: 0 or absent is free play, and 1 to 10 makes a match room (see [Matches](#matches)). Any other value gets 400, and so does one above 0 together with `trainingMode`. `/api/rooms/{id}/reset` returns 409 for a match room.
+**Only the game master manages bots:** `POST /api/rooms/{id}/bots` and `DELETE /api/rooms/{id}/bots/{botId}` answer 403 with the error "Only the game master can do that" to the token of any other player or spectator of the room (see [Game master](#game-master)). The check comes after that of the token, which answers 403 "Player token is not authorized for this room" to a token of nobody in the room, and before any request to the Bot Service. With [several pods](#several-pods) the owner of the room decides, as for every request about a room.
+
+**Rounds:** `POST /api/createGame` accepts `roundsToWin`: 0 or absent is free play, and 1 to 10 makes a match room (see [Matches](#matches)). Any other value gets 400, and so does one above 0 together with `trainingMode`. `/api/rooms/{id}/reset` returns 409 for a match room. `mapRotation` (bool, default false) gives every round but the first a new map, and `mapType` is then the map of the first round (see Map rotation under [Matches](#matches)). `suddenDeath` (bool, default false) gives a match room sudden death. Without `roundsToWin` either gets 400.
 
 **Player names** have at most 64 characters (`MaxPlayerNameLength`). `/api/createGame`, `/api/joinGame` and `POST /api/rooms/{id}/bots` return 400 for a longer one. The first two do so for an empty one too, while a bot without a name is called "Bot".
 
@@ -604,7 +660,7 @@ Handlers: [http_handlers.go](../../backend/pkg/server/http_handlers.go)
 
 **Rooms on other pods:** with `BACKEND_PEERS_HOST` set, `/api/joinGame` and every `/api/rooms/{id}/...` endpoint return the answer of the pod that holds the room, whichever pod the request reached. They return 503 with the error "Game server unavailable" if that pod cannot be found or reached (see [Several Pods](#several-pods)).
 
-**Request/Response types:** [http_handlers.go:149-300](../../backend/pkg/server/http_handlers.go#L149-L300)
+**Request/Response types:** [http_handlers.go:149-302](../../backend/pkg/server/http_handlers.go#L149-L302)
 
 ## WebSocket Protocol
 
@@ -626,12 +682,16 @@ Message handlers: [message_handlers.go](../../backend/pkg/server/message_handler
 |------|---------|
 | `GameState` | Object states + events + training info or match + room effects, numbered by `seq` and timed by `simTimeMs` |
 | `Spectators` | Spectator list update |
-| `RejoinGameResponse` | Reconnection confirmation, with the room and player info and `mapTheme`, the theme of the room's map (see [Maps](#maps)) |
+| `RejoinGameResponse` | Reconnection confirmation, with the room and player info and `mapTheme`, the theme of the room's map at the time of the rejoin (see [Maps](#maps)); full updates carry it too |
 | `ErrorMessage` | Error notification |
 
-**Order of updates:** each update is sent on goroutines of its own, so a slow client does not hold up the others, and two updates can arrive in the wrong order. Every `GameState` message carries `seq`, an integer that grows with each update of its room, from 1. It is taken in the same hold of the simulation lock as the states the message carries (`eventUpdate` and `fullUpdate`), so of two updates the one whose states were read later has the higher `seq`. A client may miss numbers, such as those of updates throttled for spectators. The game client drops what a message says about an object when it has applied a newer message about it (see [frontend.md](frontend.md#order-of-updates)). bot2 ignores `seq`.
+**Order of updates:** each update is sent on goroutines of its own, so a slow client does not hold up the others, and two updates can arrive in the wrong order. Every `GameState` message carries `seq`, an integer that grows with each update of its room, from 1. It is taken in the same hold of the simulation lock as the states the message carries (`eventUpdate` and `fullUpdate`), so of two updates the one whose states were read later has the higher `seq`. A client may miss numbers, such as those of updates throttled for spectators. The game client drops what a message says about an object when it has applied a newer message about it (see [frontend.md](frontend.md#order-of-updates)). bot2 drops a full update older than the last full one it applied, and otherwise ignores `seq` (see [bot.md](bot.md#game-client-client)).
 
-**Sim time:** every `GameState` message carries `simTimeMs`, the room's sim clock (see [Extrapolation](#extrapolation)) in milliseconds, read in the same hold of the simulation lock as its states. The response of `/api/rooms/{id}/state` carries it too. It is the time base of the `shts`, `shcd`, `dcd`, `ccd` and `fx` values in player states, so a client that needs to know how long a shot has been held, or what is left of a cooldown, compares them with it and never with its own clock. Live bots do (see [bot.md](bot.md#bot-implementations-bots)). The game client uses it only for the time left of a player item.
+**Sim time:** every `GameState` message carries `simTimeMs`, the room's sim clock (see [Extrapolation](#extrapolation)) in milliseconds, read in the same hold of the simulation lock as its states. The response of `/api/rooms/{id}/state` carries it too. It is the time base of the `shts`, `shcd`, `dcd`, `ccd` and `fx` values in player states, so a client that needs to know how long a shot has been held, or what is left of a cooldown, compares them with it and never with its own clock. Live bots do (see [bot.md](bot.md#bot-implementations-bots)). The game client uses it for the time left of a player item, of a room effect and of a countdown, and for the surface of the lava.
+
+**Map theme:** every full update carries `mapTheme`, the theme of the map whose blocks it carries (see [Maps](#maps)), so that the theme changes with the blocks when a round starts on another map. Other updates leave it out.
+
+**Game master:** every full update carries `gameMasterId`, the ID of the room's [game master](#game-master), and leaves it out while the room has none. Other updates always leave it out. A change of the role sends a full update at once. It names a player, which every update does anyway, so it tells nothing about where a cloaked one is.
 
 **Room effects:** every `GameState` message carries `roomEffects` while a [room item](#item) acts, full updates included, so a player who joins sees it at once. It maps each kind to the sim time in milliseconds, in the unit of `simTimeMs`, at which it ends, as `{"lowgravity": 9280}`. It is left out when none acts, so a message without it says that none does.
 
@@ -648,11 +708,13 @@ Message handlers: [message_handlers.go](../../backend/pkg/server/message_handler
 }
 ```
 
-`round` counts from 1, and is 0 while `waiting`. `winnerId` and `winnerName` name the winner of the round or match that is over, also after it left; they are empty in a draw, while `waiting` and while `playing`. `scores` lists the players in the room in join order. A change of the phase always sends an update, also in a tick that changed no object, as when everybody is dead. It is a full one, and carries the events of its tick.
+`round` counts from 1, and is 0 while `waiting`. `winnerId` and `winnerName` name the winner of the round or match that is over, also after it left; they are empty in a draw and in the other phases. During `countdown`, and in no other phase, `match` also carries `countdownEndMs`, the sim time in milliseconds, in the unit of `simTimeMs`, at which the countdown ends. During `match_over`, and in no other phase, `match` carries `awards`, the [awards](#matches) of the match in the order of their table, each with its `kind`, the `playerId` and `name` of the player that got it, and its `count`, as in `"awards": [ { "kind": "shots", "playerId": "<playerId>", "name": "Ann", "count": 12 } ]`. It is left out when there are none, and is the same until the phase ends. A client ignores a `kind` it does not know, so new kinds can be added. `scores` lists the players in the room in join order. A change of the phase always sends an update, also in a tick that changed no object, as when everybody is dead. It is a full one, and carries the events of its tick.
+
+**Lava:** while `playing` in a room with [sudden death](#matches), `match` also carries `lava`, as `{"startMs": 45000, "endMs": 65000, "fromY": 640, "toY": -40}`. Its surface moves evenly from `fromY` at `startMs` to `toY` at `endMs`. The times are sim times in the unit of `simTimeMs`, so a client works out where the surface is, and a room where nothing happens needs no updates for it. It is there from the start of the round, so a client can announce the lava. In any other phase, and without sudden death, it is left out.
 
 An update is written to a connection only while that connection is in the room. So after a `RejoinGameResponse` a client gets no update of the room it was in before, whose `seq` would be unrelated.
 
-**Event processing flow:** [message_handlers.go:247-374](../../backend/pkg/server/message_handlers.go#L247-L374)
+**Event processing flow:** [message_handlers.go:247-378](../../backend/pkg/server/message_handlers.go#L247-L378)
 
 ## Several Pods
 
@@ -832,9 +894,9 @@ Each tick:
 
 | Item | Location |
 |------|----------|
-| `TrainingOptions` struct | [game_room.go:70-84](../../backend/pkg/server/game_room.go#L70-L84) |
-| `IsTrainingComplete()` | [game_room.go:844-868](../../backend/pkg/server/game_room.go#L844-L868) |
-| Spectator throttling | [game_room.go:1046-1057](../../backend/pkg/server/game_room.go#L1046-L1057) |
+| `TrainingOptions` struct | [game_room.go:74-88](../../backend/pkg/server/game_room.go#L74-L88) |
+| `IsTrainingComplete()` | [game_room.go:960-984](../../backend/pkg/server/game_room.go#L960-L984) |
+| Spectator throttling | [game_room.go:1173-1184](../../backend/pkg/server/game_room.go#L1173-L1184) |
 
 **Options:**
 - `TickMultiplier` (1.0-20.0x) - Raises tick frequency (a 20ms tick becomes 20ms / multiplier). It does not change game speed: objects still move by velocity times sim-clock time elapsed, so in a wall-clock room a game runs at real-time speed whatever the multiplier; more ticks only sample it more often. A room with one above 1 is an **accelerated room**, which `POST /api/createGame` makes only on a server started with `TRAINING_STEP_API_ENABLED=true` (400 otherwise).
@@ -863,18 +925,18 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 
 | Item | Location |
 |------|----------|
-| `SpectatorThrottler` struct | [game_room.go:88-92](../../backend/pkg/server/game_room.go#L88-L92) |
-| `ShouldThrottleSpectatorUpdate()` | [game_room.go:1046-1057](../../backend/pkg/server/game_room.go#L1046-L1057) |
+| `SpectatorThrottler` struct | [game_room.go:92-96](../../backend/pkg/server/game_room.go#L92-L96) |
+| `ShouldThrottleSpectatorUpdate()` | [game_room.go:1173-1184](../../backend/pkg/server/game_room.go#L1173-L1184) |
 
 ## Concurrency Model
 
 | Scope | Lock | Location | Protects |
 |-------|------|----------|----------|
 | Server | `serverLock` | [server.go:82](../../backend/pkg/server/server.go#L82) | Connection maps, activity tracking |
-| Room | `simLock` | [game_room.go:107](../../backend/pkg/server/game_room.go#L107) | The room's simulation: one event, reset, join, leave or state read at a time. Also the state of its match |
-| Room | `LockObject` | [game_room.go:111](../../backend/pkg/server/game_room.go#L111) | Player list, stats, kill count, episode and training start time |
+| Room | `simLock` | [game_room.go:117](../../backend/pkg/server/game_room.go#L117) | The room's simulation: one event, reset, join, leave or state read at a time. Also the state of its match |
+| Room | `LockObject` | [game_room.go:121](../../backend/pkg/server/game_room.go#L121) | Player list and the connections of its players, stats, kill count, episode and training start time, and the [game master](#game-master) |
 | Stepped room | `stepLock` | [game_room.go](../../backend/pkg/server/game_room.go) | One step at a time per stepped room |
-| Room spawn random | `lockedRand.mu` | [game_room.go:187](../../backend/pkg/server/game_room.go#L187) | Per-room random source (`*rand.Rand` is not concurrency-safe) |
+| Room spawn random | `lockedRand.mu` | [game_room.go:209](../../backend/pkg/server/game_room.go#L209) | Per-room random source (`*rand.Rand` is not concurrency-safe) |
 | Connection | `WriteMutex` | [server.go:60](../../backend/pkg/server/server.go#L60) | Concurrent WebSocket writes |
 | GameObject | `Mutex` | [base_game_object.go:69](../../backend/pkg/server/game_objects/base_game_object.go#L69) | State read/write |
 | Player | `eventMutex` | [player_game_object.go](../../backend/pkg/server/game_objects/player_game_object.go) | One event at a time per player: held keys, dash, wall jump, respawn deadline, and the state as a whole |
@@ -888,7 +950,7 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 
 When ticks fall behind, the waiting ones run one after another. Each moves the room to the sim clock's time by then, so a late one does little.
 
-**Lock order:** `stepLock`, then `simLock`, then `LockObject`, then a player's `eventMutex`, then the ObjectManager's `Mutex`. Nothing that holds one of the later ones waits for `simLock`. No connection is written to while it is held: an update is queued after its release, and each connection is written to on a goroutine of its own (`writeToRoomConnection`), so one that stopped reading holds up only itself. A connection's `WriteMutex` comes before `serverLock`: `writeToRoomConnection` checks, holding both, that the connection is still in the room. So never write to a connection, or wait for its `WriteMutex`, while holding `serverLock`.
+**Lock order:** `stepLock`, then `simLock`, then `LockObject`, then a player's `eventMutex`, then the ObjectManager's `Mutex`. Nothing that holds one of the later ones waits for `simLock`. No connection is written to while it is held: an update is queued after its release, and each connection is written to on a goroutine of its own (`writeToRoomConnection`), so one that stopped reading holds up only itself. A connection's `WriteMutex` comes before `serverLock`: `writeToRoomConnection` checks, holding both, that the connection is still in the room. So never write to a connection, or wait for its `WriteMutex`, while holding `serverLock`. `serverLock` comes before a room's `LockObject`: the cleanup asks a room whether it has people, and the server tells a room who has a connection, while holding it. So a holder of `LockObject` or `simLock` never waits for `serverLock`.
 
 **One event at a time per player:** `Handle`, `GetState` and `Reset` of a player, and each step of the stomp check on it, hold its `eventMutex` from start to end, so a read that does not take the simulation lock sees no half-written state either. `Mutex` still guards each state value for readers that do not wait, such as another object's collision check. A player inside an event may take the ObjectManager's `Mutex` (a respawn looks for a free spawn location), so `GetState` is never called with that held, and an event never takes `simLock` or `LockObject` or calls a player's `GetState`. A respawn reads the other players through `Location()` instead. The stomp check after a tick takes one player's `eventMutex` at a time.
 
@@ -905,7 +967,7 @@ The server reports what happens in its games to a SIEM (a security monitoring sy
 - **SIEM event**: one OTLP log record about something that happened in the game. Not a game event (`GameEvent`, see [Event System](#event-system)), which drives the simulation.
 - **SIEM endpoint**: the base URL of an OTLP/HTTP receiver that feeds the SIEM, such as `http://collector.example.svc:4318`. The server posts to `<base>/v1/logs`.
 - **Room mode**: `training` for a training room, else `match` for a [match room](#matches), else `free_play`.
-- **Denied access**: a request refused for a wrong room code, room password, player or player token.
+- **Denied access**: a request refused for a wrong room code, room password, player or player token, or for a player that is not the [game master](#game-master).
 
 | Item | Location |
 |------|----------|
@@ -934,10 +996,11 @@ The names and attributes are a contract with the SIEM's dashboards and rules. Ad
 - `player_not_found`: an unknown player on a rejoin or a bot action.
 - `missing_token`: no token, or an empty one. The token is checked before the room, so the room may not exist.
 - `invalid_token`: a token that is not the player's, or no player's of the room.
+- `not_game_master`: on `add_bot` or `remove_bot`, a token of a player or spectator of the room that is not its [game master](#game-master).
 
 Each record has the event name as its name and also as its body, for receivers that do not know the name field. Its time is wall-clock time, not sim time. Its severity is WARN for denied access and limited clients, and INFO for the rest. Records carry `service.name` `towerfall-backend` and a `service.instance.id` that is random for each process.
 
-**No text from a request goes into an event:** no player or room name, room code, password, token or address, and no ID as the client sent it. Room and player IDs are random UUIDs made for one room and one join, and come from the room and player that were found. `room.map` is the name of one of the server's maps.
+**No text from a request goes into an event:** no player or room name, room code, password, token or address, and no ID as the client sent it. Room and player IDs are random UUIDs made for one room and one join, and come from the room and player that were found. `room.map` is the name of one of the server's maps, the one the room was created with. With [map rotation](#matches) that is the map of its first round.
 
 **Order:** `room.created` and the `player.joined` of its creator come before any other event of the room. A create that fails sends nothing. Neither does a join to a full room: it is refused, but not denied access.
 
@@ -996,6 +1059,8 @@ Besides, at most 10 rooms that one client created exist at once (`open_rooms`), 
 
 Maps are defined as JSON metadata + ASCII layout files. Layout format: 'B' = block, '.' or space = empty.
 
+Every map has the same canvas size, 40×30 cells, which a test checks (`TestGetAllMapsMetadata_ShippedMaps_OneCanvasSize`): a room with [map rotation](#matches) plays them all, and its players and arrows wrap to one canvas, that of the map the room was created with.
+
 The `theme` of the metadata names the art the game client draws the map with, a key of `ROOM_THEMES` in [RoomThemes.js](../../frontend/public/RoomThemes.js) (see [frontend.md](frontend.md#blocks-and-backdrop-blocklayerjs)). It changes nothing in the game. The client draws a theme it does not know as its default one, so a test on each side checks that every map names a known theme.
 
 `CreateMapFromFile` merges `B` cells into rectangles with a greedy row-major scan (extend right, then down) and creates one block per rectangle, in scan order. Rectangles match bot2's `MapEncoder`, which reads each block as its bounding box.
@@ -1012,5 +1077,5 @@ The `theme` of the metadata names the art the game client draws the map with, a 
 | New check of a token, password or player | Report a refusal with `reportDenied()`, as the handlers do, and list a new `operation` or `reason` in [SIEM Events](#siem-events) |
 | New SIEM event | Add a method to `siemEvents` in `siem_events.go`, with no text from a request, and a row in [SIEM Events](#siem-events). If a client can cause it without a login, a [client limit](#client-limits) has to bound it |
 | New event type | Add to `game_event.go`, subscribe in relevant objects, and add it to `isExternalEvent()` if clients need it. Then list any position of a player in it in `PlayerPositions()` in `cloak.go`. If all it tells is what a player does, add it to `tellsActionOf()` in `types/api_types.go` too, which finds the player by that entry |
-| New map | Add JSON + layout file to `game_maps/meta/`, with a `theme` from `ROOM_THEMES` |
+| New map | Add JSON + layout file to `game_maps/meta/`, with a `theme` from `ROOM_THEMES` and the canvas size of the other maps. Rooms with map rotation play it too |
 | New physics constant | Add to `constants/constants.go` |
