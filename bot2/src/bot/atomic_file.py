@@ -62,6 +62,11 @@ def read_text(path: Path) -> str:
     )
 
 
+def remove_file(path: Path) -> None:
+    """Remove a file that another process may have open, if it is there."""
+    _retry_while_busy(lambda: path.unlink(missing_ok=True), _in_use)
+
+
 def move_into_place(temporary: Path, path: Path) -> None:
     """Rename a finished file over another, or to a name not yet taken.
 

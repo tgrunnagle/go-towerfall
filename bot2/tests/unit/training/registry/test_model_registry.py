@@ -9,6 +9,7 @@ import pytest
 import yaml
 from stable_baselines3 import PPO
 
+from bot.training.registry import storage_backend
 from bot.training.registry import (
     LegacyModelError,
     ModelAlreadyExistsError,
@@ -317,6 +318,41 @@ class TestRegistryIndex:
         assert [m.model_id for m in backend.list_all_metadata()] == ["ppo_gen_001"]
         assert "ppo_gen_000" in caplog.text
 
+    def test_unreadable_metadata_is_left_out(
+        self,
+        temp_registry_path: Path,
+        sample_metrics: TrainingMetrics,
+        caplog: pytest.LogCaptureFixture,
+    ):
+        backend = StorageBackend(temp_registry_path)
+        backend.initialize()
+        backend.save_metadata(_native_metadata("ppo_gen_000", sample_metrics))
+        backend.save_metadata(_native_metadata("ppo_gen_001", sample_metrics, 1))
+        backend.get_metadata_path("ppo_gen_000").write_text("{", encoding="utf-8")
+
+        assert [m.model_id for m in backend.list_all_metadata()] == ["ppo_gen_001"]
+        assert "ppo_gen_000" in caplog.text
+
+    @pytest.mark.parametrize(
+        ("text", "message"),
+        [
+            ("", "no 'models' list"),
+            ("# only a comment\n", "no 'models' list"),
+            ("model: []\n", "no 'models' list"),
+            ("models:\n- ppo_gen_000\n- ppo_gen_000\n", "more than once"),
+        ],
+    )
+    def test_damaged_index_is_refused(
+        self, temp_registry_path: Path, text: str, message: str
+    ):
+        """Not read as an empty registry, which the next write would make it."""
+        backend = StorageBackend(temp_registry_path)
+        backend.initialize()
+        (temp_registry_path / "index.yaml").write_text(text, encoding="utf-8")
+
+        with pytest.raises(ValueError, match=message):
+            backend.list_all_metadata()
+
     def test_unlisted_model_directory_is_not_listed(
         self, temp_registry_path: Path, sample_metrics: TrainingMetrics
     ):
@@ -377,6 +413,77 @@ class TestLegacyIndex:
 
         assert metadata_path.is_file()
         assert backend.load_metadata("ppo_gen_001") is not None
+
+    def test_delete_as_first_write_converts_it(self, legacy_path: Path):
+        backend = StorageBackend(legacy_path)
+        backend.initialize()
+        assert backend.delete_model("ppo_gen_000")
+
+        assert not (legacy_path / "index.json").exists()
+        assert backend._read_index().models == ["ppo_gen_001"]
+
+    def test_index_yaml_wins_over_a_leftover_index_json(
+        self, legacy_path: Path, sample_metrics: TrainingMetrics
+    ):
+        """A conversion that could not remove index.json; the next write does."""
+        (legacy_path / "index.yaml").write_text(
+            "models:\n- ppo_gen_001\n", encoding="utf-8"
+        )
+        backend = StorageBackend(legacy_path)
+        backend.initialize()
+        assert [m.model_id for m in backend.list_all_metadata()] == ["ppo_gen_001"]
+
+        backend.save_metadata(_native_metadata("ppo_gen_002", sample_metrics, 2))
+        assert not (legacy_path / "index.json").exists()
+        assert backend._read_index().models == ["ppo_gen_001", "ppo_gen_002"]
+
+    def test_index_json_that_cannot_be_removed_is_left_for_the_next_write(
+        self,
+        legacy_path: Path,
+        sample_metrics: TrainingMetrics,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ):
+        """As on Windows while another process has it open."""
+
+        def busy(path: Path) -> None:
+            raise PermissionError(f"in use: {path}")
+
+        backend = StorageBackend(legacy_path)
+        backend.initialize()
+        with monkeypatch.context() as patch:
+            patch.setattr(storage_backend, "remove_file", busy)
+            backend.save_metadata(_native_metadata("ppo_gen_002", sample_metrics, 2))
+
+        assert (legacy_path / "index.json").exists()
+        assert "index.json" in caplog.text
+        assert [m.model_id for m in backend.list_all_metadata()] == [
+            "ppo_gen_000",
+            "ppo_gen_001",
+            "ppo_gen_002",
+        ]
+        backend.delete_model("ppo_gen_002")
+        assert not (legacy_path / "index.json").exists()
+
+    def test_reader_racing_the_conversion_finds_index_yaml(
+        self, legacy_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        """index.yaml written and index.json removed between a reader's two reads."""
+        backend = StorageBackend(legacy_path)
+        backend.initialize()
+        real_read_text = storage_backend.read_text
+
+        def convert_after_first_read(path: Path) -> str:
+            if path.name == "index.yaml" and not (legacy_path / "index.yaml").exists():
+                (legacy_path / "index.yaml").write_text(
+                    "models:\n- ppo_gen_000\n- ppo_gen_001\n", encoding="utf-8"
+                )
+                (legacy_path / "index.json").unlink()
+                raise FileNotFoundError(path)
+            return real_read_text(path)
+
+        monkeypatch.setattr(storage_backend, "read_text", convert_after_first_read)
+        assert backend._read_index().models == ["ppo_gen_000", "ppo_gen_001"]
 
     def test_empty_directory_holds_no_registry(self, tmp_path: Path):
         assert not StorageBackend.holds_registry(tmp_path)

@@ -12,9 +12,9 @@ from pathlib import Path
 
 import filelock
 import yaml
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
 
-from bot.atomic_file import read_text, replace_text
+from bot.atomic_file import read_text, remove_file, replace_text
 from bot.training.registry.model_metadata import ModelMetadata
 
 logger = logging.getLogger(__name__)
@@ -35,6 +35,14 @@ class RegistryIndex(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     models: list[str] = []
+
+    @field_validator("models")
+    @classmethod
+    def _ids_are_unique(cls, models: list[str]) -> list[str]:
+        repeated = sorted({model for model in models if models.count(model) > 1})
+        if repeated:
+            raise ValueError(f"models listed more than once: {', '.join(repeated)}")
+        return models
 
 
 class StorageBackend:
@@ -59,7 +67,10 @@ class StorageBackend:
     A registry written before `index.yaml` has an `index.json` instead, which
     held a copy of every model's metadata. It reads as it is, its models' IDs
     taken from it, and the first change to its index replaces it with an
-    `index.yaml`.
+    `index.yaml`. Stop every process that uses a registry before upgrading
+    across that change: code from before it locks `index.json.lock`, so it
+    does not wait for this code, and after the conversion it writes an
+    `index.json` that this code does not read.
     """
 
     INDEX_FILENAME = "index.yaml"
@@ -133,18 +144,40 @@ class StorageBackend:
 
         Returns:
             RegistryIndex of the registered models, empty if there is no index
+
+        Raises:
+            ValueError: If `index.yaml` has no `models` list, or lists a model
+                more than once
         """
         try:
-            text = read_text(self._index_path)
+            return self._read_yaml_index()
         except FileNotFoundError:
             pass
-        else:
-            return RegistryIndex.model_validate(yaml.safe_load(text) or {})
         try:
             legacy = json.loads(read_text(self._legacy_index_path))
         except FileNotFoundError:
-            return RegistryIndex()
+            # A conversion may have written index.yaml and removed index.json
+            # between the two reads above.
+            try:
+                return self._read_yaml_index()
+            except FileNotFoundError:
+                return RegistryIndex()
         return RegistryIndex(models=list(legacy.get("models", {})))
+
+    def _read_yaml_index(self) -> RegistryIndex:
+        """Read `index.yaml`, which must have a `models` list.
+
+        Raises:
+            FileNotFoundError: If there is no `index.yaml`
+            ValueError: If it has no `models` list, or lists a model twice
+        """
+        data = yaml.safe_load(read_text(self._index_path))
+        if not isinstance(data, dict) or "models" not in data:
+            raise ValueError(f"{self._index_path} has no 'models' list")
+        try:
+            return RegistryIndex.model_validate(data)
+        except ValueError as e:
+            raise ValueError(f"{self._index_path}: {e}") from e
 
     def _write_index(self, index: RegistryIndex) -> None:
         """Replace the registry index on disk, whole.
@@ -163,7 +196,17 @@ class StorageBackend:
         body = yaml.safe_dump(index.model_dump(), sort_keys=False)
         replace_text(self._index_path, INDEX_HEADER + body)
         if legacy:
-            self._legacy_index_path.unlink()
+            # Best effort: index.yaml is in place and wins, and the next write
+            # tries again.
+            try:
+                remove_file(self._legacy_index_path)
+            except OSError as e:
+                logger.warning(
+                    "Could not remove %s, which %s replaces: %s",
+                    self._legacy_index_path,
+                    self.INDEX_FILENAME,
+                    e,
+                )
 
     def _keep_legacy_metadata(self) -> None:
         """Write the metadata file of every model in `index.json` that lacks one."""
@@ -244,8 +287,8 @@ class StorageBackend:
     def save_metadata(self, metadata: ModelMetadata) -> None:
         """Save a model's metadata, and add the model to the index.
 
-        The metadata file is written first, so a model the index lists always
-        has one. This method is thread-safe and uses file locking to prevent
+        The metadata file is written first, so the index on disk never names a
+        model without one. This method is thread-safe and uses file locking to prevent
         concurrent writes.
 
         Args:
@@ -278,15 +321,27 @@ class StorageBackend:
         """List the metadata of every model the index names.
 
         Reads the index and each model's metadata file. Takes no lock, which
-        would write a file: every write replaces its file whole. A listed model
-        whose metadata file is missing is logged and left out.
+        would write a file: every write replaces its file whole. The index on
+        disk never names a model without its metadata file, but a listing that
+        overlaps a delete can find one gone. A listed model whose metadata file
+        is missing or cannot be read is logged and left out.
 
         Returns:
             List of ModelMetadata for all registered models
         """
         listed = []
         for model_id in self._read_index().models:
-            metadata = self.load_metadata(model_id)
+            try:
+                metadata = self.load_metadata(model_id)
+            except ValueError as e:
+                logger.warning(
+                    "Model '%s' of %s has an unreadable %s; left out: %s",
+                    model_id,
+                    self.registry_path,
+                    self.METADATA_FILENAME,
+                    e,
+                )
+                continue
             if metadata is None:
                 logger.warning(
                     "Model '%s' is in the index of %s but has no %s; left out",
@@ -302,7 +357,7 @@ class StorageBackend:
         """Delete a model from the registry.
 
         This method is thread-safe. It takes the model out of the index before
-        it removes the model's files, so a reader never finds a listed model
+        it removes the model's files, so the index on disk never names a model
         without them.
 
         Args:
