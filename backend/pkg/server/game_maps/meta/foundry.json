@@ -1,0 +1,19 @@
+{
+  "map_name": "Foundry",
+  "theme": "castle",
+  "layout_file": "foundry_layout.txt",
+  "origin_index": {
+    "x": 0,
+    "y": 0
+  },
+  "spawn_indices": [
+    {"x": 8, "y": 4},
+    {"x": 32, "y": 4},
+    {"x": 14, "y": 23},
+    {"x": 26, "y": 23}
+  ],
+  "view_size": {
+    "x": 40,
+    "y": 30
+  }
+}

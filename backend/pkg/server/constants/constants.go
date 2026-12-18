@@ -27,6 +27,9 @@ const (
 	ObjectTypeBlock  = "block"
 	ObjectTypeArrow  = "arrow"
 	ObjectTypeItem   = "item"
+	// The cells of a map that do something to a player who touches them. Neither is solid
+	ObjectTypeJumpPad = "jump_pad" // throws a player up
+	ObjectTypeSpikes  = "spikes"   // kills a player
 )
 
 // Item kinds. game_objects.ItemKinds lists those that can drop
@@ -197,4 +200,10 @@ const (
 const (
 	BlockSizeUnitMeters float64 = 1.0
 	BlockSizeUnitPixels float64 = BlockSizeUnitMeters * PxPerMeter
+)
+
+// Jump pad and spikes constants
+const (
+	JumpPadSpeedMetersPerSec = MaxVelocityMetersPerSec // up, of a player that a jump pad throws
+	SpikesInsetPx            = 4.0                     // the part of each side of a spikes cell that does not kill
 )

@@ -257,6 +257,14 @@ func (s *Server) handleConnection(conn *Connection) {
 			}
 			s.handlePlayerClick(conn, req)
 
+		case "ItemVote":
+			var req types.ItemVoteRequest
+			if err := json.Unmarshal(msg.Payload, &req); err != nil {
+				log.Printf("Error unmarshalling ItemVote payload: %v", err)
+				continue
+			}
+			s.handleItemVote(conn, req)
+
 		case "ExitGame":
 			var req types.ExitGameRequest
 			if err := json.Unmarshal(msg.Payload, &req); err != nil {

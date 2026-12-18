@@ -2632,7 +2632,7 @@ func TestHandleGetMaps_ShippedMaps_LayoutFillsCanvas(t *testing.T) {
 			t.Errorf("map %q has %d rows for a canvas %d high", m.Type, len(m.Layout), m.CanvasSizeY)
 		}
 		for y, row := range m.Layout {
-			if len(row)*cell != m.CanvasSizeX || strings.Trim(row, "B.") != "" {
+			if len(row)*cell != m.CanvasSizeX || strings.Trim(row, "B.JS") != "" {
 				t.Errorf("map %q row %d is %q, for a canvas %d wide", m.Type, y, row, m.CanvasSizeX)
 			}
 		}

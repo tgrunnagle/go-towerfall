@@ -1,6 +1,6 @@
 import { Constants } from './Constants.js';
+import { drawItemAt } from './ItemIcon.js';
 import { itemKind } from './ItemKinds.js';
-import { ART_SCALE, FRAMES, sprites } from './Sprites.js';
 
 // The effects of room items that act on everyone, such as the low gravity, from the
 // roomEffects of the server's updates. Each update has them while they act, each kind with
@@ -73,22 +73,10 @@ export class RoomEffects {
         laidOut.forEach(({ kind, text, width }) => {
             canvasCtx.fillStyle = Constants.ROOM_EFFECT_BG_COLOR;
             canvasCtx.fillRect(left, top, width, height);
-            drawIcon(canvasCtx, kind, left + padding + iconSize / 2, top + height / 2, iconSize);
+            drawItemAt(canvasCtx, kind, left + padding + iconSize / 2, top + height / 2, iconSize);
             canvasCtx.fillStyle = Constants.ROOM_EFFECT_TEXT_COLOR;
             canvasCtx.fillText(text, left + padding + iconSize + gap, top + height / 2);
             left += width + gap;
         });
-    }
-}
-
-// Draws the item of a kind centred at (x, y) within size each way: its sprite, or a plain
-// shape until the sprites are loaded
-function drawIcon(canvasCtx, kind, x, y, size) {
-    const { itemFrame, drawPlain } = itemKind(kind);
-    if (itemFrame && sprites.isLoaded('items')) {
-        const { w, h } = FRAMES[itemFrame];
-        sprites.draw(canvasCtx, itemFrame, x - w * ART_SCALE / 2, y - h * ART_SCALE / 2);
-    } else {
-        drawPlain(canvasCtx, x, y, size / 2);
     }
 }

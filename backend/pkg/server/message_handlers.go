@@ -244,6 +244,18 @@ func (s *Server) handlePlayerClick(conn *Connection, req types.PlayerClickReques
 	s.processEvent(room, event)
 }
 
+// handleItemVote sets the sender's vote on the kind of the next item. A vote that does not
+// count is dropped without an answer, and one that does changes nothing that an update shows.
+func (s *Server) handleItemVote(conn *Connection, req types.ItemVoteRequest) {
+	room, _, exists := s.findRoomAndPlayer(conn, conn.RoomID, conn.PlayerID)
+	if !exists {
+		log.Printf("handleItemVote: Failed for find room %s or player %s", conn.RoomID, conn.PlayerID)
+		return
+	}
+	s.updateConnectionActivity(conn)
+	room.castItemVote(conn.PlayerID, req.Kind)
+}
+
 // processEvent applies an event to a room and queues the resulting update for the
 // room's WebSocket connections.
 func (s *Server) processEvent(room *GameRoom, event *game_objects.GameEvent) {

@@ -4,7 +4,8 @@ import { test } from 'node:test';
 import { readPad } from '../public/Gamepad.js';
 import { fakePad } from './fake-browser.mjs';
 import {
-    aimStick, assertSameAngle, clickMessage, keyMessage, loadGameWithInput, padCatchOrCancel, padDraw, PLAYER_ID, playerUpdate,
+    aimStick, assertSameAngle, clickMessage, itemVoteMessage, keyMessage, loadGameWithInput, padCatchOrCancel, padDraw, PLAYER_ID,
+    playerUpdate, VOTE_KINDS, voteUpdate,
 } from './fake-game.mjs';
 
 // Reads a pad that was at rest, frame by frame
@@ -144,4 +145,44 @@ test('a control held when the reading starts counts after its release', () => {
 test('a pad with fewer buttons and axes reads as let go', () => {
     const { keys, isDrawing, aimAngle } = readPad({ index: 0, axes: [], buttons: [] });
     assert.deepEqual({ keys, isDrawing, aimAngle }, { keys: [], isDrawing: false, aimAngle: null });
+});
+
+test('the D-pad votes for the dead', async (t) => {
+    const { game, padFrame, sent } = await loadGameWithInput(t);
+    const manager = game.gameStateManager;
+    const press = (button) => {
+        padFrame({ buttons: { [button]: 1 } });
+        const messages = sent();
+        padFrame({});
+        return [...messages, ...sent()];
+    };
+    const LEFT = 14, UP = 12, RIGHT = 15, DOWN = 13;
+    padFrame({});
+
+    manager.handleGameStateUpdate(voteUpdate({ seq: 1, dead: true }));
+    assert.deepEqual(press(LEFT), [itemVoteMessage(VOTE_KINDS[0])], 'left');
+    assert.deepEqual(press(UP), [itemVoteMessage(VOTE_KINDS[1])], 'up');
+    assert.deepEqual(press(RIGHT), [itemVoteMessage(VOTE_KINDS[2])], 'right');
+    assert.deepEqual(press(DOWN), [keyMessage('S', true), keyMessage('S', false)], 'down, which votes for nothing');
+    assert.equal(manager.itemVote.chosen, VOTE_KINDS[2]);
+
+    // Held as the player dies, the button lets go of its key, and votes once pressed again
+    manager.handleGameStateUpdate(voteUpdate({ seq: 2, dead: false }));
+    padFrame({ buttons: { [LEFT]: 1 } });
+    assert.deepEqual(sent(), [keyMessage('A', true)], 'left moves the living');
+    manager.handleGameStateUpdate(voteUpdate({ seq: 3, dead: true }));
+    padFrame({ buttons: { [LEFT]: 1 } });
+    assert.deepEqual(sent(), [keyMessage('A', false)], 'left held as the player died');
+    padFrame({});
+    assert.deepEqual(press(LEFT), [itemVoteMessage(VOTE_KINDS[0])], 'left pressed again');
+
+    // Alive again, the D-pad moves
+    manager.handleGameStateUpdate(voteUpdate({ seq: 4, dead: false }));
+    assert.deepEqual(press(LEFT), [keyMessage('A', true), keyMessage('A', false)], 'left');
+    assert.deepEqual(press(UP), [keyMessage('W', true), keyMessage('W', false)], 'up');
+    assert.deepEqual(press(RIGHT), [keyMessage('D', true), keyMessage('D', false)], 'right');
+
+    // Dead without a vote, it neither moves nor votes
+    manager.handleGameStateUpdate(voteUpdate({ seq: 5, dead: true, itemVote: null }));
+    assert.deepEqual(press(LEFT), [], 'left without a vote');
 });

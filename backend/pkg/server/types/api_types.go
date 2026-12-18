@@ -73,6 +73,11 @@ type ClientStateRequest struct {
 	Direction float64 `json:"dir"` // Direction in radians
 }
 
+// ItemVoteRequest is the vote of a dead player on the kind of the next item
+type ItemVoteRequest struct {
+	Kind string `json:"kind"` // One of the candidates of the vote
+}
+
 type PlayerClickRequest struct {
 	X      float64 `json:"x"`      // Click position X
 	Y      float64 `json:"y"`      // Click position Y
@@ -152,9 +157,11 @@ func HideCloaked(states, hidden map[string]map[string]interface{}) map[string]ma
 }
 
 // tellsActionOf reports whether all that the event says is what a player in hidden does: that it
-// caught an arrow, or ran into a block.
+// caught an arrow, ran into a block, or was thrown up by a jump pad.
 func (e GameUpdateEvent) tellsActionOf(hidden map[string]map[string]interface{}) bool {
-	if e.Type != game_objects.EventArrowCaught && e.Type != game_objects.EventObjectCollision {
+	switch e.Type {
+	case game_objects.EventArrowCaught, game_objects.EventObjectCollision, game_objects.EventJumpPadUsed:
+	default:
 		return false
 	}
 	return slices.ContainsFunc(e.PlayerPositions, func(position game_objects.PlayerPosition) bool {
@@ -207,6 +214,16 @@ type MatchStateInfo struct {
 	Awards []MatchAward `json:"awards,omitempty"`
 	// Lava is how the lava rises in this round, while playing in a room with sudden death
 	Lava *LavaInfo `json:"lava,omitempty"`
+	// ItemVote is the vote of the dead players on the kind of the next item, while one is open
+	ItemVote *ItemVoteInfo `json:"itemVote,omitempty"`
+}
+
+// ItemVoteInfo is the vote of the dead players on the kind of the next item
+type ItemVoteInfo struct {
+	// Kinds are the candidates, the kinds the vote is about
+	Kinds []string `json:"kinds"`
+	// EndMs is the sim time at which the item is due, in the unit of SimTimeMs
+	EndMs int64 `json:"endMs"`
 }
 
 // The kinds of award, in the order an update lists them

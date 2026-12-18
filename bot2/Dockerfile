@@ -32,8 +32,16 @@ RUN uv sync --frozen --no-install-project --no-default-groups --group cpu --no-c
 COPY src/ ./src/
 RUN uv sync --frozen --no-default-groups --group cpu --no-cache
 
-# The shipped models
+# The shipped models. They are stored in Git LFS, and a checkout without the LFS objects has
+# small text pointers in their place, which the service would leave out with one warning.
+# The build fails instead, and also when it finds no model.zip at all (a layout change or a
+# rename), with the image's own Python and its standard library only.
 COPY models/ ./models/
+RUN python -c "import pathlib, sys, zipfile; \
+models = sorted(pathlib.Path('models/models').glob('*/model.zip')); \
+models or sys.exit('No shipped models found: no bot2/models/models/*/model.zip.'); \
+bad = ', '.join(f'bot2/{path.as_posix()}' for path in models if not zipfile.is_zipfile(path)); \
+sys.exit(f'Not a zip archive, probably a Git LFS pointer: {bad}. Run git lfs pull and build again.' if bad else 0)"
 ENV MODEL_REGISTRY_PATH=/app/models
 
 ENV GAME_SERVER_HTTP_URL="http://backend-service:4000"

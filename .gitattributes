@@ -11,8 +11,9 @@
 go.mod text eol=lf
 go.sum text eol=lf
 
-# Pretrained bot2 models are stored in Git LFS (run `git lfs install` once before cloning)
+# Pretrained and shipped bot2 models are stored in Git LFS (run `git lfs install` once before cloning)
 bot2/pretrained/models/**/*.zip filter=lfs diff=lfs merge=lfs -text
+bot2/models/**/*.zip filter=lfs diff=lfs merge=lfs -text
 
 # A model trained by the lineup trainer records the SHA-256 of its spec file's bytes,
 # which test_pretrained.py checks, so keep the specs LF where core.autocrlf=true

@@ -37,7 +37,8 @@ frontend/
 │   ├── Gamepad.js                  # Turns an Xbox controller's state into held controls
 │   ├── Sprites.js                  # Sprite sheets: frame names, loading, drawing, tinting
 │   ├── ItemKinds.js                # How each kind of item is drawn
-│   ├── ItemIcon.js                 # A picture of an item, for the lobby
+│   ├── ItemIcon.js                 # A picture of an item, for the lobby, the banner of a room item and the item vote
+│   ├── ItemVote.js                 # The vote of the dead players on the next item, a row at the bottom
 │   ├── PlayerPose.js               # What a player's sprite shows, from its state
 │   ├── RoomThemes.js               # The room themes and a plain colour for each
 │   ├── BlockLayer.js               # Cached backdrop and tiled blocks, in the room's theme
@@ -53,6 +54,7 @@ frontend/
 │       ├── BulletGameObject.js     # Bullet projectiles
 │       ├── ArrowGameObject.js      # Collectable arrows
 │       ├── ItemGameObject.js       # Items that lie in the arena
+│       ├── TileGameObject.js       # Jump pads and spikes, cells of a map
 │       └── BlockGameObject.js      # Static platforms
 │
 ├── src/                            # React application
@@ -100,13 +102,14 @@ frontend/
 │   ├── sounds.test.mjs
 │   ├── split.test.mjs
 │   ├── sprites.test.mjs
-│   └── swap.test.mjs
+│   ├── swap.test.mjs
+│   └── tiles.test.mjs
 │
 ├── scripts/
 │   ├── generate-config.js          # .env -> public/config.js generator
 │   ├── generate-art.js             # Draws the pages' images in src/assets/ and crown.png, run by hand
 │   ├── generate-room-art.js        # Draws tiles.png and the backdrops, run by hand
-│   ├── room-tiles.js               # The tiles of each room theme, as text
+│   ├── room-tiles.js               # The tiles of each room theme, and of jump pads and spikes, as text
 │   └── pixel-art.js                # What the two art scripts share
 ├── nginx.conf                      # Serves the build: .js uncached, .png revalidated
 ├── craco.config.js                 # Path alias configuration (@/ -> src/)
@@ -300,6 +303,9 @@ Base class hierarchy with dual state management:
 ```
 GameObject                        # Server/client state separation (L12-74)
 ├── ItemGameObject                # Item that bobs in place
+├── TileGameObject                # Cell of a map, drawn by GameStateManager over the blocks
+│   ├── JumpPadGameObject         # Jump pad, which opens when it throws somebody
+│   └── SpikesGameObject          # Spikes
 └── GameObjectWithPosition        # Position + direction interpolation (L76-147)
     ├── PlayerGameObject          # Archer + name + arrow icons + shot indicator
     ├── BulletGameObject          # Fast projectile with trajectory
@@ -334,6 +340,7 @@ GameObject                        # Server/client state separation (L12-74)
 | **BulletGameObject** | [BulletGameObject.js](../../frontend/public/game_objects/BulletGameObject.js) | Create animation shows predicted trajectory (L6-24). Destroy animation shows expanding red circle (L26-44). |
 | **ArrowGameObject** | [ArrowGameObject.js](../../frontend/public/game_objects/ArrowGameObject.js) | Renders as a sprite with its tail at the position and its tip 20 px ahead (L71-89), like the server's hitbox, turned to the last `dir` the server sent. A landed arrow's state has no `dir`, except that of a bouncy arrow, so it keeps that angle, and one first seen landed points straight down (L10-12, kept by `setServerState()`, L18-24). One seen landing **quivers**: `quiverAngle()` (L93-98) turns it by up to `ARROW_QUIVER_MAX_RAD` (8 degrees) around its tip, settling within `ARROW_QUIVER_TIME_SEC` (0.25 s). Destroy animation shows an expanding 'X' for `ARROW_DESTROY_ANIMATION_TIME` (L146-173). |
 | **ItemGameObject** | [ItemGameObject.js](../../frontend/public/game_objects/ItemGameObject.js) | An item that lies in the arena, drawn by its kind (see Items below). No animations. |
+| **JumpPadGameObject**, **SpikesGameObject** | [TileGameObject.js](../../frontend/public/game_objects/TileGameObject.js) | A jump pad and spikes, cells of a map (see Blocks and backdrop below). Keep the base class's empty `render()`: `drawTile()` draws them. |
 | **BlockGameObject** | [BlockGameObject.js](../../frontend/public/game_objects/BlockGameObject.js) | Static polygon from a points array. Keeps the base class's empty `render()`: `BlockLayer` tiles it, or calls `drawFlat()` (L6-18) for a flat green fill. No animations. |
 
 ### Sprites ([Sprites.js](../../frontend/public/Sprites.js))
@@ -390,6 +397,10 @@ Until the sprites load, the plain circle has the same tint and no trail.
 
 **Tiles.** Each 20 px cell of a block is a 10×10 art pixel tile from the theme's row of `tiles.png`, whose columns are `TILES` in Sprites.js. The server merges cells into rectangles, so one platform can be several blocks: `tileCells()` (L40-59) gives a cell a top, such as grass or snow, only when no block has the cell above it. It also puts decorations in some free cells above and below blocks. They are only for show, and the choice depends on nothing but the cell's position, so every player sees the same ones. `gridCells()` (L7-28) returns null for a block that is not a rectangle on the grid, and it gets a flat fill instead.
 
+**Jump pads and spikes.** The cells of a map that do something to a player, `jump_pad` and `spikes` objects with the top left corner `x`, `y` and the size `w`, `h` of their cell (see [backend.md](backend.md#jump-pad-and-spikes)). They come in full updates, like the blocks. Their tiles are the last columns of `TILES`, `JumpPad`, `JumpPadUp` and `Spikes`, which `generate-room-art.js` draws from `PLAY_TILE_ART` in [room-tiles.js](../../frontend/scripts/room-tiles.js), the same in every theme's row, so a player knows them on any map. `GameStateManager.drawWorld()` draws them each frame, after the block layer and before every other object, and passes their cells to `BlockLayer.render()`, whose decorations keep out of them. Until the tile sheet loads a pad is a grey foot under an orange plate, and spikes are three grey triangles. On `jump_pad_used`, `handleJumpPadUsed()` opens the pad at the event's `x` and `y`: it shows `JumpPadUp`, its plate up, for `JUMP_PAD_OPEN_MS` (250 ms), and the `jumpPad` sound plays. The server does not send the event to the others while a cloak hides the player.
+
+**Map preview.** `drawMapPreview()` in [MapPreview.js](../../frontend/public/MapPreview.js) draws the layout of `GET /api/maps` in the lobby: `B` as blocks, `J` and `S` with the same tiles, and any other character as open space.
+
 ### Shot indicator ([PlayerGameObject.js](../../frontend/public/game_objects/PlayerGameObject.js))
 
 Every player, the current one and every other, draws an arc around its body that shows the state of its shot. The server is authoritative: it breaks a shot held `ArrowOverchargeBreakSec` past full charge and starts a shot cooldown (`sht`, `shts` and `shcd` in the player's state; see [backend.md](backend.md)). The indicator only draws it.
@@ -436,6 +447,7 @@ The server decides everything about items (see [backend.md](backend.md#item)). E
 - **Cloak.** The server hides a cloaked player from the other players: it sends them the place of its last shimmer, with `clk` true (see [backend.md](backend.md#item)). `renderInternal()` then draws nothing but `drawShimmer()`: a faint outline of the player's circle at that place, which starts when the `llut` of the state changes and fades in `CLOAK_SHIMMER_FADE_MS` (800 ms). So it shows once a second, also when the player stands still, the same with and without sprites. There is no name, arrow icon, effect, dash trail, shot indicator or catch ring, and no sound (see Sounds below). The client needs no rule about who sees what: the player itself and spectators get the true state, with `clk` false, and draw its body and effects half transparent (the kind's `wearerAlpha`, `CLOAK_WEARER_ALPHA`) while its `fx` has `cloak`. When the player shows again in the middle of a draw, its shot indicator stays away until the next one, since nobody else knows when that draw started.
 - **Giant.** Nothing is drawn for the `giant` in a player's `fx` besides the holder's time left: the player is as big as its `rad` says, 40 instead of 20 px, from the moment the server finds room for it. With sprites the archer is scaled (see Player sprite above), and without them the circle has that radius. Everything around a player, such as the rings, the shield's bubble, the name and the start of the aim line, keeps its distance from the edge of the body. The server moves `y` as it changes `rad`, so the feet stay where they are. A landing that throws players up has no event and no effect of its own: the players are drawn on their way up.
 - **Hot potato.** The item is drawn as a wrapped present (the `present` frame), so a new player finds out what it is by taking it. While a player's `fx` has `hotpotato`, `drawHotPotato()` in [ItemKinds.js](../../frontend/public/ItemKinds.js) draws it in the player's hands for every viewer: three red sticks of dynamite with a watch on them (the `dynamite` frame), or a red box with a watch until the sprites are loaded. The picture does not move. A bar shows the holder the time left, and a red glow around the holder (`HOT_POTATO_GLOW_OFFSET_PX`, 12 px outside its body) grows stronger until the end. The glow does not flash. A [giant](#items) has a bomb twice as big, and the glow is around all of it. `fuseTicks()` works out from the time left how often the fuse has ticked: 2 times a second when it is lit (`HOT_POTATO_FIRST_TICKS_PER_SEC`), rising evenly to 10 at the end (`HOT_POTATO_LAST_TICKS_PER_SEC`). Each tick makes a sound (see Sounds below), also the first one at a player who was just given it. No event tells of a pass: the bomb is drawn at whoever has it in `fx`. An `explosion` event draws the blast as for a bomb.
+- **Item vote.** In a match with item drops the dead players vote on the kind of the next item (see [backend.md](backend.md#gameroom)). While a vote is open, `match` carries `itemVote` with the candidates and the sim time at which the item is due, `endMs`. `ItemVote` in [ItemVote.js](../../frontend/public/ItemVote.js) times that end from when the message arrived, the earliest of a vote counting, as for the countdown. While the current player is dead, and for a spectator, `draw()` draws the candidates as a row of slots centred at the bottom of the canvas, each with the kind's icon (`drawItemAt()` in [ItemIcon.js](../../frontend/public/ItemIcon.js), as in the banner of a room item), and above the row "Next item" with the whole seconds left. For a dead player each slot has the number of its key, 1 to 3 (`ITEM_VOTE_KEYS`), and the one it chose has a yellow frame. A spectator gets no numbers, since it cannot vote. The keys 1 to 3, and on a controller D-pad left, up and right, send `ItemVote` with that candidate (`voteForItem()` in GameModule.js); the D-pad does that instead of moving while the player is dead (`readPad(pad, previous, { votes })` in [Gamepad.js](../../frontend/public/Gamepad.js)). For a living player, or once the vote has ended, they send nothing. The row goes when the vote ends, when an update has no `itemVote`, and when the player lives again. The vote on the next item starts with no choice marked.
 - **Time left.** `drawEffectBars()` (L413-428) draws a bar under the current player for each entry of its `fx` whose kind has a time limit (`effectSec`), one below the other, that shrinks to nothing as the time runs out. Nobody else's is drawn. The end in `fx` is on the server's sim clock, so `effectLeftMs()` compares it with the `simTimeMs` of the last update that had the player, plus the time since that update came. So it is right too after a reload of the page, off by network latency.
 
 **Sprites or shapes.** Whatever an item looks like is a sprite, with a plain shape until the sheet loads. Shapes stay for what marks an exact reach, fades or is see-through: the rings of an explosion, a pop and a swap, the puff of a blink, the reach of a black hole, the fill of a shield's bubble, the glow of a hot potato, the shimmer of a cloak and the bars with the time left.
@@ -469,13 +481,13 @@ The server sends nothing for it: the client shows pictures of what it has drawn 
 
 The last kills, at the top right, below the training box if there is one. A line shows the killer's name, an arrow and the victim's name, each in the player's colour and cut to `OVERLAY_NAME_LENGTH` (16) characters. It stays for `KILL_FEED_TIME_MS` (4 s), the newest is first, and there are at most `KILL_FEED_MAX_LINES` (4).
 
-`add()` (L24-31) stores the names and colours when the event arrives, so a player who leaves later stays named. A player the client does not hold at that time, such as a killer who has left, is shown as "?". For a death in the lava (`cause` `lava`) "Lava", in its own colour, stands in place of the killer.
+`add()` (L24-31) stores the names and colours when the event arrives, so a player who leaves later stays named. A player the client does not hold at that time, such as a killer who has left, is shown as "?". For a death in the lava (`cause` `lava`) "Lava", in its own colour, stands in place of the killer, and for one in spikes (`cause` `spikes`) "Spikes" (`SPIKES_COLOR`).
 
 **Calls.** A line can end with a call in `KILL_FEED_CALL_COLOR`, a gold. `KillCalls.call()` in [KillCalls.js](../../frontend/public/KillCalls.js) (L27-41) works it out from the `player_died` events this client has seen, so who joined late sees fewer calls, and the server sends nothing for it:
 
 - **Revenge**: a kill of the player who killed the killer last in this match, also in an earlier round. The line says "Revenge!". A revenge settles the score: the same death does not count for a second one, so if B kills A again, with no death of B in between, that line says nothing.
 - **Double kill**: a kill at most `DOUBLE_KILL_MS` (2 s) after the killer's last kill in this round. The line says "Double kill!", also when it is a revenge too, and also for the second of two deaths one blast makes. Times are on the server's sim clock, the `simTimeMs` of the message that carries the event, so network latency does not count. A third kill as soon after gets the same call: there are no calls for three or more.
-- A death that gives nobody a kill, such as a suicide or a death in the lava, calls out nothing and counts for neither.
+- A death that gives nobody a kill, such as a suicide or a death in the lava or in spikes, calls out nothing and counts for neither.
 
 `KillCalls` forgets the last kills when a round's countdown starts, and everything when a new match starts (the countdown of round 1, see `isRoundStart()` below), when the client joins another room, and on `reset()`. Free play has the same calls, and only forgets on a join or a reset.
 
@@ -501,7 +513,7 @@ In a match with sudden death `match` carries `lava` during a round: when its sur
 
 ### Sounds ([Sounds.js](../../frontend/public/Sounds.js))
 
-The sounds come from the change between an object's old and new server state, like the shot indicator, so the server sends nothing for them, except for a kill and the pop of a shield, which have events, and for a countdown, whose end is in `match`. `SOUNDS` (L8-59) describes each as layers of tones and filtered noise, which `SoundPlayer` makes with the Web Audio API. There are no sound files.
+The sounds come from the change between an object's old and new server state, like the shot indicator, so the server sends nothing for them, except for a kill, the pop of a shield and the throw of a jump pad, which have events, and for a countdown, whose end is in `match`. `SOUNDS` (L8-59) describes each as layers of tones and filtered noise, which `SoundPlayer` makes with the Web Audio API. There are no sound files.
 
 | Sound | When | Found by |
 |-------|------|----------|
@@ -515,8 +527,9 @@ The sounds come from the change between an object's old and new server state, li
 | `countdown`, `go` | A countdown shows 3, 2 or 1, or "Go!" | `Countdown.takeStep()`, asked each frame |
 | `kill` | `player_died` | `GameStateManager.handlePlayerDied()` |
 | `shieldPop` | `shield_popped` | `GameStateManager.handleGameStateUpdate()` |
+| `jumpPad` | `jump_pad_used` | `GameStateManager.handleJumpPadUsed()` |
 
-- Every player's sounds play, except those of a player that a cloak hides from this client: `GameStateManager.playSoundOf()` drops them, a kill by such a player included. Only the fuse of a hot potato is heard from it too. Those that another player causes are quieter (`SOUND_OTHERS_VOLUME_RATIO`): an arrow's landing or bounce is caused by its owner, a kill by the killer, and the pop of a shield and the ticks of a fuse by its holder.
+- Every player's sounds play, except those of a player that a cloak hides from this client: `GameStateManager.playSoundOf()` drops them, a kill by such a player included. Only the fuse of a hot potato is heard from it too. Those that another player causes are quieter (`SOUND_OTHERS_VOLUME_RATIO`): an arrow's landing or bounce is caused by its owner, a kill by the killer, the pop of a shield and the ticks of a fuse by its holder, and a jump pad's throw by who it throws.
 - The first state seen of an object makes no sound, so joining a game is silent.
 - The same sound does not start twice within `SOUND_REPEAT_MS` (50 ms).
 - Browsers allow sound only after a click or a key, so `unlock()` (L73-84) runs on each one on the page, the lobby included, and on each button press of a controller that is read. A browser may still refuse a controller's. Until then, and in a browser without Web Audio, `play()` (L87-97) does nothing.
@@ -680,6 +693,7 @@ Each game has a connection of its own, which `initGame()` opens and `exitGame()`
 | `Key` | `{key: "W"/"A"/"S"/"D"/"SPACE", isDown: bool}` | GameModule.js:532, 540, 553 |
 | `Click` | `{x, y, isDown, button}` (0=left, 2=right) | GameModule.js:614 |
 | `ClientState` | `{dir}` (aim in radians), while the server's aim for the living player differs, at most every 50 ms, or at once before a Space press (see Aim) | GameModule.js:695 |
+| `ItemVote` | `{kind}`, a candidate of the item vote, when a dead player presses 1 to 3 or D-pad left, up or right while the vote is open (see Items) | GameModule.js `voteForItem()` |
 | `ExitGame` | `{}` | GameModule.js:302 |
 
 **Server -> Client:**
@@ -687,7 +701,7 @@ Each game has a connection of its own, which `initGame()` opens and `exitGame()`
 | Type | Handler | Purpose |
 |------|---------|---------|
 | `RejoinGameResponse` | L356-400 | Auth confirmation, room/player info, `mapTheme` (see Blocks and backdrop) |
-| `GameState` | L402-422 | Object states + events + training info or match + room effects, numbered by `seq` (see Order of updates). A full update also carries `mapTheme` (see Blocks and backdrop). Also carries `simTimeMs`, which each object named in it keeps in its `clientState`, for the time left of an item, and which times the room effects (see Items) the countdown of a round (see Match score) and the lava (see Lava) |
+| `GameState` | L402-422 | Object states + events + training info or match + room effects, numbered by `seq` (see Order of updates). A full update also carries `mapTheme` (see Blocks and backdrop). Also carries `simTimeMs`, which each object named in it keeps in its `clientState`, for the time left of an item, and which times the room effects (see Items) the countdown of a round (see Match score), the lava (see Lava) and the item vote (see Items) |
 | `Spectators` | L424-426 | Spectator list update |
 | `ExitGameResponse` | L428-430 | Exit confirmation |
 | `Error` | L432-438 | Error message |
@@ -742,15 +756,16 @@ animate(timestamp) {
 Steps 1 to 3 are the world, which a kill can shake, and hold still as one picture (see Kill effects above). During a [replay](#replay-replayjs) a picture from before and its label are drawn instead (L375). In a match the world is kept as a picture after step 3, before the overlays (L378).
 
 1. Copy the cached backdrop and block layer (L417-418), which covers the whole canvas, and tint it while a room effect lasts (L419)
-2. Render all other game objects (L421-423)
+2. Draw the jump pads and spikes, then render all other game objects
 3. Render the lava over the blocks and all of these (L425), then the animations (L426), so that a death in it is seen
 4. Draw spectator list - top-left (L342)
 5. Draw the match score - top centre (L343-345)
 6. Draw the banners of the room effects - top centre, below the match score (L346)
 7. Announce the lava - centre, in the upper half (L347)
-8. Draw training info overlay, then the kill feed below it - top-right (L348-350)
-9. Draw the countdown of a round - centre (L351)
-10. Draw the reticle at the pointer (L352), over everything else
+8. Draw the item vote for a dead player or a spectator - bottom centre
+9. Draw training info overlay, then the kill feed below it - top-right (L348-350)
+10. Draw the countdown of a round - centre (L351)
+11. Draw the reticle at the pointer (L352), over everything else
 
 ## Build Configuration
 

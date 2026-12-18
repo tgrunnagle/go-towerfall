@@ -41,8 +41,8 @@ func metaDir() (string, error) {
 }
 
 // ViewLayout returns the part of the map's layout that the room shows: ViewSize.Y
-// rows of ViewSize.X cells from the origin, each 'B' for a block and '.' for open
-// space. A cell past the end of the layout is open.
+// rows of ViewSize.X cells from the origin, each 'B' for a block, 'J' for a jump pad,
+// 'S' for spikes and '.' for open space. A cell past the end of the layout is open.
 func (md *MapMetadata) ViewLayout() ([]string, error) {
 	dir, err := metaDir()
 	if err != nil {
@@ -53,17 +53,20 @@ func (md *MapMetadata) ViewLayout() ([]string, error) {
 		return nil, fmt.Errorf("failed to read layout file %s: %w", md.LayoutFile, err)
 	}
 
-	grid := parseLayout(string(data))
+	grid := layoutRows(string(data))
 	rows := make([]string, md.ViewSize.Y)
 	for y := range rows {
 		var row strings.Builder
 		for x := 0; x < md.ViewSize.X; x++ {
 			gridX, gridY := md.Origin.X+x, md.Origin.Y+y
-			if gridY >= 0 && gridY < len(grid) && gridX >= 0 && gridX < len(grid[gridY]) && grid[gridY][gridX] {
-				row.WriteByte('B')
-			} else {
-				row.WriteByte('.')
+			cell := byte('.')
+			if gridY >= 0 && gridY < len(grid) && gridX >= 0 && gridX < len(grid[gridY]) {
+				switch char := grid[gridY][gridX]; char {
+				case cellBlock, cellJumpPad, cellSpikes:
+					cell = char
+				}
 			}
+			row.WriteByte(cell)
 		}
 		rows[y] = row.String()
 	}

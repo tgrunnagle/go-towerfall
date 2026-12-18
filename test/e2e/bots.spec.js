@@ -28,6 +28,23 @@ test('a player adds a bot, sees it in the game, and it moves', async ({ newPlaye
   await alice.keyboard.up('d');
 });
 
+test('a player adds a neural network bot that plays a shipped model, and it moves', async ({ newPlayerPage }) => {
+  const alice = await newPlayerPage();
+  await createGame(alice, 'Alice', { mapType: OPEN_MAP_TYPE });
+
+  const added = await addBot(alice, { botType: 'neural_network', modelId: 'ppo_gen_003', playerName: 'Neural' });
+  expect(await added.json()).toMatchObject({ success: true });
+  await expectPlayers(alice, ['Alice', 'Neural']);
+
+  // Same check as the rule-based test above: a bot that only falls from its spawn changes
+  // y but not x, so a bot whose policy does nothing fails it.
+  const neuralX = async () => (await heldPlayers(alice)).find(({ name }) => name === 'Neural').x;
+  const startX = await neuralX();
+  await alice.keyboard.down('d');
+  await expect.poll(async () => Math.abs(await neuralX() - startX)).toBeGreaterThan(40);
+  await alice.keyboard.up('d');
+});
+
 test('only the game master adds bots, and the second player is one once the creator exits', async ({ newPlayerPage }) => {
   const { alice, bob } = await startTwoPlayerGame(newPlayerPage, { mapType: OPEN_MAP_TYPE });
   const refused = await addBot(bob, { botType: 'rule_based', playerName: 'Robot' });

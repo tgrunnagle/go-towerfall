@@ -33,23 +33,53 @@ func CreateMap(mapType MapType) (*BaseMap, error) {
 	return CreateMapFromFile(mapPath)
 }
 
+// The characters of a layout that are not open space. Any other character is.
+const (
+	cellBlock   = 'B'
+	cellJumpPad = 'J'
+	cellSpikes  = 'S'
+)
+
+// layoutRows returns the rows of layout text, each trimmed. Blank lines are skipped, and rows may
+// differ in length.
+func layoutRows(layout string) []string {
+	lines := strings.Split(strings.TrimSpace(layout), "\n")
+	rows := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if line = strings.TrimSpace(line); len(line) > 0 {
+			rows = append(rows, line)
+		}
+	}
+	return rows
+}
+
 // parseLayout turns layout text into a grid of cells, true where the cell is
 // a block ('B'). Blank lines are skipped, and rows may differ in length.
 func parseLayout(layout string) [][]bool {
-	rows := strings.Split(strings.TrimSpace(layout), "\n")
+	rows := layoutRows(layout)
 	grid := make([][]bool, 0, len(rows))
 	for _, row := range rows {
-		row = strings.TrimSpace(row)
-		if len(row) == 0 {
-			continue
-		}
 		gridRow := make([]bool, len(row))
-		for x, char := range row {
-			gridRow[x] = char == 'B'
+		for x := range len(row) {
+			gridRow[x] = row[x] == cellBlock
 		}
 		grid = append(grid, gridRow)
 	}
 	return grid
+}
+
+// cellsOf returns the cells of layout text that have the character char, as [column, row], in
+// row-major order.
+func cellsOf(layout string, char byte) [][2]int {
+	var cells [][2]int
+	for y, row := range layoutRows(layout) {
+		for x := range len(row) {
+			if row[x] == char {
+				cells = append(cells, [2]int{x, y})
+			}
+		}
+	}
+	return cells
 }
 
 // mergedRect is an axis-aligned rectangle of block cells, in cell coordinates.
@@ -155,6 +185,17 @@ func CreateMapFromFile(filePath string) (*BaseMap, error) {
 			rectCorners(rect),
 		)
 		objects = append(objects, block)
+	}
+
+	// Then one jump pad per 'J' cell and spikes per 'S' cell, each in row-major order
+	blockSize := constants.BlockSizeUnitPixels
+	for _, cell := range cellsOf(string(layoutData), cellJumpPad) {
+		objects = append(objects, game_objects.NewJumpPadGameObject(uuid.New().String(),
+			float64(cell[0])*blockSize, float64(cell[1])*blockSize, blockSize, blockSize))
+	}
+	for _, cell := range cellsOf(string(layoutData), cellSpikes) {
+		objects = append(objects, game_objects.NewSpikesGameObject(uuid.New().String(),
+			float64(cell[0])*blockSize, float64(cell[1])*blockSize, blockSize, blockSize))
 	}
 
 	// Convert spawn locations to pixel coordinates

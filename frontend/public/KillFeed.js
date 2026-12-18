@@ -2,8 +2,9 @@ import { Constants } from './Constants.js';
 import { shortenName } from './PlayerName.js';
 
 const UNKNOWN_PLAYER = { name: '?', color: Constants.KILL_FEED_TEXT_COLOR };
-// What stands in place of the killer for a death in the lava
+// What stands in place of the killer for a death in the lava, and for one in spikes
 export const LAVA_KILLER = { name: 'Lava', color: Constants.LAVA_COLOR };
+export const SPIKES_KILLER = { name: 'Spikes', color: Constants.SPIKES_COLOR };
 const ARROW = { name: ' \u2192 ', color: Constants.KILL_FEED_TEXT_COLOR };
 const SPACE = { name: ' ', color: Constants.KILL_FEED_TEXT_COLOR };
 
@@ -19,7 +20,7 @@ export class KillFeed {
     }
 
     // Adds a line. killer and victim are {name, color}, or null if unknown. killer can be
-    // LAVA_KILLER. call is what the line calls out at its end, such as REVENGE of KillCalls.js,
+    // LAVA_KILLER or SPIKES_KILLER. call is what the line calls out at its end, such as REVENGE of KillCalls.js,
     // or null.
     add(killer, victim, call = null) {
         const [from, to] = [killer, victim].map(player =>
