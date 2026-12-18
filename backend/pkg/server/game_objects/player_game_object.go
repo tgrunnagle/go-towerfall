@@ -33,6 +33,9 @@ type PlayerGameObject struct {
 	// deaths counts the player's deaths, so that an arrow can tell whether its shooter has
 	// died since it was shot. It is atomic, and eventMutex does not guard it
 	deaths atomic.Int64
+	// team is the player's team in a match room with teams, and NoTeam otherwise (see CanHarm).
+	// It is atomic, and eventMutex does not guard it
+	team atomic.Int64
 	// respawns says whether a death now leads to a respawn. With nil it always does
 	respawns func() bool
 	// held is the movement keys the player holds down

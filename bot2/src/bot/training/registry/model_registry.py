@@ -407,7 +407,7 @@ class ModelRegistry:
         return model, metadata
 
     def _list_metadata(self, model_format: ModelFormat | None) -> list[ModelMetadata]:
-        """List index metadata, optionally only entries of one format."""
+        """List the registered models' metadata, optionally only one format's."""
         all_metadata = self._backend.list_all_metadata()
         if model_format is None:
             return all_metadata
@@ -418,7 +418,7 @@ class ModelRegistry:
     ) -> ModelMetadata | None:
         """Get the metadata of the most recently registered model.
 
-        Reads only the index; no weights are loaded.
+        Reads only the index and the metadata files; no weights are loaded.
 
         Args:
             model_format: Only consider entries of this format (all if None)
@@ -437,7 +437,7 @@ class ModelRegistry:
     ) -> ModelMetadata | None:
         """Get the metadata of the model with the highest kills/deaths ratio.
 
-        Reads only the index; no weights are loaded.
+        Reads only the index and the metadata files; no weights are loaded.
 
         Args:
             model_format: Only consider entries of this format (all if None)

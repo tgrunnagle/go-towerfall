@@ -97,9 +97,9 @@ Pydantic v2 models for type-safe game state serialization. All models use `model
 
 | Reference | Description |
 |-----------|-------------|
-| [game_objects.py:18-51](../../bot2/src/bot/models/game_objects.py#L18-L51) | `PlayerState` - Player character state |
-| [game_objects.py:54-71](../../bot2/src/bot/models/game_objects.py#L54-L71) | `ArrowState` - Arrow projectile state |
-| [game_objects.py:74-108](../../bot2/src/bot/models/game_objects.py#L74-L108) | `BlockState` - Static platform with bounds |
+| [game_objects.py:18-54](../../bot2/src/bot/models/game_objects.py#L18-L54) | `PlayerState` - Player character state, with its `team` (1 or 2) in a match with teams and `None` in other rooms |
+| [game_objects.py:57-74](../../bot2/src/bot/models/game_objects.py#L57-L74) | `ArrowState` - Arrow projectile state |
+| [game_objects.py:77-111](../../bot2/src/bot/models/game_objects.py#L77-L111) | `BlockState` - Static platform with bounds |
 
 #### Game State (`models/game_state.py`)
 
@@ -415,7 +415,9 @@ A registered model's metadata names the stage its final evaluation played, which
 
 **Model ID format:** `ppo_gen_XXX`
 
-**Generations** are assigned at registration, in order of registration, so runs can share a registry. `register_sb3_model()` without a `generation` (as the orchestrator calls it) holds the registry's file lock (`index.json.lock`) from choosing the number until the entry is in the index. The next number is above every indexed model and every model directory on disk: a trainer killed between writing its archive and the index leaves a directory with no entry, which does not list and whose number is not used again. An explicit `generation` that exists raises `ModelAlreadyExistsError`. A new registry's index is created under the same lock, and every write of the index replaces the file whole.
+**Layout.** A registry directory holds `index.yaml` and `models/<id>/`, which holds the model's file (`model.zip`, or `model.pt` for a native model) and its `metadata.json`. `index.yaml` lists only the IDs of the registry's models, in order of registration; each model's metadata is only in its own `metadata.json`. A model directory the index does not name is not part of the registry. Listing reads the index and then each listed model's metadata file; a listed model whose file is missing is logged and left out. A model's metadata file is written before its ID enters the index, and its ID leaves the index before its directory is removed, so the index on disk never names a model without its metadata. A listing takes no lock, so one that overlaps a delete can still find a listed model gone; it logs that model and leaves it out, as it does one whose metadata file cannot be read. An `index.yaml` with no `models` list, or one that lists a model twice, is refused rather than read as empty. A registry written before `index.yaml` has an `index.json` instead, which held a copy of every model's metadata: it reads as it is, its models' IDs taken from it, and the first change to its index replaces it with `index.yaml` (writing the `metadata.json` of any model that lacks one from the old copy first). Stop every process that uses a registry before upgrading across that change: older code locks `index.json.lock`, so it does not wait for newer code, and after the conversion it writes an `index.json` that newer code does not read, so the model it registers would not list (its files stay on disk).
+
+**Generations** are assigned at registration, in order of registration, so runs can share a registry. `register_sb3_model()` without a `generation` (as the orchestrator calls it) holds the registry's file lock (`index.yaml.lock`) from choosing the number until the entry is in the index. The next number is above every indexed model and every model directory on disk: a trainer killed between writing its archive and the index leaves a directory with no entry, which does not list and whose number is not used again. An explicit `generation` that exists raises `ModelAlreadyExistsError`. A new registry's index is created under the same lock, and every write of the index replaces the file whole.
 
 **Model formats.** Each entry's `ModelMetadata.format` says how its weights are stored:
 
@@ -424,7 +426,7 @@ A registered model's metadata names the stage its final evaluation played, which
 
 **Space checks on load.** A model plays only with the observation and controls it was trained with, so loading one compares its observation size and action dims with the current `EgocentricObservationConfig().total_size` and `CONTROL_DIMS`. A model that differs, such as one trained with an earlier layout, is refused with a `ModelSpaceMismatchError` that names the model and gives the expected and found shapes; there is no conversion, so train a new one. `get_sb3_model()` checks the entry's metadata before it reads any weights, and the spaces of the model itself after, which covers the live bot and `bot model evaluate <id>`. `check_checkpoint_spaces(path)` reads the spaces stored in an SB3 archive, for `bot train resume` and for `bot model evaluate` on a checkpoint file. Every path checks before any game is created or joined. Such models can still be registered, listed and compared.
 
-`get_latest_metadata()` and `get_best_metadata()` read only the index (optionally filtered to one `model_format`), and `bot model list --latest/--best` uses them. Both formats share generation numbering, model IDs and `ModelAlreadyExistsError`.
+`get_latest_metadata()` and `get_best_metadata()` read only the index and the metadata files, no weights (optionally filtered to one `model_format`), and `bot model list --latest/--best` uses them. Both formats share generation numbering, model IDs and `ModelAlreadyExistsError`.
 
 `ModelMetadata.evaluations` is a list of `OpponentEvaluation` (opponent, how many of it played in each room as `num_opponents`, episodes, wins, losses, draws, win rate, Wilson interval, and the play counts as `play`); metadata written before it existed loads with an empty list, and an evaluation written before `play` existed loads with `None` there. One without `num_opponents` had one opponent. When the seats had different opponents, `opponent` lists them comma-separated, one per seat, as `bot model evaluate --opponent` takes them (`ppo_gen_001,ppo_gen_002`), and `num_opponents` is the length of the list; `opponent_label` shows it as `ppo_gen_001 + ppo_gen_002`.
 
@@ -449,7 +451,7 @@ A registered model's metadata names the stage its final evaluation played, which
 
 | Reference | Description |
 |-----------|-------------|
-| [base_bot.py:25-88](../../bot2/src/bot/bots/base_bot.py#L25-L88) | `BaseBot` ABC - Abstract base class |
+| [base_bot.py:25-94](../../bot2/src/bot/bots/base_bot.py#L25-L94) | `BaseBot` ABC - Abstract base class |
 | [rule_based_bot.py](../../bot2/src/bot/bots/rule_based_bot.py) | `RuleBasedBot`, `RuleBasedBotConfig`, `LIVE_RULE_BASED_CONFIG`, `RuleBasedBotRunner` - Heuristic opponent for training and live rooms |
 | [neural_net_bot.py](../../bot2/src/bot/bots/neural_net_bot.py) | `NeuralNetBot`, `NeuralNetBotRunner` - Plays an SB3 model trained on controls |
 | [shooting_utils.py](../../bot2/src/bot/bots/shooting_utils.py) | `solve_aim()`, `arc_is_clear()` - Aiming over the server's arrow flight |
@@ -457,6 +459,8 @@ A registered model's metadata names the stage its final evaluation played, which
 | [dodging.py](../../bot2/src/bot/bots/dodging.py) | `choose_dodge()` - Which move makes an arrow miss |
 
 **BaseBot methods:** `update_state()`, `decide_actions()` (abstract), `get_own_player()`, `get_enemies()`
+
+**Teams:** in a match with [teams](backend.md#matches) `get_enemies()` leaves out the bot's teammates, the living players whose `team` is its own, since nobody can harm a teammate. So a rule-based bot closes in on, aims at and shoots only players of the other team, also when a teammate is nearer. Neural network bots do not know teams: they were trained one against one.
 
 **RuleBasedBot** closes in on the nearest living enemy, keeps shooting and dodges arrows. `decide(now_sec)` returns events, not intents: exactly what to send, in order, so its callers (the live `RuleBasedBotRunner` and the training opponent) forward every one. Like the control mapping it reconciles against the observed player, with one difference: it presses a move key again only when it observes that it is not moving that way, because a live server broadcasts every key event and each broadcast prompts another decision. The server steers by the held keys, so the bot remembers the move key it holds and releases it before it presses the other one, and when it stops. While it is committed or dashing it cannot steer, so it presses a key only to change direction, never to repeat it, and the server walks that way once it lands. The runner also skips a state from less than 20 ms of sim time after that of its last decision. A dead bot sends nothing.
 
@@ -754,11 +758,11 @@ The project's own dependencies are what the Bot Service needs:
 - **websockets**: The game client's connection
 - **pydantic**: Data validation
 - **filelock**: The model registry's lock between processes
+- **pyyaml**: The model registry's `index.yaml`, and the training and lineup configuration files
 
 The **`training` dependency group** has what only training and the command line use:
 
 - **httpcore**: httpx's transport layer, used directly by `CoalescingTransport`
-- **pyyaml**: Configuration files
 - **typer/rich**: CLI framework
 - **tensorboard**: Metrics visualization
 - **matplotlib**: Dashboard charts

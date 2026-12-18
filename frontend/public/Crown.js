@@ -5,20 +5,36 @@ import { ART_SCALE, FRAMES, sprites } from './Sprites.js';
 export const CROWN_WIDTH_PX = FRAMES.crown.w * ART_SCALE;
 export const CROWN_HEIGHT_PX = FRAMES.crown.h * ART_SCALE;
 
-// The ID of the leader of a match: the one player with the most wins. Nobody leads with a tie
-// for the most wins, before anybody has won, or in free play, which has no match
+// The side of an entry of the score: its team in a match with teams, which has the wins of the
+// team, and otherwise its player. The key is opaque: it is only compared with other sides
+export const sideOf = ({ playerId, team }) => (team ? `team ${team}` : playerId);
+
+// The leader of a match: the one side with the most wins, a player's ID or a team as sideOf names
+// it. Nobody leads with a tie for the most wins, before anybody has won, or in free play, which
+// has no match
 export function matchLeader(match) {
-    let leaderId = null;
+    let leader = null;
     let most = 0;
     let isTied = false;
-    for (const { playerId, wins } of match?.scores ?? []) {
-        if (wins > most) {
-            [leaderId, most, isTied] = [playerId, wins, false];
-        } else if (wins === most) {
+    const counted = new Set();
+    for (const score of match?.scores ?? []) {
+        const side = sideOf(score);
+        // Each member of a team has the wins of the team
+        if (counted.has(side)) continue;
+        counted.add(side);
+        if (score.wins > most) {
+            [leader, most, isTied] = [side, score.wins, false];
+        } else if (score.wins === most) {
             isTied = true;
         }
     }
-    return isTied ? null : leaderId;
+    return isTied ? null : leader;
+}
+
+// The IDs of the players that wear the crown: the leader, or every player of the leading team
+export function crownedIds(match) {
+    const leader = matchLeader(match);
+    return new Set((match?.scores ?? []).filter(score => sideOf(score) === leader).map(({ playerId }) => playerId));
 }
 
 // Draws the crown with its top left corner at (left, top): the sprite, or a plain gold crown

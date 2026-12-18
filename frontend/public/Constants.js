@@ -59,6 +59,13 @@ export class Constants {
     static PLAYER_COLOR_SATURATION_PCT = 65;
     static PLAYER_COLOR_LIGHTNESS_PCT = 50;
     static PLAYER_COMMITTED_SATURATION_PCT = 12;
+    // In a match with teams the players of a team share its hue: team 1 is orange, team 2 blue
+    static TEAM_HUES = { 1: 28, 2: 212 };
+    static TEAM_NAMES = { 1: 'Orange', 2: 'Blue' };
+    static TEAM_NAMES_PER_LINE = 4; // of a team in the score, before its names go on in the next line
+    // Shown at the bottom while the current player may switch teams (see TeamSwitch.js)
+    static TEAM_SWITCH_HINT = 'Press T or View to switch teams';
+    static TEAM_SWITCH_HINT_FONT = '20px VT323, Arial';
 
     // Dotted line at the current player's exact aim, in pixels from its position
     static AIM_LINE_START_PX = 26;

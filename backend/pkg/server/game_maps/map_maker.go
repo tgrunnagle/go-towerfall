@@ -188,6 +188,38 @@ func rectCorners(r mergedRect) []*geo.Point {
 	}
 }
 
+// solidCorners returns the corner points of the solid shape of a merged rectangle in a canvas of
+// canvasX by canvasY px, in the order of rectCorners, and whether they differ from the rectangle's
+// own. On each edge of the canvas that the rectangle touches, its solid shape reaches on to the wrap
+// line, constants.RoomWrapDistancePx past the edge. A player or an arrow can be up to there, out of
+// sight, before it wraps, so a wall that ended at the edge could be got around: a player could get
+// under a floor at the bottom or onto a roof at the top, and from there beside a wall at a side
+// edge, where it would fall and wrap for ever.
+func solidCorners(r mergedRect, canvasX, canvasY float64) ([]*geo.Point, bool) {
+	corners := rectCorners(r)
+	left, top, right, bottom := corners[0].X, corners[0].Y, corners[2].X, corners[2].Y
+	reach := constants.RoomWrapDistancePx
+	reaches := false
+	if left <= 0 && left > -reach {
+		left, reaches = -reach, true
+	}
+	if top <= 0 && top > -reach {
+		top, reaches = -reach, true
+	}
+	if right >= canvasX && right < canvasX+reach {
+		right, reaches = canvasX+reach, true
+	}
+	if bottom >= canvasY && bottom < canvasY+reach {
+		bottom, reaches = canvasY+reach, true
+	}
+	return []*geo.Point{
+		{X: left, Y: top},
+		{X: right, Y: top},
+		{X: right, Y: bottom},
+		{X: left, Y: bottom},
+	}, reaches
+}
+
 // CreateMapFromFile loads a map from a JSON metadata file and returns a BaseMap
 func CreateMapFromFile(filePath string) (*BaseMap, error) {
 	data, err := os.ReadFile(filePath) //nolint:gosec // G304: path comes from CreateMap, whose MapType callers check with IsValidMapType
@@ -215,13 +247,17 @@ func CreateMapFromFile(filePath string) (*BaseMap, error) {
 		return nil, fmt.Errorf("invalid layout file %s: %w", metadata.LayoutFile, err)
 	}
 
-	// Create one block per merged rectangle of 'B' cells, in scan order
+	// Create one block per merged rectangle of 'B' cells, in scan order. One on an edge of the
+	// canvas is solid past it, up to the wrap line.
+	canvasX := float64(metadata.ViewSize.X) * constants.BlockSizeUnitPixels
+	canvasY := float64(metadata.ViewSize.Y) * constants.BlockSizeUnitPixels
 	for _, rect := range mergeCells(grid) {
-		block := game_objects.NewBlockGameObject(
-			uuid.New().String(),
-			rectCorners(rect),
-		)
-		objects = append(objects, block)
+		id := uuid.New().String()
+		if solid, reaches := solidCorners(rect, canvasX, canvasY); reaches {
+			objects = append(objects, game_objects.NewEdgeBlockGameObject(id, rectCorners(rect), solid))
+		} else {
+			objects = append(objects, game_objects.NewBlockGameObject(id, rectCorners(rect)))
+		}
 	}
 
 	// Then one jump pad per 'J' cell and spikes per 'S' cell, each in row-major order

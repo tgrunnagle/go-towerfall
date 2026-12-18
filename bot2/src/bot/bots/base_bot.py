@@ -76,13 +76,19 @@ class BaseBot(ABC):
     def get_enemies(self) -> list[PlayerState]:
         """Get list of enemy player states (alive only).
 
+        In a match with teams a teammate is no enemy: nobody can harm one.
+
         Returns:
             List of PlayerState objects for all alive enemy players.
         """
         if self.current_state is None:
             return []
+        own = self.get_own_player()
+        own_team = own.team if own is not None else None
         return [
             p
             for pid, p in self.current_state.players.items()
-            if pid != self.player_id and not p.dead
+            if pid != self.player_id
+            and not p.dead
+            and (own_team is None or p.team != own_team)
         ]

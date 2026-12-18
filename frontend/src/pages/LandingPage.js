@@ -17,6 +17,10 @@ const ROUNDS_TO_WIN_OPTIONS = [
 ];
 const PRESELECTED_ROUNDS_TO_WIN = 5;
 
+// Who plays against whom in a match, offered when creating a game
+const EVERYONE_FOR_THEMSELVES = 'solo';
+const TWO_TEAMS = 'teams';
+
 // The server refuses a longer player name
 const MAX_PLAYER_NAME_LENGTH = 64;
 
@@ -40,6 +44,7 @@ const LandingPage = () => {
   const [maps, setMaps] = useState([]);
   const [selectedMap, setSelectedMap] = useState('');
   const [roundsToWin, setRoundsToWin] = useState(PRESELECTED_ROUNDS_TO_WIN);
+  const [wantsTeams, setWantsTeams] = useState(false);
   // The choices of the window of advanced options: map rotation, sudden death, items and the
   // optional features. They stay while it is closed
   const [advancedOptions, setAdvancedOptions] = useState(DEFAULT_OPTIONS);
@@ -49,6 +54,8 @@ const LandingPage = () => {
 
   // Free play has no rounds, so none of the settings of a match
   const isMatch = roundsToWin > 0;
+  // Free play has no rounds for a team to win
+  const teams = isMatch && wantsTeams;
   const withoutItems = noItemTicked(advancedOptions, items);
   const mapRotation = isMatch && advancedOptions.mapRotation;
   const changeAdvancedOptions = (patch) => setAdvancedOptions(options => ({ ...options, ...patch }));
@@ -102,6 +109,7 @@ const LandingPage = () => {
         roomName,
         mapType: selectedMap,
         roundsToWin,
+        teams,
         ...requestSettings(advancedOptions, isMatch, items)
       });
       
@@ -231,6 +239,19 @@ const LandingPage = () => {
                         {label}
                       </option>
                     ))}
+                  </select>
+                </div>
+
+                <div className="form-group">
+                  <label htmlFor="teams-select">Teams</label>
+                  <select
+                    id="teams-select"
+                    value={teams ? TWO_TEAMS : EVERYONE_FOR_THEMSELVES}
+                    onChange={(e) => setWantsTeams(e.target.value === TWO_TEAMS)}
+                    disabled={isLoading || roundsToWin === 0}
+                  >
+                    <option value={EVERYONE_FOR_THEMSELVES}>Everyone for themselves</option>
+                    <option value={TWO_TEAMS}>Two teams</option>
                   </select>
                 </div>
 

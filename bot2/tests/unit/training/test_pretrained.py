@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 import torch
+import yaml
 from gymnasium.spaces import MultiDiscrete
 
 from bot.controls import CONTROL_DIMS
@@ -16,6 +17,11 @@ BOT2_DIR = Path(__file__).parents[3]
 
 
 PRETRAINED = ModelRegistry(BOT2_DIR / "pretrained")
+
+INDEXED_IDS = yaml.safe_load(
+    (BOT2_DIR / "pretrained" / "index.yaml").read_text(encoding="utf-8")
+)["models"]
+"""The index's own IDs: listing would leave out one with no metadata file."""
 
 MILESTONE_ID = "ppo_gen_013"
 """The model of issue #389's lineup run, which beat ppo_gen_003."""
@@ -30,7 +36,7 @@ class TestPretrainedModels:
     what the features mean.
     """
 
-    @pytest.mark.parametrize("model_id", [m.model_id for m in PRETRAINED.list_models()])
+    @pytest.mark.parametrize("model_id", INDEXED_IDS)
     def test_model_loads_with_the_current_spaces(self, model_id: str) -> None:
         PRETRAINED.get_sb3_model(model_id, device="cpu")
 

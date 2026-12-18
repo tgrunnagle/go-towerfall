@@ -239,6 +239,59 @@ func TestArrowTick_FastestArrow_DoesNotSkipThinWall(t *testing.T) {
 	}
 }
 
+// An arrow flying level under a floor on the bottom edge, past the edge where the floor is
+// solid but not drawn, stops at the floor's solid shape, with ticks short and long enough
+// to sweep. A block solid only where it is drawn lets it pass under.
+func TestArrowTick_UnderEdgeFloor_StopsAtItsSolidShape(t *testing.T) {
+	t.Parallel()
+
+	const maxSpeed = constants.ArrowMaxVelocityMetersPerSec * constants.PxPerMeter
+	const length = constants.ArrowLengthPx
+	// A floor on the bottom edge of a 600 px high room, from x=100 to 300, solid down to
+	// the wrap line at y=640. The arrow flies left at y=620, under the drawn floor.
+	const floorLeft, floorRight, y = 100.0, 300.0, 620.0
+	drawn := rectPoints(floorLeft, 580, floorRight, 600)
+	solid := rectPoints(floorLeft, 580, floorRight, 600+constants.RoomWrapDistancePx)
+
+	for _, tick := range []time.Duration{20 * time.Millisecond, 100 * time.Millisecond} {
+		t.Run(tick.String()+" ticks", func(t *testing.T) {
+			t.Parallel()
+			for _, tt := range []struct {
+				name      string
+				floor     GameObject
+				wantLands bool
+			}{
+				{"edge block", NewEdgeBlockGameObject("floor", drawn, solid), true},
+				{"block solid where drawn", NewBlockGameObject("floor", drawn), false},
+			} {
+				clock := simclock.NewManualClock()
+				shooter := newTestPlayer(t, clock, 0, 400, 200)
+				arrow := NewArrowGameObject("arrow-1", shooter, 0, y, 1, noWrap, clock)
+				arrow.SetState(constants.StateX, floorRight+length+maxSpeed*tick.Seconds())
+				arrow.SetState(constants.StateY, y)
+				arrow.SetState(constants.StateDx, -maxSpeed)
+				arrow.SetState(constants.StateDy, 0.0)
+				for range 5 {
+					clock.Advance(tick)
+					arrow.Handle(tickEvent(), []GameObject{shooter, arrow, tt.floor})
+				}
+				grounded, _ := arrow.GetStateValue(constants.StateArrowGrounded)
+				if grounded.(bool) != tt.wantLands {
+					t.Fatalf("%s: landed = %v, want %v", tt.name, grounded, tt.wantLands)
+				}
+				x := arrowValue(t, arrow, constants.StateX)
+				// Its tail comes to rest in the floor or at most its length beside it
+				if tt.wantLands && (x < floorLeft || x > floorRight+length+1e-9) {
+					t.Errorf("%s: landed at x = %v, want at the floor's side, x=%v", tt.name, x, floorRight)
+				}
+				if !tt.wantLands && x >= floorRight {
+					t.Errorf("%s: at x = %v, want past the floor's side, x=%v, to show it passes under", tt.name, x, floorRight)
+				}
+			}
+		})
+	}
+}
+
 func TestArrowTick_LongTickOutOfTheRoom_IsDestroyed(t *testing.T) {
 	t.Parallel()
 	clock := simclock.NewManualClock()

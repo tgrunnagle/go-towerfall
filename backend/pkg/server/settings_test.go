@@ -305,6 +305,14 @@ func TestFullUpdate_Settings(t *testing.T) {
 			},
 			want: `{"roundsToWin":3,"mapRotation":false,"suddenDeath":true,"itemDrops":true,"itemKinds":["shield","bomb"],"itemDropIntervalSec":5,"disabledFeatures":["awards","spikes"]}`,
 		},
+		"a match with teams": {
+			fields: map[string]any{"roundsToWin": 3, "teams": true},
+			want:   `{"roundsToWin":3,"mapRotation":false,"suddenDeath":false,"teams":true,"itemDrops":false}`,
+		},
+		"a match without teams, as the create form sends it": {
+			fields: map[string]any{"roundsToWin": 3, "teams": false},
+			want:   `{"roundsToWin":3,"mapRotation":false,"suddenDeath":false,"itemDrops":false}`,
+		},
 		"every item kind listed": {
 			fields: map[string]any{"itemDrops": true, "itemKinds": everyKind()},
 			want:   `{"mapRotation":false,"suddenDeath":false,"itemDrops":true,"itemDropIntervalSec":0}`,

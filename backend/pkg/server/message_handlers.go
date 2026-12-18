@@ -256,6 +256,21 @@ func (s *Server) handleItemVote(conn *Connection, req types.ItemVoteRequest) {
 	room.castItemVote(conn.PlayerID, req.Kind)
 }
 
+// handleSwitchTeam moves the sender to the other team, if it may switch now (see switchTeam), and
+// then sends the room a full update, which carries the new team in the player's state and in the
+// scores. A switch that is refused is dropped without an answer.
+func (s *Server) handleSwitchTeam(conn *Connection) {
+	room, _, exists := s.findRoomAndPlayer(conn, conn.RoomID, conn.PlayerID)
+	if !exists {
+		log.Printf("handleSwitchTeam: Failed for find room %s or player %s", conn.RoomID, conn.PlayerID)
+		return
+	}
+	s.updateConnectionActivity(conn)
+	if room.switchTeam(conn.PlayerID) {
+		s.queueFullUpdate(room.ID)
+	}
+}
+
 // processEvent applies an event to a room and queues the resulting update for the
 // room's WebSocket connections.
 func (s *Server) processEvent(room *GameRoom, event *game_objects.GameEvent) {

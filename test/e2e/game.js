@@ -50,12 +50,12 @@ export async function closeAdvancedOptions(page) {
   await expect(advancedOptions(page)).toHaveCount(0);
 }
 
-// Fills in the opened create form. firstTo and items are labels of options of those fields, which
-// are left alone without one. A new map every round is off unless mapRotation asks for it, as the
-// tests rely on their map. featuresOff are the labels of optional features to untick. Map
+// Fills in the opened create form. firstTo, teams and items are labels of options of those fields,
+// which are left alone without one. A new map every round is off unless mapRotation asks for it, as
+// the tests rely on their map. featuresOff are the labels of optional features to untick. Map
 // rotation, sudden death, items and the features are in the window of advanced options, which is
 // closed again
-export async function fillCreateForm(page, playerName, { mapType = DEFAULT_MAP_TYPE, firstTo, mapRotation = false, suddenDeath = false, items, featuresOff = [] } = {}) {
+export async function fillCreateForm(page, playerName, { mapType = DEFAULT_MAP_TYPE, firstTo, mapRotation = false, suddenDeath = false, teams, items, featuresOff = [] } = {}) {
   await page.getByLabel('Room Name').fill('Browser test');
   await page.getByLabel('Your Name').fill(playerName);
   await page.getByLabel('Select Map').selectOption(mapType);
@@ -66,6 +66,7 @@ export async function fillCreateForm(page, playerName, { mapType = DEFAULT_MAP_T
   if (items) await page.getByLabel('Items', { exact: true }).selectOption(items);
   for (const label of featuresOff) await page.getByLabel(label, { exact: true }).uncheck();
   await closeAdvancedOptions(page);
+  if (teams) await page.getByLabel('Teams').selectOption(teams);
   if (firstTo) await page.getByLabel('First to').selectOption(firstTo);
 }
 
@@ -179,6 +180,25 @@ export async function aimAt(page, shooter, target) {
   const distance = Math.abs(to.x - from.x);
   const elevation = Math.asin(distance * ARROW_GRAVITY / ARROW_SPEED ** 2) / 2;
   return { from, angle: Math.atan2(-Math.sin(elevation), Math.sign(to.x - from.x) * Math.cos(elevation)) };
+}
+
+// Points the mouse of shooter, the player of page, at target and shoots at full charge. Both
+// stand on the ground.
+export async function shoot(page, shooter, target) {
+  const { from, angle } = await aimAt(page, shooter, target);
+  const mouse = await page.evaluate(({ x, y }) => {
+    const { canvas, canvasSizeX, canvasSizeY } = window.gameInstance;
+    const rect = canvas.getBoundingClientRect();
+    return {
+      x: rect.left + canvas.clientLeft + x * canvas.clientWidth / canvasSizeX,
+      y: rect.top + canvas.clientTop + y * canvas.clientHeight / canvasSizeY,
+    };
+  }, { x: from.x + 300 * Math.cos(angle), y: from.y + 300 * Math.sin(angle) });
+
+  await page.mouse.move(mouse.x, mouse.y);
+  await page.mouse.down();
+  await page.waitForTimeout(DRAW_MS);
+  await page.mouse.up();
 }
 
 // The texts the game draws in one frame

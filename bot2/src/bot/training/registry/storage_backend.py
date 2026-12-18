@@ -1,65 +1,48 @@
 """File-based storage backend for the model registry.
 
 This module provides the file system operations for storing and retrieving
-model checkpoints and metadata with proper indexing for fast queries.
+model checkpoints and metadata, with an index that names the registry's models.
 """
 
 import json
+import logging
 import re
 import shutil
-from datetime import datetime, timezone
 from pathlib import Path
 
 import filelock
+import yaml
+from pydantic import BaseModel, ConfigDict, field_validator
 
-from bot.atomic_file import read_text, replace_text
+from bot.atomic_file import read_text, remove_file, replace_text
 from bot.training.registry.model_metadata import ModelMetadata
 
+logger = logging.getLogger(__name__)
 
-class RegistryIndex:
-    """Index of all registered models for fast metadata queries.
+INDEX_HEADER = (
+    "# The models of this registry, by ID. Each model's metadata is in\n"
+    "# models/<id>/metadata.json; a model directory not listed here is not part\n"
+    "# of the registry.\n"
+)
 
-    The index is stored as a JSON file and contains metadata for all
-    registered models. It enables fast queries without loading model weights.
 
-    Attributes:
-        models: Dictionary mapping model_id to ModelMetadata
-        last_updated: Timestamp of last index update
+class RegistryIndex(BaseModel):
+    """The IDs of a registry's models, in order of registration.
+
+    Only the IDs: each model's metadata is in its own `metadata.json`.
     """
 
-    def __init__(
-        self,
-        models: dict[str, ModelMetadata] | None = None,
-        last_updated: datetime | None = None,
-    ):
-        """Initialize the registry index.
+    model_config = ConfigDict(extra="forbid")
 
-        Args:
-            models: Dictionary mapping model_id to metadata
-            last_updated: Timestamp of last update
-        """
-        self.models = models or {}
-        self.last_updated = last_updated or datetime.now(timezone.utc)
+    models: list[str] = []
 
-    def to_dict(self) -> dict:
-        """Serialize index to dictionary for JSON storage."""
-        return {
-            "models": {
-                model_id: metadata.model_dump(mode="json")
-                for model_id, metadata in self.models.items()
-            },
-            "last_updated": self.last_updated.isoformat(),
-        }
-
+    @field_validator("models")
     @classmethod
-    def from_dict(cls, data: dict) -> "RegistryIndex":
-        """Deserialize index from dictionary."""
-        models = {
-            model_id: ModelMetadata.model_validate(meta)
-            for model_id, meta in data.get("models", {}).items()
-        }
-        last_updated = datetime.fromisoformat(data["last_updated"])
-        return cls(models=models, last_updated=last_updated)
+    def _ids_are_unique(cls, models: list[str]) -> list[str]:
+        repeated = sorted({model for model in models if models.count(model) > 1})
+        if repeated:
+            raise ValueError(f"models listed more than once: {', '.join(repeated)}")
+        return models
 
 
 class StorageBackend:
@@ -70,8 +53,8 @@ class StorageBackend:
 
     Directory structure:
         registry_path/
-        ├── index.json           # Model index with all metadata
-        ├── index.json.lock      # Lock file for concurrent access
+        ├── index.yaml           # The IDs of the registry's models
+        ├── index.yaml.lock      # Lock file for concurrent access
         └── models/
             ├── ppo_gen_000/
             │   ├── model.pt     # PyTorch model checkpoint
@@ -80,9 +63,18 @@ class StorageBackend:
             │   ├── model.zip    # Stable-Baselines3 archive (format: sb3)
             │   └── metadata.json
             └── ...
+
+    A registry written before `index.yaml` has an `index.json` instead, which
+    held a copy of every model's metadata. It reads as it is, its models' IDs
+    taken from it, and the first change to its index replaces it with an
+    `index.yaml`. Stop every process that uses a registry before upgrading
+    across that change: code from before it locks `index.json.lock`, so it
+    does not wait for this code, and after the conversion it writes an
+    `index.json` that this code does not read.
     """
 
-    INDEX_FILENAME = "index.json"
+    INDEX_FILENAME = "index.yaml"
+    LEGACY_INDEX_FILENAME = "index.json"
     MODELS_DIR = "models"
     MODEL_FILENAME = "model.pt"
     SB3_MODEL_FILENAME = "model.zip"
@@ -102,9 +94,21 @@ class StorageBackend:
         """
         self.registry_path = Path(registry_path)
         self._index_path = self.registry_path / self.INDEX_FILENAME
+        self._legacy_index_path = self.registry_path / self.LEGACY_INDEX_FILENAME
         self._models_dir = self.registry_path / self.MODELS_DIR
         self._lock_path = self.registry_path / f"{self.INDEX_FILENAME}.lock"
         self._lock = filelock.FileLock(str(self._lock_path), timeout=self.LOCK_TIMEOUT)
+
+    @classmethod
+    def holds_registry(cls, registry_path: str | Path) -> bool:
+        """Whether a directory holds a registry's index, in either format.
+
+        Opening a registry creates one, so look with this first.
+        """
+        path = Path(registry_path)
+        return (path / cls.INDEX_FILENAME).is_file() or (
+            path / cls.LEGACY_INDEX_FILENAME
+        ).is_file()
 
     @property
     def lock(self) -> filelock.BaseFileLock:
@@ -119,39 +123,97 @@ class StorageBackend:
         """Initialize the storage directory structure.
 
         Creates the registry directory and initializes an empty index
-        if they don't exist. Writes nothing to a registry that has an index, so
-        that one on a read-only filesystem can be read.
+        if they don't exist. Writes nothing to a registry that has an index, in
+        either format, so that one on a read-only filesystem can be read.
         """
         self.registry_path.mkdir(parents=True, exist_ok=True)
 
-        if not self._index_path.exists():
+        if not self.holds_registry(self.registry_path):
             self._models_dir.mkdir(exist_ok=True)
             # Checked again under the lock, so that a process that found no
             # index cannot replace one that another has since written to.
             with self._lock:
-                if not self._index_path.exists():
+                if not self.holds_registry(self.registry_path):
                     self._write_index(RegistryIndex())
 
     def _read_index(self) -> RegistryIndex:
         """Read the registry index from disk.
 
+        Reads `index.json` when there is no `index.yaml`, taking only its
+        models' IDs.
+
         Returns:
-            RegistryIndex with all registered models, empty if there is no index
+            RegistryIndex of the registered models, empty if there is no index
+
+        Raises:
+            ValueError: If `index.yaml` has no `models` list, or lists a model
+                more than once
         """
         try:
-            text = read_text(self._index_path)
+            return self._read_yaml_index()
         except FileNotFoundError:
-            return RegistryIndex()
-        return RegistryIndex.from_dict(json.loads(text))
+            pass
+        try:
+            legacy = json.loads(read_text(self._legacy_index_path))
+        except FileNotFoundError:
+            # A conversion may have written index.yaml and removed index.json
+            # between the two reads above.
+            try:
+                return self._read_yaml_index()
+            except FileNotFoundError:
+                return RegistryIndex()
+        return RegistryIndex(models=list(legacy.get("models", {})))
+
+    def _read_yaml_index(self) -> RegistryIndex:
+        """Read `index.yaml`, which must have a `models` list.
+
+        Raises:
+            FileNotFoundError: If there is no `index.yaml`
+            ValueError: If it has no `models` list, or lists a model twice
+        """
+        data = yaml.safe_load(read_text(self._index_path))
+        if not isinstance(data, dict) or "models" not in data:
+            raise ValueError(f"{self._index_path} has no 'models' list")
+        try:
+            return RegistryIndex.model_validate(data)
+        except ValueError as e:
+            raise ValueError(f"{self._index_path}: {e}") from e
 
     def _write_index(self, index: RegistryIndex) -> None:
         """Replace the registry index on disk, whole.
 
+        A registry that has an `index.json` gets an `index.yaml` in its place.
+        Every model the old index listed keeps a `metadata.json`: one that has
+        none, which a model saved by an older version should not lack, gets the
+        old index's copy first.
+
         Args:
             index: RegistryIndex to write
         """
-        index.last_updated = datetime.now(timezone.utc)
-        replace_text(self._index_path, json.dumps(index.to_dict(), indent=2))
+        legacy = self._legacy_index_path.is_file()
+        if legacy:
+            self._keep_legacy_metadata()
+        body = yaml.safe_dump(index.model_dump(), sort_keys=False)
+        replace_text(self._index_path, INDEX_HEADER + body)
+        if legacy:
+            # Best effort: index.yaml is in place and wins, and the next write
+            # tries again.
+            try:
+                remove_file(self._legacy_index_path)
+            except OSError as e:
+                logger.warning(
+                    "Could not remove %s, which %s replaces: %s",
+                    self._legacy_index_path,
+                    self.INDEX_FILENAME,
+                    e,
+                )
+
+    def _keep_legacy_metadata(self) -> None:
+        """Write the metadata file of every model in `index.json` that lacks one."""
+        legacy = json.loads(read_text(self._legacy_index_path))
+        for model_id, data in legacy.get("models", {}).items():
+            if not self.get_metadata_path(model_id).is_file():
+                self._write_metadata(ModelMetadata.model_validate(data))
 
     def get_model_dir(self, model_id: str) -> Path:
         """Get the directory path for a model.
@@ -214,28 +276,31 @@ class StorageBackend:
             or self.get_sb3_checkpoint_path(model_id).exists()
         )
 
-    def save_metadata(self, metadata: ModelMetadata) -> None:
-        """Save model metadata and update the index.
+    def _write_metadata(self, metadata: ModelMetadata) -> None:
+        """Replace a model's metadata file whole, creating its directory."""
+        self.get_model_dir(metadata.model_id).mkdir(parents=True, exist_ok=True)
+        replace_text(
+            self.get_metadata_path(metadata.model_id),
+            json.dumps(metadata.model_dump(mode="json"), indent=2),
+        )
 
-        This method is thread-safe and uses file locking to prevent
+    def save_metadata(self, metadata: ModelMetadata) -> None:
+        """Save a model's metadata, and add the model to the index.
+
+        The metadata file is written first, so the index on disk never names a
+        model without one. This method is thread-safe and uses file locking to prevent
         concurrent writes.
 
         Args:
             metadata: ModelMetadata to save
         """
-        model_dir = self.get_model_dir(metadata.model_id)
-        model_dir.mkdir(parents=True, exist_ok=True)
+        self._write_metadata(metadata)
 
-        # Save individual metadata file
-        metadata_path = self.get_metadata_path(metadata.model_id)
-        with open(metadata_path, "w", encoding="utf-8") as f:
-            json.dump(metadata.model_dump(mode="json"), f, indent=2)
-
-        # Update the index with locking
         with self._lock:
             index = self._read_index()
-            index.models[metadata.model_id] = metadata
-            self._write_index(index)
+            if metadata.model_id not in index.models:
+                index.models.append(metadata.model_id)
+                self._write_index(index)
 
     def load_metadata(self, model_id: str) -> ModelMetadata | None:
         """Load metadata for a specific model.
@@ -246,30 +311,54 @@ class StorageBackend:
         Returns:
             ModelMetadata if found, None otherwise
         """
-        metadata_path = self.get_metadata_path(model_id)
-        if not metadata_path.exists():
+        try:
+            text = read_text(self.get_metadata_path(model_id))
+        except FileNotFoundError:
             return None
-
-        with open(metadata_path, encoding="utf-8") as f:
-            data = json.load(f)
-        return ModelMetadata.model_validate(data)
+        return ModelMetadata.model_validate(json.loads(text))
 
     def list_all_metadata(self) -> list[ModelMetadata]:
-        """List metadata for all registered models.
+        """List the metadata of every model the index names.
 
-        Uses the index for fast access without loading individual files. Takes no
-        lock, which would write a file: every write replaces the index whole.
+        Reads the index and each model's metadata file. Takes no lock, which
+        would write a file: every write replaces its file whole. The index on
+        disk never names a model without its metadata file, but a listing that
+        overlaps a delete can find one gone. A listed model whose metadata file
+        is missing or cannot be read is logged and left out.
 
         Returns:
             List of ModelMetadata for all registered models
         """
-        return list(self._read_index().models.values())
+        listed = []
+        for model_id in self._read_index().models:
+            try:
+                metadata = self.load_metadata(model_id)
+            except ValueError as e:
+                logger.warning(
+                    "Model '%s' of %s has an unreadable %s; left out: %s",
+                    model_id,
+                    self.registry_path,
+                    self.METADATA_FILENAME,
+                    e,
+                )
+                continue
+            if metadata is None:
+                logger.warning(
+                    "Model '%s' is in the index of %s but has no %s; left out",
+                    model_id,
+                    self.registry_path,
+                    self.METADATA_FILENAME,
+                )
+                continue
+            listed.append(metadata)
+        return listed
 
     def delete_model(self, model_id: str) -> bool:
         """Delete a model from the registry.
 
-        This method is thread-safe and removes both the model files
-        and the index entry.
+        This method is thread-safe. It takes the model out of the index before
+        it removes the model's files, so the index on disk never names a model
+        without them.
 
         Args:
             model_id: Unique model identifier
@@ -281,15 +370,12 @@ class StorageBackend:
         if not model_dir.exists():
             return False
 
-        # Remove directory and contents
-        shutil.rmtree(model_dir)
-
-        # Update the index with locking
         with self._lock:
             index = self._read_index()
             if model_id in index.models:
-                del index.models[model_id]
+                index.models.remove(model_id)
                 self._write_index(index)
+            shutil.rmtree(model_dir)
 
         return True
 
@@ -305,13 +391,13 @@ class StorageBackend:
             directory exists)
         """
         with self._lock:
-            index = self._read_index()
-            taken = [meta.generation for meta in index.models.values()]
+            names = list(self._read_index().models)
             if self._models_dir.is_dir():
-                taken += [
-                    int(match[1])
-                    for path in self._models_dir.iterdir()
-                    if (match := self.MODEL_DIR_PATTERN.fullmatch(path.name))
-                ]
+                names += [path.name for path in self._models_dir.iterdir()]
 
+        taken = [
+            int(match[1])
+            for name in names
+            if (match := self.MODEL_DIR_PATTERN.fullmatch(name))
+        ]
         return max(taken, default=-1) + 1

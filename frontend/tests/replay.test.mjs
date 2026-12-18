@@ -329,3 +329,31 @@ test("pictures for the replay are used again: none after the browser's Back butt
     play(100);
     assert.equal(heldCanvases(), 0);
 });
+
+test("a team's win is shown again", () => {
+    // p1 and p3 play p2 and p4, of whom p4 is dead already
+    const teamMatch = (phase, state) => matchState(phase, {
+        scores: [
+            { playerId: 'p1', name: 'Ann', team: 1, wins: 0 }, { playerId: 'p2', name: 'Bob', team: 2, wins: 0 },
+            { playerId: 'p3', name: 'Cy', team: 1, wins: 0 }, { playerId: 'p4', name: 'Dee', team: 2, wins: 0 },
+        ],
+        ...state,
+    });
+    const teamWon = (phase = 'round_over') => teamMatch(phase, { winnerTeam: 1 });
+    const cases = [
+        { name: 'the last of the other team killed', act: () => kill(teamWon()), want: true },
+        { name: 'the match won by a kill', act: () => kill(teamWon('match_over')), want: true },
+        { name: 'the last of the other team killed as a winner dies too', act: () => kill(teamWon(), [playerDied('p3', 'p2'), playerDied('p2', 'p1')]), want: true },
+        { name: 'a draw', act: () => kill(teamMatch('round_over'), [playerDied('p2', 'p1'), playerDied('p1', 'p2')]), want: false },
+        { name: 'a win because the other team left', act: () => kill(teamWon('match_over'), []), want: false },
+        { name: 'a win because the other team left, as a winner dies', act: () => kill(teamWon('match_over'), [playerDied('p3', 'p3')]), want: false },
+        { name: 'a kill that does not end the round', act: () => kill(teamMatch('playing')), want: false },
+    ];
+    for (const { name, act, want } of cases) {
+        reducedMotion = false;
+        startGame(teamMatch('playing'));
+        play(2000);
+        act();
+        assert.equal(replayTimes(3000).length > 0, want, name);
+    }
+});

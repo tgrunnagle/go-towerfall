@@ -252,8 +252,10 @@ type roomConfig struct {
 	suddenDeath bool
 	// disabledFeatures are the optional features that are off
 	disabledFeatures []string
-	siem             siemEvents
-	creator          netip.Prefix
+	// teams makes two teams play the rounds of a match room
+	teams   bool
+	siem    siemEvents
+	creator netip.Prefix
 	// now reads the wall clock, for the connections of the players
 	now func() time.Time
 }
@@ -340,6 +342,17 @@ func WithDisabledFeatures(names ...string) RoomOption {
 	}
 }
 
+// WithTeams makes two teams play the rounds of a match room, where the last team standing wins a
+// round and nobody can harm a teammate. It requires WithRounds.
+func WithTeams() RoomOption {
+	return func(c *roomConfig) {
+		c.teams = true
+	}
+}
+
+// errTeamsWithoutRounds is the error of creating a room with teams and no rounds.
+var errTeamsWithoutRounds = errors.New("teams require rounds")
+
 // withSIEMEvents makes the room report its deaths, won matches and leaves through siem.
 // Whoever creates or removes the room, or adds a player, reports that.
 func withSIEMEvents(siem siemEvents) RoomOption {
@@ -390,6 +403,9 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 	}
 	if config.mapRotation && config.roundsToWin <= 0 {
 		return nil, errMapRotationWithoutRounds
+	}
+	if config.teams && config.roundsToWin <= 0 {
+		return nil, errTeamsWithoutRounds
 	}
 	if !config.hasSeed {
 		config.seed = rand.Int63() //nolint:gosec // G404: gameplay randomness, not security-sensitive
@@ -473,7 +489,7 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 	}
 
 	if config.roundsToWin > 0 {
-		room.match = newMatch(config.roundsToWin, config.suddenDeath)
+		room.match = newMatch(config.roundsToWin, config.suddenDeath, config.teams)
 	}
 	if trainingOptions == nil || !trainingOptions.Enabled {
 		room.settings = newRoomSettings(&config)
@@ -594,6 +610,10 @@ func (r *GameRoom) AddPlayer(playerID string, player *ConnectedPlayer) error {
 		}
 		gameObject := game_objects.NewPlayerGameObjectWithRespawnTime(player.ID, player.Name, player.Token, getRespawnLocation, r.wrapPosition, respawnTime, r.clock)
 		gameObject.SetRoomEffects(r.effects)
+		if r.match != nil && r.match.teams {
+			// Who joins goes to the smaller team, also during a match
+			gameObject.SetTeam(r.smallerTeam())
+		}
 		if r.match != nil {
 			// In a match a dead player stays dead until the next round, and a player
 			// who joins during one waits for it too

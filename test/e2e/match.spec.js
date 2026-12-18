@@ -1,25 +1,8 @@
 import {
-  advancedOptions, aimAt, closeAdvancedOptions, DRAW_MS, expect, expectOnGround, expectPlayers, expectPlaying, expectShown, fillCreateForm,
-  heldMap, heldPlayers, OPEN_MAP_TYPE, openAdvancedOptions, openCreateForm, shownTexts, startedRequest, startTwoPlayerGame, test,
+  advancedOptions, closeAdvancedOptions, expect, expectOnGround, expectPlayers, expectPlaying, expectShown, fillCreateForm,
+  heldMap, heldPlayers, OPEN_MAP_TYPE, openAdvancedOptions, openCreateForm, shoot, shownTexts, startedRequest, startTwoPlayerGame,
+  test,
 } from './game.js';
-
-// Points the mouse of shooter at target and shoots at full charge. Both stand on the ground.
-async function shoot(page, shooter, target) {
-  const { from, angle } = await aimAt(page, shooter, target);
-  const mouse = await page.evaluate(({ x, y }) => {
-    const { canvas, canvasSizeX, canvasSizeY } = window.gameInstance;
-    const rect = canvas.getBoundingClientRect();
-    return {
-      x: rect.left + canvas.clientLeft + x * canvas.clientWidth / canvasSizeX,
-      y: rect.top + canvas.clientTop + y * canvas.clientHeight / canvasSizeY,
-    };
-  }, { x: from.x + 300 * Math.cos(angle), y: from.y + 300 * Math.sin(angle) });
-
-  await page.mouse.move(mouse.x, mouse.y);
-  await page.mouse.down();
-  await page.waitForTimeout(DRAW_MS);
-  await page.mouse.up();
-}
 
 // Records each step of a countdown that the page draws from now on, with the lines of the score
 // in the first frame that shows it, as in ['3', 'Alice  0', 'Bob  0']
@@ -237,9 +220,9 @@ async function fillNames(page) {
   await page.getByLabel('Your Name').fill('Alice');
 }
 
-test('the create form keeps Room Name, Your Name, Select Map and First to, and the rest is in the window of advanced options', async ({ page }) => {
+test('the create form keeps Room Name, Your Name, Select Map, First to and Teams, and the rest is in the window of advanced options', async ({ page }) => {
   await openCreateForm(page);
-  for (const field of ['Room Name', 'Your Name', 'Select Map', 'First to']) await expect(page.getByLabel(field)).toBeVisible();
+  for (const field of ['Room Name', 'Your Name', 'Select Map', 'First to', 'Teams']) await expect(page.getByLabel(field)).toBeVisible();
   for (const field of ['New map every round', 'Sudden death', 'Item Drop Rate', ...FEATURES]) await expect(page.getByLabel(field)).toHaveCount(0);
   await expect(advancedOptions(page)).toHaveCount(0);
   const open = page.getByRole('button', { name: 'Advanced options' });
@@ -265,7 +248,7 @@ test('with no change in the window of advanced options the create form sends the
   await expect(summary(page)).toHaveText('Default settings');
   expect(await startedRequest(page)).toEqual({
     playerName: 'Alice', roomName: 'Browser test', mapType: 'tower_1', roundsToWin: 5,
-    mapRotation: true, suddenDeath: false, itemDrops: true, itemDropIntervalSec: 10,
+    mapRotation: true, suddenDeath: false, teams: false, itemDrops: true, itemDropIntervalSec: 10,
   });
 });
 
@@ -279,7 +262,7 @@ test('unticking spikes and awards sends them as disabledFeatures, and the line c
   await expect(summary(page)).toHaveText('2 settings changed');
   expect(await startedRequest(page)).toEqual({
     playerName: 'Alice', roomName: 'Browser test', mapType: 'tower_1', roundsToWin: 5,
-    mapRotation: true, suddenDeath: false, itemDrops: true, itemDropIntervalSec: 10,
+    mapRotation: true, suddenDeath: false, teams: false, itemDrops: true, itemDropIntervalSec: 10,
     disabledFeatures: ['awards', 'spikes'],
   });
 });
@@ -318,7 +301,7 @@ test('in free play the settings of a match are disabled and not sent, and come b
   await page.getByLabel('First to').selectOption('Free play (no rounds)');
   expect(await startedRequest(page)).toEqual({
     playerName: 'Alice', roomName: 'Browser test', mapType: 'tower_1', roundsToWin: 0,
-    mapRotation: false, suddenDeath: false, itemDrops: true, itemDropIntervalSec: 10,
+    mapRotation: false, suddenDeath: false, teams: false, itemDrops: true, itemDropIntervalSec: 10,
     disabledFeatures: ['spikes'],
   });
 });

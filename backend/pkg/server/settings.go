@@ -74,6 +74,7 @@ func newRoomSettings(config *roomConfig) *types.RoomSettings {
 		RoundsToWin: config.roundsToWin,
 		MapRotation: config.mapRotation,
 		SuddenDeath: config.suddenDeath,
+		Teams:       config.teams,
 		ItemDrops:   config.itemDrops,
 	}
 	if config.itemDrops {

@@ -3,6 +3,7 @@ import { Constants } from './Constants.js';
 import { shouldSendAim } from './Aim.js';
 import { findPad, readPad } from './Gamepad.js';
 import { ITEM_VOTE_KEYS } from './ItemVote.js';
+import { TEAM_SWITCH_KEY } from './TeamSwitch.js';
 import { isRoundStart } from './MatchScore.js';
 import { sprites } from './Sprites.js';
 import { drawItemIcon } from './ItemIcon.js';
@@ -490,6 +491,7 @@ class Game {
   handleKeyDown(e) {
     if (this.isMuteKey(e)) this.toggleMuted();
     if (this.isItemVoteKey(e)) this.voteForItem(ITEM_VOTE_KEYS.indexOf(e.key), performance.now());
+    if (this.isTeamSwitchKey(e)) this.switchTeam();
 
     const key = gameKey(e);
     // The browser's Back button leaves the game without a cleanup, and the keys
@@ -513,6 +515,17 @@ class Game {
   isItemVoteKey(e) {
     return ITEM_VOTE_KEYS.includes(e.key) && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey
       && Boolean(this.canvas?.isConnected) && !e.target?.closest?.('input, select, textarea');
+  }
+
+  // Whether a key press means to switch teams, as with isMuteKey
+  isTeamSwitchKey(e) {
+    return e.key.toUpperCase() === TEAM_SWITCH_KEY && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey
+      && Boolean(this.canvas?.isConnected) && !e.target?.closest?.('input, select, textarea');
+  }
+
+  // Switches the current player to the other team, if it may now: with T or the controller's View
+  switchTeam() {
+    if (this.gameStateManager.canSwitchTeam()) this.sendMessage('SwitchTeam', {});
   }
 
   // Votes for the candidate of the item vote at a place from 0, if the player can vote now
@@ -655,6 +668,7 @@ class Game {
   // Sends what changed on the controller, except the aim
   sendPadChanges({ before, now }, timestamp) {
     if (now.votePressed != null) this.voteForItem(now.votePressed, timestamp);
+    if (now.isTeamSwitchPressed) this.switchTeam();
     before.keys.filter(key => !now.keys.includes(key)).forEach(key => this.releaseKey(key, PAD));
     now.keys.filter(key => !before.keys.includes(key)).forEach(key => this.pressKey(key, PAD));
 

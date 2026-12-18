@@ -133,7 +133,9 @@ type RoomSettings struct {
 	RoundsToWin int  `json:"roundsToWin,omitempty"`
 	MapRotation bool `json:"mapRotation"`
 	SuddenDeath bool `json:"suddenDeath"`
-	ItemDrops   bool `json:"itemDrops"`
+	// Teams is there only in a match room with teams
+	Teams     bool `json:"teams,omitempty"`
+	ItemDrops bool `json:"itemDrops"`
 	// ItemKinds are the kinds that drop, only when the room was limited to some of them
 	ItemKinds []string `json:"itemKinds,omitempty"`
 	// ItemDropIntervalSec is 0 for the default wait, and left out without item drops
@@ -225,8 +227,12 @@ type MatchStateInfo struct {
 	CountdownEndMs int64 `json:"countdownEndMs,omitempty"`
 	// The winner of the round or match that is over, also after it left. Empty in a draw
 	// and in the other phases
-	WinnerID   string       `json:"winnerId"`
-	WinnerName string       `json:"winnerName"`
+	WinnerID   string `json:"winnerId"`
+	WinnerName string `json:"winnerName"`
+	// WinnerTeam is the team that won the round or match that is over, in a room with teams,
+	// where WinnerID and WinnerName are empty. Left out in a draw, in the other phases and in a
+	// room without teams
+	WinnerTeam int          `json:"winnerTeam,omitempty"`
 	Scores     []MatchScore `json:"scores"` // Of the players in the room, in join order
 	// Awards are given when a match is won, in the order of the award kinds, and kept until
 	// match_over ends. Left out in the other phases and when there are none
@@ -276,7 +282,10 @@ type LavaInfo struct {
 type MatchScore struct {
 	PlayerID string `json:"playerId"`
 	Name     string `json:"name"`
-	Wins     int    `json:"wins"`
+	// Team is the player's team, 1 or 2, in a room with teams, and left out in other rooms
+	Team int `json:"team,omitempty"`
+	// Wins are those of the player, or in a room with teams those of its team
+	Wins int `json:"wins"`
 }
 
 // TrainingStateInfo contains training-specific information for spectators
