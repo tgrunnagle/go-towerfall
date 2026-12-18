@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"go-ws-server/pkg/server/game_objects"
 	"go-ws-server/pkg/server/types"
 )
 
@@ -14,6 +15,8 @@ const (
 	settingsPathSuffix = "/settings"
 	pausePathSuffix    = "/pause"
 	resumePathSuffix   = "/resume"
+	// teamPathSuffix ends /api/rooms/{id}/players/{playerId}/team
+	teamPathSuffix = "/team"
 )
 
 // maxSettingsBodyBytes is the largest body of a change of settings that is read.
@@ -49,6 +52,21 @@ func extractRoomActionPathParams(path, suffix string) (roomID string, ok bool) {
 // training room (409 with trainingRefusal). The refusals for the token are denied accesses for
 // operation. It returns the room and the game master, or false when it has answered.
 func (s *Server) gameMasterRequest(w http.ResponseWriter, r *http.Request, method, suffix string, operation deniedOperation, trainingRefusal roomConflict) (*GameRoom, *ConnectedPlayer, bool) {
+	roomID, pathOK := extractRoomActionPathParams(r.URL.Path, suffix)
+	room, player, ok := s.gameMasterRequestFor(w, r, method, roomID, pathOK, "/api/rooms/{roomId}"+suffix, operation)
+	if !ok {
+		return nil, nil, false
+	}
+	if room.IsTrainingMode() {
+		writeRoomAction(w, http.StatusConflict, trainingRefusal.Error())
+		return nil, nil, false
+	}
+	return room, player, true
+}
+
+// gameMasterRequestFor is gameMasterRequest without the check of a training room, for a path
+// that the caller has parsed: roomID is its room, pathOK whether it has the form format.
+func (s *Server) gameMasterRequestFor(w http.ResponseWriter, r *http.Request, method, roomID string, pathOK bool, format string, operation deniedOperation) (*GameRoom, *ConnectedPlayer, bool) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Access-Control-Allow-Methods", method+", OPTIONS")
@@ -61,9 +79,8 @@ func (s *Server) gameMasterRequest(w http.ResponseWriter, r *http.Request, metho
 		writeRoomAction(w, http.StatusMethodNotAllowed, "Method not allowed")
 		return nil, nil, false
 	}
-	roomID, ok := extractRoomActionPathParams(r.URL.Path, suffix)
-	if !ok {
-		writeRoomAction(w, http.StatusBadRequest, "Invalid URL format. Expected: /api/rooms/{roomId}"+suffix)
+	if !pathOK {
+		writeRoomAction(w, http.StatusBadRequest, "Invalid URL format. Expected: "+format)
 		return nil, nil, false
 	}
 
@@ -90,10 +107,6 @@ func (s *Server) gameMasterRequest(w http.ResponseWriter, r *http.Request, metho
 	if !isGameMaster {
 		s.reportDenied(s.limits.clientOf(r), operation, deniedNotGameMaster, room)
 		writeRoomAction(w, http.StatusForbidden, notGameMasterMessage)
-		return nil, nil, false
-	}
-	if room.IsTrainingMode() {
-		writeRoomAction(w, http.StatusConflict, trainingRefusal.Error())
 		return nil, nil, false
 	}
 	return room, player, true
@@ -168,4 +181,53 @@ func (s *Server) HandleResumeMatch(w http.ResponseWriter, r *http.Request) {
 	}
 	err := room.resumeMatch(player.ID)
 	s.answerRoomAction(w, r, room, player, deniedResume, err == nil, err)
+}
+
+// SetTeamHTTPRequest is the body of a move of a player to a team by the game master.
+type SetTeamHTTPRequest struct {
+	Team int `json:"team"`
+}
+
+// extractTeamPathParams extracts roomId and playerId from /api/rooms/{roomId}/players/{playerId}/team.
+func extractTeamPathParams(path string) (roomID, playerID string, ok bool) {
+	parts := strings.Split(path, "/")
+	// parts = ["", "api", "rooms", "{roomId}", "players", "{playerId}", "team"]
+	if len(parts) == 7 && parts[0] == "" && parts[1] == "api" && parts[2] == "rooms" && parts[4] == "players" && "/"+parts[6] == teamPathSuffix {
+		return parts[3], parts[5], parts[3] != "" && parts[5] != ""
+	}
+	return "", "", false
+}
+
+// HandleSetPlayerTeam handles PUT /api/rooms/{roomId}/players/{playerId}/team: the game master
+// puts a player, bot or person, on team 1 or 2 of a match room with teams, by the rules of a
+// player's own switch (see setTeamLocked). After the checks of every request of the game master
+// and of the body, the room checks the game master again, then the player (404 when it is not in
+// the room, 400 for a spectator), the teams (409 without them), and the phase and the team left
+// behind (409). A move to the team the player is on answers 200 and sends nothing; a move sends
+// a full update.
+func (s *Server) HandleSetPlayerTeam(w http.ResponseWriter, r *http.Request) {
+	roomID, playerID, pathOK := extractTeamPathParams(r.URL.Path)
+	room, master, ok := s.gameMasterRequestFor(w, r, http.MethodPut, roomID, pathOK, "/api/rooms/{roomId}/players/{playerId}"+teamPathSuffix, deniedSetTeam)
+	if !ok {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxSettingsBodyBytes)
+	var req SetTeamHTTPRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeRoomAction(w, http.StatusBadRequest, "Invalid request format")
+		return
+	}
+	if req.Team != game_objects.Team1 && req.Team != game_objects.Team2 {
+		writeRoomAction(w, http.StatusBadRequest, "team must be 1 or 2")
+		return
+	}
+	changed, err := room.movePlayerTeam(master.ID, playerID, req.Team)
+	switch {
+	case errors.Is(err, errPlayerNotInRoom):
+		writeRoomAction(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, errSpectatorNoTeam):
+		writeRoomAction(w, http.StatusBadRequest, err.Error())
+	default:
+		s.answerRoomAction(w, r, room, master, deniedSetTeam, changed, err)
+	}
 }

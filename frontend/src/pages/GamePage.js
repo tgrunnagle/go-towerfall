@@ -2,6 +2,7 @@ import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from
 import { useNavigate, useLocation } from 'react-router-dom';
 import GameWrapper from '@/components/GameWrapper';
 import BotsPanel from '@/components/BotsPanel';
+import TeamsPanel from '@/components/TeamsPanel';
 import RoomSettingsDialog from '@/components/RoomSettingsDialog';
 import { getItems, pauseMatch, resumeMatch } from '@/Api';
 
@@ -49,6 +50,8 @@ const GamePage = () => {
   const [roomPassword, setRoomPassword] = useState('');
   // Who may manage the room's bots, as { id, name, isYou }, or null when the room has none
   const [gameMaster, setGameMaster] = useState(null);
+  // The players of a match room with teams, as [{ playerId, name, team }], or null without teams
+  const [teams, setTeams] = useState(null);
   // The room's settings from the newest full update and the phase of its match, each null
   // without one, as in a training room and in free play
   const [roomState, setRoomState] = useState({ settings: null, phase: null });
@@ -111,6 +114,7 @@ const GamePage = () => {
     setRoomPassword && setRoomPassword(null);
     setPlayerName && setPlayerName(null);
     setGameMaster(null);
+    setTeams(null);
     setSettingsOpen(false);
     navigate('/');
   }, [navigate]);
@@ -163,6 +167,14 @@ const GamePage = () => {
           playerToken={queryPlayerToken}
           isGameMaster={Boolean(gameMaster?.isYou)}
         />
+        {teams && (
+          <TeamsPanel
+            roomId={queryRoomId}
+            playerToken={queryPlayerToken}
+            teams={teams}
+            isGameMaster={Boolean(gameMaster?.isYou)}
+          />
+        )}
       </div>
       
       <GameWrapper
@@ -177,6 +189,7 @@ const GamePage = () => {
         setRoomCode={setRoomCode}
         setRoomPassword={setRoomPassword}
         setGameMaster={setGameMaster}
+        setTeams={setTeams}
         setRoomState={setRoomState}
         onPauseKey={handlePauseAction}
         onExitGame={handleExitGame}
@@ -212,7 +225,8 @@ const GamePage = () => {
             <p>Take the giant item, a mushroom, and for 8 s you are twice as big, once there is room, and your hard landings throw the others on the ground up</p>
             <p>Take the present, and you hold a hot potato: in 6 s it explodes and kills you and everyone near. Touch another player to pass it on</p>
             <p>Take the moon, and everyone, arrows too, falls in low gravity for 8 seconds</p>
-            <p>In a match of two teams, press <strong>T</strong> to switch teams before a round or between rounds</p>
+            <p>In a match of two teams, press <strong>T</strong> to switch teams before a round, between rounds or while the game master pauses</p>
+            <p>The game master moves a player or a bot to the other team with <strong>Switch team</strong> in the Teams section, before a round, between rounds or during the pause</p>
             <p>The game master presses <strong>O</strong> at the end of a match to change the settings before the next one, and <strong>O</strong> again to go on</p>
             <p>Press <strong>M</strong> to mute or unmute the sound</p>
             <p>With an Xbox controller:</p>

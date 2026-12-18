@@ -106,6 +106,53 @@
   color: #ff9d8c;
 }
 
+/* The teams of a match with teams, one row each, below the bots */
+.teams-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+  margin-bottom: 0.5rem;
+  text-shadow: 2px 2px 0 #120f20;
+}
+
+.teams-team {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem 1rem;
+}
+
+/* In the hues of the teams (Constants.TEAM_HUES in public/Constants.js) */
+.teams-title-1 {
+  color: hsl(28, 90%, 65%);
+}
+
+.teams-title-2 {
+  color: hsl(212, 90%, 70%);
+}
+
+.teams-list {
+  display: contents;
+}
+
+.teams-list li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  list-style: none;
+}
+
+.teams-button {
+  font-size: 0.95rem;
+  text-shadow: none;
+}
+
+.teams-error {
+  color: #ff9d8c;
+}
+
 .game-wrapper {
   width: 100%;
 }

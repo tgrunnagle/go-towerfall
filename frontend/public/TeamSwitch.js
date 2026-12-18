@@ -5,9 +5,9 @@ import { drawHint } from './Hint.js';
 // View does (Gamepad.js)
 export const TEAM_SWITCH_KEY = 'T';
 
-// The phases in which a player may switch teams: outside the rounds (teamSwitchPhases in
-// backend/pkg/server/match.go). A pause freezes the teams
-const TEAM_SWITCH_PHASES = ['waiting', 'countdown', 'round_over', 'match_over'];
+// The phases in which a player may switch teams: outside the rounds, the pause included
+// (teamSwitchPhases in backend/pkg/server/match.go)
+const TEAM_SWITCH_PHASES = ['waiting', 'countdown', 'round_over', 'match_over', 'paused'];
 
 // Whether the player with this ID may switch teams now, as the server decides it (switchTeam in
 // backend/pkg/server/match.go): in a match with teams, outside the rounds, and unless it is the

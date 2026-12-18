@@ -511,40 +511,102 @@ func (r *GameRoom) fillEmptyTeam() {
 	}
 }
 
-// teamSwitchPhases are the phases in which a player may switch teams: outside the rounds, never
-// while one is played. A pause freezes the teams: changing teams in it is left to #372.
+// teamSwitchPhases are the phases in which a player may change teams, by its own switch or by a
+// move of the game master: outside the rounds, the pause included, never while one is played.
 var teamSwitchPhases = []types.MatchPhase{
 	types.MatchPhaseWaiting, types.MatchPhaseCountdown, types.MatchPhaseRoundOver, types.MatchPhaseMatchOver,
+	types.MatchPhasePaused,
 }
 
-// switchTeam moves a player of a match room with teams to the other team, and reports whether it
-// did. It refuses in a room without teams, for a spectator, while a round is played, and when the
-// player is the last of its team in any phase but waiting, which would leave a match with one
-// team. Otherwise the player chooses freely, also a team that is bigger already.
-func (r *GameRoom) switchTeam(playerID string) bool {
-	r.simLock.Lock()
-	defer r.simLock.Unlock()
+// teamTargetError is the error of a move of a player that cannot have a team: one that is not in
+// the room or a spectator. Its text is the error the client gets.
+type teamTargetError string
 
-	m := r.match
-	if m == nil || !m.teams || !slices.Contains(teamSwitchPhases, m.phase) {
-		return false
+func (e teamTargetError) Error() string { return string(e) }
+
+const (
+	// errPlayerNotInRoom is the error of a move of a player that is not in the room
+	errPlayerNotInRoom teamTargetError = "Player not found"
+	// errSpectatorNoTeam is the error of a move of a spectator
+	errSpectatorNoTeam teamTargetError = "A spectator has no team"
+	// errNoTeams is the error of a move in a room without teams
+	errNoTeams roomConflict = "This room has no teams"
+	// errTeamsDuringRound is the error of a move while a round is played
+	errTeamsDuringRound roomConflict = "Teams change only between rounds"
+	// errTeamLeftEmpty is the error of a move of the last player of a team once a match is on
+	errTeamLeftEmpty roomConflict = "A team cannot be left empty"
+)
+
+// setTeamLocked puts a player of a match room with teams on the team that target gives for the
+// team it is on, by the rules that a player's own switch and a move of the game master share,
+// and reports whether its team changed. It
+// refuses, in this order, a player that is not in the room, a spectator, a room without teams,
+// a change while a round is played, and one of the last player of its team in any phase but
+// waiting, which would leave a match with one team. A player that is on its target already stays,
+// with no error, also when it is the last of it. Otherwise the team is free to choose, also
+// one that is bigger already. The caller must hold simLock, and not LockObject.
+func (r *GameRoom) setTeamLocked(playerID string, target func(from int) int) (bool, error) {
+	r.LockObject.Lock()
+	connected, inRoom := r.Players[playerID]
+	r.LockObject.Unlock()
+	if !inRoom {
+		return false, errPlayerNotInRoom
 	}
 	// A spectator has no object
 	obj, _ := r.ObjectManager.GetObject(playerID)
 	player, ok := obj.(*game_objects.PlayerGameObject)
-	if !ok {
-		return false
+	if connected.IsSpectator || !ok {
+		return false, errSpectatorNoTeam
+	}
+	m := r.match
+	if m == nil || !m.teams {
+		return false, errNoTeams
 	}
 	from := player.Team()
+	team := target(from)
+	if from == team {
+		return false, nil
+	}
+	if !slices.Contains(teamSwitchPhases, m.phase) {
+		return false, errTeamsDuringRound
+	}
 	if m.phase != types.MatchPhaseWaiting && len(r.teamMembers(from)) <= 1 {
-		return false
+		return false, errTeamLeftEmpty
 	}
-	to := game_objects.Team1
-	if from == game_objects.Team1 {
-		to = game_objects.Team2
+	player.SetTeam(team)
+	return true, nil
+}
+
+// otherTeam returns the team that is not team.
+func otherTeam(team int) int {
+	if team == game_objects.Team1 {
+		return game_objects.Team2
 	}
-	player.SetTeam(to)
-	return true
+	return game_objects.Team1
+}
+
+// switchTeam moves a player of a match room with teams to the other team, by the rules of
+// setTeamLocked, and reports whether it did. A refused switch is dropped without an answer, so
+// the reason of a refusal is not needed.
+func (r *GameRoom) switchTeam(playerID string) bool {
+	r.simLock.Lock()
+	defer r.simLock.Unlock()
+
+	changed, err := r.setTeamLocked(playerID, otherTeam)
+	return changed && err == nil
+}
+
+// movePlayerTeam puts the player with the ID given on team, for the game master with the ID
+// masterID, by the rules of setTeamLocked, and reports whether its team changed. The check of the
+// game master and the move are one hold of simLock, so a role lost meanwhile moves nobody.
+func (r *GameRoom) movePlayerTeam(masterID, playerID string, team int) (bool, error) {
+	r.simLock.Lock()
+	defer r.simLock.Unlock()
+
+	if r.GameMasterID() != masterID {
+		return false, errNotGameMaster
+	}
+	return r.setTeamLocked(playerID, func(int) int { return team })
 }
 
 const (

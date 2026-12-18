@@ -11,6 +11,7 @@ const GameWrapper = ({
   setRoomCode,
   setRoomPassword,
   setGameMaster,
+  setTeams,
   setRoomState,
   onPauseKey,
   onExitGame,
@@ -54,6 +55,9 @@ const GameWrapper = ({
         onGameMasterChange: (gameMaster) => {
           setGameMaster && setGameMaster(gameMaster);
         },
+        onTeamsChange: (teams) => {
+          setTeams && setTeams(teams);
+        },
         onRoomStateChange: (roomState) => {
           setRoomState && setRoomState(roomState);
         },
@@ -84,6 +88,7 @@ const GameWrapper = ({
     setRoomCode,
     setRoomPassword,
     setGameMaster,
+    setTeams,
     setRoomState,
     onPauseKey,
     setMuted,
@@ -101,6 +106,7 @@ const GameWrapper = ({
     setRoomPassword && setRoomPassword(null);
     setPlayerName && setPlayerName(null);
     setGameMaster && setGameMaster(null);
+    setTeams && setTeams(null);
     setRoomState && setRoomState({ settings: null, phase: null });
     if (onExitGame) {
       onExitGame();
