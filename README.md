@@ -22,7 +22,7 @@ A Go-based WebSocket server with a React frontend designed for multiplayer onlin
 - Online multiplayer: create a room and share its code and password, or join as a spectator
 - Archery combat: charge your shots, catch arrows in flight, and stomp on other players
 - Dashes, double jumps and wall jumps
-- Seven maps, each with its own pixel-art theme, one of them with jump pads and spikes
+- Seven maps, each with its own pixel-art theme, one of them with jump pads, spikes and a crumbling platform
 - 16 items, from bomb arrows and black holes to low gravity; choose which ones drop
 - Matches to 3, 5 or 10 rounds, or free play
 - Keyboard and mouse, or Xbox controller
