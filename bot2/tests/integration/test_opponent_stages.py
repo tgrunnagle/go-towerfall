@@ -71,6 +71,28 @@ def agent_episodes(
     return episodes
 
 
+def episode_differences(
+    first: list[list[tuple[str, int]]], second: list[list[tuple[str, int]]]
+) -> str:
+    """Where two runs' episodes differ, for an assertion message.
+
+    Names both runs' outcome counts and each differing episode by env and
+    episode index, with its (outcome, length) in each run, so that a failure
+    shows whether the runs diverged once or throughout.
+    """
+    differing = [
+        f"env {env} episode {episode}: {a} then {b}"
+        for env, (envs_a, envs_b) in enumerate(zip(first, second, strict=True))
+        for episode, (a, b) in enumerate(zip(envs_a, envs_b, strict=True))
+        if a != b
+    ]
+    return (
+        f"{len(differing)} of {EPISODES} episodes differ; outcomes "
+        f"{dict(count_outcomes(first))} then {dict(count_outcomes(second))}: "
+        + "; ".join(differing)
+    )
+
+
 def agent_outcomes(
     server_url: str, stage: OpponentStage, agent: Agent, map_type: str = "default"
 ) -> Counter[str]:
@@ -108,11 +130,17 @@ class TestOpponentStages:
 
     @requires_server
     def test_varied_beats_idle_agent_and_repeats(self, server_url: str) -> None:
-        """AC1.4 of #169: it mostly wins, and the seed decides every episode."""
+        """AC1.4 of #169: it mostly wins, and the seed decides every episode.
+
+        It won all 100 episodes at the seed, so the 80 leave a wide margin. A
+        second run must repeat every episode's outcome and length; a failure
+        lists the episodes that differ.
+        """
         episodes = agent_episodes(server_url, "rule_based_varied", "idle")
         outcomes = count_outcomes(episodes)
         assert outcomes["loss"] >= 80, outcomes
-        assert agent_episodes(server_url, "rule_based_varied", "idle") == episodes
+        repeated = agent_episodes(server_url, "rule_based_varied", "idle")
+        assert repeated == episodes, episode_differences(episodes, repeated)
 
     @requires_server
     def test_stationary_rarely_beats_random_agent(self, server_url: str) -> None:
