@@ -891,7 +891,7 @@ class TestEvaluateCommand:
         assert result.exit_code == 1
         output = " ".join(result.stdout.split())
         assert f"Model '{model_id}' decides every 12 ticks" in output
-        assert "not a multiple of --ticks-per-step 8" in output
+        assert "not a multiple of the rooms' 8 ticks per step" in output
         assert len(envs) == 1
 
         checkpoint = tmp_path / "checkpoint_0.zip"

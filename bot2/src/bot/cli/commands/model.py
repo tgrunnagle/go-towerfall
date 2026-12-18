@@ -21,6 +21,7 @@ from bot.gym.stepped_env import SteppedVecEnv
 from bot.gym.termination import TerminationConfig
 from bot.models import DEFAULT_TICKS_PER_STEP, MAX_TICKS_PER_STEP, TICK_MS
 from bot.training.opponent_pool import (
+    DecisionIntervalError,
     FrozenPolicies,
     fits_step,
     fixed_model_opponent,
@@ -284,11 +285,27 @@ def _model_decision_steps(
         raise typer.Exit(1)
     if not fits_step(decision_ticks, ticks_per_step):
         print_error(
-            f"Model {model_id!r} decides every {decision_ticks} ticks, which is not a "
-            f"multiple of --ticks-per-step {ticks_per_step}"
+            str(DecisionIntervalError(model_id, decision_ticks, ticks_per_step))
         )
         raise typer.Exit(1)
     return decision_ticks // ticks_per_step
+
+
+def _checkpoint_decision_steps(decision_steps: int | None, ticks_per_step: int) -> int:
+    """The server steps per decision a checkpoint plays at, or exit.
+
+    Nothing records a checkpoint's interval, so it is --decision-steps (default
+    1), whose decision may not exceed MAX_TICKS_PER_STEP ticks.
+    """
+    steps = decision_steps or 1
+    if ticks_per_step * steps > MAX_TICKS_PER_STEP:
+        print_error(
+            f"--decision-steps {steps} at --ticks-per-step {ticks_per_step} is a "
+            f"decision every {ticks_per_step * steps} ticks, above the "
+            f"{MAX_TICKS_PER_STEP} (1 s) a model can be trained at"
+        )
+        raise typer.Exit(1)
+    return steps
 
 
 @app.command("evaluate")
@@ -420,9 +437,11 @@ def evaluate_model(
                     "be evaluated"
                 )
                 raise typer.Exit(1)
+            steps_per_decision = _checkpoint_decision_steps(
+                decision_steps, ticks_per_step
+            )
             check_checkpoint_spaces(checkpoint)
             model = PPO.load(checkpoint, device="cpu", seed=seed)
-            decision_steps = decision_steps or 1
         elif checkpoint.suffix == ".zip" or "/" in model_id or "\\" in model_id:
             # Model IDs hold neither, so this was meant as a path.
             print_error(f"Checkpoint not found: {model_id}")
@@ -430,7 +449,7 @@ def evaluate_model(
         else:
             registry = get_registry(registry_path)
             model, metadata = registry.get_sb3_model(model_id, device="cpu", seed=seed)
-            decision_steps = _model_decision_steps(
+            steps_per_decision = _model_decision_steps(
                 model_id, metadata.decision_ticks, ticks_per_step, decision_steps
             )
     except typer.Exit:
@@ -444,17 +463,10 @@ def evaluate_model(
 
     console.print(f"[bold]Evaluating:[/bold] {model_id}")
     console.print(f"[bold]Steps trained:[/bold] {model.num_timesteps:,}")
-    decision_ticks = ticks_per_step * decision_steps
-    if decision_ticks > MAX_TICKS_PER_STEP:
-        print_error(
-            f"--decision-steps {decision_steps} at --ticks-per-step {ticks_per_step} "
-            f"is a decision every {decision_ticks} ticks, above the "
-            f"{MAX_TICKS_PER_STEP} (1 s) a model can be trained at"
-        )
-        raise typer.Exit(1)
     console.print(
-        f"[bold]Decision interval:[/bold] {TICK_MS * decision_ticks} ms "
-        f"({decision_steps} x {ticks_per_step} ticks)"
+        f"[bold]Decision interval:[/bold] "
+        f"{TICK_MS * ticks_per_step * steps_per_decision} ms "
+        f"({steps_per_decision} x {ticks_per_step} ticks)"
     )
     console.print(f"[bold]Opponent:[/bold] {seats_label(seats)}")
     console.print(f"[bold]Episodes:[/bold] {episodes}")
@@ -465,7 +477,7 @@ def evaluate_model(
         http_url=server_url,
         seed=seed,
         ticks_per_step=ticks_per_step,
-        decision_steps=decision_steps,
+        decision_steps=steps_per_decision,
         max_episode_steps=max_steps,
         termination_config=(
             TerminationConfig.one_life(max_steps)

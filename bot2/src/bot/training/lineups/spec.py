@@ -2,9 +2,10 @@
 
 A spec names the run's starting model (a registry ID in the run's registry), its
 lineups (one worker process each, a list of seats; see `seats`), the rooms per
-worker, the learner's decision steps, the planned and stop steps, the seed, the learning-rate and entropy
-schedules, PPO settings, the 1v1 and free-for-all rewards, the snapshot and
-checkpoint intervals, the evaluation episodes, extra evaluations and notes.
+worker, the learner's decision steps, the planned and stop steps, the seed, the
+learning-rate and entropy schedules, PPO settings, the 1v1 and free-for-all
+rewards, the snapshot and checkpoint intervals, the evaluation episodes, extra
+evaluations and notes.
 
 `load_spec` reads and validates what the file alone settles. `check_spec` checks
 the rest against the run's registry: the models it names, their networks, and the
@@ -330,6 +331,7 @@ def check_spec(
     Raises:
         LineupSpecError: Naming the field of the first problem found
     """
+    from bot.training.opponent_pool import DecisionIntervalError, fits_step
     from bot.training.registry import ModelFormat, ModelNotFoundError
 
     init_model_id = init_model_id or spec.init_model_id
@@ -349,11 +351,11 @@ def check_spec(
         if metadata[model_id].format != ModelFormat.SB3:
             raise LineupSpecError(f"{field}: model {model_id!r} is not an SB3 model")
         decision_ticks = metadata[model_id].decision_ticks
-        if decision_ticks % DEFAULT_TICKS_PER_STEP:
-            raise LineupSpecError(
-                f"{field}: model {model_id!r} decides every {decision_ticks} ticks, "
-                f"not a multiple of the rooms' {DEFAULT_TICKS_PER_STEP} ticks per step"
+        if not fits_step(decision_ticks, DEFAULT_TICKS_PER_STEP):
+            error = DecisionIntervalError(
+                model_id, decision_ticks, DEFAULT_TICKS_PER_STEP
             )
+            raise LineupSpecError(f"{field}: {error}")
 
     start = metadata[init_model_id]
     learner = start.architecture

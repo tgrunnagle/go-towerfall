@@ -498,8 +498,7 @@ class SteppedVecEnv(VecEnv):
         self._actions = np.asarray(actions)
 
     def step_wait(self) -> VecEnvStepReturn:
-        """Step every room through one decision, resetting the rooms whose
-        episode ended.
+        """Step every room through one decision, resetting ended episodes.
 
         Raises:
             SteppedEnvError: If a step request or any room fails, or a room's
