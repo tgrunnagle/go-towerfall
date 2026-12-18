@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import yaml
+
 from bot.service.bot_manager import BotManager
 from bot.training.registry import ModelRegistry
 from tests.unit.fixed_spaces_env import GAME_OBSERVATION_SIZE, FixedSpacesEnv
@@ -14,8 +16,11 @@ def _unusable_models(path: Path) -> set[str]:
     """The models of a registry that the Bot Service leaves out."""
     registry = ModelRegistry(path)
     manager = BotManager(registry=registry, http_url="", ws_url="")
-    # A model that is in only one of the index and the directories is incomplete
-    models = {model.model_id for model in registry.list_models()}
+    # A model that is in only one of the index and the directories is incomplete.
+    # The index's own IDs too: listing leaves out one with no metadata file.
+    index = yaml.safe_load((path / "index.yaml").read_text(encoding="utf-8"))
+    models = set(index["models"])
+    models |= {model.model_id for model in registry.list_models()}
     models |= {directory.name for directory in path.glob("models/*")}
     return models - {model.model_id for model in manager.list_models()}
 
@@ -28,7 +33,7 @@ class TestShippedModels:
     """
 
     def test_every_shipped_model_is_usable(self) -> None:
-        assert (SHIPPED_MODELS / "index.json").is_file()
+        assert (SHIPPED_MODELS / "index.yaml").is_file()
         assert _unusable_models(SHIPPED_MODELS) == set()
 
     def test_unusable_model_is_found(self, tmp_path: Path) -> None:
@@ -37,4 +42,13 @@ class TestShippedModels:
         other_size = FixedSpacesEnv(observation_size=GAME_OBSERVATION_SIZE + 1)
         unusable = add_sb3_model(registry, env=other_size)
         (tmp_path / "models" / "not_in_the_index").mkdir()
-        assert _unusable_models(tmp_path) == {unusable, "not_in_the_index"}
+        index_path = tmp_path / "index.yaml"
+        index_path.write_text(
+            index_path.read_text(encoding="utf-8") + "- no_directory\n",
+            encoding="utf-8",
+        )
+        assert _unusable_models(tmp_path) == {
+            unusable,
+            "not_in_the_index",
+            "no_directory",
+        }

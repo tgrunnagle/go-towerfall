@@ -191,10 +191,7 @@ def check_init_model(base: OrchestratorConfig, registry_path: str | None) -> Non
     if base.init_model_id is None:
         return
     # Opening a registry creates it, so look whether there is one first.
-    if (
-        registry_path
-        and (Path(registry_path) / StorageBackend.INDEX_FILENAME).is_file()
-    ):
+    if registry_path and StorageBackend.holds_registry(registry_path):
         models = ModelRegistry(registry_path).list_models()
         if base.init_model_id in [model.model_id for model in models]:
             return
