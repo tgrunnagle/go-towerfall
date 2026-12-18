@@ -5,7 +5,8 @@ it replaces torch with a stub, and a test checks that the stub is what it gets.
 
 `fake_worker_env` builds a worker's environment on `FakeTrainingServer`, so the
 opponents the worker builds really play. It can record each episode's draw and
-whether the real torch is loaded to files in a directory, and fail on a chosen step.
+whether the real torch is loaded to files in a directory, and fail or stall on a
+chosen step.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ import numpy as np
 from tests.unit.fake_training_server import FakeTrainingServer
 
 FAILURE_MESSAGE = "injected worker failure"
+STALL_SECONDS = 600.0
 
 
 def layers_digest(layers: Any) -> str:
@@ -51,11 +53,13 @@ class _RecordingEnv:
         opponents: list[Any],
         record_dir: Path | None,
         fail_at_step: int | None,
+        stall_at_step: int | None = None,
     ) -> None:
         self._env = env
         self._index = index
         self._record_dir = record_dir
         self._fail_at_step = fail_at_step
+        self._stall_at_step = stall_at_step
         self._steps = 0
         self.num_envs = env.num_envs
         for seat, opponent in enumerate(opponents):
@@ -107,6 +111,9 @@ class _RecordingEnv:
         if self._fail_at_step is not None and self._steps >= self._fail_at_step:
             self._write("failed", {"time": time.time()})
             raise RuntimeError(FAILURE_MESSAGE)
+        if self._stall_at_step is not None and self._steps >= self._stall_at_step:
+            # A step that never returns, as a hung server request would.
+            time.sleep(STALL_SECONDS)
         return self._env.step_wait()
 
     def close(self) -> None:
@@ -119,6 +126,8 @@ def fake_worker_env(
     record_dir: str | None = None,
     fail_worker: int | None = None,
     fail_at_step: int = 1,
+    stall_worker: int | None = None,
+    stall_at_step: int = 1,
 ) -> Any:
     """A worker's environment on a fake server, for `WorkerConfig.env_factory`.
 
@@ -130,6 +139,8 @@ def fake_worker_env(
             nowhere)
         fail_worker: The worker whose environment fails (None: none)
         fail_at_step: The step it fails on
+        stall_worker: The worker whose environment stalls on a step (None: none)
+        stall_at_step: The step it stalls on
     """
     from bot.gym import SteppedVecEnv
 
@@ -150,6 +161,7 @@ def fake_worker_env(
         list(spec.opponents),
         None if record_dir is None else Path(record_dir),
         fail_at_step if spec.index == fail_worker else None,
+        stall_at_step if spec.index == stall_worker else None,
     )
 
 

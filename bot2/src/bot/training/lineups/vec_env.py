@@ -28,6 +28,10 @@ logger = logging.getLogger(__name__)
 CLOSE_TIMEOUT_SEC = 15.0
 """Seconds the workers have to close their rooms and exit before they are killed."""
 
+REPLY_TIMEOUT_SEC = 600.0
+"""Seconds a step or reset waits for every worker's reply before it fails. A worker
+that stalls (a game-server request that hangs, say) would otherwise hold the run."""
+
 THREAD_LIMITS = ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS")
 """The processes are the parallelism: each worker's numpy uses one thread."""
 
@@ -45,18 +49,23 @@ class LineupVecEnv(VecEnv):
     """
 
     def __init__(
-        self, configs: Sequence[WorkerConfig], context: Any | None = None
+        self,
+        configs: Sequence[WorkerConfig],
+        context: Any | None = None,
+        reply_timeout: float = REPLY_TIMEOUT_SEC,
     ) -> None:
         """Start the workers. Their rooms are made on the first reset.
 
         Args:
             configs: One per worker, each with the same number of rooms
             context: The multiprocessing context (spawn if None)
+            reply_timeout: Seconds a step or reset waits for every worker's reply
         """
         if not configs or len({c.num_envs for c in configs}) != 1:
             raise ValueError("every worker needs the same number of rooms")
         context = context or multiprocessing.get_context("spawn")
         self.rooms = configs[0].num_envs
+        self._reply_timeout = reply_timeout
         self._connections: list[Any] = []
         self.processes: list[Any] = []
         self._closed = False
@@ -91,7 +100,12 @@ class LineupVecEnv(VecEnv):
 
     def _receive(self) -> list[Any]:
         results = []
+        deadline = time.monotonic() + self._reply_timeout
         for i, connection in enumerate(self._connections):
+            if not connection.poll(max(deadline - time.monotonic(), 0.0)):
+                raise WorkerError(
+                    f"Worker {i} sent no reply in {self._reply_timeout:.0f} seconds"
+                )
             try:
                 result = connection.recv()
             except EOFError:

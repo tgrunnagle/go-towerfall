@@ -7,11 +7,14 @@ Tests cover:
 - Which snapshot an episode's `latest` and `pool` draws play, by step count, and
   that two runs with one seed draw and train alike
 - That a worker steps its rooms without the real torch
+- That a worker that stops replying fails the step and is killed on close
 - That a failed worker stops the run with its traceback and closes the rest
 """
 
+import functools
 import time
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -40,6 +43,31 @@ TOTAL_ENVS = ROOMS * WORKERS
 def registered_digest(registry: ModelRegistry, model_id: str) -> str:
     policy = registry.get_sb3_model(model_id, device="cpu")[0].policy
     return layers_digest(export_weights(policy).layers)
+
+
+def one_worker(
+    tmp_path: Path, reply_timeout: float | None = None, **fake_options: Any
+) -> tuple[LineupVecEnv, str]:
+    """One worker of two rooms, a registry model against a varied or pool seat."""
+    registry = ModelRegistry(tmp_path / "registry")
+    model_id = add_sb3_model(registry)
+    policy = registry.get_sb3_model(model_id, device="cpu")[0].policy
+    config = WorkerConfig(
+        index=0,
+        url="http://fake",
+        num_envs=2,
+        seed=0,
+        lineup=((model_id,), ("rule_based_varied", "pool")),
+        max_episode_steps=5,
+        reward={"kill_reward": 0.3, "win_reward": 1.0},
+        sampling=PoolSampling(),
+        policies={model_id: export_weights(policy)},
+        pool=PoolState([model_id], model_id),
+        env_factory=functools.partial(fake_worker_env, **fake_options),
+    )
+    if reply_timeout is None:
+        return LineupVecEnv([config]), model_id
+    return LineupVecEnv([config], reply_timeout=reply_timeout), model_id
 
 
 class TestLineupWorkers:
@@ -99,32 +127,9 @@ class TestLineupWorkers:
 
     def test_worker_runs_without_torch(self, tmp_path: Path) -> None:
         """AC2.3: a worker process steps its rooms on the stub, not the real torch."""
-        import functools
-
-        registry = ModelRegistry(tmp_path / "registry")
-        model_id = add_sb3_model(registry)
-        policy = registry.get_sb3_model(model_id, device="cpu")[0].policy
         records = tmp_path / "records"
         records.mkdir()
-        env = LineupVecEnv(
-            [
-                WorkerConfig(
-                    index=0,
-                    url="http://fake",
-                    num_envs=2,
-                    seed=0,
-                    lineup=((model_id,), ("rule_based_varied", "pool")),
-                    max_episode_steps=5,
-                    reward={"kill_reward": 0.3, "win_reward": 1.0},
-                    sampling=PoolSampling(),
-                    policies={model_id: export_weights(policy)},
-                    pool=PoolState([model_id], model_id),
-                    env_factory=functools.partial(
-                        fake_worker_env, record_dir=str(records)
-                    ),
-                )
-            ]
-        )
+        env, model_id = one_worker(tmp_path, record_dir=str(records))
         try:
             observations = env.reset()
             assert observations.shape[0] == 2
@@ -140,6 +145,29 @@ class TestLineupWorkers:
         assert {d["model"] for d in draws if d["seat"] == 0} == {model_id}
         # The test process itself has the real torch.
         assert hasattr(torch, "__version__") and isinstance(torch.__version__, str)
+
+    def test_stalled_worker_times_out(self, tmp_path: Path) -> None:
+        """A worker that stops replying fails the step, and close kills it."""
+        env, _ = one_worker(
+            tmp_path, reply_timeout=2.0, stall_worker=0, stall_at_step=2
+        )
+        try:
+            env.reset()
+            actions = np.zeros((2, len(CONTROL_DIMS)), dtype=np.int64)
+            env.step_async(actions)
+            env.step_wait()
+            env.step_async(actions)
+            started = time.monotonic()
+            with pytest.raises(
+                WorkerError, match="Worker 0 sent no reply in 2 seconds"
+            ):
+                env.step_wait()
+            assert time.monotonic() - started < 10
+        finally:
+            started = time.monotonic()
+            env.close()
+        assert time.monotonic() - started < CLOSE_TIMEOUT_SEC + 5
+        assert not env.processes[0].is_alive()
 
     def test_failed_worker_closes_the_rest(self, tmp_path: Path) -> None:
         """AC2.4: the error carries the worker's traceback; a checkpoint is saved and
