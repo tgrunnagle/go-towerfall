@@ -11,6 +11,7 @@ Tests cover:
 - Rule-based bots fighting on from round to round in a room with rounds
 - A bot in a room with map rotation, which knows the blocks of the current map only
 - Bots fighting on a map with jump pads and spikes, which they do not know
+- Neural network bots in a live room, each deciding at its model's interval
 - Graceful shutdown of BotManager with active bots
 
 AC numbers refer to issue #168, except where a test names another.
@@ -23,6 +24,7 @@ from collections import Counter
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -39,7 +41,11 @@ from bot.service.bot_manager import (
     SpawnBotRequest,
 )
 from bot.service.bot_service import app, get_bot_manager
+from bot.training.registry import ModelMetadata, ModelRegistry, StorageBackend
 from tests.conftest import requires_server, unique_room_name
+
+# The registry of the models the Bot Service's image ships
+SHIPPED_MODELS = Path(__file__).parents[2] / "models"
 
 
 def _game_client(manager: BotManager, bot_id: str) -> GameClient:
@@ -1114,6 +1120,105 @@ class TestBotManagerErrorHandling:
 
         finally:
             await manager.shutdown()
+
+
+@dataclass
+class Predictions:
+    """When a model was asked for controls, on a monotonic clock in seconds."""
+
+    times: list[float] = field(default_factory=list)
+
+    def within(self, start: float, seconds: float) -> int:
+        """The predictions from start, for that long."""
+        return sum(start <= t < start + seconds for t in self.times)
+
+
+def _count_predictions(
+    manager: BotManager, model_id: str, monkeypatch: pytest.MonkeyPatch
+) -> Predictions:
+    """Record each prediction of a model the manager loaded."""
+    model, _ = manager._models[model_id]
+    predictions = Predictions()
+    predict = model.predict
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        predictions.times.append(time.monotonic())
+        return predict(*args, **kwargs)
+
+    monkeypatch.setattr(model, "predict", counted)
+    return predictions
+
+
+@pytest.mark.integration
+class TestNeuralNetBotDecisionInterval:
+    """Neural network bots in a live room, at normal speed (issue #412)."""
+
+    WINDOW_SEC = 5.0
+
+    @requires_server
+    async def test_bot_decides_at_its_models_interval(
+        self, server_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """AC2.4: a bot of ppo_gen_003 recorded at 12 ticks asks its model at most 21
+        times in 5 s, and one of the unchanged ppo_gen_003 at least 40 times."""
+        shipped = ModelRegistry(SHIPPED_MODELS)
+        slow_registry = ModelRegistry(tmp_path / "registry")
+        shipped.copy_model("ppo_gen_003", slow_registry)
+        metadata = slow_registry.get_metadata("ppo_gen_003")
+        assert metadata.decision_ticks == 4
+        StorageBackend(slow_registry.registry_path).save_metadata(
+            ModelMetadata.model_validate(
+                {**metadata.model_dump(mode="json"), "decision_ticks": 12}
+            )
+        )
+        ws_url = server_url.replace("http://", "ws://") + "/ws"
+        managers = {
+            "Unchanged": BotManager(shipped, http_url=server_url, ws_url=ws_url),
+            "TwelveTicks": BotManager(
+                slow_registry, http_url=server_url, ws_url=ws_url
+            ),
+        }
+        predictions = {
+            name: _count_predictions(manager, "ppo_gen_003", monkeypatch)
+            for name, manager in managers.items()
+        }
+
+        try:
+            async with GameClient(http_url=server_url, mode=ClientMode.REST) as host:
+                created = await host.create_game(
+                    player_name=HOST_NAME,
+                    room_name=unique_room_name("BotInterval"),
+                    map_type="default",
+                )
+                assert created.room_code is not None
+                for name, manager in managers.items():
+                    response = await manager.spawn_bot(
+                        SpawnBotRequest(
+                            room_code=created.room_code,
+                            room_password=created.room_password or "",
+                            bot_config=BotConfig(
+                                bot_type="neural_network",
+                                model_id="ppo_gen_003",
+                                player_name=name,
+                            ),
+                        )
+                    )
+                    assert response.success, response.error
+                # Both bots play before the count starts
+                await asyncio.sleep(1.0)
+                start = time.monotonic()
+                await asyncio.sleep(self.WINDOW_SEC + 0.5)
+        finally:
+            for manager in managers.values():
+                await manager.shutdown()
+
+        counts = {
+            name: counted.within(start, self.WINDOW_SEC)
+            for name, counted in predictions.items()
+        }
+        print(f"model predictions over {self.WINDOW_SEC:.0f} s: {counts}")
+        assert counts["TwelveTicks"] <= 21, counts
+        assert counts["Unchanged"] >= 40, counts
 
 
 @pytest.mark.integration

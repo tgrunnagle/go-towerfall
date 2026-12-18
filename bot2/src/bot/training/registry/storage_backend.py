@@ -334,12 +334,13 @@ class StorageBackend:
             try:
                 metadata = self.load_metadata(model_id)
             except ValueError as e:
+                # A validation error's text has several lines
                 logger.warning(
                     "Model '%s' of %s has an unreadable %s; left out: %s",
                     model_id,
                     self.registry_path,
                     self.METADATA_FILENAME,
-                    e,
+                    " ".join(str(e).split()),
                 )
                 continue
             if metadata is None:

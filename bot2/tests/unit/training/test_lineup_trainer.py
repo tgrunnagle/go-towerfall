@@ -102,6 +102,8 @@ class TestLineupTrainer:
             }
             assert model.hyperparameters["core"]["n_steps"] == 100
             assert model.notes == "A test run."
+            # #412: its rooms step at the default 4 ticks
+            assert model.decision_ticks == 4
 
     def test_resume_continues_snapshots_and_schedules(
         self, tmp_path: Path, run: tuple[LineupRunResult, Path]

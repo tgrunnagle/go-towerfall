@@ -38,6 +38,7 @@ from bot.config.ppo_config import model_hyperparameters
 from bot.gym.opponents import Opponent, RuleBasedOpponent, VariedRuleBasedOpponent
 from bot.gym.stepped_env import SteppedVecEnv
 from bot.gym.termination import TerminationConfig
+from bot.models import DEFAULT_TICKS_PER_STEP
 from bot.training.lineups.numpy_policy import PolicyWeights, export_weights
 from bot.training.lineups.seats import (
     LATEST,
@@ -720,5 +721,7 @@ class LineupTrainer:
             training_duration_seconds=time.monotonic() - self._started,
             notes=spec.notes,
             evaluations=[evaluation for evaluation, _ in evaluations],
+            # Its rooms, and its evaluations', step at the default
+            decision_ticks=DEFAULT_TICKS_PER_STEP,
         )
         return state.registry.get_metadata(model_id)

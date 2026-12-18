@@ -498,11 +498,14 @@ class BotManager:
             model, metadata = self._find_model(config)
             model_id = metadata.model_id
 
-            # Create neural network bot runner
+            # It decides at the cadence its model was trained at
             runner = NeuralNetBotRunner(
                 model=model,
                 client=None,
-                config=NeuralNetBotConfig(observation_config=self._observation_config),
+                config=NeuralNetBotConfig(
+                    observation_config=self._observation_config,
+                    decision_interval_ms=metadata.decision_interval_ms,
+                ),
             )
 
         client = WebSocketBotClient(

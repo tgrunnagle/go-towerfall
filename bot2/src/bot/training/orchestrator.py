@@ -871,6 +871,7 @@ class TrainingOrchestrator:
                 )
                 for metrics in evaluations
             ],
+            decision_ticks=self.config.ticks_per_step,
         )
         logger.info("Model registered as: %s", model_id)
         return self.registry.get_metadata(model_id)
