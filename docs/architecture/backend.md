@@ -126,7 +126,7 @@ Central coordinator managing WebSocket connections and game state broadcasting.
 - `runProcessGameUpdateQueue()` - Broadcasts game state to room connections, to each player without what a [cloak](#item) hides from it
 - `runProcessSpectatorUpdateQueue()` - Broadcasts spectator list updates
 - `runPeriodicUpdates()` - Sends full state snapshot every 10 seconds
-- `runCleanupInactiveRooms()` - Once a minute, removes the rooms that were inactive for 10 minutes or have no people in them, and then the [bot players](#http-api) that never connected
+- `runCleanupInactiveRooms()` - Once a minute, removes the rooms that were inactive for 10 minutes, have no people in them, or have had no person connected for a minute (only bots playing: a person who closed the page stays a player, so they can rejoin), and then the [bot players](#http-api) that never connected. Training and stepped rooms are never removed for want of a connected person
 - `runGameMasterChecks()` - Once a second, passes on the role of each [game master](#game-master) that has had no connection for 30 s
 
 **Key fields:**
@@ -1122,7 +1122,7 @@ The names and attributes are a contract with the SIEM's dashboards and rules. Ad
 |---|---|---|
 | `towerfall.server.started` | none | The server starts. Rooms of the process before it are gone |
 | `towerfall.room.created` | `room.id`, `room.mode`, `room.map` | A room is created |
-| `towerfall.room.removed` | `room.id`, `room.mode`, `reason` (`inactive`, `empty`, `closed`) | The cleanup removes a room, with everyone in it, or a client closes its stepped room (`closed`) |
+| `towerfall.room.removed` | `room.id`, `room.mode`, `reason` (`inactive`, `empty`, `unattended`, `closed`) | The cleanup removes a room, with everyone in it, or a client closes its stepped room (`closed`) |
 | `towerfall.player.joined` | `room.id`, `room.mode`, `player.id`, `role` (`player`, `spectator`) | A create or a join succeeds. Bots are players. A rejoin sends nothing |
 | `towerfall.player.left` | `room.id`, `room.mode`, `player.id` | A player exits, its connection moves to another player, or a [bot player](#http-api) has no connection left. A person that loses its connection sends nothing |
 | `towerfall.player.died` | `room.id`, `room.mode`, `player.id`, `cause` (`opponent`, `other`), `killer.id` | A death outside training rooms, whose deaths at 20x speed would drown the rest. `opponent` is one that gives another player a kill, and only it has `killer.id`. A room sends at most 120 within any minute, also across resets, and further deaths only count in the stats |

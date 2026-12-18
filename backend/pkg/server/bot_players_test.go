@@ -190,6 +190,72 @@ func TestCleanup_OnlyBots_RoomRemoved(t *testing.T) {
 	}
 }
 
+// A person who closes the page stays a player of the room, so they can rejoin. With only bots
+// connected, the room goes once no person has been connected for ROOM_UNATTENDED_TIMEOUT, unless
+// its client may drive it over HTTP alone.
+func TestCleanup_OnlyBotsConnected_RoomRemoved(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		req  CreateGameHTTPRequest
+		// person is whether a person is still connected when the time is up
+		person bool
+		stays  bool
+	}{
+		{name: "person gone", req: freePlayRequest},
+		{name: "person gone from a match", req: CreateGameHTTPRequest{PlayerName: "first", RoomName: "room", MapType: "default", RoundsToWin: 3}},
+		{name: "person still connected", req: freePlayRequest, person: true, stays: true},
+		{name: "training room", req: CreateGameHTTPRequest{PlayerName: "first", RoomName: "room", MapType: "default", TrainingMode: true}, stays: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			st := newSIEMTest(t)
+			created, room := st.create(tt.req)
+			for range 2 {
+				bot := joinBot(t, st.server, created)
+				st.connect(room, bot.PlayerID, bot.PlayerToken)
+			}
+			person := st.connect(room, created.PlayerID, created.PlayerToken)
+			if !tt.person {
+				_ = person.ws.Close()
+				waitUntil(t, "the person's connection is gone", func() bool { return personConnections(st.server, room) == 0 })
+			}
+
+			// The person may come back for a while
+			st.server.cleanupInactiveRooms()
+			if !roomExists(st.server, room) {
+				t.Fatal("the room was removed at once, want time for the person to come back")
+			}
+
+			st.server.serverLock.Lock()
+			st.server.lastPersonConnected[room.ID] = time.Now().Add(-ROOM_UNATTENDED_TIMEOUT - time.Second)
+			st.server.serverLock.Unlock()
+			st.take()
+			st.server.cleanupInactiveRooms()
+			if got := roomExists(st.server, room); got != tt.stays {
+				t.Fatalf("the room exists: %v, want %v", got, tt.stays)
+			}
+			if !tt.stays {
+				st.assertEvents(t, siemEvent{"towerfall.room.removed", map[string]any{"room.id": room.ID, "room.mode": roomModeAttribute(room).Value.AsString(), "reason": "unattended"}})
+			}
+		})
+	}
+}
+
+// personConnections counts the connections of people to a room.
+func personConnections(s *Server, room *GameRoom) int {
+	s.serverLock.Lock()
+	defer s.serverLock.Unlock()
+	n := 0
+	for _, conn := range s.connectionsByRoom[room.ID] {
+		if !conn.isBot {
+			n++
+		}
+	}
+	return n
+}
+
 func TestHandleDisconnect_Bot_LeavesRoom(t *testing.T) {
 	t.Parallel()
 	st := newSIEMTest(t)

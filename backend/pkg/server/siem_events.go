@@ -28,7 +28,10 @@ const (
 const (
 	removedInactive = "inactive"
 	removedEmpty    = "empty"
-	removedClosed   = "closed"
+	// removedUnattended is a room with only bots playing, where no person has had a
+	// connection for ROOM_UNATTENDED_TIMEOUT
+	removedUnattended = "unattended"
+	removedClosed     = "closed"
 )
 
 // deniedOperation is what a refused request asked for.
