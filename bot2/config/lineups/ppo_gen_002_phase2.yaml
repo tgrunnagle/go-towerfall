@@ -1,0 +1,64 @@
+# Phase 2 of the run that made ppo_gen_002 (scripts/train_free_for_all.py, PHASES[2]):
+# every opponent it should beat, which brought its win rate against rule_based back
+# to 99%.
+#
+# ppo_gen_002's phase 2 started from phase 1's last checkpoint, which was never
+# registered, so this spec starts from ppo_gen_001. To repeat the recipe, start it
+# from phase 1's last snapshot instead, with --init-model-id.
+#
+# Run it from bot2/, in a copy of pretrained/ (see the README):
+#   uv run python scripts/train_lineups.py config/lineups/ppo_gen_002_phase2.yaml \
+#       --url http://localhost:<port> --registry ./lineup_registry --out checkpoints/phase2
+
+init_model_id: ppo_gen_001
+seed: 5000
+rooms_per_worker: 16
+planned_steps: 75000000
+# Where the run behind ppo_gen_002 was stopped by hand.
+stop_step: 59540032
+max_episode_steps: 750
+
+learning_rate:
+  start: 3.0e-4
+  floor: 0.1
+entropy:
+  start: 0.01
+  end: 0.003
+ppo:
+  n_steps: 128
+  batch_size: 4096
+
+one_v_one_reward: {}
+free_for_all_reward:
+  kill_reward: 0.3
+  win_reward: 1.0
+
+snapshot_interval: 1000000
+checkpoint_interval: 2000000
+eval_episodes: 200
+extra_evaluations:
+  - opponent: ppo_gen_001
+    num_opponents: 2
+
+# One worker process each; a lineup of more than one seat is a free-for-all.
+lineups:
+  - [[ppo_gen_001]]
+  - [[ppo_gen_001]]
+  - [[ppo_gen_000]]
+  - [[rule_based_varied]]
+  - [[rule_based_varied]]
+  - [[rule_based_varied]]
+  - [[rule_based]]
+  - [[rule_based]]
+  - [[latest]]
+  - [[ppo_gen_001], [ppo_gen_001]]
+  - [[ppo_gen_001], [ppo_gen_001]]
+  - [[ppo_gen_001], [ppo_gen_001]]
+  - [&mixed [ppo_gen_001, ppo_gen_000, rule_based_varied], *mixed]
+  - [[rule_based_varied], [rule_based_varied]]
+
+notes: >-
+  Phase 2 of ppo_gen_002's recipe (config/lineups/ppo_gen_002_phase2.yaml): against
+  ppo_gen_001 and ppo_gen_000, the rule-based bots and its own latest snapshot, in 1v1
+  and free-for-all rooms. Started from ppo_gen_001, where ppo_gen_002's phase 2 started
+  from phase 1's unregistered checkpoint.
