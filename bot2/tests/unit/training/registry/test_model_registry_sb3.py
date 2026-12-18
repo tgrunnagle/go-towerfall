@@ -10,7 +10,7 @@ from collections.abc import Iterator
 from multiprocessing.synchronize import Barrier
 from pathlib import Path
 from types import SimpleNamespace
-from typing import cast
+from typing import Any, cast
 
 import filelock
 import numpy as np
@@ -235,9 +235,14 @@ class TestModelRegistrySb3:
         with tempfile.TemporaryDirectory() as tmpdir:
             path = Path(tmpdir) / "registry"
             shutil.copytree(LEGACY_REGISTRY, path)
-            index_text = (path / "index.json").read_text(encoding="utf-8")
-            assert '"format"' not in index_text
-            assert '"action_dims"' not in index_text
+            # Listing reads each model's metadata file, not the old index's copy
+            metadata_text = "".join(
+                file.read_text(encoding="utf-8")
+                for file in sorted(path.glob("models/*/metadata.json"))
+            )
+            assert metadata_text
+            assert '"format"' not in metadata_text
+            assert '"action_dims"' not in metadata_text
 
             registry = ModelRegistry(path)
             listed = registry.list_models()
@@ -245,7 +250,7 @@ class TestModelRegistrySb3:
             assert all(m.format == ModelFormat.NATIVE for m in listed)
             assert all(m.architecture.action_dims is None for m in listed)
             # Metadata written before the evaluations list loads with none.
-            assert '"evaluations"' not in index_text
+            assert '"evaluations"' not in metadata_text
             assert all(m.evaluations == [] for m in listed)
             assert registry.get_metadata("ppo_gen_000").evaluations == []
 
@@ -441,14 +446,22 @@ class TestModelRegistrySb3:
         model = PPO("MlpPolicy", MultiChoiceTargetEnv(), device="cpu")
         first = _register_sb3(registry, model, None, metrics)
 
-        def half_write(path: Path, text: str, **kwargs: object) -> None:
+        real_write_text = Path.write_text
+        failed = []
+
+        def half_write_of_the_index(path: Path, text: str, **kwargs: Any) -> int:
+            if not path.name.startswith(".index.yaml."):
+                return real_write_text(path, text, **kwargs)
+            failed.append(path)
             path.write_bytes(text[: len(text) // 2].encode())
             raise OSError("disk full")
 
         with monkeypatch.context() as patch:
-            patch.setattr(Path, "write_text", half_write)
+            patch.setattr(Path, "write_text", half_write_of_the_index)
             with pytest.raises(OSError, match="disk full"):
                 _register_sb3(registry, model, None, metrics)
+
+        assert failed, "the index was never written"
 
         assert [m.model_id for m in registry.list_models()] == [first]
         second = _register_sb3(registry, model, None, metrics)

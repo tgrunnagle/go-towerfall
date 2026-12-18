@@ -1,5 +1,6 @@
 """Unit tests for the model registry."""
 
+import json
 import shutil
 import tempfile
 from datetime import datetime, timezone
@@ -413,6 +414,22 @@ class TestLegacyIndex:
 
         assert metadata_path.is_file()
         assert backend.load_metadata("ppo_gen_001") is not None
+
+    def test_conversion_keeps_an_existing_metadata_file(
+        self, legacy_path: Path, sample_metrics: TrainingMetrics
+    ):
+        """The model's own file wins over the old index's copy."""
+        metadata_path = legacy_path / "models" / "ppo_gen_001" / "metadata.json"
+        data = json.loads(metadata_path.read_text(encoding="utf-8"))
+        data["notes"] = "newer than the index"
+        metadata_path.write_text(json.dumps(data), encoding="utf-8")
+        backend = StorageBackend(legacy_path)
+        backend.initialize()
+        backend.save_metadata(_native_metadata("ppo_gen_002", sample_metrics, 2))
+
+        loaded = backend.load_metadata("ppo_gen_001")
+        assert loaded is not None
+        assert loaded.notes == "newer than the index"
 
     def test_delete_as_first_write_converts_it(self, legacy_path: Path):
         backend = StorageBackend(legacy_path)
