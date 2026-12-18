@@ -2216,7 +2216,8 @@ func TestHandleAddBot(t *testing.T) {
 func TestHandleAddBot_MethodNotAllowed(t *testing.T) {
 	server := NewServer()
 
-	methods := []string{http.MethodGet, http.MethodPut, http.MethodDelete, http.MethodPatch}
+	// GET of the path lists the bots, see TestHandleListBots
+	methods := []string{http.MethodPut, http.MethodDelete, http.MethodPatch}
 
 	for _, method := range methods {
 		t.Run(method, func(t *testing.T) {
@@ -2247,7 +2248,7 @@ func TestHandleAddBot_CORSPreflight(t *testing.T) {
 	if rr.Header().Get("Access-Control-Allow-Origin") != "*" {
 		t.Error("Missing or incorrect Access-Control-Allow-Origin header")
 	}
-	if rr.Header().Get("Access-Control-Allow-Methods") != "POST, OPTIONS" {
+	if rr.Header().Get("Access-Control-Allow-Methods") != "GET, POST, OPTIONS" {
 		t.Error("Missing or incorrect Access-Control-Allow-Methods header")
 	}
 }

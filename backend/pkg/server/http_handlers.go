@@ -1752,7 +1752,8 @@ func (s *Server) HandleAddBot(w http.ResponseWriter, r *http.Request) {
 	// Set response headers
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Access-Control-Allow-Origin", "*")
-	w.Header().Set("Access-Control-Allow-Methods", "POST, OPTIONS")
+	// The path also takes GET, see HandleListBots
+	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Player-Token")
 
 	// Handle preflight requests
@@ -2102,9 +2103,11 @@ func (s *Server) HandleRemoveBot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Forward DELETE request to Bot Service (using request context for cancellation propagation)
+	// Forward DELETE request to Bot Service (using request context for cancellation propagation).
+	// With the room's code it removes only a bot of this room, and answers 404 for another's
 	botServiceURL := getBotServiceURL()
-	proxyReq, err := http.NewRequestWithContext(r.Context(), http.MethodDelete, botServiceURL+"/bots/"+url.PathEscape(botID), nil) //nolint:gosec // G704: host is fixed by BOT_SERVICE_URL; botID is path-escaped
+	target := botServiceURL + "/bots/" + url.PathEscape(botID) + "?" + url.Values{"room_code": {room.RoomCode}}.Encode()
+	proxyReq, err := http.NewRequestWithContext(r.Context(), http.MethodDelete, target, nil) //nolint:gosec // G704: host is fixed by BOT_SERVICE_URL; botID is path-escaped and the query encoded
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		writeJSON(w, RemoveBotResponse{

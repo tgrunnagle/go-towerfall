@@ -501,7 +501,7 @@ It does not find a way around platforms or dash to attack.
 
 ### Bot Service (`service/`)
 
-The Bot Service runs live bots: it joins games with them and plays until they leave. Players reach it only through the backend, whose `POST /api/rooms/{id}/bots` and `DELETE /api/rooms/{id}/bots/{botId}` ask it (see [backend.md](backend.md#http-api)). It has no authentication, so it must not be public. `task bot2:service` starts it.
+The Bot Service runs live bots: it joins games with them and plays until they leave. Players reach it only through the backend, whose `GET` and `POST /api/rooms/{id}/bots`, `DELETE /api/rooms/{id}/bots/{botId}` and `GET /api/botModels` ask it (see [backend.md](backend.md#http-api)). It has no authentication, so it must not be public. `task bot2:service` starts it.
 
 | Reference | Description |
 |-----------|-------------|
@@ -513,8 +513,8 @@ The Bot Service runs live bots: it joins games with them and plays until they le
 | Endpoint | Method | Purpose |
 |----------|--------|---------|
 | `/bots/spawn` | POST | Add a bot to a room |
-| `/bots/{bot_id}` | DELETE | Remove a bot from its room |
-| `/bots`, `/bots/{bot_id}` | GET | The bots that have joined, and one of them |
+| `/bots/{bot_id}` | DELETE | Remove a bot from its room; with `room_code`, only a bot of that room |
+| `/bots`, `/bots/{bot_id}` | GET | The bots that have joined, in the order they were added, with `room_code` only those of that room; and one of them |
 | `/bots/models` | GET | The models that loaded |
 | `/health` | GET | Health check |
 
@@ -546,6 +546,8 @@ The Bot Service runs live bots: it joins games with them and plays until they le
 Any other exception is only logged, as its text can hold internal addresses.
 
 **Limits:** at most 4 bots in a room (`MAX_BOTS_PER_ROOM`) and 50 in all (`MAX_BOTS`). A bot holds its place from the start of the spawn until the spawn fails or the bot leaves. A spawn that timed out frees its place with its answer, so for a moment the game server can hold a player more than the limits allow. That one never plays: the cleanup of the spawn or of the server removes it.
+
+**The room of a request:** `GET /bots` and `DELETE /bots/{bot_id}` take an optional query parameter `room_code`, which the backend always sends with the code of the room the request is for. With it, `GET /bots` lists only the bots of that room, and `DELETE` answers 404 for a bot of another room, which plays on. The code matches in any case, as the game server finds a room by its code in any case.
 
 **When a bot leaves:** a bot joins with `isBot: true`, as a [bot player](backend.md#http-api), so it does not keep its room alive. It leaves the service when it is removed, when its connection closes, or when it got no `GameState` for 30 s (`GAME_STATE_TIMEOUT_SEC`). The server sends every room a full update each 10 s, and removing a room closes no connection, so that is how a bot notices that its room is gone.
 

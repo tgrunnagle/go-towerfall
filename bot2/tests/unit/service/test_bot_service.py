@@ -13,13 +13,20 @@ Tests cover:
 
 from collections.abc import Generator
 from datetime import datetime
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 import torch
 from fastapi.testclient import TestClient
 
-from bot.service.bot_manager import BotInfo, SpawnBotResponse
+from bot.service.bot_manager import (
+    BotConfig,
+    BotInfo,
+    BotManager,
+    SpawnBotRequest,
+    SpawnBotResponse,
+)
 from bot.service.bot_service import app, get_bot_manager, set_bot_manager
 from bot.training.registry import (
     ModelMetadata,
@@ -277,7 +284,56 @@ class TestDeleteBotEndpoint:
 
         assert response.status_code == 200
         assert response.json() == {"success": True}
-        mock_manager.destroy_bot.assert_called_once_with("bot_abc123")
+        mock_manager.destroy_bot.assert_called_once_with("bot_abc123", None)
+
+    def test_delete_bot_passes_the_room(
+        self, client: TestClient, mock_manager: MagicMock
+    ) -> None:
+        """DELETE /bots/{bot_id}?room_code= removes only a bot of that room."""
+        mock_manager.destroy_bot.return_value = True
+
+        response = client.delete("/bots/bot_abc123", params={"room_code": "ABC123"})
+
+        assert response.status_code == 200
+        mock_manager.destroy_bot.assert_called_once_with("bot_abc123", "ABC123")
+
+    async def test_delete_bot_of_another_room_is_not_found(self) -> None:
+        """A bot of another room is not found, and it plays on (AC1.3 of #357)."""
+        with patch("bot.service.bot_manager.WebSocketBotClient") as client_class:
+            bot_client = AsyncMock()
+            client_class.return_value = bot_client
+            manager = BotManager(
+                registry=None,
+                http_url="http://localhost:4000",
+                ws_url="ws://localhost:4000/ws",
+            )
+            spawned = await manager.spawn_bot(
+                SpawnBotRequest(
+                    room_code="ROOM1", bot_config=BotConfig(bot_type="rule_based")
+                )
+            )
+            assert spawned.bot_id is not None
+            app.dependency_overrides[get_bot_manager] = lambda: manager
+            try:
+                async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=app), base_url="http://test"
+                ) as http:
+                    refused = await http.delete(
+                        f"/bots/{spawned.bot_id}", params={"room_code": "ROOM2"}
+                    )
+                    assert refused.status_code == 404
+                    assert manager.get_bot(spawned.bot_id) is not None
+                    bot_client.stop.assert_not_called()
+
+                    # The room code is in any case, as the game server finds a room
+                    removed = await http.delete(
+                        f"/bots/{spawned.bot_id}", params={"room_code": "room1"}
+                    )
+                    assert removed.status_code == 200
+                    assert manager.get_bot(spawned.bot_id) is None
+                    bot_client.stop.assert_called_once()
+            finally:
+                app.dependency_overrides.clear()
 
     def test_delete_bot_not_found(
         self, client: TestClient, mock_manager: MagicMock
@@ -327,6 +383,22 @@ class TestListBotsEndpoint:
 
         assert response.status_code == 200
         assert response.json() == []
+        mock_manager.list_bots.assert_called_once_with(None)
+
+    def test_list_bots_of_a_room(
+        self,
+        client: TestClient,
+        mock_manager: MagicMock,
+        sample_bot_info: BotInfo,
+    ) -> None:
+        """GET /bots?room_code= passes the room on to the manager."""
+        mock_manager.list_bots.return_value = [sample_bot_info]
+
+        response = client.get("/bots", params={"room_code": "ABC123"})
+
+        assert response.status_code == 200
+        assert [bot["bot_id"] for bot in response.json()] == ["bot_abc123"]
+        mock_manager.list_bots.assert_called_once_with("ABC123")
 
 
 class TestGetBotEndpoint:

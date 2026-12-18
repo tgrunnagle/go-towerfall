@@ -812,6 +812,25 @@ class TestBotManagerDestroyBot:
         assert len(manager._bots) == 0
         mock_client.stop.assert_called_once()
 
+    @patch("bot.service.bot_manager.WebSocketBotClient")
+    async def test_destroy_bot_of_another_room_returns_false(
+        self, mock_client_class: MagicMock
+    ) -> None:
+        """destroy_bot() with another room leaves the bot playing."""
+        mock_client = AsyncMock()
+        mock_client_class.return_value = mock_client
+        manager = _manager()
+        response = await manager.spawn_bot(_rule_based_request("ROOM1"))
+        assert response.bot_id is not None
+
+        assert await manager.destroy_bot(response.bot_id, "ROOM2") is False
+        assert manager.get_bot(response.bot_id) is not None
+        mock_client.stop.assert_not_called()
+
+        # The game server finds a room by its code in any case
+        assert await manager.destroy_bot(response.bot_id, "room1") is True
+        assert manager.get_bot(response.bot_id) is None
+
     @pytest.mark.asyncio
     async def test_destroy_bot_unknown_id_returns_false(self) -> None:
         """destroy_bot() returns False for unknown bot_id."""
@@ -996,6 +1015,25 @@ class TestBotManagerListBots:
         assert all(isinstance(bot, BotInfo) for bot in bots)
         player_names = {bot.player_name for bot in bots}
         assert player_names == {"Bot1", "Bot2"}
+
+    @patch("bot.service.bot_manager.WebSocketBotClient")
+    async def test_list_bots_of_a_room_in_order_added(
+        self, mock_client_class: MagicMock
+    ) -> None:
+        """list_bots(room_code) has the bots of that room only, in order added."""
+        mock_client_class.return_value = AsyncMock()
+        manager = _manager()
+        for room_code, name in [("ROOM1", "C"), ("ROOM2", "X"), ("room1", "A")]:
+            request = SpawnBotRequest(
+                room_code=room_code,
+                bot_config=BotConfig(bot_type="rule_based", player_name=name),
+            )
+            assert (await manager.spawn_bot(request)).success
+
+        assert [bot.player_name for bot in manager.list_bots("Room1")] == ["C", "A"]
+        assert [bot.player_name for bot in manager.list_bots("ROOM2")] == ["X"]
+        assert manager.list_bots("NONE") == []
+        assert len(manager.list_bots()) == 3
 
     def test_list_bots_returns_empty_when_no_bots(self) -> None:
         """list_bots() returns empty list when no bots."""
