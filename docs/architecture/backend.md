@@ -137,7 +137,7 @@ Each room runs an independent tick loop with its own game state, except a steppe
 
 | Item | Location |
 |------|----------|
-| `GameRoom` struct | [game_room.go:95-182](../../backend/pkg/server/game_room.go#L95-L182) |
+| `GameRoom` struct | [game_room.go:101-200](../../backend/pkg/server/game_room.go#L101-L200) |
 | `NewGameRoomWithTrainingConfig()` | [game_room.go:324-418](../../backend/pkg/server/game_room.go#L324-L418) |
 | `WithClock()` / `AsStepped()` / `WithSeed()` / `WithItemDrops()` / `WithItemDropInterval()` / `WithRounds()` / `WithSuddenDeath()` room options | [game_room.go:232-288](../../backend/pkg/server/game_room.go#L232-L288) |
 | Item drops | [item_drops.go](../../backend/pkg/server/item_drops.go) |
@@ -919,10 +919,10 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 | Scope | Lock | Location | Protects |
 |-------|------|----------|----------|
 | Server | `serverLock` | [server.go:82](../../backend/pkg/server/server.go#L82) | Connection maps, activity tracking |
-| Room | `simLock` | [game_room.go:107](../../backend/pkg/server/game_room.go#L107) | The room's simulation: one event, reset, join, leave or state read at a time. Also the state of its match |
-| Room | `LockObject` | [game_room.go:111](../../backend/pkg/server/game_room.go#L111) | Player list and the connections of its players, stats, kill count, episode and training start time, and the [game master](#game-master) |
+| Room | `simLock` | [game_room.go:113](../../backend/pkg/server/game_room.go#L113) | The room's simulation: one event, reset, join, leave or state read at a time. Also the state of its match |
+| Room | `LockObject` | [game_room.go:117](../../backend/pkg/server/game_room.go#L117) | Player list and the connections of its players, stats, kill count, episode and training start time, and the [game master](#game-master) |
 | Stepped room | `stepLock` | [game_room.go](../../backend/pkg/server/game_room.go) | One step at a time per stepped room |
-| Room spawn random | `lockedRand.mu` | [game_room.go:187](../../backend/pkg/server/game_room.go#L187) | Per-room random source (`*rand.Rand` is not concurrency-safe) |
+| Room spawn random | `lockedRand.mu` | [game_room.go:205](../../backend/pkg/server/game_room.go#L205) | Per-room random source (`*rand.Rand` is not concurrency-safe) |
 | Connection | `WriteMutex` | [server.go:60](../../backend/pkg/server/server.go#L60) | Concurrent WebSocket writes |
 | GameObject | `Mutex` | [base_game_object.go:69](../../backend/pkg/server/game_objects/base_game_object.go#L69) | State read/write |
 | Player | `eventMutex` | [player_game_object.go](../../backend/pkg/server/game_objects/player_game_object.go) | One event at a time per player: held keys, dash, wall jump, respawn deadline, and the state as a whole |

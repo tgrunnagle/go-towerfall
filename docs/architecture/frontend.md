@@ -505,7 +505,7 @@ The sounds come from the change between an object's old and new server state, li
 - The same sound does not start twice within `SOUND_REPEAT_MS` (50 ms).
 - Browsers allow sound only after a click or a key, so `unlock()` (L73-84) runs on each one on the page, the lobby included, and on each button press of a controller that is read. A browser may still refuse a controller's. Until then, and in a browser without Web Audio, `play()` (L87-97) does nothing.
 
-**Mute.** M and the button below the canvas call `Game.toggleMuted()` (GameModule.js L450-455), which tells React through the `onMutedChange` callback. The choice is kept in `localStorage` under `towerfall.muted`. If it cannot be stored, it holds until the page closes.
+**Mute.** M and the button below the canvas call `Game.toggleMuted()` (GameModule.js L474-479), which tells React through the `onMutedChange` callback. The choice is kept in `localStorage` under `towerfall.muted`. If it cannot be stored, it holds until the page closes.
 
 ### Constants ([Constants.js](../../frontend/public/Constants.js))
 
@@ -618,17 +618,17 @@ Bridge between React and game engine.
 
 **Props** (L3-15): roomId, playerId, playerToken, canvasSizeX, canvasSizeY, setPlayerName, setRoomName, setRoomCode, setRoomPassword, setGameMaster, onExitGame
 
-**Initialization** (L21-76):
+**Initialization** (L22-81):
 - Creates canvas ref
 - Calls `window.gameInstance.initGame()` with callbacks for connection status, game info, mute changes, and errors
 - Does nothing on unmount: the browser's Back button leaves the game open, and the Exit Game button calls `exitGame()`
 
 **Callbacks:**
-- `onConnectionChange` (L42-44) - Updates connected state. While it is false the page shows "Connecting to server..."
+- `onConnectionChange` (L43-45) - Updates connected state. While it is false the page shows "Connecting to server..."
 - `onGameInfoChange` (L46-51) - Propagates room/player info to parent
 - `onGameMasterChange` (L52-54) - Propagates the game master, as `{id, name, isYou}` or null, to parent
-- `onMutedChange` (L51-53) - Updates the label of the mute button
-- `onError` (L54-56) - Sets the error the page shows. Each successful rejoin clears it with null
+- `onMutedChange` (L55-57) - Updates the label of the mute button
+- `onError` (L58-60) - Sets the error the page shows. Each successful rejoin clears it with null
 
 ## API Client ([Api.js](../../frontend/src/Api.js))
 
@@ -660,21 +660,21 @@ Each game has a connection of its own, which `initGame()` opens and `exitGame()`
 
 | Type | Payload | Location |
 |------|---------|----------|
-| `RejoinGame` | `{roomId, playerId, playerToken}` | GameModule.js:435-437 |
-| `Key` | `{key: "W"/"A"/"S"/"D"/"SPACE", isDown: bool}` | GameModule.js:508, 516, 529 |
-| `Click` | `{x, y, isDown, button}` (0=left, 2=right) | GameModule.js:590 |
-| `ClientState` | `{dir}` (aim in radians), while the server's aim for the living player differs, at most every 50 ms, or at once before a Space press (see Aim) | GameModule.js:671 |
-| `ExitGame` | `{}` | GameModule.js:294 |
+| `RejoinGame` | `{roomId, playerId, playerToken}` | GameModule.js:458-462 |
+| `Key` | `{key: "W"/"A"/"S"/"D"/"SPACE", isDown: bool}` | GameModule.js:532, 540, 553 |
+| `Click` | `{x, y, isDown, button}` (0=left, 2=right) | GameModule.js:614 |
+| `ClientState` | `{dir}` (aim in radians), while the server's aim for the living player differs, at most every 50 ms, or at once before a Space press (see Aim) | GameModule.js:695 |
+| `ExitGame` | `{}` | GameModule.js:302 |
 
 **Server -> Client:**
 
 | Type | Handler | Purpose |
 |------|---------|---------|
-| `RejoinGameResponse` | L348-392 | Auth confirmation, room/player info, `mapTheme` (see Blocks and backdrop) |
-| `GameState` | L394-398 | Object states + events + training info or match + room effects, numbered by `seq` (see Order of updates). A full update also carries `mapTheme` (see Blocks and backdrop). Also carries `simTimeMs`, which each object named in it keeps in its `clientState`, for the time left of an item, and which times the room effects (see Items) the countdown of a round (see Match score) and the lava (see Lava) |
-| `Spectators` | L400-402 | Spectator list update |
-| `ExitGameResponse` | L404-406 | Exit confirmation |
-| `Error` | L408-414 | Error message |
+| `RejoinGameResponse` | L356-400 | Auth confirmation, room/player info, `mapTheme` (see Blocks and backdrop) |
+| `GameState` | L402-422 | Object states + events + training info or match + room effects, numbered by `seq` (see Order of updates). A full update also carries `mapTheme` (see Blocks and backdrop). Also carries `simTimeMs`, which each object named in it keeps in its `clientState`, for the time left of an item, and which times the room effects (see Items) the countdown of a round (see Match score) and the lava (see Lava) |
+| `Spectators` | L424-426 | Spectator list update |
+| `ExitGameResponse` | L428-430 | Exit confirmation |
+| `Error` | L432-438 | Error message |
 
 ### Order of updates
 
@@ -704,7 +704,7 @@ Game session data passed as query parameters (survives page refresh):
 
 ### Render Loop
 
-60 FPS via `requestAnimationFrame` ([GameModule.js:693-706](../../frontend/public/GameModule.js#L693-L706)):
+60 FPS via `requestAnimationFrame` ([GameModule.js:717-730](../../frontend/public/GameModule.js#L717-L730)):
 
 ```javascript
 animate(timestamp) {
@@ -802,7 +802,7 @@ window.APP_CONFIG = {
 | To add... | Modify |
 |-----------|--------|
 | New game object type | Create class in `public/game_objects/`, add case in GameStateManager.js:158-197 |
-| New WebSocket message | Add case in GameModule.js:handleMessage (L324-342), add handler method |
+| New WebSocket message | Add case in GameModule.js:handleMessage (L329-354), add handler method |
 | New REST endpoint | Add function to src/Api.js |
 | New page/route | Add component to src/pages/, add Route in App.js:11-14 |
 | Game constants | Update public/Constants.js |
