@@ -2,6 +2,7 @@ import GameStateManager from './GameStateManager.js';
 import { Constants } from './Constants.js';
 import { shouldSendAim } from './Aim.js';
 import { findPad, readPad } from './Gamepad.js';
+import { ITEM_VOTE_KEYS } from './ItemVote.js';
 import { isRoundStart } from './MatchScore.js';
 import { sprites } from './Sprites.js';
 import { drawItemIcon } from './ItemIcon.js';
@@ -488,6 +489,7 @@ class Game {
 
   handleKeyDown(e) {
     if (this.isMuteKey(e)) this.toggleMuted();
+    if (this.isItemVoteKey(e)) this.voteForItem(ITEM_VOTE_KEYS.indexOf(e.key), performance.now());
 
     const key = gameKey(e);
     // The browser's Back button leaves the game without a cleanup, and the keys
@@ -505,6 +507,20 @@ class Game {
       this.sendDirection(now, { immediately: true });
     }
     this.pressKey(key, KEYBOARD);
+  }
+
+  // Whether a key press means to vote for a candidate of the item vote, as with isMuteKey
+  isItemVoteKey(e) {
+    return ITEM_VOTE_KEYS.includes(e.key) && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey
+      && Boolean(this.canvas?.isConnected) && !e.target?.closest?.('input, select, textarea');
+  }
+
+  // Votes for the candidate of the item vote at a place from 0, if the player can vote now
+  voteForItem(index, timestamp) {
+    const kind = this.gameStateManager.itemVoteKind(index, timestamp);
+    if (!kind) return;
+    this.sendMessage('ItemVote', { kind });
+    this.gameStateManager.itemVote.choose(kind);
   }
 
   handleKeyUp(e) {
@@ -628,7 +644,8 @@ class Game {
     if (!pad) return null;
 
     const before = this.padState;
-    const now = readPad(pad, before);
+    // A dead player votes with the D-pad, which moves a living one
+    const now = readPad(pad, before, { votes: this.gameStateManager.isCurrentPlayerDead() });
     this.padState = now;
     if (now.isButtonPressed) this.unlockSounds();
     if (now.isButtonPressed || now.aimAngle != null) this.gameStateManager.handlePadAim(now.aimAngle);
@@ -636,7 +653,8 @@ class Game {
   }
 
   // Sends what changed on the controller, except the aim
-  sendPadChanges({ before, now }) {
+  sendPadChanges({ before, now }, timestamp) {
+    if (now.votePressed != null) this.voteForItem(now.votePressed, timestamp);
     before.keys.filter(key => !now.keys.includes(key)).forEach(key => this.releaseKey(key, PAD));
     now.keys.filter(key => !before.keys.includes(key)).forEach(key => this.pressKey(key, PAD));
 
@@ -722,7 +740,7 @@ class Game {
     // A dash may follow the aim, so the server needs the newest before it
     const isPadDash = padChanges?.now.keys.includes('SPACE') && !padChanges.before.keys.includes('SPACE');
     this.sendDirection(timestamp, { immediately: isPadDash });
-    if (padChanges) this.sendPadChanges(padChanges);
+    if (padChanges) this.sendPadChanges(padChanges, timestamp);
     this.updateCanvasScale();
     this.updateCursor();
     this.gameStateManager.render(this.ctx, timestamp);

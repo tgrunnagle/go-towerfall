@@ -14,6 +14,7 @@ import { KillCalls } from './KillCalls.js';
 import { KillFeed, LAVA_KILLER } from './KillFeed.js';
 import { Lava } from './Lava.js';
 import { drawMatchScore, isRoundStart } from './MatchScore.js';
+import { ItemVote } from './ItemVote.js';
 import { isWinningKill, Replay } from './Replay.js';
 import { RoomEffects } from './RoomEffects.js';
 import { SoundPlayer } from './Sounds.js';
@@ -50,6 +51,7 @@ export class GameStateManager {
         this.roomEffects = new RoomEffects();
         this.lava = new Lava();
         this.countdown = new Countdown();
+        this.itemVote = new ItemVote();
         this.impact = new Impact();
         this.replay = new Replay();
         // The picture of the world shown during a hit-pause, and the start of
@@ -102,6 +104,7 @@ export class GameStateManager {
         // The lava of that match
         this.lava.reset();
         this.countdown.reset();
+        this.itemVote.reset();
         // The effects of room items, which the next room may not have
         this.roomEffects.reset();
         // Pictures of a match, which the next room may not have
@@ -304,6 +307,7 @@ export class GameStateManager {
                 else this.killCalls.forgetRound();
             }
             this.countdown.update(payload.match, payload.simTimeMs);
+            this.itemVote.update(payload.match.itemVote, payload.simTimeMs);
         }
 
         this.roomEffects.update(payload);
@@ -371,6 +375,10 @@ export class GameStateManager {
             : 0;
         this.roomEffects.drawBanners(canvasCtx, timestamp, this.canvasSizeX / 2, matchScoreBottom + Constants.OVERLAY_MARGIN_PX);
         this.lava.drawWarning(canvasCtx, timestamp, this.canvasSizeX / 2, this.canvasSizeY / 3);
+        if (this.isWatching()) {
+            this.itemVote.draw(canvasCtx, timestamp, this.canvasSizeX / 2, this.canvasSizeY - Constants.OVERLAY_MARGIN_PX,
+                { canVote: this.isCurrentPlayerDead() });
+        }
         const trainingInfoBottom = this.drawTrainingInfo(canvasCtx);
         this.killFeed.render(canvasCtx, timestamp, this.canvasSizeX - Constants.OVERLAY_MARGIN_PX,
             trainingInfoBottom + Constants.OVERLAY_MARGIN_PX);
@@ -521,6 +529,23 @@ export class GameStateManager {
 
     hasCurrentPlayer() {
         return this.currentPlayerObjectId in this.gameObjects;
+    }
+
+    // Whether this client has a player, and it is dead
+    isCurrentPlayerDead() {
+        return Boolean(this.gameObjects[this.currentPlayerObjectId]?.serverState.dead);
+    }
+
+    // Whether this client only watches the game: as a spectator, which has no player, or with
+    // its player dead
+    isWatching() {
+        return !this.hasCurrentPlayer() || this.isCurrentPlayerDead();
+    }
+
+    // The candidate of the item vote that the key or the D-pad button at a place from 0 votes
+    // for, or null unless the player can vote now: it is dead and the vote is open
+    itemVoteKind(index, timestamp) {
+        return this.isCurrentPlayerDead() ? this.itemVote.kindAt(index, timestamp) : null;
     }
 
     // Aims at an angle instead of at the mouse, until endPadAim(). Without an angle

@@ -273,6 +273,16 @@ export class Constants {
     static ROOM_EFFECT_PADDING_PX = 6;
     static ROOM_EFFECT_HEIGHT_PX = 32; // the item's icon, at the art scale, fits in it
     static ROOM_EFFECT_GAP_PX = 6; // between the icon and the text, and between banners
+    static ITEM_VOTE_TITLE = 'Next item';
+    static ITEM_VOTE_FONT = '20px VT323, Arial';
+    static ITEM_VOTE_TEXT_COLOR = '#FFFFFF';
+    static ITEM_VOTE_BG_COLOR = 'rgba(0, 0, 0, 0.7)';
+    static ITEM_VOTE_SLOT_PX = 48; // each way, for a candidate's icon and the number of its key
+    static ITEM_VOTE_ICON_PX = 32; // the item's icon, at the art scale, fits in it
+    static ITEM_VOTE_GAP_PX = 8; // between two candidates, and between the row and its title
+    static ITEM_VOTE_KEY_INSET_PX = 3; // of the number from the top left corner of its slot
+    static ITEM_VOTE_CHOSEN_COLOR = '#ffd23e';
+    static ITEM_VOTE_CHOSEN_LINE_WIDTH = 3;
 
     // Lava of a match with sudden death (see Lava.js)
     static LAVA_COLOR = '#ff8a3d'; // of the notice, and of the lava in the kill feed

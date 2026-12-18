@@ -231,7 +231,7 @@ func (r *GameRoom) startRound(now time.Time) {
 		player.StartCountdown()
 	}
 	if r.itemDrops != nil {
-		r.itemDrops.restart(now.Add(roundCountdown))
+		r.restartItemDrops(now.Add(roundCountdown))
 	}
 }
 
@@ -348,6 +348,7 @@ func (r *GameRoom) matchInfo() *types.MatchStateInfo {
 		Scores:      []types.MatchScore{},
 		Awards:      m.awards,
 		Lava:        r.lavaInfo(),
+		ItemVote:    r.itemVoteInfo(),
 	}
 	if m.phase == types.MatchPhaseCountdown {
 		info.CountdownEndMs = m.phaseStart.Add(roundCountdown).UnixMilli()
