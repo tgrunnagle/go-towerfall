@@ -368,3 +368,141 @@ func TestCrumble_OnlyFromAbove(t *testing.T) {
 		})
 	}
 }
+
+// foundryRoom builds a room on the Foundry, on a manual clock, with two players, "killer" and
+// "victim".
+func foundryRoom(t *testing.T, opts ...RoomOption) (*GameRoom, *simclock.ManualClock) {
+	t.Helper()
+	clock := simclock.NewManualClock()
+	opts = append([]RoomOption{WithClock(clock)}, opts...)
+	room, err := NewGameRoomWithTrainingConfig("room-id", "room", "PASSWORD", "ABCD", "meta/foundry.json", nil, nil, opts...)
+	if err != nil {
+		t.Fatalf("Failed to create room: %v", err)
+	}
+	for _, id := range []string{"killer", "victim"} {
+		addPlayer(t, room, id)
+	}
+	return room, clock
+}
+
+// mapCrumbles returns the crumbling platforms of the room's map, in its order.
+func mapCrumbles(t *testing.T, room *GameRoom) []*game_objects.CrumbleGameObject {
+	t.Helper()
+	var crumbles []*game_objects.CrumbleGameObject
+	for _, obj := range room.currentMap().GetOrderedObjects() {
+		if crumble, ok := obj.(*game_objects.CrumbleGameObject); ok {
+			crumbles = append(crumbles, crumble)
+		}
+	}
+	if len(crumbles) == 0 {
+		t.Fatalf("the map %s has no crumbling platform", room.currentMap().GetName())
+	}
+	return crumbles
+}
+
+// The Foundry's crumbling platform, in its floor: a player that stands in its middle is at
+// (foundryCrumbleX, foundryFloorY)
+const foundryCrumbleX, foundryFloorY = 400.0, 480.0
+
+func TestCrumble_NewRound_AllBack(t *testing.T) {
+	t.Parallel()
+	for name, restart := range map[string]func(room *GameRoom){
+		"reset": (*GameRoom).Reset,
+		"new round": func(room *GameRoom) {
+			room.simLock.Lock()
+			defer room.simLock.Unlock()
+			room.startRound(room.clock.Now())
+		},
+	} {
+		for _, tt := range []struct {
+			name string
+			wait time.Duration
+		}{
+			{name: "set off", wait: 100 * time.Millisecond},
+			{name: "gone", wait: crumbleGoDelay + 100*time.Millisecond},
+		} {
+			t.Run(name+" after it was "+tt.name, func(t *testing.T) {
+				t.Parallel()
+				room, clock := foundryRoom(t, WithRounds(3))
+				// The first tick starts a match, which resets the players, and its countdown
+				runTicks(room, clock, testTickInterval+roundCountdown)
+				crumble := mapCrumbles(t, room)[0]
+				placePlayer(room, roomPlayer(t, room, "victim"), foundryCrumbleX, foundryFloorY)
+				runTicks(room, clock, tt.wait)
+				if _, goesMs := crumbleState(t, crumble); goesMs == 0 {
+					t.Fatal("the platform was not set off")
+				}
+				if gone, _ := crumbleState(t, crumble); gone != (tt.wait > crumbleGoDelay) {
+					t.Fatalf("gone = %v %v after it was set off", gone, tt.wait)
+				}
+
+				restart(room)
+
+				for _, crumble := range mapCrumbles(t, room) {
+					if gone, goesMs := crumbleState(t, crumble); gone || goesMs != 0 || !isSolid(crumble) {
+						t.Errorf("after the restart gone = %v and goesMs = %d, want it in place", gone, goesMs)
+					}
+					state := fullUpdate(room).ObjectStates[crumble.GetID()]
+					if state[constants.StateGone] != false || state[constants.StateGoesMs] != int64(0) {
+						t.Errorf("the full update has %v, want it in place", state)
+					}
+				}
+				// Nobody spawns on it, and nothing is left of the last time
+				runTicks(room, clock, time.Second)
+				if gone, goesMs := crumbleState(t, crumble); gone || goesMs != 0 {
+					t.Errorf("a second after the restart gone = %v and goesMs = %d, want it untouched", gone, goesMs)
+				}
+			})
+		}
+	}
+}
+
+func TestCrumble_Deterministic(t *testing.T) {
+	t.Parallel()
+	// change is one change of a platform: its index in the map's order, when, and to what
+	type change struct {
+		index  int
+		atMs   int64
+		gone   bool
+		goesMs int64
+	}
+	run := func() []change {
+		room, clock := foundryRoom(t, WithSeed(7))
+		start := clock.Now().UnixMilli()
+		crumbles := mapCrumbles(t, room)
+		placePlayer(room, roomPlayer(t, room, "victim"), foundryCrumbleX-30, foundryFloorY)
+		placePlayer(room, roomPlayer(t, room, "killer"), foundryCrumbleX+80, foundryFloorY)
+		var changes []change
+		for tick := range 400 {
+			switch tick {
+			case 3:
+				pressKey(room, "killer", "A")
+			case 15:
+				releaseKey(room, "killer", "A")
+				pressKey(room, "victim", "W")
+			case 200:
+				pressKey(room, "victim", "D")
+			}
+			update := tickUpdate(t, room, clock)
+			for index, crumble := range crumbles {
+				if _, sent := update.ObjectStates[crumble.GetID()]; !sent {
+					continue
+				}
+				gone, goesMs := crumbleState(t, crumble)
+				if goesMs != 0 {
+					goesMs -= start
+				}
+				changes = append(changes, change{index: index, atMs: clock.Now().UnixMilli() - start, gone: gone, goesMs: goesMs})
+			}
+		}
+		return changes
+	}
+
+	first, second := run(), run()
+	if len(first) < 3 {
+		t.Fatalf("%d changes %v, want the platform set off, gone and back", len(first), first)
+	}
+	if !reflect.DeepEqual(first, second) {
+		t.Errorf("two runs changed the platforms differently:\n%v\n%v", first, second)
+	}
+}

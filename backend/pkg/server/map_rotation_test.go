@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -95,8 +96,9 @@ func TestMapRotation_NewMapEachRound(t *testing.T) {
 	}
 }
 
-// mapGrid returns the cells of a map, true where a block is.
-func mapGrid(t *testing.T, gameMap game_maps.Map) [][]bool {
+// mapGrid returns the cells of a map, true where its layout has one of the characters of solid:
+// "B" for the blocks, "BC" for those and the crumbling platforms.
+func mapGrid(t *testing.T, gameMap game_maps.Map, solid string) [][]bool {
 	t.Helper()
 	metadata, err := game_maps.GetAllMapsMetadata()
 	if err != nil {
@@ -114,7 +116,7 @@ func mapGrid(t *testing.T, gameMap game_maps.Map) [][]bool {
 		for y, row := range rows {
 			grid[y] = make([]bool, len(row))
 			for x, cell := range row {
-				grid[y][x] = cell == 'B'
+				grid[y][x] = strings.ContainsRune(solid, cell)
 			}
 		}
 		return grid
@@ -220,7 +222,8 @@ func TestMapRotation_OldBlocksGone(t *testing.T) {
 		}
 
 		// A block of the new map stops a player
-		grid, oldGrid := mapGrid(t, current), mapGrid(t, old)
+		// Not on a crumbling platform, which goes while the player rests on it
+		grid, oldGrid := mapGrid(t, current, "B"), mapGrid(t, old, "B")
 		x, y, found := landing(grid, nil)
 		if !found {
 			t.Fatalf("%q has no block to land on", current.GetName())
@@ -230,7 +233,7 @@ func TestMapRotation_OldBlocksGone(t *testing.T) {
 		}
 
 		// A block of the old map does not, where the new map is open
-		if x, y, found := landing(oldGrid, grid); found {
+		if x, y, found := landing(oldGrid, mapGrid(t, current, "BC")); found {
 			fellThrough++
 			if !m.fallsPast("victim", x, y) {
 				t.Errorf("on %q the player stops above the old block at row %d of %q, want it to fall through", current.GetName(), y, old.GetName())

@@ -337,7 +337,7 @@ var shippedMaps = []struct {
 	wantBlocks int
 }{
 	{file: "default.json", wantBlocks: 1},
-	{file: "foundry.json", wantBlocks: 8},
+	{file: "foundry.json", wantBlocks: 9},
 	{file: "hourglass.json", wantBlocks: 18},
 	{file: "keep.json", wantBlocks: 12},
 	{file: "sky_islands.json", wantBlocks: 9},
@@ -825,12 +825,14 @@ func TestCreateMapFromFile_CrumblingPlatforms(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		found := 0
 		for _, md := range maps {
 			m, err := CreateMap(md.MapType)
 			if err != nil {
 				t.Fatal(err)
 			}
 			for _, points := range crumblesOf(m) {
+				found++
 				topLeft, bottomRight := points[0], points[2]
 				for _, spawn := range m.GetRespawnLocations() {
 					// The column a player's circle sweeps as it falls from the spawn
@@ -839,6 +841,9 @@ func TestCreateMapFromFile_CrumblingPlatforms(t *testing.T) {
 					}
 				}
 			}
+		}
+		if found == 0 {
+			t.Error("no shipped map has a crumbling platform")
 		}
 	})
 }

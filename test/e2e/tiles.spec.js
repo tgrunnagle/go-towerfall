@@ -117,3 +117,62 @@ test('on the Foundry a player rises on a jump pad higher than a jump and dies in
       .map(({ parts }) => parts.map(({ name }) => name).join('')))).toContain('Spikes \u2192 Alice');
   }
 });
+
+// The crumbling platforms the game client in this page holds, as {left, right, gone}
+const heldCrumbles = (page) => page.evaluate(() =>
+  Object.values(window.gameInstance.gameStateManager.gameObjects)
+    .map(object => object.serverState)
+    .filter(({ objectType }) => objectType === 'crumble')
+    .map(({ pts, gone }) => ({ left: Math.min(...pts.map(p => p.X)), right: Math.max(...pts.map(p => p.X)), gone })));
+
+// Watches, in the page, the first crumbling platform it holds: window.crumbleGone lists each
+// value its gone took, in turn, and window.fellThrough says whether the player named fell below
+// the floor while it was gone. Read on every update, as a page that is not in front draws no frames
+const watchCrumble = (page, name, floorY) => page.evaluate(([name, floorY]) => {
+  window.crumbleGone = [];
+  window.fellThrough = false;
+  const manager = window.gameInstance.gameStateManager;
+  const handle = manager.handleGameStateUpdate;
+  manager.handleGameStateUpdate = (payload) => {
+    handle(payload);
+    const objects = Object.values(manager.gameObjects).map(object => object.serverState);
+    const crumble = objects.find(({ objectType }) => objectType === 'crumble');
+    if (!crumble) return;
+    if (window.crumbleGone.at(-1) !== crumble.gone) window.crumbleGone.push(crumble.gone);
+    const player = objects.find(({ objectType, name: playerName }) => objectType === 'player' && playerName === name);
+    if (crumble.gone && player && !player.dead && player.y > floorY + 30) window.fellThrough = true;
+  };
+}, [name, floorY]);
+
+test('on the Foundry a player that stands still on the crumbling platform falls through, and both browsers see it go and come back', async ({ newPlayerPage }) => {
+  test.setTimeout(90_000);
+  const { alice, bob } = await startTwoPlayerGame(newPlayerPage, { mapType: MAP_TYPE });
+  await expect.poll(async () => (await heldCrumbles(bob)).length).toBeGreaterThanOrEqual(1);
+  const [crumble] = await heldCrumbles(alice);
+  expect(crumble.gone).toBe(false);
+  const middle = (crumble.left + crumble.right) / 2;
+  for (const page of [alice, bob]) await watchCrumble(page, 'Alice', FLOOR_Y);
+  await alice.bringToFront();
+
+  // Alice comes down to the floor, walks to the middle of the platform and stands still there
+  const held = { key: null };
+  const deadline = Date.now() + 30_000;
+  while (!await bob.evaluate(() => window.crumbleGone.includes(true)) && Date.now() < deadline) {
+    const { x, y, dead } = await ownState(alice, 'Alice');
+    let key = null;
+    if (!dead && Math.abs(y - FLOOR_Y) >= 2) key = x < middle ? 'd' : 'a';
+    else if (!dead && Math.abs(middle - x) >= OVER_CELL_PX) key = x < middle ? 'd' : 'a';
+    await steer(alice, held, key);
+    await alice.waitForTimeout(30);
+  }
+  await steer(alice, held, null);
+
+  // Both see it go, and Alice fall through it, and 5 s later both see it back
+  for (const page of [alice, bob]) {
+    await expect.poll(() => page.evaluate(() => window.crumbleGone), { timeout: 5_000 }).toEqual([false, true]);
+    await expect.poll(() => page.evaluate(() => window.fellThrough), { timeout: 5_000 }).toBe(true);
+  }
+  for (const page of [alice, bob]) {
+    await expect.poll(() => page.evaluate(() => window.crumbleGone), { timeout: 15_000 }).toEqual([false, true, false]);
+  }
+});
