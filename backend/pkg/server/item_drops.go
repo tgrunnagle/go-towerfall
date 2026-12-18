@@ -1,10 +1,12 @@
 package server
 
 import (
+	"slices"
 	"time"
 
 	"go-ws-server/pkg/server/constants"
 	"go-ws-server/pkg/server/game_objects"
+	"go-ws-server/pkg/server/types"
 
 	"github.com/google/uuid"
 )
@@ -14,6 +16,9 @@ const MaxItemDropIntervalSec = 60
 
 // defaultItemDropInterval is the wait for the next item in a room that does not set its own.
 const defaultItemDropInterval = time.Duration(constants.ItemDropIntervalSec * float64(time.Second))
+
+// itemVoteCandidates is how many kinds an item vote is about at most.
+const itemVoteCandidates = 3
 
 // itemDrops is which items appear in a room with item drops, and when. It is guarded by simLock.
 type itemDrops struct {
@@ -28,6 +33,11 @@ type itemDrops struct {
 	item *game_objects.ItemGameObject
 	// nextAt is the sim time at which the next item appears, while none lies in the room
 	nextAt time.Time
+	// candidates are the kinds the item vote on the next item is about, or nil while there is
+	// no vote
+	candidates []string
+	// votes maps the ID of each player that has voted on the next item to its kind
+	votes map[string]string
 }
 
 // newItemDrops returns item drops of the given kinds, or of every kind if none is given, that
@@ -46,23 +56,91 @@ func newItemDrops(kinds []string, interval time.Duration, now time.Time) *itemDr
 	return d
 }
 
-// restart forgets the item in the room and starts the wait for the next one at now.
+// restart forgets the item in the room and the vote on the next one, and starts the wait for
+// the next one at now.
 func (d *itemDrops) restart(now time.Time) {
 	d.item = nil
 	d.nextAt = now.Add(d.interval)
+	d.candidates, d.votes = nil, nil
 }
 
-// nextKind draws the kind of the next item, each equally likely, but never the last one
-// again if there is another.
+// openVote draws the candidates of an item vote on the next item: up to itemVoteCandidates
+// different kinds, never the last one. With fewer than two there is no vote.
+func (d *itemDrops) openVote(random *lockedRand) {
+	pool := slices.DeleteFunc(slices.Clone(d.kinds), func(kind string) bool { return kind == d.last })
+	if len(pool) < 2 {
+		return
+	}
+	// The first ones of a partial shuffle
+	n := min(itemVoteCandidates, len(pool))
+	for i := range n {
+		j := i + random.Intn(len(pool)-i)
+		pool[i], pool[j] = pool[j], pool[i]
+	}
+	d.candidates = pool[:n:n]
+	d.votes = make(map[string]string)
+}
+
+// nextKind returns the kind of the next item and ends the vote on it. With a vote it is the
+// candidate with the most votes, drawn among those that lead in a tie and among all of them
+// without votes. Without one it is drawn from every kind, each equally likely, but never the
+// last one again if there is another.
 func (d *itemDrops) nextKind(random *lockedRand) string {
-	candidates := make([]string, 0, len(d.kinds))
-	for _, kind := range d.kinds {
-		if kind != d.last || len(d.kinds) == 1 {
-			candidates = append(candidates, kind)
+	candidates := d.candidates
+	if len(candidates) > 0 {
+		counts := make(map[string]int, len(candidates))
+		for _, kind := range d.votes {
+			counts[kind]++
+		}
+		most := 0
+		for _, kind := range candidates {
+			most = max(most, counts[kind])
+		}
+		candidates = slices.DeleteFunc(slices.Clone(candidates), func(kind string) bool { return counts[kind] < most })
+	} else {
+		candidates = make([]string, 0, len(d.kinds))
+		for _, kind := range d.kinds {
+			if kind != d.last || len(d.kinds) == 1 {
+				candidates = append(candidates, kind)
+			}
 		}
 	}
 	d.last = candidates[random.Intn(len(candidates))]
+	d.candidates, d.votes = nil, nil
 	return d.last
+}
+
+// restartItemDrops forgets the item in the room and starts the wait for the next one at now,
+// with a vote on it if there is one. The caller must hold simLock.
+func (r *GameRoom) restartItemDrops(now time.Time) {
+	r.itemDrops.restart(now)
+	if r.itemVoteFits() {
+		r.itemDrops.openVote(r.spawnRand)
+	}
+}
+
+// itemVoteFits reports whether the next item can have a vote: in a match room, if it is due
+// while the current or next round is played, and with sudden death before the lava begins to
+// rise, since it never drops after that. The caller must hold simLock.
+func (r *GameRoom) itemVoteFits() bool {
+	m := r.match
+	if m == nil {
+		return false
+	}
+	var playingAt time.Time
+	switch m.phase {
+	case types.MatchPhaseCountdown:
+		playingAt = m.phaseStart.Add(roundCountdown)
+	case types.MatchPhasePlaying:
+		playingAt = m.phaseStart
+	default:
+		return false
+	}
+	dueAt := r.itemDrops.nextAt
+	if m.suddenDeath && !dueAt.Before(playingAt.Add(lavaDelay)) {
+		return false
+	}
+	return !dueAt.After(playingAt.Add(roundTimeLimit))
 }
 
 // nextItemDrop returns the event that puts an item into the room if one is due, and nil
@@ -75,7 +153,7 @@ func (r *GameRoom) nextItemDrop() *game_objects.GameEvent {
 	now := r.clock.Now()
 	if r.itemDrops.item != nil {
 		if r.itemDrops.item.Taken() {
-			r.itemDrops.restart(now)
+			r.restartItemDrops(now)
 		}
 		return nil
 	}
@@ -96,4 +174,42 @@ func (r *GameRoom) nextItemDrop() *game_objects.GameEvent {
 		1,
 		item,
 	)
+}
+
+// castItemVote sets the vote of a player on the next item to kind, in place of any it cast
+// before, and reports whether it did. It does nothing unless the room has a vote on the next
+// item, the match is in playing, the player is dead and neither a spectator nor a bot, and kind
+// is a candidate.
+func (r *GameRoom) castItemVote(playerID, kind string) bool {
+	r.simLock.Lock()
+	defer r.simLock.Unlock()
+
+	d := r.itemDrops
+	if d == nil || r.match == nil || r.match.phase != types.MatchPhasePlaying || !slices.Contains(d.candidates, kind) {
+		return false
+	}
+	player, exists := r.GetPlayer(playerID)
+	if !exists || player.IsSpectator || player.IsBot {
+		return false
+	}
+	obj, _ := r.ObjectManager.GetObject(playerID)
+	object, ok := obj.(*game_objects.PlayerGameObject)
+	if !ok {
+		return false
+	}
+	if _, _, alive := object.Location(); alive {
+		return false
+	}
+	d.votes[playerID] = kind
+	return true
+}
+
+// itemVoteInfo returns the vote on the next item that goes into an update, or nil while there
+// is none: it is open only in playing. The caller must hold simLock.
+func (r *GameRoom) itemVoteInfo() *types.ItemVoteInfo {
+	d := r.itemDrops
+	if d == nil || len(d.candidates) == 0 || r.match == nil || r.match.phase != types.MatchPhasePlaying {
+		return nil
+	}
+	return &types.ItemVoteInfo{Kinds: slices.Clone(d.candidates), EndMs: d.nextAt.UnixMilli()}
 }

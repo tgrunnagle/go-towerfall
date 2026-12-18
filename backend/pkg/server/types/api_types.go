@@ -207,6 +207,16 @@ type MatchStateInfo struct {
 	Awards []MatchAward `json:"awards,omitempty"`
 	// Lava is how the lava rises in this round, while playing in a room with sudden death
 	Lava *LavaInfo `json:"lava,omitempty"`
+	// ItemVote is the vote of the dead players on the kind of the next item, while one is open
+	ItemVote *ItemVoteInfo `json:"itemVote,omitempty"`
+}
+
+// ItemVoteInfo is the vote of the dead players on the kind of the next item
+type ItemVoteInfo struct {
+	// Kinds are the candidates, the kinds the vote is about
+	Kinds []string `json:"kinds"`
+	// EndMs is the sim time at which the item is due, in the unit of SimTimeMs
+	EndMs int64 `json:"endMs"`
 }
 
 // The kinds of award, in the order an update lists them
