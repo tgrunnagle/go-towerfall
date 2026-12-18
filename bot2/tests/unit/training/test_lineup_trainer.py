@@ -188,8 +188,10 @@ class TestLineupTrainer:
         spec.loader.exec_module(script)
 
         built: list[LineupTrainer] = []
+        received: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
 
         def failing_trainer(*args: Any, **kwargs: Any) -> LineupTrainer:
+            received.append((args, kwargs))
             built.append(
                 make_trainer(tmp_path, evaluations=ScriptedEvaluations(fail=1))
             )
@@ -212,11 +214,31 @@ class TestLineupTrainer:
                 str(tmp_path / "registry"),
                 "--out",
                 str(tmp_path / "out"),
+                "--init-model-id",
+                "ppo_gen_000",
+                "--stop-after",
+                "3000",
+                "--resume",
+                str(tmp_path / "checkpoint.zip"),
+                "--device",
+                "cpu",
             ],
         )
         with pytest.raises(RuntimeError, match="evaluation room lost"):
             script.main()
         assert len(built) == 1
+        # The arguments reach the trainer.
+        [(args, kwargs)] = received
+        assert args[0].name == "spec"
+        assert kwargs == {
+            "registry_path": tmp_path / "registry",
+            "out_dir": tmp_path / "out",
+            "server_url": "http://fake",
+            "init_model_id": "ppo_gen_000",
+            "stop_after": 3000,
+            "resume": tmp_path / "checkpoint.zip",
+            "device": "cpu",
+        }
         assert new_models(tmp_path) == []
         assert (tmp_path / "out" / "checkpoint_1200.zip").is_file()
 

@@ -110,7 +110,7 @@ class TestLineupSpec:
     @pytest.fixture
     def registry(self, tmp_path: Path) -> ModelRegistry:
         """ppo_gen_000 starts at 1,000 steps; ppo_gen_001 is relu; ppo_gen_002 is
-        built for other observations."""
+        built for other observations, ppo_gen_003 for other controls."""
         registry = ModelRegistry(tmp_path / "registry")
         add_sb3_model(registry, total_timesteps=1000)
         add_sb3_model(registry)
@@ -128,6 +128,7 @@ class TestLineupSpec:
             policy_kwargs={"net_arch": [16], "activation_fn": nn.ReLU},
         )
         model.save(registry.registry_path / "models" / "ppo_gen_001" / "model.zip")
+        add_sb3_model(registry, env=FixedSpacesEnv(action_dims=[3, 2, 2, 3, 16]))
         return registry
 
     @pytest.mark.parametrize(
@@ -193,6 +194,12 @@ class TestLineupSpec:
                 {},
                 "lineups[0][0]",
                 "observation size 100",
+            ),
+            (
+                {"lineups": [[["pool"], ["ppo_gen_003"]]]},
+                {},
+                "lineups[0][1]",
+                "action dims [3, 2, 2, 3, 16], the learner [3, 2, 2, 2, 3, 16]",
             ),
             (
                 {"lineups": [[["latest"], ["ppo_gen_001", "rule_based"]]]},
