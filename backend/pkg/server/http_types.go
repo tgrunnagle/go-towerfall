@@ -112,17 +112,27 @@ type TrainingStepResponse struct {
 }
 
 // TrainingStepRoomResult is one room's entry in a training step response. A room
-// that was stepped carries SimTimeMs, ObjectStates and PlayerStats; a room that
-// was closed carries only RoomID; a room that
-// failed validation carries ErrorCode and Error and was not changed.
+// that was stepped carries SimTimeMs, ObjectStates and PlayerStats, and RoomEffects,
+// Lava and Cloaked while they apply; a room that was closed carries only RoomID; a room
+// that failed validation carries ErrorCode and Error and was not changed.
 type TrainingStepRoomResult struct {
 	RoomID string `json:"roomId"`
 	// SimTimeMs is the room's manual clock in milliseconds. It only increases; a
 	// reset does not rewind it.
 	SimTimeMs *int64 `json:"simTimeMs,omitempty"`
-	// ObjectStates holds players and arrows, plus the blocks on a reset step
+	// ObjectStates holds the true states of the players, arrows, items and crumbling
+	// platforms, plus the blocks, jump pads and spikes on a reset step
 	ObjectStates map[string]map[string]interface{} `json:"objectStates,omitempty"`
-	PlayerStats  map[string]*PlayerStats           `json:"playerStats,omitempty"`
+	// RoomEffects are the acting room effects, as on types.GameUpdate, each with the sim time
+	// in ms at which it ends. Left out when none acts
+	RoomEffects map[string]float64 `json:"roomEffects,omitempty"`
+	// Lava is how the lava rises after the room's last reset, while it has sudden death. Left
+	// out otherwise
+	Lava *types.LavaInfo `json:"lava,omitempty"`
+	// Cloaked is what the other players get in place of the state of each cloaked player, by
+	// its ID, read with ObjectStates. Left out when nobody is cloaked
+	Cloaked     map[string]map[string]interface{} `json:"cloaked,omitempty"`
+	PlayerStats map[string]*PlayerStats           `json:"playerStats,omitempty"`
 	// ErrorCode is one of not_found, forbidden or invalid
 	ErrorCode string `json:"errorCode,omitempty"`
 	Error     string `json:"error,omitempty"`

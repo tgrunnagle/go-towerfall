@@ -1449,13 +1449,47 @@ func (r *GameRoom) SimTimeMs() int64 {
 	return r.clock.Now().UnixMilli()
 }
 
-// GetDynamicObjectStates returns the states of the room's players, arrows and other
-// dynamic objects, leaving out the map's blocks, which never change.
-func (r *GameRoom) GetDynamicObjectStates() map[string]map[string]interface{} {
+// steppedState is what a training step result carries of a room's simulation, read in one hold
+// of simLock.
+type steppedState struct {
+	// objectStates are the true states
+	objectStates map[string]map[string]interface{}
+	// roomEffects are the acting room effects, each with its end in sim ms, or nil
+	roomEffects map[string]float64
+	// lava is how the lava rises, while the room has sudden death, or nil
+	lava *types.LavaInfo
+	// cloaked is the hidden state of each cloaked player, by its ID, or nil
+	cloaked map[string]map[string]interface{}
+}
+
+// getSteppedState returns what a training step result carries of the room. With full the object
+// states are those of every object, as after a reset; otherwise they are those of the players,
+// arrows, items and every crumbling platform, and leave out the blocks, jump pads and spikes,
+// which never change.
+func (r *GameRoom) getSteppedState(full bool) steppedState {
 	r.simLock.Lock()
 	defer r.simLock.Unlock()
 
-	return r.ObjectManager.GetDynamicStates()
+	var states map[string]map[string]interface{}
+	if full {
+		states = r.ObjectManager.GetAllStates()
+	} else {
+		states = r.ObjectManager.GetDynamicStates()
+		for _, object := range r.currentMap().GetOrderedObjects() {
+			if crumble, ok := object.(*game_objects.CrumbleGameObject); ok {
+				states[crumble.GetID()] = crumble.GetState()
+			}
+		}
+	}
+	state := steppedState{
+		objectStates: states,
+		roomEffects:  r.effects.Active(r.clock.Now()),
+		lava:         r.lavaInfo(),
+	}
+	if cloaked := r.cloakedStates(); len(cloaked) > 0 {
+		state.cloaked = cloaked
+	}
+	return state
 }
 
 // isActivePlayer reports whether playerID is a non-spectator player of the room.
