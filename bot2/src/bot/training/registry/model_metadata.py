@@ -10,13 +10,7 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from bot.models import DEFAULT_TICKS_PER_STEP, TICK_MS
-
-MAX_DECISION_TICKS = 50
-"""The longest decision interval a model can record: 50 ticks, 1 s.
-
-The same ceiling as a training step's `ticks_per_step`.
-"""
+from bot.models import DEFAULT_TICKS_PER_STEP, MAX_TICKS_PER_STEP, TICK_MS
 
 
 class ModelFormat(StrEnum):
@@ -273,7 +267,8 @@ class ModelMetadata(BaseModel):
     decision_ticks: int = Field(
         default=DEFAULT_TICKS_PER_STEP,
         ge=1,
-        le=MAX_DECISION_TICKS,
+        # The ceiling of a training step, so every run's step can be recorded
+        le=MAX_TICKS_PER_STEP,
         description="Decision interval in 20 ms ticks, as trained",
     )
 

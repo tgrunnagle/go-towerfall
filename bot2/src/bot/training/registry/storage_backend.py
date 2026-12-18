@@ -334,7 +334,7 @@ class StorageBackend:
             try:
                 metadata = self.load_metadata(model_id)
             except ValueError as e:
-                # A validation error's text has several lines
+                # One log line per model; a pydantic error spans several lines
                 logger.warning(
                     "Model '%s' of %s has an unreadable %s; left out: %s",
                     model_id,

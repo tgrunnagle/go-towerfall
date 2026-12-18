@@ -581,6 +581,29 @@ class TestModelRegistry:
             )
             assert f"action dims {action_dims} (expected {GAME_ACTION_DIMS})" in message
 
+    @pytest.mark.parametrize("decision_ticks", [0, 51])
+    def test_register_refuses_out_of_range_decision_ticks(
+        self,
+        registry: ModelRegistry,
+        sb3_model: PPO,
+        sample_metrics: TrainingMetrics,
+        decision_ticks: int,
+    ) -> None:
+        """#412: registering at 0 or 51 decision ticks raises and writes nothing."""
+        with pytest.raises(ValidationError, match="decision_ticks"):
+            registry.register_sb3_model(
+                model=sb3_model,
+                opponent_model_id=None,
+                training_metrics=sample_metrics,
+                hyperparameters={},
+                training_duration_seconds=1.0,
+                decision_ticks=decision_ticks,
+            )
+
+        assert registry.list_models() == []
+        assert list((registry.registry_path / "models").iterdir()) == []
+        assert registry.get_next_generation() == 0
+
     def test_register_model_duplicate_raises_error(
         self,
         registry: ModelRegistry,

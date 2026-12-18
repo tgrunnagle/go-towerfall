@@ -65,6 +65,7 @@ from bot.gym.termination import (
 )
 from bot.models import (
     DEFAULT_TICKS_PER_STEP,
+    MAX_TICKS_PER_STEP,
     TICK_MS,
     ArrowState,
     BlockState,
@@ -81,8 +82,6 @@ from bot.observation.egocentric import (
 
 logger = logging.getLogger(__name__)
 
-MAX_TICKS_PER_STEP: int = 50
-"""Most ticks one step may advance (the server's MaxTicksPerStep)."""
 
 DEFAULT_MAX_EPISODE_STEPS: int = 750
 """Default episode limit: 60 s of sim time at the default ticks per step."""

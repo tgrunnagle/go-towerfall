@@ -721,7 +721,8 @@ class LineupTrainer:
             training_duration_seconds=time.monotonic() - self._started,
             notes=spec.notes,
             evaluations=[evaluation for evaluation, _ in evaluations],
-            # Its rooms, and its evaluations', step at the default
+            # This trainer has no ticks_per_step setting; its rooms always step at
+            # the default
             decision_ticks=DEFAULT_TICKS_PER_STEP,
         )
         return state.registry.get_metadata(model_id)

@@ -20,7 +20,7 @@ from bot.gym.opponents import (
     TrainingOpponent,
     unknown_opponent_message,
 )
-from bot.models import DEFAULT_TICKS_PER_STEP, TICK_MS
+from bot.models import DEFAULT_TICKS_PER_STEP, MAX_TICKS_PER_STEP, TICK_MS
 from bot.training.server_manager import TrainingGameConfig
 
 UNUSED_GAME_CONFIG_KEYS: tuple[str, ...] = ("tick_multiplier", "max_kills")
@@ -227,8 +227,10 @@ class OrchestratorConfig:
             raise ValueError("snapshot_interval must be at least 1")
         if self.num_envs < 1:
             raise ValueError("num_envs must be at least 1")
-        if not 1 <= self.ticks_per_step <= 50:
-            raise ValueError("ticks_per_step must be between 1 and 50")
+        if not 1 <= self.ticks_per_step <= MAX_TICKS_PER_STEP:
+            raise ValueError(
+                f"ticks_per_step must be between 1 and {MAX_TICKS_PER_STEP}"
+            )
         if self.seed is not None and self.seed < 0:
             raise ValueError("seed must be non-negative")
         if self.total_timesteps < 1:
