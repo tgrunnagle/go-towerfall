@@ -43,11 +43,11 @@ export async function fillCreateForm(page, playerName, { mapType = DEFAULT_MAP_T
   await page.getByLabel('Room Name').fill('Browser test');
   await page.getByLabel('Your Name').fill(playerName);
   await page.getByLabel('Select Map').selectOption(mapType);
-  // Before firstTo, which disables it for free play
+  // Before firstTo, which disables them for free play
   await page.getByLabel('New map every round').setChecked(mapRotation);
+  if (teams) await page.getByLabel('Teams').selectOption(teams);
   if (firstTo) await page.getByLabel('First to').selectOption(firstTo);
   if (suddenDeath) await page.getByLabel('Sudden death').check();
-  if (teams) await page.getByLabel('Teams').selectOption(teams);
   if (items) await page.getByLabel('Items', { exact: true }).selectOption(items);
 }
 
