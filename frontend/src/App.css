@@ -70,6 +70,37 @@
   font-size: 1.1rem;
 }
 
+/* The bots, in one compact row below the room's */
+.bots-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem 1rem;
+  margin-bottom: 0.5rem;
+  text-shadow: 2px 2px 0 #120f20;
+}
+
+.bots-list {
+  display: contents;
+}
+
+.bots-list li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  list-style: none;
+}
+
+.bots-button {
+  font-size: 0.95rem;
+  text-shadow: none;
+}
+
+.bots-error {
+  color: #ff9d8c;
+}
+
 .game-wrapper {
   width: 100%;
 }

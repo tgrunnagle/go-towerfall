@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import GameWrapper from '@/components/GameWrapper';
+import BotsPanel from '@/components/BotsPanel';
 
 const GamePage = () => {
   const navigate = useNavigate();
@@ -66,6 +67,11 @@ const GamePage = () => {
             <p>Game master: <strong>{gameMaster.isYou ? 'you' : gameMaster.name}</strong></p>
           )}
         </div>
+        <BotsPanel
+          roomId={queryRoomId}
+          playerToken={queryPlayerToken}
+          isGameMaster={Boolean(gameMaster?.isYou)}
+        />
       </div>
       
       <GameWrapper

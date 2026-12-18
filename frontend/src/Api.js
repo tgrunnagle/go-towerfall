@@ -51,3 +51,35 @@ export const getTrainingSessions = async () => {
   const response = await api.get('/api/training/sessions');
   return response.data.sessions;
 };
+// Adding a bot may take the backend 12 s, longer than the client's usual timeout
+export const ADD_BOT_TIMEOUT_MS = 15000;
+
+const botsPath = (roomId) => `/api/rooms/${encodeURIComponent(roomId)}/bots`;
+const withToken = (playerToken) => ({ headers: { 'X-Player-Token': playerToken } });
+
+// The bots of a room, in the order they were added: [{ botId, playerName }]. Any player or
+// spectator of the room may ask
+export const listBots = async (roomId, playerToken) => {
+  const response = await api.get(botsPath(roomId), withToken(playerToken));
+  if (!Array.isArray(response.data.bots)) throw new Error('The list of bots is missing');
+  return response.data.bots;
+};
+
+// Only the game master may add and remove bots. botType is 'rule_based' or
+// 'neural_network', which needs modelId
+export const addBot = async (roomId, playerToken, { botType, modelId, playerName }) => {
+  const response = await api.post(botsPath(roomId), { botType, modelId, playerName },
+    { ...withToken(playerToken), timeout: ADD_BOT_TIMEOUT_MS });
+  return response.data;
+};
+
+export const removeBot = async (roomId, playerToken, botId) => {
+  const response = await api.delete(`${botsPath(roomId)}/${encodeURIComponent(botId)}`, withToken(playerToken));
+  return response.data;
+};
+
+// The models that neural network bots can play: [{ modelId, generation }]
+export const getBotModels = async () => {
+  const response = await api.get('/api/botModels');
+  return response.data.models;
+};

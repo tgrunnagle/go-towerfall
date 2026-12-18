@@ -59,7 +59,9 @@ frontend/
 │   ├── index.js                    # React mount point
 │   ├── App.js                      # Router (/, /game routes)
 │   ├── Api.js                      # Axios HTTP client
+│   ├── botNames.js                 # nextBotName(): the name of the next bot
 │   ├── components/
+│   │   ├── BotsPanel.js            # The "Bots" section of the game page
 │   │   └── GameWrapper.js          # Canvas element + game engine bridge
 │   └── pages/
 │       ├── LandingPage.js          # Create/join game lobby
@@ -626,6 +628,18 @@ Redirects to `/` if required parameters missing (L28-32).
 
 Above the game the page shows "Game master: <name>" for the room's [game master](backend.md#game-master), the player who may manage its bots, and "Game master: you" to the game master itself. With none it shows nothing. `GameModule` takes it from the newest full update (`gameMasterId`, with the name from that player's state in the same update) and passes each change to the page through `onGameMasterChange`, as it passes the room's name through `onGameInfoChange`. An update that is not full, or a full one older than the last applied, leaves it as it is.
 
+Below that row the page renders [BotsPanel](#botspanel-componentsbotspaneljs), the "Bots" section, which shows the room's bots and gives the game master buttons to add and remove them.
+
+### BotsPanel ([components/BotsPanel.js](../../frontend/src/components/BotsPanel.js))
+
+The "Bots" section above the game, below the room's info: the room's bots of the Bot Service, by name. GamePage renders it with the room ID, the player token from the URL, and whether the player is the game master. React draws it, not the game engine, as everything around the canvas (see [Hybrid Design](#hybrid-design)).
+
+- **Everybody in the game** sees the name of each bot, in the order they were added. Only the game master sees a "Remove" button at each and "Add bot". The buttons come and go with the role, as `onGameMasterChange` reports it.
+- **Add bot** adds a rule-based bot named "Bot 1", or "Bot N" with the lowest N that no bot in the list has (`nextBotName()` in [botNames.js](../../frontend/src/botNames.js)).
+- **The list** is asked for with `listBots()` when the page opens, after each click, and every 10 s, so that the page shows what others did. Only the answer to the newest request is shown. The section is hidden while the list cannot be had, so a deployment without the Bot Service shows none. For others than the game master it is hidden while there is no bot.
+- **While a request runs** its button is disabled, until the list after it is there, so the next name counts the bot just added. A refusal shows the server's error, such as "This game has the most bots it can have", and clears with the next click.
+- **Focus:** a clicked button gives up the focus, so that Space dashes and does not press it again.
+
 Below the game a player sees how to connect an Xbox controller, since the browser reports none before a button on it is pressed, and the controls of all devices in a `<details>` that starts collapsed. A spectator sees neither.
 
 ### GameWrapper ([components/GameWrapper.js](../../frontend/src/components/GameWrapper.js))
@@ -648,7 +662,7 @@ Bridge between React and game engine.
 
 ## API Client ([Api.js](../../frontend/src/Api.js))
 
-Axios instance with 5s timeout. Base URL from `window.APP_CONFIG.BACKEND_API_URL`.
+Axios instance with 5s timeout. Base URL from `window.APP_CONFIG.BACKEND_API_URL`. `addBot()` waits up to 15 s (`ADD_BOT_TIMEOUT_MS`), as the backend may take 12 s to add a bot.
 
 | Function | Endpoint | Request | Response |
 |----------|----------|---------|----------|
@@ -657,6 +671,9 @@ Axios instance with 5s timeout. Base URL from `window.APP_CONFIG.BACKEND_API_URL
 | `createGame()` | POST `/api/createGame` | `{playerName, roomName, mapType, roundsToWin, suddenDeath, itemDrops, itemKinds?, itemDropIntervalSec?}` | `{roomId, playerId, playerToken, roomCode, canvasSizeX, canvasSizeY}` |
 | `joinGame()` | POST `/api/joinGame` | `{playerName, roomCode, roomPassword, isSpectator}` | `{roomId, playerId, playerToken, roomCode, isSpectator, canvasSizeX, canvasSizeY, trainingMode?, tickMultiplier?, maxGameDurationSec?, maxKills?}` |
 | `getTrainingSessions()` | GET `/api/training/sessions` | - | `{sessions: [...]}` |
+| `listBots(roomId, playerToken)` | GET `/api/rooms/{id}/bots` | `X-Player-Token` | `{success, bots: [{botId, playerName}]}`; returns `bots` |
+| `addBot(roomId, playerToken, bot)` | POST `/api/rooms/{id}/bots` | `X-Player-Token`, `{botType, modelId?, playerName}` | `{success, botId}` |
+| `removeBot(roomId, playerToken, botId)` | DELETE `/api/rooms/{id}/bots/{botId}` | `X-Player-Token` | `{success}` |
 
 ## WebSocket Communication
 
