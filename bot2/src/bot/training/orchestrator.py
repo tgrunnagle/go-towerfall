@@ -99,6 +99,7 @@ def stepped_env_factory(config: OrchestratorConfig, spec: EnvSpec) -> VecEnv:
         http_url=config.game_server_url,
         seed=spec.seed,
         ticks_per_step=config.ticks_per_step,
+        decision_steps=config.decision_steps,
         map_type=config.game_config.map_type,
         max_episode_steps=spec.max_episode_steps,
         disable_respawn_timer=config.game_config.disable_respawn_timer,
@@ -347,12 +348,17 @@ class TrainingOrchestrator:
         return self._build_model_opponent(self.config.opponent_model_id)
 
     def _build_model_opponent(self, opponent: str) -> Opponent | None:
-        """Build the opponent a registry model's ID names (None for a stage)."""
+        """Build the opponent a registry model's ID names (None for a stage).
+
+        Raises:
+            DecisionIntervalError: If the model's decision interval is not a
+                multiple of the run's ticks per step
+        """
         if opponent in OPPONENT_STAGES:
             return None
         if self.policies is None:
             raise RuntimeError("Must call setup() first")
-        return fixed_model_opponent(self.policies, opponent)
+        return fixed_model_opponent(self.policies, opponent, self.config.ticks_per_step)
 
     def load_checkpoint(self, checkpoint_path: str) -> list[str]:
         """Load a training checkpoint to resume training.
@@ -871,7 +877,7 @@ class TrainingOrchestrator:
                 )
                 for metrics in evaluations
             ],
-            decision_ticks=self.config.ticks_per_step,
+            decision_ticks=self.config.decision_ticks,
         )
         logger.info("Model registered as: %s", model_id)
         return self.registry.get_metadata(model_id)
