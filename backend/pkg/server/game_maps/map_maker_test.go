@@ -593,6 +593,9 @@ func TestViewLayout_ShippedMaps_MatchesLayoutFile(t *testing.T) {
 					if want := grid[y][x]; (row[x] == 'B') != want {
 						t.Errorf("cell (%d, %d) = %q, want block %v", x, y, row[x], want)
 					}
+					if want := layoutChar(t, md.LayoutFile, x, y); (want == 'J' || want == 'S') && row[x] != want {
+						t.Errorf("cell (%d, %d) = %q, want %q", x, y, row[x], want)
+					}
 				}
 			}
 		})
@@ -623,5 +626,137 @@ func TestViewLayout_OriginAndSize_CropsAndPads(t *testing.T) {
 	}
 	if want := []string{"....", "...."}; !reflect.DeepEqual(rows, want) {
 		t.Errorf("past the edge: got %q, want %q", rows, want)
+	}
+}
+
+// layoutChar returns the character of a cell of a layout file in this package's meta directory,
+// or '.' past the end of its row.
+func layoutChar(t *testing.T, layoutFile string, x, y int) byte {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("meta", layoutFile)) //nolint:gosec // G304: test helper; callers pass layout files from this package's meta directory
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := layoutRows(string(data))
+	if y >= len(rows) || x >= len(rows[y]) {
+		return '.'
+	}
+	return rows[y][x]
+}
+
+// tilesOf returns the jump pads and spikes of a map, in build order, as the x, y, w and h of
+// their states, by object type.
+func tilesOf(m *BaseMap) map[string][][4]float64 {
+	tiles := map[string][][4]float64{}
+	for _, obj := range m.GetOrderedObjects() {
+		objectType := obj.GetObjectType()
+		if objectType != constants.ObjectTypeJumpPad && objectType != constants.ObjectTypeSpikes {
+			continue
+		}
+		state := obj.GetState()
+		tiles[objectType] = append(tiles[objectType], [4]float64{
+			state[constants.StateX].(float64), state[constants.StateY].(float64),
+			state[constants.StateWidth].(float64), state[constants.StateHeight].(float64),
+		})
+	}
+	return tiles
+}
+
+// Each 'J' is a jump pad and each 'S' spikes, a cell of its own, not solid, after the blocks
+func TestCreateMapFromFile_PadsAndSpikes_OneObjectPerCell(t *testing.T) {
+	t.Parallel()
+
+	m := loadMap(t, writeMap(t, layout("J.S.", ".JSS", "BBBB")))
+
+	want := map[string][][4]float64{
+		constants.ObjectTypeJumpPad: {{0, 0, 20, 20}, {20, 20, 20, 20}},
+		constants.ObjectTypeSpikes:  {{40, 0, 20, 20}, {40, 20, 20, 20}, {60, 20, 20, 20}},
+	}
+	if got := tilesOf(m); !reflect.DeepEqual(got, want) {
+		t.Errorf("tiles %v, want %v", got, want)
+	}
+	objects := m.GetOrderedObjects()
+	if len(objects) != 6 || objects[0].GetObjectType() != constants.ObjectTypeBlock {
+		t.Fatalf("got %d objects, the first a %s, want the block first and then 5 tiles", len(objects), objects[0].GetObjectType())
+	}
+	for _, obj := range objects[1:] {
+		if solid, exists := obj.GetProperty(game_objects.GameObjectPropertyIsSolid); exists && solid.(bool) {
+			t.Errorf("a %s is solid", obj.GetObjectType())
+		}
+		if events := obj.GetEventTypes(); len(events) != 0 {
+			t.Errorf("a %s handles %v, want no events: it never changes", obj.GetObjectType(), events)
+		}
+	}
+	if got := len(blockPoints(t, m)); got != 1 {
+		t.Errorf("got %d blocks, want 1: pads and spikes are not blocks", got)
+	}
+}
+
+// The view of a layout has its pads and spikes, and any other character is open space
+func TestViewLayout_PadsAndSpikes_Kept(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "layout.txt"), []byte(layout("J.S?", "BBxB")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	meta, err := metaDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	relative, err := filepath.Rel(meta, filepath.Join(dir, "layout.txt"))
+	if err != nil {
+		t.Skipf("the temp directory has no path relative to meta: %v", err)
+	}
+	md := &MapMetadata{LayoutFile: relative, ViewSize: ViewSize{X: 4, Y: 2}}
+	rows, err := md.ViewLayout()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"J.S.", "BB.B"}; !reflect.DeepEqual(rows, want) {
+		t.Errorf("got %q, want %q", rows, want)
+	}
+}
+
+// A player that falls straight down from a spawn location lands on a block, and touches neither
+// a jump pad nor spikes on the way: the room's first moments would throw or kill it.
+func TestCreateMapFromFile_ShippedMaps_FallFromSpawnMissesPadsAndSpikes(t *testing.T) {
+	t.Parallel()
+
+	maps, err := GetAllMapsMetadata()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, md := range maps {
+		t.Run(md.MapName, func(t *testing.T) {
+			t.Parallel()
+			m, err := CreateMap(md.MapType)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, spawn := range m.GetRespawnLocations() {
+				// The top of the first block under the player's circle
+				landY := math.Inf(1)
+				for _, points := range blockPoints(t, m) {
+					topLeft, bottomRight := points[0], points[2]
+					if topLeft.X < spawn.X+constants.PlayerRadius && bottomRight.X > spawn.X-constants.PlayerRadius && topLeft.Y >= spawn.Y {
+						landY = math.Min(landY, topLeft.Y)
+					}
+				}
+				if math.IsInf(landY, 1) {
+					t.Errorf("nothing under spawn (%v,%v)", spawn.X, spawn.Y)
+					continue
+				}
+				// The player's circle sweeps a column from the spawn down to where it rests
+				for objectType, tiles := range tilesOf(m) {
+					for _, tile := range tiles {
+						apartX := math.Max(tile[0]-spawn.X, spawn.X-(tile[0]+tile[2]))
+						if apartX < constants.PlayerRadius && tile[1]+tile[3] > spawn.Y-constants.PlayerRadius && tile[1] < landY {
+							t.Errorf("a player falling from spawn (%v,%v) to y=%v passes the %s at (%v,%v)",
+								spawn.X, spawn.Y, landY, objectType, tile[0], tile[1])
+						}
+					}
+				}
+			}
+		})
 	}
 }

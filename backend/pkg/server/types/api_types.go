@@ -152,9 +152,11 @@ func HideCloaked(states, hidden map[string]map[string]interface{}) map[string]ma
 }
 
 // tellsActionOf reports whether all that the event says is what a player in hidden does: that it
-// caught an arrow, or ran into a block.
+// caught an arrow, ran into a block, or was thrown up by a jump pad.
 func (e GameUpdateEvent) tellsActionOf(hidden map[string]map[string]interface{}) bool {
-	if e.Type != game_objects.EventArrowCaught && e.Type != game_objects.EventObjectCollision {
+	switch e.Type {
+	case game_objects.EventArrowCaught, game_objects.EventObjectCollision, game_objects.EventJumpPadUsed:
+	default:
 		return false
 	}
 	return slices.ContainsFunc(e.PlayerPositions, func(position game_objects.PlayerPosition) bool {
