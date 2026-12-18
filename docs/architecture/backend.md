@@ -620,6 +620,8 @@ All game entities implement this interface.
 
 Static geometry from the map layout: each block is one axis-aligned rectangle merged from adjacent `B` cells, given as four corner points (top-left, top-right, bottom-right, bottom-left). Grid-based: 20px = 1 meter. Blocks never change. A [crumbling platform](#crumbling-platform) is solid like a block but an object of its own, which does.
 
+- **Edge block**: a block that touches an edge of the canvas is drawn as its cells (`pts`), but is solid past each edge it touches, up to the wrap line 2 m (`RoomWrapDistancePx`) beyond it (`NewEdgeBlockGameObject`, built by `solidCorners`). Players and arrows can be up to there, out of sight, before they wrap, so a wall that ended at the edge could be got around: a player could get under a floor at the bottom or onto a roof at the top, and from there past a full-height side wall, where it would fall and wrap for ever beside it. Collisions use the solid shape (`GetBoundingShape`); clients and bots get `pts` only, so they draw and see the same map as before. A block that already reaches the wrap line, or starts past it, keeps its own shape.
+
 ### Jump pad and spikes
 
 | Item | Location |
@@ -942,7 +944,7 @@ The player's response to solid objects is in [player_movement.go](../../backend/
 - **Giant's end**: a move that passes the end of a [giant's](#item) time is split there, and the rest goes on at the normal size.
 - **Gravity change**: a move that passes the start or the end of the [low gravity](#item) is split there too, and each part falls with its own gravity.
 - **Key input** moves the player up to the time of the key with the same response, before changing its velocity.
-- **World wrap**: a wrap that would land more than 10 px inside a block is blocked. The player keeps the coordinate it started the move with on that axis and stops there, near the wrap line 2 m beyond the room's edge (only a map with blocks outside its view can cause this; none of the shipped ones does). Key input applies the wrap too.
+- **World wrap**: a wrap that would land more than 10 px inside a block is blocked. The player keeps the coordinate it started the move with on that axis and stops there, near the wrap line 2 m beyond the room's edge. A wrap lands inside a block where a block on the opposite edge, solid up to the wrap line (see [Block](#block)), is in the way, as for a player that crosses an edge beside a gap while moving sideways, or on a map with blocks outside its view, which no shipped one has. Key input applies the wrap too.
 - **Resting state**: a player standing on the ground is reported with `dy` = 0 between ticks, since clients keep extrapolating from the last state they were sent. Its ticks still send updates, which live bots need to act.
 
 ### Extrapolation
@@ -1134,6 +1136,8 @@ Besides, at most 10 rooms that one client created exist at once (`open_rooms`), 
 | Map definition files | [game_maps/meta/](../../backend/pkg/server/game_maps/meta/) |
 
 Maps are defined as JSON metadata + ASCII layout files. Layout format: 'B' = block, 'J' = [jump pad](#jump-pad-and-spikes), 'S' = spikes, 'C' = a cell of a [crumbling platform](#crumbling-platform), '.' or any other character = empty. `GET /api/maps` sends each map's layout with `B`, `J`, `S`, `C` and `.`. A map with a run of fewer than 4 `C` cells in a row does not load.
+
+A shipped layout is exactly the view's size, and each cell on an edge of it is like the one on the opposite edge: both `B`, or both not. No `C` is on an edge. A test checks all three (`TestShippedLayouts_OppositeEdgesMatch`). Whatever leaves the room at one edge comes back at the other, and a block on an edge is [solid up to the wrap line](#block), so a block on one edge only would block wraps there and leave a ledge out of sight, and a crumbling platform, which does not reach past the edge, would leave a way around the wall it is part of. A layout larger than the view would put blocks out of sight in the wrap area.
 
 Seven maps are shipped. The Foundry (`foundry`, theme `castle`) is the one with jump pads, spikes and a crumbling platform: two pads on its floor that lift a player to the ledges beside them, spikes at each end of the floor, and in the middle of the floor a trapdoor of 6 cells, columns 17 to 22, with nothing under it. A player that falls through it wraps around the bottom of the room and lands on the platform in the middle. The others have blocks only, as bots train on them. A test checks that a player falling straight down from each spawn location of every map lands on a block and passes no pad and no spikes on the way (`TestCreateMapFromFile_ShippedMaps_FallFromSpawnMissesPadsAndSpikes`).
 

@@ -1,6 +1,7 @@
 package game_maps
 
 import (
+	"fmt"
 	"math"
 	"math/rand"
 	"slices"
@@ -35,8 +36,32 @@ func wallDepth(x, y, radius float64, objects []game_objects.GameObject) float64 
 	return deepest
 }
 
+// besideEdgeBlock reports whether (x, y) is out of the canvas of width by height px, past the part
+// of its edge that a block among objects is drawn over: out of sight, beside a wall at a side edge,
+// above a roof at the top or under a floor at the bottom. Blocks on an edge are solid up to the wrap
+// line, so no player should be there.
+func besideEdgeBlock(x, y float64, width, height int, objects []game_objects.GameObject) bool {
+	const inset = 1e-3
+	nearX := math.Min(math.Max(x, inset), float64(width)-inset)
+	nearY := math.Min(math.Max(y, inset), float64(height)-inset)
+	if nearX == x && nearY == y {
+		return false
+	}
+	for _, block := range objects {
+		if block.GetObjectType() != constants.ObjectTypeBlock {
+			continue
+		}
+		points, _ := block.GetStateValue(constants.StatePoints)
+		corners := points.([]*geo.Point)
+		if nearX > corners[0].X && nearX < corners[2].X && nearY > corners[0].Y && nearY < corners[2].Y {
+			return true
+		}
+	}
+	return false
+}
+
 // Random play on every map, with keys landing between ticks, never puts a player
-// inside a block.
+// inside a block, nor out of sight beside a block on an edge of the room.
 func TestPlayer_RandomPlayOnEveryMap_NeverEntersWalls(t *testing.T) {
 	t.Parallel()
 
@@ -140,6 +165,7 @@ func playRandomly(t *testing.T, gameMap *BaseMap, seed int64, tick time.Duration
 		func() (float64, float64) { return spawn.X, spawn.Y }, gameMap.WrapPosition, clock)
 	blocks := gameMap.GetOrderedObjects()
 	objects := append(append([]game_objects.GameObject{}, blocks...), player)
+	width, height := gameMap.GetCanvasSize()
 
 	check := func(step int, after string) {
 		t.Helper()
@@ -149,6 +175,10 @@ func playRandomly(t *testing.T, gameMap *BaseMap, seed int64, tick time.Duration
 		if depth := wallDepth(x.(float64), y.(float64), radius.(float64), blocks); depth > 0.01 {
 			t.Fatalf("seed %d, step %d: after %s the player at (%.2f, %.2f) is %.2f px inside a block",
 				seed, step, after, x, y, depth)
+		}
+		if besideEdgeBlock(x.(float64), y.(float64), width, height, blocks) {
+			t.Fatalf("seed %d, step %d: after %s the player at (%.2f, %.2f) is out of the room beside a block on its edge",
+				seed, step, after, x, y)
 		}
 	}
 	for step := range ticks {
@@ -190,19 +220,78 @@ func playRandomly(t *testing.T, gameMap *BaseMap, seed int64, tick time.Duration
 	return dashes, kicks, giantTicks
 }
 
+// A player that jumps up out of the room through a gap in the roof, steering toward a side
+// wall, wraps to the bottom edge and goes on under the floor. It must be stopped there: out
+// of sight under the floor it could get past the side wall, or fall, wrap to the top and land
+// on the roof, and from there get past it, and beside the wall it would fall and wrap for ever.
+func TestPlayer_JumpOutThroughRoofGap_StaysOutOfPocketsBesideWalls(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		mapType string
+		startX  float64 // under a gap in the roof
+		key     string  // toward a side wall
+	}{
+		{"hourglass", 140, "A"}, // gap at x=60 to 160
+		{"hourglass", 660, "D"}, // gap at x=640 to 740
+		{"tower_1", 400, "A"},   // gap at x=320 to 480
+		{"tower_1", 400, "D"},
+	} {
+		t.Run(fmt.Sprintf("%s from x=%v holding %s", tt.mapType, tt.startX, tt.key), func(t *testing.T) {
+			t.Parallel()
+			gameMap, err := CreateMap(MapType("meta/" + tt.mapType + ".json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			width, height := gameMap.GetCanvasSize()
+			clock := simclock.NewManualClock()
+			player := game_objects.NewPlayerGameObject("p", "p", "t",
+				func() (float64, float64) { return tt.startX, 40 }, gameMap.WrapPosition, clock)
+			blocks := gameMap.GetOrderedObjects()
+			objects := append(append([]game_objects.GameObject{}, blocks...), player)
+			key := func(key string) {
+				player.Handle(game_objects.NewGameEvent("r", game_objects.EventPlayerKeyInput, map[string]interface{}{
+					"playerId": "p", "key": key, "isDown": true,
+				}, 1, nil), objects)
+			}
+
+			// One jump, which leaves the player free to steer
+			key("W")
+			key(tt.key)
+			leftRoom := false
+			for step := range 250 {
+				clock.Advance(20 * time.Millisecond)
+				player.Handle(game_objects.NewGameEvent("r", game_objects.EventGameTick, nil, 1, nil), objects)
+				x, _ := player.GetStateValue(constants.StateX)
+				y, _ := player.GetStateValue(constants.StateY)
+				if besideEdgeBlock(x.(float64), y.(float64), width, height, blocks) {
+					t.Fatalf("step %d: the player at (%.2f, %.2f) is out of the room beside a block on its edge", step, x, y)
+				}
+				if y.(float64) < 0 || y.(float64) > float64(height) {
+					leftRoom = true
+				}
+			}
+			// Else the test would show nothing
+			if !leftRoom {
+				t.Error("the player never left the room through the gap")
+			}
+		})
+	}
+}
+
 // A key pressed while the player is past the wrap line above a roof, where a floor
 // in the wrap area blocks the wrap, must not leave the player hovering there.
 func TestPlayer_KeyPastBlockedWrapLine_LandsBackOnRoof(t *testing.T) {
 	t.Parallel()
 	// The test map's view is 200 px high, so a wrap up lands at y=240, inside the
-	// floor at y=220 to 260.
-	rows := []string{"BBBBBBBBBB"}
-	for range 10 {
+	// floor at y=220 to 260. The roof is a row down from the top edge: one on the edge
+	// would be solid up to the wrap line.
+	rows := []string{"..........", "BBBBBBBBBB"}
+	for range 9 {
 		rows = append(rows, "..........")
 	}
 	rows = append(rows, "BBBBBBBBBB", "BBBBBBBBBB")
 	gameMap := loadMap(t, writeMap(t, layout(rows...)))
-	const roofY = -constants.PlayerRadius // the roof's top is y=0
+	const roofY = constants.BlockSizeUnitPixels - constants.PlayerRadius // the roof's top is y=20
 	const tick = 20 * time.Millisecond
 	clock := simclock.NewManualClock()
 	player := game_objects.NewPlayerGameObject("p", "p", "t",
@@ -214,14 +303,19 @@ func TestPlayer_KeyPastBlockedWrapLine_LandsBackOnRoof(t *testing.T) {
 	jump := map[string]interface{}{"playerId": "p", "key": "W", "isDown": true}
 
 	handle(game_objects.EventPlayerKeyInput, jump)
-	clock.Advance(tick)
-	handle(game_objects.EventGameTick, nil)
-	// The second tick would cross the wrap line at y=-40 and be stopped there, so the
-	// key has to come within it, once the player is past the line.
+	// The tick that crosses the wrap line at y=-40 would be stopped there, so the key
+	// has to come within it, once the player is past the line.
 	const keyAfter = 19 * time.Millisecond
-	clock.Advance(keyAfter)
-	if y := player.GetState()[constants.StateY].(float64); y >= -constants.RoomWrapDistancePx {
-		t.Fatalf("y = %v when the key arrives, want past the wrap line", y)
+	for ticks := 0; ; ticks++ {
+		clock.Advance(keyAfter)
+		if y := player.GetState()[constants.StateY].(float64); y < -constants.RoomWrapDistancePx {
+			break
+		}
+		if ticks == 10 {
+			t.Fatal("the player never got past the wrap line within a tick")
+		}
+		clock.Advance(tick - keyAfter)
+		handle(game_objects.EventGameTick, nil)
 	}
 	handle(game_objects.EventPlayerKeyInput, jump)
 	if y, _ := player.GetStateValue(constants.StateY); y.(float64) < -constants.RoomWrapDistancePx {
