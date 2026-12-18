@@ -8,7 +8,7 @@ from typing import Any
 import numpy as np
 import pytest
 
-from bot.controls import CONTROL_DIMS
+from bot.controls import CONTROL_DIMS, Controls, Move
 from bot.gym import SteppedVecEnv, TerminationConfig
 from bot.training.opponent_pool import (
     DecisionIntervalError,
@@ -165,18 +165,19 @@ class TestOpponentPool:
         self, registry: ModelRegistry, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """A 12-tick model as the fixed opponent in rooms of 4 ticks per step runs
-        its policy, and sends events, only on server steps 1, 4 and 7."""
+        its policy, and sends events, on server steps 1, 4 and 7 and no other."""
         model_id = add_sb3_model(registry, decision_ticks=12)
         policies = FrozenPolicies(registry, "cpu")
         assert policies.decision_ticks(model_id) == 12
         opponent = fixed_model_opponent(policies, model_id, ticks_per_step=4)
         policy = policies(model_id)
-        predict = policy.predict
+        hold_right = np.array(Controls(move=Move.RIGHT).to_action(), dtype=np.int64)
         decided_on: list[int] = []
 
-        def recording_predict(*args: Any, **kwargs: Any) -> Any:
+        def recording_predict(observation: np.ndarray, **kwargs: Any) -> Any:
+            # Holding right presses the move key on every decision it maps.
             decided_on.append(step)
-            return predict(*args, **kwargs)
+            return np.tile(hold_right, (len(observation), 1)), None
 
         monkeypatch.setattr(policy, "predict", recording_predict)
         server = FakeTrainingServer()
@@ -200,7 +201,13 @@ class TestOpponentPool:
             for k, actions in enumerate(room.received_actions)
             if room.opponent_id in actions
         ]
-        assert set(sent) <= {1, 4, 7}
+        assert sent == [1, 4, 7]
+
+    def test_fixed_opponent_refuses_an_interval_the_step_does_not_divide(
+        self, registry: ModelRegistry
+    ) -> None:
+        model_id = add_sb3_model(registry, decision_ticks=12)
+        policies = FrozenPolicies(registry, "cpu")
         with pytest.raises(DecisionIntervalError, match="every 12 ticks"):
             fixed_model_opponent(policies, model_id, ticks_per_step=8)
 
