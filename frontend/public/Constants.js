@@ -63,6 +63,9 @@ export class Constants {
     static TEAM_HUES = { 1: 28, 2: 212 };
     static TEAM_NAMES = { 1: 'Orange', 2: 'Blue' };
     static TEAM_NAMES_PER_LINE = 4; // of a team in the score, before its names go on in the next line
+    // Shown at the bottom while the current player may switch teams (see TeamSwitch.js)
+    static TEAM_SWITCH_HINT = 'Press T to switch teams';
+    static TEAM_SWITCH_HINT_FONT = '20px VT323, Arial';
 
     // Dotted line at the current player's exact aim, in pixels from its position
     static AIM_LINE_START_PX = 26;

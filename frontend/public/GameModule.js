@@ -3,6 +3,7 @@ import { Constants } from './Constants.js';
 import { shouldSendAim } from './Aim.js';
 import { findPad, readPad } from './Gamepad.js';
 import { ITEM_VOTE_KEYS } from './ItemVote.js';
+import { TEAM_SWITCH_KEY } from './TeamSwitch.js';
 import { isRoundStart } from './MatchScore.js';
 import { sprites } from './Sprites.js';
 import { drawItemIcon } from './ItemIcon.js';
@@ -490,6 +491,7 @@ class Game {
   handleKeyDown(e) {
     if (this.isMuteKey(e)) this.toggleMuted();
     if (this.isItemVoteKey(e)) this.voteForItem(ITEM_VOTE_KEYS.indexOf(e.key), performance.now());
+    if (this.isTeamSwitchKey(e) && this.gameStateManager.canSwitchTeam()) this.sendMessage('SwitchTeam', {});
 
     const key = gameKey(e);
     // The browser's Back button leaves the game without a cleanup, and the keys
@@ -512,6 +514,12 @@ class Game {
   // Whether a key press means to vote for a candidate of the item vote, as with isMuteKey
   isItemVoteKey(e) {
     return ITEM_VOTE_KEYS.includes(e.key) && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey
+      && Boolean(this.canvas?.isConnected) && !e.target?.closest?.('input, select, textarea');
+  }
+
+  // Whether a key press means to switch teams, as with isMuteKey
+  isTeamSwitchKey(e) {
+    return e.key.toUpperCase() === TEAM_SWITCH_KEY && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey
       && Boolean(this.canvas?.isConnected) && !e.target?.closest?.('input, select, textarea');
   }
 

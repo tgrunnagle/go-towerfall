@@ -1,6 +1,6 @@
 import {
   createGame, expect, expectInGame, expectPlaying, expectShown, fillCreateForm, fillJoinForm, OPEN_MAP_TYPE, openCreateForm,
-  shoot, startedRequest, submitJoinForm, test,
+  shoot, shownTexts, startedRequest, submitJoinForm, test,
 } from './game.js';
 
 // The ground of the open map, where a standing player has its centre
@@ -128,4 +128,30 @@ test('four players play a round two against two, and all see the teams and which
   await expectPlaying(alice);
   await killTeam2(pages);
   await expectShown(all, 'Orange wins the round', 'Alice, Carol  2', 'Bob, Dave  0');
+});
+
+test('a player switches teams with T outside the rounds, and not while one is played', async ({ newPlayerPage }) => {
+  const alice = await newPlayerPage();
+  const room = await createGame(alice, 'Alice', { mapType: OPEN_MAP_TYPE, firstTo: '3 rounds', teams: 'Two teams', items: 'No items' });
+  const teamOf = async (page, name) => (await heldTeamPlayers(page))[name]?.team;
+
+  // Alone and waiting, Alice may switch, and the hint says how
+  await expect.poll(() => teamOf(alice, 'Alice')).toBe(1);
+  await expectShown([alice], 'Press T to switch teams');
+  await alice.keyboard.press('t');
+  await expect.poll(() => teamOf(alice, 'Alice')).toBe(2);
+
+  // Bob joins the smaller team, and the match starts
+  const bob = await newPlayerPage();
+  await fillJoinForm(bob, 'Bob', room);
+  await submitJoinForm(bob);
+  await expectInGame(bob, 'Bob');
+  await expect.poll(() => teamOf(alice, 'Bob')).toBe(1);
+
+  // While the round is played nobody switches, and there is no hint
+  await expectPlaying(alice);
+  await alice.keyboard.press('t');
+  await alice.waitForTimeout(500);
+  expect(await teamOf(alice, 'Alice')).toBe(2);
+  expect(await shownTexts(alice)).not.toContain('Press T to switch teams');
 });

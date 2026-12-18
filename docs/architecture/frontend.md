@@ -39,6 +39,7 @@ frontend/
 │   ├── ItemKinds.js                # How each kind of item is drawn
 │   ├── ItemIcon.js                 # A picture of an item, for the lobby, the banner of a room item and the item vote
 │   ├── ItemVote.js                 # The vote of the dead players on the next item, a row at the bottom
+│   ├── TeamSwitch.js               # When the current player may switch teams, and the hint that says how
 │   ├── PlayerPose.js               # What a player's sprite shows, from its state
 │   ├── RoomThemes.js               # The room themes and a plain colour for each
 │   ├── BlockLayer.js               # Cached backdrop and tiled blocks, in the room's theme
@@ -497,6 +498,8 @@ In a match room every `GameState` message carries `match` (see [backend.md](back
 
 **Teams.** In a match with [teams](backend.md#matches) each entry of `match.scores` has `team` and the wins of the team. The score then has one line per team instead, team 1 first, with the names of its players in the order they joined, separated by commas, and the wins of the team, in the colour of the team, as "Ann, Cy  2". A team of more than `TEAM_NAMES_PER_LINE` (4) players goes on in the lines below, without the wins. When a team has won, `match.winnerTeam` names it, and the line below says "Orange wins the round" or "Blue wins the match" (`TEAM_NAMES`). An award is in the colour of its player's team.
 
+**Switching teams.** While the current player may switch teams, a hint at the bottom centre says "Press T to switch teams" (`TEAM_SWITCH_HINT`), and T, in either case and without a modifier or a repeat, sends `SwitchTeam`. `canSwitchTeam()` in [TeamSwitch.js](../../frontend/public/TeamSwitch.js) decides as the server does: in a match with teams, outside the rounds (`waiting`, `countdown`, `round_over`, `match_over`), and not for the last player of its team once a match is on. The server sends a full update with the new team, which recolours the player. There is no button and no controller binding.
+
 **Awards.** At the end of a match `match` carries the [awards](backend.md#matches) of the match, and for the 6 s of `match_over` a line per award follows the winner, in the order sent: its title, the player's name cut to 16 characters, and the count, as "Trigger-happy  Ann  12", in the colour of that player, also one that has left. `AWARD_TITLES` (L26-32) names the kinds: "Best catcher" (`catches`), "Head stomper" (`stomps`), "Trigger-happy" (`shots`), "Always dashing" (`dashes`) and "Own worst enemy" (`self_kills`). A kind that is not there is not shown, so the server can add one before the client knows it. With 16 players and all five awards the box still fits on the canvas.
 
 **Crown.** The [leader](backend.md#matches) of a match wears a crown. `matchLeader()` in [Crown.js](../../frontend/public/Crown.js) works it out from `match.scores`: the one player with the most wins, or with teams the one team, and nobody with a tie for the most, before anybody has won, or in free play. No message names it. `crownedIds()` gives the players that wear it: the leader, or every player of the leading team. The score draws the crown to the left of the leader's line, or of the leading team's, and leaves as much room at the right, so that the names stay centred. `GameStateManager.markLeader()` tells each player whether it leads after every update, and `PlayerGameObject.drawLeaderCrown()` draws the crown centred above its head: over the arrow icons, or for the current player over its marker. A player that a [cloak](#items) hides from this client is drawn as a shimmer only, so it has no crown in the arena, and the score does not tell where it is. The crown is the `crown` frame of `crown.png`, which `scripts/generate-art.js` draws, or a plain gold shape with three points until the sheet loads.
@@ -698,6 +701,7 @@ Each game has a connection of its own, which `initGame()` opens and `exitGame()`
 | `Key` | `{key: "W"/"A"/"S"/"D"/"SPACE", isDown: bool}` | GameModule.js:532, 540, 553 |
 | `Click` | `{x, y, isDown, button}` (0=left, 2=right) | GameModule.js:614 |
 | `ClientState` | `{dir}` (aim in radians), while the server's aim for the living player differs, at most every 50 ms, or at once before a Space press (see Aim) | GameModule.js:695 |
+| `SwitchTeam` | `{}`, when the current player presses T while it may switch teams (see Match score) | GameModule.js `handleKeyDown()` |
 | `ItemVote` | `{kind}`, a candidate of the item vote, when a dead player presses 1 to 3 or D-pad left, up or right while the vote is open (see Items) | GameModule.js `voteForItem()` |
 | `ExitGame` | `{}` | GameModule.js:302 |
 
