@@ -12,10 +12,10 @@ dependencies = [
     "gymnasium>=1.4.0",
     "numpy>=2.4.6",
     "websockets>=17.4",
-    "fastapi>=0.115.0",
-    "uvicorn>=0.55.0",
+    "fastapi>=0.167.0",
+    "uvicorn>=0.56.0",
     "stable-baselines3>=2.9.2",
-    "filelock>=4.4.2",
+    "filelock>=4.5.0",
     # The model registry's index.yaml, which the Bot Service reads too
     "pyyaml>=6.0.4",
 ]
@@ -87,8 +87,8 @@ rules = { deprecated = "ignore" }
 dev = [
     "pytest>=7.4.0",
     "pytest-asyncio>=1.5.0",
-    "ruff>=0.17.6",
-    "ty>=1.2.0",
+    "ruff>=0.17.7",
+    "ty>=1.4.0",
     "hatchling>=1.33.0",
     "pytest-cov>=7.1.0",
 ]
