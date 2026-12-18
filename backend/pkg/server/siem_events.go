@@ -49,6 +49,8 @@ const (
 	deniedChangeSettings deniedOperation = "change_settings"
 	deniedPause          deniedOperation = "pause"
 	deniedResume         deniedOperation = "resume"
+	// deniedSetTeam is the request of the game master to move a player to a team
+	deniedSetTeam deniedOperation = "set_team"
 )
 
 // deniedReason is why a request was refused.

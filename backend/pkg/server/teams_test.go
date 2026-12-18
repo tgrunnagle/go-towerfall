@@ -650,12 +650,27 @@ func TestTeams_SwitchTeam_OutsideRounds(t *testing.T) {
 			},
 			want: true,
 		},
+		{
+			name: "while paused at the end of the match",
+			reach: func(m *matchTest) {
+				m.playRound(1)
+				m.kill("third", "victim")
+				m.kill("third", "fourth")
+				m.assertPhase(types.MatchPhaseMatchOver, 1)
+				m.room.setGameMaster("killer")
+				if err := m.room.pauseMatch("killer"); err != nil {
+					m.t.Fatalf("pause: %v", err)
+				}
+				m.assertPhase(types.MatchPhasePaused, 1)
+			},
+			want: true,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			roundsToWin := 2
-			if tt.name == "after the match" {
+			if tt.name == "after the match" || tt.name == "while paused at the end of the match" {
 				roundsToWin = 1
 			}
 			m := newTeamCountdownTest(t, roundsToWin)
