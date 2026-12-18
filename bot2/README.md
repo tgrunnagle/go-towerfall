@@ -159,7 +159,7 @@ uv run python -m bot.cli train resume \
 
 ### Training on from the pretrained models
 
-[pretrained/](pretrained/) is a committed registry with four models. Win rates (with 95%
+[pretrained/](pretrained/) is a committed registry with five models. Win rates (with 95%
 CI) are over 1,000 one-life episodes each on the default map:
 
 | Model | Steps | vs `rule_based` | vs `rule_based_varied` | Wins by stomp |
@@ -168,6 +168,7 @@ CI) are over 1,000 one-life episodes each on the default map:
 | `ppo_gen_001` | 29M | 99.7% (99.1% to 99.9%) | 96.2% (94.8% to 97.2%) | 0.2% and 3% |
 | `ppo_gen_002` | 60M | 99.5% (98.8% to 99.8%) | 99.1% (98.3% to 99.5%) | 0.2% and 0.5% |
 | `ppo_gen_003` | 80M | 92.3% (90.5% to 93.8%) | 94.6% (93.0% to 95.8%) | 0.4% and 0.3% |
+| `ppo_gen_013` | 100M | 99.2% (98.4% to 99.6%) | 99.3% (98.6% to 99.7%) | 0% and 0.3% |
 
 `ppo_gen_001` was trained on from `ppo_gen_000` with `stomp_kill_reward: 0.2`, where an
 arrow kill earns 1.0, and wins by shooting. It beats `ppo_gen_000` in 60.7% of episodes
@@ -197,6 +198,27 @@ was trained for:
 
 It beats `ppo_gen_001` in 96.2% of episodes and `ppo_gen_000` in 97.4%. Phase 3 had no
 room against `rule_based`, and its win rate there fell from 99.5% to 92.3%.
+
+`ppo_gen_013` was trained on from `ppo_gen_003` by the [lineup trainer](#the-lineup-trainer),
+from the spec [config/lineups/ppo_gen_013.yaml](config/lineups/ppo_gen_013.yaml): 15 lineups
+of 16 rooms, 1v1 and free-for-all with two opponents, mostly against `ppo_gen_003` (alone and
+two of it), with rooms against the run's latest snapshot and its pool, the earlier pretrained
+models, and both rule-based stages, two of them against `rule_based`. It trained for 20M
+steps, from 80.1M to 100.0M, in 46 minutes, and registered a snapshot every 2M steps,
+`ppo_gen_004` to `ppo_gen_013`. Every snapshot already beat `ppo_gen_003`; the run was
+stopped by hand with a `STOP` file at 100M, since the spec's stop step is a ceiling, not a
+budget, and its last snapshot is this model. It keeps the ID its run gave it, so the next copy
+numbers on from it. Its metadata records the spec's SHA-256 under `lineup_spec`, with the
+name the file had during the run (`gen3_milestone`). Its win rates, sampling the actions of
+both sides with seed 389, which no snapshot evaluation used:
+
+| Opponents | `ppo_gen_013` (95% CI) | `ppo_gen_003` |
+|---|---|---|
+| `ppo_gen_003` | 81.0% (78.5% to 83.3%) | about 50% |
+| Two `ppo_gen_003`, free-for-all | 77.9% (75.2% to 80.4%) | about a third |
+| `ppo_gen_002` | 82.5% (80.0% to 84.7%) | 83.6% |
+| `ppo_gen_001` | 95.2% (93.7% to 96.4%) | 96.2% |
+| `ppo_gen_000` | 96.2% (94.8% to 97.2%) | 97.4% |
 
 A run registers its models beside the one it starts from, so train in a copy. The copy's
 directory must not exist yet, or `cp -r` puts the copy inside it:
@@ -240,8 +262,8 @@ snapshot interval, and draws `latest` and `pool` seats from them. The game serve
 
 A run registers its snapshots in its registry, so give it a copy; it refuses
 `pretrained/` itself. [config/lineups/](config/lineups/) holds `ppo_gen_002`'s two phases
-as specs. Run the second, stopped 2,000,000 steps after its starting model, with a
-snapshot every 1,000,000:
+as specs, and the spec that made `ppo_gen_013`. Run the second, stopped 2,000,000 steps
+after its starting model, with a snapshot every 1,000,000:
 
 ```bash
 cp -r pretrained lineup_registry
