@@ -110,14 +110,15 @@
   width: 100%;
 }
 
-/* As large as the window allows, leaving room for the info row and the exit
-   button, but no narrower than 800px unless the window is. GameModule.js
-   matches the canvas resolution to this size. */
+/* As large as the window allows without a scroll bar, leaving room for the rest
+   of the page (GamePage.js measures it into --reserved-height), but no narrower
+   than 480px unless the window is. GameModule.js matches the canvas resolution
+   to this size. */
 .game-canvas {
   box-sizing: border-box;
   display: block;
   margin: 0 auto;
-  width: min(100%, max(800px, calc((100vh - 7rem) * var(--canvas-aspect))));
+  width: min(100%, max(480px, calc((100vh - var(--reserved-height, 20rem)) * var(--canvas-aspect))));
   aspect-ratio: var(--canvas-aspect);
   border: 2px solid #120f20;
   background-color: #fff;
