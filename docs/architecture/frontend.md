@@ -40,6 +40,7 @@ frontend/
 │   ├── ItemIcon.js                 # A picture of an item, for the lobby, the banner of a room item and the item vote
 │   ├── ItemVote.js                 # The vote of the dead players on the next item, a row at the bottom
 │   ├── TeamSwitch.js               # When the current player may switch teams, and the hint that says how
+│   ├── Pause.js                    # What O does for the game master at the end of a match, and the hint that says so
 │   ├── PlayerPose.js               # What a player's sprite shows, from its state
 │   ├── RoomThemes.js               # The room themes and a plain colour for each
 │   ├── BlockLayer.js               # Cached backdrop and tiled blocks, in the room's theme
@@ -67,6 +68,7 @@ frontend/
 │   ├── components/
 │   │   ├── AdvancedOptionsDialog.js # The window of advanced options of a game
 │   │   ├── BotsPanel.js            # The "Bots" section of the game page
+│   │   ├── RoomSettingsDialog.js   # The window of advanced options on the game page, with the room's settings
 │   │   └── GameWrapper.js          # Canvas element + game engine bridge
 │   └── pages/
 │       ├── LandingPage.js          # Create/join game lobby
@@ -177,6 +179,8 @@ Singleton `Game` class exposed as `window.gameInstance`. Manages the WebSocket c
 - `padState` - What the controller did in the last frame, null while it is not read
 - `socket`, `wsConnected` - The connection of the open game (null without one), and whether it is open
 - `playerInfo`, `roomInfo` - Player and room of the open game, with the credentials for `RejoinGame`
+- `gameMaster` - The room's game master as `{id, name, isYou}`, or null
+- `roomState` - The room's `settings` from the newest full update and the `phase` of its match, each null without one (a training room, free play)
 
 **Key methods:**
 
@@ -191,7 +195,7 @@ Singleton `Game` class exposed as `window.gameInstance`. Manages the WebSocket c
 | `rejoinGame()` | L433-439 | Sends `RejoinGame`, each time the connection opens |
 
 **Input handling** (lines 457-672):
-- `handleKeyDown/Up` (L465-494) - W, A, S, D and Space (sent as `SPACE`) -> one `Key` WebSocket message per press and per release, without auto-repeat. Space neither scrolls the page nor presses a focused button. These presses are ignored once the canvas has left the page. M mutes or unmutes (see Sounds below)
+- `handleKeyDown/Up` (L465-494) - W, A, S, D and Space (sent as `SPACE`) -> one `Key` WebSocket message per press and per release, without auto-repeat. Space neither scrolls the page nor presses a focused button. These presses are ignored once the canvas has left the page. M mutes or unmutes (see Sounds below). O pauses and resumes for the game master (see Pause under Match score)
 - `pressKey/releaseKey` (L504-517) - Press or release a key for one device. The server holds one state per key, so a key is sent as pressed by the first device that holds it, and as released once none does
 - `handleBlur` (L498-501) - When the window loses focus, releases every key of the keyboard and loses the pad (see Controller below). The key-ups would otherwise be lost, and the server steers by the keys it believes are held
 - `resendMoveKeys` (L526-530) - When the countdown of a round starts, and after each rejoin, sends a key-down for A and D if any device holds them (see Match score below)
@@ -509,6 +513,8 @@ In a match room every `GameState` message carries `match` (see [backend.md](back
 
 **Switching teams.** While the current player may switch teams, a hint at the bottom centre says "Press T or View to switch teams" (`TEAM_SWITCH_HINT`), and T, in either case and without a modifier or a repeat, or the View button of an Xbox controller (standard mapping index 8, `Gamepad.js`), sends `SwitchTeam`. `canSwitchTeam()` in [TeamSwitch.js](../../frontend/public/TeamSwitch.js) decides as the server does: in a match with teams, outside the rounds (`waiting`, `countdown`, `round_over`, `match_over`), and not for the last player of its team once a match is on. The server sends a full update with the new team, which recolours the player. There is no on-screen button. The controls on the game page list T and View.
 
+**Pause.** During `paused` the score keeps the winner and the awards, and says "The game master is changing the settings" below the winner (`PAUSED_STATUS`). The game master sees "Press O to change the settings" at the bottom during `match_over`, above the hint to switch teams when both show (see Pause under [GamePage](#gamepage-pagesgamepagejs)).
+
 **Awards.** At the end of a match `match` carries the [awards](backend.md#matches) of the match, and for the 6 s of `match_over` a line per award follows the winner, in the order sent: its title, the player's name cut to 16 characters, and the count, as "Trigger-happy  Ann  12", in the colour of that player, also one that has left. `AWARD_TITLES` (L26-32) names the kinds: "Best catcher" (`catches`), "Head stomper" (`stomps`), "Trigger-happy" (`shots`), "Always dashing" (`dashes`) and "Own worst enemy" (`self_kills`). A kind that is not there is not shown, so the server can add one before the client knows it. With 16 players and all five awards the box still fits on the canvas.
 
 **Crown.** The [leader](backend.md#matches) of a match wears a crown. `matchLeader()` in [Crown.js](../../frontend/public/Crown.js) works it out from `match.scores`: the one player with the most wins, or with teams the one team, and nobody with a tie for the most, before anybody has won, or in free play. No message names it. `crownedIds()` gives the players that wear it: the leader, or every player of the leading team. The score draws the crown to the left of the leader's line, or of the leading team's, and leaves as much room at the right, so that the names stay centred. `GameStateManager.markLeader()` tells each player whether it leads after every update, and `PlayerGameObject.drawLeaderCrown()` draws the crown centred above its head: over the arrow icons, or for the current player over its marker. A player that a [cloak](#items) hides from this client is drawn as a shimmer only, so it has no crown in the arena, and the score does not tell where it is. The crown is the `crown` frame of `crown.png`, which `scripts/generate-art.js` draws, or a plain gold shape with three points until the sheet loads.
@@ -658,6 +664,10 @@ Redirects to `/` if required parameters missing (L28-32).
 
 Above the game the page shows "Game master: <name>" for the room's [game master](backend.md#game-master), the player who may manage its bots, and "Game master: you" to the game master itself. With none it shows nothing. `GameModule` takes it from the newest full update (`gameMasterId`, with the name from that player's state in the same update) and passes each change to the page through `onGameMasterChange`, as it passes the room's name through `onGameInfoChange`. An update that is not full, or a full one older than the last applied, leaves it as it is.
 
+**Settings.** In a room with settings (not a training room) the page shows a "Settings" button, which opens the "Advanced options" window of the create form ([AdvancedOptionsDialog](#landingpage-pageslandingpagejs)) through `RoomSettingsDialog` ([components/RoomSettingsDialog.js](../../frontend/src/components/RoomSettingsDialog.js)), with the room's settings and, in a match room, "First to" (1 to 10 rounds) above them. `GameModule` passes the room's `settings` and the phase of its match to the page through `onRoomStateChange`, as it passes the game master. The window follows them until the game master changes a choice, and "Save" sends the whole settings with `changeSettings()`; a refusal shows the server's error. The game master can save in free play at any time and in a match room between rounds (`waiting`, `round_over`, `match_over`, `paused`), and "First to" only between matches; otherwise the window says why ("The settings can be changed between rounds"). Everyone else sees the window read only, with "Only the game master can change the settings" and no Save. The page loads the kinds of items once, for the window of items.
+
+**Pause.** During `match_over` the game master sees "Press O to change the settings" at the bottom of the canvas (`PAUSE_HINT`). O, in either case and without a modifier or a repeat, calls `onPauseKey` with `pause` (`pauseKeyAction()` in [Pause.js](../../frontend/public/Pause.js)), and the page calls `pauseMatch()` and opens the window, which then has a "Resume" button. During `paused` O again, or that button, calls `resumeMatch()` and closes it. O does nothing for anyone else, in other phases, or typed into a text field; a checkbox of the window does not take it. The controls on the game page list O.
+
 Below that row the page renders [BotsPanel](#botspanel-componentsbotspaneljs), the "Bots" section, which shows the room's bots and gives the game master buttons to add and remove them.
 
 ### BotsPanel ([components/BotsPanel.js](../../frontend/src/components/BotsPanel.js))
@@ -677,7 +687,7 @@ Below the game a player sees how to connect an Xbox controller, since the browse
 
 Bridge between React and game engine.
 
-**Props** (L3-15): roomId, playerId, playerToken, canvasSizeX, canvasSizeY, setPlayerName, setRoomName, setRoomCode, setRoomPassword, setGameMaster, onExitGame
+**Props** (L3-18): roomId, playerId, playerToken, canvasSizeX, canvasSizeY, setPlayerName, setRoomName, setRoomCode, setRoomPassword, setGameMaster, setRoomState, onPauseKey, onExitGame
 
 **Initialization** (L22-81):
 - Creates canvas ref
@@ -687,7 +697,9 @@ Bridge between React and game engine.
 **Callbacks:**
 - `onConnectionChange` (L43-45) - Updates connected state. While it is false the page shows "Connecting to server..."
 - `onGameInfoChange` (L46-51) - Propagates room/player info to parent
-- `onGameMasterChange` (L52-54) - Propagates the game master, as `{id, name, isYou}` or null, to parent
+- `onGameMasterChange` - Propagates the game master, as `{id, name, isYou}` or null, to parent
+- `onRoomStateChange` - Propagates the room's settings and the phase of its match, as `{settings, phase}`, to parent, once for each change
+- `onPauseKey` - Tells the parent that the game master pressed O, with `pause` or `resume`
 - `onMutedChange` (L55-57) - Updates the label of the mute button
 - `onError` (L58-60) - Sets the error the page shows. Each successful rejoin clears it with null
 
@@ -706,6 +718,9 @@ Axios instance with 5s timeout. Base URL from `window.APP_CONFIG.BACKEND_API_URL
 | `addBot(roomId, playerToken, bot)` | POST `/api/rooms/{id}/bots` | `X-Player-Token`, `{botType, modelId?, playerName}` | `{success, botId}` |
 | `removeBot(roomId, playerToken, botId)` | DELETE `/api/rooms/{id}/bots/{botId}` | `X-Player-Token` | `{success}` |
 | `getBotModels()` | GET `/api/botModels` | - | `{models: [{modelId, generation}]}`; returns `models` |
+| `changeSettings(roomId, playerToken, settings)` | PUT `/api/rooms/{id}/settings` | `X-Player-Token`, the whole settings as a full update carries them | `{success}` |
+| `pauseMatch(roomId, playerToken)` | POST `/api/rooms/{id}/pause` | `X-Player-Token` | `{success}` |
+| `resumeMatch(roomId, playerToken)` | POST `/api/rooms/{id}/resume` | `X-Player-Token` | `{success}` |
 
 ## WebSocket Communication
 

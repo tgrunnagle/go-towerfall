@@ -34,6 +34,7 @@ backend/
     │   ├── item_drops.go             # Which items appear in a room, when and where
     │   ├── match.go                  # Phases, rounds and score of a match room
     │   ├── settings.go               # A room's settings and its optional features
+    │   ├── settings_handlers.go      # The game master's endpoints: settings, pause and resume
     │   ├── http_handlers.go          # REST API endpoint implementations
     │   ├── http_types.go             # HTTP request/response DTOs
     │   ├── routes.go                 # HTTP route registration (RegisterRoutes)

@@ -2,6 +2,8 @@ import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from
 import { useNavigate, useLocation } from 'react-router-dom';
 import GameWrapper from '@/components/GameWrapper';
 import BotsPanel from '@/components/BotsPanel';
+import RoomSettingsDialog from '@/components/RoomSettingsDialog';
+import { getItems, pauseMatch, resumeMatch } from '@/Api';
 
 // Keeps --reserved-height on the container at the height that the page takes besides the
 // canvas, with the controls list closed, so that App.css can size the canvas to fit the window
@@ -47,6 +49,12 @@ const GamePage = () => {
   const [roomPassword, setRoomPassword] = useState('');
   // Who may manage the room's bots, as { id, name, isYou }, or null when the room has none
   const [gameMaster, setGameMaster] = useState(null);
+  // The room's settings from the newest full update and the phase of its match, each null
+  // without one, as in a training room and in free play
+  const [roomState, setRoomState] = useState({ settings: null, phase: null });
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [items, setItems] = useState([]);
+  const [itemsFailed, setItemsFailed] = useState(false);
   const containerRef = useRef(null);
   useReservedHeight(containerRef);
 
@@ -71,6 +79,30 @@ const GamePage = () => {
     }
   }, [queryRoomId, queryPlayerId, queryPlayerToken, queryCanvasSizeX, queryCanvasSizeY, queryIsSpectator, navigate]);
   
+  // The kinds of items, for the window of settings
+  useEffect(() => {
+    getItems().then(setItems).catch((error) => {
+      console.error('Error loading items:', error);
+      setItemsFailed(true);
+    });
+  }, []);
+
+  // O pauses at the end of a match and opens the window of settings, and resumes during the pause.
+  // The game calls this only for the game master
+  const handlePauseKey = useCallback(async (action) => {
+    try {
+      if (action === 'pause') {
+        await pauseMatch(queryRoomId, queryPlayerToken);
+        setSettingsOpen(true);
+      } else {
+        await resumeMatch(queryRoomId, queryPlayerToken);
+        setSettingsOpen(false);
+      }
+    } catch (error) {
+      console.error(`Error on ${action}:`, error);
+    }
+  }, [queryRoomId, queryPlayerToken]);
+
   // Handle exit game
   const handleExitGame = useCallback(() => {
     setRoomName && setRoomName(null);
@@ -78,6 +110,7 @@ const GamePage = () => {
     setRoomPassword && setRoomPassword(null);
     setPlayerName && setPlayerName(null);
     setGameMaster(null);
+    setSettingsOpen(false);
     navigate('/');
   }, [navigate]);
 
@@ -104,6 +137,26 @@ const GamePage = () => {
             <p>Game master: <strong>{gameMaster.isYou ? 'you' : gameMaster.name}</strong></p>
           )}
         </div>
+        {roomState.settings && (
+          <div className="room-settings">
+            <button type="button" className="btn" onClick={() => setSettingsOpen(true)}>
+              Settings
+            </button>
+            {settingsOpen && (
+              <RoomSettingsDialog
+                roomId={queryRoomId}
+                playerToken={queryPlayerToken}
+                settings={roomState.settings}
+                phase={roomState.phase}
+                isGameMaster={Boolean(gameMaster?.isYou)}
+                items={items}
+                itemsFailed={itemsFailed}
+                onResume={() => handlePauseKey('resume')}
+                onClose={() => setSettingsOpen(false)}
+              />
+            )}
+          </div>
+        )}
         <BotsPanel
           roomId={queryRoomId}
           playerToken={queryPlayerToken}
@@ -123,6 +176,8 @@ const GamePage = () => {
         setRoomCode={setRoomCode}
         setRoomPassword={setRoomPassword}
         setGameMaster={setGameMaster}
+        setRoomState={setRoomState}
+        onPauseKey={handlePauseKey}
         onExitGame={handleExitGame}
       />
       
@@ -157,6 +212,7 @@ const GamePage = () => {
             <p>Take the present, and you hold a hot potato: in 6 s it explodes and kills you and everyone near. Touch another player to pass it on</p>
             <p>Take the moon, and everyone, arrows too, falls in low gravity for 8 seconds</p>
             <p>In a match of two teams, press <strong>T</strong> to switch teams before a round or between rounds</p>
+            <p>The game master presses <strong>O</strong> at the end of a match to change the settings before the next one, and <strong>O</strong> again to go on</p>
             <p>Press <strong>M</strong> to mute or unmute the sound</p>
             <p>With an Xbox controller:</p>
             <p><strong>Left stick</strong> or <strong>D-pad</strong> to move, up to jump, and down to fall fast</p>

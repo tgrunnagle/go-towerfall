@@ -17,9 +17,15 @@ export function canSwitchTeam(match, playerId) {
     return match.phase === 'waiting' || match.scores.filter(({ team }) => team === own.team).length > 1;
 }
 
-// Draws the hint that tells how to switch teams, centred at centerX with its bottom at bottom
+// Draws the hint that tells how to switch teams, centred at centerX with its bottom at bottom.
+// Returns where its top is
 export function drawTeamSwitchHint(canvasCtx, centerX, bottom) {
-    const text = Constants.TEAM_SWITCH_HINT;
+    return drawHint(canvasCtx, Constants.TEAM_SWITCH_HINT, centerX, bottom);
+}
+
+// Draws a hint of one line in a box, centred at centerX with its bottom at bottom. Returns where
+// its top is
+export function drawHint(canvasCtx, text, centerX, bottom) {
     canvasCtx.save();
     canvasCtx.font = Constants.TEAM_SWITCH_HINT_FONT;
     const padding = Constants.MATCH_SCORE_PADDING_PX;
@@ -32,4 +38,5 @@ export function drawTeamSwitchHint(canvasCtx, centerX, bottom) {
     canvasCtx.textBaseline = 'middle';
     canvasCtx.fillText(text, centerX, bottom - height / 2);
     canvasCtx.restore();
+    return bottom - height;
 }

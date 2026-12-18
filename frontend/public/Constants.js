@@ -66,6 +66,11 @@ export class Constants {
     // Shown at the bottom while the current player may switch teams (see TeamSwitch.js)
     static TEAM_SWITCH_HINT = 'Press T or View to switch teams';
     static TEAM_SWITCH_HINT_FONT = '20px VT323, Arial';
+    // Shown at the bottom to the game master at the end of a match (see Pause.js), in the font of
+    // the hint above
+    static PAUSE_HINT = 'Press O to change the settings';
+    // The line of the match score while the game master changes the settings
+    static PAUSED_STATUS = 'The game master is changing the settings';
 
     // Dotted line at the current player's exact aim, in pixels from its position
     static AIM_LINE_START_PX = 26;

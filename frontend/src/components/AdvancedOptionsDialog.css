@@ -69,3 +69,16 @@
 .advanced-feature .hint {
   margin-left: 1.9rem;
 }
+
+/* The buttons of the window on the game page, below the settings */
+.advanced-dialog-actions {
+  display: flex;
+  justify-content: center;
+  gap: 0.75rem;
+  margin: 0.5rem 0;
+}
+
+.advanced-dialog .error {
+  margin: 0.25rem 0;
+  color: #8c2f45;
+}

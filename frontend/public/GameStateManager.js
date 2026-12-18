@@ -10,6 +10,7 @@ import { BlockLayer } from './BlockLayer.js';
 import { Countdown, GO_STEP } from './Countdown.js';
 import { crownedIds } from './Crown.js';
 import { canSwitchTeam, drawTeamSwitchHint } from './TeamSwitch.js';
+import { drawPauseHint, showsPauseHint } from './Pause.js';
 import { isDevMode } from './DevMode.js';
 import { Constants } from './Constants.js';
 import { createBurstAnimation, Impact, isReducedMotion } from './KillEffects.js';
@@ -29,6 +30,8 @@ export class GameStateManager {
         this.spectators = [];
         this.trainingInfo = null;
         this.currentPlayerObjectId = null;
+        // Whether the current player is its room's game master, which the game tells it
+        this.isGameMaster = false;
         // Where the reticle is, in game coordinates as {x, y}: the last mouse position, or
         // a point along aimAngle. Null until the player aims
         this.pointer = null;
@@ -409,8 +412,12 @@ export class GameStateManager {
             : 0;
         this.roomEffects.drawBanners(canvasCtx, timestamp, this.canvasSizeX / 2, matchScoreBottom + Constants.OVERLAY_MARGIN_PX);
         this.lava.drawWarning(canvasCtx, timestamp, this.canvasSizeX / 2, this.canvasSizeY / 3);
+        let hintBottom = this.canvasSizeY - Constants.OVERLAY_MARGIN_PX;
         if (this.canSwitchTeam()) {
-            drawTeamSwitchHint(canvasCtx, this.canvasSizeX / 2, this.canvasSizeY - Constants.OVERLAY_MARGIN_PX);
+            hintBottom = drawTeamSwitchHint(canvasCtx, this.canvasSizeX / 2, hintBottom) - Constants.OVERLAY_MARGIN_PX;
+        }
+        if (showsPauseHint(this.match, this.isGameMaster)) {
+            drawPauseHint(canvasCtx, this.canvasSizeX / 2, hintBottom);
         }
         if (this.isWatching()) {
             this.itemVote.draw(canvasCtx, timestamp, this.canvasSizeX / 2, this.canvasSizeY - Constants.OVERLAY_MARGIN_PX,

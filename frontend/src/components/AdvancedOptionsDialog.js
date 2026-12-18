@@ -96,8 +96,9 @@ export const noItemTicked = (options, items) => options.itemChoice === SELECTED_
 // rotation, sudden death, items and the optional features. It is open for as long as it is
 // rendered, and calls onClose for its Done and for Escape. options are the choices, and
 // onChange(patch) changes some of them. isMatch says whether the game has rounds: without them
-// the settings of a match are disabled, unticked and keep their choice for when rounds come back
-const AdvancedOptionsDialog = ({ options, onChange, isMatch, items, itemsFailed, disabled = false, onClose }) => {
+// the settings of a match are disabled, unticked and keep their choice for when rounds come back.
+// The game page puts more fields above the settings (before) and its buttons below them (children)
+const AdvancedOptionsDialog = ({ options, onChange, isMatch, items, itemsFailed, disabled = false, onClose, before, children }) => {
   const dialogRef = useRef(null);
   const [itemsDialogOpen, setItemsDialogOpen] = useState(false);
   const { itemChoice, itemDropIntervalSec, untickedKinds, disabledFeatures } = options;
@@ -130,6 +131,8 @@ const AdvancedOptionsDialog = ({ options, onChange, isMatch, items, itemsFailed,
           Done
         </button>
       </div>
+
+      {before}
 
       <div className="form-group">
         <label className="checkbox-label">
@@ -216,6 +219,8 @@ const AdvancedOptionsDialog = ({ options, onChange, isMatch, items, itemsFailed,
           );
         })}
       </fieldset>
+
+      {children}
 
       {itemsDialogOpen && (
         <ItemsDialog

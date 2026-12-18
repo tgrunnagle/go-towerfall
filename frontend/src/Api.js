@@ -82,6 +82,28 @@ export const removeBot = async (roomId, playerToken, botId) => {
   return response.data;
 };
 
+const roomPath = (roomId, action) => `/api/rooms/${encodeURIComponent(roomId)}/${action}`;
+
+// Only the game master may change the room's settings: the whole settings, as a full update
+// carries them. In a match room it may do so between rounds, and change roundsToWin between
+// matches
+export const changeSettings = async (roomId, playerToken, settings) => {
+  const response = await api.put(roomPath(roomId, 'settings'), settings, withToken(playerToken));
+  return response.data;
+};
+
+// The game master pauses a match room at the end of a match, to change the settings before the
+// next one, and resumes it
+export const pauseMatch = async (roomId, playerToken) => {
+  const response = await api.post(roomPath(roomId, 'pause'), {}, withToken(playerToken));
+  return response.data;
+};
+
+export const resumeMatch = async (roomId, playerToken) => {
+  const response = await api.post(roomPath(roomId, 'resume'), {}, withToken(playerToken));
+  return response.data;
+};
+
 // The models that neural network bots can play: [{ modelId, generation }]
 export const getBotModels = async () => {
   const response = await api.get('/api/botModels');
