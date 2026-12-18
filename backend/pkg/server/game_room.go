@@ -119,7 +119,13 @@ type GameRoom struct {
 	Players map[string]*ConnectedPlayer
 	// Map of player ID -> stats (kills/deaths, without the action counts)
 	PlayerStats map[string]*PlayerStats
-	Map         game_maps.Map
+	// wrapPosition wraps a position to the room's canvas, which is the same for every map
+	// the room plays on. It is set once during construction
+	wrapPosition func(float64, float64) (float64, float64)
+	// rotation is every map the room may play a round on, read when the room is created, so
+	// that a round starts without reading a file. It is nil in a room without map rotation.
+	// It is set once during construction
+	rotation []game_maps.Map
 
 	// Tick configuration
 	TickInterval   time.Duration
@@ -219,6 +225,8 @@ type roomConfig struct {
 	itemDropInterval time.Duration
 	// roundsToWin makes a match room, unless it is 0
 	roundsToWin int
+	// mapRotation gives every round of a match room but the first a new map
+	mapRotation bool
 	// suddenDeath makes lava rise in the rounds of a match room
 	suddenDeath bool
 	siem        siemEvents
@@ -279,6 +287,18 @@ func WithRounds(roundsToWin int) RoomOption {
 	}
 }
 
+// WithMapRotation gives every round of a match room but the first another map, drawn from
+// every map of the server. The room's map is the map of its first round. It requires
+// WithRounds, and that every map has the same canvas size.
+func WithMapRotation() RoomOption {
+	return func(c *roomConfig) {
+		c.mapRotation = true
+	}
+}
+
+// errMapRotationWithoutRounds is the error of creating a room with map rotation and no rounds.
+var errMapRotationWithoutRounds = errors.New("map rotation requires rounds")
+
 // WithSuddenDeath makes lava rise late in every round of a match room. It has no effect in a
 // room in free play.
 func WithSuddenDeath() RoomOption {
@@ -335,6 +355,9 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 	if config.itemDrops && trainingOptions != nil && trainingOptions.Enabled {
 		return nil, errors.New("a training room cannot have item drops")
 	}
+	if config.mapRotation && config.roundsToWin <= 0 {
+		return nil, errMapRotationWithoutRounds
+	}
 	if !config.hasSeed {
 		config.seed = rand.Int63() //nolint:gosec // G404: gameplay randomness, not security-sensitive
 	}
@@ -357,10 +380,19 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 		return nil, fmt.Errorf("invalid tick configuration: %v", err)
 	}
 
-	// Create and initialize the map
-	baseMap, err := game_maps.CreateMap(mapType)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create map: %v", err)
+	// Create and initialize the map, and with map rotation every other map too
+	var baseMap game_maps.Map
+	var rotation []game_maps.Map
+	if config.mapRotation {
+		rotation, baseMap, err = loadRotation(mapType)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create the maps of the rotation: %w", err)
+		}
+	} else {
+		baseMap, err = game_maps.CreateMap(mapType)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create map: %v", err)
+		}
 	}
 
 	// Create spectator throttler for training mode
@@ -385,7 +417,8 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 		LastUpdateTime:     now,
 		Players:            make(map[string]*ConnectedPlayer),
 		PlayerStats:        make(map[string]*PlayerStats),
-		Map:                baseMap,
+		wrapPosition:       baseMap.WrapPosition,
+		rotation:           rotation,
 		TickInterval:       tickInterval,
 		TickMultiplier:     tickMultiplier,
 		TrainingOptions:    trainingOptions,
@@ -415,6 +448,68 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 	}
 
 	return room, nil
+}
+
+// loadRotation reads every map of the server, and returns them with the one of mapType, which
+// the first round is played on. Every map must have the same canvas size, as the players and
+// arrows of a room wrap to one.
+func loadRotation(mapType game_maps.MapType) ([]game_maps.Map, game_maps.Map, error) {
+	metadata, err := game_maps.GetAllMapsMetadata()
+	if err != nil {
+		return nil, nil, err
+	}
+	var rotation []game_maps.Map
+	var first game_maps.Map
+	for _, md := range metadata {
+		gameMap, err := game_maps.CreateMap(md.MapType)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to create map %s: %w", md.MapType, err)
+		}
+		if md.MapType == mapType {
+			first = gameMap
+		}
+		rotation = append(rotation, gameMap)
+	}
+	if first == nil {
+		return nil, nil, fmt.Errorf("unknown map %s", mapType)
+	}
+	if err := checkOneCanvasSize(rotation); err != nil {
+		return nil, nil, err
+	}
+	return rotation, first, nil
+}
+
+// checkOneCanvasSize returns an error if the maps differ in their canvas size.
+func checkOneCanvasSize(maps []game_maps.Map) error {
+	for _, gameMap := range maps[1:] {
+		wantX, wantY := maps[0].GetCanvasSize()
+		if x, y := gameMap.GetCanvasSize(); x != wantX || y != wantY {
+			return fmt.Errorf("map %q is %dx%d px, but %q is %dx%d px", gameMap.GetName(), x, y, maps[0].GetName(), wantX, wantY)
+		}
+	}
+	return nil
+}
+
+// changeMap puts a map drawn with the room's random source in place of the current one: any but
+// the current one, all equally likely. The old map's blocks leave the room with their event
+// subscriptions, and the new map's enter. It does nothing in a room without map rotation. The
+// caller must hold simLock.
+func (r *GameRoom) changeMap() {
+	if len(r.rotation) < 2 {
+		return
+	}
+	current := r.currentMap()
+	others := slices.DeleteFunc(slices.Clone(r.rotation), func(gameMap game_maps.Map) bool {
+		return gameMap == current
+	})
+	next := others[r.spawnRand.Intn(len(others))]
+	for _, object := range current.GetOrderedObjects() {
+		r.EventManager.UnsubscribeAll(object.GetID())
+	}
+	r.ObjectManager.setMap(next)
+	for _, object := range next.GetOrderedObjects() {
+		r.EventManager.SubscribeToAll(object)
+	}
 }
 
 // MaxRoomPlayers is the most players and spectators that a room holds together. The cost of a
@@ -458,7 +553,7 @@ func (r *GameRoom) AddPlayer(playerID string, player *ConnectedPlayer) error {
 		getRespawnLocation := func() (float64, float64) {
 			return r.spawnLocation(append(r.livingPlayerPositions(player.ID), r.minePositions()...))
 		}
-		gameObject := game_objects.NewPlayerGameObjectWithRespawnTime(player.ID, player.Name, player.Token, getRespawnLocation, r.Map.WrapPosition, respawnTime, r.clock)
+		gameObject := game_objects.NewPlayerGameObjectWithRespawnTime(player.ID, player.Name, player.Token, getRespawnLocation, r.wrapPosition, respawnTime, r.clock)
 		gameObject.SetRoomEffects(r.effects)
 		if r.match != nil {
 			// In a match a dead player stays dead until the next round, and a player
@@ -1143,7 +1238,7 @@ func (r *GameRoom) GetPlayerCount() int {
 // source, uniformly among those no occupant is within SpawnOccupiedDistancePx of,
 // or among all of them when every one is occupied.
 func (r *GameRoom) spawnLocation(occupants []game_maps.Coords) (float64, float64) {
-	locations := r.Map.GetRespawnLocations()
+	locations := r.currentMap().GetRespawnLocations()
 	free := make([]*game_maps.Coords, 0, len(locations))
 	for _, location := range locations {
 		occupied := slices.ContainsFunc(occupants, func(occupant game_maps.Coords) bool {
@@ -1243,6 +1338,11 @@ func (r *GameRoom) isActivePlayerToken(token string) bool {
 		}
 	}
 	return false
+}
+
+// currentMap returns the map the room plays on now. It may be called on any goroutine.
+func (r *GameRoom) currentMap() game_maps.Map {
+	return r.ObjectManager.CurrentMap()
 }
 
 // Clock returns the room's sim clock.

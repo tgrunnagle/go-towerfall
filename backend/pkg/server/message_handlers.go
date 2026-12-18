@@ -107,7 +107,7 @@ func (s *Server) handleRejoinGame(conn *Connection, req types.RejoinGameRequest)
 					RoomPassword: room.Password,
 					PlayerName:   player.Name,
 					PlayerID:     player.ID,
-					MapTheme:     room.ObjectManager.Map.GetTheme(),
+					MapTheme:     room.currentMap().GetTheme(),
 				},
 			),
 		),
@@ -322,6 +322,7 @@ func fullUpdateLocked(room *GameRoom) *types.GameUpdate {
 		ObjectStates: room.ObjectManager.GetAllStates(),
 		TrainingInfo: room.trainingInfo(),
 		Match:        room.matchInfo(),
+		MapTheme:     room.currentMap().GetTheme(),
 		RoomEffects:  room.effects.Active(room.clock.Now()),
 		Cloaked:      room.cloakedStates(),
 	}

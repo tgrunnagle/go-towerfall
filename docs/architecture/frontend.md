@@ -380,7 +380,7 @@ Until the sprites load, the plain circle has the same tint and no trail.
 
 `BlockLayer` draws the backdrop and every block once to an offscreen canvas, which `render()` (L89-103) copies to the screen each frame. It redraws only when the blocks' points, the canvas size or the theme change, or the tile sheet or the theme's backdrop loads, so the periodic full update does not redraw it.
 
-**Theme.** `ROOM_THEMES` in [RoomThemes.js](../../frontend/public/RoomThemes.js) lists the themes a room can be drawn with. Each map of the server names one, which arrives as `mapTheme` in `RejoinGameResponse` and goes to `setTheme()` (L76-78). A name this client does not know, or none, gives `DEFAULT_THEME`. `GameStateManager.reset()` forgets the theme. Until it is known the backdrop is `BACKDROP_COLOR`, and until its sheet loads the theme's own `backdropColor`, which also fills the edges that a shake uncovers.
+**Theme.** `ROOM_THEMES` in [RoomThemes.js](../../frontend/public/RoomThemes.js) lists the themes a room can be drawn with. Each map of the server names one, which arrives as `mapTheme` in `RejoinGameResponse` and in every full update, and goes to `setTheme()` (L76-78). A full update carries the theme of the blocks it carries, so the theme changes with them when a [match room](backend.md#matches) with map rotation starts a round on another map. `handleGameStateUpdate()` ignores the `mapTheme` of a full update older than the last full one it applied, like its blocks (see Order of updates). A name this client does not know, or none, gives `DEFAULT_THEME`. `GameStateManager.reset()` forgets the theme. Until it is known the backdrop is `BACKDROP_COLOR`, and until its sheet loads the theme's own `backdropColor`, which also fills the edges that a shake uncovers.
 
 **Backdrop.** 400×300 art pixels, the 800×600 px of every current map. A room of another size stretches it. Its colours are pale, since arrows, the aim line and names are dark: `generate-room-art.js` fails on one that is too dark.
 
@@ -553,7 +553,7 @@ Simple two-route setup using BrowserRouter (L9-16):
 
 Game lobby with create/join forms.
 
-**State** (L50-67): activeOption, roomName, roomCode, playerName, roomPassword, isSpectator, error, isLoading, maps, selectedMap, roundsToWin, isSuddenDeathTicked, itemChoice, items, itemsFailed, untickedKinds, itemsDialogOpen
+**State** (L50-67): activeOption, roomName, roomCode, playerName, roomPassword, isSpectator, error, isLoading, maps, selectedMap, roundsToWin, wantsMapRotation, isSuddenDeathTicked, itemChoice, items, itemsFailed, untickedKinds, itemsDialogOpen
 
 **Key functions:**
 - `loadMaps()` (L75-91) - Fetches available maps on mount
@@ -571,11 +571,14 @@ Game lobby with create/join forms.
 | Player Name | Room Password |
 | Map Selection | Player Name |
 | First to | Join as Spectator checkbox |
+| New map every round | |
 | Sudden death checkbox | |
 | Items | |
 | Item Drop Rate | |
 
 **First to** is the number of round wins that wins a match: 3, 5 (preselected) or 10, or free play, which is sent as `roundsToWin: 0`. The name fields take at most 64 characters, the server's limit.
+
+**New map every round** is a checkbox, ticked at first, sent as `mapRotation` (see [backend.md](backend.md#matches)). Free play has no rounds, so there it is off and disabled, and sent as `false`; the choice comes back with the rounds. While it is ticked a hint below the map says that this is the map of the first round. The browser tests untick it unless a test asks for rotation (`fillCreateForm()` in `test/e2e/game.js`), since they rely on their map.
 
 **Sudden death** makes lava rise after 40 s of each round, as its hint says. It is sent as `suddenDeath`, and is not ticked at first. In free play it is off, disabled and sent as `false`, and it has its tick back when rounds are chosen again.
 
@@ -665,7 +668,7 @@ Each game has a connection of its own, which `initGame()` opens and `exitGame()`
 | Type | Handler | Purpose |
 |------|---------|---------|
 | `RejoinGameResponse` | L348-392 | Auth confirmation, room/player info, `mapTheme` (see Blocks and backdrop) |
-| `GameState` | L394-398 | Object states + events + training info or match + room effects, numbered by `seq` (see Order of updates). Also carries `simTimeMs`, which each object named in it keeps in its `clientState`, for the time left of an item, and which times the room effects (see Items) the countdown of a round (see Match score) and the lava (see Lava) |
+| `GameState` | L394-398 | Object states + events + training info or match + room effects, numbered by `seq` (see Order of updates). A full update also carries `mapTheme` (see Blocks and backdrop). Also carries `simTimeMs`, which each object named in it keeps in its `clientState`, for the time left of an item, and which times the room effects (see Items) the countdown of a round (see Match score) and the lava (see Lava) |
 | `Spectators` | L400-402 | Spectator list update |
 | `ExitGameResponse` | L404-406 | Exit confirmation |
 | `Error` | L408-414 | Error message |
@@ -676,6 +679,7 @@ The server sends updates in parallel, so two of them can arrive in the wrong ord
 
 - What a message says about an object is dropped if a message with a higher `seq` about that object has been applied (`isOutdated()`). The rest of the message still applies, and its events still play.
 - A full update says something about every object: one it leaves out is gone. So neither a removed object nor one missing from a newer full update comes back, and an older full update does not remove an object a newer message added.
+- The theme follows the newest full update that carried `mapTheme`, so a late full update of a map the room has left changes neither the blocks nor the theme.
 - `trainingInfo` and `match` each follow the newest message that carried them. The room effects follow the newest message, and one without them ends them.
 - A successful `RejoinGameResponse` and `reset()` start over (`startUpdateOrder()`), since another room counts from 1 again. They also drop `match`, the countdown, the room effects and the pictures for a replay: the next room may be in free play, and has none. The server sends no update of the room before after that response.
 - A message without `seq` always applies.

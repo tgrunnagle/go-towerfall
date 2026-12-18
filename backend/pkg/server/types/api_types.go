@@ -102,6 +102,9 @@ type GameUpdate struct {
 	TrainingInfo     *TrainingStateInfo `json:"trainingInfo,omitempty"`     // Training metadata for spectators
 	// Match is the score, in every update of a match room and in no other
 	Match *MatchStateInfo `json:"match,omitempty"`
+	// MapTheme is the theme of the map the states were read on, the art to draw it with. Every
+	// full update has it, so that it changes with the blocks; other updates leave it out
+	MapTheme string `json:"mapTheme,omitempty"`
 	// RoomEffects are the effects of room items that act on everyone in the room, each kind
 	// with the sim time in milliseconds, in the unit of SimTimeMs, at which it ends. Every
 	// update has them, so that a player who joins sees them; it is left out when none acts

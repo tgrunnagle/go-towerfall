@@ -124,6 +124,8 @@ Async communication with the Go backend.
 
 **WebSocket URL:** in WebSocket mode the client opens one connection per game, to `ws_url` with `roomId=<room ID>` added to its query. A query that `ws_url` has already is kept. A dropped connection is not opened again.
 
+**Order of full updates:** updates can arrive in another order than the server read their states in (see [backend.md](backend.md#websocket-protocol)). The client drops a full update whose `seq` is lower than that of the last full one it applied to its cached state, so a late one cannot bring back the blocks of a map the room has left in a [match with map rotation](backend.md#matches). It still passes the message to its handlers, which read the cached state. Other updates apply whatever their `seq`: they carry no blocks. A new connection starts the order again.
+
 **Key methods:** `create_game()`, `join_game()`, `get_game_state()`, `step()`, `send_keyboard_input()`, `send_direction()`
 
 **Key endpoints:** `/api/createGame`, `/api/joinGame`, `/api/rooms/{id}/state`, `/api/rooms/{id}/players/{pid}/actions`. The stepped environment calls `/api/createGame`, `/api/joinGame` and `/api/training/step` itself, with one synchronous `httpx.Client`.

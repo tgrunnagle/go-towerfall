@@ -45,6 +45,8 @@ type match struct {
 	winnerID, winnerName string
 	// unsent says that no update has carried the phase yet
 	unsent bool
+	// roundStarted says that the room has started a round, in this match or an earlier one
+	roundStarted bool
 }
 
 func newMatch(roundsToWin int, suddenDeath bool) *match {
@@ -79,7 +81,7 @@ func (r *GameRoom) lavaInfo() *types.LavaInfo {
 	if m == nil || !m.suddenDeath || m.phase != types.MatchPhasePlaying {
 		return nil
 	}
-	_, canvasSizeY := r.Map.GetCanvasSize()
+	_, canvasSizeY := r.currentMap().GetCanvasSize()
 	return &types.LavaInfo{
 		StartMs: m.phaseStart.Add(lavaDelay).UnixMilli(),
 		EndMs:   m.phaseStart.Add(roundTimeLimit).UnixMilli(),
@@ -166,8 +168,13 @@ func (r *GameRoom) startMatch(now time.Time) {
 }
 
 // startRound starts the countdown of the next round of the match, with the players in place.
-// The caller must hold simLock.
+// With map rotation every round but the room's first is on another map, which is in place
+// before the players are placed. The caller must hold simLock.
 func (r *GameRoom) startRound(now time.Time) {
+	if r.match.roundStarted {
+		r.changeMap()
+	}
+	r.match.roundStarted = true
 	r.match.round++
 	r.match.enter(types.MatchPhaseCountdown, now)
 	r.restartPlayers()

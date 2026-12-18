@@ -58,6 +58,8 @@ const LandingPage = () => {
   const [maps, setMaps] = useState([]);
   const [selectedMap, setSelectedMap] = useState('');
   const [roundsToWin, setRoundsToWin] = useState(PRESELECTED_ROUNDS_TO_WIN);
+  // Whether the player wants a new map every round. Free play has no rounds, so no rotation
+  const [wantsMapRotation, setWantsMapRotation] = useState(true);
   const [isSuddenDeathTicked, setIsSuddenDeathTicked] = useState(false);
   const [itemChoice, setItemChoice] = useState(ALL_ITEMS);
   const [itemDropIntervalSec, setItemDropIntervalSec] = useState(PRESELECTED_ITEM_DROP_INTERVAL);
@@ -70,6 +72,7 @@ const LandingPage = () => {
   const suddenDeath = roundsToWin > 0 && isSuddenDeathTicked;
   const tickedKinds = items.map(item => item.kind).filter(kind => !untickedKinds.includes(kind));
   const noItemTicked = itemChoice === SELECTED_ITEMS && tickedKinds.length === 0;
+  const mapRotation = wantsMapRotation && roundsToWin > 0;
   const previewedMap = activeOption === 'create' ? maps.find(map => map.type === selectedMap) : undefined;
 
   useEffect(() => {
@@ -128,6 +131,7 @@ const LandingPage = () => {
         roomName,
         mapType: selectedMap,
         roundsToWin,
+        mapRotation,
         suddenDeath,
         itemDrops: itemChoice !== NO_ITEMS,
         ...(itemChoice !== NO_ITEMS && { itemDropIntervalSec }),
@@ -244,6 +248,7 @@ const LandingPage = () => {
                       </option>
                     ))}
                   </select>
+                  {mapRotation && <p className="hint">The map of the first round. Each later round is on another one</p>}
                 </div>
 
                 <div className="form-group">
@@ -260,6 +265,18 @@ const LandingPage = () => {
                       </option>
                     ))}
                   </select>
+                </div>
+
+                <div className="form-group">
+                  <label className="checkbox-label">
+                    <input
+                      type="checkbox"
+                      checked={mapRotation}
+                      onChange={(e) => setWantsMapRotation(e.target.checked)}
+                      disabled={isLoading || roundsToWin === 0}
+                    />
+                    New map every round
+                  </label>
                 </div>
 
                 <div className="form-group">

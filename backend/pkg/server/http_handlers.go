@@ -175,6 +175,9 @@ type CreateGameHTTPRequest struct {
 	// RoundsToWin makes a match room, where the first player to win that many rounds wins
 	// the match. 0 is free play. It cannot be combined with trainingMode.
 	RoundsToWin int `json:"roundsToWin,omitempty"`
+	// MapRotation gives every round but the first a new map; mapType is the map of the first
+	// round. It requires roundsToWin.
+	MapRotation bool `json:"mapRotation,omitempty"`
 	// SuddenDeath makes lava rise late in every round. It requires roundsToWin.
 	SuddenDeath bool `json:"suddenDeath,omitempty"`
 }
@@ -315,6 +318,9 @@ func validateRounds(req *CreateGameHTTPRequest) error {
 	}
 	if req.RoundsToWin > 0 && req.TrainingMode {
 		return errors.New("roundsToWin cannot be combined with trainingMode")
+	}
+	if req.MapRotation && req.RoundsToWin == 0 {
+		return errors.New("mapRotation requires roundsToWin")
 	}
 	if req.SuddenDeath && req.RoundsToWin == 0 {
 		return errors.New("suddenDeath requires roundsToWin")
@@ -546,6 +552,9 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 	if req.RoundsToWin > 0 {
 		roomOptions = append(roomOptions, WithRounds(req.RoundsToWin))
 	}
+	if req.MapRotation {
+		roomOptions = append(roomOptions, WithMapRotation())
+	}
 	if req.SuddenDeath {
 		roomOptions = append(roomOptions, WithSuddenDeath())
 	}
@@ -606,7 +615,7 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 	s.serverLock.Unlock()
 
 	// Build response
-	canvasSizeX, canvasSizeY := room.ObjectManager.Map.GetCanvasSize()
+	canvasSizeX, canvasSizeY := room.currentMap().GetCanvasSize()
 	response := CreateGameHTTPResponse{
 		Success:      true,
 		RoomID:       room.ID,
@@ -762,7 +771,7 @@ func (s *Server) HandleJoinGame(w http.ResponseWriter, r *http.Request) {
 	s.siem.playerJoined(room, player)
 
 	// Get canvas size
-	canvasSizeX, canvasSizeY := room.ObjectManager.Map.GetCanvasSize()
+	canvasSizeX, canvasSizeY := room.currentMap().GetCanvasSize()
 
 	// update last activity for the room
 	s.serverLock.Lock()

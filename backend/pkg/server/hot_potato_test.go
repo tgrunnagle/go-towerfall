@@ -403,7 +403,7 @@ func TestHotPotato_HolderDiesInAnothersBlast_RespawnsWithoutOne(t *testing.T) {
 	room, clock := newManualClockRoom(t, &TrainingOptions{Enabled: true, DisableRespawnTimer: true})
 	r := &potatoRoom{GameRoom: room, clock: clock, at: map[string][2]float64{"killer": {openX, openY}, "victim": {openX + 60, openY}}}
 	// Every spawn location has a player on it, so whoever respawns touches one
-	for i, location := range room.Map.GetRespawnLocations() {
+	for i, location := range room.currentMap().GetRespawnLocations() {
 		r.join(t, fmt.Sprintf("waiting %d", i), location.X, location.Y)
 	}
 	// The victim's explodes first. The killer joined before it, so the room finds it to be a
