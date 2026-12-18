@@ -636,9 +636,10 @@ The "Bots" section above the game, below the room's info: the room's bots of the
 
 - **Everybody in the game** sees the name of each bot, in the order they were added. Only the game master sees a "Remove" button at each and "Add bot". The buttons come and go with the role, as `onGameMasterChange` reports it.
 - **Add bot** adds a rule-based bot named "Bot 1", or "Bot N" with the lowest N that no bot in the list has (`nextBotName()` in [botNames.js](../../frontend/src/botNames.js)).
+- **Models:** if the Bot Service has models, the game master chooses next to "Add bot" between "Rule-based", the default, and "Neural network, generation N" for each, and the add names the chosen one as `neural_network` with its `modelId`. Without models there is no choice, and bots are rule-based. The page asks for the models with `getBotModels()` once, when it opens.
 - **The list** is asked for with `listBots()` when the page opens, after each click, and every 10 s, so that the page shows what others did. Only the answer to the newest request is shown. The section is hidden while the list cannot be had, so a deployment without the Bot Service shows none. For others than the game master it is hidden while there is no bot.
 - **While a request runs** its button is disabled, until the list after it is there, so the next name counts the bot just added. A refusal shows the server's error, such as "This game has the most bots it can have", and clears with the next click.
-- **Focus:** a clicked button gives up the focus, so that Space dashes and does not press it again.
+- **Focus:** a clicked button gives up the focus, so that Space dashes and does not press it again. So does the choice of a model once it changes.
 
 Below the game a player sees how to connect an Xbox controller, since the browser reports none before a button on it is pressed, and the controls of all devices in a `<details>` that starts collapsed. A spectator sees neither.
 
@@ -674,6 +675,7 @@ Axios instance with 5s timeout. Base URL from `window.APP_CONFIG.BACKEND_API_URL
 | `listBots(roomId, playerToken)` | GET `/api/rooms/{id}/bots` | `X-Player-Token` | `{success, bots: [{botId, playerName}]}`; returns `bots` |
 | `addBot(roomId, playerToken, bot)` | POST `/api/rooms/{id}/bots` | `X-Player-Token`, `{botType, modelId?, playerName}` | `{success, botId}` |
 | `removeBot(roomId, playerToken, botId)` | DELETE `/api/rooms/{id}/bots/{botId}` | `X-Player-Token` | `{success}` |
+| `getBotModels()` | GET `/api/botModels` | - | `{models: [{modelId, generation}]}`; returns `models` |
 
 ## WebSocket Communication
 

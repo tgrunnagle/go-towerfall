@@ -97,6 +97,11 @@
   text-shadow: none;
 }
 
+.bots-choice {
+  width: auto;
+  font-size: 1.1rem;
+}
+
 .bots-error {
   color: #ff9d8c;
 }

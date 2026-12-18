@@ -197,3 +197,39 @@ test('a refused add shows the server\'s error, and the game goes on', async ({ n
   await expect.poll(positions).not.toBe(before);
   await expectPlayers(alice, players);
 });
+
+test('with a model the game master can choose it, and without one there is no choice', async ({ newPlayerPage }) => {
+  // No model is shipped yet, so the deployment has none
+  const bob = await newPlayerPage();
+  await createGame(bob, 'Bob', { mapType: OPEN_MAP_TYPE });
+  await expect(addButton(bob)).toBeVisible();
+  await expect(bob.getByLabel('Kind of bot')).toHaveCount(0);
+
+  const alice = await newPlayerPage();
+  const cors = { 'Access-Control-Allow-Origin': '*' };
+  let modelRequests = 0;
+  await alice.route('**/api/botModels', (route) => {
+    modelRequests++;
+    return route.fulfill({ json: { models: [{ modelId: 'ppo_gen_012', generation: 12 }] }, headers: cors });
+  });
+  const adds = [];
+  await alice.route('**/api/rooms/*/bots', (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    adds.push(route.request().postDataJSON());
+    return route.fulfill({ json: { success: true, botId: 'bot_test' }, headers: cors });
+  });
+  await createGame(alice, 'Alice', { mapType: OPEN_MAP_TYPE });
+
+  const choice = alice.getByLabel('Kind of bot');
+  await expect(choice).toHaveValue('rule_based');
+  await expect(choice.locator('option')).toHaveText(['Rule-based', 'Neural network, generation 12']);
+  await choice.selectOption({ label: 'Neural network, generation 12' });
+  await addButton(alice).click();
+  await expect.poll(() => adds).toEqual([{ botType: 'neural_network', modelId: 'ppo_gen_012', playerName: 'Bot 1' }]);
+
+  await choice.selectOption({ label: 'Rule-based' });
+  await addButton(alice).click();
+  await expect.poll(() => adds.length).toBe(2);
+  expect(adds[1]).toEqual({ botType: 'rule_based', playerName: 'Bot 1' });
+  expect(modelRequests).toBe(1);
+});
