@@ -56,10 +56,22 @@ export GAME_SERVER_WS_URL=ws://localhost:<port>/ws
 export TOWERFALL_SERVER_URL=http://localhost:<port>   # read by the integration tests
 ```
 
-Each environment step advances every room by `ticks_per_step` 20 ms ticks
-(default 4, so 80 ms of sim time per decision); set it in the training config
-(`ticks_per_step` in `config/training.yaml`). The registered model records it as
-`decision_ticks`, and the Bot Service plays the model live at that cadence.
+Each server step (one step request) advances every room by `ticks_per_step` 20 ms
+ticks (default 4, so 80 ms of sim time), and the learner decides every
+`decision_steps` server steps (default 1); set both in the training config
+(`config/training.yaml`). Between its decisions the learner sends nothing, while the
+opponent keeps deciding every server step, and a decision's reward is the sum of its
+server steps'. `ticks_per_step × decision_steps` is the learner's decision interval
+in ticks, at most 50 (1 s): at `decision_steps: 3` it decides every 240 ms, about 4
+times a second, which makes an easier bot. The registered model records the interval
+as `decision_ticks`, and the Bot Service plays the model live at that cadence;
+evaluation and model opponents play each model at its own interval too.
+
+Every step count of a run counts decisions: `total_timesteps`, `ppo_config.core.n_steps`,
+and the checkpoint, evaluation, log and snapshot intervals. So at `decision_steps: 3`
+the same settings cover three times the sim time and send three times the requests,
+and `gamma` discounts per decision. Episode limits count server steps, so an episode
+still lasts at most 60 s of sim time.
 
 Episodes are **one-life**: each ends at the first death on either side, with an
 outcome: a **win** when the agent kills the opponent, with an arrow or a stomp, a
@@ -281,9 +293,13 @@ To write a spec, copy one of those and change it. Each lineup is a list of seats
 each seat a list of what may play it, drawn per episode: a model ID from the registry,
 `rule_based`, `rule_based_varied`, `latest` (the run's newest snapshot) or `pool` (drawn
 from the registry's models and the rule-based bot as self-play draws). A lineup of one
-seat is a 1v1 room; more seats make a free-for-all. A spec that names a model the
-registry does not hold, or one whose network does not fit the starting model, is refused
-with the field named. `--init-model-id` starts from another registry model, such as a
+seat is a 1v1 room; more seats make a free-for-all. `decision_steps` (default 1, at most
+12) sets how many of the rooms' 4-tick steps each decision of the learner spans; its
+snapshots record `4 × decision_steps` as `decision_ticks`, and every step count of the
+spec counts decisions. Each model a seat plays decides at its own interval. A spec that
+names a model the registry does not hold, one whose network does not fit the starting
+model, or one whose interval is not a multiple of 4 ticks, is refused with the field
+named. `--init-model-id` starts from another registry model, such as a
 snapshot of an earlier run, and `--stop-after` stops a number of steps after it.
 
 The run saves a checkpoint in `--out` when it reaches the stop step, on Ctrl+C, on an
@@ -540,6 +556,7 @@ uv run python -m bot.cli model compare <id1> <id2>      # Compare models
 uv run python -m bot.cli model evaluate <id>            # Win rate (95% CI), and wins by arrow and by stomp, over 100 one-life episodes vs stationary
 uv run python -m bot.cli model evaluate <id> --opponent rule_based --episodes 200  # vs the rule-based stage
 uv run python -m bot.cli model evaluate .training_runs/<run-id>/checkpoints/checkpoint_2000000.zip --episodes 200  # Evaluate a checkpoint
+uv run python -m bot.cli model evaluate <checkpoint>.zip --decision-steps 3  # A checkpoint trained at 3 decision steps (a registry model plays at the interval it records)
 uv run python -m bot.cli model evaluate <id> --opponent <other-id> --episodes 200  # vs another registry model
 uv run python -m bot.cli model evaluate <id> --opponent <other-id> --num-opponents 2  # free-for-all against two of them; the last one standing wins
 uv run python -m bot.cli model evaluate <id> --opponent <id-a>,<id-b>  # free-for-all against two different opponents
