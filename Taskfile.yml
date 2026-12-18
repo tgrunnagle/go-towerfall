@@ -368,8 +368,13 @@ tasks:
     desc: Run backend linting with golangci-lint
     # golangci-lint refuses to run when built with an older Go than go.mod targets, so build
     # it with this module's toolchain. Keep the version the same as in backend.yml.
+    # golangci-lint holds a machine-wide lock while it runs; without --allow-serial-runners a
+    # second run (e.g. from another worktree) gives up after 5 s with "parallel golangci-lint is
+    # running" (exit 3). With it, the second run waits for the lock as long as it takes. Not
+    # --allow-parallel-runners: that skips the lock, and concurrent runs then share the analysis
+    # cache unguarded.
     cmds:
-      - GOTOOLCHAIN="$(go env GOVERSION)" go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run
+      - GOTOOLCHAIN="$(go env GOVERSION)" go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 run --allow-serial-runners
 
   be:format:
     dir: backend

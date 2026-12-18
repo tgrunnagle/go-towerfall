@@ -58,7 +58,7 @@ Prefer using `task` commands for building, testing, and validation (see `Taskfil
 - `task be:test:short` - Run tests in short mode (faster)
 - `task be:test:cover` - Run all unit tests with coverage; writes a per-package table to `backend/coverage.md`
 - `task be:test:race` - Run all unit tests with the race detector (needs cgo and a C compiler)
-- `task be:lint` - Run linting with golangci-lint
+- `task be:lint` - Run linting with golangci-lint; while another run (e.g. from another worktree) holds golangci-lint's machine-wide lock, it waits instead of failing
 - `task be:format` - Format code with `go fmt`
 - `task be:vet` - Run `go vet` for static analysis
 - `task be:tidy` - Tidy Go module dependencies
