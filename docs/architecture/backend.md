@@ -255,7 +255,7 @@ A hazard that is off keeps its place in the map's layout, since bots train on th
   | `dashes` | dashes |
   | `self_kills` | self-kills |
 - The server writes one log line per finished match, and none per round.
-- **Pause**: `POST /api/rooms/{id}/pause` in `match_over` makes the phase `paused` (`pauseMatch()`), and `POST /api/rooms/{id}/resume` in `paused` ends it (`resumeMatch()`), as the end of `match_over` would (`endMatchOver()`). `paused` has no end time. It also ends in the first tick after the game master that paused it no longer holds the pause (`pauseHolderGone()`): the role has passed, it has left the room, or it has had no connection for 30 s (`GameMasterTimeout`), also when there is no candidate to take the role. During `paused` the room acts as in `match_over`: `match` keeps the winner and the awards, and a player that joins is dead until the next round. Only the end of a match pauses; a team switch is not offered in `paused`. Pausing and resuming send a full update at once.
+- **Pause**: `POST /api/rooms/{id}/pause` in `match_over` makes the phase `paused` (`pauseMatch()`), and `POST /api/rooms/{id}/resume` in `paused` ends it (`resumeMatch()`), as the end of `match_over` would (`endMatchOver()`). `paused` has no end time. It also ends in the first tick after the game master that paused it no longer holds the pause (`pauseHolderGone()`): the role has passed, it has left the room, or it has had no connection for 30 s (`GameMasterTimeout`), also when there is no candidate to take the role. During `paused` the room acts as in `match_over`: `match` keeps the winner and the awards, and a player that joins is dead until the next round. No item drops while it lasts, since it has no end time. Only the end of a match pauses; a pause freezes the teams (changing teams in it is left to #372). Pausing and resuming send a full update at once.
 
 **Changing the settings:** `PUT /api/rooms/{id}/settings` (see [HTTP API](#http-api)) makes new settings the room's, in effect at once (`changeSettings()`, `applySettings()` in [settings.go](../../backend/pkg/server/settings.go)). Each feature reads them at its own check, so:
 - In free play a change may come at any time. A jump pad or spikes turned off act no more from the next tick. A crumbling platform already set off or gone when `crumbling_platforms` is turned off still goes and comes back; only new set-offs stop.
@@ -776,7 +776,7 @@ Handlers: [http_handlers.go](../../backend/pkg/server/http_handlers.go), [bot_li
 | An unknown room, after passing the request on to the pod that holds it | 404 |
 | A token of nobody in the room | 403 "Player token is not authorized for this room", a denied access |
 | A token of a player or spectator that is not the game master, also when the role passed while the request was handled | 403 "Only the game master can do that", a denied access |
-| A training room | 409 "A training room has no settings" |
+| A training room | 409 "A training room has no settings", or for a pause or resume "A training room has no match to pause" |
 | Settings: a body over 1 MiB or no JSON | 400 "Invalid request format" |
 | Settings: values that `POST /api/createGame` refuses, a seeded room with `itemDrops`, `roundsToWin` 0 in a match room or above 0 in free play, or another `teams` | 400 |
 | Settings: a change during `countdown` or `playing`, or of `roundsToWin` outside `waiting`, `match_over` and `paused` | 409 |

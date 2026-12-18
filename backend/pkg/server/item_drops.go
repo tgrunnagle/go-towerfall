@@ -171,25 +171,27 @@ func (r *GameRoom) itemDropsOn() bool {
 }
 
 // nextItemDrop returns the event that puts an item into the room if one is due, and nil
-// otherwise. Once the lava has begun to rise in a round, none is due until the next one. With
-// items off, an item that lies in the room stays until it is taken, and none is due. The room
-// calls it at the end of each game tick, holding simLock.
+// otherwise. Once the lava has begun to rise in a round, none is due until the next one, and none
+// is due while a match is paused, which has no end time. With items off, an item that lies in the
+// room stays until it is taken, and none is due. The room calls it at the end of each game tick,
+// holding simLock.
 func (r *GameRoom) nextItemDrop() *game_objects.GameEvent {
 	if r.itemDrops == nil {
 		return nil
 	}
 	now := r.clock.Now()
 	if r.itemDrops.item != nil {
-		switch {
-		case !r.itemDrops.item.Taken():
-		case r.itemDropsOn():
-			r.restartItemDrops(now)
-		default:
-			r.itemDrops.item = nil
+		if r.itemDrops.item.Taken() {
+			if r.itemDropsOn() {
+				r.restartItemDrops(now)
+			} else {
+				r.itemDrops.item = nil
+			}
 		}
 		return nil
 	}
-	if !r.itemDropsOn() || now.Before(r.itemDrops.nextAt) || (r.match != nil && r.match.lavaRose) {
+	paused := r.match != nil && r.match.phase == types.MatchPhasePaused
+	if !r.itemDropsOn() || paused || now.Before(r.itemDrops.nextAt) || (r.match != nil && r.match.lavaRose) {
 		return nil
 	}
 

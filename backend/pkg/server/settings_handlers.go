@@ -46,9 +46,9 @@ func extractRoomActionPathParams(path, suffix string) (roomID string, ok bool) {
 // order of HandleAddBot, and answers the request itself when one fails: the method, the token
 // (401), the room (404, after passing the request on to the pod that holds it), a token of
 // nobody in the room (403) and of a player that is not the game master (403), and then a
-// training room (409). The refusals for the token are denied accesses for operation. It returns
-// the room and the game master, or false when it has answered.
-func (s *Server) gameMasterRequest(w http.ResponseWriter, r *http.Request, method, suffix string, operation deniedOperation) (*GameRoom, *ConnectedPlayer, bool) {
+// training room (409 with trainingRefusal). The refusals for the token are denied accesses for
+// operation. It returns the room and the game master, or false when it has answered.
+func (s *Server) gameMasterRequest(w http.ResponseWriter, r *http.Request, method, suffix string, operation deniedOperation, trainingRefusal roomConflict) (*GameRoom, *ConnectedPlayer, bool) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Access-Control-Allow-Methods", method+", OPTIONS")
@@ -93,7 +93,7 @@ func (s *Server) gameMasterRequest(w http.ResponseWriter, r *http.Request, metho
 		return nil, nil, false
 	}
 	if room.IsTrainingMode() {
-		writeRoomAction(w, http.StatusConflict, errNoSettings.Error())
+		writeRoomAction(w, http.StatusConflict, trainingRefusal.Error())
 		return nil, nil, false
 	}
 	return room, player, true
@@ -130,7 +130,7 @@ func (s *Server) answerRoomAction(w http.ResponseWriter, r *http.Request, room *
 // is checked as POST /api/createGame checks them. An accepted change is in effect at once and
 // sends a full update; one that equals the room's settings sends nothing.
 func (s *Server) HandleChangeSettings(w http.ResponseWriter, r *http.Request) {
-	room, player, ok := s.gameMasterRequest(w, r, http.MethodPut, settingsPathSuffix, deniedChangeSettings)
+	room, player, ok := s.gameMasterRequest(w, r, http.MethodPut, settingsPathSuffix, deniedChangeSettings, errNoSettings)
 	if !ok {
 		return
 	}
@@ -151,7 +151,7 @@ func (s *Server) HandleChangeSettings(w http.ResponseWriter, r *http.Request) {
 // HandlePauseMatch handles POST /api/rooms/{roomId}/pause: the game master holds a match room
 // that is in match_over in paused, so that it can change the settings before the next match.
 func (s *Server) HandlePauseMatch(w http.ResponseWriter, r *http.Request) {
-	room, player, ok := s.gameMasterRequest(w, r, http.MethodPost, pausePathSuffix, deniedPause)
+	room, player, ok := s.gameMasterRequest(w, r, http.MethodPost, pausePathSuffix, deniedPause, errTrainingNoMatch)
 	if !ok {
 		return
 	}
@@ -162,7 +162,7 @@ func (s *Server) HandlePauseMatch(w http.ResponseWriter, r *http.Request) {
 // HandleResumeMatch handles POST /api/rooms/{roomId}/resume: the game master ends the pause,
 // and the room goes on as at the end of match_over.
 func (s *Server) HandleResumeMatch(w http.ResponseWriter, r *http.Request) {
-	room, player, ok := s.gameMasterRequest(w, r, http.MethodPost, resumePathSuffix, deniedResume)
+	room, player, ok := s.gameMasterRequest(w, r, http.MethodPost, resumePathSuffix, deniedResume, errTrainingNoMatch)
 	if !ok {
 		return
 	}

@@ -15,6 +15,7 @@ import (
 
 	"go-ws-server/pkg/server/constants"
 	"go-ws-server/pkg/server/game_objects"
+	"go-ws-server/pkg/server/simclock"
 	"go-ws-server/pkg/server/types"
 )
 
@@ -237,6 +238,204 @@ func TestChangeSettings_MatchRoom_BetweenRounds(t *testing.T) {
 			}
 		}
 	})
+}
+
+// itemsTo returns an edit of settings that makes items of the kinds given drop every intervalSec
+// seconds.
+func itemsTo(intervalSec int, kinds ...string) func(*types.RoomSettings) {
+	return func(settings *types.RoomSettings) {
+		settings.ItemDrops = true
+		settings.ItemKinds = kinds
+		settings.ItemDropIntervalSec = &intervalSec
+	}
+}
+
+// itemsOff is an edit of settings that turns items off.
+func itemsOff(settings *types.RoomSettings) {
+	settings.ItemDrops = false
+	settings.ItemKinds = nil
+	settings.ItemDropIntervalSec = nil
+}
+
+// takeItem lets "killer" take the one item that lies in the room, in one tick.
+func takeItem(t *testing.T, room *GameRoom, clock *simclock.ManualClock) *game_objects.ItemGameObject {
+	t.Helper()
+	item := onlyItem(t, room)
+	x, y := itemXY(t, item)
+	placePlayer(room, roomPlayer(t, room, "killer"), x, y)
+	runTicks(room, clock, testTickInterval)
+	if items := roomItems(room); len(items) != 0 {
+		t.Fatal("the item was not taken")
+	}
+	return item
+}
+
+func TestChangeSettings_ItemDrops(t *testing.T) {
+	t.Parallel()
+
+	t.Run("new kinds and interval leave the running wait, and the next item is of a new kind", func(t *testing.T) {
+		t.Parallel()
+		room, clock := newManualClockRoom(t, nil, WithItemDrops(constants.ItemKindBomb), WithItemDropInterval(10*time.Second))
+		room.setGameMaster("killer")
+		runTicks(room, clock, 4*time.Second)
+		mustChange(t, room, "killer", itemsTo(3, constants.ItemKindShield))
+		// Due 10 s after the start, not 3 s after the change
+		expectNextItem(t, room, clock, 6*time.Second)
+		if kind := onlyItem(t, room).Kind(); kind != constants.ItemKindShield {
+			t.Errorf("the item is a %q, want a shield, the one kind of the change", kind)
+		}
+	})
+
+	t.Run("an item lies, items off and on again: no second item until it is taken", func(t *testing.T) {
+		t.Parallel()
+		room, clock := newManualClockRoom(t, nil, WithItemDrops(constants.ItemKindBomb), WithItemDropInterval(time.Second))
+		room.setGameMaster("killer")
+		expectNextItem(t, room, clock, time.Second)
+		lying := onlyItem(t, room)
+		mustChange(t, room, "killer", itemsOff)
+		mustChange(t, room, "killer", itemsTo(1, constants.ItemKindBomb))
+		runTicks(room, clock, 3*time.Second)
+		if got := onlyItem(t, room); got != lying {
+			t.Fatal("another item is in the room in place of the one that lay there")
+		}
+		takeItem(t, room, clock)
+		expectNextItem(t, room, clock, time.Second)
+	})
+
+	t.Run("items off with an item lying: it goes once taken, and no new one drops", func(t *testing.T) {
+		t.Parallel()
+		room, clock := newManualClockRoom(t, nil, WithItemDrops(constants.ItemKindBomb), WithItemDropInterval(time.Second))
+		room.setGameMaster("killer")
+		expectNextItem(t, room, clock, time.Second)
+		mustChange(t, room, "killer", itemsOff)
+		runTicks(room, clock, 2*time.Second)
+		onlyItem(t, room)
+		takeItem(t, room, clock)
+		room.simLock.Lock()
+		cleared := room.itemDrops.item == nil
+		room.simLock.Unlock()
+		if !cleared {
+			t.Error("the room still holds the item that was taken")
+		}
+		runTicks(room, clock, 5*time.Second)
+		if items := roomItems(room); len(items) != 0 {
+			t.Errorf("%d items dropped with items off", len(items))
+		}
+	})
+
+	t.Run("items turned on during a pause drop none while it lasts", func(t *testing.T) {
+		t.Parallel()
+		m := matchInPhase(t, types.MatchPhasePaused)
+		mustChange(t, m.room, "killer", itemsTo(1, constants.ItemKindBomb))
+		runTicks(m.room, m.clock, 5*time.Second)
+		m.assertPhase(types.MatchPhasePaused, 1)
+		if items := roomItems(m.room); len(items) != 0 {
+			t.Errorf("%d items dropped during the pause", len(items))
+		}
+	})
+}
+
+func TestChangeSettings_Guards(t *testing.T) {
+	t.Parallel()
+
+	t.Run("settings sent back unchanged while a round is played change nothing", func(t *testing.T) {
+		t.Parallel()
+		m := matchInPhase(t, types.MatchPhasePlaying)
+		if changed, err := changeAs(t, m.room, "killer", func(*types.RoomSettings) {}); changed || err != nil {
+			t.Errorf("changed = %v with error %v, want neither", changed, err)
+		}
+	})
+
+	t.Run("only the game master changes, pauses and resumes", func(t *testing.T) {
+		t.Parallel()
+		m := matchInPhase(t, types.MatchPhaseMatchOver)
+		if _, err := changeAs(t, m.room, "victim", featureTurnedOff(FeatureSpikes)); !errors.Is(err, errNotGameMaster) {
+			t.Errorf("change by another player: error %v, want %v", err, errNotGameMaster)
+		}
+		if err := m.room.pauseMatch("victim"); !errors.Is(err, errNotGameMaster) {
+			t.Errorf("pause by another player: error %v, want %v", err, errNotGameMaster)
+		}
+		if err := m.room.pauseMatch("killer"); err != nil {
+			t.Fatalf("pause: %v", err)
+		}
+		if err := m.room.resumeMatch("victim"); !errors.Is(err, errNotGameMaster) {
+			t.Errorf("resume by another player: error %v, want %v", err, errNotGameMaster)
+		}
+		m.assertPhase(types.MatchPhasePaused, 1)
+	})
+
+	t.Run("a training room has no settings", func(t *testing.T) {
+		t.Parallel()
+		room, _ := newManualClockRoom(t, &TrainingOptions{Enabled: true})
+		room.setGameMaster("killer")
+		if _, err := room.changeSettings("killer", &types.RoomSettings{}); !errors.Is(err, errNoSettings) {
+			t.Errorf("error %v, want %v", err, errNoSettings)
+		}
+	})
+
+	t.Run("a room created with a seed cannot turn items on", func(t *testing.T) {
+		t.Parallel()
+		room, _ := newManualClockRoom(t, nil, WithSeed(1))
+		settings := roomSettings(room)
+		itemsTo(5)(settings)
+		const want = "itemDrops cannot be combined with trainingMode or seed"
+		if err := room.validateSettings(settings); err == nil || err.Error() != want {
+			t.Errorf("error %v, want %q", err, want)
+		}
+	})
+}
+
+func TestHandleChangeSettings_Requests(t *testing.T) {
+	t.Parallel()
+	st := newSIEMTest(t)
+	seed := int64(1)
+	created, room := st.create(CreateGameHTTPRequest{PlayerName: "first", RoomName: "seeded", MapType: "default", Seed: &seed})
+	trainingCreated, trainingRoom := st.create(CreateGameHTTPRequest{PlayerName: "trainer", RoomName: "training", MapType: "default", TrainingMode: true})
+	st.take()
+	itemsOn := roomSettings(room)
+	itemsTo(5)(itemsOn)
+	body, err := json.Marshal(itemsOn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := func(room *GameRoom, action string) string { return "/api/rooms/" + room.ID + "/" + action }
+
+	for _, tt := range []struct {
+		name   string
+		method string
+		path   string
+		token  string
+		body   []byte
+		status int
+		err    string
+	}{
+		{"items on in a room created with a seed", http.MethodPut, path(room, "settings"), created.PlayerToken, body, 400, "itemDrops cannot be combined with trainingMode or seed"},
+		{"settings with another method", http.MethodPost, path(room, "settings"), created.PlayerToken, body, 405, "Method not allowed"},
+		{"pause with another method", http.MethodGet, path(room, "pause"), created.PlayerToken, nil, 405, "Method not allowed"},
+		{"a room ID with a slash", http.MethodPut, "/api/rooms/a/b/settings", created.PlayerToken, body, 400, "Invalid URL format. Expected: /api/rooms/{roomId}/settings"},
+		{"pause in a training room", http.MethodPost, path(trainingRoom, "pause"), trainingCreated.PlayerToken, nil, 409, string(errTrainingNoMatch)},
+		{"resume in a training room", http.MethodPost, path(trainingRoom, "resume"), trainingCreated.PlayerToken, nil, 409, string(errTrainingNoMatch)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			status, message := st.doRaw(tt.method, tt.path, tt.token, tt.body)
+			if status != tt.status || message != tt.err {
+				t.Errorf("status %d with error %q, want %d with %q", status, message, tt.status, tt.err)
+			}
+			st.assertEvents(t)
+		})
+	}
+
+	t.Run("a preflight", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodOptions, path(room, "settings"), nil)
+		rr := httptest.NewRecorder()
+		st.http.Config.Handler.ServeHTTP(rr, req)
+		if rr.Code != http.StatusOK || rr.Header().Get("Access-Control-Allow-Methods") != "PUT, OPTIONS" {
+			t.Errorf("status %d with Access-Control-Allow-Methods %q, want 200 and PUT, OPTIONS", rr.Code, rr.Header().Get("Access-Control-Allow-Methods"))
+		}
+	})
+	if got := roomSettings(room); got.ItemDrops {
+		t.Errorf("the seeded room has the settings %+v, want no items", got)
+	}
 }
 
 // Items turned off between rounds leave no item vote open in the next round, and none can be cast:

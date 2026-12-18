@@ -512,7 +512,7 @@ func (r *GameRoom) fillEmptyTeam() {
 }
 
 // teamSwitchPhases are the phases in which a player may switch teams: outside the rounds, never
-// while one is played.
+// while one is played. A pause freezes the teams: changing teams in it is left to #372.
 var teamSwitchPhases = []types.MatchPhase{
 	types.MatchPhaseWaiting, types.MatchPhaseCountdown, types.MatchPhaseRoundOver, types.MatchPhaseMatchOver,
 }
@@ -550,6 +550,8 @@ func (r *GameRoom) switchTeam(playerID string) bool {
 const (
 	// errNoMatch is the error of a pause or resume in free play
 	errNoMatch roomConflict = "A room in free play has no match to pause"
+	// errTrainingNoMatch is the error of a pause or resume in a training room
+	errTrainingNoMatch roomConflict = "A training room has no match to pause"
 	// errPauseOutsideMatchOver is the error of a pause in any phase but match_over
 	errPauseOutsideMatchOver roomConflict = "A match pauses only at its end"
 	// errNotPaused is the error of a resume in any phase but paused
