@@ -70,12 +70,14 @@ OWN_FEATURES: tuple[str, ...] = (
 maximum player velocity; charge, jump and arrow counts are fractions in
 [0, 1]; overcharge is the hold past full charge over the time that breaks the
 shot, and cooldown the time left until a new shot over the cooldown a break
-starts, both in [0, 1]; catching is 1 while the catch window is open, and
-catch_cooldown the time left until a new catch over the cooldown a miss
-leaves, in [0, 1]; jump_count is 1 for a committed player, which cannot steer
-until it lands; dash_cooldown is the time left until a new dash over the whole
-dash cooldown, in [0, 1]; prev_move is -1 (left), 0 (none) or 1 (right);
-prev_shoot is -1 (cancel), 0 (release) or 1 (hold)."""
+starts, both in [0, 1] (a release that fires starts a shorter cooldown, so
+cooldown starts at 0.5 after a release and at 1.0 after a break); catching
+is 1 while the catch window is open, and catch_cooldown the time left until a
+new catch over the cooldown a miss leaves, in [0, 1]; jump_count is 1 for a
+committed player, which cannot steer until it lands; dash_cooldown is the time
+left until a new dash over the whole dash cooldown, in [0, 1]; prev_move is -1
+(left), 0 (none) or 1 (right); prev_shoot is -1 (cancel), 0 (release) or 1
+(hold)."""
 
 PLAYER_FEATURES: tuple[str, ...] = (
     "present",
@@ -101,7 +103,8 @@ PLAYER_FEATURES: tuple[str, ...] = (
 """One other player. rel_x and rel_y are the wrapped displacement divided by the
 room width and height; distance is its length over the room diagonal. committed
 is 1 for a player that has used both air moves and cannot steer until it lands.
-The charge, the counts and the cooldowns are scaled as in `OWN_FEATURES`."""
+The charge, the counts and the cooldowns are scaled as in `OWN_FEATURES`, so
+cooldown starts at 0.5 after the player fired and at 1.0 after its shot broke."""
 
 ARROW_FEATURES: tuple[str, ...] = (
     "present",

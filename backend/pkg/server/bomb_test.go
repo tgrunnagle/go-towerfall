@@ -95,6 +95,10 @@ func click(room *GameRoom, id string, button int, isDown bool, x, y float64) {
 	}, 1, nil))
 }
 
+// shotCooldown is the shot cooldown a release starts: a player that fires back to back waits
+// this long between shots.
+const shotCooldown = time.Duration(constants.ArrowShotCooldownSec * float64(time.Second))
+
 // shoot makes a player fire an arrow at (x, y) at once, and returns it.
 func shoot(t *testing.T, room *GameRoom, id string, x, y float64) *game_objects.ArrowGameObject {
 	t.Helper()
@@ -380,6 +384,7 @@ func TestBomb_OneShotOnly(t *testing.T) {
 	if got := storedArrowCount(t, holder); got != constants.PlayerStartingArrows-1 {
 		t.Errorf("%d arrows after the bomb arrow, want %d", got, constants.PlayerStartingArrows-1)
 	}
+	clock.Advance(shotCooldown)
 	if kind := arrowKind(shoot(t, room, "killer", openX+100, openY)); kind != "" {
 		t.Errorf("the second arrow has kind %q, want an ordinary one", kind)
 	}

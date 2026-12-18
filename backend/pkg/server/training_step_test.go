@@ -1078,6 +1078,59 @@ func TestTrainingStep_HeldShot_BreaksAndCoolsDown(t *testing.T) {
 	}
 }
 
+func TestTrainingStep_Release_StartsShotCooldown(t *testing.T) {
+	t.Parallel()
+
+	const ticks = 4
+	s := newSteppedServer(t)
+	pair := newSteppedPair(t, s, nil)
+	press := map[string][]types.BotAction{pair.firstID: {clickAction(true)}}
+	release := map[string][]types.BotAction{pair.firstID: {clickAction(false)}}
+	shooting := func(result stepRoomResult) bool {
+		return stateBool(t, result.ObjectStates, pair.firstID, constants.StateShooting)
+	}
+
+	results := mustStep(t, s, ticks, pair.entry(press))
+	if !shooting(results[0]) {
+		t.Fatal("setup: the press did not start a charge")
+	}
+	arrowsBefore := stateFloat(t, results[0].ObjectStates, pair.firstID, constants.StateArrowCount)
+
+	// A step applies its events at its start, the previous response's simTimeMs.
+	releaseAtMs := *results[0].SimTimeMs
+	results = mustStep(t, s, ticks, pair.entry(release))
+	if got := stateFloat(t, results[0].ObjectStates, pair.firstID, constants.StateArrowCount); got != arrowsBefore-1 {
+		t.Fatalf("arrow count after the release = %v, want %v", got, arrowsBefore-1)
+	}
+	if got, want := stateFloat(t, results[0].ObjectStates, pair.firstID, constants.StateShotCooldownUntil), float64(releaseAtMs+500); got != want {
+		t.Errorf("shcd in the release step's response = %v, want %v (step start %d ms + 500)", got, want, releaseAtMs)
+	}
+
+	// Step with no input until the step that starts at release + 480 ms.
+	for *results[0].SimTimeMs < releaseAtMs+480 {
+		results = mustStep(t, s, ticks, pair.entry(nil))
+	}
+	if got := *results[0].SimTimeMs; got != releaseAtMs+480 {
+		t.Fatalf("setup: a step starts at %d ms, want %d", got, releaseAtMs+480)
+	}
+	results = mustStep(t, s, ticks, pair.entry(press))
+	if shooting(results[0]) {
+		t.Fatal("press in the step that starts 480 ms after the release started a charge, want it dropped")
+	}
+	if got := stateFloat(t, results[0].ObjectStates, pair.firstID, constants.StateArrowCount); got != arrowsBefore-1 {
+		t.Errorf("arrow count after the dropped press = %v, want %v (unchanged)", got, arrowsBefore-1)
+	}
+
+	// The next step starts at release + 560 ms, after the cooldown.
+	if got := *results[0].SimTimeMs; got != releaseAtMs+560 {
+		t.Fatalf("setup: the next step starts at %d ms, want %d", got, releaseAtMs+560)
+	}
+	results = mustStep(t, s, ticks, pair.entry(press))
+	if !shooting(results[0]) {
+		t.Error("press in the step that starts 560 ms after the release was dropped, want a charge to start")
+	}
+}
+
 func TestHandleTrainingStep_Close_RemovesRoomAndFreesPlace(t *testing.T) {
 	t.Parallel()
 

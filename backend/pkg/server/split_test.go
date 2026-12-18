@@ -106,6 +106,7 @@ func TestSplitArrow_ThreeForOne(t *testing.T) {
 			}
 
 			// The next shot is an ordinary one
+			clock.Advance(shotCooldown)
 			click(room, "killer", 0, true, aim.x, aim.y)
 			click(room, "killer", 0, false, aim.x, aim.y)
 			if got := len(roomArrows(room)); got != 4 {
@@ -334,4 +335,51 @@ func TestItemDrops_Split_DropsWhereChosen(t *testing.T) {
 	placePlayer(room, roomPlayer(t, room, "victim"), x, y)
 	runTicks(room, clock, testTickInterval)
 	assertHolds(t, room, "victim", constants.ItemKindSplit)
+}
+
+// A shot starts one shot cooldown, however many arrows it fires and whatever arrow item it spends.
+func TestSplitArrow_Release_StartsOneCooldown(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		item       string
+		wantArrows int
+	}{
+		{name: "split shot", item: constants.ItemKindSplit, wantArrows: 3},
+		{name: "arrow item", item: constants.ItemKindBouncy, wantArrows: 1},
+		{name: "ordinary shot", item: "", wantArrows: 1},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			room, clock := newManualClockRoom(t, nil)
+			clock.Advance(testTickInterval)
+			shooter := roomPlayer(t, room, "killer")
+			placePlayer(room, shooter, openX, openY)
+			shooter.SetState(constants.StateItem, tt.item)
+
+			releaseAtMs := room.SimTimeMs()
+			click(room, "killer", 0, true, openX+100, openY)
+			click(room, "killer", 0, false, openX+100, openY)
+			if got := len(roomArrows(room)); got != tt.wantArrows {
+				t.Fatalf("the shot made %d arrows, want %d", got, tt.wantArrows)
+			}
+			cooldown, _ := shooter.GetStateValue(constants.StateShotCooldownUntil)
+			if got, want := cooldown.(float64), float64(releaseAtMs+500); got != want {
+				t.Errorf("shcd = %v, want %v (release time + 500 ms)", got, want)
+			}
+
+			// The next press is dropped until the cooldown ends
+			clock.Advance(499 * time.Millisecond)
+			click(room, "killer", 0, true, openX+100, openY)
+			if shooting, _ := shooter.GetStateValue(constants.StateShooting); shooting.(bool) {
+				t.Error("a press 499 ms after the shot started a charge, want it dropped")
+			}
+			clock.Advance(time.Millisecond)
+			click(room, "killer", 0, true, openX+100, openY)
+			if shooting, _ := shooter.GetStateValue(constants.StateShooting); !shooting.(bool) {
+				t.Error("a press 500 ms after the shot was dropped, want a charge")
+			}
+		})
+	}
 }

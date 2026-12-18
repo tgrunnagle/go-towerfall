@@ -156,6 +156,9 @@ func TestBouncyArrow_FiredByHolder_OneShotOnly(t *testing.T) {
 	placePlayer(room, roomPlayer(t, room, "killer"), openX, openY)
 	roomPlayer(t, room, "killer").SetState(constants.StateItem, constants.ItemKindBouncy)
 	for i, want := range []string{constants.ItemKindBouncy, ""} {
+		if i > 0 {
+			clock.Advance(shotCooldown)
+		}
 		if got := arrowKind(shoot(t, room, "killer", openX+100, openY)); got != want {
 			t.Errorf("arrow %d has kind %q, want %q", i+1, got, want)
 		}

@@ -395,6 +395,8 @@ func (p *PlayerGameObject) handlePlayerClickInput(event *GameEvent) (bool, []*Ga
 			}
 
 			p.SetState(constants.StateArrowCount, arrowCount.(int)-1) // Decrement arrow count
+			// A shot that fires starts a shot cooldown, one for all the arrows of a split shot
+			p.SetState(constants.StateShotCooldownUntil, float64(p.clock.Now().UnixMilli()+shotCooldownMs))
 
 			// create an arrow
 			startTimeMs, _ := p.GetStateValue(constants.StateShootingStartTime)
@@ -650,6 +652,9 @@ const overchargeBreakMs = int64((constants.ArrowMaxPowerTimeSec + constants.Arro
 
 // breakCooldownMs is the length of the shot cooldown after a break, in milliseconds.
 const breakCooldownMs = int64(constants.ArrowBreakCooldownSec * 1000)
+
+// shotCooldownMs is the length of the shot cooldown after a release that fires, in milliseconds.
+const shotCooldownMs = int64(constants.ArrowShotCooldownSec * 1000)
 
 // breakOverchargedShot breaks the player's shot if it has been held for
 // overchargeBreakMs or longer at now: the player stops shooting with no arrow

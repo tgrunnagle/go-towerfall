@@ -281,7 +281,7 @@ Flags and presence are 0 or 1, and an empty slot is all zeros. Every value lies 
 
 - `charge`: `(now_ms - shts) / 800` while shooting, 0 otherwise. 1 is a full charge.
 - `overcharge`: `(now_ms - shts - 800) / 1000` while shooting, 0 otherwise. At 1 the shot breaks.
-- `cooldown`: `(shcd - now_ms) / 1000`, and 0 when the player has no `shcd`. Presses are dropped while it is above 0.
+- `cooldown`: `(shcd - now_ms) / 1000`, and 0 when the player has no `shcd`. Presses are dropped while it is above 0. It starts at 0.5 after a release that fires and at 1.0 after a break, in the own state and in each other-player slot alike.
 - `catch_cooldown`: `(ccd - now_ms) / 750`, and 0 when the player has no `ccd`. A catch cannot start while it is above 0.
 - `dash_cooldown`: `(dcd - now_ms) / 500`, and 0 when the player has no `dcd`. Dashes are dropped while it is above 0.
 

@@ -30,7 +30,7 @@ from bot.geometry import wrapped_displacement
 from bot.gym.stepped_env import SteppedVecEnv, bot_action_to_json
 from bot.gym.termination import TerminationConfig
 from bot.models import GAME_CONSTANTS, ArrowState, GameState, PlayerState
-from bot.models.constants import DEFAULT_TICKS_PER_STEP
+from bot.models.constants import DEFAULT_TICKS_PER_STEP, TICK_MS
 from bot.observation.egocentric import OWN_FEATURES
 from tests.conftest import requires_server, unique_room_name
 
@@ -50,15 +50,18 @@ HOLD_RIGHT = np.array([Controls(move=Move.RIGHT).to_action()], dtype=np.int64)
 class AimedShooter:
     """An opponent that aims at the agent and fires fully charged shots.
 
-    It holds shoot for `hold_steps` steps, releases for one, and repeats,
-    through the same control mapping the agent uses. It starts once the agent
-    has been stopped by the floor's left face, which saves its few arrows for
-    the kills that follow a wall stop.
+    It holds shoot for `hold_steps` steps, counted from the press the server
+    accepts (`sht` true in the observed state, from its `shts`), releases, and
+    repeats, through the same control mapping the agent uses. The server drops
+    a press during the shot cooldown that each shot starts, and the mapping
+    presses again, so every shot it fires is held the full time. It starts
+    once the agent has been stopped by the floor's left face, which saves its
+    few arrows for the kills that follow a wall stop.
     """
 
     def __init__(self, hold_steps: int = 10) -> None:
         self.hold_steps = hold_steps
-        self._step = 0
+        self.hold_ms = hold_steps * DEFAULT_TICKS_PER_STEP * TICK_MS
         self._started = False
         self._previous: dict[int, Controls] = {}
 
@@ -78,9 +81,12 @@ class AimedShooter:
                 self._started = True
             angle = math.atan2(target.y - me.y, target.x - me.x) % (2 * math.pi)
             aim = round(angle / RADIANS_PER_AIM_BUCKET) % NUM_AIM_BUCKETS
-            shoot = (
-                self._started and self._step % (self.hold_steps + 1) != self.hold_steps
+            held_ms = (
+                now_ms - me.shooting_start_time
+                if me.shooting and me.shooting_start_time is not None
+                else 0
             )
+            shoot = self._started and held_ms < self.hold_ms
             wanted = Controls(shoot=Shoot.HOLD if shoot else Shoot.RELEASE, aim=aim)
             previous = self._previous.get(i, Controls())
             batch.append(
@@ -94,8 +100,6 @@ class AimedShooter:
                 )
             )
             self._previous[i] = controls_in_effect(wanted, me)
-        if self._started:
-            self._step += 1
         return batch
 
     def reset(self, env_indices: Sequence[int]) -> None:
