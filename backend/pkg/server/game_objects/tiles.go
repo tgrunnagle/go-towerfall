@@ -80,27 +80,20 @@ func ResolveJumpPads(roomID string, roomObjects []GameObject) ([]*PlayerGameObje
 	var events []*GameEvent
 	for _, obj := range roomObjects {
 		player, ok := obj.(*PlayerGameObject)
-		if !ok {
+		if !ok || player.movesUp() {
 			continue
 		}
-		x, y, alive := player.Location()
-		if !alive || player.movesUp() {
+		pad := player.firstTouched(pads, 0)
+		if pad == nil {
 			continue
 		}
-		radius := player.radius()
-		for _, pad := range pads {
-			if !pad.touches(x, y, radius, 0) {
-				continue
-			}
-			player.throwUp(constants.JumpPadSpeedMetersPerSec*constants.PxPerMeter, false)
-			thrown = append(thrown, player)
-			events = append(events, NewGameEvent(roomID, EventJumpPadUsed, map[string]interface{}{
-				"objectID": player.GetID(),
-				"x":        pad.left,
-				"y":        pad.top,
-			}, 1, player))
-			break
-		}
+		player.throwUp(constants.JumpPadSpeedMetersPerSec*constants.PxPerMeter, false)
+		thrown = append(thrown, player)
+		events = append(events, NewGameEvent(roomID, EventJumpPadUsed, map[string]interface{}{
+			"objectID": player.GetID(),
+			"x":        pad.left,
+			"y":        pad.top,
+		}, 1, player))
 	}
 	return thrown, events
 }
@@ -118,26 +111,31 @@ func ResolveSpikes(roomID string, roomObjects []GameObject) ([]*PlayerGameObject
 	var events []*GameEvent
 	for _, obj := range roomObjects {
 		player, ok := obj.(*PlayerGameObject)
-		if !ok {
+		if !ok || player.firstTouched(spikes, constants.SpikesInsetPx) == nil {
 			continue
 		}
-		x, y, alive := player.Location()
-		if !alive {
-			continue
-		}
-		radius := player.radius()
-		for _, cell := range spikes {
-			if !cell.touches(x, y, radius, constants.SpikesInsetPx) {
-				continue
-			}
-			if _, deathEvents := player.dieAndDropArrow(roomID, "", deathCauseSpikes); len(deathEvents) > 0 {
-				changed = append(changed, player)
-				events = append(events, deathEvents...)
-			}
-			break
+		if _, deathEvents := player.dieAndDropArrow(roomID, "", deathCauseSpikes); len(deathEvents) > 0 {
+			changed = append(changed, player)
+			events = append(events, deathEvents...)
 		}
 	}
 	return changed, events
+}
+
+// firstTouched returns the first of tiles that the player touches at its stored position, without
+// inset px on each side of their cells, or nil if it touches none or is dead.
+func (p *PlayerGameObject) firstTouched(tiles []*TileGameObject, inset float64) *TileGameObject {
+	x, y, alive := p.Location()
+	if !alive {
+		return nil
+	}
+	radius := p.radius()
+	for _, tile := range tiles {
+		if tile.touches(x, y, radius, inset) {
+			return tile
+		}
+	}
+	return nil
 }
 
 // tilesOfType returns the tiles among roomObjects of an object type, in their order.

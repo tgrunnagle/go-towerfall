@@ -261,6 +261,8 @@ func TestSpikes_EdgeAndShield(t *testing.T) {
 		{name: "the circle ends 4 px into the cell", x: 324, lives: true},
 		{name: "the circle ends 6 px into the cell", x: 326, lives: false},
 		{name: "the circle begins where the cell ends", x: 380, lives: true},
+		{name: "the circle begins 4 px into the cell from its right", x: 376, lives: true},
+		{name: "the circle begins 6 px into the cell from its right", x: 374, lives: false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -396,6 +398,119 @@ func TestJumpPad_Event_HiddenWithCloak(t *testing.T) {
 			}
 			if got := eventsOf(update.For("somebody else"), game_objects.EventJumpPadUsed); (thrown == "victim") != (len(got) == 0) {
 				t.Errorf("another player gets %v of the %s", got, thrown)
+			}
+		})
+	}
+}
+
+// The spikes' cell from above: one that ends 4 px into the cell from its top lives, one 6 px in dies.
+// The player rests on a post, which holds it at that height
+func TestSpikes_TopInset(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name   string
+		inCell float64
+		lives  bool
+	}{
+		{name: "the circle ends where the cell begins", inCell: 0, lives: true},
+		{name: "the circle ends 4 px into the cell", inCell: 4, lives: true},
+		{name: "the circle ends 6 px into the cell", inCell: 6, lives: false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			// The spikes hang in the air from y=400; the post's top holds the player's circle there
+			const spikesTop = 400.0
+			top := spikesTop + tt.inCell
+			room, clock, player := tileRoom(t, 350, top-constants.PlayerRadius)
+			addPost(room, "post", 340, top)
+			addSpikes(room, "spikes", 340, spikesTop)
+			runTicks(room, clock, 500*time.Millisecond)
+			if y := stateNumber(t, player, constants.StateY); !playerDead(t, player) && y != top-constants.PlayerRadius {
+				t.Fatalf("the player moved to y=%v", y)
+			}
+			if dead := playerDead(t, player); dead == tt.lives {
+				t.Errorf("dead = %v after 0.5 s, want %v", dead, !tt.lives)
+			}
+		})
+	}
+}
+
+// A dead player on a pad or in spikes is neither thrown nor killed again
+func TestTiles_DeadPlayer_Unchanged(t *testing.T) {
+	t.Parallel()
+	for _, objectType := range []string{constants.ObjectTypeJumpPad, constants.ObjectTypeSpikes} {
+		t.Run(objectType, func(t *testing.T) {
+			t.Parallel()
+			room, clock, player := tileRoom(t, 350, groundY)
+			player.StartDead()
+			if objectType == constants.ObjectTypeJumpPad {
+				addPad(room, "tile", 340, groundY)
+			} else {
+				addSpikes(room, "tile", 340, groundY)
+			}
+			for range 10 {
+				clock.Advance(testTickInterval)
+				result := applyEvent(room, roomTick(room))
+				for _, event := range result.Events {
+					if event.EventType == game_objects.EventJumpPadUsed || event.EventType == game_objects.EventPlayerDied {
+						t.Fatalf("a %s event for a dead player: %v", event.EventType, event.Data)
+					}
+				}
+			}
+			if dy := stateNumber(t, player, constants.StateDy); dy != 0 {
+				t.Errorf("dy = %v, want 0", dy)
+			}
+			if stats, _ := room.GetPlayerStats("player"); stats.Deaths != 0 {
+				t.Errorf("%d deaths, want none", stats.Deaths)
+			}
+		})
+	}
+}
+
+// A player whom a stomp or a blast kills in the tick it enters spikes gives its killer the kill,
+// and dies once
+func TestSpikes_KillInTheSameTick_Counts(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		name string
+		// setUp sets up the kill for the next tick, and returns the victim's spikes cell
+		setUp func(t *testing.T, room *GameRoom) (x, y float64)
+	}{
+		{name: "stomp", setUp: func(t *testing.T, room *GameRoom) (float64, float64) {
+			t.Helper()
+			startStomp(t, room,
+				stompPlayer{id: "killer", x: openX, y: groundY - 41, dy: fastestFall},
+				stompPlayer{id: "victim", x: openX, y: groundY})
+			return openX - tileSize/2, groundY
+		}},
+		{name: "blast", setUp: func(t *testing.T, room *GameRoom) (float64, float64) {
+			t.Helper()
+			placePlayer(room, roomPlayer(t, room, "killer"), 600, 100)
+			placePlayer(room, roomPlayer(t, room, "victim"), openX+50, groundY)
+			dropBombArrow(t, room)
+			return openX + 50 - tileSize/2, groundY
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			room, clock := newManualClockRoom(t, nil)
+			x, y := tt.setUp(t, room)
+			// The spikes come under the victim now, so the tick of the kill is the first they can kill in
+			addSpikes(room, "spikes", x, y)
+
+			update := tickUpdate(t, room, clock)
+			deaths := deathEventsOf(update)
+			if len(deaths) != 1 || deaths["victim"]["killerID"] != "killer" {
+				t.Fatalf("deaths %v, want the killer to kill the victim", deaths)
+			}
+			if cause, exists := deaths["victim"]["cause"]; exists {
+				t.Errorf("the cause is %v, want none", cause)
+			}
+			if stats, _ := room.GetPlayerStats("victim"); stats.Deaths != 1 {
+				t.Errorf("the victim has %d deaths, want 1", stats.Deaths)
+			}
+			if stats, _ := room.GetPlayerStats("killer"); stats.Kills != 1 {
+				t.Errorf("the killer has %d kills, want 1", stats.Kills)
 			}
 		})
 	}
