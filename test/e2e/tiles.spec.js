@@ -5,6 +5,11 @@ const MAP_TYPE = 'foundry';
 const FLOOR_Y = 480;
 // How far a jump lifts a player, and a throw of a jump pad: about 257 px
 const JUMP_RISE_PX = 200;
+// How close to the centre of a cell a player lets go of its key to fall onto it
+const OVER_CELL_PX = 6;
+
+// The x of the centre of a cell, which is 20 px wide
+const centreOf = (cell) => cell.x + 10;
 
 // The tiles the game client in this page holds, as {objectType, x, y}
 const heldTiles = (page) => page.evaluate(() =>
@@ -70,9 +75,11 @@ async function steerTo(page, name, cells, done, timeout) {
     reachedFloor ||= Math.abs(y - FLOOR_Y) < 2;
     let key = 'd';
     if (reachedFloor) {
-      const nearest = cells.reduce((best, cell) => Math.abs(cell.x + 10 - x) < Math.abs(best.x + 10 - x) ? cell : best);
-      const gap = nearest.x + 10 - x;
-      key = Math.abs(gap) < 6 ? null : gap > 0 ? 'd' : 'a';
+      const nearest = cells.reduce((best, cell) => Math.abs(centreOf(cell) - x) < Math.abs(centreOf(best) - x) ? cell : best);
+      const gap = centreOf(nearest) - x;
+      if (Math.abs(gap) < OVER_CELL_PX) key = null;
+      else if (gap > 0) key = 'd';
+      else key = 'a';
     }
     still = held.key && x === lastX ? still + 1 : 0;
     lastX = x;
