@@ -552,6 +552,39 @@ def make_callback(
     return TrainingCallback()
 
 
+def load_learner(
+    init: Path,
+    env: Any,
+    device: str,
+    learning_rate: Callable[[float], float],
+    seed: int,
+) -> Any:
+    """Load the model to train on from, with this run's schedule and settings.
+
+    `custom_objects` replaces only what the file holds, and this script's own
+    checkpoints hold no schedule, so the schedule is also passed as an
+    attribute, which SB3 sets after loading and builds `lr_schedule` from.
+    `custom_objects` keeps an older file's pickled schedule from being loaded.
+    """
+    from stable_baselines3 import PPO
+
+    return PPO.load(
+        init,
+        env=env,
+        device=device,
+        custom_objects={
+            "learning_rate": learning_rate,
+            "lr_schedule": learning_rate,
+            "ent_coef": ENTROPY_START,
+            "seed": seed,
+            "n_steps": N_STEPS,
+            "batch_size": BATCH_SIZE,
+            "n_envs": env.num_envs,
+        },
+        learning_rate=learning_rate,
+    )
+
+
 def train(
     url: str,
     phase: Phase,
@@ -599,20 +632,7 @@ def train(
 
     env = make_worker_env(url, phase.lineups, rooms, phase.seed, pool)
     try:
-        model = PPO.load(
-            init,
-            env=env,
-            device=device,
-            custom_objects={
-                "learning_rate": learning_rate,
-                "lr_schedule": learning_rate,
-                "ent_coef": ENTROPY_START,
-                "seed": phase.seed,
-                "n_steps": N_STEPS,
-                "batch_size": BATCH_SIZE,
-                "n_envs": env.num_envs,
-            },
-        )
+        model = load_learner(init, env, device, learning_rate, phase.seed)
         try:
             model.learn(
                 # SB3 adds these to the steps already done.

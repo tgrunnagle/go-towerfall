@@ -27,10 +27,12 @@ import numpy as np
 import pytest
 import torch
 from stable_baselines3 import PPO
+from stable_baselines3.common.vec_env import DummyVecEnv
 
 from bot.controls import CONTROL_DIMS
 from bot.gym.opponents import VariedRuleBasedOpponent
 from bot.observation.egocentric import EgocentricObservationBuilder
+from tests.unit.fixed_spaces_env import FixedSpacesEnv
 
 _BOT2 = Path(__file__).resolve().parents[2]
 _SCRIPT = _BOT2 / "scripts" / "train_free_for_all.py"
@@ -126,6 +128,27 @@ class TestCheckpoints:
         loaded = PPO.load(checkpoint, device="cpu")
         assert loaded.lr_schedule(1.0) == pytest.approx(3e-4)
         assert loaded.num_timesteps == model.num_timesteps
+
+    @pytest.mark.parametrize("source", ["checkpoint", "registry"])
+    def test_training_on_uses_the_run_schedule(
+        self, tmp_path: Path, source: str
+    ) -> None:
+        """Also from a checkpoint of this script's, which holds no schedule."""
+        path = _BOT2 / "pretrained" / "models" / "ppo_gen_001" / "model.zip"
+        if source == "checkpoint":
+            checkpoint = tmp_path / "checkpoint.zip"
+            script.save_checkpoint(PPO.load(path, device="cpu"), checkpoint)
+            path = checkpoint
+
+        def schedule(progress_remaining: float) -> float:
+            return 1e-3 * progress_remaining
+
+        env = DummyVecEnv([FixedSpacesEnv, FixedSpacesEnv])
+        model = script.load_learner(path, env, "cpu", schedule, seed=0)
+
+        assert model.lr_schedule(0.5) == pytest.approx(5e-4)
+        assert model.n_envs == 2
+        assert model.n_steps == script.N_STEPS
 
 
 def _hyperparameters(model_id: str) -> dict[str, Any]:
