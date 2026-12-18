@@ -1,6 +1,6 @@
 import {
-  aimAt, DRAW_MS, expect, expectOnGround, expectPlayers, expectPlaying, expectShown, heldPlayers, OPEN_MAP_TYPE, openCreateForm,
-  shownTexts, startTwoPlayerGame, test,
+  aimAt, DRAW_MS, expect, expectOnGround, expectPlayers, expectPlaying, expectShown, fillCreateForm, heldMap, heldPlayers,
+  OPEN_MAP_TYPE, openCreateForm, shownTexts, startedRequest, startTwoPlayerGame, test,
 } from './game.js';
 
 // Points the mouse of shooter at target and shoots at full charge. Both stand on the ground.
@@ -52,6 +52,57 @@ test('the lobby offers a match to 3, 5 or 10 rounds or free play, and preselects
   await expect(firstTo.getByRole('option')).toHaveText(['3 rounds', '5 rounds', '10 rounds', 'Free play (no rounds)']);
 });
 
+for (const { name, options, fill, want } of [
+  { name: 'off at first', want: false },
+  { name: 'on once ticked', options: { suddenDeath: true }, want: true },
+  {
+    name: 'off in free play, also if it was ticked before',
+    options: { suddenDeath: true },
+    fill: async (page, suddenDeath) => {
+      await page.getByLabel('First to').selectOption('Free play (no rounds)');
+      await expect(suddenDeath).not.toBeChecked();
+      await expect(suddenDeath).toBeDisabled();
+    },
+    want: false,
+  },
+]) {
+  test(`sudden death is ${name}`, async ({ newPlayerPage }) => {
+    const page = await newPlayerPage();
+    await openCreateForm(page);
+    const suddenDeath = page.getByLabel('Sudden death');
+    await expect(suddenDeath).not.toBeChecked();
+    await expect(suddenDeath).toBeEnabled();
+    await expect(suddenDeath).toHaveAccessibleDescription('Lava rises after 40 seconds');
+
+    await fillCreateForm(page, 'Alice', options);
+    await fill?.(page, suddenDeath);
+    expect((await startedRequest(page)).suddenDeath).toBe(want);
+  });
+}
+
+// Whether the canvas has the red of the lava near its bottom, below the ground of the open map
+const showsLava = (page) => page.evaluate(() => {
+  const { canvas, ctx } = window.gameInstance;
+  const [red, green, blue] = ctx.getImageData(canvas.width / 2, canvas.height * 0.995, 1, 1).data;
+  return red > 150 && green < 130 && blue < 120;
+});
+
+test('two players who stand still see the lava come, and it ends the round', async ({ newPlayerPage }) => {
+  test.setTimeout(90_000); // the lava rises after 40 s
+  const { alice, bob } = await startTwoPlayerGame(newPlayerPage, {
+    mapType: OPEN_MAP_TYPE, firstTo: '3 rounds', suddenDeath: true, items: 'No items',
+  });
+  const pages = [alice, bob];
+  const onBoth = (check) => Promise.all(pages.map(check));
+  await expectOnGround(alice);
+  await onBoth(async page => expect(await showsLava(page)).toBe(false));
+
+  await onBoth(page => expect.poll(() => shownTexts(page), { intervals: [200], timeout: 50_000 }).toContain('Sudden death'));
+  await onBoth(page => expect.poll(() => showsLava(page), { intervals: [100] }).toBe(true));
+  // Both stand on the ground, so it reaches them at once
+  await expectShown(pages, 'Lava', 'Draw', 'Alice  0', 'Bob  0');
+});
+
 test('two players play a round, and both see the countdowns and the score', async ({ newPlayerPage }) => {
   const { alice, bob } = await startTwoPlayerGame(async () => {
     const page = await newPlayerPage();
@@ -91,7 +142,8 @@ test('two players play a round, and both see the countdowns and the score', asyn
 test('two players play a match to its end, and both see the winner and the awards', async ({ newPlayerPage }) => {
   // Three rounds, each with its countdown and the 3 s after the winning kill
   test.setTimeout(60_000);
-  const { alice, bob } = await startTwoPlayerGame(newPlayerPage, { mapType: OPEN_MAP_TYPE, firstTo: '3 rounds' });
+  // Without items, so that Bob, two wins behind, gets no comeback shield in the last round
+  const { alice, bob } = await startTwoPlayerGame(newPlayerPage, { mapType: OPEN_MAP_TYPE, firstTo: '3 rounds', items: 'No items' });
   const pages = [alice, bob];
   for (const round of [1, 2, 3]) {
     await expectPlaying(alice);
@@ -103,6 +155,20 @@ test('two players play a match to its end, and both see the winner and the award
   await expectShown(pages, 'Alice  3', 'Bob  0', 'Alice wins the match', 'Trigger-happy  Alice  3');
 });
 
+test('who kills the player who won the last round by a kill takes revenge', async ({ newPlayerPage }) => {
+  const { alice, bob } = await startTwoPlayerGame(newPlayerPage, { mapType: OPEN_MAP_TYPE, firstTo: '3 rounds' });
+  const pages = [alice, bob];
+  await expectPlaying(alice);
+  await expectOnGround(alice);
+  await shoot(alice, 'Alice', 'Bob');
+  await expectShown(pages, 'Alice wins the round');
+
+  await expectPlaying(bob);
+  await expectOnGround(bob);
+  await shoot(bob, 'Bob', 'Alice');
+  await expectShown(pages, 'Bob wins the round', 'Revenge!');
+});
+
 test('a free-play game shows no score', async ({ newPlayerPage }) => {
   const { alice, bob } = await startTwoPlayerGame(newPlayerPage, { firstTo: 'Free play (no rounds)' });
   for (const page of [alice, bob]) {
@@ -111,4 +177,82 @@ test('a free-play game shows no score', async ({ newPlayerPage }) => {
     expect(texts).toEqual(expect.arrayContaining(['Alice', 'Bob']));
     expect(texts.filter(text => /^(Alice|Bob) {2}\d|second player|wins|Draw/.test(text))).toEqual([]);
   }
+});
+
+// The player in page moves with A or D, whichever its place on the map lets it, seen in watcher
+async function expectMovesEitherWay(page, name, watcher) {
+  const x = async () => (await heldPlayers(watcher)).find(player => player.name === name).x;
+  for (const key of ['d', 'a']) {
+    const startX = await x();
+    await page.keyboard.down(key);
+    try {
+      await expect.poll(async () => Math.abs(await x() - startX), { timeout: 3000 }).toBeGreaterThan(10);
+      return;
+    } catch {
+      // A wall on this side; try the other one
+    } finally {
+      await page.keyboard.up(key);
+    }
+  }
+  throw new Error(`${name} moved neither way`);
+}
+
+test('the create form offers a new map every round, ticked at first and off in free play', async ({ page }) => {
+  await openCreateForm(page);
+  const rotation = page.getByLabel('New map every round');
+  const hint = page.getByText('The map of the first round');
+  await expect(rotation).toBeChecked();
+  await expect(rotation).toBeEnabled();
+  await expect(hint).toBeVisible();
+
+  await page.getByLabel('First to').selectOption('Free play (no rounds)');
+  await expect(rotation).not.toBeChecked();
+  await expect(rotation).toBeDisabled();
+  await expect(hint).toBeHidden();
+
+  // The choice comes back with the rounds
+  await page.getByLabel('First to').selectOption('3 rounds');
+  await expect(rotation).toBeChecked();
+  await rotation.uncheck();
+  await expect(hint).toBeHidden();
+});
+
+for (const { name, options, want } of [
+  { name: 'ticked', options: { mapRotation: true }, want: { mapRotation: true, roundsToWin: 5 } },
+  { name: 'unticked', options: {}, want: { mapRotation: false, roundsToWin: 5 } },
+  { name: 'in free play', options: { mapRotation: true, firstTo: 'Free play (no rounds)' }, want: { mapRotation: false, roundsToWin: 0 } },
+]) {
+  test(`the create form sends mapRotation ${name}`, async ({ page }) => {
+    await openCreateForm(page);
+    await fillCreateForm(page, 'Alice', options);
+    expect(await startedRequest(page)).toMatchObject(want);
+  });
+}
+
+test('with a new map every round, two players play round 2 on another map', async ({ newPlayerPage }) => {
+  const { alice, bob } = await startTwoPlayerGame(newPlayerPage, { mapType: OPEN_MAP_TYPE, firstTo: '3 rounds', mapRotation: true });
+  const pages = [alice, bob];
+  const first = await heldMap(alice);
+  expect(first.blocks.length).toBeGreaterThan(0);
+  for (const page of pages) await expect.poll(() => heldMap(page)).toEqual(first);
+
+  await expectPlaying(alice);
+  await expectOnGround(alice);
+  await shoot(alice, 'Alice', 'Bob');
+  await expectShown(pages, 'Alice  1', 'Bob  0');
+
+  // Round 2, on another map with another theme, the same for both
+  for (const page of pages) {
+    await expect.poll(() => page.evaluate(() => window.gameInstance.gameStateManager.match?.round)).toBe(2);
+  }
+  const second = await heldMap(alice);
+  expect(second.blocks).not.toEqual(first.blocks);
+  expect(second.theme).not.toEqual(first.theme);
+  await expect.poll(() => heldMap(bob)).toEqual(second);
+  await expect.poll(() => alice.evaluate(() => window.gameInstance.gameStateManager.blockLayer.isBackdropLoaded())).toBe(true);
+
+  // And they can play it
+  await expectPlaying(alice);
+  await expectMovesEitherWay(alice, 'Alice', bob);
+  await expectMovesEitherWay(bob, 'Bob', alice);
 });

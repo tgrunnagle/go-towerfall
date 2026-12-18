@@ -102,6 +102,9 @@ type GameUpdate struct {
 	TrainingInfo     *TrainingStateInfo `json:"trainingInfo,omitempty"`     // Training metadata for spectators
 	// Match is the score, in every update of a match room and in no other
 	Match *MatchStateInfo `json:"match,omitempty"`
+	// MapTheme is the theme of the map the states were read on, the art to draw it with. Every
+	// full update has it, so that it changes with the blocks; other updates leave it out
+	MapTheme string `json:"mapTheme,omitempty"`
 	// RoomEffects are the effects of room items that act on everyone in the room, each kind
 	// with the sim time in milliseconds, in the unit of SimTimeMs, at which it ends. Every
 	// update has them, so that a player who joins sees them; it is left out when none acts
@@ -199,6 +202,8 @@ type MatchStateInfo struct {
 	// Awards are given when a match is won, in the order of the award kinds, and kept until
 	// match_over ends. Left out in the other phases and when there are none
 	Awards []MatchAward `json:"awards,omitempty"`
+	// Lava is how the lava rises in this round, while playing in a room with sudden death
+	Lava *LavaInfo `json:"lava,omitempty"`
 }
 
 // The kinds of award, in the order an update lists them
@@ -217,6 +222,15 @@ type MatchAward struct {
 	PlayerID string `json:"playerId"`
 	Name     string `json:"name"`
 	Count    int    `json:"count"`
+}
+
+// LavaInfo says how the surface of the lava moves in a round: evenly from FromY at StartMs to ToY
+// at EndMs. The times are sim times in milliseconds, in the unit of GameUpdate.SimTimeMs
+type LavaInfo struct {
+	StartMs int64   `json:"startMs"`
+	EndMs   int64   `json:"endMs"`
+	FromY   float64 `json:"fromY"`
+	ToY     float64 `json:"toY"`
 }
 
 // MatchScore is one player's rounds won in the match

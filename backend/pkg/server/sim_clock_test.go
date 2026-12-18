@@ -61,14 +61,14 @@ func placeArrowOnVictim(t *testing.T, room *GameRoom, killer, victim *game_objec
 	const victimX, victimY = 400.0, 200.0
 	victim.SetState(constants.StateX, victimX)
 	victim.SetState(constants.StateY, victimY)
-	arrow := game_objects.NewArrowGameObject("arrow-on-"+victim.GetID(), killer, victimX+100, victimY, 0.5, room.Map.WrapPosition, room.Clock())
+	arrow := game_objects.NewArrowGameObject("arrow-on-"+victim.GetID(), killer, victimX+100, victimY, 0.5, room.wrapPosition, room.Clock())
 	arrow.SetState(constants.StateX, victimX)
 	arrow.SetState(constants.StateY, victimY)
 	room.addObject(arrow)
 }
 
 func isRespawnLocation(room *GameRoom, x, y float64) bool {
-	for _, loc := range room.Map.GetRespawnLocations() {
+	for _, loc := range room.currentMap().GetRespawnLocations() {
 		if loc.X == x && loc.Y == y {
 			return true
 		}
@@ -320,8 +320,8 @@ func TestGameRoom_DifferentSeeds_VarySpawn(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Failed to create room: %v", err)
 		}
-		if len(room.Map.GetRespawnLocations()) < 2 {
-			t.Fatalf("map has %d respawn locations, want more than one", len(room.Map.GetRespawnLocations()))
+		if len(room.currentMap().GetRespawnLocations()) < 2 {
+			t.Fatalf("map has %d respawn locations, want more than one", len(room.currentMap().GetRespawnLocations()))
 		}
 		addPlayer(t, room, "player")
 		return playerXY(t, roomPlayer(t, room, "player"))

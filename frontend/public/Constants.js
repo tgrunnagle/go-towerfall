@@ -250,6 +250,11 @@ export class Constants {
     static MATCH_SCORE_PADDING_PX = 6;
     static MATCH_SCORE_LINE_HEIGHT_PX = 22;
 
+    // Crown of the leader of a match, over its head and next to its name in the score (see Crown.js)
+    static CROWN_GAP_PX = 4; // between the crown and what it is next to
+    static CROWN_PLAIN_COLOR = '#e5a536'; // until its sprite is loaded
+    static CROWN_OUTLINE_COLOR = '#2a1a1c';
+
     // Countdown of a round (see Countdown.js). The steps mirror roundCountdown, 1.8 s, in
     // backend/pkg/server/match.go
     static COUNTDOWN_STEPS = 3;
@@ -269,6 +274,22 @@ export class Constants {
     static ROOM_EFFECT_HEIGHT_PX = 32; // the item's icon, at the art scale, fits in it
     static ROOM_EFFECT_GAP_PX = 6; // between the icon and the text, and between banners
 
+    // Lava of a match with sudden death (see Lava.js)
+    static LAVA_COLOR = '#ff8a3d'; // of the notice, and of the lava in the kill feed
+    static LAVA_FILL_COLOR = 'rgba(214, 52, 18, 0.8)'; // what is below the surface shows faintly
+    static LAVA_SURFACE_COLOR = '#ffd23e';
+    static LAVA_SURFACE_LINE_WIDTH = 3;
+    static LAVA_WAVE_HEIGHT_PX = 1.5; // up and down from the surface that kills, so that its edge stays true
+    static LAVA_WAVE_LENGTH_PX = 80;
+    static LAVA_WAVE_HZ = 0.5; // waves that pass a place per second
+    static LAVA_WAVE_STEP_PX = 10; // between two points of the drawn surface
+    static LAVA_WARNING_MS = 3000; // how long before the lava rises the notice shows
+    static LAVA_WARNING_TEXT = 'Sudden death';
+    static LAVA_WARNING_FONT = '48px VT323, Arial';
+    static LAVA_WARNING_BG_COLOR = 'rgba(0, 0, 0, 0.7)';
+    static LAVA_WARNING_PADDING_PX = 16;
+    static LAVA_WARNING_HEIGHT_PX = 56;
+
     // Kill feed (see KillFeed.js)
     static KILL_FEED_MAX_LINES = 4;
     static KILL_FEED_TIME_MS = 4000;
@@ -278,6 +299,8 @@ export class Constants {
     static KILL_FEED_PADDING_PX = 8;
     static KILL_FEED_LINE_HEIGHT_PX = 24;
     static KILL_FEED_LINE_GAP_PX = 4;
+    static KILL_FEED_CALL_COLOR = '#ffd23e'; // of a call such as "Revenge!"
+    static DOUBLE_KILL_MS = 2000; // longest gap between two kills by a player in one round that still counts as a double kill (see KillCalls.js)
 
     // Plain reticle, drawn until its sprite is loaded
     static RETICLE_RADIUS_PX = 9;

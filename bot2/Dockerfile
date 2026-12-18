@@ -1,6 +1,20 @@
 # The Bot Service, which runs live bots on the CPU. Training runs from a checkout.
 FROM python:3.11.18-slim-trixie
 
+# 3.11.18-slim-trixie, the newest image of 3.11.18, still ships glibc 2.41-12+deb13u5,
+# OpenSSL 3.5.9 and shadow 4.17.4-2, with fixable High findings that Grype fails
+# integration.yml on. Remove this once the base image ships the fixed packages: when
+# Dependabot opens a patch bump of python, drop this step if Grype passes without it.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends --only-upgrade \
+        libc6 libc-bin libssl3t64 openssl openssl-provider-legacy login.defs passwd \
+    && rm -rf /var/lib/apt/lists/*
+
+# The image's own pip, setuptools and wheel, which nothing uses: the service runs in
+# the environment uv builds below. They carry findings of their own (setuptools
+# vendors old jaraco.context and wheel).
+RUN python -m pip uninstall -y pip setuptools wheel
+
 COPY --from=ghcr.io/astral-sh/uv:0.13.17 /uv /usr/local/bin/
 
 WORKDIR /app

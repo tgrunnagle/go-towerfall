@@ -124,6 +124,8 @@ Async communication with the Go backend.
 
 **WebSocket URL:** in WebSocket mode the client opens one connection per game, to `ws_url` with `roomId=<room ID>` added to its query. A query that `ws_url` has already is kept. A dropped connection is not opened again.
 
+**Order of full updates:** updates can arrive in another order than the server read their states in (see [backend.md](backend.md#websocket-protocol)). The client drops a full update whose `seq` is lower than that of the last full one it applied to its cached state, so a late one cannot bring back the blocks of a map the room has left in a [match with map rotation](backend.md#matches). It still passes the message to its handlers, which read the cached state. Other updates apply whatever their `seq`: they carry no blocks. A new connection starts the order again.
+
 **Key methods:** `create_game()`, `join_game()`, `get_game_state()`, `step()`, `send_keyboard_input()`, `send_direction()`
 
 **Key endpoints:** `/api/createGame`, `/api/joinGame`, `/api/rooms/{id}/state`, `/api/rooms/{id}/players/{pid}/actions`. The stepped environment calls `/api/createGame`, `/api/joinGame` and `/api/training/step` itself, with one synchronous `httpx.Client`.
@@ -489,7 +491,7 @@ The Bot Service runs live bots: it joins games with them and plays until they le
 
 **Shipped model:** a trained model in `bot2/models/`, a model registry in the repository that the service's image contains. There is none yet. Loading a model can run code from its file, so models come only through a reviewed PR, which copies one there from the registry it was trained in (see the [bot2 README](../../bot2/README.md#shipping-a-model)). `TestShippedModels` fails if one does not load or fit. [Pretrained models](#evaluation-trainingpolicy_rolloutpy) are a start for training, and are not in the image.
 
-**Deployment:** `task compose` and the [kind deployment](../../k8s/README.md) run the image built from `bot2/Dockerfile` and set `BOT_SERVICE_URL` on the backend. It is never published to a host port or routed to by the tunnel.
+**Deployment:** `task compose` and the [kind deployment](../../k8s/README.md) run the image built from `bot2/Dockerfile` and set `BOT_SERVICE_URL` on the backend. It is never published to a host port or routed to by the tunnel. A release publishes the image as `bot2`, with the shipped models in it; [Running the Bot Service from a Release](../../k8s/README.md#running-the-bot-service-from-a-release) says what a cluster has to set.
 
 **Adding a bot:** `/bots/spawn` answers once the bot has joined (its WebSocket connection included) or was refused, and after 8 s at the latest (`SPAWN_TIMEOUT_SEC`), below the 10 s for which the backend waits. A bot that has not joined by then is given up, and what it holds is closed after the answer. If its join did succeed, the server removes the player that never connected. The join is sent once and never retried, as a lost answer may hide a join that succeeded. A refusal has the body `{"success": false, "bot_id": null, "error": "..."}`:
 

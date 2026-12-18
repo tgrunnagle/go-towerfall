@@ -28,6 +28,9 @@ class GameUpdate(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     full_update: bool = Field(alias="fullUpdate")
+    # Grows with each update of a room, so that of two updates the newer is known. None
+    # for an update that the server did not number, as one built from GET /state
+    seq: int | None = None
     object_states: dict[str, dict[str, Any] | None] = Field(alias="objectStates")
     sim_time_ms: int | None = Field(default=None, alias="simTimeMs")
     events: list[GameUpdateEvent] = Field(default_factory=list)
