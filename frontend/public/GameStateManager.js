@@ -8,7 +8,8 @@ import { CrumbleGameObject } from './game_objects/CrumbleGameObject.js';
 import { AnimationsManager, createBlinkPuff, createCatchFlash, createExplosionRing, createShieldPop, createSwapRing } from './AnimationsManager.js';
 import { BlockLayer } from './BlockLayer.js';
 import { Countdown, GO_STEP } from './Countdown.js';
-import { matchLeader } from './Crown.js';
+import { crownedIds } from './Crown.js';
+import { canSwitchTeam, drawTeamSwitchHint } from './TeamSwitch.js';
 import { isDevMode } from './DevMode.js';
 import { Constants } from './Constants.js';
 import { createBurstAnimation, Impact, isReducedMotion } from './KillEffects.js';
@@ -328,11 +329,11 @@ export class GameStateManager {
         this.markLeader();
     }
 
-    // Tells each player whether it leads the match, which gives it a crown
+    // Tells each player whether it leads the match, alone or with its team, which gives it a crown
     markLeader() {
-        const leaderId = matchLeader(this.match);
+        const crowned = crownedIds(this.match);
         Object.entries(this.gameObjects).forEach(([objectId, gameObject]) => {
-            if (gameObject instanceof PlayerGameObject) gameObject.setClientState(objectId === leaderId, 'isLeader');
+            if (gameObject instanceof PlayerGameObject) gameObject.setClientState(crowned.has(objectId), 'isLeader');
         });
     }
 
@@ -400,6 +401,9 @@ export class GameStateManager {
             : 0;
         this.roomEffects.drawBanners(canvasCtx, timestamp, this.canvasSizeX / 2, matchScoreBottom + Constants.OVERLAY_MARGIN_PX);
         this.lava.drawWarning(canvasCtx, timestamp, this.canvasSizeX / 2, this.canvasSizeY / 3);
+        if (this.canSwitchTeam()) {
+            drawTeamSwitchHint(canvasCtx, this.canvasSizeX / 2, this.canvasSizeY - Constants.OVERLAY_MARGIN_PX);
+        }
         if (this.isWatching()) {
             this.itemVote.draw(canvasCtx, timestamp, this.canvasSizeX / 2, this.canvasSizeY - Constants.OVERLAY_MARGIN_PX,
                 { canVote: this.isCurrentPlayerDead() });
@@ -571,6 +575,11 @@ export class GameStateManager {
     // its player dead
     isWatching() {
         return !this.hasCurrentPlayer() || this.isCurrentPlayerDead();
+    }
+
+    // Whether the current player may switch teams now (see TeamSwitch.js)
+    canSwitchTeam() {
+        return this.hasCurrentPlayer() && canSwitchTeam(this.match, this.currentPlayerObjectId);
     }
 
     // The candidate of the item vote that the key or the D-pad button at a place from 0 votes

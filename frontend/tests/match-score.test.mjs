@@ -3,7 +3,7 @@ import { beforeEach, test } from 'node:test';
 
 import { Constants } from '../public/Constants.js';
 import { GameStateManager } from '../public/GameStateManager.js';
-import { playerColor } from '../public/game_objects/PlayerGameObject.js';
+import { playerColor, teamColor } from '../public/game_objects/PlayerGameObject.js';
 import { AWARD_TITLES, drawMatchScore } from '../public/MatchScore.js';
 import { sprites } from '../public/Sprites.js';
 import { FakeCanvas, FakeContext, fakeClock, installFakeBrowser, playerDied, playerState, statesById } from './fake-browser.mjs';
@@ -53,6 +53,59 @@ test('the score shows each player in its colour, and how the round ended', () =>
             ...(status ? [{ text: status, color: '#FFFFFF' }] : []),
         ], phase);
     }
+});
+
+test('with teams the score shows each team in its colour, and which won', () => {
+    // Ann and Cy play Bob, of a long name, and Dee, at 2 to 0
+    const players = statesById(
+        playerState('p1', { team: 1 }), playerState('p2', { team: 2 }), playerState('p3', { team: 1 }), playerState('p4', { team: 2 }));
+    const teamMatch = (phase, state) => matchState(phase, {
+        scores: [
+            { playerId: 'p1', name: 'Ann', team: 1, wins: 2 }, { playerId: 'p2', name: LONG_NAME, team: 2, wins: 0 },
+            { playerId: 'p3', name: 'Cy', team: 1, wins: 2 }, { playerId: 'p4', name: 'Dee', team: 2, wins: 0 },
+        ],
+        ...state,
+    });
+    const cases = [
+        { phase: 'playing', status: null },
+        { phase: 'round_over', winnerTeam: 1, status: 'Orange wins the round' },
+        { phase: 'round_over', status: 'Draw' },
+        { phase: 'match_over', winnerTeam: 2, status: 'Blue wins the match' },
+    ];
+    for (const { phase, winnerTeam, status } of cases) {
+        const manager = new GameStateManager();
+        manager.setCanvasSize(800, 600);
+        manager.handleGameStateUpdate({ seq: 1, fullUpdate: true, objectStates: players, match: teamMatch(phase, { winnerTeam }) });
+        const color = (id) => manager.gameObjects[id].getPlayerColor();
+        assert.equal(color('p1'), teamColor(1), 'a player has the colour of its team');
+        assert.equal(color('p3'), color('p1'));
+        assert.equal(color('p4'), color('p2'));
+        assert.notEqual(color('p1'), color('p2'));
+        assert.deepEqual(centredTexts(manager), [
+            { text: 'Ann, Cy  2', color: teamColor(1) },
+            { text: 'A name longer th, Dee  0', color: teamColor(2) },
+            ...(status ? [{ text: status, color: '#FFFFFF' }] : []),
+        ], phase);
+    }
+});
+
+test('with teams the awards are in the colour of the team, and a big team takes more lines', () => {
+    const scores = Array.from({ length: 10 }, (_, i) => ({ playerId: `p${i}`, name: `N${i}`, team: i % 2 === 0 ? 1 : 2, wins: 1 }));
+    const match = matchState('match_over', {
+        winnerTeam: 1, scores, awards: [{ kind: 'shots', playerId: 'p3', name: 'N3', count: 4 }, { kind: 'catches', playerId: 'gone', name: 'Cy', count: 2 }],
+    });
+    const ctx = new FakeContext(new FakeCanvas(800, 600));
+    drawMatchScore(ctx, match, 400, Constants.OVERLAY_MARGIN_PX);
+    const lines = ctx.drawn.filter(({ name }) => name === 'fillText').map(({ args, fillStyle }) => ({ text: args[0], color: fillStyle }));
+    assert.deepEqual(lines, [
+        { text: 'N0, N2, N4, N6  1', color: teamColor(1) },
+        { text: 'N8', color: teamColor(1) },
+        { text: 'N1, N3, N5, N7  1', color: teamColor(2) },
+        { text: 'N9', color: teamColor(2) },
+        { text: 'Orange wins the match', color: '#FFFFFF' },
+        { text: 'Trigger-happy  N3  4', color: teamColor(2) },
+        { text: 'Best catcher  Cy  2', color: playerColor('gone') }, // left the room
+    ]);
 });
 
 test('free play shows no score, also after a match', () => {

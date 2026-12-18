@@ -37,7 +37,7 @@ const CONTROLS = [
     button(5), // RB
     trigger(6, { catches: true }), // LT
     trigger(7, { draws: true }), // RT
-    button(8), // View
+    button(8, { switchesTeam: true }), // View
     button(9), // Menu
     button(10), // left stick, pressed
     button(11), // right stick, pressed
@@ -92,5 +92,7 @@ export function readPad(pad, previous = null, { votes = false } = {}) {
         // The place from 0 of the candidate a D-pad button pressed since the last frame votes
         // for, or null
         votePressed: pressed.find(isVote)?.vote ?? null,
+        // Whether the button that switches teams was pressed since the last frame
+        isTeamSwitchPressed: pressed.some(control => control.switchesTeam),
     };
 }

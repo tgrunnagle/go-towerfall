@@ -170,10 +170,10 @@ Each room runs an independent tick loop with its own game state, except a steppe
 
 ### Matches
 
-A room created with `roundsToWin` plays rounds. The last one standing scores, and the first to `roundsToWin` wins the match. The next match starts by itself. In this section a player is one that is not a spectator.
+A room created with `roundsToWin` plays rounds. The last one standing scores, and the first to `roundsToWin` wins the match. The next match starts by itself. In a room with teams the side that counts is the team: the last team standing scores, and the first team to `roundsToWin` wins the match (see Teams below). In this section a player is one that is not a spectator.
 
 - **Free play**: a room with no rounds. Dead players respawn after 5 s, and nothing below applies.
-- **Round**: a fight in which a dead player stays dead. It ends when at most one player lives.
+- **Round**: a fight in which a dead player stays dead. It ends when at most one player lives, or with teams when at most one team has a living player.
 - **Countdown**: the time at the start of a round, 1.8 s (`roundCountdown`), in which the players are in place and nobody can act.
 - **To act**: to walk, jump, dash, fall fast, shoot or catch. Aiming is not acting.
 - **Match**: rounds until one player has won the set number of them.
@@ -185,11 +185,14 @@ A room created with `roundsToWin` plays rounds. The last one standing scores, an
 - **Map rotation**: a setting of a match room that gives every round but the first a new map.
 - **Sudden death**: a setting of a match room that makes lava rise in every round, so that a round ends in a fight for the high ground.
 - **Lava**: what rises through the room in the last part of a round and kills who is below its surface.
+- **Team**: one of the two sides, 1 (orange) and 2 (blue), of a match room created with teams (`teams` on `POST /api/createGame`, `WithTeams()`). Players of other rooms have none.
+- **Teammate**: another player of the same team. Nobody can harm a teammate (see Harm under [Player](#player)).
 - **Surface**: the height of the lava, as a `y` in px. `y` grows downwards.
 
 | Item | Location |
 |------|----------|
 | `match` struct, `advanceMatch()`, times | [match.go](../../backend/pkg/server/match.go) |
+| `smallerTeam()` (the team of a join), `switchTeam()` (a player switches), `fillEmptyTeam()` (the start of a match), `winTeamRound()`, `winTeamMatch()` | [match.go](../../backend/pkg/server/match.go) |
 | `lavaInfo()` (when and where the lava rises), `resolveLava()` (where it is now) | [match.go](../../backend/pkg/server/match.go) |
 | `ResolveLava()` (whom it kills) | [lava.go](../../backend/pkg/server/game_objects/lava.go) |
 | `restartPlayers()` (clears the arrows and the item, places the players) | [game_room.go](../../backend/pkg/server/game_room.go) |
@@ -201,11 +204,11 @@ A room created with `roundsToWin` plays rounds. The last one standing scores, an
 |---|---|---|
 | `waiting` | Two players are in the room | A new match, with the `countdown` of round 1 |
 | `countdown` | After 1.8 s | `playing`, the same round |
-| `playing` | At most one player lives, or 60 s have passed | `round_over`, or `match_over` if that win was the last one needed |
+| `playing` | At most one player lives (with teams, players of at most one team), or 60 s have passed | `round_over`, or `match_over` if that win was the last one needed |
 | `round_over` | After 3 s, so that the client's [replay](frontend.md#replay-replayjs) of the winning kill fits | The `countdown` of the next round |
 | `match_over` | After 6 s | A new match, with the `countdown` of round 1, or `waiting` with fewer than two players |
 
-- **Score**: the one living player wins the round. If nobody lives, or the 60 s ran out with several alive, the round is a draw and nobody scores. The limit keeps players who hide, or whose connection is lost, from holding everyone else dead. Kills after the round change no wins.
+- **Score**: the one living player wins the round, or with teams the one team with living players. If nobody lives, or the 60 s ran out with several alive (with teams, players of both teams), the round is a draw and nobody scores. The limit keeps players who hide, or whose connection is lost, from holding everyone else dead. Kills after the round change no wins.
 - **Map rotation**: in a room with map rotation (`mapRotation` on `POST /api/createGame`), the start of every round but the room's first, also of the first round of a later match, draws a map with the room's random source: any of the server's maps but the one just played, all equally likely. The map the room was created with is that of its first round. The room reads all maps when it is created, so a round starts without reading a file, and it cannot be created if they differ in [canvas size](#maps). `changeMap()` takes the old map's blocks out of the room with their event subscriptions and puts the new map's in, before the players are placed. The [object manager](#object-management) is the one owner of the room's map (`CurrentMap()`), and holds its lock while it swaps it, so a join, a rejoin or a state request can read the map while a round starts. The start of a round sends a full update, which carries the new blocks and their `mapTheme` (see [WebSocket Protocol](#websocket-protocol)). A room without map rotation keeps its map.
 - **Sudden death**: from 40 s to 60 s after `playing` began (`lavaDelay`, `roundTimeLimit`) the surface moves evenly from the lower wrap line of the room to the upper one, from `y` 640 to -40 at 34 px/s on today's maps.
   - A living player whose centre is below the surface after a tick dies. So does one that has wrapped across the lower edge since the lava began to rise, wherever the surface is: the wrap happens inside the player's own move, and would otherwise carry it over the lava.
@@ -213,12 +216,12 @@ A room created with `roundsToWin` plays rounds. The last one standing scores, an
   - Arrows and an item below the surface stay as they are, and no new item appears until the next round.
   - The lava is gone when the round is over. If it reaches the last living players in the same tick, they all die and the round is a draw. Without sudden death there is no lava.
 - **Starting a round** starts its countdown. It places every player, alive, at a spawn location with 4 arrows and no key held, and leaves no arrows on the map, nor an [item](#item) in the arena or with anybody. Starting a match also clears the wins and the player stats (kills, deaths, self-kills and action counts). The stats otherwise add up over the match.
-- **Comeback shields**: then, in a room with item drops, whatever kinds it drops, every player with at least 2 wins fewer than the player with the most (`comebackWinsBehind`) gets a shield (`giveComebackShields()`, `GiveShield()`). It is an ordinary one, in `fx`, that saves from one death. Who turned items off wants none. So at 2 to 0 the player with 0 wins has one, and at 2 to 1 nobody does. The start of the next round takes it away, used or not, and gives it again only to a player still 2 behind, so a player never has more than one. Round 1 of a match has no wins, so nobody gets one then.
+- **Comeback shields**: then, in a room with item drops, whatever kinds it drops, every player with at least 2 wins fewer than the player with the most (`comebackWinsBehind`), or with teams every player of a team that far behind the other, gets a shield (`giveComebackShields()`, `GiveShield()`). It is an ordinary one, in `fx`, that saves from one death. Who turned items off wants none. So at 2 to 0 the player with 0 wins has one, and at 2 to 1 nobody does. The start of the next round takes it away, used or not, and gives it again only to a player still 2 behind, so a player never has more than one. Round 1 of a match has no wins, so nobody gets one then.
 - **During the countdown** the physics run as always, so a player placed in the air falls to the ground, and the aim follows the input. Of the keys the server only remembers which of A and D are held, and when the countdown ends a player that holds one walks (`EndCountdown()`). A press of W, S, Space or a mouse button is dropped, not saved up ([player_countdown.go](../../backend/pkg/server/game_objects/player_countdown.go)). Dropped and remembered input sends no update. The 60 s of the round and the wait for its first item start when the countdown ends.
 - **Entering `waiting`** clears the wins and places the player that is left the same way.
 - **Respawn**: a death sets no respawn deadline, except while `waiting`, where the player respawns after 5 s.
 - **Joining** in any phase but `waiting`, a player is dead until the next round.
-- **Leaving**: while players remain, the round goes on or ends by who lives. A leave that brings a match in `countdown`, `playing` or `round_over` down to one player makes that player, dead or alive, the winner of the match at once, in `RemovePlayer`. So nobody escapes a loss by leaving and joining again. It adds no round win. It also ends a countdown, so that the player that is left can act.
+- **Leaving**: while players remain, the round goes on or ends by who lives. A leave that brings a match in `countdown`, `playing` or `round_over` down to one player makes that player, dead or alive, the winner of the match at once, in `RemovePlayer`. With teams the same goes for a leave that empties a team: the other team wins the match at once, and a leave that empties no team changes nothing, so teams of three and one play on. So nobody escapes a loss by leaving and joining again. It adds no round win. It also ends a countdown, so that the players that are left can act.
 - **Reset**: `POST /api/rooms/{id}/reset` is refused, since any player may call it and it would undo a lost round.
 - **Awards**: when a match is won, also by a leave, the server gives the awards once, from the stats of that moment (`matchAwards()`). Each goes to the one player in the room with the highest count, so a player that has left gets none. With a tie for the highest count, or a count of 0, nobody gets it. They stay the same until `match_over` ends, also when a player leaves or goes on playing, and the next match starts its counts at 0.
 
@@ -230,6 +233,15 @@ A room created with `roundsToWin` plays rounds. The last one standing scores, an
   | `dashes` | dashes |
   | `self_kills` | self-kills |
 - The server writes one log line per finished match, and none per round.
+
+**Teams:** a match room created with `teams` plays two teams against each other. A player who joins is put on a team, and may then switch teams outside the rounds.
+- **Joining**: a player who joins goes to the smaller team, and to team 1 if both have as many players, also during a match, in which it waits for the next round as anybody does (`smallerTeam()`, in `AddPlayer`). A spectator has no team.
+- **Switching**: a player sends `SwitchTeam` (see [WebSocket Protocol](#websocket-protocol)) to move to the other team (`switchTeam()`). It may do so only outside the rounds: while `waiting`, in a `countdown`, in `round_over` and in `match_over`, and never while `playing`, also when it is dead. The choice is free, so a team may have more players than the other, as three against one. Only the last player of a team cannot switch once a match is on, since a match needs both teams; while `waiting` anybody can. A spectator cannot switch, nor can a player in a room without teams. A switch that is refused is dropped without an answer; one that is done sends a full update, with the new team in the player's state and in `scores`. A switch in a countdown keeps the [comeback shields](#matches) that round started with: they go by the wins of the team the player had then.
+- **Teams stay as chosen**: a new match keeps the teams as they are, also when one is bigger. Only a team that has nobody gets the player of the other team that joined last (`fillEmptyTeam()`), so that a match always has both teams. So after both players of a team have left a match of two against two, the next match is one against one.
+- **Rounds**: a round ends when at most one team has a living player, and that team wins it (`winTeamRound()`). The wins are those of the team, so a dead member scores with its team. A match is won by the first team to `roundsToWin` (`winTeamMatch()`). `match` names the team in `winnerTeam`, and `winnerId` and `winnerName` are empty (see [WebSocket Protocol](#websocket-protocol)).
+- **Harm**: nobody can harm a teammate (see Harm under [Player](#player)).
+- **Awards** stay with players.
+- **Not**: maps have no sides, so teammates spawn where anybody does, and a cloaked teammate is hidden like any other player.
 
 ### Game master
 
@@ -346,6 +358,7 @@ All game entities implement this interface.
 - Respawn (for a match room see [Matches](#matches)): death records a respawn deadline on the room's sim clock (death time + respawn time); the player respawns on the first game tick at or after it. There is no timer: a dead player stays dead until a tick sees the deadline. A respawn time of 0 respawns the player within the tick that killed them. `Reset()` clears a pending deadline. The respawn location avoids living players and landed mines when the map has a free one (see [GameRoom](#gameroom), Spawn locations).
 - Death: an arrow in flight shot by another player, or the player's own [bouncy arrow](#item) after its first bounce, kills on contact, unless the player catches it (see Catching below) or it is a swap arrow (see [Item](#item)), and so do a stomp (see Stomp below) and the blast of a bomb arrow, a mine or a hot potato (see [Item](#item)) and the [lava](#matches) of a match with sudden death, which cannot be caught. So do [spikes](#jump-pad-and-spikes). A [shield](#item) saves the player from any of them once. A player dies at most once per tick: the first arrow that touches it, in the order the arrows entered the room, gets the kill, and the player takes no further part in that tick, also when it respawned at once. Other arrows that touch it fly on.
 - Bounding shape: Circle (radius `rad`, 20 px, or 40 px for a [giant](#item)), for arrows, stomps, pickups and blocks alike. Players pass through each other, except for a stomp
+- **Harm**: one check says whether a player can harm another (`CanHarm()` in [teams.go](../../backend/pkg/server/game_objects/teams.go)): always, unless the two are [teammates](#matches). Arrows, stomps, blasts, mines and hot potatoes all ask it. An arrow of any kind flies through the shooter's teammates, which cannot catch it either. A teammate does not stomp. A blast spares the teammates of its killer, and a mine does not react to those of its shooter. A hot potato is not passed to a teammate. What can kill its own shooter, such as its blast or its bouncy arrow after a bounce, still does. Black holes, the landing of a giant and low gravity move everyone, teammates too, and spikes and the lava kill everyone. Without teams everybody can harm everybody else
 
 **Moving:** the server tracks which of W, A, S and D each player holds, and nothing about other keys.
 - **Steering**: A and D set `dx` to 15 m/s left or right, and releasing them sets it to 0. With both held the one pressed last wins, and releasing it gives the other one back. A repeated key-down of a held key sets `dx` again (a wall may have zeroed it) but does not make it the last pressed.
@@ -390,7 +403,7 @@ All game entities implement this interface.
 - Catching works on the ground, in the air, while committed, during a dash and during a shot cooldown.
 - A death and `Reset()` end the window and the cooldown, so neither outlives a respawn.
 
-**State keys:** `x`, `y`, `dx`, `dy`, `dir`, `rad` (radius in px: 20, or 40 for a [giant](#item)), `h` (health), `dead`, `sht` (shooting), `shts` (shooting start time, sim ms), `shcd` (shot cooldown end, sim ms, same unit as `shts`), `ac` (arrow count), `itm` (kind of the [arrow item](#item) the player holds, or empty), `jc` (jump count: the air moves used; touching ground or a stomp resets it to 0 and a wall jump sets it to 1), `dsh` (dashing, worked out at the time of the read), `dcd` (dash cooldown end, sim ms, same unit as `shcd`), `cth` (catch window open, worked out at the time of the read), `ccd` (catch cooldown end, sim ms, same unit as `shcd`), `fx` (the active [player items](#item): an object of kind to the sim ms at which it ends, same unit as `shcd`, or 0 without an end), `clk` (true in what the other players get of a player that a [cloak](#item) hides, and false in the true state, also of a cloaked player)
+**State keys:** `x`, `y`, `dx`, `dy`, `dir`, `rad` (radius in px: 20, or 40 for a [giant](#item)), `h` (health), `dead`, `sht` (shooting), `shts` (shooting start time, sim ms), `shcd` (shot cooldown end, sim ms, same unit as `shts`), `ac` (arrow count), `itm` (kind of the [arrow item](#item) the player holds, or empty), `jc` (jump count: the air moves used; touching ground or a stomp resets it to 0 and a wall jump sets it to 1), `dsh` (dashing, worked out at the time of the read), `dcd` (dash cooldown end, sim ms, same unit as `shcd`), `cth` (catch window open, worked out at the time of the read), `ccd` (catch cooldown end, sim ms, same unit as `shcd`), `fx` (the active [player items](#item): an object of kind to the sim ms at which it ends, same unit as `shcd`, or 0 without an end), `clk` (true in what the other players get of a player that a [cloak](#item) hides, and false in the true state, also of a cloaked player), `team` (the player's [team](#matches), 1 or 2, only in a match room with teams, also in what the others get of it while it is cloaked)
 
 ### Arrow
 
@@ -466,7 +479,7 @@ All game entities implement this interface.
 - **Low gravity** (`lowgravity`): a room item. It gives everyone in the room **low gravity** for a while.
 
 **Explosion:** a bomb arrow explodes once, when it lands on a block or hits a player that does not catch it.
-- **Blast**: the kill zone of a bomb arrow, a mine or a [hot potato](#item), 80 px (`BombBlastRadiusPx`) around the arrow's `x`, `y` once it has landed, or around the centre of the player it hit or who holds the potato. It kills every living player whose centre is that close, through walls too, also one whose catch window is open. Only the direct distance counts, not the one around the room's edge.
+- **Blast**: the kill zone of a bomb arrow, a mine or a [hot potato](#item), 80 px (`BombBlastRadiusPx`) around the arrow's `x`, `y` once it has landed, or around the centre of the player it hit or who holds the potato. It kills every living player whose centre is that close, through walls too, also one whose catch window is open, but not a teammate of the player the kills count for (see Harm under [Player](#player)). Only the direct distance counts, not the one around the room's edge.
 - **Kills** count for the shooter, also when it is dead already. The shooter is not spared, but gets no kill for itself.
 - **Arrows**: a victim of the blast drops one arrow if it has any, out of its own count, as after a stomp. The player that the arrow itself hit drops one as from any arrow. A landed bomb arrow then lies there as an ordinary arrow (`kind` empty), so a blast costs the room no arrow. Nobody can pick it up before it has exploded.
 - **Caught**: a bomb arrow that is caught does not explode. The catcher gets the bomb if its slot is empty (see Catching above).
@@ -525,7 +538,7 @@ All game entities implement this interface.
 **Hot potato:** whoever takes it holds it, and 6 s of sim time later (`HotPotatoFuseSec`) it explodes at whoever holds it then.
 - **Touch**: a holder that touches another living player at the end of a tick passes the potato on to it. They touch if their circles overlap: if their centres are less than 40 px apart, or 60 px if one of the two is a [giant](#item), or 80 px if both are. It is gone from the `fx` of the one and in that of the other, with the same end, as the fuse burns on. Of several players that it touches the one whose circle is nearest gets it. A potato moves at most once per tick.
 - **Not back at once**: nobody can give a potato to a player that has passed one on in the last 0.5 s (`HotPotatoReturnDelaySec`). Two that stay in touch after that give it back and forth every 0.5 s, and among three it stays with the last one until the first can have it again.
-- **Not to** a player that holds one already, or that has died in the tick. [Stomps](#player) count first, so a holder that stomps a player to death keeps its potato. If a shield saves the stomped player, the touch passes it on. The shake of a giant that lands comes after the pass, so whoever it gave the potato to is thrown up with it.
+- **Not to** a player that holds one already, that has died in the tick, or that is a teammate of the holder. [Stomps](#player) count first, so a holder that stomps a player to death keeps its potato. If a shield saves the stomped player, the touch passes it on. The shake of a giant that lands comes after the pass, so whoever it gave the potato to is thrown up with it.
 - **The end**: the blast is that of a bomb arrow (see Explosion above), around the holder, who dies in it. In the tick that the fuse ends the potato explodes and is not passed on.
 - **Kills** count for the player who last passed it on, also if it is dead or has left the room. If nobody did they count for the holder. Nobody gets a kill for its own death, so the passer gets none for itself if it is still in reach.
 - **Shield**: a [shield](#item) saves the holder, and so does its grace. The blast still happens, and the potato is gone.
@@ -550,7 +563,7 @@ All game entities implement this interface.
 
 **Mine:** an arrow with the kind `mine` becomes a mine when it lands on a block. One that hits a player kills it like an ordinary arrow and leaves no mine, and one that is caught gives the catcher the item. `ResolveBlasts` checks the mines after every tick.
 - **Arming**: a mine ignores players for 1 s (`MineArmTimeSec`) after it landed. Then it is armed, and its `arm` is true.
-- **Going off**: an armed mine explodes at the first check that finds the centre of a living player within 50 px (`MineTriggerRadiusPx`) of its `x`, `y`, its shooter included, also one that was there before it armed. The blast is that of a bomb arrow, with the same reach and kill credit. It does not set off other mines.
+- **Going off**: an armed mine explodes at the first check that finds the centre of a living player within 50 px (`MineTriggerRadiusPx`) of its `x`, `y`, its shooter included, also one that was there before it armed. A teammate of its shooter does not set it off. The blast is that of a bomb arrow, with the same reach and kill credit. It does not set off other mines.
 - **Pickup**: nobody can pick up a mine.
 - **Spawning**: a landed mine occupies a spawn location near it, as a living player does, so players spawn there only if no location is free (see [GameRoom](#gameroom), Spawn locations).
 - **End**: a mine that exploded is an ordinary landed arrow (`kind` empty, `arm` false), and so is one that nobody set off within 30 s (`MineLifetimeSec`) of its landing. Either then lies for another 15 s (`ArrowLandedLifetimeSec`). `Reset()` and the start of a round remove mines with all other arrows.
@@ -708,7 +721,7 @@ Handlers: [http_handlers.go](../../backend/pkg/server/http_handlers.go), and [bo
 
 **Only the game master manages bots:** `POST /api/rooms/{id}/bots` and `DELETE /api/rooms/{id}/bots/{botId}` answer 403 with the error "Only the game master can do that" to the token of any other player or spectator of the room (see [Game master](#game-master)). The check comes after that of the token, which answers 403 "Player token is not authorized for this room" to a token of nobody in the room, and before any request to the Bot Service. With [several pods](#several-pods) the owner of the room decides, as for every request about a room.
 
-**Rounds:** `POST /api/createGame` accepts `roundsToWin`: 0 or absent is free play, and 1 to 10 makes a match room (see [Matches](#matches)). Any other value gets 400, and so does one above 0 together with `trainingMode`. `/api/rooms/{id}/reset` returns 409 for a match room. `mapRotation` (bool, default false) gives every round but the first a new map, and `mapType` is then the map of the first round (see Map rotation under [Matches](#matches)). `suddenDeath` (bool, default false) gives a match room sudden death. Without `roundsToWin` either gets 400.
+**Rounds:** `POST /api/createGame` accepts `roundsToWin`: 0 or absent is free play, and 1 to 10 makes a match room (see [Matches](#matches)). Any other value gets 400, and so does one above 0 together with `trainingMode`. `/api/rooms/{id}/reset` returns 409 for a match room. `mapRotation` (bool, default false) gives every round but the first a new map, and `mapType` is then the map of the first round (see Map rotation under [Matches](#matches)). `suddenDeath` (bool, default false) gives a match room sudden death. `teams` (bool, default false) makes two teams play (see Teams under [Matches](#matches)). Without `roundsToWin` any of the three gets 400.
 
 **Player names** have at most 64 characters (`MaxPlayerNameLength`). `/api/createGame`, `/api/joinGame` and `POST /api/rooms/{id}/bots` return 400 for a longer one. The first two do so for an empty one too, while a bot without a name is called "Bot".
 
@@ -731,6 +744,7 @@ Message handlers: [message_handlers.go](../../backend/pkg/server/message_handler
 | `Key` | `handleKeyStatus` | Movement input: `W`, `A`, `S`, `D` or `SPACE`, in any case |
 | `ClientState` | `handleClientState` | Aim direction (radians) |
 | `Click` | `handlePlayerClick` | Mouse input for shooting and catching |
+| `SwitchTeam` | `handleSwitchTeam` | Move the sender to the other team of a match room with teams, with an empty payload, outside the rounds (see Teams under [Matches](#matches)) |
 | `ItemVote` | `handleItemVote` | A dead player's vote on the kind of the next item, as `{"kind": "bomb"}` (see [GameRoom](#gameroom), Item vote) |
 | `ExitGame` | `handleExitGame` | Leave room |
 
@@ -766,6 +780,8 @@ Message handlers: [message_handlers.go](../../backend/pkg/server/message_handler
 ```
 
 `round` counts from 1, and is 0 while `waiting`. `winnerId` and `winnerName` name the winner of the round or match that is over, also after it left; they are empty in a draw and in the other phases. During `countdown`, and in no other phase, `match` also carries `countdownEndMs`, the sim time in milliseconds, in the unit of `simTimeMs`, at which the countdown ends. During `match_over`, and in no other phase, `match` carries `awards`, the [awards](#matches) of the match in the order of their table, each with its `kind`, the `playerId` and `name` of the player that got it, and its `count`, as in `"awards": [ { "kind": "shots", "playerId": "<playerId>", "name": "Ann", "count": 12 } ]`. It is left out when there are none, and is the same until the phase ends. A client ignores a `kind` it does not know, so new kinds can be added. `scores` lists the players in the room in join order. A change of the phase always sends an update, also in a tick that changed no object, as when everybody is dead. It is a full one, and carries the events of its tick.
+
+**Teams:** in a match room with teams each entry of `scores` also has `team`, 1 or 2, and its `wins` are those of the team. When a team wins a round or the match, `match` has `winnerTeam`, the team, and `winnerId` and `winnerName` are empty. In a round or match that is over, all three are empty only in a draw. A player's state has `team` too (see [Player](#player)). A room without teams sends none of these fields.
 
 **Lava:** while `playing` in a room with [sudden death](#matches), `match` also carries `lava`, as `{"startMs": 45000, "endMs": 65000, "fromY": 640, "toY": -40}`. Its surface moves evenly from `fromY` at `startMs` to `toY` at `endMs`. The times are sim times in the unit of `simTimeMs`, so a client works out where the surface is, and a room where nothing happens needs no updates for it. It is there from the start of the round, so a client can announce the lava. In any other phase, and without sudden death, it is left out.
 
@@ -1045,7 +1061,7 @@ The names and attributes are a contract with the SIEM's dashboards and rules. Ad
 | `towerfall.player.joined` | `room.id`, `room.mode`, `player.id`, `role` (`player`, `spectator`) | A create or a join succeeds. Bots are players. A rejoin sends nothing |
 | `towerfall.player.left` | `room.id`, `room.mode`, `player.id` | A player exits, its connection moves to another player, or a [bot player](#http-api) has no connection left. A person that loses its connection sends nothing |
 | `towerfall.player.died` | `room.id`, `room.mode`, `player.id`, `cause` (`opponent`, `other`), `killer.id` | A death outside training rooms, whose deaths at 20x speed would drown the rest. `opponent` is one that gives another player a kill, and only it has `killer.id`. A room sends at most 120 within any minute, also across resets, and further deaths only count in the stats |
-| `towerfall.match.won` | `room.id`, `player.id`, `rounds` | A match is won, also because the others left. `rounds` is how many were played |
+| `towerfall.match.won` | `room.id`, `player.id`, `rounds`, `team` with teams | A match is won, also because the others left. `rounds` is how many were played. In a room with [teams](#matches) it is sent once, with `team`, the team that won, and `player.id` is the member of it that joined first |
 | `towerfall.access.denied` | `operation`, `reason`, `room.id` if the room exists | Access is denied, and the client is not over its `access` [limit](#client-limits) |
 | `towerfall.client.limited` | `limit` (`create`, `join`, `access`, `open_rooms`) | A client goes over a [client limit](#client-limits), and then at most once a minute for that client and limit while it stays over |
 

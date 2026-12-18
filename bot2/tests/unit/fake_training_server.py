@@ -86,8 +86,9 @@ def player_state(
     dash_cooldown_until: float = 0.0,
     catching: bool = False,
     catch_cooldown_until: float = 0.0,
+    team: int | None = None,
 ) -> dict[str, Any]:
-    """A player's state as the server serialises it."""
+    """A player's state as the server serialises it, with a team only if given."""
     state: dict[str, Any] = {
         "id": player_id,
         "objectType": "player",
@@ -112,6 +113,8 @@ def player_state(
         state["shts"] = shooting_start_time
     if shot_cooldown_until is not None:
         state["shcd"] = shot_cooldown_until
+    if team is not None:
+        state["team"] = team
     return state
 
 

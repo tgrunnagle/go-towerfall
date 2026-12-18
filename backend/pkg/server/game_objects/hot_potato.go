@@ -20,8 +20,8 @@ const (
 type hotPotato struct {
 	// fuseEnd is when it explodes. It has whole milliseconds, like the end in the player's effects
 	fuseEnd time.Time
-	// passerID is the player who last passed it on, or empty if nobody did
-	passerID string
+	// passer is the player who last passed it on, or nil if nobody did
+	passer *PlayerGameObject
 }
 
 // ResolveHotPotatoes sets off the hot potatoes whose fuse has burnt down, and passes each of the
@@ -44,14 +44,14 @@ func ResolveHotPotatoes(roomID string, roomObjects []GameObject) ([]GameObject, 
 			}
 			continue
 		}
-		killerID := burnt.passerID
-		if killerID == "" {
-			killerID = player.GetID()
+		killer := burnt.passer
+		if killer == nil {
+			killer = player
 		}
 		x, y, _ := player.Location()
 		// Without a source: the place of a blast is no secret, also if its holder is cloaked and
 		// a shield saves it
-		blasted, blastEvents := blast(roomID, roomObjects, geo.NewPoint(x, y), killerID, nil)
+		blasted, blastEvents := blast(roomID, roomObjects, geo.NewPoint(x, y), killer.GetID(), killer, nil)
 		changed = append(append(changed, player), blasted...)
 		events = append(events, blastEvents...)
 	}
@@ -105,7 +105,8 @@ func (p *PlayerGameObject) dropPotato() {
 }
 
 // potatoReceiver returns the nearest player that the player touches and that can be given a hot
-// potato, or nil. It is nil too if the player does not live any more, as after a blast.
+// potato, or nil. Nobody gives one to a teammate. It is nil too if the player does not live any
+// more, as after a blast.
 func (p *PlayerGameObject) potatoReceiver(roomObjects []GameObject) *PlayerGameObject {
 	x, y, alive := p.Location()
 	if !alive {
@@ -115,7 +116,7 @@ func (p *PlayerGameObject) potatoReceiver(roomObjects []GameObject) *PlayerGameO
 	least := math.Inf(1)
 	for _, obj := range roomObjects {
 		other, ok := obj.(*PlayerGameObject)
-		if !ok || other == p {
+		if !ok || other == p || !CanHarm(p, other) {
 			continue
 		}
 		otherX, otherY, otherAlive := other.Location()
@@ -147,7 +148,7 @@ func (p *PlayerGameObject) passPotato() *hotPotato {
 	if p.potato == nil {
 		return nil
 	}
-	passed := &hotPotato{fuseEnd: p.potato.fuseEnd, passerID: p.GetID()}
+	passed := &hotPotato{fuseEnd: p.potato.fuseEnd, passer: p}
 	p.dropPotato()
 	p.potatoSafeUntil = p.clock.Now().Add(hotPotatoReturnDelay)
 	return passed

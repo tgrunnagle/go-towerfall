@@ -97,9 +97,9 @@ Pydantic v2 models for type-safe game state serialization. All models use `model
 
 | Reference | Description |
 |-----------|-------------|
-| [game_objects.py:18-51](../../bot2/src/bot/models/game_objects.py#L18-L51) | `PlayerState` - Player character state |
-| [game_objects.py:54-71](../../bot2/src/bot/models/game_objects.py#L54-L71) | `ArrowState` - Arrow projectile state |
-| [game_objects.py:74-108](../../bot2/src/bot/models/game_objects.py#L74-L108) | `BlockState` - Static platform with bounds |
+| [game_objects.py:18-54](../../bot2/src/bot/models/game_objects.py#L18-L54) | `PlayerState` - Player character state, with its `team` (1 or 2) in a match with teams and `None` in other rooms |
+| [game_objects.py:57-74](../../bot2/src/bot/models/game_objects.py#L57-L74) | `ArrowState` - Arrow projectile state |
+| [game_objects.py:77-111](../../bot2/src/bot/models/game_objects.py#L77-L111) | `BlockState` - Static platform with bounds |
 
 #### Game State (`models/game_state.py`)
 
@@ -451,7 +451,7 @@ A registered model's metadata names the stage its final evaluation played, which
 
 | Reference | Description |
 |-----------|-------------|
-| [base_bot.py:25-88](../../bot2/src/bot/bots/base_bot.py#L25-L88) | `BaseBot` ABC - Abstract base class |
+| [base_bot.py:25-94](../../bot2/src/bot/bots/base_bot.py#L25-L94) | `BaseBot` ABC - Abstract base class |
 | [rule_based_bot.py](../../bot2/src/bot/bots/rule_based_bot.py) | `RuleBasedBot`, `RuleBasedBotConfig`, `LIVE_RULE_BASED_CONFIG`, `RuleBasedBotRunner` - Heuristic opponent for training and live rooms |
 | [neural_net_bot.py](../../bot2/src/bot/bots/neural_net_bot.py) | `NeuralNetBot`, `NeuralNetBotRunner` - Plays an SB3 model trained on controls |
 | [shooting_utils.py](../../bot2/src/bot/bots/shooting_utils.py) | `solve_aim()`, `arc_is_clear()` - Aiming over the server's arrow flight |
@@ -459,6 +459,8 @@ A registered model's metadata names the stage its final evaluation played, which
 | [dodging.py](../../bot2/src/bot/bots/dodging.py) | `choose_dodge()` - Which move makes an arrow miss |
 
 **BaseBot methods:** `update_state()`, `decide_actions()` (abstract), `get_own_player()`, `get_enemies()`
+
+**Teams:** in a match with [teams](backend.md#matches) `get_enemies()` leaves out the bot's teammates, the living players whose `team` is its own, since nobody can harm a teammate. So a rule-based bot closes in on, aims at and shoots only players of the other team, also when a teammate is nearer. Neural network bots do not know teams: they were trained one against one.
 
 **RuleBasedBot** closes in on the nearest living enemy, keeps shooting and dodges arrows. `decide(now_sec)` returns events, not intents: exactly what to send, in order, so its callers (the live `RuleBasedBotRunner` and the training opponent) forward every one. Like the control mapping it reconciles against the observed player, with one difference: it presses a move key again only when it observes that it is not moving that way, because a live server broadcasts every key event and each broadcast prompts another decision. The server steers by the held keys, so the bot remembers the move key it holds and releases it before it presses the other one, and when it stops. While it is committed or dashing it cannot steer, so it presses a key only to change direction, never to repeat it, and the server walks that way once it lands. The runner also skips a state from less than 20 ms of sim time after that of its last decision. A dead bot sends nothing.
 

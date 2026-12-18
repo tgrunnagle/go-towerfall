@@ -71,6 +71,7 @@ test('the game page tells a player how to use an Xbox controller', async ({ newP
   for (const text of [
     'Left stick or D-pad to move, up to jump, and down to fall fast', 'A also jumps, LB or X to dash',
     'Right stick to aim, hold and release RT to shoot arrows', 'LT or B catches an arrow, or cancels a shot while drawing',
+    'View switches teams, as T does',
   ]) {
     await expect(instructions.getByText(text)).toBeVisible();
   }

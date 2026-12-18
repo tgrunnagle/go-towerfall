@@ -17,6 +17,10 @@ const ROUNDS_TO_WIN_OPTIONS = [
 ];
 const PRESELECTED_ROUNDS_TO_WIN = 5;
 
+// Who plays against whom in a match, offered when creating a game
+const EVERYONE_FOR_THEMSELVES = 'solo';
+const TWO_TEAMS = 'teams';
+
 // Which items drop, offered when creating a game
 const ALL_ITEMS = 'all';
 const NO_ITEMS = 'none';
@@ -61,6 +65,7 @@ const LandingPage = () => {
   // Whether the player wants a new map every round. Free play has no rounds, so no rotation
   const [wantsMapRotation, setWantsMapRotation] = useState(true);
   const [isSuddenDeathTicked, setIsSuddenDeathTicked] = useState(false);
+  const [wantsTeams, setWantsTeams] = useState(false);
   const [itemChoice, setItemChoice] = useState(ALL_ITEMS);
   const [itemDropIntervalSec, setItemDropIntervalSec] = useState(PRESELECTED_ITEM_DROP_INTERVAL);
   const [items, setItems] = useState([]);
@@ -70,6 +75,8 @@ const LandingPage = () => {
 
   // Free play has no rounds for the lava to end
   const suddenDeath = roundsToWin > 0 && isSuddenDeathTicked;
+  // Free play has no rounds for a team to win
+  const teams = roundsToWin > 0 && wantsTeams;
   const tickedKinds = items.map(item => item.kind).filter(kind => !untickedKinds.includes(kind));
   const noItemTicked = itemChoice === SELECTED_ITEMS && tickedKinds.length === 0;
   const mapRotation = wantsMapRotation && roundsToWin > 0;
@@ -133,6 +140,7 @@ const LandingPage = () => {
         roundsToWin,
         mapRotation,
         suddenDeath,
+        teams,
         itemDrops: itemChoice !== NO_ITEMS,
         ...(itemChoice !== NO_ITEMS && { itemDropIntervalSec }),
         ...(itemChoice === SELECTED_ITEMS && { itemKinds: tickedKinds })
@@ -264,6 +272,19 @@ const LandingPage = () => {
                         {label}
                       </option>
                     ))}
+                  </select>
+                </div>
+
+                <div className="form-group">
+                  <label htmlFor="teams-select">Teams</label>
+                  <select
+                    id="teams-select"
+                    value={teams ? TWO_TEAMS : EVERYONE_FOR_THEMSELVES}
+                    onChange={(e) => setWantsTeams(e.target.value === TWO_TEAMS)}
+                    disabled={isLoading || roundsToWin === 0}
+                  >
+                    <option value={EVERYONE_FOR_THEMSELVES}>Everyone for themselves</option>
+                    <option value={TWO_TEAMS}>Two teams</option>
                   </select>
                 </div>
 

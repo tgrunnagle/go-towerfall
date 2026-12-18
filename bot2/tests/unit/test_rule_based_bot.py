@@ -17,6 +17,7 @@ from bot.bots import (
 )
 from bot.models import GAME_CONSTANTS, GameState, GameUpdate, PlayerState
 from tests.unit.bot_states import START_SEC, bot_state, charging
+from tests.unit.fake_training_server import player_state
 
 
 def _nearest_enemy(bot: RuleBasedBot) -> PlayerState | None:
@@ -312,6 +313,57 @@ class TestRuleBasedBotFindNearestEnemy:
         bot.update_state(state)
 
         assert _nearest_enemy(bot) is None
+
+
+class TestRuleBasedBotTeams:
+    """In a match with teams a bot fights only players that are not teammates.
+
+    AC3.3 of issue #372.
+    """
+
+    # The bot and its teammate, nearer than the opponent, on the other side
+    TEAMMATE = {"x": 300.0, "team": 1}
+    OPPONENT = {"x": 20.0, "team": 2}
+
+    def test_teammates_are_no_enemies(self) -> None:
+        bot = RuleBasedBot("bot")
+        bot.update_state(
+            bot_state(
+                bot={"team": 1}, enemy=self.TEAMMATE, more_enemies=(self.OPPONENT,)
+            )
+        )
+        assert [enemy.id for enemy in bot.get_enemies()] == ["enemy-0"]
+        nearest = _nearest_enemy(bot)
+        assert nearest is not None and nearest.id == "enemy-0"
+
+    def test_does_not_aim_at_a_nearer_teammate(self) -> None:
+        bot = RuleBasedBot("bot")
+        state = bot_state(
+            bot=charging(team=1), enemy=self.TEAMMATE, more_enemies=(self.OPPONENT,)
+        )
+        released = None
+        for i in range(81):
+            bot.update_state(state)
+            events = [
+                e for e in bot.decide(START_SEC + i / 100) if e[0] == "mouse_left"
+            ]
+            if events and events[0][1] is False:
+                released = events[0]
+                break
+        assert released is not None, "the bot never released its shot"
+        _, _, x, _ = released
+        assert x < 200.0, "the shot goes left, at the opponent, not at the teammate"
+
+    def test_without_teams_everyone_is_an_enemy(self) -> None:
+        bot = RuleBasedBot("bot")
+        bot.update_state(bot_state(enemy={"x": 300.0}, more_enemies=({"x": 20.0},)))
+        assert sorted(enemy.id for enemy in bot.get_enemies()) == ["enemy", "enemy-0"]
+        nearest = _nearest_enemy(bot)
+        assert nearest is not None and nearest.id == "enemy"
+
+    def test_the_team_is_parsed(self) -> None:
+        assert PlayerState.model_validate(player_state("p", team=2)).team == 2
+        assert PlayerState.model_validate(player_state("p")).team is None
 
 
 class TestRuleBasedBotHorizontalMovement:

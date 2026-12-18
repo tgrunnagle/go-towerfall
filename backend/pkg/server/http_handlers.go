@@ -184,6 +184,9 @@ type CreateGameHTTPRequest struct {
 	MapRotation bool `json:"mapRotation,omitempty"`
 	// SuddenDeath makes lava rise late in every round. It requires roundsToWin.
 	SuddenDeath bool `json:"suddenDeath,omitempty"`
+	// Teams makes two teams play, where the last team standing wins a round and nobody can harm
+	// a teammate. It requires roundsToWin.
+	Teams bool `json:"teams,omitempty"`
 }
 
 // CreateGameResponse represents the response to a create game request
@@ -328,6 +331,9 @@ func validateRounds(req *CreateGameHTTPRequest) error {
 	}
 	if req.SuddenDeath && req.RoundsToWin == 0 {
 		return errors.New("suddenDeath requires roundsToWin")
+	}
+	if req.Teams && req.RoundsToWin == 0 {
+		return errors.New("teams requires roundsToWin")
 	}
 	return nil
 }
@@ -561,6 +567,9 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.SuddenDeath {
 		roomOptions = append(roomOptions, WithSuddenDeath())
+	}
+	if req.Teams {
+		roomOptions = append(roomOptions, WithTeams())
 	}
 	room, player, err := NewGameWithPlayerAndTrainingConfig(req.RoomName, req.PlayerName, mapType, nil, trainingOptions, roomOptions...)
 	if err != nil {
