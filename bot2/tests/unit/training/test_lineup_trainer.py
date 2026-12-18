@@ -175,8 +175,53 @@ class TestLineupTrainer:
         assert [m.training_metrics.total_timesteps for m in result.snapshots] == [1200]
         assert [m.model_id for m in new_models(tmp_path)] == ["ppo_gen_001"]
 
-    def test_failed_evaluation_exits_non_zero(self, tmp_path: Path) -> None:
-        """AC3.5: the script exits non-zero when the run stops on an error."""
+    def test_failed_evaluation_stops_the_script(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """AC3.5: a failed evaluation escapes the script's main, so it exits non-zero."""
+        import importlib.util
+
+        path = _BOT2 / "scripts" / "train_lineups.py"
+        spec = importlib.util.spec_from_file_location("train_lineups", path)
+        assert spec is not None and spec.loader is not None
+        script = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(script)
+
+        built: list[LineupTrainer] = []
+
+        def failing_trainer(*args: Any, **kwargs: Any) -> LineupTrainer:
+            built.append(
+                make_trainer(tmp_path, evaluations=ScriptedEvaluations(fail=1))
+            )
+            return built[-1]
+
+        monkeypatch.setattr(
+            "bot.training.lineups.trainer.LineupTrainer", failing_trainer
+        )
+        # main limits the process's torch threads, which is not for the other tests.
+        monkeypatch.setattr("torch.set_num_threads", lambda threads: None)
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "train_lineups.py",
+                str(write_spec(tmp_path / "spec.yaml")),
+                "--url",
+                "http://fake",
+                "--registry",
+                str(tmp_path / "registry"),
+                "--out",
+                str(tmp_path / "out"),
+            ],
+        )
+        with pytest.raises(RuntimeError, match="evaluation room lost"):
+            script.main()
+        assert len(built) == 1
+        assert new_models(tmp_path) == []
+        assert (tmp_path / "out" / "checkpoint_1200.zip").is_file()
+
+    def test_failed_worker_exits_non_zero(self, tmp_path: Path) -> None:
+        """The script exits non-zero, naming the worker, when a worker fails."""
         spec = write_spec(tmp_path / "spec.yaml")
         make_registry(tmp_path / "registry")
         result = subprocess.run(  # noqa: S603  argv is fixed, no shell
