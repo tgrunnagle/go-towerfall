@@ -24,8 +24,9 @@ const (
 	// Time to keep inactive rooms before cleanup
 	ROOM_CLEANUP_INTERVAL = 1 * time.Minute
 	ROOM_INACTIVE_TIMEOUT = 10 * time.Minute
-	// Time a room may go without a connection of a person, with only bots playing in it.
-	// It leaves a person time to reload the page or get their connection back
+	// Time a room may go without a connection or activity of a person, whether bots play on
+	// in it or nobody does. It leaves a person time to reload the page or get their connection
+	// back. Training and stepped rooms have only ROOM_INACTIVE_TIMEOUT
 	ROOM_UNATTENDED_TIMEOUT = 1 * time.Minute
 	// Time a bot player may be in a room without a connection
 	BOT_CONNECT_TIMEOUT = 30 * time.Second
@@ -81,9 +82,10 @@ type Server struct {
 	// Map of roomID -> last activity time
 	lastActivity map[string]time.Time
 
-	// Map of roomID -> when a person last had a connection to the room, as the cleanup or a
-	// person's own connect or disconnect saw it. A room without an entry gets one when the
-	// cleanup first sees it
+	// Map of roomID -> when a person was last seen in the room: by the cleanup, which finds
+	// their connection, or by any activity of a person, as recordActivityLocked records it (a
+	// connect or disconnect, a message, an HTTP join, action or change of settings). A room
+	// without an entry gets one when the cleanup first sees it
 	lastPersonConnected map[string]time.Time
 
 	// Mutex for server-wide operations
@@ -380,15 +382,22 @@ func (s *Server) checkGameMasters() {
 }
 
 // recordActivityLocked records that something happened in a room, which keeps the cleanup from
-// removing it, unless a bot player did it: only people keep a room alive. The connections of
-// people call it as they come and go, so it also records that a person was connected. The caller
-// must hold serverLock.
+// removing it, unless a bot player did it: only people keep a room alive. Any activity of a
+// person counts as the person being there, for isUnattendedLocked too. The caller must hold
+// serverLock.
 func (s *Server) recordActivityLocked(roomID string, byBot bool) {
 	if !byBot {
 		now := time.Now()
 		s.lastActivity[roomID] = now
 		s.lastPersonConnected[roomID] = now
 	}
+}
+
+// forgetRoomLocked drops what the server records per room, for a room it removed. The caller
+// must hold serverLock.
+func (s *Server) forgetRoomLocked(roomID string) {
+	delete(s.lastActivity, roomID)
+	delete(s.lastPersonConnected, roomID)
 }
 
 // isUnattendedLocked reports whether a room has had no connection of a person for
@@ -611,7 +620,8 @@ func (s *Server) cleanupInactiveRooms() {
 
 // removeInactiveRooms removes the rooms that are inactive, have no people in them, or have had
 // no person connected for ROOM_UNATTENDED_TIMEOUT. A person who closed the page stays a player
-// of the room, so without the last check bots could keep playing in it until it is inactive.
+// of the room, so without the last check an abandoned room, and the bots playing in it, would
+// stay until it is inactive.
 func (s *Server) removeInactiveRooms() {
 	roomIDs := s.roomManager.GetGameRoomIDs()
 
@@ -636,8 +646,7 @@ func (s *Server) removeInactiveRooms() {
 			continue
 		}
 		s.roomManager.RemoveGameRoom(roomID)
-		delete(s.lastActivity, roomID)
-		delete(s.lastPersonConnected, roomID)
+		s.forgetRoomLocked(roomID)
 		s.siem.roomRemoved(room, reason)
 		log.Printf("Removed game room %s: %s", roomID, reason)
 	}

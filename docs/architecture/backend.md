@@ -126,7 +126,7 @@ Central coordinator managing WebSocket connections and game state broadcasting.
 - `runProcessGameUpdateQueue()` - Broadcasts game state to room connections, to each player without what a [cloak](#item) hides from it
 - `runProcessSpectatorUpdateQueue()` - Broadcasts spectator list updates
 - `runPeriodicUpdates()` - Sends full state snapshot every 10 seconds
-- `runCleanupInactiveRooms()` - Once a minute, removes the rooms that were inactive for 10 minutes, have no people in them, or have had no person connected for a minute (only bots playing: a person who closed the page stays a player, so they can rejoin), and then the [bot players](#http-api) that never connected. Training and stepped rooms are never removed for want of a connected person
+- `runCleanupInactiveRooms()` - Once a minute, removes the rooms that were inactive for 10 minutes, have no people in them, or have had no person connected for a minute (a person who closed the page stays a player so they can rejoin, which kept an abandoned room, and the bots playing in it, open until it was inactive), and then the [bot players](#http-api) that never connected. Training and stepped rooms are never removed for want of a connected person
 - `runGameMasterChecks()` - Once a second, passes on the role of each [game master](#game-master) that has had no connection for 30 s
 
 **Key fields:**

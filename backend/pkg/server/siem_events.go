@@ -28,8 +28,8 @@ const (
 const (
 	removedInactive = "inactive"
 	removedEmpty    = "empty"
-	// removedUnattended is a room with only bots playing, where no person has had a
-	// connection for ROOM_UNATTENDED_TIMEOUT
+	// removedUnattended is a room where no person has had a connection or activity for
+	// ROOM_UNATTENDED_TIMEOUT, with bots playing in it or nobody
 	removedUnattended = "unattended"
 	removedClosed     = "closed"
 )
