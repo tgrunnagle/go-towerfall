@@ -209,8 +209,9 @@ steps, from 80.1M to 100.0M, in 46 minutes, and registered a snapshot every 2M s
 stopped by hand with a `STOP` file at 100M, since the spec's stop step is a ceiling, not a
 budget, and its last snapshot is this model. It keeps the ID its run gave it, so the next copy
 numbers on from it. Its metadata records the spec's SHA-256 under `lineup_spec`, with the
-name the file had during the run (`gen3_milestone`). Its win rates, sampling the actions of
-both sides with seed 389, which no snapshot evaluation used:
+name the file had during the run (`gen3_milestone`), and
+[Reproducing `ppo_gen_013`](#reproducing-ppo_gen_013) has the commands. Its win rates,
+sampling the actions of both sides with seed 389, which no snapshot evaluation used:
 
 | Opponents | `ppo_gen_013` (95% CI) | `ppo_gen_003` |
 |---|---|---|
@@ -297,7 +298,73 @@ uv run python scripts/train_lineups.py config/lineups/ppo_gen_002_phase2.yaml \
 
 The learning rate and entropy continue on the spec's schedules, measured from the
 starting model's steps. A snapshot's recorded episodes and training duration count only
-the process that took it, so after a resume they start again from 0. The full phase-2 run has 14 lineups of 16 rooms, 224 stepped rooms.
+the process that took it, so after a resume they start again from 0.
+
+A game server steps at most 256 rooms. A run takes `rooms_per_worker` rooms for each
+lineup, and each snapshot evaluation opens `rooms_per_worker` more, so a spec's lineups
+times its rooms per worker, plus one more worker's rooms, must fit in 256. The full phase-2
+run has 14 lineups of 16 rooms, 224 stepped rooms. A run that fills the server leaves no
+rooms for `model evaluate`, so measure snapshots against a second game server while it
+trains. `checkpoints/` is gitignored, so a run's registry and checkpoints can live there.
+
+##### Reproducing `ppo_gen_013`
+
+[config/lineups/ppo_gen_013.yaml](config/lineups/ppo_gen_013.yaml) sets everything the run
+trained with, its seed (3890) included: 15 lineups of 16 rooms, 240 stepped rooms, plus 16
+for each snapshot evaluation, which is all 256 rooms of one server. Start a server with
+`task compose` and use the backend port that it prints. Copy `pretrained/` to a working
+registry and delete `ppo_gen_013` from the copy. It was not in the registry when the run
+started, and a `pool` seat would draw it as an opponent:
+
+```bash
+cp -r pretrained checkpoints/run1_registry
+uv run python -m bot.cli model delete ppo_gen_013 --registry ./checkpoints/run1_registry --force
+uv run python scripts/train_lineups.py config/lineups/ppo_gen_013.yaml \
+    --url http://localhost:<backend port> --registry ./checkpoints/run1_registry \
+    --out checkpoints/run1
+```
+
+It trains on from `ppo_gen_003` at 80,085,568 steps and registers a snapshot at the first
+update at or after each multiple of 2,000,000 steps (`ppo_gen_004` at 82.0M and so on).
+The spec's stop step, 200M, is only a ceiling. The run behind `ppo_gen_013` was stopped
+once the checkpoint after its 100M snapshot was written (`checkpoint_100360768.zip`), with
+a `STOP` file. It saved one last checkpoint at the next step and exited:
+
+```bash
+touch checkpoints/run1/STOP
+```
+
+To continue a run that stopped, remove `STOP` and resume from its last checkpoint:
+
+```bash
+rm checkpoints/run1/STOP
+uv run python scripts/train_lineups.py config/lineups/ppo_gen_013.yaml \
+    --url http://localhost:<backend port> --registry ./checkpoints/run1_registry \
+    --out checkpoints/run1 --resume checkpoints/run1/checkpoint_<steps>.zip
+```
+
+While the run trained, its snapshots were screened on a second game server. Its last
+snapshot, at 100,022,848 steps, is `ppo_gen_013`. Once the run had stopped, `ppo_gen_013`
+was measured over 1,000 episodes per opponent, with seed 389. No snapshot evaluation uses
+that seed (they use the spec's seed plus 1). It was then copied into `pretrained/` under
+its own ID, which carries its metadata and its spec's SHA-256 with it. The two
+`ppo_gen_003` evaluations and the copy:
+
+```bash
+uv run python -m bot.cli model evaluate ppo_gen_013 --registry ./checkpoints/run1_registry \
+    --server http://localhost:<backend port> --opponent ppo_gen_003 --episodes 1000 \
+    --num-envs 16 --seed 389
+uv run python -m bot.cli model evaluate ppo_gen_013 --registry ./checkpoints/run1_registry \
+    --server http://localhost:<backend port> --opponent ppo_gen_003 --num-opponents 2 \
+    --episodes 1000 --num-envs 16 --seed 389
+uv run python -m bot.cli model copy ppo_gen_013 --registry ./checkpoints/run1_registry \
+    --to ./pretrained
+```
+
+The `latest` and `pool` seats change weights by step count, not by wall-clock time. Still,
+expect a rerun to give a model like `ppo_gen_013`, not a byte-for-byte copy: the learner
+ran on the GPU (`--device` defaults to `auto`), and GPU arithmetic is not guaranteed to
+repeat exactly.
 
 The files in `pretrained/` are registry output; don't edit them by hand. `.gitattributes`
 puts each `model.zip` in Git LFS, so `git add` stores a new model there with no extra step.
