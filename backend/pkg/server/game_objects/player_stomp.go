@@ -71,7 +71,7 @@ func ResolveStomps(roomID string, roomObjects []GameObject) ([]*PlayerGameObject
 	died := make(map[*PlayerGameObject]bool)
 	for _, player := range players {
 		if killer := killers[player]; killer != nil {
-			playerDied, deathEvents := player.dieAndDropArrow(roomID, killer.GetID())
+			playerDied, deathEvents := player.dieAndDropArrow(roomID, killer.GetID(), "")
 			events = append(events, deathEvents...)
 			if playerDied {
 				died[player] = true
@@ -200,12 +200,12 @@ func (p *PlayerGameObject) stompPosition() *stompCheckpoint {
 	return &stompCheckpoint{x: x, y: y, at: at.(time.Time)}
 }
 
-// dieAndDropArrow kills the player by a stomp or a blast, unless its shield saves it. It
-// reports whether the player died, and returns the events that raises. One that dies drops
-// one of its arrows if it has any. An arrow that kills is used up and the dropped one
-// replaces it; a stomp or a blast uses up none, so the dropped one comes out of the player's
-// own count.
-func (p *PlayerGameObject) dieAndDropArrow(roomID, killerID string) (bool, []*GameEvent) {
+// dieAndDropArrow kills the player by a stomp, a blast or the lava, unless its shield saves it.
+// It reports whether the player died, and returns the events that raises, where the one of the
+// death names cause unless that is empty. One that dies drops one of its arrows if it has any. An
+// arrow that kills is used up and the dropped one replaces it; the others use up none, so the
+// dropped one comes out of the player's own count.
+func (p *PlayerGameObject) dieAndDropArrow(roomID, killerID, cause string) (bool, []*GameEvent) {
 	p.eventMutex.Lock()
 	defer p.eventMutex.Unlock()
 
@@ -220,7 +220,7 @@ func (p *PlayerGameObject) dieAndDropArrow(roomID, killerID string) (bool, []*Ga
 		p.SetState(constants.StateArrowCount, arrowCount.(int)-1)
 	}
 	p.handleDeath()
-	return true, append(events, p.diedEvent(roomID, killerID, x, y))
+	return true, append(events, p.diedEvent(roomID, killerID, cause, x, y))
 }
 
 // bounce sends the player up after a stomp.

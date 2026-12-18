@@ -1,4 +1,4 @@
-import { expect, expectInGame, fillCreateForm, openCreateForm, test } from './game.js';
+import { expect, fillCreateForm, openCreateForm, startedRequest, test } from './game.js';
 
 const BOMB = { kind: 'bomb', type: 'arrow', name: 'Bomb', description: 'It explodes.' };
 const TEAPOT = { kind: 'teapot', type: 'player', name: 'Teapot', description: 'Tea for one.' };
@@ -21,12 +21,9 @@ async function openFilledForm(page) {
 const serveItems = (page, items) => page.route('**/api/items', route =>
   route.fulfill({ json: { items }, headers: { 'Access-Control-Allow-Origin': '*' } }));
 
-// Starts the game and returns what the lobby asked for about items. The server has to accept it
+// Starts the game and returns what the lobby asked for about items
 async function startedItems(page) {
-  const request = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/api/createGame'));
-  await startButton(page).click();
-  const json = (await request).postDataJSON();
-  await expectInGame(page, 'Alice');
+  const json = await startedRequest(page);
   return Object.fromEntries(Object.entries(json).filter(([key]) => key.startsWith('item')));
 }
 

@@ -175,6 +175,8 @@ type CreateGameHTTPRequest struct {
 	// RoundsToWin makes a match room, where the first player to win that many rounds wins
 	// the match. 0 is free play. It cannot be combined with trainingMode.
 	RoundsToWin int `json:"roundsToWin,omitempty"`
+	// SuddenDeath makes lava rise late in every round. It requires roundsToWin.
+	SuddenDeath bool `json:"suddenDeath,omitempty"`
 }
 
 // CreateGameResponse represents the response to a create game request
@@ -313,6 +315,9 @@ func validateRounds(req *CreateGameHTTPRequest) error {
 	}
 	if req.RoundsToWin > 0 && req.TrainingMode {
 		return errors.New("roundsToWin cannot be combined with trainingMode")
+	}
+	if req.SuddenDeath && req.RoundsToWin == 0 {
+		return errors.New("suddenDeath requires roundsToWin")
 	}
 	return nil
 }
@@ -540,6 +545,9 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 	roomOptions = append(roomOptions, itemDropOptions(&req)...)
 	if req.RoundsToWin > 0 {
 		roomOptions = append(roomOptions, WithRounds(req.RoundsToWin))
+	}
+	if req.SuddenDeath {
+		roomOptions = append(roomOptions, WithSuddenDeath())
 	}
 	room, player, err := NewGameWithPlayerAndTrainingConfig(req.RoomName, req.PlayerName, mapType, nil, trainingOptions, roomOptions...)
 	if err != nil {

@@ -4,6 +4,7 @@ import (
 	"log"
 	"time"
 
+	"go-ws-server/pkg/server/constants"
 	"go-ws-server/pkg/server/game_objects"
 	"go-ws-server/pkg/server/types"
 )
@@ -17,15 +18,22 @@ const (
 	// shows it in three steps (COUNTDOWN_STEP_MS in frontend/public/Constants.js)
 	roundCountdown = 1800 * time.Millisecond
 	roundTimeLimit = 60 * time.Second
-	roundOverTime  = 3 * time.Second // the client's replay of a winning kill fits in it
-	matchOverTime  = 6 * time.Second
+	// With sudden death the lava begins to rise this long into playing, and has covered the room
+	// when its time runs out
+	lavaDelay     = 40 * time.Second
+	roundOverTime = 3 * time.Second // the client's replay of a winning kill fits in it
+	matchOverTime = 6 * time.Second
 )
 
 // match is the state of the rounds played in a match room. The room's simulation lock
 // guards it.
 type match struct {
 	roundsToWin int
-	phase       types.MatchPhase
+	// suddenDeath makes lava rise in every round
+	suddenDeath bool
+	// lavaRose says that the lava has begun to rise in the current or last round
+	lavaRose bool
+	phase    types.MatchPhase
 	// phaseStart is the sim time at which the phase began
 	phaseStart time.Time
 	// round is the number of the current or last round, from 1, and 0 while waiting
@@ -39,8 +47,8 @@ type match struct {
 	unsent bool
 }
 
-func newMatch(roundsToWin int) *match {
-	return &match{roundsToWin: roundsToWin, phase: types.MatchPhaseWaiting, wins: make(map[string]int)}
+func newMatch(roundsToWin int, suddenDeath bool) *match {
+	return &match{roundsToWin: roundsToWin, suddenDeath: suddenDeath, phase: types.MatchPhaseWaiting, wins: make(map[string]int)}
 }
 
 // enter starts a phase, with nobody as the winner.
@@ -49,6 +57,9 @@ func (m *match) enter(phase types.MatchPhase, now time.Time) {
 	m.phaseStart = now
 	m.winnerID, m.winnerName = "", ""
 	m.unsent = true
+	if phase != types.MatchPhaseRoundOver && phase != types.MatchPhaseMatchOver {
+		m.lavaRose = false
+	}
 }
 
 // waiting reports whether the match waits for a second player.
@@ -59,6 +70,40 @@ func (m *match) waiting() bool {
 // IsMatchRoom reports whether the room plays rounds.
 func (r *GameRoom) IsMatchRoom() bool {
 	return r.match != nil
+}
+
+// lavaInfo returns when and where the lava of the current round rises, or nil if none does: in a
+// room without sudden death and in any phase but playing. The caller must hold simLock.
+func (r *GameRoom) lavaInfo() *types.LavaInfo {
+	m := r.match
+	if m == nil || !m.suddenDeath || m.phase != types.MatchPhasePlaying {
+		return nil
+	}
+	_, canvasSizeY := r.Map.GetCanvasSize()
+	return &types.LavaInfo{
+		StartMs: m.phaseStart.Add(lavaDelay).UnixMilli(),
+		EndMs:   m.phaseStart.Add(roundTimeLimit).UnixMilli(),
+		FromY:   float64(canvasSizeY) + constants.RoomWrapDistancePx,
+		ToY:     -constants.RoomWrapDistancePx,
+	}
+}
+
+// resolveLava lets the lava, once it has begun to rise, kill the players it has reached. The room
+// calls it in each game tick, holding simLock.
+func (r *GameRoom) resolveLava(roomObjects []game_objects.GameObject) ([]*game_objects.PlayerGameObject, []*game_objects.GameEvent) {
+	lava := r.lavaInfo()
+	if lava == nil {
+		return nil, nil
+	}
+	roseAt := r.match.phaseStart.Add(lavaDelay)
+	elapsed := r.clock.Now().Sub(roseAt)
+	if elapsed < 0 {
+		return nil, nil
+	}
+	r.match.lavaRose = true
+	risen := min(1, elapsed.Seconds()/(roundTimeLimit-lavaDelay).Seconds())
+	surfaceY := lava.FromY + risen*(lava.ToY-lava.FromY)
+	return game_objects.ResolveLava(r.ID, roomObjects, surfaceY, roseAt)
 }
 
 // advanceMatch moves a match room on to its next phase if the current one has ended. It
@@ -211,6 +256,7 @@ func (r *GameRoom) matchInfo() *types.MatchStateInfo {
 		WinnerID:    m.winnerID,
 		WinnerName:  m.winnerName,
 		Scores:      []types.MatchScore{},
+		Lava:        r.lavaInfo(),
 	}
 	if m.phase == types.MatchPhaseCountdown {
 		info.CountdownEndMs = m.phaseStart.Add(roundCountdown).UnixMilli()
