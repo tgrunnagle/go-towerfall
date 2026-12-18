@@ -537,14 +537,15 @@ const (
 	errTeamLeftEmpty roomConflict = "A team cannot be left empty"
 )
 
-// setTeamLocked puts a player of a match room with teams on team, by the rules that a player's
-// own switch and a move of the game master share, and reports whether its team changed. It
+// setTeamLocked puts a player of a match room with teams on the team that target gives for the
+// team it is on, by the rules that a player's own switch and a move of the game master share,
+// and reports whether its team changed. It
 // refuses, in this order, a player that is not in the room, a spectator, a room without teams,
 // a change while a round is played, and one of the last player of its team in any phase but
-// waiting, which would leave a match with one team. A player that is on team already stays,
+// waiting, which would leave a match with one team. A player that is on its target already stays,
 // with no error, also when it is the last of it. Otherwise the team is free to choose, also
 // one that is bigger already. The caller must hold simLock, and not LockObject.
-func (r *GameRoom) setTeamLocked(playerID string, team int) (bool, error) {
+func (r *GameRoom) setTeamLocked(playerID string, target func(from int) int) (bool, error) {
 	r.LockObject.Lock()
 	connected, inRoom := r.Players[playerID]
 	r.LockObject.Unlock()
@@ -562,6 +563,7 @@ func (r *GameRoom) setTeamLocked(playerID string, team int) (bool, error) {
 		return false, errNoTeams
 	}
 	from := player.Team()
+	team := target(from)
 	if from == team {
 		return false, nil
 	}
@@ -584,18 +586,13 @@ func otherTeam(team int) int {
 }
 
 // switchTeam moves a player of a match room with teams to the other team, by the rules of
-// setTeamLocked, and reports whether it did.
+// setTeamLocked, and reports whether it did. A refused switch is dropped without an answer, so
+// the reason of a refusal is not needed.
 func (r *GameRoom) switchTeam(playerID string) bool {
 	r.simLock.Lock()
 	defer r.simLock.Unlock()
 
-	// A spectator has no object, and setTeamLocked refuses it
-	obj, _ := r.ObjectManager.GetObject(playerID)
-	player, ok := obj.(*game_objects.PlayerGameObject)
-	if !ok {
-		return false
-	}
-	changed, err := r.setTeamLocked(playerID, otherTeam(player.Team()))
+	changed, err := r.setTeamLocked(playerID, otherTeam)
 	return changed && err == nil
 }
 
@@ -609,7 +606,7 @@ func (r *GameRoom) movePlayerTeam(masterID, playerID string, team int) (bool, er
 	if r.GameMasterID() != masterID {
 		return false, errNotGameMaster
 	}
-	return r.setTeamLocked(playerID, team)
+	return r.setTeamLocked(playerID, func(int) int { return team })
 }
 
 const (

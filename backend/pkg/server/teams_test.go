@@ -616,6 +616,8 @@ func TestTeams_SwitchTeam_OutsideRounds(t *testing.T) {
 	all := map[string]int{"killer": team1, "victim": team2, "third": team1, "fourth": team2}
 	tests := []struct {
 		name string
+		// roundsToWin is that of the match, 2 unless the row sets it
+		roundsToWin int
 		// reach brings the match to the phase in which the third asks to switch
 		reach func(m *matchTest)
 		want  bool
@@ -641,7 +643,8 @@ func TestTeams_SwitchTeam_OutsideRounds(t *testing.T) {
 			want: true,
 		},
 		{
-			name: "after the match",
+			name:        "after the match",
+			roundsToWin: 1,
 			reach: func(m *matchTest) {
 				m.playRound(1)
 				m.kill("third", "victim")
@@ -651,7 +654,8 @@ func TestTeams_SwitchTeam_OutsideRounds(t *testing.T) {
 			want: true,
 		},
 		{
-			name: "while paused at the end of the match",
+			name:        "while paused at the end of the match",
+			roundsToWin: 1,
 			reach: func(m *matchTest) {
 				m.playRound(1)
 				m.kill("third", "victim")
@@ -669,9 +673,9 @@ func TestTeams_SwitchTeam_OutsideRounds(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			roundsToWin := 2
-			if tt.name == "after the match" || tt.name == "while paused at the end of the match" {
-				roundsToWin = 1
+			roundsToWin := tt.roundsToWin
+			if roundsToWin == 0 {
+				roundsToWin = 2
 			}
 			m := newTeamCountdownTest(t, roundsToWin)
 			tt.reach(m)

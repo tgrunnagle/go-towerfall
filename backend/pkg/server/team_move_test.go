@@ -214,6 +214,14 @@ func TestMovePlayerTeam_LastOfTeam(t *testing.T) {
 			status: http.StatusConflict, err: string(errTeamLeftEmpty), want: map[string]int{"killer": team1, "victim": team2},
 		},
 		{
+			name: "the last of a team after a round", phase: types.MatchPhaseRoundOver, player: "killer", team: team2,
+			status: http.StatusConflict, err: string(errTeamLeftEmpty), want: map[string]int{"killer": team1, "victim": team2},
+		},
+		{
+			name: "the last of a team after the match", phase: types.MatchPhaseMatchOver, player: "victim", team: team1,
+			status: http.StatusConflict, err: string(errTeamLeftEmpty), want: map[string]int{"killer": team1, "victim": team2},
+		},
+		{
 			name: "the last of a team while paused", phase: types.MatchPhasePaused, player: "killer", team: team2,
 			status: http.StatusConflict, err: string(errTeamLeftEmpty), want: map[string]int{"killer": team1, "victim": team2},
 		},
@@ -229,12 +237,28 @@ func TestMovePlayerTeam_LastOfTeam(t *testing.T) {
 			name: "to its own team while a round is played", phase: types.MatchPhasePlaying, player: "killer", team: team1,
 			status: http.StatusOK, want: map[string]int{"killer": team1, "victim": team2},
 		},
+		{
+			name: "to its own team, the last of it, while waiting", phase: types.MatchPhaseWaiting, player: "killer", team: team1,
+			status: http.StatusOK, want: map[string]int{"killer": team1, "victim": team2},
+		},
+		{
+			name: "to its own team, the last of it, after a round", phase: types.MatchPhaseRoundOver, player: "victim", team: team2,
+			status: http.StatusOK, want: map[string]int{"killer": team1, "victim": team2},
+		},
+		{
+			name: "to its own team, the last of it, after the match", phase: types.MatchPhaseMatchOver, player: "killer", team: team1,
+			status: http.StatusOK, want: map[string]int{"killer": team1, "victim": team2},
+		},
+		{
+			name: "to its own team, the last of it, while paused", phase: types.MatchPhasePaused, player: "victim", team: team2,
+			status: http.StatusOK, want: map[string]int{"killer": team1, "victim": team2},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			roundsToWin := 3
-			if tt.phase == types.MatchPhasePaused {
+			if tt.phase == types.MatchPhaseMatchOver || tt.phase == types.MatchPhasePaused {
 				roundsToWin = 1
 			}
 			room, clock := newRoomWithID(t, "room-id", WithRounds(roundsToWin), WithTeams(), withWallClock(newWallClock().Now))
@@ -247,13 +271,15 @@ func TestMovePlayerTeam_LastOfTeam(t *testing.T) {
 			case types.MatchPhasePlaying:
 				m.tick(0)
 				m.playRound(1)
-			case types.MatchPhasePaused:
+			case types.MatchPhaseRoundOver, types.MatchPhaseMatchOver, types.MatchPhasePaused:
 				m.tick(0)
 				m.playRound(1)
 				m.kill("killer", "victim")
-				m.assertPhase(types.MatchPhaseMatchOver, 1)
-				if err := room.pauseMatch("killer"); err != nil {
-					t.Fatal(err)
+				if tt.phase == types.MatchPhasePaused {
+					m.assertPhase(types.MatchPhaseMatchOver, 1)
+					if err := room.pauseMatch("killer"); err != nil {
+						t.Fatal(err)
+					}
 				}
 			}
 			m.assertPhase(tt.phase, room.match.round)
@@ -326,8 +352,54 @@ func TestHandleMovePlayerTeam(t *testing.T) {
 			if got := teamsOf(room); !maps.Equal(got, initial) {
 				t.Errorf("teams = %v, want them unchanged", got)
 			}
+			// A refused move is no activity of a room
+			for _, r := range []*GameRoom{room, freeRoom, matchRoom} {
+				if roomActive(st.server, r) {
+					t.Errorf("the refused move is activity of room %s", r.ID)
+				}
+			}
 		})
 	}
+
+	t.Run("a role lost while the request was handled", func(t *testing.T) {
+		// The handler's own check let the request in; the room's check in its hold refuses it
+		rr := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPut, "/api/rooms/"+room.ID+"/players/victim/team", strings.NewReader(valid))
+		master := room.playerByToken("killer-token")
+		changed, err := room.movePlayerTeam("victim", "victim", team1)
+		st.server.answerRoomAction(rr, req, room, master, deniedSetTeam, changed, err)
+		var response RoomActionHTTPResponse
+		if jsonErr := json.Unmarshal(rr.Body.Bytes(), &response); jsonErr != nil || rr.Code != http.StatusForbidden || response.Error != notGameMasterMessage {
+			t.Errorf("status %d with body %s, want 403 with %q", rr.Code, rr.Body.String(), notGameMasterMessage)
+		}
+		st.assertEvents(t, deniedEvent(deniedSetTeam, deniedNotGameMaster, room))
+		if got := teamsOf(room); !maps.Equal(got, initial) {
+			t.Errorf("teams = %v, want them unchanged", got)
+		}
+		if roomActive(st.server, room) {
+			t.Error("the refused move is activity of the room")
+		}
+	})
+
+	t.Run("a bot that is the game master", func(t *testing.T) {
+		// The role never passes to a bot player; the test gives it one to check that a move by
+		// a bot player records no activity
+		botRoom, _ := newRoomWithID(t, "bot-room", WithRounds(3), WithTeams())
+		addBotPlayer(t, botRoom, "robot")
+		botRoom.setGameMaster("robot")
+		st.server.roomManager.AddGameRoom(botRoom)
+		t.Cleanup(func() { st.server.roomManager.RemoveGameRoom(botRoom.ID) })
+		if status, message := putTeamBody(t, st.server, botRoom.ID, "robot", "robot-token", `{"team": 2}`); status != 200 || message != "" {
+			t.Fatalf("status %d with error %q, want 200", status, message)
+		}
+		if got := roomPlayer(t, botRoom, "robot").Team(); got != team2 {
+			t.Errorf("the robot is on team %d, want 2", got)
+		}
+		// Nothing a bot player does is activity of its room
+		if roomActive(st.server, botRoom) {
+			t.Error("the move of a bot is activity of the room")
+		}
+	})
 
 	t.Run("another method", func(t *testing.T) {
 		rr := httptest.NewRecorder()
@@ -353,13 +425,18 @@ func TestHandleMovePlayerTeam(t *testing.T) {
 		if got, want := teamsOf(room), map[string]int{"killer": team1, "victim": team1}; !maps.Equal(got, want) {
 			t.Errorf("teams = %v, want %v", got, want)
 		}
-		st.server.serverLock.Lock()
-		_, active := st.server.lastActivity[room.ID]
-		st.server.serverLock.Unlock()
-		if !active {
+		if !roomActive(st.server, room) {
 			t.Error("the move is no activity of the room")
 		}
 	})
+}
+
+// roomActive reports whether the server has recorded activity of the room.
+func roomActive(s *Server, room *GameRoom) bool {
+	s.serverLock.Lock()
+	defer s.serverLock.Unlock()
+	_, active := s.lastActivity[room.ID]
+	return active
 }
 
 // Moves of the game master race ticks that start and end rounds, a player's own switches, the
