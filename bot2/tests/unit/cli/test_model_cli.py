@@ -283,6 +283,30 @@ class TestNewEntry:
         assert result.exit_code == 0, result.stdout
         assert "vs rule_based x2: win rate" in result.stdout
 
+    def test_show_names_each_opponent_of_a_mixed_free_for_all(
+        self, tmp_path: Path
+    ) -> None:
+        registry = ModelRegistry(tmp_path / "registry")
+        evaluation = OpponentEvaluation(
+            opponent="rule_based,stationary",
+            num_opponents=2,
+            episodes=1,
+            wins=1,
+            losses=0,
+            draws=0,
+            win_rate=1.0,
+            win_rate_low=0.2,
+            win_rate_high=1.0,
+        )
+        model_id = add_sb3_model(registry, evaluations=[evaluation])
+
+        result = runner.invoke(
+            app, ["model", "show", model_id, "--registry", str(registry.registry_path)]
+        )
+
+        assert result.exit_code == 0, result.stdout
+        assert "vs rule_based + stationary: win rate" in result.stdout
+
 
 class TestModelEvaluate:
     """`bot model evaluate` plays episodes on the stepped environment."""
@@ -489,6 +513,67 @@ class TestModelEvaluate:
         assert _row(table, "│ Kills").split()[-2] == "2"
         assert _row(table, "Wins without a Kill").split()[-2] == "0"
         assert _row(table, "Avg Episode Length").split()[-2] == "2.0"
+
+    def test_evaluate_free_for_all_with_mixed_opponents(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A comma-separated --opponent names one opponent per seat."""
+        checkpoint = tmp_path / "checkpoint_0.zip"
+        PPO("MlpPolicy", DummyVecEnv([FakeGameEnv]), device="cpu").save(checkpoint)
+        server = FakeTrainingServer()
+        real_env = model_cli.SteppedVecEnv
+        envs: list[SteppedVecEnv] = []
+        made: list[tuple[OpponentStage, int | None]] = []
+
+        def recording_make_opponent(stage: OpponentStage, seed: int | None) -> Opponent:
+            made.append((stage, seed))
+            return make_opponent(stage, seed)
+
+        def env_on_fake_server(*args: Any, **kwargs: Any) -> object:
+            envs.append(real_env(*args, transport=server.transport, **kwargs))
+            return envs[-1]
+
+        monkeypatch.setattr(model_cli, "SteppedVecEnv", env_on_fake_server)
+        monkeypatch.setattr(model_cli, "make_opponent", recording_make_opponent)
+        result = runner.invoke(
+            app,
+            [
+                "model",
+                "evaluate",
+                str(checkpoint),
+                "--opponent",
+                "rule_based, rule_based_varied",
+                "--seed",
+                "3",
+                "--episodes",
+                "1",
+                "--max-steps",
+                "2",
+            ],
+        )
+
+        assert result.exit_code == 0, result.stdout
+        assert "Opponent: rule_based + rule_based_varied\n" in result.stdout
+        [env] = envs
+        assert len(env.opponents) == 2
+        assert made == [("rule_based", 3), ("rule_based_varied", 4)]
+
+    @pytest.mark.parametrize(
+        ("opponent", "extra", "message"),
+        [
+            ("rule_based,rule_based", ["--num-opponents", "3"], "but --num-opponents"),
+            ("rule_based,,rule_based", [], "empty name"),
+            ("a,b,c,d", [], "at most 3 fit"),
+        ],
+    )
+    def test_evaluate_rejects_a_bad_opponent_list(
+        self, opponent: str, extra: list[str], message: str
+    ) -> None:
+        result = runner.invoke(
+            app, ["model", "evaluate", "ppo_gen_000", "--opponent", opponent, *extra]
+        )
+        assert result.exit_code == 1
+        assert message in " ".join(result.stdout.split())
 
     def test_evaluate_rejects_more_opponents_than_the_observation_holds(self) -> None:
         result = runner.invoke(

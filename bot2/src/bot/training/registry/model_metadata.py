@@ -4,6 +4,7 @@ This module defines the data models for tracking model versions, training metric
 and metadata in the model registry system.
 """
 
+from collections.abc import Sequence
 from datetime import datetime
 from enum import StrEnum
 
@@ -118,9 +119,12 @@ class OpponentEvaluation(BaseModel):
 
     Attributes:
         opponent: The opponent evaluated against (a stage name, such as
-            "stationary" or "rule_based", or a registry model's ID)
-        num_opponents: Players of that opponent in each room. With more than one
-            the episodes were free-for-alls, which the last one standing wins
+            "stationary" or "rule_based", or a registry model's ID), or a
+            comma-separated list of one per seat, as `model evaluate --opponent`
+            takes it, when the seats had different opponents
+        num_opponents: Players of that opponent in each room (as many as the
+            list names, for a list). With more than one the episodes were
+            free-for-alls, which the last one standing wins
         episodes: Episodes completed
         wins: Episodes the agent killed the opponent in, with an arrow or a
             stomp; in a free-for-all, episodes it outlived every opponent in
@@ -152,9 +156,22 @@ class OpponentEvaluation(BaseModel):
     @property
     def opponent_label(self) -> str:
         """The opponent for display, with how many there were if several."""
-        if self.num_opponents == 1:
-            return self.opponent
-        return f"{self.opponent} x{self.num_opponents}"
+        if "," in self.opponent:
+            return seats_label(self.opponent.split(","))
+        return seats_label([self.opponent] * self.num_opponents)
+
+
+def seats_label(seats: Sequence[str]) -> str:
+    """Who played the opponent seats, for display.
+
+    One opponent shows as its name, several copies of one as "name xN", and
+    different ones as "a + b".
+    """
+    if len(set(seats)) > 1:
+        return " + ".join(seats)
+    if len(seats) == 1:
+        return seats[0]
+    return f"{seats[0]} x{len(seats)}"
 
 
 class NetworkArchitecture(BaseModel):
