@@ -42,6 +42,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The lineup trainer test loads the pretrained models, which are stored in Git LFS
+          lfs: true
 
       # The cache is keyed on the lockfile and pruned before saving.
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
