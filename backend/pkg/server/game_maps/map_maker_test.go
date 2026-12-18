@@ -594,7 +594,7 @@ func TestViewLayout_ShippedMaps_MatchesLayoutFile(t *testing.T) {
 					if want := grid[y][x]; (row[x] == 'B') != want {
 						t.Errorf("cell (%d, %d) = %q, want block %v", x, y, row[x], want)
 					}
-					if want := layoutChar(t, md.LayoutFile, x, y); (want == 'J' || want == 'S') && row[x] != want {
+					if want := layoutChar(t, md.LayoutFile, x, y); (want == 'J' || want == 'S' || want == 'C') && row[x] != want {
 						t.Errorf("cell (%d, %d) = %q, want %q", x, y, row[x], want)
 					}
 				}
@@ -693,11 +693,12 @@ func TestCreateMapFromFile_PadsAndSpikes_OneObjectPerCell(t *testing.T) {
 	}
 }
 
-// The view of a layout has its pads and spikes, and any other character is open space
+// The view of a layout has its pads, spikes and crumbling platforms, and any other character is
+// open space
 func TestViewLayout_PadsAndSpikes_Kept(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "layout.txt"), []byte(layout("J.S?", "BBxB")), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "layout.txt"), []byte(layout("J.S?C", "BBxBC")), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	meta, err := metaDir()
@@ -708,12 +709,12 @@ func TestViewLayout_PadsAndSpikes_Kept(t *testing.T) {
 	if err != nil {
 		t.Skipf("the temp directory has no path relative to meta: %v", err)
 	}
-	md := &MapMetadata{LayoutFile: relative, ViewSize: ViewSize{X: 4, Y: 2}}
+	md := &MapMetadata{LayoutFile: relative, ViewSize: ViewSize{X: 5, Y: 2}}
 	rows, err := md.ViewLayout()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"J.S.", "BB.B"}; !reflect.DeepEqual(rows, want) {
+	if want := []string{"J.S.C", "BB.BC"}; !reflect.DeepEqual(rows, want) {
 		t.Errorf("got %q, want %q", rows, want)
 	}
 }
@@ -760,4 +761,84 @@ func TestCreateMapFromFile_ShippedMaps_FallFromSpawnMissesPadsAndSpikes(t *testi
 			}
 		})
 	}
+}
+
+// crumblesOf returns the crumbling platforms of a map, in build order, as their pts.
+func crumblesOf(m *BaseMap) [][]*geo.Point {
+	var crumbles [][]*geo.Point
+	for _, obj := range m.GetOrderedObjects() {
+		if obj.GetObjectType() == constants.ObjectTypeCrumble {
+			points, _ := obj.GetStateValue(constants.StatePoints)
+			crumbles = append(crumbles, points.([]*geo.Point))
+		}
+	}
+	return crumbles
+}
+
+func TestCreateMapFromFile_CrumblingPlatforms(t *testing.T) {
+	t.Parallel()
+
+	t.Run("each run of C in a row is one solid platform, after the blocks and tiles", func(t *testing.T) {
+		t.Parallel()
+		m := loadMap(t, writeMap(t, layout("CCCC.CCCCC", "..J.CCCC..", "BBBBBBBBBB")))
+		want := [][]*geo.Point{
+			{{X: 0, Y: 0}, {X: 80, Y: 0}, {X: 80, Y: 20}, {X: 0, Y: 20}},
+			{{X: 100, Y: 0}, {X: 200, Y: 0}, {X: 200, Y: 20}, {X: 100, Y: 20}},
+			{{X: 80, Y: 20}, {X: 160, Y: 20}, {X: 160, Y: 40}, {X: 80, Y: 40}},
+		}
+		if got := crumblesOf(m); !reflect.DeepEqual(got, want) {
+			t.Errorf("crumbling platforms %v, want %v", got, want)
+		}
+		objects := m.GetOrderedObjects()
+		var types []string
+		for _, obj := range objects {
+			types = append(types, obj.GetObjectType())
+		}
+		wantTypes := []string{constants.ObjectTypeBlock, constants.ObjectTypeJumpPad,
+			constants.ObjectTypeCrumble, constants.ObjectTypeCrumble, constants.ObjectTypeCrumble}
+		if !reflect.DeepEqual(types, wantTypes) {
+			t.Errorf("objects %v, want %v", types, wantTypes)
+		}
+		for _, obj := range objects[2:] {
+			if solid, exists := obj.GetProperty(game_objects.GameObjectPropertyIsSolid); !exists || !solid.(bool) {
+				t.Error("a crumbling platform is not solid")
+			}
+			state := obj.GetState()
+			if state[constants.StateGone] != false || state[constants.StateGoesMs] != int64(0) {
+				t.Errorf("a new crumbling platform has %v, want it in place and not set off", state)
+			}
+		}
+	})
+
+	t.Run("a run of 3 cells is refused", func(t *testing.T) {
+		t.Parallel()
+		for _, rows := range [][]string{{"CCC.", "BBBB"}, {"CCCC.CCC", "BBBBBBBB"}, {"....", ".C..", "BBBB"}} {
+			if _, err := CreateMapFromFile(writeMap(t, layout(rows...))); err == nil {
+				t.Errorf("layout %q loads, want an error", rows)
+			}
+		}
+	})
+
+	t.Run("no shipped map has a spawn location straight above one", func(t *testing.T) {
+		t.Parallel()
+		maps, err := GetAllMapsMetadata()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, md := range maps {
+			m, err := CreateMap(md.MapType)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, points := range crumblesOf(m) {
+				topLeft, bottomRight := points[0], points[2]
+				for _, spawn := range m.GetRespawnLocations() {
+					// The column a player's circle sweeps as it falls from the spawn
+					if topLeft.X < spawn.X+constants.PlayerRadius && bottomRight.X > spawn.X-constants.PlayerRadius && topLeft.Y >= spawn.Y {
+						t.Errorf("map %q: spawn (%v,%v) is above the crumbling platform %s", md.MapName, spawn.X, spawn.Y, formatPoints(points))
+					}
+				}
+			}
+		}
+	})
 }

@@ -10,7 +10,7 @@ type MapInfo struct {
 	// Theme is the art the client draws the map with: a key of ROOM_THEMES in frontend/public/RoomThemes.js
 	Theme string `json:"theme"`
 	// Layout is what the room shows, a row of cells per string: 'B' for a block, 'J' for a jump pad,
-	// 'S' for spikes and '.' for open space
+	// 'S' for spikes, 'C' for a cell of a crumbling platform and '.' for open space
 	Layout []string `json:"layout"`
 }
 

@@ -72,6 +72,7 @@ backend/
     │   │   ├── hot_potato.go         # Hot potatoes: how one is passed on and explodes, the check after a tick
     │   │   ├── lava.go               # Who the lava of a match with sudden death kills, the check after a tick
     │   │   ├── tiles.go              # Jump pads and spikes of a map: whom they throw up and kill, the checks after a tick
+    │   │   ├── crumble.go            # Crumbling platforms of a map: when one goes and comes back, the check after a tick
     │   │   ├── swap.go               # Swaps of swap arrows: the check after a tick
     │   │   ├── bouncy.go             # Flight of bouncy arrows: where they meet a block, the bounce
     │   │   ├── blink.go              # Teleports of blink arrows: the check after a tick
@@ -270,7 +271,7 @@ Subscription-based event model with priority queue processing.
 | `player_click_input` | Mouse click for shooting and catching |
 | `player_direction` | Aim direction update |
 | `collision` | Object collision detected |
-| `object_created` / `object_destroyed` | Lifecycle events |
+| `object_created` / `object_destroyed` | Lifecycle events. An arrow that lay on a [crumbling platform](#crumbling-platform) as it went is destroyed with one too |
 | `player_died` | Player death (triggers respawn, stats update). `cause` is `lava` for one in the [lava](#matches), `spikes` for one in [spikes](#jump-pad-and-spikes), and left out for any other |
 | `explosion` | A bomb arrow, a mine or a hot potato exploded. `x` and `y` are the centre of the blast and `radius` its reach in px (see [Item](#item)) |
 | `shield_popped` | A player's shield saved it from a death and is gone. `objectID` is the player; `x` and `y` are where it was (see [Item](#item)) |
@@ -279,7 +280,9 @@ Subscription-based event model with priority queue processing.
 | `arrow_caught` | A player caught another player's arrow. `objectID` is the player; `x` and `y` are where the arrow touched it |
 | `jump_pad_used` | A [jump pad](#jump-pad-and-spikes) threw a player up, one event per throw. `objectID` is the player; `x` and `y` are the top left corner of the pad's cell, not where the player is |
 
-**Black holes after a tick:** once every object has handled a `game_tick`, `GameRoom.Handle()` first calls `ResolveBlackHoles`. It opens the [black holes](#item) of the black hole arrows that have landed, moves the players and the loose arrows they pull, and closes those whose time is up. It raises no events: the changed objects go out in the update. It runs before the checks below, so they see the players where the pull put them.
+**Crumbling platforms after a tick:** once every object has handled a `game_tick`, `GameRoom.Handle()` first calls `ResolveCrumbles`, with the room's sim clock. It sets off each [crumbling platform](#crumbling-platform) that a living player rests on, lets go those whose time has come, with an `object_destroyed` event for each arrow that lay on one, and brings back those whose place is free once their time is up, in the order of the map. The changed platforms go out in the update of the tick. It runs before every other check, so they see the ground as it is now and none of the arrows that went.
+
+**Black holes after a tick:** `ResolveBlackHoles` runs next. It opens the [black holes](#item) of the black hole arrows that have landed, moves the players and the loose arrows they pull, and closes those whose time is up. It raises no events: the changed objects go out in the update. It runs before the checks below, so they see the players where the pull put them.
 
 **Jump pads after a tick:** `ResolveJumpPads` runs right after the black holes, so a pull onto a [jump pad](#jump-pad-and-spikes) counts. It throws up each living player that touches a pad and does not move up, in the order they joined, and adds a `jump_pad_used` event for each throw. A player is thrown by one pad per tick.
 
@@ -504,6 +507,7 @@ All game entities implement this interface.
   - An arrow or item that it takes vanishes, and so does an arrow that it catches, which also raises its arrow count. An arrow that hits it stops there, and after a swap or a popped shield an arrow lies where it was.
   - A swap puts the holder where the other player was, and that player where the holder was, and both places are visible. A blink arrow that it shot before it took the cloak ends where the holder then is, or close to it.
   - A [recall arrow](#item) that comes back flies straight at it and stops 40 px short of it. If the holder has no room for the arrow, it then lies where the holder is.
+  - A [crumbling platform](#crumbling-platform) that it stands on is set off, shakes and goes, like one under any player. Accepted, like the arrows that a magnet pulls.
   - A hard landing of a holder that is a [giant](#item) too throws up the players near it.
   - The arrows on the ground that a [magnet](#item) pulls fly straight at its holder, and stop where they touch it.
   - A hot potato explodes where its holder is, also if a shield saves the holder. Who holds it is in `fx`, so a pass tells that the two touched.
@@ -601,7 +605,7 @@ All game entities implement this interface.
 |------|----------|
 | `BlockGameObject` | [block_game_object.go](../../backend/pkg/server/game_objects/block_game_object.go) |
 
-Static geometry from the map layout: each block is one axis-aligned rectangle merged from adjacent `B` cells, given as four corner points (top-left, top-right, bottom-right, bottom-left). Grid-based: 20px = 1 meter.
+Static geometry from the map layout: each block is one axis-aligned rectangle merged from adjacent `B` cells, given as four corner points (top-left, top-right, bottom-right, bottom-left). Grid-based: 20px = 1 meter. Blocks never change. A [crumbling platform](#crumbling-platform) is solid like a block but an object of its own, which does.
 
 ### Jump pad and spikes
 
@@ -617,6 +621,22 @@ Each such cell is one object of its own. Its state has the cell's top left corne
 - **Throw**: a living player whose circle overlaps a pad's cell after a tick, and that does not move up (`dy` is not below 0), gets a velocity of 30 m/s up (`JumpPadSpeedMetersPerSec`, the velocity cap). It keeps its `dx`. That counts as a landing, as a stomp's bounce does: the player gets its air moves back and a dash ends. It rises about 257 px, against 200 px for a jump. A player that jumps through a pad from below is not changed, and one that falls back onto the pad is thrown again. Each throw raises one `jump_pad_used` event, which a [cloak](#item) hides from the others.
 - **Spikes**: a living player whose circle overlaps the cell of spikes without 4 px on each side (`SpikesInsetPx`) after a tick dies, so that a player next to the cell, or whose circle ends where the cell begins, lives. Nobody gets a kill: `player_died` has an empty `killerID` and the `cause` `spikes`, and the [SIEM event](#siem-events) has the cause `other`. A [shield](#item) saves once; a player that stays in the spikes dies once its grace is over. As any death does, it leaves an arrow if the player had one.
 - The checks run after a tick on the stored positions, so a walk, a fall, a dash and the pull of a black hole all count (see [Event System](#event-system)).
+
+### Crumbling platform
+
+| Item | Location |
+|------|----------|
+| `CrumbleGameObject`, `ResolveCrumbles()` | [crumble.go](../../backend/pkg/server/game_objects/crumble.go) |
+
+A crumbling platform (`crumble`) is an unbroken run of `C` cells in one row of a layout, at least 4 (`CrumbleMinCells`): a player is 2 cells wide and stands on the corners of a gap, so it never falls through a gap of 1 cell, and only from the middle of one of 2. Its state has the corner points `pts`, like a block, `gone` (bool), and `goesMs`, the sim time in ms, in the unit of `simTimeMs`, at which it goes, or 0 while nobody has set it off. It is solid like a block until it is gone, for players and arrows alike, and a wall to wall jump off.
+
+- **Set off**: after a tick, a living player at rest on the ground whose contact with the platform is from above (see [Collision Detection](#collision-detection)) sets it off: `goesMs` is 0.5 s later (`CrumbleGoSec`). The time runs on if the player leaves, as by jumping off at once. A touch of its side, as at a wall jump, or from below does not set it off.
+- **Gone**: at `goesMs` the whole platform is gone: not solid, so players fall and arrows fly through. Every arrow that lay on it goes with it, a mine, an open black hole and a recall arrow that waits to fly back too, with an `object_destroyed` event each, and nothing explodes. An arrow lies on it when it has landed and its place, the tail, is inside the platform or within 20 px of it: an arrow's point lands on the platform, an arrow's length ahead of its place at most, and an arrow that a dying player drops lies at the player's centre, a radius above the ground.
+- **Back**: 5 s after it went (`CrumbleBackSec`) it is back, not set off, unless a living player overlaps its place; then it waits until none does, so that nobody ends up inside it.
+- **Updates**: each change goes out with the update of its tick, like that of any other object, and full updates carry the current `gone` and `goesMs`.
+- **Restart**: a reset and the start of a round put every platform of the map back (`restartPlayers`).
+- **Map**: no spawn location of a shipped map is straight above one, so nobody loses the ground at the start of a round, which a test checks (`TestCreateMapFromFile_CrumblingPlatforms`).
+- Its times are on the room's sim clock, so two rooms with the same seed and inputs change the same platforms at the same sim times.
 
 ### Bullet
 
@@ -878,6 +898,7 @@ Response:
 - World wrap: 2m beyond edges
 - Arrow launch speed: 15 m/s for a tap (`ArrowMinLaunchSpeedMetersPerSec`) to 40 m/s at full charge (`ArrowMaxLaunchSpeedMetersPerSec`)
 - Arrow charge: full after 0.8 s (`ArrowMaxPowerTimeSec`); a charge held 1 s past full breaks (`ArrowOverchargeBreakSec`) and starts a 1 s shot cooldown (`ArrowBreakCooldownSec`)
+- Crumbling platform: goes 0.5 s after a living player first rests on it (`CrumbleGoSec`) and is back 5 s later (`CrumbleBackSec`), once its place is free (see [Crumbling platform](#crumbling-platform))
 
 ### Collision Detection
 
@@ -887,7 +908,7 @@ Response:
 
 Supported shapes: Circle, Line, Polygon
 
-The player's response to solid objects is in [player_movement.go](../../backend/pkg/server/game_objects/player_movement.go). A player never ends a move overlapping a block:
+The player's response to solid objects is in [player_movement.go](../../backend/pkg/server/game_objects/player_movement.go). The solid objects are the blocks and the [crumbling platforms](#crumbling-platform) that are not gone, read from the room's objects on every move, so a platform that has gone is passable from the next move on. A player never ends a move overlapping a block:
 
 - **Steps**: the player moves in steps of at most 10 px, half the normal radius, so a long tick cannot carry it through a wall.
 - **Push-out**: after each step, the player is pushed out of the solids it overlaps, deepest first, away from the nearest point on the solid. Within 36° of an axis (`CollisionAngleThreshold`) the push and the stop are on that axis only, which gives a player footing on a platform's edge. Nearer the diagonal, the player slides around the corner and keeps its velocity. Two such corners that hold a [giant](#item) from both sides stop it together as a surface does, so it stands on a gap of three blocks.
@@ -906,7 +927,7 @@ Physics utilities: [game_objects/util.go](../../backend/pkg/server/game_objects/
 
 Position and velocity are extrapolated from the time since an object's last location update. That `deltaTime` comes from the room's **sim clock**, never from `time.Now` directly:
 
-- **Sim clock**: the per-room source of "now" for the simulation ([`Clock`](../../backend/pkg/server/game_objects/clock.go), `Now() time.Time`). Every game object in a room reads the same one, for movement, gravity, arrow charge, the over-charge break and shot cooldown, the dash end and dash cooldown, the 0.2 s after a wall jump, the catch window and catch cooldown, the grace after a shield, the end of feather boots, of a magnet, of a giant's time and of a hot potato's fuse, respawn deadlines, item drops and training episode duration. Room bookkeeping that is not simulation (activity tracking, spectator throttling, room age, response timestamps) keeps using real time.
+- **Sim clock**: the per-room source of "now" for the simulation ([`Clock`](../../backend/pkg/server/game_objects/clock.go), `Now() time.Time`). Every game object in a room reads the same one, for movement, gravity, arrow charge, the over-charge break and shot cooldown, the dash end and dash cooldown, the 0.2 s after a wall jump, the catch window and catch cooldown, the grace after a shield, the end of feather boots, of a magnet, of a giant's time and of a hot potato's fuse, the times of crumbling platforms, respawn deadlines, item drops and training episode duration. Room bookkeeping that is not simulation (activity tracking, spectator throttling, room age, response timestamps) keeps using real time.
 - **Wall-clock room**: a room whose sim clock follows real time ([`simclock.WallClock`](../../backend/pkg/server/simclock/simclock.go)): every room but the [stepped rooms](#stepped-rooms). The clock reads the server's wall clock once, when the room is made, and then adds the monotonic time that has passed. So setting the server's wall clock back or forward, as a time sync does, changes no charge, cooldown or movement, and leaves the sim clock apart from the wall clock by that much for the rest of the room's life. Compare sim times only with each other.
 - **Manual clock**: a sim clock that only moves when it is told to advance by a duration ([`simclock.ManualClock`](../../backend/pkg/server/simclock/simclock.go), `Advance(d)`). It starts at the Unix epoch, so its `UnixMilli()` is milliseconds of sim time since the room was built; a player's shooting start time (`shts`), shot cooldown end (`shcd`), dash cooldown end (`dcd`) and catch cooldown end (`ccd`) are reported in that unit in a manually clocked room.
 
@@ -1088,7 +1109,7 @@ Besides, at most 10 rooms that one client created exist at once (`open_rooms`), 
 | Map metadata parsing | [game_maps/map_metadata.go](../../backend/pkg/server/game_maps/map_metadata.go) |
 | Map definition files | [game_maps/meta/](../../backend/pkg/server/game_maps/meta/) |
 
-Maps are defined as JSON metadata + ASCII layout files. Layout format: 'B' = block, 'J' = [jump pad](#jump-pad-and-spikes), 'S' = spikes, '.' or any other character = empty. `GET /api/maps` sends each map's layout with `B`, `J`, `S` and `.`.
+Maps are defined as JSON metadata + ASCII layout files. Layout format: 'B' = block, 'J' = [jump pad](#jump-pad-and-spikes), 'S' = spikes, 'C' = a cell of a [crumbling platform](#crumbling-platform), '.' or any other character = empty. `GET /api/maps` sends each map's layout with `B`, `J`, `S`, `C` and `.`. A map with a run of fewer than 4 `C` cells in a row does not load.
 
 Seven maps are shipped. The Foundry (`foundry`, theme `castle`) is the one with jump pads and spikes: two pads on its floor that lift a player to the ledges beside them, and three groups of spikes, one in the middle of the floor and one at each end. The others have blocks only, as bots train on them. A test checks that a player falling straight down from each spawn location of every map lands on a block and passes no pad and no spikes on the way (`TestCreateMapFromFile_ShippedMaps_FallFromSpawnMissesPadsAndSpikes`).
 
@@ -1096,7 +1117,7 @@ Every map has the same canvas size, 40×30 cells, which a test checks (`TestGetA
 
 The `theme` of the metadata names the art the game client draws the map with, a key of `ROOM_THEMES` in [RoomThemes.js](../../frontend/public/RoomThemes.js) (see [frontend.md](frontend.md#blocks-and-backdrop-blocklayerjs)). It changes nothing in the game. The client draws a theme it does not know as its default one, so a test on each side checks that every map names a known theme.
 
-`CreateMapFromFile` merges `B` cells into rectangles with a greedy row-major scan (extend right, then down) and creates one block per rectangle, in scan order. Rectangles match bot2's `MapEncoder`, which reads each block as its bounding box. Then it creates one jump pad per `J` cell and one spikes object per `S` cell, in row-major order, so a map without them builds as before. Bots skip object types they do not know, so a bot can walk into spikes.
+`CreateMapFromFile` merges `B` cells into rectangles with a greedy row-major scan (extend right, then down) and creates one block per rectangle, in scan order. Rectangles match bot2's `MapEncoder`, which reads each block as its bounding box. Then it creates one jump pad per `J` cell and one spikes object per `S` cell, in row-major order, and last one crumbling platform per run of `C` cells in a row, in row-major order, so a map without them builds as before. Bots skip object types they do not know, so a bot can walk into spikes. bot2 counts a crumbling platform that is not gone as a block (see [bot.md](bot.md#game-state)).
 
 ## Extension Points
 
