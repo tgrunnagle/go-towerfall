@@ -240,8 +240,12 @@ type botModelsFetch struct {
 	done   chan struct{}
 	models []BotModel
 	failed *botServiceError
+	// waiters counts the callers that have waited for it, guarded by botModelsCache.mu. Tests
+	// read it to know that callers share the request
+	waiters int
 }
 
+// clock returns the time now, by the cache's own clock if a test set one.
 func (c *botModelsCache) clock() time.Time {
 	if c.now != nil {
 		return c.now()
@@ -259,18 +263,19 @@ func (c *botModelsCache) get(ctx context.Context) ([]BotModel, *botServiceError)
 		c.mu.Unlock()
 		return models, nil
 	}
-	fetch := c.inflight
-	if fetch == nil {
-		fetch = &botModelsFetch{done: make(chan struct{})}
-		c.inflight = fetch
+	call := c.inflight
+	if call == nil {
+		call = &botModelsFetch{done: make(chan struct{})}
+		c.inflight = call
 		// The request is shared, so it goes on when the caller that started it gives up
-		go c.fetch(context.WithoutCancel(ctx), fetch)
+		go c.fetch(context.WithoutCancel(ctx), call)
 	}
+	call.waiters++
 	c.mu.Unlock()
 
 	select {
-	case <-fetch.done:
-		return fetch.models, fetch.failed
+	case <-call.done:
+		return call.models, call.failed
 	case <-ctx.Done():
 		return nil, &botServiceError{http.StatusServiceUnavailable, botServiceUnavailableMessage}
 	}
@@ -279,23 +284,23 @@ func (c *botModelsCache) get(ctx context.Context) ([]BotModel, *botServiceError)
 // fetch asks the Bot Service for its models, caches them if that succeeds, and hands the result
 // to the callers that wait. ctx has no cancellation, as the request belongs to no one caller, so it
 // is bounded by botServiceClient's timeout.
-func (c *botModelsCache) fetch(ctx context.Context, fetch *botModelsFetch) {
+func (c *botModelsCache) fetch(ctx context.Context, call *botModelsFetch) {
 	var answer []botServiceModel
 	if failed := getFromBotService(ctx, "/bots/models", nil, &answer); failed != nil {
-		fetch.failed = failed
+		call.failed = failed
 	} else {
 		// Only the ID and generation: the rest of the metadata is the trainer's
-		fetch.models = make([]BotModel, 0, len(answer))
+		call.models = make([]BotModel, 0, len(answer))
 		for _, model := range answer {
-			fetch.models = append(fetch.models, BotModel(model))
+			call.models = append(call.models, BotModel(model))
 		}
 	}
 
 	c.mu.Lock()
-	if fetch.failed == nil {
-		c.models, c.fetchedAt = fetch.models, c.clock()
+	if call.failed == nil {
+		c.models, c.fetchedAt = call.models, c.clock()
 	}
 	c.inflight = nil
 	c.mu.Unlock()
-	close(fetch.done)
+	close(call.done)
 }

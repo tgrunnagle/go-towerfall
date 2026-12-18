@@ -389,6 +389,11 @@ func TestHandleGetBotModels_SlowBotService_OneRequestShared(t *testing.T) {
 		defer answerMu.Unlock()
 		return status, body
 	})
+	// Also when the test fails early, so that the fake's cleanup, which runs after this one, does
+	// not wait for a handler that never returns
+	var releaseOnce sync.Once
+	releaseAll := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseAll)
 	get := func(ctx context.Context) *httptest.ResponseRecorder {
 		rr := httptest.NewRecorder()
 		mux.ServeHTTP(rr, httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/botModels", nil))
@@ -407,25 +412,40 @@ func TestHandleGetBotModels_SlowBotService_OneRequestShared(t *testing.T) {
 		}
 	}
 
+	// waitForWaiters waits until n callers have waited for the request that runs
+	waitForWaiters := func(n int) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			server.botModels.mu.Lock()
+			waiters := 0
+			if call := server.botModels.inflight; call != nil {
+				waiters = call.waiters
+			}
+			server.botModels.mu.Unlock()
+			if waiters >= n {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%d callers wait for the request, want %d", waiters, n)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+
 	// Callers that come while the request runs wait for it, and share its failure
 	codes := make(chan int, 5)
-	var started sync.WaitGroup
 	for range 5 {
-		started.Add(1)
-		go func() {
-			started.Done()
-			codes <- get(t.Context()).Code
-		}()
+		go func() { codes <- get(t.Context()).Code }()
 	}
-	started.Wait()
+	waitForWaiters(5)
 	waitForRequests(1)
-	// From starting to waiting for the request takes a caller a few instructions
-	time.Sleep(100 * time.Millisecond)
 
 	// A caller that gives up stops waiting, while the request goes on
 	ctx, cancel := context.WithCancel(t.Context())
 	cancelled := make(chan int, 1)
 	go func() { cancelled <- get(ctx).Code }()
+	waitForWaiters(6)
 	cancel()
 	select {
 	case code := <-cancelled:
@@ -436,7 +456,7 @@ func TestHandleGetBotModels_SlowBotService_OneRequestShared(t *testing.T) {
 		t.Fatal("a caller that gave up still waits for the Bot Service")
 	}
 
-	close(release)
+	releaseAll()
 	for range 5 {
 		if code := <-codes; code != http.StatusBadGateway {
 			t.Errorf("got %d, want the shared 502", code)
