@@ -22,7 +22,7 @@ A Go-based WebSocket server with a React frontend designed for multiplayer onlin
 - Online multiplayer: create a room and share its code and password, or join as a spectator
 - Archery combat: charge your shots, catch arrows in flight, and stomp on other players
 - Dashes, double jumps and wall jumps
-- Six maps, each with its own pixel-art theme
+- Seven maps, each with its own pixel-art theme, one of them with jump pads and spikes
 - 16 items, from bomb arrows and black holes to low gravity; choose which ones drop
 - Matches to 3, 5 or 10 rounds, or free play
 - Keyboard and mouse, or Xbox controller
@@ -194,6 +194,7 @@ task release:verify VERSION=X.Y.Z
 - You start each life with four arrows and can carry no more than that. Pick up arrows from the ground before they vanish after 15 seconds, or catch them in flight
 - Hold a shot longer for more power, but not too long, or it breaks
 - You have two moves in the air, each a jump or a dash, until you land. You can also kick off walls
+- On some maps, jump pads throw you up higher than a jump, and spikes kill you
 - Items drop into the arena. Take one to find out what it does
 
 | Action | Keyboard and mouse | Xbox controller |

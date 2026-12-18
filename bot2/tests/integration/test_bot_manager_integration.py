@@ -10,6 +10,7 @@ Tests cover:
 - Rule-based bots fighting in a live room: firing, and their input rate
 - Rule-based bots fighting on from round to round in a room with rounds
 - A bot in a room with map rotation, which knows the blocks of the current map only
+- Bots fighting on a map with jump pads and spikes, which they do not know
 - Graceful shutdown of BotManager with active bots
 
 AC numbers refer to issue #168, except where a test names another.
@@ -975,6 +976,92 @@ class TestRuleBasedBotMapRotation:
                 first = log.blocks[1]
                 for bot in bots:
                     assert not bot_blocks(bot) & first
+        finally:
+            await manager.shutdown()
+
+
+@dataclass
+class TileLog:
+    """What a spectator sees of a room on a map with jump pads and spikes."""
+
+    # The object types of the newest full update
+    object_types: Counter[str] = field(default_factory=Counter)
+    shooters: set[str] = field(default_factory=set)
+
+    async def on_message(self, message: dict[str, Any]) -> None:
+        if message.get("type") != "GameState":
+            return
+        payload = message["payload"]
+        states = [state for state in payload["objectStates"].values() if state]
+        if payload["fullUpdate"]:
+            self.object_types = Counter(state["objectType"] for state in states)
+        for state in states:
+            # A dead player's dropped arrow is grounded from the start
+            if state["objectType"] == "arrow" and not state["ag"]:
+                self.shooters.add(state["own"])
+
+
+@pytest.mark.integration
+class TestRuleBasedBotOnFoundry:
+    """A bot on a map with jump pads and spikes (issue #370)."""
+
+    @requires_server
+    async def test_bot_plays_on_the_map(self, server_url: str) -> None:
+        """AC2.4: two live bots join the Foundry, which has jump pads and spikes,
+        and fight there, still connected and with its blocks."""
+        ws_url = server_url.replace("http://", "ws://") + "/ws"
+        async with httpx.AsyncClient(base_url=server_url) as http:
+            response = await http.post(
+                "/api/createGame",
+                json={
+                    "playerName": HOST_NAME,
+                    "roomName": unique_room_name("BotFoundry"),
+                    "mapType": "foundry",
+                },
+            )
+            room = response.raise_for_status().json()
+
+        manager = BotManager(registry=None, http_url=server_url, ws_url=ws_url)
+        log = TileLog()
+        try:
+            async with GameClient(http_url=server_url, ws_url=ws_url) as watcher:
+                watcher.register_message_handler(log.on_message)
+                await watcher.join_game(
+                    "Watcher", room["roomCode"], room["roomPassword"], is_spectator=True
+                )
+                bot_ids = {}
+                for name in ("One", "Two"):
+                    spawned = await manager.spawn_bot(
+                        SpawnBotRequest(
+                            room_code=room["roomCode"],
+                            room_password=room["roomPassword"],
+                            bot_config=BotConfig(
+                                bot_type="rule_based", player_name=name
+                            ),
+                        )
+                    )
+                    assert spawned.bot_id is not None
+                    bot_ids[spawned.bot_id] = _game_client(
+                        manager, spawned.bot_id
+                    ).player_id
+                await _leave(ws_url, room)
+
+                deadline = time.monotonic() + 30.0
+                while (
+                    not set(bot_ids.values()) <= log.shooters
+                    and time.monotonic() < deadline
+                ):
+                    await asyncio.sleep(0.1)
+
+                assert log.object_types["jump_pad"] >= 2, log.object_types
+                assert log.object_types["spikes"] >= 2, log.object_types
+                assert set(bot_ids.values()) <= log.shooters, log
+                for bot_id in bot_ids:
+                    info = manager.get_bot(bot_id)
+                    assert info is not None and info.is_connected, bot_id
+                    state = _game_client(manager, bot_id)._game_state
+                    assert state is not None
+                    assert len(state.blocks) == log.object_types["block"]
         finally:
             await manager.shutdown()
 

@@ -337,6 +337,7 @@ var shippedMaps = []struct {
 	wantBlocks int
 }{
 	{file: "default.json", wantBlocks: 1},
+	{file: "foundry.json", wantBlocks: 8},
 	{file: "hourglass.json", wantBlocks: 18},
 	{file: "keep.json", wantBlocks: 12},
 	{file: "sky_islands.json", wantBlocks: 9},
@@ -461,7 +462,7 @@ func TestCreateMapFromFile_ShippedMaps_SpawnsAreClearAndAboveGround(t *testing.T
 func TestShippedLayouts_OppositeEdgesMatch(t *testing.T) {
 	t.Parallel()
 
-	for _, name := range []string{"hourglass", "keep", "sky_islands", "switchback", "tower_1"} {
+	for _, name := range []string{"foundry", "hourglass", "keep", "sky_islands", "switchback", "tower_1"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			grid := readLayoutGrid(t, filepath.Join("meta", name+"_layout.txt"))
