@@ -290,7 +290,7 @@ func (s *Server) handleDisconnect(conn *Connection) {
 	gameMasterChanged := s.syncConnectedPlayersLocked(conn.RoomID)
 	s.serverLock.Unlock()
 	if gameMasterChanged {
-		s.gameStateUpdateQueue <- GameUpdateQueueItem{RoomID: conn.RoomID, Update: &types.GameUpdate{FullUpdate: true}}
+		s.queueFullUpdate(conn.RoomID)
 	}
 
 	if room, exists := s.roomManager.GetGameRoom(conn.RoomID); exists && !playerConnected {
@@ -331,6 +331,11 @@ func (s *Server) syncConnectedPlayersLocked(roomID string) bool {
 	return room.setConnectedPlayers(connected)
 }
 
+// queueFullUpdate asks for a full update of a room, read when it is sent.
+func (s *Server) queueFullUpdate(roomID string) {
+	s.gameStateUpdateQueue <- GameUpdateQueueItem{RoomID: roomID, Update: &types.GameUpdate{FullUpdate: true}}
+}
+
 // runGameMasterChecks passes on, once a second, the role of each game master that has been
 // without a connection for GameMasterTimeout.
 func (s *Server) runGameMasterChecks() {
@@ -346,7 +351,7 @@ func (s *Server) checkGameMasters() {
 	for _, roomID := range s.roomManager.GetGameRoomIDs() {
 		room, exists := s.roomManager.GetGameRoom(roomID)
 		if exists && room.updateGameMaster() {
-			s.gameStateUpdateQueue <- GameUpdateQueueItem{RoomID: roomID, Update: &types.GameUpdate{FullUpdate: true}}
+			s.queueFullUpdate(roomID)
 		}
 	}
 }

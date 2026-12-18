@@ -57,13 +57,16 @@ const (
 func newGameMasterRoom(t *testing.T, players map[string]string) *gameMasterRoom {
 	t.Helper()
 	clock := newWallClock()
-	room, creator, err := NewGameWithPlayerAndTrainingConfig("room", "creator", "meta/default.json", nil, nil, withWallClock(clock.Now))
+	room, err := NewGameRoom("room-id", "room", "PASSWORD", "CODE", "meta/default.json", withWallClock(clock.Now))
 	if err != nil {
 		t.Fatal(err)
 	}
+	// As NewGameWithPlayer makes its creator, with an ID the tests know
+	if err := room.AddPlayer("creator", &ConnectedPlayer{ID: "creator", Name: "creator", Token: "creator-token"}); err != nil {
+		t.Fatal(err)
+	}
+	room.setGameMaster("creator")
 	g := &gameMasterRoom{t: t, room: room, clock: clock, connected: make(map[string]bool)}
-	// The tests name the creator by its role
-	g.rename(creator.ID, "creator")
 	for id, kind := range players {
 		player := &ConnectedPlayer{ID: id, Name: id, Token: id + "-token", IsSpectator: kind == kindSpectator, IsBot: kind == kindBot}
 		if err := room.AddPlayer(id, player); err != nil {
@@ -71,15 +74,6 @@ func newGameMasterRoom(t *testing.T, players map[string]string) *gameMasterRoom 
 		}
 	}
 	return g
-}
-
-// rename gives a player another ID, as the tests know it.
-func (g *gameMasterRoom) rename(from, to string) {
-	g.room.RemovePlayer(from)
-	if err := g.room.AddPlayer(to, &ConnectedPlayer{ID: to, Name: to, Token: to + "-token"}); err != nil {
-		g.t.Fatal(err)
-	}
-	g.room.setGameMaster(to)
 }
 
 // connect gives players a connection.
@@ -104,6 +98,14 @@ func (g *gameMasterRoom) exit(ids ...string) {
 		delete(g.connected, id)
 		g.room.RemovePlayer(id)
 	}
+}
+
+// masterInRoom returns the game master, and whether it is in the room, read in one hold.
+func (g *gameMasterRoom) masterInRoom() (string, bool) {
+	g.room.LockObject.Lock()
+	defer g.room.LockObject.Unlock()
+	_, inRoom := g.room.Players[g.room.gameMasterID]
+	return g.room.gameMasterID, inRoom
 }
 
 func (g *gameMasterRoom) assertGameMaster(want string) {
@@ -305,11 +307,28 @@ func TestGameMaster_ConcurrentExits(t *testing.T) {
 				g := newGameMasterRoom(t, players)
 				g.connect(ids...)
 
-				// The creator exits too, so the role has to pass on
+				// The creator exits too, so the role has to pass on. Exits wait for each other on
+				// simLock, so connection changes and checks, which do not take it, run beside them,
+				// and every one of them chooses and sets the role. The players that leave also lose
+				// their connections, and their time without one is over
 				leaving, staying := ids[:len(ids)-tt.staying], ids[len(ids)-tt.staying:]
+				stayingConnected := make(map[string]bool)
+				for _, id := range staying {
+					stayingConnected[id] = true
+				}
 				var wg sync.WaitGroup
 				for _, id := range leaving {
 					wg.Go(func() { g.room.RemovePlayer(id) })
+					wg.Go(func() {
+						g.room.setConnectedPlayers(stayingConnected)
+						g.clock.Advance(GameMasterTimeout)
+					})
+					wg.Go(func() { g.room.updateGameMaster() })
+					wg.Go(func() {
+						if master, inRoom := g.masterInRoom(); master != "" && !inRoom {
+							t.Errorf("game master %q is not in the room", master)
+						}
+					})
 				}
 				wg.Wait()
 
@@ -517,4 +536,29 @@ func TestBots_OnlyGameMaster(t *testing.T) {
 		})
 		assertStatus(t, addBot(second.PlayerToken), http.StatusOK)
 	})
+}
+
+// A game master whose connection rejoins another room leaves its room, and the others get a full
+// update that names the new game master.
+func TestGameMaster_RejoinOtherRoom_PassesOn(t *testing.T) {
+	t.Parallel()
+	st := newSIEMTest(t)
+	created, room := st.create(freePlayRequest)
+	bob := joinRoom(t, st.server, created, "bob", false)
+	otherCreated, otherRoom := st.create(freePlayRequest)
+	alice := st.connect(room, created.PlayerID, created.PlayerToken)
+	bobClient := st.connect(room, bob.PlayerID, bob.PlayerToken)
+	bobClient.fullUpdateWhere(5*time.Second, func(update types.GameUpdate) bool {
+		return update.GameMasterID == created.PlayerID
+	})
+
+	if response := alice.rejoin(otherRoom, &ConnectedPlayer{ID: otherCreated.PlayerID, Token: otherCreated.PlayerToken}); !response.Success {
+		t.Fatalf("rejoining the other room failed: %s", response.Error)
+	}
+	bobClient.fullUpdateWhere(2*time.Second, func(update types.GameUpdate) bool {
+		return update.GameMasterID == bob.PlayerID
+	})
+	if isPlayerIn(room, created.PlayerID)() {
+		t.Error("the old game master is still in its room")
+	}
 }

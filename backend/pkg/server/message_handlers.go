@@ -18,7 +18,7 @@ func (s *Server) handleRejoinGame(conn *Connection, req types.RejoinGameRequest)
 			log.Printf("handleRejoinGame: Removing player %s from room %s", conn.PlayerID, oldRoom.ID)
 			oldRoom.RemovePlayer(conn.PlayerID)
 			// The others see that it left, and who is the game master then
-			s.gameStateUpdateQueue <- GameUpdateQueueItem{RoomID: oldRoom.ID, Update: &types.GameUpdate{FullUpdate: true}}
+			s.queueFullUpdate(oldRoom.ID)
 		}
 	}
 
@@ -419,7 +419,7 @@ func (s *Server) addConnectionForRoom(conn *Connection, room *GameRoom) {
 	gameMasterChanged := s.syncConnectedPlayersLocked(room.ID)
 	s.serverLock.Unlock()
 	if gameMasterChanged {
-		s.gameStateUpdateQueue <- GameUpdateQueueItem{RoomID: room.ID, Update: &types.GameUpdate{FullUpdate: true}}
+		s.queueFullUpdate(room.ID)
 	}
 }
 
@@ -435,7 +435,7 @@ func (s *Server) removeConnectionForRoom(conn *Connection, room *GameRoom) {
 	gameMasterChanged := s.syncConnectedPlayersLocked(room.ID)
 	s.serverLock.Unlock()
 	if gameMasterChanged {
-		s.gameStateUpdateQueue <- GameUpdateQueueItem{RoomID: room.ID, Update: &types.GameUpdate{FullUpdate: true}}
+		s.queueFullUpdate(room.ID)
 	}
 }
 

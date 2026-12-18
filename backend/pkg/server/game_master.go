@@ -14,13 +14,6 @@ const GameMasterTimeout = 30 * time.Second
 // a connection for GameMasterTimeout.
 const GameMasterCheckInterval = time.Second
 
-// The game master of a room is the player who may manage its bots. It is the creator of the room
-// at first. A candidate is a player with an open connection that is no spectator and no bot
-// player. The role passes to a random candidate when the game master leaves the room, or has
-// been without a connection for GameMasterTimeout. Without a candidate, a game master that is
-// still in the room keeps the role, and a room whose game master left has none, until the next
-// candidate connects.
-
 // withWallClock makes the room read the wall-clock time from now, for the connections of its
 // players. Tests set it to a clock of their own.
 func withWallClock(now func() time.Time) RoomOption {
@@ -77,7 +70,11 @@ func (r *GameRoom) updateGameMaster() bool {
 }
 
 // updateGameMasterLocked is updateGameMaster for a caller that holds LockObject. Choosing the
-// game master and setting it happen in one hold, so a room never has two.
+// game master and setting it happen in one hold, so a room never has two. The rules (see "Game
+// master" in docs/architecture/backend.md): the role passes to a random candidate, a player with
+// an open connection that is no spectator and no bot player, when the game master has left the
+// room or been without a connection for GameMasterTimeout. Without a candidate, a game master
+// that is still in the room keeps the role, and otherwise the room has none.
 func (r *GameRoom) updateGameMasterLocked(now time.Time) bool {
 	master, inRoom := r.Players[r.gameMasterID]
 	if inRoom && (master.connected || now.Sub(master.lostConnectionAt) < GameMasterTimeout) {
