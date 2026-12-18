@@ -237,14 +237,14 @@ func TestTeams_PlayerLeaves(t *testing.T) {
 		m.assertTeamWinner(team2)
 		m.assertTeamWins(map[int]int{team1: 1, team2: 1})
 
-		// A new match balances them: the fifth, who joined last of team 1, moves over
+		// A new match keeps them as they are: players choose their teams
 		m.tick(roundOverTime)
 		m.playRound(3)
 		m.kill("killer", "victim")
 		m.assertPhase(types.MatchPhaseMatchOver, 3)
 		m.tick(matchOverTime)
 		m.assertPhase(types.MatchPhaseCountdown, 1)
-		m.assertTeams(map[string]int{"killer": team1, "victim": team2, "third": team1, "fifth": team2})
+		m.assertTeams(map[string]int{"killer": team1, "victim": team2, "third": team1, "fifth": team1})
 	})
 
 	t.Run("joins go to the smaller team", func(t *testing.T) {
@@ -601,4 +601,132 @@ func TestTeams_Concurrent(t *testing.T) {
 	if !reflect.DeepEqual(room.match.wins, map[string]int{}) {
 		t.Errorf("player wins = %v, want none", room.match.wins)
 	}
+}
+
+// switchTeam makes a player ask to switch teams, and checks whether the room let it.
+func (m *matchTest) switchTeam(id string, want bool) {
+	m.t.Helper()
+	if got := m.room.switchTeam(id); got != want {
+		m.t.Errorf("switchTeam(%q) = %v, want %v", id, got, want)
+	}
+}
+
+func TestTeams_SwitchTeam_OutsideRounds(t *testing.T) {
+	t.Parallel()
+	all := map[string]int{"killer": team1, "victim": team2, "third": team1, "fourth": team2}
+	tests := []struct {
+		name string
+		// reach brings the match to the phase in which the third asks to switch
+		reach func(m *matchTest)
+		want  bool
+	}{
+		{name: "in the countdown", reach: func(*matchTest) {}, want: true},
+		{name: "while a round is played", reach: func(m *matchTest) { m.playRound(1) }, want: false},
+		{
+			name: "while a round is played, dead",
+			reach: func(m *matchTest) {
+				m.playRound(1)
+				m.kill("victim", "third")
+			},
+			want: false,
+		},
+		{
+			name: "after a round",
+			reach: func(m *matchTest) {
+				m.playRound(1)
+				m.kill("third", "victim")
+				m.kill("third", "fourth")
+				m.assertPhase(types.MatchPhaseRoundOver, 1)
+			},
+			want: true,
+		},
+		{
+			name: "after the match",
+			reach: func(m *matchTest) {
+				m.playRound(1)
+				m.kill("third", "victim")
+				m.kill("third", "fourth")
+				m.assertPhase(types.MatchPhaseMatchOver, 1)
+			},
+			want: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			roundsToWin := 2
+			if tt.name == "after the match" {
+				roundsToWin = 1
+			}
+			m := newTeamCountdownTest(t, roundsToWin)
+			tt.reach(m)
+			m.switchTeam("third", tt.want)
+			want := maps.Clone(all)
+			if tt.want {
+				// Free choice: three against one
+				want["third"] = team2
+			}
+			m.assertTeams(want)
+			// The scores tell the clients
+			for _, score := range m.room.matchInfo().Scores {
+				if score.PlayerID == "third" && score.Team != want["third"] {
+					t.Errorf("the score of the third has team %d, want %d", score.Team, want["third"])
+				}
+			}
+		})
+	}
+}
+
+func TestTeams_SwitchTeam_KeepsBothTeams(t *testing.T) {
+	t.Parallel()
+
+	t.Run("the last of a team cannot switch in a match", func(t *testing.T) {
+		t.Parallel()
+		m := newTeamCountdownTest(t, 2)
+		m.switchTeam("fourth", true)
+		m.switchTeam("victim", false)
+		m.assertTeams(map[string]int{"killer": team1, "victim": team2, "third": team1, "fourth": team1})
+		m.switchTeam("fourth", true) // and back
+	})
+
+	t.Run("while waiting anybody can switch, and a match starts with both teams", func(t *testing.T) {
+		t.Parallel()
+		room, clock := newManualClockRoom(t, nil, WithRounds(2), WithTeams())
+		m := &matchTest{t: t, room: room, clock: clock}
+		room.RemovePlayer("victim")
+		m.assertPhase(types.MatchPhaseWaiting, 0)
+		m.switchTeam("killer", true)
+		m.assertTeams(map[string]int{"killer": team2})
+		// The one who joins goes to the smaller team
+		m.join("victim")
+		m.assertTeams(map[string]int{"killer": team2, "victim": team1})
+		m.tick(0)
+		m.assertPhase(types.MatchPhaseCountdown, 1)
+		m.assertTeams(map[string]int{"killer": team2, "victim": team1})
+	})
+
+	t.Run("a chosen team sticks into the next match", func(t *testing.T) {
+		t.Parallel()
+		m := newTeamCountdownTest(t, 1)
+		m.switchTeam("third", true)
+		m.playRound(1)
+		m.kill("third", "killer")
+		m.assertPhase(types.MatchPhaseMatchOver, 1)
+		m.tick(matchOverTime)
+		m.assertPhase(types.MatchPhaseCountdown, 1)
+		m.assertTeams(map[string]int{"killer": team1, "victim": team2, "third": team2, "fourth": team2})
+	})
+
+	t.Run("no teams, no spectators", func(t *testing.T) {
+		t.Parallel()
+		m := newCountdownTest(t, 2)
+		m.switchTeam("killer", false)
+		team := newTeamCountdownTest(t, 2)
+		spectator, err := AddPlayerToGame(team.room, "spectator", team.room.Password, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		team.switchTeam(spectator.ID, false)
+		team.switchTeam("unknown", false)
+	})
 }

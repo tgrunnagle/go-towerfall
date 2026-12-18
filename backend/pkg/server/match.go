@@ -2,6 +2,7 @@ package server
 
 import (
 	"log"
+	"slices"
 	"time"
 
 	"go-ws-server/pkg/server/constants"
@@ -237,12 +238,12 @@ func (r *GameRoom) advanceMatch() {
 	}
 }
 
-// startMatch starts round 1 of a new match, with the teams balanced. The caller must hold simLock.
+// startMatch starts round 1 of a new match, with both teams filled. The caller must hold simLock.
 func (r *GameRoom) startMatch(now time.Time) {
 	r.match.round = 0
 	r.match.clearWins()
 	if r.match.teams {
-		r.balanceTeams()
+		r.fillEmptyTeam()
 	}
 	r.LockObject.Lock()
 	r.clearPlayerStats()
@@ -482,19 +483,51 @@ func (r *GameRoom) smallerTeam() int {
 	return game_objects.Team1
 }
 
-// balanceTeams moves the players of the bigger team that joined last over to the other one, until
-// the two differ by at most one player. Only the start of a match calls it: teams do not change
-// during a match. The caller must hold simLock.
-func (r *GameRoom) balanceTeams() {
-	for {
-		team1, team2 := r.teamMembers(game_objects.Team1), r.teamMembers(game_objects.Team2)
-		switch {
-		case len(team1) >= len(team2)+2:
-			team1[len(team1)-1].SetTeam(game_objects.Team2)
-		case len(team2) >= len(team1)+2:
-			team2[len(team2)-1].SetTeam(game_objects.Team1)
-		default:
-			return
-		}
+// fillEmptyTeam moves the player that joined last over to the other team when that team has
+// nobody, so that a match always has both teams. Otherwise the teams stay as the players chose
+// them, also when one is bigger. Only the start of a match calls it. The caller must hold simLock.
+func (r *GameRoom) fillEmptyTeam() {
+	team1, team2 := r.teamMembers(game_objects.Team1), r.teamMembers(game_objects.Team2)
+	switch {
+	case len(team2) == 0 && len(team1) >= 2:
+		team1[len(team1)-1].SetTeam(game_objects.Team2)
+	case len(team1) == 0 && len(team2) >= 2:
+		team2[len(team2)-1].SetTeam(game_objects.Team1)
 	}
+}
+
+// teamSwitchPhases are the phases in which a player may switch teams: outside the rounds, never
+// while one is played.
+var teamSwitchPhases = []types.MatchPhase{
+	types.MatchPhaseWaiting, types.MatchPhaseCountdown, types.MatchPhaseRoundOver, types.MatchPhaseMatchOver,
+}
+
+// switchTeam moves a player of a match room with teams to the other team, and reports whether it
+// did. It refuses in a room without teams, for a spectator, while a round is played, and when the
+// player is the last of its team in any phase but waiting, which would leave a match with one
+// team. Otherwise the player chooses freely, also a team that is bigger already.
+func (r *GameRoom) switchTeam(playerID string) bool {
+	r.simLock.Lock()
+	defer r.simLock.Unlock()
+
+	m := r.match
+	if m == nil || !m.teams || !slices.Contains(teamSwitchPhases, m.phase) {
+		return false
+	}
+	// A spectator has no object
+	obj, _ := r.ObjectManager.GetObject(playerID)
+	player, ok := obj.(*game_objects.PlayerGameObject)
+	if !ok {
+		return false
+	}
+	from := player.Team()
+	if m.phase != types.MatchPhaseWaiting && len(r.teamMembers(from)) <= 1 {
+		return false
+	}
+	to := game_objects.Team1
+	if from == game_objects.Team1 {
+		to = game_objects.Team2
+	}
+	player.SetTeam(to)
+	return true
 }

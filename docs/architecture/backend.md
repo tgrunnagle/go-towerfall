@@ -191,7 +191,7 @@ A room created with `roundsToWin` plays rounds. The last one standing scores, an
 | Item | Location |
 |------|----------|
 | `match` struct, `advanceMatch()`, times | [match.go](../../backend/pkg/server/match.go) |
-| `smallerTeam()` (the team of a join), `balanceTeams()` (the start of a match), `winTeamRound()`, `winTeamMatch()` | [match.go](../../backend/pkg/server/match.go) |
+| `smallerTeam()` (the team of a join), `switchTeam()` (a player switches), `fillEmptyTeam()` (the start of a match), `winTeamRound()`, `winTeamMatch()` | [match.go](../../backend/pkg/server/match.go) |
 | `lavaInfo()` (when and where the lava rises), `resolveLava()` (where it is now) | [match.go](../../backend/pkg/server/match.go) |
 | `ResolveLava()` (whom it kills) | [lava.go](../../backend/pkg/server/game_objects/lava.go) |
 | `restartPlayers()` (clears the arrows and the item, places the players) | [game_room.go](../../backend/pkg/server/game_room.go) |
@@ -233,9 +233,10 @@ A room created with `roundsToWin` plays rounds. The last one standing scores, an
   | `self_kills` | self-kills |
 - The server writes one log line per finished match, and none per round.
 
-**Teams:** a match room created with `teams` plays two teams against each other. Players do not choose a team: who joins in which order decides.
+**Teams:** a match room created with `teams` plays two teams against each other. A player who joins is put on a team, and may then switch teams outside the rounds.
 - **Joining**: a player who joins goes to the smaller team, and to team 1 if both have as many players, also during a match, in which it waits for the next round as anybody does (`smallerTeam()`, in `AddPlayer`). A spectator has no team.
-- **Balance**: when a match starts, and one team has at least two players more than the other, its players that joined last move over to the other one until the two differ by at most one (`balanceTeams()`). So after both players of a team have left a match of two against two, the next match is one against one. Teams do not change during a match.
+- **Switching**: a player sends `SwitchTeam` (see [WebSocket Protocol](#websocket-protocol)) to move to the other team (`switchTeam()`). It may do so only outside the rounds: while `waiting`, in a `countdown`, in `round_over` and in `match_over`, and never while `playing`, also when it is dead. The choice is free, so a team may have more players than the other, as three against one. Only the last player of a team cannot switch once a match is on, since a match needs both teams; while `waiting` anybody can. A spectator cannot switch, nor can a player in a room without teams. A switch that is refused is dropped without an answer; one that is done sends a full update, with the new team in the player's state and in `scores`. A switch in a countdown keeps the [comeback shields](#matches) that round started with: they go by the wins of the team the player had then.
+- **Teams stay as chosen**: a new match keeps the teams as they are, also when one is bigger. Only a team that has nobody gets the player of the other team that joined last (`fillEmptyTeam()`), so that a match always has both teams. So after both players of a team have left a match of two against two, the next match is one against one.
 - **Rounds**: a round ends when at most one team has a living player, and that team wins it (`winTeamRound()`). The wins are those of the team, so a dead member scores with its team. A match is won by the first team to `roundsToWin` (`winTeamMatch()`). `match` names the team in `winnerTeam`, and `winnerId` and `winnerName` are empty (see [WebSocket Protocol](#websocket-protocol)).
 - **Harm**: nobody can harm a teammate (see Harm under [Player](#player)).
 - **Awards** stay with players.
@@ -715,6 +716,7 @@ Message handlers: [message_handlers.go](../../backend/pkg/server/message_handler
 | `Key` | `handleKeyStatus` | Movement input: `W`, `A`, `S`, `D` or `SPACE`, in any case |
 | `ClientState` | `handleClientState` | Aim direction (radians) |
 | `Click` | `handlePlayerClick` | Mouse input for shooting and catching |
+| `SwitchTeam` | `handleSwitchTeam` | Move the sender to the other team of a match room with teams, with an empty payload, outside the rounds (see Teams under [Matches](#matches)) |
 | `ItemVote` | `handleItemVote` | A dead player's vote on the kind of the next item, as `{"kind": "bomb"}` (see [GameRoom](#gameroom), Item vote) |
 | `ExitGame` | `handleExitGame` | Leave room |
 

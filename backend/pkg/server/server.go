@@ -257,6 +257,9 @@ func (s *Server) handleConnection(conn *Connection) {
 			}
 			s.handlePlayerClick(conn, req)
 
+		case "SwitchTeam":
+			s.handleSwitchTeam(conn)
+
 		case "ItemVote":
 			var req types.ItemVoteRequest
 			if err := json.Unmarshal(msg.Payload, &req); err != nil {
