@@ -6,7 +6,7 @@ export const CROWN_WIDTH_PX = FRAMES.crown.w * ART_SCALE;
 export const CROWN_HEIGHT_PX = FRAMES.crown.h * ART_SCALE;
 
 // The side of an entry of the score: its team in a match with teams, which has the wins of the
-// team, and otherwise its player
+// team, and otherwise its player. The key is opaque: it is only compared with other sides
 export const sideOf = ({ playerId, team }) => (team ? `team ${team}` : playerId);
 
 // The leader of a match: the one side with the most wins, a player's ID or a team as sideOf names

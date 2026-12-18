@@ -72,10 +72,21 @@ async function killTeam2(pages) {
       return [shooter, target].map(name => Math.round(now[name].y));
     }).toEqual([GROUND_Y, GROUND_Y]);
     await shoot(pages[shooter], shooter, target);
-    // Until it lands, or flies on through a teammate of the shooter
-    await expect.poll(async () => (await heldTeamPlayers(watcher))[target].dead, { timeout: 3000 }).toBe(true).catch(() => {});
+    // Until it lands, or flies on through a teammate of the shooter: a miss is shot again
+    await waitForDeath(watcher, target, 3000);
   }
-  throw new Error('team 2 still lives after 8 shots');
+  throw new Error(`team 2 still lives after 8 shots: ${JSON.stringify(await heldTeamPlayers(watcher))}`);
+}
+
+// Waits up to timeoutMs for the player named target to die, as watcher sees it, and reports
+// whether it did
+async function waitForDeath(watcher, target, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if ((await heldTeamPlayers(watcher))[target].dead) return true;
+    await watcher.waitForTimeout(100);
+  }
+  return false;
 }
 
 test('four players play a round two against two, and all see the teams and which won', async ({ newPlayerPage }) => {
