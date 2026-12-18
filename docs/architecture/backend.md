@@ -391,7 +391,7 @@ All game entities implement this interface.
 - **Full charge**: a shot held for at least `ArrowMaxPowerTimeSec` (0.8 s). Holding longer adds no speed.
 - **Over-charge**: the time a shot is held past full charge.
 - **Break**: when over-charge reaches `ArrowOverchargeBreakSec` (1.0 s), so 1.8 s after the press, the first game tick at or after that time ends the charge: `sht` goes false, no arrow is created, and the arrow count is unchanged. The tick reports the state as changed, so clients see it in the next broadcast. A release that reaches the server before that tick fires an arrow at full charge.
-- **Shot cooldown**: a break starts a cooldown of `ArrowBreakCooldownSec` (1.0 s): `shcd` becomes the break tick's time plus 1,000 ms, and a left-click press is dropped while the sim clock reads earlier than `shcd`. A new player and `Reset()` set `shcd` to the clock's reading, so no cooldown is active.
+- **Shot cooldown**: the time after a release or a break during which a left-click press is dropped, active while the sim clock reads earlier than `shcd`. A release that fires an arrow starts a cooldown of `ArrowShotCooldownSec` (0.5 s): `shcd` becomes the release time plus 500 ms, one cooldown also for the three arrows of a split shot. A release that fires nothing, with no arrow left, starts none. A break starts a cooldown of `ArrowBreakCooldownSec` (1.0 s): `shcd` becomes the break tick's time plus 1,000 ms. A new player and `Reset()` set `shcd` to the clock's reading, so no cooldown is active.
 - **Cancel**: a right-click while shooting ends the charge with no arrow, no arrow loss and no cooldown. It does not also start a catch.
 - **Death** ends a charge the same way: a shot held through death is gone, with no break or cooldown on respawn.
 
@@ -403,7 +403,7 @@ All game entities implement this interface.
 - Catching works on the ground, in the air, while committed, during a dash and during a shot cooldown.
 - A death and `Reset()` end the window and the cooldown, so neither outlives a respawn.
 
-**State keys:** `x`, `y`, `dx`, `dy`, `dir`, `rad` (radius in px: 20, or 40 for a [giant](#item)), `h` (health), `dead`, `sht` (shooting), `shts` (shooting start time, sim ms), `shcd` (shot cooldown end, sim ms, same unit as `shts`), `ac` (arrow count), `itm` (kind of the [arrow item](#item) the player holds, or empty), `jc` (jump count: the air moves used; touching ground or a stomp resets it to 0 and a wall jump sets it to 1), `dsh` (dashing, worked out at the time of the read), `dcd` (dash cooldown end, sim ms, same unit as `shcd`), `cth` (catch window open, worked out at the time of the read), `ccd` (catch cooldown end, sim ms, same unit as `shcd`), `fx` (the active [player items](#item): an object of kind to the sim ms at which it ends, same unit as `shcd`, or 0 without an end), `clk` (true in what the other players get of a player that a [cloak](#item) hides, and false in the true state, also of a cloaked player), `team` (the player's [team](#matches), 1 or 2, only in a match room with teams, also in what the others get of it while it is cloaked)
+**State keys:** `x`, `y`, `dx`, `dy`, `dir`, `rad` (radius in px: 20, or 40 for a [giant](#item)), `h` (health), `dead`, `sht` (shooting), `shts` (shooting start time, sim ms), `shcd` (end of the current or last shot cooldown, sim ms, same unit as `shts`), `ac` (arrow count), `itm` (kind of the [arrow item](#item) the player holds, or empty), `jc` (jump count: the air moves used; touching ground or a stomp resets it to 0 and a wall jump sets it to 1), `dsh` (dashing, worked out at the time of the read), `dcd` (dash cooldown end, sim ms, same unit as `shcd`), `cth` (catch window open, worked out at the time of the read), `ccd` (catch cooldown end, sim ms, same unit as `shcd`), `fx` (the active [player items](#item): an object of kind to the sim ms at which it ends, same unit as `shcd`, or 0 without an end), `clk` (true in what the other players get of a player that a [cloak](#item) hides, and false in the true state, also of a cloaked player), `team` (the player's [team](#matches), 1 or 2, only in a match room with teams, also in what the others get of it while it is cloaked)
 
 ### Arrow
 
@@ -923,7 +923,7 @@ Response:
 - Room size: 800x800 px (40x40 m)
 - World wrap: 2m beyond edges
 - Arrow launch speed: 15 m/s for a tap (`ArrowMinLaunchSpeedMetersPerSec`) to 40 m/s at full charge (`ArrowMaxLaunchSpeedMetersPerSec`)
-- Arrow charge: full after 0.8 s (`ArrowMaxPowerTimeSec`); a charge held 1 s past full breaks (`ArrowOverchargeBreakSec`) and starts a 1 s shot cooldown (`ArrowBreakCooldownSec`)
+- Arrow charge: full after 0.8 s (`ArrowMaxPowerTimeSec`); a charge held 1 s past full breaks (`ArrowOverchargeBreakSec`) and starts a 1 s shot cooldown (`ArrowBreakCooldownSec`); a release that fires starts a 0.5 s shot cooldown (`ArrowShotCooldownSec`)
 - Crumbling platform: goes 0.5 s after a living player first rests on it (`CrumbleGoSec`) and is back 5 s later (`CrumbleBackSec`), once its place is free (see [Crumbling platform](#crumbling-platform))
 
 ### Collision Detection

@@ -647,12 +647,13 @@ func TestPlayerGameObject_ReleaseBeforeBreak_FiresFullPower(t *testing.T) {
 			clock := simclock.NewManualClock()
 			player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 400, 400)
 			roomObjects := []GameObject{player}
-			arrowsBefore, cooldownBefore := arrowCount(t, player), shotCooldownUntil(t, player)
+			arrowsBefore := arrowCount(t, player)
 
 			pressShot(player, roomObjects)
 			if tickFor(player, clock, roomObjects, tt.hold) {
 				t.Fatal("a tick during the hold created an arrow")
 			}
+			releaseAtMs := nowMs(clock)
 			arrow := shotArrow(t, releaseShot(player, roomObjects))
 
 			speed := math.Hypot(arrowValue(t, arrow, constants.StateDx), arrowValue(t, arrow, constants.StateDy))
@@ -663,8 +664,119 @@ func TestPlayerGameObject_ReleaseBeforeBreak_FiresFullPower(t *testing.T) {
 			if got := arrowCount(t, player); got != arrowsBefore-1 {
 				t.Errorf("arrow count = %d, want %d", got, arrowsBefore-1)
 			}
-			if got := shotCooldownUntil(t, player); got != cooldownBefore {
-				t.Errorf("shcd = %v, want %v (unchanged: no cooldown starts)", got, cooldownBefore)
+			if got, want := shotCooldownUntil(t, player), releaseAtMs+500; got != want {
+				t.Errorf("shcd = %v, want %v (release time + 500 ms)", got, want)
+			}
+		})
+	}
+}
+
+func TestPlayerGameObject_Release_StartsShotCooldown(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name string
+		hold time.Duration
+	}{
+		{name: "at the press time", hold: 0},
+		{name: "one 80 ms step after the press", hold: 80 * time.Millisecond},
+		{name: "half charged", hold: 400 * time.Millisecond},
+		{name: "at full charge", hold: 800 * time.Millisecond},
+		{name: "just before the break", hold: 1799 * time.Millisecond},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			clock := simclock.NewManualClock()
+			player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 400, 400)
+			roomObjects := []GameObject{player}
+			arrowsBefore := arrowCount(t, player)
+
+			pressShot(player, roomObjects)
+			if tickFor(player, clock, roomObjects, tt.hold) {
+				t.Fatal("a tick during the hold created an arrow")
+			}
+			releaseAtMs := nowMs(clock)
+			result := releaseShot(player, roomObjects)
+
+			shotArrow(t, result)
+			if !result.StateChanged {
+				t.Error("release did not report a state change")
+			}
+			if got := arrowCount(t, player); got != arrowsBefore-1 {
+				t.Errorf("arrow count = %d, want %d", got, arrowsBefore-1)
+			}
+			if got, want := shotCooldownUntil(t, player), releaseAtMs+500; got != want {
+				t.Errorf("shcd = %v, want %v (release time + 500 ms)", got, want)
+			}
+		})
+	}
+}
+
+func TestPlayerGameObject_ReleaseWithNoArrows_StartsNoCooldown(t *testing.T) {
+	t.Parallel()
+
+	clock := simclock.NewManualClock()
+	player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 400, 400)
+	roomObjects := []GameObject{player}
+	cooldownBefore := shotCooldownUntil(t, player)
+
+	pressShot(player, roomObjects)
+	tickFor(player, clock, roomObjects, 400*time.Millisecond)
+	// The arrows are gone before the release
+	player.SetState(constants.StateArrowCount, 0)
+	result := releaseShot(player, roomObjects)
+
+	if raisedArrow(result) {
+		t.Error("a release with no arrows fired one")
+	}
+	if isShooting(t, player) {
+		t.Error("player still shooting after the release")
+	}
+	if got := shotCooldownUntil(t, player); got != cooldownBefore {
+		t.Errorf("shcd = %v, want %v (unchanged: nothing fired)", got, cooldownBefore)
+	}
+}
+
+func TestPlayerGameObject_PressAfterRelease_DroppedUntilCooldownEnds(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name         string
+		afterRelease time.Duration
+		wantShooting bool
+	}{
+		{name: "right after the release", afterRelease: 0, wantShooting: false},
+		{name: "80 ms after the release", afterRelease: 80 * time.Millisecond, wantShooting: false},
+		{name: "499 ms after the release", afterRelease: 499 * time.Millisecond, wantShooting: false},
+		{name: "500 ms after the release", afterRelease: 500 * time.Millisecond, wantShooting: true},
+		{name: "640 ms after the release", afterRelease: 640 * time.Millisecond, wantShooting: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			clock := simclock.NewManualClock()
+			player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 400, 400)
+			roomObjects := []GameObject{player}
+
+			pressShot(player, roomObjects)
+			tickFor(player, clock, roomObjects, 80*time.Millisecond)
+			shotArrow(t, releaseShot(player, roomObjects))
+			arrowsAfterShot := arrowCount(t, player)
+
+			tickFor(player, clock, roomObjects, tt.afterRelease)
+			result := pressShot(player, roomObjects)
+
+			if got := isShooting(t, player); got != tt.wantShooting {
+				t.Errorf("shooting after a press %v after the release = %v, want %v", tt.afterRelease, got, tt.wantShooting)
+			}
+			if result.StateChanged != tt.wantShooting {
+				t.Errorf("press reported state changed = %v, want %v", result.StateChanged, tt.wantShooting)
+			}
+			if got := arrowCount(t, player); got != arrowsAfterShot {
+				t.Errorf("arrow count = %d, want %d (a press spends none)", got, arrowsAfterShot)
 			}
 		})
 	}
@@ -765,19 +877,41 @@ func TestPlayerGameObject_Break_ReportsStateChange(t *testing.T) {
 func TestPlayerGameObject_RightClickDuringCooldown_OnlyStartsCatch(t *testing.T) {
 	t.Parallel()
 
-	clock := simclock.NewManualClock()
-	player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 400, 400)
-	roomObjects := []GameObject{player}
-	breakHeldShot(t, player, clock, roomObjects)
-	clock.Advance(300 * time.Millisecond)
-	cooldownBefore := shotCooldownUntil(t, player)
-
-	result := player.Handle(rightClickEvent(player.GetID(), true), roomObjects)
-	if !result.StateChanged || !isCatching(t, player) {
-		t.Errorf("right-click during a shot cooldown: changed=%v catching=%v, want both", result.StateChanged, isCatching(t, player))
+	tests := []struct {
+		name          string
+		startCooldown func(t *testing.T, player *PlayerGameObject, clock *simclock.ManualClock, roomObjects []GameObject)
+	}{
+		{name: "cooldown a break started", startCooldown: func(t *testing.T, player *PlayerGameObject, clock *simclock.ManualClock, roomObjects []GameObject) {
+			breakHeldShot(t, player, clock, roomObjects)
+		}},
+		{name: "cooldown a release started", startCooldown: func(t *testing.T, player *PlayerGameObject, clock *simclock.ManualClock, roomObjects []GameObject) {
+			pressShot(player, roomObjects)
+			tickFor(player, clock, roomObjects, 400*time.Millisecond)
+			shotArrow(t, releaseShot(player, roomObjects))
+		}},
 	}
-	if got := shotCooldownUntil(t, player); got != cooldownBefore {
-		t.Errorf("shcd = %v, want %v (unchanged)", got, cooldownBefore)
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			clock := simclock.NewManualClock()
+			player := newTestPlayer(t, clock, constants.PlayerRespawnTimeSec, 400, 400)
+			roomObjects := []GameObject{player}
+			tt.startCooldown(t, player, clock, roomObjects)
+			clock.Advance(300 * time.Millisecond)
+			cooldownBefore := shotCooldownUntil(t, player)
+			if nowMs(clock) >= cooldownBefore {
+				t.Fatal("setup: no shot cooldown is active")
+			}
+
+			result := player.Handle(rightClickEvent(player.GetID(), true), roomObjects)
+			if !result.StateChanged || !isCatching(t, player) {
+				t.Errorf("right-click during a shot cooldown: changed=%v catching=%v, want both", result.StateChanged, isCatching(t, player))
+			}
+			if got := shotCooldownUntil(t, player); got != cooldownBefore {
+				t.Errorf("shcd = %v, want %v (unchanged)", got, cooldownBefore)
+			}
+		})
 	}
 }
 
