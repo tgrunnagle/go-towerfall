@@ -409,7 +409,7 @@ func TestHandleTrainingStep_Reset_ReturnsFullInitialState(t *testing.T) {
 			t.Errorf("player %s stats after reset = %+v, want zero", id, stats)
 		}
 	}
-	blocks := pair.room.Map.GetObjects()
+	blocks := pair.room.currentMap().GetObjects()
 	if len(blocks) == 0 {
 		t.Fatal("default map has no blocks")
 	}

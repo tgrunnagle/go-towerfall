@@ -25,7 +25,7 @@ This directory contains Kubernetes manifests for deploying the go-towerfall appl
 | `IMAGE_TAG` | Image tag (default `latest`; set by the tasks) | `towerfall-my-worktree` |
 | `BACKEND_IMAGE` | Full backend image reference (default `${IMAGE_REGISTRY}/backend:${IMAGE_TAG}`) | `ghcr.io/owner/repo/backend@sha256:...` |
 | `FRONTEND_IMAGE` | Full frontend image reference (default `${IMAGE_REGISTRY}/frontend:${IMAGE_TAG}`) | `ghcr.io/owner/repo/frontend@sha256:...` |
-| `BOT2_IMAGE` | Full bot2 image reference (default `${IMAGE_REGISTRY}/bot2:${IMAGE_TAG}`) | `towerfall/bot2:latest` |
+| `BOT2_IMAGE` | Full bot2 image reference (default `${IMAGE_REGISTRY}/bot2:${IMAGE_TAG}`) | `ghcr.io/owner/repo/bot2@sha256:...` |
 | `K8S_CONTEXT` | kubectl context to apply to (default: current; set by the tasks) | `kind-towerfall-my-worktree` |
 | `K8S_TUNNEL` | `true` to deploy the Cloudflare tunnel (default `true`; set by the tasks) | `false` |
 | `K8S_BOT2` | `true` (default) or `false`; any other value is an error. With `false`, bot2 is not rendered and `--apply` deletes any existing bot2 Deployment and Service. Adding a bot to a game then gets 503 | `false` |
@@ -319,6 +319,45 @@ IMAGE_REGISTRY=towerfall
 ```
 
 The cloudflared pods will connect to Cloudflare and route traffic to your services.
+
+## Running the Bot Service from a Release
+
+A release publishes the Bot Service as the image `bot2`, signed and attested like `backend` and `frontend` (see [Releases](../README.md#releases)). Production is deployed from a private infrastructure repository, which these scripts do not reach, so this is what any deployment of the released image has to set. `templates/deployments/bot2.yaml` and `templates/services/bot2.yaml` do all of it, and are the reference.
+
+**Which releases.** Only releases whose `digests.json` has a `bot2` key have the image; the earlier ones, up to at least v0.1.2, have only `backend` and `frontend`. `task release:verify VERSION=X.Y.Z` says when a release has no `bot2`.
+
+**Same release as the backend.** Run the `bot2` image of the release the `backend` image comes from. The Bot Service plays through the backend's API and WebSocket messages, and only images of one release are tested together.
+
+**From a digest to an image reference.** Each value in `digests.json` is the digest of one image, `sha256:...`. The reference is `ghcr.io/<owner>/<repo>/<component>@<digest>`, with the repository in lowercase, for example:
+
+```bash
+gh release download vX.Y.Z --repo <owner>/<repo> --pattern digests.json --output - \
+  | jq -r 'to_entries[] | "\(.key): ghcr.io/<owner>/<repo>/\(.key)@\(.value)"'
+```
+
+With these scripts, pass the three references as `BACKEND_IMAGE`, `FRONTEND_IMAGE`, and `BOT2_IMAGE`:
+
+```bash
+K8S_CONTEXT=kind-<cluster> K8S_TUNNEL=false \
+  BACKEND_IMAGE=ghcr.io/<owner>/<repo>/backend@sha256:... \
+  FRONTEND_IMAGE=ghcr.io/<owner>/<repo>/frontend@sha256:... \
+  BOT2_IMAGE=ghcr.io/<owner>/<repo>/bot2@sha256:... \
+  ./install.sh --apply
+```
+
+A digest names exactly what `task release:verify` checked; a tag such as `:X.Y.Z` can be moved.
+
+**What the deployment needs:**
+
+- **One replica**, with the strategy `Recreate`. Each pod knows only its own bots, and the limits on bots are per pod, so two pods would let a request to remove a bot reach the wrong one and allow twice the bots.
+- **A Service inside the cluster** (`ClusterIP`, port 8080) that nothing public is routed to: no tunnel or ingress route, no host port. The Bot Service has no authentication; only the backend calls it, after checking the player's token.
+- **`BOT_SERVICE_URL` on the backend**, the Service's address, `http://bot2-service:8080` here. Without a Bot Service there, adding a bot gets 503.
+- **`GAME_SERVER_HTTP_URL` and `GAME_SERVER_WS_URL` on bot2**, the backend's Service inside the cluster (`http://backend-service:4000` and `ws://backend-service:4000/ws` here). Bots join games through it like any player.
+- **The same security context as here**: user 10001, a read-only root filesystem with an `emptyDir` at `/tmp`, and the resources above ([Architecture](#architecture), [Container Security](#container-security)).
+
+**Limits on bots.** The Bot Service allows at most 4 bots in a room and 50 in all (see [Bot Service](../docs/architecture/bot.md#bot-service-service)). They are not settings.
+
+**A new model needs a new release.** The shipped models are in the image (`bot2/models/`), so the digest and its signature cover them. A model reaches a cluster only with the next release's `bot2` image; the deployment mounts no models of its own.
 
 ## Troubleshooting
 

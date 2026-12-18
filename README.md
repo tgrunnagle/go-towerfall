@@ -153,24 +153,31 @@ gh workflow run release.yml --ref main -f version=X.Y.Z
 ```
 
 A release is a `vX.Y.Z` tag, a GitHub Release (marked a pre-release when the version has a
-`-` suffix), and one `linux/amd64` image per component, all from the head of `main`. The run
-first runs the backend, frontend, browser test, and integration workflows on that commit,
-tests included, and publishes nothing if any of them fails. Pushes to `main` never
-release, and releasing never deploys: deployments are managed in a private infrastructure
-repository, which pins a release's digests. Releases up to v0.1.0 have `linux/arm64` images,
-not `linux/amd64`.
+`-` suffix), and one `linux/amd64` image per component (`backend`, `frontend`, and `bot2`,
+the Bot Service), all from the head of `main`. The run first runs the backend, bot2, frontend,
+browser test, and integration workflows on that commit, tests included, and publishes nothing
+if any of them fails. Pushes to `main` never release, and releasing never deploys: deployments
+are managed in a private infrastructure repository, which pins a release's digests. Releases
+up to v0.1.0 have `linux/arm64` images, not `linux/amd64`, and the earlier releases, up to at
+least v0.1.2, have no `bot2` image.
 
 The images are public:
 
 ```bash
 docker pull ghcr.io/tgrunnagle/go-towerfall/backend:X.Y.Z
 docker pull ghcr.io/tgrunnagle/go-towerfall/frontend:X.Y.Z
+docker pull ghcr.io/tgrunnagle/go-towerfall/bot2:X.Y.Z
 ```
+
+The `bot2` image carries the shipped models, so a new model ships with the next release. It
+needs the `backend` of the same release; [k8s/README.md](k8s/README.md#running-the-bot-service-from-a-release)
+says how a cluster runs it.
 
 Each image digest is signed with cosign (keyless, from `release.yml` on `main`) and carries
 GitHub attestations for its build provenance and its SPDX SBOM. The release lists the digests
-in `digests.json`, next to `backend.spdx.json` and `frontend.spdx.json`. To check all of it
-(needs `gh` logged in, cosign v3, and `jq`):
+in `digests.json`, next to `backend.spdx.json`, `frontend.spdx.json`, and `bot2.spdx.json`. To
+check all of it (needs `gh` logged in, cosign v3, and `jq`; for a release without `bot2` it
+checks the other two and says so):
 
 ```bash
 task release:verify VERSION=X.Y.Z
@@ -180,6 +187,7 @@ task release:verify VERSION=X.Y.Z
 
 - Each round starts with a countdown: 3, 2, 1. You can aim, but not move or shoot until it is over
 - The last player standing wins the round. If nobody is left, or 60 seconds pass, it is a draw
+- With sudden death, which you can turn on when you create a match, lava rises from the bottom of the room after 40 seconds and has covered it by 60. It kills who is below its surface, so get to high ground
 - The first to win the chosen number of rounds wins the match. In free play there are no rounds, and killed players come back after 5 seconds
 - The leader of a match wears a crown. If items drop, a player 2 or more wins behind whoever has the most starts each round with a shield, which saves you from one death
 - Kill other players with an arrow, or by landing on them from above

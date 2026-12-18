@@ -157,7 +157,7 @@ func TestItemDrops_Item_AppearsAtFreeSpawnLocation(t *testing.T) {
 	for seed := range int64(20) {
 		room, clock := newManualClockRoom(t, nil, WithItemDrops(constants.ItemKindBomb), WithSeed(seed))
 		runTicks(room, clock, 10*time.Second-testTickInterval)
-		occupied := room.Map.GetRespawnLocations()[0]
+		occupied := room.currentMap().GetRespawnLocations()[0]
 		placePlayer(room, roomPlayer(t, room, "victim"), occupied.X, occupied.Y)
 		update := tickUpdate(t, room, clock)
 

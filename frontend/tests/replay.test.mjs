@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 
+import { Constants } from '../public/Constants.js';
 import { sprites } from '../public/Sprites.js';
 import { blockState, FakeCanvas, fakeClock, installFakeBrowser, playerDied, playerState, statesById } from './fake-browser.mjs';
 
 installFakeBrowser();
 const { default: game } = await import('../public/GameModule.js');
 
+const { LAVA_SURFACE_COLOR } = Constants;
 const WIDTH = 800;
 const HEIGHT = 600;
 const matchState = (phase, state) => ({
@@ -94,6 +96,27 @@ const replayTimes = (ms) => {
     }
     return times;
 };
+
+test('the replay shows the lava as it was, also after the kill', () => {
+    const LAVA = { startMs: 1000, endMs: 21_000, fromY: 640, toY: -40 };
+    startGame(playing);
+    update({ simTimeMs: 11_000, objectStates: {}, match: { ...playing, lava: LAVA } });
+    play(1500);
+    // The strokes of the canvas that the pictures copy show the surface
+    const strokes = [];
+    const { stroke } = canvas.ctx;
+    canvas.ctx.stroke = function () { if (this.strokeStyle === LAVA_SURFACE_COLOR) strokes.push(clock.now); stroke.call(this); };
+    const killedAt = clock.now;
+    kill(won(), [playerDied('p2', '')]);
+    play(2500); // no longer than the replay, after which pictures are taken again
+
+    const afterKill = pictureCanvases().map(({ takenMs }) => takenMs).filter(takenMs => takenMs > killedAt);
+    assert.ok(afterKill.length > 5, 'pictures after the kill');
+    // In the hit-pause the frames show the world that was drawn when it began
+    const pausedUntil = killedAt + 60;
+    for (const takenMs of afterKill.filter(ms => ms > pausedUntil)) assert.ok(strokes.includes(takenMs), `${takenMs - killedAt} ms after it`);
+    assert.ok(Math.max(...strokes) <= killedAt + 200, 'gone then');
+});
 
 test('a winning kill is shown again at half speed', () => {
     for (const phase of ['round_over', 'match_over']) {

@@ -33,8 +33,8 @@ func (m *matchTest) winRound(round int, winner string, players []string) {
 	}
 }
 
-// nextRound ticks on from the end of a round or match to the countdown of the next round.
-func (m *matchTest) nextRound() {
+// endRoundWait ticks on from the end of a round or match to the countdown of the next round.
+func (m *matchTest) endRoundWait() {
 	m.t.Helper()
 	if m.room.match.phase == types.MatchPhaseMatchOver {
 		m.tick(matchOverTime)
@@ -136,7 +136,7 @@ func TestMatch_ComebackShield(t *testing.T) {
 				if i == len(tt.winners)-1 && tt.afterWins != nil {
 					tt.afterWins(m)
 				}
-				m.nextRound()
+				m.endRoundWait()
 			}
 			m.assertPhase(types.MatchPhaseCountdown, tt.wantRound)
 			for id, want := range tt.wantShields {

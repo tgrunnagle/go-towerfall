@@ -36,13 +36,28 @@ export async function openCreateForm(page) {
   await clickCreateNewGame(page);
 }
 
-// Fills in the opened create form. firstTo is the label of an option of that field, which is
-// left alone without one
-export async function fillCreateForm(page, playerName, { mapType = DEFAULT_MAP_TYPE, firstTo } = {}) {
+// Fills in the opened create form. firstTo and items are labels of options of those fields, which
+// are left alone without one. A new map every round is off unless mapRotation asks for it, as the
+// tests rely on their map
+export async function fillCreateForm(page, playerName, { mapType = DEFAULT_MAP_TYPE, firstTo, mapRotation = false, suddenDeath = false, items } = {}) {
   await page.getByLabel('Room Name').fill('Browser test');
   await page.getByLabel('Your Name').fill(playerName);
   await page.getByLabel('Select Map').selectOption(mapType);
+  // Before firstTo, which disables it for free play
+  await page.getByLabel('New map every round').setChecked(mapRotation);
   if (firstTo) await page.getByLabel('First to').selectOption(firstTo);
+  if (suddenDeath) await page.getByLabel('Sudden death').check();
+  if (items) await page.getByLabel('Items', { exact: true }).selectOption(items);
+}
+
+// Submits the create form that Alice filled in, and returns what the lobby asked the server for,
+// which has to accept it
+export async function startedRequest(page) {
+  const request = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/api/createGame'));
+  await page.getByRole('button', { name: 'Start Game' }).click();
+  const json = (await request).postDataJSON();
+  await expectInGame(page, 'Alice');
+  return json;
 }
 
 // Submits the opened create form
@@ -97,6 +112,17 @@ export const heldPlayers = (page) => page.evaluate(() =>
     .filter(state => state.objectType === 'player')
     .map(({ name, x, y, dead }) => ({ name, x, y, dead }))
     .sort((a, b) => a.name.localeCompare(b.name)));
+
+// The points of the blocks the game client in this page holds, and the theme it draws them with
+export const heldMap = (page) => page.evaluate(() => {
+  const { gameObjects, blockLayer } = window.gameInstance.gameStateManager;
+  const blocks = Object.values(gameObjects)
+    .map(object => object.serverState)
+    .filter(state => state.objectType === 'block')
+    .map(({ pts }) => JSON.stringify(pts))
+    .sort();
+  return { blocks, theme: blockLayer.theme };
+});
 
 export async function expectPlayers(page, names) {
   await expect.poll(async () => (await heldPlayers(page)).map(player => player.name)).toEqual(names);

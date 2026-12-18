@@ -10,6 +10,7 @@ Tests cover:
 - Error handling
 """
 
+import json
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -925,3 +926,107 @@ class TestImports:
         error = GameClientError("Test error")
         assert isinstance(error, GameHTTPClientError)
         assert isinstance(error, Exception)
+
+
+def _block_state(block_id: str, x: float) -> dict[str, Any]:
+    """The state of a 20 px block whose left edge is at x."""
+    return {
+        "id": block_id,
+        "objectType": "block",
+        "pts": [
+            {"X": x, "Y": 0.0},
+            {"X": x + 20.0, "Y": 0.0},
+            {"X": x + 20.0, "Y": 20.0},
+            {"X": x, "Y": 20.0},
+        ],
+    }
+
+
+def _update_message(seq: int, full_update: bool, object_states: dict[str, Any]) -> str:
+    """A GameState message as the server sends it."""
+    return json.dumps(
+        {
+            "type": "GameState",
+            "payload": {
+                "seq": seq,
+                "fullUpdate": full_update,
+                "simTimeMs": 1000 + seq,
+                "objectStates": object_states,
+            },
+        }
+    )
+
+
+class TestGameClientUpdateOrder:
+    """Tests for the order in which updates reach the cached state."""
+
+    @pytest.mark.asyncio
+    async def test_late_full_update_keeps_the_new_map(self) -> None:
+        """A full update older than the last full one does not bring old blocks back."""
+        client = GameClient(mode=ClientMode.WEBSOCKET)
+        handled: list[dict[str, Any]] = []
+
+        async def handler(message: dict[str, Any]) -> None:
+            handled.append(message)
+
+        client.register_message_handler(handler)
+
+        # The full update of the new map arrives before the last one of the old map
+        await client._handle_message(
+            _update_message(5, True, {"new-block": _block_state("new-block", 100.0)})
+        )
+        await client._handle_message(
+            _update_message(4, True, {"old-block": _block_state("old-block", 0.0)})
+        )
+
+        assert client._game_state is not None
+        assert set(client._game_state.blocks) == {"new-block"}
+        assert client._game_state.sim_time_ms == 1005
+        assert len(handled) == 2, "the handlers still see every message"
+
+    @pytest.mark.asyncio
+    async def test_newer_full_update_replaces_the_blocks(self) -> None:
+        """A full update newer than the last one replaces every block."""
+        client = GameClient(mode=ClientMode.WEBSOCKET)
+
+        await client._handle_message(
+            _update_message(4, True, {"old-block": _block_state("old-block", 0.0)})
+        )
+        await client._handle_message(
+            _update_message(5, True, {"new-block": _block_state("new-block", 100.0)})
+        )
+
+        assert client._game_state is not None
+        assert set(client._game_state.blocks) == {"new-block"}
+
+    @pytest.mark.asyncio
+    async def test_partial_update_is_applied_whatever_its_seq(self) -> None:
+        """Only full updates are dropped for their seq; partial ones carry no blocks."""
+        client = GameClient(mode=ClientMode.WEBSOCKET)
+
+        await client._handle_message(
+            _update_message(5, True, {"new-block": _block_state("new-block", 100.0)})
+        )
+        await client._handle_message(_update_message(4, False, {"new-block": None}))
+
+        assert client._game_state is not None
+        assert client._game_state.blocks == {}
+
+    @pytest.mark.asyncio
+    async def test_new_connection_applies_updates_from_its_first(self) -> None:
+        """The order starts again on a new connection, whose room counts anew."""
+        client = GameClient(mode=ClientMode.WEBSOCKET)
+        client.room_id = "room-1"
+        await client._handle_message(
+            _update_message(50, True, {"old-block": _block_state("old-block", 0.0)})
+        )
+
+        with patch("bot.client.game_client.websockets.connect", new=AsyncMock()):
+            await client._connect_websocket()
+        await client._handle_message(
+            _update_message(1, True, {"new-block": _block_state("new-block", 100.0)})
+        )
+
+        assert client._game_state is not None
+        assert set(client._game_state.blocks) == {"new-block"}
+        await client.close()
