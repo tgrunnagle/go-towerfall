@@ -123,6 +123,7 @@ Central coordinator managing WebSocket connections and game state broadcasting.
 - `runProcessSpectatorUpdateQueue()` - Broadcasts spectator list updates
 - `runPeriodicUpdates()` - Sends full state snapshot every 10 seconds
 - `runCleanupInactiveRooms()` - Once a minute, removes the rooms that were inactive for 10 minutes or have no people in them, and then the [bot players](#http-api) that never connected
+- `runGameMasterChecks()` - Once a second, passes on the role of each [game master](#game-master) that has had no connection for 30 s
 
 **Key fields:**
 - `gameStateUpdateQueue` (chan, buffer 100) - Queues game state broadcasts
@@ -206,6 +207,24 @@ A room created with `roundsToWin` plays rounds. The last one standing scores, an
 - **Leaving**: while players remain, the round goes on or ends by who lives. A leave that brings a match in `countdown`, `playing` or `round_over` down to one player makes that player, dead or alive, the winner of the match at once, in `RemovePlayer`. So nobody escapes a loss by leaving and joining again. It adds no round win. It also ends a countdown, so that the player that is left can act.
 - **Reset**: `POST /api/rooms/{id}/reset` is refused, since any player may call it and it would undo a lost round.
 - The server writes one log line per finished match, and none per round.
+
+### Game master
+
+Each room has a game master, and only it may add and remove the room's bots. Implemented in [game_master.go](../../backend/pkg/server/game_master.go).
+
+- **Game master**: the player of a room who may manage its bots. Not the owner of a room, which is the pod that holds it (see [Several Pods](#several-pods)), nor its creator, the client that the limit of open rooms counts (see [Client Limits](#client-limits)).
+- **Candidate**: a player with an open connection that is no spectator and no [bot player](#http-api).
+
+The server keeps no other role for players. A closed browser tab sends no exit, so its player stays in the room without a connection, and the role also passes on after a time without one:
+
+- The player who created the room is its game master from the start.
+- The role passes to a random candidate when the game master exits (`RemovePlayer`), or has had no connection for 30 s (`GameMasterTimeout`). A creator that has not connected yet counts as without a connection from its join on. `runGameMasterChecks()` looks once a second, so the role passes 30 to 31 s after the loss.
+- Without a candidate, a game master that is still in the room keeps the role. After 30 s without a connection, the next candidate to connect gets it, which may be the same player.
+- If the game master exits and there is no candidate, the room has none. The next candidate to connect gets the role.
+- A player that lost the role and comes back is an ordinary player. A player that rejoins within 30 s keeps it.
+- Choosing and setting the role is one step, under `LockObject`, in the same hold that removes a player that exits. So two exits at the same moment leave exactly one game master, who is in the room.
+- The role ends with the room. A reset of the room and a new match do not change it.
+- The room learns who has a connection from the server: after each change to `connectionsByRoom`, and under `serverLock`, the server hands it the set of players with a connection (`syncConnectedPlayersLocked()`), so the two never disagree, also when a connection moves to another player. It reads the wall clock for this, which tests replace (`withWallClock()`).
 
 ### Event System
 
@@ -896,7 +915,7 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 |-------|------|----------|----------|
 | Server | `serverLock` | [server.go:82](../../backend/pkg/server/server.go#L82) | Connection maps, activity tracking |
 | Room | `simLock` | [game_room.go:107](../../backend/pkg/server/game_room.go#L107) | The room's simulation: one event, reset, join, leave or state read at a time. Also the state of its match |
-| Room | `LockObject` | [game_room.go:111](../../backend/pkg/server/game_room.go#L111) | Player list, stats, kill count, episode and training start time |
+| Room | `LockObject` | [game_room.go:111](../../backend/pkg/server/game_room.go#L111) | Player list and the connections of its players, stats, kill count, episode and training start time, and the [game master](#game-master) |
 | Stepped room | `stepLock` | [game_room.go](../../backend/pkg/server/game_room.go) | One step at a time per stepped room |
 | Room spawn random | `lockedRand.mu` | [game_room.go:187](../../backend/pkg/server/game_room.go#L187) | Per-room random source (`*rand.Rand` is not concurrency-safe) |
 | Connection | `WriteMutex` | [server.go:60](../../backend/pkg/server/server.go#L60) | Concurrent WebSocket writes |
@@ -912,7 +931,7 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 
 When ticks fall behind, the waiting ones run one after another. Each moves the room to the sim clock's time by then, so a late one does little.
 
-**Lock order:** `stepLock`, then `simLock`, then `LockObject`, then a player's `eventMutex`, then the ObjectManager's `Mutex`. Nothing that holds one of the later ones waits for `simLock`. No connection is written to while it is held: an update is queued after its release, and each connection is written to on a goroutine of its own (`writeToRoomConnection`), so one that stopped reading holds up only itself. A connection's `WriteMutex` comes before `serverLock`: `writeToRoomConnection` checks, holding both, that the connection is still in the room. So never write to a connection, or wait for its `WriteMutex`, while holding `serverLock`.
+**Lock order:** `stepLock`, then `simLock`, then `LockObject`, then a player's `eventMutex`, then the ObjectManager's `Mutex`. Nothing that holds one of the later ones waits for `simLock`. No connection is written to while it is held: an update is queued after its release, and each connection is written to on a goroutine of its own (`writeToRoomConnection`), so one that stopped reading holds up only itself. A connection's `WriteMutex` comes before `serverLock`: `writeToRoomConnection` checks, holding both, that the connection is still in the room. So never write to a connection, or wait for its `WriteMutex`, while holding `serverLock`. `serverLock` comes before a room's `LockObject`: the cleanup asks a room whether it has people, and the server tells a room who has a connection, while holding it. So a holder of `LockObject` or `simLock` never waits for `serverLock`.
 
 **One event at a time per player:** `Handle`, `GetState` and `Reset` of a player, and each step of the stomp check on it, hold its `eventMutex` from start to end, so a read that does not take the simulation lock sees no half-written state either. `Mutex` still guards each state value for readers that do not wait, such as another object's collision check. A player inside an event may take the ObjectManager's `Mutex` (a respawn looks for a free spawn location), so `GetState` is never called with that held, and an event never takes `simLock` or `LockObject` or calls a player's `GetState`. A respawn reads the other players through `Location()` instead. The stomp check after a tick takes one player's `eventMutex` at a time.
 

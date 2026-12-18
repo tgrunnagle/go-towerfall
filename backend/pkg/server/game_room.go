@@ -35,6 +35,12 @@ type ConnectedPlayer struct {
 	IsBot bool
 	// joinedAt is the wall-clock time at which the player was added to its room
 	joinedAt time.Time
+	// connected is whether the player has an open connection to its room. It is guarded by the
+	// room's LockObject
+	connected bool
+	// lostConnectionAt is the wall-clock time, by the room's clock, at which the player last
+	// lost its connection, or joined if it never had one. It is guarded by the room's LockObject
+	lostConnectionAt time.Time
 }
 
 // PlayerStats holds the statistics of a player since the room's last reset or the start of
@@ -107,8 +113,14 @@ type GameRoom struct {
 	simLock sync.Mutex
 	// updateSeq is the number of the room's last update. It is guarded by simLock
 	updateSeq int64
-	// LockObject guards the room's players, stats and training state
+	// LockObject guards the room's players, stats, training state and game master
 	LockObject sync.Mutex
+	// gameMasterID is the ID of the player who may manage the room's bots, or "" if there is
+	// none (see game_master.go). It is guarded by LockObject
+	gameMasterID string
+	// now reads the wall clock, for the connections of the players. It is set once during
+	// construction
+	now func() time.Time
 	// Event manager for this room
 	EventManager *GameEventManager
 	// Object manager for this room
@@ -231,6 +243,8 @@ type roomConfig struct {
 	suddenDeath bool
 	siem        siemEvents
 	creator     netip.Prefix
+	// now reads the wall clock, for the connections of the players
+	now func() time.Time
 }
 
 // RoomOption customizes a GameRoom at construction.
@@ -342,7 +356,7 @@ func NewGameRoomWithTickConfig(id string, name string, password string, roomCode
 //
 // The room runs on a wall clock unless an option such as WithClock supplies another sim clock.
 func NewGameRoomWithTrainingConfig(id string, name string, password string, roomCode string, mapType game_maps.MapType, tickConfig *TickConfig, trainingOptions *TrainingOptions, opts ...RoomOption) (*GameRoom, error) {
-	config := roomConfig{clock: simclock.NewWallClock()}
+	config := roomConfig{clock: simclock.NewWallClock(), now: time.Now}
 	for _, opt := range opts {
 		opt(&config)
 	}
@@ -433,6 +447,7 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 		effects:            game_objects.NewRoomEffects(),
 		siem:               config.siem,
 		creator:            config.creator,
+		now:                config.now,
 	}
 	if config.itemDrops {
 		room.itemDrops = newItemDrops(config.itemKinds, config.itemDropInterval, config.clock.Now())
@@ -538,8 +553,10 @@ func (r *GameRoom) AddPlayer(playerID string, player *ConnectedPlayer) error {
 		return errRoomFull
 	}
 
-	// Add player to the room
+	// Add player to the room. It has no connection yet
 	player.joinedAt = time.Now()
+	player.connected = false
+	player.lostConnectionAt = r.now()
 	r.Players[playerID] = player
 
 	// Initialize player stats (only for non-spectators)
@@ -590,7 +607,8 @@ func (r *GameRoom) GetPlayer(playerID string) (*ConnectedPlayer, bool) {
 	return player, exists
 }
 
-// RemovePlayer removes a player from the game room
+// RemovePlayer removes a player from the game room. When it is the game master, the role
+// passes on in the same step.
 func (r *GameRoom) RemovePlayer(playerID string) {
 	r.simLock.Lock()
 	defer r.simLock.Unlock()
@@ -609,6 +627,7 @@ func (r *GameRoom) RemovePlayer(playerID string) {
 	if _, exists := r.Players[playerID]; exists {
 		delete(r.Players, playerID)
 		r.siem.playerLeft(r, playerID)
+		r.updateGameMasterLocked(r.now())
 	}
 }
 
@@ -834,10 +853,11 @@ func NewGameWithPlayerAndTrainingConfig(roomName string, playerName string, mapT
 		Token: playerToken,
 	}
 
-	// Add player to room
+	// Add player to room. The creator is its game master
 	if err := room.AddPlayer(player.ID, player); err != nil {
 		return nil, nil, fmt.Errorf("failed to add player to room: %w", err)
 	}
+	room.setGameMaster(player.ID)
 	return room, player, nil
 }
 

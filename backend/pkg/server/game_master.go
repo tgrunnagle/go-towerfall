@@ -1,0 +1,95 @@
+package server
+
+import (
+	"math/rand"
+	"slices"
+	"time"
+)
+
+// GameMasterTimeout is how long a game master may be without a connection before the role
+// passes to a candidate.
+const GameMasterTimeout = 30 * time.Second
+
+// GameMasterCheckInterval is how often the server looks for game masters that have been without
+// a connection for GameMasterTimeout.
+const GameMasterCheckInterval = time.Second
+
+// The game master of a room is the player who may manage its bots. It is the creator of the room
+// at first. A candidate is a player with an open connection that is no spectator and no bot
+// player. The role passes to a random candidate when the game master leaves the room, or has
+// been without a connection for GameMasterTimeout. Without a candidate, a game master that is
+// still in the room keeps the role, and a room whose game master left has none, until the next
+// candidate connects.
+
+// withWallClock makes the room read the wall-clock time from now, for the connections of its
+// players. Tests set it to a clock of their own.
+func withWallClock(now func() time.Time) RoomOption {
+	return func(c *roomConfig) {
+		c.now = now
+	}
+}
+
+// GameMasterID returns the ID of the room's game master, or "" if it has none.
+func (r *GameRoom) GameMasterID() string {
+	r.LockObject.Lock()
+	defer r.LockObject.Unlock()
+	return r.gameMasterID
+}
+
+// setGameMaster makes a player the game master. It is for the creator of the room.
+func (r *GameRoom) setGameMaster(playerID string) {
+	r.LockObject.Lock()
+	defer r.LockObject.Unlock()
+	r.gameMasterID = playerID
+}
+
+// setConnectedPlayers records which players of the room have an open connection, and passes the
+// role of game master on if that calls for it. It reports whether the game master changed.
+func (r *GameRoom) setConnectedPlayers(connected map[string]bool) bool {
+	r.LockObject.Lock()
+	defer r.LockObject.Unlock()
+	now := r.now()
+	for id, player := range r.Players {
+		if player.connected && !connected[id] {
+			player.lostConnectionAt = now
+		}
+		player.connected = connected[id]
+	}
+	return r.updateGameMasterLocked(now)
+}
+
+// updateGameMaster passes the role of game master on if that is due, as when the game master has
+// been without a connection for GameMasterTimeout. It reports whether the game master changed.
+func (r *GameRoom) updateGameMaster() bool {
+	r.LockObject.Lock()
+	defer r.LockObject.Unlock()
+	return r.updateGameMasterLocked(r.now())
+}
+
+// updateGameMasterLocked is updateGameMaster for a caller that holds LockObject. Choosing the
+// game master and setting it happen in one hold, so a room never has two.
+func (r *GameRoom) updateGameMasterLocked(now time.Time) bool {
+	master, inRoom := r.Players[r.gameMasterID]
+	if inRoom && (master.connected || now.Sub(master.lostConnectionAt) < GameMasterTimeout) {
+		return false
+	}
+	var candidates []string
+	for id, player := range r.Players {
+		if player.connected && !player.IsSpectator && !player.IsBot {
+			candidates = append(candidates, id)
+		}
+	}
+	if len(candidates) == 0 {
+		if inRoom || r.gameMasterID == "" {
+			return false
+		}
+		r.gameMasterID = ""
+		return true
+	}
+	// Sorted, so that only the draw decides
+	slices.Sort(candidates)
+	next := candidates[rand.Intn(len(candidates))] //nolint:gosec // G404: choosing a game master is no security decision
+	changed := next != r.gameMasterID
+	r.gameMasterID = next
+	return changed
+}
