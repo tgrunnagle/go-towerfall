@@ -141,6 +141,63 @@ func TestDisabledFeatures(t *testing.T) {
 	}
 }
 
+func TestDisabledFeatures_ItemVoteOff_ItemsDropWithoutVote(t *testing.T) {
+	t.Parallel()
+	// Kinds that do nothing to their holder until it shoots, so that the round goes on. With
+	// three of them a vote would have candidates for every item
+	kinds := []string{constants.ItemKindBomb, constants.ItemKindSwap, constants.ItemKindBouncy}
+	v := newVoteTest(t, WithItemDrops(kinds...), WithDisabledFeatures(FeatureItemVote))
+	assertNoVote := func(when string) {
+		t.Helper()
+		v.room.simLock.Lock()
+		defer v.room.simLock.Unlock()
+		if candidates, info := v.room.itemDrops.candidates, v.room.itemVoteInfo(); len(candidates) != 0 || info != nil {
+			t.Fatalf("%s the vote has candidates %v and info %+v, want none", when, candidates, info)
+		}
+	}
+	assertNoVote("at the start of the round")
+	// The item drops when it would with a vote, of a kind drawn from the room's kinds
+	if kind := v.nextItemKind(10 * time.Second); !slices.Contains(kinds, kind) {
+		t.Fatalf("the item is a %q, which the room does not drop", kind)
+	}
+	// Taking it starts the wait for the next one, in the same tick, which opens no vote either:
+	// two kinds are left for it, which would be candidates
+	v.take()
+	assertNoVote("once the item is taken")
+}
+
+func TestDisabledFeatures_CrumblingPlatformsTurnedOff_SetOffPlatformStillGoesAndReturns(t *testing.T) {
+	t.Parallel()
+	room, clock, player := tileRoom(t, crumbleMidX, onCrumbleY)
+	crumble := game_objects.NewCrumbleGameObject("crumble", rectAt(crumbleLeft, crumbleTop, crumbleCells*tileSize, tileSize))
+	room.addObject(crumble)
+	tickUpdate(t, room, clock)
+	goesAt := clock.Now().Add(crumbleGoDelay)
+	if _, goesMs := crumbleState(t, crumble); goesMs != goesAt.UnixMilli() {
+		t.Fatalf("goesMs = %d after the first tick on it, want %d", goesMs, goesAt.UnixMilli())
+	}
+
+	// The settings turn crumbling platforms off once the platform is set off
+	room.simLock.Lock()
+	room.settings.DisabledFeatures = []string{FeatureCrumblingPlatforms}
+	room.simLock.Unlock()
+	tickUntil(t, room, clock, goesAt, nil)
+	if gone, _ := crumbleState(t, crumble); !gone || isSolid(crumble) {
+		t.Fatal("the platform that was set off did not go")
+	}
+	tickUntil(t, room, clock, goesAt.Add(crumbleBackDelay+testTickInterval), nil)
+	if gone, goesMs := crumbleState(t, crumble); gone || goesMs != 0 || !isSolid(crumble) {
+		t.Fatalf("the platform has gone = %v and goesMs = %d after it went, want it back", gone, goesMs)
+	}
+
+	// Back, it is not set off again by a player that stands on it
+	placePlayer(room, player, crumbleMidX, onCrumbleY)
+	tickUntil(t, room, clock, clock.Now().Add(crumbleGoDelay+2*testTickInterval), nil)
+	if gone, goesMs := crumbleState(t, crumble); gone || goesMs != 0 {
+		t.Errorf("the platform has gone = %v and goesMs = %d with a player on it, want it solid and not set off", gone, goesMs)
+	}
+}
+
 func TestDisabledFeatures_TrainingRoom_EveryFeatureOn(t *testing.T) {
 	t.Parallel()
 	room, clock := newManualClockRoom(t, &TrainingOptions{Enabled: true}, WithDisabledFeatures(FeatureSpikes))
