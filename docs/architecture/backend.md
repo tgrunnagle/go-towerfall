@@ -168,6 +168,8 @@ A room created with `roundsToWin` plays rounds. The last one standing scores, an
 - **To act**: to walk, jump, dash, fall fast, shoot or catch. Aiming is not acting.
 - **Match**: rounds until one player has won the set number of them.
 - **Match room**: a room created with rounds. A training room cannot be one.
+- **Leader**: the one player with the most wins in the match. With a tie for the most, or before anybody has won, there is none. No message names it: clients work it out from the wins in `match` (see [frontend.md](frontend.md#match-score-matchscorejs)).
+- **Comeback shield**: the [shield](#item) that a player far behind starts a round with.
 - **Map rotation**: a setting of a match room that gives every round but the first a new map.
 - **Sudden death**: a setting of a match room that makes lava rise in every round, so that a round ends in a fight for the high ground.
 - **Lava**: what rises through the room in the last part of a round and kills who is below its surface.
@@ -199,6 +201,7 @@ A room created with `roundsToWin` plays rounds. The last one standing scores, an
   - Arrows and an item below the surface stay as they are, and no new item appears until the next round.
   - The lava is gone when the round is over. If it reaches the last living players in the same tick, they all die and the round is a draw. Without sudden death there is no lava.
 - **Starting a round** starts its countdown. It places every player, alive, at a spawn location with 4 arrows and no key held, and leaves no arrows on the map, nor an [item](#item) in the arena or with anybody. Starting a match also clears the wins and the player stats (kills, deaths and action counts). The stats otherwise add up over the match.
+- **Comeback shields**: then, in a room with item drops, whatever kinds it drops, every player with at least 2 wins fewer than the player with the most (`comebackWinsBehind`) gets a shield (`giveComebackShields()`, `GiveShield()`). It is an ordinary one, in `fx`, that saves from one death. Who turned items off wants none. So at 2 to 0 the player with 0 wins has one, and at 2 to 1 nobody does. The start of the next round takes it away, used or not, and gives it again only to a player still 2 behind, so a player never has more than one. Round 1 of a match has no wins, so nobody gets one then.
 - **During the countdown** the physics run as always, so a player placed in the air falls to the ground, and the aim follows the input. Of the keys the server only remembers which of A and D are held, and when the countdown ends a player that holds one walks (`EndCountdown()`). A press of W, S, Space or a mouse button is dropped, not saved up ([player_countdown.go](../../backend/pkg/server/game_objects/player_countdown.go)). Dropped and remembered input sends no update. The 60 s of the round and the wait for its first item start when the countdown ends.
 - **Entering `waiting`** clears the wins and places the player that is left the same way.
 - **Respawn**: a death sets no respawn deadline, except while `waiting`, where the player respawns after 5 s.
@@ -428,7 +431,7 @@ All game entities implement this interface.
 - **Stomp**: the stomper bounces as after a kill. A player that its shield saved from a stomp also bounces off one that it stomped itself at that moment.
 - **Grace**: for 0.5 s after the pop (`PlayerShieldGraceSec`), on the room's sim clock, the player cannot die. Hits in that time are absorbed in the same way, with no pop, and do not use up a new shield. Without it the blast of a bomb arrow would kill the player that just absorbed its hit, in the same tick.
 - **Catching** goes first: an arrow caught in an open catch window does not use up the shield.
-- `Reset()` and the start of a round take the shield away without a pop, and end the grace.
+- `Reset()` and the start of a round take the shield away without a pop, and end the grace. A player far behind in a match then starts the round with a new one (see [Matches](#matches)).
 
 **Feather boots:** for 8 s of sim time from the tick that took them, the player moves by other rules.
 - **Air moves**: it has 3 (`FeatherBootsAirMoves`) instead of 2, so it is committed only once `jc` is 3. A wall jump, and a loop through the room, still set `jc` to 1, which leaves it two.

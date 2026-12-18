@@ -5,6 +5,7 @@ const UNKNOWN_PLAYER = { name: '?', color: Constants.KILL_FEED_TEXT_COLOR };
 // What stands in place of the killer for a death in the lava
 export const LAVA_KILLER = { name: 'Lava', color: Constants.LAVA_COLOR };
 const ARROW = { name: ' \u2192 ', color: Constants.KILL_FEED_TEXT_COLOR };
+const SPACE = { name: ' ', color: Constants.KILL_FEED_TEXT_COLOR };
 
 // The last few kills, newest first. A line keeps the names and colours from the
 // time of the kill, so a player who leaves later stays named.
@@ -18,11 +19,14 @@ export class KillFeed {
     }
 
     // Adds a line. killer and victim are {name, color}, or null if unknown. killer can be
-    // LAVA_KILLER.
-    add(killer, victim) {
+    // LAVA_KILLER. call is what the line calls out at its end, such as REVENGE of KillCalls.js,
+    // or null.
+    add(killer, victim, call = null) {
         const [from, to] = [killer, victim].map(player =>
             player?.name ? { name: shortenName(player.name), color: player.color } : UNKNOWN_PLAYER);
-        this.lines.unshift({ startMs: performance.now(), parts: [from, ARROW, to] });
+        const parts = [from, ARROW, to];
+        if (call) parts.push(SPACE, { name: call, color: Constants.KILL_FEED_CALL_COLOR });
+        this.lines.unshift({ startMs: performance.now(), parts });
         this.lines.length = Math.min(this.lines.length, Constants.KILL_FEED_MAX_LINES);
     }
 

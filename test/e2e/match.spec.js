@@ -139,6 +139,20 @@ test('two players play a round, and both see the countdowns and the score', asyn
   await expect.poll(() => countdownSteps(bob)).toEqual([...firstOfBob, ...second]);
 });
 
+test('who kills the player who won the last round by a kill takes revenge', async ({ newPlayerPage }) => {
+  const { alice, bob } = await startTwoPlayerGame(newPlayerPage, { mapType: OPEN_MAP_TYPE, firstTo: '3 rounds' });
+  const pages = [alice, bob];
+  await expectPlaying(alice);
+  await expectOnGround(alice);
+  await shoot(alice, 'Alice', 'Bob');
+  await expectShown(pages, 'Alice wins the round');
+
+  await expectPlaying(bob);
+  await expectOnGround(bob);
+  await shoot(bob, 'Bob', 'Alice');
+  await expectShown(pages, 'Bob wins the round', 'Revenge!');
+});
+
 test('a free-play game shows no score', async ({ newPlayerPage }) => {
   const { alice, bob } = await startTwoPlayerGame(newPlayerPage, { firstTo: 'Free play (no rounds)' });
   for (const page of [alice, bob]) {
