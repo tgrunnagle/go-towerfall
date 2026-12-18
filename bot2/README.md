@@ -319,6 +319,7 @@ registry and delete `ppo_gen_013` from the copy. It was not in the registry when
 started, and a `pool` seat would draw it as an opponent:
 
 ```bash
+mkdir -p checkpoints
 cp -r pretrained checkpoints/run1_registry
 uv run python -m bot.cli model delete ppo_gen_013 --registry ./checkpoints/run1_registry --force
 uv run python scripts/train_lineups.py config/lineups/ppo_gen_013.yaml \
@@ -359,9 +360,14 @@ uv run python -m bot.cli model evaluate ppo_gen_013 --registry ./checkpoints/run
 uv run python -m bot.cli model evaluate ppo_gen_013 --registry ./checkpoints/run1_registry \
     --server http://localhost:<backend port> --opponent ppo_gen_003 --num-opponents 2 \
     --episodes 1000 --num-envs 16 --seed 389
+uv run python -m bot.cli model delete ppo_gen_013 --registry ./pretrained --force
 uv run python -m bot.cli model copy ppo_gen_013 --registry ./checkpoints/run1_registry \
     --to ./pretrained
 ```
+
+`model copy` refuses an ID that the target registry already holds, and this checkout's
+`pretrained/` already holds the committed `ppo_gen_013`. To replace it with a rerun's model,
+delete it from `pretrained/` first, as above. To keep the committed model, skip both lines.
 
 The `latest` and `pool` seats change weights by step count, not by wall-clock time. Still,
 expect a rerun to give a model like `ppo_gen_013`, not a byte-for-byte copy: the learner
