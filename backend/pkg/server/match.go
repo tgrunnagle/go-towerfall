@@ -46,10 +46,54 @@ type match struct {
 	// winnerID and winnerName name the player who won the round or match that is over.
 	// They are empty in a draw and in the other phases.
 	winnerID, winnerName string
+	// awards are those of the match that is over, and nil in the other phases
+	awards []types.MatchAward
 	// unsent says that no update has carried the phase yet
 	unsent bool
 	// roundStarted says that the room has started a round, in this match or an earlier one
 	roundStarted bool
+}
+
+// awardCounts gives the count of each kind of award from a player's stats, in the order an
+// update lists the awards.
+var awardCounts = []struct {
+	kind  string
+	count func(PlayerStats) int
+}{
+	{types.AwardCatches, func(s PlayerStats) int { return s.Catches }},
+	{types.AwardStomps, func(s PlayerStats) int { return s.StompKills }},
+	{types.AwardShots, func(s PlayerStats) int { return s.ArrowsShot }},
+	{types.AwardDashes, func(s PlayerStats) int { return s.Dashes }},
+	{types.AwardSelfKills, func(s PlayerStats) int { return s.SelfKills }},
+}
+
+// awardee is a player in the room as the awards see it.
+type awardee struct {
+	id, name string
+	stats    PlayerStats
+}
+
+// awardsFor returns the awards for players: each kind goes to the one player with the highest
+// count. With a tie for it, or a highest count of 0, nobody gets it.
+func awardsFor(players []awardee) []types.MatchAward {
+	var awards []types.MatchAward
+	for _, award := range awardCounts {
+		var best *awardee
+		bestCount, tied := 0, false
+		for i := range players {
+			count := award.count(players[i].stats)
+			switch {
+			case count > bestCount:
+				best, bestCount, tied = &players[i], count, false
+			case count == bestCount:
+				tied = true
+			}
+		}
+		if best != nil && !tied {
+			awards = append(awards, types.MatchAward{Kind: award.kind, PlayerID: best.id, Name: best.name, Count: bestCount})
+		}
+	}
+	return awards
 }
 
 func newMatch(roundsToWin int, suddenDeath bool) *match {
@@ -61,6 +105,7 @@ func (m *match) enter(phase types.MatchPhase, now time.Time) {
 	m.phase = phase
 	m.phaseStart = now
 	m.winnerID, m.winnerName = "", ""
+	m.awards = nil
 	m.unsent = true
 	if phase != types.MatchPhaseRoundOver && phase != types.MatchPhaseMatchOver {
 		m.lavaRose = false
@@ -239,13 +284,27 @@ func (r *GameRoom) winRound(winner *game_objects.PlayerGameObject, now time.Time
 	m.winnerID, m.winnerName = winner.GetID(), winner.Name
 }
 
-// winMatch ends the match with winner as its winner. The caller must hold simLock.
+// winMatch ends the match with winner as its winner, and gives the awards of the match. The
+// caller must hold simLock, and not LockObject.
 func (r *GameRoom) winMatch(winner *game_objects.PlayerGameObject, now time.Time) {
 	m := r.match
 	m.enter(types.MatchPhaseMatchOver, now)
 	m.winnerID, m.winnerName = winner.GetID(), winner.Name
+	m.awards = r.matchAwards()
 	r.siem.matchWon(r, winner.GetID(), m.round)
 	log.Printf("Player %s won the match in room %s after %d rounds", winner.GetID(), r.ID, m.round)
+}
+
+// matchAwards returns the awards for the players in the room, from their stats of now. The
+// caller must hold simLock, and not LockObject.
+func (r *GameRoom) matchAwards() []types.MatchAward {
+	var players []awardee
+	for _, player := range r.playerObjects() {
+		if stats, ok := r.GetPlayerStats(player.GetID()); ok {
+			players = append(players, awardee{id: player.GetID(), name: player.Name, stats: *stats})
+		}
+	}
+	return awardsFor(players)
 }
 
 // playerLeftMatch gives the match to the last player left, dead or alive, when a leave
@@ -287,6 +346,7 @@ func (r *GameRoom) matchInfo() *types.MatchStateInfo {
 		WinnerID:    m.winnerID,
 		WinnerName:  m.winnerName,
 		Scores:      []types.MatchScore{},
+		Awards:      m.awards,
 		Lava:        r.lavaInfo(),
 	}
 	if m.phase == types.MatchPhaseCountdown {

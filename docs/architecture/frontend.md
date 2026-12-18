@@ -481,7 +481,9 @@ The last kills, at the top right, below the training box if there is one. A line
 
 ### Match score ([MatchScore.js](../../frontend/public/MatchScore.js))
 
-In a match room every `GameState` message carries `match` (see [backend.md](backend.md#matches)). `drawMatchScore()` (L26-56) draws it at the top centre, and returns where it ends, for players and spectators: a line per player with its name, cut to `OVERLAY_NAME_LENGTH` (16) characters, and its wins, in the player's colour. Below them it says that the game waits for a second player, who won the round or the match, or "Draw". In free play there is no `match` and nothing is drawn.
+In a match room every `GameState` message carries `match` (see [backend.md](backend.md#matches)). `drawMatchScore()` (L43-74) draws it at the top centre, and returns where it ends, for players and spectators: a line per player with its name, cut to `OVERLAY_NAME_LENGTH` (16) characters, and its wins, in the player's colour. Below them it says that the game waits for a second player, who won the round or the match, or "Draw". In free play there is no `match` and nothing is drawn.
+
+**Awards.** At the end of a match `match` carries the [awards](backend.md#matches) of the match, and for the 6 s of `match_over` a line per award follows the winner, in the order sent: its title, the player's name cut to 16 characters, and the count, as "Trigger-happy  Ann  12", in the colour of that player, also one that has left. `AWARD_TITLES` (L26-32) names the kinds: "Best catcher" (`catches`), "Head stomper" (`stomps`), "Trigger-happy" (`shots`), "Always dashing" (`dashes`) and "Own worst enemy" (`self_kills`). A kind that is not there is not shown, so the server can add one before the client knows it. With 16 players and all five awards the box still fits on the canvas.
 
 **Crown.** The [leader](backend.md#matches) of a match wears a crown. `matchLeader()` in [Crown.js](../../frontend/public/Crown.js) works it out from `match.scores`: the one player with the most wins, and nobody with a tie for the most, before anybody has won, or in free play. No message names it. The score draws the crown to the left of the leader's line, and leaves as much room at the right, so that the names stay centred. `GameStateManager.markLeader()` tells each player whether it leads after every update, and `PlayerGameObject.drawLeaderCrown()` draws the crown centred above its head: over the arrow icons, or for the current player over its marker. A player that a [cloak](#items) hides from this client is drawn as a shimmer only, so it has no crown in the arena, and the score does not tell where it is. The crown is the `crown` frame of `crown.png`, which `scripts/generate-art.js` draws, or a plain gold shape with three points until the sheet loads.
 
@@ -792,7 +794,7 @@ window.APP_CONFIG = {
 | Kill feed | KillFeed.js | 4-57 | LAVA_KILLER, KillFeed |
 | Kill feed calls | KillCalls.js | 3-42 | REVENGE, DOUBLE_KILL, KillCalls |
 | Replay | Replay.js | 12-107 | isWinningKill, Replay |
-| Match score | MatchScore.js | 8-56 | isRoundStart, drawMatchScore |
+| Match score | MatchScore.js | 8-74 | isRoundStart, AWARD_TITLES, drawMatchScore |
 | Crown of the leader | Crown.js | 4-48 | matchLeader, drawCrown |
 | Countdown | Countdown.js | 4-74 | GO_STEP, Countdown |
 | Lava | Lava.js | 8-103 | Lava: surface, waves and notice |

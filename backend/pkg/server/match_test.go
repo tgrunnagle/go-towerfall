@@ -424,6 +424,17 @@ func TestMatch_PlayerLeaves_EndsOrWaits(t *testing.T) {
 		assertAir(t, m.room, "killer", true, 1)
 	})
 
+	t.Run("the awards go to who is still there", func(t *testing.T) {
+		t.Parallel()
+		m := newMatchTest(t, 2)
+		dash(m.room, "killer")
+		shoot(t, m.room, "victim", openX, openY)
+		m.room.RemovePlayer("victim")
+		m.assertPhase(types.MatchPhaseMatchOver, 1)
+		m.assertWinner("killer")
+		m.assertAwards(award(types.AwardDashes, "killer", 1))
+	})
+
 	t.Run("the winner, after the match", func(t *testing.T) {
 		t.Parallel()
 		m := newMatchTest(t, 1)
@@ -714,4 +725,160 @@ func TestPlayerEffects_Cleared(t *testing.T) {
 			}
 		})
 	}
+}
+
+func (m *matchTest) assertAwards(want ...types.MatchAward) {
+	m.t.Helper()
+	m.room.simLock.Lock()
+	got := m.room.matchInfo().Awards
+	m.room.simLock.Unlock()
+	if len(got) == 0 && len(want) == 0 {
+		return
+	}
+	if !reflect.DeepEqual(got, want) {
+		m.t.Errorf("awards = %+v, want %+v", got, want)
+	}
+}
+
+// award is the award of kind for the player id, whose name is its ID in the tests.
+func award(kind, id string, count int) types.MatchAward {
+	return types.MatchAward{Kind: kind, PlayerID: id, Name: id, Count: count}
+}
+
+func TestMatch_Awards(t *testing.T) {
+	t.Parallel()
+
+	counts := func(id string, stats PlayerStats) awardee { return awardee{id: id, name: id, stats: stats} }
+	actions := func(catches, stomps, shots, dashes, selfKills int) PlayerStats {
+		return PlayerStats{SelfKills: selfKills, ActionCounts: game_objects.ActionCounts{
+			Catches: catches, StompKills: stomps, ArrowsShot: shots, Dashes: dashes,
+		}}
+	}
+	tests := []struct {
+		name    string
+		players []awardee
+		want    []types.MatchAward
+	}{
+		{
+			name: "different counts",
+			players: []awardee{
+				counts("ann", actions(3, 0, 9, 1, 2)),
+				counts("bob", actions(1, 2, 4, 7, 0)),
+				counts("cy", actions(0, 1, 5, 2, 1)),
+			},
+			want: []types.MatchAward{
+				award(types.AwardCatches, "ann", 3),
+				award(types.AwardStomps, "bob", 2),
+				award(types.AwardShots, "ann", 9),
+				award(types.AwardDashes, "bob", 7),
+				award(types.AwardSelfKills, "ann", 2),
+			},
+		},
+		{
+			name: "the highest counts are tied",
+			players: []awardee{
+				counts("ann", actions(2, 1, 4, 0, 1)),
+				counts("bob", actions(2, 0, 3, 0, 0)),
+				counts("cy", actions(1, 0, 4, 0, 1)),
+			},
+			want: []types.MatchAward{award(types.AwardStomps, "ann", 1)},
+		},
+		{
+			name: "a tie below the highest count",
+			players: []awardee{
+				counts("ann", actions(1, 0, 0, 0, 0)),
+				counts("bob", actions(1, 0, 0, 0, 0)),
+				counts("cy", actions(2, 0, 0, 0, 0)),
+			},
+			want: []types.MatchAward{award(types.AwardCatches, "cy", 2)},
+		},
+		{
+			name:    "all counts are 0",
+			players: []awardee{counts("ann", PlayerStats{Kills: 3}), counts("bob", PlayerStats{Deaths: 3})},
+			want:    nil,
+		},
+		{
+			name:    "one player",
+			players: []awardee{counts("ann", actions(0, 0, 1, 0, 0))},
+			want:    []types.MatchAward{award(types.AwardShots, "ann", 1)},
+		},
+		{name: "no players", want: nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := awardsFor(tt.players); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("awards = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+
+	t.Run("given when a match is won", func(t *testing.T) {
+		t.Parallel()
+		m := newMatchTest(t, 2)
+		dash(m.room, "killer")
+		m.kill("killer", "victim")
+		m.assertPhase(types.MatchPhaseRoundOver, 1)
+		m.assertAwards()
+		m.tick(roundOverTime)
+		m.playRound(2)
+		m.assertAwards()
+		shoot(t, m.room, "victim", openX, openY)
+		m.kill("killer", "victim")
+		m.assertPhase(types.MatchPhaseMatchOver, 2)
+		m.assertAwards(award(types.AwardShots, "victim", 1), award(types.AwardDashes, "killer", 1))
+	})
+
+	t.Run("a match without any has no awards", func(t *testing.T) {
+		t.Parallel()
+		m := newMatchTest(t, 1)
+		m.kill("killer", "victim")
+		m.assertPhase(types.MatchPhaseMatchOver, 1)
+		m.room.simLock.Lock()
+		encoded, err := json.Marshal(m.room.matchInfo())
+		m.room.simLock.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var raw map[string]json.RawMessage
+		if err := json.Unmarshal(encoded, &raw); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := raw["awards"]; ok {
+			t.Errorf("match %s carries awards", encoded)
+		}
+	})
+}
+
+func TestMatch_Awards_FixedUntilNextMatch(t *testing.T) {
+	t.Parallel()
+	m := newMatchTest(t, 1, "third")
+	dash(m.room, "killer")
+	m.kill("killer", "victim")
+	m.kill("killer", "third")
+	m.assertPhase(types.MatchPhaseMatchOver, 1)
+	want := award(types.AwardDashes, "killer", 1)
+	m.assertAwards(want)
+
+	// The winner goes on playing, and a player leaves
+	m.tick(time.Second)
+	shoot(t, m.room, "killer", openX, openY)
+	dash(m.room, "killer")
+	assertStats(t, m.room, "killer", PlayerStats{Kills: 2, ActionCounts: game_objects.ActionCounts{ArrowsShot: 1, Dashes: 2}})
+	m.room.RemovePlayer("victim")
+	m.tick(testTickInterval)
+	m.assertPhase(types.MatchPhaseMatchOver, 1)
+	m.assertAwards(want)
+
+	m.tick(matchOverTime)
+	m.assertPhase(types.MatchPhaseCountdown, 1)
+	m.assertAwards()
+	assertStats(t, m.room, "killer", PlayerStats{})
+	assertStats(t, m.room, "third", PlayerStats{})
+
+	m.playRound(1)
+	dash(m.room, "third")
+	m.kill("third", "killer")
+	m.assertPhase(types.MatchPhaseMatchOver, 1)
+	m.assertAwards(award(types.AwardDashes, "third", 1))
 }

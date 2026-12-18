@@ -21,14 +21,32 @@ function statusText({ phase, winnerName }) {
     }
 }
 
+// The title of each kind of award that the server gives at the end of a match (awardCounts in
+// backend/pkg/server/match.go). A kind that is not here is not shown
+export const AWARD_TITLES = {
+    catches: 'Best catcher',
+    stomps: 'Head stomper',
+    shots: 'Trigger-happy',
+    dashes: 'Always dashing',
+    self_kills: 'Own worst enemy',
+};
+
+// One line per award of the match, in the order the server sends them, in the colour of the
+// player that got it
+const awardLines = (awards = []) => awards
+    .filter(({ kind }) => Object.hasOwn(AWARD_TITLES, kind))
+    .map(({ kind, playerId, name, count }) =>
+        ({ text: `${AWARD_TITLES[kind]}  ${shortenName(name)}  ${count}`, color: playerColor(playerId) }));
+
 // Draws each player's name and wins down from top, centred at centerX, with a crown to the left of
-// the leader's, and the status below them. Returns where the box ends
+// the leader's, then the status and the awards of the match below them. Returns where the box ends
 export function drawMatchScore(canvasCtx, match, centerX, top) {
     const leaderId = matchLeader(match);
     const lines = match.scores.map(({ playerId, name, wins }) =>
         ({ text: `${shortenName(name)}  ${wins}`, color: playerColor(playerId), isLeader: playerId === leaderId }));
     const status = statusText(match);
     if (status) lines.push({ text: status, color: Constants.MATCH_STATUS_COLOR });
+    lines.push(...awardLines(match.awards));
 
     const padding = Constants.MATCH_SCORE_PADDING_PX;
     const lineHeight = Constants.MATCH_SCORE_LINE_HEIGHT_PX;

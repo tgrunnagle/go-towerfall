@@ -142,7 +142,7 @@ func TestMine_OwnerDies_NoKillCredit(t *testing.T) {
 		t.Errorf("deaths = %v, want one each", deaths)
 	}
 	// A kill for the other one only
-	assertStats(t, room, "killer", PlayerStats{Kills: 1, Deaths: 1})
+	assertStats(t, room, "killer", PlayerStats{Kills: 1, Deaths: 1, SelfKills: 1})
 	assertStats(t, room, "victim", PlayerStats{Deaths: 1})
 }
 
