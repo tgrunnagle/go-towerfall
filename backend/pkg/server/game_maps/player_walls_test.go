@@ -257,6 +257,7 @@ func TestPlayer_JumpOutThroughRoofGap_StaysOutOfPocketsBesideWalls(t *testing.T)
 			// One jump, which leaves the player free to steer
 			key("W")
 			key(tt.key)
+			leftRoom := false
 			for step := range 250 {
 				clock.Advance(20 * time.Millisecond)
 				player.Handle(game_objects.NewGameEvent("r", game_objects.EventGameTick, nil, 1, nil), objects)
@@ -265,6 +266,13 @@ func TestPlayer_JumpOutThroughRoofGap_StaysOutOfPocketsBesideWalls(t *testing.T)
 				if besideEdgeBlock(x.(float64), y.(float64), width, height, blocks) {
 					t.Fatalf("step %d: the player at (%.2f, %.2f) is out of the room beside a block on its edge", step, x, y)
 				}
+				if y.(float64) < 0 || y.(float64) > float64(height) {
+					leftRoom = true
+				}
+			}
+			// Else the test would show nothing
+			if !leftRoom {
+				t.Error("the player never left the room through the gap")
 			}
 		})
 	}

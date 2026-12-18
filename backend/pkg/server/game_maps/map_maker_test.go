@@ -471,6 +471,17 @@ func TestShippedLayouts_OppositeEdgesMatch(t *testing.T) {
 	for _, md := range metadata {
 		t.Run(md.MapName, func(t *testing.T) {
 			t.Parallel()
+			// A layout larger than the view would put blocks in the wrap area, which
+			// ViewLayout crops away
+			grid := readLayoutGrid(t, filepath.Join("meta", md.LayoutFile))
+			if len(grid) != md.ViewSize.Y {
+				t.Fatalf("layout has %d rows, want %d", len(grid), md.ViewSize.Y)
+			}
+			for y, row := range grid {
+				if len(row) != md.ViewSize.X {
+					t.Fatalf("row %d has %d cells, want %d", y, len(row), md.ViewSize.X)
+				}
+			}
 			rows, err := md.ViewLayout()
 			if err != nil {
 				t.Fatal(err)
@@ -503,7 +514,8 @@ func TestCreateMapFromFile_EdgeBlocks_SolidToWrapLine(t *testing.T) {
 	t.Parallel()
 
 	// The test map's view is 10 by 10 cells of 20 px: 200 by 200 px.
-	const far, near = -constants.RoomWrapDistancePx, 200 + constants.RoomWrapDistancePx
+	// The wrap lines left of and above the view, and right of and below it
+	const lowLine, highLine = -constants.RoomWrapDistancePx, 200 + constants.RoomWrapDistancePx
 	tests := []struct {
 		name        string
 		rows        []string
@@ -511,14 +523,14 @@ func TestCreateMapFromFile_EdgeBlocks_SolidToWrapLine(t *testing.T) {
 		wantReaches bool
 	}{
 		{"away from the edges", []string{"..........", ".....B"}, [4]float64{100, 20, 120, 40}, false},
-		{"on the left edge", []string{"..........", "B"}, [4]float64{far, 20, 20, 40}, true},
-		{"on the right edge", []string{"..........", ".........B"}, [4]float64{180, 20, near, 40}, true},
-		{"on the top edge", []string{".....B"}, [4]float64{100, far, 120, 20}, true},
-		{"on the bottom edge", []string{".", ".", ".", ".", ".", ".", ".", ".", ".", ".....B"}, [4]float64{100, 180, 120, near}, true},
-		{"in the top left corner", []string{"B"}, [4]float64{far, far, 20, 20}, true},
-		{"past the bottom edge, short of the wrap line", []string{".", ".", ".", ".", ".", ".", ".", ".", ".", ".", ".....B"}, [4]float64{100, 200, 120, near}, true},
+		{"on the left edge", []string{"..........", "B"}, [4]float64{lowLine, 20, 20, 40}, true},
+		{"on the right edge", []string{"..........", ".........B"}, [4]float64{180, 20, highLine, 40}, true},
+		{"on the top edge", []string{".....B"}, [4]float64{100, lowLine, 120, 20}, true},
+		{"on the bottom edge", []string{".", ".", ".", ".", ".", ".", ".", ".", ".", ".....B"}, [4]float64{100, 180, 120, highLine}, true},
+		{"in the top left corner", []string{"B"}, [4]float64{lowLine, lowLine, 20, 20}, true},
+		{"past the bottom edge, short of the wrap line", []string{".", ".", ".", ".", ".", ".", ".", ".", ".", ".", ".....B"}, [4]float64{100, 200, 120, highLine}, true},
 		{"past the bottom edge, up to the wrap line", []string{".", ".", ".", ".", ".", ".", ".", ".", ".", ".", ".", ".....B"}, [4]float64{100, 220, 120, 240}, false},
-		{"in the bottom right corner", []string{".", ".", ".", ".", ".", ".", ".", ".", ".", ".........B"}, [4]float64{180, 180, near, near}, true},
+		{"in the bottom right corner", []string{".", ".", ".", ".", ".", ".", ".", ".", ".", ".........B"}, [4]float64{180, 180, highLine, highLine}, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
