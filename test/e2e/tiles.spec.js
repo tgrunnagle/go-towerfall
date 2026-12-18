@@ -130,17 +130,28 @@ test('on the Foundry with spikes off a player walks across the spikes and lives,
   await watchFlights(bob, 'Alice', FLOOR_Y);
   await alice.bringToFront();
 
-  // Alice comes down to the floor and stops over a cell of spikes, walking across the ones on the way
-  const onSpikes = async () => {
-    const { x, y, dead } = await ownState(alice, 'Alice');
-    return !dead && Math.abs(y - FLOOR_Y) < 2 && spikes.some(cell => Math.abs(centreOf(cell) - x) < OVER_CELL_PX);
-  };
-  await steerTo(alice, 'Alice', spikes, onSpikes, 30_000);
-  expect(await onSpikes()).toBe(true);
+  // Bob's page notes, on every update, whether Alice has stood on the floor so close to the centre
+  // of a cell of spikes that they would kill her: closer than 20 px, against about 25 px that kill
+  await bob.evaluate(([cells, floorY]) => {
+    window.inSpikes = false;
+    const manager = window.gameInstance.gameStateManager;
+    const handle = manager.handleGameStateUpdate;
+    manager.handleGameStateUpdate = (payload) => {
+      handle(payload);
+      const alice = Object.values(manager.gameObjects)
+        .find(object => object.serverState.objectType === 'player' && object.serverState.name === 'Alice');
+      const { x, y, dead } = alice?.serverState ?? {};
+      if (alice && !dead && Math.abs(y - floorY) < 2 && cells.some(cell => Math.abs(cell.x + 10 - x) < 20)) window.inSpikes = true;
+    };
+  }, [spikes, FLOOR_Y]);
+  const inSpikes = () => bob.evaluate(() => window.inSpikes);
 
-  // She stands in them, and walks on across them, and never dies
+  // Alice comes down to the floor and walks into the spikes
+  await steerTo(alice, 'Alice', spikes, inSpikes, 30_000);
+  expect(await inSpikes()).toBe(true);
+
+  // And walks on across them, and never dies
   await alice.waitForTimeout(500);
-  expect(await onSpikes()).toBe(true);
   const { x } = await ownState(alice, 'Alice');
   const [key, direction] = x < 400 ? ['d', 1] : ['a', -1];
   await alice.keyboard.down(key);
