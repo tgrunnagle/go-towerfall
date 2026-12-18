@@ -97,6 +97,9 @@ type Server struct {
 	// limits are the client limits, and nil without WithClientLimits
 	limits *clientLimits
 
+	// botModels caches the Bot Service's models for GET /api/botModels
+	botModels botModelsCache
+
 	// beforeAddRoom, unless it is nil, is called before a created room is added. Tests set it
 	// to change the rooms after HandleCreateGame has first checked them
 	beforeAddRoom func()

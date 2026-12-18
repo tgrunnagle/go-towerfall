@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
+	"time"
 )
 
 // botServiceUnavailableMessage is the error in the response to a request that needs the Bot
@@ -204,18 +206,54 @@ func (s *Server) HandleGetBotModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var models []botServiceModel
-	if failed := getFromBotService(r.Context(), "/bots/models", nil, &models); failed != nil {
+	models, failed := s.botModels.get(r.Context())
+	if failed != nil {
 		w.WriteHeader(failed.status)
 		writeJSON(w, map[string]string{"error": failed.message})
 		return
 	}
-
-	// Only the ID and generation: the rest of the metadata is the trainer's
-	response := GetBotModelsResponse{Models: make([]BotModel, 0, len(models))}
-	for _, model := range models {
-		response.Models = append(response.Models, BotModel(model))
-	}
 	w.WriteHeader(http.StatusOK)
-	writeJSON(w, response)
+	writeJSON(w, GetBotModelsResponse{Models: models})
+}
+
+// botModelsCacheTTL is how long the server answers GET /api/botModels from the Bot Service's last
+// answer. The endpoint needs no token, and the Bot Service, which also runs the live bots, loads
+// its models only when it starts.
+const botModelsCacheTTL = 30 * time.Second
+
+// botModelsCache holds the Bot Service's last list of models. The zero value is ready for use.
+type botModelsCache struct {
+	// mu is held during a request to the Bot Service too, so requests that come together send
+	// one
+	mu        sync.Mutex
+	models    []BotModel
+	fetchedAt time.Time
+	// now is the clock, time.Now when nil. Tests set their own
+	now func() time.Time
+}
+
+// get returns the models, from the cache if they were fetched within botModelsCacheTTL, or else
+// from the Bot Service. A failure is not cached.
+func (c *botModelsCache) get(ctx context.Context) ([]BotModel, *botServiceError) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := time.Now
+	if c.now != nil {
+		now = c.now
+	}
+	if c.models != nil && now().Sub(c.fetchedAt) < botModelsCacheTTL {
+		return c.models, nil
+	}
+
+	var answer []botServiceModel
+	if failed := getFromBotService(ctx, "/bots/models", nil, &answer); failed != nil {
+		return nil, failed
+	}
+	// Only the ID and generation: the rest of the metadata is the trainer's
+	models := make([]BotModel, 0, len(answer))
+	for _, model := range answer {
+		models = append(models, BotModel(model))
+	}
+	c.models, c.fetchedAt = models, now()
+	return models, nil
 }

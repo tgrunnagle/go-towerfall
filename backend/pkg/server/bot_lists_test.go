@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // fakeBotService is a Bot Service that answers each request with the body and status that
@@ -273,6 +274,8 @@ func TestHandleGetBotModels(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			// Each case asks the Bot Service afresh
+			server.botModels = botModelsCache{}
 			fake := startFakeBotService(t, func(*http.Request) (int, string) { return tt.status, tt.body })
 			rr := get(http.MethodGet)
 			if rr.Code != tt.want || rr.Body.String() != tt.wantBody+"\n" {
@@ -288,6 +291,7 @@ func TestHandleGetBotModels(t *testing.T) {
 	}
 
 	t.Run("no Bot Service", func(t *testing.T) {
+		server.botModels = botModelsCache{}
 		unreachableBotService(t)
 		if rr := get(http.MethodGet); rr.Code != http.StatusServiceUnavailable || rr.Body.String() != `{"error":"Bot Service unavailable"}`+"\n" {
 			t.Errorf("got %d %s, want 503 Bot Service unavailable", rr.Code, rr.Body.String())
@@ -299,4 +303,71 @@ func TestHandleGetBotModels(t *testing.T) {
 			t.Errorf("got %d, want 405", rr.Code)
 		}
 	})
+}
+
+// Not parallel: it sets BOT_SERVICE_URL.
+func TestHandleGetBotModels_Cached(t *testing.T) {
+	server := NewServer()
+	clock := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	server.botModels.now = func() time.Time { return clock }
+	mux := http.NewServeMux()
+	server.RegisterRoutes(mux)
+	get := func() *httptest.ResponseRecorder {
+		t.Helper()
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/botModels", nil))
+		return rr
+	}
+
+	var answerMu sync.Mutex
+	status, body := http.StatusInternalServerError, `Internal Server Error`
+	setAnswer := func(s int, b string) {
+		answerMu.Lock()
+		defer answerMu.Unlock()
+		status, body = s, b
+	}
+	fake := startFakeBotService(t, func(*http.Request) (int, string) {
+		answerMu.Lock()
+		defer answerMu.Unlock()
+		return status, body
+	})
+	const first = `{"models":[{"modelId":"ppo_gen_001","generation":1}]}` + "\n"
+
+	// A failure is not cached: the next request asks again
+	if rr := get(); rr.Code != http.StatusBadGateway {
+		t.Fatalf("got %d %s, want 502", rr.Code, rr.Body.String())
+	}
+	setAnswer(http.StatusOK, `[{"model_id": "ppo_gen_001", "generation": 1}]`)
+	if rr := get(); rr.Code != http.StatusOK || rr.Body.String() != first {
+		t.Fatalf("got %d %s, want 200 %s", rr.Code, rr.Body.String(), first)
+	}
+	if n := len(fake.take()); n != 2 {
+		t.Errorf("the Bot Service got %d requests, want 2", n)
+	}
+
+	// Within 30 s the server answers from the cache, also requests that come together
+	setAnswer(http.StatusOK, `[{"model_id": "ppo_gen_002", "generation": 2}]`)
+	clock = clock.Add(botModelsCacheTTL - time.Second)
+	var wg sync.WaitGroup
+	for range 5 {
+		wg.Go(func() {
+			if rr := get(); rr.Code != http.StatusOK || rr.Body.String() != first {
+				t.Errorf("got %d %s, want the cached %s", rr.Code, rr.Body.String(), first)
+			}
+		})
+	}
+	wg.Wait()
+	if n := len(fake.take()); n != 0 {
+		t.Errorf("the Bot Service got %d requests within the cache's time, want none", n)
+	}
+
+	// Then it asks again
+	clock = clock.Add(time.Second)
+	want := `{"models":[{"modelId":"ppo_gen_002","generation":2}]}` + "\n"
+	if rr := get(); rr.Code != http.StatusOK || rr.Body.String() != want {
+		t.Errorf("got %d %s, want %s", rr.Code, rr.Body.String(), want)
+	}
+	if n := len(fake.take()); n != 1 {
+		t.Errorf("the Bot Service got %d requests after the cache's time, want 1", n)
+	}
 }
