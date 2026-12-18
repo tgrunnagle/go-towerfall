@@ -28,6 +28,11 @@ export class TileGameObject extends GameObject {
         return '';
     }
 
+    // The optional feature that turns the tile off, named as in the room's disabledFeatures
+    feature() {
+        return '';
+    }
+
     drawPlain() {}
 }
 
@@ -52,6 +57,10 @@ export class JumpPadGameObject extends TileGameObject {
         return this.isOpen(timestamp) ? 'JumpPadUp' : 'JumpPad';
     }
 
+    feature() {
+        return 'jump_pads';
+    }
+
     // A foot, and a plate on it that springs up while the pad is open
     drawPlain(canvasCtx, timestamp) {
         const { x, y, w, h } = this.serverState;
@@ -66,6 +75,10 @@ export class JumpPadGameObject extends TileGameObject {
 export class SpikesGameObject extends TileGameObject {
     tileName() {
         return 'Spikes';
+    }
+
+    feature() {
+        return 'spikes';
     }
 
     // Three spikes

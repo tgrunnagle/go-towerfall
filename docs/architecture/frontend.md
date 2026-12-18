@@ -219,6 +219,7 @@ Manages game object instances, processes server updates, and renders to canvas.
 - `spectators` - List of spectator names
 - `trainingInfo` - Training mode overlay data
 - `match` - How the match stands, null in free play (see Match score below)
+- `settings` - The room's settings from the newest full update (see [backend.md](backend.md#websocket-protocol)), null without any, as in a training room. A full update without `settings` sets it to null, one older than the last full update applied and an update that is not full leave it as it is, and `reset()` clears it. `isFeatureOff(name)` tells whether it turns an optional feature off
 - `countdown` - Countdown instance, the countdown of the last round that started (see Match score below)
 - `currentPlayerObjectId` - Player's own object ID
 - `pointer` - Where the reticle is in game coordinates, updated each frame: the mouse position, or a point along the controller's aim. Null until the player aims and after `reset()`
@@ -242,7 +243,7 @@ Manages game object instances, processes server updates, and renders to canvas.
 | `render()` | L339-353 | Draws the world or a replay, then the overlays and the reticle. Also plays the sounds of a full charge, of a hot potato's fuse and of a countdown that are due (`playTimedSounds()`, L355-366) |
 | `renderWorldOrReplay()` | L370-379 | Draws the replay of a winning kill, or the world, which it keeps as a picture in a match |
 | `renderWorld()` | L383-403 | Draws the world, or the picture held during a hit-pause |
-| `drawWorld()` | L406-428 | Draws the cached backdrop and blocks, then objects, the lava and animations, all moved by the shake |
+| `drawWorld()` | L406-428 | Draws the cached backdrop and blocks, then objects, the lava and animations, all moved by the shake. Jump pads with `jump_pads` off and spikes with `spikes` off in `settings` are not drawn, and their cells are not taken, so the backdrop and its decorations show there. A crumbling platform is drawn as always, as with `crumbling_platforms` off it stays solid |
 | `handleMouseMove()` | L491-494 | Stores the pointer position and lets the mouse aim |
 | `handlePadAim()` | L502-506 | Lets the controller aim, at an angle or at the aim the player has |
 | `endPadAim()` | L509-511 | Lets the mouse aim again, called by `aimWithMouse()` when the mouse moves or a button of it is pressed |
