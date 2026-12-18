@@ -1,6 +1,7 @@
 import { GameObjectWithPosition } from "./GameObject.js";
 import { fuseTicks, itemKind } from "../ItemKinds.js";
 import { Constants } from "../Constants.js";
+import { CROWN_HEIGHT_PX, CROWN_WIDTH_PX, drawCrown } from "../Crown.js";
 import { bodySide, bowPullStep, legsFrame, nextPose, snapAim } from "../PlayerPose.js";
 import { ART_SCALE, FRAMES, sprites } from "../Sprites.js";
 
@@ -8,8 +9,9 @@ import { ART_SCALE, FRAMES, sprites } from "../Sprites.js";
 const BOW_PIVOT_X = 3;
 
 // Above a player are its name, then its arrow icons, then the current player's
-// marker. These are the distances from the top of the player's circle up to the
-// top of the icons and of the marker, leaving a small gap between each.
+// marker, then the leader's crown. These are the distances from the top of the
+// player's circle up to the top of the icons and of the marker, leaving a small gap
+// between each.
 const ARROW_ICONS_OFFSET_PX = 32;
 const MARKER_OFFSET_PX = 46;
 
@@ -273,6 +275,9 @@ export class PlayerGameObject extends GameObjectWithPosition {
         } else {
             this.drawPlainDetails(canvasCtx, predictedX, predictedY, playerRadius, dir);
         }
+        if (this.clientState.isLeader) {
+            this.drawLeaderCrown(canvasCtx, predictedX, predictedY - playerRadius, isCurrentPlayer);
+        }
         if (isCurrentPlayer) {
             this.drawEffectBars(canvasCtx, timestamp, predictedX, predictedY + playerRadius);
         }
@@ -392,6 +397,13 @@ export class PlayerGameObject extends GameObjectWithPosition {
             const { w, h } = FRAMES.arrowIcon;
             drawPlain(canvasCtx, itemLeft + w * ART_SCALE / 2, top + h * ART_SCALE / 2, PLAIN_ITEM_ICON_RADIUS_PX);
         }
+    }
+
+    // Draws the crown of the leader of the match above the arrow icons, or for the current player
+    // above its marker. playerTop is the top of the player's circle.
+    drawLeaderCrown(canvasCtx, x, playerTop, isCurrentPlayer) {
+        const below = playerTop - (isCurrentPlayer ? MARKER_OFFSET_PX : ARROW_ICONS_OFFSET_PX);
+        drawCrown(canvasCtx, x - CROWN_WIDTH_PX / 2, below - Constants.CROWN_GAP_PX - CROWN_HEIGHT_PX);
     }
 
     // Draws the player items that act on the player, such as a shield

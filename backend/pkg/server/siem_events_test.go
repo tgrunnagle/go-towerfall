@@ -348,7 +348,7 @@ func TestSIEMEvents_Deaths(t *testing.T) {
 			placePlayer(m.room, roomPlayer(t, m.room, "victim"), openX-300, 520)
 			dropBombArrow(t, m.room)
 			tickUpdate(t, m.room, m.clock)
-			assertStats(t, m.room, "killer", PlayerStats{Deaths: 1})
+			assertStats(t, m.room, "killer", PlayerStats{Deaths: 1, SelfKills: 1})
 			assertDeath(t, recorder, "killer", map[string]any{"cause": "other"})
 		})
 	}

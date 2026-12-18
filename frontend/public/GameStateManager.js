@@ -6,12 +6,14 @@ import { ItemGameObject } from './game_objects/ItemGameObject.js';
 import { AnimationsManager, createBlinkPuff, createCatchFlash, createExplosionRing, createShieldPop, createSwapRing } from './AnimationsManager.js';
 import { BlockLayer } from './BlockLayer.js';
 import { Countdown, GO_STEP } from './Countdown.js';
+import { matchLeader } from './Crown.js';
 import { isDevMode } from './DevMode.js';
 import { Constants } from './Constants.js';
 import { createBurstAnimation, Impact, isReducedMotion } from './KillEffects.js';
+import { KillCalls } from './KillCalls.js';
 import { KillFeed, LAVA_KILLER } from './KillFeed.js';
 import { Lava } from './Lava.js';
-import { drawMatchScore } from './MatchScore.js';
+import { drawMatchScore, isRoundStart } from './MatchScore.js';
 import { isWinningKill, Replay } from './Replay.js';
 import { RoomEffects } from './RoomEffects.js';
 import { SoundPlayer } from './Sounds.js';
@@ -44,6 +46,7 @@ export class GameStateManager {
         this.blockLayer = new BlockLayer();
         this.sounds = new SoundPlayer();
         this.killFeed = new KillFeed();
+        this.killCalls = new KillCalls();
         this.roomEffects = new RoomEffects();
         this.lava = new Lava();
         this.countdown = new Countdown();
@@ -103,6 +106,9 @@ export class GameStateManager {
         this.roomEffects.reset();
         // Pictures of a match, which the next room may not have
         this.replay.reset();
+        // The kills of the last room
+        this.killCalls.forgetMatch();
+        this.markLeader();
     }
 
     // Whether a newer update than seq has been applied to the object. Never for an
@@ -248,7 +254,7 @@ export class GameStateManager {
                         if (!this.isOutdated(destroyedId, payload.seq)) delete this.gameObjects[destroyedId];
                         break;
                     case "player_died":
-                        this.handlePlayerDied(event.data);
+                        this.handlePlayerDied(event.data, payload.simTimeMs ?? performance.now());
                         break;
                     case "arrow_caught":
                         this.animationManager.registerAnimation(createCatchFlash(event.data.x, event.data.y));
@@ -293,13 +299,28 @@ export class GameStateManager {
             this.lava.update(payload.match.lava, payload.simTimeMs);
             if (this.match.phase !== previousMatch?.phase) this.replay.end();
             if (isWinningKill(previousMatch, this.match, payload.events)) this.replay.start(performance.now());
+            if (isRoundStart(previousMatch, this.match)) {
+                if (this.match.round === 1) this.killCalls.forgetMatch();
+                else this.killCalls.forgetRound();
+            }
             this.countdown.update(payload.match, payload.simTimeMs);
         }
 
         this.roomEffects.update(payload);
+        this.markLeader();
     }
 
-    handlePlayerDied(data) {
+    // Tells each player whether it leads the match, which gives it a crown
+    markLeader() {
+        const leaderId = matchLeader(this.match);
+        Object.entries(this.gameObjects).forEach(([objectId, gameObject]) => {
+            if (gameObject instanceof PlayerGameObject) gameObject.setClientState(objectId === leaderId, 'isLeader');
+        });
+    }
+
+    // timeMs is when the player died, on the server's sim clock. A death in the lava gives nobody
+    // a kill, so it calls out nothing
+    handlePlayerDied(data, timeMs) {
         const { objectID: victimId, killerID: killerId, cause, x, y } = data;
         const victim = this.gameObjects[victimId];
         if (victim instanceof PlayerGameObject) {
@@ -308,7 +329,7 @@ export class GameStateManager {
         }
 
         const killer = cause === 'lava' ? LAVA_KILLER : this.describePlayer(killerId);
-        this.killFeed.add(killer, this.describePlayer(victimId));
+        this.killFeed.add(killer, this.describePlayer(victimId), this.killCalls.call(killerId, victimId, timeMs));
         this.playSoundOf(killerId, 'kill');
 
         if (!isReducedMotion()) {

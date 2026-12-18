@@ -202,8 +202,29 @@ type MatchStateInfo struct {
 	WinnerID   string       `json:"winnerId"`
 	WinnerName string       `json:"winnerName"`
 	Scores     []MatchScore `json:"scores"` // Of the players in the room, in join order
+	// Awards are given when a match is won, in the order of the award kinds, and kept until
+	// match_over ends. Left out in the other phases and when there are none
+	Awards []MatchAward `json:"awards,omitempty"`
 	// Lava is how the lava rises in this round, while playing in a room with sudden death
 	Lava *LavaInfo `json:"lava,omitempty"`
+}
+
+// The kinds of award, in the order an update lists them
+const (
+	AwardCatches   = "catches"    // Most arrows caught
+	AwardStomps    = "stomps"     // Most kills by stomping
+	AwardShots     = "shots"      // Most arrows shot
+	AwardDashes    = "dashes"     // Most dashes
+	AwardSelfKills = "self_kills" // Most self-kills: deaths whose killer is the victim
+)
+
+// MatchAward names the one player in the room with the highest count of something in the
+// match that is over
+type MatchAward struct {
+	Kind     string `json:"kind"`
+	PlayerID string `json:"playerId"`
+	Name     string `json:"name"`
+	Count    int    `json:"count"`
 }
 
 // LavaInfo says how the surface of the lava moves in a round: evenly from FromY at StartMs to ToY

@@ -358,6 +358,9 @@ func applyEventLocked(room *GameRoom, event *game_objects.GameEvent) *HandleEven
 		killerID, _ := raised.Data["killerID"].(string)
 		if killerID == victimID {
 			killerID = ""
+			if victimID != "" {
+				room.RecordSelfKill(victimID)
+			}
 		}
 		if killerID != "" {
 			room.RecordKill(killerID)

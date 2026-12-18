@@ -250,6 +250,11 @@ export class Constants {
     static MATCH_SCORE_PADDING_PX = 6;
     static MATCH_SCORE_LINE_HEIGHT_PX = 22;
 
+    // Crown of the leader of a match, over its head and next to its name in the score (see Crown.js)
+    static CROWN_GAP_PX = 4; // between the crown and what it is next to
+    static CROWN_PLAIN_COLOR = '#e5a536'; // until its sprite is loaded
+    static CROWN_OUTLINE_COLOR = '#2a1a1c';
+
     // Countdown of a round (see Countdown.js). The steps mirror roundCountdown, 1.8 s, in
     // backend/pkg/server/match.go
     static COUNTDOWN_STEPS = 3;
@@ -294,6 +299,8 @@ export class Constants {
     static KILL_FEED_PADDING_PX = 8;
     static KILL_FEED_LINE_HEIGHT_PX = 24;
     static KILL_FEED_LINE_GAP_PX = 4;
+    static KILL_FEED_CALL_COLOR = '#ffd23e'; // of a call such as "Revenge!"
+    static DOUBLE_KILL_MS = 2000; // longest gap between two kills by a player in one round that still counts as a double kill (see KillCalls.js)
 
     // Plain reticle, drawn until its sprite is loaded
     static RETICLE_RADIUS_PX = 9;

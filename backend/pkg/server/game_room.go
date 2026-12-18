@@ -48,6 +48,10 @@ type ConnectedPlayer struct {
 type PlayerStats struct {
 	Kills  int `json:"kills"`
 	Deaths int `json:"deaths"`
+	// SelfKills is how many of the deaths had the player as its own killer. It is not sent,
+	// so that the training step API and the stats API keep their keys; it serves the awards
+	// of a match
+	SelfKills int `json:"-"`
 	// ActionCounts is kept by the player's game object. It is zero in the room's own
 	// PlayerStats; GetPlayerStats and GetAllPlayerStats fill it in
 	game_objects.ActionCounts
@@ -1026,6 +1030,17 @@ func (r *GameRoom) RecordDeath(playerID string) {
 	}
 }
 
+// RecordSelfKill counts a death of the specified player that it caused itself. RecordDeath
+// counts the death.
+func (r *GameRoom) RecordSelfKill(playerID string) {
+	r.LockObject.Lock()
+	defer r.LockObject.Unlock()
+
+	if stats, exists := r.PlayerStats[playerID]; exists {
+		stats.SelfKills++
+	}
+}
+
 // GetPlayerStats returns the stats for a specific player (thread-safe copy).
 func (r *GameRoom) GetPlayerStats(playerID string) (*PlayerStats, bool) {
 	r.LockObject.Lock()
@@ -1127,7 +1142,7 @@ func (r *GameRoom) reset(seed *int64) {
 	r.clearPlayerStats()
 }
 
-// clearPlayerStats sets every player's kills, deaths and action counts to 0. The caller must
+// clearPlayerStats sets every player's kills, deaths, self-kills and action counts to 0. The caller must
 // hold simLock and LockObject.
 func (r *GameRoom) clearPlayerStats() {
 	for playerID := range r.PlayerStats {
