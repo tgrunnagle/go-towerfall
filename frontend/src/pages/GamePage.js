@@ -113,12 +113,14 @@ const GamePage = () => {
             <p>Take the giant item, a mushroom, and for 8 s you are twice as big, once there is room, and your hard landings throw the others on the ground up</p>
             <p>Take the present, and you hold a hot potato: in 6 s it explodes and kills you and everyone near. Touch another player to pass it on</p>
             <p>Take the moon, and everyone, arrows too, falls in low gravity for 8 seconds</p>
+            <p>In a match of two teams, press <strong>T</strong> to switch teams before a round or between rounds</p>
             <p>Press <strong>M</strong> to mute or unmute the sound</p>
             <p>With an Xbox controller:</p>
             <p><strong>Left stick</strong> or <strong>D-pad</strong> to move, up to jump, and down to fall fast</p>
             <p><strong>A</strong> also jumps, <strong>LB</strong> or <strong>X</strong> to dash</p>
             <p><strong>Right stick</strong> to aim, hold and release <strong>RT</strong> to shoot arrows</p>
             <p><strong>LT</strong> or <strong>B</strong> catches an arrow, or cancels a shot while drawing</p>
+            <p><strong>View</strong> switches teams, as <strong>T</strong> does</p>
           </details>
         )}
         {queryIsSpectator && (

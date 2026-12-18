@@ -137,7 +137,7 @@ test('a player switches teams with T outside the rounds, and not while one is pl
 
   // Alone and waiting, Alice may switch, and the hint says how
   await expect.poll(() => teamOf(alice, 'Alice')).toBe(1);
-  await expectShown([alice], 'Press T to switch teams');
+  await expectShown([alice], 'Press T or View to switch teams');
   await alice.keyboard.press('t');
   await expect.poll(() => teamOf(alice, 'Alice')).toBe(2);
 
@@ -153,5 +153,5 @@ test('a player switches teams with T outside the rounds, and not while one is pl
   await alice.keyboard.press('t');
   await alice.waitForTimeout(500);
   expect(await teamOf(alice, 'Alice')).toBe(2);
-  expect(await shownTexts(alice)).not.toContain('Press T to switch teams');
+  expect(await shownTexts(alice)).not.toContain('Press T or View to switch teams');
 });

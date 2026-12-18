@@ -1,6 +1,7 @@
 import { Constants } from './Constants.js';
 
-// The key that switches the current player to the other team, in any case
+// The key that switches the current player to the other team, in any case. On an Xbox controller
+// View does (Gamepad.js)
 export const TEAM_SWITCH_KEY = 'T';
 
 // The phases in which a player may switch teams: outside the rounds (teamSwitchPhases in

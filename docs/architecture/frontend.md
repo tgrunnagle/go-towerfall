@@ -200,7 +200,7 @@ Singleton `Game` class exposed as `window.gameInstance`. Manages the WebSocket c
 
 1. `updatePad()` takes the first connected controller with the standard mapping (`findPad()`), and only while the canvas is on the page, the client has a current player and the window has focus. `readPad()` (Gamepad.js) compares it with the last frame. The left stick and the triggers are pressed at one level and released below a lower one (the `PAD_*` constants), so one that wavers sends nothing more. The right stick has a single threshold, `PAD_AIM_PRESS`. The `CONTROLS` table in Gamepad.js says what each control does.
 2. The aim is updated and sent, at once if the frame presses a dash (see Aim below).
-3. `sendPadChanges()` sends the rest of what changed: key releases, then A, D and S, W, Space, and clicks last. A dash therefore follows the direction pushed in the same frame. The left stick pushed up is `W`, so a dash with it jumps first, as on the keyboard.
+3. `sendPadChanges()` sends the rest of what changed: key releases, then A, D and S, W, Space, and clicks last. A dash therefore follows the direction pushed in the same frame. The left stick pushed up is `W`, so a dash with it jumps first, as on the keyboard. A press of View switches teams, as T does (see Switching teams under Match score).
 
 A control that is held when the reading starts counts only after it has been released. That covers the window getting focus back, a reload, and the press that first makes the browser report the controller.
 
@@ -498,7 +498,7 @@ In a match room every `GameState` message carries `match` (see [backend.md](back
 
 **Teams.** In a match with [teams](backend.md#matches) each entry of `match.scores` has `team` and the wins of the team. The score then has one line per team instead, team 1 first, with the names of its players in the order they joined, separated by commas, and the wins of the team, in the colour of the team, as "Ann, Cy  2". A team of more than `TEAM_NAMES_PER_LINE` (4) players goes on in the lines below, without the wins. When a team has won, `match.winnerTeam` names it, and the line below says "Orange wins the round" or "Blue wins the match" (`TEAM_NAMES`). An award is in the colour of its player's team.
 
-**Switching teams.** While the current player may switch teams, a hint at the bottom centre says "Press T to switch teams" (`TEAM_SWITCH_HINT`), and T, in either case and without a modifier or a repeat, sends `SwitchTeam`. `canSwitchTeam()` in [TeamSwitch.js](../../frontend/public/TeamSwitch.js) decides as the server does: in a match with teams, outside the rounds (`waiting`, `countdown`, `round_over`, `match_over`), and not for the last player of its team once a match is on. The server sends a full update with the new team, which recolours the player. There is no button and no controller binding.
+**Switching teams.** While the current player may switch teams, a hint at the bottom centre says "Press T or View to switch teams" (`TEAM_SWITCH_HINT`), and T, in either case and without a modifier or a repeat, or the View button of an Xbox controller (standard mapping index 8, `Gamepad.js`), sends `SwitchTeam`. `canSwitchTeam()` in [TeamSwitch.js](../../frontend/public/TeamSwitch.js) decides as the server does: in a match with teams, outside the rounds (`waiting`, `countdown`, `round_over`, `match_over`), and not for the last player of its team once a match is on. The server sends a full update with the new team, which recolours the player. There is no on-screen button. The controls on the game page list T and View.
 
 **Awards.** At the end of a match `match` carries the [awards](backend.md#matches) of the match, and for the 6 s of `match_over` a line per award follows the winner, in the order sent: its title, the player's name cut to 16 characters, and the count, as "Trigger-happy  Ann  12", in the colour of that player, also one that has left. `AWARD_TITLES` (L26-32) names the kinds: "Best catcher" (`catches`), "Head stomper" (`stomps`), "Trigger-happy" (`shots`), "Always dashing" (`dashes`) and "Own worst enemy" (`self_kills`). A kind that is not there is not shown, so the server can add one before the client knows it. With 16 players and all five awards the box still fits on the canvas.
 
@@ -701,7 +701,7 @@ Each game has a connection of its own, which `initGame()` opens and `exitGame()`
 | `Key` | `{key: "W"/"A"/"S"/"D"/"SPACE", isDown: bool}` | GameModule.js:532, 540, 553 |
 | `Click` | `{x, y, isDown, button}` (0=left, 2=right) | GameModule.js:614 |
 | `ClientState` | `{dir}` (aim in radians), while the server's aim for the living player differs, at most every 50 ms, or at once before a Space press (see Aim) | GameModule.js:695 |
-| `SwitchTeam` | `{}`, when the current player presses T while it may switch teams (see Match score) | GameModule.js `handleKeyDown()` |
+| `SwitchTeam` | `{}`, when the current player presses T or the controller's View while it may switch teams (see Match score) | GameModule.js `switchTeam()` |
 | `ItemVote` | `{kind}`, a candidate of the item vote, when a dead player presses 1 to 3 or D-pad left, up or right while the vote is open (see Items) | GameModule.js `voteForItem()` |
 | `ExitGame` | `{}` | GameModule.js:302 |
 
