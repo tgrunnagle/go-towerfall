@@ -1,7 +1,10 @@
 package server
 
 import (
+	"encoding/json"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"testing"
 	"time"
@@ -281,6 +284,44 @@ func TestItemVote_Refused(t *testing.T) {
 		runTicks(v.room, v.clock, roundCountdown)
 		v.assertPhase(types.MatchPhasePlaying, 2)
 		v.vote("late", candidates[0])
+	})
+
+	t.Run("in a malformed message", func(t *testing.T) {
+		t.Parallel()
+		v := newVoteTest(t)
+		s := NewServer()
+		s.roomManager.AddGameRoom(v.room) // no tick loop: the test ticks it
+		httpServer := httptest.NewServer(http.HandlerFunc(s.HandleWebSocket))
+		t.Cleanup(httpServer.Close)
+		player, _ := v.room.GetPlayer("ghost1")
+		client := connectPlayer(t, httpServer.URL, v.room, player)
+		candidates := v.candidates()
+		// The messages of a connection are handled in order, so the rejoin that follows them
+		// is answered once they are
+		voted := func() string {
+			client.rejoin(v.room, player)
+			v.room.simLock.Lock()
+			defer v.room.simLock.Unlock()
+			return v.room.itemDrops.votes["ghost1"]
+		}
+
+		client.send("ItemVote", types.ItemVoteRequest{Kind: candidates[0]})
+		if got := voted(); got != candidates[0] {
+			t.Fatalf("the vote is %q, want the %q sent", got, candidates[0])
+		}
+		for _, payload := range []string{
+			`{"kind": 2}`,
+			`{"kind": ["` + candidates[1] + `"]}`,
+			`"` + candidates[1] + `"`,
+			`[]`,
+		} {
+			if err := client.ws.WriteJSON(types.Message{Type: "ItemVote", Payload: json.RawMessage(payload)}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := voted(); got != candidates[0] {
+			t.Errorf("the vote is %q after the malformed messages, want %q", got, candidates[0])
+		}
 	})
 }
 

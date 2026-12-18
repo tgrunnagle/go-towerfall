@@ -73,6 +73,11 @@ type ClientStateRequest struct {
 	Direction float64 `json:"dir"` // Direction in radians
 }
 
+// ItemVoteRequest is the vote of a dead player on the kind of the next item
+type ItemVoteRequest struct {
+	Kind string `json:"kind"` // One of the candidates of the vote
+}
+
 type PlayerClickRequest struct {
 	X      float64 `json:"x"`      // Click position X
 	Y      float64 `json:"y"`      // Click position Y
