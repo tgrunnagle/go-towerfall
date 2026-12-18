@@ -123,6 +123,7 @@ Central coordinator managing WebSocket connections and game state broadcasting.
 - `runProcessSpectatorUpdateQueue()` - Broadcasts spectator list updates
 - `runPeriodicUpdates()` - Sends full state snapshot every 10 seconds
 - `runCleanupInactiveRooms()` - Once a minute, removes the rooms that were inactive for 10 minutes or have no people in them, and then the [bot players](#http-api) that never connected
+- `runGameMasterChecks()` - Once a second, passes on the role of each [game master](#game-master) that has had no connection for 30 s
 
 **Key fields:**
 - `gameStateUpdateQueue` (chan, buffer 100) - Queues game state broadcasts
@@ -136,9 +137,9 @@ Each room runs an independent tick loop with its own game state, except a steppe
 
 | Item | Location |
 |------|----------|
-| `GameRoom` struct | [game_room.go:99-192](../../backend/pkg/server/game_room.go#L99-L192) |
-| `NewGameRoomWithTrainingConfig()` | [game_room.go:348-455](../../backend/pkg/server/game_room.go#L348-L455) |
-| `WithClock()` / `AsStepped()` / `WithSeed()` / `WithItemDrops()` / `WithItemDropInterval()` / `WithRounds()` / `WithSuddenDeath()` room options | [game_room.go:244-312](../../backend/pkg/server/game_room.go#L244-L312) |
+| `GameRoom` struct | [game_room.go:105-204](../../backend/pkg/server/game_room.go#L105-L204) |
+| `NewGameRoomWithTrainingConfig()` | [game_room.go:362-470](../../backend/pkg/server/game_room.go#L362-L470) |
+| `WithClock()` / `AsStepped()` / `WithSeed()` / `WithItemDrops()` / `WithItemDropInterval()` / `WithRounds()` / `WithSuddenDeath()` room options | [game_room.go:258-326](../../backend/pkg/server/game_room.go#L258-L326) |
 | Item drops | [item_drops.go](../../backend/pkg/server/item_drops.go) |
 | `StartTickLoop()` | [game_room.go:893-922](../../backend/pkg/server/game_room.go#L893-L922) |
 | `Handle()` (event processing) | [game_room.go:677-767](../../backend/pkg/server/game_room.go#L677-L767) |
@@ -220,6 +221,25 @@ A room created with `roundsToWin` plays rounds. The last one standing scores, an
   | `dashes` | dashes |
   | `self_kills` | self-kills |
 - The server writes one log line per finished match, and none per round.
+
+### Game master
+
+Each room has a game master, and only it may add and remove the room's bots. Implemented in [game_master.go](../../backend/pkg/server/game_master.go).
+
+- **Game master**: the player of a room who may manage its bots. Not the owner of a room, which is the pod that holds it (see [Several Pods](#several-pods)), nor its creator, the client that the limit of open rooms counts (see [Client Limits](#client-limits)).
+- **Candidate**: a player with an open connection that is no spectator and no [bot player](#http-api).
+
+The server keeps no other role for players. A closed browser tab sends no exit, so its player stays in the room without a connection, and the role also passes on after a time without one:
+
+- The player who created the room is its game master from the start.
+- The role passes to a random candidate when the game master exits (`RemovePlayer`), or has had no connection for 30 s (`GameMasterTimeout`). A creator that has not connected yet counts as without a connection from its join on. `runGameMasterChecks()` looks once a second, so the role passes 30 to 31 s after the loss.
+- Without a candidate, a game master that is still in the room keeps the role. After 30 s without a connection, the next candidate to connect gets it, which may be the same player.
+- If the game master exits and there is no candidate, the room has none. The next candidate to connect gets the role.
+- A player that lost the role and comes back is an ordinary player. A player that rejoins within 30 s keeps it.
+- Choosing and setting the role is one step, under `LockObject`, in the same hold that removes a player that exits. So two exits at the same moment leave exactly one game master, who is in the room.
+- The role ends with the room. A reset of the room and a new match do not change it.
+- Every full update names the game master (`gameMasterId`, see [WebSocket Protocol](#websocket-protocol)), and a change of the role sends one at once.
+- The room learns who has a connection from the server: after each change to `connectionsByRoom`, and under `serverLock`, the server hands it the set of players with a connection (`syncConnectedPlayersLocked()`), so the two never disagree, also when a connection moves to another player. It reads the wall clock for this, which tests replace (`withWallClock()`).
 
 ### Event System
 
@@ -625,10 +645,12 @@ Handlers: [http_handlers.go](../../backend/pkg/server/http_handlers.go)
 | Case | Status |
 |------|--------|
 | The bot is in the room | 200 |
-| The server refuses by itself: an invalid request, a wrong token, an unknown or full room | 400, 401, 403, 404, 409 |
+| The server refuses by itself: an invalid request, a wrong token, a player that is not the game master, an unknown or full room | 400, 401, 403, 404, 409 |
 | The Bot Service refuses, because the bot's join was refused, a limit of the service is reached, the model is unknown, or joining took too long | The status, error and `Retry-After` of the Bot Service. Without an error text in its answer, the error is "Bot Service error (status N)" |
 | The answer of the Bot Service is no JSON, or is no success though its status says so | 502 |
 | The Bot Service cannot be reached, or does not answer within 10 s | 503, "Bot Service unavailable" |
+
+**Only the game master manages bots:** `POST /api/rooms/{id}/bots` and `DELETE /api/rooms/{id}/bots/{botId}` answer 403 with the error "Only the game master can do that" to the token of any other player or spectator of the room (see [Game master](#game-master)). The check comes after that of the token, which answers 403 "Player token is not authorized for this room" to a token of nobody in the room, and before any request to the Bot Service. With [several pods](#several-pods) the owner of the room decides, as for every request about a room.
 
 **Rounds:** `POST /api/createGame` accepts `roundsToWin`: 0 or absent is free play, and 1 to 10 makes a match room (see [Matches](#matches)). Any other value gets 400, and so does one above 0 together with `trainingMode`. `/api/rooms/{id}/reset` returns 409 for a match room. `mapRotation` (bool, default false) gives every round but the first a new map, and `mapType` is then the map of the first round (see Map rotation under [Matches](#matches)). `suddenDeath` (bool, default false) gives a match room sudden death. Without `roundsToWin` either gets 400.
 
@@ -668,6 +690,8 @@ Message handlers: [message_handlers.go](../../backend/pkg/server/message_handler
 **Sim time:** every `GameState` message carries `simTimeMs`, the room's sim clock (see [Extrapolation](#extrapolation)) in milliseconds, read in the same hold of the simulation lock as its states. The response of `/api/rooms/{id}/state` carries it too. It is the time base of the `shts`, `shcd`, `dcd`, `ccd` and `fx` values in player states, so a client that needs to know how long a shot has been held, or what is left of a cooldown, compares them with it and never with its own clock. Live bots do (see [bot.md](bot.md#bot-implementations-bots)). The game client uses it for the time left of a player item, of a room effect and of a countdown, and for the surface of the lava.
 
 **Map theme:** every full update carries `mapTheme`, the theme of the map whose blocks it carries (see [Maps](#maps)), so that the theme changes with the blocks when a round starts on another map. Other updates leave it out.
+
+**Game master:** every full update carries `gameMasterId`, the ID of the room's [game master](#game-master), and leaves it out while the room has none. Other updates always leave it out. A change of the role sends a full update at once. It names a player, which every update does anyway, so it tells nothing about where a cloaked one is.
 
 **Room effects:** every `GameState` message carries `roomEffects` while a [room item](#item) acts, full updates included, so a player who joins sees it at once. It maps each kind to the sim time in milliseconds, in the unit of `simTimeMs`, at which it ends, as `{"lowgravity": 9280}`. It is left out when none acts, so a message without it says that none does.
 
@@ -909,10 +933,10 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 | Scope | Lock | Location | Protects |
 |-------|------|----------|----------|
 | Server | `serverLock` | [server.go:82](../../backend/pkg/server/server.go#L82) | Connection maps, activity tracking |
-| Room | `simLock` | [game_room.go:111](../../backend/pkg/server/game_room.go#L111) | The room's simulation: one event, reset, join, leave or state read at a time. Also the state of its match |
-| Room | `LockObject` | [game_room.go:115](../../backend/pkg/server/game_room.go#L115) | Player list, stats, kill count, episode and training start time |
+| Room | `simLock` | [game_room.go:117](../../backend/pkg/server/game_room.go#L117) | The room's simulation: one event, reset, join, leave or state read at a time. Also the state of its match |
+| Room | `LockObject` | [game_room.go:121](../../backend/pkg/server/game_room.go#L121) | Player list and the connections of its players, stats, kill count, episode and training start time, and the [game master](#game-master) |
 | Stepped room | `stepLock` | [game_room.go](../../backend/pkg/server/game_room.go) | One step at a time per stepped room |
-| Room spawn random | `lockedRand.mu` | [game_room.go:197](../../backend/pkg/server/game_room.go#L197) | Per-room random source (`*rand.Rand` is not concurrency-safe) |
+| Room spawn random | `lockedRand.mu` | [game_room.go:209](../../backend/pkg/server/game_room.go#L209) | Per-room random source (`*rand.Rand` is not concurrency-safe) |
 | Connection | `WriteMutex` | [server.go:60](../../backend/pkg/server/server.go#L60) | Concurrent WebSocket writes |
 | GameObject | `Mutex` | [base_game_object.go:69](../../backend/pkg/server/game_objects/base_game_object.go#L69) | State read/write |
 | Player | `eventMutex` | [player_game_object.go](../../backend/pkg/server/game_objects/player_game_object.go) | One event at a time per player: held keys, dash, wall jump, respawn deadline, and the state as a whole |
@@ -926,7 +950,7 @@ At tick rates >1x, spectator updates are throttled to ~60 FPS (16ms minimum inte
 
 When ticks fall behind, the waiting ones run one after another. Each moves the room to the sim clock's time by then, so a late one does little.
 
-**Lock order:** `stepLock`, then `simLock`, then `LockObject`, then a player's `eventMutex`, then the ObjectManager's `Mutex`. Nothing that holds one of the later ones waits for `simLock`. No connection is written to while it is held: an update is queued after its release, and each connection is written to on a goroutine of its own (`writeToRoomConnection`), so one that stopped reading holds up only itself. A connection's `WriteMutex` comes before `serverLock`: `writeToRoomConnection` checks, holding both, that the connection is still in the room. So never write to a connection, or wait for its `WriteMutex`, while holding `serverLock`.
+**Lock order:** `stepLock`, then `simLock`, then `LockObject`, then a player's `eventMutex`, then the ObjectManager's `Mutex`. Nothing that holds one of the later ones waits for `simLock`. No connection is written to while it is held: an update is queued after its release, and each connection is written to on a goroutine of its own (`writeToRoomConnection`), so one that stopped reading holds up only itself. A connection's `WriteMutex` comes before `serverLock`: `writeToRoomConnection` checks, holding both, that the connection is still in the room. So never write to a connection, or wait for its `WriteMutex`, while holding `serverLock`. `serverLock` comes before a room's `LockObject`: the cleanup asks a room whether it has people, and the server tells a room who has a connection, while holding it. So a holder of `LockObject` or `simLock` never waits for `serverLock`.
 
 **One event at a time per player:** `Handle`, `GetState` and `Reset` of a player, and each step of the stomp check on it, hold its `eventMutex` from start to end, so a read that does not take the simulation lock sees no half-written state either. `Mutex` still guards each state value for readers that do not wait, such as another object's collision check. A player inside an event may take the ObjectManager's `Mutex` (a respawn looks for a free spawn location), so `GetState` is never called with that held, and an event never takes `simLock` or `LockObject` or calls a player's `GetState`. A respawn reads the other players through `Location()` instead. The stomp check after a tick takes one player's `eventMutex` at a time.
 
@@ -943,7 +967,7 @@ The server reports what happens in its games to a SIEM (a security monitoring sy
 - **SIEM event**: one OTLP log record about something that happened in the game. Not a game event (`GameEvent`, see [Event System](#event-system)), which drives the simulation.
 - **SIEM endpoint**: the base URL of an OTLP/HTTP receiver that feeds the SIEM, such as `http://collector.example.svc:4318`. The server posts to `<base>/v1/logs`.
 - **Room mode**: `training` for a training room, else `match` for a [match room](#matches), else `free_play`.
-- **Denied access**: a request refused for a wrong room code, room password, player or player token.
+- **Denied access**: a request refused for a wrong room code, room password, player or player token, or for a player that is not the [game master](#game-master).
 
 | Item | Location |
 |------|----------|
@@ -972,6 +996,7 @@ The names and attributes are a contract with the SIEM's dashboards and rules. Ad
 - `player_not_found`: an unknown player on a rejoin or a bot action.
 - `missing_token`: no token, or an empty one. The token is checked before the room, so the room may not exist.
 - `invalid_token`: a token that is not the player's, or no player's of the room.
+- `not_game_master`: on `add_bot` or `remove_bot`, a token of a player or spectator of the room that is not its [game master](#game-master).
 
 Each record has the event name as its name and also as its body, for receivers that do not know the name field. Its time is wall-clock time, not sim time. Its severity is WARN for denied access and limited clients, and INFO for the rest. Records carry `service.name` `towerfall-backend` and a `service.instance.id` that is random for each process.
 

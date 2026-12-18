@@ -113,6 +113,9 @@ type GameUpdate struct {
 	// its ID. The rest of the update is the truth, for spectators only: send a player what For
 	// returns
 	Cloaked map[string]map[string]interface{} `json:"-"`
+	// GameMasterID is the ID of the player who may manage the room's bots. Every full update has
+	// it, and leaves it out while the room has none; other updates always leave it out
+	GameMasterID string `json:"gameMasterId,omitempty"`
 }
 
 // For returns the update as a player may see it: every other player that is cloaked has the

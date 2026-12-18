@@ -52,6 +52,9 @@ const (
 	deniedPlayerNotFound deniedReason = "player_not_found"
 	deniedMissingToken   deniedReason = "missing_token"
 	deniedInvalidToken   deniedReason = "invalid_token"
+	// deniedNotGameMaster is a token of a player of the room that is not its game master, for
+	// something only the game master may do
+	deniedNotGameMaster deniedReason = "not_game_master"
 )
 
 // siemEvents sends SIEM events: records for a security monitoring system about what happens

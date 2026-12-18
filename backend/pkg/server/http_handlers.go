@@ -44,6 +44,10 @@ const errSteppedRoomInput = "room is a stepped room; send its input through POST
 // roomFullMessage is the error in the response to a join or a bot that a full room refuses.
 const roomFullMessage = "Room is full"
 
+// notGameMasterMessage is the error for a player of the room who asks for what only its game
+// master may do.
+const notGameMasterMessage = "Only the game master can do that"
+
 // MaxPlayerNameLength is the most characters a player name may have. The score of a match
 // repeats the names in every update.
 const MaxPlayerNameLength = 64
@@ -1819,13 +1823,23 @@ func (s *Server) HandleAddBot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Verify player token belongs to a player in the room
-	if !room.IsPlayerTokenValid(playerToken) {
+	// Verify player token belongs to a player in the room, and only the game master manages bots
+	player, isGameMaster := room.gameMasterByToken(playerToken)
+	if player == nil {
 		s.reportDenied(s.limits.clientOf(r), deniedAddBot, deniedInvalidToken, room)
 		w.WriteHeader(http.StatusForbidden)
 		writeJSON(w, AddBotResponse{
 			Success: false,
 			Error:   "Player token is not authorized for this room",
+		})
+		return
+	}
+	if !isGameMaster {
+		s.reportDenied(s.limits.clientOf(r), deniedAddBot, deniedNotGameMaster, room)
+		w.WriteHeader(http.StatusForbidden)
+		writeJSON(w, AddBotResponse{
+			Success: false,
+			Error:   notGameMasterMessage,
 		})
 		return
 	}
@@ -2067,13 +2081,23 @@ func (s *Server) HandleRemoveBot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Verify player token belongs to a player in the room
-	if !room.IsPlayerTokenValid(playerToken) {
+	// Verify player token belongs to a player in the room, and only the game master manages bots
+	player, isGameMaster := room.gameMasterByToken(playerToken)
+	if player == nil {
 		s.reportDenied(s.limits.clientOf(r), deniedRemoveBot, deniedInvalidToken, room)
 		w.WriteHeader(http.StatusForbidden)
 		writeJSON(w, RemoveBotResponse{
 			Success: false,
 			Error:   "Player token is not authorized for this room",
+		})
+		return
+	}
+	if !isGameMaster {
+		s.reportDenied(s.limits.clientOf(r), deniedRemoveBot, deniedNotGameMaster, room)
+		w.WriteHeader(http.StatusForbidden)
+		writeJSON(w, RemoveBotResponse{
+			Success: false,
+			Error:   notGameMasterMessage,
 		})
 		return
 	}

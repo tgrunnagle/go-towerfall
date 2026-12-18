@@ -10,6 +10,7 @@ const GameWrapper = ({
   setRoomName,
   setRoomCode,
   setRoomPassword,
+  setGameMaster,
   onExitGame,
 }) => {
   const canvasRef = useRef(null);
@@ -48,6 +49,9 @@ const GameWrapper = ({
           setRoomPassword && setRoomPassword(info.roomPassword);
           setPlayerName && setPlayerName(info.playerName);
         },
+        onGameMasterChange: (gameMaster) => {
+          setGameMaster && setGameMaster(gameMaster);
+        },
         onMutedChange: (isMuted) => {
           setMuted(isMuted);
         },
@@ -71,6 +75,7 @@ const GameWrapper = ({
     setRoomName,
     setRoomCode,
     setRoomPassword,
+    setGameMaster,
     setMuted,
     setError
   ]);
@@ -85,6 +90,7 @@ const GameWrapper = ({
     setRoomCode && setRoomCode(null);
     setRoomPassword && setRoomPassword(null);
     setPlayerName && setPlayerName(null);
+    setGameMaster && setGameMaster(null);
     if (onExitGame) {
       onExitGame();
     }
