@@ -57,7 +57,7 @@ var itemKinds = []ItemKind{
 		Kind:        constants.ItemKindMine,
 		Type:        ItemTypeArrow,
 		Name:        "Sticky mine",
-		Description: "Sticks, blinks, and makes everyone uncomfortable. Including itself.",
+		Description: "Sticks, blinks, and makes everyone uncomfortable. Especially you: it goes off for its owner too.",
 	},
 	{
 		Kind:        constants.ItemKindSplit,
@@ -81,7 +81,7 @@ var itemKinds = []ItemKind{
 		Kind:        constants.ItemKindBlackHole,
 		Type:        ItemTypeArrow,
 		Name:        "Black hole",
-		Description: "Sucks in everything nearby. Including your hopes, dreams, and remaining hit points.",
+		Description: "Sucks in everything nearby. Including your hopes, your dreams, and anyone standing too close.",
 	},
 	{
 		Kind:        constants.ItemKindRecall,
@@ -99,7 +99,7 @@ var itemKinds = []ItemKind{
 		Kind:        constants.ItemKindMagnet,
 		Type:        ItemTypePlayer,
 		Name:        "Magnet",
-		Description: "All nearby arrows come flying toward you. Finally, some attention! Unfortunately, it's sharp.",
+		Description: "Every arrow on the ground comes flying to you for five seconds. Finally, some attention!",
 	},
 	{
 		Kind:        constants.ItemKindCloak,
@@ -111,13 +111,13 @@ var itemKinds = []ItemKind{
 		Kind:        constants.ItemKindGiant,
 		Type:        ItemTypePlayer,
 		Name:        "Giant",
-		Description: "Double your size for eight seconds. Finally, a bigger target to miss.",
+		Description: "Double your size for eight seconds. Finally, a bigger target to miss. Land hard and send the neighbors flying.",
 	},
 	{
 		Kind:        constants.ItemKindHotPotato,
 		Type:        ItemTypePlayer,
 		Name:        "Hot potato",
-		Description: "Explodes in six seconds. Pass it to a friend. If they were really your friend, they'd pass it back.",
+		Description: "Explodes in six seconds. Touch an opponent to pass it on. They'll be thrilled to return the favor.",
 	},
 	{
 		Kind:        constants.ItemKindLowGravity,
