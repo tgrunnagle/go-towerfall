@@ -279,6 +279,9 @@ class BotManager:
         match start.exception():
             case None if entry.bot_id in self._bots:
                 entry.joined = True
+                # To the end, so that the bots are listed in the order they joined,
+                # not in the order their spawns started
+                self._bots[entry.bot_id] = self._bots.pop(entry.bot_id)
                 self._logger.info(
                     "Bot spawned: %s (%s) in room %s",
                     entry.bot_id,
@@ -400,7 +403,7 @@ class BotManager:
         )
 
     def list_bots(self, room_code: str | None = None) -> list[BotInfo]:
-        """List the active bots, in the order they were added.
+        """List the active bots, in the order they joined.
 
         Args:
             room_code: Only the bots of this room, in any case; None for all rooms

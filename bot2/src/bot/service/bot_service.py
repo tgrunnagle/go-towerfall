@@ -120,8 +120,10 @@ def list_bots(
     manager: Annotated[BotManager, Depends(get_bot_manager)],
     room_code: str | None = None,
 ) -> list[BotInfo]:
-    """List the active bots in the order they were added, with room_code only those
-    of that room."""
+    """List the active bots in the order they joined.
+
+    With room_code, only the bots of that room.
+    """
     return manager.list_bots(room_code)
 
 

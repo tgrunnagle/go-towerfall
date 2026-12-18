@@ -51,6 +51,7 @@ export const getTrainingSessions = async () => {
   const response = await api.get('/api/training/sessions');
   return response.data.sessions;
 };
+
 // Adding a bot may take the backend 12 s, longer than the client's usual timeout
 export const ADD_BOT_TIMEOUT_MS = 15000;
 

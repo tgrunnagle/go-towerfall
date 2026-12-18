@@ -1792,14 +1792,7 @@ func (s *Server) HandleAddBot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Get player token from X-Player-Token header or Authorization header
-	playerToken := r.Header.Get("X-Player-Token")
-	if playerToken == "" {
-		auth := r.Header.Get("Authorization")
-		if strings.HasPrefix(auth, "Bearer ") {
-			playerToken = strings.TrimPrefix(auth, "Bearer ")
-		}
-	}
+	playerToken := playerTokenFromHeaders(r)
 	if playerToken == "" {
 		s.reportMissingToken(r, deniedAddBot, roomID)
 		w.WriteHeader(http.StatusUnauthorized)
@@ -2050,14 +2043,7 @@ func (s *Server) HandleRemoveBot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Get player token from X-Player-Token header or Authorization header
-	playerToken := r.Header.Get("X-Player-Token")
-	if playerToken == "" {
-		auth := r.Header.Get("Authorization")
-		if strings.HasPrefix(auth, "Bearer ") {
-			playerToken = strings.TrimPrefix(auth, "Bearer ")
-		}
-	}
+	playerToken := playerTokenFromHeaders(r)
 	if playerToken == "" {
 		s.reportMissingToken(r, deniedRemoveBot, roomID)
 		w.WriteHeader(http.StatusUnauthorized)

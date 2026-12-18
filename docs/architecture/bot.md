@@ -514,7 +514,7 @@ The Bot Service runs live bots: it joins games with them and plays until they le
 |----------|--------|---------|
 | `/bots/spawn` | POST | Add a bot to a room |
 | `/bots/{bot_id}` | DELETE | Remove a bot from its room; with `room_code`, only a bot of that room |
-| `/bots`, `/bots/{bot_id}` | GET | The bots that have joined, in the order they were added, with `room_code` only those of that room; and one of them |
+| `/bots`, `/bots/{bot_id}` | GET | The bots that have joined, in the order they joined, with `room_code` only those of that room; and one of them |
 | `/bots/models` | GET | The models that loaded |
 | `/health` | GET | Health check |
 

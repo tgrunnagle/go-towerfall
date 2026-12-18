@@ -102,6 +102,19 @@ func getFromBotService(ctx context.Context, path string, query url.Values, v any
 	return nil
 }
 
+// playerTokenFromHeaders returns the player token of a request from its X-Player-Token header,
+// or else from an Authorization: Bearer header, or "" without one.
+func playerTokenFromHeaders(r *http.Request) string {
+	if token := r.Header.Get("X-Player-Token"); token != "" {
+		return token
+	}
+	auth := r.Header.Get("Authorization")
+	if strings.HasPrefix(auth, "Bearer ") {
+		return strings.TrimPrefix(auth, "Bearer ")
+	}
+	return ""
+}
+
 // HandleListBots handles GET /api/rooms/{roomId}/bots: the bots of a room, for any player or
 // spectator of it.
 func (s *Server) HandleListBots(w http.ResponseWriter, r *http.Request) {
@@ -128,14 +141,7 @@ func (s *Server) HandleListBots(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Get player token from X-Player-Token header or Authorization header
-	playerToken := r.Header.Get("X-Player-Token")
-	if playerToken == "" {
-		auth := r.Header.Get("Authorization")
-		if strings.HasPrefix(auth, "Bearer ") {
-			playerToken = strings.TrimPrefix(auth, "Bearer ")
-		}
-	}
+	playerToken := playerTokenFromHeaders(r)
 	if playerToken == "" {
 		s.reportMissingToken(r, deniedListBots, roomID)
 		w.WriteHeader(http.StatusUnauthorized)

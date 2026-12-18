@@ -97,18 +97,23 @@ test('the game master adds a bot with a button, and it moves, and removes it', a
 
 test('after a click on Add bot, Space dashes and adds no second bot', async ({ newPlayerPage }) => {
   const alice = await newPlayerPage();
+  // Every add the page sends. A pressed button sends its request as the key is released
+  let adds = 0;
+  alice.on('request', (request) => {
+    if (request.method() === 'POST' && /\/api\/rooms\/[^/]+\/bots$/.test(new URL(request.url()).pathname)) adds++;
+  });
   await createGame(alice, 'Alice', { mapType: OPEN_MAP_TYPE });
   await addBotWithButton(alice, 'Bot 1', ['Alice', 'Bot 1']);
   await expect(addButton(alice)).not.toBeFocused();
+  expect(adds).toBe(1);
 
   const before = await dashCooldownOf(alice, 'Alice');
   await alice.keyboard.press('Space');
   await expect.poll(() => dashCooldownOf(alice, 'Alice')).toBeGreaterThan(before);
 
-  // A second bot would be listed once its add is done, which takes about a second
-  await alice.waitForTimeout(3_000);
+  // The dash came from the server after the key was released, so a second add would have been sent by now
+  expect(adds).toBe(1);
   await expectListed(alice, ['Bot 1']);
-  await expectPlayers(alice, ['Alice', 'Bot 1']);
 });
 
 test('the bots after a reload, for the other player and a spectator, and for the next game master', async ({ newPlayerPage }) => {

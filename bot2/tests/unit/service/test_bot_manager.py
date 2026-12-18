@@ -49,7 +49,11 @@ from bot.service.bot_manager import (
     SpawnBotResponse,
 )
 from bot.service.bot_service import app, get_bot_manager
-from bot.service.websocket_bot import GAME_STATE_TIMEOUT_SEC, WebSocketBotClient
+from bot.service.websocket_bot import (
+    GAME_STATE_TIMEOUT_SEC,
+    WebSocketBotClient,
+    WebSocketBotClientConfig,
+)
 from bot.training.registry import (
     ModelFormat,
     ModelMetadata,
@@ -1020,7 +1024,7 @@ class TestBotManagerListBots:
     async def test_list_bots_of_a_room_in_order_added(
         self, mock_client_class: MagicMock
     ) -> None:
-        """list_bots(room_code) has the bots of that room only, in order added."""
+        """list_bots(room_code) has the bots of that room only, in order joined."""
         mock_client_class.return_value = AsyncMock()
         manager = _manager()
         for room_code, name in [("ROOM1", "C"), ("ROOM2", "X"), ("room1", "A")]:
@@ -1034,6 +1038,33 @@ class TestBotManagerListBots:
         assert [bot.player_name for bot in manager.list_bots("ROOM2")] == ["X"]
         assert manager.list_bots("NONE") == []
         assert len(manager.list_bots()) == 3
+
+    async def test_list_bots_in_order_joined(self) -> None:
+        """A bot whose spawn started first but joined last is listed last."""
+
+        def client(**kwargs: object) -> AsyncMock:
+            config = kwargs["config"]
+            assert isinstance(config, WebSocketBotClientConfig)
+            delay = 0.05 if config.player_name == "Slow" else 0.0
+
+            async def start(*_: str) -> None:
+                await asyncio.sleep(delay)
+
+            return AsyncMock(start=AsyncMock(side_effect=start))
+
+        with patch("bot.service.bot_manager.WebSocketBotClient", side_effect=client):
+            manager = _manager()
+            requests = [
+                SpawnBotRequest(
+                    room_code="ROOM",
+                    bot_config=BotConfig(bot_type="rule_based", player_name=name),
+                )
+                for name in ("Slow", "Fast")
+            ]
+            responses = await asyncio.gather(*map(manager.spawn_bot, requests))
+            assert all(response.success for response in responses)
+
+            assert [bot.player_name for bot in manager.list_bots()] == ["Fast", "Slow"]
 
     def test_list_bots_returns_empty_when_no_bots(self) -> None:
         """list_bots() returns empty list when no bots."""
