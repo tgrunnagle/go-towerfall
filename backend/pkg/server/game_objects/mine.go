@@ -33,7 +33,7 @@ func (a *ArrowGameObject) LandedMine() (x, y float64, ok bool) {
 }
 
 // updateMine moves a mine on at the end of a tick: a landed arrow becomes one, arms, and
-// goes off when a living player is near it. It returns the centre of the mine's blast if it
+// goes off when a living player is near it that its shooter can harm. It returns the centre of the mine's blast if it
 // goes off now, and nil otherwise, and whether the arrow's state changed. A mine that went
 // off or is too old is an ordinary arrow afterwards. Call it only if isMine.
 func (a *ArrowGameObject) updateMine(roomObjects []GameObject) (center *geo.Point, changed bool) {
@@ -56,7 +56,7 @@ func (a *ArrowGameObject) updateMine(roomObjects []GameObject) (center *geo.Poin
 	}
 
 	center = geo.NewPoint(x, y)
-	if len(livingPlayersWithin(roomObjects, center, constants.MineTriggerRadiusPx)) > 0 {
+	if len(harmablePlayersWithin(roomObjects, center, constants.MineTriggerRadiusPx, a.shooter())) > 0 {
 		a.endMine()
 		return center, true
 	}

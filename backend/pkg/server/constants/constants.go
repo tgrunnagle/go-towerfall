@@ -93,6 +93,7 @@ const (
 	StateArmed              = "arm"  // of an arrow, whether it is a mine that a player sets off by coming near (boolean)
 	StateReach              = "rch"  // of an arrow, the reach in px of the black hole it is, while that is open, otherwise 0 (float64)
 	StateShotCooldownUntil  = "shcd" // sim time in ms, same unit as shts, at which the current or last shot cooldown ends (float64)
+	StateTeam               = "team" // of a player in a match room with teams, its team, 1 or 2; players of other rooms have none (int)
 )
 
 // Player constants

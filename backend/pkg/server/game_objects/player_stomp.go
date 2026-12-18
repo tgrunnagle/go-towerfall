@@ -55,7 +55,8 @@ func ResolveStomps(roomID string, roomObjects []GameObject) ([]*PlayerGameObject
 	killers := make(map[*PlayerGameObject]*PlayerGameObject)
 	for _, above := range paths {
 		for _, below := range paths {
-			if above == below || !above.stomps(below) {
+			// A teammate does not stomp
+			if above == below || !CanHarm(above.player, below.player) || !above.stomps(below) {
 				continue
 			}
 			if !slices.Contains(stompers, above.player) {

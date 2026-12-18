@@ -52,9 +52,10 @@ func (a *ArrowGameObject) bounces() int {
 }
 
 // canHit reports whether the arrow, where it is now, hits player. One that has not bounced
-// spares the player that shot it, and one that a magnet dropped spares everybody.
+// spares the player that shot it, one that a magnet dropped spares everybody, and every one
+// spares the teammates of its shooter, which cannot catch it either.
 func (a *ArrowGameObject) canHit(player *PlayerGameObject) bool {
-	return !a.falling.Load() && (a.SourcePlayer != player || a.bounces() > 0)
+	return !a.falling.Load() && (a.SourcePlayer != player || a.bounces() > 0) && CanHarm(a.shooter(), player)
 }
 
 // flyBouncy returns where a bouncy arrow is at now. It does not change the arrow.
