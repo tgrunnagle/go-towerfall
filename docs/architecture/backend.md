@@ -33,6 +33,7 @@ backend/
     │   ├── game_room.go              # Room lifecycle, tick loop, training mode
     │   ├── item_drops.go             # Which items appear in a room, when and where
     │   ├── match.go                  # Phases, rounds and score of a match room
+    │   ├── settings.go               # A room's settings and its optional features
     │   ├── http_handlers.go          # REST API endpoint implementations
     │   ├── http_types.go             # HTTP request/response DTOs
     │   ├── routes.go                 # HTTP route registration (RegisterRoutes)

@@ -36,23 +36,43 @@ export async function openCreateForm(page) {
   await clickCreateNewGame(page);
 }
 
+// The window of advanced options of the create form. Also a hidden one: Escape hides the window
+// before the page removes it, and getByRole finds it until then
+export const advancedOptions = (page) => page.getByRole('dialog', { name: 'Advanced options', includeHidden: true });
+
+export async function openAdvancedOptions(page) {
+  await page.getByRole('button', { name: 'Advanced options' }).click();
+  await expect(advancedOptions(page)).toBeVisible();
+}
+
+export async function closeAdvancedOptions(page) {
+  await advancedOptions(page).getByRole('button', { name: 'Done' }).click();
+  await expect(advancedOptions(page)).toHaveCount(0);
+}
+
 // Fills in the opened create form. firstTo and items are labels of options of those fields, which
 // are left alone without one. A new map every round is off unless mapRotation asks for it, as the
-// tests rely on their map
-export async function fillCreateForm(page, playerName, { mapType = DEFAULT_MAP_TYPE, firstTo, mapRotation = false, suddenDeath = false, items } = {}) {
+// tests rely on their map. featuresOff are the labels of optional features to untick. Map
+// rotation, sudden death, items and the features are in the window of advanced options, which is
+// closed again
+export async function fillCreateForm(page, playerName, { mapType = DEFAULT_MAP_TYPE, firstTo, mapRotation = false, suddenDeath = false, items, featuresOff = [] } = {}) {
   await page.getByLabel('Room Name').fill('Browser test');
   await page.getByLabel('Your Name').fill(playerName);
   await page.getByLabel('Select Map').selectOption(mapType);
-  // Before firstTo, which disables it for free play
+  // Before firstTo, which disables them for free play
+  await openAdvancedOptions(page);
   await page.getByLabel('New map every round').setChecked(mapRotation);
-  if (firstTo) await page.getByLabel('First to').selectOption(firstTo);
   if (suddenDeath) await page.getByLabel('Sudden death').check();
   if (items) await page.getByLabel('Items', { exact: true }).selectOption(items);
+  for (const label of featuresOff) await page.getByLabel(label, { exact: true }).uncheck();
+  await closeAdvancedOptions(page);
+  if (firstTo) await page.getByLabel('First to').selectOption(firstTo);
 }
 
 // Submits the create form that Alice filled in, and returns what the lobby asked the server for,
-// which has to accept it
+// which has to accept it. A window of advanced options that is open is closed first
 export async function startedRequest(page) {
+  if (await advancedOptions(page).isVisible()) await closeAdvancedOptions(page);
   const request = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/api/createGame'));
   await page.getByRole('button', { name: 'Start Game' }).click();
   const json = (await request).postDataJSON();

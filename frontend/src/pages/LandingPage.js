@@ -1,7 +1,7 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getMaps, getItems, createGame, joinGame } from '../Api';
-import ItemsDialog from '../components/ItemsDialog';
+import AdvancedOptionsDialog, { DEFAULT_OPTIONS, noItemTicked, requestSettings, settingsSummary } from '../components/AdvancedOptionsDialog';
 import MapPreview from '../components/MapPreview';
 import './LandingPage.css';
 
@@ -16,24 +16,6 @@ const ROUNDS_TO_WIN_OPTIONS = [
   { value: 0, label: 'Free play (no rounds)' },
 ];
 const PRESELECTED_ROUNDS_TO_WIN = 5;
-
-// Which items drop, offered when creating a game
-const ALL_ITEMS = 'all';
-const NO_ITEMS = 'none';
-const SELECTED_ITEMS = 'selected';
-// What the field shows once the window of items is closed. A select reports no
-// change when its own value is picked again, so "Select items" must not be it
-const CHOSEN_ITEMS = 'chosen';
-
-// Seconds until the next item drops, from the start or from when the last one was taken
-const ITEM_DROP_INTERVAL_OPTIONS = [
-  { value: 2, label: 'Very fast (2 seconds)' },
-  { value: 5, label: 'Fast (5 seconds)' },
-  { value: 10, label: 'Normal (10 seconds)' },
-  { value: 20, label: 'Slow (20 seconds)' },
-  { value: 30, label: 'Very slow (30 seconds)' },
-];
-const PRESELECTED_ITEM_DROP_INTERVAL = 10;
 
 // The server refuses a longer player name
 const MAX_PLAYER_NAME_LENGTH = 64;
@@ -58,21 +40,18 @@ const LandingPage = () => {
   const [maps, setMaps] = useState([]);
   const [selectedMap, setSelectedMap] = useState('');
   const [roundsToWin, setRoundsToWin] = useState(PRESELECTED_ROUNDS_TO_WIN);
-  // Whether the player wants a new map every round. Free play has no rounds, so no rotation
-  const [wantsMapRotation, setWantsMapRotation] = useState(true);
-  const [isSuddenDeathTicked, setIsSuddenDeathTicked] = useState(false);
-  const [itemChoice, setItemChoice] = useState(ALL_ITEMS);
-  const [itemDropIntervalSec, setItemDropIntervalSec] = useState(PRESELECTED_ITEM_DROP_INTERVAL);
+  // The choices of the window of advanced options: map rotation, sudden death, items and the
+  // optional features. They stay while it is closed
+  const [advancedOptions, setAdvancedOptions] = useState(DEFAULT_OPTIONS);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [items, setItems] = useState([]);
   const [itemsFailed, setItemsFailed] = useState(false);
-  const [untickedKinds, setUntickedKinds] = useState([]);
-  const [itemsDialogOpen, setItemsDialogOpen] = useState(false);
 
-  // Free play has no rounds for the lava to end
-  const suddenDeath = roundsToWin > 0 && isSuddenDeathTicked;
-  const tickedKinds = items.map(item => item.kind).filter(kind => !untickedKinds.includes(kind));
-  const noItemTicked = itemChoice === SELECTED_ITEMS && tickedKinds.length === 0;
-  const mapRotation = wantsMapRotation && roundsToWin > 0;
+  // Free play has no rounds, so none of the settings of a match
+  const isMatch = roundsToWin > 0;
+  const withoutItems = noItemTicked(advancedOptions, items);
+  const mapRotation = isMatch && advancedOptions.mapRotation;
+  const changeAdvancedOptions = (patch) => setAdvancedOptions(options => ({ ...options, ...patch }));
   const previewedMap = activeOption === 'create' ? maps.find(map => map.type === selectedMap) : undefined;
 
   useEffect(() => {
@@ -107,14 +86,6 @@ const LandingPage = () => {
     loadItems();
   }, []);
 
-  const chooseItems = (choice) => {
-    setItemChoice(choice);
-    setItemsDialogOpen(choice === SELECTED_ITEMS);
-  };
-
-  const toggleKind = (kind) => setUntickedKinds(unticked =>
-    unticked.includes(kind) ? unticked.filter(other => other !== kind) : [...unticked, kind]);
-
   const handleCreateGame = async (e) => {
     e.preventDefault();
     if (!roomName || !playerName || !selectedMap) {
@@ -131,11 +102,7 @@ const LandingPage = () => {
         roomName,
         mapType: selectedMap,
         roundsToWin,
-        mapRotation,
-        suddenDeath,
-        itemDrops: itemChoice !== NO_ITEMS,
-        ...(itemChoice !== NO_ITEMS && { itemDropIntervalSec }),
-        ...(itemChoice === SELECTED_ITEMS && { itemKinds: tickedKinds })
+        ...requestSettings(advancedOptions, isMatch, items)
       });
       
       // Navigate to game page with game info as query parameters
@@ -268,80 +235,35 @@ const LandingPage = () => {
                 </div>
 
                 <div className="form-group">
-                  <label className="checkbox-label">
-                    <input
-                      type="checkbox"
-                      checked={mapRotation}
-                      onChange={(e) => setWantsMapRotation(e.target.checked)}
-                      disabled={isLoading || roundsToWin === 0}
-                    />
-                    New map every round
-                  </label>
-                </div>
-
-                <div className="form-group">
-                  <label className="checkbox-label">
-                    <input
-                      type="checkbox"
-                      checked={suddenDeath}
-                      onChange={(e) => setIsSuddenDeathTicked(e.target.checked)}
-                      disabled={isLoading || roundsToWin === 0}
-                      aria-describedby="sudden-death-hint"
-                    />
-                    Sudden death
-                  </label>
-                  <p id="sudden-death-hint" className="hint">Lava rises after 40 seconds</p>
-                </div>
-
-                <div className="form-group">
-                  <label htmlFor="items-select">Items</label>
-                  <select
-                    id="items-select"
-                    value={itemChoice === SELECTED_ITEMS && !itemsDialogOpen ? CHOSEN_ITEMS : itemChoice}
-                    onChange={(e) => chooseItems(e.target.value)}
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => setAdvancedOpen(true)}
                     disabled={isLoading}
+                    aria-describedby="advanced-summary"
                   >
-                    <option value={ALL_ITEMS}>All items</option>
-                    <option value={NO_ITEMS}>No items</option>
-                    <option value={SELECTED_ITEMS} disabled={items.length === 0}>Select items</option>
-                    {itemChoice === SELECTED_ITEMS && (
-                      <option value={CHOSEN_ITEMS} hidden>
-                        Selected items ({tickedKinds.length} of {items.length})
-                      </option>
-                    )}
-                  </select>
-                  {itemsFailed && <p className="hint">The list of items could not be loaded, so you cannot select from it</p>}
-                  {noItemTicked && <p className="hint">Pick at least one item, or choose "No items"</p>}
+                    Advanced options
+                  </button>
+                  <p id="advanced-summary" className="hint">{settingsSummary(advancedOptions, isMatch)}</p>
+                  {/* The window says so itself while it is open */}
+                  {withoutItems && !advancedOpen && <p className="hint">Pick at least one item, or choose "No items"</p>}
                 </div>
 
-                <div className="form-group">
-                  <label htmlFor="item-drop-rate-select">Item Drop Rate</label>
-                  <select
-                    id="item-drop-rate-select"
-                    value={itemDropIntervalSec}
-                    onChange={(e) => setItemDropIntervalSec(Number(e.target.value))}
-                    disabled={isLoading || itemChoice === NO_ITEMS}
-                  >
-                    {ITEM_DROP_INTERVAL_OPTIONS.map(({ value, label }) => (
-                      <option key={value} value={value}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {itemsDialogOpen && (
-                  <ItemsDialog
+                {advancedOpen && (
+                  <AdvancedOptionsDialog
+                    options={advancedOptions}
+                    onChange={changeAdvancedOptions}
+                    isMatch={isMatch}
                     items={items}
-                    enabledKinds={tickedKinds}
-                    onToggle={toggleKind}
-                    onClose={() => setItemsDialogOpen(false)}
+                    itemsFailed={itemsFailed}
+                    disabled={isLoading}
+                    onClose={() => setAdvancedOpen(false)}
                   />
                 )}
                 
                 {error && <div className="error">{error}</div>}
                 
-                <button type="submit" className="btn" disabled={isLoading || noItemTicked}>
+                <button type="submit" className="btn" disabled={isLoading || withoutItems}>
                   {isLoading ? 'Creating...' : 'Start Game'}
                 </button>
               </form>
