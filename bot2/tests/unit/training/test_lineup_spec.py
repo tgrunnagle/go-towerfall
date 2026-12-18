@@ -163,6 +163,60 @@ class TestLineupSpec:
         assert message in str(error.value)
 
     @pytest.mark.parametrize(
+        ("decision_steps", "message"),
+        [
+            (0, "greater than or equal to 1"),
+            (13, "decision every 52 ticks, above the 50"),
+        ],
+    )
+    def test_decision_steps_bounds(
+        self, tmp_path: Path, decision_steps: int, message: str
+    ) -> None:
+        """AC1.7: 0 decision steps, or a decision past 50 ticks, is refused and
+        named."""
+        path = tmp_path / "spec.yaml"
+        path.write_text(
+            yaml.safe_dump(spec_values(decision_steps=decision_steps)),
+            encoding="utf-8",
+        )
+        with pytest.raises(LineupSpecError) as error:
+            load_spec(path)
+        assert "decision_steps" in str(error.value)
+        assert message in str(error.value)
+
+    def test_decision_steps_default_and_bound(self, tmp_path: Path) -> None:
+        path = tmp_path / "spec.yaml"
+        path.write_text(yaml.safe_dump(spec_values()), encoding="utf-8")
+        assert load_spec(path).spec.decision_steps == 1
+        path.write_text(
+            yaml.safe_dump(spec_values(decision_steps=12)), encoding="utf-8"
+        )
+        spec = load_spec(path).spec
+        assert (spec.decision_steps, spec.decision_ticks) == (12, 48)
+
+    @pytest.mark.parametrize(
+        "overrides",
+        [
+            {"lineups": [[["ppo_gen_004"]]]},
+            {"extra_evaluations": [{"opponent": "ppo_gen_004"}]},
+        ],
+    )
+    def test_model_interval_not_multiple_of_step_refused(
+        self, tmp_path: Path, registry: ModelRegistry, overrides: dict[str, Any]
+    ) -> None:
+        """A model whose interval the rooms' 4-tick steps do not divide cannot play
+        a seat or an evaluation; the refusal names the model and both values."""
+        add_sb3_model(registry, decision_ticks=6)
+        path = tmp_path / "spec.yaml"
+        path.write_text(yaml.safe_dump(spec_values(**overrides)), encoding="utf-8")
+        with pytest.raises(LineupSpecError) as error:
+            check_spec(load_spec(path).spec, registry, FrozenPolicies(registry, "cpu"))
+        message = str(error.value)
+        assert "'ppo_gen_004'" in message
+        assert "every 6 ticks" in message
+        assert "4 ticks per step" in message
+
+    @pytest.mark.parametrize(
         ("overrides", "options", "field", "message"),
         [
             (

@@ -9,13 +9,23 @@ each opponent's events for each room (see `bot.gym.opponents`).
 The environment is synchronous and owns one `httpx.Client`. Nothing in it
 uses asyncio.
 
+One env step is one decision of the agent. With `decision_steps` above 1 a
+decision spans that many server steps, each its own request: the agent's
+controls go through the control mapping on the first only, and it sends nothing
+on the rest, as a live bot sends nothing between decisions. The opponents still
+choose events on every server step. The env step's reward is the sum of its
+server steps' rewards, and episode limits and lengths count server steps.
+
 Episode ends follow SB3's auto-reset convention: an env whose episode ended
 is reset within the same `step_wait`, with one extra request that resets
 only the ended rooms. The returned observation is the new episode's first;
 `infos[i]["terminal_observation"]` holds the ended episode's last and
 `infos[i]["TimeLimit.truncated"]` says whether it was cut off by the time
-limit rather than terminated. `infos[i]["episode"]` holds the ended episode's
-return (`r`), length in steps (`l`), kills, deaths, outcome (`win`, `loss` or
+limit rather than terminated. A room whose episode ends inside a decision takes
+the decision's remaining server steps without the agent's events, and their
+results are ignored: the terminal observation, reward and info are those of the
+server step the episode ended on. `infos[i]["episode"]` holds the ended episode's
+return (`r`), length in server steps (`l`), kills, deaths, outcome (`win`, `loss` or
 `draw`, see `TerminationTracker.outcome`) and its cause (`arrow`, `stomp`, or None
 for a draw or a free-for-all won without a kill), whether it was a trade, and
 the agent's catches, shots and dashes.
@@ -325,6 +335,7 @@ class SteppedVecEnv(VecEnv):
         *,
         seed: int | None = None,
         ticks_per_step: int = DEFAULT_TICKS_PER_STEP,
+        decision_steps: int = 1,
         map_type: str = "default",
         max_episode_steps: int = DEFAULT_MAX_EPISODE_STEPS,
         disable_respawn_timer: bool = True,
@@ -346,12 +357,15 @@ class SteppedVecEnv(VecEnv):
             num_envs: Number of rooms stepped together
             http_url: Base URL of the game server's HTTP API
             seed: Run seed; every room's seed derives from it (random if None)
-            ticks_per_step: 20 ms ticks each step advances
+            ticks_per_step: 20 ms ticks each server step advances
+            decision_steps: Server steps one env step (one decision of the
+                agent) spans; ticks_per_step x decision_steps is at most
+                MAX_TICKS_PER_STEP
             map_type: Map of every room
-            max_episode_steps: Steps before an episode is truncated, unless
+            max_episode_steps: Server steps before an episode is truncated, unless
                 termination_config sets its own limit
             disable_respawn_timer: Respawn killed players within the tick
-            opponent: Chooses the opponent's events each step; reset for an
+            opponent: Chooses the opponent's events each server step; reset for an
                 env whenever that env's episode ends
             extra_opponents: Choose the events of further opponent players, one
                 player each. They must not share state with each other or with
@@ -367,8 +381,8 @@ class SteppedVecEnv(VecEnv):
             transport: httpx transport (default `CoalescingTransport`), for tests
 
         Raises:
-            ValueError: If num_envs, ticks_per_step, seed or setup_retries is
-                out of range, or a last_standing termination_config does not
+            ValueError: If num_envs, ticks_per_step, decision_steps, seed or
+                setup_retries is out of range, or a last_standing termination_config does not
                 wait for every opponent's death
         """
         if num_envs < 1:
@@ -378,6 +392,12 @@ class SteppedVecEnv(VecEnv):
                 f"ticks_per_step must be in [1, {MAX_TICKS_PER_STEP}], "
                 f"got {ticks_per_step}"
             )
+        if decision_steps < 1 or ticks_per_step * decision_steps > MAX_TICKS_PER_STEP:
+            raise ValueError(
+                f"decision_steps must be at least 1, with ticks_per_step x "
+                f"decision_steps at most {MAX_TICKS_PER_STEP}, got {decision_steps} "
+                f"at {ticks_per_step} ticks per step"
+            )
         if seed is not None and seed < 0:
             raise ValueError(f"seed must be non-negative, got {seed}")
         if setup_retries < 1:
@@ -386,6 +406,7 @@ class SteppedVecEnv(VecEnv):
         self.http_url = http_url.rstrip("/")
         self.ticks_per_step = ticks_per_step
         self.step_ms = TICK_MS * ticks_per_step
+        self.decision_steps = decision_steps
         self.map_type = map_type
         self.disable_respawn_timer = disable_respawn_timer
         self.opponents: list[Opponent] = [opponent, *extra_opponents]
@@ -477,14 +498,53 @@ class SteppedVecEnv(VecEnv):
         self._actions = np.asarray(actions)
 
     def step_wait(self) -> VecEnvStepReturn:
-        """Step every room once, resetting the rooms whose episode ended.
+        """Step every room through one decision, resetting the rooms whose
+        episode ended.
 
         Raises:
-            SteppedEnvError: If the step request or any room fails, or a
-                room's sim time did not advance by exactly one step
+            SteppedEnvError: If a step request or any room fails, or a room's
+                sim time did not advance by exactly one server step
         """
         actions = self._take_actions()
-        states = [self._state(room) for room in self._rooms]
+        rewards = np.zeros(self.num_envs, dtype=np.float32)
+        dones = np.zeros(self.num_envs, dtype=np.bool_)
+        infos: list[dict[str, Any]] = [{} for _ in range(self.num_envs)]
+        for server_step in range(self.decision_steps):
+            states = [self._state(room) for room in self._rooms]
+            opponent_events = self._opponent_events(states)
+            # The agent decides on the decision's first server step only, and a
+            # room whose episode has ended gets none of its events.
+            agent_actions = actions if server_step == 0 else None
+            entries = self._step_entries(
+                states, agent_actions, opponent_events, dones.tolist()
+            )
+            results = self._post_step(entries)
+            for i, result in enumerate(results):
+                if dones[i]:
+                    # The episode ended earlier in this decision; the room only
+                    # keeps pace with the others until it is reset.
+                    continue
+                room = self._rooms[i]
+                reward, terminated, truncated, reason = self._apply_result(i, result)
+                rewards[i] += reward
+                if terminated or truncated:
+                    dones[i] = True
+                    infos[i] = self._episode_info(
+                        i, self._observe(room), terminated, truncated, reason
+                    )
+
+        ended = [i for i in range(self.num_envs) if dones[i]]
+        if ended:
+            self._reset_rooms(ended)
+        return (
+            np.stack([self._observe(room) for room in self._rooms]),
+            rewards,
+            dones,
+            infos,
+        )
+
+    def _opponent_events(self, states: list[GameState]) -> list[list[list[BotAction]]]:
+        """Every opponent's events for every room, one list per seat."""
         sim_times = [r.sim_time_ms for r in self._rooms]
         opponent_events: list[list[list[BotAction]]] = []
         for seat, opponent in enumerate(self.opponents):
@@ -497,31 +557,7 @@ class SteppedVecEnv(VecEnv):
                     f"{self.num_envs} rooms"
                 )
             opponent_events.append(events)
-
-        results = self._post_step(self._step_entries(states, actions, opponent_events))
-
-        observations: list[NDArray[np.float32]] = []
-        rewards = np.zeros(self.num_envs, dtype=np.float32)
-        dones = np.zeros(self.num_envs, dtype=np.bool_)
-        infos: list[dict[str, Any]] = [{} for _ in range(self.num_envs)]
-        for i, result in enumerate(results):
-            room = self._rooms[i]
-            reward, terminated, truncated, reason = self._apply_result(i, result)
-            rewards[i] = reward
-            observations.append(self._observe(room))
-            if terminated or truncated:
-                dones[i] = True
-                infos[i] = self._episode_info(
-                    i, observations[i], terminated, truncated, reason
-                )
-
-        ended = [i for i in range(self.num_envs) if dones[i]]
-        if ended:
-            self._reset_rooms(ended)
-            for i in ended:
-                observations[i] = self._observe(self._rooms[i])
-
-        return np.stack(observations), rewards, dones, infos
+        return opponent_events
 
     def _take_actions(self) -> NDArray[np.int64]:
         """The actions passed to step_async, checked against the env."""
@@ -541,30 +577,35 @@ class SteppedVecEnv(VecEnv):
     def _step_entries(
         self,
         states: list[GameState],
-        actions: NDArray[np.int64],
+        actions: NDArray[np.int64] | None,
         opponent_events: list[list[list[BotAction]]],
+        ended: list[bool],
     ) -> list[dict[str, Any]]:
         """One step request entry per room: the agent's and opponents' events.
 
-        The agent's controls go through the control mapping, and the controls
-        in effect afterwards become the room's previous controls.
+        With actions, the agent's controls go through the control mapping for
+        each room whose episode has not ended, and the controls in effect
+        afterwards become the room's previous controls. Without them (a server
+        step after a decision's first) the agent sends nothing.
         """
         entries: list[dict[str, Any]] = []
-        for room, state, action, *theirs in zip(
-            self._rooms, states, actions, *opponent_events, strict=True
+        for i, (room, state, *theirs) in enumerate(
+            zip(self._rooms, states, *opponent_events, strict=True)
         ):
-            wanted = Controls.from_action(action)
-            agent = state.players[room.agent_id]
-            ours = map_controls(
-                room.previous_controls,
-                wanted,
-                agent,
-                room.canvas_size_x,
-                room.canvas_size_y,
-                room.sim_time_ms,
-            )
-            room.previous_controls = controls_in_effect(wanted, agent)
-            room.chosen_controls = wanted
+            ours: list[BotAction] = []
+            if actions is not None and not ended[i]:
+                wanted = Controls.from_action(actions[i])
+                agent = state.players[room.agent_id]
+                ours = map_controls(
+                    room.previous_controls,
+                    wanted,
+                    agent,
+                    room.canvas_size_x,
+                    room.canvas_size_y,
+                    room.sim_time_ms,
+                )
+                room.previous_controls = controls_in_effect(wanted, agent)
+                room.chosen_controls = wanted
             entry_actions: dict[str, list[dict[str, Any]]] = {}
             if ours:
                 entry_actions[room.agent_id] = [bot_action_to_json(a) for a in ours]

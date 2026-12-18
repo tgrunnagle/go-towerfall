@@ -12,14 +12,18 @@
 # server must be started with TRAINING_STEP_API_ENABLED=true (`task compose`
 # sets it); without it training fails at reset with a message naming the flag.
 num_envs: 4                           # Stepped rooms trained on together
-ticks_per_step: 4                     # 20 ms ticks per step (4 = 80 ms of sim time per decision)
+ticks_per_step: 4                     # 20 ms ticks per server step (4 = 80 ms of sim time)
+decision_steps: 1                     # Server steps per decision of the learner (3 at 4 ticks = 240 ms); opponents
+                                      # still decide every server step. Models record ticks_per_step x decision_steps
+                                      # as decision_ticks, at most 50 (1 s). Every step count below (total_timesteps,
+                                      # n_steps, the intervals) counts decisions; episode limits count server steps
 # game_server_url: "http://localhost:4000"  # Game server HTTP API URL (default: GAME_SERVER_HTTP_URL env var, else http://localhost:4000)
 
 # Game instance configuration
 game_config:
   room_name: "Training"               # Room name prefix
   map_type: "default"                 # Map type to use
-  max_game_duration_sec: 60           # Episode limit in sim time (750 steps at 4 ticks per step); reaching it is a draw
+  max_game_duration_sec: 60           # Episode limit in sim time (750 server steps at 4 ticks per step); reaching it is a draw
   disable_respawn_timer: true         # Instant respawn for training
 
 # Stable-Baselines3 PPO hyperparameters (every field maps to a PPO argument;

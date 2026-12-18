@@ -1,6 +1,9 @@
 """Unit tests for the stepped vector environment, against an in-memory server."""
 
+import hashlib
+import json
 from collections.abc import Sequence
+from typing import Any
 
 import httpcore
 import numpy as np
@@ -450,6 +453,245 @@ class TestSteppedVecEnv:
         with pytest.raises(RuntimeError, match="reset"):
             env.step(idle_actions())
         env.close()
+
+
+def agent_events(body: dict[str, Any], room: int, agent_id: str) -> list[Any]:
+    """The agent's events in one room's entry of a step request."""
+    return body["rooms"][room].get("actions", {}).get(agent_id, [])
+
+
+def scripted_run_digest(env_class: type, **kwargs: Any) -> str:
+    """A hash of every step request, reward, done and info of a scripted run.
+
+    Two rooms on random states play seeded random actions and the agent's held
+    controls; deaths and kills end some one-life episodes and the time limit the
+    rest. The episodes' wall time (`t`) is left out.
+    """
+    server = FakeTrainingServer(seed=3)
+    server.random_states = True
+    env = env_class(
+        num_envs=2,
+        http_url="http://fake",
+        transport=server.transport,
+        seed=5,
+        reward_config=REWARDS,
+        termination_config=TerminationConfig(max_timesteps=6, max_deaths=1),
+        opponent=RecordingOpponent(),
+        **kwargs,
+    )
+    rng = np.random.default_rng(11)
+    record: list[Any] = [np.round(np.asarray(env.reset()), 6).tolist()]
+    for step in range(14):
+        if step % 5 == 2:
+            server.kill_agent(step % 2)
+        if step % 7 == 3:
+            server.kill_opponent(1)
+        actions = (
+            held_actions(2)
+            if step % 3 == 0
+            else np.stack([rng.integers(0, dims, size=2) for dims in CONTROL_DIMS], 1)
+        )
+        obs, rewards, dones, infos = env.step(actions)
+        for info in infos:
+            if "episode" in info:
+                info["episode"].pop("t")
+                info["terminal_observation"] = np.round(
+                    info["terminal_observation"], 6
+                ).tolist()
+        record.append(
+            [
+                np.round(np.asarray(obs), 6).tolist(),
+                np.round(rewards.astype(float), 6).tolist(),
+                dones.tolist(),
+                infos,
+            ]
+        )
+    env.close()
+    record.append(server.step_requests())
+    return hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
+
+
+ONE_DECISION_STEP_DIGEST = (
+    "3a4a4ba7bb851146a41fab7c72d3fd96b42184775366f3113822105bb1897cf2"
+)
+"""`scripted_run_digest` of `SteppedVecEnv` as it was before decision steps
+(commit 0c381da), so that one decision step is shown to change nothing."""
+
+
+class TestSteppedVecEnvDecisionSteps:
+    """One env step is one decision of the agent, spanning decision_steps server
+    steps."""
+
+    def test_decision_spans_server_steps(self) -> None:
+        """AC1.1: three requests per env step, the agent's events in the first only,
+        and each room's sim time up by three server steps."""
+        server = FakeTrainingServer()
+        env = make_env(server, num_envs=2, ticks_per_step=4, decision_steps=3)
+        env.reset()
+        for _ in range(2):
+            before = len(server.step_requests())
+            sim_times = [env.sim_time_ms(i) for i in range(2)]
+            env.step(held_actions(2))
+            requests = server.step_requests()[before:]
+            assert len(requests) == 3
+            assert all(body["ticksPerStep"] == 4 for body in requests)
+            for room in range(2):
+                agent_id = env.agent_id(room)
+                assert agent_events(requests[0], room, agent_id)
+                assert agent_events(requests[1], room, agent_id) == []
+                assert agent_events(requests[2], room, agent_id) == []
+                assert env.sim_time_ms(room) == sim_times[room] + 3 * 4 * 20
+        env.close()
+
+    def test_opponent_decides_every_server_step(self) -> None:
+        """AC1.2: the opponent is called on each server step, and its events are in
+        each request."""
+        server = FakeTrainingServer()
+        opponent = RecordingOpponent()
+        env = make_env(server, num_envs=2, decision_steps=3, opponent=opponent)
+        env.reset()
+        before = len(server.step_requests())
+        env.step(idle_actions(2))
+        requests = server.step_requests()[before:]
+        assert len(opponent.calls) == 3
+        # Each call sees the sim time of its own server step.
+        start = opponent.calls[0][2]
+        assert [call[2] for call in opponent.calls] == [
+            [t + k * 80 for t in start] for k in range(3)
+        ]
+        for body in requests:
+            for room in range(2):
+                events = body["rooms"][room]["actions"][env.opponent_id(room)]
+                assert events == [{"type": "key", "key": "A", "isDown": True}]
+        env.close()
+
+    def test_reward_sums_server_steps(self) -> None:
+        """AC1.3: the env step's reward is the sum of its server steps' rewards,
+        timestep penalties included."""
+        server = FakeTrainingServer()
+        env = make_env(server, num_envs=2, decision_steps=3, reward_config=REWARDS)
+        env.reset()
+        first = len(server.step_requests()) + 1
+        server.before_step[first + 1] = lambda: server.kill_agent(0)
+        server.before_step[first + 2] = lambda: server.kill_opponent(0)
+        _, rewards, dones, _ = env.step(idle_actions(2))
+        assert not dones.any()
+        assert rewards[0] == pytest.approx(
+            REWARDS.death_penalty + REWARDS.kill_reward + 3 * REWARDS.timestep_penalty
+        )
+        assert rewards[1] == pytest.approx(3 * REWARDS.timestep_penalty)
+        env.close()
+
+    def test_episode_ending_inside_decision(self) -> None:
+        """AC1.4: a room whose episode ends on the second of three server steps
+        takes the third without the agent's events, reports the second's
+        terminal observation and reward, and returns its new episode's first
+        observation."""
+        server = FakeTrainingServer()
+        env = make_env(
+            server,
+            num_envs=2,
+            decision_steps=3,
+            reward_config=REWARDS,
+            termination_config=TerminationConfig(max_deaths=1),
+        )
+        env.reset()
+        builder = EgocentricObservationBuilder()
+        action = held_actions(2)
+        chosen = Controls.from_action(action[1])
+        first = len(server.step_requests()) + 1
+        server.before_step[first + 1] = lambda: server.kill_agent(1)
+        expected_terminal: list[np.ndarray] = []
+        sim_at_end: list[int] = []
+
+        def at_third_request() -> None:
+            # The second server step's result is in: the room's terminal state.
+            sim_at_end.append(env.sim_time_ms(1))
+            expected_terminal.append(
+                builder.build(
+                    env.game_state(1),
+                    env.agent_id(1),
+                    now_ms=env.sim_time_ms(1),
+                    previous_controls=chosen,
+                )
+            )
+
+        server.before_step[first + 2] = at_third_request
+        start_sim = env.sim_time_ms(1)
+        obs, rewards, dones, infos = env.step(action)
+
+        requests = server.step_requests()[first - 1 :]
+        # Three server steps of both rooms, then the reset of room 1 alone.
+        assert len(requests) == 4
+        assert [e["roomId"] for e in requests[2]["rooms"]] == ["room-0", "room-1"]
+        assert agent_events(requests[2], 1, env.agent_id(1)) == []
+        assert [e["roomId"] for e in requests[3]["rooms"]] == ["room-1"]
+        assert requests[3]["rooms"][0]["reset"] is True
+
+        assert dones.tolist() == [False, True]
+        assert sim_at_end == [start_sim + 2 * 80]
+        assert rewards[1] == pytest.approx(
+            REWARDS.death_penalty + 2 * REWARDS.timestep_penalty
+        )
+        assert infos[1]["episode"]["l"] == 2
+        assert infos[1]["episode"]["deaths"] == 1
+        np.testing.assert_array_equal(
+            infos[1]["terminal_observation"], expected_terminal[0]
+        )
+        new_first = builder.build(
+            env.game_state(1),
+            env.agent_id(1),
+            now_ms=env.sim_time_ms(1),
+            previous_controls=Controls(),
+        )
+        np.testing.assert_array_equal(np.asarray(obs)[1], new_first)
+        # A reset neither advances nor rewinds the clock: the room's clock kept
+        # pace with the third server step.
+        assert env.sim_time_ms(1) == start_sim + 3 * 80
+        assert rewards[0] == pytest.approx(3 * REWARDS.timestep_penalty)
+        env.close()
+
+    def test_no_mapping_between_decisions(self) -> None:
+        """AC1.5: a learner stopped by a wall on a decision's first server step
+        sends no move key on the second and third."""
+        server = FakeTrainingServer()
+        # Against the right wall, with no velocity: a wall stopped it.
+        server.agent_state = {"x": 780.0, "dx": 0.0}
+        env = make_env(server, num_envs=1, decision_steps=3)
+        env.reset()
+        hold_right = np.array([Controls(move=Move.RIGHT).to_action()], dtype=np.int64)
+        press = {"type": "key", "key": "D", "isDown": True}
+        for _ in range(2):
+            before = len(server.step_requests())
+            env.step(hold_right)
+            requests = server.step_requests()[before:]
+            agent_id = env.agent_id(0)
+            assert press in agent_events(requests[0], 0, agent_id)
+            assert agent_events(requests[1], 0, agent_id) == []
+            assert agent_events(requests[2], 0, agent_id) == []
+        env.close()
+
+    def test_one_decision_step_is_unchanged(self) -> None:
+        """AC1.6: with one decision step, the requests, rewards and infos are those
+        of the environment before decision steps, for the same seed and actions."""
+        assert scripted_run_digest(SteppedVecEnv) == ONE_DECISION_STEP_DIGEST
+        assert (
+            scripted_run_digest(SteppedVecEnv, decision_steps=1)
+            == ONE_DECISION_STEP_DIGEST
+        )
+
+    @pytest.mark.parametrize(
+        ("ticks_per_step", "decision_steps"), [(4, 0), (4, 13), (50, 2)]
+    )
+    def test_decision_steps_out_of_range(
+        self, ticks_per_step: int, decision_steps: int
+    ) -> None:
+        with pytest.raises(ValueError, match="decision_steps"):
+            make_env(
+                FakeTrainingServer(),
+                ticks_per_step=ticks_per_step,
+                decision_steps=decision_steps,
+            )
 
 
 class TestSteppedVecEnvSetupAndResponses:

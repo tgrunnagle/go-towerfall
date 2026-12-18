@@ -2,7 +2,7 @@
 
 A spec names the run's starting model (a registry ID in the run's registry), its
 lineups (one worker process each, a list of seats; see `seats`), the rooms per
-worker, the planned and stop steps, the seed, the learning-rate and entropy
+worker, the learner's decision steps, the planned and stop steps, the seed, the learning-rate and entropy
 schedules, PPO settings, the 1v1 and free-for-all rewards, the snapshot and
 checkpoint intervals, the evaluation episodes, extra evaluations and notes.
 
@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Any
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from bot.models import DEFAULT_TICKS_PER_STEP, MAX_TICKS_PER_STEP
 from bot.training.lineups.seats import (
     LATEST,
     POOL,
@@ -174,6 +175,12 @@ class LineupSpec(BaseModel):
         min_length=1, description="One worker process each: its rooms' seats"
     )
     rooms_per_worker: int = Field(16, ge=1, description="Rooms each worker steps")
+    decision_steps: int = Field(
+        1,
+        ge=1,
+        description="Server steps each decision of the learner spans; every step "
+        "count of the spec counts decisions",
+    )
     planned_steps: int = Field(gt=0, description="Where the schedules end")
     stop_step: int = Field(
         gt=0, description="Where the run stops, counting the starting model's steps"
@@ -210,12 +217,27 @@ class LineupSpec(BaseModel):
                     seat_rule_based(seat)
                 except ValueError as e:
                     raise ValueError(f"lineups[{i}][{j}]: {e}") from e
+        if DEFAULT_TICKS_PER_STEP * self.decision_steps > MAX_TICKS_PER_STEP:
+            raise ValueError(
+                f"decision_steps: {self.decision_steps} server steps of "
+                f"{DEFAULT_TICKS_PER_STEP} ticks is a decision every "
+                f"{self.decision_ticks} ticks, above the {MAX_TICKS_PER_STEP} "
+                "(1 s) a model can record"
+            )
         if self.stop_step > self.planned_steps:
             raise ValueError(
                 f"stop_step: {self.stop_step:,} exceeds planned_steps "
                 f"{self.planned_steps:,}"
             )
         return self
+
+    @property
+    def decision_ticks(self) -> int:
+        """The learner's decision interval in 20 ms ticks, as its snapshots record it.
+
+        The run's rooms always step at the default ticks per step.
+        """
+        return DEFAULT_TICKS_PER_STEP * self.decision_steps
 
     def named_models(self) -> list[tuple[str, str]]:
         """Every registry model the spec names, with the field naming it."""
@@ -292,7 +314,9 @@ def check_spec(
     """Check a spec against the run's registry, and return the starting model's metadata.
 
     Every model the spec names must be in the registry, an SB3 model with the
-    starting model's observation size, action dims and activation. The stop step
+    starting model's observation size, action dims and activation, whose
+    decision interval is a whole number of the rooms' steps (the default ticks
+    per step), since it may play a seat or an evaluation. The stop step
     must be above the starting model's steps and at most the planned steps.
 
     Args:
@@ -324,6 +348,12 @@ def check_spec(
             ) from None
         if metadata[model_id].format != ModelFormat.SB3:
             raise LineupSpecError(f"{field}: model {model_id!r} is not an SB3 model")
+        decision_ticks = metadata[model_id].decision_ticks
+        if decision_ticks % DEFAULT_TICKS_PER_STEP:
+            raise LineupSpecError(
+                f"{field}: model {model_id!r} decides every {decision_ticks} ticks, "
+                f"not a multiple of the rooms' {DEFAULT_TICKS_PER_STEP} ticks per step"
+            )
 
     start = metadata[init_model_id]
     learner = start.architecture

@@ -112,8 +112,15 @@ class OrchestratorConfig:
 
     Attributes:
         num_envs: Number of stepped rooms trained on together
-        ticks_per_step: 20 ms ticks each environment step advances (default
-            4, 80 ms of sim time per decision)
+        ticks_per_step: 20 ms ticks each server step advances (default 4,
+            80 ms of sim time)
+        decision_steps: Server steps each decision of the learner spans
+            (default 1). The learner decides every ticks_per_step x
+            decision_steps ticks, which its models record as decision_ticks
+            and which is at most 50 (1 s); opponents still decide every server
+            step. Every step count of the run (total_timesteps, n_steps, the
+            checkpoint, evaluation, log and snapshot intervals) counts
+            decisions, while episode limits count server steps
         game_server_url: URL of the game server HTTP API; the server must run
             with TRAINING_STEP_API_ENABLED=true
         game_config: Configuration for training game instances. The stepped
@@ -164,6 +171,7 @@ class OrchestratorConfig:
     # Environment settings
     num_envs: int = 4
     ticks_per_step: int = DEFAULT_TICKS_PER_STEP
+    decision_steps: int = 1
     game_server_url: str = DEFAULT_HTTP_URL
     game_config: TrainingGameConfig = field(
         default_factory=lambda: TrainingGameConfig(room_name="Training")
@@ -231,6 +239,15 @@ class OrchestratorConfig:
             raise ValueError(
                 f"ticks_per_step must be between 1 and {MAX_TICKS_PER_STEP}"
             )
+        if self.decision_steps < 1:
+            raise ValueError("decision_steps must be at least 1")
+        if self.decision_ticks > MAX_TICKS_PER_STEP:
+            raise ValueError(
+                f"decision_steps {self.decision_steps} at ticks_per_step "
+                f"{self.ticks_per_step} is a decision every {self.decision_ticks} "
+                f"ticks; ticks_per_step x decision_steps must be at most "
+                f"{MAX_TICKS_PER_STEP} (1 s)"
+            )
         if self.seed is not None and self.seed < 0:
             raise ValueError("seed must be non-negative")
         if self.total_timesteps < 1:
@@ -252,6 +269,11 @@ class OrchestratorConfig:
         return Path(self.checkpoint_dir or DEFAULT_CHECKPOINT_DIR)
 
     @property
+    def decision_ticks(self) -> int:
+        """The learner's decision interval in 20 ms ticks, as its models record it."""
+        return self.ticks_per_step * self.decision_steps
+
+    @property
     def steps_per_rollout(self) -> int:
         """Total environment steps collected per rollout.
 
@@ -262,11 +284,11 @@ class OrchestratorConfig:
 
     @property
     def max_episode_steps(self) -> int:
-        """Steps in an episode's sim-time limit (game_config.max_game_duration_sec).
+        """Server steps in an episode's sim-time limit (game_config.max_game_duration_sec).
 
         Returns:
-            max_game_duration_sec of sim time divided by the time one step
-            advances, at least 1
+            max_game_duration_sec of sim time divided by the time one server
+            step advances, at least 1
         """
         step_ms = TICK_MS * self.ticks_per_step
         return max(1, self.game_config.max_game_duration_sec * 1000 // step_ms)
@@ -283,6 +305,7 @@ class OrchestratorConfig:
         return {
             "num_envs": self.num_envs,
             "ticks_per_step": self.ticks_per_step,
+            "decision_steps": self.decision_steps,
             "game_server_url": self.game_server_url,
             "game_config": {
                 key: value
