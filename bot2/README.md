@@ -12,6 +12,11 @@ For detailed architecture information, see [docs/architecture/bot.md](../docs/ar
 task bot2:install
 ```
 
+The pretrained models (`pretrained/models/*/model.zip`) are stored in Git LFS. Install
+[Git LFS](https://git-lfs.com) and run `git lfs install` once before cloning, or run
+`git lfs pull` in a clone made without it. Without them the model files are small text
+pointers, and loading a model or running the unit tests fails.
+
 ### Running Training
 
 Training runs on **stepped rooms**: training rooms that advance only when the
@@ -208,8 +213,10 @@ uv run python -m bot.cli model evaluate ppo_gen_004 \
     --registry ./from_pretrained_registry --opponent ppo_gen_001 --episodes 500
 ```
 
-The files in `pretrained/` are registry output; don't edit them by hand. A change to the
-observation or the controls makes the models unusable: replace or remove them.
+The files in `pretrained/` are registry output; don't edit them by hand. `.gitattributes`
+puts each `model.zip` in Git LFS, so `git add` stores a new model there with no extra step.
+A change to the observation or the controls makes the models unusable: replace or remove
+them.
 `tests/unit/training/test_pretrained.py` fails if the observation's size or the controls'
 dimensions change, but not if a feature changes its meaning at the same size.
 
