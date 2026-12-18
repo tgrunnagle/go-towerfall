@@ -121,6 +121,25 @@ type GameUpdate struct {
 	// GameMasterID is the ID of the player who may manage the room's bots. Every full update has
 	// it, and leaves it out while the room has none; other updates always leave it out
 	GameMasterID string `json:"gameMasterId,omitempty"`
+	// Settings are the room's settings. Every full update of a room that is not a training room
+	// has them; other updates, and every update of a training room, leave them out
+	Settings *RoomSettings `json:"settings,omitempty"`
+}
+
+// RoomSettings are a room's choices, written as a request to create the room would write them,
+// so that sending them back unchanged asks for the same room (see POST /api/createGame).
+type RoomSettings struct {
+	// RoundsToWin is left out in free play
+	RoundsToWin int  `json:"roundsToWin,omitempty"`
+	MapRotation bool `json:"mapRotation"`
+	SuddenDeath bool `json:"suddenDeath"`
+	ItemDrops   bool `json:"itemDrops"`
+	// ItemKinds are the kinds that drop, only when the room was limited to some of them
+	ItemKinds []string `json:"itemKinds,omitempty"`
+	// ItemDropIntervalSec is 0 for the default wait, and left out without item drops
+	ItemDropIntervalSec *int `json:"itemDropIntervalSec,omitempty"`
+	// DisabledFeatures are the optional features that are off, sorted, and left out when none is
+	DisabledFeatures []string `json:"disabledFeatures,omitempty"`
 }
 
 // For returns the update as a player may see it: every other player that is cloaked has the

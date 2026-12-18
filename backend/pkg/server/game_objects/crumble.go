@@ -95,8 +95,9 @@ func (c *CrumbleGameObject) Restore() bool {
 // crumbleBackDelay after it went it comes back, once no living player overlaps its place. It
 // returns the platforms it changed and the events that raises. The room calls it once every
 // object has handled a tick and before anything else, so that the rest of the tick sees the ground
-// as it is now.
-func ResolveCrumbles(roomID string, roomObjects []GameObject, now time.Time) ([]GameObject, []*GameEvent) {
+// as it is now. Without setOff, as with crumbling platforms off in the room, no platform is set
+// off, and one that is gone or set off already still goes and comes back.
+func ResolveCrumbles(roomID string, roomObjects []GameObject, now time.Time, setOff bool) ([]GameObject, []*GameEvent) {
 	var crumbles []*CrumbleGameObject
 	var players []*PlayerGameObject
 	for _, obj := range roomObjects {
@@ -116,7 +117,7 @@ func ResolveCrumbles(roomID string, roomObjects []GameObject, now time.Time) ([]
 			}
 			continue
 		}
-		if crumble.goesAt.IsZero() && crumble.carriesAny(players) {
+		if setOff && crumble.goesAt.IsZero() && crumble.carriesAny(players) {
 			crumble.goesAt = now.Add(crumbleGoDelay)
 			crumble.SetState(constants.StateGoesMs, crumble.goesAt.UnixMilli())
 			changed = append(changed, crumble)
