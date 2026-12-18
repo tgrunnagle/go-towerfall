@@ -273,11 +273,11 @@ func (r *GameRoom) startRound(now time.Time) {
 
 // giveComebackShields gives a shield to every player that has at least comebackWinsBehind wins
 // fewer than the player with the most, or with teams to every player of a team that far behind
-// the other, in a room with item drops: who turned items off wants
-// none. It follows restartPlayers, which takes away any shield of the last round. The caller
-// must hold simLock.
+// the other, in a room with item drops: who turned items off wants none. Nobody gets one with
+// comeback_shields off. It follows restartPlayers, which takes away any shield of the last round.
+// The caller must hold simLock.
 func (r *GameRoom) giveComebackShields() {
-	if r.itemDrops == nil {
+	if r.itemDrops == nil || r.featureOff(FeatureComebackShields) {
 		return
 	}
 	players := r.playerObjects()
@@ -361,9 +361,12 @@ func (r *GameRoom) winTeamMatch(team int, now time.Time) {
 	log.Printf("Team %d won the match in room %s after %d rounds", team, r.ID, m.round)
 }
 
-// matchAwards returns the awards for the players in the room, from their stats of now. The
-// caller must hold simLock, and not LockObject.
+// matchAwards returns the awards for the players in the room, from their stats of now, and none
+// with awards off. The caller must hold simLock, and not LockObject.
 func (r *GameRoom) matchAwards() []types.MatchAward {
+	if r.featureOff(FeatureAwards) {
+		return nil
+	}
 	var players []awardee
 	for _, player := range r.playerObjects() {
 		if stats, ok := r.GetPlayerStats(player.GetID()); ok {

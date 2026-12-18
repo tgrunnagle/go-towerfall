@@ -1,0 +1,71 @@
+/* Framed like the window of items, over the page */
+.advanced-dialog {
+  box-sizing: border-box;
+  width: min(30rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 2rem);
+  padding: 0.5rem 1rem;
+  border: calc(8 * var(--art-px)) solid transparent;
+  border-image: url('../assets/panel.png') 8 fill;
+  image-rendering: pixelated;
+  background: none;
+  color: var(--ink);
+}
+
+.advanced-dialog::backdrop {
+  background: rgba(18, 15, 32, 0.75);
+}
+
+.advanced-dialog-header {
+  position: relative;
+  min-height: 3rem; /* the height of the Done, which the fields below must not run into */
+  margin-bottom: 0.75rem;
+  text-align: center;
+}
+
+.advanced-dialog h2 {
+  margin: 0;
+  color: #8c2f45;
+  font-family: var(--title-font);
+  font-size: 1.8rem;
+}
+
+/* A gold button like the page's others, from index.css, in the top corner */
+.advanced-dialog-close {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+
+.advanced-dialog .form-group {
+  margin-bottom: 0.75rem;
+  text-align: left;
+}
+
+.advanced-dialog .checkbox-label {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  cursor: pointer;
+}
+
+.advanced-dialog .hint {
+  margin: 0.25rem 0 0.5rem;
+  color: #5f3a24;
+  font-size: 1.1rem;
+}
+
+.advanced-features {
+  margin: 0;
+  padding: 0.5rem 0.75rem;
+  border: var(--art-px) solid #5f3a24;
+}
+
+.advanced-features legend {
+  padding: 0 0.25rem;
+  color: #8c2f45;
+  font-family: var(--title-font);
+}
+
+.advanced-feature .hint {
+  margin-left: 1.9rem;
+}

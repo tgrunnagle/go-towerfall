@@ -33,6 +33,7 @@ backend/
     │   ├── game_room.go              # Room lifecycle, tick loop, training mode
     │   ├── item_drops.go             # Which items appear in a room, when and where
     │   ├── match.go                  # Phases, rounds and score of a match room
+    │   ├── settings.go               # A room's settings and its optional features
     │   ├── http_handlers.go          # REST API endpoint implementations
     │   ├── http_types.go             # HTTP request/response DTOs
     │   ├── routes.go                 # HTTP route registration (RegisterRoutes)
@@ -153,7 +154,7 @@ Each room runs an independent tick loop with its own game state, except a steppe
 - Min: 1ms (1000 Hz) - the highest tick frequency, used by `TickMultiplier` 20x
 - Max: 1000ms (1 Hz)
 
-**Construction options:** `NewGameRoom`, `NewGameRoomWithTickConfig` and `NewGameRoomWithTrainingConfig` build wall-clock rooms. `WithClock(clock)` runs the room on a different sim clock (see [Extrapolation](#extrapolation)). `WithSeed(seed)` seeds the room's random source, which picks spawn locations and the kinds of items; without it the room seeds itself from real entropy. `AsStepped()` makes a stepped room on a new manual clock. `WithRounds(n)` makes a match room, `WithMapRotation()` gives it map rotation and `WithSuddenDeath()` sudden death (see [Matches](#matches)). `WithItemDrops(kinds...)` turns on item drops (see below), of every kind if none is given; a training room refuses it. Within a tick, objects are visited in insertion order, so two rooms with the same seed, map and manual clock, fed the same inputs at the same ticks, play out the same game.
+**Construction options:** `NewGameRoom`, `NewGameRoomWithTickConfig` and `NewGameRoomWithTrainingConfig` build wall-clock rooms. `WithClock(clock)` runs the room on a different sim clock (see [Extrapolation](#extrapolation)). `WithSeed(seed)` seeds the room's random source, which picks spawn locations and the kinds of items; without it the room seeds itself from real entropy. `AsStepped()` makes a stepped room on a new manual clock. `WithRounds(n)` makes a match room, `WithMapRotation()` gives it map rotation and `WithSuddenDeath()` sudden death (see [Matches](#matches)). `WithDisabledFeatures(names...)` turns [optional features](#matches) off; a training room ignores it. `WithItemDrops(kinds...)` turns on item drops (see below), of every kind if none is given; a training room refuses it. Within a tick, objects are visited in insertion order, so two rooms with the same seed, map and manual clock, fed the same inputs at the same ticks, play out the same game.
 
 **Spawn locations:** a join, a respawn, a reset and the start of a round each draw a spawn location with the room's random source, uniformly among the map's unoccupied locations, or among all of them when every one is occupied.
 - **Occupied location**: a spawn location within 100 px (`SpawnOccupiedDistancePx`) of a living player other than the one spawning, or of a landed [mine](#item), armed or not. The distance is direct and ignores the room wrap; positions are those of the players' last handled events.
@@ -166,6 +167,7 @@ Each room runs an independent tick loop with its own game state, except a steppe
 - **Candidates**: the kinds the vote is about. When the wait for the next item begins, in a round's countdown or while `playing` (`restartItemDrops()`), the room draws up to three different kinds with its random source, never the kind of the item before it (`openVote()`). With fewer than two, as in a room with one or two kinds, there is no vote and the kind is drawn as above. Nor is there one on an item that would be due after the round's 60 s, or with [sudden death](#matches) once the lava has begun to rise, 40 s into `playing`, since it never drops.
 - **Voting**: a dead player sends `ItemVote` with one of the candidates (see [WebSocket Protocol](#websocket-protocol)), and another one replaces it (`castItemVote()`, under `simLock`). It is dropped without an answer if the sender is alive, a spectator or a bot player, the phase is not `playing`, or the kind is no candidate. The vote of a player that leaves is gone with it (`RemovePlayer`).
 - **The drop**: the item drops when it would without a vote. Its kind is the candidate with the most votes, drawn with the room's random source among those that lead in a tie, and among all candidates without votes (`nextKind()`). Then the vote is over, and the next item starts without votes.
+- With `item_vote` off (see Optional feature under [Matches](#matches)) `restartItemDrops()` opens no vote, and the next item's kind is drawn as in free play.
 - Free play and training rooms have no vote.
 
 ### Matches
@@ -188,6 +190,22 @@ A room created with `roundsToWin` plays rounds. The last one standing scores, an
 - **Team**: one of the two sides, 1 (orange) and 2 (blue), of a match room created with teams (`teams` on `POST /api/createGame`, `WithTeams()`). Players of other rooms have none.
 - **Teammate**: another player of the same team. Nobody can harm a teammate (see Harm under [Player](#player)).
 - **Surface**: the height of the lava, as a `y` in px. `y` grows downwards.
+- **Fundamental feature**: one every room has and nobody can turn off: walking, jumping, the wall jump, the fast-fall, the dash, shooting and its charge, catching, the stomp, arrows and their pickup, the room's wrap, death and respawn, and rounds with their countdown and time limit.
+- **Optional feature**: a feature that a room's settings can turn off, named in `disabledFeatures`. Every one is on unless the settings name it, so features added later are on in rooms that do not know them.
+- **Settings**: a room's choices: `roundsToWin`, `mapRotation`, `suddenDeath`, `teams`, `itemDrops`, `itemKinds`, `itemDropIntervalSec` and `disabledFeatures`, with the meaning each has on `POST /api/createGame` (see [HTTP API](#http-api)). The room keeps them in one value, `settings` on `GameRoom` ([settings.go](../../backend/pkg/server/settings.go)), which `simLock` guards, and every check of an optional feature reads it there (`featureOff()`). Every full update carries them (see [WebSocket Protocol](#websocket-protocol)). A training room has none, and every feature on.
+
+The optional features. Their names are published in requests and updates, so a name is never removed or reused:
+
+| Name | Match only | Off means | Checked in |
+|---|---|---|---|
+| `comeback_shields` | yes | No player starts a round with a comeback shield. | `giveComebackShields()` |
+| `item_vote` | yes | The next item's kind is drawn as in free play, and there is no vote. | `restartItemDrops()`, before `openVote()` |
+| `awards` | yes | `match` carries no awards at `match_over`. | `matchAwards()` |
+| `jump_pads` | no | A pad throws nobody up and raises no `jump_pad_used`. | `Handle()`, which skips `ResolveJumpPads()` |
+| `spikes` | no | Spikes kill nobody. | `Handle()`, which skips `ResolveSpikes()` |
+| `crumbling_platforms` | no | No platform is set off, so each stays solid. | `ResolveCrumbles()`, told by `Handle()` |
+
+A hazard that is off keeps its place in the map's layout, since bots train on the maps: turning it off changes what it does, not the layout.
 
 | Item | Location |
 |------|----------|
@@ -216,14 +234,14 @@ A room created with `roundsToWin` plays rounds. The last one standing scores, an
   - Arrows and an item below the surface stay as they are, and no new item appears until the next round.
   - The lava is gone when the round is over. If it reaches the last living players in the same tick, they all die and the round is a draw. Without sudden death there is no lava.
 - **Starting a round** starts its countdown. It places every player, alive, at a spawn location with 4 arrows and no key held, and leaves no arrows on the map, nor an [item](#item) in the arena or with anybody. Starting a match also clears the wins and the player stats (kills, deaths, self-kills and action counts). The stats otherwise add up over the match.
-- **Comeback shields**: then, in a room with item drops, whatever kinds it drops, every player with at least 2 wins fewer than the player with the most (`comebackWinsBehind`), or with teams every player of a team that far behind the other, gets a shield (`giveComebackShields()`, `GiveShield()`). It is an ordinary one, in `fx`, that saves from one death. Who turned items off wants none. So at 2 to 0 the player with 0 wins has one, and at 2 to 1 nobody does. The start of the next round takes it away, used or not, and gives it again only to a player still 2 behind, so a player never has more than one. Round 1 of a match has no wins, so nobody gets one then.
+- **Comeback shields**: then, in a room with item drops, whatever kinds it drops, every player with at least 2 wins fewer than the player with the most (`comebackWinsBehind`), or with teams every player of a team that far behind the other, gets a shield (`giveComebackShields()`, `GiveShield()`). It is an ordinary one, in `fx`, that saves from one death. Who turned items off wants none. So at 2 to 0 the player with 0 wins has one, and at 2 to 1 nobody does. The start of the next round takes it away, used or not, and gives it again only to a player still 2 behind, so a player never has more than one. Round 1 of a match has no wins, so nobody gets one then. With `comeback_shields` off nobody gets one.
 - **During the countdown** the physics run as always, so a player placed in the air falls to the ground, and the aim follows the input. Of the keys the server only remembers which of A and D are held, and when the countdown ends a player that holds one walks (`EndCountdown()`). A press of W, S, Space or a mouse button is dropped, not saved up ([player_countdown.go](../../backend/pkg/server/game_objects/player_countdown.go)). Dropped and remembered input sends no update. The 60 s of the round and the wait for its first item start when the countdown ends.
 - **Entering `waiting`** clears the wins and places the player that is left the same way.
 - **Respawn**: a death sets no respawn deadline, except while `waiting`, where the player respawns after 5 s.
 - **Joining** in any phase but `waiting`, a player is dead until the next round.
 - **Leaving**: while players remain, the round goes on or ends by who lives. A leave that brings a match in `countdown`, `playing` or `round_over` down to one player makes that player, dead or alive, the winner of the match at once, in `RemovePlayer`. With teams the same goes for a leave that empties a team: the other team wins the match at once, and a leave that empties no team changes nothing, so teams of three and one play on. So nobody escapes a loss by leaving and joining again. It adds no round win. It also ends a countdown, so that the players that are left can act.
 - **Reset**: `POST /api/rooms/{id}/reset` is refused, since any player may call it and it would undo a lost round.
-- **Awards**: when a match is won, also by a leave, the server gives the awards once, from the stats of that moment (`matchAwards()`). Each goes to the one player in the room with the highest count, so a player that has left gets none. With a tie for the highest count, or a count of 0, nobody gets it. They stay the same until `match_over` ends, also when a player leaves or goes on playing, and the next match starts its counts at 0.
+- **Awards**: when a match is won, also by a leave, the server gives the awards once, from the stats of that moment (`matchAwards()`). Each goes to the one player in the room with the highest count, so a player that has left gets none. With a tie for the highest count, or a count of 0, nobody gets it. With `awards` off there are none. They stay the same until `match_over` ends, also when a player leaves or goes on playing, and the next match starts its counts at 0.
 
   | `kind` | Most |
   |---|---|
@@ -636,6 +654,7 @@ Each such cell is one object of its own. Its state has the cell's top left corne
 - **Throw**: a living player whose circle overlaps a pad's cell after a tick, and that does not move up (`dy` is not below 0), gets a velocity of 30 m/s up (`JumpPadSpeedMetersPerSec`, the velocity cap). It keeps its `dx`. That counts as a landing, as a stomp's bounce does: the player gets its air moves back and a dash ends. It rises about 257 px, against 200 px for a jump. A player that jumps through a pad from below is not changed, and one that falls back onto the pad is thrown again. Each throw raises one `jump_pad_used` event, which a [cloak](#item) hides from the others.
 - **Spikes**: a living player whose circle overlaps the cell of spikes without 4 px on each side (`SpikesInsetPx`) after a tick dies, so that a player next to the cell, or whose circle ends where the cell begins, lives. Nobody gets a kill: `player_died` has an empty `killerID` and the `cause` `spikes`, and the [SIEM event](#siem-events) has the cause `other`. A [shield](#item) saves once; a player that stays in the spikes dies once its grace is over. As any death does, it leaves an arrow if the player had one.
 - The checks run after a tick on the stored positions, so a walk, a fall, a dash and the pull of a black hole all count (see [Event System](#event-system)).
+- **Off**: with `jump_pads` off in the room's [settings](#matches) a pad throws nobody up and raises no `jump_pad_used`, and with `spikes` off spikes kill nobody: `Handle()` does not call `ResolveJumpPads()` or `ResolveSpikes()`. The cells stay in the map and in full updates, and players, arrows and items pass through them as before.
 
 ### Crumbling platform
 
@@ -650,6 +669,7 @@ A crumbling platform (`crumble`) is an unbroken run of `C` cells in one row of a
 - **Back**: 5 s after it went (`CrumbleBackSec`) it is back, not set off, unless a living player overlaps its place; then it waits until none does, so that nobody ends up inside it.
 - **Updates**: each change goes out with the update of its tick, like that of any other object, and full updates carry the current `gone` and `goesMs`.
 - **Restart**: a reset and the start of a round put every platform of the map back (`restartPlayers`).
+- **Off**: with `crumbling_platforms` off in the room's [settings](#matches) no platform is set off, so each stays solid, a block in all but its `objectType`. A platform that is set off or gone already still goes and comes back (`ResolveCrumbles()` with `setOff` false).
 - **Map**: no spawn location of a shipped map is straight above one, so nobody loses the ground at the start of a round, which a test checks (`TestCreateMapFromFile_CrumblingPlatforms`).
 - Its times are on the room's sim clock, so two rooms with the same seed and inputs change the same platforms at the same sim times.
 
@@ -725,6 +745,8 @@ Handlers: [http_handlers.go](../../backend/pkg/server/http_handlers.go), and [bo
 
 **Rounds:** `POST /api/createGame` accepts `roundsToWin`: 0 or absent is free play, and 1 to 10 makes a match room (see [Matches](#matches)). Any other value gets 400, and so does one above 0 together with `trainingMode`. `/api/rooms/{id}/reset` returns 409 for a match room. `mapRotation` (bool, default false) gives every round but the first a new map, and `mapType` is then the map of the first round (see Map rotation under [Matches](#matches)). `suddenDeath` (bool, default false) gives a match room sudden death. `teams` (bool, default false) makes two teams play (see Teams under [Matches](#matches)). Without `roundsToWin` any of the three gets 400.
 
+**Optional features:** `POST /api/createGame` accepts `disabledFeatures`, a list of the names of the [optional features](#matches) that are off, such as `["awards", "spikes"]`. Absent or empty, every one is on, features added later included. An unknown name (names are case-sensitive), a repeated one, `comeback_shields`, `item_vote` or `awards` without `roundsToWin`, and a non-empty list together with `trainingMode` get 400, and no room is created. An empty list with `trainingMode` is the same as none.
+
 **Player names** have at most 64 characters (`MaxPlayerNameLength`). `/api/createGame`, `/api/joinGame` and `POST /api/rooms/{id}/bots` return 400 for a longer one. The first two do so for an empty one too, while a bot without a name is called "Bot".
 
 **Item drops:** `POST /api/createGame` accepts `itemDrops` (bool, default false), which makes items appear during play (see [GameRoom](#gameroom), Item drops). Together with `trainingMode` or `seed` it is refused with 400: whoever picked the seed could work out where the next item drops, and which. `itemKinds` (optional list of kinds, such as `["bomb"]`) limits the drops to those kinds; without it every kind drops, kinds added later included. An unknown or repeated kind, an empty list, and `itemKinds` without `itemDrops: true` get 400. `itemDropIntervalSec` (optional integer, 1 to 60) is the wait for the next item in seconds; 0 or absent is the default of 10. Any other value, and one above 0 without `itemDrops: true`, gets 400. `GET /api/items` returns every kind as `{items: [{kind, type, name, description}]}`, where `type` is `arrow`, `player` or `room` (see [Item](#item)).
@@ -763,6 +785,14 @@ Message handlers: [message_handlers.go](../../backend/pkg/server/message_handler
 **Sim time:** every `GameState` message carries `simTimeMs`, the room's sim clock (see [Extrapolation](#extrapolation)) in milliseconds, read in the same hold of the simulation lock as its states. The response of `/api/rooms/{id}/state` carries it too. It is the time base of the `shts`, `shcd`, `dcd`, `ccd` and `fx` values in player states, so a client that needs to know how long a shot has been held, or what is left of a cooldown, compares them with it and never with its own clock. Live bots do (see [bot.md](bot.md#bot-implementations-bots)). The game client uses it for the time left of a player item, of a room effect and of a countdown, and for the surface of the lava.
 
 **Map theme:** every full update carries `mapTheme`, the theme of the map whose blocks it carries (see [Maps](#maps)), so that the theme changes with the blocks when a round starts on another map. Other updates leave it out.
+
+**Settings:** every full update of a room that is not a training room carries `settings`, the room's [settings](#matches), written as a request to create the room would write them, so that sending them back to `POST /api/createGame` unchanged asks for the same room:
+
+```json
+{ "roundsToWin": 3, "mapRotation": false, "suddenDeath": true, "teams": true, "itemDrops": true, "itemKinds": ["bomb", "shield"], "itemDropIntervalSec": 0, "disabledFeatures": ["awards", "spikes"] }
+```
+
+`mapRotation`, `suddenDeath` and `itemDrops` are always there. `roundsToWin` is there only in a match room, and `teams` only in a match room with teams. `itemKinds` is there only when the room was limited to some kinds, not when it was created with every kind listed. `itemDropIntervalSec` is 0 for the default, and neither of those two is there when `itemDrops` is false. `disabledFeatures`, sorted, is there only when a feature is off. Other updates, and every update of a training room, leave `settings` out. The update holds a copy, so a change of the room's settings does not change an update already read.
 
 **Game master:** every full update carries `gameMasterId`, the ID of the room's [game master](#game-master), and leaves it out while the room has none. Other updates always leave it out. A change of the role sends a full update at once. It names a player, which every update does anyway, so it tells nothing about where a cloaked one is.
 

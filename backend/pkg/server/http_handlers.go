@@ -187,6 +187,10 @@ type CreateGameHTTPRequest struct {
 	// Teams makes two teams play, where the last team standing wins a round and nobody can harm
 	// a teammate. It requires roundsToWin.
 	Teams bool `json:"teams,omitempty"`
+	// DisabledFeatures are the optional features that are off, each named once; without it every
+	// one is on. comeback_shields, item_vote and awards require roundsToWin, and a non-empty list
+	// cannot be combined with trainingMode.
+	DisabledFeatures []string `json:"disabledFeatures,omitempty"`
 }
 
 // CreateGameResponse represents the response to a create game request
@@ -424,7 +428,7 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if err := cmp.Or(validatePlayerName(req.PlayerName), validateRounds(&req), validateItemDrops(&req)); err != nil {
+	if err := cmp.Or(validatePlayerName(req.PlayerName), validateRounds(&req), validateItemDrops(&req), validateDisabledFeatures(&req)); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		writeJSON(w, CreateGameHTTPResponse{
 			Success: false,
@@ -570,6 +574,9 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Teams {
 		roomOptions = append(roomOptions, WithTeams())
+	}
+	if len(req.DisabledFeatures) > 0 {
+		roomOptions = append(roomOptions, WithDisabledFeatures(req.DisabledFeatures...))
 	}
 	room, player, err := NewGameWithPlayerAndTrainingConfig(req.RoomName, req.PlayerName, mapType, nil, trainingOptions, roomOptions...)
 	if err != nil {

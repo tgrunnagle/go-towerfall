@@ -65,6 +65,7 @@ frontend/
 │   ├── Api.js                      # Axios HTTP client
 │   ├── botNames.js                 # nextBotName(): the name of the next bot
 │   ├── components/
+│   │   ├── AdvancedOptionsDialog.js # The window of advanced options of a game
 │   │   ├── BotsPanel.js            # The "Bots" section of the game page
 │   │   └── GameWrapper.js          # Canvas element + game engine bridge
 │   └── pages/
@@ -220,6 +221,7 @@ Manages game object instances, processes server updates, and renders to canvas.
 - `spectators` - List of spectator names
 - `trainingInfo` - Training mode overlay data
 - `match` - How the match stands, null in free play (see Match score below)
+- `settings` - The room's settings from the newest full update (see [backend.md](backend.md#websocket-protocol)), null without any, as in a training room. A full update without `settings` sets it to null, one older than the last full update applied and an update that is not full leave it as it is, and `reset()` clears it. `isFeatureOff(name)` tells whether it turns an optional feature off
 - `countdown` - Countdown instance, the countdown of the last round that started (see Match score below)
 - `currentPlayerObjectId` - Player's own object ID
 - `pointer` - Where the reticle is in game coordinates, updated each frame: the mouse position, or a point along the controller's aim. Null until the player aims and after `reset()`
@@ -243,7 +245,7 @@ Manages game object instances, processes server updates, and renders to canvas.
 | `render()` | L339-353 | Draws the world or a replay, then the overlays and the reticle. Also plays the sounds of a full charge, of a hot potato's fuse and of a countdown that are due (`playTimedSounds()`, L355-366) |
 | `renderWorldOrReplay()` | L370-379 | Draws the replay of a winning kill, or the world, which it keeps as a picture in a match |
 | `renderWorld()` | L383-403 | Draws the world, or the picture held during a hit-pause |
-| `drawWorld()` | L406-428 | Draws the cached backdrop and blocks, then objects, the lava and animations, all moved by the shake |
+| `drawWorld()` | L406-428 | Draws the cached backdrop and blocks, then objects, the lava and animations, all moved by the shake. Jump pads with `jump_pads` off and spikes with `spikes` off in `settings` are not drawn, and their cells are not taken, so the backdrop and its decorations show there. A crumbling platform is drawn as always, as with `crumbling_platforms` off it stays solid |
 | `handleMouseMove()` | L491-494 | Stores the pointer position and lets the mouse aim |
 | `handlePadAim()` | L502-506 | Lets the controller aim, at an angle or at the aim the player has |
 | `endPadAim()` | L509-511 | Lets the mouse aim again, called by `aimWithMouse()` when the mouse moves or a button of it is pressed |
@@ -595,7 +597,7 @@ Simple two-route setup using BrowserRouter (L9-16):
 
 Game lobby with create/join forms.
 
-**State**: activeOption, roomName, roomCode, playerName, roomPassword, isSpectator, error, isLoading, maps, selectedMap, roundsToWin, wantsMapRotation, isSuddenDeathTicked, wantsTeams, itemChoice, items, itemsFailed, untickedKinds, itemsDialogOpen
+**State**: activeOption, roomName, roomCode, playerName, roomPassword, isSpectator, error, isLoading, maps, selectedMap, roundsToWin, wantsTeams, advancedOptions (the choices of the window of advanced options: mapRotation, suddenDeath, itemChoice, itemDropIntervalSec, untickedKinds, disabledFeatures), advancedOpen, items, itemsFailed
 
 **Key functions:**
 - `loadMaps()` (L75-91) - Fetches available maps on mount
@@ -614,16 +616,17 @@ Game lobby with create/join forms.
 | Map Selection | Player Name |
 | First to | Join as Spectator checkbox |
 | Teams | |
-| New map every round | |
-| Sudden death checkbox | |
-| Items | |
-| Item Drop Rate | |
+| Advanced options button, and the line below it | |
 
 **First to** is the number of round wins that wins a match: 3, 5 (preselected) or 10, or free play, which is sent as `roundsToWin: 0`. The name fields take at most 64 characters, the server's limit.
 
-**Teams** says who plays against whom in a match: "Everyone for themselves" (preselected) or "Two teams", sent as `teams` (see Teams under [backend.md](backend.md#matches)). Free play has no rounds, so there it shows "Everyone for themselves", is disabled, and is sent as `false`; the choice comes back with the rounds.
+**Teams** says who plays against whom in a match: "Everyone for themselves" (preselected) or "Two teams", sent as `teams` (see Teams under [backend.md](backend.md#matches)). Free play has no rounds, so there it shows "Everyone for themselves", is disabled, and is sent as `false`; the choice comes back with the rounds. It stays on the form, outside the window of advanced options, and the line under that window's button does not count it.
 
-**New map every round** is a checkbox, ticked at first, sent as `mapRotation` (see [backend.md](backend.md#matches)). Free play has no rounds, so there it is off and disabled, and sent as `false`; the choice comes back with the rounds. While it is ticked a hint below the map says that this is the map of the first round. The browser tests untick it unless a test asks for rotation (`fillCreateForm()` in `test/e2e/game.js`), since they rely on their map.
+**Advanced options** opens [AdvancedOptionsDialog](../../frontend/src/components/AdvancedOptionsDialog.js), a `<dialog>` with the settings of a game other than its map, rounds and teams: New map every round, Sudden death, Items, Item Drop Rate, and a checkbox per [optional feature](backend.md#matches), all ticked at first. Done or Escape closes it, and its choices stay while it is closed. It is one component with its choices passed in (`options`, `onChange`), so that the game page can show it too. Below the button a line reads "Default settings", or "n settings changed" ("1 setting changed"), counting each setting that differs from its default and applies: in free play none of the settings of a match counts, and without items the item drop rate does not (`settingsSummary()`). The fields below are in the window.
+
+**Optional features** are the checkboxes Comeback shields, Item vote, Awards, Jump pads, Spikes and Crumbling platforms, under "Features". "Start Game" sends the unticked ones as `disabledFeatures`, sorted, such as `["awards", "spikes"]`, and leaves it out when every one is ticked, so that the request is the one sent before the window existed. Comeback shields, Item vote and Awards belong to a match: in free play they are unticked, disabled and not sent, and come back with their choice when rounds are chosen again, as map rotation does. `requestSettings()` builds this part of the request, the same way for every setting in the window.
+
+**New map every round** is a checkbox, ticked at first, sent as `mapRotation` (see [backend.md](backend.md#matches)). Free play has no rounds, so there it is off and disabled, and sent as `false`; the choice comes back with the rounds. While it is ticked a hint below the map says that this is the map of the first round. The browser tests untick it unless a test asks for rotation (`fillCreateForm()` in `test/e2e/game.js`, which opens the window to set map rotation, sudden death, items and the features), since they rely on their map.
 
 **Sudden death** makes lava rise after 40 s of each round, as its hint says. It is sent as `suddenDeath`, and is not ticked at first. In free play it is off, disabled and sent as `false`, and it has its tick back when rounds are chosen again.
 
@@ -635,7 +638,7 @@ Game lobby with create/join forms.
 | No items | `itemDrops: false` |
 | Select items | `itemDrops: true` and `itemKinds`, the kinds that are on |
 
-"Select items" opens [ItemsDialog](../../frontend/src/components/ItemsDialog.js), a `<dialog>` with a grid of a card per kind from `getItems()`: its picture, name and description. A click turns the card on or off, which shades it. All are on at first. The X or Escape closes the window. The field then reads "Selected items (n of m)", so that picking "Select items" again is a change, which opens the window again. The choices stay while the window is closed or another option is chosen. With every item off, "Start Game" is disabled and a hint says why. The option is disabled until the list is there. If the list cannot be loaded a note says so, and the other two options still work.
+"Select items" opens [ItemsDialog](../../frontend/src/components/ItemsDialog.js), a `<dialog>` with a grid of a card per kind from `getItems()`: its picture, name and description. A click turns the card on or off, which shades it. All are on at first. Ok or Escape closes the window, which opens over the window of advanced options and leaves that one open. The field then reads "Selected items (n of m)", so that picking "Select items" again is a change, which opens the window again. The choices stay while the window is closed or another option is chosen. With every item off, "Start Game" is disabled and a hint says why, in the window and, while it is closed, on the form. The option is disabled until the list is there. If the list cannot be loaded a note says so, and the other two options still work.
 
 **Item Drop Rate** is how long after the start, or after the last item was taken, the next one drops: 2, 5, 10 (preselected), 20 or 30 s, sent as `itemDropIntervalSec`. With "No items" it is disabled and not sent.
 
@@ -696,7 +699,7 @@ Axios instance with 5s timeout. Base URL from `window.APP_CONFIG.BACKEND_API_URL
 |----------|----------|---------|----------|
 | `getMaps()` | GET `/api/maps` | - | `{maps: [{type, name}]}` |
 | `getItems()` | GET `/api/items` | - | `{items: [{kind, type, name, description}]}` |
-| `createGame()` | POST `/api/createGame` | `{playerName, roomName, mapType, roundsToWin, mapRotation, suddenDeath, teams, itemDrops, itemKinds?, itemDropIntervalSec?}` | `{roomId, playerId, playerToken, roomCode, canvasSizeX, canvasSizeY}` |
+| `createGame()` | POST `/api/createGame` | `{playerName, roomName, mapType, roundsToWin, mapRotation, suddenDeath, teams, itemDrops, itemKinds?, itemDropIntervalSec?, disabledFeatures?}`; `disabledFeatures` only when an optional feature is off | `{roomId, playerId, playerToken, roomCode, canvasSizeX, canvasSizeY}` |
 | `joinGame()` | POST `/api/joinGame` | `{playerName, roomCode, roomPassword, isSpectator}` | `{roomId, playerId, playerToken, roomCode, isSpectator, canvasSizeX, canvasSizeY, trainingMode?, tickMultiplier?, maxGameDurationSec?, maxKills?}` |
 | `getTrainingSessions()` | GET `/api/training/sessions` | - | `{sessions: [...]}` |
 | `listBots(roomId, playerToken)` | GET `/api/rooms/{id}/bots` | `X-Player-Token` | `{success, bots: [{botId, playerName}]}`; returns `bots` |

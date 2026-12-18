@@ -123,10 +123,11 @@ func (d *itemDrops) forget(playerID string) {
 }
 
 // restartItemDrops forgets the item in the room and starts the wait for the next one at now,
-// with a vote on it if there is one. The caller must hold simLock.
+// with a vote on it if there is one. With item_vote off there is none, and the next item's kind is
+// drawn as in free play. The caller must hold simLock.
 func (r *GameRoom) restartItemDrops(now time.Time) {
 	r.itemDrops.restart(now)
-	if r.itemVoteFits() {
+	if !r.featureOff(FeatureItemVote) && r.itemVoteFits() {
 		r.itemDrops.openVote(r.spawnRand)
 	}
 }

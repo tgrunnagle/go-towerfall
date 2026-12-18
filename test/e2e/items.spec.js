@@ -1,6 +1,6 @@
 import {
-  createGame, expect, expectInGame, expectPlayers, fillCreateForm, fillJoinForm, OPEN_MAP_TYPE, openCreateForm, shownTexts, startedRequest,
-  submitJoinForm, test,
+  closeAdvancedOptions, createGame, expect, expectInGame, expectPlayers, fillCreateForm, fillJoinForm, OPEN_MAP_TYPE, openAdvancedOptions,
+  openCreateForm, shownTexts, startedRequest, submitJoinForm, test,
 } from './game.js';
 
 const BOMB = { kind: 'bomb', type: 'arrow', name: 'Bomb', description: 'It explodes.' };
@@ -15,9 +15,11 @@ const closeDialog = (page) => dialog(page).getByRole('button', { name: 'Ok' }).c
 const expectOn = (page, name, on = true) => expect(card(page, name)).toHaveAttribute('aria-pressed', String(on));
 const startButton = (page) => page.getByRole('button', { name: 'Start Game' });
 
+// Fills in the create form and opens the window of advanced options, where the fields of items are
 async function openFilledForm(page) {
   await openCreateForm(page);
   await fillCreateForm(page, 'Alice');
+  await openAdvancedOptions(page);
 }
 
 // Makes the server's list of items this one
@@ -134,8 +136,13 @@ test('with every item off no game can be started', async ({ newPlayerPage }) => 
   await closeDialog(page);
   await expect(startButton(page)).toBeDisabled();
   await expect(hint).toBeVisible();
+  // The form says so too once the window of advanced options is closed
+  await closeAdvancedOptions(page);
+  await expect(startButton(page)).toBeDisabled();
+  await expect(hint).toBeVisible();
   await page.getByLabel('Your Name').press('Enter');
   expect(created).toBe(0);
+  await openAdvancedOptions(page);
 
   await itemsField(page).selectOption('Select items');
   await card(page, 'Bomb').click();

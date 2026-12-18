@@ -192,6 +192,11 @@ type GameRoom struct {
 	// guarded by simLock, and only the pointer, set once during construction, is not
 	match *match
 
+	// settings are the room's settings, and nil in a training room, which has none. Every check
+	// of an optional feature reads them here, as they may change while the room runs. They are
+	// guarded by simLock
+	settings *types.RoomSettings
+
 	// siem sends the SIEM events of the room. It is set once during construction
 	siem siemEvents
 	// deathEvents limits the deaths that siem reports, also across resets. It is guarded by
@@ -245,6 +250,8 @@ type roomConfig struct {
 	mapRotation bool
 	// suddenDeath makes lava rise in the rounds of a match room
 	suddenDeath bool
+	// disabledFeatures are the optional features that are off
+	disabledFeatures []string
 	// teams makes two teams play the rounds of a match room
 	teams   bool
 	siem    siemEvents
@@ -324,6 +331,14 @@ var errMapRotationWithoutRounds = errors.New("map rotation requires rounds")
 func WithSuddenDeath() RoomOption {
 	return func(c *roomConfig) {
 		c.suddenDeath = true
+	}
+}
+
+// WithDisabledFeatures turns off the optional features named, from optionalFeatures. It does not
+// check the names. A training room ignores it: it has every feature on.
+func WithDisabledFeatures(names ...string) RoomOption {
+	return func(c *roomConfig) {
+		c.disabledFeatures = names
 	}
 }
 
@@ -475,6 +490,9 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 
 	if config.roundsToWin > 0 {
 		room.match = newMatch(config.roundsToWin, config.suddenDeath, config.teams)
+	}
+	if trainingOptions == nil || !trainingOptions.Enabled {
+		room.settings = newRoomSettings(&config)
 	}
 
 	// Initialize map objects
@@ -745,7 +763,7 @@ func (r *GameRoom) Handle(events []*game_objects.GameEvent) *HandleEventResult {
 	if slices.ContainsFunc(events, func(e *game_objects.GameEvent) bool { return e.EventType == game_objects.EventGameTick }) {
 		// Crumbling platforms go and come back before all of that, so that the rest of the tick sees
 		// the ground as it is now and none of the arrows that went with a platform
-		crumbled, crumbleEvents := game_objects.ResolveCrumbles(r.ID, roomObjects, r.clock.Now())
+		crumbled, crumbleEvents := game_objects.ResolveCrumbles(r.ID, roomObjects, r.clock.Now(), !r.featureOff(FeatureCrumblingPlatforms))
 		for _, object := range crumbled {
 			result.UpdatedObjects[object.GetID()] = object
 		}
@@ -753,11 +771,13 @@ func (r *GameRoom) Handle(events []*game_objects.GameEvent) *HandleEventResult {
 		for _, object := range game_objects.ResolveBlackHoles(roomObjects) {
 			result.UpdatedObjects[object.GetID()] = object
 		}
-		thrown, padEvents := game_objects.ResolveJumpPads(r.ID, roomObjects)
-		for _, player := range thrown {
-			result.UpdatedObjects[player.GetID()] = player
+		if !r.featureOff(FeatureJumpPads) {
+			thrown, padEvents := game_objects.ResolveJumpPads(r.ID, roomObjects)
+			for _, player := range thrown {
+				result.UpdatedObjects[player.GetID()] = player
+			}
+			result.Events = append(result.Events, padEvents...)
 		}
-		result.Events = append(result.Events, padEvents...)
 		players, stompEvents := game_objects.ResolveStomps(r.ID, roomObjects)
 		for _, player := range players {
 			result.UpdatedObjects[player.GetID()] = player
@@ -773,11 +793,13 @@ func (r *GameRoom) Handle(events []*game_objects.GameEvent) *HandleEventResult {
 			result.UpdatedObjects[object.GetID()] = object
 		}
 		result.Events = append(result.Events, potatoEvents...)
-		spiked, spikeEvents := game_objects.ResolveSpikes(r.ID, roomObjects)
-		for _, player := range spiked {
-			result.UpdatedObjects[player.GetID()] = player
+		if !r.featureOff(FeatureSpikes) {
+			spiked, spikeEvents := game_objects.ResolveSpikes(r.ID, roomObjects)
+			for _, player := range spiked {
+				result.UpdatedObjects[player.GetID()] = player
+			}
+			result.Events = append(result.Events, spikeEvents...)
 		}
-		result.Events = append(result.Events, spikeEvents...)
 		burnt, lavaEvents := r.resolveLava(roomObjects)
 		for _, player := range burnt {
 			result.UpdatedObjects[player.GetID()] = player

@@ -355,6 +355,7 @@ func fullUpdateLocked(room *GameRoom) *types.GameUpdate {
 		RoomEffects:  room.effects.Active(room.clock.Now()),
 		Cloaked:      room.cloakedStates(),
 		GameMasterID: room.GameMasterID(),
+		Settings:     cloneSettings(room.settings),
 	}
 }
 

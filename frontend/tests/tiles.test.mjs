@@ -106,3 +106,90 @@ test('a death in spikes names the spikes in the kill feed', () => {
     assert.deepEqual(texts[0], ['Spikes', Constants.SPIKES_COLOR]);
     assert.equal(texts.map(([text]) => text).join(''), 'Spikes \u2192 Ann');
 });
+
+// The cells the block layer leaves to the tiles in the next frame, as 'column,row'
+const takenCells = () => {
+    let taken = null;
+    const render = manager.blockLayer.render;
+    manager.blockLayer.render = (ctx, blocks, width, height, cells) => {
+        taken = cells.map(cell => cell.join(','));
+        render.call(manager.blockLayer, ctx, blocks, width, height, cells);
+    };
+    manager.render(canvas.ctx, clock.now);
+    manager.blockLayer.render = render;
+    return taken;
+};
+
+// A crumbling platform of 4 cells, from (100, 520)
+const CRUMBLE = {
+    id: 'crumble-1', objectType: 'crumble', gone: false, goesMs: 0,
+    pts: [{ X: 100, Y: 520 }, { X: 180, Y: 520 }, { X: 180, Y: 540 }, { X: 100, Y: 540 }],
+};
+const CRUMBLE_CELLS = ['5,26', '6,26', '7,26', '8,26'];
+
+// Whether the next frame draws the crumbling platform
+const crumbleDrawn = () => {
+    const crumble = manager.gameObjects['crumble-1'];
+    let drawn = false;
+    const draw = crumble.drawCrumble;
+    crumble.drawCrumble = (...args) => {
+        drawn = true;
+        draw.apply(crumble, args);
+    };
+    manager.render(canvas.ctx, clock.now);
+    crumble.drawCrumble = draw;
+    return drawn;
+};
+
+for (const { name, settings, pads, spikes } of [
+    { name: 'no settings', settings: undefined, pads: true, spikes: true },
+    { name: 'settings with nothing off', settings: { itemDrops: false }, pads: true, spikes: true },
+    { name: 'jump pads off', settings: { disabledFeatures: ['jump_pads'] }, pads: false, spikes: true },
+    { name: 'spikes off', settings: { disabledFeatures: ['awards', 'spikes'] }, pads: true, spikes: false },
+    { name: 'both off', settings: { disabledFeatures: ['jump_pads', 'spikes'] }, pads: false, spikes: false },
+    { name: 'crumbling platforms off', settings: { disabledFeatures: ['crumbling_platforms'] }, pads: true, spikes: true },
+]) {
+    test(`with ${name}, pads are ${pads ? '' : 'not '}drawn and spikes are ${spikes ? '' : 'not '}drawn`, () => {
+        manager.handleGameStateUpdate({
+            seq: 1, fullUpdate: true, mapTheme: 'castle', settings,
+            objectStates: statesById(...PADS, SPIKES, CRUMBLE, playerState('me', { x: 100, y: 100 })),
+        });
+        assert.deepEqual(tilesAt(200, 480), pads ? ['castleJumpPad'] : []);
+        assert.deepEqual(tilesAt(580, 480), pads ? ['castleJumpPad'] : []);
+        assert.deepEqual(tilesAt(360, 480), spikes ? ['castleSpikes'] : []);
+        // A crumbling platform is drawn whatever the settings, as off it stays solid
+        assert.equal(crumbleDrawn(), true);
+        // The cells of the tiles that are off are left to the backdrop
+        assert.deepEqual(takenCells(), [...(pads ? ['10,24', '29,24'] : []), ...(spikes ? ['18,24'] : []), ...CRUMBLE_CELLS]);
+    });
+}
+
+test('without the sheet, pads and spikes that are off are not drawn as plain shapes either', () => {
+    sprites.images = {};
+    manager.handleGameStateUpdate({
+        seq: 1, fullUpdate: true, mapTheme: 'castle', settings: { disabledFeatures: ['jump_pads', 'spikes'] },
+        objectStates: statesById(PADS[0], SPIKES, playerState('me')),
+    });
+    canvas.ctx.drawn = [];
+    manager.render(canvas.ctx, clock.now);
+    const plain = canvas.ctx.drawn.filter(call => call.fillStyle === Constants.JUMP_PAD_PLAIN_COLOR
+        || call.fillStyle === Constants.JUMP_PAD_PLAIN_FOOT_COLOR || call.fillStyle === Constants.SPIKES_PLAIN_COLOR);
+    assert.deepEqual(plain, []);
+});
+
+test('the settings of the newest full update count, and an older one or another update changes nothing', () => {
+    const update = (seq, fullUpdate, settings) => manager.handleGameStateUpdate({
+        seq, fullUpdate, mapTheme: 'castle', settings, objectStates: statesById(...PADS, SPIKES, playerState('me')),
+    });
+    update(2, true, { disabledFeatures: ['spikes'] });
+    assert.deepEqual(tilesAt(360, 480), []);
+    update(1, true, undefined);
+    assert.deepEqual(tilesAt(360, 480), [], 'an older full update');
+    update(3, false, undefined);
+    assert.deepEqual(tilesAt(360, 480), [], 'an update that is not full');
+    update(4, true, undefined);
+    assert.deepEqual(tilesAt(360, 480), ['castleSpikes'], 'a newer full update without settings');
+    update(5, true, { disabledFeatures: ['spikes'] });
+    manager.reset();
+    assert.equal(manager.settings, null, 'the next room may have other settings');
+});

@@ -1,4 +1,4 @@
-import { expect, startTwoPlayerGame, test } from './game.js';
+import { expect, heldPlayers, startTwoPlayerGame, test } from './game.js';
 
 // The Foundry: its floor is at y=500, so a player that stands on it has its centre at FLOOR_Y
 const MAP_TYPE = 'foundry';
@@ -115,6 +115,52 @@ test('on the Foundry a player rises on a jump pad higher than a jump and dies in
   for (const page of [alice, bob]) {
     await expect.poll(() => page.evaluate(() => window.gameInstance.gameStateManager.killFeed.lines
       .map(({ parts }) => parts.map(({ name }) => name).join('')))).toContain('Spikes \u2192 Alice');
+  }
+});
+
+test('on the Foundry with spikes off a player walks across the spikes and lives, and the other browser sees it', async ({ newPlayerPage }) => {
+  test.setTimeout(90_000);
+  const { alice, bob } = await startTwoPlayerGame(newPlayerPage, { mapType: MAP_TYPE, featuresOff: ['Spikes'] });
+  for (const page of [alice, bob]) {
+    await expect.poll(() => page.evaluate(() => window.gameInstance.gameStateManager.settings?.disabledFeatures)).toEqual(['spikes']);
+  }
+  await expect.poll(async () => (await heldTiles(bob)).length).toBeGreaterThanOrEqual(4);
+  const spikes = (await heldTiles(alice)).filter(({ objectType }) => objectType === 'spikes');
+  expect(spikes.length).toBeGreaterThan(0);
+  await watchFlights(bob, 'Alice', FLOOR_Y);
+  await alice.bringToFront();
+
+  // Bob's page notes, on every update, whether Alice has stood on the floor so close to the centre
+  // of a cell of spikes that they would kill her: closer than 20 px, against about 25 px that kill
+  await bob.evaluate(([cells, floorY]) => {
+    window.inSpikes = false;
+    const manager = window.gameInstance.gameStateManager;
+    const handle = manager.handleGameStateUpdate;
+    manager.handleGameStateUpdate = (payload) => {
+      handle(payload);
+      const alice = Object.values(manager.gameObjects)
+        .find(object => object.serverState.objectType === 'player' && object.serverState.name === 'Alice');
+      const { x, y, dead } = alice?.serverState ?? {};
+      if (alice && !dead && Math.abs(y - floorY) < 2 && cells.some(cell => Math.abs(cell.x + 10 - x) < 20)) window.inSpikes = true;
+    };
+  }, [spikes, FLOOR_Y]);
+  const inSpikes = () => bob.evaluate(() => window.inSpikes);
+
+  // Alice comes down to the floor and walks into the spikes
+  await steerTo(alice, 'Alice', spikes, inSpikes, 30_000);
+  expect(await inSpikes()).toBe(true);
+
+  // And walks on across them, and never dies
+  await alice.waitForTimeout(500);
+  const { x } = await ownState(alice, 'Alice');
+  const [key, direction] = x < 400 ? ['d', 1] : ['a', -1];
+  await alice.keyboard.down(key);
+  await expect.poll(async () => ((await ownState(alice, 'Alice')).x - x) * direction).toBeGreaterThan(30);
+  await alice.keyboard.up(key);
+  expect(await bob.evaluate(() => window.died)).toBe(false);
+  for (const page of [alice, bob]) {
+    expect((await heldPlayers(page)).find(({ name }) => name === 'Alice').dead).toBe(false);
+    expect(await page.evaluate(() => window.gameInstance.gameStateManager.killFeed.lines.length)).toBe(0);
   }
 });
 

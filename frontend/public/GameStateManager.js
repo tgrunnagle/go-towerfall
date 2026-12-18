@@ -102,6 +102,9 @@ export class GameStateManager {
         this.trainingInfoSeq = 0;
         // How the match stands, null in free play. The next room may be in free play
         this.match = null;
+        // The room's settings from the newest full update, null without any, as in a training
+        // room. The next room may have others
+        this.settings = null;
         // seq of the update that match came from
         this.matchSeq = 0;
         // The lava of that match
@@ -253,6 +256,11 @@ export class GameStateManager {
         // update applied may be of a map the room has left
         if (payload.fullUpdate && payload.mapTheme && !(payload.seq < this.fullUpdateSeq)) {
             this.blockLayer.setTheme(payload.mapTheme);
+        }
+        // A full update also carries the room's settings, and one older than the last applied
+        // may be of settings the room no longer has
+        if (payload.fullUpdate && !(payload.seq < this.fullUpdateSeq)) {
+            this.settings = payload.settings ?? null;
         }
         this.recordUpdateOrder(payload);
 
@@ -478,7 +486,9 @@ export class GameStateManager {
 
         // Covers the whole canvas unless shaken (see above), so there is no need to clear it
         const blocks = Object.values(this.gameObjects).filter(gameObject => gameObject instanceof BlockGameObject);
-        const tiles = Object.values(this.gameObjects).filter(gameObject => gameObject instanceof TileGameObject);
+        // Jump pads and spikes that are off are not drawn, and leave their cells to the backdrop
+        const tiles = Object.values(this.gameObjects)
+            .filter(gameObject => gameObject instanceof TileGameObject && !this.isFeatureOff(gameObject.feature()));
         const crumbles = Object.values(this.gameObjects).filter(gameObject => gameObject instanceof CrumbleGameObject);
         const taken = [...tiles.map(tile => tile.cell()), ...crumbles.flatMap(crumble => crumble.cells())];
         this.blockLayer.render(canvasCtx, blocks, this.canvasSizeX, this.canvasSizeY, taken);
@@ -494,6 +504,11 @@ export class GameStateManager {
         this.lava.draw(canvasCtx, timestamp, this.canvasSizeX, this.canvasSizeY);
         this.animationManager.render(canvasCtx, timestamp);
         canvasCtx.restore();
+    }
+
+    // Whether the room's settings turn off an optional feature, named as in disabledFeatures
+    isFeatureOff(name) {
+        return this.settings?.disabledFeatures?.includes(name) ?? false;
     }
 
     drawSpectators(canvasCtx) {
