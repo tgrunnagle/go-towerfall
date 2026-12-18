@@ -20,6 +20,8 @@ import (
 	"testing"
 	"time"
 
+	"go-ws-server/pkg/server/simclock"
+
 	"github.com/gorilla/websocket"
 )
 
@@ -125,6 +127,12 @@ type peerResponse struct {
 	body   map[string]any
 }
 
+// testClient is the client of the peer tests. Its transport is its own, which no test
+// closes: http.DefaultClient would not do, as httptest.Server.Close closes the idle
+// connections of http.DefaultTransport, which can break a request of a test that runs at the
+// same time. It is shared so that the tests reuse connections.
+var testClient = &http.Client{Transport: &http.Transport{}}
+
 // do sends a request to the server at url. The answer must be JSON.
 func (r peerRequest) do(t *testing.T, url string) peerResponse {
 	t.Helper()
@@ -135,7 +143,7 @@ func (r peerRequest) do(t *testing.T, url string) peerResponse {
 	for name, value := range r.header {
 		req.Header.Set(name, value)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := testClient.Do(req)
 	if err != nil {
 		t.Fatalf("%s %s: %v", r.method, r.path, err)
 	}
@@ -566,7 +574,7 @@ func TestPeers_InternalRooms(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			resp, err := http.DefaultClient.Do(req)
+			resp, err := testClient.Do(req)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -666,8 +674,12 @@ func TestClientLimits_SetClient_PeerFindsSameClient(t *testing.T) {
 func TestPeers_ClientLimits_ReachOwner(t *testing.T) {
 	t.Parallel()
 	pods := startPeers(t, 3)
+	// The clock stands still: a join that refilled between the burst and the last join
+	// would let that one through
+	clock := simclock.NewManualClock()
 	for _, pod := range pods {
 		pod.limits = newClientLimits(1)
+		pod.limits.now = clock.Now
 	}
 	room, player := pods[0].addRoom(t)
 	const first, second = "203.0.113.1", "203.0.113.2"
