@@ -592,7 +592,217 @@
         }
       ],
       "git_commit": "fbf6f68a1f421be53347750b87c26f9beb2bc0ad"
+    },
+    "ppo_gen_013": {
+      "model_id": "ppo_gen_013",
+      "generation": 13,
+      "created_at": "2026-12-18T06:18:45.385499Z",
+      "training_duration_seconds": 2776.5780000000377,
+      "opponent_model_id": "ppo_gen_012",
+      "training_metrics": {
+        "total_episodes": 663985,
+        "total_timesteps": 100022848,
+        "average_reward": 0.9453100000000001,
+        "average_episode_length": 24.69,
+        "win_rate": 0.985,
+        "average_kills": 0.985,
+        "average_deaths": 0.015,
+        "kills_deaths_ratio": 65.66666666666667
+      },
+      "hyperparameters": {
+        "core": {
+          "learning_rate": 0.0002,
+          "n_steps": 128,
+          "batch_size": 4096,
+          "n_epochs": 5,
+          "gamma": 0.995,
+          "gae_lambda": 0.95,
+          "clip_range": 0.2,
+          "clip_range_vf": null,
+          "ent_coef": 0.007168687218565986,
+          "vf_coef": 0.5,
+          "max_grad_norm": 0.5
+        },
+        "network": {
+          "hidden_sizes": {
+            "pi": [
+              256,
+              256
+            ],
+            "vf": [
+              256,
+              256
+            ]
+          },
+          "activation": "tanh",
+          "ortho_init": true
+        },
+        "training": {
+          "device": "auto",
+          "normalize_advantage": true,
+          "target_kl": null
+        },
+        "lineup_spec": {
+          "name": "gen3_milestone",
+          "sha256": "cd95fb53950dd9ce0895c214bb3f7dfaa15c108a29bd241a03d6bf41e3b33b67"
+        },
+        "learning_rate_schedule": {
+          "start": 0.0002,
+          "floor": 0.1
+        },
+        "entropy_schedule": {
+          "start": 0.008,
+          "end": 0.003
+        },
+        "planned_steps": 200000000,
+        "num_envs": 240,
+        "one_v_one_reward": {
+          "kill_reward": 1.0,
+          "death_penalty": -1.0,
+          "timestep_penalty": -0.001,
+          "stomp_kill_reward": null,
+          "win_reward": 0.0
+        },
+        "free_for_all_reward": {
+          "kill_reward": 0.3,
+          "death_penalty": -1.0,
+          "timestep_penalty": -0.001,
+          "stomp_kill_reward": null,
+          "win_reward": 1.0
+        }
+      },
+      "architecture": {
+        "observation_size": 282,
+        "action_size": 28,
+        "action_dims": [
+          3,
+          2,
+          2,
+          2,
+          3,
+          16
+        ],
+        "hidden_size": 256,
+        "actor_hidden": 128,
+        "critic_hidden": 128
+      },
+      "checkpoint_path": "models/ppo_gen_013/model.zip",
+      "format": "sb3",
+      "notes": "Trained on from ppo_gen_003 by the lineup trainer (config/lineups/, the spec named in lineup_spec) in 1v1 and free-for-all rooms: mostly against ppo_gen_003, alone and two of it, with rooms against the run's latest snapshot and its pool, the earlier pretrained models and both rule-based stages.",
+      "evaluations": [
+        {
+          "opponent": "rule_based",
+          "num_opponents": 1,
+          "episodes": 200,
+          "wins": 197,
+          "losses": 3,
+          "draws": 0,
+          "win_rate": 0.985,
+          "win_rate_low": 0.9568342712073097,
+          "win_rate_high": 0.9948857622067417,
+          "play": {
+            "wins_by_arrow": 197,
+            "wins_by_stomp": 0,
+            "wins_without_kill": 0,
+            "losses_by_arrow": 3,
+            "losses_by_stomp": 0,
+            "trades": 0,
+            "avg_catches": 0.005,
+            "avg_shots": 3.61,
+            "avg_dashes": 2.35
+          }
+        },
+        {
+          "opponent": "ppo_gen_012",
+          "num_opponents": 1,
+          "episodes": 200,
+          "wins": 180,
+          "losses": 20,
+          "draws": 0,
+          "win_rate": 0.9,
+          "win_rate_low": 0.8505941875672826,
+          "win_rate_high": 0.9343295513309041,
+          "play": {
+            "wins_by_arrow": 106,
+            "wins_by_stomp": 74,
+            "wins_without_kill": 0,
+            "losses_by_arrow": 16,
+            "losses_by_stomp": 4,
+            "trades": 2,
+            "avg_catches": 0.075,
+            "avg_shots": 3.62,
+            "avg_dashes": 1.935
+          }
+        },
+        {
+          "opponent": "ppo_gen_003",
+          "num_opponents": 1,
+          "episodes": 200,
+          "wins": 178,
+          "losses": 22,
+          "draws": 0,
+          "win_rate": 0.89,
+          "win_rate_low": 0.839073090026985,
+          "win_rate_high": 0.926227555398747,
+          "play": {
+            "wins_by_arrow": 149,
+            "wins_by_stomp": 29,
+            "wins_without_kill": 0,
+            "losses_by_arrow": 20,
+            "losses_by_stomp": 2,
+            "trades": 0,
+            "avg_catches": 0.555,
+            "avg_shots": 4.77,
+            "avg_dashes": 2.79
+          }
+        },
+        {
+          "opponent": "ppo_gen_003",
+          "num_opponents": 2,
+          "episodes": 200,
+          "wins": 153,
+          "losses": 47,
+          "draws": 0,
+          "win_rate": 0.765,
+          "win_rate_low": 0.7015863111723746,
+          "win_rate_high": 0.8184256658476741,
+          "play": {
+            "wins_by_arrow": 88,
+            "wins_by_stomp": 3,
+            "wins_without_kill": 62,
+            "losses_by_arrow": 43,
+            "losses_by_stomp": 4,
+            "trades": 5,
+            "avg_catches": 0.19,
+            "avg_shots": 3.795,
+            "avg_dashes": 3.13
+          }
+        },
+        {
+          "opponent": "rule_based_varied",
+          "num_opponents": 1,
+          "episodes": 200,
+          "wins": 197,
+          "losses": 3,
+          "draws": 0,
+          "win_rate": 0.985,
+          "win_rate_low": 0.9568342712073097,
+          "win_rate_high": 0.9948857622067417,
+          "play": {
+            "wins_by_arrow": 197,
+            "wins_by_stomp": 0,
+            "wins_without_kill": 0,
+            "losses_by_arrow": 3,
+            "losses_by_stomp": 0,
+            "trades": 1,
+            "avg_catches": 0.005,
+            "avg_shots": 3.47,
+            "avg_dashes": 2.265
+          }
+        }
+      ],
+      "git_commit": "54e6cdc79f24877e96d0602778803ffa1176200f"
     }
   },
-  "last_updated": "2026-12-17T23:51:15.028390+00:00"
+  "last_updated": "2026-12-18T06:27:45.130638+00:00"
 }
