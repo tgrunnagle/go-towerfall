@@ -204,14 +204,20 @@ test('a refused add shows the server\'s error, and the game goes on', async ({ n
 });
 
 test('with a model the game master can choose it, and without one there is no choice', async ({ newPlayerPage }) => {
-  // No model is shipped yet, so the deployment has none
+  // The models are answered here, so that the test does not depend on what the Bot Service ships
+  const cors = { 'Access-Control-Allow-Origin': '*' };
   const bob = await newPlayerPage();
+  let noModels = 0;
+  await bob.route('**/api/botModels', (route) => {
+    noModels++;
+    return route.fulfill({ json: { models: [] }, headers: cors });
+  });
   await createGame(bob, 'Bob', { mapType: OPEN_MAP_TYPE });
   await expect(addButton(bob)).toBeVisible();
+  await expect.poll(() => noModels).toBe(1);
   await expect(bob.getByLabel('Kind of bot')).toHaveCount(0);
 
   const alice = await newPlayerPage();
-  const cors = { 'Access-Control-Allow-Origin': '*' };
   let modelRequests = 0;
   await alice.route('**/api/botModels', (route) => {
     modelRequests++;
