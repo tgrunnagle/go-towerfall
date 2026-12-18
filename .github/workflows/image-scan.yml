@@ -24,6 +24,10 @@ jobs:
         component: [backend, frontend, bot2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The bot2 image contains the shipped models, which are stored in Git LFS. The
+          # other entries fetch them too, which is simpler than an expression per entry.
+          lfs: true
 
       - name: Build image
         run: docker build -t go-towerfall/${{ matrix.component }}:scan ./${{ matrix.component }}

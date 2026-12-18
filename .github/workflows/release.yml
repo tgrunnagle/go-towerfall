@@ -140,6 +140,9 @@ jobs:
         with:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
+          # The bot2 image contains the shipped models, which are stored in Git LFS. The
+          # other entries fetch them too, which is simpler than an expression per entry.
+          lfs: true
 
       - name: Name the image
         id: image
