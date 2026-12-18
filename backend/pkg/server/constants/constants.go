@@ -144,6 +144,7 @@ const (
 	ArrowMaxPowerTimeSec            = 0.8  // the time to full charge
 	ArrowOverchargeBreakSec         = 1.0  // a shot held this long past full charge breaks
 	ArrowBreakCooldownSec           = 1.0  // after a break, a new shot cannot start for this long
+	ArrowShotCooldownSec            = 0.5  // after a release that fires, likewise; keep under 0.98 s for the game client's isShotBreak()
 	ArrowMassKg                     = 0.1
 	ArrowMaxVelocityMetersPerSec    = ArrowMaxLaunchSpeedMetersPerSec // on each axis; a lower cap would turn the fastest shots off their aim
 	ArrowLengthMeters               = 1.0

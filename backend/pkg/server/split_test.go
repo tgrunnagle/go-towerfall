@@ -106,6 +106,7 @@ func TestSplitArrow_ThreeForOne(t *testing.T) {
 			}
 
 			// The next shot is an ordinary one
+			clock.Advance(shotCooldown)
 			click(room, "killer", 0, true, aim.x, aim.y)
 			click(room, "killer", 0, false, aim.x, aim.y)
 			if got := len(roomArrows(room)); got != 4 {
