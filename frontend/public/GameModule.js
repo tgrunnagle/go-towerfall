@@ -556,7 +556,7 @@ class Game {
 
   // Tells the page to pause or resume, if the game master may now. O does nothing for anybody else
   pressPauseKey() {
-    const action = pauseKeyAction(this.gameStateManager.match, this.gameMaster?.isYou);
+    const action = pauseKeyAction(this.gameStateManager.match, this.gameStateManager.isGameMaster);
     if (action && this.options.onPauseKey) this.options.onPauseKey(action);
   }
 

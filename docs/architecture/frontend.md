@@ -41,6 +41,7 @@ frontend/
 │   ├── ItemVote.js                 # The vote of the dead players on the next item, a row at the bottom
 │   ├── TeamSwitch.js               # When the current player may switch teams, and the hint that says how
 │   ├── Pause.js                    # What O does for the game master at the end of a match, and the hint that says so
+│   ├── Hint.js                     # A hint of one line in a box at the bottom, for team switches and the pause
 │   ├── PlayerPose.js               # What a player's sprite shows, from its state
 │   ├── RoomThemes.js               # The room themes and a plain colour for each
 │   ├── BlockLayer.js               # Cached backdrop and tiled blocks, in the room's theme

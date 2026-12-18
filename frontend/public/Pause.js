@@ -1,5 +1,5 @@
 import { Constants } from './Constants.js';
-import { drawHint } from './TeamSwitch.js';
+import { drawHint } from './Hint.js';
 
 // The key with which the game master pauses at the end of a match to change the settings, and
 // resumes, in any case

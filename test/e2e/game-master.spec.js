@@ -1,5 +1,5 @@
 import {
-  advancedOptions, closeAdvancedOptions, expect, expectOnGround, expectPlaying, expectShown, heldRoom, openRoomSettings, shoot,
+  advancedOptions, closeAdvancedOptions, createGame, expect, expectOnGround, expectPlaying, expectShown, heldRoom, openRoomSettings, shoot,
   startOneRoundMatch, startTwoPlayerGame, test,
 } from './game.js';
 
@@ -55,9 +55,38 @@ test('a player that is not the game master sees the settings read only, and O on
   await expectOnGround(alice);
   await shoot(alice, 'Alice', 'Bob');
   await expectShown([bob], 'Alice wins the match');
+  // The game handles a key press before press() returns, so a pause would have been asked for by then
+  const pauseRequests = [];
+  bob.on('request', (request) => { if (/\/(pause|resume)$/.test(new URL(request.url()).pathname)) pauseRequests.push(request.url()); });
+  await bob.evaluate(() => {
+    const { options } = window.gameInstance;
+    const passOn = options.onPauseKey;
+    window.pauseKeys = [];
+    options.onPauseKey = (action) => {
+      window.pauseKeys.push(action);
+      passOn?.(action);
+    };
+  });
   await bob.keyboard.press('o');
-  // The end of the match lasts 6 s, so a pause would show well within it
-  await bob.waitForTimeout(1_000);
-  expect((await heldRoom(bob)).phase).toBe('match_over');
+  expect(await bob.evaluate(() => window.pauseKeys)).toEqual([]);
+  expect(pauseRequests).toEqual([]);
   await expect(advancedOptions(bob)).toHaveCount(0);
+  // The same key pauses for the game master
+  await alice.keyboard.press('o');
+  await expect(advancedOptions(alice)).toBeVisible();
+  await expect.poll(async () => (await heldRoom(bob)).phase).toBe('paused');
+});
+
+test('a save the server refuses shows its error, and the window keeps the change', async ({ page }) => {
+  await createGame(page, 'Alice', { firstTo: 'Free play (no rounds)' });
+  await page.route('**/api/rooms/*/settings', (route) => route.fulfill({
+    status: 409, contentType: 'application/json', body: JSON.stringify({ success: false, error: 'Settings change between rounds' }),
+  }));
+  await openRoomSettings(page);
+  const spikes = advancedOptions(page).getByLabel('Spikes', { exact: true });
+  await spikes.uncheck();
+  await advancedOptions(page).getByRole('button', { name: 'Save' }).click();
+  await expect(advancedOptions(page).getByText('Settings change between rounds')).toBeVisible();
+  await expect(spikes).not.toBeChecked();
+  expect((await heldRoom(page)).settings.disabledFeatures).toBeUndefined();
 });

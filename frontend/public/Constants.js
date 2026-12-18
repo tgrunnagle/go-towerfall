@@ -65,9 +65,9 @@ export class Constants {
     static TEAM_NAMES_PER_LINE = 4; // of a team in the score, before its names go on in the next line
     // Shown at the bottom while the current player may switch teams (see TeamSwitch.js)
     static TEAM_SWITCH_HINT = 'Press T or View to switch teams';
-    static TEAM_SWITCH_HINT_FONT = '20px VT323, Arial';
-    // Shown at the bottom to the game master at the end of a match (see Pause.js), in the font of
-    // the hint above
+    // The font of the hints at the bottom (see Hint.js)
+    static HINT_FONT = '20px VT323, Arial';
+    // Shown at the bottom to the game master at the end of a match (see Pause.js)
     static PAUSE_HINT = 'Press O to change the settings';
     // The line of the match score while the game master changes the settings
     static PAUSED_STATUS = 'The game master is changing the settings';

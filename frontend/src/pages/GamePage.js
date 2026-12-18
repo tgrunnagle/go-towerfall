@@ -87,9 +87,10 @@ const GamePage = () => {
     });
   }, []);
 
-  // O pauses at the end of a match and opens the window of settings, and resumes during the pause.
-  // The game calls this only for the game master
-  const handlePauseKey = useCallback(async (action) => {
+  // Pauses at the end of a match and opens the window of settings ('pause'), or resumes during the
+  // pause and closes it ('resume'): for O, which the game passes on only for the game master, and
+  // for the window's Resume button
+  const handlePauseAction = useCallback(async (action) => {
     try {
       if (action === 'pause') {
         await pauseMatch(queryRoomId, queryPlayerToken);
@@ -151,7 +152,7 @@ const GamePage = () => {
                 isGameMaster={Boolean(gameMaster?.isYou)}
                 items={items}
                 itemsFailed={itemsFailed}
-                onResume={() => handlePauseKey('resume')}
+                onResume={() => handlePauseAction('resume')}
                 onClose={() => setSettingsOpen(false)}
               />
             )}
@@ -177,7 +178,7 @@ const GamePage = () => {
         setRoomPassword={setRoomPassword}
         setGameMaster={setGameMaster}
         setRoomState={setRoomState}
-        onPauseKey={handlePauseKey}
+        onPauseKey={handlePauseAction}
         onExitGame={handleExitGame}
       />
       
