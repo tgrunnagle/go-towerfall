@@ -6,14 +6,20 @@ const PICTURE_INTERVAL_MS = 1000 / Constants.REPLAY_PICTURES_PER_SEC;
 const PICTURES_MS = Constants.REPLAY_BEFORE_MS + Constants.REPLAY_AFTER_MS;
 const MAX_PICTURES = Math.round(PICTURES_MS / PICTURE_INTERVAL_MS);
 
+// Whether a player that died is on the side that won: the winner itself, or a member of the team
+// that won
+const isOfWinner = (match, playerId) => (match.winnerTeam
+    ? match.scores?.some(score => score.playerId === playerId && score.team === match.winnerTeam)
+    : playerId === match.winnerId);
+
 // Whether the update that changed the match from one state to the next brings a winning kill:
-// a death that ends a round with a winner. A player can also win because the others left, even
-// if it dies at that moment.
+// a death that ends a round with a winner, a player or a team. A side can also win because the
+// others left, even if one of it dies at that moment.
 export function isWinningKill(previous, next, events) {
     return previous?.phase === 'playing'
         && ['round_over', 'match_over'].includes(next.phase)
-        && Boolean(next.winnerId)
-        && Boolean(events?.some(({ type, data }) => type === 'player_died' && data.objectID !== next.winnerId));
+        && Boolean(next.winnerId || next.winnerTeam)
+        && Boolean(events?.some(({ type, data }) => type === 'player_died' && !isOfWinner(next, data.objectID)));
 }
 
 // The last pictures of the world as this client drew it, and the replay of a winning kill,

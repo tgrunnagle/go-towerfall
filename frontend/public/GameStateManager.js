@@ -7,7 +7,7 @@ import { JumpPadGameObject, SpikesGameObject, TileGameObject } from './game_obje
 import { AnimationsManager, createBlinkPuff, createCatchFlash, createExplosionRing, createShieldPop, createSwapRing } from './AnimationsManager.js';
 import { BlockLayer } from './BlockLayer.js';
 import { Countdown, GO_STEP } from './Countdown.js';
-import { matchLeader } from './Crown.js';
+import { crownedIds } from './Crown.js';
 import { isDevMode } from './DevMode.js';
 import { Constants } from './Constants.js';
 import { createBurstAnimation, Impact, isReducedMotion } from './KillEffects.js';
@@ -324,11 +324,11 @@ export class GameStateManager {
         this.markLeader();
     }
 
-    // Tells each player whether it leads the match, which gives it a crown
+    // Tells each player whether it leads the match, alone or with its team, which gives it a crown
     markLeader() {
-        const leaderId = matchLeader(this.match);
+        const crowned = crownedIds(this.match);
         Object.entries(this.gameObjects).forEach(([objectId, gameObject]) => {
-            if (gameObject instanceof PlayerGameObject) gameObject.setClientState(objectId === leaderId, 'isLeader');
+            if (gameObject instanceof PlayerGameObject) gameObject.setClientState(crowned.has(objectId), 'isLeader');
         });
     }
 

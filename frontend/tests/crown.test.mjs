@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 
 import { Constants } from '../public/Constants.js';
-import { CROWN_HEIGHT_PX, CROWN_WIDTH_PX, matchLeader } from '../public/Crown.js';
+import { CROWN_HEIGHT_PX, CROWN_WIDTH_PX, crownedIds, matchLeader } from '../public/Crown.js';
 import { GameStateManager } from '../public/GameStateManager.js';
 import { FRAMES, sprites } from '../public/Sprites.js';
 import { FakeCanvas, installFakeBrowser, playerState, statesById } from './fake-browser.mjs';
@@ -119,4 +119,40 @@ test('the crown is a plain shape until its sheet loads', () => {
     manager.render(ctx, performance.now());
     assert.equal(fills.filter(color => color === Constants.CROWN_PLAIN_COLOR).length, 2, 'in the score and over the head');
     assert.equal(ctx.drawn.filter(({ name, args }) => name === 'drawImage' && args[0]?.sheet).length, 0, 'no sprite');
+});
+
+test('a team wears the crown', () => {
+    // Ann and Cy play Bob and Dee, at 2 to 0. Ann is the current player
+    const teamMatch = (team1Wins, team2Wins) => ({
+        phase: 'playing', round: team1Wins + team2Wins + 1, roundsToWin: 3, winnerId: '', winnerName: '',
+        scores: [
+            { playerId: 'ann', name: 'Ann', team: 1, wins: team1Wins }, { playerId: 'bob', name: 'Bob', team: 2, wins: team2Wins },
+            { playerId: 'cy', name: 'Cy', team: 1, wins: team1Wins }, { playerId: 'dee', name: 'Dee', team: 2, wins: team2Wins },
+        ],
+    });
+    const objectStates = statesById(
+        playerState('ann', { name: 'Ann', x: 100, y: PLAYER_Y, rad: 20, team: 1 }),
+        playerState('bob', { name: 'Bob', x: 300, y: PLAYER_Y, rad: 20, team: 2 }),
+        playerState('cy', { name: 'Cy', x: 500, y: PLAYER_Y, rad: 20, team: 1 }),
+        playerState('dee', { name: 'Dee', x: 700, y: PLAYER_Y, rad: 20, team: 2 }));
+    const manager = new GameStateManager();
+    manager.setCanvasSize(800, 600);
+    manager.setCurrentPlayerObjectId('ann');
+    manager.handleGameStateUpdate({ seq: 1, fullUpdate: true, objectStates, match: teamMatch(2, 0) });
+
+    const [inScore, ...overHeads] = crownsDrawn(manager);
+    // Left of the line of team 1, the first one, in its middle
+    const lineMiddle = Constants.OVERLAY_MARGIN_PX + Constants.MATCH_SCORE_PADDING_PX + 0.5 * Constants.MATCH_SCORE_LINE_HEIGHT_PX;
+    assert.deepEqual(inScore, {
+        x: scoreLineLeft('Ann, Cy  2') - Constants.CROWN_GAP_PX - CROWN_WIDTH_PX,
+        y: lineMiddle - CROWN_HEIGHT_PX / 2,
+    });
+    assert.deepEqual(overHeads.map(({ x }) => x + CROWN_WIDTH_PX / 2).sort((a, b) => a - b), [100, 500], 'over Ann and Cy');
+
+    assert.equal(matchLeader(teamMatch(2, 0)), 'team 1');
+    assert.equal(matchLeader(teamMatch(1, 3)), 'team 2');
+    assert.equal(matchLeader(teamMatch(1, 1)), null, 'a tie');
+    assert.deepEqual([...crownedIds(teamMatch(0, 1))], ['bob', 'dee']);
+    manager.handleGameStateUpdate({ seq: 2, objectStates: {}, match: teamMatch(1, 1) });
+    assert.deepEqual(crownsDrawn(manager), [], 'nobody leads a tie');
 });

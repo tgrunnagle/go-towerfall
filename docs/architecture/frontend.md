@@ -336,7 +336,7 @@ GameObject                        # Server/client state separation (L12-74)
 
 | Class | File | Purpose |
 |-------|------|---------|
-| **PlayerGameObject** | [PlayerGameObject.js](../../frontend/public/game_objects/PlayerGameObject.js) | Renders as an archer (`drawArcher()`, L310-342, see Player sprite below) tinted by `getPlayerColor()` (L206-208), which turns the player ID into a hue at a fixed saturation and lightness, or with most of that colour gone while it is committed (see Dash and commitment below). Around and above it: the shot indicator (see below), the name, and an icon per arrow (L375-395). Only the current player gets a marker above its name and a short dotted line from the bow at the exact aim (L431-443). The leader of a match wears a crown above that (see [Match score](#match-score-matchscorejs)). Death animation with blinking where the player died, for 3 s or until the player lives again (L602-629): `setServerState()` ignores the velocity of a dead player, which a full update reports as falling. |
+| **PlayerGameObject** | [PlayerGameObject.js](../../frontend/public/game_objects/PlayerGameObject.js) | Renders as an archer (`drawArcher()`, L310-342, see Player sprite below) tinted by `getPlayerColor()`, which turns the player ID into a hue at a fixed saturation and lightness, or in a match with teams gives every player of a team the hue of its team (`sideColor()`, `TEAM_HUES`: orange for team 1, blue for team 2), or with most of that colour gone while it is committed (see Dash and commitment below). Around and above it: the shot indicator (see below), the name, and an icon per arrow (L375-395). Only the current player gets a marker above its name and a short dotted line from the bow at the exact aim (L431-443). The leader of a match wears a crown above that (see [Match score](#match-score-matchscorejs)). Death animation with blinking where the player died, for 3 s or until the player lives again (L602-629): `setServerState()` ignores the velocity of a dead player, which a full update reports as falling. |
 | **BulletGameObject** | [BulletGameObject.js](../../frontend/public/game_objects/BulletGameObject.js) | Create animation shows predicted trajectory (L6-24). Destroy animation shows expanding red circle (L26-44). |
 | **ArrowGameObject** | [ArrowGameObject.js](../../frontend/public/game_objects/ArrowGameObject.js) | Renders as a sprite with its tail at the position and its tip 20 px ahead (L71-89), like the server's hitbox, turned to the last `dir` the server sent. A landed arrow's state has no `dir`, except that of a bouncy arrow, so it keeps that angle, and one first seen landed points straight down (L10-12, kept by `setServerState()`, L18-24). One seen landing **quivers**: `quiverAngle()` (L93-98) turns it by up to `ARROW_QUIVER_MAX_RAD` (8 degrees) around its tip, settling within `ARROW_QUIVER_TIME_SEC` (0.25 s). Destroy animation shows an expanding 'X' for `ARROW_DESTROY_ANIMATION_TIME` (L146-173). |
 | **ItemGameObject** | [ItemGameObject.js](../../frontend/public/game_objects/ItemGameObject.js) | An item that lies in the arena, drawn by its kind (see Items below). No animations. |
@@ -466,13 +466,13 @@ A `player_died` event makes a kill felt, on top of the blink of the body:
 
 ### Replay ([Replay.js](../../frontend/public/Replay.js))
 
-- **Winning kill**: the death that ends a round with a winner, the last round of a match included.
+- **Winning kill**: the death that ends a round with a winner, a player or in a match with teams a team (`winnerTeam`), the last round of a match included.
 - **Replay**: the last moments around a winning kill, shown again at half speed, with the word "Replay" at the bottom centre.
 
 The server sends nothing for it: the client shows pictures of what it has drawn itself, so a replay shows a cloaked player only as this client saw it then, and includes the shake and the hit-pause.
 
 - **Pictures.** In a match room, `keep()` (L86-98) copies the canvas after `renderWorld()` and before the overlays, for the last 1.2 s, at most `REPLAY_PICTURES_PER_SEC` (60) a second. Each has half the size of the room in game pixels (400x300), which is the size of the art's own pixels. The at most 72 canvases are used again and take about 35 MB. `reset()` frees them: when the game is left, also with the browser's Back button, and when the client joins or rejoins a room. In free play and with reduced motion none are kept.
-- **Start.** `isWinningKill()` (L12-17) finds it in the update that ends the round, which carries the new phase and the deaths of its tick: the phase leaves `playing`, somebody has won, and somebody other than the winner has died. So there is no replay after a draw, or after a win because the others left. `start()` (L42-51) also refuses one with reduced motion, or with less than `REPLAY_MIN_MS` (0.5 s) of pictures, as after a join or on a page that was hidden.
+- **Start.** `isWinningKill()` (L12-17) finds it in the update that ends the round, which carries the new phase and the deaths of its tick: the phase leaves `playing`, somebody has won, and somebody other than the winner has died, or with teams somebody who is not of the team that won, as `match.scores` tells. So there is no replay after a draw, or after a win because the others left. `start()` (L42-51) also refuses one with reduced motion, or with less than `REPLAY_MIN_MS` (0.5 s) of pictures, as after a join or on a page that was hidden.
 - **Times.** It begins `REPLAY_DELAY_MS` (0.4 s) after that update, and shows what happened from `REPLAY_BEFORE_MS` (1 s) before the update to `REPLAY_AFTER_MS` (0.2 s) after it at `REPLAY_SPEED` (0.5), so it takes 2.4 s. With fewer pictures it begins with the oldest one and is shorter. It is over 2.8 s after the update, which fits in the 3 s of `round_over` (see [backend.md](backend.md#matches)).
 - **Meanwhile** it stands in for the world only. The overlays and the reticle are drawn over it, and messages, keys, the aim and the sounds of the game go on. No sound plays again, and no pictures are taken. It ends at once when the phase changes, as at the start of the next round's [countdown](#match-score-matchscorejs), or when the game is left.
 - **Soon after a countdown** the pictures from before the kill show the players as they waited for it to end. The numbers are an overlay, so they are not in them.
@@ -495,9 +495,11 @@ The last kills, at the top right, below the training box if there is one. A line
 
 In a match room every `GameState` message carries `match` (see [backend.md](backend.md#matches)). `drawMatchScore()` (L43-74) draws it at the top centre, and returns where it ends, for players and spectators: a line per player with its name, cut to `OVERLAY_NAME_LENGTH` (16) characters, and its wins, in the player's colour. Below them it says that the game waits for a second player, who won the round or the match, or "Draw". In free play there is no `match` and nothing is drawn.
 
+**Teams.** In a match with [teams](backend.md#matches) each entry of `match.scores` has `team` and the wins of the team. The score then has one line per team instead, team 1 first, with the names of its players in the order they joined, separated by commas, and the wins of the team, in the colour of the team, as "Ann, Cy  2". A team of more than `TEAM_NAMES_PER_LINE` (4) players goes on in the lines below, without the wins. When a team has won, `match.winnerTeam` names it, and the line below says "Orange wins the round" or "Blue wins the match" (`TEAM_NAMES`). An award is in the colour of its player's team.
+
 **Awards.** At the end of a match `match` carries the [awards](backend.md#matches) of the match, and for the 6 s of `match_over` a line per award follows the winner, in the order sent: its title, the player's name cut to 16 characters, and the count, as "Trigger-happy  Ann  12", in the colour of that player, also one that has left. `AWARD_TITLES` (L26-32) names the kinds: "Best catcher" (`catches`), "Head stomper" (`stomps`), "Trigger-happy" (`shots`), "Always dashing" (`dashes`) and "Own worst enemy" (`self_kills`). A kind that is not there is not shown, so the server can add one before the client knows it. With 16 players and all five awards the box still fits on the canvas.
 
-**Crown.** The [leader](backend.md#matches) of a match wears a crown. `matchLeader()` in [Crown.js](../../frontend/public/Crown.js) works it out from `match.scores`: the one player with the most wins, and nobody with a tie for the most, before anybody has won, or in free play. No message names it. The score draws the crown to the left of the leader's line, and leaves as much room at the right, so that the names stay centred. `GameStateManager.markLeader()` tells each player whether it leads after every update, and `PlayerGameObject.drawLeaderCrown()` draws the crown centred above its head: over the arrow icons, or for the current player over its marker. A player that a [cloak](#items) hides from this client is drawn as a shimmer only, so it has no crown in the arena, and the score does not tell where it is. The crown is the `crown` frame of `crown.png`, which `scripts/generate-art.js` draws, or a plain gold shape with three points until the sheet loads.
+**Crown.** The [leader](backend.md#matches) of a match wears a crown. `matchLeader()` in [Crown.js](../../frontend/public/Crown.js) works it out from `match.scores`: the one player with the most wins, or with teams the one team, and nobody with a tie for the most, before anybody has won, or in free play. No message names it. `crownedIds()` gives the players that wear it: the leader, or every player of the leading team. The score draws the crown to the left of the leader's line, or of the leading team's, and leaves as much room at the right, so that the names stay centred. `GameStateManager.markLeader()` tells each player whether it leads after every update, and `PlayerGameObject.drawLeaderCrown()` draws the crown centred above its head: over the arrow icons, or for the current player over its marker. A player that a [cloak](#items) hides from this client is drawn as a shimmer only, so it has no crown in the arena, and the score does not tell where it is. The crown is the `crown` frame of `crown.png`, which `scripts/generate-art.js` draws, or a plain gold shape with three points until the sheet loads.
 
 **Round start.** The server forgets the held keys when it places the players, at the start of the countdown of a round. So when `isRoundStart()` (L8-11) finds that a countdown has started, `Game.resendMoveKeys()` sends a key-down for A and D if they are still held, the last pressed one last. The server remembers them, and the player walks as soon as the countdown ends, without a new press. Nothing is sent again when `playing` starts. W, S and Space are not sent again, since they act when they are pressed, not while they are held.
 
@@ -582,7 +584,7 @@ Simple two-route setup using BrowserRouter (L9-16):
 
 Game lobby with create/join forms.
 
-**State** (L50-67): activeOption, roomName, roomCode, playerName, roomPassword, isSpectator, error, isLoading, maps, selectedMap, roundsToWin, wantsMapRotation, isSuddenDeathTicked, itemChoice, items, itemsFailed, untickedKinds, itemsDialogOpen
+**State**: activeOption, roomName, roomCode, playerName, roomPassword, isSpectator, error, isLoading, maps, selectedMap, roundsToWin, wantsMapRotation, isSuddenDeathTicked, wantsTeams, itemChoice, items, itemsFailed, untickedKinds, itemsDialogOpen
 
 **Key functions:**
 - `loadMaps()` (L75-91) - Fetches available maps on mount
@@ -600,12 +602,15 @@ Game lobby with create/join forms.
 | Player Name | Room Password |
 | Map Selection | Player Name |
 | First to | Join as Spectator checkbox |
+| Teams | |
 | New map every round | |
 | Sudden death checkbox | |
 | Items | |
 | Item Drop Rate | |
 
 **First to** is the number of round wins that wins a match: 3, 5 (preselected) or 10, or free play, which is sent as `roundsToWin: 0`. The name fields take at most 64 characters, the server's limit.
+
+**Teams** says who plays against whom in a match: "Everyone for themselves" (preselected) or "Two teams", sent as `teams` (see Teams under [backend.md](backend.md#matches)). Free play has no rounds, so there it shows "Everyone for themselves", is disabled, and is sent as `false`; the choice comes back with the rounds.
 
 **New map every round** is a checkbox, ticked at first, sent as `mapRotation` (see [backend.md](backend.md#matches)). Free play has no rounds, so there it is off and disabled, and sent as `false`; the choice comes back with the rounds. While it is ticked a hint below the map says that this is the map of the first round. The browser tests untick it unless a test asks for rotation (`fillCreateForm()` in `test/e2e/game.js`), since they rely on their map.
 
@@ -667,7 +672,7 @@ Axios instance with 5s timeout. Base URL from `window.APP_CONFIG.BACKEND_API_URL
 |----------|----------|---------|----------|
 | `getMaps()` | GET `/api/maps` | - | `{maps: [{type, name}]}` |
 | `getItems()` | GET `/api/items` | - | `{items: [{kind, type, name, description}]}` |
-| `createGame()` | POST `/api/createGame` | `{playerName, roomName, mapType, roundsToWin, suddenDeath, itemDrops, itemKinds?, itemDropIntervalSec?}` | `{roomId, playerId, playerToken, roomCode, canvasSizeX, canvasSizeY}` |
+| `createGame()` | POST `/api/createGame` | `{playerName, roomName, mapType, roundsToWin, mapRotation, suddenDeath, teams, itemDrops, itemKinds?, itemDropIntervalSec?}` | `{roomId, playerId, playerToken, roomCode, canvasSizeX, canvasSizeY}` |
 | `joinGame()` | POST `/api/joinGame` | `{playerName, roomCode, roomPassword, isSpectator}` | `{roomId, playerId, playerToken, roomCode, isSpectator, canvasSizeX, canvasSizeY, trainingMode?, tickMultiplier?, maxGameDurationSec?, maxKills?}` |
 | `getTrainingSessions()` | GET `/api/training/sessions` | - | `{sessions: [...]}` |
 

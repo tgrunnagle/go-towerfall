@@ -1,25 +1,7 @@
 import {
-  aimAt, DRAW_MS, expect, expectOnGround, expectPlayers, expectPlaying, expectShown, fillCreateForm, heldMap, heldPlayers,
-  OPEN_MAP_TYPE, openCreateForm, shownTexts, startedRequest, startTwoPlayerGame, test,
+  expect, expectOnGround, expectPlayers, expectPlaying, expectShown, fillCreateForm, heldMap, heldPlayers,
+  OPEN_MAP_TYPE, openCreateForm, shoot, shownTexts, startedRequest, startTwoPlayerGame, test,
 } from './game.js';
-
-// Points the mouse of shooter at target and shoots at full charge. Both stand on the ground.
-async function shoot(page, shooter, target) {
-  const { from, angle } = await aimAt(page, shooter, target);
-  const mouse = await page.evaluate(({ x, y }) => {
-    const { canvas, canvasSizeX, canvasSizeY } = window.gameInstance;
-    const rect = canvas.getBoundingClientRect();
-    return {
-      x: rect.left + canvas.clientLeft + x * canvas.clientWidth / canvasSizeX,
-      y: rect.top + canvas.clientTop + y * canvas.clientHeight / canvasSizeY,
-    };
-  }, { x: from.x + 300 * Math.cos(angle), y: from.y + 300 * Math.sin(angle) });
-
-  await page.mouse.move(mouse.x, mouse.y);
-  await page.mouse.down();
-  await page.waitForTimeout(DRAW_MS);
-  await page.mouse.up();
-}
 
 // Records each step of a countdown that the page draws from now on, with the lines of the score
 // in the first frame that shows it, as in ['3', 'Alice  0', 'Bob  0']

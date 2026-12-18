@@ -24,7 +24,7 @@ A Go-based WebSocket server with a React frontend designed for multiplayer onlin
 - Dashes, double jumps and wall jumps
 - Seven maps, each with its own pixel-art theme, one of them with jump pads and spikes
 - 16 items, from bomb arrows and black holes to low gravity; choose which ones drop
-- Matches to 3, 5 or 10 rounds, or free play
+- Matches to 3, 5 or 10 rounds, or free play, everyone for themselves or in two teams
 - Keyboard and mouse, or Xbox controller
 - Go game server that runs the simulation and sends real-time state over WebSockets
 - React frontend with a canvas game client that interpolates movement
@@ -189,7 +189,8 @@ task release:verify VERSION=X.Y.Z
 - The last player standing wins the round. If nobody is left, or 60 seconds pass, it is a draw
 - With sudden death, which you can turn on when you create a match, lava rises from the bottom of the room after 40 seconds and has covered it by 60. It kills who is below its surface, so get to high ground
 - The first to win the chosen number of rounds wins the match. In free play there are no rounds, and killed players come back after 5 seconds
-- The leader of a match wears a crown. If items drop, a player 2 or more wins behind whoever has the most starts each round with a shield, which saves you from one death
+- In a match of two teams, orange and blue, the last team standing wins the round, and nobody can hurt a teammate. Who joins goes to the smaller team, and a new match evens out the teams. If a team leaves during a match, the other one wins it
+- The leader of a match wears a crown, and with teams the whole leading team does. If items drop, a player 2 or more wins behind whoever has the most starts each round with a shield, which saves you from one death, and with teams so does every player of a team that far behind
 - Kill other players with an arrow, or by landing on them from above
 - You start each life with four arrows and can carry no more than that. Pick up arrows from the ground before they vanish after 15 seconds, or catch them in flight
 - Hold a shot longer for more power, but not too long, or it breaks
