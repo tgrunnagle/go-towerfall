@@ -1,4 +1,4 @@
-"""Train PPO in 1v1 and free-for-all rooms at once: how ppo_gen_002 was made.
+"""Train PPO in 1v1 and free-for-all rooms at once: how ppo_gen_002 and 003 were made.
 
 `bot train start` trains against one opponent in one process. This script steps
 each kind of room in a worker process of its own, against frozen models, the
@@ -11,18 +11,27 @@ Usage, from bot2/, against a server with TRAINING_STEP_API_ENABLED=true:
         --phase 1 --out checkpoints/phase1
     uv run python scripts/train_free_for_all.py --url http://localhost:<port> \\
         --phase 2 --out checkpoints/phase2 --init checkpoints/phase1/<last checkpoint>
+    uv run python scripts/train_free_for_all.py --url http://localhost:<port> \\
+        --phase 3 --out checkpoints/phase3
 
 Phase 1 trains on from ppo_gen_001, mostly against one and two copies of it. That
 was enough to beat it, but the model forgot how to play the rule-based bots, so
 phase 2 trains on against a broader mix of both earlier models, the rule-based bots
-and itself. `PHASES` has the rooms, steps and seeds of each.
+and itself. Those two made ppo_gen_002. Phase 3 trains on from ppo_gen_002, mostly
+against it (alone, two of it, and with ppo_gen_001), which made ppo_gen_003.
+`PHASES` has the rooms, steps and seeds of each.
+
+The rooms take all of a server's 256 stepped rooms (16 workers of 16), so
+evaluate on another server while one trains.
 
 It writes SB3 checkpoints to --out, also when it ends early: on Ctrl+C, on an
 error, and once a file named STOP is there, and registers nothing. Evaluate one with `bot model evaluate <path>`.
 
 A run does not repeat exactly: self-play opponents change weights by wall-clock
 time. ppo_gen_002 was also trained before the agent's seat in a free-for-all
-was drawn over the join order, so even its seeds give other episodes now.
+was drawn over the join order, so even its seeds give other episodes now. The run
+behind ppo_gen_003 lost its server at 61.8M steps and went on from that checkpoint
+with --init, which started the schedules and the seeds over from there.
 """
 
 from __future__ import annotations
@@ -55,6 +64,9 @@ RULE_BASED = "rule_based"
 RULE_BASED_VARIED = "rule_based_varied"
 GEN_0 = "ppo_gen_000"
 GEN_1 = "ppo_gen_001"
+GEN_2 = "ppo_gen_002"
+FROZEN = (GEN_0, GEN_1, GEN_2)
+"""The registry models a lineup may name."""
 
 ROOMS_PER_WORKER = 16
 MAX_EPISODE_STEPS = 750
@@ -88,19 +100,25 @@ class Phase:
         lineups: One worker process each
         planned_steps: Where the learning rate and entropy schedules end
         stop_at: Where the run stops, counting the starting model's steps. The
-            runs behind ppo_gen_002 were stopped here by hand
+            runs behind ppo_gen_002 and ppo_gen_003 were stopped here by hand
         seed: The first worker's seed; each further one adds 1
+        init: The registry model it trains on from when --init is not given, or
+            None if it needs --init
     """
 
     lineups: tuple[Lineup, ...]
     planned_steps: int
     stop_at: int
     seed: int
+    init: str | None = None
 
 
 ONE_GEN_1: Lineup = ((GEN_1,),)
 TWO_GEN_1: Lineup = ((GEN_1,), (GEN_1,))
 MIXED: Seat = (GEN_1, GEN_0, RULE_BASED_VARIED)
+ONE_GEN_2: Lineup = ((GEN_2,),)
+TWO_GEN_2: Lineup = ((GEN_2,), (GEN_2,))
+GEN_1_AND_2: Lineup = ((GEN_1,), (GEN_2,))
 
 PHASES = {
     # Mostly gen 1, alone and as two opponents. The result beat it in 1v1 and in
@@ -116,6 +134,7 @@ PHASES = {
         planned_steps=70_000_000,
         stop_at=36_763_264,
         seed=2000,
+        init=GEN_1,
     ),
     # Every opponent it should beat, which brought rule_based back to 99%.
     2: Phase(
@@ -132,6 +151,24 @@ PHASES = {
         planned_steps=75_000_000,
         stop_at=59_540_032,
         seed=5000,
+    ),
+    # Gen 3: on from ppo_gen_002, mostly against it, alone, as two opponents and
+    # with ppo_gen_001, keeping some of every earlier opponent and itself.
+    3: Phase(
+        lineups=(
+            *[ONE_GEN_2] * 4,
+            *[TWO_GEN_2] * 4,
+            *[GEN_1_AND_2] * 3,
+            TWO_GEN_1,
+            ONE_GEN_1,
+            ((SELF,),),
+            ((SELF,), (GEN_2,)),
+            ((GEN_0, RULE_BASED_VARIED),),
+        ),
+        planned_steps=130_000_000,
+        stop_at=80_085_568,
+        seed=7000,
+        init=GEN_2,
     ),
 }
 
@@ -444,6 +481,17 @@ def make_worker_env(
     return WorkerVecEnv()
 
 
+SCHEDULE_ATTRIBUTES = ("learning_rate", "lr_schedule")
+"""Left out of checkpoints: this script's schedules are closures, which would
+pickle the paths of its source files. A checkpoint loads with SB3's constant
+default, and `train` sets the schedule again when it trains on from one."""
+
+
+def save_checkpoint(model: Any, path: Path) -> None:
+    """Save an SB3 checkpoint without the learning-rate schedule."""
+    model.save(path, exclude=list(SCHEDULE_ATTRIBUTES))
+
+
 def make_callback(
     lineups: Sequence[Lineup],
     rooms: int,
@@ -480,7 +528,9 @@ def make_callback(
                 export_policy(self.model, pool / f"{SELF}.npz")
             if self.num_timesteps - self._saved >= CHECKPOINT_INTERVAL:
                 self._saved = self.num_timesteps
-                self.model.save(out / f"checkpoint_{self.num_timesteps}.zip")
+                save_checkpoint(
+                    self.model, out / f"checkpoint_{self.num_timesteps}.zip"
+                )
             if self._rollouts % LOG_INTERVAL_ROLLOUTS == 0:
                 self._log()
             self._rollouts += 1
@@ -522,7 +572,7 @@ def train(
 
     pool = out / "pool"
     pool.mkdir(parents=True, exist_ok=True)
-    for name in (GEN_0, GEN_1):
+    for name in FROZEN:
         path = REGISTRY_DIR / "models" / name / "model.zip"
         export_policy(PPO.load(path, device="cpu"), pool / f"{name}.npz")
     learner = PPO.load(init, device="cpu")
@@ -578,7 +628,7 @@ def train(
         finally:
             # Also when a worker failed: the weights are still good.
             last = out / f"checkpoint_{model.num_timesteps}.zip"
-            model.save(last)
+            save_checkpoint(model, last)
         return last
     finally:
         env.close()
@@ -594,7 +644,8 @@ def main() -> None:
     parser.add_argument(
         "--init",
         type=Path,
-        help="SB3 model to train on from (phase 1: ppo_gen_001 by default)",
+        help="SB3 model to train on from (by default the phase's registry model; "
+        "phase 2 has none)",
     )
     parser.add_argument(
         "--rooms",
@@ -608,16 +659,16 @@ def main() -> None:
     parser.add_argument("--device", default="auto", help="Torch device of the learner")
     args = parser.parse_args()
 
-    if args.init is None and args.phase != 1:
-        parser.error("phase 2 needs --init, phase 1's last checkpoint")
+    phase = PHASES[args.phase]
+    if args.init is None and phase.init is None:
+        parser.error(f"phase {args.phase} needs --init")
     if args.rooms < 1:
         parser.error(f"--rooms must be at least 1, got {args.rooms}")
-    phase = PHASES[args.phase]
     last = train(
         url=args.url,
         phase=phase,
         out=args.out,
-        init=args.init or REGISTRY_DIR / "models" / GEN_1 / "model.zip",
+        init=args.init or REGISTRY_DIR / "models" / str(phase.init) / "model.zip",
         rooms=args.rooms,
         stop_at=phase.stop_at if args.stop_at is None else args.stop_at,
         device=args.device,

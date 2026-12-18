@@ -118,9 +118,12 @@ class OpponentEvaluation(BaseModel):
 
     Attributes:
         opponent: The opponent evaluated against (a stage name, such as
-            "stationary" or "rule_based", or a registry model's ID)
-        num_opponents: Players of that opponent in each room. With more than one
-            the episodes were free-for-alls, which the last one standing wins
+            "stationary" or "rule_based", or a registry model's ID), or a
+            comma-separated list of one per seat, as `model evaluate --opponent`
+            takes it, when the seats had different opponents
+        num_opponents: Players of that opponent in each room (as many as the
+            list names, for a list). With more than one the episodes were
+            free-for-alls, which the last one standing wins
         episodes: Episodes completed
         wins: Episodes the agent killed the opponent in, with an arrow or a
             stomp; in a free-for-all, episodes it outlived every opponent in
@@ -152,6 +155,8 @@ class OpponentEvaluation(BaseModel):
     @property
     def opponent_label(self) -> str:
         """The opponent for display, with how many there were if several."""
+        if "," in self.opponent:
+            return " + ".join(self.opponent.split(","))
         if self.num_opponents == 1:
             return self.opponent
         return f"{self.opponent} x{self.num_opponents}"

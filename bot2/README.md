@@ -142,7 +142,7 @@ uv run python -m bot.cli train resume \
 
 ### Training on from the pretrained models
 
-[pretrained/](pretrained/) is a committed registry with three models. Win rates (with 95%
+[pretrained/](pretrained/) is a committed registry with four models. Win rates (with 95%
 CI) are over 1,000 one-life episodes each on the default map:
 
 | Model | Steps | vs `rule_based` | vs `rule_based_varied` | Wins by stomp |
@@ -150,6 +150,7 @@ CI) are over 1,000 one-life episodes each on the default map:
 | `ppo_gen_000` | 16M | 86.5% (84.2% to 88.5%) | 68.5% (65.6% to 71.3%) | 99% |
 | `ppo_gen_001` | 29M | 99.7% (99.1% to 99.9%) | 96.2% (94.8% to 97.2%) | 0.2% and 3% |
 | `ppo_gen_002` | 60M | 99.5% (98.8% to 99.8%) | 99.1% (98.3% to 99.5%) | 0.2% and 0.5% |
+| `ppo_gen_003` | 80M | 92.3% (90.5% to 93.8%) | 94.6% (93.0% to 95.8%) | 0.4% and 0.3% |
 
 `ppo_gen_001` was trained on from `ppo_gen_000` with `stomp_kill_reward: 0.2`, where an
 arrow kill earns 1.0, and wins by shooting. It beats `ppo_gen_000` in 60.7% of episodes
@@ -163,6 +164,20 @@ in 92.7% (90.9% to 94.2%) of free-for-alls against two `ppo_gen_001`, where an e
 would win about a third. The CLI trains against one opponent only, so this model was made
 with [scripts/train_free_for_all.py](scripts/train_free_for_all.py), in two phases that its
 docstring describes. It writes checkpoints and registers nothing.
+
+`ppo_gen_003` was trained on from `ppo_gen_002` by the script's phase 3, mostly against
+`ppo_gen_002`: alone, two of it, and with `ppo_gen_001`. Its win rates in the formats it
+was trained for:
+
+| Opponents | `ppo_gen_003` (95% CI) | `ppo_gen_002` |
+|---|---|---|
+| `ppo_gen_002` | 83.6% (81.2% to 85.8%) | about 50% |
+| Two `ppo_gen_002`, free-for-all | 84.3% (81.9% to 86.4%) | about a third |
+| `ppo_gen_001` and `ppo_gen_002`, free-for-all | 81.4% (78.9% to 83.7%) | 32.0% (200 episodes) |
+| Two `ppo_gen_001`, free-for-all | 85.1% (82.8% to 87.2%) | 92.7% |
+
+It beats `ppo_gen_001` in 96.2% of episodes and `ppo_gen_000` in 97.4%. Phase 3 had no
+room against `rule_based`, and its win rate there fell from 99.5% to 92.3%.
 
 A run registers its models beside the one it starts from, so train in a copy. The copy's
 directory must not exist yet, or `cp -r` puts the copy inside it:
@@ -331,6 +346,7 @@ uv run python -m bot.cli model evaluate <id> --opponent rule_based --episodes 20
 uv run python -m bot.cli model evaluate .training_runs/<run-id>/checkpoints/checkpoint_2000000.zip --episodes 200  # Evaluate a checkpoint
 uv run python -m bot.cli model evaluate <id> --opponent <other-id> --episodes 200  # vs another registry model
 uv run python -m bot.cli model evaluate <id> --opponent <other-id> --num-opponents 2  # free-for-all against two of them; the last one standing wins
+uv run python -m bot.cli model evaluate <id> --opponent <id-a>,<id-b>  # free-for-all against two different opponents
 uv run python -m bot.cli model export <id> --output model.zip  # Export model
 ```
 

@@ -32,6 +32,8 @@ from bot.training.registry import (
 app = typer.Typer(no_args_is_help=True)
 
 DEFAULT_REGISTRY_PATH = "./model_registry"
+MAX_OPPONENTS = 3
+"""The most opponents a room may have: the observation holds three."""
 
 
 def get_registry(registry_path: str) -> ModelRegistry:
@@ -235,6 +237,28 @@ def _evaluation_opponent(
         raise typer.Exit(1)
 
 
+def _opponent_seats(opponent: str, num_opponents: int | None) -> list[str]:
+    """Who plays each opponent seat, from --opponent and --num-opponents, or exit."""
+    names = [name.strip() for name in opponent.split(",")]
+    if any(not name for name in names):
+        print_error(f"--opponent has an empty name: '{opponent}'")
+        raise typer.Exit(1)
+    if len(names) == 1:
+        return names * (num_opponents or 1)
+    if len(names) > MAX_OPPONENTS:
+        print_error(
+            f"--opponent names {len(names)} opponents, at most {MAX_OPPONENTS} fit"
+        )
+        raise typer.Exit(1)
+    if num_opponents is not None and num_opponents != len(names):
+        print_error(
+            f"--opponent names {len(names)} opponents but --num-opponents is "
+            f"{num_opponents}"
+        )
+        raise typer.Exit(1)
+    return names
+
+
 @app.command("evaluate")
 def evaluate_model(
     model_id: Annotated[
@@ -284,19 +308,22 @@ def evaluate_model(
         typer.Option(
             "--opponent",
             "-o",
-            help=f"Opponent: {' or '.join(OPPONENT_STAGES)}, or a registry model's ID",
+            help=f"Opponent: {' or '.join(OPPONENT_STAGES)}, or a registry model's ID. "
+            "A comma-separated list names one opponent per seat of a free-for-all, "
+            "e.g. ppo_gen_001,ppo_gen_002",
         ),
     ] = "stationary",
     num_opponents: Annotated[
-        int,
+        int | None,
         typer.Option(
             "--num-opponents",
             min=1,
-            max=3,
-            help="Opponents in each room. With more than one it is a free-for-all, "
-            "which the last one standing wins",
+            max=MAX_OPPONENTS,
+            help="Opponents in each room (default: 1, or as many as --opponent "
+            "lists). With more than one it is a free-for-all, which the last one "
+            "standing wins",
         ),
-    ] = 1,
+    ] = None,
     num_envs: Annotated[
         int,
         typer.Option(
@@ -320,13 +347,14 @@ def evaluate_model(
         uv run python -m bot.cli model evaluate ppo_gen_003 --opponent rule_based
         uv run python -m bot.cli model evaluate ppo_gen_003 --opponent ppo_gen_000
         uv run python -m bot.cli model evaluate ppo_gen_003 --opponent ppo_gen_000 --num-opponents 2
+        uv run python -m bot.cli model evaluate ppo_gen_003 --opponent ppo_gen_001,ppo_gen_002
         uv run python -m bot.cli model evaluate .training_runs/abc123/checkpoints/checkpoint_2000000.zip
     """
+    seats = _opponent_seats(opponent, num_opponents)
+    num_opponents = len(seats)
     opponent_players = [
-        _evaluation_opponent(
-            opponent, registry_path, None if seed is None else seed + seat
-        )
-        for seat in range(num_opponents)
+        _evaluation_opponent(name, registry_path, None if seed is None else seed + seat)
+        for seat, name in enumerate(seats)
     ]
 
     checkpoint = Path(model_id)
@@ -356,10 +384,14 @@ def evaluate_model(
         print_error(f"Failed to load model: {e}")
         raise typer.Exit(1)
 
-    players = f" x{num_opponents}" if num_opponents > 1 else ""
+    if len(set(seats)) == 1:
+        players = f" x{num_opponents}" if num_opponents > 1 else ""
+        opponents_text = f"{seats[0]}{players}"
+    else:
+        opponents_text = " + ".join(seats)
     console.print(f"[bold]Evaluating:[/bold] {model_id}")
     console.print(f"[bold]Steps trained:[/bold] {model.num_timesteps:,}")
-    console.print(f"[bold]Opponent:[/bold] {opponent}{players}")
+    console.print(f"[bold]Opponent:[/bold] {opponents_text}")
     console.print(f"[bold]Episodes:[/bold] {episodes}")
     console.print()
 

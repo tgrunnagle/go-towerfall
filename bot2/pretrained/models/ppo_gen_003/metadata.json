@@ -1,0 +1,233 @@
+{
+  "model_id": "ppo_gen_003",
+  "generation": 3,
+  "created_at": "2026-12-17T23:51:14.976529Z",
+  "training_duration_seconds": 0.0,
+  "opponent_model_id": "ppo_gen_002",
+  "training_metrics": {
+    "total_episodes": 0,
+    "total_timesteps": 80085568,
+    "average_reward": 0.65,
+    "average_episode_length": 35.6,
+    "win_rate": 0.836,
+    "average_kills": 0.85,
+    "average_deaths": 0.16,
+    "kills_deaths_ratio": 5.16
+  },
+  "hyperparameters": {
+    "n_steps": 128,
+    "batch_size": 4096,
+    "n_epochs": 5,
+    "learning_rate": "3e-4, linear decay",
+    "gamma": 0.995,
+    "gae_lambda": 0.95,
+    "ent_coef": "0.01, linear decay towards 0.003",
+    "hidden_sizes": [
+      256,
+      256
+    ],
+    "num_envs": 256,
+    "free_for_all_reward": {
+      "kill_reward": 0.3,
+      "win_reward": 1.0,
+      "death_penalty": -1.0
+    }
+  },
+  "architecture": {
+    "observation_size": 282,
+    "action_size": 28,
+    "action_dims": [
+      3,
+      2,
+      2,
+      2,
+      3,
+      16
+    ],
+    "hidden_size": 256,
+    "actor_hidden": 128,
+    "critic_hidden": 128
+  },
+  "checkpoint_path": "models/ppo_gen_003/model.zip",
+  "format": "sb3",
+  "notes": "Trained on from ppo_gen_002 (59.5M steps) to 80.1M steps on 256 stepped rooms by phase 3 of scripts/train_free_for_all.py: 1v1 and free-for-all with two opponents, mostly against ppo_gen_002 (alone, two of it, and with ppo_gen_001), with some ppo_gen_001, ppo_gen_000, rule_based_varied and its own latest weights. Trained outside the CLI, so the training episodes and duration were not recorded (0).",
+  "evaluations": [
+    {
+      "opponent": "ppo_gen_002",
+      "num_opponents": 1,
+      "episodes": 1000,
+      "wins": 836,
+      "losses": 164,
+      "draws": 0,
+      "win_rate": 0.836,
+      "win_rate_low": 0.812,
+      "win_rate_high": 0.858,
+      "play": {
+        "wins_by_arrow": 750,
+        "wins_by_stomp": 86,
+        "wins_without_kill": 0,
+        "losses_by_arrow": 134,
+        "losses_by_stomp": 30,
+        "trades": 11,
+        "avg_catches": 0.41,
+        "avg_shots": 3.96,
+        "avg_dashes": 3.11
+      }
+    },
+    {
+      "opponent": "ppo_gen_002",
+      "num_opponents": 2,
+      "episodes": 1000,
+      "wins": 843,
+      "losses": 157,
+      "draws": 0,
+      "win_rate": 0.843,
+      "win_rate_low": 0.819,
+      "win_rate_high": 0.864,
+      "play": {
+        "wins_by_arrow": 571,
+        "wins_by_stomp": 89,
+        "wins_without_kill": 183,
+        "losses_by_arrow": 138,
+        "losses_by_stomp": 19,
+        "trades": 62,
+        "avg_catches": 0.04,
+        "avg_shots": 3.04,
+        "avg_dashes": 2.09
+      }
+    },
+    {
+      "opponent": "ppo_gen_001,ppo_gen_002",
+      "num_opponents": 2,
+      "episodes": 1000,
+      "wins": 814,
+      "losses": 186,
+      "draws": 0,
+      "win_rate": 0.814,
+      "win_rate_low": 0.789,
+      "win_rate_high": 0.837,
+      "play": {
+        "wins_by_arrow": 723,
+        "wins_by_stomp": 91,
+        "wins_without_kill": 0,
+        "losses_by_arrow": 158,
+        "losses_by_stomp": 28,
+        "trades": 37,
+        "avg_catches": 0.08,
+        "avg_shots": 3.82,
+        "avg_dashes": 2.75
+      }
+    },
+    {
+      "opponent": "ppo_gen_001",
+      "num_opponents": 2,
+      "episodes": 1000,
+      "wins": 851,
+      "losses": 149,
+      "draws": 0,
+      "win_rate": 0.851,
+      "win_rate_low": 0.828,
+      "win_rate_high": 0.872,
+      "play": {
+        "wins_by_arrow": 537,
+        "wins_by_stomp": 222,
+        "wins_without_kill": 92,
+        "losses_by_arrow": 112,
+        "losses_by_stomp": 37,
+        "trades": 7,
+        "avg_catches": 0.02,
+        "avg_shots": 4.08,
+        "avg_dashes": 3.26
+      }
+    },
+    {
+      "opponent": "ppo_gen_001",
+      "num_opponents": 1,
+      "episodes": 1000,
+      "wins": 962,
+      "losses": 38,
+      "draws": 0,
+      "win_rate": 0.962,
+      "win_rate_low": 0.948,
+      "win_rate_high": 0.972,
+      "play": {
+        "wins_by_arrow": 852,
+        "wins_by_stomp": 110,
+        "wins_without_kill": 0,
+        "losses_by_arrow": 30,
+        "losses_by_stomp": 8,
+        "trades": 4,
+        "avg_catches": 0.0,
+        "avg_shots": 3.07,
+        "avg_dashes": 2.24
+      }
+    },
+    {
+      "opponent": "ppo_gen_000",
+      "num_opponents": 1,
+      "episodes": 1000,
+      "wins": 974,
+      "losses": 26,
+      "draws": 0,
+      "win_rate": 0.974,
+      "win_rate_low": 0.962,
+      "win_rate_high": 0.982,
+      "play": {
+        "wins_by_arrow": 919,
+        "wins_by_stomp": 55,
+        "wins_without_kill": 0,
+        "losses_by_arrow": 1,
+        "losses_by_stomp": 25,
+        "trades": 0,
+        "avg_catches": 0.0,
+        "avg_shots": 3.12,
+        "avg_dashes": 2.19
+      }
+    },
+    {
+      "opponent": "rule_based",
+      "num_opponents": 1,
+      "episodes": 1000,
+      "wins": 923,
+      "losses": 77,
+      "draws": 0,
+      "win_rate": 0.923,
+      "win_rate_low": 0.905,
+      "win_rate_high": 0.938,
+      "play": {
+        "wins_by_arrow": 919,
+        "wins_by_stomp": 4,
+        "wins_without_kill": 0,
+        "losses_by_arrow": 74,
+        "losses_by_stomp": 3,
+        "trades": 8,
+        "avg_catches": 0.02,
+        "avg_shots": 3.78,
+        "avg_dashes": 2.38
+      }
+    },
+    {
+      "opponent": "rule_based_varied",
+      "num_opponents": 1,
+      "episodes": 1000,
+      "wins": 946,
+      "losses": 54,
+      "draws": 0,
+      "win_rate": 0.946,
+      "win_rate_low": 0.93,
+      "win_rate_high": 0.958,
+      "play": {
+        "wins_by_arrow": 943,
+        "wins_by_stomp": 3,
+        "wins_without_kill": 0,
+        "losses_by_arrow": 53,
+        "losses_by_stomp": 1,
+        "trades": 1,
+        "avg_catches": 0.01,
+        "avg_shots": 3.74,
+        "avg_dashes": 2.3
+      }
+    }
+  ],
+  "git_commit": "fbf6f68a1f421be53347750b87c26f9beb2bc0ad"
+}

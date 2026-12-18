@@ -4,7 +4,8 @@ Tests cover:
 - The numpy copy of a policy: its logits, and the distribution it samples
 - Who plays each seat
 - A worker on the stubs that replace torch, and closing workers after one failed
-- The phases' rooms and rewards, against what ppo_gen_002's metadata records
+- Checkpoints, which leave the learning-rate schedule out
+- The phases' rooms and rewards, against what the metadata of the models they made records
 - The arguments that are refused
 """
 
@@ -16,6 +17,7 @@ import subprocess
 import sys
 import threading
 import time
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -104,24 +106,51 @@ class TestSeats:
             script.make_seat(seat, 0, 1, tmp_path)
 
 
+class TestCheckpoints:
+    def test_checkpoint_leaves_the_schedule_out(self, tmp_path: Path) -> None:
+        """A closure would pickle local source paths; the live model keeps it."""
+        path = _BOT2 / "pretrained" / "models" / "ppo_gen_001" / "model.zip"
+        model = PPO.load(path, device="cpu")
+
+        def schedule(progress_remaining: float) -> float:
+            return 1e-4 * progress_remaining
+
+        model.learning_rate = model.lr_schedule = schedule
+        checkpoint = tmp_path / "checkpoint.zip"
+        script.save_checkpoint(model, checkpoint)
+
+        with zipfile.ZipFile(checkpoint) as archive:
+            data = json.loads(archive.read("data"))
+        assert not set(script.SCHEDULE_ATTRIBUTES) & set(data)
+        assert model.learning_rate is schedule
+        loaded = PPO.load(checkpoint, device="cpu")
+        assert loaded.lr_schedule(1.0) == pytest.approx(3e-4)
+        assert loaded.num_timesteps == model.num_timesteps
+
+
+def _hyperparameters(model_id: str) -> dict[str, Any]:
+    path = _BOT2 / "pretrained" / "models" / model_id / "metadata.json"
+    return json.loads(path.read_text(encoding="utf-8"))["hyperparameters"]
+
+
+MADE_BY_PHASE = {1: "ppo_gen_002", 2: "ppo_gen_002", 3: "ppo_gen_003"}
+"""The pretrained model each phase made."""
+
+
 class TestPhases:
-    @pytest.fixture
-    def hyperparameters(self) -> dict[str, Any]:
-        path = _BOT2 / "pretrained" / "models" / "ppo_gen_002" / "metadata.json"
-        return json.loads(path.read_text(encoding="utf-8"))["hyperparameters"]
+    def test_every_phase_made_a_model(self) -> None:
+        assert set(script.PHASES) == set(MADE_BY_PHASE)
 
     @pytest.mark.parametrize("number", script.PHASES)
-    def test_phase_has_the_rooms_of_ppo_gen_002(
-        self, number: int, hyperparameters: dict[str, Any]
-    ) -> None:
+    def test_phase_has_the_rooms_of_its_model(self, number: int) -> None:
         lineups = script.PHASES[number].lineups
         rooms = len(lineups) * script.ROOMS_PER_WORKER
-        assert rooms == hyperparameters["num_envs"]
+        assert rooms == _hyperparameters(MADE_BY_PHASE[number])["num_envs"]
         assert {len(lineup) for lineup in lineups} == {1, 2}
 
-    def test_settings_are_those_of_ppo_gen_002(
-        self, hyperparameters: dict[str, Any]
-    ) -> None:
+    @pytest.mark.parametrize("model_id", sorted(set(MADE_BY_PHASE.values())))
+    def test_settings_are_those_of_the_models(self, model_id: str) -> None:
+        hyperparameters = _hyperparameters(model_id)
         assert script.N_STEPS == hyperparameters["n_steps"]
         assert script.BATCH_SIZE == hyperparameters["batch_size"]
         rewards = hyperparameters["free_for_all_reward"]
@@ -285,3 +314,27 @@ class TestArguments:
         )
         with pytest.raises(ValueError, match=f"got {stop_at:,}"):
             script.main()
+
+    @pytest.mark.parametrize(
+        ("number", "model_id"), [(1, "ppo_gen_001"), (3, "ppo_gen_002")]
+    )
+    def test_phase_starts_from_its_model_by_default(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        number: int,
+        model_id: str,
+    ) -> None:
+        calls: list[dict[str, Any]] = []
+
+        def recording_train(**kwargs: Any) -> Path:
+            calls.append(kwargs)
+            return tmp_path / "last.zip"
+
+        argv = ["train", "--url", "http://fake", "--out", str(tmp_path)]
+        monkeypatch.setattr(sys, "argv", [*argv, "--phase", str(number)])
+        monkeypatch.setattr(script, "train", recording_train)
+        script.main()
+        [call] = calls
+        assert call["init"] == script.REGISTRY_DIR / "models" / model_id / "model.zip"
+        assert call["stop_at"] == script.PHASES[number].stop_at
