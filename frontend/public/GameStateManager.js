@@ -4,6 +4,7 @@ import { BlockGameObject } from './game_objects/BlockGameObject.js';
 import { ArrowGameObject } from './game_objects/ArrowGameObject.js';
 import { ItemGameObject } from './game_objects/ItemGameObject.js';
 import { JumpPadGameObject, SpikesGameObject, TileGameObject } from './game_objects/TileGameObject.js';
+import { CrumbleGameObject } from './game_objects/CrumbleGameObject.js';
 import { AnimationsManager, createBlinkPuff, createCatchFlash, createExplosionRing, createShieldPop, createSwapRing } from './AnimationsManager.js';
 import { BlockLayer } from './BlockLayer.js';
 import { Countdown, GO_STEP } from './Countdown.js';
@@ -209,6 +210,9 @@ export class GameStateManager {
                             break;
                         case 'spikes':
                             this.gameObjects[objectId] = new SpikesGameObject({ ...payload.objectStates[objectId] });
+                            break;
+                        case 'crumble':
+                            this.gameObjects[objectId] = new CrumbleGameObject({ ...payload.objectStates[objectId] });
                             break;
                         default:
                             console.error('Unknown object type: ' + payload.objectStates[objectId].objectType);
@@ -471,10 +475,13 @@ export class GameStateManager {
         // Covers the whole canvas unless shaken (see above), so there is no need to clear it
         const blocks = Object.values(this.gameObjects).filter(gameObject => gameObject instanceof BlockGameObject);
         const tiles = Object.values(this.gameObjects).filter(gameObject => gameObject instanceof TileGameObject);
-        this.blockLayer.render(canvasCtx, blocks, this.canvasSizeX, this.canvasSizeY, tiles.map(tile => tile.cell()));
+        const crumbles = Object.values(this.gameObjects).filter(gameObject => gameObject instanceof CrumbleGameObject);
+        const taken = [...tiles.map(tile => tile.cell()), ...crumbles.flatMap(crumble => crumble.cells())];
+        this.blockLayer.render(canvasCtx, blocks, this.canvasSizeX, this.canvasSizeY, taken);
         this.roomEffects.drawTint(canvasCtx, timestamp, this.canvasSizeX, this.canvasSizeY);
-        // Jump pads and spikes, over the blocks they stand on and under the players in them
+        // Jump pads, spikes and crumbling platforms, over the blocks and under the players
         tiles.forEach(tile => tile.drawTile(canvasCtx, timestamp, this.blockLayer.theme ?? undefined));
+        crumbles.forEach(crumble => crumble.drawCrumble(canvasCtx, timestamp, this.blockLayer.theme ?? undefined));
 
         Object.values(this.gameObjects).forEach(gameObject => {
             gameObject.render(canvasCtx, timestamp);

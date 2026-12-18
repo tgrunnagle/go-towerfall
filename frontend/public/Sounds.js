@@ -25,6 +25,11 @@ export const SOUNDS = {
         { wave: 'sine', from: 190, to: 70, sec: 0.18, gain: 0.8 },
         { noise: 'lowpass', from: 1200, to: 300, sec: 0.08, gain: 0.5 },
     ],
+    // Stone that breaks up and falls away: a crash and a low rumble
+    crumble: [
+        { noise: 'lowpass', from: 2400, to: 200, sec: 0.5, gain: 0.8 },
+        { wave: 'triangle', from: 140, to: 50, sec: 0.4, gain: 0.5, at: 0.05 },
+    ],
     // A short, rising boing
     bounce: [
         { wave: 'triangle', from: 260, to: 620, sec: 0.12, gain: 0.6 },
