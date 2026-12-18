@@ -835,6 +835,129 @@ class TestModelEvaluate:
         assert "predates the SB3 format" in output
 
 
+class TestEvaluateCommand:
+    """`bot model evaluate` plays each model at its decision interval."""
+
+    @staticmethod
+    def _record_envs(monkeypatch: pytest.MonkeyPatch) -> list[SteppedVecEnv]:
+        server = FakeTrainingServer()
+        real_env = model_cli.SteppedVecEnv
+        envs: list[SteppedVecEnv] = []
+
+        def env_on_fake_server(*args: Any, **kwargs: Any) -> object:
+            envs.append(real_env(*args, transport=server.transport, **kwargs))
+            return envs[-1]
+
+        monkeypatch.setattr(model_cli, "SteppedVecEnv", env_on_fake_server)
+        return envs
+
+    @staticmethod
+    def _evaluate(target: str, registry: Path, *options: str) -> Result:
+        return runner.invoke(
+            app,
+            [
+                "model",
+                "evaluate",
+                target,
+                "--registry",
+                str(registry),
+                "--episodes",
+                "2",
+                "--max-steps",
+                "3",
+                *options,
+            ],
+        )
+
+    def test_decision_steps_from_model(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """AC2.5: a 12-tick model plays 3 decision steps at --ticks-per-step 4 and
+        is refused at 8; a checkpoint plays at --decision-steps, default 1."""
+        registry = ModelRegistry(tmp_path / "registry")
+        model_id = add_sb3_model(registry, decision_ticks=12)
+        envs = self._record_envs(monkeypatch)
+
+        result = self._evaluate(
+            model_id, registry.registry_path, "--ticks-per-step", "4"
+        )
+        assert result.exit_code == 0, result.stdout
+        assert "Decision interval: 240 ms (3 x 4 ticks)" in result.stdout
+        assert [(e.ticks_per_step, e.decision_steps) for e in envs] == [(4, 3)]
+
+        result = self._evaluate(
+            model_id, registry.registry_path, "--ticks-per-step", "8"
+        )
+        assert result.exit_code == 1
+        output = " ".join(result.stdout.split())
+        assert f"Model '{model_id}' decides every 12 ticks" in output
+        assert "not a multiple of --ticks-per-step 8" in output
+        assert len(envs) == 1
+
+        checkpoint = tmp_path / "checkpoint_0.zip"
+        PPO("MlpPolicy", DummyVecEnv([FakeGameEnv]), device="cpu").save(checkpoint)
+        result = self._evaluate(str(checkpoint), registry.registry_path)
+        assert result.exit_code == 0, result.stdout
+        assert "Decision interval: 80 ms (1 x 4 ticks)" in result.stdout
+        result = self._evaluate(
+            str(checkpoint), registry.registry_path, "--decision-steps", "3"
+        )
+        assert result.exit_code == 0, result.stdout
+        assert "Decision interval: 240 ms (3 x 4 ticks)" in result.stdout
+        assert [e.decision_steps for e in envs[1:]] == [1, 3]
+
+    def test_decision_steps_refused_for_a_registry_model(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        registry = ModelRegistry(tmp_path / "registry")
+        model_id = add_sb3_model(registry)
+        envs = self._record_envs(monkeypatch)
+        result = self._evaluate(
+            model_id, registry.registry_path, "--decision-steps", "2"
+        )
+        assert result.exit_code == 1
+        assert "--decision-steps is for a checkpoint path" in " ".join(
+            result.stdout.split()
+        )
+        assert envs == []
+
+    def test_checkpoint_decision_past_one_second_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        checkpoint = tmp_path / "checkpoint_0.zip"
+        PPO("MlpPolicy", DummyVecEnv([FakeGameEnv]), device="cpu").save(checkpoint)
+        envs = self._record_envs(monkeypatch)
+        result = self._evaluate(
+            str(checkpoint), tmp_path / "registry", "--decision-steps", "13"
+        )
+        assert result.exit_code == 1
+        assert "every 52 ticks" in " ".join(result.stdout.split())
+        assert envs == []
+
+    def test_opponent_model_interval_must_fit_the_step(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An --opponent model whose interval the step does not divide is refused,
+        naming the model and both values; one that fits plays at its own."""
+        registry = ModelRegistry(tmp_path / "registry")
+        learner = add_sb3_model(registry)
+        six = add_sb3_model(registry, decision_ticks=6)
+        twelve = add_sb3_model(registry, decision_ticks=12)
+        envs = self._record_envs(monkeypatch)
+        result = self._evaluate(learner, registry.registry_path, "--opponent", six)
+        assert result.exit_code == 1
+        output = " ".join(result.stdout.split())
+        assert f"'{six}' decides every 6 ticks" in output
+        assert "4 ticks per step" in output
+
+        result = self._evaluate(learner, registry.registry_path, "--opponent", twelve)
+        assert result.exit_code == 0, result.stdout
+        opponent = envs[0].opponent
+        assert isinstance(opponent, ModelOpponent)
+        assert opponent._decision_ticks is not None
+        assert opponent._decision_ticks(twelve) == 12
+
+
 class TestModelCopy:
     """`bot model copy` between two registries."""
 

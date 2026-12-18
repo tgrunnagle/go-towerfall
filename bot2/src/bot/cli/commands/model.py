@@ -19,8 +19,12 @@ from bot.client.http_client import DEFAULT_HTTP_URL
 from bot.gym.opponents import OPPONENT_STAGES, Opponent, make_opponent
 from bot.gym.stepped_env import SteppedVecEnv
 from bot.gym.termination import TerminationConfig
-from bot.models import DEFAULT_TICKS_PER_STEP
-from bot.training.opponent_pool import FrozenPolicies, fixed_model_opponent
+from bot.models import DEFAULT_TICKS_PER_STEP, MAX_TICKS_PER_STEP, TICK_MS
+from bot.training.opponent_pool import (
+    FrozenPolicies,
+    fits_step,
+    fixed_model_opponent,
+)
 from bot.training.orchestrator import is_sb3_checkpoint
 from bot.training.policy_rollout import run_policy_episodes
 from bot.training.registry import (
@@ -219,14 +223,18 @@ def compare_models(
 
 
 def _evaluation_opponent(
-    opponent: str, registry_path: str, seed: int | None
+    opponent: str, registry_path: str, seed: int | None, ticks_per_step: int
 ) -> Opponent:
-    """The opponent a stage or a registry model's ID names, or exit."""
+    """The opponent a stage or a registry model's ID names, or exit.
+
+    A model plays at its own decision interval, so one whose interval is not a
+    multiple of ticks_per_step is refused.
+    """
     if opponent in OPPONENT_STAGES:
         return make_opponent(opponent, seed)
     try:
         policies = FrozenPolicies(get_registry(registry_path), "cpu")
-        return fixed_model_opponent(policies, opponent)
+        return fixed_model_opponent(policies, opponent, ticks_per_step)
     except ModelNotFoundError:
         print_error(
             f"Unknown opponent '{opponent}': choose one of "
@@ -260,6 +268,29 @@ def _opponent_seats(opponent: str, num_opponents: int | None) -> list[str]:
     return names
 
 
+def _model_decision_steps(
+    model_id: str, decision_ticks: int, ticks_per_step: int, decision_steps: int | None
+) -> int:
+    """The server steps per decision a registry model plays at, or exit.
+
+    It plays at the interval its metadata records, which ticks_per_step must
+    divide; --decision-steps is for a checkpoint only.
+    """
+    if decision_steps is not None:
+        print_error(
+            f"--decision-steps is for a checkpoint path; {model_id} plays at the "
+            f"interval it records, {decision_ticks} ticks"
+        )
+        raise typer.Exit(1)
+    if not fits_step(decision_ticks, ticks_per_step):
+        print_error(
+            f"Model {model_id!r} decides every {decision_ticks} ticks, which is not a "
+            f"multiple of --ticks-per-step {ticks_per_step}"
+        )
+        raise typer.Exit(1)
+    return decision_ticks // ticks_per_step
+
+
 @app.command("evaluate")
 def evaluate_model(
     model_id: Annotated[
@@ -288,14 +319,28 @@ def evaluate_model(
     ] = DEFAULT_REGISTRY_PATH,
     max_steps: Annotated[
         int,
-        typer.Option("--max-steps", min=1, help="Maximum steps per episode"),
+        typer.Option("--max-steps", min=1, help="Maximum server steps per episode"),
     ] = 750,
     ticks_per_step: Annotated[
         int,
         typer.Option(
-            "--ticks-per-step", min=1, max=50, help="20 ms ticks per environment step"
+            "--ticks-per-step",
+            min=1,
+            max=MAX_TICKS_PER_STEP,
+            help="20 ms ticks per server step",
         ),
     ] = DEFAULT_TICKS_PER_STEP,
+    decision_steps: Annotated[
+        int | None,
+        typer.Option(
+            "--decision-steps",
+            min=1,
+            max=MAX_TICKS_PER_STEP,
+            help="Server steps per decision of a checkpoint (default 1). A registry "
+            "model plays at the interval it records, which --ticks-per-step must "
+            "divide",
+        ),
+    ] = None,
     seed: Annotated[
         int | None,
         typer.Option(
@@ -343,6 +388,11 @@ def evaluate_model(
     stomp (and a free-for-all's wins without a kill), the trades, the agent's
     shots, catches and dashes per episode, and kills, deaths and rewards.
 
+    A registry model plays at the decision interval its metadata records, in
+    steps of --ticks-per-step, which must divide it; a checkpoint plays every
+    --decision-steps server steps. Opponent models play at their own intervals.
+    The interval played at is printed.
+
     Examples:
         uv run python -m bot.cli model evaluate ppo_gen_003 --episodes 100
         uv run python -m bot.cli model evaluate ppo_gen_003 --opponent rule_based
@@ -350,11 +400,14 @@ def evaluate_model(
         uv run python -m bot.cli model evaluate ppo_gen_003 --opponent ppo_gen_000 --num-opponents 2
         uv run python -m bot.cli model evaluate ppo_gen_003 --opponent ppo_gen_001,ppo_gen_002
         uv run python -m bot.cli model evaluate .training_runs/abc123/checkpoints/checkpoint_2000000.zip
+        uv run python -m bot.cli model evaluate checkpoint_2000000.zip --decision-steps 3
     """
     seats = _opponent_seats(opponent, num_opponents)
     num_opponents = len(seats)
     opponent_players = [
-        _evaluation_opponent(name, registry_path, None if seed is None else seed + seat)
+        _evaluation_opponent(
+            name, registry_path, None if seed is None else seed + seat, ticks_per_step
+        )
         for seat, name in enumerate(seats)
     ]
 
@@ -369,13 +422,17 @@ def evaluate_model(
                 raise typer.Exit(1)
             check_checkpoint_spaces(checkpoint)
             model = PPO.load(checkpoint, device="cpu", seed=seed)
+            decision_steps = decision_steps or 1
         elif checkpoint.suffix == ".zip" or "/" in model_id or "\\" in model_id:
             # Model IDs hold neither, so this was meant as a path.
             print_error(f"Checkpoint not found: {model_id}")
             raise typer.Exit(1)
         else:
             registry = get_registry(registry_path)
-            model, _ = registry.get_sb3_model(model_id, device="cpu", seed=seed)
+            model, metadata = registry.get_sb3_model(model_id, device="cpu", seed=seed)
+            decision_steps = _model_decision_steps(
+                model_id, metadata.decision_ticks, ticks_per_step, decision_steps
+            )
     except typer.Exit:
         raise
     except ModelNotFoundError:
@@ -387,6 +444,18 @@ def evaluate_model(
 
     console.print(f"[bold]Evaluating:[/bold] {model_id}")
     console.print(f"[bold]Steps trained:[/bold] {model.num_timesteps:,}")
+    decision_ticks = ticks_per_step * decision_steps
+    if decision_ticks > MAX_TICKS_PER_STEP:
+        print_error(
+            f"--decision-steps {decision_steps} at --ticks-per-step {ticks_per_step} "
+            f"is a decision every {decision_ticks} ticks, above the "
+            f"{MAX_TICKS_PER_STEP} (1 s) a model can be trained at"
+        )
+        raise typer.Exit(1)
+    console.print(
+        f"[bold]Decision interval:[/bold] {TICK_MS * decision_ticks} ms "
+        f"({decision_steps} x {ticks_per_step} ticks)"
+    )
     console.print(f"[bold]Opponent:[/bold] {seats_label(seats)}")
     console.print(f"[bold]Episodes:[/bold] {episodes}")
     console.print()
@@ -396,6 +465,7 @@ def evaluate_model(
         http_url=server_url,
         seed=seed,
         ticks_per_step=ticks_per_step,
+        decision_steps=decision_steps,
         max_episode_steps=max_steps,
         termination_config=(
             TerminationConfig.one_life(max_steps)
