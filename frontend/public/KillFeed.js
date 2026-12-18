@@ -2,6 +2,8 @@ import { Constants } from './Constants.js';
 import { shortenName } from './PlayerName.js';
 
 const UNKNOWN_PLAYER = { name: '?', color: Constants.KILL_FEED_TEXT_COLOR };
+// What stands in place of the killer for a death in the lava
+export const LAVA_KILLER = { name: 'Lava', color: Constants.LAVA_COLOR };
 const ARROW = { name: ' \u2192 ', color: Constants.KILL_FEED_TEXT_COLOR };
 
 // The last few kills, newest first. A line keeps the names and colours from the
@@ -15,7 +17,8 @@ export class KillFeed {
         this.lines = [];
     }
 
-    // Adds a line. killer and victim are {name, color}, or null if unknown.
+    // Adds a line. killer and victim are {name, color}, or null if unknown. killer can be
+    // LAVA_KILLER.
     add(killer, victim) {
         const [from, to] = [killer, victim].map(player =>
             player?.name ? { name: shortenName(player.name), color: player.color } : UNKNOWN_PLAYER);

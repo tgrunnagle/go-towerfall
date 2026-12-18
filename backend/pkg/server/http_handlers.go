@@ -178,6 +178,8 @@ type CreateGameHTTPRequest struct {
 	// MapRotation gives every round but the first a new map; mapType is the map of the first
 	// round. It requires roundsToWin.
 	MapRotation bool `json:"mapRotation,omitempty"`
+	// SuddenDeath makes lava rise late in every round. It requires roundsToWin.
+	SuddenDeath bool `json:"suddenDeath,omitempty"`
 }
 
 // CreateGameResponse represents the response to a create game request
@@ -319,6 +321,9 @@ func validateRounds(req *CreateGameHTTPRequest) error {
 	}
 	if req.MapRotation && req.RoundsToWin == 0 {
 		return errors.New("mapRotation requires roundsToWin")
+	}
+	if req.SuddenDeath && req.RoundsToWin == 0 {
+		return errors.New("suddenDeath requires roundsToWin")
 	}
 	return nil
 }
@@ -549,6 +554,9 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.MapRotation {
 		roomOptions = append(roomOptions, WithMapRotation())
+	}
+	if req.SuddenDeath {
+		roomOptions = append(roomOptions, WithSuddenDeath())
 	}
 	room, player, err := NewGameWithPlayerAndTrainingConfig(req.RoomName, req.PlayerName, mapType, nil, trainingOptions, roomOptions...)
 	if err != nil {

@@ -1,6 +1,6 @@
 import {
   aimAt, DRAW_MS, expect, expectOnGround, expectPlayers, expectPlaying, expectShown, fillCreateForm, heldMap, heldPlayers,
-  OPEN_MAP_TYPE, openCreateForm, shownTexts, startTwoPlayerGame, test,
+  OPEN_MAP_TYPE, openCreateForm, shownTexts, startedRequest, startTwoPlayerGame, test,
 } from './game.js';
 
 // Points the mouse of shooter at target and shoots at full charge. Both stand on the ground.
@@ -50,6 +50,57 @@ test('the lobby offers a match to 3, 5 or 10 rounds or free play, and preselects
   const firstTo = page.getByLabel('First to');
   await expect(firstTo).toHaveValue('5');
   await expect(firstTo.getByRole('option')).toHaveText(['3 rounds', '5 rounds', '10 rounds', 'Free play (no rounds)']);
+});
+
+for (const { name, options, fill, want } of [
+  { name: 'off at first', want: false },
+  { name: 'on once ticked', options: { suddenDeath: true }, want: true },
+  {
+    name: 'off in free play, also if it was ticked before',
+    options: { suddenDeath: true },
+    fill: async (page, suddenDeath) => {
+      await page.getByLabel('First to').selectOption('Free play (no rounds)');
+      await expect(suddenDeath).not.toBeChecked();
+      await expect(suddenDeath).toBeDisabled();
+    },
+    want: false,
+  },
+]) {
+  test(`sudden death is ${name}`, async ({ newPlayerPage }) => {
+    const page = await newPlayerPage();
+    await openCreateForm(page);
+    const suddenDeath = page.getByLabel('Sudden death');
+    await expect(suddenDeath).not.toBeChecked();
+    await expect(suddenDeath).toBeEnabled();
+    await expect(suddenDeath).toHaveAccessibleDescription('Lava rises after 40 seconds');
+
+    await fillCreateForm(page, 'Alice', options);
+    await fill?.(page, suddenDeath);
+    expect((await startedRequest(page)).suddenDeath).toBe(want);
+  });
+}
+
+// Whether the canvas has the red of the lava near its bottom, below the ground of the open map
+const showsLava = (page) => page.evaluate(() => {
+  const { canvas, ctx } = window.gameInstance;
+  const [red, green, blue] = ctx.getImageData(canvas.width / 2, canvas.height * 0.995, 1, 1).data;
+  return red > 150 && green < 130 && blue < 120;
+});
+
+test('two players who stand still see the lava come, and it ends the round', async ({ newPlayerPage }) => {
+  test.setTimeout(90_000); // the lava rises after 40 s
+  const { alice, bob } = await startTwoPlayerGame(newPlayerPage, {
+    mapType: OPEN_MAP_TYPE, firstTo: '3 rounds', suddenDeath: true, items: 'No items',
+  });
+  const pages = [alice, bob];
+  const onBoth = (check) => Promise.all(pages.map(check));
+  await expectOnGround(alice);
+  await onBoth(async page => expect(await showsLava(page)).toBe(false));
+
+  await onBoth(page => expect.poll(() => shownTexts(page), { intervals: [200], timeout: 50_000 }).toContain('Sudden death'));
+  await onBoth(page => expect.poll(() => showsLava(page), { intervals: [100] }).toBe(true));
+  // Both stand on the ground, so it reaches them at once
+  await expectShown(pages, 'Lava', 'Draw', 'Alice  0', 'Bob  0');
 });
 
 test('two players play a round, and both see the countdowns and the score', async ({ newPlayerPage }) => {
@@ -116,13 +167,6 @@ async function expectMovesEitherWay(page, name, watcher) {
   throw new Error(`${name} moved neither way`);
 }
 
-// What the create form sends to the server when it is submitted
-async function sentCreateRequest(page) {
-  const request = page.waitForRequest(request => request.url().endsWith('/api/createGame') && request.method() === 'POST');
-  await page.getByRole('button', { name: 'Start Game' }).click();
-  return (await request).postDataJSON();
-}
-
 test('the create form offers a new map every round, ticked at first and off in free play', async ({ page }) => {
   await openCreateForm(page);
   const rotation = page.getByLabel('New map every round');
@@ -151,7 +195,7 @@ for (const { name, options, want } of [
   test(`the create form sends mapRotation ${name}`, async ({ page }) => {
     await openCreateForm(page);
     await fillCreateForm(page, 'Alice', options);
-    expect(await sentCreateRequest(page)).toMatchObject(want);
+    expect(await startedRequest(page)).toMatchObject(want);
   });
 }
 

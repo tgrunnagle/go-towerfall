@@ -66,7 +66,8 @@ func (d *itemDrops) nextKind(random *lockedRand) string {
 }
 
 // nextItemDrop returns the event that puts an item into the room if one is due, and nil
-// otherwise. The room calls it at the end of each game tick, holding simLock.
+// otherwise. Once the lava has begun to rise in a round, none is due until the next one. The room
+// calls it at the end of each game tick, holding simLock.
 func (r *GameRoom) nextItemDrop() *game_objects.GameEvent {
 	if r.itemDrops == nil {
 		return nil
@@ -78,7 +79,7 @@ func (r *GameRoom) nextItemDrop() *game_objects.GameEvent {
 		}
 		return nil
 	}
-	if now.Before(r.itemDrops.nextAt) {
+	if now.Before(r.itemDrops.nextAt) || (r.match != nil && r.match.lavaRose) {
 		return nil
 	}
 

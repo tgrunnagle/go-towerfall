@@ -199,6 +199,17 @@ type MatchStateInfo struct {
 	WinnerID   string       `json:"winnerId"`
 	WinnerName string       `json:"winnerName"`
 	Scores     []MatchScore `json:"scores"` // Of the players in the room, in join order
+	// Lava is how the lava rises in this round, while playing in a room with sudden death
+	Lava *LavaInfo `json:"lava,omitempty"`
+}
+
+// LavaInfo says how the surface of the lava moves in a round: evenly from FromY at StartMs to ToY
+// at EndMs. The times are sim times in milliseconds, in the unit of GameUpdate.SimTimeMs
+type LavaInfo struct {
+	StartMs int64   `json:"startMs"`
+	EndMs   int64   `json:"endMs"`
+	FromY   float64 `json:"fromY"`
+	ToY     float64 `json:"toY"`
 }
 
 // MatchScore is one player's rounds won in the match

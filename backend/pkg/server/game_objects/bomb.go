@@ -63,7 +63,7 @@ func blast(roomID string, roomObjects []GameObject, center *geo.Point, killerID 
 	)}
 	var reached []GameObject
 	for _, player := range livingPlayersWithin(roomObjects, center, constants.BombBlastRadiusPx) {
-		_, deathEvents := player.dieAndDropArrow(roomID, killerID)
+		_, deathEvents := player.dieAndDropArrow(roomID, killerID, "")
 		events = append(events, deathEvents...)
 		reached = append(reached, player)
 	}
