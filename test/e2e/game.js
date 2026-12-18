@@ -126,6 +126,37 @@ export async function startTwoPlayerGame(newPlayerPage, gameOptions) {
   return { alice, bob };
 }
 
+// The game page's window of settings has the name of the create form's window of advanced options
+export async function openRoomSettings(page) {
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(advancedOptions(page)).toBeVisible();
+}
+
+// The room's settings and the match as the game client in this page holds them
+export const heldRoom = (page) => page.evaluate(() => {
+  const { settings, match } = window.gameInstance.gameStateManager;
+  return { settings, phase: match?.phase ?? null, roundsToWin: match?.roundsToWin ?? null };
+});
+
+// Alice creates a match on the open map without items, makes it a match of one round in the window
+// of settings, and Bob joins
+export async function startOneRoundMatch(newPlayerPage) {
+  const alice = await newPlayerPage();
+  const bob = await newPlayerPage();
+  const room = await createGame(alice, 'Alice', { mapType: OPEN_MAP_TYPE, firstTo: '3 rounds', items: 'No items' });
+  await openRoomSettings(alice);
+  await advancedOptions(alice).getByLabel('First to').selectOption('1 round');
+  await advancedOptions(alice).getByRole('button', { name: 'Save' }).click();
+  await expect.poll(async () => (await heldRoom(alice)).settings?.roundsToWin).toBe(1);
+  await closeAdvancedOptions(alice);
+  await fillJoinForm(bob, 'Bob', room);
+  await submitJoinForm(bob);
+  await expectInGame(bob, 'Bob');
+  await expectPlayers(alice, ['Alice', 'Bob']);
+  await expectPlayers(bob, ['Alice', 'Bob']);
+  return { alice, bob };
+}
+
 // The players the game client in this page holds, as the server last sent them
 export const heldPlayers = (page) => page.evaluate(() =>
   Object.values(window.gameInstance.gameStateManager.gameObjects)

@@ -139,8 +139,8 @@ type GameRoom struct {
 	// the room plays on. It is set once during construction
 	wrapPosition func(float64, float64) (float64, float64)
 	// rotation is every map the room may play a round on, read when the room is created, so
-	// that a round starts without reading a file. It is nil in a room without map rotation.
-	// It is set once during construction
+	// that a round starts without reading a file, also once the settings turn map rotation on.
+	// It is nil in a room in free play. It is set once during construction
 	rotation []game_maps.Map
 
 	// Tick configuration
@@ -174,8 +174,13 @@ type GameRoom struct {
 	// spawnRand chooses spawn locations and the kinds of items. It is seeded during construction and
 	// may be reseeded by a seeded reset.
 	spawnRand *lockedRand
+	// seeded says that the room was created with a seed, which item drops cannot be combined
+	// with. It is set once during construction
+	seeded bool
 
-	// itemDrops is which items appear and when, and nil in a room without item drops
+	// itemDrops is which items appear and when, and nil in a room that has never had item drops.
+	// Once the settings turn items off it stays, so that an item lying in the room is taken as
+	// before, but no new one appears (see itemDropsOn)
 	itemDrops *itemDrops
 
 	// effects are what the room items that have been taken do to everyone in the room. The
@@ -429,10 +434,11 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 		return nil, fmt.Errorf("invalid tick configuration: %v", err)
 	}
 
-	// Create and initialize the map, and with map rotation every other map too
+	// Create and initialize the map, and in a match room every other map too, so that the
+	// settings can turn map rotation on later
 	var baseMap game_maps.Map
 	var rotation []game_maps.Map
-	if config.mapRotation {
+	if config.roundsToWin > 0 {
 		rotation, baseMap, err = loadRotation(mapType)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create the maps of the rotation: %w", err)
@@ -478,6 +484,7 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 		spectatorThrottler: spectatorThrottler,
 		clock:              config.clock,
 		spawnRand:          newLockedRand(config.seed),
+		seeded:             config.hasSeed,
 		stepClock:          config.stepClock,
 		effects:            game_objects.NewRoomEffects(),
 		siem:               config.siem,
@@ -545,10 +552,10 @@ func checkOneCanvasSize(maps []game_maps.Map) error {
 
 // changeMap puts a map drawn with the room's random source in place of the current one: any but
 // the current one, all equally likely. The old map's blocks leave the room with their event
-// subscriptions, and the new map's enter. It does nothing in a room without map rotation. The
-// caller must hold simLock.
+// subscriptions, and the new map's enter. It does nothing while the settings have map rotation
+// off. The caller must hold simLock.
 func (r *GameRoom) changeMap() {
-	if len(r.rotation) < 2 {
+	if len(r.rotation) < 2 || r.settings == nil || !r.settings.MapRotation {
 		return
 	}
 	current := r.currentMap()

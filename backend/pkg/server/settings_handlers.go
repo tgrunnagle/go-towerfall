@@ -1,0 +1,171 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+
+	"go-ws-server/pkg/server/types"
+)
+
+// The last segments of the paths of the endpoints of the game master under /api/rooms/{id}.
+const (
+	settingsPathSuffix = "/settings"
+	pausePathSuffix    = "/pause"
+	resumePathSuffix   = "/resume"
+)
+
+// maxSettingsBodyBytes is the largest body of a change of settings that is read.
+const maxSettingsBodyBytes = 1 << 20
+
+// RoomActionHTTPResponse is the response of a request of the game master: a change of settings,
+// a pause or a resume.
+type RoomActionHTTPResponse struct {
+	Success bool   `json:"success"`
+	Error   string `json:"error,omitempty"`
+}
+
+// writeRoomAction writes a response of a request of the game master.
+func writeRoomAction(w http.ResponseWriter, status int, message string) {
+	w.WriteHeader(status)
+	writeJSON(w, RoomActionHTTPResponse{Success: status == http.StatusOK, Error: message})
+}
+
+// extractRoomActionPathParams extracts roomId from /api/rooms/{roomId}<suffix>.
+func extractRoomActionPathParams(path, suffix string) (roomID string, ok bool) {
+	const prefix = "/api/rooms/"
+	if !strings.HasPrefix(path, prefix) || !strings.HasSuffix(path, suffix) {
+		return "", false
+	}
+	roomID = strings.TrimSuffix(strings.TrimPrefix(path, prefix), suffix)
+	return roomID, roomID != "" && !strings.Contains(roomID, "/")
+}
+
+// gameMasterRequest does the checks that every request of the game master starts with, in the
+// order of HandleAddBot, and answers the request itself when one fails: the method, the token
+// (401), the room (404, after passing the request on to the pod that holds it), a token of
+// nobody in the room (403) and of a player that is not the game master (403), and then a
+// training room (409 with trainingRefusal). The refusals for the token are denied accesses for
+// operation. It returns the room and the game master, or false when it has answered.
+func (s *Server) gameMasterRequest(w http.ResponseWriter, r *http.Request, method, suffix string, operation deniedOperation, trainingRefusal roomConflict) (*GameRoom, *ConnectedPlayer, bool) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Header().Set("Access-Control-Allow-Methods", method+", OPTIONS")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Player-Token")
+	if r.Method == http.MethodOptions {
+		w.WriteHeader(http.StatusOK)
+		return nil, nil, false
+	}
+	if r.Method != method {
+		writeRoomAction(w, http.StatusMethodNotAllowed, "Method not allowed")
+		return nil, nil, false
+	}
+	roomID, ok := extractRoomActionPathParams(r.URL.Path, suffix)
+	if !ok {
+		writeRoomAction(w, http.StatusBadRequest, "Invalid URL format. Expected: /api/rooms/{roomId}"+suffix)
+		return nil, nil, false
+	}
+
+	playerToken := playerTokenFromHeaders(r)
+	if playerToken == "" {
+		s.reportMissingToken(r, operation, roomID)
+		writeRoomAction(w, http.StatusUnauthorized, "Player token is required (provide via X-Player-Token header or Authorization: Bearer header)")
+		return nil, nil, false
+	}
+	room, exists := s.roomManager.GetGameRoom(roomID)
+	if !exists {
+		if s.passOn(w, r, nil, roomKeyID, roomID) {
+			return nil, nil, false
+		}
+		writeRoomAction(w, http.StatusNotFound, "Room not found")
+		return nil, nil, false
+	}
+	player, isGameMaster := room.gameMasterByToken(playerToken)
+	if player == nil {
+		s.reportDenied(s.limits.clientOf(r), operation, deniedInvalidToken, room)
+		writeRoomAction(w, http.StatusForbidden, "Player token is not authorized for this room")
+		return nil, nil, false
+	}
+	if !isGameMaster {
+		s.reportDenied(s.limits.clientOf(r), operation, deniedNotGameMaster, room)
+		writeRoomAction(w, http.StatusForbidden, notGameMasterMessage)
+		return nil, nil, false
+	}
+	if room.IsTrainingMode() {
+		writeRoomAction(w, http.StatusConflict, trainingRefusal.Error())
+		return nil, nil, false
+	}
+	return room, player, true
+}
+
+// answerRoomAction answers a request of the game master that the room has carried out, or
+// refused with err. A refusal because the role has passed meanwhile is a denied access, as it
+// would have been a moment later. What the room did is shown to it at once.
+func (s *Server) answerRoomAction(w http.ResponseWriter, r *http.Request, room *GameRoom, player *ConnectedPlayer, operation deniedOperation, changed bool, err error) {
+	var conflict roomConflict
+	switch {
+	case errors.Is(err, errNotGameMaster):
+		s.reportDenied(s.limits.clientOf(r), operation, deniedNotGameMaster, room)
+		writeRoomAction(w, http.StatusForbidden, notGameMasterMessage)
+		return
+	case errors.As(err, &conflict):
+		writeRoomAction(w, http.StatusConflict, conflict.Error())
+		return
+	case err != nil:
+		writeRoomAction(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.serverLock.Lock()
+	s.recordActivityLocked(room.ID, player.IsBot)
+	s.serverLock.Unlock()
+	if changed {
+		s.queueFullUpdate(room.ID)
+	}
+	writeRoomAction(w, http.StatusOK, "")
+}
+
+// HandleChangeSettings handles PUT /api/rooms/{roomId}/settings: the game master changes the
+// room's settings. The body is the whole settings, as settings in a full update writes them, and
+// is checked as POST /api/createGame checks them. An accepted change is in effect at once and
+// sends a full update; one that equals the room's settings sends nothing.
+func (s *Server) HandleChangeSettings(w http.ResponseWriter, r *http.Request) {
+	room, player, ok := s.gameMasterRequest(w, r, http.MethodPut, settingsPathSuffix, deniedChangeSettings, errNoSettings)
+	if !ok {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxSettingsBodyBytes)
+	var settings types.RoomSettings
+	if err := json.NewDecoder(r.Body).Decode(&settings); err != nil {
+		writeRoomAction(w, http.StatusBadRequest, "Invalid request format")
+		return
+	}
+	if err := room.validateSettings(&settings); err != nil {
+		writeRoomAction(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	changed, err := room.changeSettings(player.ID, normalizeSettings(&settings))
+	s.answerRoomAction(w, r, room, player, deniedChangeSettings, changed, err)
+}
+
+// HandlePauseMatch handles POST /api/rooms/{roomId}/pause: the game master holds a match room
+// that is in match_over in paused, so that it can change the settings before the next match.
+func (s *Server) HandlePauseMatch(w http.ResponseWriter, r *http.Request) {
+	room, player, ok := s.gameMasterRequest(w, r, http.MethodPost, pausePathSuffix, deniedPause, errTrainingNoMatch)
+	if !ok {
+		return
+	}
+	err := room.pauseMatch(player.ID)
+	s.answerRoomAction(w, r, room, player, deniedPause, err == nil, err)
+}
+
+// HandleResumeMatch handles POST /api/rooms/{roomId}/resume: the game master ends the pause,
+// and the room goes on as at the end of match_over.
+func (s *Server) HandleResumeMatch(w http.ResponseWriter, r *http.Request) {
+	room, player, ok := s.gameMasterRequest(w, r, http.MethodPost, resumePathSuffix, deniedResume, errTrainingNoMatch)
+	if !ok {
+		return
+	}
+	err := room.resumeMatch(player.ID)
+	s.answerRoomAction(w, r, room, player, deniedResume, err == nil, err)
+}

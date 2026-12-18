@@ -10,15 +10,16 @@ export function isRoundStart(previous, next) {
         && !(previous?.phase === 'countdown' && previous.round === next.round);
 }
 
-// The line below the scores: what the game waits for, or how the round or match ended. A team
-// that won is named by its colour
-function statusText({ phase, winnerName, winnerTeam }) {
+// The lines below the scores: what the game waits for, or how the round or match ended, and
+// during a pause that the game master changes the settings. A team that won is named by its colour
+function statusTexts({ phase, winnerName, winnerTeam }) {
     const winner = Constants.TEAM_NAMES[winnerTeam] ?? shortenName(winnerName);
     switch (phase) {
-        case 'waiting': return 'Waiting for a second player';
-        case 'round_over': return winner ? `${winner} wins the round` : 'Draw';
-        case 'match_over': return `${winner} wins the match`;
-        default: return null;
+        case 'waiting': return ['Waiting for a second player'];
+        case 'round_over': return [winner ? `${winner} wins the round` : 'Draw'];
+        case 'match_over': return [`${winner} wins the match`];
+        case 'paused': return [`${winner} wins the match`, Constants.PAUSED_STATUS];
+        default: return [];
     }
 }
 
@@ -71,8 +72,7 @@ function scoreLines(scores, leader) {
 // them. Returns where the box ends
 export function drawMatchScore(canvasCtx, match, centerX, top) {
     const lines = scoreLines(match.scores, matchLeader(match));
-    const status = statusText(match);
-    if (status) lines.push({ text: status, color: Constants.MATCH_STATUS_COLOR });
+    lines.push(...statusTexts(match).map(text => ({ text, color: Constants.MATCH_STATUS_COLOR })));
     lines.push(...awardLines(match.awards, match.scores));
 
     const padding = Constants.MATCH_SCORE_PADDING_PX;

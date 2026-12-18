@@ -32,6 +32,7 @@ const (
 // match is the state of the rounds played in a match room. The room's simulation lock
 // guards it.
 type match struct {
+	// roundsToWin and suddenDeath follow the room's settings, which may change them between rounds
 	roundsToWin int
 	// suddenDeath makes lava rise in every round
 	suddenDeath bool
@@ -58,6 +59,8 @@ type match struct {
 	unsent bool
 	// roundStarted says that the room has started a round, in this match or an earlier one
 	roundStarted bool
+	// pausedBy is the game master that paused the match, while paused
+	pausedBy string
 }
 
 // awardCounts gives the count of each kind of award from a player's stats, in the order an
@@ -227,14 +230,23 @@ func (r *GameRoom) advanceMatch() {
 			r.startRound(now)
 		}
 	case types.MatchPhaseMatchOver:
-		if elapsed < matchOverTime {
-			return
+		if elapsed >= matchOverTime {
+			r.endMatchOver(now)
 		}
-		if len(players) >= matchMinPlayers {
-			r.startMatch(now)
-		} else {
-			r.waitForPlayers(now)
+	case types.MatchPhasePaused:
+		if r.pauseHolderGone() {
+			r.endMatchOver(now)
 		}
+	}
+}
+
+// endMatchOver does what the end of match_over does: it starts a new match, or waits for a second
+// player. The caller must hold simLock.
+func (r *GameRoom) endMatchOver(now time.Time) {
+	if len(r.playerObjects()) >= matchMinPlayers {
+		r.startMatch(now)
+	} else {
+		r.waitForPlayers(now)
 	}
 }
 
@@ -266,7 +278,7 @@ func (r *GameRoom) startRound(now time.Time) {
 	for _, player := range r.playerObjects() {
 		player.StartCountdown()
 	}
-	if r.itemDrops != nil {
+	if r.itemDropsOn() {
 		r.restartItemDrops(now.Add(roundCountdown))
 	}
 }
@@ -277,7 +289,7 @@ func (r *GameRoom) startRound(now time.Time) {
 // comeback_shields off. It follows restartPlayers, which takes away any shield of the last round.
 // The caller must hold simLock.
 func (r *GameRoom) giveComebackShields() {
-	if r.itemDrops == nil || r.featureOff(FeatureComebackShields) {
+	if !r.itemDropsOn() || r.featureOff(FeatureComebackShields) {
 		return
 	}
 	players := r.playerObjects()
@@ -500,7 +512,7 @@ func (r *GameRoom) fillEmptyTeam() {
 }
 
 // teamSwitchPhases are the phases in which a player may switch teams: outside the rounds, never
-// while one is played.
+// while one is played. A pause freezes the teams: changing teams in it is left to #372.
 var teamSwitchPhases = []types.MatchPhase{
 	types.MatchPhaseWaiting, types.MatchPhaseCountdown, types.MatchPhaseRoundOver, types.MatchPhaseMatchOver,
 }
@@ -533,4 +545,74 @@ func (r *GameRoom) switchTeam(playerID string) bool {
 	}
 	player.SetTeam(to)
 	return true
+}
+
+const (
+	// errNoMatch is the error of a pause or resume in free play
+	errNoMatch roomConflict = "A room in free play has no match to pause"
+	// errTrainingNoMatch is the error of a pause or resume in a training room
+	errTrainingNoMatch roomConflict = "A training room has no match to pause"
+	// errPauseOutsideMatchOver is the error of a pause in any phase but match_over
+	errPauseOutsideMatchOver roomConflict = "A match pauses only at its end"
+	// errNotPaused is the error of a resume in any phase but paused
+	errNotPaused roomConflict = "The match is not paused"
+)
+
+// pauseMatch holds a match room that is in match_over in paused, for the player with the ID
+// given, which must be the game master. The check of the game master and of the phase and the
+// pause are one hold of simLock. The winner and the awards of the match stay.
+func (r *GameRoom) pauseMatch(playerID string) error {
+	r.simLock.Lock()
+	defer r.simLock.Unlock()
+
+	if r.GameMasterID() != playerID {
+		return errNotGameMaster
+	}
+	m := r.match
+	if m == nil {
+		return errNoMatch
+	}
+	if m.phase != types.MatchPhaseMatchOver {
+		return errPauseOutsideMatchOver
+	}
+	m.phase = types.MatchPhasePaused
+	m.phaseStart = r.clock.Now()
+	m.unsent = true
+	m.pausedBy = playerID
+	return nil
+}
+
+// resumeMatch ends the pause of a match room for the player with the ID given, which must be the
+// game master, as the end of match_over would: with a new match, or waiting with fewer than two
+// players. The new match plays by the settings of now.
+func (r *GameRoom) resumeMatch(playerID string) error {
+	r.simLock.Lock()
+	defer r.simLock.Unlock()
+
+	if r.GameMasterID() != playerID {
+		return errNotGameMaster
+	}
+	m := r.match
+	if m == nil {
+		return errNoMatch
+	}
+	if m.phase != types.MatchPhasePaused {
+		return errNotPaused
+	}
+	r.endMatchOver(r.clock.Now())
+	return nil
+}
+
+// pauseHolderGone reports whether the game master that paused the match no longer holds the
+// pause: the role has passed, it has left the room, or it has had no connection for
+// GameMasterTimeout, also when there is no candidate for the role. The caller must hold simLock,
+// and not LockObject.
+func (r *GameRoom) pauseHolderGone() bool {
+	r.LockObject.Lock()
+	defer r.LockObject.Unlock()
+	holder, inRoom := r.Players[r.match.pausedBy]
+	if r.gameMasterID != r.match.pausedBy || !inRoom {
+		return true
+	}
+	return !holder.connected && r.now().Sub(holder.lostConnectionAt) >= GameMasterTimeout
 }

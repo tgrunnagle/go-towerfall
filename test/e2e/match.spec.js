@@ -1,7 +1,7 @@
 import {
   advancedOptions, closeAdvancedOptions, expect, expectOnGround, expectPlayers, expectPlaying, expectShown, fillCreateForm,
-  heldMap, heldPlayers, OPEN_MAP_TYPE, openAdvancedOptions, openCreateForm, shoot, shownTexts, startedRequest, startTwoPlayerGame,
-  test,
+  heldMap, heldPlayers, heldRoom, OPEN_MAP_TYPE, openAdvancedOptions, openCreateForm, shoot, shownTexts, startedRequest,
+  startOneRoundMatch, startTwoPlayerGame, test,
 } from './game.js';
 
 // Records each step of a countdown that the page draws from now on, with the lines of the score
@@ -344,4 +344,25 @@ test('with a new map every round, two players play round 2 on another map', asyn
   await expectPlaying(alice);
   await expectMovesEitherWay(alice, 'Alice', bob);
   await expectMovesEitherWay(bob, 'Bob', alice);
+});
+
+test('at the end of a match the game master presses O, sets first to 3 and resumes, and the next match is to 3', async ({ newPlayerPage }) => {
+  const { alice, bob } = await startOneRoundMatch(newPlayerPage);
+  await expectPlaying(alice);
+  await expectOnGround(alice);
+  await shoot(alice, 'Alice', 'Bob');
+  await expectShown([alice, bob], 'Alice wins the match');
+
+  await alice.keyboard.press('o');
+  await expect(advancedOptions(alice)).toBeVisible();
+  await expectShown([bob], 'Alice wins the match', 'The game master is changing the settings');
+  await advancedOptions(alice).getByLabel('First to').selectOption('3 rounds');
+  await advancedOptions(alice).getByRole('button', { name: 'Save' }).click();
+  await expect.poll(async () => (await heldRoom(alice)).settings?.roundsToWin).toBe(3);
+  await expect.poll(async () => (await heldRoom(bob)).phase).toBe('paused');
+  await advancedOptions(alice).getByRole('button', { name: 'Resume' }).click();
+  await expect(advancedOptions(alice)).toHaveCount(0);
+
+  await expect.poll(() => heldRoom(bob)).toEqual(expect.objectContaining({ roundsToWin: 3, phase: expect.stringMatching(/^(countdown|playing)$/) }));
+  expect((await heldRoom(bob)).settings.roundsToWin).toBe(3);
 });

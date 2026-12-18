@@ -4,6 +4,7 @@ import { shouldSendAim } from './Aim.js';
 import { findPad, readPad } from './Gamepad.js';
 import { ITEM_VOTE_KEYS } from './ItemVote.js';
 import { TEAM_SWITCH_KEY } from './TeamSwitch.js';
+import { PAUSE_KEY, pauseKeyAction } from './Pause.js';
 import { isRoundStart } from './MatchScore.js';
 import { sprites } from './Sprites.js';
 import { drawItemIcon } from './ItemIcon.js';
@@ -18,6 +19,8 @@ const defaultOptions = () => {
     onPlayerInfoChange: null,
     onRoomInfoChange: null,
     onGameMasterChange: null,
+    onRoomStateChange: null,
+    onPauseKey: null,
     onMutedChange: null,
     onError: null,
     clientStateUpdateInterval: 5000,
@@ -59,6 +62,9 @@ class Game {
     this.roomInfo = null;
     // Who may manage the room's bots, as { id, name, isYou }, or null when the room has none
     this.gameMaster = null;
+    // The room's settings from the newest full update and the phase of its match, as
+    // { settings, phase }, each null without one, as in a training room and in free play
+    this.roomState = { settings: null, phase: null };
     // The held keys, in the order they were pressed: key -> Set of the devices that hold it
     this.keysPressed = new Map();
     // What the controller did in the last frame (see readPad in Gamepad.js), null while it is not read
@@ -150,6 +156,11 @@ class Game {
       this.options.onGameMasterChange = callbacks.onGameMasterChange;
       this.options.onGameMasterChange(this.gameMaster);
     }
+    if (callbacks.onRoomStateChange) {
+      this.options.onRoomStateChange = callbacks.onRoomStateChange;
+      this.options.onRoomStateChange(this.roomState);
+    }
+    if (callbacks.onPauseKey) this.options.onPauseKey = callbacks.onPauseKey;
     if (callbacks.onMutedChange) this.options.onMutedChange = callbacks.onMutedChange;
     if (callbacks.onError) this.options.onError = callbacks.onError;
 
@@ -210,6 +221,7 @@ class Game {
     this.playerInfo = null;
     this.roomInfo = null;
     this.setGameMaster(null);
+    this.setRoomState({ settings: null, phase: null });
     this.keysPressed.clear();
     this.padState = null;
     this.mousePosition = null;
@@ -412,10 +424,21 @@ class Game {
       this.setGameMaster(id ? { id, name: payload.objectStates?.[id]?.name ?? '', isYou: id === this.playerInfo?.playerId } : null);
     }
     if (isRoundStart(previousMatch, this.gameStateManager.match)) this.resendMoveKeys();
+    this.setRoomState({ settings: this.gameStateManager.settings, phase: this.gameStateManager.match?.phase ?? null });
+  }
+
+  // Sets the room's settings and the phase of its match, and tells the page if either changed
+  setRoomState(roomState) {
+    const same = roomState.phase === this.roomState.phase
+      && JSON.stringify(roomState.settings) === JSON.stringify(this.roomState.settings);
+    if (same) return;
+    this.roomState = roomState;
+    if (this.options.onRoomStateChange) this.options.onRoomStateChange(roomState);
   }
 
   // Sets who the game master is, and tells the page if that changed
   setGameMaster(gameMaster) {
+    this.gameStateManager.isGameMaster = Boolean(gameMaster?.isYou);
     const same = gameMaster === this.gameMaster || (gameMaster && this.gameMaster
       && gameMaster.id === this.gameMaster.id && gameMaster.name === this.gameMaster.name && gameMaster.isYou === this.gameMaster.isYou);
     if (same) return;
@@ -492,6 +515,7 @@ class Game {
     if (this.isMuteKey(e)) this.toggleMuted();
     if (this.isItemVoteKey(e)) this.voteForItem(ITEM_VOTE_KEYS.indexOf(e.key), performance.now());
     if (this.isTeamSwitchKey(e)) this.switchTeam();
+    if (this.isPauseKey(e)) this.pressPauseKey();
 
     const key = gameKey(e);
     // The browser's Back button leaves the game without a cleanup, and the keys
@@ -521,6 +545,19 @@ class Game {
   isTeamSwitchKey(e) {
     return e.key.toUpperCase() === TEAM_SWITCH_KEY && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey
       && Boolean(this.canvas?.isConnected) && !e.target?.closest?.('input, select, textarea');
+  }
+
+  // Whether a key press means to pause or resume, as with isMuteKey. A checkbox of the window of
+  // settings does not take the key, so that O resumes from it too
+  isPauseKey(e) {
+    return e.key.toUpperCase() === PAUSE_KEY && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey
+      && Boolean(this.canvas?.isConnected) && !e.target?.closest?.('input:not([type="checkbox"]), select, textarea');
+  }
+
+  // Tells the page to pause or resume, if the game master may now. O does nothing for anybody else
+  pressPauseKey() {
+    const action = pauseKeyAction(this.gameStateManager.match, this.gameStateManager.isGameMaster);
+    if (action && this.options.onPauseKey) this.options.onPauseKey(action);
   }
 
   // Switches the current player to the other team, if it may now: with T or the controller's View

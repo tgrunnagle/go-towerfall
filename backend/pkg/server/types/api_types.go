@@ -215,6 +215,9 @@ const (
 	MatchPhasePlaying   MatchPhase = "playing"    // A round: a dead player stays dead
 	MatchPhaseRoundOver MatchPhase = "round_over" // The result of a round, before the next one
 	MatchPhaseMatchOver MatchPhase = "match_over" // The result of the match, before a new one
+	// MatchPhasePaused follows match_over while the game master changes the settings, before a
+	// new match. It has no end time
+	MatchPhasePaused MatchPhase = "paused"
 )
 
 // MatchStateInfo says how the match of a match room stands
@@ -225,17 +228,17 @@ type MatchStateInfo struct {
 	// CountdownEndMs is the sim time at which the countdown ends, in the unit of SimTimeMs,
 	// and 0 in the other phases
 	CountdownEndMs int64 `json:"countdownEndMs,omitempty"`
-	// The winner of the round or match that is over, also after it left. Empty in a draw
-	// and in the other phases
+	// The winner of the round or match that is over, also after it left, also while paused.
+	// Empty in a draw and in the other phases
 	WinnerID   string `json:"winnerId"`
 	WinnerName string `json:"winnerName"`
 	// WinnerTeam is the team that won the round or match that is over, in a room with teams,
-	// where WinnerID and WinnerName are empty. Left out in a draw, in the other phases and in a
-	// room without teams
+	// where WinnerID and WinnerName are empty. Kept while paused. Left out in a draw, in the other
+	// phases and in a room without teams
 	WinnerTeam int          `json:"winnerTeam,omitempty"`
 	Scores     []MatchScore `json:"scores"` // Of the players in the room, in join order
-	// Awards are given when a match is won, in the order of the award kinds, and kept until
-	// match_over ends. Left out in the other phases and when there are none
+	// Awards are given when a match is won, in the order of the award kinds, and kept through
+	// match_over and paused. Left out in the other phases and when there are none
 	Awards []MatchAward `json:"awards,omitempty"`
 	// Lava is how the lava rises in this round, while playing in a room with sudden death
 	Lava *LavaInfo `json:"lava,omitempty"`

@@ -34,6 +34,7 @@ backend/
     │   ├── item_drops.go             # Which items appear in a room, when and where
     │   ├── match.go                  # Phases, rounds and score of a match room
     │   ├── settings.go               # A room's settings and its optional features
+    │   ├── settings_handlers.go      # The game master's endpoints: settings, pause and resume
     │   ├── http_handlers.go          # REST API endpoint implementations
     │   ├── http_types.go             # HTTP request/response DTOs
     │   ├── routes.go                 # HTTP route registration (RegisterRoutes)
@@ -192,7 +193,9 @@ A room created with `roundsToWin` plays rounds. The last one standing scores, an
 - **Surface**: the height of the lava, as a `y` in px. `y` grows downwards.
 - **Fundamental feature**: one every room has and nobody can turn off: walking, jumping, the wall jump, the fast-fall, the dash, shooting and its charge, catching, the stomp, arrows and their pickup, the room's wrap, death and respawn, and rounds with their countdown and time limit.
 - **Optional feature**: a feature that a room's settings can turn off, named in `disabledFeatures`. Every one is on unless the settings name it, so features added later are on in rooms that do not know them.
-- **Settings**: a room's choices: `roundsToWin`, `mapRotation`, `suddenDeath`, `teams`, `itemDrops`, `itemKinds`, `itemDropIntervalSec` and `disabledFeatures`, with the meaning each has on `POST /api/createGame` (see [HTTP API](#http-api)). The room keeps them in one value, `settings` on `GameRoom` ([settings.go](../../backend/pkg/server/settings.go)), which `simLock` guards, and every check of an optional feature reads it there (`featureOff()`). Every full update carries them (see [WebSocket Protocol](#websocket-protocol)). A training room has none, and every feature on.
+- **Settings**: a room's choices: `roundsToWin`, `mapRotation`, `suddenDeath`, `teams`, `itemDrops`, `itemKinds`, `itemDropIntervalSec` and `disabledFeatures`, with the meaning each has on `POST /api/createGame` (see [HTTP API](#http-api)). The room keeps them in one value, `settings` on `GameRoom` ([settings.go](../../backend/pkg/server/settings.go)), which `simLock` guards, and every check of an optional feature reads it there (`featureOff()`). Every full update carries them (see [WebSocket Protocol](#websocket-protocol)). A training room has none, and every feature on. The [game master](#game-master) can change them while the room runs (see Changing the settings below), all but `teams` and the map the room was created with.
+- **Between rounds**: a match room in `waiting`, `round_over`, `match_over` or `paused`.
+- **Pause**: the phase `paused`, in which a match room waits for its game master before the next match.
 
 The optional features. Their names are published in requests and updates, so a name is never removed or reused:
 
@@ -224,10 +227,11 @@ A hazard that is off keeps its place in the map's layout, since bots train on th
 | `countdown` | After 1.8 s | `playing`, the same round |
 | `playing` | At most one player lives (with teams, players of at most one team), or 60 s have passed | `round_over`, or `match_over` if that win was the last one needed |
 | `round_over` | After 3 s, so that the client's [replay](frontend.md#replay-replayjs) of the winning kill fits | The `countdown` of the next round |
-| `match_over` | After 6 s | A new match, with the `countdown` of round 1, or `waiting` with fewer than two players |
+| `match_over` | After 6 s, unless the game master pauses it first | A new match, with the `countdown` of round 1, or `waiting` with fewer than two players. A pause makes it `paused` |
+| `paused` | When the game master resumes, or the game master that paused no longer holds the role, has left, or has had no connection for 30 s | What the end of `match_over` does |
 
 - **Score**: the one living player wins the round, or with teams the one team with living players. If nobody lives, or the 60 s ran out with several alive (with teams, players of both teams), the round is a draw and nobody scores. The limit keeps players who hide, or whose connection is lost, from holding everyone else dead. Kills after the round change no wins.
-- **Map rotation**: in a room with map rotation (`mapRotation` on `POST /api/createGame`), the start of every round but the room's first, also of the first round of a later match, draws a map with the room's random source: any of the server's maps but the one just played, all equally likely. The map the room was created with is that of its first round. The room reads all maps when it is created, so a round starts without reading a file, and it cannot be created if they differ in [canvas size](#maps). `changeMap()` takes the old map's blocks out of the room with their event subscriptions and puts the new map's in, before the players are placed. The [object manager](#object-management) is the one owner of the room's map (`CurrentMap()`), and holds its lock while it swaps it, so a join, a rejoin or a state request can read the map while a round starts. The start of a round sends a full update, which carries the new blocks and their `mapTheme` (see [WebSocket Protocol](#websocket-protocol)). A room without map rotation keeps its map.
+- **Map rotation**: in a room with map rotation (`mapRotation` on `POST /api/createGame`), the start of every round but the room's first, also of the first round of a later match, draws a map with the room's random source: any of the server's maps but the one just played, all equally likely. The map the room was created with is that of its first round. The room, as every match room, reads all maps when it is created, so a round starts without reading a file, and it cannot be created if they differ in [canvas size](#maps). `changeMap()` takes the old map's blocks out of the room with their event subscriptions and puts the new map's in, before the players are placed. The [object manager](#object-management) is the one owner of the room's map (`CurrentMap()`), and holds its lock while it swaps it, so a join, a rejoin or a state request can read the map while a round starts. The start of a round sends a full update, which carries the new blocks and their `mapTheme` (see [WebSocket Protocol](#websocket-protocol)). A room without map rotation keeps its map. The game master can turn map rotation on and off between rounds (see Changing the settings).
 - **Sudden death**: from 40 s to 60 s after `playing` began (`lavaDelay`, `roundTimeLimit`) the surface moves evenly from the lower wrap line of the room to the upper one, from `y` 640 to -40 at 34 px/s on today's maps.
   - A living player whose centre is below the surface after a tick dies. So does one that has wrapped across the lower edge since the lava began to rise, wherever the surface is: the wrap happens inside the player's own move, and would otherwise carry it over the lava.
   - It is a death like any other, with the `cause` `lava`, and nobody gets a kill for it. A [shield](#item) and its grace save from it, but the lava is still there after that.
@@ -251,6 +255,14 @@ A hazard that is off keeps its place in the map's layout, since bots train on th
   | `dashes` | dashes |
   | `self_kills` | self-kills |
 - The server writes one log line per finished match, and none per round.
+- **Pause**: `POST /api/rooms/{id}/pause` in `match_over` makes the phase `paused` (`pauseMatch()`), and `POST /api/rooms/{id}/resume` in `paused` ends it (`resumeMatch()`), as the end of `match_over` would (`endMatchOver()`). `paused` has no end time. It also ends in the first tick after the game master that paused it no longer holds the pause (`pauseHolderGone()`): the role has passed, it has left the room, or it has had no connection for 30 s (`GameMasterTimeout`), also when there is no candidate to take the role. During `paused` the room acts as in `match_over`: `match` keeps the winner and the awards, and a player that joins is dead until the next round. No item drops while it lasts, since it has no end time. Only the end of a match pauses; a pause freezes the teams (changing teams in it is left to #372). Pausing and resuming send a full update at once.
+
+**Changing the settings:** `PUT /api/rooms/{id}/settings` (see [HTTP API](#http-api)) makes new settings the room's, in effect at once (`changeSettings()`, `applySettings()` in [settings.go](../../backend/pkg/server/settings.go)). Each feature reads them at its own check, so:
+- In free play a change may come at any time. A jump pad or spikes turned off act no more from the next tick. A crumbling platform already set off or gone when `crumbling_platforms` is turned off still goes and comes back; only new set-offs stop.
+- In a match room a change comes between rounds, and gets 409 "Settings change between rounds" during `countdown` and `playing`. One made in `round_over` is in effect for the next round in every step of `startRound()`: the map, the comeback shields and the item drops. A change of `roundsToWin` gets 409 "roundsToWin changes between matches" outside `waiting`, `match_over` and `paused`, so it always applies to a new match. `match` carries the new count at once.
+- Every match room reads the maps of the rotation when it is created, also without map rotation, so turning it on later reads no file. Turning it off leaves the next round on the map the room is on.
+- Turning items on in a room that has none starts the wait for the first item at the change, with the new `itemKinds`. Turning them off leaves an item that lies in the room until it is taken, and drops no new one; without item drops there are no comeback shields either. A new interval or new kinds while items stay on leave the running wait as it is, and the next item is drawn from the new kinds.
+- The check of the game master, of the phase and the change are one hold of `simLock`, with `LockObject` taken inside it for the role, so the role or the phase cannot change in between. A change that equals the room's settings changes nothing and sends no update, also during a round; an accepted one sends a full update with the new `settings`.
 
 **Teams:** a match room created with `teams` plays two teams against each other. A player who joins is put on a team, and may then switch teams outside the rounds.
 - **Joining**: a player who joins goes to the smaller team, and to team 1 if both have as many players, also during a match, in which it waits for the next round as anybody does (`smallerTeam()`, in `AddPlayer`). A spectator has no team.
@@ -263,9 +275,9 @@ A hazard that is off keeps its place in the map's layout, since bots train on th
 
 ### Game master
 
-Each room has a game master, and only it may add and remove the room's bots. Implemented in [game_master.go](../../backend/pkg/server/game_master.go).
+Each room has a game master, and only it may add and remove the room's bots, change the room's settings, and pause and resume a match room at the end of a match (see Pause and Changing the settings under [Matches](#matches)). Implemented in [game_master.go](../../backend/pkg/server/game_master.go).
 
-- **Game master**: the player of a room who may manage its bots. Not the owner of a room, which is the pod that holds it (see [Several Pods](#several-pods)), nor its creator, the client that the limit of open rooms counts (see [Client Limits](#client-limits)).
+- **Game master**: the player of a room who may manage its bots, change its [settings](#matches) and pause a match at its end. Not the owner of a room, which is the pod that holds it (see [Several Pods](#several-pods)), nor its creator, the client that the limit of open rooms counts (see [Client Limits](#client-limits)).
 - **Candidate**: a player with an open connection that is no spectator and no [bot player](#http-api).
 
 The server keeps no other role for players. A closed browser tab sends no exit, so its player stays in the room without a connection, and the role also passes on after a time without one:
@@ -277,6 +289,7 @@ The server keeps no other role for players. A closed browser tab sends no exit, 
 - A player that lost the role and comes back is an ordinary player. A player that rejoins within 30 s keeps it.
 - Choosing and setting the role is one step, under `LockObject`, in the same hold that removes a player that exits. So two exits at the same moment leave exactly one game master, who is in the room.
 - The role ends with the room. A reset of the room and a new match do not change it.
+- A role that passes, or a game master that has had no connection for 30 s, ends a [pause](#matches) that it holds, and the next match starts.
 - Every full update names the game master (`gameMasterId`, see [WebSocket Protocol](#websocket-protocol)), and a change of the role sends one at once.
 - The room learns who has a connection from the server: after each change to `connectionsByRoom`, and under `serverLock`, the server hands it the set of players with a connection (`syncConnectedPlayersLocked()`), so the two never disagree, also when a connection moves to another player. It reads the wall clock for this, which tests replace (`withWallClock()`).
 
@@ -686,7 +699,7 @@ Fast projectile with short lifetime (0.1s, 1024px range).
 
 Entry point: [main.go](../../backend/main.go) builds the server and calls `RegisterRoutes()` in [routes.go](../../backend/pkg/server/routes.go), which registers every route on a `ServeMux`.
 
-Handlers: [http_handlers.go](../../backend/pkg/server/http_handlers.go), and [bot_lists.go](../../backend/pkg/server/bot_lists.go) for the lists of bots and models
+Handlers: [http_handlers.go](../../backend/pkg/server/http_handlers.go), [bot_lists.go](../../backend/pkg/server/bot_lists.go) for the lists of bots and models, and [settings_handlers.go](../../backend/pkg/server/settings_handlers.go) for the settings, the pause and the resume
 
 | Endpoint | Method | Handler | Purpose |
 |----------|--------|---------|---------|
@@ -703,6 +716,9 @@ Handlers: [http_handlers.go](../../backend/pkg/server/http_handlers.go), and [bo
 | `/api/rooms/{id}/bots` | GET | `HandleListBots` | List the room's bots of the Bot Service |
 | `/api/rooms/{id}/bots` | POST | `HandleAddBot` | Add a bot of the Bot Service |
 | `/api/rooms/{id}/bots/{botId}` | DELETE | `HandleRemoveBot` | Remove such a bot of the room |
+| `/api/rooms/{id}/settings` | PUT | `HandleChangeSettings` | The game master changes the room's settings |
+| `/api/rooms/{id}/pause` | POST | `HandlePauseMatch` | The game master pauses a match room at the end of a match |
+| `/api/rooms/{id}/resume` | POST | `HandleResumeMatch` | The game master ends the pause |
 | `/api/training/sessions` | GET | `HandleGetTrainingSessions` | List training sessions |
 | `/api/training/step` | POST | `HandleTrainingStep` | Step many stepped rooms in one request (only with `TRAINING_STEP_API_ENABLED=true`; see [Training Step API](#training-step-api)) |
 | `/internal/rooms` | GET | `handlePeerRooms` | Tell a peer whether this pod holds a room: 204 or 404 (only with `BACKEND_PEERS_HOST`; see [Several Pods](#several-pods)) |
@@ -750,6 +766,23 @@ Handlers: [http_handlers.go](../../backend/pkg/server/http_handlers.go), and [bo
 **Player names** have at most 64 characters (`MaxPlayerNameLength`). `/api/createGame`, `/api/joinGame` and `POST /api/rooms/{id}/bots` return 400 for a longer one. The first two do so for an empty one too, while a bot without a name is called "Bot".
 
 **Item drops:** `POST /api/createGame` accepts `itemDrops` (bool, default false), which makes items appear during play (see [GameRoom](#gameroom), Item drops). Together with `trainingMode` or `seed` it is refused with 400: whoever picked the seed could work out where the next item drops, and which. `itemKinds` (optional list of kinds, such as `["bomb"]`) limits the drops to those kinds; without it every kind drops, kinds added later included. An unknown or repeated kind, an empty list, and `itemKinds` without `itemDrops: true` get 400. `itemDropIntervalSec` (optional integer, 1 to 60) is the wait for the next item in seconds; 0 or absent is the default of 10. Any other value, and one above 0 without `itemDrops: true`, gets 400. `GET /api/items` returns every kind as `{items: [{kind, type, name, description}]}`, where `type` is `arrow`, `player` or `room` (see [Item](#item)).
+
+**Settings, pause and resume:** `PUT /api/rooms/{id}/settings` takes the whole settings as its body, as `settings` in a full update writes them (see [WebSocket Protocol](#websocket-protocol)), so sending back those of the last full update unchanged is a valid request that changes nothing. `POST /api/rooms/{id}/pause` and `POST /api/rooms/{id}/resume` take no body. Each answers `{success: true}` or `{success: false, error}`, and checks in the order of `POST /api/rooms/{id}/bots`, before it reads the body:
+
+| Case | Status |
+|------|--------|
+| Done, or settings that equal the room's | 200 |
+| No token | 401, a denied access |
+| An unknown room, after passing the request on to the pod that holds it | 404 |
+| A token of nobody in the room | 403 "Player token is not authorized for this room", a denied access |
+| A token of a player or spectator that is not the game master, also when the role passed while the request was handled | 403 "Only the game master can do that", a denied access |
+| A training room | 409 "A training room has no settings", or for a pause or resume "A training room has no match to pause" |
+| Settings: a body over 1 MiB or no JSON | 400 "Invalid request format" |
+| Settings: values that `POST /api/createGame` refuses, a seeded room with `itemDrops`, `roundsToWin` 0 in a match room or above 0 in free play, or another `teams` | 400 |
+| Settings: a change during `countdown` or `playing`, or of `roundsToWin` outside `waiting`, `match_over` and `paused` | 409 |
+| Pause outside `match_over`, resume outside `paused`, either in free play | 409 |
+
+The denied accesses have the operation `change_settings`, `pause` or `resume`. There is no rate limit: only the game master can make them, in its own room, and settings that are not changed send nothing. During a rolling deploy a newer client may send a feature name that the pod holding the room does not know yet, and gets 400 until the deploy ends.
 
 **Rooms on other pods:** with `BACKEND_PEERS_HOST` set, `/api/joinGame` and every `/api/rooms/{id}/...` endpoint return the answer of the pod that holds the room, whichever pod the request reached. They return 503 with the error "Game server unavailable" if that pod cannot be found or reached (see [Several Pods](#several-pods)).
 
@@ -811,7 +844,7 @@ Message handlers: [message_handlers.go](../../backend/pkg/server/message_handler
 }
 ```
 
-`round` counts from 1, and is 0 while `waiting`. `winnerId` and `winnerName` name the winner of the round or match that is over, also after it left; they are empty in a draw and in the other phases. During `countdown`, and in no other phase, `match` also carries `countdownEndMs`, the sim time in milliseconds, in the unit of `simTimeMs`, at which the countdown ends. During `match_over`, and in no other phase, `match` carries `awards`, the [awards](#matches) of the match in the order of their table, each with its `kind`, the `playerId` and `name` of the player that got it, and its `count`, as in `"awards": [ { "kind": "shots", "playerId": "<playerId>", "name": "Ann", "count": 12 } ]`. It is left out when there are none, and is the same until the phase ends. A client ignores a `kind` it does not know, so new kinds can be added. `scores` lists the players in the room in join order. A change of the phase always sends an update, also in a tick that changed no object, as when everybody is dead. It is a full one, and carries the events of its tick.
+`round` counts from 1, and is 0 while `waiting`. `phase` is one of the phases under [Matches](#matches), `paused` included. `winnerId` and `winnerName` name the winner of the round or match that is over, also after it left, also while `paused`; they are empty in a draw and in the other phases. During `countdown`, and in no other phase, `match` also carries `countdownEndMs`, the sim time in milliseconds, in the unit of `simTimeMs`, at which the countdown ends. During `match_over` and `paused`, and in no other phase, `match` carries `awards`, the [awards](#matches) of the match in the order of their table, each with its `kind`, the `playerId` and `name` of the player that got it, and its `count`, as in `"awards": [ { "kind": "shots", "playerId": "<playerId>", "name": "Ann", "count": 12 } ]`. It is left out when there are none, and is the same until the phase ends. A client ignores a `kind` it does not know, so new kinds can be added. `scores` lists the players in the room in join order. A change of the phase always sends an update, also in a tick that changed no object, as when everybody is dead. It is a full one, and carries the events of its tick.
 
 **Teams:** in a match room with teams each entry of `scores` also has `team`, 1 or 2, and its `wins` are those of the team. When a team wins a round or the match, `match` has `winnerTeam`, the team, and `winnerId` and `winnerName` are empty. In a round or match that is over, all three are empty only in a draw. A player's state has `team` too (see [Player](#player)). A room without teams sends none of these fields.
 
@@ -1097,14 +1130,14 @@ The names and attributes are a contract with the SIEM's dashboards and rules. Ad
 | `towerfall.access.denied` | `operation`, `reason`, `room.id` if the room exists | Access is denied, and the client is not over its `access` [limit](#client-limits) |
 | `towerfall.client.limited` | `limit` (`create`, `join`, `access`, `open_rooms`) | A client goes over a [client limit](#client-limits), and then at most once a minute for that client and limit while it stays over |
 
-`operation` is `join`, `rejoin`, `state`, `stats`, `reset`, `action`, `list_bots`, `add_bot` or `remove_bot`. `/api/training/step` sends no denied access. `reason` is one of:
+`operation` is `join`, `rejoin`, `state`, `stats`, `reset`, `action`, `list_bots`, `add_bot`, `remove_bot`, `change_settings`, `pause` or `resume`. `/api/training/step` sends no denied access. `reason` is one of:
 
 - `room_not_found`: an unknown room code on a join. Other requests that get "Room not found" send nothing: clients make them after a room expires.
 - `wrong_password`: on a join or a reset.
 - `player_not_found`: an unknown player on a rejoin or a bot action.
 - `missing_token`: no token, or an empty one. The token is checked before the room, so the room may not exist.
 - `invalid_token`: a token that is not the player's, or no player's of the room.
-- `not_game_master`: on `add_bot` or `remove_bot`, a token of a player or spectator of the room that is not its [game master](#game-master).
+- `not_game_master`: on `add_bot`, `remove_bot`, `change_settings`, `pause` or `resume`, a token of a player or spectator of the room that is not its [game master](#game-master).
 
 Each record has the event name as its name and also as its body, for receivers that do not know the name field. Its time is wall-clock time, not sim time. Its severity is WARN for denied access and limited clients, and INFO for the rest. Records carry `service.name` `towerfall-backend` and a `service.instance.id` that is random for each process.
 
