@@ -154,14 +154,25 @@ test('on the Foundry a player that stands still on the crumbling platform falls 
   for (const page of [alice, bob]) await watchCrumble(page, 'Alice', FLOOR_Y);
   await alice.bringToFront();
 
-  // Alice comes down to the floor, walks to the middle of the platform and stands still there
+  // Alice comes down to the floor, walks to the middle of the platform and stands still there.
+  // Above the floor she walks off what she stands on, the same way until she is down, and lets
+  // go as she falls, so that she comes straight down
   const held = { key: null };
   const deadline = Date.now() + 30_000;
+  let lastY = null;
+  let off = null;
   while (!await bob.evaluate(() => window.crumbleGone.includes(true)) && Date.now() < deadline) {
     const { x, y, dead } = await ownState(alice, 'Alice');
+    const standing = lastY !== null && Math.abs(y - lastY) < 0.5;
+    lastY = y;
     let key = null;
-    if (!dead && Math.abs(y - FLOOR_Y) >= 2) key = x < middle ? 'd' : 'a';
-    else if (!dead && Math.abs(middle - x) >= OVER_CELL_PX) key = x < middle ? 'd' : 'a';
+    if (!dead && Math.abs(y - FLOOR_Y) >= 2) {
+      off ??= x < middle ? 'd' : 'a';
+      key = standing ? off : null;
+    } else {
+      off = null;
+      if (!dead && Math.abs(middle - x) >= OVER_CELL_PX) key = x < middle ? 'd' : 'a';
+    }
     await steer(alice, held, key);
     await alice.waitForTimeout(30);
   }
