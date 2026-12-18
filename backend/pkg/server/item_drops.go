@@ -86,28 +86,40 @@ func (d *itemDrops) openVote(random *lockedRand) {
 // without votes. Without one it is drawn from every kind, each equally likely, but never the
 // last one again if there is another.
 func (d *itemDrops) nextKind(random *lockedRand) string {
-	candidates := d.candidates
-	if len(candidates) > 0 {
-		counts := make(map[string]int, len(candidates))
-		for _, kind := range d.votes {
-			counts[kind]++
-		}
-		most := 0
-		for _, kind := range candidates {
-			most = max(most, counts[kind])
-		}
-		candidates = slices.DeleteFunc(slices.Clone(candidates), func(kind string) bool { return counts[kind] < most })
-	} else {
-		candidates = make([]string, 0, len(d.kinds))
-		for _, kind := range d.kinds {
-			if kind != d.last || len(d.kinds) == 1 {
-				candidates = append(candidates, kind)
-			}
-		}
+	pool := d.unvotedPool()
+	if len(d.candidates) > 0 {
+		pool = d.leaders()
 	}
-	d.last = candidates[random.Intn(len(candidates))]
+	d.last = pool[random.Intn(len(pool))]
 	d.candidates, d.votes = nil, nil
 	return d.last
+}
+
+// leaders returns the candidates with the most votes: every candidate without votes.
+func (d *itemDrops) leaders() []string {
+	counts := make(map[string]int, len(d.candidates))
+	for _, kind := range d.votes {
+		counts[kind]++
+	}
+	most := 0
+	for _, kind := range d.candidates {
+		most = max(most, counts[kind])
+	}
+	return slices.DeleteFunc(slices.Clone(d.candidates), func(kind string) bool { return counts[kind] < most })
+}
+
+// unvotedPool returns the kinds the next item is drawn from without a vote: every kind but the
+// last one, unless there is no other.
+func (d *itemDrops) unvotedPool() []string {
+	if len(d.kinds) == 1 {
+		return d.kinds
+	}
+	return slices.DeleteFunc(slices.Clone(d.kinds), func(kind string) bool { return kind == d.last })
+}
+
+// forget drops the vote of a player, as when it leaves the room.
+func (d *itemDrops) forget(playerID string) {
+	delete(d.votes, playerID)
 }
 
 // restartItemDrops forgets the item in the room and starts the wait for the next one at now,
@@ -184,8 +196,8 @@ func (r *GameRoom) castItemVote(playerID, kind string) bool {
 	r.simLock.Lock()
 	defer r.simLock.Unlock()
 
-	d := r.itemDrops
-	if d == nil || r.match == nil || r.match.phase != types.MatchPhasePlaying || !slices.Contains(d.candidates, kind) {
+	d := r.openItemVote()
+	if d == nil || !slices.Contains(d.candidates, kind) {
 		return false
 	}
 	player, exists := r.GetPlayer(playerID)
@@ -207,9 +219,19 @@ func (r *GameRoom) castItemVote(playerID, kind string) bool {
 // itemVoteInfo returns the vote on the next item that goes into an update, or nil while there
 // is none: it is open only in playing. The caller must hold simLock.
 func (r *GameRoom) itemVoteInfo() *types.ItemVoteInfo {
+	d := r.openItemVote()
+	if d == nil {
+		return nil
+	}
+	return &types.ItemVoteInfo{Kinds: slices.Clone(d.candidates), EndMs: d.nextAt.UnixMilli()}
+}
+
+// openItemVote returns the room's item drops while a vote on the next item is open, which is
+// only in playing, and nil otherwise. The caller must hold simLock.
+func (r *GameRoom) openItemVote() *itemDrops {
 	d := r.itemDrops
 	if d == nil || len(d.candidates) == 0 || r.match == nil || r.match.phase != types.MatchPhasePlaying {
 		return nil
 	}
-	return &types.ItemVoteInfo{Kinds: slices.Clone(d.candidates), EndMs: d.nextAt.UnixMilli()}
+	return d
 }

@@ -626,7 +626,7 @@ func (r *GameRoom) RemovePlayer(playerID string) {
 	}
 	// The vote of a player that left does not count
 	if r.itemDrops != nil {
-		delete(r.itemDrops.votes, playerID)
+		r.itemDrops.forget(playerID)
 	}
 
 	r.LockObject.Lock()

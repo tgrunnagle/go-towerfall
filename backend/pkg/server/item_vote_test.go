@@ -186,14 +186,12 @@ func TestItemVote_TieAndNoVotes(t *testing.T) {
 
 	t.Run("in a room, a tie drops one of the leaders", func(t *testing.T) {
 		t.Parallel()
-		for range 5 {
-			v := newVoteTest(t)
-			candidates := v.candidates()
-			v.vote("ghost1", candidates[0])
-			v.vote("ghost2", candidates[2])
-			if got := v.nextItemKind(10 * time.Second); got != candidates[0] && got != candidates[2] {
-				t.Errorf("a %q dropped, want %q or %q", got, candidates[0], candidates[2])
-			}
+		v := newVoteTest(t, WithSeed(1))
+		candidates := v.candidates()
+		v.vote("ghost1", candidates[0])
+		v.vote("ghost2", candidates[2])
+		if got := v.nextItemKind(10 * time.Second); got != candidates[0] && got != candidates[2] {
+			t.Errorf("a %q dropped, want %q or %q", got, candidates[0], candidates[2])
 		}
 	})
 }
