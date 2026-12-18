@@ -100,9 +100,13 @@ async def spawn_bot(
 async def delete_bot(
     bot_id: str,
     manager: Annotated[BotManager, Depends(get_bot_manager)],
+    room_code: str | None = None,
 ) -> dict[str, bool]:
-    """Remove a bot from its game."""
-    success = await manager.destroy_bot(bot_id)
+    """Remove a bot from its game.
+
+    With room_code, only a bot of that room; a bot of another room is not found.
+    """
+    success = await manager.destroy_bot(bot_id, room_code)
     if not success:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -114,9 +118,13 @@ async def delete_bot(
 @app.get("/bots", response_model=list[BotInfo])
 def list_bots(
     manager: Annotated[BotManager, Depends(get_bot_manager)],
+    room_code: str | None = None,
 ) -> list[BotInfo]:
-    """List all active bots."""
-    return manager.list_bots()
+    """List the active bots in the order they joined.
+
+    With room_code, only the bots of that room.
+    """
+    return manager.list_bots(room_code)
 
 
 @app.get("/bots/{bot_id}", response_model=BotInfo)

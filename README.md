@@ -28,7 +28,8 @@ A Go-based WebSocket server with a React frontend designed for multiplayer onlin
 - Keyboard and mouse, or Xbox controller
 - Go game server that runs the simulation and sends real-time state over WebSockets
 - React frontend with a canvas game client that interpolates movement
-- Rule-based bots to play against, and tools to train bots with reinforcement learning (`bot2/`)
+- Bots to play against: the game master adds and removes them with buttons on the game page
+- Tools to train bots with reinforcement learning (`bot2/`)
 
 ## Project Structure
 
@@ -73,17 +74,19 @@ With `FIXED=true`, the backend server is available at `ws://localhost:24000/ws` 
 frontend at `http://localhost:24001`. A plain `docker compose up --build -d` uses
 `ws://localhost:4000/ws` and `http://localhost:4001` instead.
 
-The Bot Service has no host port: players reach it through the backend. There is no button
-for bots yet, so add one through the API, as a player of the game. The room ID and the
-player's token are in the address of the game page (`roomId` and `playerToken`):
+The Bot Service has no host port: players reach it through the backend. The game master of a
+game, at first its creator, adds and removes bots with the buttons in the "Bots" section of
+the game page. A script can add one through the API, with the game master's token. The room
+ID and the player's token are in the address of the game page (`roomId` and `playerToken`):
 
 ```bash
 curl -X POST http://localhost:<backend port>/api/rooms/<roomId>/bots \
   -H 'X-Player-Token: <playerToken>' -d '{"botType": "rule_based", "playerName": "Robot"}'
 ```
 
-A bot leaves its game once all people have. To see the bots that are playing, ask the
-service from its container, with the project name that `task compose` prints:
+A bot leaves its game once all people have. `GET /api/rooms/<roomId>/bots`, with the token
+of any player of the game, lists its bots. To see the bots of all games, ask the service from
+its container, with the project name that `task compose` prints:
 
 ```bash
 docker compose -p <project> exec bot-service uv run python -c \
@@ -126,7 +129,7 @@ The frontend will be available at `http://localhost:4001`
 
 The browser tests (`test/e2e/`) play a two-player game in headless Chromium with
 [Playwright](https://playwright.dev/): one player creates a game, another joins it, and
-they move and play a round. A player also adds a bot, which then plays. They need Node and
+they move and play a round. The game master also adds bots with the buttons, which then play. They need Node and
 run against the deployment that `task compose` made from this checkout:
 
 ```bash

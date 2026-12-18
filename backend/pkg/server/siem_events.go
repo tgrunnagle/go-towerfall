@@ -41,6 +41,7 @@ const (
 	deniedAction    deniedOperation = "action"
 	deniedAddBot    deniedOperation = "add_bot"
 	deniedRemoveBot deniedOperation = "remove_bot"
+	deniedListBots  deniedOperation = "list_bots"
 )
 
 // deniedReason is why a request was refused.

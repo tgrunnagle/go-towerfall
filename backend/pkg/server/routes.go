@@ -18,6 +18,7 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	// HTTP API endpoints
 	mux.HandleFunc("/api/maps", s.HandleGetMaps)
 	mux.HandleFunc("/api/items", s.HandleGetItems)
+	mux.HandleFunc("/api/botModels", s.HandleGetBotModels)
 	mux.HandleFunc("/api/createGame", s.HandleCreateGame)
 	mux.HandleFunc("/api/joinGame", s.HandleJoinGame)
 	mux.HandleFunc("/api/training/sessions", s.HandleGetTrainingSessions)
@@ -51,7 +52,11 @@ func (s *Server) routeRoomRequest(w http.ResponseWriter, r *http.Request) {
 			s.HandleRemoveBot(w, r)
 			return
 		}
-		// POST /api/rooms/{roomId}/bots
+		// GET /api/rooms/{roomId}/bots lists the bots, POST adds one
+		if r.Method == http.MethodGet {
+			s.HandleListBots(w, r)
+			return
+		}
 		s.HandleAddBot(w, r)
 		return
 	}

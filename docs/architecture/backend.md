@@ -631,21 +631,23 @@ Fast projectile with short lifetime (0.1s, 1024px range).
 
 Entry point: [main.go](../../backend/main.go) builds the server and calls `RegisterRoutes()` in [routes.go](../../backend/pkg/server/routes.go), which registers every route on a `ServeMux`.
 
-Handlers: [http_handlers.go](../../backend/pkg/server/http_handlers.go)
+Handlers: [http_handlers.go](../../backend/pkg/server/http_handlers.go), and [bot_lists.go](../../backend/pkg/server/bot_lists.go) for the lists of bots and models
 
 | Endpoint | Method | Handler | Purpose |
 |----------|--------|---------|---------|
 | `/ws` | GET | `HandleWebSocket` | WebSocket upgrade |
 | `/api/maps` | GET | `HandleGetMaps` | List available maps |
 | `/api/items` | GET | `HandleGetItems` | List the kinds of items that can drop |
+| `/api/botModels` | GET | `HandleGetBotModels` | List the models that neural network bots can play, from the Bot Service |
 | `/api/createGame` | POST | `HandleCreateGame` | Create new room |
 | `/api/joinGame` | POST | `HandleJoinGame` | Join existing room |
 | `/api/rooms/{id}/state` | GET | `HandleGetRoomState` | Get current game state, as the player of the token may see it (see the cloak under [Item](#item)) |
 | `/api/rooms/{id}/reset` | POST | `HandleResetGame` | Reset game (training) |
 | `/api/rooms/{id}/stats` | GET | `HandleGetRoomStats` | Get kill/death stats |
 | `/api/rooms/{id}/players/{pid}/action` | POST | `HandleBotAction` | Submit bot actions |
+| `/api/rooms/{id}/bots` | GET | `HandleListBots` | List the room's bots of the Bot Service |
 | `/api/rooms/{id}/bots` | POST | `HandleAddBot` | Add a bot of the Bot Service |
-| `/api/rooms/{id}/bots/{botId}` | DELETE | `HandleRemoveBot` | Remove such a bot |
+| `/api/rooms/{id}/bots/{botId}` | DELETE | `HandleRemoveBot` | Remove such a bot of the room |
 | `/api/training/sessions` | GET | `HandleGetTrainingSessions` | List training sessions |
 | `/api/training/step` | POST | `HandleTrainingStep` | Step many stepped rooms in one request (only with `TRAINING_STEP_API_ENABLED=true`; see [Training Step API](#training-step-api)) |
 | `/internal/rooms` | GET | `handlePeerRooms` | Tell a peer whether this pod holds a room: 204 or 404 (only with `BACKEND_PEERS_HOST`; see [Several Pods](#several-pods)) |
@@ -677,6 +679,12 @@ Handlers: [http_handlers.go](../../backend/pkg/server/http_handlers.go)
 | The Bot Service refuses, because the bot's join was refused, a limit of the service is reached, the model is unknown, or joining took too long | The status, error and `Retry-After` of the Bot Service. Without an error text in its answer, the error is "Bot Service error (status N)" |
 | The answer of the Bot Service is no JSON, or is no success though its status says so | 502 |
 | The Bot Service cannot be reached, or does not answer within 10 s | 503, "Bot Service unavailable" |
+
+**Listing bots:** `GET /api/rooms/{id}/bots`, with the token of any player or spectator of the room, returns `{success: true, bots: [{botId, playerName}]}`: the room's bots, in the order they were added. It asks the Bot Service's `GET /bots` with the room's code as `room_code`, and leaves out any bot of another room in the answer. Neither the room's code nor its password is in the response. A missing token gets 401 and a token of nobody in the room 403, each reported as denied access with the operation `list_bots`, an unknown room 404, and a Bot Service that cannot be reached 503 "Bot Service unavailable". An error status or an answer that is no list of bots gets 502.
+
+**Removing a bot** removes only a bot of the room: `DELETE /api/rooms/{id}/bots/{botId}` sends the room's code to the Bot Service as `room_code`, which answers 404 for a bot of another room, and the response is 404 "Bot not found". The bot plays on.
+
+**Models:** `GET /api/botModels` needs no token, as `GET /api/items`. It returns `{models: [{modelId, generation}]}` from the Bot Service's `GET /bots/models`, and nothing else of their metadata, and `{models: []}` without models. The pod answers from the Bot Service's last answer for 30 s (`botModelsCacheTTL`), so a public endpoint sends the Bot Service, which also runs the live bots, at most one request per 30 s and pod; the Bot Service loads its models only when it starts. Requests that come while one to the Bot Service runs wait for it and share its answer, and one whose client gives up stops waiting. A failure is not cached. A Bot Service that cannot be reached gets 503 `{error: "Bot Service unavailable"}`, an error status or an answer that is no list of models 502.
 
 **Only the game master manages bots:** `POST /api/rooms/{id}/bots` and `DELETE /api/rooms/{id}/bots/{botId}` answer 403 with the error "Only the game master can do that" to the token of any other player or spectator of the room (see [Game master](#game-master)). The check comes after that of the token, which answers 403 "Player token is not authorized for this room" to a token of nobody in the room, and before any request to the Bot Service. With [several pods](#several-pods) the owner of the room decides, as for every request about a room.
 
@@ -1020,7 +1028,7 @@ The names and attributes are a contract with the SIEM's dashboards and rules. Ad
 | `towerfall.access.denied` | `operation`, `reason`, `room.id` if the room exists | Access is denied, and the client is not over its `access` [limit](#client-limits) |
 | `towerfall.client.limited` | `limit` (`create`, `join`, `access`, `open_rooms`) | A client goes over a [client limit](#client-limits), and then at most once a minute for that client and limit while it stays over |
 
-`operation` is `join`, `rejoin`, `state`, `stats`, `reset`, `action`, `add_bot` or `remove_bot`. `/api/training/step` sends no denied access. `reason` is one of:
+`operation` is `join`, `rejoin`, `state`, `stats`, `reset`, `action`, `list_bots`, `add_bot` or `remove_bot`. `/api/training/step` sends no denied access. `reason` is one of:
 
 - `room_not_found`: an unknown room code on a join. Other requests that get "Room not found" send nothing: clients make them after a room expires.
 - `wrong_password`: on a join or a reset.
