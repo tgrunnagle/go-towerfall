@@ -174,16 +174,11 @@ class TestOldEntry:
                 )
             ],
         )
-        for file in (path / "index.json", path / "models" / model_id / "metadata.json"):
-            data = json.loads(file.read_text())
-            if "models" in data:
-                data["models"][model_id] = _without_new_fields(data["models"][model_id])
-            else:
-                data = _without_new_fields(data)
-            text = json.dumps(data)
-            assert "git_commit" not in text
-            assert "play" not in text
-            file.write_text(text)
+        file = path / "models" / model_id / "metadata.json"
+        text = json.dumps(_without_new_fields(json.loads(file.read_text())))
+        assert "git_commit" not in text
+        assert "play" not in text
+        file.write_text(text)
         return path
 
     def test_loads_and_shows(self, old_registry: Path) -> None:

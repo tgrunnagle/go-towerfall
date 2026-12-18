@@ -68,7 +68,7 @@ class TestServiceWithoutTraining:
     async def test_spawns_both_kinds_of_bots(self, tmp_path: Path) -> None:
         model_id = add_sb3_model(ModelRegistry(tmp_path))
         blocked = _modules_of_default_groups()
-        assert {"tensorboard", "matplotlib", "typer", "yaml", "pytest"} <= set(blocked)
+        assert {"tensorboard", "matplotlib", "typer", "pytest"} <= set(blocked)
 
         async with FakeGameServer() as server:
             # asyncio has no subprocesses on the event loop that the tests use on Windows

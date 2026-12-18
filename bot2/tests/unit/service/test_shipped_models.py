@@ -28,7 +28,7 @@ class TestShippedModels:
     """
 
     def test_every_shipped_model_is_usable(self) -> None:
-        assert (SHIPPED_MODELS / "index.json").is_file()
+        assert (SHIPPED_MODELS / "index.yaml").is_file()
         assert _unusable_models(SHIPPED_MODELS) == set()
 
     def test_unusable_model_is_found(self, tmp_path: Path) -> None:

@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
+import yaml
 from stable_baselines3 import PPO
 
 from bot.training.registry import (
@@ -218,7 +219,7 @@ class TestStorageBackend:
 
         assert temp_registry_path.exists()
         assert (temp_registry_path / "models").exists()
-        assert (temp_registry_path / "index.json").exists()
+        assert (temp_registry_path / "index.yaml").exists()
 
     def test_model_exists_false_for_new_model(self, temp_registry_path: Path):
         """Test model_exists returns False for non-existent model."""
@@ -235,35 +236,150 @@ class TestStorageBackend:
         assert backend.get_next_generation() == 0
 
 
+def _native_metadata(
+    model_id: str, metrics: TrainingMetrics, generation: int = 0
+) -> ModelMetadata:
+    """The metadata of a native entry, which needs no weights to save."""
+    return ModelMetadata(
+        model_id=model_id,
+        generation=generation,
+        created_at=datetime.now(timezone.utc),
+        training_duration_seconds=3600.0,
+        training_metrics=metrics,
+        hyperparameters={},
+        architecture=NetworkArchitecture(observation_size=114, action_size=27),
+        checkpoint_path=f"models/{model_id}/model.pt",
+    )
+
+
 class TestRegistryIndex:
-    """Tests for RegistryIndex class."""
+    """The index names the registry's models; their metadata is only in its files."""
 
     def test_create_empty_index(self):
-        """Test creating empty registry index."""
-        index = RegistryIndex()
-        assert len(index.models) == 0
-        assert index.last_updated is not None
+        assert RegistryIndex().models == []
 
-    def test_index_serialization_roundtrip(self, sample_metrics: TrainingMetrics):
-        """Test index serialization and deserialization."""
-        arch = NetworkArchitecture(observation_size=114, action_size=27)
-        metadata = ModelMetadata(
-            model_id="ppo_gen_000",
-            generation=0,
-            created_at=datetime.now(timezone.utc),
-            training_duration_seconds=3600.0,
-            training_metrics=sample_metrics,
-            hyperparameters={},
-            architecture=arch,
-            checkpoint_path="models/ppo_gen_000/model.pt",
-        )
+    def test_index_holds_only_ids(
+        self, temp_registry_path: Path, sample_metrics: TrainingMetrics
+    ):
+        backend = StorageBackend(temp_registry_path)
+        backend.initialize()
+        for generation in (0, 1):
+            model_id = f"ppo_gen_00{generation}"
+            backend.save_metadata(
+                _native_metadata(model_id, sample_metrics, generation)
+            )
 
-        index = RegistryIndex(models={"ppo_gen_000": metadata})
-        data = index.to_dict()
+        text = (temp_registry_path / "index.yaml").read_text(encoding="utf-8")
+        assert text.startswith("# ")
+        assert yaml.safe_load(text) == {"models": ["ppo_gen_000", "ppo_gen_001"]}
+        assert not (temp_registry_path / "index.json").exists()
+        assert [m.model_id for m in backend.list_all_metadata()] == [
+            "ppo_gen_000",
+            "ppo_gen_001",
+        ]
 
-        restored = RegistryIndex.from_dict(data)
-        assert "ppo_gen_000" in restored.models
-        assert restored.models["ppo_gen_000"].generation == 0
+    def test_saving_again_changes_only_the_metadata_file(
+        self, temp_registry_path: Path, sample_metrics: TrainingMetrics
+    ):
+        backend = StorageBackend(temp_registry_path)
+        backend.initialize()
+        metadata = _native_metadata("ppo_gen_000", sample_metrics)
+        backend.save_metadata(metadata)
+        backend.save_metadata(metadata.model_copy(update={"notes": "changed"}))
+
+        assert backend._read_index().models == ["ppo_gen_000"]
+        [listed] = backend.list_all_metadata()
+        assert listed.notes == "changed"
+
+    def test_delete_takes_the_model_out_of_the_index(
+        self, temp_registry_path: Path, sample_metrics: TrainingMetrics
+    ):
+        backend = StorageBackend(temp_registry_path)
+        backend.initialize()
+        backend.save_metadata(_native_metadata("ppo_gen_000", sample_metrics))
+
+        assert backend.delete_model("ppo_gen_000")
+        assert backend._read_index().models == []
+        assert not backend.get_model_dir("ppo_gen_000").exists()
+
+    def test_listed_model_without_metadata_is_left_out(
+        self,
+        temp_registry_path: Path,
+        sample_metrics: TrainingMetrics,
+        caplog: pytest.LogCaptureFixture,
+    ):
+        backend = StorageBackend(temp_registry_path)
+        backend.initialize()
+        backend.save_metadata(_native_metadata("ppo_gen_000", sample_metrics))
+        backend.save_metadata(_native_metadata("ppo_gen_001", sample_metrics, 1))
+        backend.get_metadata_path("ppo_gen_000").unlink()
+
+        assert [m.model_id for m in backend.list_all_metadata()] == ["ppo_gen_001"]
+        assert "ppo_gen_000" in caplog.text
+
+    def test_unlisted_model_directory_is_not_listed(
+        self, temp_registry_path: Path, sample_metrics: TrainingMetrics
+    ):
+        """A directory the index does not name is not part of the registry."""
+        backend = StorageBackend(temp_registry_path)
+        backend.initialize()
+        backend._write_metadata(_native_metadata("ppo_gen_000", sample_metrics))
+
+        assert backend.list_all_metadata() == []
+        assert backend.get_next_generation() == 1
+
+
+class TestLegacyIndex:
+    """A registry written with index.json reads as it is and converts on its first write."""
+
+    @pytest.fixture
+    def legacy_path(self, tmp_path: Path) -> Path:
+        path = tmp_path / "registry"
+        shutil.copytree(LEGACY_REGISTRY, path)
+        return path
+
+    def test_reads_without_writing(self, legacy_path: Path):
+        backend = StorageBackend(legacy_path)
+        backend.initialize()
+
+        assert StorageBackend.holds_registry(legacy_path)
+        assert not (legacy_path / "index.yaml").exists()
+        assert [m.model_id for m in backend.list_all_metadata()] == [
+            "ppo_gen_000",
+            "ppo_gen_001",
+        ]
+        assert backend.get_next_generation() == 2
+
+    def test_first_write_converts_it(
+        self, legacy_path: Path, sample_metrics: TrainingMetrics
+    ):
+        backend = StorageBackend(legacy_path)
+        backend.initialize()
+        backend.save_metadata(_native_metadata("ppo_gen_002", sample_metrics, 2))
+
+        assert not (legacy_path / "index.json").exists()
+        index = yaml.safe_load((legacy_path / "index.yaml").read_text("utf-8"))
+        assert index == {"models": ["ppo_gen_000", "ppo_gen_001", "ppo_gen_002"]}
+        assert [m.model_id for m in backend.list_all_metadata()] == [
+            "ppo_gen_000",
+            "ppo_gen_001",
+            "ppo_gen_002",
+        ]
+
+    def test_conversion_keeps_metadata_only_the_old_index_had(
+        self, legacy_path: Path, sample_metrics: TrainingMetrics
+    ):
+        metadata_path = legacy_path / "models" / "ppo_gen_001" / "metadata.json"
+        metadata_path.unlink()
+        backend = StorageBackend(legacy_path)
+        backend.initialize()
+        backend.save_metadata(_native_metadata("ppo_gen_002", sample_metrics, 2))
+
+        assert metadata_path.is_file()
+        assert backend.load_metadata("ppo_gen_001") is not None
+
+    def test_empty_directory_holds_no_registry(self, tmp_path: Path):
+        assert not StorageBackend.holds_registry(tmp_path)
 
 
 # ModelRegistry Tests
