@@ -29,6 +29,11 @@ export const SOUNDS = {
     bounce: [
         { wave: 'triangle', from: 260, to: 620, sec: 0.12, gain: 0.6 },
     ],
+    // A spring that throws somebody up: a long, rising boing and a metal clank
+    jumpPad: [
+        { wave: 'triangle', from: 160, to: 720, sec: 0.3, gain: 0.6 },
+        { wave: 'square', from: 1200, to: 600, sec: 0.06, gain: 0.2 },
+    ],
     // Two quick, high blips
     pickup: [
         { wave: 'square', from: 660, to: 660, sec: 0.07, gain: 0.2 },

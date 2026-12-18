@@ -4,6 +4,9 @@
 //
 // What stands on blocks must not pass for something in play: no spikes, which look
 // deadly, and nothing small and red, like an arrow's feathers.
+//
+// The jump pads and spikes of a map are in play. Their tiles, in PLAY_TILE_ART, look the
+// same in every theme, so that a player knows them on any map.
 
 const BRICK = [
     'LLLLLLLLLd',
@@ -235,4 +238,49 @@ const TILE_ART = {
     },
 };
 
-module.exports = { TILE_ART };
+// A jump pad at rest and thrown open: an orange plate on a spring, on a metal foot
+const JUMP_PAD = [
+    '..........',
+    '..........',
+    '..........',
+    '.oooooooo.',
+    '.OOOOOOOO.',
+    '...s..s...',
+    '....ss....',
+    '...s..s...',
+    '.kkkkkkkk.',
+    'kkkkkkkkkk',
+];
+const JUMP_PAD_UP = [
+    '.oooooooo.',
+    '.OOOOOOOO.',
+    '...s..s...',
+    '....ss....',
+    '...s..s...',
+    '....ss....',
+    '...s..s...',
+    '....ss....',
+    '.kkkkkkkk.',
+    'kkkkkkkkkk',
+];
+// Three steel spikes, lit from the left, on a plate
+const SPIKES = [
+    '..........',
+    '.w...w...w',
+    '.w..wS..wS',
+    'wS..wS..wS',
+    'wS.wwSS.wS',
+    'wSSwwSSwwS',
+    'wwSwwSSwwS',
+    'wwSSwwSSwS',
+    'wwSSwwSSSS',
+    'kkkkkkkkkk',
+];
+
+// The tiles of the cells in play, in the order of their columns after a theme's own
+const PLAY_TILE_ART = {
+    colors: { o: '#f6a13a', O: '#c4622b', s: '#a7afb9', k: '#4c525c', w: '#eef2f6', S: '#8e99a6' },
+    tiles: [JUMP_PAD, JUMP_PAD_UP, SPIKES],
+};
+
+module.exports = { PLAY_TILE_ART, TILE_ART };

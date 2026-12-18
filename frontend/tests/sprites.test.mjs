@@ -158,6 +158,16 @@ test('decorations stand on and hang from blocks, in free cells only, the same ev
     assert.deepEqual(tileCells(cells, 'cavern'), tiles);
 });
 
+test('no decoration goes where a jump pad or spikes are', () => {
+    const cells = [block(0, 29, 40, 1), block(0, 0, 40, 1)].flatMap(({ serverState }) => gridCells(serverState.pts));
+    const decorations = tileCells(cells, 'cavern').filter(({ frame }) => /(Plant[01]|Hang)$/.test(frame));
+    assert.ok(decorations.length > 1);
+    const [taken, ...kept] = decorations;
+    const withTiles = tileCells(cells, 'cavern', [[taken.column, taken.row]]);
+    assert.deepEqual(withTiles.filter(({ frame }) => /(Plant[01]|Hang)$/.test(frame)), kept);
+    assert.equal(withTiles.length, cells.length + kept.length);
+});
+
 test('the block layer redraws only when blocks change', () => {
     const layer = new BlockLayer();
     const redraw = t => {
