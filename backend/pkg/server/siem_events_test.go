@@ -521,6 +521,8 @@ func TestSIEMEvents_AccessDenied(t *testing.T) {
 		{"add bot with wrong token", siemRequest{"POST", inRoom + "/bots", wrongToken, nil}, 403, notAuthorized, []siemEvent{denied("add_bot", "invalid_token", room.ID)}},
 		{"remove bot without token", siemRequest{"DELETE", inRoom + "/bots/bot", nil, nil}, 401, missing, []siemEvent{denied("remove_bot", "missing_token", room.ID)}},
 		{"remove bot with wrong token", siemRequest{"DELETE", inRoom + "/bots/bot", wrongToken, nil}, 403, notAuthorized, []siemEvent{denied("remove_bot", "invalid_token", room.ID)}},
+		{"list bots without token", siemRequest{"GET", inRoom + "/bots", nil, nil}, 401, missing, []siemEvent{denied("list_bots", "missing_token", room.ID)}},
+		{"list bots with wrong token", siemRequest{"GET", inRoom + "/bots", wrongToken, nil}, 403, notAuthorized, []siemEvent{denied("list_bots", "invalid_token", room.ID)}},
 		{"add bot not as game master", siemRequest{"POST", inRoom + "/bots", notGameMaster, nil}, 403, notGameMasterMessage, []siemEvent{denied("add_bot", "not_game_master", room.ID)}},
 		{"remove bot not as game master", siemRequest{"DELETE", inRoom + "/bots/bot", notGameMaster, nil}, 403, notGameMasterMessage, []siemEvent{denied("remove_bot", "not_game_master", room.ID)}},
 
@@ -533,6 +535,7 @@ func TestSIEMEvents_AccessDenied(t *testing.T) {
 		{"action in missing room", siemRequest{"POST", noRoom + action, token, nil}, 404, "Room not found", nil},
 		{"add bot to missing room", siemRequest{"POST", noRoom + "/bots", token, nil}, 404, "Room not found", nil},
 		{"remove bot from missing room", siemRequest{"DELETE", noRoom + "/bots/bot", token, nil}, 404, "Room not found", nil},
+		{"list bots of missing room", siemRequest{"GET", noRoom + "/bots", token, nil}, 404, "Room not found", nil},
 
 		{"invalid join", siemRequest{"POST", "/api/joinGame", nil, join(room.RoomCode, "")}, 400, "PlayerName, RoomCode, and RoomPassword are required", nil},
 		{"allowed state", siemRequest{"GET", inRoom + "/state", token, nil}, 200, "", nil},

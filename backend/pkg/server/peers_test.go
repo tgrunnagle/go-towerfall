@@ -231,7 +231,13 @@ func TestPeers_JoinGame_ReachesOwner(t *testing.T) {
 
 // Not parallel: it sets BOT_SERVICE_URL.
 func TestPeers_RoomRequests_ReachOwner(t *testing.T) {
+	// The room is made after the Bot Service, which lists one bot of it
+	var roomCode atomic.Value
 	botService := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/bots" {
+			_, _ = io.WriteString(w, `[{"bot_id": "bot", "player_name": "Bot 1", "room_code": "`+roomCode.Load().(string)+`"}]`)
+			return
+		}
 		_, _ = io.WriteString(w, `{"success": true, "bot_id": "bot"}`)
 	}))
 	t.Cleanup(botService.Close)
@@ -240,6 +246,7 @@ func TestPeers_RoomRequests_ReachOwner(t *testing.T) {
 	pods := startPeers(t, 2)
 	owner, other := pods[0], pods[1]
 	room, player := owner.addRoom(t)
+	roomCode.Store(room.RoomCode)
 	path := "/api/rooms/" + room.ID
 
 	endpoints := []struct {
@@ -252,6 +259,7 @@ func TestPeers_RoomRequests_ReachOwner(t *testing.T) {
 		{"state", http.MethodGet, path + "/state", "", http.StatusForbidden},
 		{"stats", http.MethodGet, path + "/stats", "", http.StatusForbidden},
 		{"reset", http.MethodPost, path + "/reset", `{"roomPassword": "` + room.Password + `"}`, http.StatusForbidden},
+		{"list bots", http.MethodGet, path + "/bots", "", http.StatusForbidden},
 		{"add bot", http.MethodPost, path + "/bots", `{"botType": "rule_based"}`, http.StatusForbidden},
 		{"remove bot", http.MethodDelete, path + "/bots/bot", "", http.StatusForbidden},
 		{"action", http.MethodPost, path + "/players/" + player.ID + "/action", `{"actions": [{"type": "key", "key": "D", "isDown": true}]}`, http.StatusUnauthorized},
@@ -318,6 +326,15 @@ func TestPeers_RoomRequests_ReachOwner(t *testing.T) {
 		})
 	}
 
+	t.Run("list bots, not the game master", func(t *testing.T) {
+		request := peerRequest{method: http.MethodGet, path: path + "/bots", header: map[string]string{"X-Player-Token": second.Token}}
+		got := request.do(t, other.url)
+		bots, _ := got.body["bots"].([]any)
+		if got.status != http.StatusOK || len(bots) != 1 {
+			t.Errorf("got %d %v, want the room's one bot", got.status, got.body)
+		}
+	})
+
 	t.Run("state, token in the query", func(t *testing.T) {
 		request := peerRequest{method: http.MethodGet, path: path + "/state?playerToken=" + player.Token}
 		if got := request.do(t, other.url); got.status != http.StatusOK || got.body["roomId"] != room.ID {
@@ -351,7 +368,8 @@ func TestPeers_InvalidRequest_StaysLocal(t *testing.T) {
 		{"stats, no token", peerRequest{method: http.MethodGet, path: "/api/rooms/r/stats"}, http.StatusUnauthorized},
 		{"reset, wrong method", peerRequest{method: http.MethodGet, path: "/api/rooms/r/reset", header: token}, http.StatusMethodNotAllowed},
 		{"reset, no token", peerRequest{method: http.MethodPost, path: "/api/rooms/r/reset"}, http.StatusUnauthorized},
-		{"add bot, wrong method", peerRequest{method: http.MethodGet, path: "/api/rooms/r/bots", header: token}, http.StatusMethodNotAllowed},
+		{"add bot, wrong method", peerRequest{method: http.MethodPut, path: "/api/rooms/r/bots", header: token}, http.StatusMethodNotAllowed},
+		{"list bots, no token", peerRequest{method: http.MethodGet, path: "/api/rooms/r/bots"}, http.StatusUnauthorized},
 		{"add bot, no token", peerRequest{method: http.MethodPost, path: "/api/rooms/r/bots"}, http.StatusUnauthorized},
 		{"remove bot, wrong method", peerRequest{method: http.MethodGet, path: "/api/rooms/r/bots/b", header: token}, http.StatusMethodNotAllowed},
 		{"remove bot, no token", peerRequest{method: http.MethodDelete, path: "/api/rooms/r/bots/b"}, http.StatusUnauthorized},

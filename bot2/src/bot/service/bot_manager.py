@@ -248,9 +248,7 @@ class BotManager:
 
     def _check_limits(self, entry: _BotEntry) -> SpawnBotResponse | None:
         """Return the refusal of one more bot, or None if there is a place for it."""
-        # The game server finds a room by its code in any case
-        room_code = entry.room_code.upper()
-        in_room = sum(e.room_code.upper() == room_code for e in self._bots.values())
+        in_room = sum(_in_room(e, entry.room_code) for e in self._bots.values())
         if in_room >= self._max_bots_per_room:
             return self._refuse(entry, 409, "This game has the most bots it can have")
         if len(self._bots) >= self._max_bots:
@@ -281,6 +279,9 @@ class BotManager:
         match start.exception():
             case None if entry.bot_id in self._bots:
                 entry.joined = True
+                # To the end, so that the bots are listed in the order they joined,
+                # not in the order their spawns started
+                self._bots[entry.bot_id] = self._bots.pop(entry.bot_id)
                 self._logger.info(
                     "Bot spawned: %s (%s) in room %s",
                     entry.bot_id,
@@ -328,17 +329,19 @@ class BotManager:
             retry_after=retry_after,
         )
 
-    async def destroy_bot(self, bot_id: str) -> bool:
+    async def destroy_bot(self, bot_id: str, room_code: str | None = None) -> bool:
         """Stop and remove a bot.
 
         Args:
             bot_id: ID of the bot to destroy
+            room_code: The room the bot must be in, in any case; None for any room
 
         Returns:
-            True if bot was found and destroyed, False if not found
+            True if bot was found and destroyed, False if not found, also if it is
+            in another room
         """
         entry = self._bots.get(bot_id)
-        if entry is None or not entry.joined:
+        if entry is None or not entry.joined or not _in_room(entry, room_code):
             return False
         del self._bots[bot_id]
 
@@ -399,14 +402,19 @@ class BotManager:
             is_connected=entry.client.is_connected,
         )
 
-    def list_bots(self) -> list[BotInfo]:
-        """List all active bots.
+    def list_bots(self, room_code: str | None = None) -> list[BotInfo]:
+        """List the active bots, in the order they joined.
+
+        Args:
+            room_code: Only the bots of this room, in any case; None for all rooms
 
         Returns:
-            List of BotInfo for all bots that have joined
+            List of BotInfo for the bots that have joined
         """
         result = []
-        for bot_id in self._bots:
+        for bot_id, entry in self._bots.items():
+            if not _in_room(entry, room_code):
+                continue
             bot_info = self.get_bot(bot_id)
             if bot_info is not None:
                 result.append(bot_info)
@@ -542,6 +550,14 @@ class BotManager:
         raise _ModelRefusedError(
             f"No model of generation {config.generation} is available"
         )
+
+
+def _in_room(entry: _BotEntry, room_code: str | None) -> bool:
+    """Return whether a bot is in a room, or True if room_code is None.
+
+    The game server finds a room by its code in any case.
+    """
+    return room_code is None or entry.room_code.upper() == room_code.upper()
 
 
 def _error_text(answer: Response) -> str | None:
