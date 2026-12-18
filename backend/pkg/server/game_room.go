@@ -197,10 +197,21 @@ type GameRoom struct {
 	// guarded by simLock, and only the pointer, set once during construction, is not
 	match *match
 
-	// settings are the room's settings, and nil in a training room, which has none. Every check
-	// of an optional feature reads them here, as they may change while the room runs. They are
-	// guarded by simLock
+	// settings are the room's settings, and nil in a training room that is not stepped, which has
+	// none. Every check of an optional feature reads them here, as they may change while the room
+	// runs. A stepped room keeps those it was created with. They are guarded by simLock
 	settings *types.RoomSettings
+
+	// episodeStart is the sim time of the stepped room's last reset, or of its creation: the lava of
+	// a stepped room with sudden death begins to rise steppedLavaDelay after it. It is guarded by
+	// simLock
+	episodeStart time.Time
+	// steppedLavaDelay is how long after each reset the lava of a stepped room with sudden death
+	// begins to rise. It is set once during construction
+	steppedLavaDelay time.Duration
+	// creatorID is the ID of the player who created the room, the only one whose token may step a
+	// stepped room. It is set once, before the room is added to the server
+	creatorID string
 
 	// siem sends the SIEM events of the room. It is set once during construction
 	siem siemEvents
@@ -253,8 +264,11 @@ type roomConfig struct {
 	roundsToWin int
 	// mapRotation gives every round of a match room but the first a new map
 	mapRotation bool
-	// suddenDeath makes lava rise in the rounds of a match room
+	// suddenDeath makes lava rise in the rounds of a match room, or in the episodes of a stepped
+	// room
 	suddenDeath bool
+	// lavaDelay is how long after each reset the lava of a stepped room begins to rise
+	lavaDelay time.Duration
 	// disabledFeatures are the optional features that are off
 	disabledFeatures []string
 	// teams makes two teams play the rounds of a match room
@@ -294,7 +308,8 @@ func WithSeed(seed int64) RoomOption {
 }
 
 // WithItemDrops makes items of the given kinds appear in the room during play, or of every
-// kind if none is given. It does not check the kinds. A training room refuses it.
+// kind if none is given. It does not check the kinds. A training room that is not stepped refuses
+// it.
 func WithItemDrops(kinds ...string) RoomOption {
 	return func(c *roomConfig) {
 		c.itemDrops = true
@@ -331,16 +346,24 @@ func WithMapRotation() RoomOption {
 // errMapRotationWithoutRounds is the error of creating a room with map rotation and no rounds.
 var errMapRotationWithoutRounds = errors.New("map rotation requires rounds")
 
-// WithSuddenDeath makes lava rise late in every round of a match room. It has no effect in a
-// room in free play.
+// WithSuddenDeath makes lava rise late in every round of a match room, and in a stepped room
+// late in every episode, from its last reset. It has no effect in another room in free play.
 func WithSuddenDeath() RoomOption {
 	return func(c *roomConfig) {
 		c.suddenDeath = true
 	}
 }
 
+// WithLavaDelay sets how long after each reset the lava of a stepped room with sudden death begins
+// to rise, in place of the lavaDelay of a round. It has no effect in any other room.
+func WithLavaDelay(delay time.Duration) RoomOption {
+	return func(c *roomConfig) {
+		c.lavaDelay = delay
+	}
+}
+
 // WithDisabledFeatures turns off the optional features named, from optionalFeatures. It does not
-// check the names. A training room ignores it: it has every feature on.
+// check the names. A training room that is not stepped ignores it: it has every feature on.
 func WithDisabledFeatures(names ...string) RoomOption {
 	return func(c *roomConfig) {
 		c.disabledFeatures = names
@@ -393,7 +416,7 @@ func NewGameRoomWithTickConfig(id string, name string, password string, roomCode
 //
 // The room runs on a wall clock unless an option such as WithClock supplies another sim clock.
 func NewGameRoomWithTrainingConfig(id string, name string, password string, roomCode string, mapType game_maps.MapType, tickConfig *TickConfig, trainingOptions *TrainingOptions, opts ...RoomOption) (*GameRoom, error) {
-	config := roomConfig{clock: simclock.NewWallClock(), now: time.Now}
+	config := roomConfig{clock: simclock.NewWallClock(), now: time.Now, lavaDelay: lavaDelay}
 	for _, opt := range opts {
 		opt(&config)
 	}
@@ -403,8 +426,9 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 	if config.clock == nil {
 		return nil, errors.New("room clock must not be nil")
 	}
-	if config.itemDrops && trainingOptions != nil && trainingOptions.Enabled {
-		return nil, errors.New("a training room cannot have item drops")
+	training := trainingOptions != nil && trainingOptions.Enabled
+	if config.itemDrops && training && config.stepClock == nil {
+		return nil, errors.New("a training room that is not stepped cannot have item drops")
 	}
 	if config.mapRotation && config.roundsToWin <= 0 {
 		return nil, errMapRotationWithoutRounds
@@ -479,6 +503,8 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 		TrainingOptions:    trainingOptions,
 		roomCreatedTime:    now,
 		trainingStartTime:  config.clock.Now(),
+		episodeStart:       config.clock.Now(),
+		steppedLavaDelay:   config.lavaDelay,
 		trainingKillCount:  0,
 		trainingEpisode:    1,
 		spectatorThrottler: spectatorThrottler,
@@ -498,7 +524,7 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 	if config.roundsToWin > 0 {
 		room.match = newMatch(config.roundsToWin, config.suddenDeath, config.teams)
 	}
-	if trainingOptions == nil || !trainingOptions.Enabled {
+	if !training || config.stepClock != nil {
 		room.settings = newRoomSettings(&config)
 	}
 
@@ -933,6 +959,7 @@ func NewGameWithPlayerAndTrainingConfig(roomName string, playerName string, mapT
 		return nil, nil, fmt.Errorf("failed to add player to room: %w", err)
 	}
 	room.setGameMaster(player.ID)
+	room.creatorID = player.ID
 	return room, player, nil
 }
 
@@ -1207,8 +1234,9 @@ func (r *GameRoom) reset(seed *int64) {
 	// Increment episode counter for training mode
 	r.trainingEpisode++
 
-	// Reset training start time for a new episode
+	// Reset training start time for a new episode, and the lava's clock
 	r.trainingStartTime = r.clock.Now()
+	r.episodeStart = r.trainingStartTime
 
 	r.clearPlayerStats()
 }
@@ -1439,17 +1467,14 @@ func (r *GameRoom) isActivePlayer(playerID string) bool {
 	return exists && !player.IsSpectator
 }
 
-// isActivePlayerToken reports whether token belongs to a non-spectator player of the room.
-func (r *GameRoom) isActivePlayerToken(token string) bool {
+// isCreatorToken reports whether token is that of the player who created the room, while it is
+// in the room.
+func (r *GameRoom) isCreatorToken(token string) bool {
 	r.LockObject.Lock()
 	defer r.LockObject.Unlock()
 
-	for _, player := range r.Players {
-		if player.Token == token && !player.IsSpectator {
-			return true
-		}
-	}
-	return false
+	player, exists := r.Players[r.creatorID]
+	return exists && token != "" && player.Token == token && !player.IsSpectator
 }
 
 // currentMap returns the map the room plays on now. It may be called on any goroutine.

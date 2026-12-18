@@ -167,8 +167,9 @@ type CreateGameHTTPRequest struct {
 	Stepped bool `json:"stepped,omitempty"`
 	// Seed seeds the room's random source; without it the room seeds itself from real entropy.
 	Seed *int64 `json:"seed,omitempty"`
-	// ItemDrops makes items appear during play. It cannot be combined with trainingMode,
-	// nor with seed, which would tell whoever picked it where the next item drops.
+	// ItemDrops makes items appear during play. Outside a stepped room it cannot be combined
+	// with trainingMode, nor with seed, which would tell whoever picked it where the next item
+	// drops. A stepped room takes it with or without seed.
 	ItemDrops bool `json:"itemDrops,omitempty"`
 	// ItemKinds are the kinds of items that drop, from GET /api/items; without it every kind
 	// does. It requires itemDrops.
@@ -182,14 +183,19 @@ type CreateGameHTTPRequest struct {
 	// MapRotation gives every round but the first a new map; mapType is the map of the first
 	// round. It requires roundsToWin.
 	MapRotation bool `json:"mapRotation,omitempty"`
-	// SuddenDeath makes lava rise late in every round. It requires roundsToWin.
+	// SuddenDeath makes lava rise late in every round. It requires roundsToWin, except in a
+	// stepped room, where the lava rises late in every episode.
 	SuddenDeath bool `json:"suddenDeath,omitempty"`
+	// LavaDelaySec is how many seconds after each reset the lava of a stepped room with sudden
+	// death begins to rise, 0 to 60. Without it the lava waits 40 s, as in a round. It requires
+	// suddenDeath and stepped.
+	LavaDelaySec *int `json:"lavaDelaySec,omitempty"`
 	// Teams makes two teams play, where the last team standing wins a round and nobody can harm
 	// a teammate. It requires roundsToWin.
 	Teams bool `json:"teams,omitempty"`
 	// DisabledFeatures are the optional features that are off, each named once; without it every
 	// one is on. comeback_shields, item_vote and awards require roundsToWin, and a non-empty list
-	// cannot be combined with trainingMode.
+	// cannot be combined with trainingMode, except in a stepped room.
 	DisabledFeatures []string `json:"disabledFeatures,omitempty"`
 }
 
@@ -333,8 +339,16 @@ func validateRounds(req *CreateGameHTTPRequest) error {
 	if req.MapRotation && req.RoundsToWin == 0 {
 		return errors.New("mapRotation requires roundsToWin")
 	}
-	if req.SuddenDeath && req.RoundsToWin == 0 {
+	if req.SuddenDeath && req.RoundsToWin == 0 && !req.Stepped {
 		return errors.New("suddenDeath requires roundsToWin")
+	}
+	if req.LavaDelaySec != nil {
+		switch {
+		case *req.LavaDelaySec < 0 || *req.LavaDelaySec > MaxLavaDelaySec:
+			return fmt.Errorf("lavaDelaySec must be between 0 and %d", MaxLavaDelaySec)
+		case !req.SuddenDeath || !req.Stepped:
+			return errors.New("lavaDelaySec requires suddenDeath and stepped")
+		}
 	}
 	if req.Teams && req.RoundsToWin == 0 {
 		return errors.New("teams requires roundsToWin")
@@ -342,9 +356,11 @@ func validateRounds(req *CreateGameHTTPRequest) error {
 	return nil
 }
 
-// validateItemDrops checks the item drops that a request to create a game asks for.
+// validateItemDrops checks the item drops that a request to create a game asks for. A stepped
+// room takes them with or without a seed: it takes no WebSocket input and only the training step
+// API advances it, so whoever knows its seed can use it in no game that people play.
 func validateItemDrops(req *CreateGameHTTPRequest) error {
-	if req.ItemDrops && (req.TrainingMode || req.Seed != nil) {
+	if req.ItemDrops && !req.Stepped && (req.TrainingMode || req.Seed != nil) {
 		return errors.New("itemDrops cannot be combined with trainingMode or seed")
 	}
 	if req.ItemDropIntervalSec < 0 || req.ItemDropIntervalSec > MaxItemDropIntervalSec {
@@ -571,6 +587,9 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.SuddenDeath {
 		roomOptions = append(roomOptions, WithSuddenDeath())
+	}
+	if req.LavaDelaySec != nil {
+		roomOptions = append(roomOptions, WithLavaDelay(time.Duration(*req.LavaDelaySec)*time.Second))
 	}
 	if req.Teams {
 		roomOptions = append(roomOptions, WithTeams())
@@ -1578,8 +1597,10 @@ func (s *Server) stepRoom(entry TrainingStepRoomRequest, ticks int) TrainingStep
 	room.stepLock.Lock()
 	defer room.stepLock.Unlock()
 
-	if !room.isActivePlayerToken(entry.PlayerToken) {
-		return fail(TrainingStepErrorForbidden, "player token does not belong to a player of this room")
+	// Only the room's client, which plays every seat, may step it: a step result holds the true
+	// states of cloaked players
+	if !room.isCreatorToken(entry.PlayerToken) {
+		return fail(TrainingStepErrorForbidden, "player token is not that of the player who created this room")
 	}
 	if !room.IsStepped() {
 		return fail(TrainingStepErrorInvalid, "room is not a stepped room")

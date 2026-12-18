@@ -46,12 +46,13 @@ var optionalFeatures = []optionalFeature{
 }
 
 // validateDisabledFeatures checks the optional features that a request to create a game turns
-// off. An empty list is the same as none.
+// off. An empty list is the same as none. A training room takes none, except a stepped room, which
+// takes those that are not match only.
 func validateDisabledFeatures(req *CreateGameHTTPRequest) error {
 	if len(req.DisabledFeatures) == 0 {
 		return nil
 	}
-	if req.TrainingMode {
+	if req.TrainingMode && !req.Stepped {
 		return errors.New("disabledFeatures cannot be combined with trainingMode")
 	}
 	for i, name := range req.DisabledFeatures {

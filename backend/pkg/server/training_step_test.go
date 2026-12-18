@@ -534,6 +534,7 @@ func TestHandleTrainingStep_BadOrSpectatorToken_RoomNotAdvanced(t *testing.T) {
 		{name: "token of a player of another room", token: other.firstToken},
 		{name: "spectator token", token: spectator.PlayerToken},
 		{name: "empty token", token: ""},
+		{name: "token of a player who joined the room", token: pair.secondToken},
 	}
 
 	for _, tt := range tests {
@@ -556,6 +557,13 @@ func TestHandleTrainingStep_BadOrSpectatorToken_RoomNotAdvanced(t *testing.T) {
 				t.Errorf("player dx = %v, want 0: the rejected entry's action was applied", dx)
 			}
 		})
+	}
+
+	// The creator's token still steps the room
+	simBefore := pair.room.SimTimeMs()
+	results := mustStep(t, s, 4, pair.entry(nil))
+	if got := *results[0].SimTimeMs; got != simBefore+4*DefaultTickInterval.Milliseconds() {
+		t.Errorf("the creator's step moved the sim time from %d to %d, want 4 ticks on", simBefore, got)
 	}
 }
 

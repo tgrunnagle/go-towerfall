@@ -13,6 +13,9 @@ import (
 const (
 	// MaxRoundsToWin is the most round wins a match can ask for.
 	MaxRoundsToWin = 10
+	// MaxLavaDelaySec is the longest a stepped room with sudden death can ask its lava to wait
+	// after a reset.
+	MaxLavaDelaySec = 60
 
 	matchMinPlayers = 2
 	// comebackWinsBehind is how many wins fewer than the player with the most a player has at
@@ -24,7 +27,9 @@ const (
 	roundTimeLimit = 60 * time.Second
 	// With sudden death the lava begins to rise this long into playing, and has covered the room
 	// when its time runs out
-	lavaDelay     = 40 * time.Second
+	lavaDelay = 40 * time.Second
+	// lavaRiseTime is how long the lava takes from the lower wrap line of the room to the upper one
+	lavaRiseTime  = roundTimeLimit - lavaDelay
 	roundOverTime = 3 * time.Second // the client's replay of a winning kill fits in it
 	matchOverTime = 6 * time.Second
 )
@@ -153,36 +158,67 @@ func (r *GameRoom) IsMatchRoom() bool {
 	return r.match != nil
 }
 
-// lavaInfo returns when and where the lava of the current round rises, or nil if none does: in a
-// room without sudden death and in any phase but playing. The caller must hold simLock.
+// lavaRoseAt returns the sim time at which the lava of the current round, or of the current
+// episode of a stepped room, begins to rise, and false if none rises: in a room without sudden
+// death, in a match room in any phase but playing, and in a room in free play that is not stepped.
+// In a stepped room it rises the room's lava delay after its last reset. The caller must hold
+// simLock.
+func (r *GameRoom) lavaRoseAt() (time.Time, bool) {
+	if m := r.match; m != nil {
+		if !m.suddenDeath || m.phase != types.MatchPhasePlaying {
+			return time.Time{}, false
+		}
+		return m.phaseStart.Add(lavaDelay), true
+	}
+	if !r.IsStepped() || r.settings == nil || !r.settings.SuddenDeath {
+		return time.Time{}, false
+	}
+	return r.episodeStart.Add(r.steppedLavaDelay), true
+}
+
+// lavaInfo returns when and where the lava of the current round or episode rises, or nil if none
+// does (see lavaRoseAt). The caller must hold simLock.
 func (r *GameRoom) lavaInfo() *types.LavaInfo {
-	m := r.match
-	if m == nil || !m.suddenDeath || m.phase != types.MatchPhasePlaying {
+	roseAt, rises := r.lavaRoseAt()
+	if !rises {
 		return nil
 	}
 	_, canvasSizeY := r.currentMap().GetCanvasSize()
 	return &types.LavaInfo{
-		StartMs: m.phaseStart.Add(lavaDelay).UnixMilli(),
-		EndMs:   m.phaseStart.Add(roundTimeLimit).UnixMilli(),
+		StartMs: roseAt.UnixMilli(),
+		EndMs:   roseAt.Add(lavaRiseTime).UnixMilli(),
 		FromY:   float64(canvasSizeY) + constants.RoomWrapDistancePx,
 		ToY:     -constants.RoomWrapDistancePx,
 	}
 }
 
-// resolveLava lets the lava, once it has begun to rise, kill the players it has reached. The room
-// calls it in each game tick, holding simLock.
+// lavaHasRisen reports whether the lava has begun to rise in the current or last round, or in the
+// current episode of a stepped room, so that no new item drops. The caller must hold simLock.
+func (r *GameRoom) lavaHasRisen() bool {
+	if r.match != nil {
+		return r.match.lavaRose
+	}
+	roseAt, rises := r.lavaRoseAt()
+	return rises && !r.clock.Now().Before(roseAt)
+}
+
+// resolveLava lets the lava, once it has begun to rise, kill the players it has reached. In a
+// stepped room its surface stays at the top once it got there. The room calls it in each game
+// tick, holding simLock.
 func (r *GameRoom) resolveLava(roomObjects []game_objects.GameObject) ([]*game_objects.PlayerGameObject, []*game_objects.GameEvent) {
 	lava := r.lavaInfo()
 	if lava == nil {
 		return nil, nil
 	}
-	roseAt := r.match.phaseStart.Add(lavaDelay)
+	roseAt, _ := r.lavaRoseAt()
 	elapsed := r.clock.Now().Sub(roseAt)
 	if elapsed < 0 {
 		return nil, nil
 	}
-	r.match.lavaRose = true
-	risen := min(1, elapsed.Seconds()/(roundTimeLimit-lavaDelay).Seconds())
+	if r.match != nil {
+		r.match.lavaRose = true
+	}
+	risen := min(1, elapsed.Seconds()/lavaRiseTime.Seconds())
 	surfaceY := lava.FromY + risen*(lava.ToY-lava.FromY)
 	return game_objects.ResolveLava(r.ID, roomObjects, surfaceY, roseAt)
 }
