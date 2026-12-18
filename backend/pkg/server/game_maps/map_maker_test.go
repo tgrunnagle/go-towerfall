@@ -457,30 +457,89 @@ func TestCreateMapFromFile_ShippedMaps_SpawnsAreClearAndAboveGround(t *testing.T
 	}
 }
 
-// A player leaving one edge of the view reappears at the opposite one. A block
-// on only one of the two edges would trap that player outside the view.
+// A player leaving one edge of the view reappears at the opposite one, and a block on an edge is
+// solid past it up to the wrap line. A block on only one of two opposite edges would stop that
+// wrap and leave a ledge out of sight, and a crumbling platform on an edge, which does not reach
+// past it, would leave a way around the wall it is part of.
 func TestShippedLayouts_OppositeEdgesMatch(t *testing.T) {
 	t.Parallel()
 
-	for _, name := range []string{"foundry", "hourglass", "keep", "sky_islands", "switchback", "tower_1"} {
-		t.Run(name, func(t *testing.T) {
+	metadata, err := GetAllMapsMetadata()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, md := range metadata {
+		t.Run(md.MapName, func(t *testing.T) {
 			t.Parallel()
-			grid := readLayoutGrid(t, filepath.Join("meta", name+"_layout.txt"))
-			if len(grid) != 30 {
-				t.Fatalf("got %d rows, want 30", len(grid))
+			rows, err := md.ViewLayout()
+			if err != nil {
+				t.Fatal(err)
 			}
-			for y, row := range grid {
-				if len(row) != 40 {
-					t.Fatalf("row %d has %d cells, want 40", y, len(row))
+			last, lastRow := md.ViewSize.X-1, md.ViewSize.Y-1
+			check := func(x, y, oppositeX, oppositeY int) {
+				t.Helper()
+				cell, opposite := rows[y][x], rows[oppositeY][oppositeX]
+				if cell == cellCrumble || opposite == cellCrumble {
+					t.Errorf("a crumbling platform is on an edge at column %d or %d of row %d or %d", x, oppositeX, y, oppositeY)
 				}
-				if row[0] != row[39] {
-					t.Errorf("row %d: left and right edges differ", y)
+				if (cell == cellBlock) != (opposite == cellBlock) {
+					t.Errorf("column %d of row %d and column %d of row %d are on opposite edges, but only one is a block",
+						x, y, oppositeX, oppositeY)
 				}
 			}
-			for x := range grid[0] {
-				if grid[0][x] != grid[29][x] {
-					t.Errorf("column %d: top and bottom edges differ", x)
-				}
+			for y := range md.ViewSize.Y {
+				check(0, y, last, y)
+			}
+			for x := range md.ViewSize.X {
+				check(x, 0, x, lastRow)
+			}
+		})
+	}
+}
+
+// A block on an edge of the canvas is drawn as its cells but is solid past each edge it touches,
+// up to the wrap line; one away from the edges is solid where it is drawn.
+func TestCreateMapFromFile_EdgeBlocks_SolidToWrapLine(t *testing.T) {
+	t.Parallel()
+
+	// The test map's view is 10 by 10 cells of 20 px: 200 by 200 px.
+	const far, near = -constants.RoomWrapDistancePx, 200 + constants.RoomWrapDistancePx
+	tests := []struct {
+		name        string
+		rows        []string
+		wantSolid   [4]float64 // left, top, right, bottom
+		wantReaches bool
+	}{
+		{"away from the edges", []string{"..........", ".....B"}, [4]float64{100, 20, 120, 40}, false},
+		{"on the left edge", []string{"..........", "B"}, [4]float64{far, 20, 20, 40}, true},
+		{"on the right edge", []string{"..........", ".........B"}, [4]float64{180, 20, near, 40}, true},
+		{"on the top edge", []string{".....B"}, [4]float64{100, far, 120, 20}, true},
+		{"on the bottom edge", []string{".", ".", ".", ".", ".", ".", ".", ".", ".", ".....B"}, [4]float64{100, 180, 120, near}, true},
+		{"in the top left corner", []string{"B"}, [4]float64{far, far, 20, 20}, true},
+		{"past the bottom edge, short of the wrap line", []string{".", ".", ".", ".", ".", ".", ".", ".", ".", ".", ".....B"}, [4]float64{100, 200, 120, near}, true},
+		{"past the bottom edge, up to the wrap line", []string{".", ".", ".", ".", ".", ".", ".", ".", ".", ".", ".", ".....B"}, [4]float64{100, 220, 120, 240}, false},
+		{"in the bottom right corner", []string{".", ".", ".", ".", ".", ".", ".", ".", ".", ".........B"}, [4]float64{180, 180, near, near}, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			m := loadMap(t, writeMap(t, layout(tt.rows...)))
+			blocks := m.GetOrderedObjects()
+			if len(blocks) != 1 {
+				t.Fatalf("got %d objects, want 1 block", len(blocks))
+			}
+			drawn := blockPoints(t, m)[0]
+			solid := blocks[0].GetBoundingShape().(*geo.Polygon).Points
+			want := []*geo.Point{
+				{X: tt.wantSolid[0], Y: tt.wantSolid[1]}, {X: tt.wantSolid[2], Y: tt.wantSolid[1]},
+				{X: tt.wantSolid[2], Y: tt.wantSolid[3]}, {X: tt.wantSolid[0], Y: tt.wantSolid[3]},
+			}
+			if !reflect.DeepEqual(solid, want) {
+				t.Errorf("solid shape = %s, want %s", formatPoints(solid), formatPoints(want))
+			}
+			if reaches := !reflect.DeepEqual(drawn, solid); reaches != tt.wantReaches {
+				t.Errorf("solid shape %s differs from drawn %s: %v, want %v",
+					formatPoints(solid), formatPoints(drawn), reaches, tt.wantReaches)
 			}
 		})
 	}
