@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -369,5 +370,92 @@ func TestHandleGetBotModels_Cached(t *testing.T) {
 	}
 	if n := len(fake.take()); n != 1 {
 		t.Errorf("the Bot Service got %d requests after the cache's time, want 1", n)
+	}
+}
+
+// Not parallel: it sets BOT_SERVICE_URL.
+func TestHandleGetBotModels_SlowBotService_OneRequestShared(t *testing.T) {
+	server := NewServer()
+	mux := http.NewServeMux()
+	server.RegisterRoutes(mux)
+
+	// A Bot Service that answers only once released, first with an error
+	release := make(chan struct{})
+	var answerMu sync.Mutex
+	status, body := http.StatusInternalServerError, `Internal Server Error`
+	fake := startFakeBotService(t, func(*http.Request) (int, string) {
+		<-release
+		answerMu.Lock()
+		defer answerMu.Unlock()
+		return status, body
+	})
+	get := func(ctx context.Context) *httptest.ResponseRecorder {
+		rr := httptest.NewRecorder()
+		mux.ServeHTTP(rr, httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/botModels", nil))
+		return rr
+	}
+	// waitForRequests waits until the Bot Service has got n requests in all
+	var got int
+	waitForRequests := func(n int) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for got += len(fake.take()); got < n; got += len(fake.take()) {
+			if time.Now().After(deadline) {
+				t.Fatalf("the Bot Service got %d requests, want %d", got, n)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+
+	// Callers that come while the request runs wait for it, and share its failure
+	codes := make(chan int, 5)
+	var started sync.WaitGroup
+	for range 5 {
+		started.Add(1)
+		go func() {
+			started.Done()
+			codes <- get(t.Context()).Code
+		}()
+	}
+	started.Wait()
+	waitForRequests(1)
+	// From starting to waiting for the request takes a caller a few instructions
+	time.Sleep(100 * time.Millisecond)
+
+	// A caller that gives up stops waiting, while the request goes on
+	ctx, cancel := context.WithCancel(t.Context())
+	cancelled := make(chan int, 1)
+	go func() { cancelled <- get(ctx).Code }()
+	cancel()
+	select {
+	case code := <-cancelled:
+		if code != http.StatusServiceUnavailable {
+			t.Errorf("a caller that gave up got %d, want 503", code)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a caller that gave up still waits for the Bot Service")
+	}
+
+	close(release)
+	for range 5 {
+		if code := <-codes; code != http.StatusBadGateway {
+			t.Errorf("got %d, want the shared 502", code)
+		}
+	}
+	if n := len(fake.take()); got+n != 1 {
+		t.Errorf("the Bot Service got %d requests, want 1", got+n)
+	}
+
+	// The failure was not cached: the next caller asks again, and that answer is cached
+	answerMu.Lock()
+	status, body = http.StatusOK, `[{"model_id": "ppo_gen_001", "generation": 1}]`
+	answerMu.Unlock()
+	for range 2 {
+		if rr := get(t.Context()); rr.Code != http.StatusOK {
+			t.Errorf("got %d %s, want 200", rr.Code, rr.Body.String())
+		}
+	}
+	if n := len(fake.take()); n != 1 {
+		t.Errorf("the Bot Service got %d requests after the failure, want 1", n)
 	}
 }

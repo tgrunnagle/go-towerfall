@@ -223,37 +223,79 @@ const botModelsCacheTTL = 30 * time.Second
 
 // botModelsCache holds the Bot Service's last list of models. The zero value is ready for use.
 type botModelsCache struct {
-	// mu is held during a request to the Bot Service too, so requests that come together send
-	// one
+	// mu guards the fields below. It is never held during a request to the Bot Service
 	mu        sync.Mutex
 	models    []BotModel
 	fetchedAt time.Time
+	// inflight is the request to the Bot Service that runs, or nil. Callers that come while it
+	// runs share its result, so requests that come together send one
+	inflight *botModelsFetch
 	// now is the clock, time.Now when nil. Tests set their own
 	now func() time.Time
 }
 
+// botModelsFetch is one request to the Bot Service for its models. models and failed are set
+// before done is closed.
+type botModelsFetch struct {
+	done   chan struct{}
+	models []BotModel
+	failed *botServiceError
+}
+
+func (c *botModelsCache) clock() time.Time {
+	if c.now != nil {
+		return c.now()
+	}
+	return time.Now()
+}
+
 // get returns the models, from the cache if they were fetched within botModelsCacheTTL, or else
-// from the Bot Service. A failure is not cached.
+// from the Bot Service. A failure is not cached, but the callers that waited for the request share
+// it. A caller whose ctx ends stops waiting, and the request goes on for the others.
 func (c *botModelsCache) get(ctx context.Context) ([]BotModel, *botServiceError) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	now := time.Now
-	if c.now != nil {
-		now = c.now
+	if c.models != nil && c.clock().Sub(c.fetchedAt) < botModelsCacheTTL {
+		models := c.models
+		c.mu.Unlock()
+		return models, nil
 	}
-	if c.models != nil && now().Sub(c.fetchedAt) < botModelsCacheTTL {
-		return c.models, nil
+	fetch := c.inflight
+	if fetch == nil {
+		fetch = &botModelsFetch{done: make(chan struct{})}
+		c.inflight = fetch
+		// The request is shared, so it goes on when the caller that started it gives up
+		go c.fetch(context.WithoutCancel(ctx), fetch)
 	}
+	c.mu.Unlock()
 
+	select {
+	case <-fetch.done:
+		return fetch.models, fetch.failed
+	case <-ctx.Done():
+		return nil, &botServiceError{http.StatusServiceUnavailable, botServiceUnavailableMessage}
+	}
+}
+
+// fetch asks the Bot Service for its models, caches them if that succeeds, and hands the result
+// to the callers that wait. ctx has no cancellation, as the request belongs to no one caller, so it
+// is bounded by botServiceClient's timeout.
+func (c *botModelsCache) fetch(ctx context.Context, fetch *botModelsFetch) {
 	var answer []botServiceModel
 	if failed := getFromBotService(ctx, "/bots/models", nil, &answer); failed != nil {
-		return nil, failed
+		fetch.failed = failed
+	} else {
+		// Only the ID and generation: the rest of the metadata is the trainer's
+		fetch.models = make([]BotModel, 0, len(answer))
+		for _, model := range answer {
+			fetch.models = append(fetch.models, BotModel(model))
+		}
 	}
-	// Only the ID and generation: the rest of the metadata is the trainer's
-	models := make([]BotModel, 0, len(answer))
-	for _, model := range answer {
-		models = append(models, BotModel(model))
+
+	c.mu.Lock()
+	if fetch.failed == nil {
+		c.models, c.fetchedAt = fetch.models, c.clock()
 	}
-	c.models, c.fetchedAt = models, now()
-	return models, nil
+	c.inflight = nil
+	c.mu.Unlock()
+	close(fetch.done)
 }
