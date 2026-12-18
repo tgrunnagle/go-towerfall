@@ -22,7 +22,9 @@ import torch
 from stable_baselines3 import PPO
 from stable_baselines3.common.vec_env import DummyVecEnv, VecEnv, VecEnvWrapper
 from stable_baselines3.common.vec_env.base_vec_env import VecEnvStepReturn
+from typer.testing import CliRunner
 
+from bot.cli.main import app
 from bot.config import NetworkConfig, PPOConfig, PPOCoreConfig, TrainingConfig
 from bot.controls import CONTROL_DIMS
 from bot.gym import (
@@ -912,6 +914,31 @@ class TestOrchestrator:
         orchestrator.register_callback(seen.append)
         orchestrator._invoke_callbacks({"type": "progress"})
         assert seen == [{"type": "progress"}]
+
+
+class TestTrainingOrchestrator:
+    """What the orchestrator records of its run in the model it registers."""
+
+    async def test_registers_decision_ticks(self, tmp_path: Path) -> None:
+        """AC1.3 of #412: a run of 8 ticks per step registers a model that decides
+        every 8 ticks, and `bot model show` prints its interval in ms."""
+        config = OrchestratorConfig.from_dict(
+            {**make_config(tmp_path).to_dict(), "ticks_per_step": 8}
+        )
+        assert config.ticks_per_step == 8
+        async with TrainingOrchestrator(config, fake_env_factory()) as orchestrator:
+            metadata = await orchestrator.train()
+
+        assert metadata is not None
+        assert metadata.decision_ticks == 8
+        stored = ModelRegistry(config.registry_path).get_metadata(metadata.model_id)
+        assert stored.decision_ticks == 8
+        result = CliRunner().invoke(
+            app,
+            ["model", "show", metadata.model_id, "--registry", config.registry_path],
+        )
+        assert result.exit_code == 0, result.stdout
+        assert "Decision Interval: 160 ms" in result.stdout
 
 
 def _freeze_orchestrator_clocks(

@@ -21,6 +21,7 @@ Tests cover:
 """
 
 import asyncio
+import json
 from collections.abc import AsyncGenerator, Generator
 from datetime import datetime
 from pathlib import Path
@@ -33,6 +34,7 @@ from stable_baselines3 import PPO
 
 from bot.bots import (
     LIVE_RULE_BASED_CONFIG,
+    NeuralNetBotRunner,
     RuleBasedBotConfig,
     RuleBasedBotRunner,
 )
@@ -248,6 +250,42 @@ class TestBotManagerSpawnBot:
         assert isinstance(opponent, RuleBasedOpponent)
         opponent([GameState()], ["player"], [0])
         assert opponent._bots[0].config == RuleBasedBotConfig()
+        await manager.shutdown()
+
+    @patch("bot.service.bot_manager.WebSocketBotClient")
+    async def test_neural_bot_uses_model_decision_interval(
+        self, mock_client_class: MagicMock
+    ) -> None:
+        """AC2.1 of #412: a bot of a model recorded at 12 ticks decides at most
+        every 240 ms, and one of a model whose metadata predates the field every
+        80 ms."""
+        mock_client_class.side_effect = lambda **_: AsyncMock()
+        registry = MockModelRegistry()
+        _, metadata = registry.setup_model("ppo_gen_000", generation=0)
+        data = metadata.model_dump(mode="json")
+        del data["decision_ticks"]
+        old = ModelMetadata.model_validate(data)
+        slow = ModelMetadata.model_validate(
+            {**data, "model_id": "ppo_gen_001", "generation": 1, "decision_ticks": 12}
+        )
+        models = {m.model_id: (MockSb3Model(), m) for m in (old, slow)}
+        registry.list_models.return_value = [old, slow]
+        registry.get_sb3_model.side_effect = lambda model_id, device: models[model_id]
+        manager = _manager(registry)
+
+        responses = [
+            await manager.spawn_bot(_spawn_request(model_id="ppo_gen_001")),
+            await manager.spawn_bot(_spawn_request(model_id="ppo_gen_000")),
+        ]
+
+        assert [response.success for response in responses] == [True, True]
+        runners = [call.kwargs["runner"] for call in mock_client_class.call_args_list]
+        assert all(isinstance(runner, NeuralNetBotRunner) for runner in runners)
+        assert [runner.model for runner in runners] == [
+            models["ppo_gen_001"][0],
+            models["ppo_gen_000"][0],
+        ]
+        assert [runner.config.decision_interval_ms for runner in runners] == [240, 80]
         await manager.shutdown()
 
     @pytest.mark.asyncio
@@ -1524,6 +1562,37 @@ class TestBotManagerModels:
             add_sb3_model(registry, generation=generation)
         manager = _manager(registry)
         assert [model.generation for model in manager.list_models()] == [0, 1, 2]
+
+    async def test_out_of_range_decision_ticks_left_out(
+        self, registry: ModelRegistry, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """AC2.2 of #412: a model recorded at 0 ticks is left out with one line in
+        the log, and every other model loads and is listed by GET /bots/models."""
+        model_ids = [add_sb3_model(registry) for _ in range(3)]
+        path = StorageBackend(registry.registry_path).get_metadata_path(model_ids[1])
+        path.write_text(
+            json.dumps({**json.loads(path.read_text()), "decision_ticks": 0})
+        )
+
+        manager = _manager(registry)
+
+        assert [m.model_id for m in manager.list_models()] == [
+            model_ids[0],
+            model_ids[2],
+        ]
+        self._assert_left_out(manager, caplog, model_ids[1], "decision_ticks")
+        app.dependency_overrides[get_bot_manager] = lambda: manager
+        try:
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://bot"
+            ) as api:
+                listed = (await api.get("/bots/models")).json()
+        finally:
+            app.dependency_overrides.clear()
+        assert [model["model_id"] for model in listed] == [model_ids[0], model_ids[2]]
+        response = await manager.spawn_bot(_spawn_request(model_id=model_ids[1]))
+        assert response.status_code == 400
 
     @pytest.mark.parametrize("broken", ["not an archive", None])
     async def test_broken_model_is_left_out(

@@ -10,6 +10,8 @@ from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from bot.models import DEFAULT_TICKS_PER_STEP, MAX_TICKS_PER_STEP, TICK_MS
+
 
 class ModelFormat(StrEnum):
     """How a registry entry's weights are stored.
@@ -229,6 +231,10 @@ class ModelMetadata(BaseModel):
             training_metrics comes from; empty in metadata written before it existed
         git_commit: Commit of the checkout that trained the model; None when it
             could not be read, and in metadata written before it existed
+        decision_ticks: The model's decision interval in 20 ms ticks, the
+            ticks_per_step it was trained at; a live bot of it decides at most
+            every 20 x decision_ticks ms. 4 (80 ms) in metadata written before
+            it existed, as every model of that time was trained at 4
     """
 
     model_config = ConfigDict(frozen=True)
@@ -258,3 +264,15 @@ class ModelMetadata(BaseModel):
     git_commit: str | None = Field(
         default=None, description="Commit of the checkout that trained the model"
     )
+    decision_ticks: int = Field(
+        default=DEFAULT_TICKS_PER_STEP,
+        ge=1,
+        # The ceiling of a training step, so every run's step can be recorded
+        le=MAX_TICKS_PER_STEP,
+        description="Decision interval in 20 ms ticks, as trained",
+    )
+
+    @property
+    def decision_interval_ms(self) -> int:
+        """The least wall time between two decisions of a live bot of the model."""
+        return TICK_MS * self.decision_ticks

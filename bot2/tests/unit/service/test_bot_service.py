@@ -468,6 +468,30 @@ class TestListModelsEndpoint:
         assert response.json() == []
 
 
+class TestBotService:
+    """What the Bot Service tells of its models."""
+
+    def test_list_models_includes_decision_ticks(
+        self,
+        client: TestClient,
+        mock_manager: MagicMock,
+        sample_model_metadata: ModelMetadata,
+    ) -> None:
+        """AC2.3 of #412: each model comes with its decision interval in ticks."""
+        slow = sample_model_metadata.model_copy(
+            update={"model_id": "ppo_gen_006", "generation": 6, "decision_ticks": 12}
+        )
+        mock_manager.list_models.return_value = [sample_model_metadata, slow]
+
+        response = client.get("/bots/models")
+
+        assert response.status_code == 200
+        assert [(m["model_id"], m["decision_ticks"]) for m in response.json()] == [
+            ("ppo_gen_005", 4),
+            ("ppo_gen_006", 12),
+        ]
+
+
 class TestRouteOrder:
     """Tests to verify correct route order (models vs bot_id)."""
 

@@ -13,6 +13,7 @@ import numpy as np
 import torch
 
 from bot.controls import CONTROL_DIMS
+from bot.models import DEFAULT_TICKS_PER_STEP
 from bot.observation.egocentric import EgocentricObservationConfig
 from bot.training.registry.code_version import checkout_commit
 from bot.training.registry.model_metadata import (
@@ -225,6 +226,7 @@ class ModelRegistry:
         training_duration_seconds: float,
         notes: str | None = None,
         evaluations: list[OpponentEvaluation] | None = None,
+        decision_ticks: int = DEFAULT_TICKS_PER_STEP,
     ) -> str:
         """Register a Stable-Baselines3 PPO model in the registry.
 
@@ -247,6 +249,8 @@ class ModelRegistry:
             training_duration_seconds: Total training time in seconds
             notes: Optional human-readable notes
             evaluations: Measured win rates against opponents
+            decision_ticks: The ticks_per_step the model was trained at, its
+                decision interval in 20 ms ticks (1 to 50)
 
         Returns:
             The assigned model_id
@@ -255,7 +259,8 @@ class ModelRegistry:
             ModelAlreadyExistsError: If `generation` is given and a model for it
                 already exists
             ValueError: If the model's action space is not MultiDiscrete or
-                Discrete, or its observation space is not a Box
+                Discrete, or its observation space is not a Box, or
+                decision_ticks is not in 1 to 50
         """
         action_dims = _sb3_action_dims(model.action_space)
         architecture = NetworkArchitecture(
@@ -292,6 +297,7 @@ class ModelRegistry:
                 format=ModelFormat.SB3,
                 evaluations=evaluations or [],
                 git_commit=git_commit,
+                decision_ticks=decision_ticks,
             )
 
             # Metadata is validated above, before anything is written. If

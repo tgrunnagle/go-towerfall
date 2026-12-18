@@ -160,6 +160,15 @@ class TestSelfPlayTrainer:
         assert last is not None
         assert last.training_metrics.total_timesteps == 2000
 
+    async def test_snapshots_record_the_runs_decision_ticks(
+        self, tmp_path: Path
+    ) -> None:
+        """#412: each snapshot decides every ticks_per_step ticks, as trained."""
+        config = make_config(tmp_path, total_timesteps=2000, ticks_per_step=6)
+        await run(config)
+        models = ModelRegistry(config.registry_path).list_models()
+        assert [m.decision_ticks for m in models] == [6, 6]
+
     async def test_one_snapshot_for_several_multiples(self, tmp_path: Path) -> None:
         """A rollout longer than the interval ends in a single snapshot."""
         config = make_config(tmp_path, snapshot_interval=150, total_timesteps=800)

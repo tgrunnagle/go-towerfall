@@ -33,6 +33,7 @@ from bot.models.base import BaseObjectState, Point
 from bot.models.constants import (
     DEFAULT_TICKS_PER_STEP,
     GAME_CONSTANTS,
+    MAX_TICKS_PER_STEP,
     TICK_MS,
     GameConstants,
     ObjectTypes,
@@ -118,6 +119,7 @@ __all__ = [
     "GAME_CONSTANTS",
     "TICK_MS",
     "DEFAULT_TICKS_PER_STEP",
+    "MAX_TICKS_PER_STEP",
     "ObjectTypes",
     "StateKeys",
 ]

@@ -130,3 +130,7 @@ TICK_MS: int = 20
 
 DEFAULT_TICKS_PER_STEP: int = 4
 """Ticks each training step advances: 80 ms of sim time per decision."""
+
+MAX_TICKS_PER_STEP: int = 50
+"""Most ticks one step may advance (the server's MaxTicksPerStep), 1 s; also the
+longest decision interval a model's metadata can record."""

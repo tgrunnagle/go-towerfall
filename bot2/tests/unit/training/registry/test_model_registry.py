@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from pydantic import ValidationError
 from stable_baselines3 import PPO
 
 from bot.training.registry import (
@@ -206,6 +207,39 @@ class TestModelMetadata:
             restored.training_metrics.kills_deaths_ratio
             == sample_metrics.kills_deaths_ratio
         )
+
+    @pytest.mark.parametrize(
+        ("decision_ticks", "valid"),
+        [(0, False), (1, True), (4, True), (12, True), (50, True), (51, False)],
+    )
+    def test_decision_ticks_bounds(
+        self,
+        sample_metrics: TrainingMetrics,
+        temp_registry_path: Path,
+        decision_ticks: int,
+        valid: bool,
+    ) -> None:
+        """AC1.2 of #412: a decision interval of 0 or 51 ticks is refused when the
+        metadata loads, from a dict and from a registry's metadata.json."""
+        data = _native_metadata("ppo_gen_000", sample_metrics).model_dump(mode="json")
+        data["decision_ticks"] = decision_ticks
+        backend = StorageBackend(temp_registry_path)
+        backend.initialize()
+        path = backend.get_metadata_path("ppo_gen_000")
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps(data))
+        registry = ModelRegistry(temp_registry_path)
+
+        if valid:
+            metadata = ModelMetadata.model_validate(data)
+            assert metadata.decision_ticks == decision_ticks
+            assert metadata.decision_interval_ms == 20 * decision_ticks
+            assert registry.get_metadata("ppo_gen_000") == metadata
+        else:
+            with pytest.raises(ValidationError, match="decision_ticks"):
+                ModelMetadata.model_validate(data)
+            with pytest.raises(ValidationError, match="decision_ticks"):
+                registry.get_metadata("ppo_gen_000")
 
 
 # StorageBackend Tests
@@ -546,6 +580,29 @@ class TestModelRegistry:
                 f"(expected {GAME_OBSERVATION_SIZE})" in message
             )
             assert f"action dims {action_dims} (expected {GAME_ACTION_DIMS})" in message
+
+    @pytest.mark.parametrize("decision_ticks", [0, 51])
+    def test_register_refuses_out_of_range_decision_ticks(
+        self,
+        registry: ModelRegistry,
+        sb3_model: PPO,
+        sample_metrics: TrainingMetrics,
+        decision_ticks: int,
+    ) -> None:
+        """#412: registering at 0 or 51 decision ticks raises and writes nothing."""
+        with pytest.raises(ValidationError, match="decision_ticks"):
+            registry.register_sb3_model(
+                model=sb3_model,
+                opponent_model_id=None,
+                training_metrics=sample_metrics,
+                hyperparameters={},
+                training_duration_seconds=1.0,
+                decision_ticks=decision_ticks,
+            )
+
+        assert registry.list_models() == []
+        assert list((registry.registry_path / "models").iterdir()) == []
+        assert registry.get_next_generation() == 0
 
     def test_register_model_duplicate_raises_error(
         self,

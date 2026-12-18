@@ -58,7 +58,8 @@ export TOWERFALL_SERVER_URL=http://localhost:<port>   # read by the integration 
 
 Each environment step advances every room by `ticks_per_step` 20 ms ticks
 (default 4, so 80 ms of sim time per decision); set it in the training config
-(`ticks_per_step` in `config/training.yaml`).
+(`ticks_per_step` in `config/training.yaml`). The registered model records it as
+`decision_ticks`, and the Bot Service plays the model live at that cadence.
 
 Episodes are **one-life**: each ends at the first death on either side, with an
 outcome: a **win** when the agent kills the opponent, with an arrow or a stomp, a

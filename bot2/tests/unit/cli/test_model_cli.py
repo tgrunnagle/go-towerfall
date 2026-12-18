@@ -128,8 +128,12 @@ class TestModelCli:
 
 
 def _without_new_fields(entry: dict[str, Any]) -> dict[str, Any]:
-    """A registry entry as it was written before #280."""
-    old = {name: value for name, value in entry.items() if name != "git_commit"}
+    """A registry entry as it was written before #280, and so before #412."""
+    old = {
+        name: value
+        for name, value in entry.items()
+        if name not in ("git_commit", "decision_ticks")
+    }
     old["evaluations"] = [
         {name: value for name, value in evaluation.items() if name != "play"}
         for evaluation in entry["evaluations"]
@@ -138,7 +142,8 @@ def _without_new_fields(entry: dict[str, Any]) -> dict[str, Any]:
 
 
 class TestOldEntry:
-    """An SB3 entry written before kill causes and commits were recorded."""
+    """An SB3 entry written before kill causes, commits and decision intervals were
+    recorded."""
 
     @pytest.fixture
     def old_registry(self, tmp_path: Path) -> Path:
@@ -173,11 +178,14 @@ class TestOldEntry:
                     win_rate_high=0.95,
                 )
             ],
+            # Not the default, so that the default is seen to come from its absence
+            decision_ticks=12,
         )
         file = path / "models" / model_id / "metadata.json"
         text = json.dumps(_without_new_fields(json.loads(file.read_text())))
         assert "git_commit" not in text
         assert "play" not in text
+        assert "decision_ticks" not in text
         file.write_text(text)
         return path
 
@@ -196,6 +204,22 @@ class TestOldEntry:
         assert result.exit_code == 0, result.stdout
         assert "3/1/0 W/L/D" in result.stdout
         assert "Code Commit: unknown" in result.stdout
+
+    def test_loads_without_decision_ticks(self, old_registry: Path) -> None:
+        """AC1.1 of #412: the entry loads with 4 ticks, 80 ms, from list_models()
+        and from get_sb3_model(), and `model show` prints that."""
+        registry = ModelRegistry(old_registry)
+        [listed] = registry.list_models()
+        _, loaded = registry.get_sb3_model("ppo_gen_000", device="cpu")
+        for metadata in (listed, loaded):
+            assert metadata.decision_ticks == 4
+            assert metadata.decision_interval_ms == 80
+
+        result = runner.invoke(
+            app, ["model", "show", "ppo_gen_000", "--registry", str(old_registry)]
+        )
+        assert result.exit_code == 0, result.stdout
+        assert "Decision Interval: 80 ms" in result.stdout
 
     def test_shows_in_the_dashboard(self, old_registry: Path, tmp_path: Path) -> None:
         """AC2.4 of #280: `bot dashboard` reads the entry."""
