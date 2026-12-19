@@ -114,11 +114,13 @@ game_config:
 ```
 
 `map_type: foundry` is the same as `map_types: [foundry]`; setting both is refused.
-Each room keeps its map for the whole run, so a run of one room sees one map. A setting
+With fixed room settings, each room keeps its map for the whole run, so a run of one
+room sees one map. A setting
 that breaks a rule is refused at load with the field named, and a game server that
 predates one answers 400, which stops the run with the server's message; rebuild it
 with `task compose`. A config that sets none creates the rooms it always did. A lineup
-spec takes the same fields at its top level. Each player sees what the server would
+spec takes the same fields at its top level, or `scenarios` in their place (see The
+lineup trainer below). Each player sees what the server would
 show it: a cloaked opponent is where it last shimmered in the learner's observation.
 `model evaluate --config config/training.yaml` evaluates on the same settings.
 
@@ -279,8 +281,11 @@ an equal share, and each map's scenarios come up in turn: with every switch `eit
 the six maps without hazards have 4 scenarios each and the Foundry 32. A room that
 takes a new card is closed and created again with it. `scenarios` cannot be set
 together with `map_type`, `map_types`, `item_drops`, `sudden_death` or
-`disabled_features`; `item_kinds`, `item_drop_interval_sec` and `lava_delay_sec`
-apply to every scenario with items or sudden death. Each episode's info holds its
+`disabled_features`, and `scenario_episodes` without `scenarios` is refused;
+`item_kinds`, `item_drop_interval_sec` and `lava_delay_sec` apply to every scenario
+with items or sudden death. The game server's `GET /api/maps` must send each map's
+layout, which tells which maps have hazards; a server that predates layouts stops the
+run, so rebuild it with `task compose`. Each episode's info holds its
 `scenario`, and the run logs its episodes by map. Evaluations draw from the deck too.
 
 The run saves a checkpoint in `--out` when it reaches the stop step, on Ctrl+C, on an

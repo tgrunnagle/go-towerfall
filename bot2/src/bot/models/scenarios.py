@@ -155,6 +155,11 @@ class Scenario:
         """The scenario as an episode's info holds it: the map and the switches."""
         return {"map": self.map_type, **{s: getattr(self, s) for s in SWITCHES}}
 
+    @classmethod
+    def from_info(cls, info: Mapping[str, Any]) -> Scenario:
+        """The scenario an episode's info holds, as `as_info` writes it."""
+        return cls(info["map"], *(bool(info[s]) for s in SWITCHES))
+
 
 class ScenarioSettings(BaseModel):
     """What a run's rooms draw their scenarios from: a `ScenarioSpec`, and the
@@ -245,6 +250,13 @@ def build_scenarios(
             f"scenarios.maps: {', '.join(unknown)} not among the server's maps "
             f"({', '.join(sorted(layouts))})"
         )
+    blank = [m for m in maps if not layouts[m]]
+    if blank:
+        raise ValueError(
+            f"No layout for {', '.join(blank)}, which scenarios need to know "
+            "the maps' hazards: the game server may predate layouts; rebuild it "
+            "from this checkout"
+        )
     scenarios: dict[str, list[Scenario]] = {}
     for map_type in maps:
         cells = {cell for row in layouts[map_type] for cell in row}
@@ -287,6 +299,11 @@ class ScenarioDeck:
         self._rng = np.random.default_rng([seed, _DECK_STREAM])
         self._round: list[str] = []
         self._piles: dict[str, list[Scenario]] = {m: [] for m in self._maps}
+
+    def reseeded(self, seed: int) -> ScenarioDeck:
+        """A deck of the same scenarios, dealt from its start in another seed's
+        order."""
+        return ScenarioDeck(self._scenarios, seed)
 
     @property
     def size(self) -> int:

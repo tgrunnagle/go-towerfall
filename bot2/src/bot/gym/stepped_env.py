@@ -32,14 +32,18 @@ without a kill), whether it was a trade, and the agent's catches, shots and dash
 
 The rooms are created with the run's room settings (`RoomSettings`): room i plays
 the i-th of its maps, round-robin, for the whole run, with its item drops, sudden
-death and disabled features. Or they draw scenarios (`ScenarioSettings`) from a
-deck (`ScenarioDeck`), built from the maps' layouts (`GET /api/maps`) and dealt in
-an order that derives from the run seed: each room takes a card when it is
-created, and again after every `scenario_episodes` of its episodes, when it is
-closed and created again with the new scenario in the auto-reset path, before the
-reset request. The new room continues the env's episode count, so its seeds do
-not repeat earlier episodes'. `infos[i]["episode"]["scenario"]` holds the map and
-the five switches the episode was played with. Each player sees what the server would show it: the
+death and disabled features.
+
+With `scenarios` (`ScenarioSettings`) instead, the rooms draw their scenarios from
+a deck (`ScenarioDeck`), built from the maps' layouts (`GET /api/maps`) and dealt
+in an order that derives from the run seed. Each room takes a card when it is
+created, and again after every `scenario_episodes` of its episodes: it is closed
+and created again with the new scenario in the auto-reset path, before the reset
+request. The new room continues the env's episode count, so its seeds do not
+repeat earlier episodes'. `infos[i]["episode"]["scenario"]` holds the map and the
+five switches each episode was played with.
+
+Each player sees what the server would show it: the
 learner's observation and each opponent's input come from that player's view of
 the room, in which every other cloaked player is replaced by its hidden state.
 
@@ -76,6 +80,7 @@ import httpx
 import numpy as np
 from gymnasium import spaces
 from numpy.typing import NDArray
+from pydantic import ValidationError
 from stable_baselines3.common.vec_env.base_vec_env import (
     VecEnv,
     VecEnvIndices,
@@ -560,12 +565,15 @@ class SteppedVecEnv(VecEnv):
         """Set the run seed; it takes effect for episodes started afterwards.
 
         Room seeds derive from the run seed, the env index and the episode
-        number, so SB3's per-env seed list is not used.
+        number, so SB3's per-env seed list is not used. A scenario deck already
+        built is dealt anew in the new seed's order, from its start.
         """
         if seed is not None:
             if seed < 0:
                 raise ValueError(f"seed must be non-negative, got {seed}")
             self.run_seed = seed
+            if self._deck is not None:
+                self._deck = self._deck.reseeded(seed)
         return [self.run_seed + i for i in range(self.num_envs)]
 
     def reset(self) -> VecEnvObs:
@@ -862,14 +870,7 @@ class SteppedVecEnv(VecEnv):
                 dead in a free-for-all
         """
         free_for_all = {"disableRespawn": True} if len(self.opponents) > 1 else {}
-        if self._deck is not None and self.scenarios is not None:
-            scenario = self._deck.deal()
-            room_settings = self.scenarios.room_settings(scenario)
-        else:
-            room_settings = self.room_settings
-            scenario = Scenario.from_room_settings(
-                room_settings, room_settings.map_for(env_index)
-            )
+        scenario, room_settings = self._next_scenario(env_index)
         map_type = room_settings.map_for(env_index)
         settings = room_settings.create_fields()
         created = self._setup_request(
@@ -931,13 +932,24 @@ class SteppedVecEnv(VecEnv):
             room.player_ids.append(opponent_id)
         return room
 
+    def _next_scenario(self, env_index: int) -> tuple[Scenario, RoomSettings]:
+        """What an env's new room plays: the deck's next card and its settings
+        with scenarios, else the run's room settings and their scenario."""
+        if self._deck is not None and self.scenarios is not None:
+            scenario = self._deck.deal()
+            return scenario, self.scenarios.room_settings(scenario)
+        settings = self.room_settings
+        return Scenario.from_room_settings(settings, settings.map_for(env_index)), (
+            settings
+        )
+
     def _build_deck(self, scenarios: ScenarioSettings) -> ScenarioDeck:
         """The deck of the scenarios allowed on the server's maps, in an order
         that derives from the run seed.
 
         Raises:
-            SteppedEnvError: If the maps cannot be read, a map of the scenarios is
-                not on the server, or the server sends no layouts
+            SteppedEnvError: If the maps cannot be read, or a map of the
+                scenarios is not on the server or has no layout
         """
         maps = self._get_maps()
         if not any(info.layout for info in maps.maps):
@@ -980,7 +992,12 @@ class SteppedVecEnv(VecEnv):
                     f"{MAPS_ENDPOINT} failed with HTTP {response.status_code}: "
                     f"{data.get('error') or response.text}"
                 )
-            return GetMapsResponse.model_validate(data)
+            try:
+                return GetMapsResponse.model_validate(data)
+            except ValidationError as e:
+                raise SteppedEnvError(
+                    f"{MAPS_ENDPOINT} returned maps that are not valid: {e}"
+                ) from e
         raise SteppedEnvError(
             f"{MAPS_ENDPOINT} failed after {self.setup_retries} attempts: {last_error}"
         )

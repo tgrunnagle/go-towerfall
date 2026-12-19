@@ -3,10 +3,10 @@
 A spec names the run's starting model (a registry ID in the run's registry), its
 lineups (one worker process each, a list of seats; see `seats`), the rooms per
 worker, the room settings (maps, items, hazards and lava; see `RoomSettings`) or
-the scenarios its rooms draw (see `bot.models.scenarios`), the learner's decision steps, the planned and stop steps, the seed, the
-learning-rate and entropy schedules, PPO settings, the 1v1 and free-for-all
-rewards, the snapshot and checkpoint intervals, the evaluation episodes, extra
-evaluations and notes.
+the scenarios its rooms draw (see `bot.models.scenarios`), the learner's decision
+steps, the planned and stop steps, the seed, the learning-rate and entropy
+schedules, PPO settings, the 1v1 and free-for-all rewards, the snapshot and
+checkpoint intervals, the evaluation episodes, extra evaluations and notes.
 
 `load_spec` reads and validates what the file alone settles. `check_spec` checks
 the rest against the run's registry: the models it names, their networks, and the

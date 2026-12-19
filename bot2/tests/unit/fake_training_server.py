@@ -227,6 +227,11 @@ class FakeTrainingServer:
             a callback run as that request arrives, before it is answered, so a
             test can script a step in the middle of an env step
         layouts: The maps `GET /api/maps` lists, map type -> layout
+        fail_maps_transport: Raise `httpx.ConnectError` on this many of the next
+            `GET /api/maps` requests
+        maps_status: Answer every `GET /api/maps` with this HTTP status and an
+            error, if set
+        maps_body: Answer every `GET /api/maps` with this JSON body, if set
     """
 
     def __init__(self, seed: int = 0) -> None:
@@ -255,6 +260,9 @@ class FakeTrainingServer:
         self.malform_next_step: str | None = None
         self.before_step: dict[int, Callable[[], None]] = {}
         self.layouts: dict[str, list[str]] = {m: list(r) for m, r in LAYOUTS.items()}
+        self.fail_maps_transport = 0
+        self.maps_status: int | None = None
+        self.maps_body: dict[str, Any] | None = None
         self._pending_agent_deaths: Counter[int] = Counter()
         self._pending_opponent_deaths: Counter[int] = Counter()
         self._pending_agent_hazard_deaths: Counter[int] = Counter()
@@ -329,6 +337,9 @@ class FakeTrainingServer:
         path = request.url.path
         self.requests.append((path, body))
         if path == "/api/maps":
+            if self.fail_maps_transport:
+                self.fail_maps_transport -= 1
+                raise httpx.ConnectError("connection refused", request=request)
             return self._maps()
         if path in ("/api/createGame", "/api/joinGame"):
             return self._setup(request, path, body)
@@ -340,6 +351,10 @@ class FakeTrainingServer:
         return httpx.Response(404, text="404 page not found")
 
     def _maps(self) -> httpx.Response:
+        if self.maps_status is not None:
+            return httpx.Response(self.maps_status, json={"error": "maps unavailable"})
+        if self.maps_body is not None:
+            return httpx.Response(200, json=self.maps_body)
         return httpx.Response(
             200,
             json={

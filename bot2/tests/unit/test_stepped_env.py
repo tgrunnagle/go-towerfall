@@ -1997,9 +1997,10 @@ class TestSteppedVecEnvScenarios:
         env.close()
 
     def test_no_scenarios_unchanged(self) -> None:
-        """AC1.6: a spec without scenarios creates the same requests as an env
-        given only its room settings, as before scenarios: no maps request, one
-        create per room, and no room closed between episodes."""
+        """AC1.6: a spec without scenarios creates the requests it created before
+        scenarios: the literal create bodies of its room settings, no maps
+        request, one create per room, and no room closed between episodes; and
+        the same requests as an env given only its room settings."""
         spec = LineupSpec.model_validate(
             spec_values(map_types=["foundry", "default"], item_drops=True)
         )
@@ -2026,7 +2027,18 @@ class TestSteppedVecEnvScenarios:
                 (path, {k: v for k, v in body.items() if k != "roomName"})
                 for path, body in server.requests
             ]
-            assert [path for path, _ in requests].count("/api/createGame") == 2
+            assert [body for path, body in requests if path == "/api/createGame"] == [
+                {
+                    "playerName": f"MLBot_{i}",
+                    "mapType": map_type,
+                    "trainingMode": True,
+                    "disableRespawnTimer": True,
+                    "stepped": True,
+                    "seed": derive_seed(0, i, 0),
+                    "itemDrops": True,
+                }
+                for i, map_type in enumerate(["foundry", "default"])
+            ]
             assert "/api/maps" not in [path for path, _ in requests]
             closes = [
                 body
@@ -2079,10 +2091,163 @@ class TestSteppedVecEnvScenarios:
         server = FakeTrainingServer()
         env = one_life_scenario_env(server, 2, ScenarioSettings(), scenario_episodes=1)
         env.reset()
+        old, kept = env._rooms
+        start = len(server.requests)
         server.kill_agent(0)
         server.setup_error = "no more rooms"
         with pytest.raises(SteppedEnvError, match="no more rooms"):
             env.step(idle_actions(2))
+        # The old room was closed before the create failed, and nothing else.
+        closes = [
+            body["rooms"]
+            for path, body in requests_since(server, start)
+            if path == "/api/training/step"
+            and any(e.get("close") for e in body["rooms"])
+        ]
+        assert closes == [
+            [{"roomId": old.room_id, "playerToken": old.agent_token, "close": True}]
+        ]
+        assert [r.closed for r in server.rooms] == [True, False]
+        # close() closes only the room still held, not the one closed already.
+        start = len(server.requests)
+        env.close()
+        (_, body), *rest = requests_since(server, start)
+        assert rest == []
+        assert [e["roomId"] for e in body["rooms"]] == [kept.room_id]
+        assert [r.closed for r in server.rooms] == [True, True]
+
+    def test_room_recreated_every_scenario_episodes(self) -> None:
+        """With scenario_episodes 2, a room takes a new card before its episodes
+        2 and 4, each new room's seeds continuing the env's episode count."""
+        server = FakeTrainingServer()
+        env = one_life_scenario_env(server, 2, ScenarioSettings(), scenario_episodes=2)
+        cards = ScenarioDeck(build_scenarios(ScenarioSpec(), LAYOUTS), seed=0)
+        expected = [cards.deal() for _ in range(4)]
+        env.reset()
+        rooms = [env._rooms[0]]
+        for episode in range(1, 6):
+            kill_agent_of(server, env, 0)
+            _, _, dones, _ = env.step(idle_actions(2))
+            assert dones.tolist() == [True, False]
+            if env._rooms[0] is not rooms[-1]:
+                rooms.append(env._rooms[0])
+                assert episode in (2, 4)
+                # Its first reset is the episode's, with that episode's seed.
+                assert server.step_requests()[-1]["rooms"] == [
+                    {
+                        "roomId": rooms[-1].room_id,
+                        "playerToken": rooms[-1].agent_token,
+                        "reset": True,
+                        "seed": derive_seed(0, 0, episode),
+                    }
+                ]
+        assert [r.first_episode for r in rooms] == [0, 2, 4]
+        assert [r.scenario for r in rooms] == [expected[0], expected[2], expected[3]]
+        creates = [b for b in create_requests(server) if b["playerName"] == "MLBot_0"]
+        assert [b["seed"] for b in creates] == [derive_seed(0, 0, e) for e in (0, 2, 4)]
+        assert env._rooms[1].first_episode == 0
+        env.close()
+
+    def test_rooms_due_together_share_a_close(self) -> None:
+        """Rooms due in the same step are closed in one request, created again in
+        env order, and only the rooms in play are closed by close()."""
+        server = FakeTrainingServer()
+        env = one_life_scenario_env(server, 3, ScenarioSettings(), scenario_episodes=1)
+        env.reset()
+        old = list(env._rooms)
+        start = len(server.requests)
+        kill_agent_of(server, env, 2)
+        kill_agent_of(server, env, 0)
+        _, _, dones, _ = env.step(idle_actions(3))
+        assert dones.tolist() == [True, False, True]
+        requests = requests_since(server, start)
+        assert [path for path, _ in requests] == [
+            "/api/training/step",
+            "/api/training/step",
+            "/api/createGame",
+            "/api/joinGame",
+            "/api/createGame",
+            "/api/joinGame",
+            "/api/training/step",
+        ]
+        assert [e["roomId"] for e in requests[1][1]["rooms"]] == [
+            old[0].room_id,
+            old[2].room_id,
+        ]
+        assert all(e["close"] for e in requests[1][1]["rooms"])
+        assert [requests[2][1]["playerName"], requests[4][1]["playerName"]] == [
+            "MLBot_0",
+            "MLBot_2",
+        ]
+        assert env._rooms[1] is old[1]
+        assert [e["roomId"] for e in requests[6][1]["rooms"]] == [
+            env._rooms[0].room_id,
+            env._rooms[2].room_id,
+        ]
+        start = len(server.requests)
+        env.close()
+        ((_, body),) = requests_since(server, start)
+        assert sorted(e["roomId"] for e in body["rooms"]) == sorted(
+            r.room_id for r in env._rooms
+        )
+        assert all(r.closed for r in server.rooms)
+
+    def test_maps_request_retries_a_transport_error(self) -> None:
+        server = FakeTrainingServer()
+        server.fail_maps_transport = 1
+        env = one_life_scenario_env(server, 1, ScenarioSettings())
+        env.reset()
+        assert [p for p, _ in server.requests].count("/api/maps") == 2
+        assert env._rooms[0].scenario is not None
+        env.close()
+
+    def test_maps_request_gives_up_after_its_retries(self) -> None:
+        server = FakeTrainingServer()
+        server.fail_maps_transport = 2
+        env = one_life_scenario_env(server, 1, ScenarioSettings(), setup_retries=2)
+        with pytest.raises(SteppedEnvError, match="/api/maps failed after 2 attempts"):
+            env.reset()
+        assert [p for p, _ in server.requests] == ["/api/maps", "/api/maps"]
+        env.close()
+
+    @pytest.mark.parametrize(
+        ("status", "body", "match"),
+        [
+            (503, None, "/api/maps failed with HTTP 503: maps unavailable"),
+            (None, {"maps": [{"type": "keep"}]}, "returned maps that are not valid"),
+        ],
+    )
+    def test_maps_request_error_stops_at_reset(
+        self, status: int | None, body: dict[str, Any] | None, match: str
+    ) -> None:
+        server = FakeTrainingServer()
+        server.maps_status = status
+        server.maps_body = body
+        env = one_life_scenario_env(server, 1, ScenarioSettings())
+        with pytest.raises(SteppedEnvError, match=match):
+            env.reset()
+        assert create_requests(server) == []
+        env.close()
+
+    def test_map_without_a_layout_stops_at_reset(self) -> None:
+        server = FakeTrainingServer()
+        server.layouts["foundry"] = []
+        env = one_life_scenario_env(server, 1, ScenarioSettings())
+        with pytest.raises(SteppedEnvError, match="No layout for foundry"):
+            env.reset()
+        env.close()
+
+    def test_seed_reseeds_the_deck(self) -> None:
+        """seed() after the first reset deals later cards in the new seed's
+        order, from the deck's start."""
+        server = FakeTrainingServer()
+        env = one_life_scenario_env(server, 1, ScenarioSettings(), scenario_episodes=1)
+        env.reset()
+        env.seed(9)
+        kill_agent_of(server, env, 0)
+        env.step(idle_actions(1))
+        deck = ScenarioDeck(build_scenarios(ScenarioSpec(), LAYOUTS), seed=9)
+        assert env._rooms[0].scenario == deck.deal()
         env.close()
 
     def test_map_the_server_lacks_stops_at_reset(self) -> None:

@@ -132,6 +132,7 @@ class TestScenarioDeck:
             "itemDropIntervalSec": 3,
             "disabledFeatures": ["jump_pads", "crumbling_platforms"],
         }
+        assert Scenario.from_info(scenario.as_info()) == scenario
         lava = ScenarioSettings(lava_delay_sec=20).room_settings(
             Scenario("keep", False, True)
         )

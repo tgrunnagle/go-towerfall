@@ -43,7 +43,6 @@ from bot.gym.termination import TerminationConfig
 from bot.models import DEFAULT_TICKS_PER_STEP, RoomSettings
 from bot.models.scenarios import (
     DEFAULT_SCENARIO_EPISODES,
-    SWITCHES,
     Scenario,
     ScenarioSettings,
 )
@@ -591,9 +590,7 @@ class LineupTrainer:
             )
             scenario = episode.get("scenario")
             if scenario:
-                self._result.scenarios[
-                    Scenario(scenario["map"], *(scenario[s] for s in SWITCHES))
-                ] += 1
+                self._result.scenarios[Scenario.from_info(scenario)] += 1
         return self.steps < self.stop_step and not (self._out_dir / STOP_FILE).exists()
 
     def _log_progress(self) -> None:
