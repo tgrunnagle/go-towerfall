@@ -682,10 +682,13 @@ tasks:
             gh attestation verify "$work/assets/$1" --bundle "$bundle" \
               --repo "$repo" --signer-workflow "$repo/$release_workflow" --source-ref refs/heads/main \
               --source-digest "$commit" || return 1
-            want=$(jq -r '.dsseEnvelope.payload' "$bundle" | base64 -d \
+            # A native jq on Windows ends the payload with CRLF, which base64 rejects.
+            want=$(jq -r '.dsseEnvelope.payload' "$bundle" | tr -d '\r' | base64 -d \
               | jq -r --arg n "$1" '.subject[] | select((.name | split("/") | last) == $n) | .digest.sha256' \
               | tr -d '\r') || return 1
-            have=$(sha256sum "$work/assets/$1" | cut -d' ' -f1) || return 1
+            # From stdin: for a file name with a backslash (a Windows temp path), sha256sum
+            # escapes its output line with a leading backslash.
+            have=$(sha256sum < "$work/assets/$1" | cut -d' ' -f1) || return 1
             if [ -z "$want" ] || [ "$want" != "$have" ]; then
               echo "$1 has sha256 $have; the attestation's subject $1 has '${want}'."
               return 1
