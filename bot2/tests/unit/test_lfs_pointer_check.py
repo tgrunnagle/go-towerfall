@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.conftest import MODEL_DIRS, check_lfs_pointers
+from tests import conftest
+from tests.conftest import MODEL_DIRS, REPO_ROOT, check_lfs_pointers
 
 LFS_POINTER = (
     "version https://git-lfs.github.com/spec/v1\n"
@@ -75,3 +76,29 @@ class TestLfsPointerCheck:
 
     def test_no_models_passes(self, tmp_path: Path) -> None:
         check_lfs_pointers(tmp_path)
+
+
+class TestLfsPointerSessionStart:
+    """The session start hook runs the check against the repository root."""
+
+    def test_repo_root_is_the_repository_root(self) -> None:
+        assert (REPO_ROOT / "bot2" / "tests" / "conftest.py").is_file()
+        for model_dir in MODEL_DIRS:
+            assert (REPO_ROOT / model_dir).is_dir()
+
+    def test_hook_stops_the_session_on_a_pointer(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        request: pytest.FixtureRequest,
+    ) -> None:
+        pointer = tmp_path / MODEL_DIRS[0] / "ppo_gen_000" / "model.zip"
+        pointer.parent.mkdir(parents=True)
+        pointer.write_text(LFS_POINTER)
+        monkeypatch.setattr(conftest, "REPO_ROOT", tmp_path)
+
+        with pytest.raises(pytest.exit.Exception) as exc_info:
+            conftest.pytest_sessionstart(request.session)
+
+        assert "bot2/pretrained/models/ppo_gen_000/model.zip" in str(exc_info.value)
+        assert exc_info.value.returncode == pytest.ExitCode.USAGE_ERROR
