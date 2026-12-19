@@ -42,6 +42,11 @@ func (s *Server) routeRoomRequest(w http.ResponseWriter, r *http.Request) {
 		s.HandleBotAction(w, r)
 		return
 	}
+	// The game master moves a player to a team: /api/rooms/{roomId}/players/{playerId}/team
+	if strings.Contains(r.URL.Path, "/players/") && strings.HasSuffix(r.URL.Path, teamPathSuffix) {
+		s.HandleSetPlayerTeam(w, r)
+		return
+	}
 	// Check if this is a bot management endpoint: /api/rooms/{roomId}/bots or /api/rooms/{roomId}/bots/{botId}
 	if strings.Contains(r.URL.Path, "/bots") {
 		// DELETE /api/rooms/{roomId}/bots/{botId} - count path segments to distinguish

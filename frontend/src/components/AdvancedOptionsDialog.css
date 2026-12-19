@@ -1,7 +1,7 @@
 /* Framed like the window of items, over the page */
 .advanced-dialog {
   box-sizing: border-box;
-  width: min(30rem, calc(100vw - 2rem));
+  width: min(48rem, calc(100vw - 2rem));
   max-height: calc(100vh - 2rem);
   padding: 0.5rem 1rem;
   border: calc(8 * var(--art-px)) solid transparent;

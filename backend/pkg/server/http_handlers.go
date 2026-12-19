@@ -1664,7 +1664,7 @@ func (s *Server) closeSteppedRoom(room *GameRoom) bool {
 		return false
 	}
 	s.serverLock.Lock()
-	delete(s.lastActivity, room.ID)
+	s.forgetRoomLocked(room.ID)
 	s.serverLock.Unlock()
 	s.siem.roomRemoved(room, removedClosed)
 	return true

@@ -139,11 +139,11 @@ export const heldRoom = (page) => page.evaluate(() => {
 });
 
 // Alice creates a match on the open map without items, makes it a match of one round in the window
-// of settings, and Bob joins
-export async function startOneRoundMatch(newPlayerPage) {
+// of settings, and Bob joins. options are more options of the create form, as teams
+export async function startOneRoundMatch(newPlayerPage, options = {}) {
   const alice = await newPlayerPage();
   const bob = await newPlayerPage();
-  const room = await createGame(alice, 'Alice', { mapType: OPEN_MAP_TYPE, firstTo: '3 rounds', items: 'No items' });
+  const room = await createGame(alice, 'Alice', { mapType: OPEN_MAP_TYPE, firstTo: '3 rounds', items: 'No items', ...options });
   await openRoomSettings(alice);
   await advancedOptions(alice).getByLabel('First to').selectOption('1 round');
   await advancedOptions(alice).getByRole('button', { name: 'Save' }).click();

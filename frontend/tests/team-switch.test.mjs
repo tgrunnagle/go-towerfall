@@ -27,6 +27,8 @@ test('who may switch teams, and when', () => {
         { name: 'while a round is played', match: teamMatch('playing'), want: false },
         { name: 'after a round', match: teamMatch('round_over'), want: true },
         { name: 'after the match', match: teamMatch('match_over'), want: true },
+        { name: 'while paused', match: teamMatch('paused'), want: true },
+        { name: 'the last of its team while paused', match: teamMatch('paused', alone), want: false },
         { name: 'the last of its team in the countdown', match: teamMatch('countdown', alone), want: false },
         { name: 'the last of its team while waiting', match: teamMatch('waiting', alone), want: true },
         { name: 'without teams', match: teamMatch('countdown', [{ playerId: PLAYER_ID, name: 'Me', wins: 0 }]), want: false },
@@ -75,6 +77,11 @@ test('T switches teams while the player may, and a hint says so', async (t) => {
     assert.deepEqual(hint(), [], 'the last of a team cannot switch');
     press('t');
     assert.deepEqual(sent(), []);
+
+    receive(teamMatch('paused'));
+    assert.equal(hint().length, 1, 'the hint shows during the pause');
+    press('t');
+    assert.deepEqual(sent(), [switchMessage], 'and T switches');
 
     receive(teamMatch('round_over'));
     press('t', { target: { closest: () => ({}) } });

@@ -24,6 +24,10 @@ const (
 	// Time to keep inactive rooms before cleanup
 	ROOM_CLEANUP_INTERVAL = 1 * time.Minute
 	ROOM_INACTIVE_TIMEOUT = 10 * time.Minute
+	// Time a room may go without a connection or activity of a person, whether bots play on
+	// in it or nobody does. It leaves a person time to reload the page or get their connection
+	// back. Training and stepped rooms have only ROOM_INACTIVE_TIMEOUT
+	ROOM_UNATTENDED_TIMEOUT = 1 * time.Minute
 	// Time a bot player may be in a room without a connection
 	BOT_CONNECT_TIMEOUT = 30 * time.Second
 )
@@ -77,6 +81,12 @@ type Server struct {
 
 	// Map of roomID -> last activity time
 	lastActivity map[string]time.Time
+
+	// Map of roomID -> when a person was last seen in the room: by the cleanup, which finds
+	// their connection, or by any activity of a person, as recordActivityLocked records it (a
+	// connect or disconnect, a message, an HTTP join, action or change of settings). A room
+	// without an entry gets one when the cleanup first sees it
+	lastPersonConnected map[string]time.Time
 
 	// Mutex for server-wide operations
 	serverLock sync.Mutex
@@ -144,6 +154,7 @@ func NewServer(opts ...ServerOption) *Server {
 		spectatorUpdateQueue: make(chan SpectatorUpdateQueueItem, 100),
 		connectionsByRoom:    make(map[string]map[string]*Connection),
 		lastActivity:         make(map[string]time.Time),
+		lastPersonConnected:  make(map[string]time.Time),
 		roomManager:          NewRoomManager(),
 	}
 	for _, opt := range opts {
@@ -371,12 +382,44 @@ func (s *Server) checkGameMasters() {
 }
 
 // recordActivityLocked records that something happened in a room, which keeps the cleanup from
-// removing it, unless a bot player did it: only people keep a room alive. The caller must hold
+// removing it, unless a bot player did it: only people keep a room alive. Any activity of a
+// person counts as the person being there, for isUnattendedLocked too. The caller must hold
 // serverLock.
 func (s *Server) recordActivityLocked(roomID string, byBot bool) {
 	if !byBot {
-		s.lastActivity[roomID] = time.Now()
+		now := time.Now()
+		s.lastActivity[roomID] = now
+		s.lastPersonConnected[roomID] = now
 	}
+}
+
+// forgetRoomLocked drops what the server records per room, for a room it removed. The caller
+// must hold serverLock.
+func (s *Server) forgetRoomLocked(roomID string) {
+	delete(s.lastActivity, roomID)
+	delete(s.lastPersonConnected, roomID)
+}
+
+// isUnattendedLocked reports whether a room has had no connection of a person for
+// ROOM_UNATTENDED_TIMEOUT, and records the time if it has one now. A training room or a stepped
+// room is never unattended: its client may drive it over HTTP alone. The caller must hold
+// serverLock.
+func (s *Server) isUnattendedLocked(room *GameRoom, now time.Time) bool {
+	if room.IsTrainingMode() || room.IsStepped() {
+		return false
+	}
+	for _, conn := range s.connectionsByRoom[room.ID] {
+		if !conn.isBot {
+			s.lastPersonConnected[room.ID] = now
+			return false
+		}
+	}
+	last, seen := s.lastPersonConnected[room.ID]
+	if !seen {
+		s.lastPersonConnected[room.ID] = now
+		return false
+	}
+	return now.Sub(last) > ROOM_UNATTENDED_TIMEOUT
 }
 
 // runProcessGameUpdateQueue processes the game update queue
@@ -567,14 +610,18 @@ func (s *Server) runCleanupInactiveRooms() {
 	}
 }
 
-// cleanupInactiveRooms removes the rooms that are inactive or have no people in them, and in
-// the other rooms the bot players that never connected
+// cleanupInactiveRooms removes the rooms that are inactive, have no people in them, or have
+// had no person connected for a while, and in the other rooms the bot players that never
+// connected
 func (s *Server) cleanupInactiveRooms() {
 	s.removeInactiveRooms()
 	s.removeUnconnectedBots()
 }
 
-// removeInactiveRooms removes the rooms that are inactive or have no people in them.
+// removeInactiveRooms removes the rooms that are inactive, have no people in them, or have had
+// no person connected for ROOM_UNATTENDED_TIMEOUT. A person who closed the page stays a player
+// of the room, so without the last check an abandoned room, and the bots playing in it, would
+// stay until it is inactive.
 func (s *Server) removeInactiveRooms() {
 	roomIDs := s.roomManager.GetGameRoomIDs()
 
@@ -587,15 +634,21 @@ func (s *Server) removeInactiveRooms() {
 		if !exists {
 			continue
 		}
-		if now.Sub(s.lastActivity[roomID]) > ROOM_INACTIVE_TIMEOUT {
-			s.roomManager.RemoveGameRoom(roomID)
-			s.siem.roomRemoved(room, removedInactive)
-			log.Printf("Removed inactive game room: %s", roomID)
-		} else if !room.hasPeople() {
-			s.roomManager.RemoveGameRoom(roomID)
-			s.siem.roomRemoved(room, removedEmpty)
-			log.Printf("Removed empty game room: %s", roomID)
+		var reason string
+		switch {
+		case now.Sub(s.lastActivity[roomID]) > ROOM_INACTIVE_TIMEOUT:
+			reason = removedInactive
+		case !room.hasPeople():
+			reason = removedEmpty
+		case s.isUnattendedLocked(room, now):
+			reason = removedUnattended
+		default:
+			continue
 		}
+		s.roomManager.RemoveGameRoom(roomID)
+		s.forgetRoomLocked(roomID)
+		s.siem.roomRemoved(room, reason)
+		log.Printf("Removed game room %s: %s", roomID, reason)
 	}
 }
 
