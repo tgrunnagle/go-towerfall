@@ -863,7 +863,8 @@ class TestSteppedVecEnvSetupAndResponses:
         assert not server.rooms[0].closed
 
     def test_setup_gives_up_after_its_retries(self) -> None:
-        """AC1.4"""
+        """AC1.4: setup_retries unsent failures in a row raise SteppedEnvError and
+        leave no room."""
         server = FakeTrainingServer()
         server.fail_setup_transport = 3
         env = make_env(server, num_envs=1, setup_retries=3)

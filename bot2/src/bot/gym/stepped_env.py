@@ -839,12 +839,9 @@ class SteppedVecEnv(VecEnv):
     def _setup_request(self, endpoint: str, body: dict[str, Any]) -> dict[str, Any]:
         """POST a room setup request, retrying it only if it was never sent.
 
-        A request that failed with one of `UNSENT_REQUEST_ERRORS` never reached
-        the server, so it is retried, with backoff, up to `setup_retries`
-        attempts. Any other transport error (a read timeout, a dropped
-        connection) can follow a request the server handled: retrying a create
-        would leave an orphan room, and retrying a join would add a second
-        opponent the env does not know of, so it raises at once.
+        A request that failed with one of `UNSENT_REQUEST_ERRORS` is retried,
+        with backoff, up to `setup_retries` attempts; any other transport error
+        raises at once (see the module docstring for why).
 
         Raises:
             TrainingStepAPIDisabledError: If the server lacks stepped rooms
