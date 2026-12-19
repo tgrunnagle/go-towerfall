@@ -190,9 +190,14 @@ const heldCrumbles = (page) => page.evaluate(() =>
 
 // Watches, in the page, the first crumbling platform it holds: window.crumbleGone lists each
 // value its gone took, in turn, and window.fellThrough says whether the player named fell below
-// the floor while it was gone. Read on every update, as a page that is not in front draws no frames
+// the floor while it was gone. Read on every update, as a page that is not in front draws no frames.
+// For each value in crumbleGone, window.crumbleRecords keeps one record of where it came from: the
+// update that carried it (its seq, fullUpdate and simTimeMs), the platform's goesMs, whether the
+// player named is dead, and the round and phase of the match as the page holds them, or null in
+// free play. A failed check of crumbleGone prints them
 const watchCrumble = (page, name, floorY) => page.evaluate(([name, floorY]) => {
   window.crumbleGone = [];
+  window.crumbleRecords = [];
   window.fellThrough = false;
   const manager = window.gameInstance.gameStateManager;
   const handle = manager.handleGameStateUpdate;
@@ -201,11 +206,35 @@ const watchCrumble = (page, name, floorY) => page.evaluate(([name, floorY]) => {
     const objects = Object.values(manager.gameObjects).map(object => object.serverState);
     const crumble = objects.find(({ objectType }) => objectType === 'crumble');
     if (!crumble) return;
-    if (window.crumbleGone.at(-1) !== crumble.gone) window.crumbleGone.push(crumble.gone);
     const player = objects.find(({ objectType, name: playerName }) => objectType === 'player' && playerName === name);
+    if (window.crumbleGone.at(-1) !== crumble.gone) {
+      window.crumbleGone.push(crumble.gone);
+      window.crumbleRecords.push({
+        gone: crumble.gone,
+        seq: payload.seq ?? null,
+        fullUpdate: payload.fullUpdate ?? null,
+        simTimeMs: payload.simTimeMs ?? null,
+        goesMs: crumble.goesMs ?? null,
+        dead: player?.dead ?? null,
+        round: manager.match?.round ?? null,
+        phase: manager.match?.phase ?? null,
+      });
+    }
     if (crumble.gone && player && !player.dead && player.y > floorY + 30) window.fellThrough = true;
   };
 }, [name, floorY]);
+
+// Polls the page's window.crumbleGone until it equals expected. When it does not in time, the
+// error says how each value came about, one record of window.crumbleRecords per line
+async function expectCrumbleGone(page, expected, timeout) {
+  try {
+    await expect.poll(() => page.evaluate(() => window.crumbleGone), { timeout }).toEqual(expected);
+  } catch (error) {
+    const records = await page.evaluate(() => window.crumbleRecords).catch(() => null);
+    const lines = records ? records.map(record => JSON.stringify(record)) : ['(the page could not be read)'];
+    throw new Error(`${error.message}\n\nEach change of gone the page saw:\n${lines.join('\n')}`);
+  }
+}
 
 test('on the Foundry a player that stands still on the crumbling platform falls through, and both browsers see it go and come back', async ({ newPlayerPage }) => {
   test.setTimeout(90_000);
@@ -243,10 +272,10 @@ test('on the Foundry a player that stands still on the crumbling platform falls 
 
   // Both see it go, and Alice fall through it, and 5 s later both see it back
   for (const page of [alice, bob]) {
-    await expect.poll(() => page.evaluate(() => window.crumbleGone), { timeout: 5_000 }).toEqual([false, true]);
+    await expectCrumbleGone(page, [false, true], 5_000);
     await expect.poll(() => page.evaluate(() => window.fellThrough), { timeout: 5_000 }).toBe(true);
   }
   for (const page of [alice, bob]) {
-    await expect.poll(() => page.evaluate(() => window.crumbleGone), { timeout: 15_000 }).toEqual([false, true, false]);
+    await expectCrumbleGone(page, [false, true, false], 15_000);
   }
 });
