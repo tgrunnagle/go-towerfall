@@ -318,9 +318,10 @@ func (r *GameRoom) setPendingSettings(settings *types.RoomSettings) bool {
 // next round is the end of the wait of round_over or match_over: it runs before startRound() and
 // before endMatchOver() starts a new match or enters waiting, and so before startMatch() fills the
 // teams and clears the wins. A pause keeps them, and its end applies them, as the end of
-// match_over. A map that waits becomes the next round's, in place of one that rotation would draw,
-// or with a switch to free play the room's at once. The next update is a full one, so that every player sees that nothing waits any more. The caller
-// must hold simLock.
+// match_over. A map that waits becomes the next round's, in place of one that rotation would draw;
+// if the settings end the match (a switch to free play), the room is put on it at once. The next
+// update is a full one, so that every player sees that nothing waits any more. The caller must hold
+// simLock.
 func (r *GameRoom) applyPendingSettings() {
 	pending := r.pendingSettings
 	if pending == nil {
