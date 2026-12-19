@@ -21,7 +21,11 @@ from bot.gym import Opponent, SteppedVecEnv, TerminationConfig, make_opponent
 from bot.gym.model_opponent import ModelOpponent
 from bot.gym.stepped_env import SteppedEnvError
 from bot.models import GameState, PlayerState
-from bot.training.orchestrator import EnvSpec, TrainingOrchestrator
+from bot.training.orchestrator import (
+    EnvSpec,
+    TrainingOrchestrator,
+    stepped_env_factory,
+)
 from bot.training.orchestrator_config import MetricsLoggerConfig, OrchestratorConfig
 from bot.training.registry import (
     ModelFileMissingError,
@@ -168,6 +172,32 @@ class TestSelfPlayTrainer:
         await run(config)
         models = ModelRegistry(config.registry_path).list_models()
         assert [m.decision_ticks for m in models] == [6, 6]
+
+    async def test_snapshot_records_decision_ticks(self, tmp_path: Path) -> None:
+        """AC2.1: a run of 4 ticks per step and 3 decision steps takes snapshots
+        that decide every 12 ticks, and evaluates them at 3 decision steps."""
+        decision_steps: list[tuple[str, int]] = []
+
+        class RecordingRooms(FakeRooms):
+            def __call__(self, config: OrchestratorConfig, spec: EnvSpec) -> VecEnv:
+                # What the default factory would build for this spec.
+                env = stepped_env_factory(config, spec)
+                assert isinstance(env, SteppedVecEnv)
+                decision_steps.append((spec.role, env.decision_steps))
+                env.close()
+                return super().__call__(config, spec)
+
+        config = make_config(
+            tmp_path, total_timesteps=2000, ticks_per_step=4, decision_steps=3
+        )
+        async with SelfPlayTrainer(config, RecordingRooms()) as trainer:
+            await trainer.train()
+        models = ModelRegistry(config.registry_path).list_models()
+        assert [m.decision_ticks for m in models] == [12, 12]
+        assert [m.decision_interval_ms for m in models] == [240, 240]
+        roles = [role for role, _ in decision_steps]
+        assert roles.count("eval") == 3  # vs rule_based twice, vs the first once
+        assert {steps for _, steps in decision_steps} == {3}
 
     async def test_one_snapshot_for_several_multiples(self, tmp_path: Path) -> None:
         """A rollout longer than the interval ends in a single snapshot."""

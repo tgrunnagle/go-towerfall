@@ -10,6 +10,7 @@ import torch
 from stable_baselines3 import PPO
 
 from bot.bots import RuleBasedBotConfig
+from bot.bots.base_bot import BotAction
 from bot.controls import (
     CONTROL_DIMS,
     Controls,
@@ -110,6 +111,72 @@ class TestModelOpponent:
             sent.append(expected)
         assert all(sent)
         assert policy.deterministic == [False] * 6
+        env.close()
+
+    def test_plays_at_model_decision_ticks(self) -> None:
+        """AC2.2: a 12-tick model in rooms of 4 ticks per step sends events on
+        server steps 1, 4 and 7 of an episode and on no other, and starts again
+        from step 1 when the room's episode resets."""
+        policy = ScriptedPolicy([2, 0, 0, 0, 0, 0])
+        server = FakeTrainingServer()
+        opponent = ModelOpponent(
+            lambda _: policy, lambda i, n: "m", decision_ticks=lambda _: 12
+        )
+        env = make_env(
+            server,
+            2,
+            opponent,
+            ticks_per_step=4,
+            termination_config=TerminationConfig(max_timesteps=9),
+        )
+        env.reset()
+        for _ in range(18):
+            env.step(idle(2))
+        for room in range(2):
+            received = server.rooms[room].received_actions
+            assert len(received) == 18
+            sent = [
+                k + 1
+                for k, actions in enumerate(received)
+                if env.opponent_id(room) in actions
+            ]
+            # Two 9-step episodes: steps 1, 4 and 7 of each.
+            assert sent == [1, 4, 7, 10, 13, 16]
+            assert all(
+                {"type": "key", "key": "D", "isDown": True}
+                in received[k - 1][env.opponent_id(room)]
+                for k in sent
+            )
+        # One forward pass per decision, for both rooms at once.
+        assert len(policy.observations) == 6
+        env.close()
+
+    def test_rule_based_episodes_decide_every_step(self) -> None:
+        """The rule-based bot is not held to a model's interval."""
+        calls: list[int] = []
+
+        class CountingRuleBased(RuleBasedOpponent):
+            def decide(
+                self,
+                env_index: int,
+                state: GameState,
+                player_id: str,
+                sim_time_ms: int,
+            ) -> list[BotAction]:
+                calls.append(env_index)
+                return super().decide(env_index, state, player_id, sim_time_ms)
+
+        opponent = ModelOpponent(
+            lambda _: ScriptedPolicy([0] * 6),
+            lambda i, n: None,
+            CountingRuleBased(),
+            decision_ticks=lambda _: 12,
+        )
+        env = make_env(FakeTrainingServer(), 2, opponent, ticks_per_step=4)
+        env.reset()
+        for _ in range(5):
+            env.step(idle(2))
+        assert len(calls) == 10
         env.close()
 
     def test_catch_waits_for_the_cooldown_in_sim_time(self) -> None:

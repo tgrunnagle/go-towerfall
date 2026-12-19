@@ -2,9 +2,10 @@
 
 Each worker holds one lineup's rooms, a `SteppedVecEnv` with one opponent player
 per seat, and plays its frozen models in numpy (`NumpyPolicy`). It never reads the
-registry or a weights file: the parent sends the weights of every model its seats
-may draw when it starts, and the new snapshot's weights and the pool with it at
-each snapshot, before the next rollout.
+registry or a weights file: the parent sends the weights and decision interval of
+every model its seats may draw when it starts, and the new snapshot's weights and
+decision interval and the pool with it at each snapshot, before the next rollout.
+Each model plays at its own interval (`ModelOpponent`).
 
 This module imports neither torch nor Stable-Baselines3, and `run_worker` replaces
 both with stubs before it imports the environment, which needs only SB3's `VecEnv`
@@ -50,7 +51,8 @@ class WorkerEnvSpec:
         url: The game server's base URL
         num_envs: Rooms to step
         seed: Seed of the rooms
-        max_episode_steps: Steps before an episode is a draw
+        max_episode_steps: Server steps before an episode is a draw
+        decision_steps: Server steps each decision of the learner spans
         opponents: One opponent per seat, in order
         termination_config: When an episode ends (`TerminationConfig`)
         reward_config: The reward function's settings (`RewardConfig`)
@@ -61,6 +63,7 @@ class WorkerEnvSpec:
     num_envs: int
     seed: int
     max_episode_steps: int
+    decision_steps: int
     opponents: Sequence[Any]
     termination_config: Any
     reward_config: Any
@@ -75,6 +78,7 @@ def stepped_env(spec: WorkerEnvSpec) -> Any:
         spec.url,
         seed=spec.seed,
         max_episode_steps=spec.max_episode_steps,
+        decision_steps=spec.decision_steps,
         opponent=spec.opponents[0],
         extra_opponents=spec.opponents[1:],
         termination_config=spec.termination_config,
@@ -94,10 +98,13 @@ class WorkerConfig:
         num_envs: Rooms to step
         seed: The spec's seed; the rooms' seed adds the index to it
         lineup: The seats, each a tuple of names
-        max_episode_steps: Steps before an episode is a draw
+        max_episode_steps: Server steps before an episode is a draw
+        decision_steps: Server steps each decision of the learner spans
         reward: `RewardConfig`'s fields for this lineup's rooms
         sampling: Share of a `pool` seat's draws each kind of opponent plays
         policies: The weights of every model a seat may draw, by model ID
+        decision_ticks: The decision interval of every model a seat may draw, in
+            20 ms ticks, by model ID
         pool: The pool and the run's latest model
         env_factory: Builds the worker's environment; a module-level function, so
             that it pickles
@@ -109,9 +116,11 @@ class WorkerConfig:
     seed: int
     lineup: tuple[tuple[str, ...], ...]
     max_episode_steps: int
+    decision_steps: int
     reward: dict[str, Any]
     sampling: PoolSampling
     policies: dict[str, PolicyWeights]
+    decision_ticks: dict[str, int]
     pool: PoolState
     env_factory: Callable[[WorkerEnvSpec], Any] = field(default=stepped_env)
 
@@ -123,12 +132,14 @@ class SnapshotUpdate:
     Attributes:
         model_id: The snapshot's registry ID
         weights: Its actor's weights
+        decision_ticks: Its decision interval in 20 ms ticks
         pool: The pool's models after it joined, by generation
         latest: The run's latest model, now the snapshot
     """
 
     model_id: str
     weights: PolicyWeights
+    decision_ticks: int
     pool: list[str]
     latest: str
 
@@ -179,9 +190,15 @@ def stub_torch() -> None:
 
 
 def _make_seat(
-    config: WorkerConfig, seat: int, policies: dict[str, PolicyWeights]
+    config: WorkerConfig,
+    seat: int,
+    policies: dict[str, PolicyWeights],
+    decision_ticks: dict[str, int],
 ) -> Any:
-    """The opponent that plays one seat, drawing who it is for each episode."""
+    """The opponent that plays one seat, drawing who it is for each episode.
+
+    Each model it draws plays at its own decision interval.
+    """
     from bot.controls import CONTROL_DIMS
     from bot.gym.model_opponent import ModelOpponent
     from bot.gym.opponents import RuleBasedOpponent, VariedRuleBasedOpponent
@@ -211,7 +228,9 @@ def _make_seat(
         pool=config.pool,
         sampling=config.sampling,
     )
-    return ModelOpponent(load_policy, chooser, rule_based)
+    return ModelOpponent(
+        load_policy, chooser, rule_based, decision_ticks=decision_ticks.__getitem__
+    )
 
 
 def run_worker(connection: Connection, config: WorkerConfig) -> None:
@@ -222,9 +241,12 @@ def run_worker(connection: Connection, config: WorkerConfig) -> None:
 
     seats = len(config.lineup)
     policies = dict(config.policies)
+    decision_ticks = dict(config.decision_ticks)
     env = None
     try:
-        opponents = [_make_seat(config, seat, policies) for seat in range(seats)]
+        opponents = [
+            _make_seat(config, seat, policies, decision_ticks) for seat in range(seats)
+        ]
         env = config.env_factory(
             WorkerEnvSpec(
                 index=config.index,
@@ -232,6 +254,7 @@ def run_worker(connection: Connection, config: WorkerConfig) -> None:
                 num_envs=config.num_envs,
                 seed=config.seed + config.index,
                 max_episode_steps=config.max_episode_steps,
+                decision_steps=config.decision_steps,
                 opponents=opponents,
                 termination_config=(
                     TerminationConfig.last_one_standing(seats, config.max_episode_steps)
@@ -250,6 +273,7 @@ def run_worker(connection: Connection, config: WorkerConfig) -> None:
                 connection.send(env.step_wait())
             elif command == "snapshot":
                 policies[data.model_id] = data.weights
+                decision_ticks[data.model_id] = data.decision_ticks
                 config.pool.model_ids[:] = data.pool
                 config.pool.latest = data.latest
             else:

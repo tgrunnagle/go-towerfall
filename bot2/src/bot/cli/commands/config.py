@@ -10,6 +10,7 @@ import yaml
 
 from bot.cli.utils.output import console, print_error, print_success, print_warning
 from bot.gym.opponents import SELF_PLAY
+from bot.models import TICK_MS
 from bot.training.orchestrator_config import OrchestratorConfig
 
 app = typer.Typer(no_args_is_help=True)
@@ -135,6 +136,10 @@ def validate(
         console.print(f"  Total Timesteps: {config.total_timesteps:,}")
         console.print(f"  Parallel Environments: {config.num_envs}")
         console.print(f"  Ticks Per Step: {config.ticks_per_step}")
+        console.print(
+            f"  Decision Steps: {config.decision_steps} "
+            f"({TICK_MS * config.decision_ticks} ms per decision)"
+        )
         console.print(f"  Game Server: {config.game_server_url}")
         console.print(f"  Checkpoint Interval: {config.checkpoint_interval:,}")
         console.print(f"  Evaluation Interval: {config.eval_interval:,}")

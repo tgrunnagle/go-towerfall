@@ -2,15 +2,23 @@
 
 A `ModelOpponent` plays the opponent player with frozen policies. Each env's
 episode has one model, chosen when the episode starts, or the rule-based bot.
-Every step it builds the opponent player's observation for each env a model
-plays, runs one forward pass per distinct model, samples controls, and turns
-them into events with the control mapping, as the environment does for the
-agent.
+
+A model decides at its own interval, its `decision_ticks`: for an env whose
+sim time since its episode began is a multiple of 20 x decision_ticks ms. On
+those steps the opponent builds the opponent player's observation for each env
+a model decides in, runs one forward pass per distinct model, samples controls,
+and turns them into events with the control mapping, as the environment does for
+the agent. On the other steps it sends nothing for that env, as a live bot sends
+nothing between decisions. The rule-based bot decides every step.
 
 Usage:
     from bot.gym.model_opponent import ModelOpponent
 
-    opponent = ModelOpponent(load_policy, lambda env_index, episode: "ppo_gen_000")
+    opponent = ModelOpponent(
+        load_policy,
+        lambda env_index, episode: "ppo_gen_000",
+        decision_ticks=lambda model_id: 4,
+    )
     env = SteppedVecEnv(num_envs=8, http_url=url, opponent=opponent)
 """
 
@@ -25,12 +33,15 @@ from bot.bots.base_bot import BotAction
 from bot.bots.neural_net_bot import ControlsModel
 from bot.controls import Controls, controls_in_effect, map_controls
 from bot.gym.opponents import RuleBasedOpponent
-from bot.models import GameState
+from bot.models import TICK_MS, GameState
 from bot.observation.egocentric import EgocentricObservationBuilder
 
 ModelChooser = Callable[[int, int], str | None]
 """The model for an env's episode, from the env index and the episode number:
 a model ID, or None for the rule-based bot."""
+
+DecisionTicks = Callable[[str], int]
+"""A model's decision interval in 20 ms ticks, from its ID."""
 
 
 @dataclass
@@ -39,6 +50,8 @@ class _Episode:
 
     number: int
     model_id: str | None
+    # The room's sim time at the episode's first step, once it is seen.
+    start_ms: int | None = None
     # What the control mapping starts from, and what the model chose.
     in_effect: Controls = field(default_factory=Controls)
     chosen: Controls = field(default_factory=Controls)
@@ -55,6 +68,7 @@ class ModelOpponent:
         load_policy: Callable[[str], ControlsModel],
         choose_model: ModelChooser,
         rule_based: RuleBasedOpponent | None = None,
+        decision_ticks: DecisionTicks | None = None,
     ) -> None:
         """Initialize the opponent.
 
@@ -64,10 +78,15 @@ class ModelOpponent:
             choose_model: Chooses the model of each episode as it starts
             rule_based: Plays the episodes without a model (the reference
                 bot if None)
+            decision_ticks: Each model's decision interval in 20 ms ticks,
+                such as `FrozenPolicies.decision_ticks`; it should be a
+                multiple of the rooms' ticks per step. If None, every model
+                decides every step
         """
         self._load_policy = load_policy
         self._choose_model = choose_model
         self._rule_based = rule_based or RuleBasedOpponent()
+        self._decision_ticks = decision_ticks
         self._builder = EgocentricObservationBuilder()
         self._episodes: dict[int, _Episode] = {}
 
@@ -81,12 +100,15 @@ class ModelOpponent:
         events: list[list[BotAction]] = [[] for _ in states]
         envs_by_model: dict[str, list[int]] = {}
         for i, state in enumerate(states):
-            model_id = self._episodes[i].model_id
+            episode = self._episodes[i]
+            if episode.start_ms is None:
+                episode.start_ms = sim_times_ms[i]
+            model_id = episode.model_id
             if model_id is None:
                 events[i] = self._rule_based.decide(
                     i, state, player_ids[i], sim_times_ms[i]
                 )
-            else:
+            elif self._decides(model_id, sim_times_ms[i] - episode.start_ms):
                 envs_by_model.setdefault(model_id, []).append(i)
 
         for model_id, envs in envs_by_model.items():
@@ -109,6 +131,12 @@ class ModelOpponent:
                     i, action, states[i], player_ids[i], sim_times_ms[i]
                 )
         return events
+
+    def _decides(self, model_id: str, episode_ms: int) -> bool:
+        """Whether a model decides this far into an episode."""
+        if self._decision_ticks is None:
+            return True
+        return episode_ms % (TICK_MS * self._decision_ticks(model_id)) == 0
 
     def _map(
         self,

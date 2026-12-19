@@ -150,6 +150,7 @@ def fake_worker_env(
         transport=FakeTrainingServer().transport,
         seed=spec.seed,
         max_episode_steps=spec.max_episode_steps,
+        decision_steps=spec.decision_steps,
         opponent=spec.opponents[0],
         extra_opponents=spec.opponents[1:],
         termination_config=spec.termination_config,

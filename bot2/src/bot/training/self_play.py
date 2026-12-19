@@ -5,7 +5,8 @@ SB3 `PPO` learns for the whole run. At the first update boundary at or after
 each multiple of `snapshot_interval` env steps the learner is evaluated and a
 frozen copy of it, a snapshot, is registered as the registry's next
 generation. Each training episode's opponent is drawn from the registry's
-models and the rule-based bot (`OpponentPool`).
+models and the rule-based bot (`OpponentPool`), and each model plays at its own
+decision interval.
 """
 
 from __future__ import annotations
@@ -76,13 +77,17 @@ class SelfPlayTrainer(TrainingOrchestrator):
             raise RuntimeError("Must call setup() first")
         self.registry.check_model_files()
         self.pool = OpponentPool(
-            self.registry, self.config.opponent_sampling, self.config.seed
+            self.registry,
+            self.config.opponent_sampling,
+            self.config.seed,
+            ticks_per_step=self.config.ticks_per_step,
         )
         logger.info("Opponent pool: %s", ", ".join(self.pool.model_ids) or "empty")
         return ModelOpponent(
             self.policies,
             self.pool.draw,
             VariedRuleBasedOpponent(self.config.seed),
+            decision_ticks=self.policies.decision_ticks,
         )
 
     def load_checkpoint(self, checkpoint_path: str) -> list[str]:

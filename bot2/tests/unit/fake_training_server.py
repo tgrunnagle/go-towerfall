@@ -29,6 +29,7 @@ import json
 import math
 import uuid
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -157,6 +158,9 @@ class FakeTrainingServer:
         malform_next_step: Break the next step response: "non_json",
             "drop_room", "no_sim_time", "no_opponent" or "old_player_stats" (the
             stats of a server from before #280)
+        before_step: Step request number (from 1, resets and closes counted) ->
+            a callback run as that request arrives, before it is answered, so a
+            test can script a step in the middle of an env step
     """
 
     def __init__(self, seed: int = 0) -> None:
@@ -175,6 +179,7 @@ class FakeTrainingServer:
         self.random_player_ids = False
         self.ignores_disable_respawn = False
         self.malform_next_step: str | None = None
+        self.before_step: dict[int, Callable[[], None]] = {}
         self._pending_agent_deaths: Counter[int] = Counter()
         self._pending_opponent_deaths: Counter[int] = Counter()
         self._pending_agent_stomp_kills: Counter[int] = Counter()
@@ -244,6 +249,9 @@ class FakeTrainingServer:
         if path == "/api/joinGame":
             return self._join_game(body)
         if path == "/api/training/step":
+            callback = self.before_step.pop(len(self.step_requests()), None)
+            if callback is not None:
+                callback()
             return self._step(request, body)
         return httpx.Response(404, text="404 page not found")
 

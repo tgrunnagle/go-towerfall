@@ -12,7 +12,9 @@ Tests cover:
 """
 
 import functools
+import threading
 import time
+from multiprocessing import Pipe
 from pathlib import Path
 from typing import Any
 
@@ -21,11 +23,18 @@ import pytest
 import torch
 
 from bot.controls import CONTROL_DIMS
-from bot.training.lineups.numpy_policy import export_weights
+from bot.observation.egocentric import EgocentricObservationBuilder
+from bot.training.lineups.numpy_policy import PolicyWeights, export_weights
 from bot.training.lineups.seats import PoolSampling, PoolState
 from bot.training.lineups.vec_env import CLOSE_TIMEOUT_SEC, LineupVecEnv, WorkerError
-from bot.training.lineups.worker import WorkerConfig
+from bot.training.lineups.worker import (
+    SnapshotUpdate,
+    WorkerConfig,
+    WorkerEnvSpec,
+    run_worker,
+)
 from bot.training.registry import ModelRegistry
+from tests.unit.fake_training_server import FakeTrainingServer
 from tests.unit.learner_weights import same
 from tests.unit.registry_models import add_sb3_model
 from tests.unit.training.lineup_fakes import (
@@ -59,15 +68,117 @@ def one_worker(
         seed=0,
         lineup=((model_id,), ("rule_based_varied", "pool")),
         max_episode_steps=5,
+        decision_steps=1,
         reward={"kill_reward": 0.3, "win_reward": 1.0},
         sampling=PoolSampling(),
         policies={model_id: export_weights(policy)},
+        decision_ticks={model_id: 4},
         pool=PoolState([model_id], model_id),
         env_factory=functools.partial(fake_worker_env, **fake_options),
     )
     if reply_timeout is None:
         return LineupVecEnv([config]), model_id
     return LineupVecEnv([config], reply_timeout=reply_timeout), model_id
+
+
+_SERVERS: list[FakeTrainingServer] = []
+"""The fake servers `env_in_this_process` built, for a worker run in a thread."""
+
+
+def env_in_this_process(spec: WorkerEnvSpec) -> Any:
+    """A worker's environment on a fake server the test can read afterwards."""
+    from bot.gym import SteppedVecEnv
+
+    server = FakeTrainingServer()
+    _SERVERS.append(server)
+    return SteppedVecEnv(
+        spec.num_envs,
+        "http://fake",
+        transport=server.transport,
+        seed=spec.seed,
+        max_episode_steps=spec.max_episode_steps,
+        decision_steps=spec.decision_steps,
+        opponent=spec.opponents[0],
+        extra_opponents=spec.opponents[1:],
+        termination_config=spec.termination_config,
+        reward_config=spec.reward_config,
+    )
+
+
+def holding_right() -> PolicyWeights:
+    """An actor that holds right whatever it sees: no hidden layer, and a bias
+    no sampling noise overturns."""
+    size = EgocentricObservationBuilder().size
+    bias = np.zeros(sum(CONTROL_DIMS), dtype=np.float32)
+    bias[2] = 1000.0  # move: right
+    for start in np.cumsum(CONTROL_DIMS)[:-1]:
+        bias[start] = 1000.0  # every other control's first action
+    return PolicyWeights(
+        "tanh", ((np.zeros((sum(CONTROL_DIMS), size), dtype=np.float32), bias),)
+    )
+
+
+class TestWorker:
+    """A worker's opponents, run in a thread of this process so its rooms can be
+    read."""
+
+    def test_snapshot_plays_at_its_decision_ticks(self) -> None:
+        """AC2.4: a snapshot sent by `SnapshotUpdate` plays at its own
+        decision_ticks, while the model before it played at its own."""
+        _SERVERS.clear()
+        weights = holding_right()
+        config = WorkerConfig(
+            index=0,
+            url="http://fake",
+            num_envs=1,
+            seed=0,
+            lineup=(("latest",),),
+            max_episode_steps=8,
+            decision_steps=1,
+            reward={},
+            sampling=PoolSampling(),
+            policies={"start": weights},
+            decision_ticks={"start": 4},
+            pool=PoolState([], "start"),
+            env_factory=env_in_this_process,
+        )
+        parent, child = Pipe()
+        worker = threading.Thread(target=run_worker, args=(child, config))
+        worker.start()
+        idle = np.zeros((1, len(CONTROL_DIMS)), dtype=np.int64)
+        try:
+            parent.send(("reset", None))
+            parent.recv()
+            for step in range(16):
+                if step == 3:
+                    parent.send(
+                        (
+                            "snapshot",
+                            SnapshotUpdate(
+                                model_id="snapshot",
+                                weights=weights,
+                                decision_ticks=12,
+                                pool=["snapshot"],
+                                latest="snapshot",
+                            ),
+                        )
+                    )
+                parent.send(("step", idle))
+                reply = parent.recv()
+                assert not isinstance(reply, Exception), reply
+        finally:
+            parent.send(("close", None))
+            worker.join(timeout=30)
+        [server] = _SERVERS
+        room = server.rooms[0]
+        sent = [
+            k + 1
+            for k, actions in enumerate(room.received_actions)
+            if room.opponent_id in actions
+        ]
+        # The first episode's model decides every 4 ticks, each server step; the
+        # snapshot, which `latest` plays from the second episode, every 12.
+        assert sent == [1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 15]
 
 
 class TestLineupWorkers:

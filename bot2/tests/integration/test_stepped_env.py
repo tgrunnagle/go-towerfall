@@ -318,6 +318,47 @@ class TestSteppedEnvBehaviour:
         assert all(any(dx > 0 for dx in later) for later in recoveries), recoveries
 
     @requires_server
+    def test_decision_steps_step_rooms_through_an_episode(
+        self, server_url: str
+    ) -> None:
+        """AC1.8 of #413: with 3 decision steps every env step that does not end
+        an episode raises each room's sim time by 3 server steps, and an episode
+        ends on a server step inside a decision."""
+        # 61 server steps: the limit falls on the first server step of a decision.
+        max_steps = 61
+        env = SteppedVecEnv(
+            num_envs=2,
+            http_url=server_url,
+            seed=4,
+            decision_steps=3,
+            # Only the time limit ends an episode, whatever the random actions do.
+            termination_config=TerminationConfig(
+                max_timesteps=max_steps, max_deaths=None
+            ),
+            room_name_prefix=unique_room_name("Decisions"),
+        )
+        rng = np.random.default_rng(0)
+        try:
+            env.reset()
+            ended: list[dict[str, Any]] = []
+            decision_ms = 3 * DEFAULT_TICKS_PER_STEP * TICK_MS
+            for _ in range(25):
+                before = [env.sim_time_ms(i) for i in range(2)]
+                actions = np.stack(
+                    [rng.integers(0, dims, size=2) for dims in CONTROL_DIMS], axis=1
+                )
+                _, _, dones, infos = env.step(actions)
+                for i in range(2):
+                    if dones[i]:
+                        ended.append(infos[i]["episode"])
+                    else:
+                        assert env.sim_time_ms(i) - before[i] == decision_ms
+            # Both rooms reached the limit inside their 21st decision.
+            assert [episode["l"] for episode in ended] == [max_steps, max_steps]
+        finally:
+            env.close()
+
+    @requires_server
     @pytest.mark.parametrize("seed", range(10))
     def test_held_shot_flies_along_aim(self, server_url: str, seed: int) -> None:
         """AC1.6: 10 steps of shoot at aim bucket 0, then release, fires along +x."""
