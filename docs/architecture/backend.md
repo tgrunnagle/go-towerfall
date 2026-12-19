@@ -1166,7 +1166,7 @@ The names and attributes are a contract with the SIEM's dashboards and rules. Ad
 | Event | Attributes | Sent when |
 |---|---|---|
 | `towerfall.server.started` | none | The server starts. Rooms of the process before it are gone |
-| `towerfall.room.created` | `room.id`, `room.mode`, `room.map` | A room is created |
+| `towerfall.room.created` | `room.id`, `room.mode`, `room.map` | A room is created. `room.map` is the map it was created on: no other event carries a map, and none is sent when map rotation or the game master changes the map, or the game master switches the mode |
 | `towerfall.room.removed` | `room.id`, `room.mode`, `reason` (`inactive`, `empty`, `unattended`, `closed`) | The cleanup removes a room, with everyone in it, or a client closes its stepped room (`closed`) |
 | `towerfall.player.joined` | `room.id`, `room.mode`, `player.id`, `role` (`player`, `spectator`) | A create or a join succeeds. Bots are players. A rejoin sends nothing |
 | `towerfall.player.left` | `room.id`, `room.mode`, `player.id` | A player exits, its connection moves to another player, or a [bot player](#http-api) has no connection left. A person that loses its connection sends nothing |
