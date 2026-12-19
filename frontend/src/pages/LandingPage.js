@@ -24,6 +24,16 @@ const TWO_TEAMS = 'teams';
 // The server refuses a longer player name
 const MAX_PLAYER_NAME_LENGTH = 64;
 
+// The waits before the second and the third try of a failed load of the maps
+const MAP_LOAD_RETRY_DELAYS_MS = [1000, 2000];
+
+// A timeout, a network error and a 5xx may pass. A 4xx is the server's answer, which a retry
+// would not change
+const mayRetryMapLoad = (error) => {
+  const status = error.response?.status;
+  return !(status >= 400 && status < 500);
+};
+
 // What the lobby shows when a request fails: the server's reason, if it answered with one
 const failureText = (error) => {
   const reason = error.response?.data?.error;
@@ -43,6 +53,11 @@ const LandingPage = () => {
   const [isLoading, setIsLoading] = useState(false);
   const [maps, setMaps] = useState([]);
   const [selectedMap, setSelectedMap] = useState('');
+  // Kept apart from error, the forms' own, which they set and clear
+  const [mapsLoading, setMapsLoading] = useState(true);
+  const [mapsFailed, setMapsFailed] = useState(false);
+  // Counts the presses of Retry, each of which loads the maps again
+  const [mapLoads, setMapLoads] = useState(0);
   const [roundsToWin, setRoundsToWin] = useState(PRESELECTED_ROUNDS_TO_WIN);
   const [wantsTeams, setWantsTeams] = useState(false);
   // The choices of the window of advanced options: map rotation, sudden death, items and the
@@ -62,22 +77,44 @@ const LandingPage = () => {
   const previewedMap = activeOption === 'create' ? maps.find(map => map.type === selectedMap) : undefined;
 
   useEffect(() => {
-    const loadMaps = async () => {
+    // Leaving the page cancels a retry that is waiting, and drops the answer of a try under way
+    let cancelled = false;
+    let retryTimer;
+
+    const loadMaps = async (tries) => {
       try {
         const maps = await getMaps();
+        if (cancelled) return;
         setMaps(maps);
         if (maps.length > 0) {
           const preselected = maps.find(map => map.type === PRESELECTED_MAP_TYPE) || maps[0];
           setSelectedMap(preselected.type);
         }
+        setMapsLoading(false);
       } catch (error) {
+        if (cancelled) return;
         console.error('Error loading maps:', error);
-        setError('Failed to load maps');
+        if (tries <= MAP_LOAD_RETRY_DELAYS_MS.length && mayRetryMapLoad(error)) {
+          retryTimer = setTimeout(() => loadMaps(tries + 1), MAP_LOAD_RETRY_DELAYS_MS[tries - 1]);
+          return;
+        }
+        setMapsLoading(false);
+        setMapsFailed(true);
       }
     };
 
-    loadMaps();
-  }, []);
+    loadMaps(1);
+    return () => {
+      cancelled = true;
+      clearTimeout(retryTimer);
+    };
+  }, [mapLoads]);
+
+  const retryMapLoad = () => {
+    setMapsFailed(false);
+    setMapsLoading(true);
+    setMapLoads(loads => loads + 1);
+  };
 
   useEffect(() => {
     const loadItems = async () => {
@@ -215,14 +252,23 @@ const LandingPage = () => {
                     value={selectedMap}
                     onChange={(e) => setSelectedMap(e.target.value)}
                     required
-                    disabled={isLoading}
+                    disabled={isLoading || mapsLoading || mapsFailed}
                   >
+                    {mapsLoading && <option value="">Loading maps...</option>}
                     {maps.map(map => (
                       <option key={map.type} value={map.type}>
                         {map.name}
                       </option>
                     ))}
                   </select>
+                  {mapsFailed && (
+                    <div className="error map-load-error">
+                      <span>Failed to load maps</span>
+                      <button type="button" className="btn" onClick={retryMapLoad}>
+                        Retry
+                      </button>
+                    </div>
+                  )}
                   {mapRotation && <p className="hint">The map of the first round. Each later round is on another one</p>}
                 </div>
 

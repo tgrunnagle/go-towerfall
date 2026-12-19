@@ -606,15 +606,17 @@ Simple two-route setup using BrowserRouter (L9-16):
 
 Game lobby with create/join forms.
 
-**State**: activeOption, roomName, roomCode, playerName, roomPassword, isSpectator, error, isLoading, maps, selectedMap, roundsToWin, wantsTeams, advancedOptions (the choices of the window of advanced options: mapRotation, suddenDeath, itemChoice, itemDropIntervalSec, untickedKinds, disabledFeatures), advancedOpen, items, itemsFailed
+**State**: activeOption, roomName, roomCode, playerName, roomPassword, isSpectator, error, isLoading, maps, selectedMap, mapsLoading, mapsFailed, mapLoads, roundsToWin, wantsTeams, advancedOptions (the choices of the window of advanced options: mapRotation, suddenDeath, itemChoice, itemDropIntervalSec, untickedKinds, disabledFeatures), advancedOpen, items, itemsFailed
 
 **Key functions:**
-- `loadMaps()` (L75-91) - Fetches available maps on mount
-- `loadItems()` (L93-105) - Fetches the kinds of items on mount
-- `handleCreateGame()` (L115-144) - Validates fields, calls API, navigates to /game with query params
-- `handleJoinGame()` (L146-180) - Validates fields, calls API, includes training mode params if applicable
+- `loadMaps()` (L84-104) - Fetches available maps on mount, and again on each press of Retry (`retryMapLoad()`, L113-117)
+- `loadItems()` (L120-128) - Fetches the kinds of items on mount
+- `handleCreateGame()` (L133-160) - Validates fields, calls API, navigates to /game with query params
+- `handleJoinGame()` (L162-196) - Validates fields, calls API, includes training mode params if applicable
 
 **Errors:** when a create or a join is refused, the form shows the `error` text of the server's response, such as "invalid room password" or "Room is full". Without a response, or when it has no such text, the form shows "Failed to connect to server". Either way it can be sent again.
+
+**Maps:** a failed load of the maps (a timeout, a network error or a 5xx) is tried twice more, 1 s and then 2 s later; a 4xx is not tried again. Until the maps arrive the map select says "Loading maps..." and is disabled. Once the tries are spent, the create form shows "Failed to load maps" below the map select, with a Retry button that loads them again, tries included. This error (`mapsFailed`) is kept apart from the forms' `error`: a submit does not clear it, loaded maps do not clear a form's error, and the join form never shows it. Leaving the page cancels a retry that is waiting. Each failed try logs one "Error loading maps:" line to the console.
 
 **Form fields:**
 
