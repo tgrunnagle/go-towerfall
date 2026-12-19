@@ -1,7 +1,19 @@
 import {
-  advancedOptions, closeAdvancedOptions, createGame, expect, expectOnGround, expectPlaying, expectShown, heldRoom, openRoomSettings, shoot,
-  startOneRoundMatch, startTwoPlayerGame, test,
+  advancedOptions, cancelAdvancedOptions, closeAdvancedOptions, createGame, expect, expectInGame, expectOnGround, expectPlaying,
+  expectShown, fillJoinForm, heldRoom, openRoomSettings, shoot, startOneRoundMatch, startTwoPlayerGame, submitJoinForm, test,
 } from './game.js';
+
+// Records the changes of settings that page sends from now on
+const recordSettingsRequests = (page) => {
+  const requests = [];
+  page.on('request', (request) => {
+    if (request.method() === 'PUT' && new URL(request.url()).pathname.endsWith('/settings')) requests.push(request.postDataJSON());
+  });
+  return requests;
+};
+
+// The heading of the game page, with the room's name
+const roomHeading = (page, name) => page.getByRole('heading', { name: `Game Room: ${name}` });
 
 // The server passes the role on 30 s after the game master lost its connection, and looks once a
 // second
@@ -26,22 +38,45 @@ test('the other player is the game master once the creator has closed its page f
   await expect(bob.getByText('Game master: you')).toBeVisible({ timeout: LOST_CONNECTION_MS });
 });
 
-test('in free play the game master turns spikes off, and the other player sees them off and cannot save', async ({ newPlayerPage }) => {
+test('in free play Cancel sends nothing, and OK sends one change that the other player sees, read only with Close', async ({ newPlayerPage }) => {
   const { alice, bob } = await startTwoPlayerGame(newPlayerPage, { firstTo: 'Free play (no rounds)' });
   await expect(alice.getByText('Game master: you')).toBeVisible();
+  const requests = recordSettingsRequests(alice);
+  const spikes = advancedOptions(alice).getByLabel('Spikes', { exact: true });
+
+  // Cancel, by the button and by Escape, drops the change
   await openRoomSettings(alice);
-  await advancedOptions(alice).getByLabel('Spikes', { exact: true }).uncheck();
-  await advancedOptions(alice).getByRole('button', { name: 'Save' }).click();
+  await spikes.uncheck();
+  await cancelAdvancedOptions(alice);
+  await openRoomSettings(alice);
+  await expect(spikes).toBeChecked();
+  await spikes.uncheck();
+  await alice.keyboard.press('Escape');
+  await expect(advancedOptions(alice)).toHaveCount(0);
+  // OK with nothing changed closes the window too
+  await openRoomSettings(alice);
+  await expect(spikes).toBeChecked();
+  await advancedOptions(alice).getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(advancedOptions(alice)).toHaveCount(0);
+  expect(requests).toEqual([]);
+
+  await openRoomSettings(alice);
+  await spikes.uncheck();
+  await advancedOptions(alice).getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(advancedOptions(alice)).toHaveCount(0);
   await expect.poll(async () => (await heldRoom(bob)).settings?.disabledFeatures).toEqual(['spikes']);
+  expect(requests).toHaveLength(1);
+  expect(requests[0]).toMatchObject({ roomName: 'Browser test', disabledFeatures: ['spikes'] });
 
   await openRoomSettings(bob);
   // The window sits in the room's info, whose shadow for the wall would smear its text
   await expect(advancedOptions(bob).getByText('Only the game master can change the settings')).toHaveCSS('text-shadow', 'none');
-  const spikes = advancedOptions(bob).getByLabel('Spikes', { exact: true });
-  await expect(spikes).not.toBeChecked();
-  await expect(spikes).toBeDisabled();
-  await expect(advancedOptions(bob).getByText('Only the game master can change the settings')).toBeVisible();
-  await expect(advancedOptions(bob).getByRole('button', { name: 'Save' })).toHaveCount(0);
+  const bobSpikes = advancedOptions(bob).getByLabel('Spikes', { exact: true });
+  await expect(bobSpikes).not.toBeChecked();
+  await expect(bobSpikes).toBeDisabled();
+  await expect(advancedOptions(bob).getByLabel('Room Name')).toBeDisabled();
+  await expect(advancedOptions(bob).getByRole('button')).toHaveText(['Close']);
+  await closeAdvancedOptions(bob);
 });
 
 test('a player that is not the game master sees the settings read only, and O on the awards screen does nothing for it', async ({ newPlayerPage }) => {
@@ -50,7 +85,7 @@ test('a player that is not the game master sees the settings read only, and O on
   await expect(advancedOptions(bob).getByLabel('First to')).toHaveValue('1');
   await expect(advancedOptions(bob).getByLabel('First to')).toBeDisabled();
   await expect(advancedOptions(bob).getByLabel('Spikes', { exact: true })).toBeDisabled();
-  await expect(advancedOptions(bob).getByRole('button', { name: 'Save' })).toHaveCount(0);
+  await expect(advancedOptions(bob).getByRole('button')).toHaveText(['Close']);
   await closeAdvancedOptions(bob);
 
   await expectPlaying(alice);
@@ -79,7 +114,7 @@ test('a player that is not the game master sees the settings read only, and O on
   await expect.poll(async () => (await heldRoom(bob)).phase).toBe('paused');
 });
 
-test('a save the server refuses shows its error, and the window keeps the change', async ({ page }) => {
+test('an OK the server refuses keeps the window open with its error and the draft', async ({ page }) => {
   await createGame(page, 'Alice', { firstTo: 'Free play (no rounds)' });
   await page.route('**/api/rooms/*/settings', (route) => route.fulfill({
     status: 409, contentType: 'application/json', body: JSON.stringify({ success: false, error: 'Settings change between rounds' }),
@@ -87,8 +122,57 @@ test('a save the server refuses shows its error, and the window keeps the change
   await openRoomSettings(page);
   const spikes = advancedOptions(page).getByLabel('Spikes', { exact: true });
   await spikes.uncheck();
-  await advancedOptions(page).getByRole('button', { name: 'Save' }).click();
+  await advancedOptions(page).getByLabel('Room Name').fill('Refused name');
+  await advancedOptions(page).getByRole('button', { name: 'OK', exact: true }).click();
   await expect(advancedOptions(page).getByText('Settings change between rounds')).toBeVisible();
+  await expect(advancedOptions(page)).toBeVisible();
   await expect(spikes).not.toBeChecked();
-  expect((await heldRoom(page)).settings.disabledFeatures).toBeUndefined();
+  await expect(advancedOptions(page).getByLabel('Room Name')).toHaveValue('Refused name');
+  const held = (await heldRoom(page)).settings;
+  expect(held.disabledFeatures).toBeUndefined();
+  expect(held.roomName).toBe('Browser test');
+});
+
+test('the game master renames the room during a round, both headings change, and a player that joins later gets the new name', async ({ newPlayerPage }) => {
+  const { alice, bob } = await startTwoPlayerGame(newPlayerPage, { firstTo: '3 rounds', items: 'No items' });
+  for (const page of [alice, bob]) await expect(roomHeading(page, 'Browser test')).toBeVisible();
+  await expectPlaying(alice);
+
+  await openRoomSettings(alice);
+  // During a round only the name can change
+  await expect(advancedOptions(alice).getByText('The settings can be changed between rounds')).toBeVisible();
+  await expect(advancedOptions(alice).getByLabel('Spikes', { exact: true })).toBeDisabled();
+  const name = advancedOptions(alice).getByLabel('Room Name');
+  await expect(name).toHaveValue('Browser test');
+  // Typed into the field, the keys of the game move nobody, and a space is typed
+  await name.fill('');
+  await expect(advancedOptions(alice).getByText('The room needs a name')).toBeVisible();
+  await expect(advancedOptions(alice).getByRole('button', { name: 'OK', exact: true })).toBeDisabled();
+  await alice.evaluate(() => {
+    const game = window.gameInstance;
+    const send = game.sendMessage.bind(game);
+    window.sentKeys = [];
+    game.sendMessage = (type, payload) => {
+      if (type === 'Key') window.sentKeys.push(payload.key);
+      return send(type, payload);
+    };
+  });
+  await name.pressSequentially('Dawn wars');
+  await expect(name).toHaveValue('Dawn wars');
+  expect(await alice.evaluate(() => window.sentKeys)).toEqual([]);
+  const requests = recordSettingsRequests(alice);
+  await advancedOptions(alice).getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(advancedOptions(alice)).toHaveCount(0);
+  expect(requests).toHaveLength(1);
+  expect(requests[0].roomName).toBe('Dawn wars');
+  for (const page of [alice, bob]) await expect(roomHeading(page, 'Dawn wars')).toBeVisible();
+  expect((await heldRoom(bob)).phase).toMatch(/^(countdown|playing)$/);
+
+  const carol = await newPlayerPage();
+  const code = await alice.locator('p', { hasText: 'Room Code:' }).locator('strong').innerText();
+  const password = await alice.locator('p', { hasText: 'Password:' }).locator('strong').innerText();
+  await fillJoinForm(carol, 'Carol', { code, password });
+  await submitJoinForm(carol);
+  await expectInGame(carol, 'Carol');
+  await expect(roomHeading(carol, 'Dawn wars')).toBeVisible();
 });

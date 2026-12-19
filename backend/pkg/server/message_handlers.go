@@ -96,7 +96,9 @@ func (s *Server) handleRejoinGame(conn *Connection, req types.RejoinGameRequest)
 	// with no key held
 	s.releaseHeldKeys(room, player.ID)
 
-	// Send success response
+	// Send success response. The name is read first, as nothing waits for simLock while it holds
+	// a connection's WriteMutex
+	roomName := room.RoomName()
 	conn.WriteMutex.Lock()
 	err := conn.connection.WriteJSON(types.Message{
 		Type: "RejoinGameResponse",
@@ -104,7 +106,7 @@ func (s *Server) handleRejoinGame(conn *Connection, req types.RejoinGameRequest)
 			json.Marshal(
 				types.RejoinGameResponse{
 					Success:      true,
-					RoomName:     room.Name,
+					RoomName:     roomName,
 					RoomCode:     room.RoomCode,
 					RoomPassword: room.Password,
 					PlayerName:   player.Name,
@@ -349,6 +351,7 @@ func fullUpdateLocked(room *GameRoom) *types.GameUpdate {
 	var settings *types.RoomSettings
 	if !room.IsTrainingMode() {
 		settings = cloneSettings(room.settings)
+		settings.RoomName = room.name
 	}
 	return &types.GameUpdate{
 		Seq:          room.nextUpdateSeq(),

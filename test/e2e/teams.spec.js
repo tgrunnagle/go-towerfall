@@ -1,5 +1,5 @@
 import {
-  advancedOptions, closeAdvancedOptions, createGame, expect, expectInGame, expectOnGround, expectPlayerMoves, expectPlayers,
+  advancedOptions, applyAdvancedOptions, createGame, expect, expectInGame, expectOnGround, expectPlayerMoves, expectPlayers,
   expectPlaying, expectShown, fillCreateForm, fillJoinForm, heldRoom, OPEN_MAP_TYPE, openCreateForm, shoot, shownTexts,
   startedRequest, startOneRoundMatch, startTwoPlayerGame, submitJoinForm, test,
 } from './game.js';
@@ -185,7 +185,7 @@ test('at the end of a match the game master pauses, adds a bot and moves it to t
   await alice.keyboard.press('o');
   await expect(advancedOptions(alice)).toBeVisible();
   await expect.poll(async () => (await heldRoom(bob)).phase).toBe('paused');
-  await closeAdvancedOptions(alice);
+  await applyAdvancedOptions(alice);
 
   // The bot joins the smaller team, or team 1 of two as big
   await alice.getByRole('button', { name: 'Add bot' }).click();

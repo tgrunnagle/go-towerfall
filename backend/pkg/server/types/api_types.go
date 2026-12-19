@@ -129,6 +129,9 @@ type GameUpdate struct {
 // RoomSettings are a room's choices, written as a request to create the room would write them,
 // so that sending them back unchanged asks for the same room (see POST /api/createGame).
 type RoomSettings struct {
+	// RoomName is the room's name. A full update always has it. In a change of settings it may be
+	// left out, which keeps the name; a request to create a game carries it apart from the settings
+	RoomName string `json:"roomName,omitempty"`
 	// RoundsToWin is left out in free play
 	RoundsToWin int  `json:"roundsToWin,omitempty"`
 	MapRotation bool `json:"mapRotation"`

@@ -123,12 +123,16 @@ const GamePage = () => {
   if (!queryRoomId || !queryPlayerId || !queryPlayerToken) {
     return null; // Don't render anything if redirecting
   }
+
+  // The game master may rename the room, and the newest full update has the name it has now. A
+  // training room has no settings, so the name of the rejoin stays
+  const shownRoomName = roomState.settings?.roomName || roomName;
   
   return (
     <div className="game-container" ref={containerRef}>
       <div className="game-info">
         <div>
-          <h2>Game Room: {roomName ? roomName : 'Loading...'}</h2>
+          <h2>Game Room: {shownRoomName || 'Loading...'}</h2>
           {playerName && (
             <p>Player Name: <strong>{playerName}</strong></p>
           )}

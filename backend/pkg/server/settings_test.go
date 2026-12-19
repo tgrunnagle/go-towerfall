@@ -288,38 +288,38 @@ func TestFullUpdate_Settings(t *testing.T) {
 		want string
 	}{
 		"free play without items": {
-			want: `{"mapRotation":false,"suddenDeath":false,"itemDrops":false}`,
+			want: `{"roomName":"room","mapRotation":false,"suddenDeath":false,"itemDrops":false}`,
 		},
 		"free play with every item at the default rate": {
 			fields: map[string]any{"itemDrops": true},
-			want:   `{"mapRotation":false,"suddenDeath":false,"itemDrops":true,"itemDropIntervalSec":0}`,
+			want:   `{"roomName":"room","mapRotation":false,"suddenDeath":false,"itemDrops":true,"itemDropIntervalSec":0}`,
 		},
 		"a match as the create form sends it by default": {
 			fields: map[string]any{"roundsToWin": 5, "mapRotation": true, "suddenDeath": false, "itemDrops": true, "itemDropIntervalSec": 10},
-			want:   `{"roundsToWin":5,"mapRotation":true,"suddenDeath":false,"itemDrops":true,"itemDropIntervalSec":10}`,
+			want:   `{"roomName":"room","roundsToWin":5,"mapRotation":true,"suddenDeath":false,"itemDrops":true,"itemDropIntervalSec":10}`,
 		},
 		"a match with some items and features off": {
 			fields: map[string]any{
 				"roundsToWin": 3, "suddenDeath": true, "itemDrops": true, "itemKinds": []string{"shield", "bomb"}, "itemDropIntervalSec": 5,
 				"disabledFeatures": []string{"spikes", "awards"},
 			},
-			want: `{"roundsToWin":3,"mapRotation":false,"suddenDeath":true,"itemDrops":true,"itemKinds":["shield","bomb"],"itemDropIntervalSec":5,"disabledFeatures":["awards","spikes"]}`,
+			want: `{"roomName":"room","roundsToWin":3,"mapRotation":false,"suddenDeath":true,"itemDrops":true,"itemKinds":["shield","bomb"],"itemDropIntervalSec":5,"disabledFeatures":["awards","spikes"]}`,
 		},
 		"a match with teams": {
 			fields: map[string]any{"roundsToWin": 3, "teams": true},
-			want:   `{"roundsToWin":3,"mapRotation":false,"suddenDeath":false,"teams":true,"itemDrops":false}`,
+			want:   `{"roomName":"room","roundsToWin":3,"mapRotation":false,"suddenDeath":false,"teams":true,"itemDrops":false}`,
 		},
 		"a match without teams, as the create form sends it": {
 			fields: map[string]any{"roundsToWin": 3, "teams": false},
-			want:   `{"roundsToWin":3,"mapRotation":false,"suddenDeath":false,"itemDrops":false}`,
+			want:   `{"roomName":"room","roundsToWin":3,"mapRotation":false,"suddenDeath":false,"itemDrops":false}`,
 		},
 		"every item kind listed": {
 			fields: map[string]any{"itemDrops": true, "itemKinds": everyKind()},
-			want:   `{"mapRotation":false,"suddenDeath":false,"itemDrops":true,"itemDropIntervalSec":0}`,
+			want:   `{"roomName":"room","mapRotation":false,"suddenDeath":false,"itemDrops":true,"itemDropIntervalSec":0}`,
 		},
 		"an empty list of features": {
 			fields: map[string]any{"disabledFeatures": []string{}},
-			want:   `{"mapRotation":false,"suddenDeath":false,"itemDrops":false}`,
+			want:   `{"roomName":"room","mapRotation":false,"suddenDeath":false,"itemDrops":false}`,
 		},
 		"a training room": {
 			fields: map[string]any{"trainingMode": true},

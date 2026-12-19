@@ -58,6 +58,22 @@ test('keys belong to the page once the canvas is gone', async (t) => {
     assert.deepEqual(sent(), []);
 });
 
+test('keys typed into a text field of the game page are not sent, and space is typed', async (t) => {
+    const { press, release, sent } = await loadGameWithInput(t);
+    // A text field matches the selector of fields that take text, a checkbox does not
+    const textField = { closest: (selector) => (selector.includes('input:not([type="checkbox"])') ? {} : null) };
+    const checkbox = { closest: () => null };
+
+    assert.equal(press(' ', { target: textField }), false, 'the space is typed');
+    press('d', { target: textField });
+    release('d', { target: textField });
+    release(' ', { target: textField });
+    assert.deepEqual(sent(), []);
+
+    press('d', { target: checkbox });
+    assert.deepEqual(sent(), [keyMessage('D', true)], 'a checkbox does not take the key');
+});
+
 test('a new round presses the held move keys again', async (t) => {
     const { game, press, release, sent } = await loadGameWithInput(t);
     let seq = 0;

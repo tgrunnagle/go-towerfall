@@ -48,6 +48,9 @@ const gameKey = (e) => {
   return ['W', 'A', 'S', 'D', 'SPACE'].includes(key) ? key : null;
 }
 
+// Whether a key press goes to a field that takes text, where it is typed rather than played
+const isTextField = (target) => Boolean(target?.closest?.('input:not([type="checkbox"]), textarea'));
+
 class Game {
   constructor(options = {}) {
     this.gameInitialized = false;
@@ -543,8 +546,9 @@ class Game {
 
     const key = gameKey(e);
     // The browser's Back button leaves the game without a cleanup, and the keys
-    // then belong to the lobby's text fields
-    if (!key || !this.canvas?.isConnected) return;
+    // then belong to the lobby's text fields. The keys typed into a text field of
+    // the game page, such as the room's name, are not the game's either
+    if (!key || !this.canvas?.isConnected || isTextField(e.target)) return;
 
     // Space would scroll the page, also while it repeats
     if (key === 'SPACE') e.preventDefault();

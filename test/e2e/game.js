@@ -45,8 +45,21 @@ export async function openAdvancedOptions(page) {
   await expect(advancedOptions(page)).toBeVisible();
 }
 
+// Presses OK, which applies the window's choices and closes it
+export async function applyAdvancedOptions(page) {
+  await advancedOptions(page).getByRole('button', { name: 'OK', exact: true }).click();
+  await expect(advancedOptions(page)).toHaveCount(0);
+}
+
+// Presses Cancel, which drops the window's choices and closes it
+export async function cancelAdvancedOptions(page) {
+  await advancedOptions(page).getByRole('button', { name: 'Cancel' }).click();
+  await expect(advancedOptions(page)).toHaveCount(0);
+}
+
+// Presses Close, the one button of the window for a player that is not the game master
 export async function closeAdvancedOptions(page) {
-  await advancedOptions(page).getByRole('button', { name: 'Done' }).click();
+  await advancedOptions(page).getByRole('button', { name: 'Close' }).click();
   await expect(advancedOptions(page)).toHaveCount(0);
 }
 
@@ -54,7 +67,7 @@ export async function closeAdvancedOptions(page) {
 // which are left alone without one. A new map every round is off unless mapRotation asks for it, as
 // the tests rely on their map. featuresOff are the labels of optional features to untick. Map
 // rotation, sudden death, items and the features are in the window of advanced options, which is
-// closed again
+// closed again with OK
 export async function fillCreateForm(page, playerName, { mapType = DEFAULT_MAP_TYPE, firstTo, mapRotation = false, suddenDeath = false, teams, items, featuresOff = [] } = {}) {
   await page.getByLabel('Room Name').fill('Browser test');
   await page.getByLabel('Your Name').fill(playerName);
@@ -65,15 +78,15 @@ export async function fillCreateForm(page, playerName, { mapType = DEFAULT_MAP_T
   if (suddenDeath) await page.getByLabel('Sudden death').check();
   if (items) await page.getByLabel('Items', { exact: true }).selectOption(items);
   for (const label of featuresOff) await page.getByLabel(label, { exact: true }).uncheck();
-  await closeAdvancedOptions(page);
+  await applyAdvancedOptions(page);
   if (teams) await page.getByLabel('Teams').selectOption(teams);
   if (firstTo) await page.getByLabel('First to').selectOption(firstTo);
 }
 
 // Submits the create form that Alice filled in, and returns what the lobby asked the server for,
-// which has to accept it. A window of advanced options that is open is closed first
+// which has to accept it. A window of advanced options that is open is closed with OK first
 export async function startedRequest(page) {
-  if (await advancedOptions(page).isVisible()) await closeAdvancedOptions(page);
+  if (await advancedOptions(page).isVisible()) await applyAdvancedOptions(page);
   const request = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith('/api/createGame'));
   await page.getByRole('button', { name: 'Start Game' }).click();
   const json = (await request).postDataJSON();
@@ -146,9 +159,8 @@ export async function startOneRoundMatch(newPlayerPage, options = {}) {
   const room = await createGame(alice, 'Alice', { mapType: OPEN_MAP_TYPE, firstTo: '3 rounds', items: 'No items', ...options });
   await openRoomSettings(alice);
   await advancedOptions(alice).getByLabel('First to').selectOption('1 round');
-  await advancedOptions(alice).getByRole('button', { name: 'Save' }).click();
+  await applyAdvancedOptions(alice);
   await expect.poll(async () => (await heldRoom(alice)).settings?.roundsToWin).toBe(1);
-  await closeAdvancedOptions(alice);
   await fillJoinForm(bob, 'Bob', room);
   await submitJoinForm(bob);
   await expectInGame(bob, 'Bob');

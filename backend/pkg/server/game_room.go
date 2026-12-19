@@ -104,9 +104,11 @@ type SpectatorThrottler struct {
 // GameRoom represents an instance of the game being played
 type GameRoom struct {
 	ID       string `json:"id"`
-	Name     string `json:"name"`
 	Password string `json:"password"`
 	RoomCode string `json:"roomCode"`
+	// name is the room's name, which the game master may change while the room runs. It is
+	// guarded by simLock; RoomName() reads it
+	name string
 
 	// simLock is the simulation lock: its holder is the only one that advances or
 	// changes the room's simulation. Handling an event with everything it raises and
@@ -488,7 +490,7 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 	now := time.Now()
 	room := &GameRoom{
 		ID:                 id,
-		Name:               name,
+		name:               name,
 		Password:           password,
 		RoomCode:           roomCode,
 		EventManager:       NewGameEventManager(),

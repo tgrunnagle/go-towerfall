@@ -1,5 +1,5 @@
 import {
-  closeAdvancedOptions, createGame, expect, expectInGame, expectPlayers, fillCreateForm, fillJoinForm, OPEN_MAP_TYPE, openAdvancedOptions,
+  applyAdvancedOptions, createGame, expect, expectInGame, expectPlayers, fillCreateForm, fillJoinForm, OPEN_MAP_TYPE, openAdvancedOptions,
   openCreateForm, shownTexts, startedRequest, submitJoinForm, test,
 } from './game.js';
 
@@ -134,10 +134,9 @@ test('with every item off no game can be started', async ({ newPlayerPage }) => 
   await card(page, 'Bomb').click();
   await expect(dialog(page).getByText('Pick at least one item')).toBeVisible();
   await closeDialog(page);
-  await expect(startButton(page)).toBeDisabled();
   await expect(hint).toBeVisible();
-  // The form says so too once the window of advanced options is closed
-  await closeAdvancedOptions(page);
+  // OK puts the choice in effect, and the form says so too once the window is closed
+  await applyAdvancedOptions(page);
   await expect(startButton(page)).toBeDisabled();
   await expect(hint).toBeVisible();
   await page.getByLabel('Your Name').press('Enter');
@@ -147,7 +146,9 @@ test('with every item off no game can be started', async ({ newPlayerPage }) => 
   await itemsField(page).selectOption('Select items');
   await card(page, 'Bomb').click();
   await closeDialog(page);
+  await applyAdvancedOptions(page);
   await expect(startButton(page)).toBeEnabled();
+  await openAdvancedOptions(page);
   await itemsField(page).selectOption('No items');
   expect(await startedItems(page)).toEqual({ itemDrops: false });
 });

@@ -138,20 +138,36 @@ func (s *Server) answerRoomAction(w http.ResponseWriter, r *http.Request, room *
 	writeRoomAction(w, http.StatusOK, "")
 }
 
+// changeSettingsHTTPRequest is the body of a change of settings. RoomName tells a name left out,
+// which keeps the room's, from an empty one, which is refused; it hides that of the settings.
+type changeSettingsHTTPRequest struct {
+	types.RoomSettings
+	RoomName *string `json:"roomName"`
+}
+
 // HandleChangeSettings handles PUT /api/rooms/{roomId}/settings: the game master changes the
 // room's settings. The body is the whole settings, as settings in a full update writes them, and
-// is checked as POST /api/createGame checks them. An accepted change is in effect at once and
-// sends a full update; one that equals the room's settings sends nothing.
+// is checked as POST /api/createGame checks them; without roomName the room keeps its name. An
+// accepted change is in effect at once and sends a full update; one that equals the room's
+// settings sends nothing.
 func (s *Server) HandleChangeSettings(w http.ResponseWriter, r *http.Request) {
 	room, player, ok := s.gameMasterRequest(w, r, http.MethodPut, settingsPathSuffix, deniedChangeSettings, errNoSettings)
 	if !ok {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxSettingsBodyBytes)
-	var settings types.RoomSettings
-	if err := json.NewDecoder(r.Body).Decode(&settings); err != nil {
+	var req changeSettingsHTTPRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeRoomAction(w, http.StatusBadRequest, "Invalid request format")
 		return
+	}
+	settings := req.RoomSettings
+	if req.RoomName != nil {
+		if err := validateRoomName(*req.RoomName); err != nil {
+			writeRoomAction(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		settings.RoomName = *req.RoomName
 	}
 	if err := room.validateSettings(&settings); err != nil {
 		writeRoomAction(w, http.StatusBadRequest, err.Error())
