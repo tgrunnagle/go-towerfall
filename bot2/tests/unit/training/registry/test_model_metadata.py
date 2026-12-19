@@ -1,12 +1,20 @@
-"""Tests for how an evaluation's opponents are labelled."""
+"""Tests for how an evaluation's opponents are labelled, and for a champion's
+fields."""
+
+import json
+from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
+from bot.training.registry import ModelRegistry
 from bot.training.registry.model_metadata import (
+    ModelMetadata,
     OpponentEvaluation,
     PlayCounts,
     seats_label,
 )
+from tests.unit.registry_models import add_sb3_model
 
 
 class TestSeatsLabel:
@@ -75,3 +83,33 @@ class TestPlayCounts:
         assert "losses 2 by arrow, 0 by stomp and 4 by other, 0 trades" in (
             PlayCounts.model_validate({**PLAY, "losses_by_other": 4}).describe()
         )
+
+
+class TestModelMetadata:
+    """A champion's difficulty and number (#426)."""
+
+    def test_champion_fields(self, tmp_path: Path) -> None:
+        """AC2.1: a champion reads back with both fields, metadata written before
+        them loads with both None, and an unknown difficulty fails validation."""
+        registry = ModelRegistry(tmp_path / "registry")
+        champion = add_sb3_model(registry, difficulty="medium", champion=2)
+        other = add_sb3_model(registry)
+
+        read = registry.get_metadata(champion)
+        assert (read.difficulty, read.champion) == ("medium", 2)
+        [listed, _] = registry.list_models()
+        assert (listed.difficulty, listed.champion) == ("medium", 2)
+        _, loaded = registry.get_sb3_model(champion, device="cpu")
+        assert (loaded.difficulty, loaded.champion) == ("medium", 2)
+
+        file = tmp_path / "registry" / "models" / other / "metadata.json"
+        entry = json.loads(file.read_text())
+        old = {k: v for k, v in entry.items() if k not in ("difficulty", "champion")}
+        file.write_text(json.dumps(old))
+        before = registry.get_metadata(other)
+        assert (before.difficulty, before.champion) == (None, None)
+
+        with pytest.raises(ValidationError, match="difficulty"):
+            ModelMetadata.model_validate({**entry, "difficulty": "expert"})
+        with pytest.raises(ValidationError, match="champion"):
+            ModelMetadata.model_validate({**entry, "champion": -1})

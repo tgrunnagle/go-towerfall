@@ -127,6 +127,53 @@ class TestModelCli:
         assert "Hidden Size: 16" in result.stdout
 
 
+class TestModelListCommand:
+    """`bot model list` and `show` name a champion's difficulty and number (#426)."""
+
+    def test_champion_columns(self, tmp_path: Path) -> None:
+        """AC2.2: the champion's row shows its difficulty and number, the other
+        model's row a blank; a registry without champions has no such column."""
+        registry = ModelRegistry(tmp_path / "registry")
+        champion = add_sb3_model(registry, difficulty="medium", champion=2)
+        other = add_sb3_model(registry)
+        path = str(registry.registry_path)
+
+        result = runner.invoke(
+            app, ["model", "list", "--registry", path], env={"COLUMNS": "120"}
+        )
+        assert result.exit_code == 0, result.stdout
+        header = next(line for line in result.stdout.splitlines() if "Model ID" in line)
+        column = [c.strip() for c in header.split("│")].index("Champion")
+        assert _row(result.stdout, champion).split("│")[column].strip() == "medium 2"
+        assert _row(result.stdout, other).split("│")[column].strip() == ""
+
+        plain = ModelRegistry(tmp_path / "plain")
+        add_sb3_model(plain)
+        result = runner.invoke(
+            app,
+            ["model", "list", "--registry", str(plain.registry_path)],
+            env={"COLUMNS": "120"},
+        )
+        assert result.exit_code == 0, result.stdout
+        assert "Champion" not in result.stdout
+
+    def test_show_names_a_champion_only(self, tmp_path: Path) -> None:
+        registry = ModelRegistry(tmp_path / "registry")
+        champion = add_sb3_model(registry, difficulty="hard", champion=0)
+        other = add_sb3_model(registry)
+        path = str(registry.registry_path)
+
+        result = runner.invoke(app, ["model", "show", champion, "--registry", path])
+        assert result.exit_code == 0, result.stdout
+        assert "Difficulty: hard" in result.stdout
+        assert "Champion: 0" in result.stdout
+
+        result = runner.invoke(app, ["model", "show", other, "--registry", path])
+        assert result.exit_code == 0, result.stdout
+        assert "Difficulty" not in result.stdout
+        assert "Champion" not in result.stdout
+
+
 def _without_new_fields(entry: dict[str, Any]) -> dict[str, Any]:
     """A registry entry as it was written before #280, and so before #412."""
     old = {

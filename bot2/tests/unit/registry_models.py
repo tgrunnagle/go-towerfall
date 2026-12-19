@@ -3,7 +3,12 @@
 from stable_baselines3 import PPO
 
 from bot.models import DEFAULT_TICKS_PER_STEP
-from bot.training.registry import ModelRegistry, OpponentEvaluation, TrainingMetrics
+from bot.training.registry import (
+    Difficulty,
+    ModelRegistry,
+    OpponentEvaluation,
+    TrainingMetrics,
+)
 from tests.unit.fixed_spaces_env import FixedSpacesEnv
 
 
@@ -17,6 +22,8 @@ def add_sb3_model(
     env: FixedSpacesEnv | None = None,
     evaluations: list[OpponentEvaluation] | None = None,
     decision_ticks: int = DEFAULT_TICKS_PER_STEP,
+    difficulty: Difficulty | None = None,
+    champion: int | None = None,
 ) -> str:
     """Register an untrained model, as the next generation if None, and return its ID."""
     model = PPO(
@@ -46,4 +53,6 @@ def add_sb3_model(
         training_duration_seconds=0.0,
         evaluations=evaluations,
         decision_ticks=decision_ticks,
+        difficulty=difficulty,
+        champion=champion,
     )

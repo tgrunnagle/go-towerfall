@@ -40,6 +40,7 @@ built for another observation or action space raises ModelSpaceMismatchError.
 
 from bot.training.registry.code_version import checkout_commit
 from bot.training.registry.model_metadata import (
+    Difficulty,
     ModelFormat,
     ModelMetadata,
     NetworkArchitecture,
@@ -64,6 +65,7 @@ __all__ = [
     "TrainingMetrics",
     "ModelMetadata",
     "ModelFormat",
+    "Difficulty",
     "NetworkArchitecture",
     "OpponentEvaluation",
     "PlayCounts",

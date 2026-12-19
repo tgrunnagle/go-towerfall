@@ -17,6 +17,7 @@ from bot.models import DEFAULT_TICKS_PER_STEP
 from bot.observation.egocentric import EgocentricObservationConfig
 from bot.training.registry.code_version import checkout_commit
 from bot.training.registry.model_metadata import (
+    Difficulty,
     ModelFormat,
     ModelMetadata,
     NetworkArchitecture,
@@ -227,6 +228,8 @@ class ModelRegistry:
         notes: str | None = None,
         evaluations: list[OpponentEvaluation] | None = None,
         decision_ticks: int = DEFAULT_TICKS_PER_STEP,
+        difficulty: Difficulty | None = None,
+        champion: int | None = None,
     ) -> str:
         """Register a Stable-Baselines3 PPO model in the registry.
 
@@ -251,6 +254,8 @@ class ModelRegistry:
             evaluations: Measured win rates against opponents
             decision_ticks: The ticks_per_step the model was trained at, its
                 decision interval in 20 ms ticks (1 to 50)
+            difficulty: The difficulty of a champion (easy, medium or hard)
+            champion: A champion's number within its difficulty, from 0
 
         Returns:
             The assigned model_id
@@ -260,7 +265,8 @@ class ModelRegistry:
                 already exists
             ValueError: If the model's action space is not MultiDiscrete or
                 Discrete, or its observation space is not a Box, or
-                decision_ticks is not in 1 to 50
+                decision_ticks is not in 1 to 50, difficulty is not easy, medium
+                or hard, or champion is negative
         """
         action_dims = _sb3_action_dims(model.action_space)
         architecture = NetworkArchitecture(
@@ -298,6 +304,8 @@ class ModelRegistry:
                 evaluations=evaluations or [],
                 git_commit=git_commit,
                 decision_ticks=decision_ticks,
+                difficulty=difficulty,
+                champion=champion,
             )
 
             # Metadata is validated above, before anything is written. If
