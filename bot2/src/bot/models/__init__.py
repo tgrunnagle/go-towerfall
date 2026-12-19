@@ -31,7 +31,9 @@ from bot.models.base import BaseObjectState, Point
 
 # Constants
 from bot.models.constants import (
+    ARROW_ITEM_KINDS,
     DEFAULT_TICKS_PER_STEP,
+    ITEM_KINDS,
     GAME_CONSTANTS,
     MAX_TICKS_PER_STEP,
     TICK_MS,
@@ -45,11 +47,21 @@ from bot.models.game_objects import (
     ArrowState,
     BlockState,
     BulletState,
+    CrumbleState,
+    ItemState,
     PlayerState,
+    TileState,
 )
 
 # Game state models
-from bot.models.game_state import GameState, GameUpdate, GameUpdateEvent
+from bot.models.game_state import (
+    GameState,
+    GameUpdate,
+    GameUpdateEvent,
+    LavaInfo,
+    MatchUpdate,
+    RoomSettingsUpdate,
+)
 
 # WebSocket models
 from bot.models.websocket import (
@@ -79,10 +91,16 @@ __all__ = [
     "ArrowState",
     "BlockState",
     "BulletState",
+    "ItemState",
+    "TileState",
+    "CrumbleState",
     # Game State
     "GameUpdateEvent",
     "GameUpdate",
     "GameState",
+    "LavaInfo",
+    "MatchUpdate",
+    "RoomSettingsUpdate",
     # HTTP API
     "MapInfo",
     "GetMapsResponse",
@@ -120,6 +138,8 @@ __all__ = [
     "TICK_MS",
     "DEFAULT_TICKS_PER_STEP",
     "MAX_TICKS_PER_STEP",
+    "ITEM_KINDS",
+    "ARROW_ITEM_KINDS",
     "ObjectTypes",
     "StateKeys",
 ]
