@@ -477,8 +477,18 @@ class ChampionGate:
         )
         return cells
 
-    def run(self, model_id: str, previous: Sequence[str]) -> GateResult:
+    def run(
+        self,
+        model_id: str,
+        previous: Sequence[str],
+        on_cell: Callable[[CellResult], None] | None = None,
+    ) -> GateResult:
         """Run the gate's cells in order, stopping at the first that fails.
+
+        Args:
+            model_id: The gated model
+            previous: The previous champions, newest first
+            on_cell: Called with each cell's result as it is judged
 
         Raises:
             ValueError: If previous cannot be played (see `check_previous`)
@@ -498,6 +508,8 @@ class ChampionGate:
                 evaluation = self._main_share(main, cell)
             result = judge(cell, evaluation)
             results.append(result)
+            if on_cell is not None:
+                on_cell(result)
             if result.outcome == "fail":
                 return GateResult(
                     model_id, tuple(previous), results, cells[index + 1 :]

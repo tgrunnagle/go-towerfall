@@ -1087,6 +1087,165 @@ class TestEvaluateCommand:
         )
 
 
+class TestModelGate:
+    """`bot model gate` prints every cell and exits by its result (#426)."""
+
+    GATE = (
+        "episodes: {rule_based: 2, rule_based_main: 2, previous: 2, older: 2, "
+        "crowd: 2, mixed_crowd: 2}\n"
+        "scenarios: {maps: [default]}\n"
+        "num_envs: 1\n"
+        "max_episode_steps: 3\n"
+    )
+
+    @staticmethod
+    def _fake_server(
+        monkeypatch: pytest.MonkeyPatch, *, killing: bool
+    ) -> list[SteppedVecEnv]:
+        """Every env on one fake server; with killing, the agent kills one live
+        opponent in every step, so each 1v1 episode is a win."""
+        server = FakeTrainingServer()
+        real_env = model_cli.SteppedVecEnv
+        envs: list[SteppedVecEnv] = []
+
+        class KillingEnv(real_env):
+            def step_wait(self) -> Any:
+                agent = self.agent_id(0)
+                index = server.room_index(self._rooms[0].room_id)
+                room = server.rooms[index]
+                victim = next(p for p in room.kills if p not in {agent, *room.dead})
+                server.kill(index, agent, victim)
+                return super().step_wait()
+
+        def env_on_fake_server(*args: Any, **kwargs: Any) -> object:
+            kind = KillingEnv if killing else real_env
+            envs.append(kind(*args, transport=server.transport, **kwargs))
+            return envs[-1]
+
+        monkeypatch.setattr(model_cli, "SteppedVecEnv", env_on_fake_server)
+        return envs
+
+    @staticmethod
+    def _gate(registry: ModelRegistry, model_id: str, *options: str) -> Result:
+        return runner.invoke(
+            app,
+            [
+                "model",
+                "gate",
+                model_id,
+                "--registry",
+                str(registry.registry_path),
+                "--server",
+                "http://fake",
+                *options,
+            ],
+            env={"COLUMNS": "160"},
+        )
+
+    def test_passing_gate_prints_every_cell_and_exits_0(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        registry = ModelRegistry(tmp_path / "registry")
+        previous = add_sb3_model(registry)
+        gated = add_sb3_model(registry)
+        config = tmp_path / "gate.yaml"
+        config.write_text(
+            self.GATE + "thresholds: {rule_based: 0, previous: 0, crowd: 0, "
+            "per_map: 0, per_switch: 0}\n"
+        )
+        envs = self._fake_server(monkeypatch, killing=True)
+        report = tmp_path / "out" / "gate.json"
+
+        result = self._gate(
+            registry,
+            gated,
+            "--previous",
+            previous,
+            "--config",
+            str(config),
+            "--report",
+            str(report),
+        )
+
+        assert result.exit_code == 0, result.stdout
+        assert f"Gate passed: {gated}" in result.stdout
+        names = ["rule-based", "previous", "crowd", "map default"]
+        for name in names:
+            assert f"│ {name} " in result.stdout, name
+        assert "item_drops on" in result.stdout
+        written = json.loads(report.read_text())
+        assert written["result"] == "pass"
+        assert written["model_id"] == gated
+        assert written["previous"] == [previous]
+        assert [c["name"] for c in written["cells"][:4]] == names
+        assert len(written["cells"]) == 4 + 10
+        assert written["not_run"] == []
+        # No room is left open, and the gate registered nothing.
+        assert all(env._created_rooms == [] for env in envs)
+        assert [m.model_id for m in registry.list_models()] == [previous, gated]
+
+    def test_failing_gate_lists_cells_not_run_and_exits_1(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Every episode is a draw at the step limit, so the first cell has no
+        decisive episode and fails."""
+        registry = ModelRegistry(tmp_path / "registry")
+        gated = add_sb3_model(registry)
+        config = tmp_path / "gate.yaml"
+        config.write_text(self.GATE)
+        self._fake_server(monkeypatch, killing=False)
+        report = tmp_path / "gate.json"
+
+        result = self._gate(
+            registry, gated, "--config", str(config), "--report", str(report)
+        )
+
+        assert result.exit_code == 1, result.stdout
+        assert "Previous champions: none (champion 0)" in result.stdout
+        assert f"Gate failed: {gated}, at the rule-based cell" in result.stdout
+        assert "not run" in _row(result.stdout, "│ crowd")
+        written = json.loads(report.read_text())
+        assert written["result"] == "fail"
+        assert [c["result"] for c in written["cells"]] == ["fail"]
+        assert written["cells"][0]["draws"] == 2
+        assert [c["name"] for c in written["not_run"]][:2] == ["crowd", "map default"]
+
+    def test_errors_exit_2(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        registry = ModelRegistry(tmp_path / "registry")
+        gated = add_sb3_model(registry)
+        six = add_sb3_model(registry, decision_ticks=6)
+        config = tmp_path / "gate.yaml"
+        config.write_text(self.GATE)
+        envs = self._fake_server(monkeypatch, killing=False)
+
+        bad = tmp_path / "bad.yaml"
+        bad.write_text("thresholds: {previous: 2}\n")
+        result = self._gate(registry, gated, "--config", str(bad))
+        assert result.exit_code == 2
+        assert "thresholds.previous" in result.stdout
+
+        result = self._gate(registry, "ppo_gen_099", "--config", str(config))
+        assert result.exit_code == 2
+        assert "ppo_gen_099" in result.stdout
+
+        result = self._gate(registry, gated, "--previous", six, "--config", str(config))
+        assert result.exit_code == 2
+        output = " ".join(result.stdout.split())
+        assert f"'{six}' decides every 6 ticks" in output
+        assert "4 ticks per step" in output
+
+        result = self._gate(
+            registry, gated, "--previous", "a,b,c,d", "--config", str(config)
+        )
+        assert result.exit_code == 2
+        assert "at most 3" in result.stdout
+        # No error came after a room was created.
+        assert all(env._created_rooms == [] for env in envs)
+        assert all(not env._rooms for env in envs)
+
+
 class TestModelCopy:
     """`bot model copy` between two registries."""
 

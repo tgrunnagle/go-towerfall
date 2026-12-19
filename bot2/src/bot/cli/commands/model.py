@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Annotated
 
 import typer
+from rich.table import Table
 from stable_baselines3 import PPO
 
 from bot.cli.utils.output import (
@@ -13,6 +15,7 @@ from bot.cli.utils.output import (
     create_model_detail_panel,
     create_model_table,
     print_error,
+    print_plain_error,
     print_success,
 )
 from bot.client.http_client import DEFAULT_HTTP_URL
@@ -20,6 +23,16 @@ from bot.gym.opponents import OPPONENT_STAGES, Opponent, make_opponent
 from bot.gym.stepped_env import SteppedVecEnv
 from bot.gym.termination import TerminationConfig
 from bot.models import DEFAULT_TICKS_PER_STEP, MAX_TICKS_PER_STEP, TICK_MS, RoomSettings
+from bot.training.champion_gate import (
+    CellResult,
+    ChampionGate,
+    GateCell,
+    GateConfigError,
+    check_previous,
+    load_gate_config,
+    load_gate_player,
+    server_layouts,
+)
 from bot.training.opponent_pool import (
     DecisionIntervalError,
     FrozenPolicies,
@@ -587,6 +600,183 @@ def evaluate_model(
     table.add_row("Avg Episode Length", f"{metrics['avg_length']:.1f}")
 
     console.print(table)
+
+
+GATE_EXIT_PASS = 0
+GATE_EXIT_FAIL = 1
+GATE_EXIT_ERROR = 2
+
+
+def _gate_error(message: str) -> typer.Exit:
+    """Print a gate error, and the exit for it."""
+    print_plain_error(message)
+    return typer.Exit(GATE_EXIT_ERROR)
+
+
+def _gate_table(results: list[CellResult], not_run: list[GateCell]) -> Table:
+    """The gate's cells: each one run, then each one not run."""
+    table = Table(title="Champion Gate")
+    table.add_column("Cell", style="bold", no_wrap=True)
+    table.add_column("Opponents")
+    for name in ("Episodes", "Wins", "Losses", "Draws"):
+        table.add_column(name, justify="right")
+    table.add_column("Rate", justify="right")
+    table.add_column("Lower Bound", justify="right")
+    table.add_column("Threshold", justify="right")
+    table.add_column("Result")
+    styles = {"pass": "green", "fail": "red", "skipped": "yellow"}
+    for result in results:
+        cell = result.cell
+        table.add_row(
+            cell.name,
+            seats_label(cell.opponents),
+            str(result.episodes),
+            str(result.wins),
+            str(result.losses),
+            str(result.draws),
+            f"{result.rate:.3f} {cell.rate_kind}",
+            f"{result.lower_bound:.3f}",
+            f"{cell.threshold:.2f}",
+            f"[{styles[result.outcome]}]{result.outcome}[/{styles[result.outcome]}]",
+        )
+    for cell in not_run:
+        table.add_row(
+            cell.name,
+            seats_label(cell.opponents),
+            "" if cell.episodes is None else str(cell.episodes),
+            "",
+            "",
+            "",
+            cell.rate_kind,
+            "",
+            f"{cell.threshold:.2f}",
+            "not run",
+        )
+    return table
+
+
+@app.command("gate")
+def gate_model(
+    model_id: Annotated[str, typer.Argument(help="Registry ID of the model to gate")],
+    config_path: Annotated[
+        Path,
+        typer.Option(
+            "--config",
+            "-c",
+            help="Gate config (YAML): thresholds, episodes, scenarios, rooms",
+        ),
+    ],
+    registry_path: Annotated[
+        str,
+        typer.Option("--registry", "-r", help="Path to model registry"),
+    ] = DEFAULT_REGISTRY_PATH,
+    previous: Annotated[
+        str,
+        typer.Option(
+            "--previous",
+            "-p",
+            help="The previous champions' IDs, newest first, comma-separated (at "
+            "most 3); none for champion 0",
+        ),
+    ] = "",
+    server_url: Annotated[
+        str,
+        typer.Option(
+            "--server",
+            "-s",
+            help="Game server URL (the server needs TRAINING_STEP_API_ENABLED=true)",
+        ),
+    ] = DEFAULT_HTTP_URL,
+    report_path: Annotated[
+        Path | None,
+        typer.Option("--report", help="Write the cells and the result as JSON here"),
+    ] = None,
+) -> None:
+    """Run the champion gate on a model: the cells it must all pass to become the
+    next champion.
+
+    Plays the rule-based cell, then against the previous champions (newest
+    first) the previous, older, crowd and mixed crowd cells, then judges the main
+    cell's episodes per map and per switch. Each cell compares the 95% Wilson
+    lower bound of its rate with its threshold; the gate stops at the first cell
+    that fails. Prints every cell, and the cells not run. Records nothing in the
+    registry.
+
+    Exits 0 when the gate passes, 1 when it fails and 2 on an error.
+
+    Examples:
+        uv run python -m bot.cli model gate ppo_gen_005 --config gate.yaml
+        uv run python -m bot.cli model gate ppo_gen_005 --previous ppo_gen_004,ppo_gen_003 --config gate.yaml --report gate.json
+    """
+    try:
+        config = load_gate_config(config_path)
+    except (GateConfigError, OSError) as e:
+        raise _gate_error(f"Cannot read the gate config: {e}") from None
+    previous_ids = [p.strip() for p in previous.split(",")] if previous else []
+    try:
+        check_previous(model_id, previous_ids)
+    except ValueError as e:
+        raise _gate_error(f"--previous: {e}") from None
+
+    try:
+        player = load_gate_player(
+            get_registry(registry_path),
+            model_id,
+            previous_ids,
+            config,
+            server_url,
+            SteppedVecEnv,
+        )
+    except ModelNotFoundError as e:
+        raise _gate_error(str(e)) from None
+    except Exception as e:
+        raise _gate_error(f"Cannot load the models: {e}") from None
+    try:
+        gate = ChampionGate(config, server_layouts(server_url, SteppedVecEnv), player)
+    except Exception as e:
+        raise _gate_error(f"Cannot set up the gate: {e}") from None
+
+    console.print(f"[bold]Gating:[/bold] {model_id}")
+    console.print(
+        f"[bold]Previous champions:[/bold] {', '.join(previous_ids) or 'none (champion 0)'}"
+    )
+    console.print(
+        f"[bold]Decision interval:[/bold] "
+        f"{TICK_MS * config.ticks_per_step * player.decision_steps} ms "
+        f"({player.decision_steps} x {config.ticks_per_step} ticks)"
+    )
+    console.print(
+        f"[bold]Scenarios:[/bold] {sum(len(s) for s in gate.scenarios.values())} "
+        f"on {len(gate.maps)} maps ({', '.join(gate.maps)})"
+    )
+    console.print()
+
+    def progress(result: CellResult) -> None:
+        console.print(
+            f"  {result.cell.name}: {result.outcome} (lower bound "
+            f"{result.lower_bound:.3f}, threshold {result.cell.threshold:.2f}, "
+            f"{result.episodes} episodes)"
+        )
+
+    try:
+        result = gate.run(model_id, previous_ids, on_cell=progress)
+    except Exception as e:
+        raise _gate_error(f"The gate failed to run: {e}") from None
+
+    console.print()
+    console.print(_gate_table(result.cells, result.not_run))
+    if report_path is not None:
+        try:
+            report_path.parent.mkdir(parents=True, exist_ok=True)
+            report_path.write_text(json.dumps(result.to_dict(), indent=2) + "\n")
+        except OSError as e:
+            raise _gate_error(f"Cannot write the report: {e}") from None
+    if result.passed:
+        console.print(f"[bold green]Gate passed:[/bold green] {model_id}")
+        raise typer.Exit(GATE_EXIT_PASS)
+    failed = result.cells[-1].cell.name
+    console.print(f"[bold red]Gate failed:[/bold red] {model_id}, at the {failed} cell")
+    raise typer.Exit(GATE_EXIT_FAIL)
 
 
 @app.command("delete")
