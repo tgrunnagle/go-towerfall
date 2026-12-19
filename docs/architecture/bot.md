@@ -159,7 +159,7 @@ One environment, built on the server's stepped rooms. The server must run with `
 | [stepped_env.py:124](../../bot2/src/bot/gym/stepped_env.py#L124) | `SteppedEnvError` and its subclasses `TrainingStepAPIDisabledError`, `RoomStepError`, `SimTimeMismatchError` |
 | [stepped_env.py:241](../../bot2/src/bot/gym/stepped_env.py#L241) | `CoalescingTransport` - Sends each request in one write |
 
-**Spaces:** `action_space = MultiDiscrete(CONTROL_DIMS)` = `MultiDiscrete([3, 2, 2, 2, 3, 16])`; `observation_space = Box([-1, 1], shape=(EgocentricObservationConfig().total_size,))`, 282 with the defaults.
+**Spaces:** `action_space = MultiDiscrete(CONTROL_DIMS)` = `MultiDiscrete([3, 2, 2, 2, 3, 16])`; `observation_space = Box([-1, 1], shape=(EgocentricObservationConfig().total_size,))`, 573 with the defaults.
 
 **Rooms.** Each env is one stepped room created through `POST /api/createGame` with `trainingMode`, `stepped`, `disableRespawnTimer` and a `seed`, with an opponent player joined through `POST /api/joinGame`. Rooms are created on the first `reset()` and reused afterwards. Every room seed derives from the run seed, the env index and the episode number (`derive_seed`), so two environments with the same run seed and the same actions see the same games. Creation and joining are safe to repeat and retry on transport errors. `close()` asks the server to remove the rooms, which count towards its limit of 256 stepped rooms; if that fails it logs a warning, and the server removes them after 10 idle minutes.
 

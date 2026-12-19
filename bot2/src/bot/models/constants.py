@@ -189,15 +189,6 @@ hold in its slot (`itm`) and an arrow can have (`kind`)."""
 SHIELD_KIND: str = "shield"
 """The player item without a time limit: its end in `fx` is 0."""
 
-TIMED_EFFECT_KINDS: tuple[str, ...] = (
-    "boots",
-    "magnet",
-    "cloak",
-    "giant",
-    "hotpotato",
-)
-"""The player items with a time limit, which the observation shows as time left."""
-
 LOW_GRAVITY_KIND: str = "lowgravity"
 """The room item, in a state's `room_effects`."""
 
