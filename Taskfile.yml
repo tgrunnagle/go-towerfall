@@ -556,15 +556,19 @@ tasks:
   #
   release:verify:
     desc: >-
-      Verify a release's images (VERSION=X.Y.Z or X.Y.Z-<pre>): backend and frontend, and bot2 when
-      the release has it (releases before bot2 was released do not). For each digest in the
-      release's digests.json, the cosign signature, the build provenance attestation,
-      and the SBOM attestation, all from release.yml on main. Needs gh (logged in),
-      cosign v3, and jq. RELEASE_WORKFLOW=<path> or RELEASE_REPO=<owner/repo> checks against
-      another identity (a workflow path that must fail, or a fork).
+      Verify a release (VERSION=X.Y.Z or X.Y.Z-<pre>). For each image digest in its digests.json
+      (backend and frontend, and bot2 when the release has it): the cosign signature, the build
+      provenance attestation, and the SBOM attestation, signed by release-images.yml on main at
+      the commit the vX.Y.Z tag names (by release.yml for v0.2.0 and the releases before it).
+      For releases after v0.2.0, also the gitsign signature of the tag, its version, and the
+      attestation of digests.json and the SBOMs, by release.yml on main. Needs gh (logged in),
+      cosign v3, and jq, plus git and gitsign 0.16.0 or later for releases after v0.2.0.
+      RELEASE_WORKFLOW=<path>, IMAGES_WORKFLOW=<path>, or RELEASE_REPO=<owner/repo> checks
+      against another identity (a workflow path that must fail, or a fork).
     vars:
       VERSION: '{{.VERSION | default ""}}'
       RELEASE_WORKFLOW: '{{.RELEASE_WORKFLOW | default ".github/workflows/release.yml"}}'
+      IMAGES_WORKFLOW: '{{.IMAGES_WORKFLOW | default ".github/workflows/release-images.yml"}}'
       RELEASE_REPO: '{{.RELEASE_REPO | default "tgrunnagle/go-towerfall"}}'
     silent: true
     cmds:
@@ -572,16 +576,50 @@ tasks:
         set -euo pipefail
         version={{shellQuote .VERSION}}
         version=${version#v}
-        workflow={{shellQuote .RELEASE_WORKFLOW}}
+        release_workflow={{shellQuote .RELEASE_WORKFLOW}}
+        images_workflow={{shellQuote .IMAGES_WORKFLOW}}
         repo={{shellQuote .RELEASE_REPO}}
         if [ -z "$version" ]; then
           echo "Usage: task release:verify VERSION=X.Y.Z" >&2
           exit 1
         fi
-        for tool in gh cosign jq; do
+        tag="v$version"
+        # The releases made before release-images.yml, signed by release.yml, with no tag
+        # signature or asset attestation. The list is fixed: the kind of release is decided by
+        # its version, never by its assets or tag, which anyone with contents: write could replace.
+        legacy=(v0.1.0-rc1 v0.1.0 v0.1.1 v0.1.2 v0.2.0-rc1 v0.2.0)
+        signer=$images_workflow
+        for old in "${legacy[@]}"; do
+          if [ "$tag" = "$old" ]; then
+            signer=$release_workflow
+          fi
+        done
+        tools=(gh cosign jq)
+        if [ "$signer" = "$images_workflow" ]; then
+          tools+=(git gitsign)
+        fi
+        for tool in "${tools[@]}"; do
           command -v "$tool" >/dev/null || { echo "$tool is not installed." >&2; exit 1; }
         done
-        digests=$(gh release download "v$version" --repo "$repo" --pattern digests.json --output -)
+        if [ "$signer" = "$images_workflow" ]; then
+          # gitsign before 0.16.0 has a verify-tag advisory (GHSA-7rmh-48mx-2vwc).
+          # sed reads all of the output: a pipe closed early makes gitsign fail.
+          gitsign_version=$(gitsign version | sed -n '1s/^gitsign version v//p' | tr -d '\r')
+          if [ "$(printf '%s\n' 0.16.0 "$gitsign_version" | sort -V | head -n 1)" != 0.16.0 ]; then
+            echo "gitsign $gitsign_version is too old; 0.16.0 or later is needed." >&2
+            exit 1
+          fi
+        fi
+        issuer=https://token.actions.githubusercontent.com
+        identity() { echo "https://github.com/$repo/$1@refs/heads/main"; }
+        work=$(mktemp -d)
+        trap 'rm -rf "$work"' EXIT
+        gh release download "$tag" --repo "$repo" --dir "$work/assets"
+        digests=$(cat "$work/assets/digests.json")
+        # The commit the tag names; every signature and attestation must be from it.
+        # A native gh or jq on Windows can end its output with CRLF.
+        commit=$(gh api "repos/$repo/commits/$tag" --jq .sha | tr -d '\r')
+        echo "$tag -> $commit, signed by $signer"
         failed=0
         check() {
           name=$1
@@ -599,29 +637,95 @@ tasks:
         if echo "$digests" | jq -e 'has("bot2")' >/dev/null; then
           components+=(bot2)
         else
-          echo "v$version has no bot2 image (its digests.json names none); checking backend and frontend."
+          echo "$tag has no bot2 image (its digests.json names none); checking backend and frontend."
+        fi
+        if [ "$signer" = "$images_workflow" ]; then
+          echo "tag $tag"
+          git init -q "$work/repo"
+          git -C "$work/repo" fetch -q --depth=1 "https://github.com/$repo.git" "refs/tags/$tag:refs/tags/$tag"
+          verify_tag() {
+            tagged=$(git -C "$work/repo" rev-parse "$tag^{commit}" | tr -d '\r')
+            if [ "$tagged" != "$commit" ]; then
+              echo "The fetched tag names $tagged, GitHub says $commit."
+              return 1
+            fi
+            if [ "$(git -C "$work/repo" cat-file -t "refs/tags/$tag" | tr -d '\r')" != tag ]; then
+              echo "$tag is a lightweight tag, not a signed annotated tag."
+              return 1
+            fi
+            # gitsign does not compare the signed tag name with the ref, so a ref could
+            # point at another release's signed tag object.
+            named=$(git -C "$work/repo" cat-file tag "refs/tags/$tag" | sed -n '/^$/q;s/^tag //p' | tr -d '\r')
+            if [ "$named" != "$tag" ]; then
+              echo "refs/tags/$tag points at the signed tag object of '$named'."
+              return 1
+            fi
+            (cd "$work/repo" && gitsign verify-tag "$tag" \
+              --certificate-identity "$(identity "$release_workflow")" --certificate-oidc-issuer "$issuer" \
+              --certificate-github-workflow-repository "$repo")
+          }
+          check "gitsign signature" verify_tag
+          echo "release assets"
+          bundle="$work/assets/release-assets.sigstore.json"
+          assets=(digests.json)
+          for component in "${components[@]}"; do
+            assets+=("$component.spdx.json")
+          done
+          # gh accepts a file that matches any subject of the bundle, so each file is also
+          # matched to the subject of its own name, read once the bundle has verified.
+          # (check runs these in an if, where set -e does not apply: each step returns.)
+          verify_asset() {
+            if [ ! -f "$bundle" ]; then
+              echo "The release has no release-assets.sigstore.json."
+              return 1
+            fi
+            gh attestation verify "$work/assets/$1" --bundle "$bundle" \
+              --repo "$repo" --signer-workflow "$repo/$release_workflow" --source-ref refs/heads/main \
+              --source-digest "$commit" || return 1
+            want=$(jq -r '.dsseEnvelope.payload' "$bundle" | base64 -d \
+              | jq -r --arg n "$1" '.subject[] | select((.name | split("/") | last) == $n) | .digest.sha256' \
+              | tr -d '\r') || return 1
+            have=$(sha256sum "$work/assets/$1" | cut -d' ' -f1) || return 1
+            if [ -z "$want" ] || [ "$want" != "$have" ]; then
+              echo "$1 has sha256 $have; the attestation's subject $1 has '${want}'."
+              return 1
+            fi
+          }
+          for asset in "${assets[@]}"; do
+            check "$asset attestation" verify_asset "$asset"
+          done
+          for file in "$work/assets"/*; do
+            name=$(basename "$file")
+            case " ${assets[*]} release-assets.sigstore.json " in
+              *" $name "*) ;;
+              *) echo "  note  $name is a release asset this task does not check." ;;
+            esac
+          done
         fi
         for component in "${components[@]}"; do
-          # A native jq on Windows ends its output with CRLF, which would end up in the reference.
           digest=$(echo "$digests" | jq -er --arg c "$component" '.[$c]' | tr -d '\r')
-          # Image paths are lowercase (release.yml pushes to ghcr.io/${GITHUB_REPOSITORY,,});
+          # Image paths are lowercase (release-images.yml pushes to ghcr.io/${GITHUB_REPOSITORY,,});
           # the certificate identity and --repo keep the repository name as given.
           ref="ghcr.io/${repo,,}/$component@$digest"
           echo "$ref"
+          # The repository check matters for a reusable workflow: the identity names the
+          # called workflow, and the repository extension names the caller.
           check "cosign signature" cosign verify "$ref" \
-            --certificate-identity "https://github.com/$repo/$workflow@refs/heads/main" \
-            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+            --certificate-identity "$(identity "$signer")" --certificate-oidc-issuer "$issuer" \
+            --certificate-github-workflow-repository "$repo" \
+            --certificate-github-workflow-sha "$commit"
           check "build provenance attestation" gh attestation verify "oci://$ref" \
-            --repo "$repo" --signer-workflow "$repo/$workflow" --source-ref refs/heads/main
+            --repo "$repo" --signer-workflow "$repo/$signer" --source-ref refs/heads/main \
+            --source-digest "$commit"
           check "SBOM attestation" gh attestation verify "oci://$ref" \
-            --repo "$repo" --signer-workflow "$repo/$workflow" --source-ref refs/heads/main \
-            --predicate-type https://spdx.dev/Document/v2.3
+            --repo "$repo" --signer-workflow "$repo/$signer" --source-ref refs/heads/main \
+            --source-digest "$commit" --predicate-type https://spdx.dev/Document/v2.3
         done
         if [ "$failed" -ne 0 ]; then
-          echo "v$version failed verification." >&2
+          echo "$tag failed verification." >&2
           exit 1
         fi
-        echo "v$version verified: ${components[*]}."
+        echo "$tag verified: ${components[*]}, signed by $signer."
 
   #
   # kubernetes (kind) tasks
