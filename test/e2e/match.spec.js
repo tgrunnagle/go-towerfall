@@ -1,7 +1,7 @@
 import {
-  advancedOptions, applyAdvancedOptions, cancelAdvancedOptions, closeAdvancedOptions, expect, expectOnGround, expectPlayers, expectPlaying, expectShown, fillCreateForm,
-  heldMap, heldPlayers, heldRoom, OPEN_MAP_TYPE, openAdvancedOptions, openCreateForm, openRoomSettings, shoot, shownTexts, startedRequest,
-  startOneRoundMatch, startTwoPlayerGame, test,
+  advancedOptions, applyAdvancedOptions, cancelAdvancedOptions, closeAdvancedOptions, expect, expectOnGround, expectPlayers,
+  expectPlaying, expectShown, fillCreateForm, heldMap, heldPlayers, heldRoom, OPEN_MAP_TYPE, openAdvancedOptions, openCreateForm,
+  openRoomSettings, shoot, shownTexts, startedRequest, startOneRoundMatch, startTwoPlayerGame, test,
 } from './game.js';
 
 // Records each step of a countdown that the page draws from now on, with the lines of the score
@@ -407,4 +407,64 @@ test('the game master saves a change during a round: it waits for the next round
     await expect(page.getByText('Settings change next round')).toHaveCount(0);
     expect((await heldRoom(page)).pendingSettings).toBeNull();
   }
+});
+
+test('in free play with two players the game master chooses first to 3, and OK starts the countdown of round 1', async ({ newPlayerPage }) => {
+  const { alice, bob } = await startTwoPlayerGame(newPlayerPage, { mapType: OPEN_MAP_TYPE, firstTo: 'Free play (no rounds)', items: 'No items' });
+  const pages = [alice, bob];
+  for (const page of pages) expect((await heldRoom(page)).phase).toBeNull();
+
+  await openRoomSettings(alice);
+  const firstTo = advancedOptions(alice).getByLabel('First to');
+  await expect(firstTo).toHaveValue('0');
+  // The settings of a match follow the choice, not the room
+  await expect(advancedOptions(alice).getByLabel('Sudden death')).toBeDisabled();
+  await firstTo.selectOption('3 rounds');
+  await expect(advancedOptions(alice).getByLabel('Sudden death')).toBeEnabled();
+  await applyAdvancedOptions(alice);
+
+  for (const page of pages) {
+    await expect.poll(async () => {
+      const { phase, roundsToWin } = await heldRoom(page);
+      return { phase, roundsToWin };
+    }, { timeout: 3_000 }).toEqual({ phase: expect.stringMatching(/^(countdown|playing)$/), roundsToWin: 3 });
+    expect(await page.evaluate(() => window.gameInstance.gameStateManager.match.round)).toBe(1);
+  }
+  await expectShown(pages, 'Alice  0', 'Bob  0');
+});
+
+test('in a match the game master chooses free play during a round: the round finishes, then everyone respawns with no score, and respawns on the free play timer', async ({ newPlayerPage }) => {
+  const { alice, bob } = await startTwoPlayerGame(newPlayerPage, { mapType: OPEN_MAP_TYPE, firstTo: '3 rounds', items: 'No items' });
+  const pages = [alice, bob];
+  await expectPlaying(alice);
+  await openRoomSettings(alice);
+  await advancedOptions(alice).getByLabel('First to').selectOption('Free play (no rounds)');
+  await expect(advancedOptions(alice).getByLabel('Sudden death')).toBeDisabled();
+  await applyAdvancedOptions(alice);
+  for (const page of pages) {
+    await expect(page.getByText('Settings change next round')).toBeVisible();
+    expect((await heldRoom(page)).phase).toBe('playing');
+  }
+
+  await expectOnGround(alice);
+  await shoot(alice, 'Alice', 'Bob');
+  await expectShown(pages, 'Alice wins the round', 'Alice  1');
+
+  // The next round would start 3 s after the win: free play starts instead
+  for (const page of pages) {
+    await expect.poll(async () => (await heldRoom(page)).phase, { timeout: 6_000 }).toBeNull();
+    await expect.poll(async () => (await heldPlayers(page)).map(({ name, dead }) => ({ name, dead })))
+      .toEqual([{ name: 'Alice', dead: false }, { name: 'Bob', dead: false }]);
+    await expect(page.getByText('Settings change next round')).toHaveCount(0);
+    const texts = await shownTexts(page);
+    expect(texts.filter(text => /^(Alice|Bob) {2}\d|second player|wins|Draw|Replay|^[321]$|Go!/.test(text))).toEqual([]);
+    expect((await heldRoom(page)).settings.roundsToWin).toBeUndefined();
+  }
+
+  // A killed player respawns 5 s later, as in free play
+  await expectOnGround(alice);
+  await shoot(alice, 'Alice', 'Bob');
+  const bobDead = async () => (await heldPlayers(alice)).find(player => player.name === 'Bob').dead;
+  await expect.poll(bobDead).toBe(true);
+  await expect.poll(bobDead, { timeout: 8_000 }).toBe(false);
 });

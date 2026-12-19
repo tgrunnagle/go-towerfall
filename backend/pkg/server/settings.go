@@ -144,9 +144,9 @@ func (c roomConflict) Error() string { return string(c) }
 const errNoSettings roomConflict = "A training room has no settings"
 
 // validateSettings checks settings that a request to change the room's settings asks for, as a
-// request to create a game would check them. A match room stays one and a room in free play
-// stays in free play, a room with teams keeps them, and a room created with a seed cannot have
-// item drops. It reads only what is set during construction, so it needs no lock.
+// request to create a game would check them, and the map they choose. A room created with a seed
+// cannot have item drops. changeSettings checks teams, which depend on the settings in effect. It
+// reads only what is set during construction, so it needs no lock.
 func (r *GameRoom) validateSettings(settings *types.RoomSettings) error {
 	req := settingsRequest(settings)
 	if r.seeded {
@@ -158,13 +158,24 @@ func (r *GameRoom) validateSettings(settings *types.RoomSettings) error {
 	if settings.MapType != "" && r.mapOfType(settings.MapType) == nil {
 		return fmt.Errorf("unknown mapType %q", settings.MapType)
 	}
-	switch {
-	case r.match != nil && settings.RoundsToWin == 0:
-		return errors.New("roundsToWin must be above 0 in a match room")
-	case r.match == nil && settings.RoundsToWin != 0:
-		return errors.New("roundsToWin must be 0 in free play")
-	case r.match != nil && settings.Teams != r.match.teams:
-		return errors.New("teams cannot be changed")
+	return nil
+}
+
+// invalidSettings is the error of settings that the state of the room makes invalid, a fault of
+// the request. Its text is the error the client gets.
+type invalidSettings string
+
+func (e invalidSettings) Error() string { return string(e) }
+
+// errTeamsChanged is the error of settings that turn teams on, or off without a switch to free
+// play: a room keeps its teams while it plays matches, and a switch to free play ends them.
+const errTeamsChanged invalidSettings = "teams cannot be changed"
+
+// checkTeams refuses settings that change teams other than by a switch to free play, which ends
+// them. The caller must hold simLock.
+func (r *GameRoom) checkTeams(settings *types.RoomSettings) error {
+	if settings.Teams != r.settings.Teams && (settings.Teams || settings.RoundsToWin > 0) {
+		return errTeamsChanged
 	}
 	return nil
 }
@@ -245,6 +256,9 @@ func (r *GameRoom) changeSettings(playerID string, settings *types.RoomSettings)
 	}
 	if r.settings == nil {
 		return false, errNoSettings
+	}
+	if err := r.checkTeams(settings); err != nil {
+		return false, err
 	}
 	// The room keeps its name apart from its settings, since a training room has a name too. rest
 	// is the settings without the name, so that the comparisons and applySettings see only the
@@ -327,12 +341,61 @@ func (r *GameRoom) applyPendingSettings() {
 // A new count keeps the wins, so the next round win whose winner then has at least that many wins
 // the match. Turning items on starts the wait for the first item now, with the new kinds. While
 // items stay on, new kinds or a new interval leave the running wait as it is. Turning them off
-// leaves an item that lies in the room until it is taken. The caller must hold simLock.
+// leaves an item that lies in the room until it is taken. roundsToWin above 0 in free play starts
+// a match, and 0 in a match room ends it (see startMatchMode and endMatchMode). The caller must
+// hold simLock.
 func (r *GameRoom) applySettings(settings *types.RoomSettings) {
-	if m := r.match; m != nil {
+	r.applyItemDrops(settings)
+	r.settings = settings
+	switch m := r.match; {
+	case m == nil && settings.RoundsToWin > 0:
+		r.startMatchMode(settings)
+	case m != nil && settings.RoundsToWin == 0:
+		r.endMatchMode()
+	case m != nil:
 		m.roundsToWin = settings.RoundsToWin
 		m.suddenDeath = settings.SuddenDeath
 	}
+}
+
+// startMatchMode switches a room in free play to matches by settings: the scores and the stats
+// start at 0, and with two players the countdown of round 1 starts at once, else the room waits for
+// a second player. A room that switches has no teams. The caller must hold simLock, and not
+// LockObject.
+func (r *GameRoom) startMatchMode(settings *types.RoomSettings) {
+	now := r.clock.Now()
+	r.match = newMatch(settings.RoundsToWin, settings.SuddenDeath, false)
+	r.match.enter(types.MatchPhaseWaiting, now)
+	r.matchRoom.Store(true)
+	r.nextRoundMap = nil
+	r.LockObject.Lock()
+	r.clearPlayerStats()
+	r.LockObject.Unlock()
+	if len(r.playerObjects()) >= matchMinPlayers {
+		r.startMatch(now)
+	}
+}
+
+// endMatchMode switches a match room to free play: the match ends with its scores and its teams,
+// and every player is placed, alive, at a spawn location, and respawns from then on as in free
+// play. It comes in waiting or paused, or at the next round, never during a round. The next update
+// is a full one, without match. The caller must hold simLock.
+func (r *GameRoom) endMatchMode() {
+	r.match = nil
+	r.matchRoom.Store(false)
+	r.nextRoundMap = nil
+	for _, player := range r.playerObjects() {
+		if player.Team() != game_objects.NoTeam {
+			player.SetTeam(game_objects.NoTeam)
+		}
+	}
+	r.restartPlayers()
+	r.fullUpdateOwed = true
+}
+
+// applyItemDrops puts the item drops of settings in place. The caller must hold simLock, and must
+// make settings the room's next.
+func (r *GameRoom) applyItemDrops(settings *types.RoomSettings) {
 	if settings.ItemDrops {
 		interval := time.Duration(*settings.ItemDropIntervalSec) * time.Second
 		kinds := slices.Clone(settings.ItemKinds)
@@ -346,5 +409,4 @@ func (r *GameRoom) applySettings(settings *types.RoomSettings) {
 			}
 		}
 	}
-	r.settings = settings
 }

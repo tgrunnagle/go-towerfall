@@ -338,6 +338,16 @@ export class GameStateManager {
             }
             this.countdown.update(payload.match, payload.simTimeMs);
             this.itemVote.update(payload.match.itemVote, payload.simTimeMs);
+        } else if (payload.fullUpdate && this.match && !(payload.seq < this.matchSeq)) {
+            // A full update of a match room always has match, so the room has switched to free
+            // play: the score, the crowns, the lava, the countdown, the item vote and the phase go
+            this.match = null;
+            this.matchSeq = payload.seq ?? this.matchSeq;
+            this.lava.reset();
+            this.countdown.reset();
+            this.itemVote.reset();
+            this.replay.end();
+            this.killCalls.forgetMatch();
         }
 
         this.roomEffects.update(payload);

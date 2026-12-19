@@ -6,7 +6,11 @@ import { changeSettings } from '../Api';
 
 // The most round wins a match can ask for (MaxRoundsToWin in backend/pkg/server/match.go)
 const MAX_ROUNDS_TO_WIN = 10;
-const ROUNDS_TO_WIN_OPTIONS = Array.from({ length: MAX_ROUNDS_TO_WIN }, (_, i) => i + 1);
+// "First to" offers free play, as on the create form, and 1 to MAX_ROUNDS_TO_WIN rounds
+const ROUNDS_TO_WIN_OPTIONS = [
+  { value: 0, label: 'Free play (no rounds)' },
+  ...Array.from({ length: MAX_ROUNDS_TO_WIN }, (_, i) => ({ value: i + 1, label: i === 0 ? '1 round' : `${i + 1} rounds` })),
+];
 
 // The phases of a match room in which a change of settings is in effect at once; in the others it
 // waits for the next round (changeSettings in backend/pkg/server/settings.go)
@@ -31,14 +35,16 @@ export function settingsOptions(settings, items) {
 }
 
 // The settings to send for the choices, for a room with the settings given: the whole settings,
-// so that unchanged choices send the room's own back. Without a name the room keeps its own
+// so that unchanged choices send the room's own back. Without a name the room keeps its own. The
+// choices say whether the room plays matches: free play sends none of the settings of a match, and
+// ends the room's teams, which a match room keeps
 export function optionsSettings(options, settings, items) {
-  const isMatch = settings.roundsToWin > 0;
+  const isMatch = options.roundsToWin > 0;
   const body = {
     ...(options.roomName && { roomName: options.roomName }),
     ...(options.mapType && { mapType: options.mapType }),
     ...(isMatch && { roundsToWin: options.roundsToWin }),
-    ...(settings.teams && { teams: true }),
+    ...(isMatch && settings.teams && { teams: true }),
     ...requestSettings(options, isMatch, items),
   };
   if (body.itemDrops && settings.itemDrops && !settings.itemDropIntervalSec
@@ -74,10 +80,12 @@ const RoomSettingsDialog = ({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   // The settings the window opens on, and to which OK compares the draft: sending the settings in
-  // effect while others wait is a change, as it cancels them
-  const shown = pendingSettings ?? settings;
+  // effect while others wait is a change, as it cancels them. The room keeps its teams while it
+  // plays matches, also when a switch to free play waits
+  const shown = pendingSettings ? { ...pendingSettings, teams: settings.teams } : settings;
   const options = draft ?? settingsOptions(shown, items);
-  const isMatch = shown.roundsToWin > 0;
+  // Which fields are enabled follows the mode of the draft, not the room's
+  const isMatch = options.roundsToWin > 0;
   const lockReason = isGameMaster ? null : 'Only the game master can change the settings';
   const canEdit = isGameMaster && !saving;
   const canRename = canEdit;
@@ -146,7 +154,7 @@ const RoomSettingsDialog = ({
     </div>
   );
 
-  const firstTo = isMatch && (
+  const firstTo = (
     <div className="form-group">
       <label htmlFor="room-rounds-select">First to</label>
       <select
@@ -155,8 +163,8 @@ const RoomSettingsDialog = ({
         onChange={(e) => change({ roundsToWin: Number(e.target.value) })}
         disabled={!canEdit}
       >
-        {ROUNDS_TO_WIN_OPTIONS.map(value => (
-          <option key={value} value={value}>{value === 1 ? '1 round' : `${value} rounds`}</option>
+        {ROUNDS_TO_WIN_OPTIONS.map(({ value, label }) => (
+          <option key={value} value={value}>{label}</option>
         ))}
       </select>
     </div>

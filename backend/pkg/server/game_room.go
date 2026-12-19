@@ -18,6 +18,7 @@ import (
 	"math/rand"
 	"net/netip"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -202,9 +203,12 @@ type GameRoom struct {
 	// stepLock serialises the steps of a stepped room.
 	stepLock sync.Mutex
 
-	// match is the state of the rounds of a match room, and nil in free play. It is
-	// guarded by simLock, and only the pointer, set once during construction, is not
+	// match is the state of the rounds of a match room, and nil in free play. The game master may
+	// switch the room between the two, so the pointer too is guarded by simLock
 	match *match
+	// matchRoom says whether match is set, for readers that do not hold simLock, such as the SIEM
+	// events. Only a holder of simLock sets it, together with match
+	matchRoom atomic.Bool
 
 	// settings are the room's settings, and nil in a training room that is not stepped, which has
 	// none. Every check of an optional feature reads them here, as they may change while the room
@@ -541,6 +545,7 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 
 	if config.roundsToWin > 0 {
 		room.match = newMatch(config.roundsToWin, config.suddenDeath, config.teams)
+		room.matchRoom.Store(true)
 	}
 	if !training || config.stepClock != nil {
 		room.settings = newRoomSettings(&config)
@@ -697,15 +702,11 @@ func (r *GameRoom) AddPlayer(playerID string, player *ConnectedPlayer) error {
 			// Who joins goes to the smaller team, also during a match
 			gameObject.SetTeam(r.smallerTeam())
 		}
-		if r.match != nil {
-			// In a match a dead player stays dead until the next round, and a player
-			// who joins during one waits for it too
-			gameObject.SetRespawnCondition(r.match.waiting)
-			if !r.match.waiting() {
-				gameObject.StartDead()
-			}
-		} else if r.TrainingOptions != nil && r.TrainingOptions.Enabled && r.TrainingOptions.DisableRespawn {
-			gameObject.SetRespawnCondition(func() bool { return false })
+		// The rule follows the room's mode at each death, also after a switch
+		gameObject.SetRespawnCondition(r.respawns)
+		if r.match != nil && !r.match.waiting() {
+			// A player who joins during a match waits for the next round
+			gameObject.StartDead()
 		}
 
 		// Add player's GameObject to the object manager if it exists
@@ -716,6 +717,18 @@ func (r *GameRoom) AddPlayer(playerID string, player *ConnectedPlayer) error {
 	}
 
 	return nil
+}
+
+// respawns reports whether a player that dies now respawns: in a match room only while it waits for
+// a second player, as in a match a dead player stays dead until the next round, and in free play
+// always, but in a training room that keeps the dead dead until its reset. It reads the room's mode
+// at each death, so the rule of every player follows a switch between free play and a match. A
+// death happens in an event, so the caller holds simLock.
+func (r *GameRoom) respawns() bool {
+	if r.match != nil {
+		return r.match.waiting()
+	}
+	return r.TrainingOptions == nil || !r.TrainingOptions.Enabled || !r.TrainingOptions.DisableRespawn
 }
 
 // isFull reports whether AddPlayer would refuse a new player now. Only AddPlayer decides, as
@@ -1269,6 +1282,29 @@ func (r *GameRoom) Reset() {
 func (r *GameRoom) reset(seed *int64) {
 	r.simLock.Lock()
 	defer r.simLock.Unlock()
+	r.resetLocked(seed)
+}
+
+// errResetMatch is the error of resetFreePlay in a match room: any player may ask for a reset, and
+// in a match it would undo a lost round.
+var errResetMatch = errors.New("a room with rounds cannot be reset")
+
+// resetFreePlay resets the room as Reset does, unless it is a match room, also one with a switch to
+// free play that waits for the next round. The check of the mode and the reset are one hold of
+// simLock, so a switch cannot come in between.
+func (r *GameRoom) resetFreePlay() error {
+	r.simLock.Lock()
+	defer r.simLock.Unlock()
+	if r.match != nil {
+		return errResetMatch
+	}
+	r.resetLocked(nil)
+	log.Printf("Game room %s has been reset", r.ID)
+	return nil
+}
+
+// resetLocked is reset for a caller that holds simLock.
+func (r *GameRoom) resetLocked(seed *int64) {
 	r.LockObject.Lock()
 	defer r.LockObject.Unlock()
 

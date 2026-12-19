@@ -1067,7 +1067,8 @@ func (s *Server) HandleResetGame(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Any player may ask for a reset, and in a match it would undo a lost round
+	// Any player may ask for a reset, and in a match it would undo a lost round. The game master
+	// may switch the room's mode at any time, so the reset checks it again in its own hold
 	if room.IsMatchRoom() {
 		w.WriteHeader(http.StatusConflict)
 		writeJSON(w, ResetGameHTTPResponse{
@@ -1102,7 +1103,14 @@ func (s *Server) HandleResetGame(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Reset the game room
-	room.Reset()
+	if err := room.resetFreePlay(); err != nil {
+		w.WriteHeader(http.StatusConflict)
+		writeJSON(w, ResetGameHTTPResponse{
+			Success: false,
+			Error:   err.Error(),
+		})
+		return
+	}
 
 	// Update room activity
 	s.serverLock.Lock()

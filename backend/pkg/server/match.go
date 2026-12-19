@@ -154,9 +154,11 @@ func (m *match) winsOf(player *game_objects.PlayerGameObject) int {
 	return m.wins[player.GetID()]
 }
 
-// IsMatchRoom reports whether the room plays rounds.
+// IsMatchRoom reports whether the room plays rounds now. The game master may switch the room
+// between free play and a match, so a caller that acts on the answer must check it again under
+// simLock, in the same hold as what it does.
 func (r *GameRoom) IsMatchRoom() bool {
-	return r.match != nil
+	return r.matchRoom.Load()
 }
 
 // lavaRoseAt returns the sim time at which the lava of the current round, or of the current
@@ -265,7 +267,10 @@ func (r *GameRoom) advanceMatch() {
 	case types.MatchPhaseRoundOver:
 		if elapsed >= roundOverTime {
 			r.applyPendingSettings()
-			r.startRound(now)
+			// A switch to free play ends the match here
+			if r.match != nil {
+				r.startRound(now)
+			}
 		}
 	case types.MatchPhaseMatchOver:
 		if elapsed >= matchOverTime {
@@ -279,9 +284,13 @@ func (r *GameRoom) advanceMatch() {
 }
 
 // endMatchOver does what the end of match_over does: it puts the settings that wait in effect, and
-// starts a new match, or waits for a second player. The caller must hold simLock.
+// starts a new match, or waits for a second player, unless they switch the room to free play. The
+// caller must hold simLock.
 func (r *GameRoom) endMatchOver(now time.Time) {
 	r.applyPendingSettings()
+	if r.match == nil {
+		return
+	}
 	if len(r.playerObjects()) >= matchMinPlayers {
 		r.startMatch(now)
 	} else {

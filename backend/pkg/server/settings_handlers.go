@@ -174,6 +174,11 @@ func (s *Server) HandleChangeSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	changed, err := room.changeSettings(player.ID, normalizeSettings(&settings))
+	var invalid invalidSettings
+	if errors.As(err, &invalid) {
+		writeRoomAction(w, http.StatusBadRequest, invalid.Error())
+		return
+	}
 	s.answerRoomAction(w, r, room, player, deniedChangeSettings, changed, err)
 }
 
