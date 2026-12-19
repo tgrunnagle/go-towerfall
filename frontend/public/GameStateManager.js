@@ -21,7 +21,7 @@ import { drawMatchScore, isRoundStart } from './MatchScore.js';
 import { ItemVote } from './ItemVote.js';
 import { isWinningKill, Replay } from './Replay.js';
 import { RoomEffects } from './RoomEffects.js';
-import { SoundPlayer } from './Sounds.js';
+import { OWN_ONLY_SOUNDS, SoundPlayer } from './Sounds.js';
 import { ART_SCALE, FRAMES, sprites } from './Sprites.js';
 
 export class GameStateManager {
@@ -390,7 +390,14 @@ export class GameStateManager {
     playSoundOf(playerId, sound) {
         const player = this.gameObjects[playerId];
         if (player instanceof PlayerGameObject && player.isHidden()) return;
-        this.sounds.play(sound, this.isCurrentPlayer(playerId));
+        this.playSound(sound, this.isCurrentPlayer(playerId));
+    }
+
+    // Plays a sound, quieter if another player caused it, and not at all if another player
+    // caused one of OWN_ONLY_SOUNDS
+    playSound(sound, isOwn) {
+        if (!isOwn && OWN_ONLY_SOUNDS.has(sound)) return;
+        this.sounds.play(sound, isOwn);
     }
 
     isCurrentPlayer(objectId) {
@@ -430,15 +437,18 @@ export class GameStateManager {
         this.drawReticle(canvasCtx);
     }
 
-    // No message says that a shot is fully charged, that a fuse ticks or that a step of the
-    // countdown starts: the shot indicator and the time left tell. The fuse is heard from a
-    // player that a cloak hides too
+    // No message says that a shot is fully charged, that a catch window opens or closes, that
+    // the bow, the catch or the dash is ready again after a cooldown, that a fuse ticks or that
+    // a step of the countdown starts: the times the client keeps tell. The fuse is heard from a player that a cloak hides too
     playTimedSounds(timestamp) {
         const step = this.countdown.takeStep(timestamp);
         if (step) this.sounds.play(step === GO_STEP ? 'go' : 'countdown', true);
         Object.entries(this.gameObjects).forEach(([objectId, gameObject]) => {
             if (!(gameObject instanceof PlayerGameObject)) return;
-            if (gameObject.takeFullCharge(timestamp)) this.sounds.play('fullCharge', this.isCurrentPlayer(objectId));
+            if (gameObject.takeFullCharge(timestamp)) this.playSound('fullCharge', this.isCurrentPlayer(objectId));
+            if (gameObject.takeShotReady(timestamp)) this.playSound('ready', this.isCurrentPlayer(objectId));
+            if (gameObject.takeDashReady(timestamp)) this.playSound('dashReady', this.isCurrentPlayer(objectId));
+            gameObject.takeCatchSounds(timestamp).forEach(sound => this.playSound(sound, this.isCurrentPlayer(objectId)));
             if (gameObject.takeFuseTick(timestamp)) this.sounds.play('fuseTick', this.isCurrentPlayer(objectId));
         });
     }

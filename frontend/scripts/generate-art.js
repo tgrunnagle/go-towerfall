@@ -1,6 +1,6 @@
-// Draws the castle-themed pixel art of the pages into src/assets/, and the crown sheet of the
-// game into public/sprites/. The images are checked in; run `node scripts/generate-art.js` from
-// frontend/ after changing this file.
+// Draws the castle-themed pixel art of the pages into src/assets/, and the crown and cue sheets
+// of the game into public/sprites/. The images are checked in; run
+// `node scripts/generate-art.js` from frontend/ after changing this file.
 const fs = require('fs');
 const path = require('path');
 
@@ -390,6 +390,22 @@ function drawFormMarks() {
 
 // ---------------------------------------------------------------- game
 
+// Stamps rows of text, one character per pixel, at (left, top) with a one pixel outline around
+// every filled pixel, so that it shows on light and dark. The outline needs a pixel of room on
+// each side
+function stampOutlined(p, left, top, shape, colors, outline) {
+    const filled = (x, y) => shape[y]?.[x] in colors;
+    for (let y = -1; y <= shape.length; y++) {
+        for (let x = -1; x <= shape[0].length; x++) {
+            if (filled(x, y)) {
+                p.set(left + x + 1, top + y + 1, colors[shape[y][x]]);
+            } else if ([[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => filled(x + dx, y + dy))) {
+                p.set(left + x + 1, top + y + 1, outline);
+            }
+        }
+    }
+}
+
 // The crown of the leader of a match, over its head and next to its name in the score: gold with
 // two red stones and a blue one, and a dark outline so that it shows on light and dark
 function drawCrown() {
@@ -403,19 +419,141 @@ function drawCrown() {
         'ddddddddd',
     ];
     const colors = { y: '#e5a536', l: '#ffe07a', d: '#a8641f', r: '#b93a45', b: '#3f7fd0' };
-    const outline = '#2a1a1c';
-    const filled = (x, y) => shape[y]?.[x] in colors;
     const p = new Picture(shape[0].length + 2, shape.length + 2);
-    for (let y = -1; y <= shape.length; y++) {
-        for (let x = -1; x <= shape[0].length; x++) {
-            if (filled(x, y)) {
-                p.set(x + 1, y + 1, colors[shape[y][x]]);
-            } else if ([[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => filled(x + dx, y + dy))) {
-                p.set(x + 1, y + 1, outline);
-            }
-        }
-    }
+    stampOutlined(p, 0, 0, shape, colors, '#2a1a1c');
     p.save(path.join(SPRITES_DIR, 'crown.png'));
+}
+
+// What shows at the bow as a shot changes, frames of 9 by 9 pixels and their outline, in a
+// row: a glint of white and gold as the shot is fully charged, a red X that bursts into a puff
+// of grey smoke and splinters as an over-charged shot breaks, and a small pip as the bow is
+// ready again after the cooldown of a shot or a break. Then the cues of a catch
+function drawCues() {
+    const glint = [
+        [
+            '.........',
+            '.........',
+            '....y....',
+            '...yWy...',
+            '..yWWWy..',
+            '...yWy...',
+            '....y....',
+            '.........',
+            '.........',
+        ],
+        [
+            '....y....',
+            '....y....',
+            '....W....',
+            '...yWy...',
+            'yyWWWWWyy',
+            '...yWy...',
+            '....W....',
+            '....y....',
+            '....y....',
+        ],
+        [
+            'y.......y',
+            '.........',
+            '..y...y..',
+            '.........',
+            '....W....',
+            '.........',
+            '..y...y..',
+            '.........',
+            'y.......y',
+        ],
+    ];
+    const snap = [
+        [
+            '.........',
+            '.r.....r.',
+            '..r...r..',
+            '...r.r...',
+            '....R....',
+            '...r.r...',
+            '..r...r..',
+            '.r.....r.',
+            '.........',
+        ],
+        [
+            'b.......b',
+            '...gg.g..',
+            '..gGGgGg.',
+            '.gGGGGGGg',
+            'gGGGGGGg.',
+            '.gGGGGg..',
+            '..gg.gg..',
+            'b.......b',
+            '.........',
+        ],
+        [
+            '.........',
+            '.gg...gg.',
+            '.gG...Gg.',
+            '.........',
+            '.........',
+            '....gg...',
+            '....gG...',
+            '.........',
+            '.........',
+        ],
+    ];
+    // A small pale pip, then a dot, as the bow can shoot again after a cooldown
+    const ready = [
+        [
+            '.........',
+            '.........',
+            '.........',
+            '....c....',
+            '...cWc...',
+            '....c....',
+            '.........',
+            '.........',
+            '.........',
+        ],
+        [
+            '.........',
+            '.........',
+            '.........',
+            '.........',
+            '....c....',
+            '.........',
+            '.........',
+            '.........',
+            '.........',
+        ],
+    ];
+    const colors = {
+        W: '#ffffff', y: '#ffe07a', c: '#a9d8f0', // the glint and the pip
+        R: '#ee8071', r: '#b93a45', G: '#b5b0c6', g: '#5d5875', b: '#a8641f', // the break
+    };
+    const frames = [...glint, ...snap, ...ready];
+
+    // Below them, frames of 22 by 22 pixels and their outline, drawn around a player, which is
+    // 20 wide: teal corners that close in as the catch window opens, grey ones that spread out
+    // as a window closes without a catch, and teal dots as the player can catch again
+    const corners = (inset, arm, key) => {
+        const rows = Array.from({ length: 22 }, () => Array(22).fill('.'));
+        [[inset, 1], [21 - inset, -1]].forEach(([x, dx]) => [[inset, 1], [21 - inset, -1]].forEach(([y, dy]) => {
+            for (let i = 0; i < arm; i++) {
+                rows[y][x + i * dx] = key;
+                rows[y + i * dy][x] = key;
+            }
+        }));
+        return rows.map(row => row.join(''));
+    };
+    const catchFrames = [
+        corners(0, 5, 't'), corners(2, 4, 'T'), // the window opens
+        corners(2, 4, 'g'), corners(0, 3, 'g'), // a miss
+        corners(1, 2, 'T'), corners(1, 1, 't'), // ready again
+    ];
+    const catchColors = { t: '#7fe3cf', T: '#1abc9c', g: '#9a95b0' };
+
+    const p = new Picture(Math.max(frames.length * 11, catchFrames.length * 24), 11 + 24);
+    frames.forEach((shape, i) => stampOutlined(p, i * 11, 0, shape, colors, '#17132a'));
+    catchFrames.forEach((shape, i) => stampOutlined(p, i * 24, 11, shape, catchColors, '#17132a'));
+    p.save(path.join(SPRITES_DIR, 'cues.png'));
 }
 
 fs.mkdirSync(OUT_DIR, { recursive: true });
@@ -435,3 +573,4 @@ drawFrame('field.png', { outline: '#5f3a24', light: '#fffaf0', base: '#fbf1d3', 
 drawFrame('plaque.png', { outline: '#120f20', light: '#5d5675', base: '#262138', dark: '#1b172b' });
 drawFormMarks();
 drawCrown();
+drawCues();

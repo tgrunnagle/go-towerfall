@@ -14,12 +14,31 @@ export const SHEETS = {
     items: 'items.png',
     tiles: 'tiles.png',
     crown: 'crown.png', // drawn by scripts/generate-art.js
+    cues: 'cues.png', // drawn by scripts/generate-art.js
     // The backdrop of each room theme, the size of a room. Drawn whole, so without frames
     ...Object.fromEntries(Object.keys(ROOM_THEMES).map(theme => [backdropSheet(theme), `${backdropSheet(theme)}.png`])),
 };
 
 const playerFrame = (column, row) => ({ sheet: 'player', x: column * 20, y: row * 20, w: 20, h: 20 });
 const bowFrame = (column) => ({ sheet: 'items', x: column * 16, y: 0, w: 16, h: 15 });
+const cueFrame = (column) => ({ sheet: 'cues', x: column * 11, y: 0, w: 11, h: 11 });
+const catchCueFrame = (column) => ({ sheet: 'cues', x: column * 24, y: 11, w: 24, h: 24 });
+
+// The frames of each cue at the bow, in the order they show (see renderShotCue in
+// PlayerGameObject.js)
+export const SHOT_CUES = {
+    fullCharge: ['chargeGlint0', 'chargeGlint1', 'chargeGlint2'],
+    broken: ['breakPuff0', 'breakPuff1', 'breakPuff2'],
+    ready: ['readyPip0', 'readyPip1'],
+};
+
+// The frames of each cue around a catching player, in the order they show (see renderCatchCue
+// in PlayerGameObject.js)
+export const CATCH_CUES = {
+    open: ['catchOpen0', 'catchOpen1'],
+    missed: ['catchMiss0', 'catchMiss1'],
+    ready: ['catchReady0', 'catchReady1'],
+};
 
 // The tiles of a room theme, in the order of their columns in the tile sheet,
 // which has a row per theme: inside a block, on top of one, standing on one, and
@@ -88,6 +107,12 @@ export const FRAMES = {
     present: { sheet: 'items', x: 0, y: 112, w: 12, h: 12 },
     dynamite: { sheet: 'items', x: 14, y: 112, w: 13, h: 16 }, // a hot potato in its holder's hands
     crown: { sheet: 'crown', x: 0, y: 0, w: 11, h: 9 }, // of the leader of a match
+    // At the bow: a glint as a shot is fully charged, a snap and a puff as it breaks, and a
+    // pip as the bow is ready again
+    ...Object.fromEntries(Object.values(SHOT_CUES).flat().map((name, column) => [name, cueFrame(column)])),
+    // Around a player: corners that close in as a catch window opens, spread out at a miss, and
+    // show as dots when it can catch again
+    ...Object.fromEntries(Object.values(CATCH_CUES).flat().map((name, column) => [name, catchCueFrame(column)])),
 
     // What items show while they act
     mineLight: { sheet: 'items', x: 28, y: 112, w: 5, h: 5 },
