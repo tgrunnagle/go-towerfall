@@ -35,10 +35,10 @@ bot2/src/bot/
     ├── metrics/            # Logging infrastructure
     └── registry/           # Model persistence and versioning
 
-bot2/config/lineups/        # Lineup specs, such as ppo_gen_002's two phases
+bot2/models/                # The shipped models: a registry with none until one is trained on the current observation
 bot2/scripts/
 ├── train_lineups.py        # Runs a lineup spec (bot.training.lineups); parses arguments only
-└── train_free_for_all.py   # How ppo_gen_002 was made; kept as it is
+└── train_free_for_all.py   # How ppo_gen_002 was made; takes the registry of its starting models
 ```
 
 ## Core Components
@@ -85,11 +85,12 @@ Pydantic v2 models for type-safe game state serialization. All models use `model
 
 | Reference | Description |
 |-----------|-------------|
-| [constants.py:12-78](../../bot2/src/bot/models/constants.py#L12-L78) | `GameConstants` - Physics and game parameters |
-| [constants.py:82](../../bot2/src/bot/models/constants.py#L82) | `GAME_CONSTANTS` - Module-level instance |
-| [constants.py:86-92](../../bot2/src/bot/models/constants.py#L86-L92) | `ObjectTypes` - Type constants |
-| [constants.py:96-125](../../bot2/src/bot/models/constants.py#L96-L125) | `StateKeys` - Short names from server |
+| [constants.py](../../bot2/src/bot/models/constants.py) | `GameConstants` - Physics and game parameters |
+| [constants.py](../../bot2/src/bot/models/constants.py) | `GAME_CONSTANTS` - Module-level instance |
+| [constants.py](../../bot2/src/bot/models/constants.py) | `ObjectTypes` - Type constants |
+| [constants.py](../../bot2/src/bot/models/constants.py) | `StateKeys` - Short names from server |
 | [constants.py](../../bot2/src/bot/models/constants.py) | `TICK_MS`, `DEFAULT_TICKS_PER_STEP` - Length of a training step, shared by training and live bots |
+| [constants.py](../../bot2/src/bot/models/constants.py) | `ITEM_KINDS`, `ARROW_ITEM_KINDS` - The item kinds in the order of the backend's `ItemKinds()`, which the observation one-hot encodes. `TestItemKinds.test_match_backend` in bot2 and `TestItemKinds_MatchBotObservation` in the backend both compare the two lists, so a kind added on one side fails until the other follows |
 
 **Key constants:** Tick rate 50 Hz, gravity 35 m/s² for players and 20 m/s² for arrows, player speed 15 m/s, jump speed 26.5 m/s, max 4 arrows, room 800×800 px
 
@@ -97,19 +98,21 @@ Pydantic v2 models for type-safe game state serialization. All models use `model
 
 | Reference | Description |
 |-----------|-------------|
-| [game_objects.py:18-54](../../bot2/src/bot/models/game_objects.py#L18-L54) | `PlayerState` - Player character state, with its `team` (1 or 2) in a match with teams and `None` in other rooms |
-| [game_objects.py:57-74](../../bot2/src/bot/models/game_objects.py#L57-L74) | `ArrowState` - Arrow projectile state |
-| [game_objects.py:77-111](../../bot2/src/bot/models/game_objects.py#L77-L111) | `BlockState` - Static platform with bounds |
+| [game_objects.py](../../bot2/src/bot/models/game_objects.py) | `PlayerState` - Player character state, with its `team` (1 or 2) in a match with teams and `None` in other rooms, the arrow item it holds (`item`, from `itm`, `""` for none), its player items (`effects`, from `fx`: kind to the sim time in ms at which it ends, 0 for a shield) and `cloaked` (`clk`, true for the [hidden state](backend.md#item) of a cloaked player) |
+| [game_objects.py](../../bot2/src/bot/models/game_objects.py) | `ArrowState` - Arrow projectile state, with the arrow item whose power it has (`kind`), `armed` (`arm`, a mine that players set off), `reach` (`rch`, of an open black hole) and `bounces` (`bnc`) |
+| [game_objects.py](../../bot2/src/bot/models/game_objects.py) | `BlockState` - Static platform with bounds |
+| [game_objects.py](../../bot2/src/bot/models/game_objects.py) | `ItemState`, `TileState` (a jump pad or spikes), `CrumbleState` (a crumbling platform, with `gone` and `goes_ms`) |
 
 #### Game State (`models/game_state.py`)
 
 | Reference | Description |
 |-----------|-------------|
-| [game_state.py:22-40](../../bot2/src/bot/models/game_state.py#L22-L40) | `GameUpdate` - WebSocket update message |
-| [game_state.py:43-158](../../bot2/src/bot/models/game_state.py#L43-L158) | `GameState` - High-level state container |
-| [game_state.py:72-133](../../bot2/src/bot/models/game_state.py#L72-L133) | `GameState.from_update()` - Parse GameUpdate |
+| [game_state.py](../../bot2/src/bot/models/game_state.py) | `GameUpdate` - WebSocket update message, with `roomEffects`, the `lava` of `match` (`MatchUpdate`) and the `disabledFeatures` of `settings` (`RoomSettingsUpdate`) |
+| [game_state.py](../../bot2/src/bot/models/game_state.py) | `LavaInfo` - When and where the lava of sudden death rises: `risen(now_ms)`, `surface_y(now_ms)` |
+| [game_state.py](../../bot2/src/bot/models/game_state.py) | `GameState` - High-level state container |
+| [game_state.py](../../bot2/src/bot/models/game_state.py) | `GameState.from_update()` - Parse GameUpdate |
 
-`from_update()` keeps objects of the types `player`, `arrow`, `block` and `bullet`, and skips the others, such as jump pads and spikes. A [crumbling platform](backend.md#crumbling-platform) (`crumble`) that is not gone is one of the `blocks`, kept under its ID with its `pts`, so bots do not aim through it or step into its gap, and one that is gone is not: a full update or any other update that carries it with `gone` true takes it out, and one with `gone` false puts it back. A `goesMs` that is set changes nothing until it goes. Updates apply in the order they arrive, so a late one can show a bot an old `gone` until the next full update, at most 10 s later. The [stepped environment](#stepped-vector-environment-gymstepped_envpy) reads blocks only at a reset and keeps them, so it does not see crumbling platforms; the maps bots train on have none.
+`from_update()` keeps objects of the types `player`, `arrow`, `block`, `bullet`, `item`, `jump_pad`, `spikes` and `crumble`, in `players`, `arrows`, `blocks`, `bullets`, `items`, `jump_pads`, `spikes` and `crumbles`, and skips the others. An item marked destroyed (taken) leaves `items`. It also keeps the update's `roomEffects` in `room_effects` and the `lava` of its `match` in `lava`, each of which an update leaves out when there is none, so a state built from an update without them has none. `disabled_features` is the `disabledFeatures` of the update's `settings`, which only full updates of rooms that are not training rooms carry; an update without `settings` keeps the disabled features of the state it updates. Every new field has a default, so a state without them parses. A [crumbling platform](backend.md#crumbling-platform) (`crumble`) is in `crumbles` whether or not it is gone, and one that is not gone is one of the `blocks` too, kept under its ID with its `pts`, so bots do not aim through it or step into its gap, and one that is gone is not: a full update or any other update that carries it with `gone` true takes it out, and one with `gone` false puts it back. A `goesMs` that is set changes nothing until it goes. Updates apply in the order they arrive, so a late one can show a bot an old `gone` until the next full update, at most 10 s later. The [stepped environment](#stepped-vector-environment-gymstepped_envpy) reads blocks only at a reset and keeps them, so it does not see crumbling platforms; the maps bots train on have none.
 
 #### API Models (`models/api.py`)
 
@@ -156,7 +159,7 @@ One environment, built on the server's stepped rooms. The server must run with `
 | [stepped_env.py:124](../../bot2/src/bot/gym/stepped_env.py#L124) | `SteppedEnvError` and its subclasses `TrainingStepAPIDisabledError`, `RoomStepError`, `SimTimeMismatchError` |
 | [stepped_env.py:241](../../bot2/src/bot/gym/stepped_env.py#L241) | `CoalescingTransport` - Sends each request in one write |
 
-**Spaces:** `action_space = MultiDiscrete(CONTROL_DIMS)` = `MultiDiscrete([3, 2, 2, 2, 3, 16])`; `observation_space = Box([-1, 1], shape=(EgocentricObservationConfig().total_size,))`, 282 with the defaults.
+**Spaces:** `action_space = MultiDiscrete(CONTROL_DIMS)` = `MultiDiscrete([3, 2, 2, 2, 3, 16])`; `observation_space = Box([-1, 1], shape=(EgocentricObservationConfig().total_size,))`, 573 with the defaults.
 
 **Rooms.** Each env is one stepped room created through `POST /api/createGame` with `trainingMode`, `stepped`, `disableRespawnTimer` and a `seed`, with an opponent player joined through `POST /api/joinGame`. Rooms are created on the first `reset()` and reused afterwards. Every room seed derives from the run seed, the env index and the episode number (`derive_seed`), so two environments with the same run seed and the same actions see the same games. Creation and joining retry only a request that never reached the server (`httpx.ConnectError`, `ConnectTimeout` or `PoolTimeout`), as a lost answer may hide a create or join that succeeded: retrying it would leave an orphan room or join a second opponent. Any other transport error stops the run. A step result with a player the env did not join, in its object states or its player stats, stops the run too. `close()` asks the server to remove the rooms, which count towards its limit of 256 stepped rooms; if that fails it logs a warning, and the server removes them after 10 idle minutes.
 
@@ -262,24 +265,28 @@ Converts `GameState` to a normalized observation vector. The egocentric builder 
 
 | Reference | Description |
 |-----------|-------------|
-| [egocentric.py:43-119](../../bot2/src/bot/observation/egocentric.py#L43-L119) | `OWN_FEATURES`, `PLAYER_FEATURES`, `ARROW_FEATURES` - Section layouts |
-| [egocentric.py:125-177](../../bot2/src/bot/observation/egocentric.py#L125-L177) | `EgocentricObservationConfig` - Slots and patch size; `total_size` |
-| [egocentric.py:200-469](../../bot2/src/bot/observation/egocentric.py#L200-L469) | `EgocentricObservationBuilder` - `build(state, player_id, now_ms, previous_controls)` |
+| [egocentric.py](../../bot2/src/bot/observation/egocentric.py) | `OWN_FEATURES`, `PLAYER_FEATURES`, `ARROW_FEATURES`, `ITEM_FEATURES` - Section layouts |
+| [egocentric.py](../../bot2/src/bot/observation/egocentric.py) | `EgocentricObservationConfig` - Slots and patch size; `total_size` |
+| [egocentric.py](../../bot2/src/bot/observation/egocentric.py) | `EgocentricObservationBuilder` - `build(state, player_id, now_ms, previous_controls)` |
 
-Built from any player's point of view, given its ID. The layout, in order:
+Built from any player's point of view, given its ID. The layout, in order. Each section has the features it had before items, hazards, lava, teams and cloaks first, in the same order, and the new ones after them:
 
-- Own state (`OWN_FEATURES`, 24): position (room mapped to [-1, 1]), velocity, aim as sine and cosine, dead, shooting, charge, over-charge and cooldown fractions, catching (catch window open) and the catch cooldown fraction, jump count (1 when committed), dashing, dash cooldown fraction, arrow count, and the six controls chosen on the previous step (move as -1/0/1, jump, dive, dash, shoot as 0 for release, 1 for hold and -1 for cancel, aim as sine and cosine)
-- Other players (`max_other_players` slots of `PLAYER_FEATURES`, 19 each, nearest first): presence, position relative to the player (x over room width, y over room height), velocity, aim as sine and cosine, dead, shooting, catching, dashing, committed (it has used both air moves and cannot steer until it lands), charge, arrow count, shot cooldown, catch cooldown, dash cooldown and jump count (scaled as in the own state), distance over the room diagonal
-- Arrows (`max_tracked_arrows` slots of `ARROW_FEATURES`, 10 each, nearest first): presence, relative position, velocity, direction as sine and cosine, grounded, own, distance
+- Own state (`OWN_FEATURES`, 42): position (room mapped to [-1, 1]), velocity, aim as sine and cosine, dead, shooting, charge, over-charge and cooldown fractions, catching (catch window open) and the catch cooldown fraction, jump count (1 when committed), dashing, dash cooldown fraction, arrow count, and the six controls chosen on the previous step (move as -1/0/1, jump, dive, dash, shoot as 0 for release, 1 for hold and -1 for cancel, aim as sine and cosine). Then a one-hot of the arrow item it holds over the 9 arrow item kinds (`item_<kind>`, all 0 for none), `shield`, the time left of `boots`, `magnet`, `cloak`, `giant` and `hotpotato`, each over its whole duration (8, 5, 6, 8 and 6 s), `low_gravity` (the time left of the room's low gravity over 8 s), `lava_active` (1 once the lava has begun to rise) and `lava_rel_y` (then the lava's surface minus the player's `y` over the room height, clipped, positive while the lava is below; 0 before it rises)
+- Other players (`max_other_players` slots of `PLAYER_FEATURES`, 27 each, nearest first): presence, position relative to the player (x over room width, y over room height), velocity, aim as sine and cosine, dead, shooting, catching, dashing, committed (it has used both air moves and cannot steer until it lands), charge, arrow count, shot cooldown, catch cooldown, dash cooldown and jump count (scaled as in the own state), distance over the room diagonal. Then `teammate` (1 when both players have a `team` and it is the same), `cloaked` (1 for the hidden state of a cloaked player, whose place is that of its last shimmer: the builder reads `clk` and does not guess the true place), `has_item` (it holds an arrow item), `shield`, and the time left of `boots`, `magnet`, `giant` and `hotpotato`, scaled as in the own state
+- Arrows (`max_tracked_arrows` slots of `ARROW_FEATURES`, 21 each, nearest first): presence, relative position, velocity, direction as sine and cosine, grounded, own, distance. Then a one-hot of its `kind` over the 9 arrow item kinds (all 0 for an ordinary arrow), `armed` (an armed mine), and `reach` (an open black hole's reach over 200 px)
+- Items (`max_tracked_items` slots of `ITEM_FEATURES`, default 2, 20 each, nearest first): presence, relative position, distance, and a one-hot of its kind over the 16 kinds of `GET /api/items` (`ITEM_KINDS`)
 - Map: an 11 × 11 occupancy patch of 40 px cells centred on the player's cell, from the `MapEncoder` rasteriser at the room's real size (1 solid, -1 empty, 0 outside the room)
+- Hazards: an 11 × 11 hazard patch over the same cells: 1 for spikes, -1 for a jump pad, 0.5 for a crumbling platform that is set off (`goes_ms` set) and not gone, and 0 elsewhere, outside the room included. Where two share a cell, spikes win over a jump pad, and a jump pad over a crumbling platform. A hazard that the room's settings turn off (its [optional feature](backend.md#matches) is in `disabled_features`) is 0, as it acts on nobody. A crumbling platform with `crumbling_platforms` off still stays solid in the occupancy patch while it is there, as the server keeps it
 
-Positions relative to the player, distances and the nearest-first order use `wrapped_displacement()` ([geometry.py](../../bot2/src/bot/geometry.py)), as the rule-based bot does: on each axis the shorter of the way across the room and the way around its edge. The map patch does not wrap.
+Positions relative to the player, distances and the nearest-first order use `wrapped_displacement()` ([geometry.py](../../bot2/src/bot/geometry.py)), as the rule-based bot does: on each axis the shorter of the way across the room and the way around its edge. The map patches do not wrap.
 
 Flags and presence are 0 or 1, and an empty slot is all zeros. Every value lies in [-1, 1].
 
-**Size:** derived from the config, never written as a constant: `EgocentricObservationConfig().total_size` (282 with the defaults: 24 + 3 × 19 + 8 × 10 + 121).
+**Size:** derived from the config, never written as a constant: `EgocentricObservationConfig().total_size` (573 with the defaults: 42 + 3 × 27 + 8 × 21 + 2 × 20 + 2 × 121). A change of the layout makes every trained model unusable (see [Bot Service](#bot-service-service)).
 
-**Supplied time:** the builder never reads a clock. The caller passes the current time in milliseconds on the same time base as the `shts` (shooting start time), `shcd` (shot cooldown end), `ccd` (catch cooldown end) and `dcd` (dash cooldown end) the server reports. Five own-state features use it, each clamped to [0, 1]. Every one but `overcharge` is in the other-player slots too, computed by the same code:
+**Teams and training:** the stepped training rooms have no teams, so training never sets `teammate`, and a live team room gives the policy an input it never learned. Team training will resolve it.
+
+**Supplied time:** the builder never reads a clock. The caller passes the current time in milliseconds on the same time base as the `shts` (shooting start time), `shcd` (shot cooldown end), `ccd` (catch cooldown end), `dcd` (dash cooldown end), `fx` (effect ends), `roomEffects` and `lava` times the server reports. The time left of each effect and of low gravity, and the lava's surface, use it as below. Five own-state features use it, each clamped to [0, 1]. Every one but `overcharge` is in the other-player slots too, computed by the same code:
 
 - `charge`: `(now_ms - shts) / 800` while shooting, 0 otherwise. 1 is a full charge.
 - `overcharge`: `(now_ms - shts - 800) / 1000` while shooting, 0 otherwise. At 1 the shot breaks.
@@ -293,7 +300,8 @@ Training passes the simulated clock; the live bot passes the sim time of the sta
 
 | Reference | Description |
 |-----------|-------------|
-| [map_encoder.py](../../bot2/src/bot/observation/map_encoder.py) | `MapEncodingConfig`, `MapEncoder` - Block→occupancy grid, used for the patch |
+| [map_encoder.py](../../bot2/src/bot/observation/map_encoder.py) | `MapEncodingConfig`, `MapEncoder` - Block→occupancy grid, used for the occupancy patch |
+| [egocentric.py](../../bot2/src/bot/observation/egocentric.py) | `_hazard_grid()` - Jump pads, spikes and set-off crumbling platforms → hazard grid, used for the hazard patch; each object's box marks every cell it overlaps |
 | [normalizer.py](../../bot2/src/bot/observation/normalizer.py) | `NormalizationConstants` and normalization utilities |
 
 ---
@@ -373,7 +381,7 @@ The CLI trains against one opponent in one process. The lineup trainer trains on
 
 - **Seat**: one opponent player in a room. A seat lists the opponents that may play it; each episode draws one, uniformly, so a name listed twice is drawn twice as often. An entry is a registry model ID, `rule_based`, `rule_based_varied`, `latest` (the run's newest snapshot when the episode starts, or the starting model before the first) or `pool` (a draw from the opponent pool with `opponent_sampling`, as `OpponentPool.draw` makes it, whose rule-based share plays `rule_based_varied`). A seat holds at most one of the two rule-based stages, `pool` counting as `rule_based_varied`. An episode keeps the model it drew until it ends.
 - **Lineup**: the seats of one worker's rooms. One seat is a 1v1 room, with one-life episodes; more than one is a free-for-all, which the last one standing wins (`TerminationConfig.last_one_standing`).
-- **Lineup spec**: a YAML file (`bot2/config/lineups/`) naming a run's starting model (a registry ID in the run's registry), lineups, rooms per worker, decision steps (default 1; the learner decides every `decision_steps` server steps of the rooms' 4 ticks, at most 12, and every step count of the spec counts decisions), planned steps, stop step, seed, learning-rate and entropy schedules, PPO settings, 1v1 and free-for-all rewards, snapshot interval (default 1,000,000), checkpoint interval, evaluation episodes (default 200), extra evaluations and notes. It is read with `yaml.safe_load` and validated by Pydantic, which refuses unknown keys, an empty lineup or seat, a seat with both rule-based stages, a `decision_steps` below 1 or above 12, and a stop step past the planned steps. `check_spec` then refuses, naming the field, a model the run's registry does not hold, a model whose observation size, action dims or activation differ from the starting model's, a model whose `decision_ticks` is not a multiple of the rooms' 4 ticks per step (naming the model and both values), and a stop step not above the starting model's steps. The PPO settings it leaves out are the starting model's.
+- **Lineup spec**: a YAML file naming a run's starting model (a registry ID in the run's registry), lineups, rooms per worker, decision steps (default 1; the learner decides every `decision_steps` server steps of the rooms' 4 ticks, at most 12, and every step count of the spec counts decisions), planned steps, stop step, seed, learning-rate and entropy schedules, PPO settings, 1v1 and free-for-all rewards, snapshot interval (default 1,000,000), checkpoint interval, evaluation episodes (default 200), extra evaluations and notes. It is read with `yaml.safe_load` and validated by Pydantic, which refuses unknown keys, an empty lineup or seat, a seat with both rule-based stages, a `decision_steps` below 1 or above 12, and a stop step past the planned steps. `check_spec` then refuses, naming the field, a model the run's registry does not hold, a model whose observation size, action dims or activation differ from the starting model's, a model whose `decision_ticks` is not a multiple of the rooms' 4 ticks per step (naming the model and both values), and a stop step not above the starting model's steps. The PPO settings it leaves out are the starting model's.
 - **Lineup trainer**: `LineupTrainer`, the multi-process trainer that runs a spec. `train_lineups.py` parses the arguments and calls it; `--init-model-id` and `--stop-after <steps>` (counted from the starting model's steps) override the spec, for short runs.
 
 **Schedules.** The learning rate falls linearly from `learning_rate.start` to 0 at the planned steps and never below `floor` times its start; the entropy coefficient moves linearly from `entropy.start` to `entropy.end`. Both are measured from the starting model's steps, not from 0 and not from a checkpoint's, so a resumed run continues on them.
@@ -384,9 +392,9 @@ The CLI trains against one opponent in one process. The lineup trainer trains on
 
 **Snapshots.** As in self-play, at the first update boundary at or after each multiple of `snapshot_interval` the learner is evaluated and registered as the registry's next generation, whatever its strength; its ID is whatever generation the registry gives it. It plays `eval_episodes` episodes against `rule_based`, against the model that was `latest` (also its `opponent_model_id`) and against each of the spec's extra evaluations (an opponent, which may be `latest`, and a number of opponents), all recorded in `evaluations` with their `num_opponents`. `TrainingMetrics` comes from the `rule_based` evaluation. Every evaluation plays the learner at the spec's `decision_steps`, and the snapshot records `4 × decision_steps` as its `decision_ticks`. The metadata's `hyperparameters` hold the PPO settings, the schedules, the rewards and `lineup_spec` (the spec's name and SHA-256), `notes` are the spec's notes, and `total_episodes` and `training_duration_seconds` count the training episodes and wall-clock seconds of the process that took it. The snapshot joins the pool and becomes `latest`.
 
-**The run's registry.** `--registry` is a copy of `bot2/pretrained/` or any registry of matching models. The trainer refuses `bot2/pretrained/` itself, compared as resolved paths, before any worker starts. As in self-play, the pool is the registry, so a run uses a registry of its own.
+**The run's registry.** `--registry` is any registry that holds the run's starting model and the models its lineups name, such as one that `bot train start` or a curriculum trained into. No trained model is committed, so a run starts from one trained that way. The trainer refuses `bot2/models/`, the shipped models, compared as resolved paths, before any worker starts, telling the user to train into a registry of their own. As in self-play, the pool is the registry, so a run uses a registry of its own.
 
-**Stopping and resuming.** A run stops at its stop step, once a file named `STOP` is in its output directory, on Ctrl+C and on an error (a worker's, or a failed evaluation, which registers nothing). Each time it saves `checkpoint_<steps>.zip` in `--out`, and closes every worker within 15 seconds, killing any still running. It also saves one every `checkpoint_interval` steps. `--resume <checkpoint>` restores the learner, its optimiser and its step count; `latest` is the newest snapshot registered after the starting model by a run of the same spec (by the spec name its metadata records; a copy of `bot2/pretrained/` holds later generations that are not this run's), and a snapshot due by the checkpoint's step and not registered is taken at the first update boundary, before the next rollout.
+**Stopping and resuming.** A run stops at its stop step, once a file named `STOP` is in its output directory, on Ctrl+C and on an error (a worker's, or a failed evaluation, which registers nothing). Each time it saves `checkpoint_<steps>.zip` in `--out`, and closes every worker within 15 seconds, killing any still running. It also saves one every `checkpoint_interval` steps. `--resume <checkpoint>` restores the learner, its optimiser and its step count; `latest` is the newest snapshot registered after the starting model by a run of the same spec (by the spec name its metadata records; a registry can hold later generations that are not this run's), and a snapshot due by the checkpoint's step and not registered is taken at the first update boundary, before the next rollout.
 
 #### Evaluation (`training/policy_rollout.py`)
 
@@ -394,7 +402,7 @@ The CLI trains against one opponent in one process. The lineup trainer trains on
 |-----------|-------------|
 | [policy_rollout.py](../../bot2/src/bot/training/policy_rollout.py) | `run_policy_episodes()`, `PolicyEvaluation` - Play and summarise episodes: outcomes, win rate, decisive win rate, Wilson intervals, play counts |
 
-**Pretrained models.** `bot2/pretrained/` is a committed registry with five models that beat `rule_based`, as a start for further training with `config/from_pretrained.yaml`: `ppo_gen_000` wins by stomps, `ppo_gen_001` by arrows, and `ppo_gen_002`, trained on from `ppo_gen_001`, beats `ppo_gen_001` one on one and in free-for-alls against two copies of it. `ppo_gen_003`, trained on from `ppo_gen_002`, beats `ppo_gen_002` one on one, and wins free-for-alls against two copies of it and against `ppo_gen_001` with `ppo_gen_002`. `ppo_gen_013`, the first model of the [Lineup Trainer](#lineup-trainer-traininglineups), trained on from `ppo_gen_003` by `config/lineups/ppo_gen_013.yaml`, beats `ppo_gen_003` one on one and in free-for-alls against two copies of it, and wins 99% of episodes against both rule-based stages, which `ppo_gen_003` had fallen below; it keeps the ID its run's registry gave it, and its metadata records the spec's SHA-256. Runs write to their registry, so they use a copy of it (see the [bot2 README](../../bot2/README.md#training-on-from-the-pretrained-models)).
+**No pretrained models.** `bot2/pretrained/`, the committed registry of five models trained outside the repository's registries, and the lineup specs and config that trained on from them, were removed when the observation changed (#422): each was built for the 282 values of the observation before it. Training starts from scratch.
 
 `bot model evaluate <id>` loads the SB3 model (a registry model ID, or the path of an SB3 checkpoint such as `checkpoint_2000000.zip`, so a model can be evaluated at a chosen step count) and plays it at its decision interval: a registry model at the `decision_ticks` its metadata records, in steps of `--ticks-per-step` (default 4), which must divide it or the model is refused; a checkpoint, whose interval nothing records, every `--decision-steps` server steps (default 1; refused for a registry model). It prints the interval it played at, and an `--opponent` model plays at its own interval, refused as above if `--ticks-per-step` does not divide it. It plays `--episodes` (default 100) one-life episodes on `--num-envs` (default 4) stepped rooms against `--opponent`, a stage (default `stationary`) or a registry model's ID, sampling actions from the policy, and prints the wins, losses, draws, the win rate and the decisive win rate with their 95% Wilson intervals, then the play counts, kills, deaths, K/D ratio and rewards. It records nothing in the registry, whatever the opponent.
 
@@ -532,12 +540,12 @@ The Bot Service runs live bots: it joins games with them and plays until they le
 |----------|---------|---------|
 | `BOT_SERVICE_HOST`, `BOT_SERVICE_PORT` | `0.0.0.0`, `8080` | Where the service listens |
 | `GAME_SERVER_HTTP_URL`, `GAME_SERVER_WS_URL` | `http://localhost:4000`, `ws://localhost:4000/ws` | The game server |
-| `MODEL_REGISTRY_PATH` | none | The [model registry](#model-registry-trainingregistry). Without it there are only rule-based bots. The image sets it to its [shipped models](#bot-service-service) |
+| `MODEL_REGISTRY_PATH` | none | The [model registry](#model-registry-trainingregistry). Without it, or with a registry of no usable model, there are only rule-based bots. The image sets it to its [shipped models](#bot-service-service) |
 | `DEFAULT_DEVICE` | `cpu` | Where neural network bots run. The image has no CUDA |
 
 **Models** are loaded once, when the service starts, and all bots of a model share it. A model that does not load, or does not fit the observation and the controls, is left out with one line in the log, as is one whose metadata does not validate, such as a `decision_ticks` outside 1 to 50. Each bot decides at its model's [decision interval](#bot-implementations-bots), `20 × decision_ticks` ms of the model's metadata, and `/bots/models` returns each model's `decision_ticks` as part of its `ModelMetadata`. A model added to the registry later is not seen until a restart. Reading a registry writes nothing, so it can be on a read-only filesystem. The process uses one torch thread, as one process has one CPU.
 
-**Shipped model:** a trained model in `bot2/models/`, a model registry in the repository that the service's image contains. It ships `ppo_gen_002` and `ppo_gen_003`. Loading a model can run code from its file, so models come only through a reviewed PR, which copies one there from the registry it was trained in, or from `bot2/pretrained/`, which holds reviewed models trained outside the repository's registries (see the [bot2 README](../../bot2/README.md#shipping-a-model)). `TestShippedModels` fails if one does not load or fit. The model files are stored in Git LFS, and the image build fails when one is an LFS pointer rather than the model. [Pretrained models](#evaluation-trainingpolicy_rolloutpy) are a start for training, and are not in the image.
+**Shipped model:** a trained model in `bot2/models/`, a model registry in the repository that the service's image contains. **None ships**: the models trained before the observation changed (#422) were removed, and `bot2/models/` is a registry with no models until one is trained on the current observation. Until then the service lists no models (`/bots/models` is empty), the game offers the rule-based bot only, and adding a `neural_network` bot answers 400, "Model '<id>' is not available". Loading a model can run code from its file, so models come only through a reviewed PR, which copies one there from the registry it was trained in (see the [bot2 README](../../bot2/README.md#shipping-a-model)). `TestShippedModels` fails if one does not load or fit, and checks today that none ships. The model files are stored in Git LFS, and the image build fails when one is an LFS pointer rather than the model; it builds with no models, and fails without `bot2/models/index.yaml`.
 
 **Deployment:** `task compose` and the [kind deployment](../../k8s/README.md) run the image built from `bot2/Dockerfile` and set `BOT_SERVICE_URL` on the backend. It is never published to a host port or routed to by the tunnel. A release publishes the image as `bot2`, with the shipped models in it; [Running the Bot Service from a Release](../../k8s/README.md#running-the-bot-service-from-a-release) says what a cluster has to set.
 
@@ -695,7 +703,7 @@ checkpoint (no further registration)
 
 ### Lineup Trainer
 ```
-train_lineups.py spec.yaml --registry <copy of pretrained/>
+train_lineups.py spec.yaml --registry <registry of its starting model>
     ↓
 load_spec() → check_spec() against the run's registry
     ↓
@@ -720,7 +728,7 @@ stop step, STOP file, Ctrl+C or an error: checkpoint, workers closed
 | Parameter | Value | Location |
 |-----------|-------|----------|
 | Tick rate | 50 Hz | [constants.py:20](../../bot2/src/bot/models/constants.py#L20) |
-| Observation size | 282 dims, derived from `EgocentricObservationConfig` | [egocentric.py:125](../../bot2/src/bot/observation/egocentric.py#L125) |
+| Observation size | 573 dims, derived from `EgocentricObservationConfig` | [egocentric.py](../../bot2/src/bot/observation/egocentric.py) |
 | Action space | `MultiDiscrete([3, 2, 2, 2, 3, 16])` | [controls.py:87](../../bot2/src/bot/controls.py#L87) |
 | Room size | 800×800 px | [constants.py](../../bot2/src/bot/models/constants.py) |
 | Ticks per step | 4 (80 ms of sim time) | [constants.py](../../bot2/src/bot/models/constants.py) |

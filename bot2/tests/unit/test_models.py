@@ -21,6 +21,7 @@ from bot.models import (
     GameUpdate,
     JoinGameRequest,
     KeyStatusRequest,
+    LavaInfo,
     MessageTypes,
     ObjectTypes,
     PlayerClickRequest,
@@ -672,6 +673,240 @@ class TestGameStateCrumble:
             self.update(full=True, state=self.crumble(gone=True)), existing_state=state
         )
         assert "crumble-1" not in state.blocks
+
+
+class TestGameState:
+    """The game state keeps items, hazards, room effects, lava and settings."""
+
+    @staticmethod
+    def full_update() -> dict:
+        player = {
+            **player_state("p1", x=100.0, y=200.0),
+            "itm": "bomb",
+            "fx": {"shield": 0, "boots": 9000},
+            "clk": True,
+            "team": 2,
+        }
+        return {
+            "fullUpdate": True,
+            "simTimeMs": 5000,
+            "objectStates": {
+                "p1": player,
+                "a1": {
+                    "id": "a1",
+                    "objectType": "arrow",
+                    "x": 300.0,
+                    "y": 300.0,
+                    "dx": 0.0,
+                    "dy": 0.0,
+                    "ag": True,
+                    "own": "p1",
+                    "kind": "mine",
+                    "arm": True,
+                    "rch": 0,
+                    "bnc": 2,
+                },
+                "item-1": {
+                    "id": "item-1",
+                    "objectType": "item",
+                    "x": 400.0,
+                    "y": 380.0,
+                    "rad": 12.0,
+                    "kind": "shield",
+                },
+                "pad-1": {
+                    "id": "pad-1",
+                    "objectType": "jump_pad",
+                    "x": 200.0,
+                    "y": 740.0,
+                    "w": 20.0,
+                    "h": 20.0,
+                },
+                "spikes-1": {
+                    "id": "spikes-1",
+                    "objectType": "spikes",
+                    "x": 220.0,
+                    "y": 740.0,
+                    "w": 20.0,
+                    "h": 20.0,
+                },
+                "crumble-1": TestGameStateCrumble.crumble(gone=False, goes_ms=5400),
+            },
+            "roomEffects": {"lowgravity": 9280},
+            "match": {
+                "phase": "playing",
+                "round": 1,
+                "lava": {"startMs": 4000, "endMs": 24000, "fromY": 640, "toY": -40},
+            },
+            "settings": {
+                "mapRotation": False,
+                "suddenDeath": True,
+                "itemDrops": True,
+                "disabledFeatures": ["crumbling_platforms", "spikes"],
+            },
+        }
+
+    def test_parses_new_objects(self) -> None:
+        """AC1.5: a full update's items, hazards, room effects, lava and disabled
+        features are in the state, and a later update without settings keeps
+        the disabled features."""
+        state = GameState.from_update(GameUpdate.model_validate(self.full_update()))
+
+        player = state.players["p1"]
+        assert player.item == "bomb"
+        assert player.effects == {"shield": 0.0, "boots": 9000.0}
+        assert player.cloaked is True
+        assert player.team == 2
+        arrow = state.arrows["a1"]
+        assert (arrow.kind, arrow.armed, arrow.reach, arrow.bounces) == (
+            "mine",
+            True,
+            0.0,
+            2,
+        )
+        item = state.items["item-1"]
+        assert (item.kind, item.x, item.y, item.radius) == ("shield", 400, 380, 12)
+        pad = state.jump_pads["pad-1"]
+        assert (pad.x, pad.y, pad.width, pad.height) == (200, 740, 20, 20)
+        assert set(state.spikes) == {"spikes-1"}
+        assert state.crumbles["crumble-1"].goes_ms == 5400
+        assert state.crumbles["crumble-1"].set_off
+        assert "crumble-1" in state.blocks
+        assert state.room_effects == {"lowgravity": 9280.0}
+        assert state.lava is not None
+        assert (state.lava.start_ms, state.lava.end_ms) == (4000, 24000)
+        assert (state.lava.from_y, state.lava.to_y) == (640, -40)
+        assert state.disabled_features == ["crumbling_platforms", "spikes"]
+
+        # A later update without settings, room effects or match keeps the disabled
+        # features, and says that no room effect acts and there is no lava.
+        later = GameUpdate.model_validate(
+            {
+                "fullUpdate": False,
+                "objectStates": {"item-1": None, "spikes-1": None},
+            }
+        )
+        state = GameState.from_update(later, existing_state=state)
+        assert state.disabled_features == ["crumbling_platforms", "spikes"]
+        assert state.items == {}
+        assert state.spikes == {}
+        assert set(state.jump_pads) == {"pad-1"}
+        assert state.room_effects == {}
+        assert state.lava is None
+
+        # A full update without settings, as from GET /state, keeps them too.
+        rest = GameUpdate.model_validate({"fullUpdate": True, "objectStates": {}})
+        state = GameState.from_update(rest, existing_state=state)
+        assert state.disabled_features == ["crumbling_platforms", "spikes"]
+
+        # Settings without disabledFeatures turn every feature on again.
+        settings = GameUpdate.model_validate(
+            {
+                "fullUpdate": True,
+                "objectStates": {},
+                "settings": {"mapRotation": False},
+            }
+        )
+        state = GameState.from_update(settings, existing_state=state)
+        assert state.disabled_features == []
+
+    def test_state_without_new_keys_still_parses(self) -> None:
+        """AC1.5: a state with none of the new keys parses, with their defaults."""
+        update = GameUpdate.model_validate(
+            {
+                "fullUpdate": True,
+                "objectStates": {
+                    "p1": player_state("p1"),
+                    "a1": {
+                        "id": "a1",
+                        "objectType": "arrow",
+                        "x": 1.0,
+                        "y": 2.0,
+                        "dx": 0.0,
+                        "dy": 0.0,
+                        "ag": False,
+                    },
+                },
+            }
+        )
+        state = GameState.from_update(update)
+        player = state.players["p1"]
+        assert (player.item, player.effects, player.cloaked) == ("", {}, False)
+        arrow = state.arrows["a1"]
+        assert (arrow.kind, arrow.armed, arrow.reach, arrow.bounces) == (
+            "",
+            False,
+            0.0,
+            0,
+        )
+        assert state.items == {}
+        assert state.jump_pads == {}
+        assert state.spikes == {}
+        assert state.crumbles == {}
+        assert state.room_effects == {}
+        assert state.lava is None
+        assert state.disabled_features == []
+
+    def test_null_values_read_as_none(self) -> None:
+        """The server may send null for an empty map or slot."""
+        player = PlayerState.model_validate(
+            {**player_state("p1"), "itm": None, "fx": None}
+        )
+        assert (player.item, player.effects) == ("", {})
+        update = GameUpdate.model_validate(
+            {
+                "fullUpdate": True,
+                "objectStates": {},
+                "roomEffects": None,
+                "settings": {"disabledFeatures": None},
+            }
+        )
+        assert update.room_effects == {}
+        assert update.settings is not None
+        assert update.settings.disabled_features == []
+
+    def test_taken_item_leaves_the_state(self) -> None:
+        state = GameState.from_update(GameUpdate.model_validate(self.full_update()))
+        taken = {
+            **self.full_update()["objectStates"]["item-1"],
+            "d": True,
+        }
+        update = GameUpdate.model_validate(
+            {"fullUpdate": False, "objectStates": {"item-1": taken}}
+        )
+        state = GameState.from_update(update, existing_state=state)
+        assert "item-1" not in state.items
+
+    def test_gone_crumble_stays_a_crumble(self) -> None:
+        crumble = TestGameStateCrumble.crumble(gone=True, goes_ms=5400)
+        update = GameUpdate.model_validate(
+            {"fullUpdate": True, "objectStates": {"crumble-1": crumble}}
+        )
+        state = GameState.from_update(update)
+        assert "crumble-1" not in state.blocks
+        assert state.crumbles["crumble-1"].gone
+        assert not state.crumbles["crumble-1"].set_off
+
+
+class TestLavaInfo:
+    """The surface moves evenly from fromY to toY between the two times."""
+
+    @pytest.mark.parametrize(
+        ("now_ms", "risen", "surface"),
+        [
+            (0.0, False, 640.0),
+            (4000.0, True, 640.0),
+            (14000.0, True, 300.0),
+            (24000.0, True, -40.0),
+            (90000.0, True, -40.0),
+        ],
+    )
+    def test_surface(self, now_ms: float, risen: bool, surface: float) -> None:
+        lava = LavaInfo.model_validate(
+            {"startMs": 4000, "endMs": 24000, "fromY": 640, "toY": -40}
+        )
+        assert lava.risen(now_ms) is risen
+        assert lava.surface_y(now_ms) == pytest.approx(surface)
 
 
 class TestHTTPAPIModels:

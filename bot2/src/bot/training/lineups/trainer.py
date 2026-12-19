@@ -12,8 +12,8 @@ which weights play depends on the step count, not on the wall clock. Every model
 plays at its own decision interval, and the learner decides every `decision_steps`
 server steps of the default ticks per step.
 
-The run's registry is a copy of `bot2/pretrained/` or any registry of matching
-models; `bot2/pretrained/` itself is refused. A run stops at the stop step, once a
+The run's registry is any registry of matching models that holds its starting
+model; `bot2/models/`, the shipped models, is refused. A run stops at the stop step, once a
 file named STOP is in its output directory, on Ctrl+C and on an error, and saves a
 checkpoint each time; `resume` continues from one.
 """
@@ -74,8 +74,9 @@ from bot.training.registry import (
 
 logger = logging.getLogger(__name__)
 
-PRETRAINED_DIR = Path(__file__).resolve().parents[4] / "pretrained"
-"""The committed registry, `bot2/pretrained/`, which runs must not write to."""
+COMMITTED_REGISTRY_DIR = Path(__file__).resolve().parents[4] / "models"
+"""The committed registry, `bot2/models/` (the shipped models), which runs must not
+write to."""
 
 LOG_INTERVAL_ROLLOUTS = 50
 """Rollouts between the log lines of each lineup's win rate."""
@@ -88,7 +89,7 @@ STOP_FILE = "STOP"
 
 
 class CommittedRegistryError(ValueError):
-    """The run was given `bot2/pretrained/`, which it would write to."""
+    """The run was given `bot2/models/`, which it would write to."""
 
 
 @dataclass(frozen=True)
@@ -145,12 +146,12 @@ def stepped_eval_env_factory(url: str) -> EvalEnvFactory:
 
 
 def is_committed_registry(path: str | Path) -> bool:
-    """Whether a path names `bot2/pretrained/`, however it is written."""
+    """Whether a path names `bot2/models/`, however it is written."""
 
     def normal(p: Path) -> str:
         return os.path.normcase(str(p.expanduser().resolve()))
 
-    return normal(Path(path)) == normal(PRETRAINED_DIR)
+    return normal(Path(path)) == normal(COMMITTED_REGISTRY_DIR)
 
 
 @dataclass
@@ -248,8 +249,8 @@ class LineupTrainer:
 
         Args:
             spec_file: The loaded spec
-            registry_path: The run's registry, a copy of `bot2/pretrained/` or any
-                registry of matching models
+            registry_path: The run's registry, any registry of matching models
+                that holds the starting model
             out_dir: Where checkpoints go, and where a STOP file stops the run
             server_url: The game server's base URL
             init_model_id: The starting model, in place of the spec's
@@ -264,13 +265,13 @@ class LineupTrainer:
             context: The multiprocessing context of the workers (spawn if None)
 
         Raises:
-            CommittedRegistryError: If the registry is `bot2/pretrained/`
+            CommittedRegistryError: If the registry is `bot2/models/`
         """
         if is_committed_registry(registry_path):
             raise CommittedRegistryError(
-                f"The registry {registry_path} is bot2/pretrained/, which a run would "
-                "write its snapshots to. Copy it and pass the copy, for example: "
-                "cp -r pretrained lineup_registry, then --registry ./lineup_registry"
+                f"The registry {registry_path} is bot2/models/, the shipped models, "
+                "which a run would write its snapshots to. Train into a registry of "
+                "your own, for example --registry ./lineup_registry"
             )
         self.spec_file = spec_file
         self.spec = spec_file.spec
@@ -390,8 +391,8 @@ class LineupTrainer:
         """The snapshots this run registered before it was resumed, in order.
 
         They are the models registered after the starting model by a run of this
-        spec. Other models a copy of the pretrained registry holds, or another
-        spec's run registered, can be later generations too.
+        spec. Other models the registry holds, or another spec's run registered,
+        can be later generations too.
         """
         return [
             m

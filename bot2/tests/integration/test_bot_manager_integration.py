@@ -43,9 +43,7 @@ from bot.service.bot_manager import (
 from bot.service.bot_service import app, get_bot_manager
 from bot.training.registry import ModelMetadata, ModelRegistry, StorageBackend
 from tests.conftest import requires_server, unique_room_name
-
-# The registry of the models the Bot Service's image ships
-SHIPPED_MODELS = Path(__file__).parents[2] / "models"
+from tests.unit.registry_models import add_sb3_model
 
 
 def _game_client(manager: BotManager, bot_id: str) -> GameClient:
@@ -1159,12 +1157,16 @@ class TestNeuralNetBotDecisionInterval:
     async def test_bot_decides_at_its_models_interval(
         self, server_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """AC2.4: a bot of ppo_gen_003 recorded at 12 ticks asks its model at most 21
-        times in 5 s, and one of the unchanged ppo_gen_003 at least 40 times."""
-        shipped = ModelRegistry(SHIPPED_MODELS)
+        """AC2.4: a bot of a model recorded at 12 ticks asks its model at most 21
+        times in 5 s, and one of the same model at 4 ticks at least 40 times.
+
+        The model is an untrained model of the current spaces.
+        """
+        registry = ModelRegistry(tmp_path / "unchanged")
+        model_id = add_sb3_model(registry)
         slow_registry = ModelRegistry(tmp_path / "registry")
-        shipped.copy_model("ppo_gen_003", slow_registry)
-        metadata = slow_registry.get_metadata("ppo_gen_003")
+        registry.copy_model(model_id, slow_registry)
+        metadata = slow_registry.get_metadata(model_id)
         assert metadata.decision_ticks == 4
         StorageBackend(slow_registry.registry_path).save_metadata(
             ModelMetadata.model_validate(
@@ -1173,13 +1175,13 @@ class TestNeuralNetBotDecisionInterval:
         )
         ws_url = server_url.replace("http://", "ws://") + "/ws"
         managers = {
-            "Unchanged": BotManager(shipped, http_url=server_url, ws_url=ws_url),
+            "Unchanged": BotManager(registry, http_url=server_url, ws_url=ws_url),
             "TwelveTicks": BotManager(
                 slow_registry, http_url=server_url, ws_url=ws_url
             ),
         }
         predictions = {
-            name: _count_predictions(manager, "ppo_gen_003", monkeypatch)
+            name: _count_predictions(manager, model_id, monkeypatch)
             for name, manager in managers.items()
         }
 
@@ -1198,7 +1200,7 @@ class TestNeuralNetBotDecisionInterval:
                             room_password=created.room_password or "",
                             bot_config=BotConfig(
                                 bot_type="neural_network",
-                                model_id="ppo_gen_003",
+                                model_id=model_id,
                                 player_name=name,
                             ),
                         )

@@ -22,9 +22,11 @@ def _write_zip(path: Path) -> None:
 
 
 def _write_models(repo_root: Path) -> list[Path]:
-    """Write one zip archive model per model directory, and return their paths."""
+    """Write two zip archive models per model directory, and return their paths."""
     paths = [
-        repo_root / model_dir / "ppo_gen_000" / "model.zip" for model_dir in MODEL_DIRS
+        repo_root / model_dir / model_id / "model.zip"
+        for model_dir in MODEL_DIRS
+        for model_id in ("ppo_gen_000", "ppo_gen_001")
     ]
     for path in paths:
         _write_zip(path)
@@ -47,8 +49,7 @@ class TestLfsPointerCheck:
 
     def test_pointer_is_named(self, tmp_path: Path) -> None:
         paths = _write_models(tmp_path)
-        _write_zip(tmp_path / MODEL_DIRS[1] / "ppo_gen_001" / "model.zip")
-        paths[1].write_text(LFS_POINTER)
+        paths[0].write_text(LFS_POINTER)
 
         with pytest.raises(pytest.exit.Exception) as exc_info:
             check_lfs_pointers(tmp_path)
@@ -56,7 +57,6 @@ class TestLfsPointerCheck:
         message = str(exc_info.value)
         assert "bot2/models/models/ppo_gen_000/model.zip" in message
         assert "ppo_gen_001" not in message
-        assert "bot2/pretrained/models" not in message
         assert "probably a Git LFS pointer" in message
         assert "git lfs pull" in message
         assert exc_info.value.returncode == pytest.ExitCode.USAGE_ERROR
@@ -70,8 +70,8 @@ class TestLfsPointerCheck:
 
         assert str(exc_info.value).startswith(
             "Not a zip archive, probably a Git LFS pointer: "
-            "bot2/pretrained/models/ppo_gen_000/model.zip, "
-            "bot2/models/models/ppo_gen_000/model.zip. "
+            "bot2/models/models/ppo_gen_000/model.zip, "
+            "bot2/models/models/ppo_gen_001/model.zip. "
         )
 
     def test_no_models_passes(self, tmp_path: Path) -> None:
@@ -83,8 +83,10 @@ class TestLfsPointerSessionStart:
 
     def test_repo_root_is_the_repository_root(self) -> None:
         assert (REPO_ROOT / "bot2" / "tests" / "conftest.py").is_file()
+        # Each model directory is in a registry, whose index exists even when it
+        # holds no model (and git keeps no empty models/ directory).
         for model_dir in MODEL_DIRS:
-            assert (REPO_ROOT / model_dir).is_dir()
+            assert (REPO_ROOT / model_dir).parent.joinpath("index.yaml").is_file()
 
     def test_hook_stops_the_session_on_a_pointer(
         self,
@@ -100,5 +102,5 @@ class TestLfsPointerSessionStart:
         with pytest.raises(pytest.exit.Exception) as exc_info:
             conftest.pytest_sessionstart(request.session)
 
-        assert "bot2/pretrained/models/ppo_gen_000/model.zip" in str(exc_info.value)
+        assert "bot2/models/models/ppo_gen_000/model.zip" in str(exc_info.value)
         assert exc_info.value.returncode == pytest.ExitCode.USAGE_ERROR

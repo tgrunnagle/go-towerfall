@@ -77,6 +77,16 @@ class GameConstants(BaseModel):
     BLOCK_SIZE_UNIT_METERS: float = 1.0
     BLOCK_SIZE_UNIT_PIXELS: float = 20.0  # BLOCK_SIZE_UNIT_METERS * PX_PER_METER
 
+    # Item constants
+    ITEM_RADIUS_PX: float = 12.0
+    FEATHER_BOOTS_DURATION_SEC: float = 8.0
+    MAGNET_DURATION_SEC: float = 5.0
+    CLOAK_DURATION_SEC: float = 6.0
+    GIANT_DURATION_SEC: float = 8.0
+    HOT_POTATO_FUSE_SEC: float = 6.0
+    LOW_GRAVITY_DURATION_SEC: float = 8.0
+    BLACK_HOLE_REACH_PX: float = 200.0
+
 
 # Module-level instance for convenient access
 GAME_CONSTANTS = GameConstants()
@@ -123,6 +133,54 @@ class StateKeys:
     CATCH_COOLDOWN_UNTIL = "ccd"
     JUMP_COUNT = "jc"
     ARROW_COUNT = "ac"
+
+
+ITEM_KINDS: tuple[str, ...] = (
+    "bomb",
+    "shield",
+    "swap",
+    "bouncy",
+    "mine",
+    "split",
+    "ghost",
+    "blink",
+    "blackhole",
+    "recall",
+    "boots",
+    "magnet",
+    "cloak",
+    "giant",
+    "hotpotato",
+    "lowgravity",
+)
+"""Every kind of item, in the order the server's `ItemKinds()` lists them
+(backend/pkg/server/game_objects/item_kinds.go). A test on each side compares the
+two, so a kind added to one fails until the other follows."""
+
+ARROW_ITEM_KINDS: tuple[str, ...] = (
+    "bomb",
+    "swap",
+    "bouncy",
+    "mine",
+    "split",
+    "ghost",
+    "blink",
+    "blackhole",
+    "recall",
+)
+"""The arrow items among `ITEM_KINDS`, in the same order: the kinds a player can
+hold in its slot (`itm`) and an arrow can have (`kind`)."""
+
+SHIELD_KIND: str = "shield"
+"""The player item without a time limit: its end in `fx` is 0."""
+
+LOW_GRAVITY_KIND: str = "lowgravity"
+"""The room item, in a state's `room_effects`."""
+
+FEATURE_JUMP_PADS: str = "jump_pads"
+FEATURE_SPIKES: str = "spikes"
+FEATURE_CRUMBLING_PLATFORMS: str = "crumbling_platforms"
+"""Names of the optional hazard features, as `disabledFeatures` lists them."""
 
 
 TICK_MS: int = 20

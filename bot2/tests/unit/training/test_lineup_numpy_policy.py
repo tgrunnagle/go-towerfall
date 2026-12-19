@@ -1,12 +1,11 @@
 """Unit tests for the numpy copy of a policy that lineup workers play (issue #388).
 
 Tests cover:
-- Its logits, against the SB3 policy's, for ppo_gen_001 and a deeper relu network
+- Its logits, against the SB3 policy's, for a two-layer tanh network and a deeper
+  relu network
 - The actions it samples, against the softmax of those logits
 - Every activation an SB3 network may have
 """
-
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -24,7 +23,6 @@ from bot.training.lineups.numpy_policy import (
 )
 from tests.unit.fixed_spaces_env import FixedSpacesEnv
 
-_BOT2 = Path(__file__).resolve().parents[3]
 SAMPLES = 20_000
 
 
@@ -71,6 +69,19 @@ def observations() -> np.ndarray:
     return rng.uniform(-1, 1, (8, *shape)).astype(np.float32)
 
 
+def two_layer_tanh_model() -> PPO:
+    """A network of two tanh layers, 256 and 128 wide."""
+    return PPO(
+        "MlpPolicy",
+        FixedSpacesEnv(),
+        seed=2,
+        device="cpu",
+        n_steps=8,
+        batch_size=8,
+        policy_kwargs={"net_arch": [256, 128], "activation_fn": nn.Tanh},
+    )
+
+
 def deep_relu_model() -> PPO:
     return PPO(
         "MlpPolicy",
@@ -84,18 +95,16 @@ def deep_relu_model() -> PPO:
 
 
 class TestNumpyPolicy:
-    @pytest.mark.parametrize("model_name", ["ppo_gen_001", "deep_relu"])
+    @pytest.mark.parametrize("model_name", ["two_layer_tanh", "deep_relu"])
     def test_matches_the_sb3_policy(
         self, model_name: str, observations: np.ndarray
     ) -> None:
         """AC2.1: equal logits, and samples that follow their softmax."""
-        if model_name == "deep_relu":
-            model = deep_relu_model()
-        else:
-            path = _BOT2 / "pretrained" / "models" / model_name / "model.zip"
-            model = PPO.load(path, device="cpu")
+        model = (
+            deep_relu_model() if model_name == "deep_relu" else two_layer_tanh_model()
+        )
         # A fixed seed: a correct sampler still fails each test 1% of the time.
-        policy = NumpyPolicy(export_weights(model.policy), CONTROL_DIMS, seed=1)
+        policy = NumpyPolicy(export_weights(model.policy), CONTROL_DIMS, seed=2)
 
         logits = policy.logits(observations)
         np.testing.assert_allclose(logits, sb3_logits(model, observations), atol=1e-5)

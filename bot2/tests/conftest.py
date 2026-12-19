@@ -47,7 +47,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # The directories, from the repository root, whose */model.zip files are stored
 # in Git LFS (see .gitattributes).
-MODEL_DIRS = ("bot2/pretrained/models", "bot2/models/models")
+MODEL_DIRS = ("bot2/models/models",)
 
 
 def check_lfs_pointers(repo_root: Path) -> None:
