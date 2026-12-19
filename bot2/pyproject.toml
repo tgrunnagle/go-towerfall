@@ -94,7 +94,8 @@ dev = [
     "hatchling>=1.33.0",
     "pytest-cov>=7.1.0",
 ]
-# What only training and the command line use, and the CUDA build of torch
+# What only training and the command line use, and the CUDA build of torch (the PyPI
+# build on macOS)
 training = [
     "httpcore>=1.0.9",
     "matplotlib>=3.11.2",

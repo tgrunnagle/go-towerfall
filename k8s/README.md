@@ -6,7 +6,7 @@ This directory contains Kubernetes manifests for deploying the go-towerfall appl
 
 ### Required Tools
 
-- Docker: Docker Desktop (with the WSL2 backend on Windows), Docker Desktop, OrbStack or Colima on macOS, or Docker Engine on Linux
+- Docker: on Windows, Docker Desktop with the WSL2 backend; on macOS, Docker Desktop, OrbStack or Colima; on Linux, Docker Engine
 - kubectl
 - kind (Kubernetes in Docker) - install via `task k8s:install-kind`
 - [Git LFS](https://git-lfs.com), with the LFS objects fetched (`git lfs pull`): the bot2 image contains the shipped models, and its build fails on an LFS pointer

@@ -12,7 +12,7 @@ go.mod text eol=lf
 go.sum text eol=lf
 
 # A CRLF shell script fails in any bash but Git Bash's (`set: pipefail\r: invalid option`),
-# so keep scripts LF in a Windows checkout too: macOS, Linux and the images run them
+# so keep scripts LF in a Windows checkout too: macOS and Linux run them
 *.sh text eol=lf
 
 # Shipped bot2 models are stored in Git LFS (run `git lfs install` once before cloning)

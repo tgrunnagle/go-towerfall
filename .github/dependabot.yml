@@ -9,8 +9,8 @@ version: 2
 # would change only the FROM line:
 # - Go: also bump go-version in backend.yml and toolchain in backend/go.mod, or
 #   CI tests one version and ships another.
-# - Node: also bump node-version in frontend.yml and frontend-e2e.yml, for the
-#   same reason.
+# - Node: also bump node-version in frontend.yml, frontend-e2e.yml and
+#   dev-platforms.yml, for the same reason.
 # - Python: for a minor version, also bump bot2/.python-version, which uv reads.
 #   A patch version changes only the image, which stays pinned to one.
 #

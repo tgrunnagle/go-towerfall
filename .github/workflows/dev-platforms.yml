@@ -15,8 +15,10 @@ on:
 permissions:
   contents: read
 
+# One group per ref: GitHub keeps one pending run per group, so with a shared group a
+# dispatch on one branch would cancel another branch's queued run.
 concurrency:
-  group: ${{ github.workflow }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
