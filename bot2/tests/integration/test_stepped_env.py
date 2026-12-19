@@ -766,8 +766,15 @@ class TestSteppedRoomHazards:
             actions = None
             objects = state["objectStates"]
             walker = objects[walker_id]
-            if direction and abs(walker["x"] - FOUNDRY_CRUMBLE_X) < 10:
-                # Stop on the platform, so that it sets it off.
+            reached = (
+                walker["x"] >= FOUNDRY_CRUMBLE_X
+                if direction == "d"
+                else walker["x"] <= FOUNDRY_CRUMBLE_X
+            )
+            if direction and reached:
+                # Stop on the platform, so that it sets it off. A step walks
+                # about 24 px, so the walker stops within that of its middle,
+                # well inside the 120 px wide platform.
                 actions = {
                     walker_id: [{"type": "key", "key": direction, "isDown": False}]
                 }
