@@ -29,7 +29,7 @@ from bot.controls import (
 from bot.geometry import wrapped_displacement
 from bot.gym.stepped_env import SteppedVecEnv, bot_action_to_json
 from bot.gym.termination import TerminationConfig
-from bot.models import GAME_CONSTANTS, ArrowState, GameState, PlayerState
+from bot.models import GAME_CONSTANTS, ArrowState, GameState, PlayerState, RoomSettings
 from bot.models.constants import DEFAULT_TICKS_PER_STEP, TICK_MS
 from bot.observation.egocentric import OWN_FEATURES
 from tests.conftest import requires_server, unique_room_name
@@ -833,3 +833,91 @@ class TestSteppedRoomHazards:
 
         assert saw_item, "no item appeared in 60 s with a drop every 2 s"
         assert saw_crumble_change, "the platform never changed under the player"
+
+
+HAZARD_ENVS = 4
+HAZARD_MAX_EPISODES = 40
+"""Episodes the env test plays at most before it gives up on a death in the lava."""
+
+
+@pytest.mark.integration
+class TestSteppedEnvRoomSettings:
+    """A run's room settings, through the environment (#423 AC4.1)."""
+
+    @requires_server
+    def test_items_crumbles_and_lava_reach_the_states(self, server_url: str) -> None:
+        """Step 4 Foundry rooms with an item every 2 s and the lava 10 s after
+        each reset, through whole one-life episodes.
+
+        An agent that starts on the floor walks onto the crumbling platform and
+        stops there, so the platform goes under it; the others stand still. The
+        states hold items and the platform's change, and the agent's deaths in
+        the lava, which nobody is credited with, end episodes with cause other.
+        """
+        env = SteppedVecEnv(
+            num_envs=HAZARD_ENVS,
+            http_url=server_url,
+            seed=0,
+            room_settings=RoomSettings(
+                map_types=["foundry"],
+                item_drops=True,
+                item_drop_interval_sec=2,
+                sudden_death=True,
+                lava_delay_sec=10,
+            ),
+            termination_config=TerminationConfig.one_life(max_timesteps=750),
+            room_name_prefix=unique_room_name("RoomSettings"),
+        )
+        saw_item = saw_crumble_gone = False
+        episodes: list[dict[str, Any]] = []
+        targets: list[float | None] = [None] * HAZARD_ENVS
+        try:
+            env.reset()
+            targets = [self._target(env, i) for i in range(HAZARD_ENVS)]
+            while len(episodes) < HAZARD_MAX_EPISODES and not any(
+                e["cause"] == "other" for e in episodes
+            ):
+                actions = np.stack(
+                    [
+                        np.array(self._walk(env, i, targets), dtype=np.int64)
+                        for i in range(HAZARD_ENVS)
+                    ]
+                )
+                _, _, dones, infos = env.step(actions)
+                for i in range(HAZARD_ENVS):
+                    state = env.game_state(i)
+                    saw_item |= bool(state.items)
+                    for crumble_id, crumble in state.crumbles.items():
+                        if crumble.gone:
+                            saw_crumble_gone = True
+                            assert crumble_id not in state.blocks
+                    if dones[i]:
+                        episodes.append(infos[i]["episode"])
+                        targets[i] = self._target(env, i)
+        finally:
+            env.close()
+
+        assert saw_item, "no state held an item, with a drop every 2 s"
+        assert saw_crumble_gone, "no state showed the crumbling platform gone"
+        causes = [(e["outcome"], e["cause"]) for e in episodes]
+        assert ("loss", "other") in causes, causes
+
+    @staticmethod
+    def _target(env: SteppedVecEnv, index: int) -> float | None:
+        """Where the agent of a room walks this episode: the platform's middle if
+        it starts on the floor, else nowhere."""
+        agent = env.game_state(index).players[env.agent_id(index)]
+        return FOUNDRY_CRUMBLE_X if agent.y > FLOOR_Y else None
+
+    @staticmethod
+    def _walk(
+        env: SteppedVecEnv, index: int, targets: list[float | None]
+    ) -> tuple[int, ...]:
+        """Move towards the room's target until within a step's walk of it."""
+        target = targets[index]
+        agent = env.game_state(index).players[env.agent_id(index)]
+        if target is None or abs(agent.x - target) < 24.0:
+            targets[index] = None
+            return Controls().to_action()
+        move = Move.RIGHT if agent.x < target else Move.LEFT
+        return Controls(move=move).to_action()

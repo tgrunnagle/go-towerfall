@@ -171,6 +171,7 @@ class MetricsLogger:
                     "win_by_stomp": float(episode_data.win_by_stomp),
                     "loss_by_arrow": float(episode_data.loss_by_arrow),
                     "loss_by_stomp": float(episode_data.loss_by_stomp),
+                    "loss_by_other": float(episode_data.loss_by_other),
                     "trade": float(episode_data.trade),
                     "catches": float(episode_data.catches),
                     "shots": float(episode_data.shots),

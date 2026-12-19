@@ -9,7 +9,10 @@
 # The training configuration of every step, relative to this file. Its
 # opponent and total_timesteps are replaced by each step's, and its
 # registry_path and checkpoint_dir do not apply. Its init_model_id, if set, is
-# where the first step starts.
+# where the first step starts. Every step trains and is evaluated on its
+# game_config's room settings (map_type or map_types, item_drops, item_kinds,
+# item_drop_interval_sec, sudden_death, lava_delay_sec, disabled_features), so
+# a base config that sets them trains on those maps and mechanics from scratch.
 config: training.yaml
 
 # opponent: stationary, rule_based, rule_based_varied or self_play

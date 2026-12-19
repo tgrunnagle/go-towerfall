@@ -164,7 +164,7 @@ def validate(
         console.print("[bold]Game Config:[/bold]")
         game = config.game_config
         console.print(f"  Room Name: {game.room_name}")
-        console.print(f"  Map Type: {game.map_type}")
+        console.print(f"  Room Settings: {game.room_settings.describe()}")
         console.print(f"  Max Game Duration: {game.max_game_duration_sec}s")
         console.print(f"  Max Episode Steps: {config.max_episode_steps}")
 

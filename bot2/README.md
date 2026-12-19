@@ -90,6 +90,38 @@ The opponent is a **stage**, set with `opponent` in the config or `--opponent`:
   standoff drawn anew for each episode, so the agent cannot learn one bot's habits.
   Training on it is evaluated against `rule_based`, so win rates stay comparable.
 
+Episodes stay one-life on every map. A death that no opponent is credited with
+(spikes, lava, the agent's own bomb) is a loss with cause **other**; an opponent dying
+so is a draw, which earns the learner nothing. Training logs `loss_by_other` beside the
+arrow and stomp counts, and evaluations count `losses_by_other`.
+
+#### Room settings
+
+By default every room plays the `default` map with no items and every hazard on. The
+**room settings** in `game_config` change that for training and every evaluation of
+the run:
+
+```yaml
+game_config:
+  room_name: "Training"
+  map_types: [foundry, default]   # room i plays map_types[i % 2]: 2 of 4 rooms each
+  item_drops: true                # items drop (every kind unless item_kinds names some)
+  item_kinds: [bomb, shield]      # needs item_drops
+  item_drop_interval_sec: 5       # 1 to 60, default 10; needs item_drops
+  sudden_death: true              # the lava rises in every episode
+  lava_delay_sec: 30              # 0 to 60 s after each reset, default 40; needs sudden_death
+  disabled_features: [spikes]     # jump_pads, spikes and crumbling_platforms
+```
+
+`map_type: foundry` is the same as `map_types: [foundry]`; setting both is refused.
+Each room keeps its map for the whole run, so a run of one room sees one map. A setting
+that breaks a rule is refused at load with the field named, and a game server that
+predates one answers 400, which stops the run with the server's message; rebuild it
+with `task compose`. A config that sets none creates the rooms it always did. A lineup
+spec takes the same fields at its top level. Each player sees what the server would
+show it: a cloaked opponent is where it last shimmered in the learner's observation.
+`model evaluate --config config/training.yaml` evaluates on the same settings.
+
 To train against one registry model instead of a stage, set `opponent_model_id` in
 the config; the run is then evaluated against that model. To start a run from a
 registry model's weights, set `init_model_id` (or `--init-model-id`), with any opponent.
@@ -113,6 +145,10 @@ uv run python -m bot.cli train curriculum start config/curriculum.yaml --backgro
 uv run python -m bot.cli train curriculum status <curriculum-id>
 uv run python -m bot.cli train curriculum resume <curriculum-id>
 ```
+
+Every step trains on the base config's room settings (see Room settings above), so a
+curriculum whose base config sets `map_types`, `item_drops` and `sudden_death` trains on
+those maps and mechanics from scratch.
 
 Each step is an ordinary run, which `train list` shows, and starts from the model the
 one before it registered last. The whole file is checked before anything is trained.
@@ -198,7 +234,8 @@ A run registers its snapshots in its registry, so give it a registry that holds 
 starting model and every model its lineups name, such as one that `bot train start` or a
 curriculum trained into. No spec is committed: the specs of the earlier runs named the
 models removed in #422. A spec's fields are those of `LineupSpec` in
-[spec.py](src/bot/training/lineups/spec.py). Run one, stopped 2,000,000 steps after its
+[spec.py](src/bot/training/lineups/spec.py), with the room settings (see Room settings
+above) at its top level for every worker's rooms and every evaluation. Run one, stopped 2,000,000 steps after its
 starting model:
 
 ```bash
@@ -397,7 +434,8 @@ uv run python -m bot.cli train curriculum resume <id>               # Continue i
 uv run python -m bot.cli model list                     # List all models
 uv run python -m bot.cli model show <model-id>          # Show model details
 uv run python -m bot.cli model compare <id1> <id2>      # Compare models
-uv run python -m bot.cli model evaluate <id>            # Win rate (95% CI), and wins by arrow and by stomp, over 100 one-life episodes vs stationary
+uv run python -m bot.cli model evaluate <id>            # Win rate (95% CI), wins and losses by cause and each cause's share, over 100 one-life episodes vs stationary
+uv run python -m bot.cli model evaluate <id> --opponent rule_based --config config/training.yaml  # On the config's maps, items and hazards
 uv run python -m bot.cli model evaluate <id> --opponent rule_based --episodes 200  # vs the rule-based stage
 uv run python -m bot.cli model evaluate .training_runs/<run-id>/checkpoints/checkpoint_2000000.zip --episodes 200  # Evaluate a checkpoint
 uv run python -m bot.cli model evaluate <checkpoint>.zip --decision-steps 3  # A checkpoint trained at 3 decision steps (a registry model plays at the interval it records)

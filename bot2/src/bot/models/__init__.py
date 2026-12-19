@@ -63,6 +63,9 @@ from bot.models.game_state import (
     RoomSettingsUpdate,
 )
 
+# The room settings of a training run
+from bot.models.room_settings import RoomSettings
+
 # WebSocket models
 from bot.models.websocket import (
     ClientStateRequest,
@@ -101,6 +104,7 @@ __all__ = [
     "LavaInfo",
     "MatchUpdate",
     "RoomSettingsUpdate",
+    "RoomSettings",
     # HTTP API
     "MapInfo",
     "GetMapsResponse",

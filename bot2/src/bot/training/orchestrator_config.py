@@ -21,6 +21,7 @@ from bot.gym.opponents import (
     unknown_opponent_message,
 )
 from bot.models import DEFAULT_TICKS_PER_STEP, MAX_TICKS_PER_STEP, TICK_MS
+from bot.models.room_settings import ROOM_SETTING_FIELDS
 from bot.training.server_manager import TrainingGameConfig
 
 UNUSED_GAME_CONFIG_KEYS: tuple[str, ...] = ("tick_multiplier", "max_kills")
@@ -39,6 +40,14 @@ DEFAULT_CHECKPOINT_DIR = "./checkpoints"
 The CLI sets one for each run, `<run directory>/checkpoints`, so this is used
 only by an orchestrator built without the CLI.
 """
+
+
+def _is_unset(value: Any) -> bool:
+    """Whether a room setting is at its default, which `to_dict` leaves out.
+
+    0 is a setting (a lava delay of 0 s), so it is compared by identity.
+    """
+    return value is None or value is False or value == []
 
 
 @dataclass(frozen=True)
@@ -124,8 +133,11 @@ class OrchestratorConfig:
         game_server_url: URL of the game server HTTP API; the server must run
             with TRAINING_STEP_API_ENABLED=true
         game_config: Configuration for training game instances. The stepped
-            environment uses map_type, disable_respawn_timer and
-            max_game_duration_sec (the episode's sim-time limit); from_dict
+            environment uses the room settings (map_type or map_types,
+            item_drops, item_kinds, item_drop_interval_sec, sudden_death,
+            lava_delay_sec and disabled_features; see `RoomSettings`),
+            disable_respawn_timer and max_game_duration_sec (the episode's
+            sim-time limit), in training and in every evaluation; from_dict
             rejects tick_multiplier and max_kills
         ppo_config: Stable-Baselines3 PPO hyperparameters
         metrics_config: Configuration for training metrics logging
@@ -311,6 +323,7 @@ class OrchestratorConfig:
                 key: value
                 for key, value in asdict(self.game_config).items()
                 if key not in UNUSED_GAME_CONFIG_KEYS
+                and not (key in ROOM_SETTING_FIELDS and _is_unset(value))
             },
             "ppo_config": self.ppo_config.model_dump(),
             "metrics_config": asdict(self.metrics_config),

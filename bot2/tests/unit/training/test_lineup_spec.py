@@ -131,6 +131,89 @@ class TestLineupSpec:
         assert message in str(error.value)
 
     @pytest.mark.parametrize(
+        ("overrides", "field", "message"),
+        [
+            (
+                {"map_type": "foundry", "map_types": ["default"]},
+                "map_type and map_types",
+                "set one of them",
+            ),
+            (
+                {"disabled_features": ["spikes", "lava"]},
+                "disabled_features",
+                "'lava' is not a feature",
+            ),
+            (
+                {"disabled_features": ["awards"]},
+                "disabled_features",
+                "'awards' is not a feature",
+            ),
+            (
+                {"disabled_features": ["spikes", "spikes"]},
+                "disabled_features",
+                "listed more than once",
+            ),
+            ({"item_kinds": ["bomb"]}, "item_kinds", "needs item_drops"),
+            (
+                {"item_drops": True, "item_kinds": ["sword"]},
+                "item_kinds",
+                "'sword' is not an item kind",
+            ),
+            (
+                {"item_drop_interval_sec": 5},
+                "item_drop_interval_sec",
+                "needs item_drops",
+            ),
+            ({"lava_delay_sec": 30}, "lava_delay_sec", "needs sudden_death"),
+            (
+                {"sudden_death": True, "lava_delay_sec": 61},
+                "lava_delay_sec",
+                "less than or equal to 60",
+            ),
+            ({"map_types": []}, "map_types", "at least 1 item"),
+        ],
+    )
+    def test_room_settings_validation(
+        self, tmp_path: Path, overrides: dict[str, Any], field: str, message: str
+    ) -> None:
+        """AC1.2: room settings that break a rule are refused, naming the field."""
+        path = tmp_path / "spec.yaml"
+        path.write_text(yaml.safe_dump(spec_values(**overrides)), encoding="utf-8")
+        with pytest.raises(LineupSpecError) as error:
+            load_spec(path)
+        assert field in str(error.value)
+        assert message in str(error.value)
+
+    def test_room_settings(self, tmp_path: Path) -> None:
+        """A spec's room settings, apart from the rest; map_type means a list of one."""
+        path = tmp_path / "spec.yaml"
+        path.write_text(
+            yaml.safe_dump(
+                spec_values(
+                    map_types=["foundry", "default"],
+                    item_drops=True,
+                    sudden_death=True,
+                    lava_delay_sec=30,
+                    disabled_features=["spikes"],
+                )
+            ),
+            encoding="utf-8",
+        )
+        settings = load_spec(path).spec.room_settings
+        assert settings.maps == ("foundry", "default")
+        assert settings.create_fields() == {
+            "itemDrops": True,
+            "suddenDeath": True,
+            "lavaDelaySec": 30,
+            "disabledFeatures": ["spikes"],
+        }
+        path.write_text(yaml.safe_dump(spec_values(map_type="keep")), encoding="utf-8")
+        assert load_spec(path).spec.room_settings.maps == ("keep",)
+        path.write_text(yaml.safe_dump(spec_values()), encoding="utf-8")
+        default = load_spec(path).spec.room_settings
+        assert (default.maps, default.create_fields()) == (("default",), {})
+
+    @pytest.mark.parametrize(
         ("decision_steps", "message"),
         [
             (0, "greater than or equal to 1"),

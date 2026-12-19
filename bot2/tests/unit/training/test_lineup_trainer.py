@@ -30,6 +30,7 @@ from bot.training.lineups.trainer import (
 )
 from bot.training.registry import ModelMetadata, ModelRegistry
 from tests.unit.registry_models import add_sb3_model
+from tests.unit.training.lineup_fakes import read_records
 from tests.unit.training.lineup_helpers import (
     ScriptedEvaluations,
     make_trainer,
@@ -71,6 +72,38 @@ class TestLineupTrainer:
         env = stepped_eval_env_factory("http://fake")(evaluations.specs[0])
         assert isinstance(env, SteppedVecEnv)
         assert env.decision_steps == 3
+        env.close()
+
+    def test_room_settings_reach_workers_and_evaluations(self, tmp_path: Path) -> None:
+        """A spec's room settings create every worker's rooms and every
+        evaluation's (#423)."""
+        settings = {
+            "map_types": ["foundry", "default"],
+            "item_drops": True,
+            "sudden_death": True,
+            "lava_delay_sec": 30,
+            "disabled_features": ["spikes"],
+        }
+        evaluations = ScriptedEvaluations()
+        records = tmp_path / "records"
+        records.mkdir()
+        make_trainer(
+            tmp_path,
+            spec=write_spec(tmp_path / "spec.yaml", **settings),
+            evaluations=evaluations,
+            record_dir=records,
+            stop_after=1600,
+        ).run()
+        expected = load_spec(tmp_path / "spec.yaml").spec.room_settings
+        assert expected.maps == ("foundry", "default")
+        written = read_records(records, "settings")
+        assert sorted(written) == [0, 1]
+        assert all(entries == [expected.model_dump()] for entries in written.values())
+        assert evaluations.specs
+        assert all(spec.room_settings == expected for spec in evaluations.specs)
+        env = stepped_eval_env_factory("http://fake")(evaluations.specs[0])
+        assert isinstance(env, SteppedVecEnv)
+        assert env.room_settings == expected
         env.close()
 
     def test_snapshots_on_interval(self, run: tuple[LineupRunResult, Path]) -> None:
