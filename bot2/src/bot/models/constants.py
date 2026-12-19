@@ -100,10 +100,6 @@ class ObjectTypes:
     BULLET = "bullet"
     BLOCK = "block"
     ARROW = "arrow"
-    ITEM = "item"
-    JUMP_PAD = "jump_pad"
-    SPIKES = "spikes"
-    CRUMBLE = "crumble"
 
 
 # State key constants (short names sent by server)
@@ -137,17 +133,6 @@ class StateKeys:
     CATCH_COOLDOWN_UNTIL = "ccd"
     JUMP_COUNT = "jc"
     ARROW_COUNT = "ac"
-    ARROW_OWNER = "own"
-    ITEM = "itm"
-    EFFECTS = "fx"
-    CLOAKED = "clk"
-    KIND = "kind"
-    BOUNCES = "bnc"
-    ARMED = "arm"
-    REACH = "rch"
-    TEAM = "team"
-    GONE = "gone"
-    GOES_MS = "goesMs"
 
 
 ITEM_KINDS: tuple[str, ...] = (

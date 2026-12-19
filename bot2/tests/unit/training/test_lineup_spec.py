@@ -1,6 +1,7 @@
 """Unit tests for lineup specs and seats (issue #388, scenario 1).
 
 Tests cover:
+- The learning-rate and entropy schedules
 - The specs that are refused, and the field each message names
 - Who plays a seat, and that each draw depends only on what it should
 """
@@ -14,12 +15,63 @@ import pytest
 import yaml
 
 from bot.training.lineups.seats import PoolState, SeatChooser
-from bot.training.lineups.spec import LineupSpecError, check_spec, load_spec
+from bot.training.lineups.spec import (
+    EntropySchedule,
+    LearningRateSchedule,
+    LineupSpecError,
+    check_spec,
+    load_spec,
+)
 from bot.training.opponent_pool import FrozenPolicies
 from bot.training.registry import ModelRegistry
 from tests.unit.fixed_spaces_env import FixedSpacesEnv
 from tests.unit.registry_models import add_sb3_model
 from tests.unit.training.lineup_specs import spec_values
+
+
+class TestSchedules:
+    """The schedules fall from the starting model's steps to the planned steps."""
+
+    START_STEPS = 28_000_000
+    PLANNED_STEPS = 70_000_000
+
+    @pytest.mark.parametrize(
+        ("steps", "learning_rate"),
+        [
+            (28_000_000, 3.0e-4),  # at the starting model's steps
+            (20_000_000, 3.0e-4),  # before them: at most start
+            (49_000_000, 1.5e-4),  # half way
+            (65_800_000, 3.0e-5),  # 10% left: at the floor
+            (70_000_000, 3.0e-5),  # at the planned steps: the floor, not 0
+            (80_000_000, 3.0e-5),  # past them
+        ],
+    )
+    def test_learning_rate(self, steps: int, learning_rate: float) -> None:
+        schedule = LearningRateSchedule(start=3.0e-4, floor=0.1)
+        assert schedule.value(
+            steps, self.START_STEPS, self.PLANNED_STEPS
+        ) == pytest.approx(learning_rate)
+
+    def test_learning_rate_without_floor_reaches_zero(self) -> None:
+        schedule = LearningRateSchedule(start=3.0e-4, floor=0.0)
+        assert schedule.value(
+            self.PLANNED_STEPS, self.START_STEPS, self.PLANNED_STEPS
+        ) == pytest.approx(0.0)
+
+    @pytest.mark.parametrize(
+        ("steps", "entropy"),
+        [
+            (28_000_000, 0.01),
+            (20_000_000, 0.01),
+            (49_000_000, 0.0065),
+            (70_000_000, 0.003),
+        ],
+    )
+    def test_entropy(self, steps: int, entropy: float) -> None:
+        schedule = EntropySchedule(start=0.01, end=0.003)
+        assert schedule.value(
+            steps, self.START_STEPS, self.PLANNED_STEPS
+        ) == pytest.approx(entropy)
 
 
 class TestLineupSpec:

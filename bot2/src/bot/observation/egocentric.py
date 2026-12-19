@@ -35,8 +35,9 @@ turn off is 0.
 """
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from numpy.typing import NDArray
@@ -279,9 +280,13 @@ def _fraction(value: float, maximum: float) -> float:
     return max(0.0, min(1.0, value / maximum))
 
 
+_Placed = PlayerState | ArrowState | ItemState
+"""An object the observation places relative to the player."""
+
+
 def _displacement(
     own: PlayerState,
-    other: PlayerState | ArrowState | ItemState,
+    other: _Placed,
     width: float,
     height: float,
 ) -> tuple[float, float]:
@@ -353,33 +358,40 @@ class EgocentricObservationBuilder:
             own, game_state, now_ms, previous_controls or Controls(), width, height
         )
 
-        others = [p for pid, p in game_state.players.items() if pid != player_id]
-        others.sort(key=lambda p: math.hypot(*_displacement(own, p, width, height)))
-        for i in range(self.config.max_other_players):
-            if i < len(others):
-                values.extend(
-                    self._other_player(others[i], own, now_ms, width, height, diagonal)
-                )
-            else:
-                values.extend([0.0] * self.config.per_player_size)
+        def nearest_slots(
+            objects: list[_Placed],
+            slots: int,
+            slot_size: int,
+            features: Callable[[Any], list[float]],
+        ) -> None:
+            """Append the features of the nearest objects, then zeros for the rest."""
+            objects.sort(
+                key=lambda o: math.hypot(*_displacement(own, o, width, height))
+            )
+            for i in range(slots):
+                if i < len(objects):
+                    values.extend(features(objects[i]))
+                else:
+                    values.extend([0.0] * slot_size)
 
-        arrows = [a for a in game_state.arrows.values() if not a.destroyed]
-        arrows.sort(key=lambda a: math.hypot(*_displacement(own, a, width, height)))
-        for i in range(self.config.max_tracked_arrows):
-            if i < len(arrows):
-                values.extend(
-                    self._arrow(arrows[i], own, player_id, width, height, diagonal)
-                )
-            else:
-                values.extend([0.0] * self.config.per_arrow_size)
-
-        items = [i for i in game_state.items.values() if not i.destroyed]
-        items.sort(key=lambda i: math.hypot(*_displacement(own, i, width, height)))
-        for i in range(self.config.max_tracked_items):
-            if i < len(items):
-                values.extend(self._item(items[i], own, width, height, diagonal))
-            else:
-                values.extend([0.0] * self.config.per_item_size)
+        nearest_slots(
+            [p for pid, p in game_state.players.items() if pid != player_id],
+            self.config.max_other_players,
+            self.config.per_player_size,
+            lambda p: self._other_player(p, own, now_ms, width, height, diagonal),
+        )
+        nearest_slots(
+            [a for a in game_state.arrows.values() if not a.destroyed],
+            self.config.max_tracked_arrows,
+            self.config.per_arrow_size,
+            lambda a: self._arrow(a, own, player_id, width, height, diagonal),
+        )
+        nearest_slots(
+            [i for i in game_state.items.values() if not i.destroyed],
+            self.config.max_tracked_items,
+            self.config.per_item_size,
+            lambda i: self._item(i, own, width, height, diagonal),
+        )
 
         obs = np.empty(self.config.total_size, dtype=np.float32)
         head = len(values)
