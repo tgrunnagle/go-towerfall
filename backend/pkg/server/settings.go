@@ -276,12 +276,14 @@ func (r *GameRoom) changeSettings(playerID string, settings *types.RoomSettings)
 	rest.MapType = ""
 	changed := r.pendingSettings != nil
 	r.pendingSettings = nil
-	if !reflect.DeepEqual(&rest, r.settings) {
-		r.applySettings(&rest)
-		changed = true
-	}
+	// The map comes first: a switch to a match then starts its round 1 countdown on it, with the
+	// players held, and a switch to free play stays on it
 	if mapType != "" {
 		r.chooseMap(r.mapOfType(mapType))
+		changed = true
+	}
+	if !reflect.DeepEqual(&rest, r.settings) {
+		r.applySettings(&rest)
 		changed = true
 	}
 	return changed || renamed, nil
@@ -316,8 +318,8 @@ func (r *GameRoom) setPendingSettings(settings *types.RoomSettings) bool {
 // next round is the end of the wait of round_over or match_over: it runs before startRound() and
 // before endMatchOver() starts a new match or enters waiting, and so before startMatch() fills the
 // teams and clears the wins. A pause keeps them, and its end applies them, as the end of
-// match_over. A map that waits becomes the next round's, in place of one that rotation would draw.
-// The next update is a full one, so that every player sees that nothing waits any more. The caller
+// match_over. A map that waits becomes the next round's, in place of one that rotation would draw,
+// or with a switch to free play the room's at once. The next update is a full one, so that every player sees that nothing waits any more. The caller
 // must hold simLock.
 func (r *GameRoom) applyPendingSettings() {
 	pending := r.pendingSettings
@@ -328,11 +330,17 @@ func (r *GameRoom) applyPendingSettings() {
 	r.fullUpdateOwed = true
 	settings := *pending
 	settings.MapType = ""
-	if pending.MapType != "" {
-		r.nextRoundMap = r.mapOfType(pending.MapType)
-	}
 	if !reflect.DeepEqual(&settings, r.settings) {
 		r.applySettings(&settings)
+	}
+	if pending.MapType == "" {
+		return
+	}
+	// After the settings, as a switch to free play ends the match and its next round
+	if next := r.mapOfType(pending.MapType); r.match == nil {
+		r.chooseMap(next)
+	} else {
+		r.nextRoundMap = next
 	}
 }
 

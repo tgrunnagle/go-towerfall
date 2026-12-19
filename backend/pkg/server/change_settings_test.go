@@ -1995,3 +1995,84 @@ func TestHandleResetGame_ModeSwitch(t *testing.T) {
 		t.Errorf("a reset back in free play: status %d, want 200", status)
 	}
 }
+
+// A map chosen together with a switch of mode: free play to a match starts the countdown of round 1
+// on the map with the players held, and round 2 is drawn by rotation; a switch to free play that
+// waits for the next round puts the map in place with it.
+func TestChangeSettings_MapAndMode(t *testing.T) {
+	t.Parallel()
+	const chosenType = "keep"
+
+	t.Run("free play to a match with a map: the countdown of round 1 on it, players held", func(t *testing.T) {
+		t.Parallel()
+		room, clock := newManualClockRoom(t, nil)
+		room.setGameMaster("killer")
+		chosen := room.mapOfType(chosenType)
+		mustChange(t, room, "killer", func(settings *types.RoomSettings) {
+			roundsTo(3)(settings)
+			settings.MapRotation = true
+			settings.MapType = chosenType
+		})
+		m := &matchTest{t: t, room: room, clock: clock}
+		m.assertPhase(types.MatchPhaseCountdown, 1)
+		if got := room.currentMap(); got != chosen {
+			t.Fatalf("round 1 is on %q, want %q", got.GetName(), chosen.GetName())
+		}
+		m.assertPlaced("killer", "victim")
+		// Held: a dash in the countdown is dropped
+		player := roomPlayer(t, room, "killer")
+		x, _ := playerXY(t, player)
+		pressKey(room, "killer", "D")
+		runTicks(room, clock, 200*time.Millisecond)
+		if got, _ := playerXY(t, player); got != x {
+			t.Errorf("the killer moved from x %v to %v in the countdown", x, got)
+		}
+		room.simLock.Lock()
+		next := room.nextRoundMap
+		room.simLock.Unlock()
+		if next != nil {
+			t.Errorf("round 2 is held on %q, want rotation to draw it", next.GetName())
+		}
+		m.playRound(1)
+		m.kill("killer", "victim")
+		m.endRoundWait()
+		if got := room.currentMap(); got == chosen {
+			t.Errorf("round 2 is on %q again with rotation on", got.GetName())
+		}
+	})
+
+	t.Run("a switch to free play that waits with a map puts the map in place at the next round", func(t *testing.T) {
+		t.Parallel()
+		m := matchInPhase(t, types.MatchPhasePlaying)
+		chosen := m.room.mapOfType(chosenType)
+		first := m.room.currentMap()
+		mustChange(t, m.room, "killer", func(settings *types.RoomSettings) {
+			roundsTo(0)(settings)
+			settings.MapType = chosenType
+		})
+		if got := m.room.currentMap(); got != first {
+			t.Fatalf("the round of the change is on %q, want %q", got.GetName(), first.GetName())
+		}
+		m.kill("killer", "victim")
+		m.tick(roundOverTime)
+		assertFreePlay(t, m.room)
+		if got := m.room.currentMap(); got != chosen {
+			t.Errorf("free play is on %q, want %q", got.GetName(), chosen.GetName())
+		}
+		m.assertPlaced("killer", "victim")
+	})
+
+	t.Run("a match to free play at once with a map stays on it", func(t *testing.T) {
+		t.Parallel()
+		m := matchInPhase(t, types.MatchPhasePaused)
+		chosen := m.room.mapOfType(chosenType)
+		mustChange(t, m.room, "killer", func(settings *types.RoomSettings) {
+			roundsTo(0)(settings)
+			settings.MapType = chosenType
+		})
+		assertFreePlay(t, m.room)
+		if got := m.room.currentMap(); got != chosen {
+			t.Errorf("free play is on %q, want %q", got.GetName(), chosen.GetName())
+		}
+	})
+}
