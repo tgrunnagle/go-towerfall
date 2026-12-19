@@ -249,7 +249,7 @@ func TestPeers_WebSocket_NoUpgrade_StaysLocal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := testClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

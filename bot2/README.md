@@ -28,7 +28,9 @@ Shipped models (`models/models/*/model.zip`) are stored in Git LFS. None ships t
 (see [Shipping a model](#shipping-a-model)), but once one does, install
 [Git LFS](https://git-lfs.com) and run `git lfs install` once before cloning, or run
 `git lfs pull` in a clone made without it. Without them the model files are small text
-pointers: loading a model, the image build and `task compose` fail.
+pointers: loading a model, the image build and `task compose` fail, and the unit and
+integration tests stop at the start, before running any test, with a message naming each
+`model.zip` that is not a zip archive and saying to run `git lfs pull`.
 
 ### Running Training
 

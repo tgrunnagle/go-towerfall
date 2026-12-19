@@ -7,6 +7,8 @@ const FLOOR_Y = 480;
 const JUMP_RISE_PX = 200;
 // How close to the centre of a cell a player lets go of its key to fall onto it
 const OVER_CELL_PX = 6;
+// The middle of the map, which is 800 px wide
+const MIDDLE_X = 400;
 
 // The x of the centre of a cell, which is 20 px wide
 const centreOf = (cell) => cell.x + 10;
@@ -60,20 +62,35 @@ async function steer(page, held, key) {
   held.key = key;
 }
 
-// Steers the player until done() is true: once it has been on the floor, towards the centre of
-// the nearest of cells, and before that to the right, which takes it down from the platforms.
-// Over the cell it lets go, and falls onto it. A wall stops a player until its key is pressed
-// again, as a person would
+// Steers the player until done() is true: once it has stood on the floor in this life, towards
+// the centre of the nearest of cells. Over the cell it lets go, and falls onto it. Before that it
+// walks off its platform towards the middle of the map, and lets go while it falls, so that it
+// drops onto the floor between the spikes at the edges: one that holds its key flies off the side,
+// comes back on the other one, and lands in spikes. A player that dies respawns on any spawn
+// point, a platform too, and starts again: a body on the floor has not reached it. A wall stops a
+// player until its key is pressed again, as a person would
 async function steerTo(page, name, cells, done, timeout) {
   const held = { key: null };
   const deadline = Date.now() + timeout;
   let reachedFloor = false;
+  // The key that takes the player off its platform in this life
+  let downKey = null;
   let still = 0;
   let lastX = null;
+  let lastY = null;
   while (!await done() && Date.now() < deadline) {
-    const { x, y } = await ownState(page, name);
-    reachedFloor ||= Math.abs(y - FLOOR_Y) < 2;
-    let key = 'd';
+    const { x, y, dead } = await ownState(page, name);
+    const falling = lastY !== null && y > lastY;
+    lastY = dead ? null : y;
+    let key = null;
+    if (dead) {
+      reachedFloor = false;
+      downKey = null;
+    } else {
+      reachedFloor ||= Math.abs(y - FLOOR_Y) < 2;
+      downKey ??= x < MIDDLE_X ? 'd' : 'a';
+      if (!falling) key = downKey;
+    }
     if (reachedFloor) {
       const nearest = cells.reduce((best, cell) => Math.abs(centreOf(cell) - x) < Math.abs(centreOf(best) - x) ? cell : best);
       const gap = centreOf(nearest) - x;
@@ -153,7 +170,7 @@ test('on the Foundry with spikes off a player walks across the spikes and lives,
   // And walks on across them, and never dies
   await alice.waitForTimeout(500);
   const { x } = await ownState(alice, 'Alice');
-  const [key, direction] = x < 400 ? ['d', 1] : ['a', -1];
+  const [key, direction] = x < MIDDLE_X ? ['d', 1] : ['a', -1];
   await alice.keyboard.down(key);
   await expect.poll(async () => ((await ownState(alice, 'Alice')).x - x) * direction).toBeGreaterThan(30);
   await alice.keyboard.up(key);
@@ -173,9 +190,12 @@ const heldCrumbles = (page) => page.evaluate(() =>
 
 // Watches, in the page, the first crumbling platform it holds: window.crumbleGone lists each
 // value its gone took, in turn, and window.fellThrough says whether the player named fell below
-// the floor while it was gone. Read on every update, as a page that is not in front draws no frames
+// the floor while it was gone. Read on every update, as a page that is not in front draws no frames.
+// window.crumbleRecords keeps, per change of gone, the update that carried it and the match state
+// (null in free play); expectCrumbleGone prints them on failure
 const watchCrumble = (page, name, floorY) => page.evaluate(([name, floorY]) => {
   window.crumbleGone = [];
+  window.crumbleRecords = [];
   window.fellThrough = false;
   const manager = window.gameInstance.gameStateManager;
   const handle = manager.handleGameStateUpdate;
@@ -184,11 +204,35 @@ const watchCrumble = (page, name, floorY) => page.evaluate(([name, floorY]) => {
     const objects = Object.values(manager.gameObjects).map(object => object.serverState);
     const crumble = objects.find(({ objectType }) => objectType === 'crumble');
     if (!crumble) return;
-    if (window.crumbleGone.at(-1) !== crumble.gone) window.crumbleGone.push(crumble.gone);
     const player = objects.find(({ objectType, name: playerName }) => objectType === 'player' && playerName === name);
+    if (window.crumbleGone.at(-1) !== crumble.gone) {
+      window.crumbleGone.push(crumble.gone);
+      window.crumbleRecords.push({
+        gone: crumble.gone,
+        seq: payload.seq ?? null,
+        fullUpdate: payload.fullUpdate ?? null,
+        simTimeMs: payload.simTimeMs ?? null,
+        goesMs: crumble.goesMs ?? null,
+        dead: player?.dead ?? null,
+        round: manager.match?.round ?? null,
+        phase: manager.match?.phase ?? null,
+      });
+    }
     if (crumble.gone && player && !player.dead && player.y > floorY + 30) window.fellThrough = true;
   };
 }, [name, floorY]);
+
+// Polls the page's window.crumbleGone until it equals expected. When it does not in time, the
+// error says how each value came about, one record of window.crumbleRecords per line
+async function expectCrumbleGone(page, expected, timeout) {
+  try {
+    await expect.poll(() => page.evaluate(() => window.crumbleGone), { timeout }).toEqual(expected);
+  } catch (error) {
+    const records = await page.evaluate(() => window.crumbleRecords).catch(() => null);
+    const lines = records ? records.map(record => JSON.stringify(record)) : ['(the page could not be read)'];
+    throw new Error(`${error.message}\n\nEach change of gone the page saw:\n${lines.join('\n')}`);
+  }
+}
 
 test('on the Foundry a player that stands still on the crumbling platform falls through, and both browsers see it go and come back', async ({ newPlayerPage }) => {
   test.setTimeout(90_000);
@@ -226,10 +270,10 @@ test('on the Foundry a player that stands still on the crumbling platform falls 
 
   // Both see it go, and Alice fall through it, and 5 s later both see it back
   for (const page of [alice, bob]) {
-    await expect.poll(() => page.evaluate(() => window.crumbleGone), { timeout: 5_000 }).toEqual([false, true]);
+    await expectCrumbleGone(page, [false, true], 5_000);
     await expect.poll(() => page.evaluate(() => window.fellThrough), { timeout: 5_000 }).toBe(true);
   }
   for (const page of [alice, bob]) {
-    await expect.poll(() => page.evaluate(() => window.crumbleGone), { timeout: 15_000 }).toEqual([false, true, false]);
+    await expectCrumbleGone(page, [false, true, false], 15_000);
   }
 });

@@ -58,7 +58,7 @@ Prefer using `task` commands for building, testing, and validation (see `Taskfil
 - `task be:test:short` - Run tests in short mode (faster)
 - `task be:test:cover` - Run all unit tests with coverage; writes a per-package table to `backend/coverage.md`
 - `task be:test:race` - Run all unit tests with the race detector (needs cgo and a C compiler)
-- `task be:lint` - Run linting with golangci-lint
+- `task be:lint` - Run linting with golangci-lint; while another run (e.g. from another worktree) holds golangci-lint's machine-wide lock, it waits instead of failing
 - `task be:format` - Format code with `go fmt`
 - `task be:vet` - Run `go vet` for static analysis
 - `task be:tidy` - Tidy Go module dependencies
@@ -99,11 +99,12 @@ Don't create resources that another agent could also claim. That includes a fixe
 
 Always deploy with a dynamic name and ports:
 
-- Use `task compose` (or `task compose DEPLOY_NAME=<name>`). It names the deployment `towerfall-<checkout dir>-<path hash>` (or `towerfall-<name>`), lets Docker pick free host ports, and prints the frontend and backend URLs. Read the ports from that output or from `.compose-deployment.env`; don't assume fixed ones.
+- Use `task compose` (or `task compose DEPLOY_NAME=<name>`). It names the deployment `towerfall-<checkout dir>-<path hash>` (or `towerfall-<name>`), lets Docker pick free host ports, and prints the frontend and backend URLs. Read the ports from that output or from `.compose-deployment.env` (the last deployment; each one is also recorded in `.compose-deployments/<project>.env`); don't assume fixed ones.
+- Running `task compose` again with the same name replaces that deployment. A different `DEPLOY_NAME` adds a second deployment from the same checkout and leaves the first running.
 - `task compose` builds the bot2 image, which contains the shipped models from Git LFS: run `git lfs pull` first in a clone made without the LFS objects, or the build fails.
 - Don't use `task compose FIXED=true` (ports 24000/24001), bare `docker compose up` (ports 4000/4001), or `task be:run` (which also binds 4000) unless the user asks for the fixed ports. Only one checkout can hold them, and taking them can collide with or replace another session's deployment.
 - Point clients at the dynamic backend port: bot2 integration tests read `TOWERFALL_SERVER_URL=http://localhost:<port>`; the bot service and game clients read `GAME_SERVER_HTTP_URL=http://localhost:<port>` and `GAME_SERVER_WS_URL=ws://localhost:<port>/ws`.
-- Tear down with `task compose:down`, which removes whatever this checkout last deployed. Use `task compose:ls` to see all deployments, and don't tear down ones this checkout didn't create.
+- Tear down with `task compose:down DEPLOY_NAME=<name>`, or bare `task compose:down`, which removes the deployment this checkout made last (run it again to remove the next one recorded). Use `task compose:ls` to see all deployments, and don't tear down ones this checkout didn't create.
 
 ### Kubernetes (kind)
 
@@ -147,7 +148,7 @@ GitHub Actions runs these workflows from `.github/workflows/`. Except for `ci.ym
 - `frontend-e2e.yml` deploys with `task compose` and runs the browser tests (`task fe:test:e2e`), on ready PRs that change `frontend/`, `backend/`, `bot2/`, `test/e2e/`, or `docker-compose.yaml`, and in releases. On failure it uploads the Playwright traces and prints the logs of the game server and the Bot Service. Retries are off: fix or remove a flaky test.
 - `k8s.yml` runs `task k8s:validate` and `task k8s:lint` on PRs that change `k8s/**`, drafts too. A kube-linter finding fails the job. `workflows.yml` runs `task workflows:lint` on PRs that change `.github/workflows/**`.
 - `integration.yml` runs the non-slow integration tests against the game server, on PRs that change `backend/`, `bot2/`, or `docker-compose.yaml`.
-- `bot2/models/**/*.zip`, the shipped models (none since #422 changed the observation), are stored in Git LFS (`.gitattributes`). The jobs whose tests load those models (`bot2` and `bot2-integration`) and the jobs that build the bot2 image (`bot2-image-scan`, `frontend-e2e` through `task compose`, `release.yml` `images` and `image-scan.yml` `scan`) check out with `lfs: true`; a new job that loads the models or builds the image needs it too. The image build fails on an LFS pointer.
+- `bot2/models/**/*.zip`, the shipped models (none since #422 changed the observation), are stored in Git LFS (`.gitattributes`). The jobs that run the bot2 tests (`bot2`, `bot2-integration`, and `nightly.yml` `bot2-slow-integration` and `bot2-slow-unit`) and the jobs that build the bot2 image (`bot2-image-scan`, `frontend-e2e` through `task compose`, `release.yml` `images` and `image-scan.yml` `scan`) check out with `lfs: true`; a new job that runs the bot2 tests or builds the image needs it too. The image build fails on an LFS pointer, and the bot2 test session stops at the start, before running any test, naming the files.
 - Draft PRs run static checks only (lint, format check, type check, `go vet`, build, dependency audits, lockfile checks, frontend build, manifest validation and linting, actionlint).
 - Ready PRs add unit tests (backend with the race detector across `./...`, bot2, and the game client), integration tests, browser tests, and the frontend image build. Marking a draft ready for review starts that run with no new push.
 - The unit test steps of ready PRs and pushes to `main` write a per-package coverage table to the job summary (`task be:test:cover`, `task bot2:test:unit:cover`). Releases write the backend table. There is no threshold: coverage never changes a job's result.
