@@ -1,6 +1,7 @@
 """Tests for `bot model` commands on a registry holding both model formats."""
 
 import json
+import re
 import shutil
 import tempfile
 from collections.abc import Iterator
@@ -15,6 +16,7 @@ from typer.testing import CliRunner, Result
 
 from bot.cli.commands import model as model_cli
 from bot.cli.main import app
+from bot.cli.utils.output import console
 from bot.gym import Opponent, OpponentStage, SteppedVecEnv, make_opponent
 from bot.gym.model_opponent import ModelOpponent
 from bot.training.registry import (
@@ -33,6 +35,14 @@ from tests.unit.native_registry_entry import add_native_entry
 from tests.unit.registry_models import add_sb3_model
 
 runner = CliRunner()
+
+
+@pytest.fixture
+def wide_console(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Render the CLI's tables 200 columns wide, whatever COLUMNS was when the
+    console was made, so that no cell is cut short."""
+    monkeypatch.setattr(console, "_width", 200)
+    monkeypatch.setattr(console, "_height", 50)
 
 
 @pytest.fixture
@@ -63,6 +73,13 @@ def mixed_registry() -> Iterator[Path]:
             training_duration_seconds=1.0,
         )
         yield path
+
+
+def _cells(line: str) -> list[str]:
+    """A table line's cells. The header's rules are heavy where the terminal can
+    show them and light where rich substitutes safe box characters, as on
+    Windows."""
+    return [c.strip() for c in re.split("[│┃]", line)]
 
 
 def _row(stdout: str, model_id: str) -> str:
@@ -125,6 +142,52 @@ class TestModelCli:
         assert result.exit_code == 0, result.stdout
         assert "Format: native" in result.stdout
         assert "Hidden Size: 16" in result.stdout
+
+
+@pytest.mark.usefixtures("wide_console")
+class TestModelListCommand:
+    """`bot model list` and `show` name a champion's difficulty and number (#426)."""
+
+    def test_champion_columns(self, tmp_path: Path) -> None:
+        """AC2.2: the champion's row shows its difficulty and number, the other
+        model's row a blank; a registry without champions has no such column."""
+        registry = ModelRegistry(tmp_path / "registry")
+        champion = add_sb3_model(registry, difficulty="medium", champion=2)
+        other = add_sb3_model(registry)
+        path = str(registry.registry_path)
+
+        result = runner.invoke(app, ["model", "list", "--registry", path])
+        assert result.exit_code == 0, result.stdout
+        header = next(line for line in result.stdout.splitlines() if "Model ID" in line)
+        assert "Champion" in header, result.stdout
+        column = _cells(header).index("Champion")
+        assert _cells(_row(result.stdout, champion))[column] == "medium 2"
+        assert _cells(_row(result.stdout, other))[column] == ""
+
+        plain = ModelRegistry(tmp_path / "plain")
+        add_sb3_model(plain)
+        result = runner.invoke(
+            app,
+            ["model", "list", "--registry", str(plain.registry_path)],
+        )
+        assert result.exit_code == 0, result.stdout
+        assert "Champion" not in result.stdout
+
+    def test_show_names_a_champion_only(self, tmp_path: Path) -> None:
+        registry = ModelRegistry(tmp_path / "registry")
+        champion = add_sb3_model(registry, difficulty="hard", champion=0)
+        other = add_sb3_model(registry)
+        path = str(registry.registry_path)
+
+        result = runner.invoke(app, ["model", "show", champion, "--registry", path])
+        assert result.exit_code == 0, result.stdout
+        assert "Difficulty: hard" in result.stdout
+        assert "Champion: 0" in result.stdout
+
+        result = runner.invoke(app, ["model", "show", other, "--registry", path])
+        assert result.exit_code == 0, result.stdout
+        assert "Difficulty" not in result.stdout
+        assert "Champion" not in result.stdout
 
 
 def _without_new_fields(entry: dict[str, Any]) -> dict[str, Any]:
@@ -1038,6 +1101,214 @@ class TestEvaluateCommand:
         assert any(
             room.opponent_id in room.received_actions[0] for room in server.rooms
         )
+
+
+@pytest.mark.usefixtures("wide_console")
+class TestModelGate:
+    """`bot model gate` prints every cell and exits by its result (#426)."""
+
+    GATE = (
+        "episodes: {rule_based: 2, rule_based_main: 2, previous: 2, older: 2, "
+        "crowd: 2, mixed_crowd: 2}\n"
+        "scenarios: {maps: [default]}\n"
+        "num_envs: 1\n"
+        "max_episode_steps: 3\n"
+    )
+
+    @staticmethod
+    def _fake_server(
+        monkeypatch: pytest.MonkeyPatch,
+        *,
+        killing: bool,
+        server: FakeTrainingServer | None = None,
+    ) -> list[SteppedVecEnv]:
+        """Every env on one fake server; with killing, the agent kills one live
+        opponent in every step, so each 1v1 episode is a win."""
+        server = server or FakeTrainingServer()
+        real_env = model_cli.SteppedVecEnv
+        envs: list[SteppedVecEnv] = []
+
+        class KillingEnv(real_env):
+            def step_wait(self) -> Any:
+                agent = self.agent_id(0)
+                index = server.room_index(self._rooms[0].room_id)
+                room = server.rooms[index]
+                victim = next(p for p in room.kills if p not in {agent, *room.dead})
+                server.kill(index, agent, victim)
+                return super().step_wait()
+
+        def env_on_fake_server(*args: Any, **kwargs: Any) -> object:
+            kind = KillingEnv if killing else real_env
+            envs.append(kind(*args, transport=server.transport, **kwargs))
+            return envs[-1]
+
+        monkeypatch.setattr(model_cli, "SteppedVecEnv", env_on_fake_server)
+        return envs
+
+    @staticmethod
+    def _gate(registry: ModelRegistry, model_id: str, *options: str) -> Result:
+        return runner.invoke(
+            app,
+            [
+                "model",
+                "gate",
+                model_id,
+                "--registry",
+                str(registry.registry_path),
+                "--server",
+                "http://fake",
+                *options,
+            ],
+        )
+
+    def test_passing_gate_prints_every_cell_and_exits_0(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        registry = ModelRegistry(tmp_path / "registry")
+        previous = add_sb3_model(registry)
+        gated = add_sb3_model(registry)
+        config = tmp_path / "gate.yaml"
+        config.write_text(
+            self.GATE + "thresholds: {rule_based: 0, previous: 0, crowd: 0, "
+            "per_map: 0, per_switch: 0}\n"
+        )
+        envs = self._fake_server(monkeypatch, killing=True)
+        report = tmp_path / "out" / "gate.json"
+
+        result = self._gate(
+            registry,
+            gated,
+            "--previous",
+            previous,
+            "--config",
+            str(config),
+            "--report",
+            str(report),
+        )
+
+        assert result.exit_code == 0, result.stdout
+        assert f"Gate passed: {gated}" in result.stdout
+        names = ["rule-based", "previous", "crowd", "map default"]
+        for name in names:
+            assert f"│ {name} " in result.stdout, name
+        assert "item_drops on" in result.stdout
+        written = json.loads(report.read_text())
+        assert written["result"] == "pass"
+        assert written["model_id"] == gated
+        assert written["previous"] == [previous]
+        assert [c["name"] for c in written["cells"][:4]] == names
+        assert len(written["cells"]) == 4 + 10
+        assert written["not_run"] == []
+        # No room is left open, and the gate registered nothing.
+        assert all(env._created_rooms == [] for env in envs)
+        assert [m.model_id for m in registry.list_models()] == [previous, gated]
+
+    def test_failing_gate_lists_cells_not_run_and_exits_1(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Every episode is a draw at the step limit, so the first cell has no
+        decisive episode and fails."""
+        registry = ModelRegistry(tmp_path / "registry")
+        gated = add_sb3_model(registry)
+        config = tmp_path / "gate.yaml"
+        config.write_text(self.GATE)
+        self._fake_server(monkeypatch, killing=False)
+        report = tmp_path / "gate.json"
+
+        result = self._gate(
+            registry, gated, "--config", str(config), "--report", str(report)
+        )
+
+        assert result.exit_code == 1, result.stdout
+        assert "Previous champions: none (champion 0)" in result.stdout
+        assert f"Gate failed: {gated}, at the rule-based cell" in result.stdout
+        assert "not run" in _row(result.stdout, "│ crowd")
+        written = json.loads(report.read_text())
+        assert written["result"] == "fail"
+        assert [c["result"] for c in written["cells"]] == ["fail"]
+        assert written["cells"][0]["draws"] == 2
+        assert [c["name"] for c in written["not_run"]][:2] == ["crowd", "map default"]
+
+    def test_errors_exit_2(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        registry = ModelRegistry(tmp_path / "registry")
+        gated = add_sb3_model(registry)
+        six = add_sb3_model(registry, decision_ticks=6)
+        config = tmp_path / "gate.yaml"
+        config.write_text(self.GATE)
+        envs = self._fake_server(monkeypatch, killing=False)
+
+        bad = tmp_path / "bad.yaml"
+        bad.write_text("thresholds: {previous: 2}\n")
+        result = self._gate(registry, gated, "--config", str(bad))
+        assert result.exit_code == 2
+        assert "thresholds.previous" in result.stdout
+
+        result = self._gate(registry, "ppo_gen_099", "--config", str(config))
+        assert result.exit_code == 2
+        assert "ppo_gen_099" in result.stdout
+
+        result = self._gate(registry, gated, "--previous", six, "--config", str(config))
+        assert result.exit_code == 2
+        output = " ".join(result.stdout.split())
+        assert f"'{six}' decides every 6 ticks" in output
+        assert "4 ticks per step" in output
+
+        result = self._gate(
+            registry, gated, "--previous", "a,b,c,d", "--config", str(config)
+        )
+        assert result.exit_code == 2
+        assert "at most 3" in result.stdout
+        # No error came after a room was created.
+        assert all(env._created_rooms == [] for env in envs)
+        assert all(not env._rooms for env in envs)
+
+
+@pytest.mark.usefixtures("wide_console")
+class TestModelGateErrors:
+    """`bot model gate` exits 2 when the server or the report fails (#426)."""
+
+    def test_unreadable_server_exits_2(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        registry = ModelRegistry(tmp_path / "registry")
+        gated = add_sb3_model(registry)
+        config = tmp_path / "gate.yaml"
+        config.write_text(TestModelGate.GATE)
+        server = FakeTrainingServer()
+        server.maps_status = 500
+        envs = TestModelGate._fake_server(monkeypatch, killing=False, server=server)
+
+        result = TestModelGate._gate(registry, gated, "--config", str(config))
+
+        assert result.exit_code == 2, result.stdout
+        assert "Cannot set up the gate" in result.stdout
+        assert "/api/maps failed with HTTP 500" in " ".join(result.stdout.split())
+        assert all(not env._rooms for env in envs)
+
+    def test_unwritable_report_exits_2(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        registry = ModelRegistry(tmp_path / "registry")
+        gated = add_sb3_model(registry)
+        config = tmp_path / "gate.yaml"
+        config.write_text(TestModelGate.GATE)
+        TestModelGate._fake_server(monkeypatch, killing=False)
+        blocker = tmp_path / "a-file"
+        blocker.write_text("")
+
+        result = TestModelGate._gate(
+            registry,
+            gated,
+            "--config",
+            str(config),
+            "--report",
+            str(blocker / "gate.json"),
+        )
+
+        assert result.exit_code == 2, result.stdout
+        assert "Cannot write the report" in result.stdout
 
 
 class TestModelCopy:

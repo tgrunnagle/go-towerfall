@@ -2323,3 +2323,72 @@ class TestSteppedVecEnvScenarios:
             Scenario("keep", False, False, jump_pads=False),
         ]
         env.close()
+
+
+class TestSteppedVecEnvRoomScenarios:
+    """Each room plays a list of scenarios given up front (#426)."""
+
+    @staticmethod
+    def scenarios() -> list[Scenario]:
+        return [
+            Scenario("default", item_drops=False, sudden_death=False),
+            Scenario("default", item_drops=True, sudden_death=False),
+        ]
+
+    def test_rooms_play_their_lists_in_order(self) -> None:
+        """Each room is created with its list's first scenario, plays one episode
+        per scenario, is created again only when the scenario changes, and keeps
+        its last scenario after the list; no deck is built."""
+        off, items = self.scenarios()
+        server = FakeTrainingServer()
+        settings = ScenarioSettings(item_kinds=["bomb"])
+        env = make_env(
+            server,
+            num_envs=2,
+            termination_config=TerminationConfig.one_life(max_timesteps=100),
+            scenarios=settings,
+            room_scenarios=[[off, off, items], [items]],
+        )
+        env.reset()
+        assert "/api/maps" not in [path for path, _ in server.requests]
+        creates = create_requests(server)
+        assert [c.get("itemDrops", False) for c in creates] == [False, True]
+        assert creates[1] == {
+            **creates[1],
+            **settings.room_settings(items).create_fields(),
+        }
+
+        played: list[list[dict[str, Any]]] = [[], []]
+        for _ in range(4):
+            kill_agent_of(server, env, 0)
+            kill_agent_of(server, env, 1)
+            _, _, dones, infos = env.step(idle_actions(2))
+            assert dones.tolist() == [True, True]
+            for i in range(2):
+                played[i].append(infos[i]["episode"]["scenario"])
+        assert played[0] == [s.as_info() for s in (off, off, items, items)]
+        assert played[1] == [items.as_info()] * 4
+        # Room 0 was created again once, when its scenario changed; room 1 never.
+        assert len(create_requests(server)) == 3
+        env.close()
+
+    def test_refuses_lists_that_do_not_fit(self) -> None:
+        off, _ = self.scenarios()
+        server = FakeTrainingServer()
+        with pytest.raises(ValueError, match="room_scenarios"):
+            make_env(server, num_envs=2, room_scenarios=[[off]])
+        with pytest.raises(ValueError, match="room_scenarios"):
+            make_env(server, num_envs=2, room_scenarios=[[off], []])
+        with pytest.raises(ValueError, match="not both"):
+            make_env(server, num_envs=1, map_type="foundry", room_scenarios=[[off]])
+
+    def test_map_layouts(self) -> None:
+        """map_layouts reads GET /api/maps and creates no room."""
+        server = FakeTrainingServer()
+        env = make_env(server, num_envs=1)
+        assert env.map_layouts() == {m: list(rows) for m, rows in LAYOUTS.items()}
+        assert [path for path, _ in server.requests] == ["/api/maps"]
+        server.layouts = {m: [] for m in LAYOUTS}
+        with pytest.raises(SteppedEnvError, match="no map layouts"):
+            env.map_layouts()
+        env.close()

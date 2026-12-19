@@ -7,10 +7,14 @@ and metadata in the model registry system.
 from collections.abc import Sequence
 from datetime import datetime
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from bot.models import DEFAULT_TICKS_PER_STEP, MAX_TICKS_PER_STEP, TICK_MS
+
+Difficulty = Literal["easy", "medium", "hard"]
+"""A name for a decision interval, which a champion is promoted under."""
 
 
 class ModelFormat(StrEnum):
@@ -246,6 +250,12 @@ class ModelMetadata(BaseModel):
             ticks_per_step it was trained at; a live bot of it decides at most
             every 20 x decision_ticks ms. 4 (80 ms) in metadata written before
             it existed, as every model of that time was trained at 4
+        difficulty: The difficulty a champion was promoted under (easy, medium
+            or hard); None for a model that is not a champion, and in metadata
+            written before it existed
+        champion: The champion's number among the champions of its difficulty,
+            from 0; None for a model that is not a champion, and in metadata
+            written before it existed
     """
 
     model_config = ConfigDict(frozen=True)
@@ -281,6 +291,12 @@ class ModelMetadata(BaseModel):
         # The ceiling of a training step, so every run's step can be recorded
         le=MAX_TICKS_PER_STEP,
         description="Decision interval in 20 ms ticks, as trained",
+    )
+    difficulty: Difficulty | None = Field(
+        default=None, description="Difficulty of a champion (easy, medium or hard)"
+    )
+    champion: int | None = Field(
+        default=None, ge=0, description="Champion number within its difficulty"
     )
 
     @property

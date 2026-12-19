@@ -317,6 +317,65 @@ times its rooms per worker, plus one more worker's rooms, must fit in 256: 14 li
 rooms for `model evaluate`, so measure snapshots against a second game server while it
 trains. `checkpoints/` is gitignored, so a run's registry and checkpoints can live there.
 
+### The champion gate
+
+The **champion gate** decides whether a model may become the next **champion** of its
+difficulty: it must pass every **cell**, a minimum win rate against the rule-based bot and
+the previous champions, 1v1 and in free-for-alls, on every map, and with each switch on and
+off. `model gate` runs it on any registry model and records nothing in the registry:
+
+```bash
+uv run python -m bot.cli model gate <id> --registry <registry> \
+    --previous <newest champion>,<the one before>,<the one before that> \
+    --config gate.yaml --server http://localhost:<port> --report gate.json
+```
+
+`--previous` lists up to three previous champions, newest first; leave it out for champion
+0, which plays the rule-based bot at 3,584 episodes and a crowd of two rule-based bots
+instead. The cells run in this order and the gate stops at the first that fails: rule-based,
+previous, older (each earlier champion), crowd (two of the newest champion), mixed crowd
+(the two newest), then the main cell's episodes (the previous cell's, or the rule-based
+cell's for champion 0) per map and per switch side. Each cell compares the 95% Wilson
+lower bound of its rate with its threshold. It prints every cell and the cells not run, and
+exits 0 on pass, 1 on fail and 2 on an error. Every model plays at its own decision interval,
+which the config's `ticks_per_step` must divide.
+
+A gate config, every field optional (these are the defaults):
+
+```yaml
+thresholds:          # the least 95% Wilson lower bound of each cell's rate
+  rule_based: 0.80   # decisive win rate (wins over wins plus losses)
+  previous: 0.55
+  older: 0.55
+  crowd: 0.40        # free-for-alls: win rate (wins over episodes)
+  mixed_crowd: 0.40
+  per_map: 0.50
+  per_switch: 0.50
+episodes:            # spread evenly over the maps, and each map's over its scenarios
+  rule_based: 224
+  rule_based_main: 3584  # the rule-based cell of champion 0, its main cell
+  previous: 3584
+  older: 224
+  crowd: 224
+  mixed_crowd: 224
+scenarios:           # a lineup spec's scenarios block: maps, and each switch on, off or either
+  # maps: [default, foundry]  # default: every map of the server
+  item_drops: either
+  sudden_death: either
+  jump_pads: either
+  spikes: either
+  crumbling_platforms: either
+num_envs: 16         # rooms each map's eval env plays at once
+max_episode_steps: 750
+ticks_per_step: 4
+seed: 0
+```
+
+A full gate of champion 3 or later is about 4,700 episodes. Lower the episode counts for a
+quick look: the hazard switch cells, which count only the main cell's episodes on maps
+with that hazard, are already the tightest. Each map's share of a cell shrinks as maps are
+added, so raise the counts with them. See `docs/architecture/bot.md`, Evaluation, for every rule.
+
 ### Shipping a model
 
 A **shipped model** is a trained model in [models/](models/), which the image of the Bot
@@ -478,6 +537,8 @@ uv run python -m bot.cli model evaluate <checkpoint>.zip --decision-steps 3  # A
 uv run python -m bot.cli model evaluate <id> --opponent <other-id> --episodes 200  # vs another registry model
 uv run python -m bot.cli model evaluate <id> --opponent <other-id> --num-opponents 2  # free-for-all against two of them; the last one standing wins
 uv run python -m bot.cli model evaluate <id> --opponent <id-a>,<id-b>  # free-for-all against two different opponents
+uv run python -m bot.cli model gate <id> --previous <id-a>,<id-b> --config gate.yaml  # The champion gate: every cell, pass or fail (exit 0 or 1)
+uv run python -m bot.cli model gate <id> --config gate.yaml --report gate.json  # Champion 0's gate, its cells also written as JSON
 uv run python -m bot.cli model export <id> --output model.zip  # Export model
 uv run python -m bot.cli model copy <id> --registry <from> --to <registry>  # Copy a model to another registry
 ```

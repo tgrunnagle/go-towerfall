@@ -491,6 +491,31 @@ class TestBotService:
             ("ppo_gen_006", 12),
         ]
 
+    def test_list_models_includes_champion_fields(
+        self,
+        client: TestClient,
+        mock_manager: MagicMock,
+        sample_model_metadata: ModelMetadata,
+    ) -> None:
+        """#426: each model comes with its difficulty and champion number, None
+        for a model that is not a champion."""
+        champion = sample_model_metadata.model_copy(
+            update={
+                "model_id": "ppo_gen_006",
+                "generation": 6,
+                "difficulty": "medium",
+                "champion": 2,
+            }
+        )
+        mock_manager.list_models.return_value = [sample_model_metadata, champion]
+
+        response = client.get("/bots/models")
+
+        assert response.status_code == 200
+        assert [
+            (m["model_id"], m["difficulty"], m["champion"]) for m in response.json()
+        ] == [("ppo_gen_005", None, None), ("ppo_gen_006", "medium", 2)]
+
 
 class TestRouteOrder:
     """Tests to verify correct route order (models vs bot_id)."""

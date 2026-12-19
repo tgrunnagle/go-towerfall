@@ -85,6 +85,7 @@ class TestRunPolicyEpisodes:
         assert result.rewards == [0.0, 0.0]
         assert result.lengths == [0, 0]
         assert result.kills == [0, 0]
+        assert result.scenarios == [None, None]
 
 
 class DecidingPolicy(RecordingPolicy):
