@@ -1624,7 +1624,7 @@ func (s *Server) stepRoom(entry TrainingStepRoomRequest, ticks int) TrainingStep
 
 	if entry.Reset {
 		room.reset(entry.Seed)
-		return steppedRoomResult(room, true)
+		return steppedRoomResult(room, allObjects)
 	}
 
 	// Build every event before applying any, so that an invalid action leaves the
@@ -1654,7 +1654,7 @@ func (s *Server) stepRoom(entry TrainingStepRoomRequest, ticks int) TrainingStep
 	for range ticks {
 		stepTick(room)
 	}
-	return steppedRoomResult(room, false)
+	return steppedRoomResult(room, changingObjects)
 }
 
 // closeSteppedRoom removes a stepped room that its client is done with, which frees its
@@ -1679,11 +1679,11 @@ func stepTick(room *GameRoom) {
 	applyEventLocked(room, game_objects.NewGameEvent(room.ID, game_objects.EventGameTick, nil, 1, nil))
 }
 
-// steppedRoomResult builds the response entry of a room that was stepped, with the state of
-// every object after a reset (full) and of those that can change otherwise.
-func steppedRoomResult(room *GameRoom, full bool) TrainingStepRoomResult {
+// steppedRoomResult builds the response entry of a room that was stepped, with the states of the
+// objects given: every object after a reset, and those that can change otherwise.
+func steppedRoomResult(room *GameRoom, objects stepObjects) TrainingStepRoomResult {
 	simTimeMs := room.SimTimeMs()
-	state := room.getSteppedState(full)
+	state := room.getSteppedState(objects)
 	return TrainingStepRoomResult{
 		RoomID:       room.ID,
 		SimTimeMs:    &simTimeMs,

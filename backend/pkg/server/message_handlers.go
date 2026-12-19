@@ -344,7 +344,8 @@ func fullUpdateLocked(room *GameRoom) *types.GameUpdate {
 	if room.match != nil {
 		room.match.unsent = false
 	}
-	// A stepped room keeps the settings it was created with, but a training room sends none
+	// A training room, stepped or not, sends no settings: a stepped room keeps its own only for
+	// the checks of its features and item drops, and nobody can change them
 	var settings *types.RoomSettings
 	if !room.IsTrainingMode() {
 		settings = cloneSettings(room.settings)

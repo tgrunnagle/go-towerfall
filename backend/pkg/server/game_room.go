@@ -1462,24 +1462,29 @@ type steppedState struct {
 	cloaked map[string]map[string]interface{}
 }
 
-// getSteppedState returns what a training step result carries of the room. With full the object
-// states are those of every object, as after a reset; otherwise they are those of the players,
-// arrows, items and every crumbling platform, and leave out the blocks, jump pads and spikes,
-// which never change.
-func (r *GameRoom) getSteppedState(full bool) steppedState {
+// stepObjects says which objects' states a training step result carries.
+type stepObjects int
+
+const (
+	// changingObjects are the players, arrows, items and every crumbling platform, leaving out
+	// the blocks, jump pads and spikes, which never change: what a step that is not a reset carries
+	changingObjects stepObjects = iota
+	// allObjects are every object of the room, the map's included: what a reset step carries
+	allObjects
+)
+
+// getSteppedState returns what a training step result carries of the room, with the states of
+// the objects given.
+func (r *GameRoom) getSteppedState(objects stepObjects) steppedState {
 	r.simLock.Lock()
 	defer r.simLock.Unlock()
 
 	var states map[string]map[string]interface{}
-	if full {
+	if objects == allObjects {
 		states = r.ObjectManager.GetAllStates()
 	} else {
 		states = r.ObjectManager.GetDynamicStates()
-		for _, object := range r.currentMap().GetOrderedObjects() {
-			if crumble, ok := object.(*game_objects.CrumbleGameObject); ok {
-				states[crumble.GetID()] = crumble.GetState()
-			}
-		}
+		r.addCrumbleStates(states)
 	}
 	state := steppedState{
 		objectStates: states,
@@ -1499,6 +1504,16 @@ func (r *GameRoom) isActivePlayer(playerID string) bool {
 
 	player, exists := r.Players[playerID]
 	return exists && !player.IsSpectator
+}
+
+// addCrumbleStates adds the state of every crumbling platform of the room's map to states. The
+// caller must hold simLock.
+func (r *GameRoom) addCrumbleStates(states map[string]map[string]interface{}) {
+	for _, object := range r.currentMap().GetOrderedObjects() {
+		if crumble, ok := object.(*game_objects.CrumbleGameObject); ok {
+			states[crumble.GetID()] = crumble.GetState()
+		}
+	}
 }
 
 // isCreatorToken reports whether token is that of the player who created the room, while it is

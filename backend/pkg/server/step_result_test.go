@@ -59,6 +59,37 @@ func TestHandleTrainingStep_Crumble_ReportedEveryStep(t *testing.T) {
 	t.Parallel()
 
 	s := newSteppedServer(t)
+	t.Run("crumbling platforms off", func(t *testing.T) {
+		t.Parallel()
+		r := newSoloStepped(t, s, CreateGameHTTPRequest{MapType: "foundry", DisabledFeatures: []string{FeatureCrumblingPlatforms}})
+		id := mapCrumbles(t, r.room)[0].GetID()
+		r.reset(t, nil)
+		placePlayer(r.room, roomPlayer(t, r.room, r.created.PlayerID), foundryCrumbleX, foundryFloorY)
+		// It stays in every step, not set off, and the player stays on it
+		for range ticksOf(crumbleGoDelay+crumbleBackDelay) / 10 {
+			result := r.step(t, 10)
+			state, ok := result.ObjectStates[id]
+			if !ok || state == nil {
+				t.Fatalf("step at %d ms has no state of the crumbling platform", *result.SimTimeMs)
+			}
+			if state[constants.StateGone] != false || state[constants.StateGoesMs] != 0.0 {
+				t.Fatalf("the platform at %d ms is %v, want it in place and never set off", *result.SimTimeMs, state)
+			}
+			if y := stateFloat(t, result.ObjectStates, r.created.PlayerID, constants.StateY); y != foundryFloorY {
+				t.Fatalf("the player at %d ms is at y %v, want it standing on the platform", *result.SimTimeMs, y)
+			}
+		}
+	})
+	t.Run("crumbling platforms on", func(t *testing.T) {
+		t.Parallel()
+		testCrumbleGoesAndComesBack(t, s)
+	})
+}
+
+// testCrumbleGoesAndComesBack checks on the Foundry that a step 0.5 s after a player stood on the
+// crumbling platform has it gone, a step 5 s later has it back, and every step holds it.
+func testCrumbleGoesAndComesBack(t *testing.T, s *Server) {
+	t.Helper()
 	r := newSoloStepped(t, s, CreateGameHTTPRequest{MapType: "foundry"})
 	crumble := mapCrumbles(t, r.room)[0]
 	id := crumble.GetID()
@@ -165,14 +196,23 @@ func TestHandleTrainingStep_SuddenDeath_LavaInResult(t *testing.T) {
 	t.Parallel()
 
 	s := newSteppedServer(t)
-	delay := 10
+	intPtr := func(n int) *int { return &n }
 	for _, tt := range []struct {
 		name  string
 		req   CreateGameHTTPRequest
 		delay time.Duration
+		// noItems says that no item may appear: the lava rises from each reset on
+		noItems bool
 	}{
 		{name: "default delay", req: CreateGameHTTPRequest{SuddenDeath: true}, delay: 40 * time.Second},
-		{name: "lava delay 10", req: CreateGameHTTPRequest{SuddenDeath: true, LavaDelaySec: &delay}, delay: 10 * time.Second},
+		{name: "lava delay 10", req: CreateGameHTTPRequest{SuddenDeath: true, LavaDelaySec: intPtr(10)}, delay: 10 * time.Second},
+		{name: "lava delay 60", req: CreateGameHTTPRequest{SuddenDeath: true, LavaDelaySec: intPtr(60)}, delay: 60 * time.Second},
+		{
+			name:    "lava delay 0 with item drops",
+			req:     CreateGameHTTPRequest{SuddenDeath: true, LavaDelaySec: intPtr(0), ItemDrops: true, ItemDropIntervalSec: 1},
+			delay:   0,
+			noItems: true,
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -182,6 +222,9 @@ func TestHandleTrainingStep_SuddenDeath_LavaInResult(t *testing.T) {
 				startMs := resetMs + tt.delay.Milliseconds()
 				if got := result.Lava; got == nil || got.StartMs != startMs || got.EndMs != startMs+20000 || got.FromY != 640 || got.ToY != -40 {
 					t.Errorf("lava at %d ms = %+v, want from 640 at %d to -40 at %d", *result.SimTimeMs, got, startMs, startMs+20000)
+				}
+				if items := statesOfType(result.ObjectStates, constants.ObjectTypeItem); tt.noItems && len(items) != 0 {
+					t.Errorf("an item %v at %d ms, want none while the lava rises", items, *result.SimTimeMs)
 				}
 			}
 			// Before the first reset its clock runs from the room's creation

@@ -81,7 +81,7 @@ func TestHandleCreateGame_SteppedSettings(t *testing.T) {
 	t.Parallel()
 
 	seed := int64(3)
-	lavaDelay := func(sec int) *int { return &sec }
+	intPtr := func(n int) *int { return &n }
 	tests := []struct {
 		name       string
 		req        CreateGameHTTPRequest
@@ -97,12 +97,12 @@ func TestHandleCreateGame_SteppedSettings(t *testing.T) {
 		{name: "spikes off in a training room that is not stepped", req: CreateGameHTTPRequest{TrainingMode: true, DisabledFeatures: []string{FeatureSpikes}}, wantStatus: http.StatusBadRequest},
 		{name: "sudden death in a stepped room", req: CreateGameHTTPRequest{TrainingMode: true, Stepped: true, SuddenDeath: true}, wantStatus: http.StatusOK},
 		{name: "sudden death in a training room that is not stepped", req: CreateGameHTTPRequest{TrainingMode: true, SuddenDeath: true}, wantStatus: http.StatusBadRequest},
-		{name: "lava delay 0", req: CreateGameHTTPRequest{TrainingMode: true, Stepped: true, SuddenDeath: true, LavaDelaySec: lavaDelay(0)}, wantStatus: http.StatusOK},
-		{name: "lava delay 60", req: CreateGameHTTPRequest{TrainingMode: true, Stepped: true, SuddenDeath: true, LavaDelaySec: lavaDelay(60)}, wantStatus: http.StatusOK},
-		{name: "lava delay below 0", req: CreateGameHTTPRequest{TrainingMode: true, Stepped: true, SuddenDeath: true, LavaDelaySec: lavaDelay(-1)}, wantStatus: http.StatusBadRequest},
-		{name: "lava delay above 60", req: CreateGameHTTPRequest{TrainingMode: true, Stepped: true, SuddenDeath: true, LavaDelaySec: lavaDelay(61)}, wantStatus: http.StatusBadRequest},
-		{name: "lava delay without sudden death", req: CreateGameHTTPRequest{TrainingMode: true, Stepped: true, LavaDelaySec: lavaDelay(10)}, wantStatus: http.StatusBadRequest},
-		{name: "lava delay without stepped", req: CreateGameHTTPRequest{RoundsToWin: 3, SuddenDeath: true, LavaDelaySec: lavaDelay(10)}, wantStatus: http.StatusBadRequest},
+		{name: "lava delay 0", req: CreateGameHTTPRequest{TrainingMode: true, Stepped: true, SuddenDeath: true, LavaDelaySec: intPtr(0)}, wantStatus: http.StatusOK},
+		{name: "lava delay 60", req: CreateGameHTTPRequest{TrainingMode: true, Stepped: true, SuddenDeath: true, LavaDelaySec: intPtr(60)}, wantStatus: http.StatusOK},
+		{name: "lava delay below 0", req: CreateGameHTTPRequest{TrainingMode: true, Stepped: true, SuddenDeath: true, LavaDelaySec: intPtr(-1)}, wantStatus: http.StatusBadRequest},
+		{name: "lava delay above 60", req: CreateGameHTTPRequest{TrainingMode: true, Stepped: true, SuddenDeath: true, LavaDelaySec: intPtr(61)}, wantStatus: http.StatusBadRequest},
+		{name: "lava delay without sudden death", req: CreateGameHTTPRequest{TrainingMode: true, Stepped: true, LavaDelaySec: intPtr(10)}, wantStatus: http.StatusBadRequest},
+		{name: "lava delay without stepped", req: CreateGameHTTPRequest{RoundsToWin: 3, SuddenDeath: true, LavaDelaySec: intPtr(10)}, wantStatus: http.StatusBadRequest},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -217,14 +217,14 @@ const foundryClearX = 260.0
 const lavaReachesFloor = 4700 * time.Millisecond
 
 // lavaDeathAfter steps a room whose player stands on the Foundry's floor, from a reset at resetMs
-// whose lava begins to rise lavaDelay after it, and checks that the player is alive until the lava
-// reaches it, lavaDelay plus lavaReachesFloor after the reset, and dead within two ticks after that,
+// whose lava begins to rise delay after it, and checks that the player is alive until the lava
+// reaches it, delay plus lavaReachesFloor after the reset, and dead within two ticks after that,
 // by one death that is nobody's kill: nothing else kills there. It returns the sim time of the
 // death, since the reset.
-func lavaDeathAfter(t *testing.T, r soloStepped, resetMs int64, lavaDelay time.Duration) time.Duration {
+func lavaDeathAfter(t *testing.T, r soloStepped, resetMs int64, delay time.Duration) time.Duration {
 	t.Helper()
 	id := r.created.PlayerID
-	reached := lavaDelay + lavaReachesFloor
+	reached := delay + lavaReachesFloor
 	sinceReset := time.Duration(r.room.SimTimeMs()-resetMs) * time.Millisecond
 	result := r.step(t, ticksOf(reached-sinceReset))
 	if dead, _ := result.ObjectStates[id][constants.StateDead].(bool); dead {
@@ -304,5 +304,59 @@ func TestHandleTrainingStep_SuddenDeath_NoItemsDuringLava(t *testing.T) {
 				t.Fatalf("episode %d: an item %v appeared %d ms after the reset, while the lava rises", episode, items, *result.SimTimeMs-*reset.SimTimeMs)
 			}
 		}
+	}
+}
+
+func TestFullUpdate_SteppedRoom_NoSettings(t *testing.T) {
+	t.Parallel()
+
+	s := newSteppedServer(t)
+	r := newSoloStepped(t, s, CreateGameHTTPRequest{ItemDrops: true, SuddenDeath: true, DisabledFeatures: []string{FeatureSpikes}})
+	r.room.simLock.Lock()
+	settings := r.room.settings
+	r.room.simLock.Unlock()
+	if settings == nil || !settings.ItemDrops || !settings.SuddenDeath {
+		t.Fatalf("the stepped room keeps settings %+v, want those it was created with", settings)
+	}
+	if update := fullUpdate(r.room); update.Settings != nil {
+		t.Errorf("a stepped room's full update has settings %+v, want none: a training room sends none", update.Settings)
+	}
+}
+
+func TestGameRoom_IsCreatorToken(t *testing.T) {
+	t.Parallel()
+
+	s := newSteppedServer(t)
+	pair := newSteppedPair(t, s, nil)
+	left := newSteppedPair(t, s, nil)
+	left.room.RemovePlayer(left.firstID)
+	// A room that NewGameWithPlayerAndTrainingConfig did not make has no creator
+	noCreator, err := NewGameRoomWithTrainingConfig("room-id", "room", "PASSWORD", "ABCD", "meta/default.json", nil, &TrainingOptions{Enabled: true}, AsStepped())
+	if err != nil {
+		t.Fatalf("Failed to create room: %v", err)
+	}
+	addPlayer(t, noCreator, "player")
+
+	tests := []struct {
+		name  string
+		room  *GameRoom
+		token string
+		want  bool
+	}{
+		{name: "the creator's token", room: pair.room, token: pair.firstToken, want: true},
+		{name: "the token of a player who joined", room: pair.room, token: pair.secondToken, want: false},
+		{name: "an empty token", room: pair.room, token: "", want: false},
+		{name: "the token of a creator that left the room", room: left.room, token: left.firstToken, want: false},
+		{name: "the other player of a room whose creator left", room: left.room, token: left.secondToken, want: false},
+		{name: "a player of a room without a creator", room: noCreator, token: "player-token", want: false},
+		{name: "an empty token in a room without a creator", room: noCreator, token: "", want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := tt.room.isCreatorToken(tt.token); got != tt.want {
+				t.Errorf("isCreatorToken = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
