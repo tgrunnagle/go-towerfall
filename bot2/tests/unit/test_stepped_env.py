@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from typing import Any
 
 import httpcore
+import httpx
 import numpy as np
 import pytest
 
@@ -774,23 +775,96 @@ class TestSteppedVecEnvDecisionSteps:
 
 
 class TestSteppedVecEnvSetupAndResponses:
-    """Setup retries; malformed step responses stop the run."""
+    """Setup retries only unsent requests; malformed step responses and players
+    the env did not join stop the run."""
 
     @pytest.fixture(autouse=True)
     def _no_backoff(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr("bot.gym.stepped_env.time.sleep", lambda _: None)
 
-    def test_setup_retries_a_transient_transport_error(self) -> None:
+    @staticmethod
+    def setup_requests(server: FakeTrainingServer, endpoint: str) -> int:
+        return sum(1 for path, _ in server.requests if path == endpoint)
+
+    @pytest.mark.parametrize("endpoint", ["/api/createGame", "/api/joinGame"])
+    def test_setup_retries_a_transient_transport_error(self, endpoint: str) -> None:
+        """AC1.1: a connection refused once is retried, and each room holds one
+        agent and one opponent."""
         server = FakeTrainingServer()
         server.fail_setup_transport = 1
+        server.fail_setup_endpoint = endpoint
         env = make_env(server, num_envs=2)
         env.reset()
-        creates = [p for p, _ in server.requests if p == "/api/createGame"]
-        assert len(creates) == 3  # the failed attempt, its retry, the second room
+        # The failed attempt, its retry, and the second room's request
+        assert self.setup_requests(server, endpoint) == 3
         assert len(server.rooms) == 2
+        for i, room in enumerate(server.rooms):
+            assert room.opponent_id
+            assert room.extra_opponent_ids == []
+            assert set(env.game_state(i).players) == {room.agent_id, room.opponent_id}
         env.close()
 
+    @pytest.mark.parametrize(
+        ("error", "retried"),
+        [
+            (httpx.ConnectError, True),
+            (httpx.ConnectTimeout, True),
+            (httpx.PoolTimeout, True),
+            (httpx.ReadTimeout, False),
+            (httpx.WriteTimeout, False),
+            (httpx.ReadError, False),
+            (httpx.RemoteProtocolError, False),
+        ],
+    )
+    def test_setup_retries_only_a_request_that_was_never_sent(
+        self, error: type[httpx.TransportError], retried: bool
+    ) -> None:
+        server = FakeTrainingServer()
+        server.fail_setup_transport = 1
+        server.setup_transport_error = error
+        server.fail_setup_endpoint = "/api/joinGame"
+        env = make_env(server, num_envs=1)
+        if retried:
+            env.reset()
+            assert self.setup_requests(server, "/api/joinGame") == 2
+        else:
+            with pytest.raises(
+                SteppedEnvError, match=f"/api/joinGame.*{error.__name__}"
+            ):
+                env.reset()
+            assert self.setup_requests(server, "/api/joinGame") == 1
+        env.close()
+
+    def test_setup_does_not_retry_a_handled_join(self) -> None:
+        """AC1.2: a join whose answer is lost is not sent again, so the room holds
+        no opponent the env does not know of."""
+        server = FakeTrainingServer()
+        server.lose_setup_answer = "/api/joinGame"
+        env = make_env(server, num_envs=1)
+        with pytest.raises(SteppedEnvError, match="may have handled the request"):
+            env.reset()
+        assert self.setup_requests(server, "/api/joinGame") == 1
+        assert server.rooms[0].extra_opponent_ids == []
+        env.close()
+        assert server.rooms[0].closed
+
+    def test_setup_does_not_retry_a_handled_create(self) -> None:
+        """AC1.3: a create whose answer is lost is not sent again, and close()
+        sends nothing for the room the env never learned of."""
+        server = FakeTrainingServer()
+        server.lose_setup_answer = "/api/createGame"
+        env = make_env(server, num_envs=2)
+        with pytest.raises(SteppedEnvError, match="ReadTimeout"):
+            env.reset()
+        assert [path for path, _ in server.requests] == ["/api/createGame"]
+        assert len(server.rooms) == 1
+        env.close()
+        assert server.step_requests() == []
+        assert not server.rooms[0].closed
+
     def test_setup_gives_up_after_its_retries(self) -> None:
+        """AC1.4: setup_retries unsent failures in a row raise SteppedEnvError and
+        leave no room."""
         server = FakeTrainingServer()
         server.fail_setup_transport = 3
         env = make_env(server, num_envs=1, setup_retries=3)
@@ -815,6 +889,10 @@ class TestSteppedVecEnvSetupAndResponses:
             ("drop_room", "holds 1 rooms, expected 2"),
             ("no_sim_time", "no simTimeMs"),
             ("no_opponent", "no state for its opponent"),
+            # AC2.1 and AC2.3: a player the env did not join, with a state and
+            # stats, or with stats alone
+            ("extra_player", "room-0 reported player ghost-player"),
+            ("extra_player_stats", "room-0 reported player ghost-player"),
         ],
     )
     def test_malformed_step_response_raises(self, malform: str, match: str) -> None:
@@ -824,6 +902,32 @@ class TestSteppedVecEnvSetupAndResponses:
         server.malform_next_step = malform
         with pytest.raises(SteppedEnvError, match=match):
             env.step(idle_actions(2))
+        env.close()
+
+    @pytest.mark.parametrize("malform", ["extra_player", "extra_player_stats"])
+    def test_unknown_player_in_a_reset_result_raises(self, malform: str) -> None:
+        """AC2.1: the reset that ends an episode checks its result too."""
+        server = FakeTrainingServer()
+        env = make_env(server, num_envs=2)
+        env.reset()
+        server.malform_next_step = malform
+        with pytest.raises(
+            SteppedEnvError, match="room-0 reported player ghost-player"
+        ):
+            env.reset()
+        env.close()
+
+    def test_unknown_player_at_reset_raises(self) -> None:
+        """AC2.2: a room created with a player the env did not join stops the run
+        at the first reset, before any episode starts."""
+        server = FakeTrainingServer()
+        server.ghost_at_creation = True
+        opponent = RecordingOpponent()
+        env = make_env(server, num_envs=2, opponent=opponent)
+        with pytest.raises(SteppedEnvError, match="room-0 reported player ghost-0"):
+            env.reset()
+        assert opponent.resets == []
+        assert len(server.step_requests()) == 1
         env.close()
 
 
