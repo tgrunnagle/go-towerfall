@@ -181,7 +181,8 @@ type GameRoom struct {
 	// clock is the room's sim clock. Every game object the room creates reads
 	// simulation time from it. It is set once during construction.
 	clock game_objects.Clock
-	// spawnRand chooses spawn locations and the kinds of items. It is seeded during construction and
+	// spawnRand chooses spawn locations, the kinds of items, the maps of a rotation and the teams of
+	// a split (see splitTeams). It is seeded during construction and
 	// may be reseeded by a seeded reset.
 	spawnRand *lockedRand
 	// seeded says that the room was created with a seed, which item drops cannot be combined
@@ -260,6 +261,13 @@ func (l *lockedRand) Intn(n int) int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.rand.Intn(n)
+}
+
+// Shuffle puts n elements in a random order, with swap swapping two of them.
+func (l *lockedRand) Shuffle(n int, swap func(i, j int)) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.rand.Shuffle(n, swap)
 }
 
 // Seed reseeds the random source.
