@@ -22,7 +22,17 @@ decision_steps: 1                     # Server steps per decision of the learner
 # Game instance configuration
 game_config:
   room_name: "Training"               # Room name prefix
-  map_type: "default"                 # Map type to use
+  map_type: "default"                 # Map of every room; or map_types (not both)
+  # Room settings: what training and every evaluation's rooms are created with.
+  # Each left out keeps the default room: the default map, no items, no lava,
+  # every hazard on.
+  # map_types: [foundry, default]     # Maps spread over the rooms: room i plays map_types[i % len]
+  # item_drops: true                  # Items drop during play
+  # item_kinds: [bomb, shield]        # Only these kinds drop (default: every kind); needs item_drops
+  # item_drop_interval_sec: 10        # Seconds from an item taken to the next, 1 to 60; needs item_drops
+  # sudden_death: true                # Lava rises in every episode
+  # lava_delay_sec: 40                # Seconds after each reset the lava begins to rise, 0 to 60; needs sudden_death
+  # disabled_features: [spikes]       # Hazards turned off: jump_pads, spikes, crumbling_platforms
   max_game_duration_sec: 60           # Episode limit in sim time (750 server steps at 4 ticks per step); reaching it is a draw
   disable_respawn_timer: true         # Instant respawn for training
 

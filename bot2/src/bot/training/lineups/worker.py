@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 from multiprocessing.connection import Connection
 from typing import Any
 
+from bot.models.room_settings import RoomSettings
 from bot.training.lineups.numpy_policy import NumpyPolicy, PolicyWeights
 from bot.training.lineups.seats import (
     RULE_BASED,
@@ -56,6 +57,7 @@ class WorkerEnvSpec:
         opponents: One opponent per seat, in order
         termination_config: When an episode ends (`TerminationConfig`)
         reward_config: The reward function's settings (`RewardConfig`)
+        room_settings: What the rooms are created with
     """
 
     index: int
@@ -67,6 +69,7 @@ class WorkerEnvSpec:
     opponents: Sequence[Any]
     termination_config: Any
     reward_config: Any
+    room_settings: RoomSettings = field(default_factory=RoomSettings)
 
 
 def stepped_env(spec: WorkerEnvSpec) -> Any:
@@ -83,6 +86,7 @@ def stepped_env(spec: WorkerEnvSpec) -> Any:
         extra_opponents=spec.opponents[1:],
         termination_config=spec.termination_config,
         reward_config=spec.reward_config,
+        room_settings=spec.room_settings,
         room_name_prefix="Lineup",
         player_name="LineupBot",
     )
@@ -106,6 +110,7 @@ class WorkerConfig:
         decision_ticks: The decision interval of every model a seat may draw, in
             20 ms ticks, by model ID
         pool: The pool and the run's latest model
+        room_settings: What the rooms are created with
         env_factory: Builds the worker's environment; a module-level function, so
             that it pickles
     """
@@ -122,6 +127,7 @@ class WorkerConfig:
     policies: dict[str, PolicyWeights]
     decision_ticks: dict[str, int]
     pool: PoolState
+    room_settings: RoomSettings = field(default_factory=RoomSettings)
     env_factory: Callable[[WorkerEnvSpec], Any] = field(default=stepped_env)
 
 
@@ -262,6 +268,7 @@ def run_worker(connection: Connection, config: WorkerConfig) -> None:
                     else TerminationConfig.one_life(config.max_episode_steps)
                 ),
                 reward_config=RewardConfig(**config.reward),
+                room_settings=config.room_settings,
             )
         )
         while True:

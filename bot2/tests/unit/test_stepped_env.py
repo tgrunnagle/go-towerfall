@@ -25,9 +25,23 @@ from bot.gym.stepped_env import (
     derive_seed,
 )
 from bot.gym.termination import TerminationConfig
-from bot.models import GameState
-from bot.observation.egocentric import OWN_FEATURES, EgocentricObservationBuilder
-from tests.unit.fake_training_server import START_SIM_TIME_MS, FakeTrainingServer
+from bot.models import GameState, PlayerState, RoomSettings
+from bot.observation.egocentric import (
+    OWN_FEATURES,
+    PLAYER_FEATURES,
+    EgocentricObservationBuilder,
+)
+from bot.training.lineups.spec import LineupSpec
+from bot.training.orchestrator_config import OrchestratorConfig
+from tests.unit.fake_training_server import (
+    START_SIM_TIME_MS,
+    FakeTrainingServer,
+    crumble_state,
+    item_state,
+    player_state,
+    tile_state,
+)
+from tests.unit.training.lineup_specs import spec_values
 
 NUM_ENVS = 8
 REWARDS = RewardConfig(kill_reward=2.0, death_penalty=-1.5, timestep_penalty=-0.01)
@@ -1185,6 +1199,25 @@ class TestOneLifeEpisode:
         assert all(e["trade"] for e in episodes)
         env.close()
 
+    def test_death_nobody_is_credited_with_is_other(self) -> None:
+        """AC3.1: the agent dying on spikes or in lava, with no kill for the
+        opponent, is a loss by other; AC3.2: the opponent dying so is a draw."""
+        server = FakeTrainingServer()
+        env = self.make_one_life_env(server)
+        env.reset()
+        server.kill_agent_by_hazard(0)
+        server.kill_opponent_by_hazard(1)
+        _, _, dones, infos = env.step(idle_actions(2))
+        assert dones.tolist() == [True, True]
+        episodes = [info["episode"] for info in infos]
+        assert [e["outcome"] for e in episodes] == ["loss", "draw"]
+        assert [e["cause"] for e in episodes] == ["other", None]
+        # The next episode's arrow death is an arrow again.
+        server.kill_agent(0)
+        _, _, _, infos = env.step(idle_actions(2))
+        assert infos[0]["episode"]["cause"] == "arrow"
+        env.close()
+
     def test_episode_counts_the_agents_actions(self) -> None:
         """Catches, shots and dashes are the episode's, and start again at zero."""
         server = FakeTrainingServer()
@@ -1494,3 +1527,283 @@ class TestHelpers:
         assert inner.writes == [b"headersbody"]
         stream.read(100)
         assert inner.writes == [b"headersbody"]
+
+
+class StateRecordingOpponent:
+    """Sends nothing; records the states it is given on each call."""
+
+    def __init__(self) -> None:
+        self.states: list[list[GameState]] = []
+
+    def __call__(
+        self,
+        states: Sequence[GameState],
+        player_ids: Sequence[str],
+        sim_times_ms: Sequence[int],
+    ) -> list[list[BotAction]]:
+        self.states.append(list(states))
+        return [[] for _ in states]
+
+    def reset(self, env_indices: Sequence[int]) -> None:
+        pass
+
+
+def create_requests(server: FakeTrainingServer) -> list[dict[str, Any]]:
+    return [body for path, body in server.requests if path == "/api/createGame"]
+
+
+class TestSteppedVecEnvRoomSettings:
+    """Rooms are created with the run's room settings (#423, scenario 1)."""
+
+    def test_settings_reach_create_requests(self) -> None:
+        """AC1.1: a spec's maps, items, sudden death and disabled features reach
+        every create request, its 16 rooms spread 8 per map."""
+        spec = LineupSpec.model_validate(
+            spec_values(
+                map_types=["foundry", "default"],
+                item_drops=True,
+                sudden_death=True,
+                lava_delay_sec=30,
+                disabled_features=["spikes"],
+            )
+        )
+        server = FakeTrainingServer()
+        env = make_env(server, num_envs=16, room_settings=spec.room_settings)
+        env.reset()
+        requests = create_requests(server)
+        assert len(requests) == 16
+        maps = [body["mapType"] for body in requests]
+        assert maps == ["foundry", "default"] * 8
+        for body in requests:
+            assert body["itemDrops"] is True
+            assert body["suddenDeath"] is True
+            assert body["lavaDelaySec"] == 30
+            assert body["disabledFeatures"] == ["spikes"]
+            assert "itemKinds" not in body
+            assert "itemDropIntervalSec" not in body
+        # A room keeps its map: later episodes create nothing.
+        env.step(idle_actions(16))
+        assert len(create_requests(server)) == 16
+        env.close()
+
+    def test_item_kinds_and_interval_are_sent(self) -> None:
+        settings = RoomSettings(
+            map_type="foundry",
+            item_drops=True,
+            item_kinds=["bomb", "shield"],
+            item_drop_interval_sec=2,
+        )
+        server = FakeTrainingServer()
+        env = make_env(server, num_envs=2, room_settings=settings)
+        env.reset()
+        for body in create_requests(server):
+            assert body["mapType"] == "foundry"
+            assert body["itemKinds"] == ["bomb", "shield"]
+            assert body["itemDropIntervalSec"] == 2
+            assert "suddenDeath" not in body
+        env.close()
+
+    def test_defaults_unchanged(self) -> None:
+        """AC1.6: a config without any new field creates the same requests as
+        before: the default map and none of the new fields."""
+        server = FakeTrainingServer()
+        env = make_env(
+            server,
+            num_envs=2,
+            room_settings=OrchestratorConfig().game_config.room_settings,
+        )
+        env.reset()
+        for body in create_requests(server):
+            assert set(body) == {
+                "playerName",
+                "roomName",
+                "mapType",
+                "trainingMode",
+                "disableRespawnTimer",
+                "stepped",
+                "seed",
+            }
+            assert body["mapType"] == "default"
+        env.close()
+
+        for options in ({}, {"map_type": "keep"}):
+            server = FakeTrainingServer()
+            env = make_env(server, num_envs=2, **options)
+            env.reset()
+            assert [body["mapType"] for body in create_requests(server)] == [
+                options.get("map_type", "default")
+            ] * 2
+            env.close()
+
+    def test_map_type_and_room_settings_refused_together(self) -> None:
+        with pytest.raises(ValueError, match="map_type or room_settings"):
+            make_env(
+                FakeTrainingServer(),
+                map_type="keep",
+                room_settings=RoomSettings(map_type="foundry"),
+            )
+
+    def test_refused_setting_stops(self) -> None:
+        """AC1.3: a 400 to a create request with itemDrops stops the env with an
+        error that quotes the server's message and says it may predate it."""
+        server = FakeTrainingServer()
+        server.refuse_setting = "itemDrops"
+        env = make_env(server, num_envs=2, room_settings=RoomSettings(item_drops=True))
+        with pytest.raises(SteppedEnvError) as error:
+            env.reset()
+        message = str(error.value)
+        assert "HTTP 400" in message
+        assert 'json: unknown field "itemDrops"' in message
+        assert (
+            "If the message names one of the room settings this run sends "
+            "(itemDrops), the game server may predate it" in message
+        )
+        env.close()
+
+
+class TestSteppedVecEnvState:
+    """What the step results' new fields put in each player's view (#423)."""
+
+    def test_crumble_follows_steps(self) -> None:
+        """AC1.4: a crumbling platform reported gone on step 10 leaves the blocks
+        from step 10, and is back when a later step reports it not gone."""
+        server = FakeTrainingServer()
+        server.extra_objects[0]["crumble-1"] = crumble_state(
+            "crumble-1", 400.0, 400.0, 40.0
+        )
+        env = make_env(server, num_envs=1)
+        env.reset()
+        assert "crumble-1" in env.game_state(0).blocks
+        for _ in range(9):
+            env.step(idle_actions(1))
+            assert "crumble-1" in env.game_state(0).blocks
+        server.extra_objects[0]["crumble-1"]["gone"] = True
+        env.step(idle_actions(1))
+        state = env.game_state(0)
+        assert "crumble-1" not in state.blocks
+        assert state.crumbles["crumble-1"].gone
+        # The map's other blocks stay.
+        assert len(state.blocks) == 20
+        env.step(idle_actions(1))
+        assert "crumble-1" not in env.game_state(0).blocks
+        server.extra_objects[0]["crumble-1"]["gone"] = False
+        env.step(idle_actions(1))
+        state = env.game_state(0)
+        assert "crumble-1" in state.blocks
+        assert not state.crumbles["crumble-1"].gone
+        env.close()
+
+    def test_tiles_kept_and_items_follow_steps(self) -> None:
+        """The reset step's jump pads and spikes stay for the episode; the items
+        are those of each step, without a taken one."""
+        server = FakeTrainingServer()
+        server.reset_objects[0] = {
+            "spikes-1": tile_state("spikes-1", "spikes", 200.0, 320.0),
+            "pad-1": tile_state("pad-1", "jump_pad", 600.0, 320.0),
+        }
+        env = make_env(server, num_envs=1)
+        env.reset()
+        env.step(idle_actions(1))
+        state = env.game_state(0)
+        assert set(state.spikes) == {"spikes-1"}
+        assert set(state.jump_pads) == {"pad-1"}
+        assert state.items == {}
+
+        server.extra_objects[0]["item-1"] = item_state("item-1", "bomb", 400.0, 200.0)
+        env.step(idle_actions(1))
+        state = env.game_state(0)
+        assert state.items["item-1"].kind == "bomb"
+        assert set(state.spikes) == {"spikes-1"}
+
+        server.extra_objects[0]["item-1"]["d"] = True
+        env.step(idle_actions(1))
+        assert env.game_state(0).items == {}
+        server.extra_objects[0].clear()
+        env.step(idle_actions(1))
+        assert env.game_state(0).items == {}
+        env.close()
+
+    def test_lava_effects_and_disabled_features(self) -> None:
+        """AC1.5: a result's lava and roomEffects reach the state; the learner's
+        lava_active is 1 once startMs has passed; a run with spikes disabled has
+        0 at spikes cells in its hazard patch."""
+        lava = {
+            "startMs": START_SIM_TIME_MS + 160,
+            "endMs": START_SIM_TIME_MS + 20_160,
+            "fromY": 640.0,
+            "toY": -40.0,
+        }
+        effects = {"lowgravity": float(START_SIM_TIME_MS + 5000)}
+        patch = EgocentricObservationBuilder().config.map_size
+
+        def run(settings: RoomSettings) -> tuple[SteppedVecEnv, list[np.ndarray]]:
+            server = FakeTrainingServer()
+            server.result_fields[0] = {"lava": lava, "roomEffects": effects}
+            # Spikes in the cell below the agent, at (200, 300)
+            server.reset_objects[0] = {
+                "spikes-1": tile_state("spikes-1", "spikes", 200.0, 320.0)
+            }
+            env = make_env(server, num_envs=1, room_settings=settings)
+            observations = [np.asarray(env.reset())[0]]
+            for _ in range(2):
+                observations.append(np.asarray(env.step(idle_actions(1))[0])[0])
+            return env, observations
+
+        env, observations = run(RoomSettings(sudden_death=True))
+        state = env.game_state(0)
+        assert state.lava is not None
+        assert state.lava.start_ms == lava["startMs"]
+        assert state.room_effects == effects
+        assert state.disabled_features == []
+        assert [own(obs, "lava_active") for obs in observations] == [0.0, 0.0, 1.0]
+        assert (observations[-1][-patch:] == 1.0).any()
+        env.close()
+
+        env, observations = run(
+            RoomSettings(sudden_death=True, disabled_features=["spikes"])
+        )
+        assert env.game_state(0).disabled_features == ["spikes"]
+        assert (observations[-1][-patch:] == 0.0).all()
+        env.close()
+
+    def test_cloaked_views(self) -> None:
+        """AC2.1: with the opponent cloaked, the learner's observation places it
+        at its hidden x, y with cloaked 1, and the opponent's own input has its
+        true state; a cloaked agent sees itself and is hidden from the opponent."""
+        server = FakeTrainingServer()
+        opponent = StateRecordingOpponent()
+        env = make_env(server, num_envs=1, opponent=opponent)
+        hidden = {**player_state("opponent-0", x=100.0, y=150.0), "clk": True}
+        server.result_fields[0] = {"cloaked": {"opponent-0": hidden}}
+        obs = np.asarray(env.reset())[0]
+
+        true_state = env.game_state(0)
+        assert true_state.players["opponent-0"].x == 600.0
+        expected = true_state.model_copy(
+            update={
+                "players": {
+                    **true_state.players,
+                    "opponent-0": PlayerState.model_validate(hidden),
+                }
+            }
+        )
+        builder = EgocentricObservationBuilder()
+        np.testing.assert_array_equal(
+            obs,
+            builder.build(expected, "agent-0", now_ms=float(START_SIM_TIME_MS)),
+        )
+        assert obs[len(OWN_FEATURES) + PLAYER_FEATURES.index("cloaked")] == 1.0
+
+        env.step(idle_actions(1))
+        seen = opponent.states[-1][0].players["opponent-0"]
+        assert (seen.x, seen.y, seen.cloaked) == (600.0, 300.0, False)
+
+        hidden_agent = {**player_state("agent-0", x=50.0, y=60.0), "clk": True}
+        server.result_fields[0] = {"cloaked": {"agent-0": hidden_agent}}
+        stepped = np.asarray(env.step(idle_actions(1))[0])
+        assert stepped[0][len(OWN_FEATURES) + PLAYER_FEATURES.index("cloaked")] == 0.0
+        env.step(idle_actions(1))
+        seen_agent = opponent.states[-1][0].players["agent-0"]
+        assert (seen_agent.x, seen_agent.cloaked) == (50.0, True)
+        assert env.game_state(0).players["agent-0"].x == 200.0
+        env.close()

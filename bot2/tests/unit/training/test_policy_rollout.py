@@ -161,6 +161,22 @@ class TestPlayCounts:
             counts.describe()
         )
 
+    def test_losses_by_other_are_counted(self) -> None:
+        """#423: a loss nobody was credited with counts as other, and the three
+        loss causes sum to the losses."""
+        result = PolicyEvaluation(
+            rewards=[-1.0, -1.0, -1.0, 1.0],
+            outcomes=["loss", "loss", "loss", "win"],
+            causes=["other", "other", "arrow", "stomp"],
+        )
+        counts = result.play_counts()
+        assert (counts.losses_by_arrow, counts.losses_by_other) == (1, 2)
+        assert (
+            counts.losses_by_arrow + counts.losses_by_stomp + counts.losses_by_other
+            == result.losses
+        )
+        assert "losses 1 by arrow, 0 by stomp and 2 by other" in counts.describe()
+
     def test_no_episodes(self) -> None:
         assert set(PolicyEvaluation().play_counts().model_dump().values()) == {0}
 

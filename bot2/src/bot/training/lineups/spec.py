@@ -2,7 +2,8 @@
 
 A spec names the run's starting model (a registry ID in the run's registry), its
 lineups (one worker process each, a list of seats; see `seats`), the rooms per
-worker, the learner's decision steps, the planned and stop steps, the seed, the
+worker, the room settings (maps, items, hazards and lava; see `RoomSettings`),
+the learner's decision steps, the planned and stop steps, the seed, the
 learning-rate and entropy schedules, PPO settings, the 1v1 and free-for-all
 rewards, the snapshot and checkpoint intervals, the evaluation episodes, extra
 evaluations and notes.
@@ -24,7 +25,8 @@ from typing import TYPE_CHECKING, Any
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from bot.models import DEFAULT_TICKS_PER_STEP, MAX_TICKS_PER_STEP
+from bot.models import DEFAULT_TICKS_PER_STEP, MAX_TICKS_PER_STEP, RoomSettings
+from bot.models.room_settings import ROOM_SETTING_FIELDS
 from bot.training.lineups.seats import (
     LATEST,
     POOL,
@@ -164,8 +166,12 @@ Seat = list[str]
 Lineup = list[Seat]
 
 
-class LineupSpec(BaseModel):
-    """A lineup trainer run, as its spec file describes it."""
+class LineupSpec(RoomSettings):
+    """A lineup trainer run, as its spec file describes it.
+
+    It carries the run's room settings flat, as `RoomSettings` names and checks
+    them: every worker's rooms and every evaluation are created with them.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -231,6 +237,13 @@ class LineupSpec(BaseModel):
                 f"{self.planned_steps:,}"
             )
         return self
+
+    @property
+    def room_settings(self) -> RoomSettings:
+        """The run's room settings, apart from the rest of the spec."""
+        return RoomSettings.model_validate(
+            {name: getattr(self, name) for name in ROOM_SETTING_FIELDS}
+        )
 
     @property
     def decision_ticks(self) -> int:

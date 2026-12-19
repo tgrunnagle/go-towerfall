@@ -674,6 +674,71 @@ class TestOneLifePreset:
         assert episode_outcome(kills, deaths) == outcome
 
 
+class TestTerminationTracker:
+    """What decided a one-life episode: deaths nobody is credited with (#423)."""
+
+    def test_other_cause(self) -> None:
+        """AC3.1: a step where the agent's deaths rise and no opponent's kills do
+        ends the episode as a loss with cause other; one where an opponent's kills
+        and stomp kills rise ends it with cause stomp."""
+        tracker = TerminationTracker(TerminationConfig.one_life(max_timesteps=750))
+        tracker.increment_timestep()
+        tracker.update_from_stats(
+            current_kills=0,
+            current_deaths=1,
+            prev_kills=0,
+            prev_deaths=0,
+            new_opponent_kills=0,
+        )
+        assert tracker.check_termination() == (True, False)
+        assert tracker.outcome == "loss"
+        assert tracker.episode_cause == "other"
+
+        tracker.reset()
+        tracker.increment_timestep()
+        tracker.update_from_stats(
+            current_kills=0,
+            current_deaths=1,
+            prev_kills=0,
+            prev_deaths=0,
+            new_stomp_deaths=1,
+            new_opponent_kills=1,
+        )
+        assert tracker.check_termination() == (True, False)
+        assert (tracker.outcome, tracker.episode_cause) == ("loss", "stomp")
+
+    @pytest.mark.parametrize(
+        ("new_opponent_kills", "cause"),
+        [(1, "arrow"), (None, "arrow"), (0, "other")],
+    )
+    def test_death_cause_follows_opponent_kills(
+        self, new_opponent_kills: int | None, cause: str
+    ) -> None:
+        """A death credited to an opponent (an arrow, or a blast) is an arrow; with
+        the opponents' kills unknown, as callers before #423 pass, it stays one."""
+        tracker = TerminationTracker(TerminationConfig.one_life(max_timesteps=750))
+        tracker.update_from_stats(0, 1, 0, 0, new_opponent_kills=new_opponent_kills)
+        assert tracker.episode_cause == cause
+
+    def test_opponent_hazard_death_is_draw(self) -> None:
+        """AC3.2: a 1v1 episode where the opponent dies on spikes, which nobody is
+        credited with, is a draw with no cause."""
+        tracker = TerminationTracker(TerminationConfig.one_life(max_timesteps=750))
+        tracker.increment_timestep()
+        tracker.update_from_stats(
+            current_kills=0,
+            current_deaths=0,
+            prev_kills=0,
+            prev_deaths=0,
+            current_opponent_deaths=1,
+            prev_opponent_deaths=0,
+            new_opponent_kills=0,
+        )
+        assert tracker.check_termination() == (True, False)
+        assert tracker.outcome == "draw"
+        assert tracker.episode_cause is None
+
+
 class TestImports:
     """Tests for module imports."""
 

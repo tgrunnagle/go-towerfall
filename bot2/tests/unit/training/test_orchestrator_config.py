@@ -129,6 +129,69 @@ class TestOrchestratorConfig:
         with pytest.raises(ValueError, match=f"game_config sets {key}"):
             OrchestratorConfig.from_dict({"game_config": {"room_name": "T", key: 1}})
 
+    @pytest.mark.parametrize(
+        ("game_config", "field", "message"),
+        [
+            (
+                {"map_type": "foundry", "map_types": ["default"]},
+                "map_type and map_types",
+                "set one of them",
+            ),
+            (
+                {"disabled_features": ["jump_pads", "volcano"]},
+                "disabled_features",
+                "'volcano' is not a feature",
+            ),
+            ({"item_kinds": ["bomb"]}, "item_kinds", "needs item_drops"),
+            ({"lava_delay_sec": 10}, "lava_delay_sec", "needs sudden_death"),
+            (
+                {"item_drops": True, "item_drop_interval_sec": 0},
+                "item_drop_interval_sec",
+                "greater than or equal to 1",
+            ),
+        ],
+    )
+    def test_room_settings_validation(
+        self, game_config: dict[str, Any], field: str, message: str
+    ) -> None:
+        """AC1.2: room settings that break a rule are refused, naming the field."""
+        with pytest.raises(ValueError) as error:
+            OrchestratorConfig.from_dict(
+                {"game_config": {"room_name": "T", **game_config}}
+            )
+        assert "game_config" in str(error.value)
+        assert field in str(error.value)
+        assert message in str(error.value)
+
+    def test_room_settings_round_trip(self, tmp_path: Path) -> None:
+        """Set room settings survive to_yaml and from_yaml; unset ones stay out of
+        the file, and a lava delay of 0 is kept."""
+        config = OrchestratorConfig.from_dict(
+            {
+                "game_config": {
+                    "room_name": "T",
+                    "map_types": ["foundry", "default"],
+                    "item_drops": True,
+                    "item_kinds": ["bomb", "shield"],
+                    "item_drop_interval_sec": 2,
+                    "sudden_death": True,
+                    "lava_delay_sec": 0,
+                    "disabled_features": ["spikes"],
+                }
+            }
+        )
+        path = tmp_path / "config.yaml"
+        config.to_yaml(path)
+        loaded = OrchestratorConfig.from_yaml(path)
+        assert loaded.game_config.room_settings == config.game_config.room_settings
+        assert loaded.game_config.room_settings.lava_delay_sec == 0
+
+        plain = OrchestratorConfig().to_dict()["game_config"]
+        assert not {"map_type", "map_types", "item_drops", "lava_delay_sec"} & set(
+            plain
+        )
+        assert OrchestratorConfig().game_config.room_settings.maps == ("default",)
+
     def test_shipped_training_yaml_loads(self) -> None:
         path = Path(__file__).parents[3] / "config" / "training.yaml"
         config = OrchestratorConfig.from_yaml(path)

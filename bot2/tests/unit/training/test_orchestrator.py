@@ -41,6 +41,7 @@ from bot.training.metrics import (
     MetricsWriter,
 )
 from bot.training.orchestrator import (
+    EnvRole,
     EnvSpec,
     LegacyCheckpointError,
     TrainingOrchestrator,
@@ -59,6 +60,7 @@ from bot.training.registry import (
     checkout_commit,
     code_version,
 )
+from bot.training.server_manager import TrainingGameConfig
 from tests.unit.capturing_metrics_logger import CapturingMetricsLogger
 from tests.unit.fake_game_env import EPISODE_LENGTH, FakeGameEnv
 from tests.unit.fixed_spaces_env import OLD_SPACES, FixedSpacesEnv
@@ -226,6 +228,26 @@ class TestSteppedEnvFactory:
         assert [fn.config.stomp_kill_reward for fn in env._reward_fns] == [
             stomp_kill_reward
         ] * 2
+        env.close()
+
+    @pytest.mark.parametrize("role", ["train", "eval"])
+    def test_room_settings_reach_the_rooms(self, tmp_path: Path, role: EnvRole) -> None:
+        """#423: training and evaluation rooms get game_config's room settings."""
+        config = make_config(tmp_path)
+        config.game_config = TrainingGameConfig(
+            room_name="T",
+            map_types=["foundry", "default"],
+            item_drops=True,
+            sudden_death=True,
+            lava_delay_sec=10,
+        )
+        spec = EnvSpec(
+            role=role, num_envs=2, seed=3, max_episode_steps=750, opponent="stationary"
+        )
+        env = stepped_env_factory(config, spec)
+        assert isinstance(env, SteppedVecEnv)
+        assert env.room_settings == config.game_config.room_settings
+        assert env.room_settings.maps == ("foundry", "default")
         env.close()
 
 
@@ -1114,6 +1136,24 @@ class TestOrchestratorMetrics:
             step for tag, _, step in capture.scalars if tag.startswith("eval/")
         }
         assert eval_steps == {650}
+
+    async def test_logs_a_loss_nobody_was_credited_with(self, tmp_path: Path) -> None:
+        """#423: a loss with cause other is logged as loss_by_other only."""
+        script = [
+            ScriptedEpisode(50, "loss", "other"),
+            ScriptedEpisode(50, "loss", "arrow"),
+        ]
+        config = scripted_config(tmp_path, num_envs=1, n_steps=100, total_timesteps=100)
+        capture = CapturingMetricsLogger()
+        async with TrainingOrchestrator(
+            config, scripted_env_factory(script)
+        ) as orchestrator:
+            orchestrator.metrics_logger = capture  # ty: ignore[invalid-assignment]
+            await orchestrator.train()
+
+        assert [e.loss_by_other for e in capture.episodes] == [True, False]
+        assert [e.loss_by_arrow for e in capture.episodes] == [False, True]
+        assert not any(e.loss_by_stomp for e in capture.episodes)
 
     async def test_no_episodes_no_fabricated_zeros(self, tmp_path: Path) -> None:
         """AC3.2: no completed episode, no EpisodeMetrics, win rate absent."""
