@@ -27,6 +27,7 @@ func newQuietServer() *Server {
 		spectatorUpdateQueue: make(chan SpectatorUpdateQueueItem, 100),
 		connectionsByRoom:    make(map[string]map[string]*Connection),
 		lastActivity:         make(map[string]time.Time),
+		lastPersonConnected:  make(map[string]time.Time),
 		roomManager:          NewRoomManager(),
 	}
 }

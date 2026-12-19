@@ -9,6 +9,12 @@ COPY . .
 RUN npm run build
 
 FROM nginx:alpine
+
+# The base image still ships busybox 1.37.0-r31 and zlib 1.3.2-r1, which have fixable
+# High or Critical CVEs (CVE-2026-38753, CVE-2026-4738 among them). Remove this once
+# the base image ships the fixed packages.
+RUN apk upgrade --no-cache busybox busybox-binsh ssl_client zlib
+
 COPY --from=build /app/build /usr/share/nginx/html
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 

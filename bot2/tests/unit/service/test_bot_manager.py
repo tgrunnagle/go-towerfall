@@ -551,14 +551,20 @@ class TestBotManagerSpawnBot:
     ) -> None:
         """AC2.5 of #353: the spawn answers at its limit, and cleans up after."""
         assert SPAWN_TIMEOUT_SEC == 8.0
-        monkeypatch.setattr("bot.service.bot_manager.SPAWN_TIMEOUT_SEC", 0.3)
+        # Long next to the few milliseconds the steps before the hang take, so that
+        # the spawn reaches the hang even on a loaded machine, where a shorter limit
+        # ran out before the join had come
+        limit = 2.0
+        monkeypatch.setattr("bot.service.bot_manager.SPAWN_TIMEOUT_SEC", limit)
         async with FakeGameServer(hang_at) as server:
             manager = _manager_for(server)
-            async with asyncio.timeout(1.3):
+            async with asyncio.timeout(limit + 3):
                 response = await manager.spawn_bot(_rule_based_request())
             assert response == SpawnBotResponse(
                 success=False, error="The game server did not answer", status_code=504
             )
+            # It hung where it was meant to, not at an earlier step
+            assert server.hung.is_set()
             # Its place is free at once, before the cleanup
             assert manager._bots == {}
             assert len(server.joins) == 1
