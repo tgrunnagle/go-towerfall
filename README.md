@@ -184,8 +184,8 @@ and its SPDX SBOM. The release lists the digests in `digests.json`, next to `bac
 `frontend.spdx.json`, and `bot2.spdx.json`; one provenance attestation from `release.yml` covers
 those files, and its bundle is the asset `release-assets.sigstore.json`. The `vX.Y.Z` tag is
 signed with gitsign (keyless, from `release.yml`; GitHub shows it as unverified, since it does
-not know Sigstore's certificates). Releases up to at least v0.2.0-rc1 were signed by
-`release.yml` and have no tag signature or asset attestation. To check all of it, including that
+not know Sigstore's certificates). Releases up to v0.2.0 were signed by `release.yml` and have
+no tag signature or asset attestation; `task release:verify` knows them by version. To check all of it, including that
 every signature comes from the commit the tag names (needs `gh` logged in, cosign v3, and `jq`,
 plus `git` and [gitsign](https://github.com/sigstore/gitsign) for newer releases; for a release
 without `bot2` it checks the other two and says so):

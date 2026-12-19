@@ -346,7 +346,11 @@ K8S_CONTEXT=kind-<cluster> K8S_TUNNEL=false \
   ./install.sh --apply
 ```
 
-A digest names exactly what `task release:verify` checked; a tag such as `:X.Y.Z` can be moved. A cluster can also refuse unsigned images at admission (for example with Sigstore's policy-controller or Kyverno): newer releases' images are signed by the certificate identity `https://github.com/<owner>/<repo>/.github/workflows/release-images.yml@refs/heads/main`, earlier ones by `.../release.yml@refs/heads/main`, with the issuer `https://token.actions.githubusercontent.com`.
+A digest names exactly what `task release:verify` checked; a tag such as `:X.Y.Z` can be moved. A cluster can also refuse unsigned images at admission. What a policy has to check:
+
+- **Identity.** Releases after v0.2.0 are signed with the certificate identity `https://github.com/<owner>/<repo>/.github/workflows/release-images.yml@refs/heads/main`; v0.2.0 and earlier with `https://github.com/<owner>/<repo>/.github/workflows/release.yml@refs/heads/main`. The issuer is `https://token.actions.githubusercontent.com` for both.
+- **Repository.** For a reusable workflow such as `release-images.yml` the identity names the called workflow, not the repository that called it. `release-images.yml` refuses to run for another repository, but a policy should also require the certificate's GitHub workflow repository extension to be `<owner>/<repo>` where the tool can (Kyverno's `additionalExtensions.githubWorkflowRepository`; `cosign verify --certificate-github-workflow-repository`).
+- **Format.** The signatures are Sigstore bundles attached as OCI referrers, with no `.sig` tag, so the tool has to be set to verify bundles (Kyverno's `type: SigstoreBundle`). Check that the tool supports bundle signatures, not only bundle attestations, before relying on it.
 
 **What the deployment needs:**
 
