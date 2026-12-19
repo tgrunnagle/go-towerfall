@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import GameWrapper from '@/components/GameWrapper';
+import GameWrapper, { NO_ROOM_STATE } from '@/components/GameWrapper';
 import BotsPanel from '@/components/BotsPanel';
 import TeamsPanel from '@/components/TeamsPanel';
 import RoomSettingsDialog from '@/components/RoomSettingsDialog';
@@ -55,7 +55,7 @@ const GamePage = () => {
   // The room's settings from the newest full update, those that wait for the next round and the
   // phase of its match, each null without one, as in a training room, while nothing waits and in
   // free play
-  const [roomState, setRoomState] = useState({ settings: null, pendingSettings: null, phase: null });
+  const [roomState, setRoomState] = useState(NO_ROOM_STATE);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [items, setItems] = useState([]);
   const [itemsFailed, setItemsFailed] = useState(false);

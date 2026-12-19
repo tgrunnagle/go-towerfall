@@ -568,7 +568,7 @@ func loadRotation(mapType game_maps.MapType) ([]game_maps.Map, []string, game_ma
 		return nil, nil, nil, err
 	}
 	var rotation []game_maps.Map
-	var types []string
+	var mapTypes []string
 	var first game_maps.Map
 	for _, md := range metadata {
 		gameMap, err := game_maps.CreateMap(md.MapType)
@@ -579,7 +579,7 @@ func loadRotation(mapType game_maps.MapType) ([]game_maps.Map, []string, game_ma
 			first = gameMap
 		}
 		rotation = append(rotation, gameMap)
-		types = append(types, strings.TrimSuffix(strings.TrimPrefix(string(md.MapType), "meta/"), ".json"))
+		mapTypes = append(mapTypes, strings.TrimSuffix(strings.TrimPrefix(string(md.MapType), "meta/"), ".json"))
 	}
 	if first == nil {
 		return nil, nil, nil, fmt.Errorf("unknown map %s", mapType)
@@ -587,7 +587,7 @@ func loadRotation(mapType game_maps.MapType) ([]game_maps.Map, []string, game_ma
 	if err := checkOneCanvasSize(rotation); err != nil {
 		return nil, nil, nil, err
 	}
-	return rotation, types, first, nil
+	return rotation, mapTypes, first, nil
 }
 
 // mapOfType returns the room's map of the type given, as mapType on POST /api/createGame names it,

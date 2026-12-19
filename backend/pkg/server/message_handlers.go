@@ -282,9 +282,9 @@ func (s *Server) processEvent(room *GameRoom, event *game_objects.GameEvent) {
 }
 
 // eventUpdate applies an event to a room and returns the update to send for it, or nil
-// when nothing changed. When a match has entered a new phase, or the event changed what only a
-// full update carries, the update is a full one, also if nothing else changed. The room's simulation lock is held throughout, so the states are
-// the ones the event left behind.
+// when nothing changed. When a match has entered a new phase, or the event changed what
+// only a full update carries, the update is a full one, also if nothing else changed. The
+// room's simulation lock is held throughout, so the states are the ones the event left behind.
 func eventUpdate(room *GameRoom, event *game_objects.GameEvent) *types.GameUpdate {
 	room.simLock.Lock()
 	defer room.simLock.Unlock()

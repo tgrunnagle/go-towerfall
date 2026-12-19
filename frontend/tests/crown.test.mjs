@@ -159,18 +159,20 @@ test('a team wears the crown', () => {
 
 test('a full update without match, as after a switch to free play, takes the score, the crowns, the lava, the countdown and the vote away', () => {
     const lava = { startMs: 0, endMs: 20_000, fromY: 640, toY: -40 };
-    const manager = managerWith({ ...matchState(2, 1), lava, itemVote: { kinds: ['bomb', 'shield'], endMs: 5_000 } });
-    manager.handleGameStateUpdate({ seq: 2, simTimeMs: 1_000, objectStates: {}, match: { ...matchState(2, 1), lava, itemVote: { kinds: ['bomb', 'shield'], endMs: 5_000 } } });
+    const manager = managerWith({ ...matchState(2, 1, 'countdown'), countdownEndMs: 2_000 });
+    manager.handleGameStateUpdate({ seq: 2, simTimeMs: 1_000, objectStates: {}, match: { ...matchState(2, 1, 'countdown'), countdownEndMs: 2_000 } });
+    assert.notEqual(manager.countdown.simEndMs, null);
+    manager.handleGameStateUpdate({ seq: 3, simTimeMs: 2_500, objectStates: {}, match: { ...matchState(2, 1), lava, itemVote: { kinds: ['bomb', 'shield'], endMs: 5_000 } } });
     assert.notEqual(manager.lava.course, null);
     assert.notEqual(manager.itemVote.kinds, null);
     assert.equal(crownsDrawn(manager).length, 2);
 
     // An older full update without match changes nothing, nor does one that is not full
     manager.handleGameStateUpdate({ seq: 1, fullUpdate: true, objectStates: players() });
-    manager.handleGameStateUpdate({ seq: 3, objectStates: {} });
+    manager.handleGameStateUpdate({ seq: 4, objectStates: {} });
     assert.notEqual(manager.match, null);
 
-    manager.handleGameStateUpdate({ seq: 4, fullUpdate: true, objectStates: players() });
+    manager.handleGameStateUpdate({ seq: 5, fullUpdate: true, objectStates: players() });
     assert.equal(manager.match, null);
     assert.equal(manager.lava.course, null);
     assert.equal(manager.countdown.simEndMs, null);
@@ -178,6 +180,6 @@ test('a full update without match, as after a switch to free play, takes the sco
     assert.deepEqual(crownsDrawn(manager), []);
 
     // A match that comes back is shown again
-    manager.handleGameStateUpdate({ seq: 5, fullUpdate: true, objectStates: players(), match: matchState(0, 0, 'countdown') });
+    manager.handleGameStateUpdate({ seq: 6, fullUpdate: true, objectStates: players(), match: matchState(0, 0, 'countdown') });
     assert.equal(manager.match.phase, 'countdown');
 });

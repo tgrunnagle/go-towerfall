@@ -86,7 +86,7 @@ const roomPath = (roomId, action) => `/api/rooms/${encodeURIComponent(roomId)}/$
 
 // Only the game master may change the room's settings: the whole settings, as a full update
 // carries them, and mapType to choose a new map. During the rounds of a match the change waits for
-// the next round, but for the room's name
+// the next round, except the room's name, which changes at once
 export const changeSettings = async (roomId, playerToken, settings) => {
   const response = await api.put(roomPath(roomId, 'settings'), settings, withToken(playerToken));
   return response.data;

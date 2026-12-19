@@ -1,5 +1,9 @@
 import React, { useRef, useEffect, useState } from 'react';
 
+// The room state of no room, as the game client's NO_ROOM_STATE in frontend/public/GameModule.js,
+// which the page cannot import: no settings, none that wait, no match
+export const NO_ROOM_STATE = Object.freeze({ settings: null, pendingSettings: null, phase: null });
+
 const GameWrapper = ({
   roomId,
   playerId,
@@ -107,7 +111,7 @@ const GameWrapper = ({
     setPlayerName && setPlayerName(null);
     setGameMaster && setGameMaster(null);
     setTeams && setTeams(null);
-    setRoomState && setRoomState({ settings: null, pendingSettings: null, phase: null });
+    setRoomState && setRoomState(NO_ROOM_STATE);
     if (onExitGame) {
       onExitGame();
     }

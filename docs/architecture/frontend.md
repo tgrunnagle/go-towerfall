@@ -184,29 +184,29 @@ Singleton `Game` class exposed as `window.gameInstance`. Manages the WebSocket c
 - `playerInfo`, `roomInfo` - Player and room of the open game, with the credentials for `RejoinGame`
 - `gameMaster` - The room's game master as `{id, name, isYou}`, or null
 - `teams` - The players of a match room with teams, from the `scores` of the newest full update, as `[{playerId, name, team}]` in join order, or null in a room without teams
-- `roomState` - The room's `settings` from the newest full update and the `phase` of its match, each null without one (a training room, free play)
+- `roomState` - The room's `settings` from the newest full update, its `pendingSettings` and the `phase` of its match, each null without one (a training room, nothing waiting, free play)
 
 **Key methods:**
 
 | Method | Location | Purpose |
 |--------|----------|---------|
-| `initGame()` | L114-172 | Binds canvas, sets up input handlers, starts render loop, connects. For the room and player already open it changes only the canvas and the callbacks. For another one it first exits the open game, which the browser's Back button leaves open |
-| `connect()` | L229-279 | Opens the connection of the game and keeps it (see [Connection](#connection)) |
-| `closeConnection()` | L282-289 | Closes the connection normally and ends the attempts to get it back |
-| `handleMessage()` | L321-346 | Routes incoming messages by type |
-| `animate()` | L693-706 | requestAnimationFrame render loop |
-| `exitGame()` | L291-297 | Sends `ExitGame`, then `cleanupGame()` (L182-224), which closes the connection |
-| `rejoinGame()` | L433-439 | Sends `RejoinGame`, each time the connection opens |
+| `initGame()` | L147-218 | Binds canvas, sets up input handlers, starts render loop, connects. For the room and player already open it changes only the canvas and the callbacks. For another one it first exits the open game, which the browser's Back button leaves open |
+| `connect()` | L278-328 | Opens the connection of the game and keeps it (see [Connection](#connection)) |
+| `closeConnection()` | L331-338 | Closes the connection normally and ends the attempts to get it back |
+| `handleMessage()` | L370-395 | Routes incoming messages by type |
+| `animate()` | L827-840 | requestAnimationFrame render loop |
+| `exitGame()` | L340-346 | Sends `ExitGame`, then `cleanupGame()` (L228-273), which closes the connection |
+| `rejoinGame()` | L520-526 | Sends `RejoinGame`, each time the connection opens |
 
-**Input handling** (lines 457-672):
-- `handleKeyDown/Up` (L465-494) - W, A, S, D and Space (sent as `SPACE`) -> one `Key` WebSocket message per press and per release, without auto-repeat. Space neither scrolls the page nor presses a focused button. These presses are ignored once the canvas has left the page, and when they go to a text field of the page, such as the room's name in the window of settings, where they are typed (a space too) and not sent. M mutes or unmutes (see Sounds below). O pauses and resumes for the game master (see Pause under Match score)
-- `pressKey/releaseKey` (L504-517) - Press or release a key for one device. The server holds one state per key, so a key is sent as pressed by the first device that holds it, and as released once none does
-- `handleBlur` (L498-501) - When the window loses focus, releases every key of the keyboard and loses the pad (see Controller below). The key-ups would otherwise be lost, and the server steers by the keys it believes are held
-- `resendMoveKeys` (L526-530) - When the countdown of a round starts, and after each rejoin, sends a key-down for A and D if any device holds them (see Match score below)
-- `handleCanvasMouseMove` (L542-546) - Stores the mouse position in the window (`mousePosition`) and makes the mouse the aim device (`aimWithMouse()`, L548-551)
-- `handleCanvasMouseDown/Up` (L553-572) - `Click` WebSocket message with position and button, through `startDraw()`, `releaseDraw()` and `catchOrCancel()` (L575-587), which the pad calls too. A click in a window over the page (a `dialog`, such as the window of settings, whose OK may lie over the room) sends nothing, so pressing OK during a round fires no arrow
-- `updatePad` (L601-612), `sendPadChanges` (L615-624), `losePad` (L628-632) - Controller input (see Controller below)
-- `sendDirection` (L658-672) - Current player's aim -> `ClientState` WebSocket message, called each frame and before each Space press (see Aim below)
+**Input handling** (lines 552-806):
+- `handleKeyDown/Up` (L552-623) - W, A, S, D and Space (sent as `SPACE`) -> one `Key` WebSocket message per press and per release, without auto-repeat. Space neither scrolls the page nor presses a focused button. These presses are ignored once the canvas has left the page, and when they go to a text field of the page, such as the room's name in the window of settings, where they are typed (a space too) and not sent. M mutes or unmutes (see Sounds below). O pauses and resumes for the game master (see Pause under Match score)
+- `pressKey/releaseKey` (L633-646) - Press or release a key for one device. The server holds one state per key, so a key is sent as pressed by the first device that holds it, and as released once none does
+- `handleBlur` (L627-630) - When the window loses focus, releases every key of the keyboard and loses the pad (see Controller below). The key-ups would otherwise be lost, and the server steers by the keys it believes are held
+- `resendMoveKeys` (L655-659) - When the countdown of a round starts, and after each rejoin, sends a key-down for A and D if any device holds them (see Match score below)
+- `handleCanvasMouseMove` (L671-675) - Stores the mouse position in the window (`mousePosition`) and makes the mouse the aim device (`aimWithMouse()`, L677-680)
+- `handleCanvasMouseDown/Up` (L682-703) - `Click` WebSocket message with position and button, through `startDraw()`, `releaseDraw()` and `catchOrCancel()` (L706-718), which the pad calls too. A click in a window over the page (a `dialog`, such as the window of settings, whose OK may lie over the room) sends nothing, so pressing OK during a round fires no arrow
+- `updatePad` (L732-744), `sendPadChanges` (L747-758), `losePad` (L762-766) - Controller input (see Controller below)
+- `sendDirection` (L792-806) - Current player's aim -> `ClientState` WebSocket message, called each frame and before each Space press (see Aim below)
 
 **Controller** ([Gamepad.js](../../frontend/public/Gamepad.js)). The client sends the same messages for a controller as for the keyboard and the mouse, so the server does not know of it. `animate()` runs these each frame:
 
@@ -725,7 +725,7 @@ Bridge between React and game engine.
 - `onGameInfoChange` (L46-51) - Propagates room/player info to parent
 - `onGameMasterChange` - Propagates the game master, as `{id, name, isYou}` or null, to parent
 - `onTeamsChange` - Propagates the teams, as `[{playerId, name, team}]` or null, to parent, once for each change
-- `onRoomStateChange` - Propagates the room's settings and the phase of its match, as `{settings, phase}`, to parent, once for each change
+- `onRoomStateChange` - Propagates the room's settings, the settings that wait for the next round and the phase of its match, as `{settings, pendingSettings, phase}`, to parent, once for each change
 - `onPauseKey` - Tells the parent that the game master pressed O, with `pause` or `resume`
 - `onMutedChange` (L55-57) - Updates the label of the mute button
 - `onError` (L58-60) - Sets the error the page shows. Each successful rejoin clears it with null

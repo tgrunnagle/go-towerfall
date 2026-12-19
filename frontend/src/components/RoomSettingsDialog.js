@@ -88,7 +88,6 @@ const RoomSettingsDialog = ({
   const isMatch = options.roundsToWin > 0;
   const lockReason = isGameMaster ? null : 'Only the game master can change the settings';
   const canEdit = isGameMaster && !saving;
-  const canRename = canEdit;
   // A server that predates roomName sends none, and then the window sends none either. A name of
   // spaces only is no name, as the server says
   const nameMissing = Boolean(settings.roomName) && !options.roomName.trim();
@@ -128,7 +127,7 @@ const RoomSettingsDialog = ({
         value={options.roomName}
         onChange={(e) => change({ roomName: e.target.value })}
         maxLength={MAX_ROOM_NAME_LENGTH}
-        disabled={!canRename}
+        disabled={!canEdit}
         aria-describedby={nameMissing ? 'room-name-hint' : undefined}
       />
       {nameMissing && <p id="room-name-hint" className="hint">The room needs a name</p>}
