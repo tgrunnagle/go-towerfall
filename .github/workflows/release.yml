@@ -8,11 +8,14 @@ name: Release
 #   plan     check the version and that its tag is free; pin the commit
 #   backend, bot2, frontend, frontend-e2e, integration
 #            run those workflows on that commit, tests included
-#   images   once all of them pass, build and push :sha-<sha>, cosign-sign the
-#            digest, attest provenance and the SBOM; nothing carries a version yet
-#   publish  tag vX.Y.Z and create the GitHub Release with the SBOMs and
-#            digests.json, then tag :X.Y.Z (and :latest, unless a pre-release) on each
-#            digest built by `images`
+#   images   once all of them pass, call release-images.yml (a reusable workflow,
+#            the signer of the images): build and push :sha-<sha> without an
+#            id-token, then cosign-sign the digest and attest provenance and the
+#            SBOM in a job that runs no repository code; nothing carries a version yet
+#   publish  attest digests.json and the SBOMs, push a gitsign-signed vX.Y.Z tag,
+#            create the GitHub Release on it with the SBOMs, digests.json, and the
+#            assets' attestation bundle, then tag :X.Y.Z (and :latest, unless a
+#            pre-release) on each digest built by `images`
 #
 # Releasing never deploys. `task release:verify VERSION=X.Y.Z` checks a release.
 #
@@ -110,6 +113,8 @@ jobs:
       contents: read
     uses: ./.github/workflows/integration.yml
 
+  # Builds, signs, and attests in release-images.yml, a reusable workflow, which
+  # the image signatures and attestations name as their signer (SLSA Build L3).
   images:
     needs: [plan, backend, bot2, frontend, frontend-e2e, integration]
     # Explicit because the default condition also looks at the jobs inside the
@@ -122,121 +127,14 @@ jobs:
       && needs.frontend.result == 'success'
       && needs.frontend-e2e.result == 'success'
       && needs.integration.result == 'success'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
       id-token: write
       attestations: write
-    strategy:
-      matrix:
-        component: [backend, frontend, bot2]
-    env:
-      COMPONENT: ${{ matrix.component }}
-      SHA: ${{ needs.plan.outputs.sha }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.plan.outputs.sha }}
-          persist-credentials: false
-          # The bot2 image contains the shipped models, which are stored in Git LFS. The
-          # other entries fetch them too, which is simpler than an expression per entry.
-          lfs: true
-
-      - name: Name the image
-        id: image
-        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}/${COMPONENT}" >> "$GITHUB_OUTPUT"
-
-      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build and push :sha-${{ needs.plan.outputs.sha }}
-        id: build
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: ./${{ matrix.component }}
-          platforms: linux/amd64
-          push: true
-          tags: ${{ steps.image.outputs.name }}:sha-${{ needs.plan.outputs.sha }}
-          # The source label links a new GHCR package to this repository.
-          labels: |
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ needs.plan.outputs.sha }}
-          # Provenance and the SBOM are GitHub attestations (below). BuildKit's own
-          # would turn the digest into an index with an attestation manifest.
-          provenance: false
-          sbom: false
-
-      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-
-      - name: Sign the digest (keyless)
-        env:
-          REF: ${{ steps.image.outputs.name }}@${{ steps.build.outputs.digest }}
-        run: cosign sign --yes "$REF"
-
-      # The backend binary carries its Go module list, and the bot2 image its
-      # installed Python packages and Debian packages, which syft reads from the
-      # image. The frontend image holds only the bundled JavaScript, with no npm
-      # metadata, so its SBOM is cataloged from the package-lock.json it was built
-      # from.
-      - name: Generate the SBOM from the image
-        if: matrix.component != 'frontend'
-        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
-        with:
-          image: ${{ steps.image.outputs.name }}@${{ steps.build.outputs.digest }}
-          format: spdx-json
-          output-file: ${{ matrix.component }}.spdx.json
-          upload-artifact: false
-          upload-release-assets: false
-
-      - name: Generate the SBOM from the npm lockfile
-        if: matrix.component == 'frontend'
-        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
-        with:
-          path: ./frontend
-          format: spdx-json
-          output-file: ${{ matrix.component }}.spdx.json
-          upload-artifact: false
-          upload-release-assets: false
-
-      - name: Attest build provenance
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-name: ${{ steps.image.outputs.name }}
-          subject-digest: ${{ steps.build.outputs.digest }}
-          push-to-registry: true
-          # A storage record needs artifact-metadata: write, which this job does not take.
-          create-storage-record: false
-
-      - name: Attest the SBOM
-        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
-        with:
-          subject-name: ${{ steps.image.outputs.name }}
-          subject-digest: ${{ steps.build.outputs.digest }}
-          sbom-path: ${{ matrix.component }}.spdx.json
-          push-to-registry: true
-
-      - name: Record the digest
-        env:
-          DIGEST: ${{ steps.build.outputs.digest }}
-        run: |
-          echo "$DIGEST" > "$COMPONENT.digest"
-          echo "$COMPONENT: \`$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-${{ matrix.component }}
-          path: |
-            ${{ matrix.component }}.spdx.json
-            ${{ matrix.component }}.digest
-          if-no-files-found: error
-          retention-days: 7
+    uses: ./.github/workflows/release-images.yml
+    with:
+      sha: ${{ needs.plan.outputs.sha }}
 
   publish:
     needs: [plan, images]
@@ -251,6 +149,9 @@ jobs:
     permissions:
       contents: write
       packages: write
+      # Keyless signing of the tag (gitsign) and the release assets' attestation.
+      id-token: write
+      attestations: write
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       SHA: ${{ needs.plan.outputs.sha }}
@@ -282,14 +183,85 @@ jobs:
             '{backend: $backend, frontend: $frontend, bot2: $bot2}' > dist/digests.json
           cat dist/digests.json
 
+      # One provenance attestation, signed by release.yml, covers digests.json and
+      # the SBOM files. Its bundle is a release asset too, and `task release:verify`
+      # checks every asset against it. A re-run attests the same bytes again.
+      - name: Attest the release assets
+        id: attest-assets
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/digests.json
+            dist/backend.spdx.json
+            dist/frontend.spdx.json
+            dist/bot2.spdx.json
+          create-storage-record: false
+
+      - name: Keep the assets' attestation bundle
+        env:
+          BUNDLE: ${{ steps.attest-assets.outputs.bundle-path }}
+        run: cp "$BUNDLE" dist/release-assets.sigstore.json
+
+      # Only to create the tag object at the pinned commit; nothing from it is run.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+          path: src
+
+      # gitsign signs keylessly with this job's GitHub OIDC identity, the same
+      # Sigstore flow cosign uses. The binary is pinned by its sha256 from the
+      # release's checksums.txt.
+      - name: Install gitsign
+        env:
+          GITSIGN_VERSION: 0.18.0
+          GITSIGN_SHA256: 2bc625472a08fea3bb6a57982c7d8b4978d1032251d305ceef3bf2ded0ca4483
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o "$RUNNER_TEMP/bin/gitsign" \
+            "https://github.com/sigstore/gitsign/releases/download/v${GITSIGN_VERSION}/gitsign_${GITSIGN_VERSION}_linux_amd64"
+          echo "$GITSIGN_SHA256  $RUNNER_TEMP/bin/gitsign" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/bin/gitsign"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      # An annotated tag signed with gitsign. `plan` checked the tag was free; a
+      # re-run of this job finds the tag it pushed and keeps it if it names $SHA.
+      - name: Create the signed tag
+        working-directory: src
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --silent 2>/dev/null; then
+            tagged=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)
+            if [ "$tagged" != "$SHA" ]; then
+              echo "::error::$tag exists at $tagged, but images were built at $SHA. Leaving it as published."
+              exit 1
+            fi
+            echo "$tag already exists at $SHA."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898273+github-actions[bot]@users.noreply.github.com"
+          git config gpg.format x509
+          git config gpg.x509.program gitsign
+          git tag -s -m "$tag" "$tag" "$SHA"
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
+            push "https://github.com/$GITHUB_REPOSITORY.git" "refs/tags/$tag"
+          echo "Signed and pushed $tag at $SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+
       # The release and its assets go up before any image gets the version tag,
       # so a version tag never names a digest the release's digests.json does not.
-      # A re-run of this job finds the release it made and finishes it.
+      # A re-run of this job finds the release it made and finishes it. The release
+      # is created on the signed tag, never on a tag it would make itself.
       - name: Create the tag and the GitHub Release
         run: |
           set -euo pipefail
           tag="v$VERSION"
-          assets=(dist/backend.spdx.json dist/frontend.spdx.json dist/bot2.spdx.json dist/digests.json)
+          assets=(dist/backend.spdx.json dist/frontend.spdx.json dist/bot2.spdx.json dist/digests.json
+            dist/release-assets.sigstore.json)
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json tagName > /dev/null 2>&1; then
             tagged=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)
             if [ "$tagged" != "$SHA" ]; then
@@ -305,7 +277,7 @@ jobs:
             fi
             gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber "${assets[@]}"
           else
-            flags=(--target "$SHA" --title "$tag" --generate-notes)
+            flags=(--verify-tag --title "$tag" --generate-notes)
             if [ "$PRERELEASE" = "true" ]; then
               flags+=(--prerelease --latest=false)
             fi

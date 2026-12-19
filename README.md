@@ -178,11 +178,17 @@ The `bot2` image carries the shipped models, so a new model ships with the next 
 needs the `backend` of the same release; [k8s/README.md](k8s/README.md#running-the-bot-service-from-a-release)
 says how a cluster runs it.
 
-Each image digest is signed with cosign (keyless, from `release.yml` on `main`) and carries
-GitHub attestations for its build provenance and its SPDX SBOM. The release lists the digests
-in `digests.json`, next to `backend.spdx.json`, `frontend.spdx.json`, and `bot2.spdx.json`. To
-check all of it (needs `gh` logged in, cosign v3, and `jq`; for a release without `bot2` it
-checks the other two and says so):
+Each image digest is signed with cosign (keyless, from `release-images.yml` on `main`, a
+reusable workflow for SLSA Build L3) and carries GitHub attestations for its build provenance
+and its SPDX SBOM. The release lists the digests in `digests.json`, next to `backend.spdx.json`,
+`frontend.spdx.json`, and `bot2.spdx.json`; one provenance attestation from `release.yml` covers
+those files, and its bundle is the asset `release-assets.sigstore.json`. The `vX.Y.Z` tag is
+signed with gitsign (keyless, from `release.yml`; GitHub shows it as unverified, since it does
+not know Sigstore's certificates). Releases up to at least v0.2.0-rc1 were signed by
+`release.yml` and have no tag signature or asset attestation. To check all of it, including that
+every signature comes from the commit the tag names (needs `gh` logged in, cosign v3, and `jq`,
+plus `git` and [gitsign](https://github.com/sigstore/gitsign) for newer releases; for a release
+without `bot2` it checks the other two and says so):
 
 ```bash
 task release:verify VERSION=X.Y.Z

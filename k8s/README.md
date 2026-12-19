@@ -346,7 +346,7 @@ K8S_CONTEXT=kind-<cluster> K8S_TUNNEL=false \
   ./install.sh --apply
 ```
 
-A digest names exactly what `task release:verify` checked; a tag such as `:X.Y.Z` can be moved.
+A digest names exactly what `task release:verify` checked; a tag such as `:X.Y.Z` can be moved. A cluster can also refuse unsigned images at admission (for example with Sigstore's policy-controller or Kyverno): newer releases' images are signed by the certificate identity `https://github.com/<owner>/<repo>/.github/workflows/release-images.yml@refs/heads/main`, earlier ones by `.../release.yml@refs/heads/main`, with the issuer `https://token.actions.githubusercontent.com`.
 
 **What the deployment needs:**
 

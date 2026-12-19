@@ -556,15 +556,19 @@ tasks:
   #
   release:verify:
     desc: >-
-      Verify a release's images (VERSION=X.Y.Z or X.Y.Z-<pre>): backend and frontend, and bot2 when
-      the release has it (releases before bot2 was released do not). For each digest in the
-      release's digests.json, the cosign signature, the build provenance attestation,
-      and the SBOM attestation, all from release.yml on main. Needs gh (logged in),
-      cosign v3, and jq. RELEASE_WORKFLOW=<path> or RELEASE_REPO=<owner/repo> checks against
-      another identity (a workflow path that must fail, or a fork).
+      Verify a release (VERSION=X.Y.Z or X.Y.Z-<pre>). For each image digest in its digests.json
+      (backend and frontend, and bot2 when the release has it): the cosign signature, the build
+      provenance attestation, and the SBOM attestation, signed by release-images.yml on main
+      (release.yml for releases before it) at the commit the vX.Y.Z tag names. For releases
+      signed by release-images.yml, also the gitsign signature of the tag and the attestation of
+      digests.json and the SBOMs, both by release.yml on main. Needs gh (logged in), cosign v3,
+      and jq, plus git and gitsign for newer releases. RELEASE_WORKFLOW=<path>,
+      IMAGES_WORKFLOW=<path>, or RELEASE_REPO=<owner/repo> checks against another identity (a
+      workflow path that must fail, or a fork).
     vars:
       VERSION: '{{.VERSION | default ""}}'
       RELEASE_WORKFLOW: '{{.RELEASE_WORKFLOW | default ".github/workflows/release.yml"}}'
+      IMAGES_WORKFLOW: '{{.IMAGES_WORKFLOW | default ".github/workflows/release-images.yml"}}'
       RELEASE_REPO: '{{.RELEASE_REPO | default "tgrunnagle/go-towerfall"}}'
     silent: true
     cmds:
@@ -572,7 +576,8 @@ tasks:
         set -euo pipefail
         version={{shellQuote .VERSION}}
         version=${version#v}
-        workflow={{shellQuote .RELEASE_WORKFLOW}}
+        release_workflow={{shellQuote .RELEASE_WORKFLOW}}
+        images_workflow={{shellQuote .IMAGES_WORKFLOW}}
         repo={{shellQuote .RELEASE_REPO}}
         if [ -z "$version" ]; then
           echo "Usage: task release:verify VERSION=X.Y.Z" >&2
@@ -581,7 +586,17 @@ tasks:
         for tool in gh cosign jq; do
           command -v "$tool" >/dev/null || { echo "$tool is not installed." >&2; exit 1; }
         done
-        digests=$(gh release download "v$version" --repo "$repo" --pattern digests.json --output -)
+        issuer=https://token.actions.githubusercontent.com
+        identity() { echo "https://github.com/$repo/$1@refs/heads/main"; }
+        tag="v$version"
+        work=$(mktemp -d)
+        trap 'rm -rf "$work"' EXIT
+        gh release download "$tag" --repo "$repo" --dir "$work/assets"
+        digests=$(cat "$work/assets/digests.json")
+        # The commit the tag names; every signature and attestation must be from it.
+        # A native gh or jq on Windows can end its output with CRLF.
+        commit=$(gh api "repos/$repo/commits/$tag" --jq .sha | tr -d '\r')
+        echo "$tag -> $commit"
         failed=0
         check() {
           name=$1
@@ -594,34 +609,76 @@ tasks:
             failed=1
           fi
         }
+        image_ref() {
+          digest=$(echo "$digests" | jq -er --arg c "$1" '.[$c]' | tr -d '\r')
+          # Image paths are lowercase (release.yml pushes to ghcr.io/${GITHUB_REPOSITORY,,});
+          # the certificate identity and --repo keep the repository name as given.
+          echo "ghcr.io/${repo,,}/$1@$digest"
+        }
+        # Releases since release-images.yml sign their images with it, and also sign the tag
+        # and attest the release assets. The image signature decides which kind of release
+        # this is: unlike an asset, it cannot be removed or forged to look older.
+        signer=$images_workflow
+        if ! cosign verify "$(image_ref backend)" --certificate-identity "$(identity "$images_workflow")" \
+            --certificate-oidc-issuer "$issuer" >/dev/null 2>&1; then
+          signer=$release_workflow
+          echo "$tag's images are not signed by $images_workflow; checking it as a release from" \
+            "before it, signed by $release_workflow, with no tag signature or asset attestation."
+        fi
+        if [ "$signer" = "$images_workflow" ]; then
+          for tool in git gitsign; do
+            command -v "$tool" >/dev/null || { echo "$tool is not installed." >&2; exit 1; }
+          done
+          echo "tag $tag"
+          git init -q "$work/repo"
+          git -C "$work/repo" fetch -q --depth=1 "https://github.com/$repo.git" "refs/tags/$tag:refs/tags/$tag"
+          verify_tag() {
+            tagged=$(git -C "$work/repo" rev-parse "$tag^{commit}" | tr -d '\r')
+            if [ "$tagged" != "$commit" ]; then
+              echo "The fetched tag names $tagged, GitHub says $commit."
+              return 1
+            fi
+            (cd "$work/repo" && gitsign verify-tag "$tag" \
+              --certificate-identity "$(identity "$release_workflow")" --certificate-oidc-issuer "$issuer")
+          }
+          check "gitsign signature" verify_tag
+          echo "release assets"
+          bundle="$work/assets/release-assets.sigstore.json"
+          assets=(digests.json backend.spdx.json frontend.spdx.json)
+          if echo "$digests" | jq -e 'has("bot2")' >/dev/null; then
+            assets+=(bot2.spdx.json)
+          fi
+          for asset in "${assets[@]}"; do
+            check "$asset attestation" gh attestation verify "$work/assets/$asset" --bundle "$bundle" \
+              --repo "$repo" --signer-workflow "$repo/$release_workflow" --source-ref refs/heads/main \
+              --source-digest "$commit"
+          done
+        fi
         # backend and frontend are in every release; bot2 only in releases since it was released.
         components=(backend frontend)
         if echo "$digests" | jq -e 'has("bot2")' >/dev/null; then
           components+=(bot2)
         else
-          echo "v$version has no bot2 image (its digests.json names none); checking backend and frontend."
+          echo "$tag has no bot2 image (its digests.json names none); checking backend and frontend."
         fi
         for component in "${components[@]}"; do
-          # A native jq on Windows ends its output with CRLF, which would end up in the reference.
-          digest=$(echo "$digests" | jq -er --arg c "$component" '.[$c]' | tr -d '\r')
-          # Image paths are lowercase (release.yml pushes to ghcr.io/${GITHUB_REPOSITORY,,});
-          # the certificate identity and --repo keep the repository name as given.
-          ref="ghcr.io/${repo,,}/$component@$digest"
+          ref=$(image_ref "$component")
           echo "$ref"
           check "cosign signature" cosign verify "$ref" \
-            --certificate-identity "https://github.com/$repo/$workflow@refs/heads/main" \
-            --certificate-oidc-issuer https://token.actions.githubusercontent.com
+            --certificate-identity "$(identity "$signer")" --certificate-oidc-issuer "$issuer" \
+            --certificate-github-workflow-sha "$commit"
           check "build provenance attestation" gh attestation verify "oci://$ref" \
-            --repo "$repo" --signer-workflow "$repo/$workflow" --source-ref refs/heads/main
+            --repo "$repo" --signer-workflow "$repo/$signer" --source-ref refs/heads/main \
+            --source-digest "$commit"
           check "SBOM attestation" gh attestation verify "oci://$ref" \
-            --repo "$repo" --signer-workflow "$repo/$workflow" --source-ref refs/heads/main \
-            --predicate-type https://spdx.dev/Document/v2.3
+            --repo "$repo" --signer-workflow "$repo/$signer" --source-ref refs/heads/main \
+            --source-digest "$commit" --predicate-type https://spdx.dev/Document/v2.3
         done
         if [ "$failed" -ne 0 ]; then
-          echo "v$version failed verification." >&2
+          echo "$tag failed verification." >&2
           exit 1
         fi
-        echo "v$version verified: ${components[*]}."
+        echo "$tag verified: ${components[*]}, signed by $signer."
 
   #
   # kubernetes (kind) tasks
