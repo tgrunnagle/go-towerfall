@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"go-ws-server/pkg/server/constants"
+	"go-ws-server/pkg/server/game_objects"
 	"go-ws-server/pkg/server/types"
 )
 
@@ -117,9 +119,12 @@ func TestHandleCreateGame_Stepped_Validation(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name          string
-		flagOn        bool
-		trainingMode  bool
+		name         string
+		flagOn       bool
+		trainingMode bool
+		// notStepped leaves stepped out of the request
+		notStepped    bool
+		teams         bool
 		wantStatus    int
 		wantErrorText string
 	}{
@@ -127,6 +132,9 @@ func TestHandleCreateGame_Stepped_Validation(t *testing.T) {
 		{name: "stepped with the flag off", flagOn: false, trainingMode: true, wantStatus: http.StatusBadRequest, wantErrorText: TrainingStepAPIEnvVar},
 		{name: "stepped without trainingMode and with the flag off", flagOn: false, trainingMode: false, wantStatus: http.StatusBadRequest},
 		{name: "stepped training room with the flag on", flagOn: true, trainingMode: true, wantStatus: http.StatusOK},
+		{name: "stepped training room with teams", flagOn: true, trainingMode: true, teams: true, wantStatus: http.StatusOK},
+		{name: "teams alone", flagOn: true, notStepped: true, teams: true, wantStatus: http.StatusBadRequest, wantErrorText: "teams requires roundsToWin or stepped"},
+		{name: "teams in a training room that is not stepped", flagOn: true, trainingMode: true, notStepped: true, teams: true, wantStatus: http.StatusBadRequest, wantErrorText: "teams requires roundsToWin or stepped"},
 	}
 
 	for _, tt := range tests {
@@ -138,7 +146,8 @@ func TestHandleCreateGame_Stepped_Validation(t *testing.T) {
 				RoomName:     "r",
 				MapType:      "default",
 				TrainingMode: tt.trainingMode,
-				Stepped:      true,
+				Stepped:      !tt.notStepped,
+				Teams:        tt.teams,
 			}, nil)
 			if rr.Code != tt.wantStatus {
 				t.Fatalf("status = %d, want %d; body %s", rr.Code, tt.wantStatus, rr.Body.String())
@@ -162,8 +171,20 @@ func TestHandleCreateGame_Stepped_Validation(t *testing.T) {
 			if !resp.Stepped {
 				t.Error("response stepped = false for a stepped room")
 			}
-			if room := mustRoom(t, s, resp.RoomID); !room.IsStepped() || room.tickStopChan != nil {
+			room := mustRoom(t, s, resp.RoomID)
+			if !room.IsStepped() || room.tickStopChan != nil {
 				t.Errorf("room stepped = %v, tick loop running = %v; want a stepped room with no tick loop", room.IsStepped(), room.tickStopChan != nil)
+			}
+			if room.teams != tt.teams || room.match != nil {
+				t.Errorf("room teams = %v, match = %v; want teams %v and no match", room.teams, room.match, tt.teams)
+			}
+			// The creator of a room with teams is on team 1
+			wantTeams := map[string]int{resp.PlayerID: game_objects.NoTeam}
+			if tt.teams {
+				wantTeams[resp.PlayerID] = game_objects.Team1
+			}
+			if got := teamsOf(room); !maps.Equal(got, wantTeams) {
+				t.Errorf("teams = %v, want %v", got, wantTeams)
 			}
 		})
 	}

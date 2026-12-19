@@ -283,7 +283,7 @@ func TestHandleCreateGame_Teams(t *testing.T) {
 	t.Parallel()
 	server := NewServer()
 
-	const needsRounds = "teams requires roundsToWin"
+	const needsRounds = "teams requires roundsToWin or stepped"
 	tests := []struct {
 		name      string
 		settings  map[string]any
