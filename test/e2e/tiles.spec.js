@@ -91,7 +91,7 @@ async function steerTo(page, name, cells, done, timeout) {
       downKey ??= x < MIDDLE_X ? 'd' : 'a';
       if (!falling) key = downKey;
     }
-    if (reachedFloor && !dead) {
+    if (reachedFloor) {
       const nearest = cells.reduce((best, cell) => Math.abs(centreOf(cell) - x) < Math.abs(centreOf(best) - x) ? cell : best);
       const gap = centreOf(nearest) - x;
       if (Math.abs(gap) < OVER_CELL_PX) key = null;
@@ -170,7 +170,7 @@ test('on the Foundry with spikes off a player walks across the spikes and lives,
   // And walks on across them, and never dies
   await alice.waitForTimeout(500);
   const { x } = await ownState(alice, 'Alice');
-  const [key, direction] = x < 400 ? ['d', 1] : ['a', -1];
+  const [key, direction] = x < MIDDLE_X ? ['d', 1] : ['a', -1];
   await alice.keyboard.down(key);
   await expect.poll(async () => ((await ownState(alice, 'Alice')).x - x) * direction).toBeGreaterThan(30);
   await alice.keyboard.up(key);

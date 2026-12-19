@@ -674,7 +674,7 @@ func TestClientLimits_SetClient_PeerFindsSameClient(t *testing.T) {
 func TestPeers_ClientLimits_ReachOwner(t *testing.T) {
 	t.Parallel()
 	pods := startPeers(t, 3)
-	// The clock stands still: a join that refilled between the burst and the last join
+	// The clock stands still: a join token refilled between the burst and the last join
 	// would let that one through
 	clock := simclock.NewManualClock()
 	for _, pod := range pods {

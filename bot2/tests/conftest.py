@@ -47,9 +47,9 @@ def _is_server_available(
 ) -> bool:
     """Check if the go-towerfall server is available.
 
-    The check is synchronous on purpose: it runs when this module is imported,
-    and an event loop made for it would never be closed (each loop holds a
-    socket pair, which on Windows is a loopback TCP connection).
+    The check is synchronous so that running it when this module is imported
+    creates no event loop (each loop holds a socket pair, which on Windows is a
+    loopback TCP connection).
 
     Args:
         base_url: The base URL of the server to check.
