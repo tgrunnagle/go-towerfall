@@ -354,6 +354,7 @@ episodes:            # spread evenly over the maps, and each map's over its scen
   crowd: 224
   mixed_crowd: 224
 scenarios:           # a lineup spec's scenarios block: maps, and each switch on, off or either
+  # maps: [default, foundry]  # default: every map of the server
   item_drops: either
   sudden_death: either
   jump_pads: either

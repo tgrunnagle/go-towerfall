@@ -323,9 +323,9 @@ def deal_rooms(
     """One map's cards for a cell, dealt up front and split round-robin across
     the rooms (at most num_envs, and no more than the episodes).
 
-    Each room's cards are grouped by scenario, in the order of `scenarios`, so a
-    room is created again only when its scenario changes. Which cards it holds
-    does not change.
+    Each room's cards are then sorted by scenario, in the order of `scenarios`,
+    so a room is created again only when its scenario changes. Sorting only
+    reorders each room's cards; the cards dealt to it are the same.
     """
     deck = ScenarioDeck({map_type: scenarios}, seed)
     cards = [deck.deal() for _ in range(episodes)]
