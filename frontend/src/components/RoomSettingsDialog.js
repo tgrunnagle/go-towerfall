@@ -78,8 +78,9 @@ const RoomSettingsDialog = ({ roomId, playerToken, settings, phase, isGameMaster
   const canEdit = lockReason === null && !saving;
   const canRename = isGameMaster && !saving;
   const roundsLocked = isMatch && !BETWEEN_MATCHES.includes(phase);
-  // A server that predates roomName sends none, and then the window sends none either
-  const nameMissing = Boolean(settings.roomName) && !options.roomName;
+  // A server that predates roomName sends none, and then the window sends none either. A name of
+  // spaces only is no name, as the server says
+  const nameMissing = Boolean(settings.roomName) && !options.roomName.trim();
 
   const change = (patch) => {
     setDraft({ ...options, ...patch });

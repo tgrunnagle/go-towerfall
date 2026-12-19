@@ -58,7 +58,10 @@ test('in free play Cancel sends nothing, and OK sends one change that the other 
   await expect(spikes).toBeChecked();
   await advancedOptions(alice).getByRole('button', { name: 'OK', exact: true }).click();
   await expect(advancedOptions(alice)).toHaveCount(0);
+  // Long enough for a request that should not come
+  await alice.waitForTimeout(500);
   expect(requests).toEqual([]);
+  expect((await heldRoom(bob)).settings.disabledFeatures).toBeUndefined();
 
   await openRoomSettings(alice);
   await spikes.uncheck();
@@ -112,6 +115,15 @@ test('a player that is not the game master sees the settings read only, and O on
   await alice.keyboard.press('o');
   await expect(advancedOptions(alice)).toBeVisible();
   await expect.poll(async () => (await heldRoom(bob)).phase).toBe('paused');
+
+  // O again, from a checkbox of the window with a change not sent, drops the change and resumes
+  const requests = recordSettingsRequests(alice);
+  await advancedOptions(alice).getByLabel('Spikes', { exact: true }).uncheck();
+  await alice.keyboard.press('o');
+  await expect(advancedOptions(alice)).toHaveCount(0);
+  await expect.poll(async () => (await heldRoom(bob)).phase).not.toBe('paused');
+  expect(requests).toEqual([]);
+  expect((await heldRoom(bob)).settings.disabledFeatures).toBeUndefined();
 });
 
 test('an OK the server refuses keeps the window open with its error and the draft', async ({ page }) => {

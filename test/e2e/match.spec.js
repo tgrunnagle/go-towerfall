@@ -360,10 +360,14 @@ test('at the end of a match the game master presses O, sets first to 3 and resum
   await applyAdvancedOptions(alice);
   await expect.poll(async () => (await heldRoom(alice)).settings?.roundsToWin).toBe(3);
   await expect.poll(async () => (await heldRoom(bob)).phase).toBe('paused');
-  // The window opens again with Resume while the pause lasts
+  // The window opens again with Resume while the pause lasts, and Resume drops a change not sent
   await openRoomSettings(alice);
+  const sent = [];
+  alice.on('request', (request) => { if (request.method() === 'PUT' && request.url().endsWith('/settings')) sent.push(request.url()); });
+  await advancedOptions(alice).getByLabel('First to').selectOption('5 rounds');
   await advancedOptions(alice).getByRole('button', { name: 'Resume' }).click();
   await expect(advancedOptions(alice)).toHaveCount(0);
+  expect(sent).toEqual([]);
 
   await expect.poll(() => heldRoom(bob)).toEqual(expect.objectContaining({ roundsToWin: 3, phase: expect.stringMatching(/^(countdown|playing)$/) }));
   expect((await heldRoom(bob)).settings.roundsToWin).toBe(3);

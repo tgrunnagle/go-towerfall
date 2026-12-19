@@ -330,7 +330,8 @@ func TestChangeSettings_Rename(t *testing.T) {
 	})
 }
 
-// A room name is required and has at most 64 characters, on a change of settings and on a create.
+// A room name is required, not only spaces, and has at most 64 characters, on a change of settings
+// and on a create.
 // A refused one changes or creates nothing.
 func TestRoomName_Validation(t *testing.T) {
 	t.Parallel()
@@ -348,6 +349,7 @@ func TestRoomName_Validation(t *testing.T) {
 		want string
 	}{
 		{"empty", new(""), 400, "RoomName is required", "room"},
+		{"only spaces", new("   "), 400, "RoomName is required", "room"},
 		{"65 characters", &tooLong, 400, "RoomName must have at most 64 characters", "room"},
 		{"64 characters", &longest, 200, "", longest},
 		{"left out", nil, 200, "", longest},
@@ -378,6 +380,7 @@ func TestRoomName_Validation(t *testing.T) {
 		err      string
 	}{
 		{"empty", "", 400, "PlayerName and RoomName are required"},
+		{"only spaces", "   ", 400, "RoomName is required"},
 		{"65 characters", tooLong, 400, "RoomName must have at most 64 characters"},
 		{"64 characters", longest, 200, ""},
 	} {
@@ -861,51 +864,76 @@ func TestChangeSettings_RoundTrip(t *testing.T) {
 	}
 }
 
-// Changes of settings race ticks that start rounds and the game master's exit, and renames race
-// the reads of the name by a rejoin and a create, a join and a full update. Run under the race
-// detector (task be:test:race).
+// Changes of settings race ticks that start rounds and the game master's exit, and renames through
+// the HTTP handler race rejoins through the WebSocket handler, HTTP joins and full updates. Run
+// under the race detector (task be:test:race).
 func TestChangeSettings_Concurrent(t *testing.T) {
 	t.Parallel()
 	t.Run("renames", func(t *testing.T) {
 		t.Parallel()
-		room, _ := newManualClockRoom(t, nil, WithRounds(3), withWallClock(newWallClock().Now))
-		room.setGameMaster("killer")
+		st := newSIEMTest(t)
+		created, room := st.create(CreateGameHTTPRequest{PlayerName: "first", RoomName: "room", MapType: "default", RoundsToWin: 3})
+		// The second player starts the match, so that renames come during rounds too
+		second := joinRoom(t, st.server, created, "second", false)
+		secondPlayer := &ConnectedPlayer{ID: second.PlayerID, Token: second.PlayerToken}
+		path := "/api/rooms/" + room.ID + "/settings"
 		names := []string{"first", "second", "third"}
-		runConcurrently(5, func(i int) {
-			for j := range 100 {
+		known := append(slices.Clone(names), "room")
+		rename := func(name string, suddenDeath bool) (int, string) {
+			body, err := json.Marshal(map[string]any{"roomName": name, "roundsToWin": 3, "mapRotation": false, "suddenDeath": suddenDeath, "itemDrops": false})
+			if err != nil {
+				t.Error(err)
+			}
+			return st.doRaw(http.MethodPut, path, created.PlayerToken, body)
+		}
+
+		runConcurrently(4, func(i int) {
+			for j := range 20 {
 				switch i {
 				case 0:
-					settings := roomSettings(room)
-					settings.RoomName = names[j%len(names)]
-					if j%2 == 1 {
-						// During a round only the name may change
-						settings.SuddenDeath = !settings.SuddenDeath
-					}
-					_, err := room.changeSettings("killer", normalizeSettings(settings))
-					var conflict roomConflict
-					if err != nil && !errors.As(err, &conflict) {
-						t.Errorf("rename: unexpected error %v", err)
+					// During a round only the name may change, so every other request is refused then
+					if status, message := rename(names[j%len(names)], j%2 == 1); status != http.StatusOK && status != http.StatusConflict {
+						t.Errorf("rename: status %d with error %q", status, message)
 					}
 				case 1:
-					// What a rejoin and a create send
-					if name := room.RoomName(); !slices.Contains(append(names, "room"), name) {
-						t.Errorf("the room is named %q", name)
+					// A rejoin through the WebSocket handler
+					client := st.connect(room, secondPlayer.ID, secondPlayer.Token)
+					if name := client.rejoin(room, secondPlayer).RoomName; !slices.Contains(known, name) {
+						t.Errorf("a rejoin names the room %q", name)
 					}
+					_ = client.ws.Close()
 				case 2:
-					if _, err := AddPlayerToGame(room, fmt.Sprintf("joined-%d", j), room.Password, j%2 == 0); err != nil && !errors.Is(err, errRoomFull) {
-						t.Errorf("join: %v", err)
+					// A join through the HTTP handler
+					rr := doJSON(t, st.server.HandleJoinGame, http.MethodPost, "/api/joinGame", JoinGameHTTPRequest{
+						PlayerName: fmt.Sprintf("joined-%d", j), RoomCode: created.RoomCode, RoomPassword: created.RoomPassword, IsSpectator: j%2 == 0,
+					}, nil)
+					if rr.Code != http.StatusOK && rr.Code != http.StatusConflict {
+						t.Errorf("join: status %d, body %s", rr.Code, rr.Body.String())
 					}
 				case 3:
-					if settings := fullUpdate(room).Settings; settings == nil || settings.RoomName == "" {
-						t.Errorf("a full update has the settings %+v, want a name", settings)
+					if settings := fullUpdate(room).Settings; settings == nil || !slices.Contains(known, settings.RoomName) {
+						t.Errorf("a full update has the settings %+v, want a known name", settings)
 					}
-				case 4:
-					applyEvent(room, roomTick(room))
 				}
 			}
 		})
-		if name := room.RoomName(); !slices.Contains(names, name) {
-			t.Errorf("the room is named %q, want one of the renames", name)
+
+		// The room's own settings with a new name, so that it is a rename in any phase
+		last := fullUpdate(room).Settings
+		last.RoomName = "final"
+		body, err := json.Marshal(last)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status, message := st.doRaw(http.MethodPut, path, created.PlayerToken, body); status != http.StatusOK {
+			t.Fatalf("the last rename: status %d with error %q, want 200", status, message)
+		}
+		client := st.connect(room, secondPlayer.ID, secondPlayer.Token)
+		if name := client.rejoin(room, secondPlayer).RoomName; name != "final" {
+			t.Errorf("a rejoin after the rename names the room %q, want %q", name, "final")
+		}
+		if name := fullUpdate(room).Settings.RoomName; name != "final" {
+			t.Errorf("a full update after the rename names the room %q, want %q", name, "final")
 		}
 	})
 	for range 20 {

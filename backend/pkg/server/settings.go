@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -215,9 +216,9 @@ func normalizeSettings(settings *types.RoomSettings) *types.RoomSettings {
 const MaxRoomNameLength = MaxPlayerNameLength
 
 // validateRoomName checks a room name that a request to create a game or to change the settings
-// asks for: it is required, and has at most MaxRoomNameLength characters.
+// asks for: it is required, not only spaces, and has at most MaxRoomNameLength characters.
 func validateRoomName(name string) error {
-	if name == "" {
+	if strings.TrimSpace(name) == "" {
 		return errors.New("RoomName is required")
 	}
 	if utf8.RuneCountInString(name) > MaxRoomNameLength {
@@ -251,12 +252,13 @@ func (r *GameRoom) changeSettings(playerID string, settings *types.RoomSettings)
 	if r.settings == nil {
 		return false, errNoSettings
 	}
-	// The room keeps its name apart from its settings, since a training room has a name too
+	// The room keeps its name apart from its settings, since a training room has a name too. rest
+	// is the settings without the name, so that the comparison with the room's settings and
+	// applySettings see only the other settings, and a change of the name alone is a rename
 	name := cmp.Or(settings.RoomName, r.name)
-	unnamed := *settings
-	unnamed.RoomName = ""
-	settings = &unnamed
-	if reflect.DeepEqual(settings, r.settings) {
+	rest := *settings
+	rest.RoomName = ""
+	if reflect.DeepEqual(&rest, r.settings) {
 		changed := name != r.name
 		r.name = name
 		return changed, nil
@@ -265,11 +267,11 @@ func (r *GameRoom) changeSettings(playerID string, settings *types.RoomSettings)
 		if m.phase == types.MatchPhaseCountdown || m.phase == types.MatchPhasePlaying {
 			return false, errSettingsDuringRound
 		}
-		if settings.RoundsToWin != m.roundsToWin && !slices.Contains(roundsToWinPhases, m.phase) {
+		if rest.RoundsToWin != m.roundsToWin && !slices.Contains(roundsToWinPhases, m.phase) {
 			return false, errRoundsToWinDuringMatch
 		}
 	}
-	r.applySettings(settings)
+	r.applySettings(&rest)
 	r.name = name
 	return true, nil
 }
