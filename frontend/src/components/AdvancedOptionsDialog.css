@@ -19,8 +19,6 @@
 }
 
 .advanced-dialog-header {
-  position: relative;
-  min-height: 3rem; /* the height of the Done, which the fields below must not run into */
   margin-bottom: 0.75rem;
   text-align: center;
 }
@@ -30,13 +28,6 @@
   color: #8c2f45;
   font-family: var(--title-font);
   font-size: 1.8rem;
-}
-
-/* A gold button like the page's others, from index.css, in the top corner */
-.advanced-dialog-close {
-  position: absolute;
-  top: 0;
-  right: 0;
 }
 
 .advanced-dialog .form-group {
@@ -73,7 +64,7 @@
   margin-left: 1.9rem;
 }
 
-/* The buttons of the window on the game page, below the settings */
+/* The buttons of the window, OK and Cancel or Close, below the settings */
 .advanced-dialog-actions {
   display: flex;
   justify-content: center;

@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"go-ws-server/pkg/server/game_objects"
 	"go-ws-server/pkg/server/types"
@@ -193,10 +195,10 @@ func settingsRequest(settings *types.RoomSettings) *CreateGameHTTPRequest {
 }
 
 // normalizeSettings returns valid settings written as a full update writes them, so that two
-// that ask for the same are equal.
+// that ask for the same are equal. It keeps roomName as it is.
 func normalizeSettings(settings *types.RoomSettings) *types.RoomSettings {
 	req := settingsRequest(settings)
-	return newRoomSettings(&roomConfig{
+	normalized := newRoomSettings(&roomConfig{
 		roundsToWin:      req.RoundsToWin,
 		mapRotation:      req.MapRotation,
 		suddenDeath:      req.SuddenDeath,
@@ -206,14 +208,40 @@ func normalizeSettings(settings *types.RoomSettings) *types.RoomSettings {
 		itemDropInterval: time.Duration(req.ItemDropIntervalSec) * time.Second,
 		disabledFeatures: req.DisabledFeatures,
 	})
+	normalized.RoomName = settings.RoomName
+	return normalized
+}
+
+// MaxRoomNameLength is the most characters a room name may have, as many as a player name.
+const MaxRoomNameLength = MaxPlayerNameLength
+
+// validateRoomName checks a room name that a request to create a game or to change the settings
+// asks for: it is required, not only spaces, and has at most MaxRoomNameLength characters.
+func validateRoomName(name string) error {
+	if strings.TrimSpace(name) == "" {
+		return errors.New("RoomName is required")
+	}
+	if utf8.RuneCountInString(name) > MaxRoomNameLength {
+		return fmt.Errorf("RoomName must have at most %d characters", MaxRoomNameLength)
+	}
+	return nil
+}
+
+// RoomName returns the room's name, which the game master may change while the room runs.
+func (r *GameRoom) RoomName() string {
+	r.simLock.Lock()
+	defer r.simLock.Unlock()
+	return r.name
 }
 
 // changeSettings makes settings, which must be valid and normalized, the room's settings for the
 // player with the ID given, and reports whether they changed. Only the game master may change
 // them, and in a match room only between rounds; roundsToWin only outside a match, so that it
 // applies to a new match. Settings that equal the room's change nothing, also while a round is
-// played. The check of the game master and of the phase and the change are one hold of simLock,
-// so neither the role nor the phase can change in between.
+// played. A roomName renames the room, and an empty one keeps its name; settings that differ from
+// the room's only in the name are a rename, which is accepted in every phase. The check of the
+// game master and of the phase and the change are one hold of simLock, so neither the role nor
+// the phase can change in between.
 func (r *GameRoom) changeSettings(playerID string, settings *types.RoomSettings) (bool, error) {
 	r.simLock.Lock()
 	defer r.simLock.Unlock()
@@ -224,18 +252,27 @@ func (r *GameRoom) changeSettings(playerID string, settings *types.RoomSettings)
 	if r.settings == nil {
 		return false, errNoSettings
 	}
-	if reflect.DeepEqual(settings, r.settings) {
-		return false, nil
+	// The room keeps its name apart from its settings, since a training room has a name too. rest
+	// is the settings without the name, so that the comparison with the room's settings and
+	// applySettings see only the other settings, and a change of the name alone is a rename
+	name := cmp.Or(settings.RoomName, r.name)
+	rest := *settings
+	rest.RoomName = ""
+	if reflect.DeepEqual(&rest, r.settings) {
+		changed := name != r.name
+		r.name = name
+		return changed, nil
 	}
 	if m := r.match; m != nil {
 		if m.phase == types.MatchPhaseCountdown || m.phase == types.MatchPhasePlaying {
 			return false, errSettingsDuringRound
 		}
-		if settings.RoundsToWin != m.roundsToWin && !slices.Contains(roundsToWinPhases, m.phase) {
+		if rest.RoundsToWin != m.roundsToWin && !slices.Contains(roundsToWinPhases, m.phase) {
 			return false, errRoundsToWinDuringMatch
 		}
 	}
-	r.applySettings(settings)
+	r.applySettings(&rest)
+	r.name = name
 	return true, nil
 }
 

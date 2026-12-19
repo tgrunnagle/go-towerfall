@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -17,6 +18,8 @@ import (
 	"go-ws-server/pkg/server/game_objects"
 	"go-ws-server/pkg/server/simclock"
 	"go-ws-server/pkg/server/types"
+
+	"github.com/gorilla/websocket"
 )
 
 // roomSettings returns a copy of the room's settings.
@@ -238,6 +241,176 @@ func TestChangeSettings_MatchRoom_BetweenRounds(t *testing.T) {
 			}
 		}
 	})
+}
+
+// renamed returns an edit of settings that renames the room to name.
+func renamed(name string) func(*types.RoomSettings) {
+	return func(settings *types.RoomSettings) { settings.RoomName = name }
+}
+
+// A rename alone is accepted in every phase, a round included, and a rename with another change
+// keeps the rules of that change.
+func TestChangeSettings_Rename(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		phase types.MatchPhase
+		// duringRound is whether a change other than the name is refused
+		duringRound bool
+	}{
+		{phase: types.MatchPhaseWaiting},
+		{phase: types.MatchPhaseCountdown, duringRound: true},
+		{phase: types.MatchPhasePlaying, duringRound: true},
+		{phase: types.MatchPhaseRoundOver},
+		{phase: types.MatchPhaseMatchOver},
+		{phase: types.MatchPhasePaused},
+	} {
+		t.Run(string(tt.phase), func(t *testing.T) {
+			t.Parallel()
+			m := matchInPhase(t, tt.phase)
+			before := roomSettings(m.room)
+
+			mustChange(t, m.room, "killer", renamed("New name"))
+			if got := m.room.RoomName(); got != "New name" {
+				t.Errorf("the room is named %q after a rename, want %q", got, "New name")
+			}
+			if got := roomSettings(m.room); !reflect.DeepEqual(got, before) {
+				t.Errorf("a rename left the settings %+v, want %+v", got, before)
+			}
+
+			changed, err := changeAs(t, m.room, "killer", func(settings *types.RoomSettings) {
+				renamed("Other name")(settings)
+				featureTurnedOff(FeatureSpikes)(settings)
+			})
+			wantName := "Other name"
+			if tt.duringRound {
+				wantName = "New name"
+				if changed || !errors.Is(err, errSettingsDuringRound) {
+					t.Errorf("a rename with spikes off: changed = %v, error %v, want %v", changed, err, errSettingsDuringRound)
+				}
+			} else if !changed || err != nil {
+				t.Errorf("a rename with spikes off: changed = %v, error %v, want it accepted", changed, err)
+			}
+			if got := m.room.RoomName(); got != wantName {
+				t.Errorf("the room is named %q, want %q", got, wantName)
+			}
+		})
+	}
+
+	t.Run("the same name, or none, changes nothing", func(t *testing.T) {
+		t.Parallel()
+		m := matchInPhase(t, types.MatchPhasePlaying)
+		name := m.room.RoomName()
+		for _, edit := range []func(*types.RoomSettings){renamed(name), renamed("")} {
+			if changed, err := changeAs(t, m.room, "killer", edit); changed || err != nil {
+				t.Errorf("changed = %v, error %v, want nothing changed", changed, err)
+			}
+		}
+		if got := m.room.RoomName(); got != name {
+			t.Errorf("the room is named %q, want %q", got, name)
+		}
+	})
+
+	t.Run("only the game master renames", func(t *testing.T) {
+		t.Parallel()
+		m := matchInPhase(t, types.MatchPhaseWaiting)
+		name := m.room.RoomName()
+		if changed, err := changeAs(t, m.room, "victim", renamed("New name")); changed || !errors.Is(err, errNotGameMaster) {
+			t.Errorf("changed = %v, error %v, want %v", changed, err, errNotGameMaster)
+		}
+		if got := m.room.RoomName(); got != name {
+			t.Errorf("the room is named %q, want %q", got, name)
+		}
+	})
+
+	t.Run("a full update carries the new name", func(t *testing.T) {
+		t.Parallel()
+		m := matchInPhase(t, types.MatchPhasePlaying)
+		mustChange(t, m.room, "killer", renamed("New name"))
+		if got := fullUpdate(m.room).Settings; got == nil || got.RoomName != "New name" {
+			t.Errorf("the full update has the settings %+v, want roomName %q", got, "New name")
+		}
+	})
+}
+
+// A room name is required, not only spaces, and has at most 64 characters, on a change of settings
+// and on a create.
+// A refused one changes or creates nothing.
+func TestRoomName_Validation(t *testing.T) {
+	t.Parallel()
+	st := newSIEMTest(t)
+	created, room := st.create(freePlayRequest)
+	longest := strings.Repeat("é", MaxRoomNameLength)
+	tooLong := strings.Repeat("a", MaxRoomNameLength+1)
+
+	for _, tt := range []struct {
+		name     string
+		roomName *string
+		status   int
+		err      string
+		// want is the room's name after the request
+		want string
+	}{
+		{"empty", new(""), 400, "RoomName is required", "room"},
+		{"only spaces", new("   "), 400, "RoomName is required", "room"},
+		{"65 characters", &tooLong, 400, "RoomName must have at most 64 characters", "room"},
+		{"64 characters", &longest, 200, "", longest},
+		{"left out", nil, 200, "", longest},
+	} {
+		t.Run("settings, "+tt.name, func(t *testing.T) {
+			body := map[string]any{"mapRotation": false, "suddenDeath": false, "itemDrops": false}
+			if tt.roomName != nil {
+				body["roomName"] = *tt.roomName
+			}
+			encoded, err := json.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			status, message := st.doRaw(http.MethodPut, "/api/rooms/"+room.ID+"/settings", created.PlayerToken, encoded)
+			if status != tt.status || message != tt.err {
+				t.Errorf("status %d with error %q, want %d with %q", status, message, tt.status, tt.err)
+			}
+			if got := room.RoomName(); got != tt.want {
+				t.Errorf("the room is named %q, want %q", got, tt.want)
+			}
+		})
+	}
+
+	for _, tt := range []struct {
+		name     string
+		roomName string
+		status   int
+		err      string
+	}{
+		{"empty", "", 400, "PlayerName and RoomName are required"},
+		{"only spaces", "   ", 400, "RoomName is required"},
+		{"65 characters", tooLong, 400, "RoomName must have at most 64 characters"},
+		{"64 characters", longest, 200, ""},
+	} {
+		t.Run("create, "+tt.name, func(t *testing.T) {
+			rooms := len(st.server.roomManager.GetGameRoomIDs())
+			req := freePlayRequest
+			req.RoomName = tt.roomName
+			rr := doJSON(t, st.server.HandleCreateGame, http.MethodPost, "/api/createGame", req, nil)
+			var response CreateGameHTTPResponse
+			if err := json.Unmarshal(rr.Body.Bytes(), &response); err != nil {
+				t.Fatal(err)
+			}
+			if rr.Code != tt.status || response.Error != tt.err {
+				t.Errorf("status %d with error %q, want %d with %q", rr.Code, response.Error, tt.status, tt.err)
+			}
+			wantRooms := rooms
+			if tt.status == http.StatusOK {
+				wantRooms++
+				defer st.server.roomManager.RemoveGameRoom(response.RoomID)
+				if response.RoomName != tt.roomName {
+					t.Errorf("the response names the room %q, want %q", response.RoomName, tt.roomName)
+				}
+			}
+			if got := len(st.server.roomManager.GetGameRoomIDs()); got != wantRooms {
+				t.Errorf("%d rooms, want %d", got, wantRooms)
+			}
+		})
+	}
 }
 
 // itemsTo returns an edit of settings that makes items of the kinds given drop every intervalSec
@@ -693,10 +866,82 @@ func TestChangeSettings_RoundTrip(t *testing.T) {
 	}
 }
 
-// Changes of settings race ticks that start rounds and the game master's exit. Run under the race
-// detector (task be:test:race).
+// Changes of settings race ticks that start rounds and the game master's exit, and renames through
+// the HTTP handler race rejoins through the WebSocket handler, HTTP joins and full updates. Run
+// under the race detector (task be:test:race).
 func TestChangeSettings_Concurrent(t *testing.T) {
 	t.Parallel()
+	t.Run("renames", func(t *testing.T) {
+		t.Parallel()
+		st := newSIEMTest(t)
+		created, room := st.create(CreateGameHTTPRequest{PlayerName: "first", RoomName: "room", MapType: "default", RoundsToWin: 3})
+		// The second player starts the match, so that renames come during rounds too
+		second := joinRoom(t, st.server, created, "second", false)
+		secondPlayer := &ConnectedPlayer{ID: second.PlayerID, Token: second.PlayerToken}
+		path := "/api/rooms/" + room.ID + "/settings"
+		names := []string{"first", "second", "third"}
+		known := append(slices.Clone(names), "room")
+		// The workers report failures with t.Errorf and go on, as t.Fatalf would end only the worker
+		rename := func(name string, suddenDeath bool) (int, error) {
+			body, err := json.Marshal(map[string]any{"roomName": name, "roundsToWin": 3, "mapRotation": false, "suddenDeath": suddenDeath, "itemDrops": false})
+			if err != nil {
+				return 0, err
+			}
+			return serveStatus(st, http.MethodPut, path, created.PlayerToken, body)
+		}
+
+		runConcurrently(4, func(i int) {
+			for j := range 20 {
+				switch i {
+				case 0:
+					// During a round only the name may change, so every other request is refused then
+					if status, err := rename(names[j%len(names)], j%2 == 1); err != nil || (status != http.StatusOK && status != http.StatusConflict) {
+						t.Errorf("rename: status %d, error %v", status, err)
+					}
+				case 1:
+					// A rejoin through the WebSocket handler
+					if name, err := rejoinRoomName(st.http.URL, room, secondPlayer); err != nil {
+						t.Errorf("rejoin: %v", err)
+					} else if !slices.Contains(known, name) {
+						t.Errorf("a rejoin names the room %q", name)
+					}
+				case 2:
+					// A join through the HTTP handler
+					body, err := json.Marshal(JoinGameHTTPRequest{
+						PlayerName: fmt.Sprintf("joined-%d", j), RoomCode: created.RoomCode, RoomPassword: created.RoomPassword, IsSpectator: j%2 == 0,
+					})
+					if err != nil {
+						t.Errorf("join: %v", err)
+						continue
+					}
+					if status, err := serveStatus(st, http.MethodPost, "/api/joinGame", "", body); err != nil || (status != http.StatusOK && status != http.StatusConflict) {
+						t.Errorf("join: status %d, error %v", status, err)
+					}
+				case 3:
+					if settings := fullUpdate(room).Settings; settings == nil || !slices.Contains(known, settings.RoomName) {
+						t.Errorf("a full update has the settings %+v, want a known name", settings)
+					}
+				}
+			}
+		})
+
+		// The room's own settings with a new name, so that it is a rename in any phase
+		last := fullUpdate(room).Settings
+		last.RoomName = "final"
+		body, err := json.Marshal(last)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status, message := st.doRaw(http.MethodPut, path, created.PlayerToken, body); status != http.StatusOK {
+			t.Fatalf("the last rename: status %d with error %q, want 200", status, message)
+		}
+		if name, err := rejoinRoomName(st.http.URL, room, secondPlayer); err != nil || name != "final" {
+			t.Errorf("a rejoin after the rename names the room %q with error %v, want %q", name, err, "final")
+		}
+		if name := fullUpdate(room).Settings.RoomName; name != "final" {
+			t.Errorf("a full update after the rename names the room %q, want %q", name, "final")
+		}
+	})
 	for range 20 {
 		room, clock := newManualClockRoom(t, nil, WithRounds(3), WithItemDrops(constants.ItemKindBomb), withWallClock(newWallClock().Now))
 		addPlayer(t, room, "third")
@@ -749,6 +994,63 @@ func TestChangeSettings_Concurrent(t *testing.T) {
 		}
 		if roundsToWin != settings.RoundsToWin || suddenDeathOn != settings.SuddenDeath || itemsOn != settings.ItemDrops {
 			t.Fatalf("the match counts to %d with sudden death %v and items %v, want the settings %+v", roundsToWin, suddenDeathOn, itemsOn, settings)
+		}
+	}
+}
+
+// serveStatus sends a request with a raw body to the server of a siemTest and returns the status of
+// the answer. It reports failures as errors rather than through t, so that a worker goroutine may
+// call it.
+func serveStatus(st *siemTest, method, path, token string, body []byte) (int, error) {
+	req := httptest.NewRequest(method, path, bytes.NewReader(body))
+	if token != "" {
+		req.Header.Set("X-Player-Token", token)
+	}
+	rr := httptest.NewRecorder()
+	st.http.Config.Handler.ServeHTTP(rr, req)
+	var response struct {
+		Success bool `json:"success"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &response); err != nil {
+		return rr.Code, fmt.Errorf("%s %s: status %d, body %s: %w", method, path, rr.Code, rr.Body.String(), err)
+	}
+	return rr.Code, nil
+}
+
+// rejoinRoomName opens a connection to the server at url, rejoins room as player on it once, and
+// returns the room's name in the reply, or the server's error when it refuses the rejoin. It reports failures as errors rather than through t, so
+// that a worker goroutine may call it.
+func rejoinRoomName(url string, room *GameRoom, player *ConnectedPlayer) (string, error) {
+	ws, resp, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(url, "http")+"/ws", nil)
+	if err != nil {
+		return "", fmt.Errorf("dial: %w", err)
+	}
+	_ = resp.Body.Close()
+	defer func() { _ = ws.Close() }()
+	payload, err := json.Marshal(types.RejoinGameRequest{RoomID: room.ID, PlayerID: player.ID, PlayerToken: player.Token})
+	if err != nil {
+		return "", err
+	}
+	if err := ws.WriteJSON(types.Message{Type: "RejoinGame", Payload: payload}); err != nil {
+		return "", fmt.Errorf("send RejoinGame: %w", err)
+	}
+	if err := ws.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		return "", err
+	}
+	for {
+		var msg types.Message
+		if err := ws.ReadJSON(&msg); err != nil {
+			return "", fmt.Errorf("waiting for RejoinGameResponse: %w", err)
+		}
+		if msg.Type == "RejoinGameResponse" {
+			var response types.RejoinGameResponse
+			if err := json.Unmarshal(msg.Payload, &response); err != nil {
+				return "", fmt.Errorf("RejoinGameResponse: %w", err)
+			}
+			if !response.Success {
+				return "", fmt.Errorf("the rejoin was refused: %s", response.Error)
+			}
+			return response.RoomName, nil
 		}
 	}
 }

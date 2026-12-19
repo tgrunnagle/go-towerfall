@@ -1,5 +1,6 @@
 import {
-  createGame, expect, expectInGame, fillJoinForm, OPEN_MAP_TYPE, openCreateForm, startGame, submitJoinForm, test,
+  advancedOptions, applyAdvancedOptions, cancelAdvancedOptions, createGame, expect, expectInGame, fillJoinForm, OPEN_MAP_TYPE,
+  openAdvancedOptions, openCreateForm, startedRequest, startGame, submitJoinForm, test,
 } from './game.js';
 
 // The lobby tries a failed load of the maps three times, 1 s and then 2 s apart
@@ -155,4 +156,57 @@ test('a load of the maps that fails after leaving the lobby is dropped, and star
   await bob.waitForTimeout(RETRIES_MS + 500);
   expect(requests.count).toBe(1);
   expect(mapLoadErrors(messages)).toEqual([]);
+});
+
+// The line under the button of the window of advanced options
+const advancedSummary = (page) => page.locator('#advanced-summary');
+
+// The request of the create form with the names filled in and every other field as it is at first
+const DEFAULT_REQUEST = {
+  playerName: 'Alice', roomName: 'Browser test', mapType: 'tower_1', roundsToWin: 5,
+  mapRotation: true, suddenDeath: false, teams: false, itemDrops: true, itemDropIntervalSec: 10,
+};
+
+// Opens the create form and fills in the names
+async function openNamedCreateForm(page) {
+  await openCreateForm(page);
+  await page.getByLabel('Room Name').fill('Browser test');
+  await page.getByLabel('Your Name').fill('Alice');
+}
+
+test('a feature turned off and cancelled, by the button or by Escape, is in neither the line nor the request', async ({ page }) => {
+  await openNamedCreateForm(page);
+  const spikes = advancedOptions(page).getByLabel('Spikes', { exact: true });
+  await openAdvancedOptions(page);
+  await spikes.uncheck();
+  await cancelAdvancedOptions(page);
+  await expect(advancedSummary(page)).toHaveText('Default settings');
+
+  await openAdvancedOptions(page);
+  await expect(spikes).toBeChecked();
+  await spikes.uncheck();
+  await page.keyboard.press('Escape');
+  await expect(advancedOptions(page)).toHaveCount(0);
+  await expect(advancedSummary(page)).toHaveText('Default settings');
+  expect(await startedRequest(page)).toEqual(DEFAULT_REQUEST);
+});
+
+test('toggles a feature, cancels, reopens, toggles and presses OK, and the line and the request have it', async ({ page }) => {
+  await openNamedCreateForm(page);
+  const spikes = advancedOptions(page).getByLabel('Spikes', { exact: true });
+  await openAdvancedOptions(page);
+  await spikes.uncheck();
+  await cancelAdvancedOptions(page);
+  await expect(advancedSummary(page)).toHaveText('Default settings');
+
+  await openAdvancedOptions(page);
+  await expect(spikes).toBeChecked();
+  await spikes.uncheck();
+  await applyAdvancedOptions(page);
+  await expect(advancedSummary(page)).toHaveText('1 setting changed');
+  // The window opens again with the choices in effect
+  await openAdvancedOptions(page);
+  await expect(spikes).not.toBeChecked();
+  await cancelAdvancedOptions(page);
+  expect(await startedRequest(page)).toEqual({ ...DEFAULT_REQUEST, disabledFeatures: ['spikes'] });
 });

@@ -444,7 +444,7 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if err := cmp.Or(validatePlayerName(req.PlayerName), validateRounds(&req), validateItemDrops(&req), validateDisabledFeatures(&req)); err != nil {
+	if err := cmp.Or(validatePlayerName(req.PlayerName), validateRoomName(req.RoomName), validateRounds(&req), validateItemDrops(&req), validateDisabledFeatures(&req)); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		writeJSON(w, CreateGameHTTPResponse{
 			Success: false,
@@ -659,7 +659,7 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 		Success:      true,
 		RoomID:       room.ID,
 		RoomCode:     room.RoomCode,
-		RoomName:     room.Name,
+		RoomName:     room.RoomName(),
 		RoomPassword: room.Password,
 		PlayerID:     player.ID,
 		PlayerToken:  player.Token,

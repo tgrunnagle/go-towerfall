@@ -2,6 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import ItemsDialog from './ItemsDialog';
 import './AdvancedOptionsDialog.css';
 
+// The server refuses a longer room name (MaxRoomNameLength in backend/pkg/server/settings.go)
+export const MAX_ROOM_NAME_LENGTH = 64;
+
 // Which items drop
 export const ALL_ITEMS = 'all';
 export const NO_ITEMS = 'none';
@@ -94,11 +97,17 @@ export const noItemTicked = (options, items) => options.itemChoice === SELECTED_
 
 // A window over the page with the settings of a game other than its map and rounds: map
 // rotation, sudden death, items and the optional features. It is open for as long as it is
-// rendered, and calls onClose for its Done and for Escape. options are the choices, and
-// onChange(patch) changes some of them. isMatch says whether the game has rounds: without them
-// the settings of a match are disabled, unticked and keep their choice for when rounds come back.
-// The game page puts more fields above the settings (before) and its buttons below them (children)
-const AdvancedOptionsDialog = ({ options, onChange, isMatch, items, itemsFailed, disabled = false, onClose, before, children }) => {
+// rendered. options are the choices of its draft, and onChange(patch) changes some of them; the
+// page that shows it keeps the draft apart from the choices in effect. OK calls onOk, which
+// applies the draft, and Cancel and Escape call onCancel, which drops it; okDisabled disables OK.
+// Without onOk the window is read only, and has one Close button, which calls onCancel. isMatch
+// says whether the game has rounds: without them the settings of a match are disabled, unticked
+// and keep their choice for when rounds come back. The game page puts more fields above the
+// settings (before), notes below them (children) and more buttons before OK (actions)
+const AdvancedOptionsDialog = ({
+  options, onChange, isMatch, items, itemsFailed, disabled = false, onOk, okDisabled = false, okLabel = 'OK', onCancel,
+  before, children, actions,
+}) => {
   const dialogRef = useRef(null);
   const [itemsDialogOpen, setItemsDialogOpen] = useState(false);
   const { itemChoice, itemDropIntervalSec, untickedKinds, disabledFeatures } = options;
@@ -124,12 +133,9 @@ const AdvancedOptionsDialog = ({ options, onChange, isMatch, items, itemsFailed,
 
   return (
     // React passes on the close of the window of items inside this one as if it were its own
-    <dialog ref={dialogRef} className="advanced-dialog" aria-labelledby="advanced-dialog-title" onClose={(e) => e.target === e.currentTarget && onClose()}>
+    <dialog ref={dialogRef} className="advanced-dialog" aria-labelledby="advanced-dialog-title" onClose={(e) => e.target === e.currentTarget && onCancel()}>
       <div className="advanced-dialog-header">
         <h2 id="advanced-dialog-title">Advanced options</h2>
-        <button type="button" className="btn advanced-dialog-close" onClick={onClose}>
-          Done
-        </button>
       </div>
 
       {before}
@@ -221,6 +227,24 @@ const AdvancedOptionsDialog = ({ options, onChange, isMatch, items, itemsFailed,
       </fieldset>
 
       {children}
+
+      <div className="advanced-dialog-actions">
+        {actions}
+        {onOk ? (
+          <>
+            <button type="button" className="btn" onClick={onOk} disabled={okDisabled}>
+              {okLabel}
+            </button>
+            <button type="button" className="btn" onClick={onCancel}>
+              Cancel
+            </button>
+          </>
+        ) : (
+          <button type="button" className="btn" onClick={onCancel}>
+            Close
+          </button>
+        )}
+      </div>
 
       {itemsDialogOpen && (
         <ItemsDialog

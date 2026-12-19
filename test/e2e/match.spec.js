@@ -1,6 +1,6 @@
 import {
-  advancedOptions, closeAdvancedOptions, expect, expectOnGround, expectPlayers, expectPlaying, expectShown, fillCreateForm,
-  heldMap, heldPlayers, heldRoom, OPEN_MAP_TYPE, openAdvancedOptions, openCreateForm, shoot, shownTexts, startedRequest,
+  advancedOptions, applyAdvancedOptions, expect, expectOnGround, expectPlayers, expectPlaying, expectShown, fillCreateForm,
+  heldMap, heldPlayers, heldRoom, OPEN_MAP_TYPE, openAdvancedOptions, openCreateForm, openRoomSettings, shoot, shownTexts, startedRequest,
   startOneRoundMatch, startTwoPlayerGame, test,
 } from './game.js';
 
@@ -58,7 +58,7 @@ for (const { name, options, fill, want } of [
     await expect(suddenDeath).not.toBeChecked();
     await expect(suddenDeath).toBeEnabled();
     await expect(suddenDeath).toHaveAccessibleDescription('Lava rises after 40 seconds');
-    await closeAdvancedOptions(page);
+    await applyAdvancedOptions(page);
 
     await fillCreateForm(page, 'Alice', options);
     await fill?.(page, suddenDeath);
@@ -191,21 +191,21 @@ test('the create form offers a new map every round, ticked at first and off in f
   await openAdvancedOptions(page);
   await expect(rotation).toBeChecked();
   await expect(rotation).toBeEnabled();
-  await closeAdvancedOptions(page);
+  await applyAdvancedOptions(page);
 
   await page.getByLabel('First to').selectOption('Free play (no rounds)');
   await expect(hint).toBeHidden();
   await openAdvancedOptions(page);
   await expect(rotation).not.toBeChecked();
   await expect(rotation).toBeDisabled();
-  await closeAdvancedOptions(page);
+  await applyAdvancedOptions(page);
 
   // The choice comes back with the rounds
   await page.getByLabel('First to').selectOption('3 rounds');
   await openAdvancedOptions(page);
   await expect(rotation).toBeChecked();
   await rotation.uncheck();
-  await closeAdvancedOptions(page);
+  await applyAdvancedOptions(page);
   await expect(hint).toBeHidden();
 });
 
@@ -244,7 +244,7 @@ test('with no change in the window of advanced options the create form sends the
   await openCreateForm(page);
   await fillNames(page);
   await openAdvancedOptions(page);
-  await closeAdvancedOptions(page);
+  await applyAdvancedOptions(page);
   await expect(summary(page)).toHaveText('Default settings');
   expect(await startedRequest(page)).toEqual({
     playerName: 'Alice', roomName: 'Browser test', mapType: 'tower_1', roundsToWin: 5,
@@ -258,7 +258,7 @@ test('unticking spikes and awards sends them as disabledFeatures, and the line c
   await openAdvancedOptions(page);
   await page.getByLabel('Spikes').uncheck();
   await page.getByLabel('Awards').uncheck();
-  await closeAdvancedOptions(page);
+  await applyAdvancedOptions(page);
   await expect(summary(page)).toHaveText('2 settings changed');
   expect(await startedRequest(page)).toEqual({
     playerName: 'Alice', roomName: 'Browser test', mapType: 'tower_1', roundsToWin: 5,
@@ -273,7 +273,7 @@ test('in free play the settings of a match are disabled and not sent, and come b
   await openAdvancedOptions(page);
   await page.getByLabel('Sudden death').check();
   for (const label of ['Item vote', 'Awards', 'Spikes']) await page.getByLabel(label).uncheck();
-  await closeAdvancedOptions(page);
+  await applyAdvancedOptions(page);
   await expect(summary(page)).toHaveText('4 settings changed');
 
   await page.getByLabel('First to').selectOption('Free play (no rounds)');
@@ -286,7 +286,7 @@ test('in free play the settings of a match are disabled and not sent, and come b
   await expect(page.getByLabel('Spikes')).not.toBeChecked();
   await expect(page.getByLabel('Spikes')).toBeEnabled();
   await expect(page.getByLabel('Jump pads')).toBeChecked();
-  await closeAdvancedOptions(page);
+  await applyAdvancedOptions(page);
 
   // Their choices come back with the rounds
   await page.getByLabel('First to').selectOption('3 rounds');
@@ -296,7 +296,7 @@ test('in free play the settings of a match are disabled and not sent, and come b
     await expect(page.getByLabel(label)).toBeChecked({ checked });
     await expect(page.getByLabel(label)).toBeEnabled();
   }
-  await closeAdvancedOptions(page);
+  await applyAdvancedOptions(page);
 
   await page.getByLabel('First to').selectOption('Free play (no rounds)');
   expect(await startedRequest(page)).toEqual({
@@ -357,11 +357,17 @@ test('at the end of a match the game master presses O, sets first to 3 and resum
   await expect(advancedOptions(alice)).toBeVisible();
   await expectShown([bob], 'Alice wins the match', 'The game master is changing the settings');
   await advancedOptions(alice).getByLabel('First to').selectOption('3 rounds');
-  await advancedOptions(alice).getByRole('button', { name: 'Save' }).click();
+  await applyAdvancedOptions(alice);
   await expect.poll(async () => (await heldRoom(alice)).settings?.roundsToWin).toBe(3);
   await expect.poll(async () => (await heldRoom(bob)).phase).toBe('paused');
+  // The window opens again with Resume while the pause lasts, and Resume drops a change not sent
+  await openRoomSettings(alice);
+  const sent = [];
+  alice.on('request', (request) => { if (request.method() === 'PUT' && request.url().endsWith('/settings')) sent.push(request.url()); });
+  await advancedOptions(alice).getByLabel('First to').selectOption('5 rounds');
   await advancedOptions(alice).getByRole('button', { name: 'Resume' }).click();
   await expect(advancedOptions(alice)).toHaveCount(0);
+  expect(sent).toEqual([]);
 
   await expect.poll(() => heldRoom(bob)).toEqual(expect.objectContaining({ roundsToWin: 3, phase: expect.stringMatching(/^(countdown|playing)$/) }));
   expect((await heldRoom(bob)).settings.roundsToWin).toBe(3);

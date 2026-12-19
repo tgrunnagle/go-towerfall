@@ -1,7 +1,9 @@
 import React, { useState, useCallback, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { getMaps, getItems, createGame, joinGame } from '../Api';
-import AdvancedOptionsDialog, { DEFAULT_OPTIONS, noItemTicked, requestSettings, settingsSummary } from '../components/AdvancedOptionsDialog';
+import AdvancedOptionsDialog, {
+  DEFAULT_OPTIONS, MAX_ROOM_NAME_LENGTH, noItemTicked, requestSettings, settingsSummary,
+} from '../components/AdvancedOptionsDialog';
 import MapPreview from '../components/MapPreview';
 import './LandingPage.css';
 
@@ -64,10 +66,12 @@ const LandingPage = () => {
   const [mapLoads, setMapLoads] = useState(0);
   const [roundsToWin, setRoundsToWin] = useState(PRESELECTED_ROUNDS_TO_WIN);
   const [wantsTeams, setWantsTeams] = useState(false);
-  // The choices of the window of advanced options: map rotation, sudden death, items and the
-  // optional features. They stay while it is closed
+  // The choices of the window of advanced options in effect: map rotation, sudden death, items
+  // and the optional features. They stay while it is closed
   const [advancedOptions, setAdvancedOptions] = useState(DEFAULT_OPTIONS);
-  const [advancedOpen, setAdvancedOpen] = useState(false);
+  // The choices of the open window, which OK puts in effect and Cancel drops, null while it is closed
+  const [advancedDraft, setAdvancedDraft] = useState(null);
+  const advancedOpen = advancedDraft !== null;
   const [items, setItems] = useState([]);
   const [itemsFailed, setItemsFailed] = useState(false);
 
@@ -77,7 +81,11 @@ const LandingPage = () => {
   const teams = isMatch && wantsTeams;
   const withoutItems = noItemTicked(advancedOptions, items);
   const mapRotation = isMatch && advancedOptions.mapRotation;
-  const changeAdvancedOptions = (patch) => setAdvancedOptions(options => ({ ...options, ...patch }));
+  const changeAdvancedDraft = (patch) => setAdvancedDraft(draft => ({ ...draft, ...patch }));
+  const applyAdvancedDraft = () => {
+    setAdvancedOptions(advancedDraft);
+    setAdvancedDraft(null);
+  };
   const previewedMap = activeOption === 'create' ? maps.find(map => map.type === selectedMap) : undefined;
 
   useEffect(() => {
@@ -228,6 +236,7 @@ const LandingPage = () => {
                     value={roomName}
                     onChange={(e) => setRoomName(e.target.value)}
                     placeholder="Enter room name"
+                    maxLength={MAX_ROOM_NAME_LENGTH}
                     required
                     disabled={isLoading}
                   />
@@ -307,7 +316,7 @@ const LandingPage = () => {
                   <button
                     type="button"
                     className="btn"
-                    onClick={() => setAdvancedOpen(true)}
+                    onClick={() => setAdvancedDraft(advancedOptions)}
                     disabled={isLoading}
                     aria-describedby="advanced-summary"
                   >
@@ -320,13 +329,14 @@ const LandingPage = () => {
 
                 {advancedOpen && (
                   <AdvancedOptionsDialog
-                    options={advancedOptions}
-                    onChange={changeAdvancedOptions}
+                    options={advancedDraft}
+                    onChange={changeAdvancedDraft}
                     isMatch={isMatch}
                     items={items}
                     itemsFailed={itemsFailed}
                     disabled={isLoading}
-                    onClose={() => setAdvancedOpen(false)}
+                    onOk={applyAdvancedDraft}
+                    onCancel={() => setAdvancedDraft(null)}
                   />
                 )}
                 
