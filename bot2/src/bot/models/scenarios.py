@@ -42,6 +42,7 @@ from bot.models.room_settings import (
 )
 
 MAP_TYPES: tuple[str, ...] = (
+    "cloud_castle",
     "default",
     "foundry",
     "hourglass",

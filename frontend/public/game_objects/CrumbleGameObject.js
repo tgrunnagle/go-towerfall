@@ -1,7 +1,7 @@
 import { GameObject } from './GameObject.js';
 import { Constants } from '../Constants.js';
 import { isReducedMotion } from '../KillEffects.js';
-import { DEFAULT_THEME } from '../RoomThemes.js';
+import { DEFAULT_THEME, ROOM_THEMES } from '../RoomThemes.js';
 import { sprites } from '../Sprites.js';
 
 // A crumbling platform: a run of cells of a map in one row, solid like a block until a player has
@@ -56,12 +56,23 @@ export class CrumbleGameObject extends GameObject {
         return step % 2 === 0 ? -Constants.CRUMBLE_SHAKE_PX : Constants.CRUMBLE_SHAKE_PX;
     }
 
+    // The tile of each of the platform's cells, in the order of cells(): its ends, and its
+    // two middles in turn between them
+    static cellTiles(count) {
+        return Array.from({ length: count }, (_, index) => {
+            if (index === 0) return 'CrumbleLeft';
+            if (index === count - 1) return 'CrumbleRight';
+            return index % 2 ? 'Crumble1' : 'Crumble0';
+        });
+    }
+
     // Draws the platform with the art of a room theme, or plain until the tiles are loaded: its
-    // cells with cracks, or only its outline while it is gone
+    // cells with cracks, unless the theme leaves them out, or only its outline while it is gone
     drawCrumble(canvasCtx, timestamp, theme = DEFAULT_THEME) {
         const { x, y, w, h } = this.bounds();
+        const look = ROOM_THEMES[theme] ?? {};
         if (this.serverState.gone) {
-            canvasCtx.strokeStyle = Constants.CRUMBLE_OUTLINE_COLOR;
+            canvasCtx.strokeStyle = look.crumbleOutlineColor ?? Constants.CRUMBLE_OUTLINE_COLOR;
             canvasCtx.lineWidth = 1;
             canvasCtx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
             return;
@@ -69,15 +80,21 @@ export class CrumbleGameObject extends GameObject {
 
         const dx = this.shakeOffset(timestamp);
         const size = Constants.BLOCK_CELL_PX;
-        this.cells().forEach(([column, row], index) => {
+        const cells = this.cells();
+        const tiles = CrumbleGameObject.cellTiles(cells.length);
+        const tilesLoaded = sprites.isLoaded('tiles');
+        cells.forEach(([column, row], index) => {
             const [cellX, cellY] = [column * size + dx, row * size];
-            if (sprites.isLoaded('tiles')) {
-                sprites.draw(canvasCtx, theme + (index % 2 ? 'Top1' : 'Top0'), cellX, cellY);
+            if (tilesLoaded) {
+                sprites.draw(canvasCtx, theme + tiles[index], cellX, cellY);
             } else {
                 canvasCtx.fillStyle = Constants.CRUMBLE_PLAIN_COLOR;
                 canvasCtx.fillRect(cellX, cellY, size, size);
             }
         });
+        // Without the tiles every theme shows the cracks, which are all that tells the plain
+        // cells from a block's
+        if (tilesLoaded && look.crumbleCracks === false) return;
         // A crack through every cell, zigzagging down
         canvasCtx.strokeStyle = Constants.CRUMBLE_CRACK_COLOR;
         canvasCtx.lineWidth = Constants.CRUMBLE_CRACK_WIDTH;

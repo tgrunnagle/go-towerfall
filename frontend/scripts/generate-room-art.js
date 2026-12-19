@@ -441,6 +441,100 @@ function drawFrost(p) {
     }
 }
 
+// ---------------------------------------------------------------------- cloud
+
+// A rainbow: arcs of colours from the outside in, around (cx, cy), its outer edge r away,
+// each band dithered a little into the next and the sky
+function drawRainbow(p, cx, cy, r, band, colors) {
+    for (let y = Math.max(0, cy - r - 1); y <= cy; y++) {
+        for (let x = cx - r - 1; x <= cx + r + 1; x++) {
+            const depth = r - Math.hypot(x - cx, y - cy);
+            if (depth < 0 || depth >= band * colors.length) continue;
+            const t = depth / band;
+            const i = Math.floor(t);
+            const edge = t - i < 0.2 && BAYER[y % 4][x % 4] < 6;
+            if (i === 0 && edge) continue; // the outer edge fades into the sky
+            p.set(x, y, colors[edge ? i - 1 : i]);
+        }
+    }
+}
+
+// Long, soft clouds without an outline, close to the sky, so that they never pass for the
+// clouds a player can stand on
+function drawWisp(p, x, y, width, { light, base }) {
+    for (let j = 0; j < 5; j++) {
+        const reach = Math.round(width * (0.5 - Math.abs(j - 2) * 0.12));
+        const shift = Math.round(Math.sin(j * 1.7) * 6);
+        for (let i = -reach; i <= reach; i++) {
+            if (Math.abs(i) > reach - 4 && BAYER[(y + j) % 4][(x + i + 64) % 4] < 8) continue;
+            p.set(x + shift + i, y + j, j < 2 ? light : base);
+        }
+    }
+}
+
+// A castle of towers and walls, its gate at (cx, bottom)
+function drawSkyCastle(p, cx, bottom, { wall, lit, shade, roof, roofShade, window, flag }) {
+    const tower = (x, top, half, roofHeight) => {
+        p.rect(x - half, top, half * 2 + 1, bottom - top, wall);
+        p.rect(x - half, top, 2, bottom - top, lit);
+        p.rect(x + half - 1, top, 2, bottom - top, shade);
+        for (let j = 0; j < roofHeight; j++) {
+            const reach = Math.round((half + 2) * (j / roofHeight));
+            p.rect(x - reach, top - roofHeight + j, reach + 1, 1, roof);
+            p.rect(x + 1, top - roofHeight + j, reach, 1, roofShade);
+        }
+        p.rect(x, top - roofHeight - 6, 1, 6, shade);
+        p.rect(x + 1, top - roofHeight - 6, 4, 3, flag);
+        for (let y = top + 8; y < bottom - 8; y += 14) p.rect(x - 1, y, 3, 5, window);
+    };
+    // Walls with battlements between the towers
+    p.rect(cx - 52, bottom - 30, 105, 30, wall);
+    for (let x = cx - 52; x < cx + 53; x += 6) p.rect(x, bottom - 34, 3, 4, wall);
+    p.rect(cx - 52, bottom - 30, 105, 1, lit);
+    for (let j = 0; j < 18; j++) { // the gate
+        const reach = j < 6 ? Math.round(Math.sqrt(36 - (6 - j) ** 2)) : 6;
+        p.rect(cx - reach, bottom - 18 + j, reach * 2 + 1, 1, window);
+    }
+    tower(cx - 52, bottom - 62, 7, 16);
+    tower(cx + 52, bottom - 62, 7, 16);
+    tower(cx - 24, bottom - 80, 8, 20);
+    tower(cx + 24, bottom - 80, 8, 20);
+    tower(cx, bottom - 108, 11, 26);
+}
+
+function drawCloudCastle(p) {
+    drawGradient(p, HEIGHT, ['#a4d0f3', '#b2d8f5', '#c1e0f7', '#d0e8f9', '#def0fb', '#ebf6fd']);
+    drawDisc(p, 58, 46, 20, '#fdf6d6');
+    drawDisc(p, 58, 46, 14, '#fffcec');
+    drawRainbow(p, 200, 268, 196, 7, ['#f6b9bd', '#f9cfa8', '#fbe8a6', '#c9e9b6', '#b5d6f4', '#cfc2ee']);
+
+    const wisp = { light: '#eef6fd', base: '#dfedfa' };
+    [[96, 30, 70], [300, 22, 90], [210, 64, 60], [30, 98, 56], [364, 86, 50]].forEach(([x, y, width]) => drawWisp(p, x, y, width, wisp));
+
+    // A castle far off on a bank of clouds, under the rainbow
+    drawSkyCastle(p, 200, 218, {
+        wall: '#e4e6f6', lit: '#f3f4fc', shade: '#ccd1ec', roof: '#c4d2f1', roofShade: '#b1c2ea',
+        window: '#bccaea', flag: '#f3c9d4',
+    });
+    const bank = { light: '#f3f8fe', base: '#e7f0fb', shade: '#d9e7f7' };
+    [[200, 0.4], [214, 0.8], [232, 1]].forEach(([y, share]) => {
+        for (let x = -20; x < WIDTH + 20; x += randomInt(30, 50)) {
+            if (random() < share) drawCloud(p, x, y + randomInt(-4, 4), randomInt(50, 80), bank);
+        }
+    });
+    p.rect(0, 232, WIDTH, HEIGHT - 232, bank.base);
+    [[248, 70], [264, 50], [284, 60]].forEach(([y, length]) => { // streaks of light on the bank below
+        for (let x = randomInt(0, 40); x < WIDTH; x += randomInt(length, length * 2)) {
+            drawWisp(p, x, y, randomInt(30, 60), { light: bank.light, base: bank.light });
+        }
+    });
+    for (let i = 0; i < 40; i++) { // sparkles
+        const [x, y] = [randomInt(2, WIDTH - 3), randomInt(2, 190)];
+        p.set(x, y, '#ffffff');
+        if (i % 4 === 0) [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([dx, dy]) => p.set(x + dx, y + dy, '#f4f9ff'));
+    }
+}
+
 // ---------------------------------------------------------------------- files
 
 function checkBrightness(p, theme) {
@@ -453,8 +547,8 @@ function checkBrightness(p, theme) {
 }
 
 // The columns of a theme's own tiles in the sheet: the entries of TILES in public/Sprites.js
-// before JumpPad, which are fills, tops, plants and hang
-const THEME_TILE_COLUMNS = 8;
+// before JumpPad, which are fills, tops, plants, hang and the four cells of a crumbling platform
+const THEME_TILE_COLUMNS = 12;
 
 // The sheet of tiles: a row per theme, with the columns of TILES in public/Sprites.js. The
 // last columns of every row are the same tiles of the cells in play
@@ -463,13 +557,15 @@ function drawTiles() {
     const themes = Object.keys(ROOM_THEMES);
     const p = new Picture((THEME_TILE_COLUMNS + PLAY_TILE_ART.tiles.length) * size, themes.length * size);
     themes.forEach((theme, row) => {
-        const { colors, fills, tops, plants, hang } = TILE_ART[theme];
+        const { colors, fills, tops, plants, hang, crumbles } = TILE_ART[theme];
         const onFill = (top) => fills[0].map((line, y) => [...line].map((c, x) => {
             const over = top[y]?.[x] ?? '.';
             return over === '.' ? c : over;
         }).join(''));
         const onFloor = (plant) => [...Array(size - plant.length).fill(''), ...plant];
-        [...fills, ...tops.map(onFill), ...plants.map(onFloor), hang].forEach((rows, column) => {
+        const [top0, top1] = tops.map(onFill);
+        const crumbleCells = crumbles ? [crumbles.left, ...crumbles.middles, crumbles.right] : [top0, top0, top1, top1];
+        [...fills, top0, top1, ...plants.map(onFloor), hang, ...crumbleCells].forEach((rows, column) => {
             p.stamp(column * size, row * size, rows, colors);
         });
         PLAY_TILE_ART.tiles.forEach((rows, i) => p.stamp((THEME_TILE_COLUMNS + i) * size, row * size, rows, PLAY_TILE_ART.colors));
@@ -484,6 +580,7 @@ const BACKDROPS = {
     sky: drawSky,
     cavern: drawCavern,
     frost: drawFrost,
+    cloud: drawCloudCastle,
 };
 
 Object.keys(ROOM_THEMES).forEach((theme, i) => {
