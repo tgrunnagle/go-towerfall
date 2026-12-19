@@ -69,3 +69,42 @@ test('the newest full update says who the game master is, and other updates leav
     game.cleanupGame();
     assert.equal(game.gameMaster, null);
 });
+
+test('the newest full update says who is on which team, and none in a room without teams', async (t) => {
+    installFakeBrowser();
+    t.mock.method(console, 'log', () => {});
+    const { default: game } = await import('../public/GameModule.js');
+    const shown = [];
+    game.options.onTeamsChange = (teams) => shown.push(teams);
+    const score = (playerId, team) => ({ playerId, name: playerId.toUpperCase(), team, wins: 0 });
+    const update = (seq, fullUpdate, match) => ({
+        type: 'GameState',
+        payload: { seq, fullUpdate, match, objectStates: statesById(playerState('p1'), playerState('p2')) },
+    });
+    const teamsAfter = (message) => {
+        game.handleMessage({ data: JSON.stringify(message) });
+        return game.teams;
+    };
+    const match = (...scores) => ({ phase: 'countdown', round: 1, roundsToWin: 3, scores });
+
+    game.handleMessage({ data: JSON.stringify(rejoined(true)) });
+    const first = [{ playerId: 'p1', name: 'P1', team: 1 }, { playerId: 'p2', name: 'P2', team: 2 }];
+    assert.deepEqual(teamsAfter(update(1, true, match(score('p1', 1), score('p2', 2)))), first);
+    // Only a full update says it
+    assert.deepEqual(teamsAfter(update(2, false, match(score('p1', 2), score('p2', 2)))), first);
+    const moved = [{ playerId: 'p1', name: 'P1', team: 2 }, { playerId: 'p2', name: 'P2', team: 2 }];
+    assert.deepEqual(teamsAfter(update(3, true, match(score('p1', 2), score('p2', 2)))), moved);
+    // A full update older than the last one applied may be out of date
+    assert.deepEqual(teamsAfter(update(2, true, match(score('p1', 1), score('p2', 2)))), moved);
+    // The same teams again tell the page nothing
+    teamsAfter(update(4, true, match(score('p1', 2), score('p2', 2))));
+    // A match without teams, and free play
+    assert.equal(teamsAfter(update(5, true, match({ playerId: 'p1', name: 'P1', wins: 0 }))), null);
+    teamsAfter(update(6, true, match(score('p1', 1))));
+    assert.equal(teamsAfter(update(7, true, undefined)), null);
+    assert.deepEqual(shown, [first, moved, null, [{ playerId: 'p1', name: 'P1', team: 1 }], null]);
+
+    teamsAfter(update(8, true, match(score('p1', 1))));
+    game.cleanupGame();
+    assert.equal(game.teams, null);
+});

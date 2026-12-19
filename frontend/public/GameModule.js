@@ -19,6 +19,7 @@ const defaultOptions = () => {
     onPlayerInfoChange: null,
     onRoomInfoChange: null,
     onGameMasterChange: null,
+    onTeamsChange: null,
     onRoomStateChange: null,
     onPauseKey: null,
     onMutedChange: null,
@@ -29,6 +30,13 @@ const defaultOptions = () => {
 
 // How long after a connection dropped the client tries to get it back
 const RECONNECT_DELAY_MS = 2000;
+
+// The players of a match with teams, as [{ playerId, name, team }] in join order, or null in a
+// room without teams: free play, and a match whose scores have no team
+const teamsOf = (match) => {
+  const scores = (match?.scores ?? []).filter(({ team }) => team);
+  return scores.length > 0 ? scores.map(({ playerId, name, team }) => ({ playerId, name, team })) : null;
+};
 
 // What can hold a key down. The server holds one state per key, whichever device it is from
 const KEYBOARD = 'keyboard';
@@ -62,6 +70,9 @@ class Game {
     this.roomInfo = null;
     // Who may manage the room's bots, as { id, name, isYou }, or null when the room has none
     this.gameMaster = null;
+    // The players of a match room with teams, from the scores of the newest full update, as
+    // [{ playerId, name, team }] in join order, or null in a room without teams
+    this.teams = null;
     // The room's settings from the newest full update and the phase of its match, as
     // { settings, phase }, each null without one, as in a training room and in free play
     this.roomState = { settings: null, phase: null };
@@ -156,6 +167,10 @@ class Game {
       this.options.onGameMasterChange = callbacks.onGameMasterChange;
       this.options.onGameMasterChange(this.gameMaster);
     }
+    if (callbacks.onTeamsChange) {
+      this.options.onTeamsChange = callbacks.onTeamsChange;
+      this.options.onTeamsChange(this.teams);
+    }
     if (callbacks.onRoomStateChange) {
       this.options.onRoomStateChange = callbacks.onRoomStateChange;
       this.options.onRoomStateChange(this.roomState);
@@ -221,6 +236,7 @@ class Game {
     this.playerInfo = null;
     this.roomInfo = null;
     this.setGameMaster(null);
+    this.setTeams(null);
     this.setRoomState({ settings: null, phase: null });
     this.keysPressed.clear();
     this.padState = null;
@@ -422,6 +438,7 @@ class Game {
     if (namesGameMaster) {
       const id = payload.gameMasterId;
       this.setGameMaster(id ? { id, name: payload.objectStates?.[id]?.name ?? '', isYou: id === this.playerInfo?.playerId } : null);
+      this.setTeams(teamsOf(payload.match));
     }
     if (isRoundStart(previousMatch, this.gameStateManager.match)) this.resendMoveKeys();
     this.setRoomState({ settings: this.gameStateManager.settings, phase: this.gameStateManager.match?.phase ?? null });
@@ -434,6 +451,13 @@ class Game {
     if (same) return;
     this.roomState = roomState;
     if (this.options.onRoomStateChange) this.options.onRoomStateChange(roomState);
+  }
+
+  // Sets the players of the teams, and tells the page if they changed
+  setTeams(teams) {
+    if (JSON.stringify(teams) === JSON.stringify(this.teams)) return;
+    this.teams = teams;
+    if (this.options.onTeamsChange) this.options.onTeamsChange(teams);
   }
 
   // Sets who the game master is, and tells the page if that changed

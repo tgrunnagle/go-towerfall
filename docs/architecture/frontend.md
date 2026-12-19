@@ -70,6 +70,7 @@ frontend/
 │   │   ├── AdvancedOptionsDialog.js # The window of advanced options of a game
 │   │   ├── BotsPanel.js            # The "Bots" section of the game page
 │   │   ├── RoomSettingsDialog.js   # The window of advanced options on the game page, with the room's settings
+│   │   ├── TeamsPanel.js           # The "Teams" section of the game page
 │   │   └── GameWrapper.js          # Canvas element + game engine bridge
 │   └── pages/
 │       ├── LandingPage.js          # Create/join game lobby
@@ -181,6 +182,7 @@ Singleton `Game` class exposed as `window.gameInstance`. Manages the WebSocket c
 - `socket`, `wsConnected` - The connection of the open game (null without one), and whether it is open
 - `playerInfo`, `roomInfo` - Player and room of the open game, with the credentials for `RejoinGame`
 - `gameMaster` - The room's game master as `{id, name, isYou}`, or null
+- `teams` - The players of a match room with teams, from the `scores` of the newest full update, as `[{playerId, name, team}]` in join order, or null in a room without teams
 - `roomState` - The room's `settings` from the newest full update and the `phase` of its match, each null without one (a training room, free play)
 
 **Key methods:**
@@ -512,7 +514,7 @@ In a match room every `GameState` message carries `match` (see [backend.md](back
 
 **Teams.** In a match with [teams](backend.md#matches) each entry of `match.scores` has `team` and the wins of the team. The score then has one line per team instead, team 1 first, with the names of its players in the order they joined, separated by commas, and the wins of the team, in the colour of the team, as "Ann, Cy  2". A team of more than `TEAM_NAMES_PER_LINE` (4) players goes on in the lines below, without the wins. When a team has won, `match.winnerTeam` names it, and the line below says "Orange wins the round" or "Blue wins the match" (`TEAM_NAMES`). An award is in the colour of its player's team.
 
-**Switching teams.** While the current player may switch teams, a hint at the bottom centre says "Press T or View to switch teams" (`TEAM_SWITCH_HINT`), and T, in either case and without a modifier or a repeat, or the View button of an Xbox controller (standard mapping index 8, `Gamepad.js`), sends `SwitchTeam`. `canSwitchTeam()` in [TeamSwitch.js](../../frontend/public/TeamSwitch.js) decides as the server does: in a match with teams, outside the rounds (`waiting`, `countdown`, `round_over`, `match_over`), and not for the last player of its team once a match is on. The server sends a full update with the new team, which recolours the player. There is no on-screen button. The controls on the game page list T and View.
+**Switching teams.** While the current player may switch teams, a hint at the bottom centre says "Press T or View to switch teams" (`TEAM_SWITCH_HINT`), and T, in either case and without a modifier or a repeat, or the View button of an Xbox controller (standard mapping index 8, `Gamepad.js`), sends `SwitchTeam`. `canSwitchTeam()` in [TeamSwitch.js](../../frontend/public/TeamSwitch.js) decides as the server does: in a match with teams, outside the rounds (`waiting`, `countdown`, `round_over`, `match_over`, `paused`), and not for the last player of its team once a match is on. The server sends a full update with the new team, which recolours the player. There is no on-screen button for the player's own switch; the game master's moves are buttons of the Teams section (see [TeamsPanel](#teamspanel-componentsteamspaneljs)). The controls on the game page list T and View.
 
 **Pause.** During `paused` the score keeps the winner and the awards, and says "The game master is changing the settings" below the winner (`PAUSED_STATUS`). The game master sees "Press O to change the settings" at the bottom during `match_over`, above the hint to switch teams when both show (see Pause under [GamePage](#gamepage-pagesgamepagejs)).
 
@@ -669,7 +671,7 @@ Above the game the page shows "Game master: <name>" for the room's [game master]
 
 **Pause.** During `match_over` the game master sees "Press O to change the settings" at the bottom of the canvas (`PAUSE_HINT`). O, in either case and without a modifier or a repeat, calls `onPauseKey` with `pause` (`pauseKeyAction()` in [Pause.js](../../frontend/public/Pause.js)), and the page calls `pauseMatch()` and opens the window, which then has a "Resume" button. During `paused` O again, or that button, calls `resumeMatch()` and closes it. O does nothing for anyone else, in other phases, or typed into a text field; a checkbox of the window does not take it. The controls on the game page list O.
 
-Below that row the page renders [BotsPanel](#botspanel-componentsbotspaneljs), the "Bots" section, which shows the room's bots and gives the game master buttons to add and remove them.
+Below that row the page renders [BotsPanel](#botspanel-componentsbotspaneljs), the "Bots" section, which shows the room's bots and gives the game master buttons to add and remove them, and in a match room with teams [TeamsPanel](#teamspanel-componentsteamspaneljs), the "Teams" section. `GameModule` passes the teams to the page through `onTeamsChange`, as it passes the game master: from the `scores` of the newest full update, and null in a room without teams, where the page has no Teams section.
 
 ### BotsPanel ([components/BotsPanel.js](../../frontend/src/components/BotsPanel.js))
 
@@ -683,6 +685,13 @@ The "Bots" section above the game, below the room's info: the room's bots of the
 - **Focus:** a clicked button gives up the focus, so that Space dashes and does not press it again. So does the choice of a model once it changes.
 
 Below the game a player sees how to connect an Xbox controller, since the browser reports none before a button on it is pressed, and the controls of all devices in a `<details>` that starts collapsed. A spectator sees neither.
+
+### TeamsPanel ([components/TeamsPanel.js](../../frontend/src/components/TeamsPanel.js))
+
+The "Teams" section above the game, below the "Bots" section, only in a match room with teams. GamePage renders it with the room ID, the player token from the URL, the teams from `onTeamsChange`, and whether the player is the game master.
+
+- **Everybody in the game** sees the players of Orange and of Blue by name, in join order, as the newest full update has them, so a switch with T or a move shows on every page with the full update it sends.
+- **The game master** sees a "Switch team" button at each player, itself and bots included (accessible name "Switch team of <name>"), which sends the other team with `setPlayerTeam()`. As the buttons of the Bots section, it gives up the focus on a click, so Space dashes, is disabled while its request runs, and shows the server's error on a refusal, such as "Teams change only between rounds". It stays enabled while a round is played, and the server's 409 says why. The buttons come and go with the role.
 
 ### GameWrapper ([components/GameWrapper.js](../../frontend/src/components/GameWrapper.js))
 
@@ -699,6 +708,7 @@ Bridge between React and game engine.
 - `onConnectionChange` (L43-45) - Updates connected state. While it is false the page shows "Connecting to server..."
 - `onGameInfoChange` (L46-51) - Propagates room/player info to parent
 - `onGameMasterChange` - Propagates the game master, as `{id, name, isYou}` or null, to parent
+- `onTeamsChange` - Propagates the teams, as `[{playerId, name, team}]` or null, to parent, once for each change
 - `onRoomStateChange` - Propagates the room's settings and the phase of its match, as `{settings, phase}`, to parent, once for each change
 - `onPauseKey` - Tells the parent that the game master pressed O, with `pause` or `resume`
 - `onMutedChange` (L55-57) - Updates the label of the mute button
@@ -722,6 +732,7 @@ Axios instance with 5s timeout. Base URL from `window.APP_CONFIG.BACKEND_API_URL
 | `changeSettings(roomId, playerToken, settings)` | PUT `/api/rooms/{id}/settings` | `X-Player-Token`, the whole settings as a full update carries them | `{success}` |
 | `pauseMatch(roomId, playerToken)` | POST `/api/rooms/{id}/pause` | `X-Player-Token` | `{success}` |
 | `resumeMatch(roomId, playerToken)` | POST `/api/rooms/{id}/resume` | `X-Player-Token` | `{success}` |
+| `setPlayerTeam(roomId, playerToken, playerId, team)` | PUT `/api/rooms/{id}/players/{playerId}/team` | `X-Player-Token`, `{team}` with 1 or 2 | `{success}` |
 
 ## WebSocket Communication
 
@@ -766,7 +777,7 @@ The server sends updates in parallel, so two of them can arrive in the wrong ord
 - What a message says about an object is dropped if a message with a higher `seq` about that object has been applied (`isOutdated()`). The rest of the message still applies, and its events still play.
 - A full update says something about every object: one it leaves out is gone. So neither a removed object nor one missing from a newer full update comes back, and an older full update does not remove an object a newer message added.
 - The theme follows the newest full update that carried `mapTheme`, so a late full update of a map the room has left changes neither the blocks nor the theme.
-- The game master follows the newest full update, which carries `gameMasterId` unless the room has none (see GamePage).
+- The game master follows the newest full update, which carries `gameMasterId` unless the room has none (see GamePage). So do the teams of the Teams section, from its `scores`.
 - `trainingInfo` and `match` each follow the newest message that carried them. The room effects follow the newest message, and one without them ends them.
 - A successful `RejoinGameResponse` and `reset()` start over (`startUpdateOrder()`), since another room counts from 1 again. They also drop `match`, the countdown, the room effects and the pictures for a replay: the next room may be in free play, and has none. The server sends no update of the room before after that response.
 - A message without `seq` always applies.

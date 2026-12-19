@@ -19,12 +19,14 @@ from typing import Any
 
 import pytest
 
+from bot.gym import SteppedVecEnv
 from bot.training.lineups.spec import load_spec
 from bot.training.lineups.trainer import (
     PRETRAINED_DIR,
     CommittedRegistryError,
     LineupRunResult,
     LineupTrainer,
+    stepped_eval_env_factory,
 )
 from bot.training.registry import ModelMetadata, ModelRegistry
 from tests.unit.registry_models import add_sb3_model
@@ -51,6 +53,26 @@ def new_models(directory: Path) -> list[ModelMetadata]:
 
 
 class TestLineupTrainer:
+    def test_snapshot_records_decision_ticks(self, tmp_path: Path) -> None:
+        """AC2.1: a run of 3 decision steps (of the rooms' 4 ticks) takes snapshots
+        that decide every 12 ticks, and evaluates them at 3 decision steps."""
+        evaluations = ScriptedEvaluations()
+        result = make_trainer(
+            tmp_path,
+            spec=write_spec(tmp_path / "spec.yaml", decision_steps=3),
+            evaluations=evaluations,
+            stop_after=1600,
+        ).run()
+        assert [m.decision_ticks for m in result.snapshots] == [12]
+        stored = ModelRegistry(tmp_path / "registry").get_metadata("ppo_gen_001")
+        assert stored.decision_ticks == 12
+        assert [spec.decision_steps for spec in evaluations.specs] == [3, 3, 3]
+        # The default evaluation environment steps at that interval too.
+        env = stepped_eval_env_factory("http://fake")(evaluations.specs[0])
+        assert isinstance(env, SteppedVecEnv)
+        assert env.decision_steps == 3
+        env.close()
+
     def test_snapshots_on_interval(self, run: tuple[LineupRunResult, Path]) -> None:
         """AC3.1: three new generations at 1,200, 2,000 and 3,200 steps."""
         result, directory = run

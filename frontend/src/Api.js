@@ -104,6 +104,13 @@ export const resumeMatch = async (roomId, playerToken) => {
   return response.data;
 };
 
+// Only the game master may move a player, bot or person, to team 1 or 2 of a match room with
+// teams, and only between rounds
+export const setPlayerTeam = async (roomId, playerToken, playerId, team) => {
+  const response = await api.put(`${roomPath(roomId, 'players')}/${encodeURIComponent(playerId)}/team`, { team }, withToken(playerToken));
+  return response.data;
+};
+
 // The models that neural network bots can play: [{ modelId, generation }]
 export const getBotModels = async () => {
   const response = await api.get('/api/botModels');

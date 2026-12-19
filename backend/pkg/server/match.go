@@ -13,6 +13,9 @@ import (
 const (
 	// MaxRoundsToWin is the most round wins a match can ask for.
 	MaxRoundsToWin = 10
+	// MaxLavaDelaySec is the longest a stepped room with sudden death can ask its lava to wait
+	// after a reset.
+	MaxLavaDelaySec = 60
 
 	matchMinPlayers = 2
 	// comebackWinsBehind is how many wins fewer than the player with the most a player has at
@@ -24,7 +27,9 @@ const (
 	roundTimeLimit = 60 * time.Second
 	// With sudden death the lava begins to rise this long into playing, and has covered the room
 	// when its time runs out
-	lavaDelay     = 40 * time.Second
+	lavaDelay = 40 * time.Second
+	// lavaRiseTime is how long the lava takes from the lower wrap line of the room to the upper one
+	lavaRiseTime  = roundTimeLimit - lavaDelay
 	roundOverTime = 3 * time.Second // the client's replay of a winning kill fits in it
 	matchOverTime = 6 * time.Second
 )
@@ -153,36 +158,67 @@ func (r *GameRoom) IsMatchRoom() bool {
 	return r.match != nil
 }
 
-// lavaInfo returns when and where the lava of the current round rises, or nil if none does: in a
-// room without sudden death and in any phase but playing. The caller must hold simLock.
+// lavaRoseAt returns the sim time at which the lava of the current round, or of the current
+// episode of a stepped room, begins to rise, and false if none rises: in a room without sudden
+// death, in a match room in any phase but playing, and in a room in free play that is not stepped.
+// In a stepped room it rises the room's lava delay after its last reset. The caller must hold
+// simLock.
+func (r *GameRoom) lavaRoseAt() (time.Time, bool) {
+	if m := r.match; m != nil {
+		if !m.suddenDeath || m.phase != types.MatchPhasePlaying {
+			return time.Time{}, false
+		}
+		return m.phaseStart.Add(lavaDelay), true
+	}
+	if !r.IsStepped() || r.settings == nil || !r.settings.SuddenDeath {
+		return time.Time{}, false
+	}
+	return r.episodeStart.Add(r.steppedLavaDelay), true
+}
+
+// lavaInfo returns when and where the lava of the current round or episode rises, or nil if none
+// does (see lavaRoseAt). The caller must hold simLock.
 func (r *GameRoom) lavaInfo() *types.LavaInfo {
-	m := r.match
-	if m == nil || !m.suddenDeath || m.phase != types.MatchPhasePlaying {
+	roseAt, rises := r.lavaRoseAt()
+	if !rises {
 		return nil
 	}
 	_, canvasSizeY := r.currentMap().GetCanvasSize()
 	return &types.LavaInfo{
-		StartMs: m.phaseStart.Add(lavaDelay).UnixMilli(),
-		EndMs:   m.phaseStart.Add(roundTimeLimit).UnixMilli(),
+		StartMs: roseAt.UnixMilli(),
+		EndMs:   roseAt.Add(lavaRiseTime).UnixMilli(),
 		FromY:   float64(canvasSizeY) + constants.RoomWrapDistancePx,
 		ToY:     -constants.RoomWrapDistancePx,
 	}
 }
 
-// resolveLava lets the lava, once it has begun to rise, kill the players it has reached. The room
-// calls it in each game tick, holding simLock.
+// lavaHasRisen reports whether the lava has begun to rise in the current or last round, or in the
+// current episode of a stepped room, so that no new item drops. The caller must hold simLock.
+func (r *GameRoom) lavaHasRisen() bool {
+	if r.match != nil {
+		return r.match.lavaRose
+	}
+	roseAt, rises := r.lavaRoseAt()
+	return rises && !r.clock.Now().Before(roseAt)
+}
+
+// resolveLava lets the lava, once it has begun to rise, kill the players it has reached. In a
+// stepped room its surface stays at the top once it got there. The room calls it in each game
+// tick, holding simLock.
 func (r *GameRoom) resolveLava(roomObjects []game_objects.GameObject) ([]*game_objects.PlayerGameObject, []*game_objects.GameEvent) {
 	lava := r.lavaInfo()
 	if lava == nil {
 		return nil, nil
 	}
-	roseAt := r.match.phaseStart.Add(lavaDelay)
+	roseAt, _ := r.lavaRoseAt()
 	elapsed := r.clock.Now().Sub(roseAt)
 	if elapsed < 0 {
 		return nil, nil
 	}
-	r.match.lavaRose = true
-	risen := min(1, elapsed.Seconds()/(roundTimeLimit-lavaDelay).Seconds())
+	if r.match != nil {
+		r.match.lavaRose = true
+	}
+	risen := min(1, elapsed.Seconds()/lavaRiseTime.Seconds())
 	surfaceY := lava.FromY + risen*(lava.ToY-lava.FromY)
 	return game_objects.ResolveLava(r.ID, roomObjects, surfaceY, roseAt)
 }
@@ -511,40 +547,102 @@ func (r *GameRoom) fillEmptyTeam() {
 	}
 }
 
-// teamSwitchPhases are the phases in which a player may switch teams: outside the rounds, never
-// while one is played. A pause freezes the teams: changing teams in it is left to #372.
+// teamSwitchPhases are the phases in which a player may change teams, by its own switch or by a
+// move of the game master: outside the rounds, the pause included, never while one is played.
 var teamSwitchPhases = []types.MatchPhase{
 	types.MatchPhaseWaiting, types.MatchPhaseCountdown, types.MatchPhaseRoundOver, types.MatchPhaseMatchOver,
+	types.MatchPhasePaused,
 }
 
-// switchTeam moves a player of a match room with teams to the other team, and reports whether it
-// did. It refuses in a room without teams, for a spectator, while a round is played, and when the
-// player is the last of its team in any phase but waiting, which would leave a match with one
-// team. Otherwise the player chooses freely, also a team that is bigger already.
-func (r *GameRoom) switchTeam(playerID string) bool {
-	r.simLock.Lock()
-	defer r.simLock.Unlock()
+// teamTargetError is the error of a move of a player that cannot have a team: one that is not in
+// the room or a spectator. Its text is the error the client gets.
+type teamTargetError string
 
-	m := r.match
-	if m == nil || !m.teams || !slices.Contains(teamSwitchPhases, m.phase) {
-		return false
+func (e teamTargetError) Error() string { return string(e) }
+
+const (
+	// errPlayerNotInRoom is the error of a move of a player that is not in the room
+	errPlayerNotInRoom teamTargetError = "Player not found"
+	// errSpectatorNoTeam is the error of a move of a spectator
+	errSpectatorNoTeam teamTargetError = "A spectator has no team"
+	// errNoTeams is the error of a move in a room without teams
+	errNoTeams roomConflict = "This room has no teams"
+	// errTeamsDuringRound is the error of a move while a round is played
+	errTeamsDuringRound roomConflict = "Teams change only between rounds"
+	// errTeamLeftEmpty is the error of a move of the last player of a team once a match is on
+	errTeamLeftEmpty roomConflict = "A team cannot be left empty"
+)
+
+// setTeamLocked puts a player of a match room with teams on the team that target gives for the
+// team it is on, by the rules that a player's own switch and a move of the game master share,
+// and reports whether its team changed. It
+// refuses, in this order, a player that is not in the room, a spectator, a room without teams,
+// a change while a round is played, and one of the last player of its team in any phase but
+// waiting, which would leave a match with one team. A player that is on its target already stays,
+// with no error, also when it is the last of it. Otherwise the team is free to choose, also
+// one that is bigger already. The caller must hold simLock, and not LockObject.
+func (r *GameRoom) setTeamLocked(playerID string, target func(from int) int) (bool, error) {
+	r.LockObject.Lock()
+	connected, inRoom := r.Players[playerID]
+	r.LockObject.Unlock()
+	if !inRoom {
+		return false, errPlayerNotInRoom
 	}
 	// A spectator has no object
 	obj, _ := r.ObjectManager.GetObject(playerID)
 	player, ok := obj.(*game_objects.PlayerGameObject)
-	if !ok {
-		return false
+	if connected.IsSpectator || !ok {
+		return false, errSpectatorNoTeam
+	}
+	m := r.match
+	if m == nil || !m.teams {
+		return false, errNoTeams
 	}
 	from := player.Team()
+	team := target(from)
+	if from == team {
+		return false, nil
+	}
+	if !slices.Contains(teamSwitchPhases, m.phase) {
+		return false, errTeamsDuringRound
+	}
 	if m.phase != types.MatchPhaseWaiting && len(r.teamMembers(from)) <= 1 {
-		return false
+		return false, errTeamLeftEmpty
 	}
-	to := game_objects.Team1
-	if from == game_objects.Team1 {
-		to = game_objects.Team2
+	player.SetTeam(team)
+	return true, nil
+}
+
+// otherTeam returns the team that is not team.
+func otherTeam(team int) int {
+	if team == game_objects.Team1 {
+		return game_objects.Team2
 	}
-	player.SetTeam(to)
-	return true
+	return game_objects.Team1
+}
+
+// switchTeam moves a player of a match room with teams to the other team, by the rules of
+// setTeamLocked, and reports whether it did. A refused switch is dropped without an answer, so
+// the reason of a refusal is not needed.
+func (r *GameRoom) switchTeam(playerID string) bool {
+	r.simLock.Lock()
+	defer r.simLock.Unlock()
+
+	changed, err := r.setTeamLocked(playerID, otherTeam)
+	return changed && err == nil
+}
+
+// movePlayerTeam puts the player with the ID given on team, for the game master with the ID
+// masterID, by the rules of setTeamLocked, and reports whether its team changed. The check of the
+// game master and the move are one hold of simLock, so a role lost meanwhile moves nobody.
+func (r *GameRoom) movePlayerTeam(masterID, playerID string, team int) (bool, error) {
+	r.simLock.Lock()
+	defer r.simLock.Unlock()
+
+	if r.GameMasterID() != masterID {
+		return false, errNotGameMaster
+	}
+	return r.setTeamLocked(playerID, func(int) int { return team })
 }
 
 const (

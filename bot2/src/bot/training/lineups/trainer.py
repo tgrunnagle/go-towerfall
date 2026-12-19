@@ -8,7 +8,9 @@ spec's snapshot interval the learner is evaluated and registered as the registry
 next generation, a snapshot: against `rule_based`, against the run's latest model
 and against each of the spec's extra evaluations. The snapshot joins the pool and
 becomes `latest`, and its weights reach every worker before the next rollout, so
-which weights play depends on the step count, not on the wall clock.
+which weights play depends on the step count, not on the wall clock. Every model
+plays at its own decision interval, and the learner decides every `decision_steps`
+server steps of the default ticks per step.
 
 The run's registry is a copy of `bot2/pretrained/` or any registry of matching
 models; `bot2/pretrained/` itself is refused. A run stops at the stop step, once a
@@ -98,7 +100,8 @@ class EvalEnvSpec:
         num_opponents: Opponent players in each room
         num_envs: Rooms
         seed: Seed of the rooms
-        max_episode_steps: Steps before an episode is a draw
+        max_episode_steps: Server steps before an episode is a draw
+        decision_steps: Server steps each decision of the learner spans
         opponents: One opponent per opponent player
     """
 
@@ -107,6 +110,7 @@ class EvalEnvSpec:
     num_envs: int
     seed: int
     max_episode_steps: int
+    decision_steps: int
     opponents: Sequence[Opponent]
 
 
@@ -123,6 +127,7 @@ def stepped_eval_env_factory(url: str) -> EvalEnvFactory:
             url,
             seed=spec.seed,
             max_episode_steps=spec.max_episode_steps,
+            decision_steps=spec.decision_steps,
             opponent=spec.opponents[0],
             extra_opponents=spec.opponents[1:],
             termination_config=(
@@ -414,9 +419,12 @@ class LineupTrainer:
     def _worker_configs(
         self, policies: FrozenPolicies, pool: OpponentPool
     ) -> list[WorkerConfig]:
+        needed = self._needed_models(pool)
         weights: dict[str, PolicyWeights] = {
-            model_id: export_weights(policies(model_id))
-            for model_id in self._needed_models(pool)
+            model_id: export_weights(policies(model_id)) for model_id in needed
+        }
+        decision_ticks = {
+            model_id: policies.decision_ticks(model_id) for model_id in needed
         }
         spec = self.spec
         return [
@@ -427,6 +435,7 @@ class LineupTrainer:
                 seed=spec.seed,
                 lineup=tuple(tuple(seat) for seat in lineup),
                 max_episode_steps=spec.max_episode_steps,
+                decision_steps=spec.decision_steps,
                 reward=(
                     spec.free_for_all_reward
                     if len(lineup) > 1
@@ -434,6 +443,7 @@ class LineupTrainer:
                 ).model_dump(),
                 sampling=spec.opponent_sampling.to_sampling(),
                 policies=weights,
+                decision_ticks=decision_ticks,
                 pool=PoolState(list(pool.model_ids), self.latest),
                 env_factory=self._worker_env_factory,
             )
@@ -617,6 +627,7 @@ class LineupTrainer:
             SnapshotUpdate(
                 model_id=metadata.model_id,
                 weights=export_weights(state.learner.policy),
+                decision_ticks=metadata.decision_ticks,
                 pool=list(state.pool.model_ids),
                 latest=self.latest,
             )
@@ -628,7 +639,9 @@ class LineupTrainer:
             return RuleBasedOpponent()
         if opponent == RULE_BASED_VARIED:
             return VariedRuleBasedOpponent(self.spec.seed + 1 + seat)
-        return fixed_model_opponent(self._state.policies, opponent)
+        return fixed_model_opponent(
+            self._state.policies, opponent, DEFAULT_TICKS_PER_STEP
+        )
 
     def _evaluate(
         self, opponent: str, num_opponents: int
@@ -642,6 +655,7 @@ class LineupTrainer:
                 num_envs=min(self.spec.rooms_per_worker, episodes),
                 seed=self.spec.seed + 1,
                 max_episode_steps=self.spec.max_episode_steps,
+                decision_steps=self.spec.decision_steps,
                 opponents=[
                     self._eval_opponent(opponent, seat) for seat in range(num_opponents)
                 ],
@@ -721,8 +735,6 @@ class LineupTrainer:
             training_duration_seconds=time.monotonic() - self._started,
             notes=spec.notes,
             evaluations=[evaluation for evaluation, _ in evaluations],
-            # This trainer has no ticks_per_step setting; its rooms always step at
-            # the default
-            decision_ticks=DEFAULT_TICKS_PER_STEP,
+            decision_ticks=spec.decision_ticks,
         )
         return state.registry.get_metadata(model_id)

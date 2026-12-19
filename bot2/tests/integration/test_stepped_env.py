@@ -318,6 +318,47 @@ class TestSteppedEnvBehaviour:
         assert all(any(dx > 0 for dx in later) for later in recoveries), recoveries
 
     @requires_server
+    def test_decision_steps_step_rooms_through_an_episode(
+        self, server_url: str
+    ) -> None:
+        """AC1.8 of #413: with 3 decision steps every env step that does not end
+        an episode raises each room's sim time by 3 server steps, and an episode
+        ends on a server step inside a decision."""
+        # 61 server steps: the limit falls on the first server step of a decision.
+        max_steps = 61
+        env = SteppedVecEnv(
+            num_envs=2,
+            http_url=server_url,
+            seed=4,
+            decision_steps=3,
+            # Only the time limit ends an episode, whatever the random actions do.
+            termination_config=TerminationConfig(
+                max_timesteps=max_steps, max_deaths=None
+            ),
+            room_name_prefix=unique_room_name("Decisions"),
+        )
+        rng = np.random.default_rng(0)
+        try:
+            env.reset()
+            ended: list[dict[str, Any]] = []
+            decision_ms = 3 * DEFAULT_TICKS_PER_STEP * TICK_MS
+            for _ in range(25):
+                before = [env.sim_time_ms(i) for i in range(2)]
+                actions = np.stack(
+                    [rng.integers(0, dims, size=2) for dims in CONTROL_DIMS], axis=1
+                )
+                _, _, dones, infos = env.step(actions)
+                for i in range(2):
+                    if dones[i]:
+                        ended.append(infos[i]["episode"])
+                    else:
+                        assert env.sim_time_ms(i) - before[i] == decision_ms
+            # Both rooms reached the limit inside their 21st decision.
+            assert [episode["l"] for episode in ended] == [max_steps, max_steps]
+        finally:
+            env.close()
+
+    @requires_server
     @pytest.mark.parametrize("seed", range(10))
     def test_held_shot_flies_along_aim(self, server_url: str, seed: int) -> None:
         """AC1.6: 10 steps of shoot at aim bucket 0, then release, fires along +x."""
@@ -684,3 +725,111 @@ class TestSteppedRoomCatch:
                 # The catch ended the cooldown that the press had started.
                 assert agent.catch_cooldown_until is not None
                 assert agent.catch_cooldown_until <= state["simTimeMs"]
+
+
+FOUNDRY_CRUMBLE_X = 400.0
+"""The middle of the Foundry's crumbling platform, in its floor."""
+
+FLOOR_Y = 400.0
+"""A player whose y is below this stands on the Foundry's floor, not on a ledge."""
+
+EPISODE_MS = 60_000
+"""How long the hazards test steps a room after its reset."""
+
+
+@pytest.mark.integration
+class TestSteppedRoomHazards:
+    """Item drops, crumbling platforms and lava in a stepped room (#421 AC2.7)."""
+
+    @requires_server
+    def test_items_crumble_and_lava_reach_the_step_results(
+        self, server_url: str
+    ) -> None:
+        """Step a Foundry room with items and sudden death from reset to 60 s.
+
+        The responses carry an item, a change of the crumbling platform once
+        the player walks onto it, and the lava on every step. The test reads
+        the raw responses, as no observation reads these fields yet.
+        """
+        with httpx.Client(base_url=server_url, timeout=10.0) as http:
+            created = http.post(
+                "/api/createGame",
+                json={
+                    "playerName": "Walker",
+                    "roomName": unique_room_name("Hazards"),
+                    "mapType": "foundry",
+                    "trainingMode": True,
+                    "stepped": True,
+                    "seed": 0,
+                    "itemDrops": True,
+                    "itemDropIntervalSec": 2,
+                    "suddenDeath": True,
+                },
+            ).json()
+            assert created["success"], f"createGame failed: {created}"
+            room = _SteppedRoom(
+                http, created["roomId"], created["playerToken"], [created["playerId"]]
+            )
+            try:
+                self._check_hazards(room, created["playerId"])
+            finally:
+                room._send({"close": True}, ticks=1)
+
+    @staticmethod
+    def _check_hazards(room: _SteppedRoom, walker_id: str) -> None:
+        # Two of the Foundry's four spawns are on its floor: try seeds until
+        # the player starts on one, so that it can walk onto the platform.
+        for seed in range(20):
+            state = room.reset(seed=seed)
+            if state["objectStates"][walker_id]["y"] > FLOOR_Y:
+                break
+        else:
+            raise AssertionError("no seed spawned the player on the Foundry's floor")
+        reset_ms = state["simTimeMs"]
+        crumbles = [
+            obj_id
+            for obj_id, obj in state["objectStates"].items()
+            if obj and obj["objectType"] == "crumble"
+        ]
+        assert crumbles, "the reset step should hold the crumbling platform"
+        crumble_id = crumbles[0]
+        assert not state["objectStates"][crumble_id]["gone"]
+
+        direction = (
+            "d" if state["objectStates"][walker_id]["x"] < FOUNDRY_CRUMBLE_X else "a"
+        )
+        actions: dict[str, list[dict[str, Any]]] | None = {
+            walker_id: [{"type": "key", "key": direction, "isDown": True}]
+        }
+        saw_item = saw_crumble_change = False
+        while state["simTimeMs"] - reset_ms < EPISODE_MS:
+            state = room.step(actions, ticks=DEFAULT_TICKS_PER_STEP)
+            actions = None
+            objects = state["objectStates"]
+            walker = objects[walker_id]
+            reached = (
+                walker["x"] >= FOUNDRY_CRUMBLE_X
+                if direction == "d"
+                else walker["x"] <= FOUNDRY_CRUMBLE_X
+            )
+            if direction and reached:
+                # Stop on the platform, so that it sets it off. A step walks
+                # about 24 px, so the walker stops within that of its middle,
+                # well inside the 120 px wide platform.
+                actions = {
+                    walker_id: [{"type": "key", "key": direction, "isDown": False}]
+                }
+                direction = ""
+            crumble = objects.get(crumble_id)
+            assert crumble, "every step should hold the crumbling platform"
+            saw_crumble_change |= crumble["goesMs"] != 0 or crumble["gone"]
+            saw_item |= any(
+                obj and obj["objectType"] == "item" for obj in objects.values()
+            )
+            lava = state.get("lava")
+            assert lava, f"a step at {state['simTimeMs'] - reset_ms} ms has no lava"
+            assert lava["startMs"] == reset_ms + 40_000
+            assert lava["endMs"] == reset_ms + 60_000
+
+        assert saw_item, "no item appeared in 60 s with a drop every 2 s"
+        assert saw_crumble_change, "the platform never changed under the player"
