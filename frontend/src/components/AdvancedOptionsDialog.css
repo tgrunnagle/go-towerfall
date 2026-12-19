@@ -9,6 +9,9 @@
   image-rendering: pixelated;
   background: none;
   color: var(--ink);
+  /* On the game page the window sits in .game-info, whose text has a shadow for the wall
+     (App.css), and on the parchment that shadow smears every line */
+  text-shadow: none;
 }
 
 .advanced-dialog::backdrop {
