@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -33,15 +34,25 @@ func createSteppedTeamsRoom(t *testing.T, s *Server, teams, disableRespawn bool)
 	return resp
 }
 
-// postJoin posts a join of a player named name to the room, asking for team unless it is nil, and
-// returns the status and the decoded response.
-func postJoin(t *testing.T, s *Server, roomCode, password, name string, team *int, spectator bool) (int, JoinGameHTTPResponse) {
+// joinKind is who joins: a player, a spectator or a bot player.
+type joinKind int
+
+const (
+	joinAsPlayer joinKind = iota
+	joinAsSpectator
+	joinAsBot
+)
+
+// postJoin posts a join of a player named name to the room, as kind, asking for team unless it is
+// nil, and returns the status and the decoded response.
+func postJoin(t *testing.T, s *Server, roomCode, password, name string, team *int, kind joinKind) (int, JoinGameHTTPResponse) {
 	t.Helper()
 	rr := doJSON(t, s.HandleJoinGame, http.MethodPost, "/api/joinGame", JoinGameHTTPRequest{
 		PlayerName:   name,
 		RoomCode:     roomCode,
 		RoomPassword: password,
-		IsSpectator:  spectator,
+		IsSpectator:  kind == joinAsSpectator,
+		IsBot:        kind == joinAsBot,
 		Team:         team,
 	}, nil)
 	var resp JoinGameHTTPResponse
@@ -54,7 +65,7 @@ func postJoin(t *testing.T, s *Server, roomCode, password, name string, team *in
 // joinOnTeam joins a player to the room through the handler, on team unless it is nil.
 func joinOnTeam(t *testing.T, s *Server, created CreateGameHTTPResponse, name string, team *int) string {
 	t.Helper()
-	status, resp := postJoin(t, s, created.RoomCode, created.RoomPassword, name, team, false)
+	status, resp := postJoin(t, s, created.RoomCode, created.RoomPassword, name, team, joinAsPlayer)
 	if status != http.StatusOK || !resp.Success {
 		t.Fatalf("join %s on team %v: status %d, error %q", name, team, status, resp.Error)
 	}
@@ -177,7 +188,7 @@ func TestHandleJoinGame_Team(t *testing.T) {
 		name      string
 		room      string
 		team      *int
-		spectator bool
+		kind      joinKind
 		password  string
 		status    int
 		wantError string
@@ -188,7 +199,8 @@ func TestHandleJoinGame_Team(t *testing.T) {
 		{name: "team 3", room: "stepped teams", team: new(3), status: http.StatusBadRequest, wantError: oneOrTwo},
 		{name: "team 0", room: "stepped teams", team: new(0), status: http.StatusBadRequest, wantError: oneOrTwo},
 		{name: "team -1 in a room in free play", room: "free play", team: new(-1), status: http.StatusBadRequest, wantError: oneOrTwo},
-		{name: "a spectator with a team", room: "stepped teams", team: new(1), spectator: true, status: http.StatusBadRequest, wantError: "team cannot be combined with isSpectator"},
+		{name: "a spectator with a team", room: "stepped teams", team: new(1), kind: joinAsSpectator, status: http.StatusBadRequest, wantError: "team cannot be combined with isSpectator"},
+		{name: "a bot with team 1 in a match room with teams", room: "match", team: new(1), kind: joinAsBot, status: http.StatusBadRequest, wantError: needsSteppedTeams},
 		{name: "a wrong password with a team", room: "match", team: new(1), password: "WRONG", status: http.StatusInternalServerError, wantError: "invalid room password"},
 	}
 	for _, tt := range tests {
@@ -200,7 +212,7 @@ func TestHandleJoinGame_Team(t *testing.T) {
 			if tt.password != "" {
 				password = tt.password
 			}
-			status, resp := postJoin(t, s, created.RoomCode, password, "joiner", tt.team, tt.spectator)
+			status, resp := postJoin(t, s, created.RoomCode, password, "joiner", tt.team, tt.kind)
 			if status != tt.status || resp.Success || resp.Error != tt.wantError {
 				t.Errorf("status %d, success %v, error %q; want %d and %q", status, resp.Success, resp.Error, tt.status, tt.wantError)
 			}
@@ -210,16 +222,28 @@ func TestHandleJoinGame_Team(t *testing.T) {
 		})
 	}
 
-	t.Run("team 2 in a stepped room with teams", func(t *testing.T) {
-		created := rooms["stepped teams"]
-		status, resp := postJoin(t, s, created.RoomCode, created.RoomPassword, "joiner", new(2), false)
-		if status != http.StatusOK || !resp.Success {
-			t.Fatalf("status %d, error %q, want 200", status, resp.Error)
-		}
-		if got := roomPlayer(t, mustRoom(t, s, created.RoomID), resp.PlayerID).Team(); got != team2 {
-			t.Errorf("the player is on team %d, want 2", got)
-		}
-	})
+	for _, accepted := range []struct {
+		name string
+		kind joinKind
+	}{
+		{name: "a player on team 2 in a stepped room with teams", kind: joinAsPlayer},
+		{name: "a bot on team 2 in a stepped room with teams", kind: joinAsBot},
+	} {
+		t.Run(accepted.name, func(t *testing.T) {
+			created := rooms["stepped teams"]
+			status, resp := postJoin(t, s, created.RoomCode, created.RoomPassword, "joiner", new(2), accepted.kind)
+			if status != http.StatusOK || !resp.Success {
+				t.Fatalf("status %d, error %q, want 200", status, resp.Error)
+			}
+			room := mustRoom(t, s, created.RoomID)
+			if got := roomPlayer(t, room, resp.PlayerID).Team(); got != team2 {
+				t.Errorf("the player is on team %d, want 2", got)
+			}
+			if player, _ := room.GetPlayer(resp.PlayerID); player.IsBot != (accepted.kind == joinAsBot) {
+				t.Errorf("isBot = %v, want %v", player.IsBot, accepted.kind == joinAsBot)
+			}
+		})
+	}
 }
 
 func TestSteppedRoom_Teams_NoSwitch(t *testing.T) {
@@ -256,7 +280,7 @@ func TestSteppedRoom_Teams_NoSwitch(t *testing.T) {
 			if status != http.StatusConflict || message != fixed {
 				t.Errorf("status %d with error %q, want 409 with %q", status, message, fixed)
 			}
-			// A player's own switch, which a stepped room drops before it gets here, is refused too
+			// A player's own switch (SwitchTeam) is refused by setTeamLocked in a stepped room too
 			if room.switchTeam(ids["teammate"]) {
 				t.Error("the teammate switched teams")
 			}
@@ -343,6 +367,32 @@ func TestSteppedRoom_Teams_NoFriendlyStomp(t *testing.T) {
 				if id != target && stateBool(t, result.ObjectStates, id, constants.StateDead) {
 					t.Errorf("player %s is dead, want it alive", id)
 				}
+			}
+		})
+	}
+}
+
+func TestNewGameRoom_Teams_RequireRoundsOrStepped(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name    string
+		opts    []RoomOption
+		wantErr error
+	}{
+		{name: "teams alone", opts: []RoomOption{WithTeams()}, wantErr: errTeamsWithoutRoundsOrStepped},
+		{name: "teams in a stepped room", opts: []RoomOption{AsStepped(), WithTeams()}},
+		{name: "teams with rounds", opts: []RoomOption{WithRounds(3), WithTeams()}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			room, err := NewGameRoom("room-id", "room", "PASSWORD", "ABCD", "meta/default.json", tt.opts...)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("error = %v, want %v", err, tt.wantErr)
+			}
+			if tt.wantErr == nil && !room.teams {
+				t.Error("the room has no teams, want teams")
 			}
 		})
 	}

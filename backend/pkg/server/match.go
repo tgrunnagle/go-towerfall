@@ -578,10 +578,11 @@ const (
 
 // setTeamLocked puts a player of a match room with teams on the team that target gives for the
 // team it is on, by the rules that a player's own switch and a move of the game master share,
-// and reports whether its team changed. It refuses, in this order, a player that is not in the
-// room, a spectator, a stepped room, whose teams are fixed, a room without teams, a change while
-// a round is played, and one of the last player of its team in any phase but waiting, which would
-// leave a match with one team. A player that is on its target already stays,
+// and reports whether its team changed. It
+// refuses, in this order, a player that is not in the room, a spectator, a stepped room, whose
+// teams are fixed, a room without teams,
+// a change while a round is played, and one of the last player of its team in any phase but
+// waiting, which would leave a match with one team. A player that is on its target already stays,
 // with no error, also when it is the last of it. Otherwise the team is free to choose, also
 // one that is bigger already. The caller must hold simLock, and not LockObject.
 func (r *GameRoom) setTeamLocked(playerID string, target func(from int) int) (bool, error) {

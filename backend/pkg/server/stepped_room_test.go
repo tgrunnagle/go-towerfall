@@ -119,22 +119,21 @@ func TestHandleCreateGame_Stepped_Validation(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name         string
-		flagOn       bool
-		trainingMode bool
-		// notStepped leaves stepped out of the request
-		notStepped    bool
+		name          string
+		flagOn        bool
+		trainingMode  bool
+		stepped       bool
 		teams         bool
 		wantStatus    int
 		wantErrorText string
 	}{
-		{name: "stepped without trainingMode", flagOn: true, trainingMode: false, wantStatus: http.StatusBadRequest, wantErrorText: "trainingMode"},
-		{name: "stepped with the flag off", flagOn: false, trainingMode: true, wantStatus: http.StatusBadRequest, wantErrorText: TrainingStepAPIEnvVar},
-		{name: "stepped without trainingMode and with the flag off", flagOn: false, trainingMode: false, wantStatus: http.StatusBadRequest},
-		{name: "stepped training room with the flag on", flagOn: true, trainingMode: true, wantStatus: http.StatusOK},
-		{name: "stepped training room with teams", flagOn: true, trainingMode: true, teams: true, wantStatus: http.StatusOK},
-		{name: "teams alone", flagOn: true, notStepped: true, teams: true, wantStatus: http.StatusBadRequest, wantErrorText: "teams requires roundsToWin or stepped"},
-		{name: "teams in a training room that is not stepped", flagOn: true, trainingMode: true, notStepped: true, teams: true, wantStatus: http.StatusBadRequest, wantErrorText: "teams requires roundsToWin or stepped"},
+		{name: "stepped without trainingMode", stepped: true, flagOn: true, trainingMode: false, wantStatus: http.StatusBadRequest, wantErrorText: "trainingMode"},
+		{name: "stepped with the flag off", stepped: true, flagOn: false, trainingMode: true, wantStatus: http.StatusBadRequest, wantErrorText: TrainingStepAPIEnvVar},
+		{name: "stepped without trainingMode and with the flag off", stepped: true, flagOn: false, trainingMode: false, wantStatus: http.StatusBadRequest},
+		{name: "stepped training room with the flag on", stepped: true, flagOn: true, trainingMode: true, wantStatus: http.StatusOK},
+		{name: "stepped training room with teams", stepped: true, flagOn: true, trainingMode: true, teams: true, wantStatus: http.StatusOK},
+		{name: "teams alone", stepped: false, flagOn: true, teams: true, wantStatus: http.StatusBadRequest, wantErrorText: "teams requires roundsToWin or stepped"},
+		{name: "teams in a training room that is not stepped", stepped: false, flagOn: true, trainingMode: true, teams: true, wantStatus: http.StatusBadRequest, wantErrorText: "teams requires roundsToWin or stepped"},
 	}
 
 	for _, tt := range tests {
@@ -146,7 +145,7 @@ func TestHandleCreateGame_Stepped_Validation(t *testing.T) {
 				RoomName:     "r",
 				MapType:      "default",
 				TrainingMode: tt.trainingMode,
-				Stepped:      !tt.notStepped,
+				Stepped:      tt.stepped,
 				Teams:        tt.teams,
 			}, nil)
 			if rr.Code != tt.wantStatus {

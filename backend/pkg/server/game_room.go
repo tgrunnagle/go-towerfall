@@ -385,9 +385,9 @@ func WithTeams() RoomOption {
 	}
 }
 
-// errTeamsWithoutRounds is the error of creating a room with teams that has no rounds and is not
+// errTeamsWithoutRoundsOrStepped is the error of creating a room with teams that has no rounds and is not
 // stepped.
-var errTeamsWithoutRounds = errors.New("teams require rounds or a stepped room")
+var errTeamsWithoutRoundsOrStepped = errors.New("teams require rounds or a stepped room")
 
 // withSIEMEvents makes the room report its deaths, won matches and leaves through siem.
 // Whoever creates or removes the room, or adds a player, reports that.
@@ -442,7 +442,7 @@ func NewGameRoomWithTrainingConfig(id string, name string, password string, room
 		return nil, errMapRotationWithoutRounds
 	}
 	if config.teams && config.roundsToWin <= 0 && config.stepClock == nil {
-		return nil, errTeamsWithoutRounds
+		return nil, errTeamsWithoutRoundsOrStepped
 	}
 	if !config.hasSeed {
 		config.seed = rand.Int63() //nolint:gosec // G404: gameplay randomness, not security-sensitive
