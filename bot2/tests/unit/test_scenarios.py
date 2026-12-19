@@ -108,6 +108,44 @@ class TestScenarioDeck:
             assert card.item_drops
             assert not card.sudden_death
 
+    @pytest.mark.parametrize(
+        ("blank", "message"),
+        [
+            (["foundry"], "No layout for foundry, which"),
+            (["default", "foundry"], "No layout for default, foundry, which"),
+        ],
+    )
+    def test_map_without_a_layout_is_refused(
+        self, blank: list[str], message: str
+    ) -> None:
+        layouts = {"default": ["BB"], "foundry": ["JS"], "keep": ["BB"]}
+        layouts.update(dict.fromkeys(blank, []))
+        with pytest.raises(ValueError, match=message):
+            build_scenarios(ScenarioSpec(maps=["default", "foundry"]), layouts)
+        # A map the spec does not select may lack a layout.
+        layouts["keep"] = []
+        for map_type in blank:
+            layouts[map_type] = ["BB"]
+        build_scenarios(ScenarioSpec(maps=["default", "foundry"]), layouts)
+
+    def test_scenario_from_info(self) -> None:
+        info = {
+            "map": "foundry",
+            "item_drops": False,
+            "sudden_death": True,
+            "jump_pads": True,
+            "spikes": False,
+            "crumbling_platforms": True,
+        }
+        assert Scenario.from_info(info) == Scenario(
+            "foundry",
+            item_drops=False,
+            sudden_death=True,
+            jump_pads=True,
+            spikes=False,
+            crumbling_platforms=True,
+        )
+
     def test_map_the_server_lacks_is_refused(self) -> None:
         with pytest.raises(ValueError, match="scenarios.maps: keep not among"):
             build_scenarios(ScenarioSpec(maps=["keep"]), {"default": ["...."]})

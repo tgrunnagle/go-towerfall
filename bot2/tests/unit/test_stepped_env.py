@@ -2239,15 +2239,35 @@ class TestSteppedVecEnvScenarios:
 
     def test_seed_reseeds_the_deck(self) -> None:
         """seed() after the first reset deals later cards in the new seed's
-        order, from the deck's start."""
+        order, from the deck's start; seed() before it deals every card in the
+        new seed's order."""
+        scenarios = build_scenarios(ScenarioSpec(), LAYOUTS)
+
+        def cards(seed: int, count: int) -> list[Scenario]:
+            deck = ScenarioDeck(scenarios, seed)
+            return [deck.deal() for _ in range(count)]
+
+        # The orders differ, so a deck left on seed 0 would fail the test.
+        assert cards(0, 4)[1:] != cards(9, 3)
+
         server = FakeTrainingServer()
         env = one_life_scenario_env(server, 1, ScenarioSettings(), scenario_episodes=1)
         env.reset()
         env.seed(9)
-        kill_agent_of(server, env, 0)
-        env.step(idle_actions(1))
-        deck = ScenarioDeck(build_scenarios(ScenarioSpec(), LAYOUTS), seed=9)
-        assert env._rooms[0].scenario == deck.deal()
+        dealt = []
+        for _ in range(3):
+            kill_agent_of(server, env, 0)
+            env.step(idle_actions(1))
+            dealt.append(env._rooms[0].scenario)
+        assert dealt == cards(9, 3)
+        env.close()
+
+        server = FakeTrainingServer()
+        env = one_life_scenario_env(server, 4, ScenarioSettings())
+        env.seed(9)
+        env.reset()
+        assert [r.scenario for r in env._rooms] == cards(9, 4)
+        assert cards(0, 4) != cards(9, 4)
         env.close()
 
     def test_map_the_server_lacks_stops_at_reset(self) -> None:
