@@ -13,11 +13,13 @@ const ROUNDS_TO_WIN_OPTIONS = Array.from({ length: MAX_ROUNDS_TO_WIN }, (_, i) =
 const AT_ONCE = ['waiting', 'paused'];
 
 // The choices of the window for a room's settings, as a full update carries them. The room's
-// wait of 0 is the default one, which the window shows as Normal
+// wait of 0 is the default one, which the window shows as Normal. The map is no setting: the
+// window keeps the current one ('') until the game master picks one, unless one waits
 export function settingsOptions(settings, items) {
   const itemKinds = settings.itemKinds;
   return {
     roomName: settings.roomName ?? '',
+    mapType: settings.mapType ?? '',
     roundsToWin: settings.roundsToWin ?? 0,
     mapRotation: Boolean(settings.mapRotation),
     suddenDeath: Boolean(settings.suddenDeath),
@@ -34,6 +36,7 @@ export function optionsSettings(options, settings, items) {
   const isMatch = settings.roundsToWin > 0;
   const body = {
     ...(options.roomName && { roomName: options.roomName }),
+    ...(options.mapType && { mapType: options.mapType }),
     ...(isMatch && { roundsToWin: options.roundsToWin }),
     ...(settings.teams && { teams: true }),
     ...requestSettings(options, isMatch, items),
@@ -63,7 +66,9 @@ export const changeWaits = ({ settings, phase }) => settings.roundsToWin > 0 && 
 // server accepts it; a refusal keeps the window open with the reason and the draft. Cancel and
 // Escape drop the draft. Anyone but the game master has a Close button instead. During a pause it
 // has a Resume button, which drops the draft and resumes
-const RoomSettingsDialog = ({ roomId, playerToken, settings, pendingSettings, phase, isGameMaster, items, itemsFailed, onResume, onClose }) => {
+const RoomSettingsDialog = ({
+  roomId, playerToken, settings, pendingSettings, phase, isGameMaster, items, itemsFailed, maps, onResume, onClose,
+}) => {
   // The choices the game master has changed and not sent, null while there are none
   const [draft, setDraft] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -122,6 +127,25 @@ const RoomSettingsDialog = ({ roomId, playerToken, settings, pendingSettings, ph
     </div>
   );
 
+  // A new map is a one-off choice: in free play, in waiting and paused the room starts over on it at
+  // once, and during the rounds of a match the next round is on it
+  const mapField = (
+    <div className="form-group">
+      <label htmlFor="room-map-select">Map</label>
+      <select
+        id="room-map-select"
+        value={options.mapType}
+        onChange={(e) => change({ mapType: e.target.value })}
+        disabled={!canEdit}
+      >
+        <option value="">Keep current map</option>
+        {maps.map(map => (
+          <option key={map.type} value={map.type}>{map.name}</option>
+        ))}
+      </select>
+    </div>
+  );
+
   const firstTo = isMatch && (
     <div className="form-group">
       <label htmlFor="room-rounds-select">First to</label>
@@ -150,7 +174,7 @@ const RoomSettingsDialog = ({ roomId, playerToken, settings, pendingSettings, ph
       okDisabled={saving || nameMissing || noItemTicked(options, items)}
       okLabel={saving ? 'Saving...' : 'OK'}
       onCancel={onClose}
-      before={<>{nameField}{firstTo}</>}
+      before={<>{nameField}{mapField}{firstTo}</>}
       actions={isGameMaster && phase === 'paused' && (
         <button type="button" className="btn" onClick={onResume}>
           Resume

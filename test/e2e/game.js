@@ -189,6 +189,11 @@ export const heldMap = (page) => page.evaluate(() => {
   return { blocks, theme: blockLayer.theme };
 });
 
+// How many arrows and items the game client in this page holds
+export const heldArrowsAndItems = (page) => page.evaluate(() =>
+  Object.values(window.gameInstance.gameStateManager.gameObjects)
+    .filter(object => ['arrow', 'item'].includes(object.serverState.objectType)).length);
+
 export async function expectPlayers(page, names) {
   await expect.poll(async () => (await heldPlayers(page)).map(player => player.name)).toEqual(names);
 }

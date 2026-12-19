@@ -303,10 +303,14 @@ func (r *GameRoom) startMatch(now time.Time) {
 }
 
 // startRound starts the countdown of the next round of the match, with the players in place.
-// With map rotation every round but the room's first is on another map, which is in place
-// before the players are placed. The caller must hold simLock.
+// The round is on the map the game master chose for it, if any, and else, with map rotation,
+// every round but the room's first is on another map. The map is in place before the players are
+// placed. The caller must hold simLock.
 func (r *GameRoom) startRound(now time.Time) {
-	if r.match.roundStarted {
+	if next := r.nextRoundMap; next != nil {
+		r.nextRoundMap = nil
+		r.setMap(next)
+	} else if r.match.roundStarted {
 		r.changeMap()
 	}
 	r.match.roundStarted = true
@@ -350,12 +354,16 @@ func (r *GameRoom) endCountdown() {
 	}
 }
 
-// waitForPlayers ends the match for good, with the player that is left, if any, alive.
-// The caller must hold simLock.
+// waitForPlayers ends the match for good, with the player that is left, if any, alive, on the map
+// the game master chose for the next round, if any, which the next round keeps. The caller must
+// hold simLock.
 func (r *GameRoom) waitForPlayers(now time.Time) {
 	r.match.round = 0
 	r.match.clearWins()
 	r.match.enter(types.MatchPhaseWaiting, now)
+	if r.nextRoundMap != nil {
+		r.setMap(r.nextRoundMap)
+	}
 	r.restartPlayers()
 }
 

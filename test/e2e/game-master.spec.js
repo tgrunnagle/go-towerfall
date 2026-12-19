@@ -1,6 +1,7 @@
 import {
-  advancedOptions, cancelAdvancedOptions, closeAdvancedOptions, createGame, expect, expectInGame, expectOnGround, expectPlaying,
-  expectShown, fillJoinForm, heldRoom, openRoomSettings, shoot, startOneRoundMatch, startTwoPlayerGame, submitJoinForm, test,
+  advancedOptions, applyAdvancedOptions, cancelAdvancedOptions, closeAdvancedOptions, createGame, expect, expectInGame,
+  expectOnGround, expectPlaying, expectShown, fillJoinForm, heldArrowsAndItems, heldMap, heldPlayers, heldRoom, OPEN_MAP_TYPE,
+  openRoomSettings, shoot, startOneRoundMatch, startTwoPlayerGame, submitJoinForm, test,
 } from './game.js';
 
 // Records the changes of settings that page sends from now on
@@ -190,4 +191,35 @@ test('the game master renames the room during a round, both headings change at o
   await submitJoinForm(carol);
   await expectInGame(carol, 'Carol');
   await expect(roomHeading(carol, 'Dawn wars')).toBeVisible();
+});
+
+test('in free play the game master changes the map, and both see it at once, with everyone alive and nothing from the old map', async ({ newPlayerPage }) => {
+  const { alice, bob } = await startTwoPlayerGame(newPlayerPage, { mapType: OPEN_MAP_TYPE, firstTo: 'Free play (no rounds)', items: 'No items' });
+  const pages = [alice, bob];
+  const first = await heldMap(alice);
+  await expectOnGround(alice);
+  await shoot(alice, 'Alice', 'Bob');
+  // Bob respawns 5 s after his death in free play
+  await expect.poll(async () => (await heldPlayers(alice)).find(player => player.name === 'Bob').dead).toBe(true);
+
+  await openRoomSettings(alice);
+  const map = advancedOptions(alice).getByLabel('Map', { exact: true });
+  await expect(map).toHaveValue('');
+  await expect(map.locator('option:checked')).toHaveText('Keep current map');
+  await map.selectOption('keep');
+  await applyAdvancedOptions(alice);
+
+  for (const page of pages) {
+    await expect.poll(async () => (await heldMap(page)).blocks, { timeout: 2_000 }).not.toEqual(first.blocks);
+    await expect.poll(async () => (await heldPlayers(page)).map(({ name, dead }) => ({ name, dead })), { timeout: 2_000 })
+      .toEqual([{ name: 'Alice', dead: false }, { name: 'Bob', dead: false }]);
+    expect(await heldArrowsAndItems(page)).toBe(0);
+    // The map is no setting
+    expect((await heldRoom(page)).settings.mapType).toBeUndefined();
+  }
+  await expect.poll(() => heldMap(bob)).toEqual(await heldMap(alice));
+  // The window keeps the current map again
+  await openRoomSettings(alice);
+  await expect(map).toHaveValue('');
+  await cancelAdvancedOptions(alice);
 });

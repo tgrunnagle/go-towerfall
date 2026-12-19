@@ -155,6 +155,9 @@ func (r *GameRoom) validateSettings(settings *types.RoomSettings) error {
 	if err := cmp.Or(validateRounds(req), validateItemDrops(req), validateDisabledFeatures(req)); err != nil {
 		return err
 	}
+	if settings.MapType != "" && r.mapOfType(settings.MapType) == nil {
+		return fmt.Errorf("unknown mapType %q", settings.MapType)
+	}
 	switch {
 	case r.match != nil && settings.RoundsToWin == 0:
 		return errors.New("roundsToWin must be above 0 in a match room")
@@ -184,7 +187,7 @@ func settingsRequest(settings *types.RoomSettings) *CreateGameHTTPRequest {
 }
 
 // normalizeSettings returns valid settings written as a full update writes them, so that two
-// that ask for the same are equal. It keeps roomName as it is.
+// that ask for the same are equal. It keeps roomName and mapType as they are.
 func normalizeSettings(settings *types.RoomSettings) *types.RoomSettings {
 	req := settingsRequest(settings)
 	normalized := newRoomSettings(&roomConfig{
@@ -198,6 +201,7 @@ func normalizeSettings(settings *types.RoomSettings) *types.RoomSettings {
 		disabledFeatures: req.DisabledFeatures,
 	})
 	normalized.RoomName = settings.RoomName
+	normalized.MapType = settings.MapType
 	return normalized
 }
 
@@ -251,12 +255,19 @@ func (r *GameRoom) changeSettings(playerID string, settings *types.RoomSettings)
 	rest := *settings
 	rest.RoomName = ""
 	if !r.changesAtOnce() {
+		// The map that waits goes with the settings that wait
 		return r.setPendingSettings(&rest) || renamed, nil
 	}
+	mapType := rest.MapType
+	rest.MapType = ""
 	changed := r.pendingSettings != nil
 	r.pendingSettings = nil
 	if !reflect.DeepEqual(&rest, r.settings) {
 		r.applySettings(&rest)
+		changed = true
+	}
+	if mapType != "" {
+		r.chooseMap(r.mapOfType(mapType))
 		changed = true
 	}
 	return changed || renamed, nil
@@ -270,9 +281,10 @@ func (r *GameRoom) changesAtOnce() bool {
 	return m == nil || m.phase == types.MatchPhaseWaiting || m.phase == types.MatchPhasePaused
 }
 
-// setPendingSettings makes settings those that wait for the next round, in place of any that wait,
-// or drops those that wait when settings equal the settings in effect, and reports whether that
-// changed what waits. The caller must hold simLock.
+// setPendingSettings makes settings, with the map they choose if any, those that wait for the next
+// round, in place of any that wait, or drops those that wait when settings equal the settings in
+// effect and choose no map, and reports whether that changed what waits. The caller must hold
+// simLock.
 func (r *GameRoom) setPendingSettings(settings *types.RoomSettings) bool {
 	if reflect.DeepEqual(settings, r.settings) {
 		changed := r.pendingSettings != nil
@@ -290,17 +302,23 @@ func (r *GameRoom) setPendingSettings(settings *types.RoomSettings) bool {
 // next round is the end of the wait of round_over or match_over: it runs before startRound() and
 // before endMatchOver() starts a new match or enters waiting, and so before startMatch() fills the
 // teams and clears the wins. A pause keeps them, and its end applies them, as the end of
-// match_over. The next update is a full one, so that every player sees that nothing waits any
-// more. The caller must hold simLock.
+// match_over. A map that waits becomes the next round's, in place of one that rotation would draw.
+// The next update is a full one, so that every player sees that nothing waits any more. The caller
+// must hold simLock.
 func (r *GameRoom) applyPendingSettings() {
-	settings := r.pendingSettings
-	if settings == nil {
+	pending := r.pendingSettings
+	if pending == nil {
 		return
 	}
 	r.pendingSettings = nil
 	r.fullUpdateOwed = true
-	if !reflect.DeepEqual(settings, r.settings) {
-		r.applySettings(settings)
+	settings := *pending
+	settings.MapType = ""
+	if pending.MapType != "" {
+		r.nextRoundMap = r.mapOfType(pending.MapType)
+	}
+	if !reflect.DeepEqual(&settings, r.settings) {
+		r.applySettings(&settings)
 	}
 }
 

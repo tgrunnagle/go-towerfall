@@ -1502,3 +1502,184 @@ func TestHandlePause(t *testing.T) {
 		st.assertEvents(t)
 	})
 }
+
+// mapChosen returns an edit of settings that chooses the map of mapType.
+func mapChosen(mapType string) func(*types.RoomSettings) {
+	return func(settings *types.RoomSettings) { settings.MapType = mapType }
+}
+
+// The game master chooses a map: in free play, and in a match room in waiting or paused, the room
+// starts over on it at once, and during a round it is the next round's map, with map rotation on
+// or off. An unknown map is refused and changes nothing.
+func TestChangeSettings_Map(t *testing.T) {
+	t.Parallel()
+	const chosenType = "keep"
+
+	t.Run("in free play the room starts over on the map at once", func(t *testing.T) {
+		t.Parallel()
+		room, _ := newManualClockRoom(t, nil, WithItemDrops(constants.ItemKindBomb))
+		room.setGameMaster("killer")
+		chosen := room.mapOfType(chosenType)
+		if chosen == nil || chosen == room.currentMap() {
+			t.Fatalf("the room has no map %q other than its own", chosenType)
+		}
+		killer := roomPlayer(t, room, "killer")
+		placeArrow(room, "grounded", killer, 300, 200, true)
+		placeArrow(room, "flying", killer, 400, 200, false)
+		room.simLock.Lock()
+		room.itemDrops.item = game_objects.NewItemGameObject("item", constants.ItemKindBomb, 500, 200)
+		room.addObject(room.itemDrops.item)
+		room.simLock.Unlock()
+		roomPlayer(t, room, "victim").SetState(constants.StateDead, true)
+		before := roomSettings(room)
+
+		mustChange(t, room, "killer", mapChosen(chosenType))
+		if got := room.currentMap(); got != chosen {
+			t.Fatalf("the room is on %q after the change, want %q", got.GetName(), chosen.GetName())
+		}
+		if flying, grounded := usableArrows(room); flying+grounded != 0 {
+			t.Errorf("%d arrows from the old map are left", flying+grounded)
+		}
+		if items := roomItems(room); len(items) != 0 {
+			t.Errorf("%d items from the old map are left", len(items))
+		}
+		for _, id := range []string{"killer", "victim"} {
+			if playerDead(t, roomPlayer(t, room, id)) {
+				t.Errorf("%s is dead on the new map", id)
+			}
+			playerSpawn(t, room, id)
+		}
+		// The map is no setting
+		if got := roomSettings(room); !reflect.DeepEqual(got, before) {
+			t.Errorf("the settings are %+v after the map changed, want %+v", got, before)
+		}
+		update := fullUpdate(room)
+		if update.Settings.MapType != "" || update.PendingSettings != nil || update.MapTheme != chosen.GetTheme() {
+			t.Errorf("the full update has settings %+v, pendingSettings %+v and theme %q, want no mapType, none waiting and %q",
+				update.Settings, update.PendingSettings, update.MapTheme, chosen.GetTheme())
+		}
+		// Settings without a map keep it
+		mustChange(t, room, "killer", featureTurnedOff(FeatureSpikes))
+		if got := room.currentMap(); got != chosen {
+			t.Errorf("the room is on %q after a change without a map, want %q", got.GetName(), chosen.GetName())
+		}
+	})
+
+	for _, rotation := range []bool{false, true} {
+		t.Run(fmt.Sprintf("during a round the map is the next round's, rotation %v", rotation), func(t *testing.T) {
+			t.Parallel()
+			var opts []RoomOption
+			if rotation {
+				opts = append(opts, WithMapRotation())
+			}
+			m := matchInPhase(t, types.MatchPhasePlaying, opts...)
+			first := m.room.currentMap()
+			chosen := m.room.mapOfType(chosenType)
+			before := roomSettings(m.room)
+			mustChange(t, m.room, "killer", mapChosen(chosenType))
+			if got := m.room.currentMap(); got != first {
+				t.Fatalf("the round of the change is on %q, want %q", got.GetName(), first.GetName())
+			}
+			if got := pendingOf(m.room); got == nil || got.MapType != chosenType {
+				t.Fatalf("the settings that wait are %+v, want mapType %q", got, chosenType)
+			}
+			if got := fullUpdate(m.room).PendingSettings; got == nil || got.MapType != chosenType {
+				t.Errorf("a full update has pendingSettings %+v, want mapType %q", got, chosenType)
+			}
+			m.toNextRound(types.MatchPhasePlaying)
+			if got := m.room.currentMap(); got != chosen {
+				t.Fatalf("round 2 is on %q, want %q", got.GetName(), chosen.GetName())
+			}
+			m.assertPlaced("killer", "victim")
+			if got := roomSettings(m.room); !reflect.DeepEqual(got, before) || pendingOf(m.room) != nil {
+				t.Errorf("round 2 has the settings %+v with %+v waiting, want %+v and none", got, pendingOf(m.room), before)
+			}
+			// The choice is for one round: with rotation the next one draws another map
+			m.playRound(2)
+			m.kill("killer", "victim")
+			m.endRoundWait()
+			if got := m.room.currentMap(); (got == chosen) == rotation {
+				t.Errorf("round 3 is on %q with rotation %v after round 2 on %q", got.GetName(), rotation, chosen.GetName())
+			}
+		})
+	}
+
+	for _, phase := range []types.MatchPhase{types.MatchPhaseWaiting, types.MatchPhasePaused} {
+		t.Run(fmt.Sprintf("in %s the map is in place at once, and the next round keeps it with rotation on", phase), func(t *testing.T) {
+			t.Parallel()
+			m := matchInPhase(t, phase, WithMapRotation())
+			chosen := m.room.mapOfType(chosenType)
+			if chosen == m.room.currentMap() {
+				t.Fatalf("the room is on %q already", chosenType)
+			}
+			mustChange(t, m.room, "killer", mapChosen(chosenType))
+			if got := m.room.currentMap(); got != chosen {
+				t.Fatalf("the room is on %q after the change, want %q", got.GetName(), chosen.GetName())
+			}
+			if phase == types.MatchPhasePaused {
+				if err := m.room.resumeMatch("killer"); err != nil {
+					t.Fatalf("resume: %v", err)
+				}
+			} else {
+				m.tick(0)
+			}
+			m.assertPhase(types.MatchPhaseCountdown, 1)
+			if got := m.room.currentMap(); got != chosen {
+				t.Errorf("the next round is on %q, want %q", got.GetName(), chosen.GetName())
+			}
+		})
+	}
+
+	t.Run("a map chosen in match_over is the map of waiting when a player has left", func(t *testing.T) {
+		t.Parallel()
+		m := matchInPhase(t, types.MatchPhaseMatchOver, WithMapRotation())
+		chosen := m.room.mapOfType(chosenType)
+		mustChange(t, m.room, "killer", mapChosen(chosenType))
+		m.room.RemovePlayer("victim")
+		m.tick(matchOverTime)
+		m.assertPhase(types.MatchPhaseWaiting, 0)
+		if got := m.room.currentMap(); got != chosen {
+			t.Fatalf("waiting is on %q, want %q", got.GetName(), chosen.GetName())
+		}
+		m.join("victim")
+		m.tick(0)
+		m.assertPhase(types.MatchPhaseCountdown, 1)
+		if got := m.room.currentMap(); got != chosen {
+			t.Errorf("the next round is on %q, want %q", got.GetName(), chosen.GetName())
+		}
+	})
+
+	t.Run("an unknown mapType gets 400 and changes nothing", func(t *testing.T) {
+		t.Parallel()
+		st := newSIEMTest(t)
+		created, room := st.create(CreateGameHTTPRequest{PlayerName: "first", RoomName: "room", MapType: "default"})
+		first := room.currentMap()
+		before := roomSettings(room)
+		sent := cloneSettings(before)
+		sent.MapType = "no_such_map"
+		sent.DisabledFeatures = []string{FeatureSpikes}
+		body, err := json.Marshal(sent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		status, message := st.doRaw(http.MethodPut, "/api/rooms/"+room.ID+"/settings", created.PlayerToken, body)
+		if want := `unknown mapType "no_such_map"`; status != http.StatusBadRequest || message != want {
+			t.Errorf("status %d with error %q, want 400 with %q", status, message, want)
+		}
+		if got := roomSettings(room); !reflect.DeepEqual(got, before) || room.currentMap() != first {
+			t.Errorf("the refused change left the settings %+v on %q, want %+v on %q", got, room.currentMap().GetName(), before, first.GetName())
+		}
+
+		// A known one is taken
+		sent.MapType = chosenType
+		if body, err = json.Marshal(sent); err != nil {
+			t.Fatal(err)
+		}
+		if status, message := st.doRaw(http.MethodPut, "/api/rooms/"+room.ID+"/settings", created.PlayerToken, body); status != http.StatusOK {
+			t.Fatalf("a known map: status %d with error %q, want 200", status, message)
+		}
+		if got := room.currentMap(); got != room.mapOfType(chosenType) {
+			t.Errorf("the room is on %q, want %q", got.GetName(), chosenType)
+		}
+	})
+}

@@ -4,7 +4,7 @@ import GameWrapper from '@/components/GameWrapper';
 import BotsPanel from '@/components/BotsPanel';
 import TeamsPanel from '@/components/TeamsPanel';
 import RoomSettingsDialog from '@/components/RoomSettingsDialog';
-import { getItems, pauseMatch, resumeMatch } from '@/Api';
+import { getItems, getMaps, pauseMatch, resumeMatch } from '@/Api';
 
 // Keeps --reserved-height on the container at the height that the page takes besides the
 // canvas, with the controls list closed, so that App.css can size the canvas to fit the window
@@ -59,6 +59,8 @@ const GamePage = () => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [items, setItems] = useState([]);
   const [itemsFailed, setItemsFailed] = useState(false);
+  // The server's maps, for the map choice of the window of settings
+  const [maps, setMaps] = useState([]);
   const containerRef = useRef(null);
   useReservedHeight(containerRef);
 
@@ -83,12 +85,13 @@ const GamePage = () => {
     }
   }, [queryRoomId, queryPlayerId, queryPlayerToken, queryCanvasSizeX, queryCanvasSizeY, queryIsSpectator, navigate]);
   
-  // The kinds of items, for the window of settings
+  // The kinds of items and the maps, for the window of settings
   useEffect(() => {
     getItems().then(setItems).catch((error) => {
       console.error('Error loading items:', error);
       setItemsFailed(true);
     });
+    getMaps().then(setMaps).catch((error) => console.error('Error loading maps:', error));
   }, []);
 
   // Pauses at the end of a match and opens the window of settings ('pause'), or resumes during the
@@ -165,6 +168,7 @@ const GamePage = () => {
                 isGameMaster={Boolean(gameMaster?.isYou)}
                 items={items}
                 itemsFailed={itemsFailed}
+                maps={maps}
                 onResume={() => handlePauseAction('resume')}
                 onClose={() => setSettingsOpen(false)}
               />
