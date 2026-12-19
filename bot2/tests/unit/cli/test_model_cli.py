@@ -15,6 +15,7 @@ from typer.testing import CliRunner, Result
 
 from bot.cli.commands import model as model_cli
 from bot.cli.main import app
+from bot.cli.utils.output import console
 from bot.gym import Opponent, OpponentStage, SteppedVecEnv, make_opponent
 from bot.gym.model_opponent import ModelOpponent
 from bot.training.registry import (
@@ -33,6 +34,14 @@ from tests.unit.native_registry_entry import add_native_entry
 from tests.unit.registry_models import add_sb3_model
 
 runner = CliRunner()
+
+
+@pytest.fixture
+def wide_console(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Render the CLI's tables 200 columns wide, whatever COLUMNS was when the
+    console was made, so that no cell is cut short."""
+    monkeypatch.setattr(console, "_width", 200)
+    monkeypatch.setattr(console, "_height", 50)
 
 
 @pytest.fixture
@@ -127,6 +136,7 @@ class TestModelCli:
         assert "Hidden Size: 16" in result.stdout
 
 
+@pytest.mark.usefixtures("wide_console")
 class TestModelListCommand:
     """`bot model list` and `show` name a champion's difficulty and number (#426)."""
 
@@ -138,9 +148,7 @@ class TestModelListCommand:
         other = add_sb3_model(registry)
         path = str(registry.registry_path)
 
-        result = runner.invoke(
-            app, ["model", "list", "--registry", path], env={"COLUMNS": "120"}
-        )
+        result = runner.invoke(app, ["model", "list", "--registry", path])
         assert result.exit_code == 0, result.stdout
         header = next(line for line in result.stdout.splitlines() if "Model ID" in line)
         column = [c.strip() for c in header.split("│")].index("Champion")
@@ -152,7 +160,6 @@ class TestModelListCommand:
         result = runner.invoke(
             app,
             ["model", "list", "--registry", str(plain.registry_path)],
-            env={"COLUMNS": "120"},
         )
         assert result.exit_code == 0, result.stdout
         assert "Champion" not in result.stdout
@@ -1087,6 +1094,7 @@ class TestEvaluateCommand:
         )
 
 
+@pytest.mark.usefixtures("wide_console")
 class TestModelGate:
     """`bot model gate` prints every cell and exits by its result (#426)."""
 
@@ -1142,7 +1150,6 @@ class TestModelGate:
                 "http://fake",
                 *options,
             ],
-            env={"COLUMNS": "160"},
         )
 
     def test_passing_gate_prints_every_cell_and_exits_0(
@@ -1249,6 +1256,7 @@ class TestModelGate:
         assert all(not env._rooms for env in envs)
 
 
+@pytest.mark.usefixtures("wide_console")
 class TestModelGateErrors:
     """`bot model gate` exits 2 when the server or the report fails (#426)."""
 
