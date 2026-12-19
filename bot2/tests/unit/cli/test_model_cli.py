@@ -1100,11 +1100,14 @@ class TestModelGate:
 
     @staticmethod
     def _fake_server(
-        monkeypatch: pytest.MonkeyPatch, *, killing: bool
+        monkeypatch: pytest.MonkeyPatch,
+        *,
+        killing: bool,
+        server: FakeTrainingServer | None = None,
     ) -> list[SteppedVecEnv]:
         """Every env on one fake server; with killing, the agent kills one live
         opponent in every step, so each 1v1 episode is a win."""
-        server = FakeTrainingServer()
+        server = server or FakeTrainingServer()
         real_env = model_cli.SteppedVecEnv
         envs: list[SteppedVecEnv] = []
 
@@ -1244,6 +1247,51 @@ class TestModelGate:
         # No error came after a room was created.
         assert all(env._created_rooms == [] for env in envs)
         assert all(not env._rooms for env in envs)
+
+
+class TestModelGateErrors:
+    """`bot model gate` exits 2 when the server or the report fails (#426)."""
+
+    def test_unreadable_server_exits_2(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        registry = ModelRegistry(tmp_path / "registry")
+        gated = add_sb3_model(registry)
+        config = tmp_path / "gate.yaml"
+        config.write_text(TestModelGate.GATE)
+        server = FakeTrainingServer()
+        server.maps_status = 500
+        envs = TestModelGate._fake_server(monkeypatch, killing=False, server=server)
+
+        result = TestModelGate._gate(registry, gated, "--config", str(config))
+
+        assert result.exit_code == 2, result.stdout
+        assert "Cannot set up the gate" in result.stdout
+        assert "/api/maps failed with HTTP 500" in " ".join(result.stdout.split())
+        assert all(not env._rooms for env in envs)
+
+    def test_unwritable_report_exits_2(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        registry = ModelRegistry(tmp_path / "registry")
+        gated = add_sb3_model(registry)
+        config = tmp_path / "gate.yaml"
+        config.write_text(TestModelGate.GATE)
+        TestModelGate._fake_server(monkeypatch, killing=False)
+        blocker = tmp_path / "a-file"
+        blocker.write_text("")
+
+        result = TestModelGate._gate(
+            registry,
+            gated,
+            "--config",
+            str(config),
+            "--report",
+            str(blocker / "gate.json"),
+        )
+
+        assert result.exit_code == 2, result.stdout
+        assert "Cannot write the report" in result.stdout
 
 
 class TestModelCopy:

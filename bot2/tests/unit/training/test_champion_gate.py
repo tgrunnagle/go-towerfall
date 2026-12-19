@@ -23,16 +23,18 @@ from bot.observation.egocentric import EgocentricObservationBuilder
 from bot.training.champion_gate import (
     ChampionGate,
     EnvCellPlayer,
+    GateCell,
     GateConfig,
     GateConfigError,
     GateResult,
     deal_rooms,
+    judge,
     load_gate_config,
     load_gate_player,
     split_episodes,
 )
 from bot.training.opponent_pool import DecisionIntervalError
-from bot.training.policy_rollout import PolicyEvaluation
+from bot.training.policy_rollout import PolicyEvaluation, wilson_interval
 from bot.training.registry import ModelRegistry
 from tests.unit.registry_models import add_sb3_model
 
@@ -57,18 +59,31 @@ class ScriptedPlayer:
     map's episodes, and records each call.
 
     Each opponent list has a decisive win rate and a draw share; `per_map`
-    replaces the decisive win rate of one opponent list on one map.
+    replaces the decisive win rate of one opponent list on one map, and
+    `per_switch` in the scenarios with one switch on (True) or off (False).
     """
 
     def __init__(
         self,
         rates: dict[tuple[str, ...], tuple[float, float]],
         per_map: dict[tuple[tuple[str, ...], str], float] | None = None,
+        per_switch: dict[tuple[tuple[str, ...], str, bool], float] | None = None,
     ) -> None:
         self.rates = rates
         self.per_map = per_map or {}
+        self.per_switch = per_switch or {}
         self.calls: list[tuple[tuple[str, ...], list[list[Scenario]], int]] = []
-        self._counts: dict[tuple[tuple[str, ...], str], list[int]] = {}
+        self._counts: dict[tuple[tuple[str, ...], str, float], list[int]] = {}
+
+    def _rate(
+        self, opponents: tuple[str, ...], scenario: Scenario, win: float
+    ) -> float:
+        if (opponents, scenario.map_type) in self.per_map:
+            return self.per_map[(opponents, scenario.map_type)]
+        for (who, switch, side), rate in self.per_switch.items():
+            if who == opponents and getattr(scenario, switch) == side:
+                return rate
+        return win
 
     def __call__(
         self, opponents: tuple[str, ...], rooms: list[list[Scenario]], seed: int
@@ -78,8 +93,8 @@ class ScriptedPlayer:
         evaluation = PolicyEvaluation()
         for room in rooms:
             for scenario in room:
-                rate = self.per_map.get((opponents, scenario.map_type), win)
-                key = (opponents, scenario.map_type)
+                rate = self._rate(opponents, scenario, win)
+                key = (opponents, scenario.map_type, rate)
                 count = self._counts.setdefault(key, [0, 0])
                 if _ticks(count[0], draw):
                     outcome = "draw"
@@ -394,6 +409,68 @@ class TestChampionGate:
         ]:
             with pytest.raises(ValueError, match=message):
                 gate.run("ppo_gen_004", previous)
+
+    def test_crowd_cell_counts_draws_against_the_win_rate(self) -> None:
+        """A crowd cell's rate is wins over all its episodes: half drawn and 0.6
+        of the rest won is a win rate of 0.30, which fails 0.40 although its
+        decisive win rate would pass, and no later cell runs."""
+        result = _run(ScriptedPlayer({**PASSING, (P[0], P[0]): (0.6, 0.5)}))
+
+        assert not result.passed
+        crowd = result.cells[-1]
+        assert crowd.cell.name == "crowd"
+        assert crowd.draws == pytest.approx(112, abs=4)
+        assert crowd.rate == pytest.approx(0.30, abs=0.02)
+        assert crowd.lower_bound < 0.40
+        assert wilson_interval(crowd.wins, crowd.wins + crowd.losses)[0] > 0.40
+        assert crowd.outcome == "fail"
+        assert result.not_run[0].name == "mixed crowd"
+
+    def test_per_switch_cell_fails(self) -> None:
+        """The main cell passes, but its episodes with sudden death on, at a
+        decisive 0.45, fail that side's per-switch cell."""
+        player = ScriptedPlayer(
+            {**PASSING, (P[0],): (0.85, 0.1)},
+            per_switch={((P[0],), "sudden_death", True): 0.45},
+        )
+        result = _run(player)
+
+        assert not result.passed
+        failed = result.cells[-1]
+        assert failed.cell.name == "sudden_death on"
+        assert failed.episodes == 1_792
+        assert failed.rate == pytest.approx(0.45, abs=0.01)
+        assert failed.outcome == "fail"
+        assert all(r.outcome == "pass" for r in result.cells[:-1])
+        assert [c.name for c in result.not_run][0] == "sudden_death off"
+
+    def test_lower_bound_at_the_threshold_passes(self) -> None:
+        evaluation = PolicyEvaluation()
+        scenario = Scenario("default", False, False)
+        for outcome in ["win"] * 60 + ["loss"] * 40:
+            _append(evaluation, outcome, scenario)
+        low = wilson_interval(60, 100)[0]
+        at = GateCell("previous", (P[0],), "decisive", low, 100)
+        above = GateCell("previous", (P[0],), "decisive", low + 1e-9, 100)
+        assert judge(at, evaluation).outcome == "pass"
+        assert judge(above, evaluation).outcome == "fail"
+
+    def test_gated_model_interval_must_fit_the_step(self, tmp_path: Path) -> None:
+        registry = ModelRegistry(tmp_path / "registry")
+        gated = add_sb3_model(registry, decision_ticks=6)
+        envs: list[FakeScenarioEnv] = []
+
+        def env_factory(**kwargs: Any) -> FakeScenarioEnv:
+            envs.append(FakeScenarioEnv(**kwargs))
+            return envs[-1]
+
+        with pytest.raises(DecisionIntervalError) as refused:
+            load_gate_player(
+                registry, gated, [], GateConfig(), "http://fake", env_factory
+            )
+        assert f"'{gated}' decides every 6 ticks" in str(refused.value)
+        assert "4 ticks per step" in str(refused.value)
+        assert envs == []
 
     def test_a_cell_without_decisive_episodes_fails(self) -> None:
         result = _run(ScriptedPlayer({**PASSING, ("rule_based",): (0.0, 1.0)}))

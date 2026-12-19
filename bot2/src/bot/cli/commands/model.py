@@ -26,8 +26,11 @@ from bot.models import DEFAULT_TICKS_PER_STEP, MAX_TICKS_PER_STEP, TICK_MS, Room
 from bot.training.champion_gate import (
     CellResult,
     ChampionGate,
+    EnvCellPlayer,
     GateCell,
+    GateConfig,
     GateConfigError,
+    GateResult,
     check_previous,
     load_gate_config,
     load_gate_player,
@@ -708,6 +711,32 @@ def gate_model(
         uv run python -m bot.cli model gate ppo_gen_005 --config gate.yaml
         uv run python -m bot.cli model gate ppo_gen_005 --previous ppo_gen_004,ppo_gen_003 --config gate.yaml --report gate.json
     """
+    config, previous_ids = _gate_inputs(config_path, model_id, previous)
+    gate, player = _set_up_gate(
+        registry_path, model_id, previous_ids, config, server_url
+    )
+    _print_gate_header(model_id, previous_ids, config, gate, player)
+    try:
+        result = gate.run(model_id, previous_ids, on_cell=_print_cell_progress)
+    except Exception as e:
+        raise _gate_error(f"The gate failed to run: {e}") from None
+
+    console.print()
+    console.print(_gate_table(result.cells, result.not_run))
+    if report_path is not None:
+        _write_gate_report(report_path, result)
+    if result.passed:
+        console.print(f"[bold green]Gate passed:[/bold green] {model_id}")
+        raise typer.Exit(GATE_EXIT_PASS)
+    failed = result.cells[-1].cell.name
+    console.print(f"[bold red]Gate failed:[/bold red] {model_id}, at the {failed} cell")
+    raise typer.Exit(GATE_EXIT_FAIL)
+
+
+def _gate_inputs(
+    config_path: Path, model_id: str, previous: str
+) -> tuple[GateConfig, list[str]]:
+    """The gate config and the previous champions' IDs, or exit 2."""
     try:
         config = load_gate_config(config_path)
     except (GateConfigError, OSError) as e:
@@ -717,7 +746,18 @@ def gate_model(
         check_previous(model_id, previous_ids)
     except ValueError as e:
         raise _gate_error(f"--previous: {e}") from None
+    return config, previous_ids
 
+
+def _set_up_gate(
+    registry_path: str,
+    model_id: str,
+    previous_ids: list[str],
+    config: GateConfig,
+    server_url: str,
+) -> tuple[ChampionGate, EnvCellPlayer]:
+    """Load the models and read the server's maps, before any room is created,
+    or exit 2."""
     try:
         player = load_gate_player(
             get_registry(registry_path),
@@ -732,10 +772,20 @@ def gate_model(
     except Exception as e:
         raise _gate_error(f"Cannot load the models: {e}") from None
     try:
-        gate = ChampionGate(config, server_layouts(server_url, SteppedVecEnv), player)
+        layouts = server_layouts(server_url, SteppedVecEnv)
+        return ChampionGate(config, layouts, player), player
     except Exception as e:
         raise _gate_error(f"Cannot set up the gate: {e}") from None
 
+
+def _print_gate_header(
+    model_id: str,
+    previous_ids: list[str],
+    config: GateConfig,
+    gate: ChampionGate,
+    player: EnvCellPlayer,
+) -> None:
+    """What the gate plays: the models, the interval and the scenarios."""
     console.print(f"[bold]Gating:[/bold] {model_id}")
     console.print(
         f"[bold]Previous champions:[/bold] {', '.join(previous_ids) or 'none (champion 0)'}"
@@ -751,32 +801,23 @@ def gate_model(
     )
     console.print()
 
-    def progress(result: CellResult) -> None:
-        console.print(
-            f"  {result.cell.name}: {result.outcome} (lower bound "
-            f"{result.lower_bound:.3f}, threshold {result.cell.threshold:.2f}, "
-            f"{result.episodes} episodes)"
-        )
 
+def _print_cell_progress(result: CellResult) -> None:
+    """One line for a cell as it is judged."""
+    console.print(
+        f"  {result.cell.name}: {result.outcome} (lower bound "
+        f"{result.lower_bound:.3f}, threshold {result.cell.threshold:.2f}, "
+        f"{result.episodes} episodes)"
+    )
+
+
+def _write_gate_report(report_path: Path, result: GateResult) -> None:
+    """Write the gate's result as JSON, or exit 2."""
     try:
-        result = gate.run(model_id, previous_ids, on_cell=progress)
-    except Exception as e:
-        raise _gate_error(f"The gate failed to run: {e}") from None
-
-    console.print()
-    console.print(_gate_table(result.cells, result.not_run))
-    if report_path is not None:
-        try:
-            report_path.parent.mkdir(parents=True, exist_ok=True)
-            report_path.write_text(json.dumps(result.to_dict(), indent=2) + "\n")
-        except OSError as e:
-            raise _gate_error(f"Cannot write the report: {e}") from None
-    if result.passed:
-        console.print(f"[bold green]Gate passed:[/bold green] {model_id}")
-        raise typer.Exit(GATE_EXIT_PASS)
-    failed = result.cells[-1].cell.name
-    console.print(f"[bold red]Gate failed:[/bold red] {model_id}, at the {failed} cell")
-    raise typer.Exit(GATE_EXIT_FAIL)
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(json.dumps(result.to_dict(), indent=2) + "\n")
+    except OSError as e:
+        raise _gate_error(f"Cannot write the report: {e}") from None
 
 
 @app.command("delete")
