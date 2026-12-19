@@ -66,6 +66,14 @@ from bot.models.game_state import (
 # The room settings of a training run
 from bot.models.room_settings import RoomSettings
 
+# The scenarios a run's rooms draw
+from bot.models.scenarios import (
+    Scenario,
+    ScenarioDeck,
+    ScenarioSettings,
+    ScenarioSpec,
+)
+
 # WebSocket models
 from bot.models.websocket import (
     ClientStateRequest,
@@ -105,6 +113,10 @@ __all__ = [
     "MatchUpdate",
     "RoomSettingsUpdate",
     "RoomSettings",
+    "Scenario",
+    "ScenarioDeck",
+    "ScenarioSettings",
+    "ScenarioSpec",
     # HTTP API
     "MapInfo",
     "GetMapsResponse",
