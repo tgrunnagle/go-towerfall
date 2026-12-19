@@ -286,8 +286,14 @@ class CellPlayer(Protocol):
     ) -> PolicyEvaluation: ...
 
 
-def check_previous(model_id: str, previous: Sequence[str]) -> None:
+def check_previous(model_id: str | None, previous: Sequence[str]) -> None:
     """Refuse a list of previous champions a gate cannot play.
+
+    Args:
+        model_id: The gated model, which previous must not name; None when it is
+            not known yet, as a lineup spec's gate is checked before its
+            snapshots exist
+        previous: The previous champions, newest first
 
     Raises:
         ValueError: If it names more than MAX_PREVIOUS, an empty name, one twice,
@@ -302,7 +308,7 @@ def check_previous(model_id: str, previous: Sequence[str]) -> None:
         raise ValueError("A previous champion has an empty name")
     if len(set(previous)) != len(previous):
         raise ValueError(f"A previous champion is named twice: {', '.join(previous)}")
-    if model_id in previous:
+    if model_id is not None and model_id in previous:
         raise ValueError(f"{model_id} cannot be its own previous champion")
 
 

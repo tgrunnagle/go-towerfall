@@ -558,6 +558,8 @@ class LineupTrainer:
                 sampling=spec.opponent_sampling.to_sampling(),
                 policies=weights,
                 decision_ticks=decision_ticks,
+                # A new network has no latest model before its first snapshot;
+                # no seat reads it then, as `latest` needs init_model_id.
                 pool=PoolState(list(pool.model_ids), self.latest or ""),
                 room_settings=spec.room_settings,
                 scenarios=spec.scenario_settings,
@@ -873,21 +875,10 @@ class LineupTrainer:
         )
         played: dict[tuple[str, ...], PolicyEvaluation] = {}
 
-        def check_stop() -> None:
-            if self._stop_file.exists():
-                logger.info(
-                    "Stopping: %s is there; the gate of %s is cut short and "
-                    "nothing is registered",
-                    self._stop_file,
-                    model_id,
-                )
-                self._result.stopped = True
-                raise _EndRun
-
         def play(
             opponents: tuple[str, ...], rooms: list[list[Any]], seed: int
         ) -> PolicyEvaluation:
-            check_stop()
+            self._check_gate_stop(model_id)
             evaluation = player(opponents, rooms, seed)
             _extend(played.setdefault(opponents, PolicyEvaluation()), evaluation)
             return evaluation
@@ -902,11 +893,29 @@ class LineupTrainer:
                 result.cell.threshold,
                 result.episodes,
             )
-            check_stop()
+            self._check_gate_stop(model_id)
 
         gate = ChampionGate(config, self._layouts, play)
         result = gate.run(model_id, gate_spec.previous, on_cell=on_cell)
         return result, played
+
+    def _check_gate_stop(self, model_id: str) -> None:
+        """Cut a gate short if the stop file is there.
+
+        Raises:
+            _EndRun: If it is; `_train` saves a checkpoint, and nothing is
+                registered
+        """
+        if not self._stop_file.exists():
+            return
+        logger.info(
+            "Stopping: %s is there; the gate of %s is cut short and nothing is "
+            "registered",
+            self._stop_file,
+            model_id,
+        )
+        self._result.stopped = True
+        raise _EndRun
 
     def _eval_opponent(self, opponent: str, seat: int) -> Opponent:
         if opponent == RULE_BASED:

@@ -1,13 +1,14 @@
 """The lineup spec: a YAML file naming everything a lineup trainer run trains with.
 
 A spec names the run's starting model (a registry ID in the run's registry), or
-the network of a new one, its lineups (one worker process each, a list of seats; see `seats`), the rooms per
-worker, the room settings (maps, items, hazards and lava; see `RoomSettings`) or
-the scenarios its rooms draw (see `bot.models.scenarios`), the learner's decision
-steps, the planned and stop steps, the seed, the learning-rate and entropy
-schedules, PPO settings, the 1v1 and free-for-all rewards, the snapshot and
-checkpoint intervals, the evaluation episodes, extra evaluations, the champion
-gate its snapshots must pass, and notes.
+the network of a new one, its lineups (one worker process each, a list of seats;
+see `seats`), the rooms per worker, the room settings (maps, items, hazards and
+lava; see `RoomSettings`) or the scenarios its rooms draw (see
+`bot.models.scenarios`), the learner's decision steps, the planned and stop
+steps, the seed, the learning-rate and entropy schedules, PPO settings, the 1v1
+and free-for-all rewards, the snapshot and checkpoint intervals, the evaluation
+episodes, extra evaluations, the champion gate its snapshots must pass, and
+notes.
 
 `load_spec` reads and validates what the file alone settles. `check_spec` checks
 the rest against the run's registry: the models it names, their networks, and the
@@ -362,7 +363,7 @@ class LineupSpec(RoomSettings):
                 f"learner's {self.decision_ticks} ticks per decision"
             )
         try:
-            check_previous("", self.gate.previous)
+            check_previous(None, self.gate.previous)
         except ValueError as e:
             raise ValueError(f"gate.previous: {e}") from None
         return self
@@ -507,8 +508,6 @@ def check_spec(
     Raises:
         LineupSpecError: Naming the field of the first problem found
     """
-    from bot.controls import CONTROL_DIMS
-    from bot.observation.egocentric import EgocentricObservationConfig
     from bot.training.opponent_pool import DecisionIntervalError, fits_step
     from bot.training.registry import ModelFormat, ModelNotFoundError
 
@@ -546,48 +545,82 @@ def check_spec(
                 error = DecisionIntervalError(model_id, decision_ticks, ticks_per_step)
                 raise LineupSpecError(f"{field}: {error}")
 
-    if init_model_id is None:
-        start = None
-        observation_size = EgocentricObservationConfig().total_size
-        action_dims = list(CONTROL_DIMS)
-        if spec.network is None:
-            raise LineupSpecError("network: required without init_model_id")
-        learner_activation = ACTIVATIONS[spec.network.activation].__name__
-        start_steps = 0
-        start_name = "a new network"
-    else:
-        start = metadata[init_model_id]
-        observation_size = start.architecture.observation_size
-        action_dims = start.architecture.action_dims
-        learner_activation = _activation(load_policy(init_model_id))
-        start_steps = start.training_metrics.total_timesteps
-        start_name = init_model_id
+    learner = _learner(spec, init_model_id, metadata, load_policy)
     for field, model_id in others:
         architecture = metadata[model_id].architecture
-        if architecture.observation_size != observation_size:
+        if architecture.observation_size != learner.observation_size:
             raise LineupSpecError(
                 f"{field}: model {model_id!r} has observation size "
-                f"{architecture.observation_size}, the learner {observation_size}"
+                f"{architecture.observation_size}, the learner "
+                f"{learner.observation_size}"
             )
-        if architecture.action_dims != action_dims:
+        if architecture.action_dims != learner.action_dims:
             raise LineupSpecError(
                 f"{field}: model {model_id!r} has action dims "
-                f"{architecture.action_dims}, the learner {action_dims}"
+                f"{architecture.action_dims}, the learner {learner.action_dims}"
             )
         activation = _activation(load_policy(model_id))
-        if activation != learner_activation:
+        if activation != learner.activation:
             raise LineupSpecError(
                 f"{field}: model {model_id!r} has activation {activation}, the "
-                f"learner {learner_activation}"
+                f"learner {learner.activation}"
             )
 
-    stop_step = spec.stop_step if stop_after is None else start_steps + stop_after
-    if not start_steps < stop_step <= spec.planned_steps:
+    steps = learner.start_steps
+    stop_step = spec.stop_step if stop_after is None else steps + stop_after
+    if not steps < stop_step <= spec.planned_steps:
         raise LineupSpecError(
-            f"stop_step: {stop_step:,} must be above the {start_steps:,} steps of "
-            f"{start_name} and at most planned_steps {spec.planned_steps:,}"
+            f"stop_step: {stop_step:,} must be above the {steps:,} steps of "
+            f"{learner.name} and at most planned_steps {spec.planned_steps:,}"
         )
-    return start
+    return learner.start
+
+
+@dataclass(frozen=True)
+class _Learner:
+    """What `check_spec` holds every model to: the learner's spaces, activation
+    and start."""
+
+    start: ModelMetadata | None
+    observation_size: int
+    action_dims: list[int] | None
+    activation: str
+    start_steps: int
+    name: str
+
+
+def _learner(
+    spec: LineupSpec,
+    init_model_id: str | None,
+    metadata: dict[str, ModelMetadata],
+    load_policy: Callable[[str], Any],
+) -> _Learner:
+    """The learner of a run: its starting model's, or a new network's of the
+    current observation and controls."""
+    if init_model_id is not None:
+        start = metadata[init_model_id]
+        return _Learner(
+            start=start,
+            observation_size=start.architecture.observation_size,
+            action_dims=start.architecture.action_dims,
+            activation=_activation(load_policy(init_model_id)),
+            start_steps=start.training_metrics.total_timesteps,
+            name=init_model_id,
+        )
+    from bot.controls import CONTROL_DIMS
+    from bot.observation.egocentric import EgocentricObservationConfig
+
+    # LineupSpec's own check already requires it; this narrows the type.
+    if spec.network is None:
+        raise LineupSpecError("network: required without init_model_id")
+    return _Learner(
+        start=None,
+        observation_size=EgocentricObservationConfig().total_size,
+        action_dims=list(CONTROL_DIMS),
+        activation=ACTIVATIONS[spec.network.activation].__name__,
+        start_steps=0,
+        name="a new network",
+    )
 
 
 def _activation(policy: Any) -> str:

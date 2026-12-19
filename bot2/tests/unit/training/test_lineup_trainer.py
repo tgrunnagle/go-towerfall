@@ -70,7 +70,10 @@ def new_models(directory: Path) -> list[ModelMetadata]:
 
 
 def gated_trainer(
-    directory: Path, gates: ScriptedGates, **options: Any
+    directory: Path,
+    gates: ScriptedGates,
+    gate: dict[str, Any] | None = None,
+    **options: Any,
 ) -> LineupTrainer:
     """A trainer of a new network on an empty registry, whose snapshots pass a
     scripted champion 0 gate as `gates` says."""
@@ -78,7 +81,8 @@ def gated_trainer(
     return make_trainer(
         directory,
         spec=write_fresh_spec(
-            directory / "spec.yaml", gate={"config": small_gate(), "previous": []}
+            directory / "spec.yaml",
+            gate={"config": gate or small_gate(), "previous": []},
         ),
         gate_player_factory=gates,
         gate_layouts=gate_layouts,
@@ -310,6 +314,59 @@ class TestLineupTrainer:
         assert resumed.passed.model_id == "ppo_gen_000"
         assert resumed.checkpoint == out / "checkpoint_1200.zip"
         assert (out / "gates" / "ppo_gen_000.json").is_file()
+
+    @pytest.mark.parametrize(
+        ("maps", "seen_by"),
+        [(None, "the next map's play"), (["default"], "the cell's end")],
+    )
+    def test_gate_stop_before_a_map_and_after_a_cell(
+        self, tmp_path: Path, maps: list[str] | None, seen_by: str
+    ) -> None:
+        """A STOP written while a cell plays its first map is seen before the next
+        map (two maps), or once the cell is judged (one map); either way nothing
+        is registered and the cell's later maps or cells are not played."""
+        out = tmp_path / "out"
+        out.mkdir()
+        gates = ScriptedGates([True], on_play=write_stop(out))
+        gate = small_gate(scenarios={} if maps is None else {"maps": maps})
+        stopped = gated_trainer(tmp_path, gates, gate=gate).run()
+        assert stopped.stopped, seen_by
+        assert ModelRegistry(tmp_path / "registry").list_models() == []
+        # Only the rule-based cell's first map was played.
+        assert gates.calls == [[("rule_based",)]]
+
+    def test_stop_file_outside_out_dir(self, tmp_path: Path) -> None:
+        """A stop file elsewhere stops a run at its next step, as the pipeline's
+        STOP does, and a STOP in out_dir does not."""
+        stop = tmp_path / "pipeline" / "STOP"
+        stop.parent.mkdir()
+        out = tmp_path / "out"
+        out.mkdir()
+        (out / "STOP").write_text("")
+        ModelRegistry(tmp_path / "registry")
+        trainer = make_trainer(
+            tmp_path,
+            spec=write_fresh_spec(tmp_path / "spec.yaml"),
+            stop_file=stop,
+            stop_after=800,
+        )
+        result = trainer.run()
+        # It ran to its stop step, the STOP in out_dir ignored.
+        assert not result.stopped
+        assert result.checkpoint == out / "checkpoint_800.zip"
+
+        stop.write_text("")
+        resumed = make_trainer(
+            tmp_path,
+            spec=tmp_path / "spec.yaml",
+            stop_file=stop,
+            resume=result.checkpoint,
+            stop_after=4000,
+        ).run()
+        assert resumed.stopped
+        assert resumed.snapshots == []
+        # One step of its first rollout, of 4 rooms.
+        assert resumed.checkpoint == out / "checkpoint_804.zip"
 
     def test_snapshots_on_interval(self, run: tuple[LineupRunResult, Path]) -> None:
         """AC3.1: three new generations at 1,200, 2,000 and 3,200 steps."""

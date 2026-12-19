@@ -16,9 +16,10 @@ import pytest
 import yaml
 
 from bot.controls import CONTROL_DIMS
-from bot.gym import SteppedVecEnv
+from bot.gym import SteppedVecEnv, opponents
 from bot.gym.model_opponent import ModelOpponent
 from bot.models import RoomSettings, ScenarioSpec
+from bot.training.lineups import seats
 from bot.training.lineups.seats import PoolState, SeatChooser
 from bot.training.lineups.spec import (
     EntropySchedule,
@@ -561,6 +562,8 @@ class TestLineupSpec:
                 )
             )
 
+        # The seat's name is the one ModelOpponent sends nothing for.
+        assert seats.STATIONARY == opponents.STATIONARY == "stationary"
         seat = SeatChooser(
             ["stationary", "rule_based"], seed=0, worker=0, seat=0, pool=PoolState()
         )
