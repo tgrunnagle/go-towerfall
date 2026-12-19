@@ -191,10 +191,8 @@ const heldCrumbles = (page) => page.evaluate(() =>
 // Watches, in the page, the first crumbling platform it holds: window.crumbleGone lists each
 // value its gone took, in turn, and window.fellThrough says whether the player named fell below
 // the floor while it was gone. Read on every update, as a page that is not in front draws no frames.
-// For each value in crumbleGone, window.crumbleRecords keeps one record of where it came from: the
-// update that carried it (its seq, fullUpdate and simTimeMs), the platform's goesMs, whether the
-// player named is dead, and the round and phase of the match as the page holds them, or null in
-// free play. A failed check of crumbleGone prints them
+// window.crumbleRecords keeps, per change of gone, the update that carried it and the match state
+// (null in free play); expectCrumbleGone prints them on failure
 const watchCrumble = (page, name, floorY) => page.evaluate(([name, floorY]) => {
   window.crumbleGone = [];
   window.crumbleRecords = [];
