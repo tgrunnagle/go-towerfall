@@ -1,0 +1,85 @@
+name: Dev platforms
+
+# Checks that the repository can be developed on macOS and Windows, which no PR
+# runs on: the same tasks a developer runs, on macos-latest (Apple Silicon) and
+# windows-latest (the tasks' commands run in Task's own shell; install.sh in Git
+# Bash). Weekly and on demand, not on PRs. The steps that need Docker (compose,
+# images, kind, browser tests) are left out: GitHub's macOS runners have none.
+# Scheduled workflows stop after 60 days without repository activity; re-enable
+# this one from the Actions tab if that happens.
+on:
+  schedule:
+    - cron: "17 8 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One group per ref: GitHub keeps one pending run per group, so with a shared group a
+# dispatch on one branch would cancel another branch's queued run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  dev:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    # The Windows install downloads the CUDA build of torch, several gigabytes
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The unit tests load the shipped models (none today), which are stored in Git LFS
+          lfs: true
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: bot2/uv.lock
+          prune-cache: true
+
+      - uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3.0.0
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build the backend
+        run: task be:build
+
+      - name: Vet the backend
+        run: task be:vet
+
+      - name: Run the backend unit tests (short)
+        run: task be:test:short
+
+      # Before any task that runs `uv sync`, which would rewrite a stale lockfile
+      - name: Check uv.lock is up to date
+        run: task bot2:lock:check
+
+      - name: Install bot2
+        run: task bot2:install
+
+      - name: Run the bot2 unit tests
+        run: task bot2:test:unit
+
+      - name: Run the game client's unit tests
+        run: task fe:test:unit
+
+      # Runs k8s/install.sh, the one bash script, in the OS's bash
+      - name: Render and validate the k8s manifests
+        run: task k8s:validate

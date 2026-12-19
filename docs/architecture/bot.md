@@ -798,7 +798,7 @@ The **`training` dependency group** has what only training and the command line 
 
 `uv sync` installs `training` and `dev` by default. The Bot Service's image has neither, so code that the service imports must not need them: `bot.training` imports nothing itself, so that `bot.training.registry` can be imported alone. `TestServiceWithoutTraining` runs the service with these packages blocked.
 
-**Two builds of torch.** `uv.lock` holds the same version of torch as a CUDA build, which the `training` group selects, and as a CPU build, which the `cpu` group selects. The two groups exclude each other. The image is installed with `uv sync --no-default-groups --group cpu`. The lock file also has the build on PyPI, for an install with neither group, which nothing uses. The exact version in `pyproject.toml` keeps the builds the same, so both indexes must have a version before it can be raised.
+**Two builds of torch.** `uv.lock` holds the same version of torch as a CUDA build, which the `training` group selects on Linux and Windows, and as a CPU build, which the `cpu` group selects. The two groups exclude each other. The image is installed with `uv sync --no-default-groups --group cpu`. The lock file also has the build on PyPI, which the `training` group selects on macOS (the Apple Silicon build: PyTorch has no CUDA build for macOS and no build for Intel Macs), and which an install with neither group gets. The exact version in `pyproject.toml` keeps the builds the same, so both indexes must have a version before it can be raised.
 
 ---
 

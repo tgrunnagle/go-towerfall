@@ -13,7 +13,9 @@ task bot2:install
 ```
 
 This installs the project with its `dev` and `training` dependency groups, which uv
-installs by default, and the CUDA build of torch on Linux and Windows. The `training`
+installs by default, and the CUDA build of torch on Linux and Windows, or on macOS the
+Apple Silicon build from PyPI (PyTorch has no CUDA build for macOS, and no build at all
+for Intel Macs, where the Bot Service runs only in Docker). The `training`
 group has what only training and the command line use. Put a package there if the Bot
 Service does not import it: the service's image ([Dockerfile](Dockerfile)) is installed
 without both groups, with the CPU build of torch from the `cpu` group:

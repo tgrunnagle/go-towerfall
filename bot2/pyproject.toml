@@ -32,9 +32,11 @@ default-groups = ["dev", "training"]
 conflicts = [[{ group = "training" }, { group = "cpu" }]]
 
 [tool.uv.sources]
-# An install with neither group gets the build on PyPI, which nothing here uses.
+# An install with neither group gets the build on PyPI, and so does training on macOS:
+# the CUDA index has no macOS wheels, and PyPI's are the Apple Silicon build (torch has
+# none for Intel Macs).
 torch = [
-    { index = "pytorch-cuda", group = "training" },
+    { index = "pytorch-cuda", group = "training", marker = "sys_platform != 'darwin'" },
     { index = "pytorch-cpu", group = "cpu" },
 ]
 
@@ -92,7 +94,8 @@ dev = [
     "hatchling>=1.33.0",
     "pytest-cov>=7.1.0",
 ]
-# What only training and the command line use, and the CUDA build of torch
+# What only training and the command line use, and the CUDA build of torch (the PyPI
+# build on macOS)
 training = [
     "httpcore>=1.0.9",
     "matplotlib>=3.11.2",
