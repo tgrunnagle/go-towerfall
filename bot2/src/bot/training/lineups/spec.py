@@ -2,8 +2,8 @@
 
 A spec names the run's starting model (a registry ID in the run's registry), its
 lineups (one worker process each, a list of seats; see `seats`), the rooms per
-worker, the room settings (maps, items, hazards and lava; see `RoomSettings`),
-the learner's decision steps, the planned and stop steps, the seed, the
+worker, the room settings (maps, items, hazards and lava; see `RoomSettings`) or
+the scenarios its rooms draw (see `bot.models.scenarios`), the learner's decision steps, the planned and stop steps, the seed, the
 learning-rate and entropy schedules, PPO settings, the 1v1 and free-for-all
 rewards, the snapshot and checkpoint intervals, the evaluation episodes, extra
 evaluations and notes.
@@ -27,6 +27,11 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from bot.models import DEFAULT_TICKS_PER_STEP, MAX_TICKS_PER_STEP, RoomSettings
 from bot.models.room_settings import ROOM_SETTING_FIELDS
+from bot.models.scenarios import (
+    DEFAULT_SCENARIO_EPISODES,
+    ScenarioSettings,
+    ScenarioSpec,
+)
 from bot.training.lineups.seats import (
     LATEST,
     POOL,
@@ -43,6 +48,16 @@ if TYPE_CHECKING:
 EVALUATION_KEYWORDS: tuple[str, ...] = (RULE_BASED, RULE_BASED_VARIED, LATEST)
 """What an extra evaluation may name besides a registry model: a rule-based stage,
 or the model that was the run's latest when the snapshot was taken."""
+
+
+SCENARIO_REPLACES: tuple[str, ...] = (
+    "map_type",
+    "map_types",
+    "item_drops",
+    "sudden_death",
+    "disabled_features",
+)
+"""The fixed room settings that `scenarios` replaces, refused together with it."""
 
 
 class LineupSpecError(ValueError):
@@ -170,7 +185,12 @@ class LineupSpec(RoomSettings):
     """A lineup trainer run, as its spec file describes it.
 
     It carries the run's room settings flat, as `RoomSettings` names and checks
-    them: every worker's rooms and every evaluation are created with them.
+    them: every worker's rooms and every evaluation are created with them. Or it
+    lists `scenarios`, which every worker's rooms and every evaluation draw from a
+    deck (`ScenarioDeck`), a room taking a new card every `scenario_episodes` of
+    its episodes. `scenarios` is refused together with the fixed settings it
+    replaces (`SCENARIO_REPLACES`); `item_kinds`, `item_drop_interval_sec` and
+    `lava_delay_sec` apply to every scenario with items or sudden death.
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -209,6 +229,36 @@ class LineupSpec(RoomSettings):
         default_factory=OpponentSamplingSpec
     )
     notes: str | None = None
+    scenarios: ScenarioSpec | None = Field(
+        None, description="The scenarios the rooms draw; refused with fixed settings"
+    )
+    scenario_episodes: int = Field(
+        DEFAULT_SCENARIO_EPISODES,
+        ge=1,
+        description="Episodes a room plays in a scenario before it takes a new card",
+    )
+
+    @model_validator(mode="after")
+    def _check_settings(self) -> LineupSpec:
+        """`RoomSettings`' rules, or with scenarios, those of `ScenarioSettings`.
+
+        Overrides the check `RoomSettings` makes: with scenarios, the item and
+        lava settings need a switch that is not off rather than item_drops or
+        sudden_death, which scenarios replaces.
+        """
+        if self.scenarios is None:
+            if "scenario_episodes" in self.model_fields_set:
+                raise ValueError("scenario_episodes needs scenarios")
+            self.check_rules()
+            return self
+        both = [name for name in SCENARIO_REPLACES if name in self.model_fields_set]
+        if both:
+            raise ValueError(
+                f"scenarios and {', '.join(both)}: set one of them (scenarios "
+                "lists the maps and the switches)"
+            )
+        self.scenario_settings  # noqa: B018  checks the item and lava settings
+        return self
 
     @model_validator(mode="after")
     def _check_lineups_and_steps(self) -> LineupSpec:
@@ -240,9 +290,24 @@ class LineupSpec(RoomSettings):
 
     @property
     def room_settings(self) -> RoomSettings:
-        """The run's room settings, apart from the rest of the spec."""
+        """The run's room settings, apart from the rest of the spec; the default
+        ones with scenarios, whose rooms take theirs from `scenario_settings`."""
+        if self.scenarios is not None:
+            return RoomSettings()
         return RoomSettings.model_validate(
             {name: getattr(self, name) for name in ROOM_SETTING_FIELDS}
+        )
+
+    @property
+    def scenario_settings(self) -> ScenarioSettings | None:
+        """What the rooms draw their scenarios from, or None without scenarios."""
+        if self.scenarios is None:
+            return None
+        return ScenarioSettings(
+            spec=self.scenarios,
+            item_kinds=self.item_kinds,
+            item_drop_interval_sec=self.item_drop_interval_sec,
+            lava_delay_sec=self.lava_delay_sec,
         )
 
     @property

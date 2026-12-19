@@ -257,6 +257,32 @@ model, or one whose interval is not a multiple of 4 ticks, is refused with the f
 named. `--init-model-id` starts from another registry model, such as a
 snapshot of an earlier run, and `--stop-after` stops a number of steps after it.
 
+Instead of fixed room settings, a spec can have its rooms draw **scenarios** from a
+deck, so one run trains on every map and every combination of items, sudden death and
+hazards. A scenario is a map plus five switches; each switch is `on`, `off` or `either`:
+
+```yaml
+scenarios:
+  maps: [default, foundry, keep]  # default: every map the server lists
+  item_drops: either              # on, off or either (the default)
+  sudden_death: either
+  jump_pads: either               # the hazard switches vary only on a map
+  spikes: off                     #   that has the hazard (only foundry does)
+  crumbling_platforms: either
+scenario_episodes: 20             # a room takes a new card every 20 of its episodes
+item_kinds: [bomb, shield]        # optional, for every scenario with items
+lava_delay_sec: 30                # optional, for every scenario with sudden death
+```
+
+The deck deals one card per map in each round, in a shuffled order, so every map gets
+an equal share, and each map's scenarios come up in turn: with every switch `either`
+the six maps without hazards have 4 scenarios each and the Foundry 32. A room that
+takes a new card is closed and created again with it. `scenarios` cannot be set
+together with `map_type`, `map_types`, `item_drops`, `sudden_death` or
+`disabled_features`; `item_kinds`, `item_drop_interval_sec` and `lava_delay_sec`
+apply to every scenario with items or sudden death. Each episode's info holds its
+`scenario`, and the run logs its episodes by map. Evaluations draw from the deck too.
+
 The run saves a checkpoint in `--out` when it reaches the stop step, on Ctrl+C, on an
 error, and once a file named `STOP` is there. Stop it and continue from its last
 checkpoint, which takes any snapshot that was due and not registered first:

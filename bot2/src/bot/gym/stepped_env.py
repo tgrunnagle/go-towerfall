@@ -32,7 +32,14 @@ without a kill), whether it was a trade, and the agent's catches, shots and dash
 
 The rooms are created with the run's room settings (`RoomSettings`): room i plays
 the i-th of its maps, round-robin, for the whole run, with its item drops, sudden
-death and disabled features. Each player sees what the server would show it: the
+death and disabled features. Or they draw scenarios (`ScenarioSettings`) from a
+deck (`ScenarioDeck`), built from the maps' layouts (`GET /api/maps`) and dealt in
+an order that derives from the run seed: each room takes a card when it is
+created, and again after every `scenario_episodes` of its episodes, when it is
+closed and created again with the new scenario in the auto-reset path, before the
+reset request. The new room continues the env's episode count, so its seeds do
+not repeat earlier episodes'. `infos[i]["episode"]["scenario"]` holds the map and
+the five switches the episode was played with. Each player sees what the server would show it: the
 learner's observation and each opponent's input come from that player's view of
 the room, in which every other cloaked player is replaced by its hidden state.
 
@@ -93,6 +100,7 @@ from bot.models import (
     CreateGameResponse,
     CrumbleState,
     GameState,
+    GetMapsResponse,
     ItemState,
     JoinGameResponse,
     LavaInfo,
@@ -100,6 +108,13 @@ from bot.models import (
     PlayerStatsDTO,
     RoomSettings,
     TileState,
+)
+from bot.models.scenarios import (
+    DEFAULT_SCENARIO_EPISODES,
+    Scenario,
+    ScenarioDeck,
+    ScenarioSettings,
+    build_scenarios,
 )
 from bot.observation.egocentric import (
     EgocentricObservationBuilder,
@@ -136,6 +151,8 @@ TRAINING_STEP_API_FLAG: str = "TRAINING_STEP_API_ENABLED"
 """Server environment variable that enables stepped rooms and the step API."""
 
 STEP_ENDPOINT: str = "/api/training/step"
+
+MAPS_ENDPOINT: str = "/api/maps"
 
 CLOSE_TIMEOUT_SEC: float = 5.0
 """Seconds `SteppedVecEnv.close` waits for the server to close its rooms."""
@@ -322,6 +339,11 @@ class _Room:
     canvas_size_x: int
     canvas_size_y: int
     opponent_ids: list[str] = field(default_factory=list)
+    # The map and switches the room was created with, and the hazards it turns off
+    scenario: Scenario | None = None
+    disabled_features: list[str] = field(default_factory=list)
+    # The env's episode count when the room was created: its first episode's
+    first_episode: int = 0
     # Every player, in the order they joined, which is the order the server
     # places them in. Unlike agent_id and opponent_ids it never changes.
     player_ids: list[str] = field(default_factory=list)
@@ -373,6 +395,8 @@ class SteppedVecEnv(VecEnv):
         decision_steps: int = 1,
         map_type: str | None = None,
         room_settings: RoomSettings | None = None,
+        scenarios: ScenarioSettings | None = None,
+        scenario_episodes: int = DEFAULT_SCENARIO_EPISODES,
         max_episode_steps: int = DEFAULT_MAX_EPISODE_STEPS,
         disable_respawn_timer: bool = True,
         opponent: Opponent = stationary_opponent,
@@ -402,6 +426,11 @@ class SteppedVecEnv(VecEnv):
             room_settings: What the rooms are created with (`RoomSettings`):
                 room i plays the i-th of its maps, round-robin (the default
                 map when neither this nor map_type is given)
+            scenarios: The scenarios the rooms draw from a deck, in place of
+                fixed room settings; not allowed with map_type or room_settings
+                other than the default ones
+            scenario_episodes: Episodes a room plays in one scenario before it
+                takes the next card, with scenarios
             max_episode_steps: Server steps before an episode is truncated, unless
                 termination_config sets its own limit
             disable_respawn_timer: Respawn killed players within the tick
@@ -423,8 +452,9 @@ class SteppedVecEnv(VecEnv):
         Raises:
             ValueError: If num_envs, ticks_per_step, decision_steps, seed or
                 setup_retries is out of range, a last_standing termination_config does not
-                wait for every opponent's death, or both map_type and
-                room_settings are given
+                wait for every opponent's death, both map_type and
+                room_settings are given, scenarios is given with either, or
+                scenario_episodes is below 1
         """
         if num_envs < 1:
             raise ValueError(f"num_envs must be at least 1, got {num_envs}")
@@ -448,12 +478,27 @@ class SteppedVecEnv(VecEnv):
                 "Give map_type or room_settings, not both (room_settings has "
                 "map_type and map_types)"
             )
+        if scenarios is not None and (
+            map_type is not None
+            or (room_settings is not None and room_settings != RoomSettings())
+        ):
+            raise ValueError(
+                "Give scenarios or fixed room settings (map_type, room_settings), "
+                "not both"
+            )
+        if scenario_episodes < 1:
+            raise ValueError(
+                f"scenario_episodes must be at least 1, got {scenario_episodes}"
+            )
 
         self.http_url = http_url.rstrip("/")
         self.ticks_per_step = ticks_per_step
         self.step_ms = TICK_MS * ticks_per_step
         self.decision_steps = decision_steps
         self.room_settings = room_settings or RoomSettings(map_type=map_type)
+        self.scenarios = scenarios
+        self.scenario_episodes = scenario_episodes
+        self._deck: ScenarioDeck | None = None
         self.disable_respawn_timer = disable_respawn_timer
         self.opponents: list[Opponent] = [opponent, *extra_opponents]
         self.room_name_prefix = room_name_prefix
@@ -533,6 +578,8 @@ class SteppedVecEnv(VecEnv):
             SteppedEnvError: If a request or room fails
         """
         if not self._rooms:
+            if self.scenarios is not None and self._deck is None:
+                self._deck = self._build_deck(self.scenarios)
             self._rooms = [self._create_room(i) for i in range(self.num_envs)]
         indices = list(range(self.num_envs))
         self._reset_rooms(indices)
@@ -580,6 +627,7 @@ class SteppedVecEnv(VecEnv):
 
         ended = [i for i in range(self.num_envs) if dones[i]]
         if ended:
+            self._recreate_rooms([i for i in ended if self._scenario_due(i)])
             self._reset_rooms(ended)
         return (
             np.stack([self._observe(room) for room in self._rooms]),
@@ -726,6 +774,7 @@ class SteppedVecEnv(VecEnv):
                 "catches": stats.catches if stats else 0,
                 "shots": stats.arrows_shot if stats else 0,
                 "dashes": stats.dashes if stats else 0,
+                "scenario": room.scenario.as_info() if room.scenario else None,
             },
         }
 
@@ -801,16 +850,28 @@ class SteppedVecEnv(VecEnv):
     # Rooms
     # ------------------------------------------------------------------
 
-    def _create_room(self, env_index: int) -> _Room:
+    def _create_room(self, env_index: int, episode: int = 0) -> _Room:
         """Create one stepped room and join the opponent players to it.
+
+        With scenarios the room takes the deck's next card; otherwise it plays
+        the run's room settings. Its seed and first episode are the env's
+        episode count.
 
         Raises:
             SteppedEnvError: If a request fails, or the server would respawn the
                 dead in a free-for-all
         """
         free_for_all = {"disableRespawn": True} if len(self.opponents) > 1 else {}
-        map_type = self.room_settings.map_for(env_index)
-        settings = self.room_settings.create_fields()
+        if self._deck is not None and self.scenarios is not None:
+            scenario = self._deck.deal()
+            room_settings = self.scenarios.room_settings(scenario)
+        else:
+            room_settings = self.room_settings
+            scenario = Scenario.from_room_settings(
+                room_settings, room_settings.map_for(env_index)
+            )
+        map_type = room_settings.map_for(env_index)
+        settings = room_settings.create_fields()
         created = self._setup_request(
             "/api/createGame",
             {
@@ -821,7 +882,7 @@ class SteppedVecEnv(VecEnv):
                 "trainingMode": True,
                 "disableRespawnTimer": self.disable_respawn_timer,
                 "stepped": True,
-                "seed": derive_seed(self.run_seed, env_index, 0),
+                "seed": derive_seed(self.run_seed, env_index, episode),
                 **settings,
             },
             refused_hint=(
@@ -841,7 +902,11 @@ class SteppedVecEnv(VecEnv):
             agent_token=game.player_token,
             canvas_size_x=game.canvas_size_x,
             canvas_size_y=game.canvas_size_y,
+            scenario=scenario,
+            disabled_features=list(room_settings.disabled_features),
+            first_episode=episode,
             player_ids=[game.player_id],
+            episode=episode,
         )
         self._created_rooms.append(room)
         if free_for_all and not game.disable_respawn:
@@ -866,8 +931,91 @@ class SteppedVecEnv(VecEnv):
             room.player_ids.append(opponent_id)
         return room
 
+    def _build_deck(self, scenarios: ScenarioSettings) -> ScenarioDeck:
+        """The deck of the scenarios allowed on the server's maps, in an order
+        that derives from the run seed.
+
+        Raises:
+            SteppedEnvError: If the maps cannot be read, a map of the scenarios is
+                not on the server, or the server sends no layouts
+        """
+        maps = self._get_maps()
+        if not any(info.layout for info in maps.maps):
+            raise SteppedEnvError(
+                f"{MAPS_ENDPOINT} sent no map layouts, which scenarios need: the "
+                "game server predates them; rebuild it from this checkout"
+            )
+        layouts = {info.type: info.layout for info in maps.maps}
+        try:
+            return ScenarioDeck(build_scenarios(scenarios.spec, layouts), self.run_seed)
+        except ValueError as e:
+            raise SteppedEnvError(str(e)) from e
+
+    def _get_maps(self) -> GetMapsResponse:
+        """`GET /api/maps`, retried on a transport error, since a read is
+        idempotent.
+
+        Raises:
+            SteppedEnvError: On an error response or `setup_retries` failures
+        """
+        last_error: httpx.HTTPError | None = None
+        for attempt in range(self.setup_retries):
+            try:
+                response = self._client.get(MAPS_ENDPOINT)
+            except httpx.TransportError as e:
+                last_error = e
+                logger.warning(
+                    "%s failed (attempt %d of %d): %s",
+                    MAPS_ENDPOINT,
+                    attempt + 1,
+                    self.setup_retries,
+                    e,
+                )
+                if attempt + 1 < self.setup_retries:
+                    time.sleep(SETUP_RETRY_BACKOFF_SEC * 2**attempt)
+                continue
+            data = self._json(response, MAPS_ENDPOINT)
+            if response.status_code != 200:
+                raise SteppedEnvError(
+                    f"{MAPS_ENDPOINT} failed with HTTP {response.status_code}: "
+                    f"{data.get('error') or response.text}"
+                )
+            return GetMapsResponse.model_validate(data)
+        raise SteppedEnvError(
+            f"{MAPS_ENDPOINT} failed after {self.setup_retries} attempts: {last_error}"
+        )
+
+    def _scenario_due(self, env_index: int) -> bool:
+        """Whether an env's room has played its scenario's episodes and takes a
+        new card before its next episode."""
+        room = self._rooms[env_index]
+        return (
+            self._deck is not None
+            and room.episode - room.first_episode >= self.scenario_episodes
+        )
+
+    def _recreate_rooms(self, indices: list[int]) -> None:
+        """Close the given envs' rooms and create each again with the deck's
+        next card, continuing its episode count.
+
+        Closing is best effort, as in `close()`: a failure logs a warning for
+        each room, which the server removes after some idle minutes. A failed
+        create stops the run.
+
+        Raises:
+            SteppedEnvError: If a create or join fails
+        """
+        if not indices:
+            return
+        old = [self._rooms[i] for i in indices]
+        self._close_rooms(old)
+        for room in old:
+            self._created_rooms.remove(room)
+        for i, room in zip(indices, old, strict=True):
+            self._rooms[i] = self._create_room(i, room.episode)
+
     def _close_rooms(self, rooms: list[_Room]) -> None:
-        """Ask the server to remove the rooms; log a failure."""
+        """Ask the server to remove the rooms; log a failure for each room."""
         body = {
             "ticksPerStep": self.ticks_per_step,
             "rooms": [
@@ -881,7 +1029,8 @@ class SteppedVecEnv(VecEnv):
             )
             response.raise_for_status()
         except httpx.HTTPError as e:
-            logger.warning("Could not close %d stepped rooms: %s", len(rooms), e)
+            for room in rooms:
+                logger.warning("Could not close stepped room %s: %s", room.room_id, e)
 
     def _setup_request(
         self,
@@ -1067,8 +1216,8 @@ class SteppedVecEnv(VecEnv):
         the players, arrows, items and crumbling platforms: a crumbling platform
         that is not gone is one of the state's blocks too, and one reported gone
         is not until a result reports it back. The room effects and the lava are
-        those of the result, and the disabled features those of the run's room
-        settings, since a stepped room's results carry no settings. The players
+        those of the result, and the disabled features those the room was
+        created with, since a stepped room's results carry no settings. The players
         are listed in join order: the response sorts them by their random IDs,
         which would decide the order of two at the same distance in an
         observation, so a seed would not repeat.
@@ -1139,7 +1288,7 @@ class SteppedVecEnv(VecEnv):
             crumbles=dict(room.crumbles),
             room_effects=dict(result.get("roomEffects") or {}),
             lava=LavaInfo.model_validate(lava) if lava else None,
-            disabled_features=list(self.room_settings.disabled_features),
+            disabled_features=list(room.disabled_features),
             canvas_size_x=room.canvas_size_x,
             canvas_size_y=room.canvas_size_y,
         )

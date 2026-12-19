@@ -24,7 +24,7 @@ import logging
 import os
 import sys
 import time
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -41,6 +41,12 @@ from bot.gym.opponents import Opponent, RuleBasedOpponent, VariedRuleBasedOppone
 from bot.gym.stepped_env import SteppedVecEnv
 from bot.gym.termination import TerminationConfig
 from bot.models import DEFAULT_TICKS_PER_STEP, RoomSettings
+from bot.models.scenarios import (
+    DEFAULT_SCENARIO_EPISODES,
+    SWITCHES,
+    Scenario,
+    ScenarioSettings,
+)
 from bot.training.lineups.numpy_policy import PolicyWeights, export_weights
 from bot.training.lineups.seats import (
     LATEST,
@@ -105,6 +111,9 @@ class EvalEnvSpec:
         decision_steps: Server steps each decision of the learner spans
         opponents: One opponent per opponent player
         room_settings: What the rooms are created with: the run's
+        scenarios: The scenarios the rooms draw, in place of room_settings: the
+            run's
+        scenario_episodes: Episodes a room plays in a scenario, with scenarios
     """
 
     opponent: str
@@ -115,6 +124,8 @@ class EvalEnvSpec:
     decision_steps: int
     opponents: Sequence[Opponent]
     room_settings: RoomSettings = field(default_factory=RoomSettings)
+    scenarios: ScenarioSettings | None = None
+    scenario_episodes: int = DEFAULT_SCENARIO_EPISODES
 
 
 EvalEnvFactory = Callable[[EvalEnvSpec], VecEnv]
@@ -141,6 +152,8 @@ def stepped_eval_env_factory(url: str) -> EvalEnvFactory:
                 )
             ),
             room_settings=spec.room_settings,
+            scenarios=spec.scenarios,
+            scenario_episodes=spec.scenario_episodes,
             room_name_prefix="Evaluation",
             player_name="EvalBot",
         )
@@ -166,12 +179,15 @@ class LineupRunResult:
         checkpoint: The checkpoint it saved last
         interrupted: Whether it ended on Ctrl+C
         episodes: Training episodes finished in each lineup's rooms
+        scenarios: Training episodes finished in each scenario, from the
+            episodes' infos
     """
 
     snapshots: list[ModelMetadata] = field(default_factory=list)
     checkpoint: Path | None = None
     interrupted: bool = False
     episodes: list[int] = field(default_factory=list)
+    scenarios: Counter[Scenario] = field(default_factory=Counter)
 
 
 @dataclass(frozen=True)
@@ -450,6 +466,8 @@ class LineupTrainer:
                 decision_ticks=decision_ticks,
                 pool=PoolState(list(pool.model_ids), self.latest),
                 room_settings=spec.room_settings,
+                scenarios=spec.scenario_settings,
+                scenario_episodes=spec.scenario_episodes,
                 env_factory=self._worker_env_factory,
             )
             for index, lineup in enumerate(spec.lineups)
@@ -539,6 +557,7 @@ class LineupTrainer:
             finally:
                 # Also after an error: the weights are still good.
                 self._result.checkpoint = self._save_checkpoint()
+                self._log_scenarios()
         finally:
             state.env.close()
         return self._result
@@ -570,6 +589,11 @@ class LineupTrainer:
             self._recent[lineup].append(
                 (episode.get("outcome"), int(episode.get("l", 0)))
             )
+            scenario = episode.get("scenario")
+            if scenario:
+                self._result.scenarios[
+                    Scenario(scenario["map"], *(scenario[s] for s in SWITCHES))
+                ] += 1
         return self.steps < self.stop_step and not (self._out_dir / STOP_FILE).exists()
 
     def _log_progress(self) -> None:
@@ -586,6 +610,22 @@ class LineupTrainer:
                     length,
                     " + ".join("/".join(seat) for seat in lineup),
                 )
+        self._log_scenarios()
+
+    def _log_scenarios(self) -> None:
+        """With scenarios, how many the run's episodes played, and on which maps."""
+        played = self._result.scenarios
+        if self.spec.scenarios is None or not played:
+            return
+        by_map: Counter[str] = Counter()
+        for scenario, episodes in played.items():
+            by_map[scenario.map_type] += episodes
+        logger.info(
+            "  %d scenarios on %d maps played; episodes by map: %s",
+            len(played),
+            len(by_map),
+            ", ".join(f"{m} {n}" for m, n in sorted(by_map.items())),
+        )
 
     def _save_checkpoint(self) -> Path | None:
         """Save the learner as `checkpoint_<steps>.zip`, renamed into place once whole."""
@@ -665,6 +705,8 @@ class LineupTrainer:
                     self._eval_opponent(opponent, seat) for seat in range(num_opponents)
                 ],
                 room_settings=self.spec.room_settings,
+                scenarios=self.spec.scenario_settings,
+                scenario_episodes=self.spec.scenario_episodes,
             )
         )
         try:

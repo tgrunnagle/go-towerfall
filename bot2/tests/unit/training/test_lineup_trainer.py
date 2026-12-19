@@ -20,6 +20,7 @@ from typing import Any
 import pytest
 
 from bot.gym import SteppedVecEnv
+from bot.models import RoomSettings
 from bot.training.lineups.spec import load_spec
 from bot.training.lineups.trainer import (
     COMMITTED_REGISTRY_DIR,
@@ -105,6 +106,50 @@ class TestLineupTrainer:
         assert isinstance(env, SteppedVecEnv)
         assert env.room_settings == expected
         env.close()
+
+    def test_scenarios_reach_workers_and_evaluations(self, tmp_path: Path) -> None:
+        """A spec's scenarios and scenario_episodes reach every worker's rooms and
+        every evaluation's, and the run counts its episodes' scenarios (#425)."""
+        evaluations = ScriptedEvaluations()
+        records = tmp_path / "records"
+        records.mkdir()
+        result = make_trainer(
+            tmp_path,
+            spec=write_spec(
+                tmp_path / "spec.yaml",
+                scenarios={"spikes": "off"},
+                scenario_episodes=2,
+                item_kinds=["bomb"],
+            ),
+            evaluations=evaluations,
+            record_dir=records,
+            stop_after=1600,
+        ).run()
+        spec = load_spec(tmp_path / "spec.yaml").spec
+        expected = spec.scenario_settings
+        assert expected is not None
+        assert expected.item_kinds == ["bomb"]
+        written = read_records(records, "scenarios")
+        assert sorted(written) == [0, 1]
+        assert all(
+            entries == [{"scenarios": expected.model_dump(), "scenario_episodes": 2}]
+            for entries in written.values()
+        )
+        assert evaluations.specs
+        assert all(
+            (s.scenarios, s.scenario_episodes, s.room_settings)
+            == (expected, 2, RoomSettings())
+            for s in evaluations.specs
+        )
+        env = stepped_eval_env_factory("http://fake")(evaluations.specs[0])
+        assert isinstance(env, SteppedVecEnv)
+        assert (env.scenarios, env.scenario_episodes) == (expected, 2)
+        env.close()
+        # The fake server's two maps both played, never with spikes on Foundry.
+        assert {s.map_type for s in result.scenarios} == {"default", "foundry"}
+        assert all(s.spikes for s in result.scenarios if s.map_type == "default")
+        assert not any(s.spikes for s in result.scenarios if s.map_type == "foundry")
+        assert sum(result.scenarios.values()) == sum(result.episodes)
 
     def test_snapshots_on_interval(self, run: tuple[LineupRunResult, Path]) -> None:
         """AC3.1: three new generations at 1,200, 2,000 and 3,200 steps."""

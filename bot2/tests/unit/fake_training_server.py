@@ -1,7 +1,7 @@
 """An in-memory stand-in for the game server's stepped-room API.
 
-`FakeTrainingServer` answers `POST /api/createGame`, `POST /api/joinGame` and
-`POST /api/training/step` through an `httpx.MockTransport`, keeping each
+`FakeTrainingServer` answers `GET /api/maps`, `POST /api/createGame`,
+`POST /api/joinGame` and `POST /api/training/step` through an `httpx.MockTransport`, keeping each
 room's sim clock, players and stats the way the server reports them. Tests
 script its failures and deaths through its attributes, and read every request
 it received from `requests`.
@@ -45,6 +45,13 @@ MAX_TRAINING_STEP_ROOMS = 256
 MAX_ACTIONS_PER_PLAYER = 16
 START_SIM_TIME_MS = 1_700_000_000_000
 """Stepped rooms start their clock at a real-looking epoch time, not zero."""
+
+LAYOUTS: dict[str, list[str]] = {
+    "default": ["....", "BBBB"],
+    "foundry": ["....", "JSCB"],
+}
+"""The maps `GET /api/maps` lists by default: one with blocks only, and one with
+jump pads, spikes and a crumbling platform."""
 
 
 @dataclass
@@ -219,6 +226,7 @@ class FakeTrainingServer:
         before_step: Step request number (from 1, resets and closes counted) ->
             a callback run as that request arrives, before it is answered, so a
             test can script a step in the middle of an env step
+        layouts: The maps `GET /api/maps` lists, map type -> layout
     """
 
     def __init__(self, seed: int = 0) -> None:
@@ -246,6 +254,7 @@ class FakeTrainingServer:
         self.ignores_disable_respawn = False
         self.malform_next_step: str | None = None
         self.before_step: dict[int, Callable[[], None]] = {}
+        self.layouts: dict[str, list[str]] = {m: list(r) for m, r in LAYOUTS.items()}
         self._pending_agent_deaths: Counter[int] = Counter()
         self._pending_opponent_deaths: Counter[int] = Counter()
         self._pending_agent_hazard_deaths: Counter[int] = Counter()
@@ -319,6 +328,8 @@ class FakeTrainingServer:
         body = json.loads(request.content) if request.content else {}
         path = request.url.path
         self.requests.append((path, body))
+        if path == "/api/maps":
+            return self._maps()
         if path in ("/api/createGame", "/api/joinGame"):
             return self._setup(request, path, body)
         if path == "/api/training/step":
@@ -327,6 +338,24 @@ class FakeTrainingServer:
                 callback()
             return self._step(request, body)
         return httpx.Response(404, text="404 page not found")
+
+    def _maps(self) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "maps": [
+                    {
+                        "type": map_type,
+                        "name": map_type.title(),
+                        "canvas_size_x": ROOM_WIDTH,
+                        "canvas_size_y": ROOM_HEIGHT,
+                        "theme": "meadow",
+                        "layout": layout,
+                    }
+                    for map_type, layout in self.layouts.items()
+                ]
+            },
+        )
 
     def _setup(
         self, request: httpx.Request, path: str, body: dict[str, Any]
