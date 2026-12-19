@@ -12,9 +12,9 @@ The **scenario deck** deals the scenarios a run allows in a shuffled order that
 gives each map an equal share: it deals maps in rounds of one card per map, in a
 new shuffled order each round, and each map has its own pile of its scenarios,
 dealt without replacement and reshuffled when empty. With every switch `either`
-on the seven shipped maps, the six maps without hazards have 4 scenarios each and
-the Foundry 32, so every 224 cards hold each of the Foundry's once and each other
-map's 8 times.
+on the eight shipped maps, the six maps without hazards have 4 scenarios each,
+Cloud Castle 8 and the Foundry 32, so every 256 cards hold each of the Foundry's
+once, each of Cloud Castle's 4 times and each other map's 8 times.
 
 Nothing here talks to the server: the env passes the maps' layouts in.
 """
