@@ -1,5 +1,5 @@
-// Draws the castle-themed pixel art of the pages into src/assets/, and the crown and shot cue
-// sheets of the game into public/sprites/. The images are checked in; run
+// Draws the castle-themed pixel art of the pages into src/assets/, and the crown and cue sheets
+// of the game into public/sprites/. The images are checked in; run
 // `node scripts/generate-art.js` from frontend/ after changing this file.
 const fs = require('fs');
 const path = require('path');
@@ -428,7 +428,7 @@ function drawCrown() {
 // row: a glint of white and gold as the shot is fully charged, a red X that bursts into a puff
 // of grey smoke and splinters as an over-charged shot breaks, and a small pip as the bow is
 // ready again after the cooldown of a shot or a break. Then the cues of a catch
-function drawShotCues() {
+function drawCues() {
     const glint = [
         [
             '.........',
@@ -573,4 +573,4 @@ drawFrame('field.png', { outline: '#5f3a24', light: '#fffaf0', base: '#fbf1d3', 
 drawFrame('plaque.png', { outline: '#120f20', light: '#5d5675', base: '#262138', dark: '#1b172b' });
 drawFormMarks();
 drawCrown();
-drawShotCues();
+drawCues();

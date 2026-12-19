@@ -11,7 +11,7 @@ installFakeBrowser();
 // Server times in ms: a press at PRESSED sets ccd to CCD
 const PRESSED = 50_000;
 const CCD = PRESSED + 750;
-const FRAME_MS = Constants.SHOT_CUE_FRAME_SEC * 1000;
+const FRAME_MS = Constants.CUE_FRAME_SEC * 1000;
 
 let manager, canvas, clock;
 
@@ -157,12 +157,46 @@ test('only the current player hears its catch cues, each once', (t) => {
     assert.deepEqual(played, [['catchOpen', true], ['catchMiss', true], ['catchReady', true]]);
 });
 
-test('without the cue sheet, a catching player shows a plain outline', () => {
-    sprites.images = { player: { sheet: 'player' }, items: { sheet: 'items' } };
+test('a catch cue heard too late, as after a hidden page, is skipped', (t) => {
+    const played = [];
+    manager.sounds.play = (name, isOwn) => played.push(name);
+    const late = Constants.CUE_SOUND_LATE_MS;
     at(0, { me: { cth: true, ccd: CCD } });
-    const outline = draw(0).filter(({ name, args }) => name === 'arc' && args[0] === X.me);
-    assert.equal(outline.length, 1);
-    assert.equal(outline[0].args[2], 20 + Constants.CATCH_CUE_PLAIN_LINE_WIDTH);
+    draw(late - 1);
+    at(150, { me: { cth: false, ccd: CCD } });
+    draw(150 + late);
+    draw(750 + late);
+    draw(900);
+    assert.deepEqual(played, ['catchOpen'], 'the miss and the ready came too late');
+});
+
+test('the catch cue of a giant is as much bigger as it is', () => {
+    at(0, { me: { cth: true, ccd: CCD, rad: 40 } });
+    const corners = draw(0).find(({ name, args }) => name === 'drawImage' && args[0]?.sheet === 'cues');
+    assert.equal(corners.args[7], 24 * 2 * 2, 'two times its width in art pixels times the art scale');
+    assert.equal(corners.args[5] + corners.args[7] / 2, X.me);
+});
+
+test('without the cue sheet, a catching player shows a plain outline, grey after a miss', () => {
+    sprites.images = { player: { sheet: 'player' }, items: { sheet: 'items' } };
+    const outline = (ms) => {
+        canvas.ctx.strokeStyles = [];
+        const original = Object.getOwnPropertyDescriptor(canvas.ctx, 'strokeStyle');
+        let stroke;
+        Object.defineProperty(canvas.ctx, 'strokeStyle', {
+            configurable: true, get: () => stroke, set: (value) => { stroke = value; canvas.ctx.strokeStyles.push(value); },
+        });
+        const arcs = draw(ms).filter(({ name, args }) => name === 'arc' && args[0] === X.me);
+        if (original) Object.defineProperty(canvas.ctx, 'strokeStyle', original);
+        return { arcs, strokes: canvas.ctx.strokeStyles };
+    };
+    at(0, { me: { cth: true, ccd: CCD } });
+    const open = outline(0);
+    assert.equal(open.arcs.length, 1);
+    assert.equal(open.arcs[0].args[2], 20 + Constants.CATCH_CUE_PLAIN_LINE_WIDTH);
+    assert.ok(open.strokes.includes(Constants.CATCH_CUE_PLAIN_COLOR));
+    at(150, { me: { cth: false, ccd: CCD } });
+    assert.ok(outline(150).strokes.includes(Constants.CATCH_CUE_PLAIN_MISSED_COLOR));
 });
 
 test('a catch flashes', (t) => {

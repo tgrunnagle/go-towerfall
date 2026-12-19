@@ -7,7 +7,7 @@ import { Constants } from '../public/Constants.js';
 import { GameStateManager } from '../public/GameStateManager.js';
 import { bodySide, bowPullStep, bowShake, legsFrame, nextPose, snapAim } from '../public/PlayerPose.js';
 import { DEFAULT_THEME, ROOM_THEMES } from '../public/RoomThemes.js';
-import { backdropSheet, FRAMES, SHEETS, sprites, TILES } from '../public/Sprites.js';
+import { ART_SCALE, backdropSheet, FRAMES, SHEETS, sprites, TILES } from '../public/Sprites.js';
 import { ArrowGameObject } from '../public/game_objects/ArrowGameObject.js';
 import { BlockGameObject } from '../public/game_objects/BlockGameObject.js';
 import { PlayerGameObject } from '../public/game_objects/PlayerGameObject.js';
@@ -25,13 +25,14 @@ const recordingContext = () => {
     return new Proxy({ calls, fillStyles }, {
         get: (target, name) => name in target ? target[name] : record(name),
         set: (target, name, value) => {
-            if (['globalCompositeOperation', 'globalAlpha'].includes(name)) calls.push([name, value]);
+            if (['globalCompositeOperation', 'globalAlpha', 'strokeStyle'].includes(name)) calls.push([name, value]);
             if (name === 'fillStyle') fillStyles.push(value);
             target[name] = value;
             return true;
         },
     });
 };
+const assertClose = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual}, not ${expected}`);
 const callsTo = (ctx, name) => ctx.calls.filter(([called]) => called === name);
 // The names of the frames drawn straight from a sheet, in order
 const framesDrawn = (ctx) => callsTo(ctx, 'drawImage')
@@ -621,7 +622,7 @@ test('the bow shows a glint at full charge and a puff at a break, and no ring', 
     const update = playerOverTime(t);
     const cue = (state, atMs) => framesDrawn(update(state, atMs)).find(name => FRAMES[name]?.sheet === 'cues');
     const fullMs = Constants.SHOT_FULL_CHARGE_SEC * 1000;
-    const frameMs = Constants.SHOT_CUE_FRAME_SEC * 1000;
+    const frameMs = Constants.CUE_FRAME_SEC * 1000;
 
     update({ ac: 3 }, 1000);
     const startMs = 2000;
@@ -644,7 +645,7 @@ for (const isCurrentPlayer of [true, false]) test(`the bow shows a pip as a cool
     loadSheets('player', 'items', 'cues');
     const update = playerOverTime(t, { isCurrentPlayer });
     const cue = (state, atMs) => framesDrawn(update(state, atMs)).find(name => FRAMES[name]?.sheet === 'cues');
-    const frameMs = Constants.SHOT_CUE_FRAME_SEC * 1000;
+    const frameMs = Constants.CUE_FRAME_SEC * 1000;
 
     for (const [end, cooldownSec] of [
         [{ sht: false, ac: 2 }, Constants.SHOT_COOLDOWN_SEC], // a release that fires
@@ -662,11 +663,40 @@ for (const isCurrentPlayer of [true, false]) test(`the bow shows a pip as a cool
         assert.equal(cue(end, readyMs + 2 * frameMs), undefined);
     }
 
+    // Without an arrow to shoot, the cooldown's end shows nothing
+    {
+        const startMs = performance.now() + 1000;
+        update({ ac: 1 }, startMs - 100);
+        update({ sht: true, shts: 0, ac: 1 }, startMs);
+        update({ sht: false, ac: 0 }, startMs + 300);
+        const readyMs = startMs + 300 + Constants.SHOT_COOLDOWN_SEC * 1000;
+        for (const ms of [0, frameMs]) assert.equal(cue({ sht: false, ac: 0 }, readyMs + ms), undefined, 'after the last arrow');
+    }
+
     // A cancel has no cooldown
     const startMs = performance.now() + 1000;
     update({ sht: true, shts: 0, ac: 3 }, startMs);
     update({ sht: false, ac: 3 }, startMs + 300);
     for (const ms of [0, 500, 1000]) assert.equal(cue({ sht: false, ac: 3 }, startMs + 300 + ms), undefined);
+});
+
+test('the drawn bow moves an art pixel up and down over the last of a full charge', (t) => {
+    loadSheets('player', 'items');
+    const update = playerOverTime(t);
+    // Where the bow was drawn, across the aim
+    const bowY = (atMs) => {
+        const ctx = update({ sht: true, shts: 0, ac: 3 }, atMs);
+        const bow = callsTo(ctx, 'drawImage').find(([, image, x, y]) => image.sheet === 'items' && y === FRAMES.bow3.y && x === FRAMES.bow3.x);
+        return bow[7];
+    };
+    update({ ac: 3 }, 1000);
+    const startMs = 2000;
+    update({ sht: true, shts: 0, ac: 3 }, startMs);
+    const breakMs = startMs + (Constants.SHOT_FULL_CHARGE_SEC + Constants.SHOT_OVERCHARGE_BREAK_SEC) * 1000;
+    const fromMs = breakMs - Constants.SHOT_SHAKE_SEC * 1000;
+    const still = bowY(fromMs - 1);
+    assert.equal(bowY(fromMs), still - ART_SCALE);
+    assert.equal(bowY(fromMs + Constants.SHOT_SHAKE_STEP_MS), still + ART_SCALE);
 });
 
 test('the bow shakes over the last of a full charge before the break', () => {
@@ -682,6 +712,48 @@ test('the bow shakes over the last of a full charge before the break', () => {
     assert.equal(bowShake(charging, breakMs), 0, 'the server ends the shot at the break');
     assert.equal(bowShake({ phase: 'broken', startMs: 1000 }, fromMs), 0);
     assert.equal(bowShake(null, fromMs), 0);
+});
+
+test('the bow cue is centred past the edge of the body along the aim, and bigger for a giant', (t) => {
+    loadSheets('player', 'items', 'cues');
+    for (const rad of [20, 40]) {
+        const update = playerOverTime(t);
+        const scale = rad / 20;
+        update({ ac: 3, rad, dir: Math.PI / 2 }, 1000);
+        const startMs = 2000;
+        update({ sht: true, shts: 0, ac: 3, rad, dir: Math.PI / 2 }, startMs);
+        const ctx = update({ sht: true, shts: 0, ac: 3, rad, dir: Math.PI / 2 }, startMs + Constants.SHOT_FULL_CHARGE_SEC * 1000);
+        const [, , , , , , dx, dy, dw, dh] = callsTo(ctx, 'drawImage').find(([, image]) => image.sheet === 'cues');
+        assert.equal(dw, 11 * ART_SCALE * scale, `the width of rad ${rad}`);
+        assertClose(dx + dw / 2, 100);
+        assertClose(dy + dh / 2, 100 + rad + Constants.SHOT_CUE_OFFSET_PX * scale);
+    }
+});
+
+test('without the cue sheet, each bow cue is a square of its colour', (t) => {
+    loadSheets('player', 'items');
+    const update = playerOverTime(t);
+    const frameMs = Constants.CUE_FRAME_SEC * 1000;
+    // The colour of each square drawn, and its side
+    const squares = (state, atMs) => {
+        const ctx = update(state, atMs);
+        return callsTo(ctx, 'fillRect').map(call => call[3]);
+    };
+    const fillsAt = (state, atMs) => {
+        const ctx = update(state, atMs);
+        return ctx.fillStyles;
+    };
+    update({ ac: 3 }, 1000);
+    const startMs = 2000;
+    update({ sht: true, shts: 0, ac: 3 }, startMs);
+    const fullMs = startMs + Constants.SHOT_FULL_CHARGE_SEC * 1000;
+    assert.ok(fillsAt({ sht: true, shts: 0, ac: 3 }, fullMs).includes(Constants.SHOT_CUE_PLAIN_FULL_COLOR));
+    assert.ok(squares({ sht: true, shts: 0, ac: 3 }, fullMs).includes(3 * 2 * ART_SCALE), 'the first is the biggest');
+    const breakMs = startMs + 1800;
+    assert.ok(fillsAt({ sht: false, shcd: 2800, ac: 3 }, breakMs).includes(Constants.SHOT_CUE_PLAIN_BROKEN_COLOR));
+    update({ sht: false, shcd: 2800, ac: 3 }, breakMs + 500); // the puff is over
+    const readyMs = breakMs + Constants.SHOT_BREAK_COOLDOWN_SEC * 1000;
+    assert.ok(fillsAt({ sht: false, shcd: 2800, ac: 3 }, readyMs + frameMs).includes(Constants.SHOT_CUE_PLAIN_READY_COLOR));
 });
 
 test('the drawn body stays on its side when the aim turns vertical', (t) => {

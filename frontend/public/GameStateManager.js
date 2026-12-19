@@ -393,8 +393,8 @@ export class GameStateManager {
         this.playSound(sound, this.isCurrentPlayer(playerId));
     }
 
-    // Plays a sound, quieter if another player caused it, and not at all if it is a cue of
-    // another player's bow
+    // Plays a sound, quieter if another player caused it, and not at all if another player
+    // caused one of OWN_ONLY_SOUNDS
     playSound(sound, isOwn) {
         if (!isOwn && OWN_ONLY_SOUNDS.has(sound)) return;
         this.sounds.play(sound, isOwn);

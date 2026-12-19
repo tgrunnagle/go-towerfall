@@ -221,13 +221,26 @@ export class PlayerGameObject extends GameObjectWithPosition {
 
     // Returns true once per cooldown of a shot or break, on the first call after it ends.
     // False if that call comes well after, as when the page was hidden.
+    // Also false without an arrow to shoot, since the server ignores a press then; a pickup
+    // has its own sound.
     takeShotReady(timestamp) {
-        return PlayerGameObject.takeDue(this.shotCooldown, 'isReadyTaken', this.shotCooldown?.endMs, timestamp);
+        return PlayerGameObject.takeDue(this.shotCooldown, 'isReadyTaken', this.shotCooldown?.endMs, timestamp)
+            && this.hasArrows();
     }
 
-    // Likewise for the cooldown of a dash
+    // Likewise for the cooldown of a dash. A committed player cannot dash either (see
+    // isCommitted()), so for one the cooldown's end moves along until it can move again
     takeDashReady(timestamp) {
-        return PlayerGameObject.takeDue(this.dashCooldown, 'isReadyTaken', this.dashCooldown?.endMs, timestamp);
+        const cooldown = this.dashCooldown;
+        if (cooldown && !cooldown.isReadyTaken && timestamp >= cooldown.endMs && this.isCommitted()) {
+            cooldown.endMs = timestamp;
+            return false;
+        }
+        return PlayerGameObject.takeDue(cooldown, 'isReadyTaken', cooldown?.endMs, timestamp);
+    }
+
+    hasArrows() {
+        return (this.serverState.ac ?? 0) > 0;
     }
 
     // The names in SOUNDS of the catch's cues that are due and not yet heard: as the window
@@ -585,80 +598,84 @@ export class PlayerGameObject extends GameObjectWithPosition {
         }
     }
 
-    // The cue around the player of the catch in progress, as { frames, startMs, holdsLast },
-    // or null: corners that close in from when the window opens, and stay while it is open,
-    // corners that spread out from a miss, and dots from when the cooldown after it ends
+    // The cue around the player of the catch in progress, or null: corners that close in from
+    // when the window opens, and stay while it is open, corners that spread out from a miss,
+    // and dots from when the cooldown after it ends. A cue is { frames, startMs, plainColor },
+    // with holdsLast to keep showing its last frame, and onEnd to call once it is over
     catchCue(now) {
         const indicator = this.catchIndicator;
-        if (indicator?.phase === 'open') return { frames: CATCH_CUES.open, startMs: indicator.startMs, holdsLast: true };
+        if (indicator?.phase === 'open') {
+            return { frames: CATCH_CUES.open, startMs: indicator.startMs, plainColor: Constants.CATCH_CUE_PLAIN_COLOR, holdsLast: true };
+        }
         if (indicator?.phase !== 'missed') return null;
-        if (now < indicator.endMs) return { frames: CATCH_CUES.missed, startMs: indicator.startMs };
-        return { frames: CATCH_CUES.ready, startMs: indicator.endMs };
+        if (now < indicator.endMs) {
+            return { frames: CATCH_CUES.missed, startMs: indicator.startMs, plainColor: Constants.CATCH_CUE_PLAIN_MISSED_COLOR };
+        }
+        return {
+            frames: CATCH_CUES.ready,
+            startMs: indicator.endMs,
+            plainColor: Constants.CATCH_CUE_PLAIN_COLOR,
+            onEnd: () => { this.catchIndicator = null; },
+        };
     }
 
     // Draws the frame of the catch's cue that is due, centred on the player
     renderCatchCue(canvasCtx, timestamp, x, y, playerRadius) {
         const now = timestamp ?? performance.now();
         const cue = this.catchCue(now);
-        if (!cue) return;
-
-        const count = cue.frames.length;
-        let frame = Math.floor((now - cue.startMs) / (Constants.SHOT_CUE_FRAME_SEC * 1000));
-        if (frame >= count) {
-            if (!cue.holdsLast) {
-                if (cue.frames === CATCH_CUES.ready) this.catchIndicator = null;
-                return;
-            }
-            frame = count - 1;
-        }
+        const frame = PlayerGameObject.cueFrame(cue, now);
+        if (frame === null) return;
 
         const scale = playerRadius / Constants.PLAYER_RADIUS_PX;
-        // A frame's timestamp can come a little before the state that started the cue
-        const name = cue.frames[Math.max(0, frame)];
         if (sprites.isLoaded('cues')) {
-            const { w, h } = FRAMES[name];
-            sprites.draw(canvasCtx, name, x - w * ART_SCALE * scale / 2, y - h * ART_SCALE * scale / 2, { scale });
+            PlayerGameObject.drawCueSprite(canvasCtx, cue.frames[frame], x, y, scale);
             return;
         }
         canvasCtx.beginPath();
         canvasCtx.arc(x, y, playerRadius + Constants.CATCH_CUE_PLAIN_LINE_WIDTH, 0, Math.PI * 2);
         canvasCtx.lineWidth = Constants.CATCH_CUE_PLAIN_LINE_WIDTH;
-        canvasCtx.strokeStyle = cue.frames === CATCH_CUES.missed
-            ? Constants.CATCH_CUE_PLAIN_MISSED_COLOR
-            : Constants.CATCH_CUE_PLAIN_COLOR;
+        canvasCtx.strokeStyle = cue.plainColor;
         canvasCtx.stroke();
     }
 
-    // The cue at the bow, as { frames, startMs }, or null: a glint from when the shot is
-    // fully charged, a puff from when it breaks, and a pip from when the cooldown of a shot
-    // or break ends. Every player's shows; only the player's own is heard (OWN_ONLY_SOUNDS)
+    // The cue at the bow, like catchCue()'s, or null: a glint from when the shot is fully
+    // charged, a puff from when it breaks, and, while the player has an arrow to shoot, a pip
+    // from when the cooldown of a shot or break ends. Every player's shows; only the player's
+    // own is heard (OWN_ONLY_SOUNDS)
     shotCue() {
         const indicator = this.shotIndicator;
         if (indicator?.phase === 'charging') {
-            return { frames: SHOT_CUES.fullCharge, startMs: indicator.startMs + Constants.SHOT_FULL_CHARGE_SEC * 1000 };
+            // A charging shot stays until the server ends it
+            return {
+                frames: SHOT_CUES.fullCharge,
+                startMs: indicator.startMs + Constants.SHOT_FULL_CHARGE_SEC * 1000,
+                plainColor: Constants.SHOT_CUE_PLAIN_FULL_COLOR,
+            };
         }
-        if (indicator?.phase === 'broken') return { frames: SHOT_CUES.broken, startMs: indicator.startMs };
-        if (this.shotCooldown) {
-            return { frames: SHOT_CUES.ready, startMs: this.shotCooldown.endMs };
+        if (indicator?.phase === 'broken') {
+            // The pip is next
+            return {
+                frames: SHOT_CUES.broken,
+                startMs: indicator.startMs,
+                plainColor: Constants.SHOT_CUE_PLAIN_BROKEN_COLOR,
+                onEnd: () => { this.shotIndicator = null; },
+            };
         }
-        return null;
+        if (!this.shotCooldown) return null;
+        return {
+            frames: this.hasArrows() ? SHOT_CUES.ready : [],
+            startMs: this.shotCooldown.endMs,
+            plainColor: Constants.SHOT_CUE_PLAIN_READY_COLOR,
+            onEnd: () => { this.shotCooldown = null; },
+        };
     }
 
     // Draws the frame of the shot's cue that is due, centred a little past the edge of the
     // player's circle along the aim, where the bow points
     renderShotCue(canvasCtx, timestamp, x, y, playerRadius, dir) {
         const cue = this.shotCue();
-        if (!cue) return;
-
-        const elapsedMs = (timestamp ?? performance.now()) - cue.startMs;
-        const frame = Math.floor(elapsedMs / (Constants.SHOT_CUE_FRAME_SEC * 1000));
-        if (frame < 0) return; // not fully charged, or still cooling down
-        if (frame >= cue.frames.length) {
-            // A charging shot stays until the server ends it. After a break, the pip is next
-            if (cue.frames === SHOT_CUES.broken) this.shotIndicator = null;
-            if (cue.frames === SHOT_CUES.ready) this.shotCooldown = null;
-            return;
-        }
+        const frame = PlayerGameObject.cueFrame(cue, timestamp ?? performance.now());
+        if (frame === null) return;
 
         // A giant's cue is as much bigger as it is
         const scale = playerRadius / Constants.PLAYER_RADIUS_PX;
@@ -666,20 +683,33 @@ export class PlayerGameObject extends GameObjectWithPosition {
         const distance = playerRadius + Constants.SHOT_CUE_OFFSET_PX * scale;
         const cx = x + Math.cos(aim) * distance;
         const cy = y + Math.sin(aim) * distance;
-        const name = cue.frames[frame];
         if (sprites.isLoaded('cues')) {
-            const { w, h } = FRAMES[name];
-            sprites.draw(canvasCtx, name, cx - w * ART_SCALE * scale / 2, cy - h * ART_SCALE * scale / 2, { scale });
+            PlayerGameObject.drawCueSprite(canvasCtx, cue.frames[frame], cx, cy, scale);
             return;
         }
         // Until the sheet loads, a square that shrinks
         const side = (cue.frames.length - frame) * 2 * ART_SCALE * scale;
-        canvasCtx.fillStyle = {
-            [SHOT_CUES.fullCharge[0]]: Constants.SHOT_CUE_PLAIN_FULL_COLOR,
-            [SHOT_CUES.broken[0]]: Constants.SHOT_CUE_PLAIN_BROKEN_COLOR,
-            [SHOT_CUES.ready[0]]: Constants.SHOT_CUE_PLAIN_READY_COLOR,
-        }[cue.frames[0]];
+        canvasCtx.fillStyle = cue.plainColor;
         canvasCtx.fillRect(cx - side / 2, cy - side / 2, side, side);
+    }
+
+    // The index of the frame of the cue that is due at now, or null for none: before it
+    // starts, and once it is over, when its onEnd is called. A cue that holds its last frame
+    // is never over
+    static cueFrame(cue, now) {
+        if (!cue) return null;
+        const frame = Math.floor((now - cue.startMs) / (Constants.CUE_FRAME_SEC * 1000));
+        if (frame < 0) return null;
+        if (frame < cue.frames.length) return frame;
+        if (cue.holdsLast) return cue.frames.length - 1;
+        cue.onEnd?.();
+        return null;
+    }
+
+    // Draws a frame of the cue sheet centred on (x, y), scale times its usual size
+    static drawCueSprite(canvasCtx, name, x, y, scale) {
+        const { w, h } = FRAMES[name];
+        sprites.draw(canvasCtx, name, x - w * ART_SCALE * scale / 2, y - h * ART_SCALE * scale / 2, { scale });
     }
 
     onDiedAnimation(eventData) {

@@ -87,9 +87,9 @@ export class Constants {
 
     // Shot timing, mirroring ArrowMaxPowerTimeSec, ArrowOverchargeBreakSec,
     // ArrowBreakCooldownSec and ArrowShotCooldownSec in
-    // backend/pkg/server/constants/constants.go. The
-    // server decides when a shot breaks; the client uses these only to show the
-    // charge and to time its sounds.
+    // backend/pkg/server/constants/constants.go. The server decides when a shot
+    // breaks; the client uses these only to show the charge and the cues and to
+    // time their sounds.
     static SHOT_FULL_CHARGE_SEC = 0.8;
     static SHOT_OVERCHARGE_BREAK_SEC = 1.0;
     static SHOT_BREAK_COOLDOWN_SEC = 1.0;
@@ -97,7 +97,7 @@ export class Constants {
 
     // Cues at the tip of the bow: a glint as a shot is fully charged, a puff as it breaks,
     // and a pip as a cooldown ends and it can shoot again
-    static SHOT_CUE_FRAME_SEC = 0.08; // how long each frame shows
+    static CUE_FRAME_SEC = 0.08; // how long each frame of a shot or catch cue shows
     static SHOT_CUE_OFFSET_PX = 6; // from the edge of the player's circle along the aim
     static SHOT_CUE_PLAIN_FULL_COLOR = '#ffe07a'; // until the cue sheet loads
     static SHOT_CUE_PLAIN_BROKEN_COLOR = '#b93a45';
@@ -112,8 +112,8 @@ export class Constants {
     // backend/pkg/server/constants/constants.go. Only to show the cooldown.
     static CATCH_COOLDOWN_SEC = 0.75; // from the right click
 
-    // Cues around a catching player (see CATCH_CUES in Sprites.js), each frame as long as a
-    // shot cue's. Until the cue sheet loads, an outline of the player's circle
+    // Cues around a catching player (see CATCH_CUES in Sprites.js), each frame CUE_FRAME_SEC.
+    // Until the cue sheet loads, an outline of the player's circle
     static CATCH_CUE_PLAIN_COLOR = '#1abc9c';
     static CATCH_CUE_PLAIN_MISSED_COLOR = '#9a95b0';
     static CATCH_CUE_PLAIN_LINE_WIDTH = 2;
