@@ -5,7 +5,7 @@ import { beforeEach, test } from 'node:test';
 import { BlockLayer, gridCells, tileCells } from '../public/BlockLayer.js';
 import { Constants } from '../public/Constants.js';
 import { GameStateManager } from '../public/GameStateManager.js';
-import { bodySide, bowPullStep, legsFrame, nextPose, snapAim } from '../public/PlayerPose.js';
+import { bodySide, bowPullStep, bowShake, legsFrame, nextPose, snapAim } from '../public/PlayerPose.js';
 import { DEFAULT_THEME, ROOM_THEMES } from '../public/RoomThemes.js';
 import { backdropSheet, FRAMES, SHEETS, sprites, TILES } from '../public/Sprites.js';
 import { ArrowGameObject } from '../public/game_objects/ArrowGameObject.js';
@@ -451,10 +451,10 @@ test('a mirrored frame covers the same place as the unmirrored one', () => {
 
 // Renders a player after each update in turn, at a time set by the test, and
 // returns the context of each render
-const playerOverTime = (t) => {
+const playerOverTime = (t, clientState = undefined) => {
     let nowMs = 1000;
     t.mock.method(performance, 'now', () => nowMs);
-    const player = new PlayerGameObject(PLAYER_STATE);
+    const player = new PlayerGameObject(PLAYER_STATE, clientState);
     return (state, atMs = nowMs) => {
         nowMs = atMs;
         player.setServerState({ ...PLAYER_STATE, ...state });
@@ -614,6 +614,74 @@ test('the drawn bow follows the shot', (t) => {
         assert.equal(bow({ sht: true }, startMs + fullMs), 'bow3');
         assert.equal(bow(end, startMs + fullMs + 100), 'bow0');
     }
+});
+
+test('the bow shows a glint at full charge and a puff at a break, and no ring', (t) => {
+    loadSheets('player', 'items', 'cues');
+    const update = playerOverTime(t);
+    const cue = (state, atMs) => framesDrawn(update(state, atMs)).find(name => FRAMES[name]?.sheet === 'cues');
+    const fullMs = Constants.SHOT_FULL_CHARGE_SEC * 1000;
+    const frameMs = Constants.SHOT_CUE_FRAME_SEC * 1000;
+
+    update({ ac: 3 }, 1000);
+    const startMs = 2000;
+    assert.equal(cue({ sht: true, shts: 0, ac: 3 }, startMs), undefined);
+    assert.equal(cue({ sht: true, shts: 0, ac: 3 }, startMs + fullMs - 1), undefined, 'not fully charged yet');
+    assert.equal(cue({ sht: true, shts: 0, ac: 3 }, startMs + fullMs), 'chargeGlint0');
+    assert.equal(cue({ sht: true, shts: 0, ac: 3 }, startMs + fullMs + frameMs), 'chargeGlint1');
+    assert.equal(cue({ sht: true, shts: 0, ac: 3 }, startMs + fullMs + 3 * frameMs), undefined, 'the glint is over');
+    assert.equal(callsTo(update({ sht: true, shts: 0, ac: 3 }, startMs + 1000), 'arc').length, 0, 'no charge ring');
+
+    // A break
+    const breakMs = startMs + 1800;
+    assert.equal(cue({ sht: false, shcd: 2800, ac: 3 }, breakMs), 'breakPuff0');
+    assert.equal(cue({ sht: false, shcd: 2800, ac: 3 }, breakMs + 2 * frameMs), 'breakPuff2');
+    assert.equal(cue({ sht: false, shcd: 2800, ac: 3 }, breakMs + 3 * frameMs), undefined);
+    assert.equal(callsTo(update({ sht: false, shcd: 2800, ac: 3 }, breakMs + 500), 'arc').length, 0, 'no cooldown ring');
+});
+
+for (const isCurrentPlayer of [true, false]) test(`the bow shows a pip as a cooldown ends, ${isCurrentPlayer ? 'the current player\'s' : 'another player\'s'} too`, (t) => {
+    loadSheets('player', 'items', 'cues');
+    const update = playerOverTime(t, { isCurrentPlayer });
+    const cue = (state, atMs) => framesDrawn(update(state, atMs)).find(name => FRAMES[name]?.sheet === 'cues');
+    const frameMs = Constants.SHOT_CUE_FRAME_SEC * 1000;
+
+    for (const [end, cooldownSec] of [
+        [{ sht: false, ac: 2 }, Constants.SHOT_COOLDOWN_SEC], // a release that fires
+        [{ sht: false, shcd: 2800, ac: 3 }, Constants.SHOT_BREAK_COOLDOWN_SEC], // a break
+    ]) {
+        const startMs = performance.now() + 1000;
+        update({ ac: 3 }, startMs - 100);
+        update({ sht: true, shts: 0, ac: 3 }, startMs);
+        const endMs = startMs + 300;
+        update({ ...end }, endMs);
+        const readyMs = endMs + cooldownSec * 1000;
+        assert.notEqual(cue(end, readyMs - 1), 'readyPip0', 'still cooling down');
+        assert.equal(cue(end, readyMs), 'readyPip0');
+        assert.equal(cue(end, readyMs + frameMs), 'readyPip1');
+        assert.equal(cue(end, readyMs + 2 * frameMs), undefined);
+    }
+
+    // A cancel has no cooldown
+    const startMs = performance.now() + 1000;
+    update({ sht: true, shts: 0, ac: 3 }, startMs);
+    update({ sht: false, ac: 3 }, startMs + 300);
+    for (const ms of [0, 500, 1000]) assert.equal(cue({ sht: false, ac: 3 }, startMs + 300 + ms), undefined);
+});
+
+test('the bow shakes over the last of a full charge before the break', () => {
+    const charging = { phase: 'charging', startMs: 1000 };
+    const breakMs = 1000 + (Constants.SHOT_FULL_CHARGE_SEC + Constants.SHOT_OVERCHARGE_BREAK_SEC) * 1000;
+    const fromMs = breakMs - Constants.SHOT_SHAKE_SEC * 1000;
+    const step = Constants.SHOT_SHAKE_STEP_MS;
+    assert.equal(bowShake(charging, 1000), 0);
+    assert.equal(bowShake(charging, fromMs - 1), 0);
+    assert.equal(bowShake(charging, fromMs), -1);
+    assert.equal(bowShake(charging, fromMs + step), 1);
+    assert.equal(bowShake(charging, fromMs + 2 * step), -1);
+    assert.equal(bowShake(charging, breakMs), 0, 'the server ends the shot at the break');
+    assert.equal(bowShake({ phase: 'broken', startMs: 1000 }, fromMs), 0);
+    assert.equal(bowShake(null, fromMs), 0);
 });
 
 test('the drawn body stays on its side when the aim turns vertical', (t) => {

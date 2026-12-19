@@ -3,7 +3,7 @@ import { beforeEach, test } from 'node:test';
 
 import { Constants } from '../public/Constants.js';
 import { GameStateManager } from '../public/GameStateManager.js';
-import { SoundPlayer, SOUNDS } from '../public/Sounds.js';
+import { OWN_ONLY_SOUNDS, SoundPlayer, SOUNDS } from '../public/Sounds.js';
 import { sprites } from '../public/Sprites.js';
 import {
     arrowState, FakeAudioContext, FakeCanvas, fakeClock, installFakeBrowser, playerDied, playerState, statesById,
@@ -61,7 +61,9 @@ test('each change plays its sound once', (t) => {
             const next = { objectStates: statesById(playerState(id, to)) };
             manager.handleGameStateUpdate(next);
             manager.handleGameStateUpdate(next);
-            assert.deepEqual(played, sound ? [[sound, id === 'p1']] : [], `${name} of ${id}`);
+            // The cues of a bow are heard only by its player
+            const heard = sound && (id === 'p1' || !OWN_ONLY_SOUNDS.has(sound));
+            assert.deepEqual(played, heard ? [[sound, id === 'p1']] : [], `${name} of ${id}`);
         }
     }
 
@@ -93,7 +95,7 @@ test('each change plays its sound once', (t) => {
         manager.render(ctx, chargeAt + fullMs - 1);
         assert.deepEqual(played, []);
         for (const ms of [0, 16, 500, 1500]) manager.render(ctx, chargeAt + fullMs + ms);
-        assert.deepEqual(played, [['fullCharge', id === 'p1']]);
+        assert.deepEqual(played, id === 'p1' ? [['fullCharge', true]] : [], 'only its player hears it');
     }
 });
 
@@ -110,6 +112,56 @@ test('a shot that ends before full charge, or is seen again only after the break
 
     manager.handleGameStateUpdate({ objectStates: statesById(playerState('p1', charging)) });
     manager.render(ctx, chargeAt + 1800);
+    assert.deepEqual(played, []);
+});
+
+test('the current player hears its bow get ready after a shot or a break, once', (t) => {
+    const clock = fakeClock(t);
+    const { ctx } = new FakeCanvas();
+    for (const [end, cooldownSec] of [
+        [{ sht: false, ac: 2 }, Constants.SHOT_COOLDOWN_SEC],
+        [{ sht: false, ac: 3, shcd: SHOT_START + 2800 }, Constants.SHOT_BREAK_COOLDOWN_SEC],
+    ]) {
+        for (const id of ['p1', 'p2']) {
+            const { manager, played } = managerWith(playerState(id, charging));
+            const endAt = clock.now;
+            manager.handleGameStateUpdate({ objectStates: statesById(playerState(id, end)) });
+            played.length = 0;
+            manager.render(ctx, endAt + cooldownSec * 1000 - 1);
+            assert.deepEqual(played, []);
+            for (const ms of [0, 16, 500]) manager.render(ctx, endAt + cooldownSec * 1000 + ms);
+            assert.deepEqual(played, id === 'p1' ? [['ready', true]] : [], `ready for ${id}`);
+        }
+    }
+
+    // A cancel has no cooldown
+    const { manager, played } = managerWith(playerState('p1', charging));
+    const endAt = clock.now;
+    manager.handleGameStateUpdate({ objectStates: statesById(playerState('p1', { sht: false, ac: 3 })) });
+    for (const ms of [0, 600, 1200]) manager.render(ctx, endAt + ms);
+    assert.deepEqual(played, []);
+});
+
+test('only the current player hears that it can dash again, once', (t) => {
+    const clock = fakeClock(t);
+    const { ctx } = new FakeCanvas();
+    const cooldownMs = Constants.DASH_COOLDOWN_SEC * 1000;
+    for (const id of ['p1', 'p2']) {
+        const { manager, played } = managerWith(playerState(id, { dcd: 0 }));
+        const dashAt = clock.now;
+        manager.handleGameStateUpdate({ objectStates: statesById(playerState(id, { dsh: true, dcd: SHOT_START + 500 })) });
+        manager.handleGameStateUpdate({ objectStates: statesById(playerState(id, { dsh: false, dcd: SHOT_START + 500 })) });
+        manager.render(ctx, dashAt + cooldownMs - 1);
+        assert.deepEqual(played, []);
+        for (const ms of [0, 16, 500]) manager.render(ctx, dashAt + cooldownMs + ms);
+        assert.deepEqual(played, id === 'p1' ? [['dashReady', true]] : [], `dash of ${id}`);
+    }
+
+    // A room reset moves dcd with no dash
+    const { manager, played } = managerWith(playerState('p1', { dcd: 0 }));
+    const resetAt = clock.now;
+    manager.handleGameStateUpdate({ objectStates: statesById(playerState('p1', { dcd: SHOT_START })) });
+    for (const ms of [0, 600, 1200]) manager.render(ctx, resetAt + ms);
     assert.deepEqual(played, []);
 });
 

@@ -64,8 +64,19 @@ export function snapAim(aim) {
     return wrapAngle(Math.round(aim / step) * step);
 }
 
+// How far the bow is moved up or down, in art pixels, as a fully charged shot is about to
+// break: -1 or 1 by turns over the last SHOT_SHAKE_SEC before the break, otherwise 0
+export function bowShake(shotIndicator, nowMs) {
+    if (shotIndicator?.phase !== 'charging') return 0;
+    const chargedMs = nowMs - shotIndicator.startMs;
+    const breakMs = (Constants.SHOT_FULL_CHARGE_SEC + Constants.SHOT_OVERCHARGE_BREAK_SEC) * 1000;
+    const shakeFromMs = breakMs - Constants.SHOT_SHAKE_SEC * 1000;
+    if (chargedMs < shakeFromMs || chargedMs >= breakMs) return 0;
+    return Math.floor((chargedMs - shakeFromMs) / Constants.SHOT_SHAKE_STEP_MS) % 2 === 0 ? -1 : 1;
+}
+
 // How far the bow string is drawn, from 0 (at rest) to 3 (full charge), given
-// PlayerGameObject's shot indicator
+// PlayerGameObject's shotIndicator
 export function bowPullStep(shotIndicator, nowMs) {
     if (shotIndicator?.phase !== 'charging') return 0;
     const chargedSec = Math.max(0, nowMs - shotIndicator.startMs) / 1000;

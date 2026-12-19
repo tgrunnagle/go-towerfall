@@ -27,6 +27,9 @@ export class Constants {
     static SOUND_VOLUME = 0.35;
     static SOUND_OTHERS_VOLUME_RATIO = 0.4; // of a sound another player causes
     static SOUND_REPEAT_MS = 50; // the same sound does not start again within this time
+    // A cue the client times itself is heard only this soon after it is due: later, as when
+    // the page was hidden, it is skipped
+    static CUE_SOUND_LATE_MS = 250;
 
     // Quiver of an arrow that lands, around its tip
     static ARROW_QUIVER_MAX_RAD = 8 * Math.PI / 180;
@@ -82,32 +85,42 @@ export class Constants {
     static BACKDROP_COLOR = '#e9eff5'; // until the room's theme is known
     static BLOCK_CELL_PX = 20; // side of a block grid cell, BlockSizeUnitPixels on the server
 
-    // Shot timing, mirroring ArrowMaxPowerTimeSec, ArrowOverchargeBreakSec and
-    // ArrowBreakCooldownSec in backend/pkg/server/constants/constants.go. The
+    // Shot timing, mirroring ArrowMaxPowerTimeSec, ArrowOverchargeBreakSec,
+    // ArrowBreakCooldownSec and ArrowShotCooldownSec in
+    // backend/pkg/server/constants/constants.go. The
     // server decides when a shot breaks; the client uses these only to show the
     // charge and to time its sounds.
     static SHOT_FULL_CHARGE_SEC = 0.8;
     static SHOT_OVERCHARGE_BREAK_SEC = 1.0;
     static SHOT_BREAK_COOLDOWN_SEC = 1.0;
+    static SHOT_COOLDOWN_SEC = 0.5; // after a release that fires
 
-    // Charge indicator: an arc around each player
-    static SHOT_INDICATOR_RING_OFFSET = 8; // pixels outside the player radius
-    static SHOT_INDICATOR_LINE_WIDTH = 4;
-    static SHOT_INDICATOR_TRACK_COLOR = 'rgba(0, 0, 0, 0.15)';
-    static SHOT_INDICATOR_CHARGING_COLOR = '#f39c12';
-    static SHOT_INDICATOR_FULL_COLOR = '#e74c3c';
-    static SHOT_INDICATOR_BROKEN_COLOR = '#c0392b';
-    static SHOT_INDICATOR_COOLDOWN_COLOR = '#95a5a6';
-    static SHOT_INDICATOR_BROKEN_FLASH_SEC = 0.3; // part of the cooldown, before its arc
+    // Cues at the tip of the bow: a glint as a shot is fully charged, a puff as it breaks,
+    // and a pip as a cooldown ends and it can shoot again
+    static SHOT_CUE_FRAME_SEC = 0.08; // how long each frame shows
+    static SHOT_CUE_OFFSET_PX = 6; // from the edge of the player's circle along the aim
+    static SHOT_CUE_PLAIN_FULL_COLOR = '#ffe07a'; // until the cue sheet loads
+    static SHOT_CUE_PLAIN_BROKEN_COLOR = '#b93a45';
+    static SHOT_CUE_PLAIN_READY_COLOR = '#a9d8f0';
+
+    // The bow shakes over the last of the time a fully charged shot can be held before it
+    // breaks, a step of an art pixel up or down at a time
+    static SHOT_SHAKE_SEC = 0.3;
+    static SHOT_SHAKE_STEP_MS = 40;
 
     // Catch timing, mirroring PlayerCatchCooldownSec in
     // backend/pkg/server/constants/constants.go. Only to show the cooldown.
     static CATCH_COOLDOWN_SEC = 0.75; // from the right click
 
-    // Catch ring: an arc around each player, inside the shot indicator's
-    static CATCH_RING_OFFSET = 3; // pixels outside the player radius
-    static CATCH_RING_COLOR = '#1abc9c';
-    static CATCH_RING_COOLDOWN_COLOR = '#95a5a6';
+    // Cues around a catching player (see CATCH_CUES in Sprites.js), each frame as long as a
+    // shot cue's. Until the cue sheet loads, an outline of the player's circle
+    static CATCH_CUE_PLAIN_COLOR = '#1abc9c';
+    static CATCH_CUE_PLAIN_MISSED_COLOR = '#9a95b0';
+    static CATCH_CUE_PLAIN_LINE_WIDTH = 2;
+
+    // Dash timing, mirroring PlayerDashCooldownSec in
+    // backend/pkg/server/constants/constants.go. Only to sound when the player can dash again.
+    static DASH_COOLDOWN_SEC = 0.5; // from the start of the dash
 
     // Flash where an arrow is caught
     static CATCH_FLASH_TIME_SEC = 0.25;
@@ -141,7 +154,7 @@ export class Constants {
     static SPECIAL_ARROW_PLAIN_COLOR = '#ffd23e';
     static SHIELD_PLAIN_COLOR = '#3b7fc4';
     static SHIELD_PLAIN_RIM_COLOR = '#ffd23e';
-    static SHIELD_BUBBLE_OFFSET_PX = 14; // outside the player radius, and the shot indicator
+    static SHIELD_BUBBLE_OFFSET_PX = 14; // outside the player radius
     static SHIELD_BUBBLE_LINE_WIDTH = 2;
     static SHIELD_BUBBLE_COLOR = '#3b7fc4';
     static SHIELD_BUBBLE_FILL_COLOR = 'rgba(143, 208, 242, 0.3)';
