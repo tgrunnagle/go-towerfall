@@ -42,8 +42,14 @@ def pytest_configure(config: pytest.Config) -> None:
 DEFAULT_SERVER_URL = os.environ.get("TOWERFALL_SERVER_URL", "http://localhost:4000")
 
 
-async def _check_server_available(base_url: str, timeout: float = 2.0) -> bool:
+def _is_server_available(
+    base_url: str = DEFAULT_SERVER_URL, timeout: float = 2.0
+) -> bool:
     """Check if the go-towerfall server is available.
+
+    The check is synchronous on purpose: it runs when this module is imported,
+    and an event loop made for it would never be closed (each loop holds a
+    socket pair, which on Windows is a loopback TCP connection).
 
     Args:
         base_url: The base URL of the server to check.
@@ -53,40 +59,14 @@ async def _check_server_available(base_url: str, timeout: float = 2.0) -> bool:
         True if the server is available, False otherwise.
     """
     try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            response = await client.get(f"{base_url}/api/maps")
-            if response.status_code != 200:
-                return False
-            # Verify it's actually the go-towerfall server by checking response format
-            data = response.json()
-            return isinstance(data, dict) and "maps" in data
-    except (httpx.ConnectError, httpx.TimeoutException, Exception):
-        return False
-
-
-def _run_check() -> bool:
-    """Helper function to run the async check in a new event loop."""
-    return asyncio.run(_check_server_available(DEFAULT_SERVER_URL))
-
-
-def _is_server_available() -> bool:
-    """Synchronous wrapper to check server availability."""
-    try:
-        loop = asyncio.get_event_loop()
-        if loop.is_running():
-            # If we're in an async context, run in a separate thread
-            import concurrent.futures
-
-            with concurrent.futures.ThreadPoolExecutor() as executor:
-                future = executor.submit(_run_check)
-                return future.result(timeout=5.0)
-        return loop.run_until_complete(_check_server_available(DEFAULT_SERVER_URL))
-    except Exception:
-        # If there's no event loop, create one
-        try:
-            return asyncio.run(_check_server_available(DEFAULT_SERVER_URL))
-        except Exception:
+        response = httpx.get(f"{base_url}/api/maps", timeout=timeout)
+        if response.status_code != 200:
             return False
+        # Verify it's actually the go-towerfall server by checking response format
+        data = response.json()
+        return isinstance(data, dict) and "maps" in data
+    except Exception:
+        return False
 
 
 # With TOWERFALL_REQUIRE_SERVER=1 (as CI sets), an unreachable server fails the
