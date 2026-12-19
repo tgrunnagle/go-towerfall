@@ -6,12 +6,12 @@ This directory contains Kubernetes manifests for deploying the go-towerfall appl
 
 ### Required Tools
 
-- Docker Desktop with WSL2 backend (Windows) or Docker (Linux/Mac)
+- Docker: Docker Desktop (with the WSL2 backend on Windows), Docker Desktop, OrbStack or Colima on macOS, or Docker Engine on Linux
 - kubectl
 - kind (Kubernetes in Docker) - install via `task k8s:install-kind`
 - [Git LFS](https://git-lfs.com), with the LFS objects fetched (`git lfs pull`): the bot2 image contains the shipped models, and its build fails on an LFS pointer
 - Cloudflare account with a configured tunnel (only for external access)
-- envsubst, only to run `install.sh` (Linux/Mac; on Windows `install.ps1` substitutes variables itself)
+- bash, which runs `install.sh` (the k8s tasks run it too): the bash of macOS (3.2) or Linux, or on Windows the one [Git for Windows](https://gitforwindows.org) installs. It needs no other tool
 
 ### Environment Variables
 
@@ -171,15 +171,7 @@ K8S_TUNNEL=false ./install.sh --apply
 ./install.sh --apply
 ```
 
-On Windows PowerShell:
-
-```powershell
-# Local testing, without the Cloudflare tunnel
-$env:K8S_TUNNEL = "false"; .\install.ps1 -Apply
-
-# With the tunnel (requires .env from step 4)
-$env:K8S_TUNNEL = "true"; .\install.ps1 -Apply
-```
+On Windows, run these in Git Bash.
 
 ### 6. Verify Deployment
 
@@ -553,7 +545,7 @@ This comes from Cloudflare's documentation and the source of `cloudflared`, not 
 | bot2 serves bots on the CPU | Its image has the CPU build of PyTorch, which makes it several gigabytes smaller than one with CUDA. The models are small enough for one CPU to run every bot. Training, which can use a GPU, runs from a checkout |
 | bot2 has one replica and the strategy `Recreate` | A pod knows only the bots it runs, so with two pods a request to remove a bot could reach the wrong one, and each would allow the full number of bots |
 | 2 cloudflared replicas | High availability for tunnel |
-| envsubst for templating | Simple, standard tool for environment variable substitution in manifests (restricted to our variables so nginx's `$uri` etc. survive; `install.ps1` does the same substitution natively) |
+| `${VAR}` templating in plain bash | `install.sh` replaces only its own `${VAR}` placeholders, so nginx's `$uri` etc. survive, and needs no envsubst, so one script runs on Linux, macOS and Windows (Git Bash) |
 | Per-checkout clusters by default | Parallel worktrees and coding agents don't collide on cluster names, image tags, kubectl context, or the tunnel |
 | .env.example + .env pattern | Provides documentation while keeping secrets out of git |
 | kind for local dev | Lightweight, Docker-based Kubernetes for fast iteration |

@@ -40,6 +40,30 @@ A Go-based WebSocket server with a React frontend designed for multiplayer onlin
 - `/k8s` - Kubernetes manifests for a local kind cluster
 - `/docs` - Architecture documentation
 
+## Development Setup
+
+The repository is developed on macOS (Apple Silicon) and Windows, and CI runs on Linux.
+Every task is a [go-task](https://taskfile.dev/installation/) task (`task --list`), which
+runs its commands in its own POSIX shell on every OS, so they are the same everywhere.
+The one script, `k8s/install.sh`, runs in bash: macOS and Linux have it, and on Windows
+[Git for Windows](https://gitforwindows.org) installs it (Git Bash).
+
+| Tool | For | macOS (Homebrew) | Windows (winget) |
+|------|-----|------------------|------------------|
+| git and Git LFS | everything | `brew install git git-lfs` | `winget install Git.Git GitHub.GitLFS` |
+| go-task | every `task` | `brew install go-task` | `winget install Task.Task` |
+| Go (the `toolchain` in `backend/go.mod`) | backend | `brew install go` | `winget install GoLang.Go` |
+| uv (installs Python 3.11 itself) | bot2 | `brew install uv` | `winget install astral-sh.uv` |
+| Node 24 | frontend, browser tests | `brew install node@24` | `winget install Schniz.fnm`, then `fnm install 24` |
+| Docker with Compose 2.23.1 or later | `task compose`, images, kind | Docker Desktop, OrbStack or Colima | Docker Desktop |
+| kubectl and kind | `k8s:*` tasks | `brew install kubectl kind` | `winget install Kubernetes.kubectl`, then `task k8s:install-kind` |
+
+Run `git lfs install` once before cloning. `task be:test:race` also needs a C compiler:
+the Xcode command line tools on macOS (`xcode-select --install`), or gcc or clang on PATH
+on Windows. The bot2 tasks install the CUDA build of PyTorch on Windows and Linux and
+the Apple Silicon build on macOS; Intel Macs, for which PyTorch has no build, can run the
+Bot Service only in Docker (`task compose`).
+
 ## Running the Application
 
 ### Using Docker Compose (Recommended)

@@ -21,16 +21,13 @@
 #                   Base URL of an OTLP/HTTP receiver that the backend sends its SIEM events
 #                   to, e.g. http://collector.example.svc:4318 (default: none, which sends no events).
 #                   Changing it restarts the backend, which ends the games in progress.
+#
+# Runs on Linux, macOS and Windows (Git Bash), and on the bash 3.2 that macOS ships:
+# no associative arrays, mapfile or ${var,,}.
 set -euo pipefail
 
-# Validate envsubst is available
-command -v envsubst >/dev/null 2>&1 || {
-  echo "ERROR: envsubst not found. Install it with: task k8s:install-envsubst"
-  exit 1
-}
-
 # Load .env file if present. Settings already in the environment (e.g. passed by
-# the k8s:* tasks) win over .env, matching install.ps1.
+# the k8s:* tasks) win over .env.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SETTINGS=(IMAGE_REGISTRY IMAGE_TAG BACKEND_IMAGE FRONTEND_IMAGE BOT2_IMAGE
   K8S_CONTEXT K8S_TUNNEL K8S_BOT2 BACKEND_REPLICAS SIEM_OTLP_ENDPOINT
@@ -67,8 +64,8 @@ if ! [[ "$BACKEND_REPLICAS" =~ ^[1-9][0-9]*$ ]]; then
   exit 1
 fi
 
-# It is substituted into YAML. The pattern is the same as in install.ps1. The message leaves
-# the value out, as a refused one could hold a password
+# It is substituted into YAML. The message leaves the value out, as a refused one could hold
+# a password
 if [[ -n "$SIEM_OTLP_ENDPOINT" ]] &&
   ! [[ "$SIEM_OTLP_ENDPOINT" =~ ^https?://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:[0-9]{1,5})?(/[A-Za-z0-9._~/-]*)?$ ]]; then
   echo "ERROR: SIEM_OTLP_ENDPOINT is not http:// or https:// with a lowercase host and an optional port and path, such as http://collector.example.svc:4318"
@@ -111,9 +108,31 @@ fi
 rm -rf "$SCRIPT_DIR/generated"
 mkdir -p "$SCRIPT_DIR/generated"
 
-# Process templates with envsubst, substituting only our variables (nginx's
-# $uri, $host, etc. must pass through untouched)
-export_vars=$(printf '${%s} ' "${SUBST_VARS[@]}")
+# Prints a template with each ${VAR} placeholder of SUBST_VARS replaced by the variable's
+# value (empty if unset), in one pass as envsubst does, so a value is never substituted
+# into. Every other $ is left alone: nginx's $uri, $host, etc. must pass through untouched.
+# Pure bash, so no envsubst is needed. It cuts the text at each "${" rather than using
+# ${text//pattern/value}, whose value bash 5.2 treats as special where it holds a & and
+# bash 3.2 handles quotes in differently.
+substitute() {
+  local rest out name
+  local known=" ${SUBST_VARS[*]} "
+  IFS= read -r -d '' rest < "$1" || true
+  out=""
+  while [[ "$rest" == *'${'* ]]; do
+    out+=${rest%%'${'*}
+    rest=${rest#*'${'}
+    name=${rest%%\}*}
+    if [[ "$rest" == *\}* && "$known" == *" $name "* ]]; then
+      out+=${!name:-}
+      rest=${rest#*\}}
+    else
+      out+='${'
+    fi
+  done
+  printf '%s' "$out$rest"
+}
+
 files_processed=0
 while IFS= read -r -d '' template; do
   relative_path="${template#$SCRIPT_DIR/templates/}"
@@ -125,7 +144,7 @@ while IFS= read -r -d '' template; do
   fi
   output_file="$SCRIPT_DIR/generated/$relative_path"
   mkdir -p "$(dirname "$output_file")"
-  envsubst "$export_vars" < "$template" > "$output_file"
+  substitute "$template" > "$output_file"
   echo "Generated: $output_file"
   files_processed=$((files_processed + 1))
 done < <(find "$SCRIPT_DIR/templates" -name "*.yaml" -print0)
