@@ -1,0 +1,520 @@
+"""Unit tests for the champion gate, over scripted evaluations and a fake eval env."""
+
+import math
+from collections import Counter
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+from gymnasium import spaces
+from stable_baselines3.common.vec_env.base_vec_env import (
+    VecEnv,
+    VecEnvIndices,
+    VecEnvObs,
+    VecEnvStepReturn,
+)
+
+from bot.controls import CONTROL_DIMS
+from bot.gym.opponents import Opponent, stationary_opponent
+from bot.models.scenarios import MAP_TYPES, Scenario, ScenarioSpec
+from bot.observation.egocentric import EgocentricObservationBuilder
+from bot.training.champion_gate import (
+    ChampionGate,
+    EnvCellPlayer,
+    GateConfig,
+    GateConfigError,
+    GateResult,
+    deal_rooms,
+    load_gate_config,
+    load_gate_player,
+    split_episodes,
+)
+from bot.training.opponent_pool import DecisionIntervalError
+from bot.training.policy_rollout import PolicyEvaluation
+from bot.training.registry import ModelRegistry
+from tests.unit.registry_models import add_sb3_model
+
+LAYOUTS: dict[str, list[str]] = {
+    m: ["....", "JSCB"] if m == "foundry" else ["....", "BBBB"] for m in MAP_TYPES
+}
+"""The seven shipped maps: the Foundry has every hazard, the others none."""
+
+P = ("ppo_gen_003", "ppo_gen_002", "ppo_gen_001")
+"""Three previous champions, newest first."""
+
+
+def _ticks(c: int, share: float) -> bool:
+    """Whether the c-th of a run of trials is a success, spreading a share of
+    successes evenly over the run, so that any first n trials hold the share's
+    nearest whole number of successes."""
+    return math.floor((c + 1) * share + 0.5) > math.floor(c * share + 0.5)
+
+
+class ScriptedPlayer:
+    """Plays a cell's rooms with outcomes from a script, spread evenly over each
+    map's episodes, and records each call.
+
+    Each opponent list has a decisive win rate and a draw share; `per_map`
+    replaces the decisive win rate of one opponent list on one map.
+    """
+
+    def __init__(
+        self,
+        rates: dict[tuple[str, ...], tuple[float, float]],
+        per_map: dict[tuple[tuple[str, ...], str], float] | None = None,
+    ) -> None:
+        self.rates = rates
+        self.per_map = per_map or {}
+        self.calls: list[tuple[tuple[str, ...], list[list[Scenario]], int]] = []
+        self._counts: dict[tuple[tuple[str, ...], str], list[int]] = {}
+
+    def __call__(
+        self, opponents: tuple[str, ...], rooms: list[list[Scenario]], seed: int
+    ) -> PolicyEvaluation:
+        self.calls.append((opponents, rooms, seed))
+        win, draw = self.rates[opponents]
+        evaluation = PolicyEvaluation()
+        for room in rooms:
+            for scenario in room:
+                rate = self.per_map.get((opponents, scenario.map_type), win)
+                key = (opponents, scenario.map_type)
+                count = self._counts.setdefault(key, [0, 0])
+                if _ticks(count[0], draw):
+                    outcome = "draw"
+                else:
+                    outcome = "win" if _ticks(count[1], rate) else "loss"
+                    count[1] += 1
+                count[0] += 1
+                _append(evaluation, outcome, scenario)
+        return evaluation
+
+
+def _append(evaluation: PolicyEvaluation, outcome: str, scenario: Scenario) -> None:
+    evaluation.rewards.append(0.0)
+    evaluation.lengths.append(1)
+    evaluation.kills.append(int(outcome == "win"))
+    evaluation.deaths.append(int(outcome == "loss"))
+    evaluation.outcomes.append(outcome)
+    evaluation.causes.append(None if outcome == "draw" else "arrow")
+    evaluation.trades.append(False)
+    evaluation.catches.append(0)
+    evaluation.shots.append(0)
+    evaluation.dashes.append(0)
+    evaluation.scenarios.append(scenario.as_info())
+
+
+PASSING = {
+    ("rule_based",): (0.95, 0.0),
+    (P[0],): (0.75, 0.1),
+    (P[1],): (0.75, 0.1),
+    (P[2],): (0.75, 0.1),
+    (P[0], P[0]): (0.6, 0.0),
+    (P[0], P[1]): (0.6, 0.0),
+    ("rule_based", "rule_based"): (0.6, 0.0),
+}
+
+
+def _run(
+    player: Callable[..., PolicyEvaluation],
+    previous: Sequence[str] = P,
+    config: GateConfig | None = None,
+) -> GateResult:
+    gate = ChampionGate(config or GateConfig(), LAYOUTS, player)
+    return gate.run("ppo_gen_004", previous)
+
+
+def _names(result: GateResult) -> list[str]:
+    return [r.cell.name for r in result.cells]
+
+
+class TestGateConfig:
+    """The gate config and its checks."""
+
+    def test_defaults(self) -> None:
+        config = GateConfig()
+        assert config.thresholds.rule_based == 0.80
+        assert config.thresholds.previous == 0.55
+        assert config.episodes.previous == 3_584
+        assert config.episodes.rule_based_main == 3_584
+        assert config.episodes.crowd == 224
+
+    def test_validation(self, tmp_path: Path) -> None:
+        """AC1.6: an unknown key, a threshold outside [0, 1] and an episode count
+        of 0 are refused, naming the field."""
+        file = tmp_path / "gate.yaml"
+        cases = {
+            "colour: red\n": "colour",
+            "thresholds:\n  previous: 1.2\n": "thresholds.previous",
+            "thresholds:\n  crowd: -0.1\n": "thresholds.crowd",
+            "episodes:\n  older: 0\n": "episodes.older",
+            "thresholds:\n  shade: 0.5\n": "thresholds.shade",
+        }
+        for text, field in cases.items():
+            file.write_text(text)
+            with pytest.raises(GateConfigError, match=field.replace(".", r"\.")):
+                load_gate_config(file)
+
+    def test_reads_a_file(self, tmp_path: Path) -> None:
+        file = tmp_path / "gate.yaml"
+        file.write_text(
+            "thresholds:\n  previous: 0.6\n"
+            "episodes:\n  previous: 56\n"
+            "scenarios:\n  spikes: on\n  maps: [default, foundry]\n"
+            "num_envs: 8\n"
+        )
+        config = load_gate_config(file)
+        assert config.thresholds.previous == 0.6
+        assert config.thresholds.older == 0.55
+        assert config.episodes.previous == 56
+        assert config.scenarios == ScenarioSpec(
+            spikes="on", maps=["default", "foundry"]
+        )
+        assert config.num_envs == 8
+        file.write_text("")
+        assert load_gate_config(file) == GateConfig()
+        file.write_text("thresholds: [")
+        with pytest.raises(GateConfigError, match="not valid YAML"):
+            load_gate_config(file)
+
+
+class TestChampionGate:
+    """The gate's cells, their order, and where it stops."""
+
+    def test_all_cells_pass(self) -> None:
+        """AC1.1: three previous champions, every cell passing: 6 opponent cells,
+        7 per-map cells and 10 per-switch cells."""
+        result = _run(ScriptedPlayer(PASSING))
+
+        assert result.passed
+        assert result.not_run == []
+        assert all(r.outcome == "pass" for r in result.cells)
+        names = _names(result)
+        assert names[:6] == [
+            "rule-based",
+            "previous",
+            "older",
+            "older",
+            "crowd",
+            "mixed crowd",
+        ]
+        assert [r.cell.opponents for r in result.cells[:6]] == [
+            ("rule_based",),
+            (P[0],),
+            (P[1],),
+            (P[2],),
+            (P[0], P[0]),
+            (P[0], P[1]),
+        ]
+        assert names[6:13] == [f"map {m}" for m in sorted(MAP_TYPES)]
+        assert names[13:] == [
+            f"{s} {side}"
+            for s in (
+                "item_drops",
+                "sudden_death",
+                "jump_pads",
+                "spikes",
+                "crumbling_platforms",
+            )
+            for side in ("on", "off")
+        ]
+        by_name = {r.cell.name: r for r in result.cells}
+        # The main cell's episodes are split among the per-map and per-switch
+        # cells: 512 per map, 1,792 per side of items and sudden death, and 256
+        # per side of a hazard, which only the Foundry has.
+        assert [by_name[f"map {m}"].episodes for m in MAP_TYPES] == [512] * 7
+        assert by_name["item_drops on"].episodes == 1_792
+        assert by_name["sudden_death off"].episodes == 1_792
+        assert by_name["spikes on"].episodes == 256
+        assert by_name["jump_pads off"].episodes == 256
+        assert by_name["crowd"].cell.rate_kind == "win"
+        assert by_name["previous"].cell.rate_kind == "decisive"
+        report = result.to_dict()
+        assert report["result"] == "pass"
+        assert len(report["cells"]) == 23
+
+    def test_stops_at_first_failing_cell(self) -> None:
+        """AC1.2: a previous cell at a decisive 0.60 over 3,584 episodes with 10%
+        draws passes, its lower bound about 0.58; at 0.56 it fails, its lower bound
+        about 0.54, and no later cell runs."""
+        passing = _run(ScriptedPlayer({**PASSING, (P[0],): (0.60, 0.1)}))
+        previous = passing.cells[1]
+        assert previous.cell.name == "previous"
+        assert previous.episodes == 3_584
+        assert previous.draws == pytest.approx(358, abs=8)
+        assert previous.rate == pytest.approx(0.60, abs=0.005)
+        assert previous.lower_bound == pytest.approx(0.58, abs=0.005)
+        assert previous.outcome == "pass"
+
+        player = ScriptedPlayer({**PASSING, (P[0],): (0.56, 0.1)})
+        failing = _run(player)
+        assert not failing.passed
+        assert _names(failing) == ["rule-based", "previous"]
+        previous = failing.cells[1]
+        assert previous.rate == pytest.approx(0.56, abs=0.005)
+        assert previous.lower_bound == pytest.approx(0.54, abs=0.005)
+        assert previous.outcome == "fail"
+        assert len(failing.not_run) == 21
+        assert failing.not_run[0].name == "older"
+        # Nothing after the previous cell was played.
+        assert {opponents for opponents, _, _ in player.calls} == {
+            ("rule_based",),
+            (P[0],),
+        }
+        assert failing.to_dict()["result"] == "fail"
+
+    def test_per_map_cell_fails(self) -> None:
+        """AC1.3: the opponent cells pass, but the Foundry's 512 episodes of the
+        main cell, at a decisive 0.45, fail the Foundry per-map cell."""
+        player = ScriptedPlayer(PASSING, per_map={((P[0],), "foundry"): 0.45})
+        result = _run(player)
+
+        assert not result.passed
+        assert [r.outcome for r in result.cells[:6]] == ["pass"] * 6
+        failed = result.cells[-1]
+        assert failed.cell.name == "map foundry"
+        assert failed.episodes == 512
+        assert failed.rate == pytest.approx(0.45, abs=0.005)
+        assert failed.outcome == "fail"
+        assert _names(result)[-2] == "map default"
+        assert result.not_run[0].name == "map hourglass"
+
+    def test_episodes_spread_over_scenarios(self) -> None:
+        """AC1.4: the previous cell's 3,584 episodes are 512 per map, each map
+        played in an eval env of its own; the Foundry's 512 are 16 per scenario,
+        each other map's 128 per scenario."""
+        envs: list[FakeScenarioEnv] = []
+
+        def env_factory(**kwargs: Any) -> FakeScenarioEnv:
+            envs.append(FakeScenarioEnv(**kwargs))
+            return envs[-1]
+
+        player = EnvCellPlayer(
+            ZeroPolicy(),
+            1,
+            _stationary,
+            GateConfig(),
+            "http://fake",
+            env_factory,
+        )
+        played: dict[tuple[str, ...], PolicyEvaluation] = {}
+
+        def recording(
+            opponents: tuple[str, ...], rooms: list[list[Scenario]], seed: int
+        ) -> PolicyEvaluation:
+            evaluation = player(opponents, rooms, seed)
+            played.setdefault(opponents, PolicyEvaluation())
+            for name in vars(evaluation):
+                getattr(played[opponents], name).extend(getattr(evaluation, name))
+            return evaluation
+
+        result = _run(recording)
+
+        assert result.passed
+        main = played[(P[0],)]
+        assert main.episodes == 3_584
+        scenarios = [Scenario.from_info(s) for s in main.scenarios if s]
+        assert Counter(s.map_type for s in scenarios) == {m: 512 for m in MAP_TYPES}
+        per_scenario = Counter(scenarios)
+        foundry = [n for s, n in per_scenario.items() if s.map_type == "foundry"]
+        assert sorted(foundry) == [16] * 32
+        others = [n for s, n in per_scenario.items() if s.map_type != "foundry"]
+        assert sorted(others) == [128] * 24
+        # Every eval env plays one map, in at most num_envs rooms.
+        for env in envs:
+            assert len({s.map_type for r in env.rooms for s in r}) == 1
+            assert env.num_envs == min(16, sum(len(r) for r in env.rooms))
+        assert all(env.closed for env in envs)
+
+    def test_champion_zero_and_skipped_side(self) -> None:
+        """AC1.5: champion 0's main cell is the rule-based cell at 3,584 episodes,
+        its crowd two rule_based, with no previous, older or mixed crowd cell; with
+        spikes on, the spikes switch's off side is skipped."""
+        config = GateConfig(scenarios=ScenarioSpec(spikes="on"))
+        player = ScriptedPlayer(PASSING)
+        result = _run(player, previous=(), config=config)
+
+        assert result.passed
+        names = _names(result)
+        assert names[:2] == ["rule-based", "crowd"]
+        assert not {"previous", "older", "mixed crowd"} & set(names)
+        assert result.cells[0].episodes == 3_584
+        assert result.cells[1].cell.opponents == ("rule_based", "rule_based")
+        by_name = {r.cell.name: r for r in result.cells}
+        assert by_name["map foundry"].episodes == 512
+        assert by_name["spikes off"].outcome == "skipped"
+        assert by_name["spikes off"].episodes == 0
+        assert by_name["spikes on"].outcome == "pass"
+        assert by_name["spikes on"].episodes == 512
+        assert by_name["jump_pads on"].episodes == 256
+        assert len(names) == 2 + 7 + 10
+
+    def test_decision_intervals(self, tmp_path: Path) -> None:
+        """AC1.7: a gated model of 12 decision ticks plays at 3 decision steps in
+        rooms of 4 ticks per step; a previous champion of 6 decision ticks is
+        refused before any room is created, naming the model and both values."""
+        registry = ModelRegistry(tmp_path / "registry")
+        gated = add_sb3_model(registry, decision_ticks=12)
+        six = add_sb3_model(registry, decision_ticks=6)
+        eight = add_sb3_model(registry, decision_ticks=8)
+        envs: list[FakeScenarioEnv] = []
+
+        def env_factory(**kwargs: Any) -> FakeScenarioEnv:
+            envs.append(FakeScenarioEnv(**kwargs))
+            return envs[-1]
+
+        config = GateConfig()
+        with pytest.raises(DecisionIntervalError) as refused:
+            load_gate_player(
+                registry, gated, [eight, six], config, "http://fake", env_factory
+            )
+        message = str(refused.value)
+        assert f"'{six}' decides every 6 ticks" in message
+        assert "4 ticks per step" in message
+        assert envs == []
+
+        player = load_gate_player(
+            registry, gated, [eight], config, "http://fake", env_factory
+        )
+        assert player.decision_steps == 3
+        rooms = deal_rooms("default", [Scenario("default", False, False)], 4, 2, 0)
+        player((eight,), rooms, 0)
+        player(("rule_based", eight), rooms, 0)
+        assert [(e.ticks_per_step, e.decision_steps) for e in envs] == [(4, 3)] * 2
+        assert [len(e.opponents) for e in envs] == [1, 2]
+
+    def test_previous_must_be_playable(self) -> None:
+        gate = ChampionGate(GateConfig(), LAYOUTS, ScriptedPlayer(PASSING))
+        for previous, message in [
+            (("a", "b", "c", "d"), "at most 3"),
+            (("a", "a"), "named twice"),
+            (("ppo_gen_004",), "its own previous"),
+            (("",), "empty name"),
+        ]:
+            with pytest.raises(ValueError, match=message):
+                gate.run("ppo_gen_004", previous)
+
+    def test_a_cell_without_decisive_episodes_fails(self) -> None:
+        result = _run(ScriptedPlayer({**PASSING, ("rule_based",): (0.0, 1.0)}))
+        assert _names(result) == ["rule-based"]
+        assert result.cells[0].draws == 224
+        assert result.cells[0].outcome == "fail"
+
+
+class TestDealing:
+    def test_split_episodes(self) -> None:
+        """A remainder goes to the first maps."""
+        assert split_episodes(10, ["a", "b", "c"]) == {"a": 4, "b": 3, "c": 3}
+        assert split_episodes(2, ["a", "b", "c"]) == {"a": 1, "b": 1, "c": 0}
+
+    def test_deal_rooms_round_robin(self) -> None:
+        scenarios = [
+            Scenario("default", i, d) for i in (True, False) for d in (True, False)
+        ]
+        rooms = deal_rooms("default", scenarios, 10, 4, seed=3)
+        assert [len(r) for r in rooms] == [3, 3, 2, 2]
+        # A pile holds each scenario once: two full piles and two more cards.
+        counts = Counter(s for r in rooms for s in r)
+        assert sorted(counts.values()) == [2, 2, 3, 3]
+        # Each room's cards are grouped by scenario, in the scenarios' order.
+        order = {s: i for i, s in enumerate(scenarios)}
+        assert all([order[s] for s in r] == sorted(order[s] for s in r) for r in rooms)
+        assert len(deal_rooms("default", scenarios, 2, 4, seed=3)) == 2
+
+
+class ZeroPolicy:
+    def predict(
+        self,
+        observation: Any,
+        state: Any = None,
+        episode_start: Any = None,
+        deterministic: bool = False,
+    ) -> tuple[np.ndarray, Any]:
+        return np.zeros((len(observation), len(CONTROL_DIMS)), dtype=np.int64), None
+
+
+def _stationary(name: str, seed: int) -> Opponent:
+    return stationary_opponent
+
+
+class FakeScenarioEnv(VecEnv):
+    """Ends every room's episode on every step, a win, in the room's scenario
+    for that episode; records what it was made with."""
+
+    def __init__(
+        self,
+        *,
+        num_envs: int,
+        room_scenarios: list[list[Scenario]],
+        ticks_per_step: int,
+        decision_steps: int,
+        opponent: Opponent,
+        extra_opponents: Sequence[Opponent],
+        **kwargs: Any,
+    ) -> None:
+        self.rooms = room_scenarios
+        self.ticks_per_step = ticks_per_step
+        self.decision_steps = decision_steps
+        self.opponents = [opponent, *extra_opponents]
+        self.kwargs = kwargs
+        self.closed = False
+        self._episodes = [0] * num_envs
+        self._size = EgocentricObservationBuilder().size
+        super().__init__(
+            num_envs,
+            EgocentricObservationBuilder().observation_space(),
+            spaces.MultiDiscrete(list(CONTROL_DIMS)),
+        )
+
+    def _obs(self) -> np.ndarray:
+        return np.zeros((self.num_envs, self._size), dtype=np.float32)
+
+    def reset(self) -> VecEnvObs:
+        return self._obs()
+
+    def step_async(self, actions: np.ndarray) -> None:
+        pass
+
+    def step_wait(self) -> VecEnvStepReturn:
+        infos: list[dict[str, Any]] = []
+        for i, room in enumerate(self.rooms):
+            scenario = room[min(self._episodes[i], len(room) - 1)]
+            self._episodes[i] += 1
+            infos.append(
+                {
+                    "episode": {
+                        "r": 1.0,
+                        "l": 1,
+                        "outcome": "win",
+                        "scenario": scenario.as_info(),
+                    }
+                }
+            )
+        dones = np.ones(self.num_envs, dtype=np.bool_)
+        return self._obs(), np.ones(self.num_envs, dtype=np.float32), dones, infos
+
+    def close(self) -> None:
+        self.closed = True
+
+    def get_attr(self, attr_name: str, indices: VecEnvIndices = None) -> list[Any]:
+        return [None] * self.num_envs
+
+    def set_attr(
+        self, attr_name: str, value: Any, indices: VecEnvIndices = None
+    ) -> None:
+        raise NotImplementedError
+
+    def env_method(
+        self,
+        method_name: str,
+        *method_args: Any,
+        indices: VecEnvIndices = None,
+        **method_kwargs: Any,
+    ) -> list[Any]:
+        raise NotImplementedError
+
+    def env_is_wrapped(
+        self, wrapper_class: type, indices: VecEnvIndices = None
+    ) -> list[bool]:
+        return [False] * self.num_envs

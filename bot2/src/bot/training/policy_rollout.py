@@ -3,7 +3,7 @@
 Used by the orchestrator's periodic evaluation and by `bot model evaluate`.
 Episode results come from the `infos[i]["episode"]` entry the stepped
 environment writes when an episode ends (return, length, kills, deaths,
-outcome and its cause, trade, catches, shots and dashes). The win rate is
+outcome and its cause, trade, catches, shots, dashes and scenario). The win rate is
 reported with a 95% Wilson score interval.
 """
 
@@ -81,6 +81,8 @@ class PolicyEvaluation:
         catches: Arrows the agent caught in each episode
         shots: Arrows the agent shot in each episode
         dashes: Dashes the agent started in each episode
+        scenarios: The map and switches each episode was played with, as
+            `Scenario.as_info` writes them (None when the env did not report one)
     """
 
     rewards: list[float] = field(default_factory=list)
@@ -93,6 +95,7 @@ class PolicyEvaluation:
     catches: list[int] = field(default_factory=list)
     shots: list[int] = field(default_factory=list)
     dashes: list[int] = field(default_factory=list)
+    scenarios: list[dict[str, Any] | None] = field(default_factory=list)
 
     @property
     def episodes(self) -> int:
@@ -243,4 +246,5 @@ def run_policy_episodes(
             result.catches.append(int(episode.get("catches", 0)))
             result.shots.append(int(episode.get("shots", 0)))
             result.dashes.append(int(episode.get("dashes", 0)))
+            result.scenarios.append(episode.get("scenario"))
     return result

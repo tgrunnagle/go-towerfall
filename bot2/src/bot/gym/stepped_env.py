@@ -43,6 +43,11 @@ request. The new room continues the env's episode count, so its seeds do not
 repeat earlier episodes'. `infos[i]["episode"]["scenario"]` holds the map and the
 five switches each episode was played with.
 
+With `room_scenarios` instead of a deck, each room plays a list of scenarios given
+up front, one episode each, in order, and keeps its last one after the list ends.
+A room is closed and created again only when its next scenario differs from its
+current one. A champion gate deals its cards this way.
+
 Each player sees what the server would show it: the
 learner's observation and each opponent's input come from that player's view of
 the room, in which every other cloaked player is replaced by its hidden state.
@@ -402,6 +407,7 @@ class SteppedVecEnv(VecEnv):
         room_settings: RoomSettings | None = None,
         scenarios: ScenarioSettings | None = None,
         scenario_episodes: int = DEFAULT_SCENARIO_EPISODES,
+        room_scenarios: Sequence[Sequence[Scenario]] | None = None,
         max_episode_steps: int = DEFAULT_MAX_EPISODE_STEPS,
         disable_respawn_timer: bool = True,
         opponent: Opponent = stationary_opponent,
@@ -436,6 +442,11 @@ class SteppedVecEnv(VecEnv):
                 other than the default ones
             scenario_episodes: Episodes a room plays in one scenario before it
                 takes the next card, with scenarios
+            room_scenarios: Each room's scenarios, one episode each in order, in
+                place of a deck: room i plays room_scenarios[i] and keeps its last
+                scenario after it. scenarios, if given, gives their item and lava
+                settings; not allowed with map_type or room_settings other than
+                the default ones
             max_episode_steps: Server steps before an episode is truncated, unless
                 termination_config sets its own limit
             disable_respawn_timer: Respawn killed players within the tick
@@ -458,8 +469,9 @@ class SteppedVecEnv(VecEnv):
             ValueError: If num_envs, ticks_per_step, decision_steps, seed or
                 setup_retries is out of range, a last_standing termination_config does not
                 wait for every opponent's death, both map_type and
-                room_settings are given, scenarios is given with either, or
-                scenario_episodes is below 1
+                room_settings are given, scenarios or room_scenarios is given
+                with either, scenario_episodes is below 1, or room_scenarios
+                does not hold one non-empty list per room
         """
         if num_envs < 1:
             raise ValueError(f"num_envs must be at least 1, got {num_envs}")
@@ -483,13 +495,20 @@ class SteppedVecEnv(VecEnv):
                 "Give map_type or room_settings, not both (room_settings has "
                 "map_type and map_types)"
             )
-        if scenarios is not None and (
+        if (scenarios is not None or room_scenarios is not None) and (
             map_type is not None
             or (room_settings is not None and room_settings != RoomSettings())
         ):
             raise ValueError(
                 "Give scenarios or fixed room settings (map_type, room_settings), "
                 "not both"
+            )
+        if room_scenarios is not None and (
+            len(room_scenarios) != num_envs or not all(room_scenarios)
+        ):
+            raise ValueError(
+                f"room_scenarios must hold a non-empty list for each of the "
+                f"{num_envs} rooms"
             )
         if scenario_episodes < 1:
             raise ValueError(
@@ -503,6 +522,9 @@ class SteppedVecEnv(VecEnv):
         self.room_settings = room_settings or RoomSettings(map_type=map_type)
         self.scenarios = scenarios
         self.scenario_episodes = scenario_episodes
+        self.room_scenarios = (
+            None if room_scenarios is None else [list(r) for r in room_scenarios]
+        )
         self._deck: ScenarioDeck | None = None
         self.disable_respawn_timer = disable_respawn_timer
         self.opponents: list[Opponent] = [opponent, *extra_opponents]
@@ -586,7 +608,11 @@ class SteppedVecEnv(VecEnv):
             SteppedEnvError: If a request or room fails
         """
         if not self._rooms:
-            if self.scenarios is not None and self._deck is None:
+            if (
+                self.scenarios is not None
+                and self.room_scenarios is None
+                and self._deck is None
+            ):
                 self._deck = self._build_deck(self.scenarios)
             self._rooms = [self._create_room(i) for i in range(self.num_envs)]
         indices = list(range(self.num_envs))
@@ -870,7 +896,7 @@ class SteppedVecEnv(VecEnv):
                 dead in a free-for-all
         """
         free_for_all = {"disableRespawn": True} if len(self.opponents) > 1 else {}
-        scenario, room_settings = self._next_scenario(env_index)
+        scenario, room_settings = self._next_scenario(env_index, episode)
         map_type = room_settings.map_for(env_index)
         settings = room_settings.create_fields()
         created = self._setup_request(
@@ -932,9 +958,25 @@ class SteppedVecEnv(VecEnv):
             room.player_ids.append(opponent_id)
         return room
 
-    def _next_scenario(self, env_index: int) -> tuple[Scenario, RoomSettings]:
-        """What an env's new room plays: the deck's next card and its settings
-        with scenarios, else the run's room settings and their scenario."""
+    def _room_scenario(self, env_index: int, episode: int) -> Scenario | None:
+        """The scenario an env's episode plays from room_scenarios, or None
+        without them."""
+        if self.room_scenarios is None:
+            return None
+        scenarios = self.room_scenarios[env_index]
+        return scenarios[min(episode, len(scenarios) - 1)]
+
+    def _next_scenario(
+        self, env_index: int, episode: int
+    ) -> tuple[Scenario, RoomSettings]:
+        """What an env's new room plays: its scenario for the episode with
+        room_scenarios, the deck's next card with scenarios, else the run's room
+        settings; and the room settings of that."""
+        scenario = self._room_scenario(env_index, episode)
+        if scenario is not None:
+            return scenario, (self.scenarios or ScenarioSettings()).room_settings(
+                scenario
+            )
         if self._deck is not None and self.scenarios is not None:
             scenario = self._deck.deal()
             return scenario, self.scenarios.room_settings(scenario)
@@ -942,6 +984,22 @@ class SteppedVecEnv(VecEnv):
         return Scenario.from_room_settings(settings, settings.map_for(env_index)), (
             settings
         )
+
+    def map_layouts(self) -> dict[str, list[str]]:
+        """Each of the server's maps' layouts (a row of cells per string), by
+        map type, from `GET /api/maps`. Creates no room.
+
+        Raises:
+            SteppedEnvError: If the maps cannot be read, or the server sends no
+                layouts
+        """
+        maps = self._get_maps()
+        if not any(info.layout for info in maps.maps):
+            raise SteppedEnvError(
+                f"{MAPS_ENDPOINT} sent no map layouts, which scenarios need: the "
+                "game server predates them; rebuild it from this checkout"
+            )
+        return {info.type: list(info.layout) for info in maps.maps}
 
     def _build_deck(self, scenarios: ScenarioSettings) -> ScenarioDeck:
         """The deck of the scenarios allowed on the server's maps, in an order
@@ -951,13 +1009,7 @@ class SteppedVecEnv(VecEnv):
             SteppedEnvError: If the maps cannot be read, or a map of the
                 scenarios is not on the server or has no layout
         """
-        maps = self._get_maps()
-        if not any(info.layout for info in maps.maps):
-            raise SteppedEnvError(
-                f"{MAPS_ENDPOINT} sent no map layouts, which scenarios need: the "
-                "game server predates them; rebuild it from this checkout"
-            )
-        layouts = {info.type: info.layout for info in maps.maps}
+        layouts = self.map_layouts()
         try:
             return ScenarioDeck(build_scenarios(scenarios.spec, layouts), self.run_seed)
         except ValueError as e:
@@ -1004,8 +1056,12 @@ class SteppedVecEnv(VecEnv):
 
     def _scenario_due(self, env_index: int) -> bool:
         """Whether an env's room has played its scenario's episodes and takes a
-        new card before its next episode."""
+        new card before its next episode; with room_scenarios, whether its next
+        episode's scenario differs from its room's."""
         room = self._rooms[env_index]
+        listed = self._room_scenario(env_index, room.episode)
+        if listed is not None:
+            return listed != room.scenario
         return (
             self._deck is not None
             and room.episode - room.first_episode >= self.scenario_episodes

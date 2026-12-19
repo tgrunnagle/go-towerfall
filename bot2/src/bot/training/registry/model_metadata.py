@@ -13,7 +13,6 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from bot.models import DEFAULT_TICKS_PER_STEP, MAX_TICKS_PER_STEP, TICK_MS
 
-
 Difficulty = Literal["easy", "medium", "hard"]
 """A name for a decision interval, which a champion is promoted under."""
 
