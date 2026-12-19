@@ -128,15 +128,16 @@ test('a player that is not the game master sees the settings read only, and O on
 
 test('an OK the server refuses keeps the window open with its error and the draft', async ({ page }) => {
   await createGame(page, 'Alice', { firstTo: 'Free play (no rounds)' });
+  // The role may pass on while the window is open
   await page.route('**/api/rooms/*/settings', (route) => route.fulfill({
-    status: 409, contentType: 'application/json', body: JSON.stringify({ success: false, error: 'Settings change between rounds' }),
+    status: 403, contentType: 'application/json', body: JSON.stringify({ success: false, error: 'Only the game master can do that' }),
   }));
   await openRoomSettings(page);
   const spikes = advancedOptions(page).getByLabel('Spikes', { exact: true });
   await spikes.uncheck();
   await advancedOptions(page).getByLabel('Room Name').fill('Refused name');
   await advancedOptions(page).getByRole('button', { name: 'OK', exact: true }).click();
-  await expect(advancedOptions(page).getByText('Settings change between rounds')).toBeVisible();
+  await expect(advancedOptions(page).getByText('Only the game master can do that')).toBeVisible();
   await expect(advancedOptions(page)).toBeVisible();
   await expect(spikes).not.toBeChecked();
   await expect(advancedOptions(page).getByLabel('Room Name')).toHaveValue('Refused name');
@@ -145,15 +146,15 @@ test('an OK the server refuses keeps the window open with its error and the draf
   expect(held.roomName).toBe('Browser test');
 });
 
-test('the game master renames the room during a round, both headings change, and a player that joins later gets the new name', async ({ newPlayerPage }) => {
+test('the game master renames the room during a round, both headings change at once, and a player that joins later gets the new name', async ({ newPlayerPage }) => {
   const { alice, bob } = await startTwoPlayerGame(newPlayerPage, { firstTo: '3 rounds', items: 'No items' });
   for (const page of [alice, bob]) await expect(roomHeading(page, 'Browser test')).toBeVisible();
   await expectPlaying(alice);
 
   await openRoomSettings(alice);
-  // During a round only the name can change
-  await expect(advancedOptions(alice).getByText('The settings can be changed between rounds')).toBeVisible();
-  await expect(advancedOptions(alice).getByLabel('Spikes', { exact: true })).toBeDisabled();
+  // During a round the name changes at once, and the rest waits for the next round
+  await expect(advancedOptions(alice).getByText('A change applies next round; the room name changes at once')).toBeVisible();
+  await expect(advancedOptions(alice).getByLabel('Spikes', { exact: true })).toBeEnabled();
   const name = advancedOptions(alice).getByLabel('Room Name');
   await expect(name).toHaveValue('Browser test');
   // Typed into the field, the keys of the game move nobody, and a space is typed
@@ -179,6 +180,8 @@ test('the game master renames the room during a round, both headings change, and
   expect(requests[0].roomName).toBe('Dawn wars');
   for (const page of [alice, bob]) await expect(roomHeading(page, 'Dawn wars')).toBeVisible();
   expect((await heldRoom(bob)).phase).toMatch(/^(countdown|playing)$/);
+  // A rename alone leaves nothing waiting
+  for (const page of [alice, bob]) await expect(page.getByText('Settings change next round')).toHaveCount(0);
 
   const carol = await newPlayerPage();
   const code = await alice.locator('p', { hasText: 'Room Code:' }).locator('strong').innerText();

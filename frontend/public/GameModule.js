@@ -31,6 +31,9 @@ const defaultOptions = () => {
 // How long after a connection dropped the client tries to get it back
 const RECONNECT_DELAY_MS = 2000;
 
+// The room state of no room: no settings, none that wait, no match
+const NO_ROOM_STATE = Object.freeze({ settings: null, pendingSettings: null, phase: null });
+
 // The players of a match with teams, as [{ playerId, name, team }] in join order, or null in a
 // room without teams: free play, and a match whose scores have no team
 const teamsOf = (match) => {
@@ -76,9 +79,10 @@ class Game {
     // The players of a match room with teams, from the scores of the newest full update, as
     // [{ playerId, name, team }] in join order, or null in a room without teams
     this.teams = null;
-    // The room's settings from the newest full update and the phase of its match, as
-    // { settings, phase }, each null without one, as in a training room and in free play
-    this.roomState = { settings: null, phase: null };
+    // The room's settings from the newest full update, those that wait for the next round and the
+    // phase of its match, as { settings, pendingSettings, phase }, each null without one, as in a
+    // training room, while nothing waits and in free play
+    this.roomState = NO_ROOM_STATE;
     // The held keys, in the order they were pressed: key -> Set of the devices that hold it
     this.keysPressed = new Map();
     // What the controller did in the last frame (see readPad in Gamepad.js), null while it is not read
@@ -240,7 +244,7 @@ class Game {
     this.roomInfo = null;
     this.setGameMaster(null);
     this.setTeams(null);
-    this.setRoomState({ settings: null, phase: null });
+    this.setRoomState(NO_ROOM_STATE);
     this.keysPressed.clear();
     this.padState = null;
     this.mousePosition = null;
@@ -444,13 +448,16 @@ class Game {
       this.setTeams(teamsOf(payload.match));
     }
     if (isRoundStart(previousMatch, this.gameStateManager.match)) this.resendMoveKeys();
-    this.setRoomState({ settings: this.gameStateManager.settings, phase: this.gameStateManager.match?.phase ?? null });
+    const { settings, pendingSettings, match } = this.gameStateManager;
+    this.setRoomState({ settings, pendingSettings, phase: match?.phase ?? null });
   }
 
-  // Sets the room's settings and the phase of its match, and tells the page if either changed
+  // Sets the room's settings, those that wait and the phase of its match, and tells the page if
+  // any changed
   setRoomState(roomState) {
     const same = roomState.phase === this.roomState.phase
-      && JSON.stringify(roomState.settings) === JSON.stringify(this.roomState.settings);
+      && JSON.stringify(roomState.settings) === JSON.stringify(this.roomState.settings)
+      && JSON.stringify(roomState.pendingSettings) === JSON.stringify(this.roomState.pendingSettings);
     if (same) return;
     this.roomState = roomState;
     if (this.options.onRoomStateChange) this.options.onRoomStateChange(roomState);

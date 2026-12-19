@@ -145,10 +145,11 @@ export async function openRoomSettings(page) {
   await expect(advancedOptions(page)).toBeVisible();
 }
 
-// The room's settings and the match as the game client in this page holds them
+// The room's settings, those that wait for the next round and the match as the game client in this
+// page holds them
 export const heldRoom = (page) => page.evaluate(() => {
-  const { settings, match } = window.gameInstance.gameStateManager;
-  return { settings, phase: match?.phase ?? null, roundsToWin: match?.roundsToWin ?? null };
+  const { settings, pendingSettings, match } = window.gameInstance.gameStateManager;
+  return { settings, pendingSettings, phase: match?.phase ?? null, roundsToWin: match?.roundsToWin ?? null };
 });
 
 // Alice creates a match on the open map without items, makes it a match of one round in the window

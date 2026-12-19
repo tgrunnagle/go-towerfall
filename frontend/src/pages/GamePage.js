@@ -52,9 +52,10 @@ const GamePage = () => {
   const [gameMaster, setGameMaster] = useState(null);
   // The players of a match room with teams, as [{ playerId, name, team }], or null without teams
   const [teams, setTeams] = useState(null);
-  // The room's settings from the newest full update and the phase of its match, each null
-  // without one, as in a training room and in free play
-  const [roomState, setRoomState] = useState({ settings: null, phase: null });
+  // The room's settings from the newest full update, those that wait for the next round and the
+  // phase of its match, each null without one, as in a training room, while nothing waits and in
+  // free play
+  const [roomState, setRoomState] = useState({ settings: null, pendingSettings: null, phase: null });
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [items, setItems] = useState([]);
   const [itemsFailed, setItemsFailed] = useState(false);
@@ -151,11 +152,15 @@ const GamePage = () => {
             <button type="button" className="btn" onClick={() => setSettingsOpen(true)}>
               Settings
             </button>
+            {roomState.pendingSettings && (
+              <p className="settings-pending" role="status">Settings change next round</p>
+            )}
             {settingsOpen && (
               <RoomSettingsDialog
                 roomId={queryRoomId}
                 playerToken={queryPlayerToken}
                 settings={roomState.settings}
+                pendingSettings={roomState.pendingSettings}
                 phase={roomState.phase}
                 isGameMaster={Boolean(gameMaster?.isYou)}
                 items={items}

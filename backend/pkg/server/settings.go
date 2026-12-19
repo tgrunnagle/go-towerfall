@@ -140,19 +140,8 @@ type roomConflict string
 
 func (c roomConflict) Error() string { return string(c) }
 
-const (
-	// errNoSettings is the error for a training room, which has no settings
-	errNoSettings roomConflict = "A training room has no settings"
-	// errSettingsDuringRound is the error for a change while a round is played
-	errSettingsDuringRound roomConflict = "Settings change between rounds"
-	// errRoundsToWinDuringMatch is the error for a change of roundsToWin while a match is on, as
-	// it applies to a new match
-	errRoundsToWinDuringMatch roomConflict = "roundsToWin changes between matches"
-)
-
-// roundsToWinPhases are the phases in which a change of roundsToWin applies to the next match:
-// outside a match.
-var roundsToWinPhases = []types.MatchPhase{types.MatchPhaseWaiting, types.MatchPhaseMatchOver, types.MatchPhasePaused}
+// errNoSettings is the error for a training room, which has no settings
+const errNoSettings roomConflict = "A training room has no settings"
 
 // validateSettings checks settings that a request to change the room's settings asks for, as a
 // request to create a game would check them. A match room stays one and a room in free play
@@ -235,12 +224,13 @@ func (r *GameRoom) RoomName() string {
 }
 
 // changeSettings makes settings, which must be valid and normalized, the room's settings for the
-// player with the ID given, and reports whether they changed. Only the game master may change
-// them, and in a match room only between rounds; roundsToWin only outside a match, so that it
-// applies to a new match. Settings that equal the room's change nothing, also while a round is
-// played. A roomName renames the room, and an empty one keeps its name; settings that differ from
-// the room's only in the name are a rename, which is accepted in every phase. The check of the
-// game master and of the phase and the change are one hold of simLock, so neither the role nor
+// player with the ID given, and reports whether anything changed: the name, the settings in effect
+// or those that wait. Only the game master may change them. In free play, and in a match room in
+// waiting or paused, they are in effect at once, and any change that waited is dropped. In any other
+// phase of a match room they wait for the next round (see applyPendingSettings), where a second
+// change replaces the one that waits, and one that equals the settings in effect drops it. A
+// roomName renames the room in every phase, at once, and an empty one keeps its name. The check of
+// the game master and of the phase and the change are one hold of simLock, so neither the role nor
 // the phase can change in between.
 func (r *GameRoom) changeSettings(playerID string, settings *types.RoomSettings) (bool, error) {
 	r.simLock.Lock()
@@ -253,34 +243,73 @@ func (r *GameRoom) changeSettings(playerID string, settings *types.RoomSettings)
 		return false, errNoSettings
 	}
 	// The room keeps its name apart from its settings, since a training room has a name too. rest
-	// is the settings without the name, so that the comparison with the room's settings and
-	// applySettings see only the other settings, and a change of the name alone is a rename
+	// is the settings without the name, so that the comparisons and applySettings see only the
+	// other settings
 	name := cmp.Or(settings.RoomName, r.name)
+	renamed := name != r.name
+	r.name = name
 	rest := *settings
 	rest.RoomName = ""
-	if reflect.DeepEqual(&rest, r.settings) {
-		changed := name != r.name
-		r.name = name
-		return changed, nil
+	if !r.changesAtOnce() {
+		return r.setPendingSettings(&rest) || renamed, nil
 	}
-	if m := r.match; m != nil {
-		if m.phase == types.MatchPhaseCountdown || m.phase == types.MatchPhasePlaying {
-			return false, errSettingsDuringRound
-		}
-		if rest.RoundsToWin != m.roundsToWin && !slices.Contains(roundsToWinPhases, m.phase) {
-			return false, errRoundsToWinDuringMatch
-		}
+	changed := r.pendingSettings != nil
+	r.pendingSettings = nil
+	if !reflect.DeepEqual(&rest, r.settings) {
+		r.applySettings(&rest)
+		changed = true
 	}
-	r.applySettings(&rest)
-	r.name = name
-	return true, nil
+	return changed || renamed, nil
+}
+
+// changesAtOnce reports whether a change of settings is in effect at once: in free play, and in a
+// match room in waiting or paused, where no round is on or about to start. The caller must hold
+// simLock.
+func (r *GameRoom) changesAtOnce() bool {
+	m := r.match
+	return m == nil || m.phase == types.MatchPhaseWaiting || m.phase == types.MatchPhasePaused
+}
+
+// setPendingSettings makes settings those that wait for the next round, in place of any that wait,
+// or drops those that wait when settings equal the settings in effect, and reports whether that
+// changed what waits. The caller must hold simLock.
+func (r *GameRoom) setPendingSettings(settings *types.RoomSettings) bool {
+	if reflect.DeepEqual(settings, r.settings) {
+		changed := r.pendingSettings != nil
+		r.pendingSettings = nil
+		return changed
+	}
+	if reflect.DeepEqual(settings, r.pendingSettings) {
+		return false
+	}
+	r.pendingSettings = settings
+	return true
+}
+
+// applyPendingSettings puts the settings that wait for the next round in effect, if any wait. The
+// next round is the end of the wait of round_over or match_over: it runs before startRound() and
+// before endMatchOver() starts a new match or enters waiting, and so before startMatch() fills the
+// teams and clears the wins. A pause keeps them, and its end applies them, as the end of
+// match_over. The next update is a full one, so that every player sees that nothing waits any
+// more. The caller must hold simLock.
+func (r *GameRoom) applyPendingSettings() {
+	settings := r.pendingSettings
+	if settings == nil {
+		return
+	}
+	r.pendingSettings = nil
+	r.fullUpdateOwed = true
+	if !reflect.DeepEqual(settings, r.settings) {
+		r.applySettings(settings)
+	}
 }
 
 // applySettings puts settings in place of the room's, in effect at once: every check of an
 // optional feature reads them, and the match takes its count of wins and sudden death from them.
-// Turning items on starts the wait for the first item now, with the new kinds. While items stay
-// on, new kinds or a new interval leave the running wait as it is. Turning them off leaves an
-// item that lies in the room until it is taken. The caller must hold simLock.
+// A new count keeps the wins, so the next round win whose winner then has at least that many wins
+// the match. Turning items on starts the wait for the first item now, with the new kinds. While
+// items stay on, new kinds or a new interval leave the running wait as it is. Turning them off
+// leaves an item that lies in the room until it is taken. The caller must hold simLock.
 func (r *GameRoom) applySettings(settings *types.RoomSettings) {
 	if m := r.match; m != nil {
 		m.roundsToWin = settings.RoundsToWin

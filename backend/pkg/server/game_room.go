@@ -203,6 +203,13 @@ type GameRoom struct {
 	// none. Every check of an optional feature reads them here, as they may change while the room
 	// runs. A stepped room keeps those it was created with. They are guarded by simLock
 	settings *types.RoomSettings
+	// pendingSettings are settings the game master changed during a round of a match, which wait
+	// for the next round (see applyPendingSettings), and nil while none wait. They are guarded by
+	// simLock
+	pendingSettings *types.RoomSettings
+	// fullUpdateOwed says that the next update must be a full one, as it changed what full updates
+	// alone carry, such as the settings. It is guarded by simLock
+	fullUpdateOwed bool
 
 	// episodeStart is the sim time of the stepped room's last reset, or of its creation: the lava of
 	// a stepped room with sudden death begins to rise steppedLavaDelay after it. It is guarded by

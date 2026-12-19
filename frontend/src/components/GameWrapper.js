@@ -107,7 +107,7 @@ const GameWrapper = ({
     setPlayerName && setPlayerName(null);
     setGameMaster && setGameMaster(null);
     setTeams && setTeams(null);
-    setRoomState && setRoomState({ settings: null, phase: null });
+    setRoomState && setRoomState({ settings: null, pendingSettings: null, phase: null });
     if (onExitGame) {
       onExitGame();
     }

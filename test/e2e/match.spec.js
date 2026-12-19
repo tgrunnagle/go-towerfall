@@ -1,5 +1,5 @@
 import {
-  advancedOptions, applyAdvancedOptions, expect, expectOnGround, expectPlayers, expectPlaying, expectShown, fillCreateForm,
+  advancedOptions, applyAdvancedOptions, cancelAdvancedOptions, closeAdvancedOptions, expect, expectOnGround, expectPlayers, expectPlaying, expectShown, fillCreateForm,
   heldMap, heldPlayers, heldRoom, OPEN_MAP_TYPE, openAdvancedOptions, openCreateForm, openRoomSettings, shoot, shownTexts, startedRequest,
   startOneRoundMatch, startTwoPlayerGame, test,
 } from './game.js';
@@ -371,4 +371,40 @@ test('at the end of a match the game master presses O, sets first to 3 and resum
 
   await expect.poll(() => heldRoom(bob)).toEqual(expect.objectContaining({ roundsToWin: 3, phase: expect.stringMatching(/^(countdown|playing)$/) }));
   expect((await heldRoom(bob)).settings.roundsToWin).toBe(3);
+});
+
+test('the game master saves a change during a round: it waits for the next round, both pages say so, and the window opens on it', async ({ newPlayerPage }) => {
+  const { alice, bob } = await startTwoPlayerGame(newPlayerPage, { mapType: OPEN_MAP_TYPE, firstTo: '3 rounds', items: 'No items' });
+  const pages = [alice, bob];
+  await expectPlaying(alice);
+  await openRoomSettings(alice);
+  await expect(advancedOptions(alice).getByText('A change applies next round; the room name changes at once')).toBeVisible();
+  await advancedOptions(alice).getByLabel('Spikes', { exact: true }).uncheck();
+  await applyAdvancedOptions(alice);
+
+  for (const page of pages) {
+    await expect(page.getByText('Settings change next round')).toBeVisible();
+    await expect.poll(async () => (await heldRoom(page)).pendingSettings?.disabledFeatures).toEqual(['spikes']);
+    const held = await heldRoom(page);
+    expect(held.settings.disabledFeatures).toBeUndefined();
+    expect(held.phase).toMatch(/^(countdown|playing)$/);
+  }
+  // Both windows open on the change that waits
+  await openRoomSettings(alice);
+  await expect(advancedOptions(alice).getByLabel('Spikes', { exact: true })).not.toBeChecked();
+  await expect(advancedOptions(alice).getByText('These settings wait for the next round')).toBeVisible();
+  await cancelAdvancedOptions(alice);
+  await openRoomSettings(bob);
+  await expect(advancedOptions(bob).getByLabel('Spikes', { exact: true })).not.toBeChecked();
+  await closeAdvancedOptions(bob);
+
+  // The next round plays by it, and nothing waits any more
+  await expectOnGround(alice);
+  await shoot(alice, 'Alice', 'Bob');
+  await expectShown(pages, 'Alice wins the round');
+  for (const page of pages) {
+    await expect.poll(async () => (await heldRoom(page)).settings?.disabledFeatures).toEqual(['spikes']);
+    await expect(page.getByText('Settings change next round')).toHaveCount(0);
+    expect((await heldRoom(page)).pendingSettings).toBeNull();
+  }
 });

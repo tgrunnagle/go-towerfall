@@ -108,6 +108,9 @@ export class GameStateManager {
         // The room's settings from the newest full update, null without any, as in a training
         // room. The next room may have others
         this.settings = null;
+        // The settings that wait for the next round, from the newest full update, null while none
+        // wait
+        this.pendingSettings = null;
         // seq of the update that match came from
         this.matchSeq = 0;
         // The lava of that match
@@ -264,6 +267,7 @@ export class GameStateManager {
         // may be of settings the room no longer has
         if (payload.fullUpdate && !(payload.seq < this.fullUpdateSeq)) {
             this.settings = payload.settings ?? null;
+            this.pendingSettings = payload.pendingSettings ?? null;
         }
         this.recordUpdateOrder(payload);
 

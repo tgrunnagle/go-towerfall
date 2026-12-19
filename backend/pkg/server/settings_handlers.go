@@ -148,8 +148,8 @@ type changeSettingsHTTPRequest struct {
 // HandleChangeSettings handles PUT /api/rooms/{roomId}/settings: the game master changes the
 // room's settings. The body is the whole settings, as settings in a full update writes them, and
 // is checked as POST /api/createGame checks them; without roomName the room keeps its name. An
-// accepted change is in effect at once and sends a full update; one that equals the room's
-// settings sends nothing.
+// accepted change is in effect at once, or during a round of a match waits for the next round (see
+// changeSettings), and sends a full update; one that changes nothing sends nothing.
 func (s *Server) HandleChangeSettings(w http.ResponseWriter, r *http.Request) {
 	room, player, ok := s.gameMasterRequest(w, r, http.MethodPut, settingsPathSuffix, deniedChangeSettings, errNoSettings)
 	if !ok {

@@ -8,10 +8,9 @@ import { changeSettings } from '../Api';
 const MAX_ROUNDS_TO_WIN = 10;
 const ROUNDS_TO_WIN_OPTIONS = Array.from({ length: MAX_ROUNDS_TO_WIN }, (_, i) => i + 1);
 
-// The phases of a match room in which the game master may change the settings, and those in
-// which it may change roundsToWin too (changeSettings in backend/pkg/server/settings.go)
-const BETWEEN_ROUNDS = ['waiting', 'round_over', 'match_over', 'paused'];
-const BETWEEN_MATCHES = ['waiting', 'match_over', 'paused'];
+// The phases of a match room in which a change of settings is in effect at once; in the others it
+// waits for the next round (changeSettings in backend/pkg/server/settings.go)
+const AT_ONCE = ['waiting', 'paused'];
 
 // The choices of the window for a room's settings, as a full update carries them. The room's
 // wait of 0 is the default one, which the window shows as Normal
@@ -53,31 +52,30 @@ export const unchangedSettings = (options, settings, items) =>
   JSON.stringify(optionsSettings(options, settings, items))
     === JSON.stringify(optionsSettings(settingsOptions(settings, items), settings, items));
 
-// Why the player cannot change the settings other than the room's name now, or null if it can.
-// The game master can rename the room at any time
-export function settingsLockReason({ settings, phase, isGameMaster }) {
-  if (!isGameMaster) return 'Only the game master can change the settings';
-  if (settings.roundsToWin > 0 && !BETWEEN_ROUNDS.includes(phase)) return 'The settings can be changed between rounds';
-  return null;
-}
+// Whether a change of settings saved now waits for the next round: during the rounds of a match,
+// from a countdown to the end of the wait of match_over. The room's name changes at once
+export const changeWaits = ({ settings, phase }) => settings.roundsToWin > 0 && phase !== null && !AT_ONCE.includes(phase);
 
 // The window of advanced options on the game page, with the name and the settings of the room:
-// everyone sees them, and the game master changes them while it may. It follows the room's
-// settings until the game master changes a choice. OK sends the draft, if it changed anything, and
-// closes the window once the server accepts it; a refusal keeps the window open with the reason
-// and the draft. Cancel and Escape drop the draft. Anyone but the game master has a Close button
-// instead. During a pause it has a Resume button, which drops the draft and resumes
-const RoomSettingsDialog = ({ roomId, playerToken, settings, phase, isGameMaster, items, itemsFailed, onResume, onClose }) => {
+// everyone sees them, and the game master changes them. It opens on the settings that wait for the
+// next round, if any wait, and else on those in effect, and follows them until the game master
+// changes a choice. OK sends the draft, if it changed anything, and closes the window once the
+// server accepts it; a refusal keeps the window open with the reason and the draft. Cancel and
+// Escape drop the draft. Anyone but the game master has a Close button instead. During a pause it
+// has a Resume button, which drops the draft and resumes
+const RoomSettingsDialog = ({ roomId, playerToken, settings, pendingSettings, phase, isGameMaster, items, itemsFailed, onResume, onClose }) => {
   // The choices the game master has changed and not sent, null while there are none
   const [draft, setDraft] = useState(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const options = draft ?? settingsOptions(settings, items);
-  const isMatch = settings.roundsToWin > 0;
-  const lockReason = settingsLockReason({ settings, phase, isGameMaster });
-  const canEdit = lockReason === null && !saving;
-  const canRename = isGameMaster && !saving;
-  const roundsLocked = isMatch && !BETWEEN_MATCHES.includes(phase);
+  // The settings the window opens on, and to which OK compares the draft: sending the settings in
+  // effect while others wait is a change, as it cancels them
+  const shown = pendingSettings ?? settings;
+  const options = draft ?? settingsOptions(shown, items);
+  const isMatch = shown.roundsToWin > 0;
+  const lockReason = isGameMaster ? null : 'Only the game master can change the settings';
+  const canEdit = isGameMaster && !saving;
+  const canRename = canEdit;
   // A server that predates roomName sends none, and then the window sends none either. A name of
   // spaces only is no name, as the server says
   const nameMissing = Boolean(settings.roomName) && !options.roomName.trim();
@@ -88,14 +86,14 @@ const RoomSettingsDialog = ({ roomId, playerToken, settings, phase, isGameMaster
   };
 
   const ok = async () => {
-    if (unchangedSettings(options, settings, items)) {
+    if (unchangedSettings(options, shown, items)) {
       onClose();
       return;
     }
     setSaving(true);
     setError('');
     try {
-      const response = await changeSettings(roomId, playerToken, optionsSettings(options, settings, items));
+      const response = await changeSettings(roomId, playerToken, optionsSettings(options, shown, items));
       if (response.success) {
         onClose();
         return;
@@ -131,14 +129,12 @@ const RoomSettingsDialog = ({ roomId, playerToken, settings, phase, isGameMaster
         id="room-rounds-select"
         value={options.roundsToWin}
         onChange={(e) => change({ roundsToWin: Number(e.target.value) })}
-        disabled={!canEdit || roundsLocked}
-        aria-describedby={canEdit && roundsLocked ? 'room-rounds-hint' : undefined}
+        disabled={!canEdit}
       >
         {ROUNDS_TO_WIN_OPTIONS.map(value => (
           <option key={value} value={value}>{value === 1 ? '1 round' : `${value} rounds`}</option>
         ))}
       </select>
-      {canEdit && roundsLocked && <p id="room-rounds-hint" className="hint">First to can be changed between matches</p>}
     </div>
   );
 
@@ -162,6 +158,10 @@ const RoomSettingsDialog = ({ roomId, playerToken, settings, phase, isGameMaster
       )}
     >
       {lockReason && <p className="hint">{lockReason}</p>}
+      {pendingSettings && <p className="hint">These settings wait for the next round</p>}
+      {isGameMaster && changeWaits({ settings, phase }) && (
+        <p className="hint">A change applies next round; the room name changes at once</p>
+      )}
       {error && <p className="error">{error}</p>}
     </AdvancedOptionsDialog>
   );
