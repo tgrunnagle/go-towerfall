@@ -508,3 +508,19 @@ test('a pad press unlocks the sound', async (t) => {
     padFrame({ buttons: { 3: 1 } });
     assert.equal(unlock.mock.callCount(), 1);
 });
+
+test('a click in a window over the page, as on the OK of the window of settings, is no shot or catch', async (t) => {
+    const { game, sent } = await loadGameWithInput(t);
+    sent();
+    const inDialog = { closest: (selector) => (selector === 'dialog' ? {} : null) };
+    for (const button of [0, 2]) {
+        game.handleCanvasMouseDown({ clientX: 200, clientY: 100, button, target: inDialog });
+        game.handleCanvasMouseUp({ clientX: 200, clientY: 100, button, target: inDialog });
+    }
+    assert.deepEqual(sent().filter(message => message.type === 'Click'), []);
+
+    const onRoom = { closest: () => null };
+    game.handleCanvasMouseDown({ clientX: 200, clientY: 100, button: 0, target: onRoom });
+    game.handleCanvasMouseUp({ clientX: 200, clientY: 100, button: 0, target: onRoom });
+    assert.equal(sent().filter(message => message.type === 'Click').length, 2);
+});

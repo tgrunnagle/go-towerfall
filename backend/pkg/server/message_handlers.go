@@ -282,9 +282,9 @@ func (s *Server) processEvent(room *GameRoom, event *game_objects.GameEvent) {
 }
 
 // eventUpdate applies an event to a room and returns the update to send for it, or nil
-// when nothing changed. When a match has entered a new phase the update is a full one, also
-// if nothing else changed. The room's simulation lock is held throughout, so the states are
-// the ones the event left behind.
+// when nothing changed. When a match has entered a new phase, or the event changed what
+// only a full update carries, the update is a full one, also if nothing else changed. The
+// room's simulation lock is held throughout, so the states are the ones the event left behind.
 func eventUpdate(room *GameRoom, event *game_objects.GameEvent) *types.GameUpdate {
 	room.simLock.Lock()
 	defer room.simLock.Unlock()
@@ -292,7 +292,7 @@ func eventUpdate(room *GameRoom, event *game_objects.GameEvent) *types.GameUpdat
 	roomHandleResult := applyEventLocked(room, event)
 	var updates *types.GameUpdate
 	switch {
-	case room.matchPhaseUnsent():
+	case room.matchPhaseUnsent() || room.fullUpdateOwed:
 		updates = fullUpdateLocked(room)
 	case len(roomHandleResult.UpdatedObjects) == 0 && len(roomHandleResult.Events) == 0:
 		return nil
@@ -346,25 +346,31 @@ func fullUpdateLocked(room *GameRoom) *types.GameUpdate {
 	if room.match != nil {
 		room.match.unsent = false
 	}
+	room.fullUpdateOwed = false
 	// A training room, stepped or not, sends no settings: a stepped room keeps its own only for
 	// the checks of its features and item drops, and nobody can change them
-	var settings *types.RoomSettings
+	var settings, pending *types.RoomSettings
 	if !room.IsTrainingMode() {
 		settings = cloneSettings(room.settings)
 		settings.RoomName = room.name
+		if room.pendingSettings != nil {
+			pending = cloneSettings(room.pendingSettings)
+			pending.RoomName = room.name
+		}
 	}
 	return &types.GameUpdate{
-		Seq:          room.nextUpdateSeq(),
-		SimTimeMs:    room.SimTimeMs(),
-		FullUpdate:   true,
-		ObjectStates: room.ObjectManager.GetAllStates(),
-		TrainingInfo: room.trainingInfo(),
-		Match:        room.matchInfo(),
-		MapTheme:     room.currentMap().GetTheme(),
-		RoomEffects:  room.effects.Active(room.clock.Now()),
-		Cloaked:      room.cloakedStates(),
-		GameMasterID: room.GameMasterID(),
-		Settings:     settings,
+		Seq:             room.nextUpdateSeq(),
+		SimTimeMs:       room.SimTimeMs(),
+		FullUpdate:      true,
+		ObjectStates:    room.ObjectManager.GetAllStates(),
+		TrainingInfo:    room.trainingInfo(),
+		Match:           room.matchInfo(),
+		MapTheme:        room.currentMap().GetTheme(),
+		RoomEffects:     room.effects.Active(room.clock.Now()),
+		Cloaked:         room.cloakedStates(),
+		GameMasterID:    room.GameMasterID(),
+		Settings:        settings,
+		PendingSettings: pending,
 	}
 }
 

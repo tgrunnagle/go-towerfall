@@ -1,10 +1,10 @@
 import React, { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import GameWrapper from '@/components/GameWrapper';
+import GameWrapper, { NO_ROOM_STATE } from '@/components/GameWrapper';
 import BotsPanel from '@/components/BotsPanel';
 import TeamsPanel from '@/components/TeamsPanel';
 import RoomSettingsDialog from '@/components/RoomSettingsDialog';
-import { getItems, pauseMatch, resumeMatch } from '@/Api';
+import { getItems, getMaps, pauseMatch, resumeMatch } from '@/Api';
 
 // Keeps --reserved-height on the container at the height that the page takes besides the
 // canvas, with the controls list closed, so that App.css can size the canvas to fit the window
@@ -52,12 +52,15 @@ const GamePage = () => {
   const [gameMaster, setGameMaster] = useState(null);
   // The players of a match room with teams, as [{ playerId, name, team }], or null without teams
   const [teams, setTeams] = useState(null);
-  // The room's settings from the newest full update and the phase of its match, each null
-  // without one, as in a training room and in free play
-  const [roomState, setRoomState] = useState({ settings: null, phase: null });
+  // The room's settings from the newest full update, those that wait for the next round and the
+  // phase of its match, each null without one, as in a training room, while nothing waits and in
+  // free play
+  const [roomState, setRoomState] = useState(NO_ROOM_STATE);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [items, setItems] = useState([]);
   const [itemsFailed, setItemsFailed] = useState(false);
+  // The server's maps, for the map choice of the window of settings
+  const [maps, setMaps] = useState([]);
   const containerRef = useRef(null);
   useReservedHeight(containerRef);
 
@@ -89,6 +92,13 @@ const GamePage = () => {
       setItemsFailed(true);
     });
   }, []);
+
+  // The maps, for the map choice of the window of settings, once it opens: most players never
+  // open it. A failed load is tried again at the next opening
+  useEffect(() => {
+    if (!settingsOpen || maps.length > 0) return;
+    getMaps().then(setMaps).catch((error) => console.error('Error loading maps:', error));
+  }, [settingsOpen, maps.length]);
 
   // Pauses at the end of a match and opens the window of settings ('pause'), or resumes during the
   // pause and closes it ('resume'): for O, which the game passes on only for the game master, and
@@ -151,15 +161,20 @@ const GamePage = () => {
             <button type="button" className="btn" onClick={() => setSettingsOpen(true)}>
               Settings
             </button>
+            {roomState.pendingSettings && (
+              <p className="settings-pending" role="status">Settings change next round</p>
+            )}
             {settingsOpen && (
               <RoomSettingsDialog
                 roomId={queryRoomId}
                 playerToken={queryPlayerToken}
                 settings={roomState.settings}
+                pendingSettings={roomState.pendingSettings}
                 phase={roomState.phase}
                 isGameMaster={Boolean(gameMaster?.isYou)}
                 items={items}
                 itemsFailed={itemsFailed}
+                maps={maps}
                 onResume={() => handlePauseAction('resume')}
                 onClose={() => setSettingsOpen(false)}
               />

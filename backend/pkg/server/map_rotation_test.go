@@ -315,10 +315,10 @@ func TestHandleCreateGame_MapRotation(t *testing.T) {
 			if got != tt.wantRotation {
 				t.Errorf("map rotation = %v, want %v", got, tt.wantRotation)
 			}
-			// Every match room reads the maps when it is created, so that the settings can turn
-			// map rotation on without reading a file
-			if loaded := room.rotation != nil; loaded != (tt.roundsToWin > 0) {
-				t.Errorf("maps of the rotation loaded = %v, want %v", loaded, tt.roundsToWin > 0)
+			// Every room that is not a training room reads the maps when it is created, so that the
+			// settings can turn map rotation on or change the map without reading a file
+			if room.rotation == nil {
+				t.Error("the maps of the rotation are not loaded")
 			}
 			if got := room.currentMap().GetTheme(); got != "castle" {
 				t.Errorf("first map has theme %q, want the keep's", got)

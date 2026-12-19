@@ -184,29 +184,29 @@ Singleton `Game` class exposed as `window.gameInstance`. Manages the WebSocket c
 - `playerInfo`, `roomInfo` - Player and room of the open game, with the credentials for `RejoinGame`
 - `gameMaster` - The room's game master as `{id, name, isYou}`, or null
 - `teams` - The players of a match room with teams, from the `scores` of the newest full update, as `[{playerId, name, team}]` in join order, or null in a room without teams
-- `roomState` - The room's `settings` from the newest full update and the `phase` of its match, each null without one (a training room, free play)
+- `roomState` - The room's `settings` from the newest full update, its `pendingSettings` and the `phase` of its match, each null without one (a training room, nothing waiting, free play)
 
 **Key methods:**
 
 | Method | Location | Purpose |
 |--------|----------|---------|
-| `initGame()` | L114-172 | Binds canvas, sets up input handlers, starts render loop, connects. For the room and player already open it changes only the canvas and the callbacks. For another one it first exits the open game, which the browser's Back button leaves open |
-| `connect()` | L229-279 | Opens the connection of the game and keeps it (see [Connection](#connection)) |
-| `closeConnection()` | L282-289 | Closes the connection normally and ends the attempts to get it back |
-| `handleMessage()` | L321-346 | Routes incoming messages by type |
-| `animate()` | L693-706 | requestAnimationFrame render loop |
-| `exitGame()` | L291-297 | Sends `ExitGame`, then `cleanupGame()` (L182-224), which closes the connection |
-| `rejoinGame()` | L433-439 | Sends `RejoinGame`, each time the connection opens |
+| `initGame()` | L147-218 | Binds canvas, sets up input handlers, starts render loop, connects. For the room and player already open it changes only the canvas and the callbacks. For another one it first exits the open game, which the browser's Back button leaves open |
+| `connect()` | L278-328 | Opens the connection of the game and keeps it (see [Connection](#connection)) |
+| `closeConnection()` | L331-338 | Closes the connection normally and ends the attempts to get it back |
+| `handleMessage()` | L370-395 | Routes incoming messages by type |
+| `animate()` | L827-840 | requestAnimationFrame render loop |
+| `exitGame()` | L340-346 | Sends `ExitGame`, then `cleanupGame()` (L228-273), which closes the connection |
+| `rejoinGame()` | L520-526 | Sends `RejoinGame`, each time the connection opens |
 
-**Input handling** (lines 457-672):
-- `handleKeyDown/Up` (L465-494) - W, A, S, D and Space (sent as `SPACE`) -> one `Key` WebSocket message per press and per release, without auto-repeat. Space neither scrolls the page nor presses a focused button. These presses are ignored once the canvas has left the page, and when they go to a text field of the page, such as the room's name in the window of settings, where they are typed (a space too) and not sent. M mutes or unmutes (see Sounds below). O pauses and resumes for the game master (see Pause under Match score)
-- `pressKey/releaseKey` (L504-517) - Press or release a key for one device. The server holds one state per key, so a key is sent as pressed by the first device that holds it, and as released once none does
-- `handleBlur` (L498-501) - When the window loses focus, releases every key of the keyboard and loses the pad (see Controller below). The key-ups would otherwise be lost, and the server steers by the keys it believes are held
-- `resendMoveKeys` (L526-530) - When the countdown of a round starts, and after each rejoin, sends a key-down for A and D if any device holds them (see Match score below)
-- `handleCanvasMouseMove` (L542-546) - Stores the mouse position in the window (`mousePosition`) and makes the mouse the aim device (`aimWithMouse()`, L548-551)
-- `handleCanvasMouseDown/Up` (L553-572) - `Click` WebSocket message with position and button, through `startDraw()`, `releaseDraw()` and `catchOrCancel()` (L575-587), which the pad calls too
-- `updatePad` (L601-612), `sendPadChanges` (L615-624), `losePad` (L628-632) - Controller input (see Controller below)
-- `sendDirection` (L658-672) - Current player's aim -> `ClientState` WebSocket message, called each frame and before each Space press (see Aim below)
+**Input handling** (lines 552-806):
+- `handleKeyDown/Up` (L552-623) - W, A, S, D and Space (sent as `SPACE`) -> one `Key` WebSocket message per press and per release, without auto-repeat. Space neither scrolls the page nor presses a focused button. These presses are ignored once the canvas has left the page, and when they go to a text field of the page, such as the room's name in the window of settings, where they are typed (a space too) and not sent. M mutes or unmutes (see Sounds below). O pauses and resumes for the game master (see Pause under Match score)
+- `pressKey/releaseKey` (L633-646) - Press or release a key for one device. The server holds one state per key, so a key is sent as pressed by the first device that holds it, and as released once none does
+- `handleBlur` (L627-630) - When the window loses focus, releases every key of the keyboard and loses the pad (see Controller below). The key-ups would otherwise be lost, and the server steers by the keys it believes are held
+- `resendMoveKeys` (L655-659) - When the countdown of a round starts, and after each rejoin, sends a key-down for A and D if any device holds them (see Match score below)
+- `handleCanvasMouseMove` (L671-675) - Stores the mouse position in the window (`mousePosition`) and makes the mouse the aim device (`aimWithMouse()`, L677-680)
+- `handleCanvasMouseDown/Up` (L682-703) - `Click` WebSocket message with position and button, through `startDraw()`, `releaseDraw()` and `catchOrCancel()` (L706-718), which the pad calls too. A click in a window over the page (a `dialog`, such as the window of settings, whose OK may lie over the room) sends nothing, so pressing OK during a round fires no arrow
+- `updatePad` (L732-744), `sendPadChanges` (L747-758), `losePad` (L762-766) - Controller input (see Controller below)
+- `sendDirection` (L792-806) - Current player's aim -> `ClientState` WebSocket message, called each frame and before each Space press (see Aim below)
 
 **Controller** ([Gamepad.js](../../frontend/public/Gamepad.js)). The client sends the same messages for a controller as for the keyboard and the mouse, so the server does not know of it. `animate()` runs these each frame:
 
@@ -228,8 +228,9 @@ Manages game object instances, processes server updates, and renders to canvas.
 - `gameObjects` - Map of objectId -> GameObject instance
 - `spectators` - List of spectator names
 - `trainingInfo` - Training mode overlay data
-- `match` - How the match stands, null in free play (see Match score below)
+- `match` - How the match stands, null in free play (see Match score below). A full update without `match`, no older than the match shown, sets it to null, as after a switch to free play: the score, the crowns, the lava, the countdown, the item vote and the phase go with it
 - `settings` - The room's settings from the newest full update (see [backend.md](backend.md#websocket-protocol)), null without any, as in a training room. A full update without `settings` sets it to null, one older than the last full update applied and an update that is not full leave it as it is, and `reset()` clears it. `isFeatureOff(name)` tells whether it turns an optional feature off
+- `pendingSettings` - The settings that wait for the next round, from the newest full update, kept as `settings` is, and null while nothing waits
 - `countdown` - Countdown instance, the countdown of the last round that started (see Match score below)
 - `currentPlayerObjectId` - Player's own object ID
 - `pointer` - Where the reticle is in game coordinates, updated each frame: the mouse position, or a point along the controller's aim. Null until the player aims and after `reset()`
@@ -682,7 +683,7 @@ The heading names the room ("Game Room: <name>"): the `roomName` of the room's s
 
 Above the game the page shows "Game master: <name>" for the room's [game master](backend.md#game-master), the player who may manage its bots, and "Game master: you" to the game master itself. With none it shows nothing. `GameModule` takes it from the newest full update (`gameMasterId`, with the name from that player's state in the same update) and passes each change to the page through `onGameMasterChange`, as it passes the room's name through `onGameInfoChange`. An update that is not full, or a full one older than the last applied, leaves it as it is.
 
-**Settings.** In a room with settings (not a training room) the page shows a "Settings" button, which opens the "Advanced options" window of the create form ([AdvancedOptionsDialog](#landingpage-pageslandingpagejs)) through `RoomSettingsDialog` ([components/RoomSettingsDialog.js](../../frontend/src/components/RoomSettingsDialog.js)), with the room's settings and above them a "Room Name" field and, in a match room, "First to" (1 to 10 rounds). `GameModule` passes the room's `settings` and the phase of its match to the page through `onRoomStateChange`, as it passes the game master. The window follows them until the game master changes a choice, which starts a draft. **OK** sends the whole settings with `changeSettings()`, `roomName` included, and closes the window once the server accepts them; with nothing changed it sends no request and closes. A refusal keeps the window open with the server's error and the draft. **Cancel** and Escape close it and drop the draft. The game master can change the settings in free play at any time and in a match room between rounds (`waiting`, `round_over`, `match_over`, `paused`), and "First to" only between matches; otherwise the window says why ("The settings can be changed between rounds"). The name it can change at any time, a round included; it takes at most 64 characters, and with it empty or only spaces OK is disabled and a hint says "The room needs a name". The keys typed into the field are not the game's (see `handleKeyDown`). Everyone else sees the window read only, with "Only the game master can change the settings" and one **Close** button. The page loads the kinds of items once, for the window of items.
+**Settings.** In a room with settings (not a training room) the page shows a "Settings" button, which opens the "Advanced options" window of the create form ([AdvancedOptionsDialog](#landingpage-pageslandingpagejs)) through `RoomSettingsDialog` ([components/RoomSettingsDialog.js](../../frontend/src/components/RoomSettingsDialog.js)), with the room's settings and above them a "Room Name" field, a "Map" choice and "First to" ("Free play (no rounds)", or 1 to 10 rounds), which switches the room between free play and matches. Which fields are enabled follows the mode of the draft, not the room's, so choosing free play disables and leaves out the settings of a match, and choosing rounds enables them; free play also ends the room's teams. "Map" lists the server's maps, which the page loads when the window first opens, after "Keep current map", which it shows until a map is picked or while none waits: a new map is a one-off choice, not a setting, so the window sends `mapType` only when one is picked. `GameModule` passes the room's `settings`, its `pendingSettings` and the phase of its match to the page through `onRoomStateChange`, as it passes the game master. The window opens on the pending settings while some wait, and else on the settings in effect, and follows them until the game master changes a choice, which starts a draft. **OK** sends the whole settings with `changeSettings()`, `roomName` included, and closes the window once the server accepts them; with nothing changed from what the window opened on it sends no request and closes, while sending the settings in effect back while others wait cancels those. A refusal keeps the window open with the server's error and the draft. **Cancel** and Escape close it and drop the draft. The game master can change every setting at any time: during the rounds of a match (`countdown` to `match_over`) the window says "A change applies next round; the room name changes at once", and while settings wait it says "These settings wait for the next round". While settings wait, every player's page says "Settings change next round" under the Settings button, until the full update of the next round. The name it can change at any time, a round included; it takes at most 64 characters, and with it empty or only spaces OK is disabled and a hint says "The room needs a name". The keys typed into the field are not the game's (see `handleKeyDown`). Everyone else sees the window read only, with "Only the game master can change the settings" and one **Close** button. The page loads the kinds of items once, for the window of items.
 
 **Pause.** During `match_over` the game master sees "Press O to change the settings" at the bottom of the canvas (`PAUSE_HINT`). O, in either case and without a modifier or a repeat, calls `onPauseKey` with `pause` (`pauseKeyAction()` in [Pause.js](../../frontend/public/Pause.js)), and the page calls `pauseMatch()` and opens the window, which then has a "Resume" button beside OK and Cancel, also when the game master opens it again with "Settings". During `paused` O again, or that button, drops the window's draft, calls `resumeMatch()` and closes it. O does nothing for anyone else, in other phases, or typed into a text field; a checkbox of the window does not take it. The controls on the game page list O.
 
@@ -724,7 +725,7 @@ Bridge between React and game engine.
 - `onGameInfoChange` (L46-51) - Propagates room/player info to parent
 - `onGameMasterChange` - Propagates the game master, as `{id, name, isYou}` or null, to parent
 - `onTeamsChange` - Propagates the teams, as `[{playerId, name, team}]` or null, to parent, once for each change
-- `onRoomStateChange` - Propagates the room's settings and the phase of its match, as `{settings, phase}`, to parent, once for each change
+- `onRoomStateChange` - Propagates the room's settings, the settings that wait for the next round and the phase of its match, as `{settings, pendingSettings, phase}`, to parent, once for each change
 - `onPauseKey` - Tells the parent that the game master pressed O, with `pause` or `resume`
 - `onMutedChange` (L55-57) - Updates the label of the mute button
 - `onError` (L58-60) - Sets the error the page shows. Each successful rejoin clears it with null
