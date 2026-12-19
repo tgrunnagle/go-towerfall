@@ -863,7 +863,7 @@ Message handlers: [message_handlers.go](../../backend/pkg/server/message_handler
 |------|---------|
 | `GameState` | Object states + events + training info or match + room effects, numbered by `seq` and timed by `simTimeMs` |
 | `Spectators` | Spectator list update |
-| `ExitGameResponse` | Answer to `ExitGame`, `{success, error}`, sent before the connection leaves the room |
+| `ExitGameResponse` | Answer to `ExitGame`, `{success, error}`, sent after the player and its connection have been removed from the room |
 | `RejoinGameResponse` | Reconnection confirmation, with the room and player info and `mapTheme`, the theme of the room's map at the time of the rejoin (see [Maps](#maps)); full updates carry it too |
 | `ErrorMessage` | Error notification |
 
