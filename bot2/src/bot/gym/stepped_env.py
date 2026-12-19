@@ -32,8 +32,13 @@ the agent's catches, shots and dashes.
 
 Errors stop the run. A step is not idempotent (replaying one advances the
 room twice), so a step request is sent exactly once and any failure, room
-error or unexpected sim time raises `SteppedEnvError`. Only room creation
-and joining, which are safe to repeat, retry on transport errors.
+error or unexpected sim time raises `SteppedEnvError`. Room creation and
+joining retry only a request that never reached the server (a connection
+refused or timed out, or no free connection in the pool). Any other transport
+error may hide a create or join the server handled, whose retry would leave an
+orphan room or join a second opponent, so it raises `SteppedEnvError` too. A
+step result that holds a player the env did not join, in its object states or
+its player stats, also stops the run.
 
 Usage:
     from bot.gym import SteppedVecEnv
@@ -98,6 +103,14 @@ DEFAULT_MAX_EPISODE_STEPS: int = 750
 
 SETUP_RETRY_BACKOFF_SEC: float = 0.1
 """First backoff between setup retries; it doubles on each attempt."""
+
+UNSENT_REQUEST_ERRORS: tuple[type[httpx.HTTPError], ...] = (
+    httpx.ConnectError,
+    httpx.ConnectTimeout,
+    httpx.PoolTimeout,
+)
+"""Transport errors that show a request never reached the server, the only ones
+a setup request retries."""
 
 REQUIRED_PLAYER_STATS: tuple[str, ...] = (
     "stompKills",
@@ -824,15 +837,25 @@ class SteppedVecEnv(VecEnv):
             logger.warning("Could not close %d stepped rooms: %s", len(rooms), e)
 
     def _setup_request(self, endpoint: str, body: dict[str, Any]) -> dict[str, Any]:
-        """POST a room setup request, retrying transport errors.
+        """POST a room setup request, retrying it only if it was never sent.
 
-        Room creation and joining are safe to repeat, unlike a step.
+        A request that failed with one of `UNSENT_REQUEST_ERRORS` never reached
+        the server, so it is retried, with backoff, up to `setup_retries`
+        attempts. Any other transport error (a read timeout, a dropped
+        connection) can follow a request the server handled: retrying a create
+        would leave an orphan room, and retrying a join would add a second
+        opponent the env does not know of, so it raises at once.
+
+        Raises:
+            TrainingStepAPIDisabledError: If the server lacks stepped rooms
+            SteppedEnvError: On an error response, a transport error that may
+                follow a handled request, or `setup_retries` unsent attempts
         """
         last_error: httpx.HTTPError | None = None
         for attempt in range(self.setup_retries):
             try:
                 response = self._client.post(endpoint, json=body)
-            except httpx.HTTPError as e:
+            except UNSENT_REQUEST_ERRORS as e:
                 last_error = e
                 logger.warning(
                     "%s failed (attempt %d of %d): %s",
@@ -844,6 +867,11 @@ class SteppedVecEnv(VecEnv):
                 if attempt + 1 < self.setup_retries:
                     time.sleep(SETUP_RETRY_BACKOFF_SEC * 2**attempt)
                 continue
+            except httpx.HTTPError as e:
+                raise SteppedEnvError(
+                    f"{endpoint} failed with {type(e).__name__}: {e}. The server "
+                    "may have handled the request, so it is not retried"
+                ) from e
             data = self._json(response, endpoint)
             if response.status_code != 200 or data.get("success") is not True:
                 error = str(data.get("error") or response.text)
@@ -982,7 +1010,12 @@ class SteppedVecEnv(VecEnv):
         are listed in join order: the response sorts them by their random IDs,
         which would decide the order of two at the same distance in an
         observation, so a seed would not repeat.
+
+        Raises:
+            SteppedEnvError: If the agent or an opponent has no state, or the
+                result holds a player the env did not join
         """
+        self._check_no_unknown_players(room, result)
         players: dict[str, PlayerState] = {}
         arrows: dict[str, ArrowState] = {}
         for object_id, state in (result.get("objectStates") or {}).items():
@@ -1010,6 +1043,33 @@ class SteppedVecEnv(VecEnv):
             canvas_size_x=room.canvas_size_x,
             canvas_size_y=room.canvas_size_y,
         )
+
+    @staticmethod
+    def _check_no_unknown_players(room: _Room, result: dict[str, Any]) -> None:
+        """Raise if a room's result holds a player the env did not join.
+
+        Such a player (a second opponent joined by a retry whose first answer
+        was lost, for example) plays in the room but is not observed, and its
+        deaths in the player stats would count towards the opponent deaths that
+        end an episode.
+
+        Raises:
+            SteppedEnvError: Naming the room and the unknown player
+        """
+        known = set(room.player_ids)
+        reported = [
+            object_id
+            for object_id, state in (result.get("objectStates") or {}).items()
+            if state is not None
+            and state.get("objectType") == GameState.OBJECT_TYPE_PLAYER
+        ]
+        reported.extend(result.get("playerStats") or {})
+        for player_id in reported:
+            if player_id not in known:
+                raise SteppedEnvError(
+                    f"Room {room.room_id} reported player {player_id}, which the "
+                    "env did not join"
+                )
 
     @staticmethod
     def _state(room: _Room) -> GameState:

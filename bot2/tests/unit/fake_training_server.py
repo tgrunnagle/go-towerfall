@@ -56,6 +56,8 @@ class _FakeRoom:
     opponent_id: str = ""
     opponent_token: str = ""
     extra_opponent_ids: list[str] = field(default_factory=list)
+    # Players in the room that no request from the env joined.
+    ghost_ids: list[str] = field(default_factory=list)
     dead: set[str] = field(default_factory=set)
     sim_time_ms: int = START_SIM_TIME_MS
     closed: bool = False
@@ -147,8 +149,15 @@ class FakeTrainingServer:
         stepped_disabled: Answer createGame as a server without the step API
         step_endpoint_missing: Answer the step endpoint with a 404
         random_states: Fill players and arrows with random values each step
-        fail_setup_transport: Raise a transport error on this many of the
-            next createGame/joinGame requests
+        fail_setup_transport: Raise `setup_transport_error` on this many of the
+            next createGame/joinGame requests, before handling them
+        setup_transport_error: The transport error fail_setup_transport raises
+        fail_setup_endpoint: Limit fail_setup_transport to this endpoint
+        lose_setup_answer: Handle the next request to this endpoint
+            ("/api/createGame" or "/api/joinGame"), then raise
+            `httpx.ReadTimeout` instead of answering, as a lost answer does
+        ghost_at_creation: Create the next room with a player in it that the
+            env did not join, reported in its states and stats
         setup_error: Answer the next createGame with this HTTP 500 error text
         agent_state: Extra agent state fields reported on every result
         random_player_ids: Name players by random IDs, as the real server does,
@@ -156,8 +165,10 @@ class FakeTrainingServer:
         ignores_disable_respawn: Answer createGame as a server from before
             disableRespawn, which does not echo it
         malform_next_step: Break the next step response: "non_json",
-            "drop_room", "no_sim_time", "no_opponent" or "old_player_stats" (the
-            stats of a server from before #280)
+            "drop_room", "no_sim_time", "no_opponent", "old_player_stats" (the
+            stats of a server from before #280), "extra_player" (a player the
+            env did not join, in the first room's states and stats) or
+            "extra_player_stats" (such a player in its stats only)
         before_step: Step request number (from 1, resets and closes counted) ->
             a callback run as that request arrives, before it is answered, so a
             test can script a step in the middle of an env step
@@ -174,6 +185,10 @@ class FakeTrainingServer:
         self.step_endpoint_missing = False
         self.random_states = False
         self.fail_setup_transport = 0
+        self.setup_transport_error: type[httpx.TransportError] = httpx.ConnectError
+        self.fail_setup_endpoint: str | None = None
+        self.lose_setup_answer: str | None = None
+        self.ghost_at_creation = False
         self.setup_error: str | None = None
         self.agent_state: dict[str, Any] = {}
         self.random_player_ids = False
@@ -241,19 +256,30 @@ class FakeTrainingServer:
         body = json.loads(request.content) if request.content else {}
         path = request.url.path
         self.requests.append((path, body))
-        if path in ("/api/createGame", "/api/joinGame") and self.fail_setup_transport:
-            self.fail_setup_transport -= 1
-            raise httpx.ConnectError("connection refused", request=request)
-        if path == "/api/createGame":
-            return self._create_game(body)
-        if path == "/api/joinGame":
-            return self._join_game(body)
+        if path in ("/api/createGame", "/api/joinGame"):
+            return self._setup(request, path, body)
         if path == "/api/training/step":
             callback = self.before_step.pop(len(self.step_requests()), None)
             if callback is not None:
                 callback()
             return self._step(request, body)
         return httpx.Response(404, text="404 page not found")
+
+    def _setup(
+        self, request: httpx.Request, path: str, body: dict[str, Any]
+    ) -> httpx.Response:
+        """Answer createGame or joinGame, or fail it as the test scripted."""
+        if self.fail_setup_transport and self.fail_setup_endpoint in (None, path):
+            self.fail_setup_transport -= 1
+            raise self.setup_transport_error("transport failure", request=request)
+        if path == "/api/createGame":
+            response = self._create_game(body)
+        else:
+            response = self._join_game(body)
+        if self.lose_setup_answer == path:
+            self.lose_setup_answer = None
+            raise httpx.ReadTimeout("timed out reading the answer", request=request)
+        return response
 
     def _create_game(self, body: dict[str, Any]) -> httpx.Response:
         if self.setup_error is not None:
@@ -277,6 +303,12 @@ class FakeTrainingServer:
         )
         room.kills[room.agent_id] = 0
         room.deaths[room.agent_id] = 0
+        if self.ghost_at_creation:
+            self.ghost_at_creation = False
+            ghost_id = self._player_id(f"ghost-{index}")
+            room.ghost_ids.append(ghost_id)
+            room.kills[ghost_id] = 0
+            room.deaths[ghost_id] = 0
         self.rooms.append(room)
         return httpx.Response(
             200,
@@ -474,6 +506,18 @@ class FakeTrainingServer:
         elif malform == "no_opponent":
             room = self.rooms[self.room_index(results[0]["roomId"])]
             results[0]["objectStates"].pop(room.opponent_id, None)
+        elif malform in ("extra_player", "extra_player_stats"):
+            ghost_id = "ghost-player"
+            if malform == "extra_player":
+                results[0]["objectStates"][ghost_id] = player_state(ghost_id)
+            results[0]["playerStats"][ghost_id] = {
+                "kills": 0,
+                "deaths": 1,
+                "stompKills": 0,
+                "catches": 0,
+                "arrowsShot": 0,
+                "dashes": 0,
+            }
         elif malform == "old_player_stats":
             for stats in results[0]["playerStats"].values():
                 for name in ("stompKills", "catches", "arrowsShot", "dashes"):
@@ -494,7 +538,7 @@ class FakeTrainingServer:
                     **player_state(room.opponent_id, x=600.0),
                     **room.opponent_state,
                 }
-            for player_id in room.extra_opponent_ids:
+            for player_id in (*room.extra_opponent_ids, *room.ghost_ids):
                 states[player_id] = player_state(player_id, x=400.0)
             for player_id in room.dead:
                 states[player_id]["dead"] = True
