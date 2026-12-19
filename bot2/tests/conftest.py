@@ -7,12 +7,16 @@ This module provides:
 - Shared fixtures for both unit and integration tests
 - Utility functions for generating unique room names
 - Custom markers for test categorization
+- A session start check that stops the run when a model file is a Git LFS
+  pointer
 """
 
 import asyncio
 import os
 import sys
 import uuid
+import zipfile
+from pathlib import Path
 
 import httpx
 import pytest
@@ -36,6 +40,50 @@ def pytest_configure(config: pytest.Config) -> None:
         "markers", "slow: marks tests as slow (deselect with '-m \"not slow\"')"
     )
     config.addinivalue_line("markers", "stress: marks stress/scalability tests")
+
+
+# The repository root, two levels above bot2/tests/.
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+# The directories, from the repository root, whose */model.zip files are stored
+# in Git LFS (see .gitattributes).
+MODEL_DIRS = ("bot2/pretrained/models", "bot2/models/models")
+
+
+def check_lfs_pointers(repo_root: Path) -> None:
+    """Stop the test session when a model file is not a zip archive.
+
+    In a checkout made without the Git LFS objects, each model.zip is a small
+    text pointer, and the tests that load the models fail with BadZipFile and
+    nothing that mentions LFS. Like the check in bot2/Dockerfile, this names the
+    files and says to run git lfs pull. It passes when no model.zip is found:
+    the model tests own that failure.
+
+    Args:
+        repo_root: The repository root the model directories are under.
+    """
+    models = [
+        path
+        for model_dir in MODEL_DIRS
+        for path in sorted((repo_root / model_dir).glob("*/model.zip"))
+    ]
+    pointers = [
+        path.relative_to(repo_root).as_posix()
+        for path in models
+        if not zipfile.is_zipfile(path)
+    ]
+    if pointers:
+        pytest.exit(
+            "Not a zip archive, probably a Git LFS pointer: "
+            f"{', '.join(pointers)}. Run git lfs pull and run the tests again "
+            "(see bot2/README.md).",
+            returncode=pytest.ExitCode.USAGE_ERROR,
+        )
+
+
+def pytest_sessionstart(session: pytest.Session) -> None:
+    """Stop the session before any test runs when a model is an LFS pointer."""
+    check_lfs_pointers(REPO_ROOT)
 
 
 # Default server URL, can be overridden via environment variable
