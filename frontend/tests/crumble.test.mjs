@@ -4,7 +4,8 @@ import { beforeEach, test } from 'node:test';
 import { Constants } from '../public/Constants.js';
 import { GameStateManager } from '../public/GameStateManager.js';
 import { CrumbleGameObject } from '../public/game_objects/CrumbleGameObject.js';
-import { sprites } from '../public/Sprites.js';
+import { ROOM_THEMES } from '../public/RoomThemes.js';
+import { FRAMES, sprites } from '../public/Sprites.js';
 import { FakeCanvas, fakeClock, installFakeBrowser, playerState, statesById } from './fake-browser.mjs';
 
 installFakeBrowser();
@@ -110,4 +111,45 @@ test('a crumbling block sounds once as it goes, and not as it comes back', () =>
 test('a crumbling block covers the grid cells of its rectangle', () => {
     update(true, 1000, crumble(), playerState('me'));
     assert.deepEqual(manager.gameObjects['crumble-1'].cells(), [[17, 25], [18, 25], [19, 25], [20, 25], [21, 25], [22, 25]]);
+});
+
+// Draws a platform of 6 cells, with the tile sheet loaded unless tiles is false, and returns
+// the frames drawn and whether its cracks are
+const drawnWithTiles = (theme, state = {}, tiles = true) => {
+    sprites.images = tiles ? { tiles: { sheet: 'tiles' } } : {};
+    const frames = [];
+    let cracked = false;
+    const ctx = new Proxy({}, {
+        get: (target, name) => {
+            if (name in target) return target[name];
+            if (name === 'drawImage') return (image, sx, sy) => frames.push(Object.keys(FRAMES).find(frame => FRAMES[frame].sheet === image.sheet && FRAMES[frame].x === sx && FRAMES[frame].y === sy));
+            if (name === 'stroke') return () => { cracked = true; };
+            return () => {};
+        },
+        set: (target, name, value) => { target[name] = value; return true; },
+    });
+    new CrumbleGameObject(crumble(state)).drawCrumble(ctx, 0, theme);
+    return { frames, cracked, strokeStyle: ctx.strokeStyle };
+};
+
+test('a crumbling platform is drawn with its ends and its two middles in turn', () => {
+    assert.deepEqual(CrumbleGameObject.cellTiles(6), ['CrumbleLeft', 'Crumble1', 'Crumble0', 'Crumble1', 'Crumble0', 'CrumbleRight']);
+    assert.deepEqual(CrumbleGameObject.cellTiles(4), ['CrumbleLeft', 'Crumble1', 'Crumble0', 'CrumbleRight']);
+    assert.deepEqual(drawnWithTiles('castle'), {
+        frames: ['castleCrumbleLeft', 'castleCrumble1', 'castleCrumble0', 'castleCrumble1', 'castleCrumble0', 'castleCrumbleRight'],
+        cracked: true,
+        strokeStyle: Constants.CRUMBLE_CRACK_COLOR,
+    });
+});
+
+test('the clouds of the cloud theme have no cracks, and their own outline while gone', () => {
+    const { frames, cracked } = drawnWithTiles('cloud');
+    assert.ok(frames.length === 6 && frames.every(frame => frame.startsWith('cloudCrumble')), String(frames));
+    assert.equal(cracked, false);
+    assert.equal(drawnWithTiles('cloud', { gone: true }).strokeStyle, ROOM_THEMES.cloud.crumbleOutlineColor);
+    assert.equal(drawnWithTiles('castle', { gone: true }).strokeStyle, Constants.CRUMBLE_OUTLINE_COLOR);
+});
+
+test('without the tile sheet, the clouds of the cloud theme are plain cells with cracks', () => {
+    assert.deepEqual(drawnWithTiles('cloud', {}, false), { frames: [], cracked: true, strokeStyle: Constants.CRUMBLE_CRACK_COLOR });
 });

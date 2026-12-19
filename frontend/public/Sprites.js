@@ -42,9 +42,14 @@ export const CATCH_CUES = {
 
 // The tiles of a room theme, in the order of their columns in the tile sheet,
 // which has a row per theme: inside a block, on top of one, standing on one, and
-// hanging from one, then a jump pad at rest and thrown open, and spikes, which look the
-// same in every theme
-export const TILES = ['Fill0', 'Fill1', 'Fill2', 'Top0', 'Top1', 'Plant0', 'Plant1', 'Hang', 'JumpPad', 'JumpPadUp', 'Spikes'];
+// hanging from one, the cells of a crumbling platform (its left end, two kinds of
+// middle, and its right end), then a jump pad at rest and thrown open, and spikes,
+// which look the same in every theme
+export const TILES = [
+    'Fill0', 'Fill1', 'Fill2', 'Top0', 'Top1', 'Plant0', 'Plant1', 'Hang',
+    'CrumbleLeft', 'Crumble0', 'Crumble1', 'CrumbleRight',
+    'JumpPad', 'JumpPadUp', 'Spikes',
+];
 const tileFrames = Object.keys(ROOM_THEMES).flatMap((theme, row) => TILES.map(
     (tile, column) => [theme + tile, { sheet: 'tiles', x: column * 10, y: row * 10, w: 10, h: 10 }]));
 

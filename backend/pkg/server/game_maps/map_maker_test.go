@@ -336,6 +336,7 @@ var shippedMaps = []struct {
 	file       string
 	wantBlocks int
 }{
+	{file: "cloud_castle.json", wantBlocks: 2},
 	{file: "default.json", wantBlocks: 1},
 	{file: "foundry.json", wantBlocks: 9},
 	{file: "hourglass.json", wantBlocks: 18},

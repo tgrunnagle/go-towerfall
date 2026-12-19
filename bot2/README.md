@@ -269,7 +269,9 @@ scenarios:
   item_drops: either              # on, off or either (the default)
   sudden_death: either
   jump_pads: either               # the hazard switches vary only on a map
-  spikes: off                     #   that has the hazard (only foundry does)
+  spikes: off                     #   that has the hazard (only foundry has
+                                  #   pads and spikes, and cloud_castle only
+                                  #   crumbling platforms)
   crumbling_platforms: either
 scenario_episodes: 20             # a room takes a new card every 20 of its episodes
 item_kinds: [bomb, shield]        # optional, for every scenario with items
@@ -278,7 +280,8 @@ lava_delay_sec: 30                # optional, for every scenario with sudden dea
 
 The deck deals one card per map in each round, in a shuffled order, so every map gets
 an equal share, and each map's scenarios come up in turn: with every switch `either`
-the six maps without hazards have 4 scenarios each and the Foundry 32. A room that
+the six maps without hazards have 4 scenarios each, Cloud Castle, whose only hazard is
+its crumbling platforms, 8, and the Foundry 32. A room that
 takes a new card is closed and created again with it. `scenarios` cannot be set
 together with `map_type`, `map_types`, `item_drops`, `sudden_death` or
 `disabled_features`, and `scenario_episodes` without `scenarios` is refused;

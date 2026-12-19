@@ -1,0 +1,19 @@
+{
+  "map_name": "Cloud Castle",
+  "theme": "cloud",
+  "layout_file": "cloud_castle_layout.txt",
+  "origin_index": {
+    "x": 0,
+    "y": 0
+  },
+  "spawn_indices": [
+    {"x": 6, "y": 13},
+    {"x": 12, "y": 13},
+    {"x": 28, "y": 13},
+    {"x": 34, "y": 13}
+  ],
+  "view_size": {
+    "x": 40,
+    "y": 30
+  }
+}
