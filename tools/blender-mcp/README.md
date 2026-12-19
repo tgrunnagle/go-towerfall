@@ -38,21 +38,23 @@ docker build --build-arg BLMCP_REF=v1.0.4 -t blender-mcp-lab:1.0.4 .
 ## Run in ToolHive
 
 ```
-thv run --name blender-lab --transport stdio --isolate-network=false blender-mcp-lab:1.0.3
+thv run --name blender-lab --transport stdio --isolate-network=false --proxy-port 39159 blender-mcp-lab:1.0.3
 ```
 
-Both flags are needed:
+`--proxy-port 39159` serves the MCP endpoint at `http://127.0.0.1:39159/mcp`, instead of a port ToolHive picks. If another program already holds the port, the run fails; pick another port or leave the flag out to let ToolHive choose one.
+
+The other two flags are needed:
 
 - `--transport stdio`: the server speaks MCP over stdio. Without the flag ToolHive treats a custom image as `streamable-http`, waits for an HTTP server that never starts, and the container exits and restarts in a loop (the readiness check reports `HTTP 502`).
 - `--isolate-network=false`: with isolation on, the container sits on an internal network whose only way out is an HTTP egress proxy. The connection to the add-on is a plain TCP socket, which can't go through that proxy, so every tool fails. `--allow-docker-gateway` doesn't help, since it only changes the proxy's rules.
 
-Check it and get its URL:
+Check that it's running:
 
 ```
 thv list
 ```
 
-Clients registered with `thv client setup` pick the server up. Others take the URL that `thv list` shows (`http://127.0.0.1:<port>/mcp`); the port can change when the workload restarts.
+Clients registered with `thv client setup` pick the server up. Others take `http://127.0.0.1:39159/mcp`.
 
 To stop or remove it:
 
