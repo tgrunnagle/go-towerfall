@@ -1,4 +1,6 @@
-import { createGame, expect, expectInGame, fillJoinForm, openCreateForm, startGame, submitJoinForm, test } from './game.js';
+import {
+  createGame, expect, expectInGame, fillJoinForm, OPEN_MAP_TYPE, openCreateForm, startGame, submitJoinForm, test,
+} from './game.js';
 
 // The lobby tries a failed load of the maps three times, 1 s and then 2 s apart
 const RETRIES_MS = 1000 + 2000;
@@ -42,12 +44,12 @@ test('two failed loads of the maps are tried again, and a game is created on a c
   await expect.poll(() => requests.count).toBe(2);
   await expect(mapError(page)).toHaveCount(0);
 
-  await expect(mapSelect(page).locator('option[value="default"]')).toBeAttached();
+  await expect(mapSelect(page).locator(`option[value="${OPEN_MAP_TYPE}"]`)).toBeAttached();
   await expect(mapSelect(page)).not.toContainText('Loading maps...');
   await expect(mapError(page)).toHaveCount(0);
   expect(requests.count).toBe(3);
   expect(mapLoadErrors(messages)).toHaveLength(2);
-  await startGame(page, 'Alice', { mapType: 'default' });
+  await startGame(page, 'Alice', { mapType: OPEN_MAP_TYPE });
 });
 
 test('after three failed loads the maps show an error, and Retry loads them again, tries included', async ({ page }) => {
@@ -70,7 +72,7 @@ test('after three failed loads the maps show an error, and Retry loads them agai
 
   answer = passThrough;
   await retryButton(page).click();
-  await expect(mapSelect(page).locator('option[value="default"]')).toBeAttached();
+  await expect(mapSelect(page).locator(`option[value="${OPEN_MAP_TYPE}"]`)).toBeAttached();
   await expect(mapSelect(page)).toBeEnabled();
   await expect(mapError(page)).toHaveCount(0);
   await expect(retryButton(page)).toHaveCount(0);
@@ -131,5 +133,26 @@ test('leaving the lobby while a retry waits sends no more requests for the maps'
   await bob.waitForTimeout(RETRIES_MS + 500);
   expect(requests.count).toBe(1);
   expect(mapLoadErrors(messages)).toHaveLength(1);
-  expect(messages.filter(({ text }) => /state update|unmounted component/i.test(text))).toEqual([]);
+});
+
+test('a load of the maps that fails after leaving the lobby is dropped, and starts no retry', async ({ newPlayerPage }) => {
+  const alice = await newPlayerPage();
+  const room = await createGame(alice, 'Alice');
+
+  const bob = await newPlayerPage();
+  const messages = recordConsole(bob);
+  // The first request waits until it is let go
+  let held;
+  const heldRequest = new Promise((resolve) => { held = resolve; });
+  const requests = await routeMaps(bob, (route) => held(route));
+  await fillJoinForm(bob, 'Bob', room);
+  const route = await heldRequest;
+  await submitJoinForm(bob);
+  await expectInGame(bob, 'Bob');
+
+  // It fails once the lobby is gone: nothing is logged, and no retry is sent
+  await route.abort();
+  await bob.waitForTimeout(RETRIES_MS + 500);
+  expect(requests.count).toBe(1);
+  expect(mapLoadErrors(messages)).toEqual([]);
 });

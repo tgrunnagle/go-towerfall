@@ -27,12 +27,17 @@ const MAX_PLAYER_NAME_LENGTH = 64;
 // The waits before the second and the third try of a failed load of the maps
 const MAP_LOAD_RETRY_DELAYS_MS = [1000, 2000];
 
-// A timeout, a network error and a 5xx may pass. A 4xx is the server's answer, which a retry
-// would not change
-const mayRetryMapLoad = (error) => {
+// A 4xx is the server's answer, which a retry would not change. A timeout, a network error and
+// a 5xx may pass, so those are tried again
+const isClientError = (error) => {
   const status = error.response?.status;
-  return !(status >= 400 && status < 500);
+  return status >= 400 && status < 500;
 };
+
+// Where the load of the maps stands
+const MAPS_LOADING = 'loading';
+const MAPS_FAILED = 'failed';
+const MAPS_READY = 'ready';
 
 // What the lobby shows when a request fails: the server's reason, if it answered with one
 const failureText = (error) => {
@@ -54,8 +59,7 @@ const LandingPage = () => {
   const [maps, setMaps] = useState([]);
   const [selectedMap, setSelectedMap] = useState('');
   // Kept apart from error, the forms' own, which they set and clear
-  const [mapsLoading, setMapsLoading] = useState(true);
-  const [mapsFailed, setMapsFailed] = useState(false);
+  const [mapsStatus, setMapsStatus] = useState(MAPS_LOADING);
   // Counts the presses of Retry, each of which loads the maps again
   const [mapLoads, setMapLoads] = useState(0);
   const [roundsToWin, setRoundsToWin] = useState(PRESELECTED_ROUNDS_TO_WIN);
@@ -90,16 +94,15 @@ const LandingPage = () => {
           const preselected = maps.find(map => map.type === PRESELECTED_MAP_TYPE) || maps[0];
           setSelectedMap(preselected.type);
         }
-        setMapsLoading(false);
+        setMapsStatus(MAPS_READY);
       } catch (error) {
         if (cancelled) return;
         console.error('Error loading maps:', error);
-        if (tries <= MAP_LOAD_RETRY_DELAYS_MS.length && mayRetryMapLoad(error)) {
+        if (tries <= MAP_LOAD_RETRY_DELAYS_MS.length && !isClientError(error)) {
           retryTimer = setTimeout(() => loadMaps(tries + 1), MAP_LOAD_RETRY_DELAYS_MS[tries - 1]);
           return;
         }
-        setMapsLoading(false);
-        setMapsFailed(true);
+        setMapsStatus(MAPS_FAILED);
       }
     };
 
@@ -111,8 +114,7 @@ const LandingPage = () => {
   }, [mapLoads]);
 
   const retryMapLoad = () => {
-    setMapsFailed(false);
-    setMapsLoading(true);
+    setMapsStatus(MAPS_LOADING);
     setMapLoads(loads => loads + 1);
   };
 
@@ -252,16 +254,16 @@ const LandingPage = () => {
                     value={selectedMap}
                     onChange={(e) => setSelectedMap(e.target.value)}
                     required
-                    disabled={isLoading || mapsLoading || mapsFailed}
+                    disabled={isLoading || mapsStatus !== MAPS_READY}
                   >
-                    {mapsLoading && <option value="">Loading maps...</option>}
+                    {mapsStatus === MAPS_LOADING && <option value="">Loading maps...</option>}
                     {maps.map(map => (
                       <option key={map.type} value={map.type}>
                         {map.name}
                       </option>
                     ))}
                   </select>
-                  {mapsFailed && (
+                  {mapsStatus === MAPS_FAILED && (
                     <div className="error map-load-error">
                       <span>Failed to load maps</span>
                       <button type="button" className="btn" onClick={retryMapLoad}>
