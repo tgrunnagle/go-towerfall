@@ -35,6 +35,8 @@ test('in free play the game master turns spikes off, and the other player sees t
   await expect.poll(async () => (await heldRoom(bob)).settings?.disabledFeatures).toEqual(['spikes']);
 
   await openRoomSettings(bob);
+  // The window sits in the room's info, whose shadow for the wall would smear its text
+  await expect(advancedOptions(bob).getByText('Only the game master can change the settings')).toHaveCSS('text-shadow', 'none');
   const spikes = advancedOptions(bob).getByLabel('Spikes', { exact: true });
   await expect(spikes).not.toBeChecked();
   await expect(spikes).toBeDisabled();
