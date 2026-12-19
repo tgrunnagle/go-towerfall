@@ -1,6 +1,7 @@
 """Tests for `bot model` commands on a registry holding both model formats."""
 
 import json
+import re
 import shutil
 import tempfile
 from collections.abc import Iterator
@@ -72,6 +73,13 @@ def mixed_registry() -> Iterator[Path]:
             training_duration_seconds=1.0,
         )
         yield path
+
+
+def _cells(line: str) -> list[str]:
+    """A table line's cells. The header's rules are heavy where the terminal can
+    show them and light where rich substitutes safe box characters, as on
+    Windows."""
+    return [c.strip() for c in re.split("[│┃]", line)]
 
 
 def _row(stdout: str, model_id: str) -> str:
@@ -151,9 +159,10 @@ class TestModelListCommand:
         result = runner.invoke(app, ["model", "list", "--registry", path])
         assert result.exit_code == 0, result.stdout
         header = next(line for line in result.stdout.splitlines() if "Model ID" in line)
-        column = [c.strip() for c in header.split("│")].index("Champion")
-        assert _row(result.stdout, champion).split("│")[column].strip() == "medium 2"
-        assert _row(result.stdout, other).split("│")[column].strip() == ""
+        assert "Champion" in header, result.stdout
+        column = _cells(header).index("Champion")
+        assert _cells(_row(result.stdout, champion))[column] == "medium 2"
+        assert _cells(_row(result.stdout, other))[column] == ""
 
         plain = ModelRegistry(tmp_path / "plain")
         add_sb3_model(plain)

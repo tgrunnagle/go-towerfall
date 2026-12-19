@@ -367,8 +367,9 @@ seed: 0
 ```
 
 A full gate of champion 3 or later is about 4,700 episodes. Lower the episode counts for a
-quick look: the hazard switch cells, 256 episodes per side by default, are already the
-tightest. See `docs/architecture/bot.md`, Evaluation, for every rule.
+quick look: the hazard switch cells, which count only the main cell's episodes on maps
+with that hazard, are already the tightest. Each map's share of a cell shrinks as maps are
+added, so raise the counts with them. See `docs/architecture/bot.md`, Evaluation, for every rule.
 
 ### Shipping a model
 

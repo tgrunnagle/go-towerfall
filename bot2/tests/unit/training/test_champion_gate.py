@@ -18,7 +18,7 @@ from stable_baselines3.common.vec_env.base_vec_env import (
 
 from bot.controls import CONTROL_DIMS
 from bot.gym.opponents import Opponent, stationary_opponent
-from bot.models.scenarios import MAP_TYPES, Scenario, ScenarioSpec
+from bot.models.scenarios import Scenario, ScenarioSpec
 from bot.observation.egocentric import EgocentricObservationBuilder
 from bot.training.champion_gate import (
     ChampionGate,
@@ -38,10 +38,22 @@ from bot.training.policy_rollout import PolicyEvaluation, wilson_interval
 from bot.training.registry import ModelRegistry
 from tests.unit.registry_models import add_sb3_model
 
+MAPS: tuple[str, ...] = (
+    "default",
+    "foundry",
+    "hourglass",
+    "keep",
+    "sky_islands",
+    "switchback",
+    "tower_1",
+)
+"""The seven maps the issue's numbers are worked out for, whatever maps ship
+later."""
+
 LAYOUTS: dict[str, list[str]] = {
-    m: ["....", "JSCB"] if m == "foundry" else ["....", "BBBB"] for m in MAP_TYPES
+    m: ["....", "JSCB"] if m == "foundry" else ["....", "BBBB"] for m in MAPS
 }
-"""The seven shipped maps: the Foundry has every hazard, the others none."""
+"""The seven maps: the Foundry has every hazard, the others none."""
 
 P = ("ppo_gen_003", "ppo_gen_002", "ppo_gen_001")
 """Three previous champions, newest first."""
@@ -222,7 +234,7 @@ class TestChampionGate:
             (P[0], P[0]),
             (P[0], P[1]),
         ]
-        assert names[6:13] == [f"map {m}" for m in sorted(MAP_TYPES)]
+        assert names[6:13] == [f"map {m}" for m in sorted(MAPS)]
         assert names[13:] == [
             f"{s} {side}"
             for s in (
@@ -238,7 +250,7 @@ class TestChampionGate:
         # The main cell's episodes are split among the per-map and per-switch
         # cells: 512 per map, 1,792 per side of items and sudden death, and 256
         # per side of a hazard, which only the Foundry has.
-        assert [by_name[f"map {m}"].episodes for m in MAP_TYPES] == [512] * 7
+        assert [by_name[f"map {m}"].episodes for m in MAPS] == [512] * 7
         assert by_name["item_drops on"].episodes == 1_792
         assert by_name["sudden_death off"].episodes == 1_792
         assert by_name["spikes on"].episodes == 256
@@ -330,7 +342,7 @@ class TestChampionGate:
         main = played[(P[0],)]
         assert main.episodes == 3_584
         scenarios = [Scenario.from_info(s) for s in main.scenarios if s]
-        assert Counter(s.map_type for s in scenarios) == {m: 512 for m in MAP_TYPES}
+        assert Counter(s.map_type for s in scenarios) == {m: 512 for m in MAPS}
         per_scenario = Counter(scenarios)
         foundry = [n for s, n in per_scenario.items() if s.map_type == "foundry"]
         assert sorted(foundry) == [16] * 32
