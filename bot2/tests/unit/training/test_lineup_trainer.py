@@ -315,25 +315,32 @@ class TestLineupTrainer:
         assert resumed.checkpoint == out / "checkpoint_1200.zip"
         assert (out / "gates" / "ppo_gen_000.json").is_file()
 
-    @pytest.mark.parametrize(
-        ("maps", "seen_by"),
-        [(None, "the next map's play"), (["default"], "the cell's end")],
-    )
-    def test_gate_stop_before_a_map_and_after_a_cell(
-        self, tmp_path: Path, maps: list[str] | None, seen_by: str
-    ) -> None:
-        """A STOP written while a cell plays its first map is seen before the next
-        map (two maps), or once the cell is judged (one map); either way nothing
-        is registered and the cell's later maps or cells are not played."""
+    def test_gate_stop_before_a_map(self, tmp_path: Path) -> None:
+        """A STOP written while a cell plays its first of two maps is seen before
+        the second map: nothing is registered and no later map is played."""
         out = tmp_path / "out"
         out.mkdir()
         gates = ScriptedGates([True], on_play=write_stop(out))
-        gate = small_gate(scenarios={} if maps is None else {"maps": maps})
-        stopped = gated_trainer(tmp_path, gates, gate=gate).run()
-        assert stopped.stopped, seen_by
+        stopped = gated_trainer(tmp_path, gates).run()
+        assert stopped.stopped
         assert ModelRegistry(tmp_path / "registry").list_models() == []
-        # Only the rule-based cell's first map was played.
         assert gates.calls == [[("rule_based",)]]
+
+    def test_gate_stop_after_the_last_cell(self, tmp_path: Path) -> None:
+        """A STOP written while the last opponent cell (the crowd, on one map)
+        plays is seen once that cell is judged, as no cell player call is left
+        to see it: the gate that would have passed registers nothing."""
+        out = tmp_path / "out"
+        out.mkdir()
+        gates = ScriptedGates([True], on_play=write_stop(out, at_call=1))
+        gate = small_gate(scenarios={"maps": ["default"]})
+        stopped = gated_trainer(tmp_path, gates, gate=gate).run()
+        assert stopped.stopped
+        assert stopped.passed is None
+        assert ModelRegistry(tmp_path / "registry").list_models() == []
+        assert not (out / "gates").exists() or not list((out / "gates").iterdir())
+        # Both opponent cells played their one map; only on_cell could see it.
+        assert gates.calls == [[("rule_based",), ("rule_based", "rule_based")]]
 
     def test_stop_file_outside_out_dir(self, tmp_path: Path) -> None:
         """A stop file elsewhere stops a run at its next step, as the pipeline's

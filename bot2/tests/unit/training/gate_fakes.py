@@ -100,11 +100,16 @@ class ScriptedGates:
         return play
 
 
-def write_stop(directory: Path) -> Callable[[int], None]:
-    """An `on_play` that writes a STOP file in a directory during the first gate."""
+def write_stop(directory: Path, at_call: int = 0) -> Callable[[int], None]:
+    """An `on_play` that writes a STOP file in a directory during the first gate,
+    at its cell player call `at_call` (counted from 0)."""
+    calls = [0]
 
     def on_play(number: int) -> None:
-        if number == 0:
+        if number != 0:
+            return
+        if calls[0] == at_call:
             (directory / "STOP").write_text("", encoding="utf-8")
+        calls[0] += 1
 
     return on_play
