@@ -512,10 +512,12 @@ def scripted_run_digest(env_class: type, **kwargs: Any) -> str:
 
 
 ONE_DECISION_STEP_DIGEST = (
-    "3a4a4ba7bb851146a41fab7c72d3fd96b42184775366f3113822105bb1897cf2"
+    "e4c033bea487e65b41338bbb5c41e12612c8caecb5ba3696b33a6b52da301d49"
 )
 """`scripted_run_digest` of `SteppedVecEnv` as it was before decision steps
-(commit 0c381da), so that one decision step is shown to change nothing."""
+(commit 0c381da), so that one decision step is shown to change nothing. Taken again
+with the observation of #422; with every observation replaced by the same zeros,
+the run's digest is the same before and after #422."""
 
 
 class TestSteppedVecEnvDecisionSteps:
