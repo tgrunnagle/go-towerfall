@@ -69,6 +69,14 @@ tasks:
         set -e
         # Record the deployment before starting it, so a failed start can still be torn down.
         mkdir -p "{{.COMPOSE_STATE_DIR}}"
+        # A checkout last deployed before deployments had records has only the state file:
+        # record that deployment before the state file names this one, so it is not forgotten.
+        if [ -f "{{.COMPOSE_STATE_FILE}}" ]; then
+          prev=$(. "{{.COMPOSE_STATE_FILE}}" && echo "$DEPLOY_PROJECT")
+          if [ -n "$prev" ] && [ ! -f "{{.COMPOSE_STATE_DIR}}/$prev.env" ]; then
+            cp -p "{{.COMPOSE_STATE_FILE}}" "{{.COMPOSE_STATE_DIR}}/$prev.env"
+          fi
+        fi
         record="{{.COMPOSE_STATE_DIR}}/{{.PROJECT}}.env"
         echo "DEPLOY_PROJECT={{.PROJECT}}" > "$record"
         cp "$record" "{{.COMPOSE_STATE_FILE}}"
