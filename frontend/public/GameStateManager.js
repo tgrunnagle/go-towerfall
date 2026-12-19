@@ -108,6 +108,9 @@ export class GameStateManager {
         // The room's settings from the newest full update, null without any, as in a training
         // room. The next room may have others
         this.settings = null;
+        // The settings that wait for the next round, from the newest full update, null while none
+        // wait
+        this.pendingSettings = null;
         // seq of the update that match came from
         this.matchSeq = 0;
         // The lava of that match
@@ -264,6 +267,7 @@ export class GameStateManager {
         // may be of settings the room no longer has
         if (payload.fullUpdate && !(payload.seq < this.fullUpdateSeq)) {
             this.settings = payload.settings ?? null;
+            this.pendingSettings = payload.pendingSettings ?? null;
         }
         this.recordUpdateOrder(payload);
 
@@ -334,6 +338,16 @@ export class GameStateManager {
             }
             this.countdown.update(payload.match, payload.simTimeMs);
             this.itemVote.update(payload.match.itemVote, payload.simTimeMs);
+        } else if (payload.fullUpdate && this.match && !(payload.seq < this.matchSeq)) {
+            // A full update of a match room always has match, so the room has switched to free
+            // play: the score, the crowns, the lava, the countdown, the item vote and the phase go
+            this.match = null;
+            this.matchSeq = payload.seq ?? this.matchSeq;
+            this.lava.reset();
+            this.countdown.reset();
+            this.itemVote.reset();
+            this.replay.end();
+            this.killCalls.forgetMatch();
         }
 
         this.roomEffects.update(payload);

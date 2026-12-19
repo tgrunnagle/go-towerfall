@@ -70,7 +70,7 @@ test('O tells the page to pause and resume for the game master only, which a hin
     assert.deepEqual(actions, [], 'O does nothing while a round is played');
 });
 
-test('the page hears of a new phase and new settings, once each', async (t) => {
+test('the page hears of a new phase, new settings and settings that wait, once each', async (t) => {
     installFakeBrowser();
     t.mock.method(console, 'log', () => {});
     const { default: game } = await import('../public/GameModule.js');
@@ -83,13 +83,19 @@ test('the page hears of a new phase and new settings, once each', async (t) => {
     game.handleGameStateUpdate({ seq: 3, fullUpdate: true, objectStates: players, settings: { ...settings }, match: matchIn('paused') });
     const changed = { ...settings, disabledFeatures: ['spikes'] };
     game.handleGameStateUpdate({ seq: 4, fullUpdate: true, objectStates: players, settings: changed, match: matchIn('paused') });
+    const pendingSettings = { ...changed, suddenDeath: true };
+    game.handleGameStateUpdate({ seq: 5, fullUpdate: true, objectStates: players, settings: changed, pendingSettings, match: matchIn('paused') });
+    game.handleGameStateUpdate({ seq: 6, fullUpdate: false, objectStates: {}, match: matchIn('paused') });
+    game.handleGameStateUpdate({ seq: 7, fullUpdate: true, objectStates: players, settings: changed, match: matchIn('paused') });
     assert.deepEqual(heard, [
-        { settings, phase: 'playing' },
-        { settings, phase: 'paused' },
-        { settings: changed, phase: 'paused' },
+        { settings, pendingSettings: null, phase: 'playing' },
+        { settings, pendingSettings: null, phase: 'paused' },
+        { settings: changed, pendingSettings: null, phase: 'paused' },
+        { settings: changed, pendingSettings, phase: 'paused' },
+        { settings: changed, pendingSettings: null, phase: 'paused' },
     ]);
     game.cleanupGame();
-    assert.deepEqual(heard.at(-1), { settings: null, phase: null });
+    assert.deepEqual(heard.at(-1), { settings: null, pendingSettings: null, phase: null });
 });
 
 test('the score says that the game master is changing the settings during the pause, below the winner', () => {

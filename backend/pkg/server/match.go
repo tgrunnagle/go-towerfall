@@ -37,7 +37,8 @@ const (
 // match is the state of the rounds played in a match room. The room's simulation lock
 // guards it.
 type match struct {
-	// roundsToWin and suddenDeath follow the room's settings, which may change them between rounds
+	// roundsToWin and suddenDeath follow the room's settings in effect, which change at once
+	// outside the rounds and at the next round during them
 	roundsToWin int
 	// suddenDeath makes lava rise in every round
 	suddenDeath bool
@@ -153,9 +154,11 @@ func (m *match) winsOf(player *game_objects.PlayerGameObject) int {
 	return m.wins[player.GetID()]
 }
 
-// IsMatchRoom reports whether the room plays rounds.
+// IsMatchRoom reports whether the room plays rounds now. The game master may switch the room
+// between free play and a match, so a caller that acts on the answer must check it again under
+// simLock, in the same hold as what it does.
 func (r *GameRoom) IsMatchRoom() bool {
-	return r.match != nil
+	return r.matchRoom.Load()
 }
 
 // lavaRoseAt returns the sim time at which the lava of the current round, or of the current
@@ -263,7 +266,11 @@ func (r *GameRoom) advanceMatch() {
 		}
 	case types.MatchPhaseRoundOver:
 		if elapsed >= roundOverTime {
-			r.startRound(now)
+			r.applyPendingSettings()
+			// A switch to free play ends the match here
+			if r.match != nil {
+				r.startRound(now)
+			}
 		}
 	case types.MatchPhaseMatchOver:
 		if elapsed >= matchOverTime {
@@ -276,9 +283,14 @@ func (r *GameRoom) advanceMatch() {
 	}
 }
 
-// endMatchOver does what the end of match_over does: it starts a new match, or waits for a second
-// player. The caller must hold simLock.
+// endMatchOver does what the end of match_over does: it puts the settings that wait in effect, and
+// starts a new match, or waits for a second player, unless they switch the room to free play. The
+// caller must hold simLock.
 func (r *GameRoom) endMatchOver(now time.Time) {
+	r.applyPendingSettings()
+	if r.match == nil {
+		return
+	}
 	if len(r.playerObjects()) >= matchMinPlayers {
 		r.startMatch(now)
 	} else {
@@ -300,10 +312,14 @@ func (r *GameRoom) startMatch(now time.Time) {
 }
 
 // startRound starts the countdown of the next round of the match, with the players in place.
-// With map rotation every round but the room's first is on another map, which is in place
-// before the players are placed. The caller must hold simLock.
+// The round is on the map the game master chose for it, if any, and else, with map rotation,
+// every round but the room's first is on another map. The map is in place before the players are
+// placed. The caller must hold simLock.
 func (r *GameRoom) startRound(now time.Time) {
-	if r.match.roundStarted {
+	if next := r.nextRoundMap; next != nil {
+		r.nextRoundMap = nil
+		r.setMap(next)
+	} else if r.match.roundStarted {
 		r.changeMap()
 	}
 	r.match.roundStarted = true
@@ -347,12 +363,16 @@ func (r *GameRoom) endCountdown() {
 	}
 }
 
-// waitForPlayers ends the match for good, with the player that is left, if any, alive.
-// The caller must hold simLock.
+// waitForPlayers ends the match for good, with the player that is left, if any, alive, on the map
+// the game master chose for the next round, if any, which the next round keeps. The caller must
+// hold simLock.
 func (r *GameRoom) waitForPlayers(now time.Time) {
 	r.match.round = 0
 	r.match.clearWins()
 	r.match.enter(types.MatchPhaseWaiting, now)
+	if r.nextRoundMap != nil {
+		r.setMap(r.nextRoundMap)
+	}
 	r.restartPlayers()
 }
 
@@ -689,7 +709,7 @@ func (r *GameRoom) pauseMatch(playerID string) error {
 
 // resumeMatch ends the pause of a match room for the player with the ID given, which must be the
 // game master, as the end of match_over would: with a new match, or waiting with fewer than two
-// players. The new match plays by the settings of now.
+// players. The new match plays by the settings of now, with any that waited since match_over.
 func (r *GameRoom) resumeMatch(playerID string) error {
 	r.simLock.Lock()
 	defer r.simLock.Unlock()

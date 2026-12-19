@@ -124,6 +124,10 @@ type GameUpdate struct {
 	// Settings are the room's settings. Every full update of a room that is not a training room
 	// has them; other updates, and every update of a training room, leave them out
 	Settings *RoomSettings `json:"settings,omitempty"`
+	// PendingSettings are the settings the game master changed during a round of a match, which
+	// wait for the next round, written as Settings, with the room's name. A full update has them
+	// while some wait; other updates always leave them out
+	PendingSettings *RoomSettings `json:"pendingSettings,omitempty"`
 }
 
 // RoomSettings are a room's choices, written as a request to create the room would write them,
@@ -145,6 +149,11 @@ type RoomSettings struct {
 	ItemDropIntervalSec *int `json:"itemDropIntervalSec,omitempty"`
 	// DisabledFeatures are the optional features that are off, sorted, and left out when none is
 	DisabledFeatures []string `json:"disabledFeatures,omitempty"`
+	// MapType is a map the game master chooses, as mapType on POST /api/createGame names it: a
+	// one-off choice, not a setting, so the settings of a full update never have it, and a change
+	// without it keeps the map. Only a change of settings and pendingSettings, for a map that waits
+	// for the next round, have it
+	MapType string `json:"mapType,omitempty"`
 }
 
 // For returns the update as a player may see it: every other player that is cloaked has the
