@@ -4,6 +4,7 @@ Tests cover:
 - The learning-rate and entropy schedules
 - The specs that are refused, and the field each message names
 - Who plays a seat, and that each draw depends only on what it should
+- A new network in place of a starting model, and stationary seats (#427)
 """
 
 from collections import Counter
@@ -14,6 +15,9 @@ import numpy as np
 import pytest
 import yaml
 
+from bot.controls import CONTROL_DIMS
+from bot.gym import SteppedVecEnv
+from bot.gym.model_opponent import ModelOpponent
 from bot.models import RoomSettings, ScenarioSpec
 from bot.training.lineups.seats import PoolState, SeatChooser
 from bot.training.lineups.spec import (
@@ -25,9 +29,10 @@ from bot.training.lineups.spec import (
 )
 from bot.training.opponent_pool import FrozenPolicies
 from bot.training.registry import ModelRegistry
+from tests.unit.fake_training_server import FakeTrainingServer
 from tests.unit.fixed_spaces_env import FixedSpacesEnv
 from tests.unit.registry_models import add_sb3_model
-from tests.unit.training.lineup_specs import spec_values
+from tests.unit.training.lineup_specs import fresh_spec_values, spec_values
 
 
 class TestSchedules:
@@ -441,9 +446,146 @@ class TestLineupSpec:
         path.write_text(yaml.safe_dump(spec_values()), encoding="utf-8")
         loaded = load_spec(path)
         start = check_spec(loaded.spec, registry, FrozenPolicies(registry, "cpu"))
+        assert start is not None
         assert start.model_id == "ppo_gen_000"
         assert loaded.name == "spec"
         assert len(loaded.sha256) == 64
+
+    def _write(self, tmp_path: Path, values: dict[str, Any]) -> Path:
+        path = tmp_path / "spec.yaml"
+        path.write_text(yaml.safe_dump(values), encoding="utf-8")
+        return path
+
+    @pytest.mark.parametrize(
+        ("values", "field", "message"),
+        [
+            (
+                spec_values(network={"hidden_sizes": [64, 64]}),
+                "network",
+                "refused together with init_model_id",
+            ),
+            (
+                fresh_spec_values(lineups=[[["rule_based"]], [["latest"]]]),
+                "lineups[1][0]",
+                "latest needs init_model_id",
+            ),
+            (
+                fresh_spec_values(extra_evaluations=[{"opponent": "latest"}]),
+                "extra_evaluations[0].opponent",
+                "latest needs init_model_id",
+            ),
+            (
+                fresh_spec_values(network=None),
+                "network",
+                "required without init_model_id",
+            ),
+            (
+                fresh_spec_values(network={"hidden_sizes": [64], "activation": "gelu"}),
+                "network.activation",
+                "Input should be",
+            ),
+        ],
+    )
+    def test_new_network_refusals(
+        self, tmp_path: Path, values: dict[str, Any], field: str, message: str
+    ) -> None:
+        """AC1.1: a spec with init_model_id and network, or latest without
+        init_model_id, or neither, is refused naming the field."""
+        with pytest.raises(LineupSpecError) as error:
+            load_spec(self._write(tmp_path, values))
+        assert field in str(error.value)
+        assert message in str(error.value)
+
+    def test_new_network(self, tmp_path: Path) -> None:
+        """AC1.1: a spec without init_model_id takes a network, and checks its
+        models against the current observation and the network's activation,
+        from step 0."""
+        spec = load_spec(self._write(tmp_path, fresh_spec_values())).spec
+        assert spec.init_model_id is None
+        assert spec.network is not None
+        assert spec.network.hidden_sizes == [64, 64]
+        assert spec.network.activation == "tanh"
+        registry = ModelRegistry(tmp_path / "registry")
+        policies = FrozenPolicies(registry, "cpu")
+        assert check_spec(spec, registry, policies) is None
+        # From step 0: --stop-after counts from there.
+        assert check_spec(spec, registry, policies, stop_after=500) is None
+        with pytest.raises(LineupSpecError, match="above the 0 steps of a new network"):
+            check_spec(spec, registry, policies, stop_after=0)
+        # --init-model-id cannot stand in for a spec's new network.
+        add_sb3_model(registry)
+        with pytest.raises(LineupSpecError, match="^network: refused together"):
+            check_spec(spec, registry, policies, init_model_id="ppo_gen_000")
+
+        # A model it names must fit the network: tanh, and the observation.
+        add_sb3_model(registry, env=FixedSpacesEnv(observation_size=100))
+        named = load_spec(
+            self._write(
+                tmp_path,
+                fresh_spec_values(lineups=[[["ppo_gen_000"]], [["ppo_gen_001"]]]),
+            )
+        ).spec
+        with pytest.raises(LineupSpecError, match=r"^lineups\[1\]\[0\]: .*observation"):
+            check_spec(named, registry, policies)
+        relu = load_spec(
+            self._write(
+                tmp_path,
+                fresh_spec_values(
+                    network={"hidden_sizes": [16], "activation": "relu"},
+                    lineups=[[["ppo_gen_000"]]],
+                ),
+            )
+        ).spec
+        with pytest.raises(LineupSpecError, match="activation Tanh, the learner ReLU"):
+            check_spec(relu, registry, policies)
+
+    def test_stationary_seat(self, tmp_path: Path) -> None:
+        """AC1.2: a stationary seat sends no events; [stationary, rule_based] is a
+        valid seat, and [rule_based, rule_based_varied] is still refused."""
+        spec = load_spec(
+            self._write(
+                tmp_path,
+                spec_values(
+                    lineups=[[["stationary", "rule_based"]], [["stationary"]]],
+                    extra_evaluations=[],
+                ),
+            )
+        ).spec
+        # stationary names no registry model.
+        assert spec.named_models() == [("init_model_id", "ppo_gen_000")]
+        with pytest.raises(LineupSpecError, match="only one of rule_based"):
+            load_spec(
+                self._write(
+                    tmp_path,
+                    spec_values(lineups=[[["rule_based", "rule_based_varied"]]]),
+                )
+            )
+
+        seat = SeatChooser(
+            ["stationary", "rule_based"], seed=0, worker=0, seat=0, pool=PoolState()
+        )
+        assert {seat(0, episode) for episode in range(40)} == {"stationary", None}
+
+        # The opponent sends nothing in an episode that drew it, and never asks
+        # for a policy.
+        def no_policy(model_id: str) -> Any:
+            raise AssertionError(f"loaded {model_id}")
+
+        server = FakeTrainingServer()
+        opponent = ModelOpponent(no_policy, lambda env, episode: "stationary")
+        env = SteppedVecEnv(
+            num_envs=2,
+            http_url="http://fake",
+            transport=server.transport,
+            opponent=opponent,
+        )
+        env.reset()
+        for _ in range(5):
+            env.step(np.zeros((2, len(CONTROL_DIMS)), dtype=np.int64))
+            for room in range(2):
+                entry = server.step_requests()[-1]["rooms"][room]
+                assert entry.get("actions", {}).get(env.opponent_id(room), []) == []
+        env.close()
 
 
 class TestSeat:

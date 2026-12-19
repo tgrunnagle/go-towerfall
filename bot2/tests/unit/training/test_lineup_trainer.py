@@ -9,8 +9,11 @@ Tests cover:
 - Resuming: the next snapshot, `latest` and the schedules
 - A failed evaluation, and the missed snapshot taken on resume
 - The committed registry, refused before any worker starts
+- A new network, and the champion gate at each snapshot: stopping at a pass, and a
+  gate cut short taken again on resume (#427)
 """
 
+import json
 import os
 import subprocess
 import sys
@@ -31,13 +34,25 @@ from bot.training.lineups.trainer import (
 )
 from bot.training.registry import ModelMetadata, ModelRegistry
 from tests.unit.registry_models import add_sb3_model
+from tests.unit.training.gate_fakes import (
+    GATE_EPISODES,
+    ScriptedGates,
+    gate_layouts,
+    small_gate,
+    write_stop,
+)
 from tests.unit.training.lineup_fakes import read_records
 from tests.unit.training.lineup_helpers import (
     ScriptedEvaluations,
     make_trainer,
     record_updates,
 )
-from tests.unit.training.lineup_specs import EVAL_EPISODES, make_registry, write_spec
+from tests.unit.training.lineup_specs import (
+    EVAL_EPISODES,
+    make_registry,
+    write_fresh_spec,
+    write_spec,
+)
 
 _BOT2 = Path(__file__).resolve().parents[3]
 
@@ -52,6 +67,23 @@ def run(tmp_path_factory: pytest.TempPathFactory) -> tuple[LineupRunResult, Path
 def new_models(directory: Path) -> list[ModelMetadata]:
     """The models registered after the starting model."""
     return ModelRegistry(directory / "registry").list_models()[1:]
+
+
+def gated_trainer(
+    directory: Path, gates: ScriptedGates, **options: Any
+) -> LineupTrainer:
+    """A trainer of a new network on an empty registry, whose snapshots pass a
+    scripted champion 0 gate as `gates` says."""
+    ModelRegistry(directory / "registry")
+    return make_trainer(
+        directory,
+        spec=write_fresh_spec(
+            directory / "spec.yaml", gate={"config": small_gate(), "previous": []}
+        ),
+        gate_player_factory=gates,
+        gate_layouts=gate_layouts,
+        **options,
+    )
 
 
 class TestLineupTrainer:
@@ -150,6 +182,134 @@ class TestLineupTrainer:
         assert all(s.spikes for s in result.scenarios if s.map_type == "default")
         assert not any(s.spikes for s in result.scenarios if s.map_type == "foundry")
         assert sum(result.scenarios.values()) == sum(result.episodes)
+
+    def test_new_network(self, tmp_path: Path) -> None:
+        """AC1.1: a spec without init_model_id trains a new 64 x 64 tanh network
+        from step 0, on an empty registry, with a stationary seat; its snapshots
+        record that network."""
+        import torch.nn as nn
+
+        ModelRegistry(tmp_path / "registry")
+        evaluations = ScriptedEvaluations()
+        records = tmp_path / "records"
+        records.mkdir()
+        trainer = make_trainer(
+            tmp_path,
+            spec=write_fresh_spec(tmp_path / "spec.yaml"),
+            evaluations=evaluations,
+            record_dir=records,
+        )
+        result = trainer.run()
+        assert trainer.start_steps == 0
+        assert trainer.learner is not None
+        assert trainer.learner.policy_kwargs["net_arch"] == [64, 64]
+        assert trainer.learner.policy_kwargs["activation_fn"] is nn.Tanh
+        # A new network's own n_steps, from the spec.
+        assert trainer.learner.n_steps == 100
+        assert [m.model_id for m in result.snapshots] == [
+            "ppo_gen_000",
+            "ppo_gen_001",
+            "ppo_gen_002",
+        ]
+        first, second, _ = result.snapshots
+        assert [m.training_metrics.total_timesteps for m in result.snapshots] == [
+            1200,
+            2000,
+            3200,
+        ]
+        assert first.hyperparameters["network"]["hidden_sizes"] == [64, 64]
+        assert first.hyperparameters["network"]["activation"] == "tanh"
+        # No latest before the first snapshot: rule_based only, then the latest.
+        assert first.opponent_model_id is None
+        assert [e.opponent for e in first.evaluations] == ["rule_based"]
+        assert [e.opponent for e in second.evaluations] == ["rule_based", "ppo_gen_000"]
+        # The stationary seat played worker 0's episodes, and drew no policy.
+        draws = read_records(records, "draws")[0]
+        assert draws and {d["model"] for d in draws} == {"stationary"}
+
+        # Resumed, its snapshots are every model of its spec in the registry.
+        assert result.checkpoint is not None
+        resumed = make_trainer(
+            tmp_path,
+            spec=tmp_path / "spec.yaml",
+            evaluations=evaluations,
+            resume=result.checkpoint,
+            stop_after=4000,
+        )
+        resumed.run()
+        assert resumed.latest == "ppo_gen_002"
+
+    def test_stops_at_passing_snapshot(self, tmp_path: Path) -> None:
+        """AC1.3: a gate that fails the first snapshot and passes the second
+        registers both with the gate's evaluations, writes both reports, and stops
+        after the second with a checkpoint; the result names the second."""
+        gates = ScriptedGates([False, True])
+        evaluations = ScriptedEvaluations()
+        result = gated_trainer(tmp_path, gates, evaluations=evaluations).run()
+        # The gate replaces the snapshot evaluations.
+        assert evaluations.specs == []
+        assert gates.decision_steps == [1, 1]
+        registry = ModelRegistry(tmp_path / "registry")
+        first, second = registry.list_models()
+        assert [first.model_id, second.model_id] == ["ppo_gen_000", "ppo_gen_001"]
+        assert [m.model_id for m in result.snapshots] == ["ppo_gen_000", "ppo_gen_001"]
+        assert result.passed is not None
+        assert result.passed.model_id == "ppo_gen_001"
+        assert not result.stopped
+        assert result.checkpoint == tmp_path / "out" / "checkpoint_2000.zip"
+        assert result.checkpoint.is_file()
+        assert second.training_metrics.total_timesteps == 2000
+
+        # The first failed at the rule-based cell: one evaluation, all lost.
+        assert [(e.opponent, e.num_opponents) for e in first.evaluations] == [
+            ("rule_based", 1)
+        ]
+        assert first.evaluations[0].episodes == GATE_EPISODES
+        assert first.evaluations[0].losses == GATE_EPISODES
+        assert first.training_metrics.win_rate == 0.0
+        # The second passed: the rule-based cell and the crowd.
+        assert [(e.opponent, e.num_opponents) for e in second.evaluations] == [
+            ("rule_based", 1),
+            ("rule_based", 2),
+        ]
+        assert second.evaluations[0].wins == GATE_EPISODES
+        assert second.training_metrics.win_rate == 1.0
+        assert second.opponent_model_id == "ppo_gen_000"
+
+        reports = {
+            path.stem: json.loads(path.read_text(encoding="utf-8"))
+            for path in (tmp_path / "out" / "gates").glob("*.json")
+        }
+        assert sorted(reports) == ["ppo_gen_000", "ppo_gen_001"]
+        assert reports["ppo_gen_000"]["result"] == "fail"
+        assert reports["ppo_gen_000"]["cells"][0]["name"] == "rule-based"
+        assert reports["ppo_gen_001"]["result"] == "pass"
+        assert reports["ppo_gen_001"]["model_id"] == "ppo_gen_001"
+        assert reports["ppo_gen_001"]["not_run"] == []
+
+    def test_gate_cut_short_is_retaken(self, tmp_path: Path) -> None:
+        """AC1.4: a run stopped during a snapshot's gate registers nothing; on
+        resume it takes that snapshot and gates it before the next rollout."""
+        out = tmp_path / "out"
+        out.mkdir()
+        gates = ScriptedGates([True], on_play=write_stop(out))
+        stopped = gated_trainer(tmp_path, gates).run()
+        assert stopped.stopped
+        assert stopped.snapshots == []
+        assert stopped.passed is None
+        assert ModelRegistry(tmp_path / "registry").list_models() == []
+        assert not (out / "gates").exists() or not list((out / "gates").iterdir())
+        assert stopped.checkpoint == out / "checkpoint_1200.zip"
+
+        (out / "STOP").unlink()
+        gates = ScriptedGates([True])
+        resumed = gated_trainer(tmp_path, gates, resume=stopped.checkpoint).run()
+        # Taken before the next rollout: still at the checkpoint's step.
+        assert [m.training_metrics.total_timesteps for m in resumed.snapshots] == [1200]
+        assert resumed.passed is not None
+        assert resumed.passed.model_id == "ppo_gen_000"
+        assert resumed.checkpoint == out / "checkpoint_1200.zip"
+        assert (out / "gates" / "ppo_gen_000.json").is_file()
 
     def test_snapshots_on_interval(self, run: tuple[LineupRunResult, Path]) -> None:
         """AC3.1: three new generations at 1,200, 2,000 and 3,200 steps."""
