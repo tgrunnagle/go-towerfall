@@ -29,7 +29,9 @@ The pretrained models (`pretrained/models/*/model.zip`) and the shipped models
 [Git LFS](https://git-lfs.com) and run `git lfs install` once before cloning, or run
 `git lfs pull` in a clone made without it. Without them the model files are small text
 pointers: loading a model, the unit tests, the image build, `task compose` and the e2e
-tests all fail.
+tests all fail. The unit and integration tests stop at the start, before running any
+test, with a message naming each `model.zip` that is not a zip archive and saying to run
+`git lfs pull`.
 
 ### Running Training
 
