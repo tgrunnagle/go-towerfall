@@ -9,8 +9,7 @@ Tests cover:
   recorded
 - The arguments that are refused
 
-The models the phases started from and made were removed in #422, when the
-observation changed; the tests use untrained models of the current spaces.
+The models are untrained models of the current spaces.
 """
 
 import importlib.util
@@ -208,8 +207,7 @@ HYPERPARAMETERS: dict[str, dict[str, Any]] = {
         "free_for_all_reward": {"kill_reward": 0.3, "win_reward": 1.0},
     },
 }
-"""What the metadata of the models the phases made recorded, before #422 removed
-them."""
+"""The settings that the metadata of the model each phase made records."""
 
 MADE_BY_PHASE = {1: "ppo_gen_002", 2: "ppo_gen_002", 3: "ppo_gen_003"}
 """The model each phase made."""
@@ -413,7 +411,7 @@ class TestArguments:
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
-        """bot2/pretrained/ is gone, so no registry is assumed."""
+        """No registry is assumed."""
         argv = ["train", "--url", "http://fake", "--out", str(tmp_path)]
         monkeypatch.setattr(sys, "argv", [*argv, "--phase", "1"])
         with pytest.raises(SystemExit):

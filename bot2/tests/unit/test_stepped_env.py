@@ -514,10 +514,16 @@ def scripted_run_digest(env_class: type, **kwargs: Any) -> str:
 ONE_DECISION_STEP_DIGEST = (
     "e4c033bea487e65b41338bbb5c41e12612c8caecb5ba3696b33a6b52da301d49"
 )
-"""`scripted_run_digest` of `SteppedVecEnv` as it was before decision steps
-(commit 0c381da), so that one decision step is shown to change nothing. Taken again
-with the observation of #422; with every observation replaced by the same zeros,
-the run's digest is the same before and after #422."""
+"""`scripted_run_digest` of `SteppedVecEnv` with one decision step. It was taken
+before decision steps (commit 0c381da) and again when the observation grew to 573
+values; ZERO_OBSERVATION_DIGEST shows that only the observations changed then."""
+
+ZERO_OBSERVATION_DIGEST = (
+    "54cd0fc5587d643f2c7a09bc6e2e0129b2bbcc903f547c4aed952fda7e7979b9"
+)
+"""`scripted_run_digest` with every observation replaced by 282 zeros. The builder of
+282 values (commit da791cc) gives the same hash, so the requests, rewards, dones and
+infos of the run did not change when the observation grew."""
 
 
 class TestSteppedVecEnvDecisionSteps:
@@ -735,6 +741,17 @@ class TestSteppedVecEnvDecisionSteps:
             assert agent_events(requests[1], 0, agent_id) == []
             assert agent_events(requests[2], 0, agent_id) == []
         env.close()
+
+    def test_run_without_observations_is_unchanged(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Everything but the observations is as before the observation grew."""
+        monkeypatch.setattr(
+            EgocentricObservationBuilder,
+            "build",
+            lambda self, *args, **kwargs: np.zeros(282, dtype=np.float32),
+        )
+        assert scripted_run_digest(SteppedVecEnv) == ZERO_OBSERVATION_DIGEST
 
     def test_one_decision_step_is_unchanged(self) -> None:
         """AC1.6: with one decision step, the requests, rewards and infos are those

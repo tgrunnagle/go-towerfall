@@ -1,8 +1,8 @@
 """Unit tests for the numpy copy of a policy that lineup workers play (issue #388).
 
 Tests cover:
-- Its logits, against the SB3 policy's, for a network of the shape of the models
-  trained before #422 and a deeper relu network
+- Its logits, against the SB3 policy's, for a two-layer tanh network and a deeper
+  relu network
 - The actions it samples, against the softmax of those logits
 - Every activation an SB3 network may have
 """
@@ -70,7 +70,7 @@ def observations() -> np.ndarray:
 
 
 def two_layer_tanh_model() -> PPO:
-    """A network of the shape of ppo_gen_001, which was removed in #422."""
+    """A network of two tanh layers, 256 and 128 wide."""
     return PPO(
         "MlpPolicy",
         FixedSpacesEnv(),

@@ -37,15 +37,15 @@ class TestShippedModels:
         assert _unusable_models(SHIPPED_MODELS) == set()
 
     def test_no_model_is_shipped(self) -> None:
-        """AC2.1 of #422: no model is trained on the observation yet, so the Bot
-        Service lists none and offers rule-based bots only."""
+        """AC2.1 of #422: no model ships, so the Bot Service lists none and offers
+        rule-based bots only."""
         registry = ModelRegistry(SHIPPED_MODELS)
         manager = BotManager(registry=registry, http_url="", ws_url="")
         assert manager.list_models() == []
 
     def test_model_of_the_old_observation_is_unusable(self, tmp_path: Path) -> None:
-        """AC2.1 of #422: a model built for the 282 values of the observation
-        before #422 is left out."""
+        """AC2.1 of #422: a model built for an observation of 282 values is left
+        out."""
         registry = ModelRegistry(tmp_path)
         usable = add_sb3_model(registry)
         old = add_sb3_model(registry, env=FixedSpacesEnv(observation_size=282))

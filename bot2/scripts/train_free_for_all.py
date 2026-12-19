@@ -7,8 +7,7 @@ all of them.
 
 Usage, from bot2/, against a server with TRAINING_STEP_API_ENABLED=true, with a
 registry that holds models named ppo_gen_000, ppo_gen_001 and ppo_gen_002 of the
-current observation and controls (bot2/pretrained/, which held the models these
-runs started from, was removed when the observation changed in #422):
+current observation and controls:
 
     uv run python scripts/train_free_for_all.py --url http://localhost:<port> \\
         --registry <registry> --phase 1 --out checkpoints/phase1

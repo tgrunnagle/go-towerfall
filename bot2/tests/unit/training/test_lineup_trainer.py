@@ -22,7 +22,7 @@ import pytest
 from bot.gym import SteppedVecEnv
 from bot.training.lineups.spec import load_spec
 from bot.training.lineups.trainer import (
-    PRETRAINED_DIR,
+    COMMITTED_REGISTRY_DIR,
     CommittedRegistryError,
     LineupRunResult,
     LineupTrainer,
@@ -296,23 +296,24 @@ class TestLineupTrainer:
     @pytest.mark.parametrize(
         "path",
         [
-            PRETRAINED_DIR,
-            Path(os.path.relpath(PRETRAINED_DIR)),
-            PRETRAINED_DIR / ".." / "pretrained",
-            Path(str(PRETRAINED_DIR) + os.sep),
+            COMMITTED_REGISTRY_DIR,
+            Path(os.path.relpath(COMMITTED_REGISTRY_DIR)),
+            COMMITTED_REGISTRY_DIR / ".." / "models",
+            Path(str(COMMITTED_REGISTRY_DIR) + os.sep),
         ],
         ids=["absolute", "relative", "dotted", "trailing-separator"],
     )
     def test_committed_registry_is_refused(
         self, tmp_path: Path, path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """AC3.6: bot2/pretrained/ is refused before any worker starts."""
+        """AC3.6: bot2/models/, the shipped models, is refused before any worker
+        starts."""
         started: list[Any] = []
         monkeypatch.setattr(
             "bot.training.lineups.trainer.LineupVecEnv",
             lambda *args, **kwargs: started.append(args),
         )
-        with pytest.raises(CommittedRegistryError, match="Copy it"):
+        with pytest.raises(CommittedRegistryError, match="registry of your own"):
             LineupTrainer(
                 load_spec(write_spec(tmp_path / "spec.yaml")),
                 registry_path=path,
@@ -322,7 +323,7 @@ class TestLineupTrainer:
         assert started == []
 
     def test_committed_registry_is_refused_by_the_script(self, tmp_path: Path) -> None:
-        """AC3.6: from bot2/, `--registry pretrained` fails with the message."""
+        """AC3.6: from bot2/, `--registry models` fails with the message."""
         result = subprocess.run(  # noqa: S603  argv is fixed, no shell
             [
                 sys.executable,
@@ -331,7 +332,7 @@ class TestLineupTrainer:
                 "--url",
                 "http://127.0.0.1:9",
                 "--registry",
-                "pretrained",
+                "models",
                 "--out",
                 str(tmp_path / "out"),
             ],
@@ -342,5 +343,5 @@ class TestLineupTrainer:
             timeout=120,
         )
         assert result.returncode == 2
-        assert "Copy it" in result.stderr
+        assert "registry of your own" in result.stderr
         assert not (tmp_path / "out").exists()

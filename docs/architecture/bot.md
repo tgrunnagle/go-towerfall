@@ -85,10 +85,10 @@ Pydantic v2 models for type-safe game state serialization. All models use `model
 
 | Reference | Description |
 |-----------|-------------|
-| [constants.py:12-78](../../bot2/src/bot/models/constants.py#L12-L78) | `GameConstants` - Physics and game parameters |
-| [constants.py:82](../../bot2/src/bot/models/constants.py#L82) | `GAME_CONSTANTS` - Module-level instance |
-| [constants.py:86-92](../../bot2/src/bot/models/constants.py#L86-L92) | `ObjectTypes` - Type constants |
-| [constants.py:96-125](../../bot2/src/bot/models/constants.py#L96-L125) | `StateKeys` - Short names from server |
+| [constants.py](../../bot2/src/bot/models/constants.py) | `GameConstants` - Physics and game parameters |
+| [constants.py](../../bot2/src/bot/models/constants.py) | `GAME_CONSTANTS` - Module-level instance |
+| [constants.py](../../bot2/src/bot/models/constants.py) | `ObjectTypes` - Type constants |
+| [constants.py](../../bot2/src/bot/models/constants.py) | `StateKeys` - Short names from server |
 | [constants.py](../../bot2/src/bot/models/constants.py) | `TICK_MS`, `DEFAULT_TICKS_PER_STEP` - Length of a training step, shared by training and live bots |
 | [constants.py](../../bot2/src/bot/models/constants.py) | `ITEM_KINDS`, `ARROW_ITEM_KINDS` - The item kinds in the order of the backend's `ItemKinds()`, which the observation one-hot encodes. `TestItemKinds.test_match_backend` in bot2 and `TestItemKinds_MatchBotObservation` in the backend both compare the two lists, so a kind added on one side fails until the other follows |
 
@@ -392,7 +392,7 @@ The CLI trains against one opponent in one process. The lineup trainer trains on
 
 **Snapshots.** As in self-play, at the first update boundary at or after each multiple of `snapshot_interval` the learner is evaluated and registered as the registry's next generation, whatever its strength; its ID is whatever generation the registry gives it. It plays `eval_episodes` episodes against `rule_based`, against the model that was `latest` (also its `opponent_model_id`) and against each of the spec's extra evaluations (an opponent, which may be `latest`, and a number of opponents), all recorded in `evaluations` with their `num_opponents`. `TrainingMetrics` comes from the `rule_based` evaluation. Every evaluation plays the learner at the spec's `decision_steps`, and the snapshot records `4 × decision_steps` as its `decision_ticks`. The metadata's `hyperparameters` hold the PPO settings, the schedules, the rewards and `lineup_spec` (the spec's name and SHA-256), `notes` are the spec's notes, and `total_episodes` and `training_duration_seconds` count the training episodes and wall-clock seconds of the process that took it. The snapshot joins the pool and becomes `latest`.
 
-**The run's registry.** `--registry` is any registry that holds the run's starting model and the models its lineups name, such as one that `bot train start` or a curriculum trained into. No model is committed since the observation changed (#422), so a run starts from one trained that way. The trainer still refuses a `bot2/pretrained/` registry, compared as resolved paths, before any worker starts. As in self-play, the pool is the registry, so a run uses a registry of its own.
+**The run's registry.** `--registry` is any registry that holds the run's starting model and the models its lineups name, such as one that `bot train start` or a curriculum trained into. No trained model is committed, so a run starts from one trained that way. The trainer refuses `bot2/models/`, the shipped models, compared as resolved paths, before any worker starts, telling the user to train into a registry of their own. As in self-play, the pool is the registry, so a run uses a registry of its own.
 
 **Stopping and resuming.** A run stops at its stop step, once a file named `STOP` is in its output directory, on Ctrl+C and on an error (a worker's, or a failed evaluation, which registers nothing). Each time it saves `checkpoint_<steps>.zip` in `--out`, and closes every worker within 15 seconds, killing any still running. It also saves one every `checkpoint_interval` steps. `--resume <checkpoint>` restores the learner, its optimiser and its step count; `latest` is the newest snapshot registered after the starting model by a run of the same spec (by the spec name its metadata records; a registry can hold later generations that are not this run's), and a snapshot due by the checkpoint's step and not registered is taken at the first update boundary, before the next rollout.
 

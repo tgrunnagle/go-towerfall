@@ -37,7 +37,7 @@ def main() -> int:
         "--registry",
         type=Path,
         required=True,
-        help="The run's registry, holding the spec's starting model",
+        help="The run's registry, holding the spec's starting model; not models/",
     )
     parser.add_argument("--out", type=Path, required=True, help="Checkpoint directory")
     parser.add_argument(

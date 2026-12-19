@@ -2,7 +2,7 @@
 
 The server must run with TRAINING_STEP_API_ENABLED=true (`task compose` sets it).
 Worker processes step stepped rooms on it, in a registry of untrained models of the
-current spaces (no trained one is committed since #422).
+current spaces.
 """
 
 from pathlib import Path

@@ -45,8 +45,6 @@ from bot.training.registry import ModelMetadata, ModelRegistry, StorageBackend
 from tests.conftest import requires_server, unique_room_name
 from tests.unit.registry_models import add_sb3_model
 
-# The registry of the models the Bot Service's image ships
-
 
 def _game_client(manager: BotManager, bot_id: str) -> GameClient:
     """The connection of a bot that has joined."""
@@ -1162,7 +1160,7 @@ class TestNeuralNetBotDecisionInterval:
         """AC2.4: a bot of a model recorded at 12 ticks asks its model at most 21
         times in 5 s, and one of the same model at 4 ticks at least 40 times.
 
-        The model is untrained: no model of the current observation ships (#422).
+        The model is an untrained model of the current spaces.
         """
         registry = ModelRegistry(tmp_path / "unchanged")
         model_id = add_sb3_model(registry)

@@ -35,11 +35,16 @@ RUN uv sync --frozen --no-default-groups --group cpu --no-cache
 # The shipped models, a registry that may list none: then the service offers rule-based bots
 # only. They are stored in Git LFS, and a checkout without the LFS objects has small text
 # pointers in their place, which the service would leave out with one warning. The build fails
-# instead, and also when the registry has no index (a layout change or a rename), with the
-# image's own Python and its standard library only.
+# instead, and also when the registry has no index or its index lists a model without a
+# model.zip (a layout change or a rename), with the image's own Python and its standard
+# library only. The index lists one model ID per "- <id>" line.
 COPY models/ ./models/
-RUN python -c "import pathlib, sys, zipfile; \
-pathlib.Path('models/index.yaml').is_file() or sys.exit('No shipped registry found: no bot2/models/index.yaml.'); \
+RUN python -c "import pathlib, re, sys, zipfile; \
+index = pathlib.Path('models/index.yaml'); \
+index.is_file() or sys.exit('No shipped registry found: no bot2/models/index.yaml.'); \
+listed = re.findall(r'^- *(\S+)', index.read_text(encoding='utf-8'), re.MULTILINE); \
+missing = ', '.join(i for i in listed if not pathlib.Path('models/models', i, 'model.zip').is_file()); \
+missing and sys.exit(f'The index lists models without a model.zip: {missing}.'); \
 models = sorted(pathlib.Path('models/models').glob('*/model.zip')); \
 bad = ', '.join(f'bot2/{path.as_posix()}' for path in models if not zipfile.is_zipfile(path)); \
 sys.exit(f'Not a zip archive, probably a Git LFS pointer: {bad}. Run git lfs pull and build again.' if bad else 0)"
