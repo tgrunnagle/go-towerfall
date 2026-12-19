@@ -1137,6 +1137,24 @@ class TestOrchestratorMetrics:
         }
         assert eval_steps == {650}
 
+    async def test_logs_a_loss_nobody_was_credited_with(self, tmp_path: Path) -> None:
+        """#423: a loss with cause other is logged as loss_by_other only."""
+        script = [
+            ScriptedEpisode(50, "loss", "other"),
+            ScriptedEpisode(50, "loss", "arrow"),
+        ]
+        config = scripted_config(tmp_path, num_envs=1, n_steps=100, total_timesteps=100)
+        capture = CapturingMetricsLogger()
+        async with TrainingOrchestrator(
+            config, scripted_env_factory(script)
+        ) as orchestrator:
+            orchestrator.metrics_logger = capture  # ty: ignore[invalid-assignment]
+            await orchestrator.train()
+
+        assert [e.loss_by_other for e in capture.episodes] == [True, False]
+        assert [e.loss_by_arrow for e in capture.episodes] == [False, True]
+        assert not any(e.loss_by_stomp for e in capture.episodes)
+
     async def test_no_episodes_no_fabricated_zeros(self, tmp_path: Path) -> None:
         """AC3.2: no completed episode, no EpisodeMetrics, win rate absent."""
         config = scripted_config(

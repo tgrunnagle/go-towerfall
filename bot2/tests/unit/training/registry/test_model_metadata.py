@@ -2,7 +2,11 @@
 
 import pytest
 
-from bot.training.registry.model_metadata import OpponentEvaluation, seats_label
+from bot.training.registry.model_metadata import (
+    OpponentEvaluation,
+    PlayCounts,
+    seats_label,
+)
 
 
 class TestSeatsLabel:
@@ -44,3 +48,30 @@ class TestOpponentLabel:
             win_rate_high=1.0,
         )
         assert evaluation.opponent_label == label
+
+
+PLAY = {
+    "wins_by_arrow": 3,
+    "wins_by_stomp": 1,
+    "losses_by_arrow": 2,
+    "losses_by_stomp": 0,
+    "trades": 0,
+    "avg_catches": 0.0,
+    "avg_shots": 1.0,
+    "avg_dashes": 0.5,
+}
+
+
+class TestPlayCounts:
+    """Losses to a death nobody was credited with (#423)."""
+
+    def test_metadata_before_losses_by_other_reads_zero(self) -> None:
+        assert PlayCounts.model_validate(PLAY).losses_by_other == 0
+
+    def test_describe_names_other_only_when_there_are_some(self) -> None:
+        assert "losses 2 by arrow and 0 by stomp, 0 trades" in (
+            PlayCounts.model_validate(PLAY).describe()
+        )
+        assert "losses 2 by arrow, 0 by stomp and 4 by other, 0 trades" in (
+            PlayCounts.model_validate({**PLAY, "losses_by_other": 4}).describe()
+        )
