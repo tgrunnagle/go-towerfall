@@ -33,8 +33,8 @@ from bot.models.base import BaseObjectState, Point
 from bot.models.constants import (
     ARROW_ITEM_KINDS,
     DEFAULT_TICKS_PER_STEP,
-    ITEM_KINDS,
     GAME_CONSTANTS,
+    ITEM_KINDS,
     MAX_TICKS_PER_STEP,
     TICK_MS,
     GameConstants,
