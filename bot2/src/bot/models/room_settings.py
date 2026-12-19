@@ -81,7 +81,27 @@ class RoomSettings(BaseModel):
 
     @model_validator(mode="after")
     def _check_settings(self) -> RoomSettings:
-        check_room_settings(self)
+        """Check the rules between the settings, naming the field of the first
+        problem found."""
+        if self.map_type is not None and self.map_types is not None:
+            raise ValueError(
+                "map_type and map_types: set one of them (map_type means "
+                "map_types: [map_type])"
+            )
+        if self.item_kinds is not None:
+            if not self.item_drops:
+                raise ValueError("item_kinds needs item_drops: true")
+            _check_names("item_kinds", self.item_kinds, ITEM_KINDS, "an item kind")
+        if self.item_drop_interval_sec is not None and not self.item_drops:
+            raise ValueError("item_drop_interval_sec needs item_drops: true")
+        if self.lava_delay_sec is not None and not self.sudden_death:
+            raise ValueError("lava_delay_sec needs sudden_death: true")
+        _check_names(
+            "disabled_features",
+            self.disabled_features,
+            STEPPED_ROOM_FEATURES,
+            "a feature of a stepped room",
+        )
         return self
 
     @property
@@ -137,33 +157,6 @@ class RoomSettings(BaseModel):
         if self.disabled_features:
             parts.append(f"off: {', '.join(self.disabled_features)}")
         return "; ".join(parts)
-
-
-def check_room_settings(settings: Any) -> None:
-    """Check the rules between room settings, on anything with their fields.
-
-    Raises:
-        ValueError: Naming the field of the first problem found
-    """
-    if settings.map_type is not None and settings.map_types is not None:
-        raise ValueError(
-            "map_type and map_types: set one of them (map_type means "
-            "map_types: [map_type])"
-        )
-    if settings.item_kinds is not None:
-        if not settings.item_drops:
-            raise ValueError("item_kinds needs item_drops: true")
-        _check_names("item_kinds", settings.item_kinds, ITEM_KINDS, "an item kind")
-    if settings.item_drop_interval_sec is not None and not settings.item_drops:
-        raise ValueError("item_drop_interval_sec needs item_drops: true")
-    if settings.lava_delay_sec is not None and not settings.sudden_death:
-        raise ValueError("lava_delay_sec needs sudden_death: true")
-    _check_names(
-        "disabled_features",
-        settings.disabled_features,
-        STEPPED_ROOM_FEATURES,
-        "a feature of a stepped room",
-    )
 
 
 def _check_names(

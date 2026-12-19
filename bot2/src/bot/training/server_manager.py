@@ -64,11 +64,15 @@ class TrainingGameConfig:
     disabled_features: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
-        _ = self.room_settings  # checks the settings
+        # Refuse settings that break a rule when the config is made, not when a
+        # room is first created
+        self.room_settings  # noqa: B018
 
     @property
     def room_settings(self) -> RoomSettings:
-        """The run's room settings.
+        """The run's room settings, built from the fields as they are now (the
+        dataclass is mutable, and `asdict` serialises every field, so no copy is
+        kept).
 
         Raises:
             ValueError: If they break a rule of `RoomSettings`, naming the field
@@ -189,10 +193,11 @@ class GameServerManager:
                 f"Maximum of {self._max_concurrent_games} concurrent games reached"
             )
 
+        map_type = config.room_settings.maps[0]
         payload = {
             "playerName": initial_player_name,
             "roomName": config.room_name,
-            "mapType": config.room_settings.maps[0],
+            "mapType": map_type,
             "trainingMode": True,
             "tickMultiplier": config.tick_multiplier,
             "maxGameDurationSec": config.max_game_duration_sec,
@@ -203,7 +208,7 @@ class GameServerManager:
         logger.info(
             "Creating training game '%s' with map=%s, tick_multiplier=%s",
             config.room_name,
-            config.room_settings.maps[0],
+            map_type,
             config.tick_multiplier,
         )
 

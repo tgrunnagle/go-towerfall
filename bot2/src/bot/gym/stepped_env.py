@@ -825,8 +825,9 @@ class SteppedVecEnv(VecEnv):
                 **settings,
             },
             refused_hint=(
-                f"The game server may predate a room setting this run sends "
-                f"({', '.join(settings)}); rebuild it from this checkout"
+                f"If the message names one of the room settings this run sends "
+                f"({', '.join(settings)}), the game server may predate it; "
+                f"rebuild it from this checkout"
                 if settings
                 else None
             ),

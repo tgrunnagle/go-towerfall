@@ -1654,7 +1654,10 @@ class TestSteppedVecEnvRoomSettings:
         message = str(error.value)
         assert "HTTP 400" in message
         assert 'json: unknown field "itemDrops"' in message
-        assert "may predate a room setting this run sends (itemDrops)" in message
+        assert (
+            "If the message names one of the room settings this run sends "
+            "(itemDrops), the game server may predate it" in message
+        )
         env.close()
 
 
