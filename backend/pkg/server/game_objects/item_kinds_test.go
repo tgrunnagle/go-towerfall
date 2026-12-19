@@ -2,14 +2,13 @@ package game_objects
 
 import (
 	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"testing"
 )
 
 // botConstantsPath is bot2's constants module, from this package's directory.
-var botConstantsPath = filepath.Join("..", "..", "..", "..", "bot2", "src", "bot", "models", "constants.py")
+const botConstantsPath = "../../../../bot2/src/bot/models/constants.py"
 
 // pythonKinds returns the strings of the tuple assigned to name at the start of a line of
 // source, in their order.
