@@ -6,13 +6,13 @@ boundary at or after each multiple of the spec's snapshot interval, the learner 
 evaluated and registered in the run's registry as its next generation. The code is
 `bot.training.lineups`; this script only parses the arguments.
 
-Usage, from bot2/, against a server with TRAINING_STEP_API_ENABLED=true, in a copy
-of pretrained/ (the run registers its snapshots there):
+Usage, from bot2/, against a server with TRAINING_STEP_API_ENABLED=true, with a
+registry that holds the spec's starting model and the models its lineups name, such
+as one that `bot train start` trained into (the run registers its snapshots there):
 
-    cp -r pretrained lineup_registry
-    uv run python scripts/train_lineups.py config/lineups/ppo_gen_002_phase2.yaml \\
+    uv run python scripts/train_lineups.py <spec>.yaml \\
         --url http://localhost:<port> --registry ./lineup_registry \\
-        --out checkpoints/phase2
+        --out checkpoints/run1
 
 It saves a checkpoint in --out when it stops: at the spec's stop step (or
 --stop-after), once a file named STOP is there, on Ctrl+C and on an error. Continue
@@ -37,7 +37,7 @@ def main() -> int:
         "--registry",
         type=Path,
         required=True,
-        help="The run's registry: a copy of pretrained/, never pretrained/ itself",
+        help="The run's registry, holding the spec's starting model",
     )
     parser.add_argument("--out", type=Path, required=True, help="Checkpoint directory")
     parser.add_argument(

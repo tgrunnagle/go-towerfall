@@ -327,7 +327,7 @@ class TestLineupTrainer:
             [
                 sys.executable,
                 str(_BOT2 / "scripts" / "train_lineups.py"),
-                "config/lineups/ppo_gen_002_phase2.yaml",
+                str(write_spec(tmp_path / "spec.yaml")),
                 "--url",
                 "http://127.0.0.1:9",
                 "--registry",

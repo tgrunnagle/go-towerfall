@@ -5,8 +5,12 @@ Tests cover:
 - Who plays each seat
 - A worker on the stubs that replace torch, and closing workers after one failed
 - Checkpoints, which leave the learning-rate schedule out
-- The phases' rooms and rewards, against what the metadata of the models they made records
+- The phases' rooms and rewards, against what the metadata of the models they made
+  recorded
 - The arguments that are refused
+
+The models the phases started from and made were removed in #422, when the
+observation changed; the tests use untrained models of the current spaces.
 """
 
 import importlib.util
@@ -26,6 +30,7 @@ from unittest import mock
 import numpy as np
 import pytest
 import torch
+import torch.nn as nn
 from stable_baselines3 import PPO
 from stable_baselines3.common.vec_env import DummyVecEnv
 
@@ -46,10 +51,46 @@ with mock.patch.dict(os.environ):
     _spec.loader.exec_module(script)
 
 
+PHASE_1_START = 28_767_360
+"""The steps of ppo_gen_001, where phase 1 started."""
+PHASE_3_START = 59_540_032
+"""The steps of ppo_gen_002, where phase 3 started."""
+
+
+def untrained_model(seed: int = 0, num_timesteps: int = 0) -> PPO:
+    """A model of the current spaces and of the shape of ppo_gen_001."""
+    model = PPO(
+        "MlpPolicy",
+        FixedSpacesEnv(),
+        seed=seed,
+        device="cpu",
+        n_steps=8,
+        batch_size=8,
+        policy_kwargs={"net_arch": [256, 128], "activation_fn": nn.Tanh},
+    )
+    model.num_timesteps = num_timesteps
+    return model
+
+
 @pytest.fixture(scope="module")
 def model() -> PPO:
-    path = _BOT2 / "pretrained" / "models" / "ppo_gen_001" / "model.zip"
-    return PPO.load(path, device="cpu")
+    return untrained_model()
+
+
+@pytest.fixture(scope="module")
+def registry(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A registry directory holding the frozen models, each at its steps."""
+    path = tmp_path_factory.mktemp("registry")
+    steps = {
+        script.GEN_0: 1_000,
+        script.GEN_1: PHASE_1_START,
+        script.GEN_2: PHASE_3_START,
+    }
+    for seed, name in enumerate(script.FROZEN):
+        directory = path / "models" / name
+        directory.mkdir(parents=True)
+        untrained_model(seed, steps[name]).save(directory / "model.zip")
+    return path
 
 
 @pytest.fixture
@@ -109,9 +150,11 @@ class TestSeats:
 
 
 class TestCheckpoints:
-    def test_checkpoint_leaves_the_schedule_out(self, tmp_path: Path) -> None:
+    def test_checkpoint_leaves_the_schedule_out(
+        self, tmp_path: Path, registry: Path
+    ) -> None:
         """A closure would pickle local source paths; the live model keeps it."""
-        path = _BOT2 / "pretrained" / "models" / "ppo_gen_001" / "model.zip"
+        path = registry / "models" / script.GEN_1 / "model.zip"
         model = PPO.load(path, device="cpu")
 
         def schedule(progress_remaining: float) -> float:
@@ -131,10 +174,10 @@ class TestCheckpoints:
 
     @pytest.mark.parametrize("source", ["checkpoint", "registry"])
     def test_training_on_uses_the_run_schedule(
-        self, tmp_path: Path, source: str
+        self, tmp_path: Path, registry: Path, source: str
     ) -> None:
         """Also from a checkpoint of this script's, which holds no schedule."""
-        path = _BOT2 / "pretrained" / "models" / "ppo_gen_001" / "model.zip"
+        path = registry / "models" / script.GEN_1 / "model.zip"
         if source == "checkpoint":
             checkpoint = tmp_path / "checkpoint.zip"
             script.save_checkpoint(PPO.load(path, device="cpu"), checkpoint)
@@ -151,13 +194,25 @@ class TestCheckpoints:
         assert model.n_steps == script.N_STEPS
 
 
-def _hyperparameters(model_id: str) -> dict[str, Any]:
-    path = _BOT2 / "pretrained" / "models" / model_id / "metadata.json"
-    return json.loads(path.read_text(encoding="utf-8"))["hyperparameters"]
-
+HYPERPARAMETERS: dict[str, dict[str, Any]] = {
+    "ppo_gen_002": {
+        "num_envs": 224,
+        "n_steps": 128,
+        "batch_size": 4096,
+        "free_for_all_reward": {"kill_reward": 0.3, "win_reward": 1.0},
+    },
+    "ppo_gen_003": {
+        "num_envs": 256,
+        "n_steps": 128,
+        "batch_size": 4096,
+        "free_for_all_reward": {"kill_reward": 0.3, "win_reward": 1.0},
+    },
+}
+"""What the metadata of the models the phases made recorded, before #422 removed
+them."""
 
 MADE_BY_PHASE = {1: "ppo_gen_002", 2: "ppo_gen_002", 3: "ppo_gen_003"}
-"""The pretrained model each phase made."""
+"""The model each phase made."""
 
 
 class TestPhases:
@@ -185,12 +240,12 @@ class TestPhases:
     def test_phase_has_the_rooms_of_its_model(self, number: int) -> None:
         lineups = script.PHASES[number].lineups
         rooms = len(lineups) * script.ROOMS_PER_WORKER
-        assert rooms == _hyperparameters(MADE_BY_PHASE[number])["num_envs"]
+        assert rooms == HYPERPARAMETERS[MADE_BY_PHASE[number]]["num_envs"]
         assert {len(lineup) for lineup in lineups} == {1, 2}
 
     @pytest.mark.parametrize("model_id", sorted(set(MADE_BY_PHASE.values())))
     def test_settings_are_those_of_the_models(self, model_id: str) -> None:
-        hyperparameters = _hyperparameters(model_id)
+        hyperparameters = HYPERPARAMETERS[model_id]
         assert script.N_STEPS == hyperparameters["n_steps"]
         assert script.BATCH_SIZE == hyperparameters["batch_size"]
         rewards = hyperparameters["free_for_all_reward"]
@@ -337,20 +392,48 @@ class TestArguments:
         arguments: list[str],
         message: str,
     ) -> None:
-        argv = ["train", "--url", "http://fake", "--out", str(tmp_path), *arguments]
+        argv = [
+            "train",
+            "--url",
+            "http://fake",
+            "--registry",
+            str(tmp_path),
+            "--out",
+            str(tmp_path),
+            *arguments,
+        ]
         monkeypatch.setattr(sys, "argv", argv)
         with pytest.raises(SystemExit):
             script.main()
         assert message in capsys.readouterr().err
 
-    @pytest.mark.parametrize("stop_at", [0, 28_767_360, 70_000_001])
+    def test_registry_is_required(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """bot2/pretrained/ is gone, so no registry is assumed."""
+        argv = ["train", "--url", "http://fake", "--out", str(tmp_path)]
+        monkeypatch.setattr(sys, "argv", [*argv, "--phase", "1"])
+        with pytest.raises(SystemExit):
+            script.main()
+        assert "--registry" in capsys.readouterr().err
+
+    @pytest.mark.parametrize("stop_at", [0, PHASE_1_START, 70_000_001])
     def test_stop_outside_the_phase_is_refused(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stop_at: int
+        self,
+        tmp_path: Path,
+        registry: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        stop_at: int,
     ) -> None:
         """Phase 1 starts at ppo_gen_001's 28,767,360 steps and plans 70M."""
-        argv = ["train", "--url", "http://fake", "--out", str(tmp_path)]
+        argv = ["train", "--url", "http://fake", "--registry", str(registry)]
         monkeypatch.setattr(
-            sys, "argv", [*argv, "--phase", "1", "--stop-at", str(stop_at)]
+            sys,
+            "argv",
+            [*argv, "--out", str(tmp_path), "--phase", "1", "--stop-at", str(stop_at)],
         )
         with pytest.raises(ValueError, match=f"got {stop_at:,}"):
             script.main()
@@ -371,10 +454,14 @@ class TestArguments:
             calls.append(kwargs)
             return tmp_path / "last.zip"
 
-        argv = ["train", "--url", "http://fake", "--out", str(tmp_path)]
-        monkeypatch.setattr(sys, "argv", [*argv, "--phase", str(number)])
+        registry = tmp_path / "registry"
+        argv = ["train", "--url", "http://fake", "--registry", str(registry)]
+        monkeypatch.setattr(
+            sys, "argv", [*argv, "--out", str(tmp_path), "--phase", str(number)]
+        )
         monkeypatch.setattr(script, "train", recording_train)
         script.main()
         [call] = calls
-        assert call["init"] == script.REGISTRY_DIR / "models" / model_id / "model.zip"
+        assert call["registry"] == registry
+        assert call["init"] == registry / "models" / model_id / "model.zip"
         assert call["stop_at"] == script.PHASES[number].stop_at

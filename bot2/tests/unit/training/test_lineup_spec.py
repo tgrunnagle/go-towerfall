@@ -1,18 +1,13 @@
 """Unit tests for lineup specs and seats (issue #388, scenario 1).
 
 Tests cover:
-- The two phase specs, against the script that made ppo_gen_002
 - The specs that are refused, and the field each message names
 - Who plays a seat, and that each draw depends only on what it should
 """
 
-import importlib.util
-import os
-import sys
 from collections import Counter
 from pathlib import Path
 from typing import Any
-from unittest import mock
 
 import numpy as np
 import pytest
@@ -26,87 +21,8 @@ from tests.unit.fixed_spaces_env import FixedSpacesEnv
 from tests.unit.registry_models import add_sb3_model
 from tests.unit.training.lineup_specs import spec_values
 
-_BOT2 = Path(__file__).resolve().parents[3]
-_SPECS = _BOT2 / "config" / "lineups"
-
-
-def _import_script() -> Any:
-    """scripts/train_free_for_all.py, imported as its own test does."""
-    path = _BOT2 / "scripts" / "train_free_for_all.py"
-    spec = importlib.util.spec_from_file_location("train_free_for_all", path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    # It limits the threads of the process's BLAS, which is not for the other tests.
-    with mock.patch.dict(os.environ):
-        spec.loader.exec_module(module)
-    return module
-
 
 class TestLineupSpec:
-    @pytest.mark.parametrize("phase", [1, 2])
-    def test_phase_specs_match_the_script(self, phase: int) -> None:
-        """AC1.1: the phase specs equal PHASES and the script's constants."""
-        script = _import_script()
-        expected = script.PHASES[phase]
-        spec = load_spec(_SPECS / f"ppo_gen_002_phase{phase}.yaml").spec
-
-        def as_spec(lineup: tuple[tuple[str, ...], ...]) -> list[list[str]]:
-            return [
-                ["latest" if name == script.SELF else name for name in seat]
-                for seat in lineup
-            ]
-
-        assert spec.lineups == [as_spec(lineup) for lineup in expected.lineups]
-        assert spec.planned_steps == expected.planned_steps
-        assert spec.stop_step == expected.stop_at
-        assert spec.seed == expected.seed
-        assert spec.init_model_id == script.GEN_1
-        assert spec.rooms_per_worker == script.ROOMS_PER_WORKER
-        assert spec.max_episode_steps == script.MAX_EPISODE_STEPS
-        assert spec.snapshot_interval == script.SELF_EXPORT_INTERVAL
-        assert spec.checkpoint_interval == script.CHECKPOINT_INTERVAL
-        assert spec.learning_rate.start == script.LEARNING_RATE
-        assert spec.learning_rate.floor == script.LEARNING_RATE_FLOOR
-        assert spec.entropy.start == script.ENTROPY_START
-        assert spec.entropy.end == script.ENTROPY_END
-        assert spec.ppo.overrides() == {
-            "n_steps": script.N_STEPS,
-            "batch_size": script.BATCH_SIZE,
-        }
-        assert spec.free_for_all_reward.kill_reward == script.FREE_FOR_ALL_KILL_REWARD
-        assert spec.free_for_all_reward.win_reward == script.FREE_FOR_ALL_WIN_REWARD
-        assert (
-            spec.one_v_one_reward.model_dump()
-            == spec.one_v_one_reward.__class__().model_dump()
-        )
-
-        # The schedules compute what the script's do, from ppo_gen_001's steps.
-        start = 28_767_360
-        for steps in (start, 40_000_000, expected.planned_steps - 1):
-            left = min(
-                1.0, (expected.planned_steps - steps) / (expected.planned_steps - start)
-            )
-            assert spec.learning_rate.value(
-                steps, start, spec.planned_steps
-            ) == pytest.approx(
-                script.LEARNING_RATE * max(left, script.LEARNING_RATE_FLOOR)
-            )
-            assert spec.entropy.value(
-                steps, start, spec.planned_steps
-            ) == pytest.approx(
-                script.ENTROPY_END + (script.ENTROPY_START - script.ENTROPY_END) * left
-            )
-
-    def test_phase_specs_fit_the_pretrained_registry(self) -> None:
-        """Both specs name models of bot2/pretrained/ that fit ppo_gen_001."""
-        registry = ModelRegistry(_BOT2 / "pretrained")
-        policies = FrozenPolicies(registry, "cpu")
-        for phase in (1, 2):
-            spec = load_spec(_SPECS / f"ppo_gen_002_phase{phase}.yaml").spec
-            start = check_spec(spec, registry, policies)
-            assert start.model_id == "ppo_gen_001"
-
     @pytest.fixture
     def registry(self, tmp_path: Path) -> ModelRegistry:
         """ppo_gen_000 starts at 1,000 steps; ppo_gen_001 is relu; ppo_gen_002 is

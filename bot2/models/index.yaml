@@ -1,6 +1,4 @@
 # The models of this registry, by ID. Each model's metadata is in
 # models/<id>/metadata.json; a model directory not listed here is not part
 # of the registry.
-models:
-- ppo_gen_002
-- ppo_gen_003
+models: []

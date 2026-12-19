@@ -5,14 +5,18 @@ each kind of room in a worker process of its own, against frozen models, the
 rule-based bots and the learner's own latest weights, and trains one policy on
 all of them.
 
-Usage, from bot2/, against a server with TRAINING_STEP_API_ENABLED=true:
+Usage, from bot2/, against a server with TRAINING_STEP_API_ENABLED=true, with a
+registry that holds models named ppo_gen_000, ppo_gen_001 and ppo_gen_002 of the
+current observation and controls (bot2/pretrained/, which held the models these
+runs started from, was removed when the observation changed in #422):
 
     uv run python scripts/train_free_for_all.py --url http://localhost:<port> \\
-        --phase 1 --out checkpoints/phase1
+        --registry <registry> --phase 1 --out checkpoints/phase1
     uv run python scripts/train_free_for_all.py --url http://localhost:<port> \\
-        --phase 2 --out checkpoints/phase2 --init checkpoints/phase1/<last checkpoint>
+        --registry <registry> --phase 2 --out checkpoints/phase2 \\
+        --init checkpoints/phase1/<last checkpoint>
     uv run python scripts/train_free_for_all.py --url http://localhost:<port> \\
-        --phase 3 --out checkpoints/phase3
+        --registry <registry> --phase 3 --out checkpoints/phase3
 
 Phase 1 trains on from ppo_gen_001, mostly against one and two copies of it. That
 was enough to beat it, but the model forgot how to play the rule-based bots, so
@@ -54,9 +58,6 @@ for _name in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"):
     os.environ.setdefault(_name, "1")
 
 import numpy as np  # noqa: E402  after the thread limits
-
-BOT2_DIR = Path(__file__).resolve().parents[1]
-REGISTRY_DIR = BOT2_DIR / "pretrained"
 
 SELF = "self"
 """The learner's own weights, as last exported."""
@@ -587,6 +588,7 @@ def load_learner(
 
 def train(
     url: str,
+    registry: Path,
     phase: Phase,
     out: Path,
     init: Path,
@@ -606,7 +608,7 @@ def train(
     pool = out / "pool"
     pool.mkdir(parents=True, exist_ok=True)
     for name in FROZEN:
-        path = REGISTRY_DIR / "models" / name / "model.zip"
+        path = registry / "models" / name / "model.zip"
         export_policy(PPO.load(path, device="cpu"), pool / f"{name}.npz")
     learner = PPO.load(init, device="cpu")
     start = learner.num_timesteps
@@ -659,6 +661,13 @@ def main() -> None:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("--url", required=True, help="Game server's base URL")
+    parser.add_argument(
+        "--registry",
+        type=Path,
+        required=True,
+        help="Model registry holding the frozen models the lineups name and the "
+        "phase's starting model",
+    )
     parser.add_argument("--phase", type=int, choices=PHASES, required=True)
     parser.add_argument("--out", type=Path, required=True, help="Checkpoint directory")
     parser.add_argument(
@@ -686,9 +695,10 @@ def main() -> None:
         parser.error(f"--rooms must be at least 1, got {args.rooms}")
     last = train(
         url=args.url,
+        registry=args.registry,
         phase=phase,
         out=args.out,
-        init=args.init or REGISTRY_DIR / "models" / str(phase.init) / "model.zip",
+        init=args.init or args.registry / "models" / str(phase.init) / "model.zip",
         rooms=args.rooms,
         stop_at=phase.stop_at if args.stop_at is None else args.stop_at,
         device=args.device,
