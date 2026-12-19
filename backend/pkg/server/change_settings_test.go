@@ -18,6 +18,8 @@ import (
 	"go-ws-server/pkg/server/game_objects"
 	"go-ws-server/pkg/server/simclock"
 	"go-ws-server/pkg/server/types"
+
+	"github.com/gorilla/websocket"
 )
 
 // roomSettings returns a copy of the room's settings.
@@ -879,12 +881,13 @@ func TestChangeSettings_Concurrent(t *testing.T) {
 		path := "/api/rooms/" + room.ID + "/settings"
 		names := []string{"first", "second", "third"}
 		known := append(slices.Clone(names), "room")
-		rename := func(name string, suddenDeath bool) (int, string) {
+		// The workers report failures with t.Errorf and go on, as t.Fatalf would end only the worker
+		rename := func(name string, suddenDeath bool) (int, error) {
 			body, err := json.Marshal(map[string]any{"roomName": name, "roundsToWin": 3, "mapRotation": false, "suddenDeath": suddenDeath, "itemDrops": false})
 			if err != nil {
-				t.Error(err)
+				return 0, err
 			}
-			return st.doRaw(http.MethodPut, path, created.PlayerToken, body)
+			return serveStatus(st, http.MethodPut, path, created.PlayerToken, body)
 		}
 
 		runConcurrently(4, func(i int) {
@@ -892,23 +895,27 @@ func TestChangeSettings_Concurrent(t *testing.T) {
 				switch i {
 				case 0:
 					// During a round only the name may change, so every other request is refused then
-					if status, message := rename(names[j%len(names)], j%2 == 1); status != http.StatusOK && status != http.StatusConflict {
-						t.Errorf("rename: status %d with error %q", status, message)
+					if status, err := rename(names[j%len(names)], j%2 == 1); err != nil || (status != http.StatusOK && status != http.StatusConflict) {
+						t.Errorf("rename: status %d, error %v", status, err)
 					}
 				case 1:
 					// A rejoin through the WebSocket handler
-					client := st.connect(room, secondPlayer.ID, secondPlayer.Token)
-					if name := client.rejoin(room, secondPlayer).RoomName; !slices.Contains(known, name) {
+					if name, err := rejoinRoomName(st.http.URL, room, secondPlayer); err != nil {
+						t.Errorf("rejoin: %v", err)
+					} else if !slices.Contains(known, name) {
 						t.Errorf("a rejoin names the room %q", name)
 					}
-					_ = client.ws.Close()
 				case 2:
 					// A join through the HTTP handler
-					rr := doJSON(t, st.server.HandleJoinGame, http.MethodPost, "/api/joinGame", JoinGameHTTPRequest{
+					body, err := json.Marshal(JoinGameHTTPRequest{
 						PlayerName: fmt.Sprintf("joined-%d", j), RoomCode: created.RoomCode, RoomPassword: created.RoomPassword, IsSpectator: j%2 == 0,
-					}, nil)
-					if rr.Code != http.StatusOK && rr.Code != http.StatusConflict {
-						t.Errorf("join: status %d, body %s", rr.Code, rr.Body.String())
+					})
+					if err != nil {
+						t.Errorf("join: %v", err)
+						continue
+					}
+					if status, err := serveStatus(st, http.MethodPost, "/api/joinGame", "", body); err != nil || (status != http.StatusOK && status != http.StatusConflict) {
+						t.Errorf("join: status %d, error %v", status, err)
 					}
 				case 3:
 					if settings := fullUpdate(room).Settings; settings == nil || !slices.Contains(known, settings.RoomName) {
@@ -928,9 +935,8 @@ func TestChangeSettings_Concurrent(t *testing.T) {
 		if status, message := st.doRaw(http.MethodPut, path, created.PlayerToken, body); status != http.StatusOK {
 			t.Fatalf("the last rename: status %d with error %q, want 200", status, message)
 		}
-		client := st.connect(room, secondPlayer.ID, secondPlayer.Token)
-		if name := client.rejoin(room, secondPlayer).RoomName; name != "final" {
-			t.Errorf("a rejoin after the rename names the room %q, want %q", name, "final")
+		if name, err := rejoinRoomName(st.http.URL, room, secondPlayer); err != nil || name != "final" {
+			t.Errorf("a rejoin after the rename names the room %q with error %v, want %q", name, err, "final")
 		}
 		if name := fullUpdate(room).Settings.RoomName; name != "final" {
 			t.Errorf("a full update after the rename names the room %q, want %q", name, "final")
@@ -988,6 +994,60 @@ func TestChangeSettings_Concurrent(t *testing.T) {
 		}
 		if roundsToWin != settings.RoundsToWin || suddenDeathOn != settings.SuddenDeath || itemsOn != settings.ItemDrops {
 			t.Fatalf("the match counts to %d with sudden death %v and items %v, want the settings %+v", roundsToWin, suddenDeathOn, itemsOn, settings)
+		}
+	}
+}
+
+// serveStatus sends a request with a raw body to the server of a siemTest and returns the status of
+// the answer. It reports failures as errors rather than through t, so that a worker goroutine may
+// call it.
+func serveStatus(st *siemTest, method, path, token string, body []byte) (int, error) {
+	req := httptest.NewRequest(method, path, bytes.NewReader(body))
+	if token != "" {
+		req.Header.Set("X-Player-Token", token)
+	}
+	rr := httptest.NewRecorder()
+	st.http.Config.Handler.ServeHTTP(rr, req)
+	var response struct {
+		Success bool `json:"success"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &response); err != nil {
+		return rr.Code, fmt.Errorf("%s %s: status %d, body %s: %w", method, path, rr.Code, rr.Body.String(), err)
+	}
+	return rr.Code, nil
+}
+
+// rejoinRoomName opens a connection to the server at url, rejoins room as player on it once, and
+// returns the room's name in the reply. It reports failures as errors rather than through t, so
+// that a worker goroutine may call it.
+func rejoinRoomName(url string, room *GameRoom, player *ConnectedPlayer) (string, error) {
+	ws, resp, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(url, "http")+"/ws", nil)
+	if err != nil {
+		return "", fmt.Errorf("dial: %w", err)
+	}
+	_ = resp.Body.Close()
+	defer func() { _ = ws.Close() }()
+	payload, err := json.Marshal(types.RejoinGameRequest{RoomID: room.ID, PlayerID: player.ID, PlayerToken: player.Token})
+	if err != nil {
+		return "", err
+	}
+	if err := ws.WriteJSON(types.Message{Type: "RejoinGame", Payload: payload}); err != nil {
+		return "", fmt.Errorf("send RejoinGame: %w", err)
+	}
+	if err := ws.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		return "", err
+	}
+	for {
+		var msg types.Message
+		if err := ws.ReadJSON(&msg); err != nil {
+			return "", fmt.Errorf("waiting for RejoinGameResponse: %w", err)
+		}
+		if msg.Type == "RejoinGameResponse" {
+			var response types.RejoinGameResponse
+			if err := json.Unmarshal(msg.Payload, &response); err != nil {
+				return "", fmt.Errorf("RejoinGameResponse: %w", err)
+			}
+			return response.RoomName, nil
 		}
 	}
 }
