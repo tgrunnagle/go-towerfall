@@ -1,5 +1,5 @@
 import {
-  createGame, expect, expectInGame, expectPlayerMoves, expectPlayers, fillJoinForm, heldPlayers, OPEN_MAP_TYPE,
+  createGame, expect, expectInGame, expectPlayerMoves, expectPlayers, expectPlaying, fillJoinForm, heldPlayers, OPEN_MAP_TYPE,
   startTwoPlayerGame, submitJoinForm, test,
 } from './game.js';
 
@@ -128,6 +128,8 @@ test('after a click on Add bot, Space dashes and adds no second bot', async ({ n
   await expect(addButton(alice)).not.toBeFocused();
   expect(adds).toBe(1);
 
+  // The bot is the second player, so a round starts, and the server ignores a dash during its countdown
+  await expectPlaying(alice);
   const before = await dashCooldownOf(alice, 'Alice');
   await alice.keyboard.press('Space');
   await expect.poll(() => dashCooldownOf(alice, 'Alice')).toBeGreaterThan(before);
