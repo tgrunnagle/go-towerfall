@@ -85,14 +85,20 @@ const GamePage = () => {
     }
   }, [queryRoomId, queryPlayerId, queryPlayerToken, queryCanvasSizeX, queryCanvasSizeY, queryIsSpectator, navigate]);
   
-  // The kinds of items and the maps, for the window of settings
+  // The kinds of items, for the window of settings
   useEffect(() => {
     getItems().then(setItems).catch((error) => {
       console.error('Error loading items:', error);
       setItemsFailed(true);
     });
-    getMaps().then(setMaps).catch((error) => console.error('Error loading maps:', error));
   }, []);
+
+  // The maps, for the map choice of the window of settings, once it opens: most players never
+  // open it. A failed load is tried again at the next opening
+  useEffect(() => {
+    if (!settingsOpen || maps.length > 0) return;
+    getMaps().then(setMaps).catch((error) => console.error('Error loading maps:', error));
+  }, [settingsOpen, maps.length]);
 
   // Pauses at the end of a match and opens the window of settings ('pause'), or resumes during the
   // pause and closes it ('resume'): for O, which the game passes on only for the game master, and

@@ -54,6 +54,10 @@ const gameKey = (e) => {
 // Whether a key press goes to a field that takes text, where it is typed rather than played
 const isTextField = (target) => Boolean(target?.closest?.('input:not([type="checkbox"]), textarea'));
 
+// Whether a click is in a window over the page, such as the window of settings, whose buttons may
+// lie over the room: it is the window's, not a shot or a catch
+const isInDialog = (target) => Boolean(target?.closest?.('dialog'));
+
 class Game {
   constructor(options = {}) {
     this.gameInitialized = false;
@@ -676,6 +680,7 @@ class Game {
   }
 
   handleCanvasMouseDown(e) {
+    if (isInDialog(e.target)) return;
     this.aimWithMouse(e);
 
     // Only handle left (0) and right (2) clicks
@@ -690,6 +695,7 @@ class Game {
   handleCanvasMouseUp(e) {
     // Only handle left (0) and right (2) clicks
     if (e.button !== 0 && e.button !== 2) return;
+    if (isInDialog(e.target)) return;
 
     const point = this.toGameCoordinates(e);
     if (e.button === 0) this.releaseDraw(point);
