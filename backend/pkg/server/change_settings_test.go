@@ -1018,7 +1018,7 @@ func serveStatus(st *siemTest, method, path, token string, body []byte) (int, er
 }
 
 // rejoinRoomName opens a connection to the server at url, rejoins room as player on it once, and
-// returns the room's name in the reply. It reports failures as errors rather than through t, so
+// returns the room's name in the reply, or the server's error when it refuses the rejoin. It reports failures as errors rather than through t, so
 // that a worker goroutine may call it.
 func rejoinRoomName(url string, room *GameRoom, player *ConnectedPlayer) (string, error) {
 	ws, resp, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(url, "http")+"/ws", nil)
@@ -1046,6 +1046,9 @@ func rejoinRoomName(url string, room *GameRoom, player *ConnectedPlayer) (string
 			var response types.RejoinGameResponse
 			if err := json.Unmarshal(msg.Payload, &response); err != nil {
 				return "", fmt.Errorf("RejoinGameResponse: %w", err)
+			}
+			if !response.Success {
+				return "", fmt.Errorf("the rejoin was refused: %s", response.Error)
 			}
 			return response.RoomName, nil
 		}
