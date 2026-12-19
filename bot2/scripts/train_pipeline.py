@@ -59,6 +59,7 @@ def main() -> int:
         PipelineExit,
         PipelineLockedError,
         PipelineStateError,
+        PromotionError,
         lineup_trainer_factory,
         load_pipeline_config,
     )
@@ -81,6 +82,8 @@ def main() -> int:
     try:
         code = pipeline.run()
     except (
+        OSError,
+        PromotionError,
         PipelineLockedError,
         PipelineStateError,
         LineupSpecError,

@@ -60,7 +60,12 @@ from bot.training.lineups.spec import (
     SpecFile,
     load_spec,
 )
-from bot.training.lineups.trainer import GATES_DIR, STOP_FILE, LineupRunResult
+from bot.training.lineups.trainer import (
+    GATES_DIR,
+    STOP_FILE,
+    LineupRunResult,
+    LineupTrainer,
+)
 from bot.training.registry import (
     Difficulty,
     ModelMetadata,
@@ -413,9 +418,17 @@ TrainerFactory = Callable[[ChallengerRun], ChallengerTrainer]
 """Builds the trainer of a challenger run (a fake one in tests)."""
 
 
-def lineup_trainer_factory(server_url: str, device: str = "auto") -> TrainerFactory:
-    """The default trainer: a `LineupTrainer` on the game server."""
-    from bot.training.lineups.trainer import LineupTrainer
+def lineup_trainer_factory(
+    server_url: str, device: str = "auto", **options: Any
+) -> TrainerFactory:
+    """The default trainer: a `LineupTrainer` on the game server.
+
+    Args:
+        server_url: The game server's base URL
+        device: Torch device of the learner
+        options: More of `LineupTrainer`'s keyword arguments, such as fake
+            environments in tests
+    """
 
     def make(run: ChallengerRun) -> ChallengerTrainer:
         return LineupTrainer(
@@ -426,19 +439,24 @@ def lineup_trainer_factory(server_url: str, device: str = "auto") -> TrainerFact
             resume=run.resume,
             device=device,
             stop_file=run.stop_file,
+            **options,
         )
 
     return make
 
 
+def checkpoint_steps(path: Path) -> int:
+    """The steps a `checkpoint_<steps>.zip` was saved at, or -1 for another name."""
+    steps = path.stem.removeprefix("checkpoint_")
+    return int(steps) if steps.isdigit() else -1
+
+
 def newest_checkpoint(directory: Path) -> Path | None:
     """The checkpoint of a run's directory at the most steps, if it has one."""
-    best: tuple[int, Path] | None = None
-    for path in directory.glob("checkpoint_*.zip"):
-        steps = path.stem.removeprefix("checkpoint_")
-        if steps.isdigit() and (best is None or int(steps) > best[0]):
-            best = (int(steps), path)
-    return None if best is None else best[1]
+    checkpoints = [
+        p for p in directory.glob("checkpoint_*.zip") if checkpoint_steps(p) >= 0
+    ]
+    return max(checkpoints, key=checkpoint_steps, default=None)
 
 
 def spec_name(difficulty: str, champion: int) -> str:
@@ -521,7 +539,10 @@ class ChampionPipeline:
                 f"{self.out_dir} already holds a pipeline; continue it with --resume "
                 "or choose another --out"
             )
-        self.state = PipelineState.model_validate_json(read_text(path))
+        try:
+            self.state = PipelineState.model_validate_json(read_text(path))
+        except ValidationError as e:
+            raise PipelineStateError(f"{path} cannot be read: {e}") from None
 
     def _save_state(self) -> None:
         replace_text(
@@ -653,6 +674,13 @@ class ChampionPipeline:
             values = self.config.challenger_values(name, k, lineage, start_steps)
             replace_text(spec_path, yaml.safe_dump(values, sort_keys=False))
         spec_file = load_spec(spec_path, name=spec_name(name, k))
+        if (
+            checkpoint is not None
+            and checkpoint_steps(checkpoint) >= spec_file.spec.stop_step
+        ):
+            # Stopped in its last rollout: its budget is spent.
+            logger.info("%s is at its stop step already", checkpoint)
+            return LineupRunResult(checkpoint=checkpoint)
         logger.info(
             "%s champion %d: %s %s",
             name,

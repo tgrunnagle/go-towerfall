@@ -13,6 +13,7 @@ Tests cover:
   and the lock that refuses a second pipeline
 """
 
+import functools
 import json
 import os
 import subprocess
@@ -39,12 +40,25 @@ from bot.training.champion_pipeline import (
     PipelineLockedError,
     PipelineStateError,
     PromotionError,
+    TrainerFactory,
+    lineup_trainer_factory,
     load_pipeline_config,
 )
-from bot.training.lineups.trainer import GATES_DIR, STOP_FILE, LineupRunResult
+from bot.training.lineups.trainer import (
+    GATES_DIR,
+    STOP_FILE,
+    LineupRunResult,
+    LineupTrainer,
+)
 from bot.training.registry import ModelMetadata, ModelRegistry, TrainingMetrics
 from tests.unit.fixed_spaces_env import FixedSpacesEnv
-from tests.unit.training.gate_fakes import small_gate
+from tests.unit.training.gate_fakes import (
+    ScriptedGates,
+    gate_layouts,
+    small_gate,
+    write_stop,
+)
+from tests.unit.training.lineup_fakes import fake_worker_env
 from tests.unit.training.lineup_specs import fresh_spec_values
 
 _BOT2 = Path(__file__).resolve().parents[3]
@@ -104,7 +118,8 @@ def _model() -> PPO:
 class Plan:
     """What a fake run does: a snapshot for each entry of `snapshots`, passing
     where it is True, then `end` if none passed: "budget" (returns having spent
-    it), "stop" (a STOP file) or "kill" (raises after a checkpoint)."""
+    it), "stop" (a STOP file), "interrupt" (Ctrl+C) or "kill" (raises after a
+    checkpoint)."""
 
     snapshots: list[bool] = field(default_factory=lambda: [False, True])
     end: str = "budget"
@@ -165,6 +180,8 @@ class FakeTrainer:
         result.checkpoint = self._checkpoint(steps)
         if self.plan.end == "stop":
             result.stopped = True
+        elif self.plan.end == "interrupt":
+            result.interrupted = True
         elif self.plan.end == "kill":
             raise Killed
         return result
@@ -213,7 +230,7 @@ class FakeTrainer:
 
 def run_pipeline(
     out: Path,
-    trainers: FakeTrainers,
+    trainers: TrainerFactory,
     resume: bool = False,
     **options: Any,
 ) -> tuple[PipelineExit, ChampionPipeline]:
@@ -267,7 +284,11 @@ class TestPipelineConfig:
                 lambda v: v["challenger"].update(init_model_id="ppo_gen_000"),
                 "challenger.init_model_id",
             ),
-            (lambda v: v["challenger"].update(colour="red"), "challenger"),
+            (
+                lambda v: v["challenger"].update(colour="red"),
+                "challenger: 1 validation",
+            ),
+            (lambda v: v["challenger"].update(colour="red"), "colour"),
             (lambda v: v["challenger"].pop("network"), "network"),
             (lambda v: v.update(champions_per_lineage=0), "champions_per_lineage"),
         ],
@@ -286,6 +307,26 @@ class TestPipelineConfig:
             load_pipeline_config(path)
         assert field in str(error.value)
         assert str(path) in str(error.value)
+
+    def test_decision_steps_bound(self) -> None:
+        """AC2.7: 12 steps of 4 ticks (48) fits in 50; 13 does not."""
+        values = config_values(("easy",))
+        values["difficulties"][0]["decision_steps"] = 12
+        assert (
+            PipelineConfig.model_validate(values).difficulty("easy").decision_ticks
+            == 48
+        )
+        values["difficulties"][0]["decision_steps"] = 13
+        with pytest.raises(ValueError, match=r"difficulties\[0\]\.decision_steps: 13"):
+            PipelineConfig.model_validate(values)
+
+    def test_exit_codes(self) -> None:
+        """The script's exit codes, as its docstring and the docs give them."""
+        assert [int(code) for code in PipelineExit] == [0, 1, 2, 3]
+        assert PipelineExit.COMPLETE == 0
+        assert PipelineExit.FAILED_LINEAGE == 1
+        assert PipelineExit.ERROR == 2
+        assert PipelineExit.STOPPED == 3
 
     def test_committed_config_loads(self) -> None:
         """bot2/config/pipeline.yaml is the issue's pipeline."""
@@ -601,6 +642,157 @@ class TestChampionPipeline:
         assert code == PipelineExit.COMPLETE
         assert [r.champion for r in trainers.runs] == [1, 2]
         assert len(champions(tmp_path)) == 3
+
+    def test_interrupted_run_stops_the_pipeline(self, tmp_path: Path) -> None:
+        """A run ended by Ctrl+C stops the pipeline, which exits 3."""
+        trainers = FakeTrainers({("easy", 0): Plan([False], end="interrupt")})
+        code, _ = run_pipeline(tmp_path, trainers)
+        assert code == PipelineExit.STOPPED == 3
+        assert state(tmp_path)["current"] == {"difficulty": "easy", "champion": 0}
+        assert state(tmp_path)["lineages"]["easy"] == {"champions": [], "end": None}
+
+    def test_run_without_checkpoint_starts_again(self, tmp_path: Path) -> None:
+        """On --resume, a current run that saved no checkpoint starts again in a
+        fresh directory."""
+        trainers = FakeTrainers({("easy", 1): Plan([False], end="kill")})
+        with pytest.raises(Killed):
+            run_pipeline(tmp_path, trainers)
+        run_dir = tmp_path / "easy" / "challenger-1"
+        for checkpoint in run_dir.glob("checkpoint_*.zip"):
+            checkpoint.unlink()
+        (run_dir / "leftover.txt").write_text("from the attempt before")
+
+        trainers = FakeTrainers()
+        code, _ = run_pipeline(tmp_path, trainers, resume=True)
+        assert code == PipelineExit.COMPLETE
+        first = trainers.runs[0]
+        assert (first.champion, first.resume) == (1, None)
+        assert not (run_dir / "leftover.txt").exists()
+        # Its registry holds champion 0 again, and not the old attempt's snapshot.
+        assert len(trainers.registered_at_start[0]) == 1
+
+    def test_run_stopped_at_its_stop_step_spends_its_budget(
+        self, tmp_path: Path
+    ) -> None:
+        """On --resume, a run whose newest checkpoint is at its stop step ends its
+        lineage as if it had spent its budget, without training."""
+        # Champion 0 at 200 steps; champion 1's stop step is 1,200: nine failing
+        # snapshots, then a STOP with its checkpoint at 1,200.
+        trainers = FakeTrainers({("easy", 1): Plan([False] * 9, end="stop")})
+        code, _ = run_pipeline(tmp_path, trainers)
+        assert code == PipelineExit.STOPPED
+        assert (tmp_path / "easy" / "challenger-1" / "checkpoint_1200.zip").is_file()
+
+        trainers = FakeTrainers()
+        code, _ = run_pipeline(tmp_path, trainers, resume=True)
+        assert code == PipelineExit.COMPLETE
+        assert trainers.runs == []
+        assert state(tmp_path)["lineages"]["easy"]["end"] == "plateau"
+
+    def test_unreadable_state_is_refused(self, tmp_path: Path) -> None:
+        """A pipeline.json that does not parse is refused, naming the file, and
+        the script exits 2."""
+        tmp_path.mkdir(exist_ok=True)
+        (tmp_path / PIPELINE_FILE).write_text('{"lineages": 3}', encoding="utf-8")
+        with pytest.raises(PipelineStateError, match="pipeline.json cannot be read"):
+            run_pipeline(tmp_path, FakeTrainers(), resume=True)
+
+        config = tmp_path / "pipeline.yaml"
+        config.write_text(yaml.safe_dump(config_values()), encoding="utf-8")
+        result = subprocess.run(  # noqa: S603  argv is fixed, no shell
+            [
+                sys.executable,
+                str(_BOT2 / "scripts" / "train_pipeline.py"),
+                str(config),
+                "--url",
+                "http://127.0.0.1:9",
+                "--out",
+                str(tmp_path),
+                "--resume",
+            ],
+            cwd=_BOT2,
+            env={**os.environ, "PYTHONPATH": "src"},
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+        assert result.returncode == 2
+        assert "cannot be read" in result.stderr
+
+    def test_with_the_lineup_trainer(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The default trainer factory builds a LineupTrainer on the run's
+        registry, spec, checkpoint and STOP file: a real champion 0 run passes its
+        gate, registers in its scratch registry under its spec's name and is
+        promoted; a stop before promotion promotes on --resume without
+        training again; and the pipeline's STOP stops a real run."""
+        fakes: dict[str, Any] = {
+            "worker_env_factory": functools.partial(fake_worker_env),
+            "gate_layouts": gate_layouts,
+        }
+        gates = ScriptedGates([True])
+        factory = lineup_trainer_factory(
+            "http://fake", "cpu", gate_player_factory=gates, **fakes
+        )
+        runs: list[ChallengerRun] = []
+
+        def recording(run: ChallengerRun) -> Any:
+            runs.append(run)
+            trainer = factory(run)
+            assert isinstance(trainer, LineupTrainer)
+            return trainer
+
+        def kill_promotion(*args: Any, **kwargs: Any) -> str:
+            raise Killed
+
+        pipeline = ChampionPipeline(
+            make_config(champions_per_lineage=1, budget_decisions=3000),
+            tmp_path,
+            recording,
+        )
+        monkeypatch.setattr(pipeline, "_promote", kill_promotion)
+        with pytest.raises(Killed):
+            pipeline.run()
+        [run] = runs
+        scratch = ModelRegistry(run.registry_path).list_models()
+        assert [m.hyperparameters["lineup_spec"]["name"] for m in scratch] == [
+            "easy-champion-0"
+        ]
+        assert scratch[0].decision_ticks == 24
+        assert gates.decision_steps == [6]
+        assert (run.directory / GATES_DIR / f"{scratch[0].model_id}.json").is_file()
+        # Four lineups of two rooms: rollouts of 800, so the first snapshot at 1,600.
+        assert (run.directory / "checkpoint_1600.zip").is_file()
+
+        code, _ = run_pipeline(
+            tmp_path,
+            recording,
+            resume=True,
+            champions_per_lineage=1,
+            budget_decisions=3000,
+        )
+        assert code == PipelineExit.COMPLETE
+        assert len(runs) == 1
+        [champion] = champions(tmp_path)
+        assert (champion.difficulty, champion.champion) == ("easy", 0)
+
+        # A STOP in the pipeline's directory stops the real run of the next
+        # champion, which is outside the run's own directory.
+        other = tmp_path / "other"
+        other.mkdir()
+        gates = ScriptedGates([False], on_play=write_stop(other))
+        factory = lineup_trainer_factory(
+            "http://fake", "cpu", gate_player_factory=gates, **fakes
+        )
+        code, _ = run_pipeline(
+            other, factory, champions_per_lineage=1, budget_decisions=3000
+        )
+        assert code == PipelineExit.STOPPED
+        run_dir = other / "easy" / "challenger-0"
+        assert not (run_dir / STOP_FILE).exists()
+        assert ModelRegistry(run_dir / "registry").list_models() == []
+        assert (run_dir / "checkpoint_1600.zip").is_file()
 
     def test_second_pipeline_is_refused(self, tmp_path: Path) -> None:
         """A second pipeline on the same directory is refused while one runs."""
