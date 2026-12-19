@@ -158,3 +158,11 @@
   background-color: #f6cfc0;
   color: #7d1f35;
 }
+
+/* The map select's own error, with its Retry button at the end of the line */
+.map-load-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
