@@ -196,7 +196,6 @@ func TestHandleTrainingStep_SuddenDeath_LavaInResult(t *testing.T) {
 	t.Parallel()
 
 	s := newSteppedServer(t)
-	intPtr := func(n int) *int { return &n }
 	for _, tt := range []struct {
 		name  string
 		req   CreateGameHTTPRequest

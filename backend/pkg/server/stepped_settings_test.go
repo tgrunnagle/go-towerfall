@@ -61,6 +61,11 @@ func (r soloStepped) step(t *testing.T, ticks int) stepRoomResult {
 	return result
 }
 
+// intPtr returns a pointer to n, for the optional ints of a request.
+func intPtr(n int) *int {
+	return &n
+}
+
 // ticksOf returns how many ticks of sim time d is.
 func ticksOf(d time.Duration) int {
 	return int(d / DefaultTickInterval)
@@ -81,7 +86,6 @@ func TestHandleCreateGame_SteppedSettings(t *testing.T) {
 	t.Parallel()
 
 	seed := int64(3)
-	intPtr := func(n int) *int { return &n }
 	tests := []struct {
 		name       string
 		req        CreateGameHTTPRequest
