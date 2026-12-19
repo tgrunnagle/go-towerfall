@@ -52,6 +52,8 @@ class FakeGameServer:
         joins: Headers, with lower-case names, and body of each join
         connections: The open WebSocket connections
         exits: How many ExitGame messages came
+        hung: Set once a request reached the step at hang_at, and was left without
+            an answer
     """
 
     def __init__(
@@ -65,6 +67,7 @@ class FakeGameServer:
         self.joins: list[tuple[dict[str, str], dict[str, object]]] = []
         self.connections: set[ServerConnection] = set()
         self.exits = 0
+        self.hung = asyncio.Event()
         self._stopping = asyncio.Event()
         self._http: asyncio.Server | None = None
         self._ws: Server | None = None
@@ -118,6 +121,7 @@ class FakeGameServer:
         body = await reader.readexactly(int(headers["content-length"]))
         self.joins.append((headers, json.loads(body)))
         if self.hang_at == "join":
+            self.hung.set()
             await self._stopping.wait()
         elif self.join_status is not None:
             answer = self.join_body.encode()
@@ -132,6 +136,7 @@ class FakeGameServer:
         self, connection: ServerConnection, request: Request
     ) -> Response | None:
         if self.hang_at == "websocket":
+            self.hung.set()
             await self._stopping.wait()
         return None
 
@@ -144,6 +149,8 @@ class FakeGameServer:
                         answer = {"type": "RejoinGameResponse", "payload": self.rejoin}
                         await connection.send(json.dumps(answer))
                         await connection.send(GAME_STATE)
+                    case "RejoinGame":
+                        self.hung.set()
                     case "ExitGame":
                         self.exits += 1
         except ConnectionClosed:
