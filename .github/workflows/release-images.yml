@@ -15,6 +15,11 @@ name: Release images
 #           the SBOM, attest provenance and the SBOM, and only then hand the
 #           digest and SBOM to release.yml's `publish` as release-<component>
 #
+# Both jobs run only when this repository calls the workflow. Inside a called
+# workflow github.repository names the caller, and the certificate identity names
+# this file whoever calls it, so without the guard another repository could get
+# images built from its own code signed with this identity.
+#
 # No concurrency block: in a called workflow, github.workflow names the caller,
 # and release.yml already runs one release at a time.
 on:
@@ -29,6 +34,7 @@ permissions: {}
 
 jobs:
   build:
+    if: github.repository == 'tgrunnagle/go-towerfall'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -91,6 +97,7 @@ jobs:
 
   attest:
     needs: build
+    if: github.repository == 'tgrunnagle/go-towerfall'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -107,6 +114,7 @@ jobs:
       # Read as data only: syft catalogs the frontend's package-lock.json from it.
       # Nothing from the checkout is run in this job.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: matrix.component == 'frontend'
         with:
           ref: ${{ inputs.sha }}
           persist-credentials: false

@@ -226,7 +226,9 @@ jobs:
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
       # An annotated tag signed with gitsign. `plan` checked the tag was free; a
-      # re-run of this job finds the tag it pushed and keeps it if it names $SHA.
+      # re-run of this job finds the tag it pushed and keeps it only if it names
+      # $SHA and is signed by this workflow, so a tag pushed by hand in between
+      # never gets the release.
       - name: Create the signed tag
         working-directory: src
         run: |
@@ -238,7 +240,17 @@ jobs:
               echo "::error::$tag exists at $tagged, but images were built at $SHA. Leaving it as published."
               exit 1
             fi
-            echo "$tag already exists at $SHA."
+            git fetch -q --depth=1 "https://github.com/$GITHUB_REPOSITORY.git" "refs/tags/$tag:refs/tags/$tag"
+            if [ "$(git cat-file -t "refs/tags/$tag")" != tag ] \
+              || [ "$(git cat-file tag "refs/tags/$tag" | sed -n '/^$/q;s/^tag //p')" != "$tag" ] \
+              || ! gitsign verify-tag "$tag" \
+                --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/heads/main" \
+                --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+                --certificate-github-workflow-repository "$GITHUB_REPOSITORY"; then
+              echo "::error::$tag exists at $SHA but is not a tag this workflow signed. Leaving it as published."
+              exit 1
+            fi
+            echo "$tag already exists at $SHA, signed by this workflow."
             exit 0
           fi
           git config user.name "github-actions[bot]"
@@ -255,19 +267,15 @@ jobs:
       # The release and its assets go up before any image gets the version tag,
       # so a version tag never names a digest the release's digests.json does not.
       # A re-run of this job finds the release it made and finishes it. The release
-      # is created on the signed tag, never on a tag it would make itself.
-      - name: Create the tag and the GitHub Release
+      # is created on the signed tag, never on a tag it would make itself. The step
+      # before left the tag at $SHA or failed.
+      - name: Create the GitHub Release
         run: |
           set -euo pipefail
           tag="v$VERSION"
           assets=(dist/backend.spdx.json dist/frontend.spdx.json dist/bot2.spdx.json dist/digests.json
             dist/release-assets.sigstore.json)
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json tagName > /dev/null 2>&1; then
-            tagged=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)
-            if [ "$tagged" != "$SHA" ]; then
-              echo "::error::$tag exists at $tagged, but images were built at $SHA. Leaving it as published."
-              exit 1
-            fi
             if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -qx digests.json; then
               gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern digests.json --output dist/published-digests.json
               if ! jq -e --slurpfile a dist/digests.json --slurpfile b dist/published-digests.json -n '$a == $b' > /dev/null; then
