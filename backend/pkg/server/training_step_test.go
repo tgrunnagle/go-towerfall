@@ -26,6 +26,9 @@ type stepRoomResult struct {
 	SimTimeMs    *int64                            `json:"simTimeMs"`
 	ObjectStates map[string]map[string]interface{} `json:"objectStates"`
 	PlayerStats  map[string]PlayerStats            `json:"playerStats"`
+	RoomEffects  map[string]float64                `json:"roomEffects"`
+	Lava         *types.LavaInfo                   `json:"lava"`
+	Cloaked      map[string]map[string]interface{} `json:"cloaked"`
 	ErrorCode    string                            `json:"errorCode"`
 	Error        string                            `json:"error"`
 }
@@ -419,7 +422,7 @@ func TestHandleTrainingStep_Reset_ReturnsFullInitialState(t *testing.T) {
 		}
 	}
 
-	// A step that is not a reset carries players and arrows only.
+	// A step that is not a reset carries no block.
 	results = mustStep(t, s, 1, pair.entry(nil))
 	for id := range blocks {
 		if _, ok := results[0].ObjectStates[id]; ok {
@@ -427,6 +430,9 @@ func TestHandleTrainingStep_Reset_ReturnsFullInitialState(t *testing.T) {
 			break
 		}
 	}
+
+	// Nor a jump pad or spikes, but every crumbling platform, which can change on any step
+	assertNonResetStepOnFoundry(t, s)
 }
 
 func TestHandleTrainingStep_UnencodableState_ErrorNotEmptyBody(t *testing.T) {
@@ -534,6 +540,7 @@ func TestHandleTrainingStep_BadOrSpectatorToken_RoomNotAdvanced(t *testing.T) {
 		{name: "token of a player of another room", token: other.firstToken},
 		{name: "spectator token", token: spectator.PlayerToken},
 		{name: "empty token", token: ""},
+		{name: "token of a player who joined the room", token: pair.secondToken},
 	}
 
 	for _, tt := range tests {
@@ -556,6 +563,13 @@ func TestHandleTrainingStep_BadOrSpectatorToken_RoomNotAdvanced(t *testing.T) {
 				t.Errorf("player dx = %v, want 0: the rejected entry's action was applied", dx)
 			}
 		})
+	}
+
+	// The creator's token still steps the room
+	simBefore := pair.room.SimTimeMs()
+	results := mustStep(t, s, 4, pair.entry(nil))
+	if got := *results[0].SimTimeMs; got != simBefore+4*DefaultTickInterval.Milliseconds() {
+		t.Errorf("the creator's step moved the sim time from %d to %d, want 4 ticks on", simBefore, got)
 	}
 }
 
@@ -932,7 +946,7 @@ func TestCleanupInactiveRooms_SteppedRoom_UsesLastStepTime(t *testing.T) {
 func TestHandleTrainingStep_SuccessPath_NoPerStepLogs(t *testing.T) {
 	// Not parallel: it captures the process-wide logger.
 	s := newSteppedServer(t)
-	pairs := []steppedPair{newSteppedPair(t, s, nil), newSteppedPair(t, s, nil)}
+	pairs := []steppedPair{newSteppedPair(t, s, nil), newSteppedPair(t, s, nil), newFoundryHazardPair(t, s)}
 
 	var buf bytes.Buffer
 	var mu sync.Mutex
@@ -941,17 +955,27 @@ func TestHandleTrainingStep_SuccessPath_NoPerStepLogs(t *testing.T) {
 	t.Cleanup(func() { log.SetOutput(previous) })
 
 	const steps = 50
+	hazards := len(pairs) - 1
+	var sawItem, sawLava bool
 	for n := range steps {
 		entries := make([]TrainingStepRoomRequest, len(pairs))
 		for i, p := range pairs {
-			if n%10 == 0 {
+			// The room with hazards is reset once only, so that its items have time to drop
+			if n%10 == 0 && (i != hazards || n == 0) {
 				entries[i] = TrainingStepRoomRequest{RoomID: p.room.ID, PlayerToken: p.firstToken, Reset: true}
 				continue
 			}
 			first, second := scriptedStepActions(n)
 			entries[i] = p.entry(map[string][]types.BotAction{p.firstID: first, p.secondID: second})
 		}
-		mustStep(t, s, 4, entries...)
+		results := mustStep(t, s, 4, entries...)
+		for _, state := range results[hazards].ObjectStates {
+			sawItem = sawItem || (state != nil && state["objectType"] == constants.ObjectTypeItem)
+		}
+		sawLava = sawLava || results[hazards].Lava != nil
+	}
+	if !sawItem || !sawLava {
+		t.Errorf("the room with hazards showed an item %v and lava %v, want both", sawItem, sawLava)
 	}
 
 	mu.Lock()
@@ -977,6 +1001,26 @@ func TestHandleTrainingStep_SuccessPath_NoPerStepLogs(t *testing.T) {
 	}
 	if len(lines) >= steps {
 		t.Errorf("%d log lines over %d steps, want none per step: %q", len(lines), steps, output)
+	}
+}
+
+// newFoundryHazardPair is a stepped pair on the Foundry whose steps carry everything a step
+// result can: items drop every second, the lava rises 2 s after each reset, and the crumbling
+// platform is in every result.
+func newFoundryHazardPair(t *testing.T, s *Server) steppedPair {
+	t.Helper()
+	lavaDelaySec := 2
+	created := createSteppedRoomWith(t, s, CreateGameHTTPRequest{
+		MapType: "foundry", ItemDrops: true, ItemDropIntervalSec: 1, SuddenDeath: true, LavaDelaySec: &lavaDelaySec,
+	})
+	joined := joinRoom(t, s, created, "second", false)
+	return steppedPair{
+		room:        mustRoom(t, s, created.RoomID),
+		created:     created,
+		firstID:     created.PlayerID,
+		secondID:    joined.PlayerID,
+		firstToken:  created.PlayerToken,
+		secondToken: joined.PlayerToken,
 	}
 }
 
