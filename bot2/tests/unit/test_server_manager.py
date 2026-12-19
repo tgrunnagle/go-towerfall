@@ -34,7 +34,9 @@ class TestTrainingGameConfig:
         """Test default configuration values."""
         config = TrainingGameConfig(room_name="Test Room")
         assert config.room_name == "Test Room"
-        assert config.map_type == "default"
+        # No map named means the default map
+        assert config.map_type is None
+        assert config.room_settings.maps == ("default",)
         assert config.tick_multiplier == 10.0
         assert config.max_game_duration_sec == 60
         assert config.disable_respawn_timer is True

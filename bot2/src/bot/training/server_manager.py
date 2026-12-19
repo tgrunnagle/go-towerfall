@@ -15,7 +15,8 @@ from dataclasses import dataclass, field
 import httpx
 from pydantic import ValidationError
 
-from bot.models import GameState, GameUpdate, GetGameStateResponse
+from bot.models import GameState, GameUpdate, GetGameStateResponse, RoomSettings
+from bot.models.room_settings import ROOM_SETTING_FIELDS
 from bot.training.exceptions import (
     GameCreationError,
     GameNotFoundError,
@@ -37,14 +38,56 @@ class TrainingGameConfig:
 
     A tick_multiplier above 1, as the default is, needs a server that runs with
     TRAINING_STEP_API_ENABLED=true. Others refuse to create the room.
+
+    map_type, map_types, item_drops, item_kinds, item_drop_interval_sec,
+    sudden_death, lava_delay_sec and disabled_features are the run's room
+    settings (`RoomSettings`, which documents them and checks them here).
+    GameServerManager uses only the first map.
+
+    Raises:
+        ValueError: If the room settings break a rule of `RoomSettings`, naming
+            the field
     """
 
     room_name: str
-    map_type: str = "default"
+    map_type: str | None = None
     tick_multiplier: float = 10.0
     max_game_duration_sec: int = 60
     disable_respawn_timer: bool = True
     max_kills: int = 20
+    map_types: list[str] | None = None
+    item_drops: bool = False
+    item_kinds: list[str] | None = None
+    item_drop_interval_sec: int | None = None
+    sudden_death: bool = False
+    lava_delay_sec: int | None = None
+    disabled_features: list[str] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        _ = self.room_settings  # checks the settings
+
+    @property
+    def room_settings(self) -> RoomSettings:
+        """The run's room settings.
+
+        Raises:
+            ValueError: If they break a rule of `RoomSettings`, naming the field
+        """
+        values = {name: getattr(self, name) for name in ROOM_SETTING_FIELDS}
+        try:
+            return RoomSettings.model_validate(values)
+        except ValidationError as e:
+            raise ValueError(f"game_config: {_validation_message(e)}") from None
+
+
+def _validation_message(error: ValidationError) -> str:
+    """A pydantic error's problems in one line, each naming its field."""
+    problems = []
+    for detail in error.errors():
+        message = str(detail["msg"]).removeprefix("Value error, ")
+        where = ".".join(str(part) for part in detail["loc"])
+        problems.append(f"{where}: {message}" if where else message)
+    return "; ".join(problems)
 
 
 @dataclass
@@ -149,7 +192,7 @@ class GameServerManager:
         payload = {
             "playerName": initial_player_name,
             "roomName": config.room_name,
-            "mapType": config.map_type,
+            "mapType": config.room_settings.maps[0],
             "trainingMode": True,
             "tickMultiplier": config.tick_multiplier,
             "maxGameDurationSec": config.max_game_duration_sec,
@@ -160,7 +203,7 @@ class GameServerManager:
         logger.info(
             "Creating training game '%s' with map=%s, tick_multiplier=%s",
             config.room_name,
-            config.map_type,
+            config.room_settings.maps[0],
             config.tick_multiplier,
         )
 

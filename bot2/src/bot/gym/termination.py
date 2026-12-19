@@ -42,8 +42,10 @@ from typing import Literal
 Outcome = Literal["win", "loss", "draw"]
 """How an episode ended for the agent."""
 
-KillCause = Literal["arrow", "stomp"]
-"""What killed a player: an arrow, or another player landing on it."""
+KillCause = Literal["arrow", "stomp", "other"]
+"""What killed a player: an arrow (or a blast credited to a player), another player
+landing on it, or `other`: a death no opponent is credited with, such as spikes,
+lava or the player's own bomb."""
 
 
 def episode_outcome(kills: int, deaths: int) -> Outcome:
@@ -214,11 +216,14 @@ class TerminationTracker:
         prev_opponent_deaths: int = 0,
         new_stomp_kills: int = 0,
         new_stomp_deaths: int = 0,
+        new_opponent_kills: int | None = None,
     ) -> None:
         """Update episode statistics from kill/death counts.
 
         The kills of one step count as a stomp if any of them was one, since
-        their order within the step is unknown. The same goes for deaths.
+        their order within the step is unknown. The same goes for deaths. A
+        step's deaths with no new kill credited to any opponent count as
+        `other`, when the opponents' kills are given.
 
         Args:
             current_kills: Agent's current total kills.
@@ -229,6 +234,9 @@ class TerminationTracker:
             prev_opponent_deaths: Sum of opponent deaths (previous).
             new_stomp_kills: Agent's kills by stomp since the previous step.
             new_stomp_deaths: Agent's deaths by stomp since the previous step.
+            new_opponent_kills: Kills credited to the opponents since the
+                previous step, or None if unknown (the deaths then count as
+                arrow deaths unless one was a stomp).
         """
         # Calculate deltas
         new_kills = current_kills - prev_kills
@@ -242,7 +250,12 @@ class TerminationTracker:
         if new_kills > 0:
             self._last_kill_cause = "stomp" if new_stomp_kills > 0 else "arrow"
         if new_deaths > 0:
-            self._last_death_cause = "stomp" if new_stomp_deaths > 0 else "arrow"
+            if new_stomp_deaths > 0:
+                self._last_death_cause = "stomp"
+            elif new_opponent_kills == 0:
+                self._last_death_cause = "other"
+            else:
+                self._last_death_cause = "arrow"
         if new_deaths > 0 and new_opponent_deaths > 0:
             self._episode_trade = True
 

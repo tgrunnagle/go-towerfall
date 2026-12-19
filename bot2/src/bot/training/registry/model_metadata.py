@@ -63,7 +63,7 @@ class PlayCounts(BaseModel):
     """How an evaluation's episodes were decided, and what the agent did in them.
 
     wins_by_arrow, wins_by_stomp and wins_without_kill sum to the evaluation's
-    wins, and losses_by_arrow and losses_by_stomp to its losses.
+    wins, and losses_by_arrow, losses_by_stomp and losses_by_other to its losses.
 
     Attributes:
         wins_by_arrow: Episodes won with an arrow
@@ -73,6 +73,9 @@ class PlayCounts(BaseModel):
             it existed
         losses_by_arrow: Episodes lost to an arrow
         losses_by_stomp: Episodes lost to the opponent landing on the agent
+        losses_by_other: Episodes lost to a death no opponent is credited with,
+            such as spikes, lava or the agent's own bomb; 0 in metadata written
+            before it existed
         trades: Episodes in which the agent and an opponent died in the same
             step; they are losses too
         avg_catches: Arrows the agent caught per episode
@@ -89,6 +92,9 @@ class PlayCounts(BaseModel):
     )
     losses_by_arrow: int = Field(ge=0, description="Episodes lost to an arrow")
     losses_by_stomp: int = Field(ge=0, description="Episodes lost to a stomp")
+    losses_by_other: int = Field(
+        default=0, ge=0, description="Episodes lost to a death nobody was credited with"
+    )
     trades: int = Field(
         ge=0, description="Episodes the agent and an opponent died in at once"
     )
@@ -103,11 +109,16 @@ class PlayCounts(BaseModel):
             if self.wins_without_kill
             else ""
         )
+        losses = (
+            f"losses {self.losses_by_arrow} by arrow, {self.losses_by_stomp} by "
+            f"stomp and {self.losses_by_other} by other"
+            if self.losses_by_other
+            else f"losses {self.losses_by_arrow} by arrow and "
+            f"{self.losses_by_stomp} by stomp"
+        )
         return (
             f"wins {self.wins_by_arrow} by arrow and {self.wins_by_stomp} by stomp"
-            f"{without_kill}, "
-            f"losses {self.losses_by_arrow} by arrow and {self.losses_by_stomp} by "
-            f"stomp, {self.trades} trades; per episode {self.avg_shots:.2f} shots, "
+            f"{without_kill}, {losses}, {self.trades} trades; per episode {self.avg_shots:.2f} shots, "
             f"{self.avg_catches:.2f} catches, {self.avg_dashes:.2f} dashes"
         )
 

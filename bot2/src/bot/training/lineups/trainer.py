@@ -40,7 +40,7 @@ from bot.config.ppo_config import model_hyperparameters
 from bot.gym.opponents import Opponent, RuleBasedOpponent, VariedRuleBasedOpponent
 from bot.gym.stepped_env import SteppedVecEnv
 from bot.gym.termination import TerminationConfig
-from bot.models import DEFAULT_TICKS_PER_STEP
+from bot.models import DEFAULT_TICKS_PER_STEP, RoomSettings
 from bot.training.lineups.numpy_policy import PolicyWeights, export_weights
 from bot.training.lineups.seats import (
     LATEST,
@@ -104,6 +104,7 @@ class EvalEnvSpec:
         max_episode_steps: Server steps before an episode is a draw
         decision_steps: Server steps each decision of the learner spans
         opponents: One opponent per opponent player
+        room_settings: What the rooms are created with: the run's
     """
 
     opponent: str
@@ -113,6 +114,7 @@ class EvalEnvSpec:
     max_episode_steps: int
     decision_steps: int
     opponents: Sequence[Opponent]
+    room_settings: RoomSettings = field(default_factory=RoomSettings)
 
 
 EvalEnvFactory = Callable[[EvalEnvSpec], VecEnv]
@@ -138,6 +140,7 @@ def stepped_eval_env_factory(url: str) -> EvalEnvFactory:
                     spec.num_opponents, spec.max_episode_steps
                 )
             ),
+            room_settings=spec.room_settings,
             room_name_prefix="Evaluation",
             player_name="EvalBot",
         )
@@ -446,6 +449,7 @@ class LineupTrainer:
                 policies=weights,
                 decision_ticks=decision_ticks,
                 pool=PoolState(list(pool.model_ids), self.latest),
+                room_settings=spec.room_settings,
                 env_factory=self._worker_env_factory,
             )
             for index, lineup in enumerate(spec.lineups)
@@ -660,6 +664,7 @@ class LineupTrainer:
                 opponents=[
                     self._eval_opponent(opponent, seat) for seat in range(num_opponents)
                 ],
+                room_settings=self.spec.room_settings,
             )
         )
         try:

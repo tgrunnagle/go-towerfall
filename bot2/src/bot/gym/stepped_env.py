@@ -26,9 +26,15 @@ the decision's remaining server steps without the agent's events, and their
 results are ignored: the terminal observation, reward and info are those of the
 server step the episode ended on. `infos[i]["episode"]` holds the ended episode's
 return (`r`), length in server steps (`l`), kills, deaths, outcome (`win`, `loss` or
-`draw`, see `TerminationTracker.outcome`) and its cause (`arrow`, `stomp`, or None
-for a draw or a free-for-all won without a kill), whether it was a trade, and
-the agent's catches, shots and dashes.
+`draw`, see `TerminationTracker.outcome`) and its cause (`arrow`, `stomp`, `other`
+for a death no opponent is credited with, or None for a draw or a free-for-all won
+without a kill), whether it was a trade, and the agent's catches, shots and dashes.
+
+The rooms are created with the run's room settings (`RoomSettings`): room i plays
+the i-th of its maps, round-robin, for the whole run, with its item drops, sudden
+death and disabled features. Each player sees what the server would show it: the
+learner's observation and each opponent's input come from that player's view of
+the room, in which every other cloaked player is replaced by its hidden state.
 
 Errors stop the run. A step is not idempotent (replaying one advances the
 room twice), so a step request is sent exactly once and any failure, room
@@ -85,10 +91,15 @@ from bot.models import (
     ArrowState,
     BlockState,
     CreateGameResponse,
+    CrumbleState,
     GameState,
+    ItemState,
     JoinGameResponse,
+    LavaInfo,
     PlayerState,
     PlayerStatsDTO,
+    RoomSettings,
+    TileState,
 )
 from bot.observation.egocentric import (
     EgocentricObservationBuilder,
@@ -318,12 +329,23 @@ class _Room:
     episode: int = 0
     episode_steps: int = 0
     episode_return: float = 0.0
+    # What never changes after a reset, which only the reset step reports: the
+    # map's blocks (crumbling platforms not among them), jump pads and spikes.
     blocks: dict[str, BlockState] = field(default_factory=dict)
+    jump_pads: dict[str, TileState] = field(default_factory=dict)
+    spikes: dict[str, TileState] = field(default_factory=dict)
+    # Every crumbling platform as last reported, and the block of each that is
+    # not gone
+    crumbles: dict[str, CrumbleState] = field(default_factory=dict)
+    crumble_blocks: dict[str, BlockState] = field(default_factory=dict)
+    # The true state of the room, and the hidden state of each cloaked player
     state: GameState | None = None
+    cloaked: dict[str, PlayerState] = field(default_factory=dict)
     # What the control mapping starts from, and what the agent chose.
     previous_controls: Controls = field(default_factory=Controls)
     chosen_controls: Controls = field(default_factory=Controls)
     opponent_deaths: int = 0
+    opponent_kills: int = 0
     opponent_stomp_kills: int = 0
     # The agent's counts as last reported. A reset clears them on the server, so
     # they are the current episode's.
@@ -349,7 +371,8 @@ class SteppedVecEnv(VecEnv):
         seed: int | None = None,
         ticks_per_step: int = DEFAULT_TICKS_PER_STEP,
         decision_steps: int = 1,
-        map_type: str = "default",
+        map_type: str | None = None,
+        room_settings: RoomSettings | None = None,
         max_episode_steps: int = DEFAULT_MAX_EPISODE_STEPS,
         disable_respawn_timer: bool = True,
         opponent: Opponent = stationary_opponent,
@@ -374,7 +397,11 @@ class SteppedVecEnv(VecEnv):
             decision_steps: Server steps one env step (one decision of the
                 agent) spans; ticks_per_step x decision_steps is at most
                 MAX_TICKS_PER_STEP
-            map_type: Map of every room
+            map_type: Map of every room; the same as room_settings with only
+                map_type, and not allowed with room_settings
+            room_settings: What the rooms are created with (`RoomSettings`):
+                room i plays the i-th of its maps, round-robin (the default
+                map when neither this nor map_type is given)
             max_episode_steps: Server steps before an episode is truncated, unless
                 termination_config sets its own limit
             disable_respawn_timer: Respawn killed players within the tick
@@ -395,8 +422,9 @@ class SteppedVecEnv(VecEnv):
 
         Raises:
             ValueError: If num_envs, ticks_per_step, decision_steps, seed or
-                setup_retries is out of range, or a last_standing termination_config does not
-                wait for every opponent's death
+                setup_retries is out of range, a last_standing termination_config does not
+                wait for every opponent's death, or both map_type and
+                room_settings are given
         """
         if num_envs < 1:
             raise ValueError(f"num_envs must be at least 1, got {num_envs}")
@@ -415,12 +443,17 @@ class SteppedVecEnv(VecEnv):
             raise ValueError(f"seed must be non-negative, got {seed}")
         if setup_retries < 1:
             raise ValueError(f"setup_retries must be at least 1, got {setup_retries}")
+        if map_type is not None and room_settings is not None:
+            raise ValueError(
+                "Give map_type or room_settings, not both (room_settings has "
+                "map_type and map_types)"
+            )
 
         self.http_url = http_url.rstrip("/")
         self.ticks_per_step = ticks_per_step
         self.step_ms = TICK_MS * ticks_per_step
         self.decision_steps = decision_steps
-        self.map_type = map_type
+        self.room_settings = room_settings or RoomSettings(map_type=map_type)
         self.disable_respawn_timer = disable_respawn_timer
         self.opponents: list[Opponent] = [opponent, *extra_opponents]
         self.room_name_prefix = room_name_prefix
@@ -523,7 +556,7 @@ class SteppedVecEnv(VecEnv):
         infos: list[dict[str, Any]] = [{} for _ in range(self.num_envs)]
         for server_step in range(self.decision_steps):
             states = [self._state(room) for room in self._rooms]
-            opponent_events = self._opponent_events(states)
+            opponent_events = self._opponent_events()
             # The agent decides on the decision's first server step only, and a
             # room whose episode has ended gets none of its events.
             agent_actions = actions if server_step == 0 else None
@@ -555,14 +588,18 @@ class SteppedVecEnv(VecEnv):
             infos,
         )
 
-    def _opponent_events(self, states: list[GameState]) -> list[list[list[BotAction]]]:
-        """Every opponent's events for every room, one list per seat."""
+    def _opponent_events(self) -> list[list[list[BotAction]]]:
+        """Every opponent's events for every room, one list per seat, each chosen
+        from that opponent's own view of its room."""
         sim_times = [r.sim_time_ms for r in self._rooms]
         opponent_events: list[list[list[BotAction]]] = []
         for seat, opponent in enumerate(self.opponents):
-            events = opponent(
-                states, [r.opponent_ids[seat] for r in self._rooms], sim_times
-            )
+            player_ids = [r.opponent_ids[seat] for r in self._rooms]
+            views = [
+                self._view(room, player_id)
+                for room, player_id in zip(self._rooms, player_ids, strict=True)
+            ]
+            events = opponent(views, player_ids, sim_times)
             if len(events) != self.num_envs:
                 raise ValueError(
                     f"Opponent returned {len(events)} event lists for "
@@ -772,18 +809,27 @@ class SteppedVecEnv(VecEnv):
                 dead in a free-for-all
         """
         free_for_all = {"disableRespawn": True} if len(self.opponents) > 1 else {}
+        map_type = self.room_settings.map_for(env_index)
+        settings = self.room_settings.create_fields()
         created = self._setup_request(
             "/api/createGame",
             {
                 **free_for_all,
                 "playerName": f"{self.player_name}_{env_index}",
                 "roomName": f"{self.room_name_prefix}_{self._session}_{env_index}",
-                "mapType": self.map_type,
+                "mapType": map_type,
                 "trainingMode": True,
                 "disableRespawnTimer": self.disable_respawn_timer,
                 "stepped": True,
                 "seed": derive_seed(self.run_seed, env_index, 0),
+                **settings,
             },
+            refused_hint=(
+                f"The game server may predate a room setting this run sends "
+                f"({', '.join(settings)}); rebuild it from this checkout"
+                if settings
+                else None
+            ),
         )
         game = CreateGameResponse.model_validate(created)
         room = _Room(
@@ -836,12 +882,18 @@ class SteppedVecEnv(VecEnv):
         except httpx.HTTPError as e:
             logger.warning("Could not close %d stepped rooms: %s", len(rooms), e)
 
-    def _setup_request(self, endpoint: str, body: dict[str, Any]) -> dict[str, Any]:
+    def _setup_request(
+        self,
+        endpoint: str,
+        body: dict[str, Any],
+        refused_hint: str | None = None,
+    ) -> dict[str, Any]:
         """POST a room setup request, retrying it only if it was never sent.
 
         A request that failed with one of `UNSENT_REQUEST_ERRORS` is retried,
         with backoff, up to `setup_retries` attempts; any other transport error
-        raises at once (see the module docstring for why).
+        raises at once (see the module docstring for why). An HTTP 400 answer's
+        error quotes the server's message, followed by `refused_hint` if given.
 
         Raises:
             TrainingStepAPIDisabledError: If the server lacks stepped rooms
@@ -874,8 +926,13 @@ class SteppedVecEnv(VecEnv):
                 error = str(data.get("error") or response.text)
                 if TRAINING_STEP_API_FLAG in error:
                     raise TrainingStepAPIDisabledError(f"{endpoint}: {error}")
+                hint = (
+                    f". {refused_hint}"
+                    if refused_hint and response.status_code == 400
+                    else ""
+                )
                 raise SteppedEnvError(
-                    f"{endpoint} failed with HTTP {response.status_code}: {error}"
+                    f"{endpoint} failed with HTTP {response.status_code}: {error}{hint}"
                 )
             return data
         raise SteppedEnvError(
@@ -903,14 +960,14 @@ class SteppedVecEnv(VecEnv):
             room = self._rooms[i]
             # A reset does not advance or rewind the room's clock.
             room.sim_time_ms = self._sim_time(result)
-            room.blocks = {}
-            room.state = self._parse_state(room, result)
+            room.state = self._parse_state(room, result, reset=True)
             room.episode += 1
             room.episode_steps = 0
             room.episode_return = 0.0
             room.previous_controls = Controls()
             room.chosen_controls = Controls()
             room.opponent_deaths = 0
+            room.opponent_kills = 0
             room.opponent_stomp_kills = 0
             room.agent_stats = self._agent_stats(room, self._player_stats(result))
             self._reward_fns[i].reset(room.agent_stats)
@@ -999,11 +1056,18 @@ class SteppedVecEnv(VecEnv):
     # State, reward and observation
     # ------------------------------------------------------------------
 
-    def _parse_state(self, room: _Room, result: dict[str, Any]) -> GameState:
-        """Build a room's game state from a step result.
+    def _parse_state(
+        self, room: _Room, result: dict[str, Any], *, reset: bool = False
+    ) -> GameState:
+        """Build a room's true game state from a step result, and keep its cloaks.
 
-        A reset result carries the map's blocks; later results carry only
-        players and arrows, so the blocks are kept from the reset. The players
+        A reset result carries the map's blocks, jump pads and spikes; later
+        results do not, so they are kept from the reset. Every result carries
+        the players, arrows, items and crumbling platforms: a crumbling platform
+        that is not gone is one of the state's blocks too, and one reported gone
+        is not until a result reports it back. The room effects and the lava are
+        those of the result, and the disabled features those of the run's room
+        settings, since a stepped room's results carry no settings. The players
         are listed in join order: the response sorts them by their random IDs,
         which would decide the order of two at the same distance in an
         observation, so a seed would not repeat.
@@ -1013,8 +1077,15 @@ class SteppedVecEnv(VecEnv):
                 result holds a player the env did not join
         """
         self._check_no_unknown_players(room, result)
+        if reset:
+            room.blocks = {}
+            room.jump_pads = {}
+            room.spikes = {}
+            room.crumbles = {}
+            room.crumble_blocks = {}
         players: dict[str, PlayerState] = {}
         arrows: dict[str, ArrowState] = {}
+        items: dict[str, ItemState] = {}
         for object_id, state in (result.get("objectStates") or {}).items():
             if state is None:
                 continue
@@ -1023,8 +1094,22 @@ class SteppedVecEnv(VecEnv):
                 players[object_id] = PlayerState.model_validate(state)
             elif object_type == GameState.OBJECT_TYPE_ARROW:
                 arrows[object_id] = ArrowState.model_validate(state)
+            elif object_type == GameState.OBJECT_TYPE_ITEM:
+                # A taken item is marked destroyed, and is no longer in the room
+                if not state.get("d"):
+                    items[object_id] = ItemState.model_validate(state)
+            elif object_type == GameState.OBJECT_TYPE_CRUMBLE:
+                room.crumbles[object_id] = CrumbleState.model_validate(state)
+                if state.get("gone"):
+                    room.crumble_blocks.pop(object_id, None)
+                else:
+                    room.crumble_blocks[object_id] = BlockState.model_validate(state)
             elif object_type == GameState.OBJECT_TYPE_BLOCK:
                 room.blocks[object_id] = BlockState.model_validate(state)
+            elif object_type == GameState.OBJECT_TYPE_JUMP_PAD:
+                room.jump_pads[object_id] = TileState.model_validate(state)
+            elif object_type == GameState.OBJECT_TYPE_SPIKES:
+                room.spikes[object_id] = TileState.model_validate(state)
         for player_id, role in (
             (room.agent_id, "agent"),
             *((opponent_id, "opponent") for opponent_id in room.opponent_ids),
@@ -1033,12 +1118,49 @@ class SteppedVecEnv(VecEnv):
                 raise SteppedEnvError(
                     f"Room {room.room_id} returned no state for its {role} {player_id}"
                 )
+        room.cloaked = {
+            player_id: PlayerState.model_validate(state)
+            for player_id, state in (result.get("cloaked") or {}).items()
+            if player_id in players
+        }
+        lava = result.get("lava")
         return GameState(
             players={player_id: players[player_id] for player_id in room.player_ids},
             arrows=arrows,
-            blocks=room.blocks,
+            blocks=(
+                {**room.blocks, **room.crumble_blocks}
+                if room.crumble_blocks
+                else room.blocks
+            ),
+            items=items,
+            jump_pads=room.jump_pads,
+            spikes=room.spikes,
+            crumbles=dict(room.crumbles),
+            room_effects=dict(result.get("roomEffects") or {}),
+            lava=LavaInfo.model_validate(lava) if lava else None,
+            disabled_features=list(self.room_settings.disabled_features),
             canvas_size_x=room.canvas_size_x,
             canvas_size_y=room.canvas_size_y,
+        )
+
+    def _view(self, room: _Room, player_id: str) -> GameState:
+        """What one player of a room sees: the true state, with the hidden state
+        of every other cloaked player in place of its own."""
+        state = self._state(room)
+        hidden = {
+            other: hidden_state
+            for other, hidden_state in room.cloaked.items()
+            if other != player_id
+        }
+        if not hidden:
+            return state
+        return state.model_copy(
+            update={
+                "players": {
+                    other: hidden.get(other, player)
+                    for other, player in state.players.items()
+                }
+            }
         )
 
     @staticmethod
@@ -1123,6 +1245,7 @@ class SteppedVecEnv(VecEnv):
         tracker.increment_timestep()
         opponents = [s for player_id, s in stats.items() if player_id != room.agent_id]
         opponent_deaths = sum(int(entry.get("deaths", 0)) for entry in opponents)
+        opponent_kills = sum(int(entry.get("kills", 0)) for entry in opponents)
         opponent_stomp_kills = sum(int(entry["stompKills"]) for entry in opponents)
         stomp_kills_before = room.agent_stats.stomp_kills if room.agent_stats else 0
         if current is not None:
@@ -1138,9 +1261,14 @@ class SteppedVecEnv(VecEnv):
                 # this can miscount a step in which one lands on another while
                 # the agent dies by an arrow.
                 new_stomp_deaths=opponent_stomp_kills - room.opponent_stomp_kills,
+                # A death no opponent is credited with (spikes, lava, the agent's
+                # own bomb) is cause other. With several opponents, one killing
+                # another in the step the agent dies so makes it an arrow.
+                new_opponent_kills=opponent_kills - room.opponent_kills,
             )
             room.agent_stats = reported
         room.opponent_deaths = opponent_deaths
+        room.opponent_kills = opponent_kills
         room.opponent_stomp_kills = opponent_stomp_kills
         terminated, truncated = tracker.check_termination(is_game_over=False)
         reason = tracker.get_termination_reason(terminated, truncated)
@@ -1185,8 +1313,9 @@ class SteppedVecEnv(VecEnv):
         )
 
     def _observe(self, room: _Room) -> NDArray[np.float32]:
+        """The agent's observation, from its own view of the room."""
         return self._observation_builder.build(
-            self._state(room),
+            self._view(room, room.agent_id),
             room.agent_id,
             now_ms=float(room.sim_time_ms),
             previous_controls=room.chosen_controls,

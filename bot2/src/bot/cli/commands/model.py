@@ -19,7 +19,7 @@ from bot.client.http_client import DEFAULT_HTTP_URL
 from bot.gym.opponents import OPPONENT_STAGES, Opponent, make_opponent
 from bot.gym.stepped_env import SteppedVecEnv
 from bot.gym.termination import TerminationConfig
-from bot.models import DEFAULT_TICKS_PER_STEP, MAX_TICKS_PER_STEP, TICK_MS
+from bot.models import DEFAULT_TICKS_PER_STEP, MAX_TICKS_PER_STEP, TICK_MS, RoomSettings
 from bot.training.opponent_pool import (
     DecisionIntervalError,
     FrozenPolicies,
@@ -27,6 +27,7 @@ from bot.training.opponent_pool import (
     fixed_model_opponent,
 )
 from bot.training.orchestrator import is_sb3_checkpoint
+from bot.training.orchestrator_config import OrchestratorConfig
 from bot.training.policy_rollout import run_policy_episodes
 from bot.training.registry import (
     ModelNotFoundError,
@@ -247,6 +248,29 @@ def _evaluation_opponent(
         raise typer.Exit(1)
 
 
+def _room_settings(config_path: Path | None) -> RoomSettings:
+    """The room settings of --config's training configuration, or exit."""
+    if config_path is None:
+        return RoomSettings()
+    try:
+        return OrchestratorConfig.from_yaml(config_path).game_config.room_settings
+    except Exception as e:
+        print_error(f"Cannot read the room settings of {config_path}: {e}")
+        raise typer.Exit(1) from None
+
+
+def _cause_shares(causes: list[str | None]) -> str:
+    """The share of the episodes each cause decided, in one line.
+
+    Draws, and free-for-alls won without a kill, have no cause.
+    """
+    episodes = max(len(causes), 1)
+    return ", ".join(
+        f"{cause} {causes.count(cause) / episodes:.1%}"
+        for cause in ("arrow", "stomp", "other")
+    )
+
+
 def _opponent_seats(opponent: str, num_opponents: int | None) -> list[str]:
     """Who plays each opponent seat, from --opponent and --num-opponents, or exit."""
     names = [name.strip() for name in opponent.split(",")]
@@ -396,14 +420,29 @@ def evaluate_model(
             help="Evaluation rooms played together (episodes are shared evenly)",
         ),
     ] = 4,
+    config_path: Annotated[
+        Path | None,
+        typer.Option(
+            "--config",
+            "-c",
+            help="Training configuration whose room settings the rooms are created "
+            "with (game_config: maps, items, sudden death, disabled features); "
+            "default: the default map with none of them",
+        ),
+    ] = None,
 ) -> None:
     """Evaluate a model on the stepped environment against a stage or a model.
 
     Plays one-life episodes, sampling actions from the policy. Prints the
     wins, losses and draws, the win rate and the decisive win rate (draws left
     out) with their 95% Wilson intervals, the wins and losses by arrow and by
-    stomp (and a free-for-all's wins without a kill), the trades, the agent's
-    shots, catches and dashes per episode, and kills, deaths and rewards.
+    stomp, the losses to a death nobody was credited with (other), a
+    free-for-all's wins without a kill, the share of the episodes each cause
+    decided, the trades, the agent's shots, catches and dashes per episode, and
+    kills, deaths and rewards.
+
+    --config takes the room settings of a training configuration, so a model
+    is evaluated on the maps, items and hazards it trained on.
 
     A registry model plays at the decision interval its metadata records, in
     steps of --ticks-per-step, which must divide it; a checkpoint plays every
@@ -418,7 +457,9 @@ def evaluate_model(
         uv run python -m bot.cli model evaluate ppo_gen_003 --opponent ppo_gen_001,ppo_gen_002
         uv run python -m bot.cli model evaluate .training_runs/abc123/checkpoints/checkpoint_2000000.zip
         uv run python -m bot.cli model evaluate checkpoint_2000000.zip --decision-steps 3
+        uv run python -m bot.cli model evaluate ppo_gen_003 --opponent rule_based --config config/training.yaml
     """
+    room_settings = _room_settings(config_path)
     seats = _opponent_seats(opponent, num_opponents)
     num_opponents = len(seats)
     opponent_players = [
@@ -469,6 +510,7 @@ def evaluate_model(
         f"({steps_per_decision} x {ticks_per_step} ticks)"
     )
     console.print(f"[bold]Opponent:[/bold] {seats_label(seats)}")
+    console.print(f"[bold]Room settings:[/bold] {room_settings.describe()}")
     console.print(f"[bold]Episodes:[/bold] {episodes}")
     console.print()
 
@@ -486,6 +528,7 @@ def evaluate_model(
         ),
         opponent=opponent_players[0],
         extra_opponents=opponent_players[1:],
+        room_settings=room_settings,
         room_name_prefix="Evaluation",
         player_name="EvalBot",
     )
@@ -528,6 +571,8 @@ def evaluate_model(
         table.add_row("Wins without a Kill", str(play.wins_without_kill))
     table.add_row("Losses by Arrow", str(play.losses_by_arrow))
     table.add_row("Losses by Stomp", str(play.losses_by_stomp))
+    table.add_row("Losses by Other", str(play.losses_by_other))
+    table.add_row("Cause Shares", _cause_shares(result.causes))
     table.add_row("Trades", str(play.trades))
     table.add_row("Avg Shots", f"{play.avg_shots:.2f}")
     table.add_row("Avg Catches", f"{play.avg_catches:.2f}")

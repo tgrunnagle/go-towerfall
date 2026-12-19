@@ -27,6 +27,8 @@ class EpisodeMetrics(BaseModel):
         win_by_stomp: Whether it was won by landing on the opponent
         loss_by_arrow: Whether it was lost to an arrow
         loss_by_stomp: Whether it was lost to the opponent landing on the agent
+        loss_by_other: Whether it was lost to a death no opponent is credited
+            with, such as spikes, lava or the agent's own bomb
         trade: Whether both players died in the same step
         catches: Arrows the agent caught
         shots: Arrows the agent shot
@@ -46,6 +48,9 @@ class EpisodeMetrics(BaseModel):
     win_by_stomp: bool = Field(default=False, description="Whether a stomp won it")
     loss_by_arrow: bool = Field(default=False, description="Whether an arrow lost it")
     loss_by_stomp: bool = Field(default=False, description="Whether a stomp lost it")
+    loss_by_other: bool = Field(
+        default=False, description="Whether a death nobody was credited with lost it"
+    )
     trade: bool = Field(default=False, description="Whether both died in one step")
     catches: int = Field(ge=0, default=0, description="Number of arrows caught")
     shots: int = Field(ge=0, default=0, description="Number of arrows shot")

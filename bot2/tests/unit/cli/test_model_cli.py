@@ -825,6 +825,80 @@ class TestModelEvaluate:
         for name, value in expected.items():
             assert _row(table, f"│ {name}").split()[-2] == value, name
 
+    def test_evaluate_takes_room_settings_and_counts_other(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """#423: --config's room settings create the rooms, and a loss nobody was
+        credited with counts as other, beside each cause's share."""
+        registry = ModelRegistry(tmp_path / "registry")
+        add_sb3_model(registry)
+        config = tmp_path / "training.yaml"
+        config.write_text(
+            "game_config:\n"
+            "  room_name: T\n"
+            "  map_types: [foundry, default]\n"
+            "  item_drops: true\n"
+            "  sudden_death: true\n",
+            encoding="utf-8",
+        )
+        server = FakeTrainingServer()
+        real_env = model_cli.SteppedVecEnv
+
+        class HazardEnv(real_env):
+            """Room 0 dies in the lava, room 1 to an arrow, rooms 2 and 3 win."""
+
+            def step_wait(self) -> Any:
+                server.kill_agent_by_hazard(0)
+                server.kill_agent(1)
+                server.kill_opponent(2)
+                server.kill_opponent(3)
+                return super().step_wait()
+
+        def env_on_fake_server(*args: Any, **kwargs: Any) -> object:
+            return HazardEnv(*args, transport=server.transport, **kwargs)
+
+        monkeypatch.setattr(model_cli, "SteppedVecEnv", env_on_fake_server)
+        result = runner.invoke(
+            app,
+            [
+                "model",
+                "evaluate",
+                "ppo_gen_000",
+                "--registry",
+                str(registry.registry_path),
+                "--episodes",
+                "4",
+                "--config",
+                str(config),
+            ],
+        )
+
+        assert result.exit_code == 0, result.stdout
+        output = " ".join(result.stdout.split())
+        assert "Room settings: maps foundry, default; item drops (every kind); " in (
+            output
+        )
+        creates = [body for path, body in server.requests if path == "/api/createGame"]
+        assert [body["mapType"] for body in creates] == ["foundry", "default"] * 2
+        assert all(body["itemDrops"] and body["suddenDeath"] for body in creates)
+        table = result.stdout.split("Evaluation Results")[1]
+        assert _row(table, "│ Losses by Other").split()[-2] == "1"
+        assert _row(table, "│ Losses by Arrow").split()[-2] == "1"
+        shares = " ".join(_row(table, "│ Cause Shares").split())
+        assert "arrow 75.0%, stomp 0.0%, other 25.0%" in shares
+
+    def test_evaluate_with_a_bad_config_fails(self, tmp_path: Path) -> None:
+        config = tmp_path / "training.yaml"
+        config.write_text(
+            "game_config:\n  room_name: T\n  lava_delay_sec: 5\n", encoding="utf-8"
+        )
+        result = runner.invoke(
+            app, ["model", "evaluate", "ppo_gen_000", "--config", str(config)]
+        )
+        assert result.exit_code == 1
+        output = " ".join(result.stdout.split())
+        assert "lava_delay_sec needs sudden_death" in output
+
     def test_evaluate_native_model_fails(self, mixed_registry: Path) -> None:
         result = runner.invoke(
             app,

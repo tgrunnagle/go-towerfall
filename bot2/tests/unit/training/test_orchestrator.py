@@ -41,6 +41,7 @@ from bot.training.metrics import (
     MetricsWriter,
 )
 from bot.training.orchestrator import (
+    EnvRole,
     EnvSpec,
     LegacyCheckpointError,
     TrainingOrchestrator,
@@ -59,6 +60,7 @@ from bot.training.registry import (
     checkout_commit,
     code_version,
 )
+from bot.training.server_manager import TrainingGameConfig
 from tests.unit.capturing_metrics_logger import CapturingMetricsLogger
 from tests.unit.fake_game_env import EPISODE_LENGTH, FakeGameEnv
 from tests.unit.fixed_spaces_env import OLD_SPACES, FixedSpacesEnv
@@ -226,6 +228,26 @@ class TestSteppedEnvFactory:
         assert [fn.config.stomp_kill_reward for fn in env._reward_fns] == [
             stomp_kill_reward
         ] * 2
+        env.close()
+
+    @pytest.mark.parametrize("role", ["train", "eval"])
+    def test_room_settings_reach_the_rooms(self, tmp_path: Path, role: EnvRole) -> None:
+        """#423: training and evaluation rooms get game_config's room settings."""
+        config = make_config(tmp_path)
+        config.game_config = TrainingGameConfig(
+            room_name="T",
+            map_types=["foundry", "default"],
+            item_drops=True,
+            sudden_death=True,
+            lava_delay_sec=10,
+        )
+        spec = EnvSpec(
+            role=role, num_envs=2, seed=3, max_episode_steps=750, opponent="stationary"
+        )
+        env = stepped_env_factory(config, spec)
+        assert isinstance(env, SteppedVecEnv)
+        assert env.room_settings == config.game_config.room_settings
+        assert env.room_settings.maps == ("foundry", "default")
         env.close()
 
 

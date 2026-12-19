@@ -74,8 +74,8 @@ class PolicyEvaluation:
         deaths: Agent deaths in each episode
         outcomes: Outcome of each episode ("win", "loss" or "draw"; None
             when the env did not report one)
-        causes: What decided each episode ("arrow" or "stomp"; None for a
-            draw, and for a free-for-all won without a kill)
+        causes: What decided each episode ("arrow", "stomp" or "other"; None
+            for a draw, and for a free-for-all won without a kill)
         trades: Whether the agent and an opponent died in the same step of each
             episode
         catches: Arrows the agent caught in each episode
@@ -140,6 +140,7 @@ class PolicyEvaluation:
             wins_without_kill=decided.count(("win", None)),
             losses_by_arrow=decided.count(("loss", "arrow")),
             losses_by_stomp=decided.count(("loss", "stomp")),
+            losses_by_other=decided.count(("loss", "other")),
             trades=sum(self.trades),
             avg_catches=sum(self.catches) / episodes,
             avg_shots=sum(self.shots) / episodes,
