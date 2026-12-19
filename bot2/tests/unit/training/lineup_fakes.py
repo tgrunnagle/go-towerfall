@@ -109,6 +109,14 @@ class _RecordingEnv:
         if self._steps == 1:
             self._write("torch", {"real_torch": real_torch_loaded()})
             self._write("settings", self._env.room_settings.model_dump())
+            scenarios = self._env.scenarios
+            self._write(
+                "scenarios",
+                {
+                    "scenarios": None if scenarios is None else scenarios.model_dump(),
+                    "scenario_episodes": self._env.scenario_episodes,
+                },
+            )
         if self._fail_at_step is not None and self._steps >= self._fail_at_step:
             self._write("failed", {"time": time.time()})
             raise RuntimeError(FAILURE_MESSAGE)
@@ -157,6 +165,8 @@ def fake_worker_env(
         termination_config=spec.termination_config,
         reward_config=spec.reward_config,
         room_settings=spec.room_settings,
+        scenarios=spec.scenarios,
+        scenario_episodes=spec.scenario_episodes,
     )
     return _RecordingEnv(
         env,

@@ -114,11 +114,13 @@ game_config:
 ```
 
 `map_type: foundry` is the same as `map_types: [foundry]`; setting both is refused.
-Each room keeps its map for the whole run, so a run of one room sees one map. A setting
+With fixed room settings, each room keeps its map for the whole run, so a run of one
+room sees one map. A setting
 that breaks a rule is refused at load with the field named, and a game server that
 predates one answers 400, which stops the run with the server's message; rebuild it
 with `task compose`. A config that sets none creates the rooms it always did. A lineup
-spec takes the same fields at its top level. Each player sees what the server would
+spec takes the same fields at its top level, or `scenarios` in their place (see The
+lineup trainer below). Each player sees what the server would
 show it: a cloaked opponent is where it last shimmered in the learner's observation.
 `model evaluate --config config/training.yaml` evaluates on the same settings.
 
@@ -256,6 +258,35 @@ names a model the registry does not hold, one whose network does not fit the sta
 model, or one whose interval is not a multiple of 4 ticks, is refused with the field
 named. `--init-model-id` starts from another registry model, such as a
 snapshot of an earlier run, and `--stop-after` stops a number of steps after it.
+
+Instead of fixed room settings, a spec can have its rooms draw **scenarios** from a
+deck, so one run trains on every map and every combination of items, sudden death and
+hazards. A scenario is a map plus five switches; each switch is `on`, `off` or `either`:
+
+```yaml
+scenarios:
+  maps: [default, foundry, keep]  # default: every map the server lists
+  item_drops: either              # on, off or either (the default)
+  sudden_death: either
+  jump_pads: either               # the hazard switches vary only on a map
+  spikes: off                     #   that has the hazard (only foundry does)
+  crumbling_platforms: either
+scenario_episodes: 20             # a room takes a new card every 20 of its episodes
+item_kinds: [bomb, shield]        # optional, for every scenario with items
+lava_delay_sec: 30                # optional, for every scenario with sudden death
+```
+
+The deck deals one card per map in each round, in a shuffled order, so every map gets
+an equal share, and each map's scenarios come up in turn: with every switch `either`
+the six maps without hazards have 4 scenarios each and the Foundry 32. A room that
+takes a new card is closed and created again with it. `scenarios` cannot be set
+together with `map_type`, `map_types`, `item_drops`, `sudden_death` or
+`disabled_features`, and `scenario_episodes` without `scenarios` is refused;
+`item_kinds`, `item_drop_interval_sec` and `lava_delay_sec` apply to every scenario
+with items or sudden death. The game server's `GET /api/maps` must send each map's
+layout, which tells which maps have hazards; a server that predates layouts stops the
+run, so rebuild it with `task compose`. Each episode's info holds its
+`scenario`, and the run logs its episodes by map. Evaluations draw from the deck too.
 
 The run saves a checkpoint in `--out` when it reaches the stop step, on Ctrl+C, on an
 error, and once a file named `STOP` is there. Stop it and continue from its last

@@ -21,6 +21,10 @@ class MapInfo(BaseModel):
     name: str
     canvas_size_x: int = Field(alias="canvas_size_x")
     canvas_size_y: int = Field(alias="canvas_size_y")
+    # What the room shows, a row of cells per string: 'B' for a block, 'J' for a
+    # jump pad, 'S' for spikes, 'C' for a cell of a crumbling platform, '.' for
+    # open space
+    layout: list[str] = Field(default_factory=list)
 
 
 class GetMapsResponse(BaseModel):

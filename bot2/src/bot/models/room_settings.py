@@ -81,8 +81,16 @@ class RoomSettings(BaseModel):
 
     @model_validator(mode="after")
     def _check_settings(self) -> RoomSettings:
+        self.check_rules()
+        return self
+
+    def check_rules(self) -> None:
         """Check the rules between the settings, naming the field of the first
-        problem found."""
+        problem found.
+
+        Raises:
+            ValueError: Naming the field
+        """
         if self.map_type is not None and self.map_types is not None:
             raise ValueError(
                 "map_type and map_types: set one of them (map_type means "
@@ -91,18 +99,17 @@ class RoomSettings(BaseModel):
         if self.item_kinds is not None:
             if not self.item_drops:
                 raise ValueError("item_kinds needs item_drops: true")
-            _check_names("item_kinds", self.item_kinds, ITEM_KINDS, "an item kind")
+            check_names("item_kinds", self.item_kinds, ITEM_KINDS, "an item kind")
         if self.item_drop_interval_sec is not None and not self.item_drops:
             raise ValueError("item_drop_interval_sec needs item_drops: true")
         if self.lava_delay_sec is not None and not self.sudden_death:
             raise ValueError("lava_delay_sec needs sudden_death: true")
-        _check_names(
+        check_names(
             "disabled_features",
             self.disabled_features,
             STEPPED_ROOM_FEATURES,
             "a feature of a stepped room",
         )
-        return self
 
     @property
     def maps(self) -> tuple[str, ...]:
@@ -159,9 +166,10 @@ class RoomSettings(BaseModel):
         return "; ".join(parts)
 
 
-def _check_names(
+def check_names(
     field: str, names: list[str], known: tuple[str, ...], what: str
 ) -> None:
+    """Refuse a name not in `known`, or one listed twice, naming the field."""
     for name in names:
         if name not in known:
             raise ValueError(

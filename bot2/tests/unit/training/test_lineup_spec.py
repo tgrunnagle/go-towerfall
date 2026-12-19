@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 import yaml
 
+from bot.models import RoomSettings, ScenarioSpec
 from bot.training.lineups.seats import PoolState, SeatChooser
 from bot.training.lineups.spec import (
     EntropySchedule,
@@ -212,6 +213,106 @@ class TestLineupSpec:
         path.write_text(yaml.safe_dump(spec_values()), encoding="utf-8")
         default = load_spec(path).spec.room_settings
         assert (default.maps, default.create_fields()) == (("default",), {})
+
+    @pytest.mark.parametrize(
+        ("overrides", "field", "message"),
+        [
+            (
+                {"scenarios": {}, "map_types": ["keep"]},
+                "scenarios and map_types",
+                "set one of them",
+            ),
+            (
+                {"scenarios": {}, "map_type": "keep"},
+                "scenarios and map_type",
+                "set one of them",
+            ),
+            (
+                {"scenarios": {}, "item_drops": True, "sudden_death": False},
+                "scenarios and item_drops, sudden_death",
+                "set one of them",
+            ),
+            (
+                {"scenarios": {}, "disabled_features": ["spikes"]},
+                "scenarios and disabled_features",
+                "set one of them",
+            ),
+            (
+                {"scenarios": {"spikes": "sometimes"}},
+                "scenarios.spikes",
+                "Input should be 'on', 'off' or 'either'",
+            ),
+            (
+                {"scenarios": {"item_drops": 1}},
+                "scenarios.item_drops",
+                "Input should be 'on', 'off' or 'either'",
+            ),
+            (
+                {"scenarios": {"maps": ["foundry", "lava_lake"]}},
+                "maps",
+                "'lava_lake' is not a map",
+            ),
+            (
+                {"scenarios": {}, "scenario_episodes": 0},
+                "scenario_episodes",
+                "greater than or equal to 1",
+            ),
+            ({"scenario_episodes": 5}, "scenario_episodes", "needs scenarios"),
+            (
+                {"scenarios": {"item_drops": "off"}, "item_kinds": ["bomb"]},
+                "item_kinds",
+                "needs scenarios.item_drops on or either",
+            ),
+            (
+                {"scenarios": {"sudden_death": "off"}, "lava_delay_sec": 10},
+                "lava_delay_sec",
+                "needs scenarios.sudden_death on or either",
+            ),
+            (
+                {"scenarios": {}, "item_kinds": ["sword"]},
+                "item_kinds",
+                "'sword' is not an item kind",
+            ),
+        ],
+    )
+    def test_scenarios_validation(
+        self, tmp_path: Path, overrides: dict[str, Any], field: str, message: str
+    ) -> None:
+        """AC1.5 (#425): scenarios with map_types (or another fixed setting it
+        replaces), a switch value other than on, off or either, an unknown map,
+        or scenario_episodes 0 is refused, naming the field."""
+        path = tmp_path / "spec.yaml"
+        path.write_text(yaml.safe_dump(spec_values(**overrides)), encoding="utf-8")
+        with pytest.raises(LineupSpecError) as error:
+            load_spec(path)
+        assert field in str(error.value)
+        assert message in str(error.value)
+
+    def test_scenarios(self, tmp_path: Path) -> None:
+        """A spec's scenarios block, read from YAML with bare on and off, and the
+        item and lava settings that apply to its scenarios."""
+        path = tmp_path / "spec.yaml"
+        text = yaml.safe_dump(
+            spec_values(item_kinds=["bomb", "shield"], lava_delay_sec=20)
+        )
+        path.write_text(
+            text
+            + "scenarios:\n  maps: [foundry, keep]\n  item_drops: on\n"
+            + "  spikes: off\n",
+            encoding="utf-8",
+        )
+        spec = load_spec(path).spec
+        settings = spec.scenario_settings
+        assert settings is not None
+        assert settings.spec == ScenarioSpec(
+            maps=["foundry", "keep"], item_drops="on", spikes="off"
+        )
+        assert settings.item_kinds == ["bomb", "shield"]
+        assert settings.lava_delay_sec == 20
+        assert spec.scenario_episodes == 20
+        assert spec.room_settings == RoomSettings()
+        path.write_text(yaml.safe_dump(spec_values()), encoding="utf-8")
+        assert load_spec(path).spec.scenario_settings is None
 
     @pytest.mark.parametrize(
         ("decision_steps", "message"),

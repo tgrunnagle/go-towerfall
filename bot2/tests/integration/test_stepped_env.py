@@ -29,7 +29,14 @@ from bot.controls import (
 from bot.geometry import wrapped_displacement
 from bot.gym.stepped_env import SteppedVecEnv, bot_action_to_json
 from bot.gym.termination import TerminationConfig
-from bot.models import GAME_CONSTANTS, ArrowState, GameState, PlayerState, RoomSettings
+from bot.models import (
+    GAME_CONSTANTS,
+    ArrowState,
+    GameState,
+    PlayerState,
+    RoomSettings,
+    ScenarioSettings,
+)
 from bot.models.constants import DEFAULT_TICKS_PER_STEP, TICK_MS
 from bot.observation.egocentric import OWN_FEATURES
 from tests.conftest import requires_server, unique_room_name
@@ -921,3 +928,54 @@ class TestSteppedEnvRoomSettings:
             return Controls().to_action()
         move = Move.RIGHT if agent.x < target else Move.LEFT
         return Controls(move=move).to_action()
+
+
+SCENARIO_ENVS = 4
+SCENARIO_EPISODES = 8
+SCENARIO_EPISODE_STEPS = 25
+"""Server steps before a draw: 2 s, so the rooms end their episodes quickly."""
+
+
+@pytest.mark.integration
+class TestSteppedEnvScenarios:
+    """Rooms draw their scenarios from a deck (#425 AC1.7)."""
+
+    @requires_server
+    def test_rooms_recreated_with_each_card(self, server_url: str) -> None:
+        """Step 4 rooms that take a new card after every episode, through 8
+        episodes: they span at least 2 maps, each episode is played in a new
+        room, and the server never holds more than 4 of the env's rooms."""
+        env = SteppedVecEnv(
+            num_envs=SCENARIO_ENVS,
+            http_url=server_url,
+            seed=0,
+            scenarios=ScenarioSettings(),
+            scenario_episodes=1,
+            termination_config=TerminationConfig.one_life(
+                max_timesteps=SCENARIO_EPISODE_STEPS
+            ),
+            room_name_prefix=unique_room_name("Scenarios"),
+        )
+        episodes: list[dict[str, Any]] = []
+        created: set[str] = set()
+        try:
+            env.reset()
+            created |= {room.room_id for room in env._rooms}
+            idle = np.zeros((SCENARIO_ENVS, len(CONTROL_DIMS)), dtype=np.int64)
+            idle[:] = Controls().to_action()
+            while len(episodes) < SCENARIO_EPISODES:
+                _, _, dones, infos = env.step(idle)
+                episodes.extend(infos[i]["episode"] for i in np.flatnonzero(dones))
+                created |= {room.room_id for room in env._rooms}
+                held = created & _training_room_ids(server_url)
+                assert len(held) <= SCENARIO_ENVS, (
+                    f"the server holds {len(held)} of the env's rooms"
+                )
+        finally:
+            env.close()
+        assert not created & _training_room_ids(server_url)
+
+        maps = {episode["scenario"]["map"] for episode in episodes}
+        assert len(maps) >= 2, maps
+        # Every episode after a room's first was played in a room of its own.
+        assert len(created) >= SCENARIO_ENVS + len(episodes)

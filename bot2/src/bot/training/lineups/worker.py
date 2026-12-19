@@ -33,6 +33,7 @@ from multiprocessing.connection import Connection
 from typing import Any
 
 from bot.models.room_settings import RoomSettings
+from bot.models.scenarios import DEFAULT_SCENARIO_EPISODES, ScenarioSettings
 from bot.training.lineups.numpy_policy import NumpyPolicy, PolicyWeights
 from bot.training.lineups.seats import (
     RULE_BASED,
@@ -58,6 +59,8 @@ class WorkerEnvSpec:
         termination_config: When an episode ends (`TerminationConfig`)
         reward_config: The reward function's settings (`RewardConfig`)
         room_settings: What the rooms are created with
+        scenarios: The scenarios the rooms draw, in place of room_settings
+        scenario_episodes: Episodes a room plays in a scenario, with scenarios
     """
 
     index: int
@@ -70,6 +73,8 @@ class WorkerEnvSpec:
     termination_config: Any
     reward_config: Any
     room_settings: RoomSettings = field(default_factory=RoomSettings)
+    scenarios: ScenarioSettings | None = None
+    scenario_episodes: int = DEFAULT_SCENARIO_EPISODES
 
 
 def stepped_env(spec: WorkerEnvSpec) -> Any:
@@ -87,6 +92,8 @@ def stepped_env(spec: WorkerEnvSpec) -> Any:
         termination_config=spec.termination_config,
         reward_config=spec.reward_config,
         room_settings=spec.room_settings,
+        scenarios=spec.scenarios,
+        scenario_episodes=spec.scenario_episodes,
         room_name_prefix="Lineup",
         player_name="LineupBot",
     )
@@ -111,6 +118,8 @@ class WorkerConfig:
             20 ms ticks, by model ID
         pool: The pool and the run's latest model
         room_settings: What the rooms are created with
+        scenarios: The scenarios the rooms draw, in place of room_settings
+        scenario_episodes: Episodes a room plays in a scenario, with scenarios
         env_factory: Builds the worker's environment; a module-level function, so
             that it pickles
     """
@@ -128,6 +137,8 @@ class WorkerConfig:
     decision_ticks: dict[str, int]
     pool: PoolState
     room_settings: RoomSettings = field(default_factory=RoomSettings)
+    scenarios: ScenarioSettings | None = None
+    scenario_episodes: int = DEFAULT_SCENARIO_EPISODES
     env_factory: Callable[[WorkerEnvSpec], Any] = field(default=stepped_env)
 
 
@@ -269,6 +280,8 @@ def run_worker(connection: Connection, config: WorkerConfig) -> None:
                 ),
                 reward_config=RewardConfig(**config.reward),
                 room_settings=config.room_settings,
+                scenarios=config.scenarios,
+                scenario_episodes=config.scenario_episodes,
             )
         )
         while True:
