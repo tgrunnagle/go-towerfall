@@ -26,14 +26,18 @@ time or a stepped room that advances only when the trainer steps it.
 - [Matches: rounds, phases and lava](backend/matches.md): match terms, optional features, phases,
   scoring, map rotation, sudden death, awards, pausing
 - [Match settings, mode switches, teams and the game master](backend/match-settings.md)
-- [Game objects: player and arrow](backend/game-objects.md): moves, dash, wall jump, stomp,
-  shooting, catching, harm, arrows
+- [Game objects: the player](backend/game-objects.md): moves, dash, wall jump, stomp,
+  shooting, catching, harm, state keys
+- [Arrows](backend/arrows.md): flight, landing, pickup, lifetime, states, state keys
 - [Items: kinds, explosions and player items](backend/items.md): item types, bomb, shield,
   feather boots, magnet, cloak, giant, hot potato
 - [Items: arrow kinds and low gravity](backend/items-arrows.md): swap, bouncy, mine, split,
   ghost, blink, black hole, recall, low gravity
 - [Blocks, jump pads, spikes and crumbling platforms](backend/blocks-and-hazards.md)
-- [HTTP API](backend/http-api.md): every REST endpoint, bot players, the bot action API
+- [HTTP API](backend/http-api.md): every REST endpoint, room codes and passwords, request and
+  response types
+- [Bot players and the Bot Action API](backend/bot-api.md): bot players, adding bots through the
+  Bot Service, the bot action API
 - [WebSocket protocol](backend/websocket.md): client and server messages, updates
 - [Concurrency model and several pods](backend/concurrency.md): locks, goroutines, passing
   requests to the pod that owns a room
@@ -137,7 +141,7 @@ Each term links to the section that defines it.
   match and move players between teams ([match settings](backend/match-settings.md#game-master)).
 - **Item** and **kind**: an object a player takes by touching it, and what it does
   ([items](backend/items.md#item)).
-- **Bot player**: a player that joined with `isBot: true` ([HTTP API](backend/http-api.md#http-api)).
+- **Bot player**: a player that joined with `isBot: true` ([bot players](backend/bot-api.md#bot-players)).
 - **Training room**: a room created with training options, which may run faster than real time
   ([training mode](backend/training-step.md#training-mode)).
 - **Stepped room**: a training room with a manual clock that advances only through the training

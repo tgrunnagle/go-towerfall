@@ -196,7 +196,7 @@ time would prompt its own next decision without limit.
 The Bot Service runs live bots: it joins games with them and plays until they leave. Players reach
 it only through the backend, whose `GET` and `POST /api/rooms/{id}/bots`,
 `DELETE /api/rooms/{id}/bots/{botId}` and `GET /api/botModels` ask it (see
-[backend/http-api.md](../backend/http-api.md#http-api)). It has no authentication, so it must not be
+[backend/bot-api.md](../backend/bot-api.md#bot-players)). It has no authentication, so it must not be
 public. `task bot2:service` starts it.
 
 | Reference | Description |
@@ -280,7 +280,7 @@ which plays on. The code matches in any case, as the game server finds a room by
 case.
 
 **When a bot leaves:** a bot joins with `isBot: true`, as a [bot
-player](../backend/http-api.md#http-api), so it does not keep its room alive. It leaves the service
+player](../backend/bot-api.md#bot-players), so it does not keep its room alive. It leaves the service
 when it is removed, when its connection closes, or when it got no `GameState` for 30 s
 (`GAME_STATE_TIMEOUT_SEC`). The server sends every room a full update each 10 s, and removing a room
 closes no connection, so that is how a bot notices that its room is gone.

@@ -162,7 +162,7 @@ in [game_master.go](../../../backend/pkg/server/game_master.go).
   Pods](concurrency.md#several-pods)), nor its creator, the client that the limit of open rooms
   counts (see [Client Limits](siem-and-limits.md#client-limits)).
 - **Candidate**: a player with an open connection that is no spectator and no [bot
-  player](http-api.md#http-api).
+  player](bot-api.md#bot-players).
 
 The server keeps no other role for players. A closed browser tab sends no exit, so its player stays
 in the room without a connection, and the role also passes on after a time without one:

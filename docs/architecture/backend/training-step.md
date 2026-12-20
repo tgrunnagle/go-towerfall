@@ -68,7 +68,7 @@ Response:
    must be the token of the player who created the room, the one `POST /api/createGame` returned
    (`forbidden`); a player that joined the room cannot step it. The room must be a stepped room;
    every key of `actions` must be a non-spectator player of the room; every action must be a valid
-   `key`, `click` or `direction` action (the [Bot Action API](http-api.md#bot-action-api) shapes);
+   `key`, `click` or `direction` action (the [Bot Action API](bot-api.md#bot-action-api) shapes);
    each player may send at most 16 actions; `actions` is not allowed with `reset`, `seed` only with
    `reset`, and neither of them nor `reset` with `close` (all `invalid`). A room that fails gets an
    entry with `errorCode` and `error` and is not changed.
@@ -89,7 +89,7 @@ of a match clears them too. A death or a new round does not. `kills` and `deaths
 ([action_counts.go](../../../backend/pkg/server/game_objects/action_counts.go)), each once, where
 the server applies the action: `stompKills` (the kills that were stomps; a kill by a
 [blast](items.md#item) is not one), `catches` (arrows caught, also when the player had no room for
-them), `arrowsShot` (arrows fired, [special arrows](game-objects.md#arrow) included; a cancelled or
+them), `arrowsShot` (arrows fired, [special arrows](arrows.md#arrow) included; a cancelled or
 broken shot fires none, and a dropped arrow is not shot) and `dashes` (dashes started; a refused one
 is not). `/api/rooms/{id}/stats` reports only `kills` and `deaths`.
 

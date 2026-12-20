@@ -108,7 +108,7 @@ catch it.
 - **Left the room**: a bomb arrow that leaves the room without landing is destroyed without a blast.
 - **Late tick**: an arrow that flew further than its length in its last tick can have passed a
   player that handled that tick before it. That player finds out one tick later (see
-  [Arrow](game-objects.md#arrow)), so the bomb waits for that tick before it explodes where it
+  [Arrow](arrows.md#arrow)), so the bomb waits for that tick before it explodes where it
   landed.
 
 **Absorbed death:** what would kill a player that has a shield pops the shield instead, whatever it

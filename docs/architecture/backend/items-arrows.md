@@ -80,9 +80,9 @@ own.
 - **The item** is on the middle arrow only (`kind`), so only a catch of that one passes it on. Once
   it has landed it is an ordinary arrow, after a late tick one tick later.
 - **The other two** vanish 10 s of sim time after they landed (`SplitArrowExtraLifetimeSec`) if
-  nobody took them, sooner than other arrows (see Lifetime under [Arrow](game-objects.md#arrow)).
+  nobody took them, sooner than other arrows (see Lifetime under [Arrow](arrows.md#arrow)).
   The arrow that takes the place of one that hit a player (see Dropped arrow under
-  [Arrow](game-objects.md#arrow)) vanishes in the same way.
+  [Arrow](arrows.md#arrow)) vanishes in the same way.
 
 **Ghost:** blocks do not stop a ghost arrow. It flies as any arrow otherwise: it wraps at the room's
 edges, hits and is caught like one, and spares its shooter.
@@ -121,7 +121,7 @@ hits.
 
 **Black hole:** a black hole arrow opens a black hole where it lands on a block, after a late tick
 one tick later. One that hits a player kills it like an ordinary arrow, or a shield absorbs it, and
-the arrow that lies in its place (see Dropped arrow under [Arrow](game-objects.md#arrow)) opens the
+the arrow that lies in its place (see Dropped arrow under [Arrow](arrows.md#arrow)) opens the
 hole there. One that is caught gives the catcher the item. `ResolveBlackHoles` runs the holes after
 every tick.
 - **Open**: for 2 s (`BlackHoleLifetimeSec`) from the check that opens it. Its centre is the arrow's
