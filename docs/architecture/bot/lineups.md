@@ -63,8 +63,8 @@ snapshots as self-play does. The learner, snapshots, generations and the opponen
   `scenarios` is refused), decision steps (default 1; the learner decides every `decision_steps`
   server steps of the rooms' 4 ticks, at most 12, and every step count of the spec counts
   decisions), planned steps, stop step, seed, learning-rate and entropy schedules, PPO settings, 1v1,
-  free-for-all and team rewards (`team_reward`, whose `teammate_kill_reward` is 0.25 by default and
-  the rest as the others'), snapshot interval (default 1,000,000), checkpoint interval, evaluation
+  free-for-all and team rewards (`team_reward`, whose `teammate_kill_reward` is 0.25 unless the spec
+  sets it, also when it sets other fields, and the rest as the others'), snapshot interval (default 1,000,000), checkpoint interval, evaluation
   episodes (default 200), extra evaluations, a `gate` (see Gate below) and notes. It is read with
   `yaml.safe_load` and validated by Pydantic, which refuses unknown keys, an empty lineup or seat, a
   seat with both rule-based stages, a `decision_steps` below 1 or above 12, room settings that break
