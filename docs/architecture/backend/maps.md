@@ -22,7 +22,19 @@
 | Map metadata parsing | [game_maps/map_metadata.go](../../../backend/pkg/server/game_maps/map_metadata.go) |
 | Map definition files | [game_maps/meta/](../../../backend/pkg/server/game_maps/meta/) |
 
-Maps are defined as JSON metadata + ASCII layout files. Layout format: 'B' = block, 'J' = [jump
+Maps are defined as JSON metadata + ASCII layout files. The metadata (`MapMetadata` in
+[map_metadata.go](../../../backend/pkg/server/game_maps/map_metadata.go)) has:
+- `map_name`: the name players see.
+- `theme`: the art the client draws the map with (see below).
+- `layout_file`: the layout file, next to the JSON file in `meta/`.
+- `view_size`: the canvas in cells of 20 px, `x` by `y`.
+- `spawn_indices`: the spawn locations, as cells of the layout.
+- `origin_index`: the cell of the layout at the canvas's top left corner. It must be (0, 0), as in
+  every shipped map: `CreateMapFromFile` subtracts it from the spawn locations and `ViewLayout()`
+  starts at it, but places the blocks, pads, spikes and crumbling platforms from row 0 and column 0,
+  so any other origin would put the spawns and the map preview out of line with the blocks.
+
+Layout format: 'B' = block, 'J' = [jump
 pad](blocks-and-hazards.md#jump-pad-and-spikes), 'S' = spikes, 'C' = a cell of a [crumbling
 platform](blocks-and-hazards.md#crumbling-platform), '.' or any other character = empty.
 `GET /api/maps` sends each map's layout with `B`, `J`, `S`, `C` and `.`. A map with a run of fewer
@@ -51,7 +63,7 @@ stepped rooms. A test checks that a player falling straight down from each spawn
 map lands on a block and passes no pad and no spikes on the way
 (`TestCreateMapFromFile_ShippedMaps_FallFromSpawnMissesPadsAndSpikes`).
 
-Every map has the same canvas size, 40×30 cells, which a test checks
+Every map has the same canvas size, 40×30 cells (800×600 px), which a test checks
 (`TestGetAllMapsMetadata_ShippedMaps_OneCanvasSize`): a room with [map rotation](matches.md#matches)
 plays them all, and its players and arrows wrap to one canvas, that of the map the room was created
 with.

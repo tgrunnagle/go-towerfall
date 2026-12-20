@@ -8,11 +8,15 @@
 > [`backend/pkg/server/http_handlers.go`](../../../backend/pkg/server/http_handlers.go),
 > [`backend/pkg/server/bot_lists.go`](../../../backend/pkg/server/bot_lists.go),
 > [`backend/pkg/server/settings_handlers.go`](../../../backend/pkg/server/settings_handlers.go),
-> [`backend/pkg/server/http_types.go`](../../../backend/pkg/server/http_types.go)
+> [`backend/pkg/server/http_types.go`](../../../backend/pkg/server/http_types.go),
+> [`backend/pkg/server/types/api_types.go`](../../../backend/pkg/server/types/api_types.go),
+> [`backend/pkg/util/util.go`](../../../backend/pkg/util/util.go)
 >
-> **Related**: [Bot players and the Bot Action API](bot-api.md), [WebSocket protocol](websocket.md), [Training step API and training
-> mode](training-step.md), [SIEM events and client limits](siem-and-limits.md), [Game client, bots
-> and Bot Service](../bot/bots-and-service.md)
+> **Related**: [Bot players and the Bot Action API](bot-api.md), [WebSocket protocol](websocket.md),
+> [Training step API and training mode](training-step.md), [SIEM events and client
+> limits](siem-and-limits.md), [Match settings, mode switches, teams and the game
+> master](match-settings.md), [API client and WebSocket communication](../frontend/protocol.md),
+> [Game client, bots and Bot Service](../bot/bots-and-service.md)
 
 ## HTTP API
 
@@ -30,29 +34,65 @@ pause, the resume and the moves between teams
 |----------|--------|---------|---------|
 | `/health` | GET | `HandleHealth` | Health check: `{status: "ok", timestamp}` |
 | `/ws` | GET | `HandleWebSocket` | WebSocket upgrade |
-| `/api/maps` | GET | `HandleGetMaps` | List available maps |
+| `/api/maps` | GET | `HandleGetMaps` | List available maps: `{maps: [{type, name, theme, layout, canvas_size_x, canvas_size_y}]}` (`MapInfo`), whose size keys are the only snake_case keys of the API (see [Maps](maps.md#maps)) |
 | `/api/items` | GET | `HandleGetItems` | List the kinds of items that can drop |
 | `/api/botModels` | GET | `HandleGetBotModels` | List the models that neural network bots can play, from the Bot Service |
-| `/api/createGame` | POST | `HandleCreateGame` | Create new room |
-| `/api/joinGame` | POST | `HandleJoinGame` | Join existing room |
+| `/api/createGame` | POST | `HandleCreateGame` | Create new room (see Creating and joining below) |
+| `/api/joinGame` | POST | `HandleJoinGame` | Join existing room (see Creating and joining below) |
 | `/api/rooms/{id}/state` | GET | `HandleGetRoomState` | Get current game state, as the player of the token may see it (see the cloak under [Item](items.md#item)) |
-| `/api/rooms/{id}/reset` | POST | `HandleResetGame` | Reset game: any room that is neither a match room nor stepped (see Rounds below) |
+| `/api/rooms/{id}/reset` | POST | `HandleResetGame` | Reset game: any room that is neither a match room nor stepped (see Reset below) |
 | `/api/rooms/{id}/stats` | GET | `HandleGetRoomStats` | Get kill/death stats |
-| `/api/rooms/{id}/players/{pid}/action` | POST | `HandleBotAction` | Submit bot actions |
+| `/api/rooms/{id}/players/{pid}/action` | POST | `HandleBotAction` | Submit bot actions (see [Bot Action API](bot-api.md#bot-action-api)) |
 | `/api/rooms/{id}/bots` | GET | `HandleListBots` | List the room's bots of the Bot Service |
-| `/api/rooms/{id}/bots` | POST | `HandleAddBot` | Add a bot of the Bot Service |
+| `/api/rooms/{id}/bots` | POST | `HandleAddBot` | Add a bot of the Bot Service (see [Bot players](bot-api.md#bot-players)) |
 | `/api/rooms/{id}/bots/{botId}` | DELETE | `HandleRemoveBot` | Remove such a bot of the room |
 | `/api/rooms/{id}/settings` | PUT | `HandleChangeSettings` | The game master changes the room's settings |
 | `/api/rooms/{id}/pause` | POST | `HandlePauseMatch` | The game master pauses a match room at the end of a match |
 | `/api/rooms/{id}/resume` | POST | `HandleResumeMatch` | The game master ends the pause |
 | `/api/rooms/{id}/players/{pid}/team` | PUT | `HandleSetPlayerTeam` | The game master moves a player to a team |
-| `/api/training/sessions` | GET | `HandleGetTrainingSessions` | List training sessions |
+| `/api/training/sessions` | GET | `HandleGetTrainingSessions` | List the training rooms of the pod, stepped ones included: `{sessions: [{roomId, roomCode, tickMultiplier, playerCount, spectatorCount, duration}]}`. It needs no token, so anyone can read their room codes, though not their passwords |
 | `/api/training/step` | POST | `HandleTrainingStep` | Step many stepped rooms in one request (only with `TRAINING_STEP_API_ENABLED=true`; see [Training Step API](training-step.md#training-step-api)) |
 | `/internal/rooms` | GET | `handlePeerRooms` | Tell a peer whether this pod holds a room: 204 or 404 (only with `BACKEND_PEERS_HOST`; see [Several Pods](concurrency.md#several-pods)) |
 
 **Authentication:** Player token via `X-Player-Token` header or `Authorization: Bearer <token>`.
 Only `/api/rooms/{id}/state` and `/api/rooms/{id}/stats` also accept the query param `playerToken`,
 which they read first. `/api/training/step` takes a player token per room in its body instead.
+
+**Room codes and passwords:** a room's code and its password are each 4 characters from A-Z and 0-9
+(`GenerateRoomCode()` and `GeneratePassword()` in
+[util.go](../../../backend/pkg/util/util.go)). Both are compared without regard to case:
+`RoomManager.GetGameRoomByCode()` and `joinWithPassword()` upper-case what the client sends. When a
+new room draws a code that another room on the same pod already has, it draws again, up to a
+limit. Codes are not checked across pods. An unknown code on `/api/joinGame` gets 404 "Room not
+found" (after asking the other pods, see Rooms on other pods below). A wrong password is refused
+with a client error, "invalid room password", and reported as a denied access (`join`,
+`wrong_password`).
+
+**Creating and joining:** `POST /api/createGame` answers `{success, playerId, playerToken, roomId,
+roomCode, roomName, roomPassword, canvasSizeX, canvasSizeY}`, and in a training room also the
+training options it took (`trainingMode`, `tickMultiplier`, `maxGameDurationSec`,
+`disableRespawnTimer`, `disableRespawn`, `maxKills`, `stepped`). `POST /api/joinGame` takes
+`{playerName, roomCode, roomPassword, isSpectator, isBot, team}` and answers `{success, playerId,
+playerToken, roomId, roomCode, isSpectator, canvasSizeX, canvasSizeY}`, and for a training room
+also `trainingMode`, `tickMultiplier`, `maxGameDurationSec` and `maxKills`. The canvas is the
+map's (800x600 for every shipped map, see [Maps](maps.md#maps)). A refusal of either is
+`{success: false, error}`.
+
+**Reset:** `POST /api/rooms/{id}/reset` takes the token of any player or spectator of the room, with
+no game master check and no rate limit, from `X-Player-Token` or `Authorization: Bearer` only. Its
+body is optional: `{"roomPassword": "..."}`, and a password that is given must be the room's. It
+answers `{success: true}` or `{success: false, error}`:
+
+| Case | Status |
+|------|--------|
+| Done | 200 |
+| No token | 401, a denied access |
+| An unknown room, after passing the request on to the pod that holds it | 404 |
+| A token of nobody in the room | 403 "Player token is not authorized for this room", a denied access |
+| A stepped room | 409 |
+| A match room (see Rounds below) | 409 "a room with rounds cannot be reset" |
+| A body that is no JSON | 400 "Invalid request format" |
+| A wrong `roomPassword` | 401 "Invalid room password", a denied access (`reset`, `wrong_password`) |
 
 **Stepped rooms:** `POST /api/createGame` accepts `stepped` (bool) and `seed` (optional int64).
 `seed` seeds the room's random source (spawn locations, and the places and kinds of items); without
@@ -159,7 +199,9 @@ kind as `{items: [{kind, type, name, description}]}`, where `type` is `arrow`, `
 as `settings` in a full update writes them (see [WebSocket
 Protocol](websocket.md#websocket-protocol)), so sending back those of the last full update unchanged
 is a valid request that changes nothing. `roomName` may be left out, which keeps the room's name.
-`roomName` renames the room at once in any phase, a round included. `mapType` (optional) chooses a
+`roomName` renames the room at once in any phase, a round included. `roundsToWin` above 0 in a
+free-play room starts a match, and 0 in a match room ends it (see Switching modes in
+[match-settings.md](match-settings.md)). `mapType` (optional) chooses a
 new map, a one-off choice that is not one of the settings (see A new map in
 [match-settings.md](match-settings.md)). During the rounds of a match the rest of the change waits
 for the next round (see Changing the settings in [match-settings.md](match-settings.md)), so a
@@ -197,7 +239,7 @@ order:
 
 | Case | Status |
 |------|--------|
-| Done, or the player is on that team already, which sends no update | 200 |
+| Done, or the player is on that team already, in any phase, which sends no update | 200 |
 | No token | 401, a denied access |
 | An unknown room, after passing the request on to the pod that holds it | 404 |
 | A token of nobody in the room | 403 "Player token is not authorized for this room", a denied access |
@@ -219,8 +261,17 @@ it. The denied accesses have the operation `set_team`. An accepted move is activ
 request reached. They return 503 with the error "Game server unavailable" if that pod cannot be
 found or reached (see [Several Pods](concurrency.md#several-pods)).
 
-**Request/Response types:** `CreateGameHTTPRequest`, `JoinGameHTTPRequest` and the other
-`...HTTPRequest`/`...Response` types in
-[http_handlers.go](../../../backend/pkg/server/http_handlers.go), and `TrainingStepRequest`,
-`TrainingStepResponse` and `HealthCheckResponse` in
-[http_types.go](../../../backend/pkg/server/http_types.go)
+**Request/Response types:**
+- [http_handlers.go](../../../backend/pkg/server/http_handlers.go): `CreateGameHTTPRequest`,
+  `JoinGameHTTPRequest`, their `...HTTPResponse` types, `GetRoomStateResponse`,
+  `ResetGameHTTPRequest`/`Response`, `AddBotRequest`/`Response`, `RemoveBotResponse` and
+  `GetItemsResponse`
+- [http_types.go](../../../backend/pkg/server/http_types.go): `GetMapsResponse` and `MapInfo`,
+  `GetRoomStatsHTTPResponse` and `PlayerStatsDTO`, `GetTrainingSessionsResponse` and
+  `TrainingSessionInfo`, `TrainingStepRequest`, `TrainingStepResponse` and `HealthCheckResponse`
+- [settings_handlers.go](../../../backend/pkg/server/settings_handlers.go): `RoomActionHTTPResponse`
+  and `SetTeamHTTPRequest`
+- [bot_lists.go](../../../backend/pkg/server/bot_lists.go): `ListBotsResponse`, `BotSummary`,
+  `GetBotModelsResponse` and `BotModel`
+- [types/api_types.go](../../../backend/pkg/server/types/api_types.go): `BotActionRequest`,
+  `BotAction` and `BotActionResponse`

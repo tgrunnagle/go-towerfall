@@ -10,9 +10,9 @@
 > [`backend/pkg/server/game_objects/clock.go`](../../../backend/pkg/server/game_objects/clock.go),
 > [`backend/pkg/server/simclock/simclock.go`](../../../backend/pkg/server/simclock/simclock.go)
 >
-> **Related**: [Game objects: player and arrow](game-objects.md), [Blocks, jump pads, spikes
-> and crumbling platforms](blocks-and-hazards.md), [Training step API and training
-> mode](training-step.md)
+> **Related**: [Game objects: the player](game-objects.md), [Arrows](arrows.md), [Blocks, jump
+> pads, spikes and crumbling platforms](blocks-and-hazards.md), [Maps](maps.md), [Training step API
+> and training mode](training-step.md)
 
 ## Physics System
 
@@ -30,8 +30,12 @@
 - Max velocity on each axis: 30 m/s for players (`MaxVelocityMetersPerSec`), 40 m/s for arrows
   (`ArrowMaxVelocityMetersPerSec`). A dash moves at 30 m/s, also on a diagonal
 - Pixels per meter: 20
-- Room size: 800x800 px (40x40 m)
-- World wrap: 2m beyond edges
+- Room size: the map's canvas, from its `view_size`: 800x600 px (40x30 cells of 20 px) for every
+  shipped map (see [Maps](maps.md#maps)). The 800x800 px of `RoomSizePixelsX` and `RoomSizePixelsY`
+  (`RoomSizeMetersX`/`Y`, 40 m) is not the room: it only bounds where a shot's press may click (see
+  Shooting under [Player](game-objects.md#player)) and decides when an arrow is too far outside to
+  live (see Wrap under [Arrow](arrows.md#arrow))
+- World wrap: 2m beyond the canvas's edges
 - Arrow launch speed: 15 m/s for a tap (`ArrowMinLaunchSpeedMetersPerSec`) to 40 m/s at full charge
   (`ArrowMaxLaunchSpeedMetersPerSec`)
 - Arrow charge: full after 0.8 s (`ArrowMaxPowerTimeSec`); a charge held 1 s past full breaks

@@ -4,12 +4,14 @@
 > that runs bots in live rooms.
 >
 > **Code**: [`bot2/src/bot/client/`](../../../bot2/src/bot/client/),
-> [`bot2/src/bot/bots/`](../../../bot2/src/bot/bots/), [`bot2/src/bot/`](../../../bot2/src/bot/),
-> [`bot2/src/bot/service/`](../../../bot2/src/bot/service/), [`bot2/`](../../../bot2/),
+> [`bot2/src/bot/bots/`](../../../bot2/src/bot/bots/), [`geometry.py`](../../../bot2/src/bot/geometry.py),
+> [`teams.py`](../../../bot2/src/bot/teams.py), [`bot2/src/bot/service/`](../../../bot2/src/bot/service/),
+> [`bot2/Dockerfile`](../../../bot2/Dockerfile), [`bot2/models/`](../../../bot2/models/),
 > [`k8s/`](../../../k8s/)
 >
 > **Related**: [Actions, data models and observation](actions-and-observation.md), [Model registry
-> and metrics](registry.md), [HTTP API](../backend/http-api.md), [WebSocket
+> and metrics](registry.md), [HTTP API](../backend/http-api.md), [Bot players and Bot Action
+> API](../backend/bot-api.md), [WebSocket
 > protocol](../backend/websocket.md)
 
 ## Game Client (`client/`)
@@ -37,13 +39,15 @@ connection starts the order again.
 
 **Key methods:** `connect()`, `create_game()`, `join_game()`, `get_game_state()`,
 `wait_for_game_state()`, `send_keyboard_input()`, `send_mouse_input()`, `send_direction()`,
-`register_message_handler()` / `unregister_message_handler()`, `reset_game()`, `get_stats()`,
+`register_message_handler()` / `unregister_message_handler()`, `get_stats()`,
 `exit_game()`, `wait_closed()`, `close()`. It has no step method: the stepped environment steps
 rooms itself (below).
 
 **Key endpoints:** `/api/createGame`, `/api/joinGame`, `/api/rooms/{id}/state`,
 `/api/rooms/{id}/players/{pid}/action`. The stepped environment calls `/api/createGame`,
-`/api/joinGame` and `/api/training/step` itself, with one synchronous `httpx.Client`.
+`/api/joinGame` and `/api/training/step` itself, with one synchronous `httpx.Client`. In REST mode
+`get_game_state()` polls `/api/rooms/{id}/state`, which carries no `trainingComplete`, `roomEffects`
+or `lava`, so such a state is never over and has no low gravity or lava.
 
 ---
 
@@ -62,7 +66,7 @@ rooms itself (below).
 **BaseBot methods:** `update_state()`, `decide_actions()` (abstract), `get_own_player()`,
 `get_enemies()`
 
-**Teams:** in a match with [teams](../backend/matches.md#matches) `get_enemies()` leaves out the
+**Teams:** in a room with [teams](../backend/matches.md#matches) `get_enemies()` leaves out the
 bot's teammates, the living players whose `team` is its own, since nobody can harm a teammate. So a
 rule-based bot closes in on, aims at and shoots only players of the other team, also when a teammate
 is nearer, and it dodges only [enemy
@@ -166,11 +170,11 @@ their own: the server's sim clock can be apart from any wall clock. A state with
 state and with the controls it chose last, takes controls from the model (deterministically by
 default), returns the control mapping's events, and keeps `controls_in_effect()` as the next
 previous controls; `NeuralNetBotRunner` sends every one of them. The bot service
-(`service/bot_manager.py`) loads neural network bots with `ModelRegistry.get_sb3_model()`. Before
-loading weights it checks the registry entry: a native model is refused with an error naming the
-model ID and saying its format predates the controls format, and `get_sb3_model()` refuses an SB3
-model whose spaces differ from the current ones (see [Model
-Registry](registry.md#model-registry-trainingregistry)). Rule-based bots are unaffected.
+(`service/bot_manager.py`) loads neural network bots with `ModelRegistry.get_sb3_model()`, which
+refuses a native entry before reading weights (`LegacyModelError`: it predates the SB3 format) and an
+SB3 model whose spaces differ from the current ones (`ModelSpaceMismatchError`, see [Model
+Registry](registry.md#model-registry-trainingregistry)); the service leaves such a model out with
+one log line. Rule-based bots are unaffected.
 
 **Decision interval:** the least wall time between two decisions of a live bot. `NeuralNetBotRunner`
 skips a state that arrives sooner than that after its last decision, sends nothing for it, and
@@ -210,7 +214,7 @@ public. `task bot2:service` starts it.
 |----------|--------|---------|
 | `/bots/spawn` | POST | Add a bot to a room |
 | `/bots/{bot_id}` | DELETE | Remove a bot from its room; with `room_code`, only a bot of that room |
-| `/bots`, `/bots/{bot_id}` | GET | The bots that have joined, in the order they joined, with `room_code` only those of that room; and one of them |
+| `/bots`, `/bots/{bot_id}` | GET | The bots that have joined, in the order they joined, with `room_code` only those of that room; and one of them (404 while it is still starting) |
 | `/bots/models` | GET | The models that loaded |
 | `/health` | GET | Health check |
 
@@ -249,7 +253,11 @@ it; [Running the Bot Service from a
 Release](../../../k8s/README.md#running-the-bot-service-from-a-release) says what a cluster has to
 set.
 
-**Adding a bot:** `/bots/spawn` answers once the bot has joined (its WebSocket connection included)
+**Adding a bot:** the body of `/bots/spawn` is `room_code`, `room_password` (default `""`) and
+`bot_config`: `bot_type` (`rule_based` or `neural_network`), `model_id` or else `generation` (the
+first loaded model of that generation), and `player_name` (default `Bot`). A bot is described
+(`BotInfo`) by `bot_id`, `bot_type`, `model_id`, `player_name`, `room_code` and `is_connected`.
+`/bots/spawn` answers once the bot has joined (its WebSocket connection included)
 or was refused, and after 8 s at the latest (`SPAWN_TIMEOUT_SEC`), below the 10 s for which the
 backend waits. A bot that has not joined by then is given up, and what it holds is closed after the
 answer. If its join did succeed, the server removes the player that never connected. The join is
@@ -261,7 +269,7 @@ sent once and never retried, as a lost answer may hide a join that succeeded. A 
 | The bot joined | 200 |
 | The bot's join was refused | That of the join, with its error and `Retry-After` |
 | A limit of the service | 409 for the room, 503 for the service |
-| A model that did not load or does not exist | 400 |
+| A model that did not load or does not exist, or no loaded model of the `generation` | 400 |
 | A model for a rule-based bot, or none for a neural network bot | 422, FastAPI's own answer, without `error` |
 | Any other failure | 500, "The bot could not be added" |
 | Joining took over 8 s, or the game server did not answer | 504 |

@@ -3,11 +3,15 @@
 > **Covers**: Sprites, the player sprite, blocks and the backdrop, the render loop and the render
 > order.
 >
-> **Code**: [`frontend/public/`](../../../frontend/public/),
-> [`frontend/scripts/`](../../../frontend/scripts/)
+> **Code**: in `frontend/public/`: [`Sprites.js`](../../../frontend/public/Sprites.js),
+> [`PlayerPose.js`](../../../frontend/public/PlayerPose.js),
+> [`BlockLayer.js`](../../../frontend/public/BlockLayer.js),
+> [`MapPreview.js`](../../../frontend/public/MapPreview.js),
+> [`RoomThemes.js`](../../../frontend/public/RoomThemes.js)
+> and [`frontend/scripts/`](../../../frontend/scripts/)
 >
 > **Related**: [Game engine and state](engine.md), [Game objects and items](objects.md), [Effects,
-> replay, kill feed, match score and sounds](effects.md)
+> replay, kill feed, match score and sounds](effects.md), [Maps](../backend/maps.md)
 
 ## Sprites ([Sprites.js](../../../frontend/public/Sprites.js))
 
@@ -24,7 +28,8 @@ The shared `sprites` instance:
 
 | Method | Purpose |
 |--------|---------|
-| `load()` | Starts loading the sheets, once, from `Game.initGame()`. A sheet that fails logs one error |
+| `load()` | Starts loading the sheets, once, from `Game.initGame()` or the first `whenLoaded()`. A sheet that fails logs one error |
+| `whenLoaded()` | Resolves once a sheet loads, never if it fails. Starts loading; used by the lobby's item icons and map preview |
 | `isLoaded()` | Whether the named sheets can be drawn |
 | `draw()` | Draws a frame, optionally mirrored, tinted or bigger |
 | `tintedFrame()` | A frame multiplied by a colour, cached per frame and colour |
@@ -85,8 +90,8 @@ A state without `dsh` counts as not dashing, and one without `jc` as 0.
 ## Blocks and backdrop ([BlockLayer.js](../../../frontend/public/BlockLayer.js))
 
 `BlockLayer` draws the backdrop and every block once to an offscreen canvas, which `render()` copies
-to the screen each frame. It redraws only when the blocks' points, the canvas size or the theme
-change, or the tile sheet or the theme's backdrop loads, so the periodic full update does not redraw
+to the screen each frame. It redraws only when the blocks' points, the canvas size, the theme or
+the cells taken by jump pads, spikes and crumbling platforms change, or the tile sheet or the theme's backdrop loads, so the periodic full update does not redraw
 it.
 
 **Theme.** `ROOM_THEMES` in [RoomThemes.js](../../../frontend/public/RoomThemes.js) lists the themes
@@ -95,7 +100,7 @@ a room can be drawn with. Each map of the server names one, which arrives as `ma
 theme of the blocks it carries, so the theme changes with them when a [match
 room](../backend/matches.md#matches) with map rotation starts a round on another map.
 `handleGameStateUpdate()` ignores the `mapTheme` of a full update older than the last full one it
-applied, like its blocks (see Order of updates). A name this client does not know, or none, gives
+applied, like its blocks (see [Order of updates](protocol.md#order-of-updates)). A name this client does not know, or none, gives
 `DEFAULT_THEME`. `GameStateManager.reset()` forgets the theme. Until it is known the backdrop is
 `BACKDROP_COLOR`, and until its sheet loads the theme's own `backdropColor`, which also fills the
 edges that a shake uncovers.
@@ -154,7 +159,7 @@ any other character as open space.
 
 ### Render Loop
 
-60 FPS via `requestAnimationFrame` ([GameModule.js](../../../frontend/public/GameModule.js)):
+Once per display frame via `requestAnimationFrame` ([GameModule.js](../../../frontend/public/GameModule.js)):
 
 ```javascript
 animate(timestamp) {
@@ -188,7 +193,8 @@ step 3, before the overlays.
 6. Draw the banners of the room effects - top centre, below the match score
 7. Announce the lava - centre, in the upper half
 8. Draw the team-switch hint while the current player may switch teams (`drawTeamSwitchHint()`),
-   then above it the pause hint for the game master (`drawPauseHint()`, see Pause under GamePage) -
+   then above it the pause hint for the game master (`drawPauseHint()`, see Pause under
+   [GamePage](react-app.md#gamepage-pagesgamepagejs)) -
    bottom centre
 9. Draw the item vote whenever this client only watches (`isWatching()`: a spectator, or a player
    that is dead), with votes only for a dead player - bottom centre

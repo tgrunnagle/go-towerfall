@@ -3,8 +3,18 @@
 > **Covers**: The `GameObject` interface, the player (moves, dash, wall jump, stomp, shooting,
 > catching, harm) and its state keys. The arrow is in [its own file](arrows.md).
 >
-> **Code**: [`backend/pkg/server/game_objects/`](../../../backend/pkg/server/game_objects/),
-> [`backend/pkg/server/constants/`](../../../backend/pkg/server/constants/)
+> **Code**:
+> [`base_game_object.go`](../../../backend/pkg/server/game_objects/base_game_object.go),
+> [`player_game_object.go`](../../../backend/pkg/server/game_objects/player_game_object.go),
+> [`player_movement.go`](../../../backend/pkg/server/game_objects/player_movement.go),
+> [`player_keys.go`](../../../backend/pkg/server/game_objects/player_keys.go),
+> [`player_jump.go`](../../../backend/pkg/server/game_objects/player_jump.go),
+> [`player_dash.go`](../../../backend/pkg/server/game_objects/player_dash.go),
+> [`player_stomp.go`](../../../backend/pkg/server/game_objects/player_stomp.go),
+> [`player_catch.go`](../../../backend/pkg/server/game_objects/player_catch.go),
+> [`teams.go`](../../../backend/pkg/server/game_objects/teams.go) (all in
+> `backend/pkg/server/game_objects/`),
+> [`backend/pkg/server/constants/constants.go`](../../../backend/pkg/server/constants/constants.go)
 >
 > **Related**: [Arrows](arrows.md), [Items: kinds, explosions and player items](items.md), [Blocks, jump pads, spikes
 > and crumbling platforms](blocks-and-hazards.md), [Physics](physics.md)
@@ -20,6 +30,10 @@ All game entities implement this interface.
 | `GameObject` interface | [base_game_object.go](../../../backend/pkg/server/game_objects/base_game_object.go) |
 | `BaseGameObject` struct | [base_game_object.go](../../../backend/pkg/server/game_objects/base_game_object.go) |
 | `GameObjectHandleEventResult` | [base_game_object.go](../../../backend/pkg/server/game_objects/base_game_object.go) |
+
+Every object's state also has `id` and `objectType` (`player`, `arrow`, `item`, `block`,
+`jump_pad`, `spikes` or `crumble`), which `BaseGameObject.GetState()` adds. Clients create the
+object that an `objectType` names.
 
 ### Player
 
@@ -71,7 +85,9 @@ keys.
 - **Air move**: a jump (W) or a dash (SPACE). A player has `PlayerMaxJumps` (2) of them until it
   next touches ground, or `FeatherBootsAirMoves` (3) while it wears [feather boots](items.md#item).
   `jc` counts them. Touching ground resets it to 0 at once, also during a dash, so a dash along the
-  ground followed by a jump leaves one. A stomp resets it too. A wall jump sets it to 1 (see below).
+  ground followed by a jump leaves one. A stomp, the throw of a [jump
+  pad](blocks-and-hazards.md#jump-pad-and-spikes), which can catch a player in the air, and the
+  shake of a [giant](items.md#item) reset it too. A wall jump sets it to 1 (see below).
 - **Dash**: a short burst at a fixed velocity with no gravity: 30 m/s for 0.15 s
   (`PlayerDashDurationSec`), so 90 px. SPACE starts one if the player has an air move left and no
   dash cooldown is active; otherwise the press is dropped. Its release does nothing.
@@ -165,8 +181,12 @@ players can close 24 px in a tick.
   D, or is 0. A dash ends by its end rule. In every other case `dx` stays.
 
 **Shooting:** a left-click press starts a charge (`sht` true, `shts` the press time) if the player
-has an arrow and no shot cooldown is active; the release fires an arrow whose launch speed grows
-with the charge time (see [Arrow](arrows.md#arrow)). All times are on the room's sim clock, in milliseconds.
+holds no charge already, has an arrow and no shot cooldown is active, and the click's `x`, `y` lie
+within 0 to 800 px on each axis (`RoomSizePixelsX`, `RoomSizePixelsY`; that bound is not the map's
+canvas, see [Physics](physics.md#constants)). Otherwise the press is dropped. The release fires an
+arrow from the player's centre towards the release's `x`, `y`, not along `dir`, and its position is
+not checked. The arrow's launch speed grows with the charge time (see [Arrow](arrows.md#arrow)).
+All times are on the room's sim clock, in milliseconds.
 - **Full charge**: a shot held for at least `ArrowMaxPowerTimeSec` (0.8 s). Holding longer adds no
   speed.
 - **Over-charge**: the time a shot is held past full charge.
@@ -208,11 +228,14 @@ anything. Times are on the room's sim clock.
   cooldown.
 - A death and `Reset()` end the window and the cooldown, so neither outlives a respawn.
 
-**State keys:** `x`, `y`, `dx`, `dy`, `dir`, `rad` (radius in px: 20, or 40 for a
-[giant](items.md#item)), `h` (health), `dead`, `sht` (shooting), `shts` (shooting start time, sim
+**State keys:** `id`, `objectType` (`player`), `name` (the player's name), `x`, `y`, `dx`, `dy`,
+`llut` (the time of its last position update; in the hidden state of a [cloak](items.md#item), the
+time of its last shimmer), `dir`, `rad` (radius in px: 20, or 40 for a
+[giant](items.md#item)), `h` (health, always 100: a hit kills, and there is no damage), `dead`, `sht` (shooting), `shts` (shooting start time, sim
 ms), `shcd` (end of the current or last shot cooldown, sim ms, same unit as `shts`), `ac` (arrow
 count), `itm` (kind of the [arrow item](items.md#item) the player holds, or empty), `jc` (jump
-count: the air moves used; touching ground or a stomp resets it to 0 and a wall jump sets it to 1),
+count: the air moves used; touching ground, a stomp, a jump pad's throw or a giant's shake resets it
+to 0 and a wall jump sets it to 1),
 `dsh` (dashing, worked out at the time of the read), `dcd` (dash cooldown end, sim ms, same unit as
 `shcd`), `cth` (catch window open, worked out at the time of the read), `ccd` (catch cooldown end,
 sim ms, same unit as `shcd`), `fx` (the active [player items](items.md#item): an object of kind to

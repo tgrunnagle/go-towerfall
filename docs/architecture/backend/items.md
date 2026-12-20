@@ -3,12 +3,24 @@
 > **Covers**: Where each item kind lives, the item types, taking, firing and catching items, the
 > bomb explosion, the shield, feather boots, magnet, cloak, giant and hot potato.
 >
-> **Code**: [`backend/pkg/server/game_objects/`](../../../backend/pkg/server/game_objects/),
-> [`backend/pkg/server/constants/`](../../../backend/pkg/server/constants/),
-> [`backend/pkg/server/types/`](../../../backend/pkg/server/types/)
+> **Code**:
+> [`item_kinds.go`](../../../backend/pkg/server/game_objects/item_kinds.go),
+> [`item_game_object.go`](../../../backend/pkg/server/game_objects/item_game_object.go),
+> [`bomb.go`](../../../backend/pkg/server/game_objects/bomb.go),
+> [`player_shield.go`](../../../backend/pkg/server/game_objects/player_shield.go),
+> [`player_effects.go`](../../../backend/pkg/server/game_objects/player_effects.go),
+> [`player_boots.go`](../../../backend/pkg/server/game_objects/player_boots.go),
+> [`magnet.go`](../../../backend/pkg/server/game_objects/magnet.go),
+> [`cloak.go`](../../../backend/pkg/server/game_objects/cloak.go),
+> [`giant.go`](../../../backend/pkg/server/game_objects/giant.go),
+> [`hot_potato.go`](../../../backend/pkg/server/game_objects/hot_potato.go) (all in
+> `backend/pkg/server/game_objects/`),
+> [`backend/pkg/server/types/api_types.go`](../../../backend/pkg/server/types/api_types.go),
+> [`backend/pkg/server/constants/constants.go`](../../../backend/pkg/server/constants/constants.go)
 >
-> **Related**: [Items: arrow kinds and low gravity](items-arrows.md), [Game objects: player and
-> arrow](game-objects.md), [Server, rooms and events](rooms.md)
+> **Related**: [Items: arrow kinds and low gravity](items-arrows.md), [Game objects: the
+> player](game-objects.md), [Arrows](arrows.md), [Server, rooms and events](rooms.md), [the game
+> client's objects and items](../frontend/objects.md)
 
 ## Item
 
@@ -26,7 +38,8 @@
 | `ResolveHotPotatoes()` | [hot_potato.go](../../../backend/pkg/server/game_objects/hot_potato.go) |
 | `ResolveSwaps()` | [swap.go](../../../backend/pkg/server/game_objects/swap.go) |
 | `flyBouncy()` | [bouncy.go](../../../backend/pkg/server/game_objects/bouncy.go) |
-| `splitExtras()`, `expired()`, `replaceArrow()` | [split.go](../../../backend/pkg/server/game_objects/split.go) |
+| `splitExtras()`, `splitExtraLifetime`, `replaceArrow()` | [split.go](../../../backend/pkg/server/game_objects/split.go) |
+| `expired()` | [arrow_game_object.go](../../../backend/pkg/server/game_objects/arrow_game_object.go) |
 | `updateMine()` | [mine.go](../../../backend/pkg/server/game_objects/mine.go) |
 | `flyBack()`, `ResolveRecalls()` | [recall.go](../../../backend/pkg/server/game_objects/recall.go) |
 | `flyGhost()` | [ghost.go](../../../backend/pkg/server/game_objects/ghost.go) |
@@ -105,7 +118,9 @@ catch it.
   pick it up before it has exploded.
 - **Caught**: a bomb arrow that is caught does not explode. The catcher gets the bomb if its slot is
   empty (see Catching above).
-- **Left the room**: a bomb arrow that leaves the room without landing is destroyed without a blast.
+- **Too far outside**: a bomb arrow wraps at the room's edges like any arrow. One that a long tick
+  carries too far outside the room without landing (see Wrap under [Arrow](arrows.md#arrow)) is
+  destroyed without a blast.
 - **Late tick**: an arrow that flew further than its length in its last tick can have passed a
   player that handled that tick before it. That player finds out one tick later (see
   [Arrow](arrows.md#arrow)), so the bomb waits for that tick before it explodes where it
@@ -209,7 +224,8 @@ and token, so a changed client shows no more. That does not cover a second conne
   - A swap puts the holder where the other player was, and that player where the holder was, and
     both places are visible. A blink arrow that it shot before it took the cloak ends where the
     holder then is, or close to it.
-  - A [recall arrow](#item) that comes back flies straight at it and stops 40 px short of it. If the
+  - A [recall arrow](#item) that comes back flies straight at it and stops with its tip at the
+    holder's edge (its place 40 px from the holder's centre, 60 px for a giant). If the
     holder has no room for the arrow, it then lies where the holder is.
   - A [crumbling platform](blocks-and-hazards.md#crumbling-platform) that it stands on is set off,
     shakes and goes, like one under any player. Accepted, like the arrows that a magnet pulls.

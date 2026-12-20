@@ -4,10 +4,13 @@
 > sends.
 >
 > **Code**:
-> [`backend/pkg/server/message_handlers.go`](../../../backend/pkg/server/message_handlers.go)
+> [`backend/pkg/server/message_handlers.go`](../../../backend/pkg/server/message_handlers.go),
+> [`backend/pkg/server/server.go`](../../../backend/pkg/server/server.go),
+> [`backend/pkg/server/types/api_types.go`](../../../backend/pkg/server/types/api_types.go)
 >
-> **Related**: [HTTP API](http-api.md), [Concurrency model and several pods](concurrency.md), [API
-> client and WebSocket communication](../frontend/protocol.md), [Game client, bots and Bot
+> **Related**: [HTTP API](http-api.md), [Concurrency model and several pods](concurrency.md), [Match
+> settings, mode switches, teams and the game master](match-settings.md), [API client and WebSocket
+> communication](../frontend/protocol.md), [Game client, bots and Bot
 > Service](../bot/bots-and-service.md)
 
 ## WebSocket Protocol
@@ -19,26 +22,43 @@ Message handlers: [message_handlers.go](../../../backend/pkg/server/message_hand
 [several pods](concurrency.md#several-pods), `roomId` takes the connection to the pod that holds the
 room, and the upgrade is refused with 503 if that pod cannot be found or reached. A client that
 leaves `roomId` out stays on the pod it reached, which works only if that pod holds the room.
+The upgrade accepts every origin (`upgrader.CheckOrigin` in
+[server.go](../../../backend/pkg/server/server.go)), so any web page can open a game connection,
+and the HTTP endpoints send `Access-Control-Allow-Origin: *` (see [client
+limits](siem-and-limits.md#client-limits) for what bounds a client).
+
+**Envelope:** every message in either direction is `{type, payload}` (`types.Message`). The server
+only logs a message whose `type` it does not know or whose payload does not parse
+(`handleConnection()` in [server.go](../../../backend/pkg/server/server.go)), and answers nothing.
 
 **Client -> Server:**
 | Type | Handler | Purpose |
 |------|---------|---------|
-| `RejoinGame` | `handleRejoinGame` | Reconnect to room |
-| `Key` | `handleKeyStatus` | Movement input: `W`, `A`, `S`, `D` or `SPACE`, in any case |
-| `ClientState` | `handleClientState` | Aim direction (radians) |
-| `Click` | `handlePlayerClick` | Mouse input for shooting and catching |
+| `RejoinGame` | `handleRejoinGame` | Reconnect to room, as `{roomId, playerId, playerToken}` |
+| `Key` | `handleKeyStatus` | Movement input, as `{key, isDown}`: `W`, `A`, `S`, `D` or `SPACE`, in any case |
+| `ClientState` | `handleClientState` | Aim direction in radians, as `{dir}` (the Bot Action API calls it `direction`) |
+| `Click` | `handlePlayerClick` | Mouse input for shooting and catching, as `{x, y, isDown, button}`, `button` 0 for left and 2 for right |
 | `SwitchTeam` | `handleSwitchTeam` | Move the sender to the other team of a match room with teams, with an empty payload, outside the rounds, the pause included (see Teams in [match-settings.md](match-settings.md)) |
 | `ItemVote` | `handleItemVote` | A dead player's vote on the kind of the next item, as `{"kind": "bomb"}` (see [GameRoom](rooms.md#gameroom), Item vote) |
-| `ExitGame` | `handleExitGame` | Leave room |
+| `ExitGame` | `handleExitGame` | Leave room, with the payload `{}` |
 
 **Server -> Client:**
 | Type | Purpose |
 |------|---------|
-| `GameState` | Object states + events + training info or match + room effects, numbered by `seq` and timed by `simTimeMs` |
-| `Spectators` | Spectator list update |
-| `ExitGameResponse` | Answer to `ExitGame`, `{success, error}`, sent after the player and its connection have been removed from the room |
-| `RejoinGameResponse` | Reconnection confirmation, with the room and player info and `mapTheme`, the theme of the room's map at the time of the rejoin (see [Maps](maps.md#maps)); full updates carry it too |
-| `ErrorMessage` | Error notification |
+| `GameState` | Object states + events + training info or match + room effects, numbered by `seq` and timed by `simTimeMs` (see GameState below) |
+| `Spectators` | The names of the room's spectators, as `{"spectators": ["Ann"]}`, sent to everyone in the room after a rejoin, an exit or a lost connection; `{"spectators": []}` when the room has none, as after the last one left |
+| `ExitGameResponse` | Answer to `ExitGame`, always `{success: true}`, sent after the player and its connection have been removed from the room. A failed exit gets an `ErrorMessage` instead |
+| `RejoinGameResponse` | Answer to `RejoinGame`: on success `{success: true, roomName, roomCode, roomPassword, playerName, playerId, mapTheme}`, so every rejoining player gets the room's password, and `mapTheme` is the theme of the room's map at the time of the rejoin (see [Maps](maps.md#maps)); full updates carry it too. On failure `success: false` with `error` "Room not found", "Player not found in room" or "Invalid player token"; the last two are denied accesses (`rejoin`) |
+| `ErrorMessage` | `{message}`: "Room not found" or "Player not found", sent by `findRoomAndPlayer()` when a `Key`, `ClientState`, `Click`, `SwitchTeam`, `ItemVote` or `ExitGame` arrives on a connection whose room or player is gone. The game client shows it to the player |
+
+**GameState:** a `GameState` message (`types.GameUpdate`) has `seq`, `simTimeMs`, `fullUpdate`,
+`objectStates`, a map from object ID to state in which `null` means the object was removed, and
+`events`, a list of `{type, data}`. A training room adds `trainingInfo`, as `{episode, totalKills,
+elapsedTime, tickMultiplier}`, and `trainingComplete` once its end conditions are met (see
+[Training Mode](training-step.md#training-mode)). The other fields are below. The message is made
+for its recipient (`viewOf()` in [server.go](../../../backend/pkg/server/server.go)): a spectator
+gets the truth, and a player gets the others that are cloaked in their hidden state (see Cloak
+under [Item](items.md#item)).
 
 **Order of updates:** each update is sent on goroutines of its own, so a slow client does not hold
 up the others, and two updates can arrive in the wrong order. Every `GameState` message carries

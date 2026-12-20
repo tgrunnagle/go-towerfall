@@ -5,7 +5,8 @@
 >
 > **Code**: [`backend/pkg/server/http_handlers.go`](../../../backend/pkg/server/http_handlers.go),
 > [`backend/pkg/server/bot_lists.go`](../../../backend/pkg/server/bot_lists.go),
-> [`backend/pkg/server/routes.go`](../../../backend/pkg/server/routes.go)
+> [`backend/pkg/server/routes.go`](../../../backend/pkg/server/routes.go),
+> [`backend/pkg/server/types/api_types.go`](../../../backend/pkg/server/types/api_types.go)
 >
 > **Related**: [HTTP API](http-api.md), [Game master](match-settings.md#game-master), [Game client,
 > bots and Bot Service](../bot/bots-and-service.md)
@@ -29,7 +30,10 @@ caller's own word, but it only takes rights away, so a lie gains nothing:
 [http_handlers.go](../../../backend/pkg/server/http_handlers.go)), for adding, listing and removing
 bots and for the list of models.
 
-**Adding a bot:** `POST /api/rooms/{id}/bots` asks the Bot Service (see
+**Adding a bot:** `POST /api/rooms/{id}/bots` takes `{botType, modelId, generation, playerName}`
+(`AddBotRequest`): `botType` is `rule_based` or `neural_network`, and any other gets 400;
+`modelId` or `generation` picks the model of a neural network bot, and both, like `playerName`, are
+optional. It asks the Bot Service (see
 [bot/bots-and-service.md](../bot/bots-and-service.md#bot-service-service)) for a bot and answers
 once the bot has joined or was refused, with `{success, botId}` or `{success: false, error}`:
 
@@ -86,7 +90,28 @@ For ML bot integration via HTTP POST to `/api/rooms/{id}/players/{pid}/action`:
 ```
 
 A `key` is `W` (jump), `A` (left), `S` (fast-fall), `D` (right) or `SPACE` (dash), in any case; any
-other is rejected with 400. [Player](game-objects.md#player) says what each does.
+other is rejected with 400. [Player](game-objects.md#player) says what each does. A `click` has
+`button` 0 (left) or 2 (right). A `direction` is the aim in radians, as `direction`; the WebSocket's
+`ClientState` names the same value `dir` (see [WebSocket protocol](websocket.md#websocket-protocol)).
+
+The token is the player's, from `X-Player-Token` or `Authorization: Bearer`. A success answers
+`{success: true, actionsProcessed, timestamp}`, with `timestamp` in Unix milliseconds; a refusal
+`{success: false, error}`:
+
+| Case | Status |
+|------|--------|
+| Done | 200 |
+| No token | 401, a denied access (`action`, `missing_token`) |
+| An unknown room, after passing the request on to the pod that holds it | 404 "Room not found" |
+| A player ID of nobody in the room | 404 "Player not found", a denied access (`player_not_found`) |
+| A token that is not the player's | 401 "Invalid player token", a denied access (`invalid_token`); the other endpoints answer 403 |
+| A stepped room | 409 |
+| A body over 1 MiB or no JSON | 400 "Invalid request format" |
+| An action of an unknown `type`, or an invalid `key` | 400 |
+
+The actions are applied one by one, in order. On an invalid action the ones before it in the list
+have already been applied when the 400 is sent. The [training step](training-step.md#training-step-api)
+instead checks every action before it applies any.
 
 Handler: [http_handlers.go](../../../backend/pkg/server/http_handlers.go) (search for
 `HandleBotAction`)

@@ -1,10 +1,11 @@
 # Build configuration
 
-> **Covers**: The npm scripts, the path alias and the environment config.
+> **Covers**: The npm scripts, the path alias, the environment config and the image.
 >
 > **Code**: [`frontend/package.json`](../../../frontend/package.json),
 > [`frontend/craco.config.js`](../../../frontend/craco.config.js),
-> [`frontend/scripts/`](../../../frontend/scripts/)
+> [`frontend/scripts/`](../../../frontend/scripts/), [`frontend/Dockerfile`](../../../frontend/Dockerfile),
+> [`frontend/nginx.conf`](../../../frontend/nginx.conf)
 >
 > **Related**: [Frontend overview, directory tree and quick reference](overview.md), [React
 > application](react-app.md)
@@ -53,3 +54,15 @@ from `config.js`. `Api.js` then falls back to `http://localhost:4000` for the AP
 ([DevMode.js](../../../frontend/public/DevMode.js)). When true, the client draws `collision` events,
 the points where blocks stop players. `docker-compose.yaml` writes its own `config.js`, with the
 value from `task compose DEV_MODE=...`. The k8s manifests leave it out, so it is off there.
+
+### Image (Dockerfile)
+
+`frontend/Dockerfile` has two stages. A `node:24-alpine` stage runs `npm ci` and `npm run build`, so
+`prebuild` writes `config.js` from whatever `.env` is in the build context (`.dockerignore` leaves
+out `.env.local` and the like, but not `.env`). An `nginx:alpine` stage serves the build on port
+4001 as UID 101, with `nginx.conf`: unknown paths fall back to `index.html` (for `/game`), `.js`
+files are `no-store` and `.png` files `no-cache`.
+
+The baked `config.js` does not count in deployments: `docker-compose.yaml` mounts its own over it,
+and the k8s manifests serve one from a ConfigMap, through their own `nginx.conf`
+([frontend-config.yaml](../../../k8s/templates/configmaps/frontend-config.yaml)).

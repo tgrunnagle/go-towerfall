@@ -10,8 +10,9 @@
 > [`backend/pkg/server/game_room.go`](../../../backend/pkg/server/game_room.go),
 > [`backend/pkg/server/room_manager.go`](../../../backend/pkg/server/room_manager.go)
 >
-> **Related**: [Physics](physics.md), [Server, rooms and events](rooms.md), [Gym environment, reward
-> and termination](../bot/gym.md)
+> **Related**: [HTTP API](http-api.md), [Bot players and the Bot Action API](bot-api.md),
+> [Physics](physics.md), [Server, rooms and events](rooms.md), [Gym environment, reward and
+> termination](../bot/gym.md)
 
 ## Training Step API
 
@@ -85,7 +86,8 @@ Response:
 
 **Player stats:** totals since the room's last reset, which clears them. In a match room the start
 of a match clears them too. A death or a new round does not. `kills` and `deaths` count
-`player_died` events. The player's game object counts the rest
+`player_died` events. A death that the player caused itself, as by its own bomb arrow or mine,
+counts as a death and as nobody's kill. The player's game object counts the rest
 ([action_counts.go](../../../backend/pkg/server/game_objects/action_counts.go)), each once, where
 the server applies the action: `stompKills` (the kills that were stomps; a kill by a
 [blast](items.md#item) is not one), `catches` (arrows caught, also when the player had no room for
@@ -94,8 +96,8 @@ broken shot fires none, and a dropped arrow is not shot) and `dashes` (dashes st
 is not). `/api/rooms/{id}/stats` reports only `kills` and `deaths`.
 
 **Response entries:** `simTimeMs` is the room's manual clock in milliseconds. It only increases, and
-a reset does not rewind it, so it shares a time base with the `shts`, `shcd`, `dcd` and `ccd` values
-in player state. `objectStates` carries the true states of the players, arrows, items and every
+a reset does not rewind it, so it shares a time base with the `shts`, `shcd`, `dcd`, `ccd` and `fx`
+values in player state, and with `roomEffects` and `lava` below. `objectStates` carries the true states of the players, arrows, items and every
 crumbling platform on every step, and the map's blocks, jump pads and spikes only on a reset step,
 since they never change. `roomEffects` holds each acting room effect with the sim time in ms at
 which it ends, as on `GameUpdate`, and is left out when none acts. `lava` is the `LavaInfo` of a

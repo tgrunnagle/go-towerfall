@@ -11,8 +11,9 @@
 > [`backend/pkg/server/game_objects/player_countdown.go`](../../../backend/pkg/server/game_objects/player_countdown.go)
 >
 > **Related**: [Match settings, mode switches, teams and the game master](match-settings.md),
-> [Server, rooms and events](rooms.md), [HTTP API](http-api.md), [Effects, replay, kill feed, match
-> score and sounds](../frontend/effects.md)
+> [Server, rooms and events](rooms.md), [HTTP API](http-api.md), [Blocks, jump pads, spikes and
+> crumbling platforms](blocks-and-hazards.md), [Effects, replay, kill feed, match score and
+> sounds](../frontend/effects.md)
 
 ## Matches
 

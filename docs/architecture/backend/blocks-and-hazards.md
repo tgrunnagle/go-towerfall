@@ -8,8 +8,8 @@
 > [`backend/pkg/server/game_objects/crumble.go`](../../../backend/pkg/server/game_objects/crumble.go),
 > [`backend/pkg/server/constants/constants.go`](../../../backend/pkg/server/constants/constants.go)
 >
-> **Related**: [Maps](maps.md), [Physics](physics.md), [Matches: rounds, phases and
-> lava](matches.md)
+> **Related**: [Maps](maps.md), [Physics](physics.md), [Game objects: the
+> player](game-objects.md), [Matches: rounds, phases and lava](matches.md)
 
 ## Block
 
@@ -47,8 +47,10 @@ so like the blocks they go out in full updates only.
 
 - **Throw**: a living player whose circle overlaps a pad's cell after a tick, and that does not move
   up (`dy` is not below 0), gets a velocity of 30 m/s up (`JumpPadSpeedMetersPerSec`, the velocity
-  cap). It keeps its `dx`. That counts as a landing, as a stomp's bounce does: the player gets its
-  air moves back and a dash ends. It rises about 257 px, against 200 px for a jump. A player that
+  cap). That counts as a landing, as a stomp's bounce does (see Stomp under
+  [Player](game-objects.md#player)): the player gets its air moves back, a commitment or the 0.2 s
+  without steering after a wall jump ends and `dx` follows the held A or D, or is 0, and a dash ends
+  by its end rule. Otherwise `dx` stays. It rises about 257 px, against 200 px for a jump. A player that
   jumps through a pad from below is not changed, and one that falls back onto the pad is thrown
   again. Each throw raises one `jump_pad_used` event, which a [cloak](items.md#item) hides from the
   others.

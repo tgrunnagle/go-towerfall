@@ -14,8 +14,8 @@
 > [`backend/pkg/server/game_objects/recall.go`](../../../backend/pkg/server/game_objects/recall.go),
 > [`backend/pkg/server/game_objects/room_effects.go`](../../../backend/pkg/server/game_objects/room_effects.go)
 >
-> **Related**: [Items: kinds, explosions and player items](items.md), [Game objects: player and
-> arrow](game-objects.md), [Physics](physics.md)
+> **Related**: [Items: kinds, explosions and player items](items.md), [Arrows](arrows.md), [Game
+> objects: the player](game-objects.md), [Physics](physics.md)
 
 **Swap:** a swap arrow that hits a player that does not catch it trades the places of that player,
 the **target**, and the shooter. The hit kills nobody.
@@ -27,8 +27,9 @@ the **target**, and the shooter. The hit kills nobody.
   blast or another arrow of the same tick, or if the shooter has left the room, nobody moves.
 - **Arrow**: the hit uses up the swap arrow, and an ordinary one lies where the target was, also
   when nobody moves, so a swap costs the room no arrow. One that lands on a block becomes an
-  ordinary arrow there. After a late tick it waits like a bomb (see Explosion in
-  [items.md](items.md)).
+  ordinary arrow there. After a late tick it keeps its `kind` for one more tick, as a bomb arrow
+  waits (see Explosion in [items.md](items.md)), but unlike a bomb arrow it can be picked up in that
+  tick.
 - **Shield**: a swap is no death, so a [shield](items.md#item) neither stops it nor pops. Each
   player keeps its own, and one that its shield saved earlier in the tick still swaps.
 - **Caught**: the catcher gets the swap arrow item if its slot is empty (see Catching in
@@ -50,7 +51,7 @@ the fourth contact lands it.
 - **State**: `bnc` is the number of bounces so far. It is missing before the first one, and on every
   other arrow.
 - **Landed** it is an ordinary arrow: `kind` is empty, and anybody can pick it up. Its state keeps a
-  `dir`, unlike that of other landed arrows, since it can have bounced in the tick it landed. After
+  `dir`, unlike that of other landed arrows except one that a magnet dropped, since it can have bounced in the tick it landed. After
   a late tick it keeps its `kind` for one more tick, for the same reason as a bomb arrow waits.
 - **Caught**: the catcher gets the item, with all three bounces, if its slot is empty (see Catching
   in [items.md](items.md)).
@@ -114,8 +115,9 @@ hits.
   left the room, nobody moves. A swap arrow, unlike this, asks only whether its shooter is alive.
 - **Arrow**: a landed one lies there as an ordinary arrow (`kind` empty). Nobody can pick it up
   before it has moved its shooter. After a late tick it waits like a bomb (see Explosion in
-  [items.md](items.md)). One that hit a player is used up as by any hit, and one that leaves the
-  room without landing moves nobody.
+  [items.md](items.md)). One that hit a player is used up as by any hit. One that a long tick
+  carries too far outside the room without landing (see Wrap under [Arrow](arrows.md#arrow)) is
+  destroyed and moves nobody.
 - **Caught**: the catcher gets the blink arrow item if its slot is empty (see Catching in
   [items.md](items.md)), and nobody moves.
 

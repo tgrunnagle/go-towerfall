@@ -2,8 +2,13 @@
 
 > **Covers**: The SIEM events the server sends over OTLP, and the limits per client.
 >
-> **Code**: [`backend/pkg/server/`](../../../backend/pkg/server/),
-> [`backend/pkg/siemexport/`](../../../backend/pkg/siemexport/)
+> **Code**: [`backend/pkg/server/siem_events.go`](../../../backend/pkg/server/siem_events.go),
+> [`backend/pkg/server/client_limits.go`](../../../backend/pkg/server/client_limits.go),
+> [`backend/pkg/server/client_address.go`](../../../backend/pkg/server/client_address.go),
+> [`backend/pkg/server/server.go`](../../../backend/pkg/server/server.go),
+> [`backend/pkg/server/http_handlers.go`](../../../backend/pkg/server/http_handlers.go),
+> [`backend/pkg/server/room_manager.go`](../../../backend/pkg/server/room_manager.go),
+> [`backend/pkg/siemexport/export.go`](../../../backend/pkg/siemexport/export.go)
 >
 > **Related**: [HTTP API](http-api.md), [Concurrency model and several pods](concurrency.md)
 
@@ -52,8 +57,9 @@ denied access. `reason` is one of:
   nothing: clients make them after a room expires.
 - `wrong_password`: on a join or a reset.
 - `player_not_found`: an unknown player on a rejoin or a bot action.
-- `missing_token`: no token, or an empty one. The token is checked before the room, so the room may
-  not exist.
+- `missing_token`: no token, or an empty one. The HTTP endpoints check the token before the room,
+  so the room may not exist. A rejoin checks it after the room and the player, so it always names
+  the room.
 - `invalid_token`: a token that is not the player's, or no player's of the room.
 - `not_game_master`: on `add_bot`, `remove_bot`, `change_settings`, `pause`, `resume` or `set_team`,
   a token of a player or spectator of the room that is not its [game
@@ -152,8 +158,8 @@ the pods. A join that is passed on counts on both pods. The pod that passes a re
 header and takes the address of the pod that passed the request on, so all its clients share their
 limits there. Do not combine 0 hops with several pods.
 
-**Memory:** at most 10,000 clients are remembered. Once a minute the server forgets those whose
-limits are full again, unless they were reported to the SIEM within the last minute. Beyond 10,000
+**Memory:** at most 10,000 clients are remembered. At most once a minute, on the next counted request,
+the server forgets those whose limits are full again, unless they were reported to the SIEM within the last minute. Beyond 10,000
 it forgets the one unseen for longest. Addresses are kept only in memory: none goes into the log of
 the limits or into an event.
 
