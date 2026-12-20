@@ -8,8 +8,8 @@ import (
 )
 
 // GetExtrapolatedPosition returns the position and velocity of p at now, a reading of
-// the room's sim clock, extrapolated from p's last location update. It is for arrows and
-// bullets: a player moves under its own gravity and dashes, see PlayerGameObject.moveTo.
+// the room's sim clock, extrapolated from p's last location update. It is for arrows: a
+// player moves under its own gravity and dashes, see PlayerGameObject.moveTo.
 // effects, which may be nil, set the gravity: where it changes on the way, the move is split
 // there, and each part goes by the velocity at its start.
 func GetExtrapolatedPosition(p GameObject, now time.Time, effects *RoomEffects) (float64, float64, float64, float64, error) {

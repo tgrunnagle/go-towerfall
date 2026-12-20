@@ -47,8 +47,7 @@ bot2/src/bot/
 ├── observation/            # State-to-observation conversion
 ├── service/                # The Bot Service: live bots, over an HTTP API
 └── training/               # Orchestration, metrics, model registry
-    ├── server_manager.py   # GameServerManager and TrainingGameConfig: the training games' settings
-    ├── exceptions.py       # GameServerError and its subclasses, the errors of GameServerManager
+    ├── orchestrator_config.py # OrchestratorConfig and TrainingGameConfig: a run's settings and its rooms' settings
     ├── lineups/            # The lineup trainer: lineup specs, worker processes, snapshots
     ├── metrics/            # Logging infrastructure
     └── registry/           # Model persistence and versioning
@@ -181,7 +180,7 @@ for each difficulty, in order, until its lineage ends:
 | Ticks per step | 4 (80 ms of sim time) | [constants.py](../../../bot2/src/bot/models/constants.py) |
 | Decision steps | 1 (the learner decides every server step); `ticks_per_step × decision_steps` at most 50 (1 s) | [orchestrator_config.py](../../../bot2/src/bot/training/orchestrator_config.py), [spec.py](../../../bot2/src/bot/training/lineups/spec.py) |
 | Live decision interval | The model's `20 × decision_ticks` ms of wall time, one decision of its training (`ticks_per_step × decision_steps` ticks); 80 ms for models whose metadata predates `decision_ticks` | [bot_manager.py](../../../bot2/src/bot/service/bot_manager.py), [model_metadata.py](../../../bot2/src/bot/training/registry/model_metadata.py) |
-| Episode limit | `max_game_duration_sec` 60 s of sim time, a field of `TrainingGameConfig` (`OrchestratorConfig.game_config`): 750 server steps, at any `decision_steps` | [server_manager.py](../../../bot2/src/bot/training/server_manager.py) |
+| Episode limit | `max_game_duration_sec` 60 s of sim time, a field of `TrainingGameConfig` (`OrchestratorConfig.game_config`): 750 server steps, at any `decision_steps` | [orchestrator_config.py](../../../bot2/src/bot/training/orchestrator_config.py) |
 | PPO steps/rollout (per env) | 2048 | [ppo_config.py](../../../bot2/src/bot/config/ppo_config.py) |
 | PPO epochs | 10 | [ppo_config.py](../../../bot2/src/bot/config/ppo_config.py) |
 | Learning rate | 3e-4 | [ppo_config.py](../../../bot2/src/bot/config/ppo_config.py) |

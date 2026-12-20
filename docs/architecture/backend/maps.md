@@ -8,7 +8,7 @@
 > [`backend/pkg/server/game_maps/meta/`](../../../backend/pkg/server/game_maps/meta/),
 > [`frontend/public/RoomThemes.js`](../../../frontend/public/RoomThemes.js)
 >
-> **Related**: [Blocks, jump pads, spikes, crumbling platforms and bullets](blocks-and-hazards.md),
+> **Related**: [Blocks, jump pads, spikes and crumbling platforms](blocks-and-hazards.md),
 > [Matches: rounds, phases and lava](matches.md), [Actions, data models and
 > observation](../bot/actions-and-observation.md), [Rendering: sprites, blocks and render
 > order](../frontend/rendering.md)

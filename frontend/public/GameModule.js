@@ -123,13 +123,10 @@ class Game {
     this.handleSpectatorsUpdate = this.handleSpectatorsUpdate.bind(this);
     this.handleExitGameResponse = this.handleExitGameResponse.bind(this);
     this.handleErrorMessage = this.handleErrorMessage.bind(this);
-    this.createGame = this.createGame.bind(this);
-    this.joinGame = this.joinGame.bind(this);
     this.rejoinGame = this.rejoinGame.bind(this);
     this.handleKeyDown = this.handleKeyDown.bind(this);
     this.handleKeyUp = this.handleKeyUp.bind(this);
     this.handleBlur = this.handleBlur.bind(this);
-    this.sendKeyStatus = this.sendKeyStatus.bind(this);
     this.handleCanvasMouseMove = this.handleCanvasMouseMove.bind(this);
     this.handleCanvasMouseDown = this.handleCanvasMouseDown.bind(this);
     this.handleCanvasMouseUp = this.handleCanvasMouseUp.bind(this);
@@ -500,22 +497,6 @@ class Game {
     }
   }
 
-  // Game actions
-  createGame(roomName, playerName) {
-    this.sendMessage('CreateGame', {
-      roomName,
-      playerName
-    });
-  }
-
-  joinGame(roomCode, roomPassword, playerName) {
-    this.sendMessage('JoinGame', {
-      roomCode,
-      roomPassword,
-      playerName
-    });
-  }
-
   // Joins the connection to the room as the player of the game
   rejoinGame() {
     this.sendMessage('RejoinGame', {
@@ -768,14 +749,6 @@ class Game {
   // A point inside the room wherever the player is
   roomCentre() {
     return { x: this.canvasSizeX / 2, y: this.canvasSizeY / 2 };
-  }
-
-  sendKeyStatus() {
-    if (this.wsConnected && this.playerInfo && this.roomInfo) {
-      this.sendMessage('Keys', {
-        keysPressed: Array.from(this.keysPressed.keys())
-      });
-    }
   }
 
   // Points the current player at the mouse, or where the controller aims if that was used last

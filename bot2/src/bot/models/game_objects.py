@@ -151,7 +151,7 @@ class BlockState(BaseObjectState):
 class BulletState(BaseObjectState):
     """Represents bullet projectile state.
 
-    Maps to Go `BulletGameObject`.
+    The game server makes no bullets, so no update carries one.
     """
 
     model_config = ConfigDict(populate_by_name=True)

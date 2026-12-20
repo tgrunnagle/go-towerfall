@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import yaml
+from pydantic import ValidationError
 
 from bot.client.http_client import DEFAULT_HTTP_URL
 from bot.config import PPOConfig
@@ -20,16 +21,76 @@ from bot.gym.opponents import (
     TrainingOpponent,
     unknown_opponent_message,
 )
-from bot.models import DEFAULT_TICKS_PER_STEP, MAX_TICKS_PER_STEP, TICK_MS
+from bot.models import (
+    DEFAULT_TICKS_PER_STEP,
+    MAX_TICKS_PER_STEP,
+    TICK_MS,
+    RoomSettings,
+)
 from bot.models.room_settings import ROOM_SETTING_FIELDS
-from bot.training.server_manager import TrainingGameConfig
 
 UNUSED_GAME_CONFIG_KEYS: tuple[str, ...] = ("tick_multiplier", "max_kills")
-"""TrainingGameConfig fields the stepped environment does not use.
+"""game_config keys that stepped training does not use.
 
-GameServerManager still uses them, so they stay on TrainingGameConfig, but a
-training config that sets one is rejected rather than silently ignored.
+TrainingGameConfig has no such fields, and a training config that sets one is
+rejected with a message that says why, rather than with an unknown argument.
 """
+
+
+@dataclass
+class TrainingGameConfig:
+    """Configuration of the training rooms.
+
+    map_type, map_types, item_drops, item_kinds, item_drop_interval_sec,
+    sudden_death, lava_delay_sec and disabled_features are the run's room
+    settings (`RoomSettings`, which documents them and checks them here).
+
+    Raises:
+        ValueError: If the room settings break a rule of `RoomSettings`, naming
+            the field
+    """
+
+    room_name: str
+    map_type: str | None = None
+    max_game_duration_sec: int = 60
+    disable_respawn_timer: bool = True
+    map_types: list[str] | None = None
+    item_drops: bool = False
+    item_kinds: list[str] | None = None
+    item_drop_interval_sec: int | None = None
+    sudden_death: bool = False
+    lava_delay_sec: int | None = None
+    disabled_features: list[str] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        # Refuse settings that break a rule when the config is made, not when a
+        # room is first created
+        self.room_settings  # noqa: B018
+
+    @property
+    def room_settings(self) -> RoomSettings:
+        """The run's room settings, built from the fields as they are now (the
+        dataclass is mutable, and `asdict` serialises every field, so no copy is
+        kept).
+
+        Raises:
+            ValueError: If they break a rule of `RoomSettings`, naming the field
+        """
+        values = {name: getattr(self, name) for name in ROOM_SETTING_FIELDS}
+        try:
+            return RoomSettings.model_validate(values)
+        except ValidationError as e:
+            raise ValueError(f"game_config: {_validation_message(e)}") from None
+
+
+def _validation_message(error: ValidationError) -> str:
+    """A pydantic error's problems in one line, each naming its field."""
+    problems = []
+    for detail in error.errors():
+        message = str(detail["msg"]).removeprefix("Value error, ")
+        where = ".".join(str(part) for part in detail["loc"])
+        problems.append(f"{where}: {message}" if where else message)
+    return "; ".join(problems)
 
 
 DEFAULT_REGISTRY_PATH = "./model_registry"
@@ -322,8 +383,7 @@ class OrchestratorConfig:
             "game_config": {
                 key: value
                 for key, value in asdict(self.game_config).items()
-                if key not in UNUSED_GAME_CONFIG_KEYS
-                and not (key in ROOM_SETTING_FIELDS and _is_unset(value))
+                if not (key in ROOM_SETTING_FIELDS and _is_unset(value))
             },
             "ppo_config": self.ppo_config.model_dump(),
             "metrics_config": asdict(self.metrics_config),

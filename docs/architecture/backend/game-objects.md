@@ -6,8 +6,8 @@
 > **Code**: [`backend/pkg/server/game_objects/`](../../../backend/pkg/server/game_objects/),
 > [`backend/pkg/server/constants/`](../../../backend/pkg/server/constants/)
 >
-> **Related**: [Items: kinds, explosions and player items](items.md), [Blocks, jump pads, spikes,
-> crumbling platforms and bullets](blocks-and-hazards.md), [Physics](physics.md)
+> **Related**: [Items: kinds, explosions and player items](items.md), [Blocks, jump pads, spikes
+> and crumbling platforms](blocks-and-hazards.md), [Physics](physics.md)
 
 ## Game Objects
 

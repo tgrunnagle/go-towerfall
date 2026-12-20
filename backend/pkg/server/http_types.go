@@ -91,7 +91,8 @@ type TrainingStepRequest struct {
 // TrainingStepRoomRequest is one room's entry in a training step request.
 type TrainingStepRoomRequest struct {
 	RoomID string `json:"roomId"`
-	// PlayerToken must belong to a non-spectator player of the room
+	// PlayerToken must be that of the player who created the room, while it is in the room and
+	// not a spectator (see GameRoom.isCreatorToken)
 	PlayerToken string `json:"playerToken"`
 	// Reset resets the room for a new episode instead of advancing it
 	Reset bool `json:"reset,omitempty"`

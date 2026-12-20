@@ -153,7 +153,7 @@ func statesOf(objects []game_objects.GameObject) map[string]map[string]interface
 	return states
 }
 
-// ClearNonPlayerObjects removes all non-player objects (arrows, bullets, etc.) from the manager
+// ClearNonPlayerObjects removes all non-player objects (arrows, items, etc.) from the manager
 // and returns their IDs, so the caller can drop their event subscriptions.
 // This is used during game reset to clear the arena while keeping players. Unlike
 // RemoveObject it deletes the entries outright, and it also deletes the nil entries
@@ -165,7 +165,7 @@ func (m *GameObjectManager) ClearNonPlayerObjects() []string {
 
 	var removed []string
 	for _, id := range slices.Clone(m.order) {
-		// Keep player objects, remove everything else (arrows, bullets, etc.)
+		// Keep player objects, remove everything else (arrows, items, etc.)
 		if m.Objects[id].GetObjectType() != constants.ObjectTypePlayer {
 			m.removeLocked(id)
 			removed = append(removed, id)

@@ -188,4 +188,3 @@ respawn meanwhile all fall that way.
   moves down, and 40% while it moves up.
 - **Again**: taking another one while it lasts makes it last 8 s from then.
 - **End**: it ends after its time, at a `Reset()`, and at the start of a round.
-- **Bullets** keep no gravity.
