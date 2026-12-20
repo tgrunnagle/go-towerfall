@@ -407,8 +407,8 @@ the snapshots that pass.
 
 ### The champion pipeline
 
-The **champion pipeline** trains champion after champion for each difficulty in turn
-(easy, medium, then hard in [config/pipeline.yaml](config/pipeline.yaml)). Each
+The **champion pipeline** trains champion after champion for one difficulty per run
+(easy, medium or hard, each listed in [config/pipeline.yaml](config/pipeline.yaml)). Each
 **challenger run** is a lineup trainer run that stops at the first snapshot passing the
 champion gate; that snapshot is promoted into `<out>/champions/`, tagged with its
 difficulty and number, and the next run starts from it. Champion 0 of each difficulty
@@ -417,12 +417,25 @@ each later champion trains against its own snapshots, its lineage's newest three
 champions and its pool, so a **lineage** (the champions of one difficulty) plays only
 its own champions. A lineage ends `complete` after `champions_per_lineage` champions
 (5), `plateau` when a run spends `budget_decisions` (30,000,000) without a pass, or
-`failed` when champion 0's run does; the pipeline then goes on to the next difficulty.
-Run it against a server with `TRAINING_STEP_API_ENABLED=true`, such as `task compose`:
+`failed` when champion 0's run does. Run it against a server with
+`TRAINING_STEP_API_ENABLED=true`, such as `task compose`, naming the difficulty, which the
+config must list:
 
 ```bash
-uv run python scripts/train_pipeline.py config/pipeline.yaml \
+uv run python scripts/train_pipeline.py config/pipeline.yaml --difficulty easy \
     --url http://localhost:<backend port> --out checkpoints/pipeline
+```
+
+Running all three is three commands, in turn or at once. Runs of different difficulties
+can share one `--out` at the same time: they promote into its one champions registry, and
+each keeps its own state, lock and `STOP` file. Give each its own game server, as one run
+on the committed config uses up to 176 of the 256 stepped rooms a server allows:
+
+```bash
+task compose DEPLOY_NAME=easy     # and medium, hard; each prints its backend port
+uv run python scripts/train_pipeline.py config/pipeline.yaml --difficulty easy \
+    --url http://localhost:<easy backend port> --out checkpoints/pipeline
+# the same for medium and hard, each with its own deployment's port
 ```
 
 The config's fields are documented in [config/pipeline.yaml](config/pipeline.yaml):
@@ -437,17 +450,24 @@ any room is created. The output directory holds:
   report as `<difficulty>-<k>.json`. List them with
   `uv run python -m bot.cli model list --registry <out>/champions`; the `Champion`
   column shows each one's difficulty and number.
+- `<difficulty>/lineage.json`: the lineage's champions and end. Its current run is the
+  challenger after its last champion.
+- `<difficulty>/pipeline.lock`: held while that difficulty's pipeline runs.
 - `<difficulty>/challenger-<k>/`: each run's checkpoints, `gates/` reports, `spec.yaml`
   and scratch `registry/`.
-- `pipeline.json`: each lineage's champions and end, and the current run.
 
-To stop, `touch <out>/STOP`: the current run stops at its next step, or cuts its gate
-short, and saves a checkpoint, and the pipeline exits 3. Remove the file and continue
-with `--resume`, which continues that run from its newest checkpoint and loses no
-champion: one registered just before a stop is adopted, not promoted again. A second
-pipeline on the same `--out` is refused while one runs, and so is a finished or stopped
-one without `--resume`. The pipeline exits 0 when every lineage has its champion 0 and 1
-when one does not.
+To stop a run, `touch <out>/<difficulty>/STOP`: its current run stops at its next step,
+or cuts its gate short, and saves a checkpoint, and its pipeline exits 3; the other
+difficulties' runs go on. Remove the file and continue with `--resume`, which continues
+that run from its newest checkpoint and loses no champion: one registered just before a
+stop is adopted, not promoted again. A second pipeline of the same difficulty on the same
+`--out` is refused while one runs, and so is a finished or stopped one without `--resume`.
+A pipeline refuses to start while its `STOP`, or an `<out>/STOP`, is there, and refuses an
+`--out` made by the earlier pipeline that trained every difficulty in turn (it holds a
+`pipeline.json`). Upgrade every checkout that uses an `--out` first: an older one would
+start fresh there and delete live runs' directories. The pipeline exits 0 when its lineage
+has its champion 0 (`complete` or `plateau`), 1 when it ended `failed`, 2 on an error in
+the config, the arguments or `--out`, and 3 when stopped.
 
 A full lineage is up to 5 runs of up to 30,000,000 decisions, plus a gate of up to about
 4,700 episodes at each snapshot. For a quick look, lower `champions_per_lineage`,

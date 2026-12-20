@@ -152,20 +152,24 @@ stop step, STOP file, a passing snapshot, Ctrl+C or an error: checkpoint, worker
 
 ### Champion Pipeline
 ```
-train_pipeline.py pipeline.yaml --out <dir>
+train_pipeline.py pipeline.yaml --difficulty <d> --url <its own server> --out <dir>
+    (one process per difficulty; several may share <dir> at once)
     ↓
 load_pipeline_config() → every difficulty's specs built and validated
+<d> not listed, <dir>/pipeline.json or <dir>/STOP there → exit 2
     ↓
-for each difficulty, in order, until its lineage ends:
-    <out>/<difficulty>/challenger-<k>/: registry/ ← copy_model(the lineage's champions)
-                                         spec.yaml ← the template, lineups, gate
+hold <dir>/<d>/pipeline.lock; until the lineage ends:
+    <dir>/<d>/challenger-<k>/: registry/ ← copy_model(the lineage's champions)
+                               spec.yaml ← the template, lineups, gate
     LineupTrainer.run() (new network for k = 0, else from champion k-1)
-        passed → register_copy() into <out>/champions/ with difficulty and champion k
+        passed → register_copy() into <dir>/champions/ (shared, under its lock)
+                 with difficulty and champion k
         budget spent → lineage ends: failed (k = 0) or plateau
-        STOP or Ctrl+C → exit 3; --resume continues the run from its newest checkpoint
+        <dir>/<d>/STOP or Ctrl+C → exit 3; --resume continues the run from its
+                 newest checkpoint
     k = champions_per_lineage → lineage complete
     ↓
-<out>/pipeline.json after every change; exit 0 if every lineage has champion 0, else 1
+<dir>/<d>/lineage.json after every change; exit 0 if the lineage has champion 0, else 1
 ```
 
 ---
@@ -198,7 +202,7 @@ for each difficulty, in order, until its lineage ends:
 | Evaluation episodes | 100 | [orchestrator_config.py](../../../bot2/src/bot/training/orchestrator_config.py) |
 | Lineup spec network | None: the starting model's; without `init_model_id`, `network` is required (`NetworkConfig`, default 64 × 64 tanh) | [spec.py](../../../bot2/src/bot/training/lineups/spec.py) |
 | Lineup spec gate | None: snapshots are evaluated, not gated | [spec.py](../../../bot2/src/bot/training/lineups/spec.py) |
-| Pipeline difficulties | easy 6 decision steps (480 ms), medium 3 (240 ms), hard 1 (80 ms), in that order | [pipeline.yaml](../../../bot2/config/pipeline.yaml) |
+| Pipeline difficulties | easy 6 decision steps (480 ms), medium 3 (240 ms), hard 1 (80 ms); one per run | [pipeline.yaml](../../../bot2/config/pipeline.yaml) |
 | Champions per lineage | 5 | [champion_pipeline.py](../../../bot2/src/bot/training/champion_pipeline.py) |
 | Challenger budget | 30,000,000 decisions past the run's starting model, where its schedules end | [champion_pipeline.py](../../../bot2/src/bot/training/champion_pipeline.py) |
 
