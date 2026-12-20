@@ -20,7 +20,7 @@ Axios instance with 5s timeout. Base URL from `window.APP_CONFIG.BACKEND_API_URL
 | `getMaps()` | GET `/api/maps` | - | `{maps: [{type, name, theme, layout, canvas_size_x, canvas_size_y}]}` ([HTTP API](../backend/http-api.md#http-api)); returns `maps` |
 | `getItems()` | GET `/api/items` | - | `{items: [{kind, type, name, description}]}`; returns `items` |
 | `createGame()` | POST `/api/createGame` | `{playerName, roomName, mapType, roundsToWin, mapRotation, suddenDeath, teams, itemDrops, itemKinds?, itemDropIntervalSec?, disabledFeatures?}`; `disabledFeatures` only when an optional feature is off | `{success, roomId, playerId, playerToken, roomCode, roomName, roomPassword, canvasSizeX, canvasSizeY}`, or `{success, error}` (see Creating and joining under [HTTP API](../backend/http-api.md#http-api)) |
-| `joinGame()` | POST `/api/joinGame` | `{playerName, roomCode, roomPassword, isSpectator}` | `{success, roomId, playerId, playerToken, roomCode, isSpectator, canvasSizeX, canvasSizeY, trainingMode?, tickMultiplier?, maxGameDurationSec?, maxKills?}`, or `{success, error}` (see Creating and joining under [HTTP API](../backend/http-api.md#http-api)) |
+| `joinGame()` | POST `/api/joinGame` | `{playerName, roomCode, roomPassword, isSpectator}` | `{success, roomId, playerId, playerToken, roomCode, isSpectator, canvasSizeX, canvasSizeY, trainingMode?, tickMultiplier?, maxGameDurationSec?, maxKills?}`, or `{success, isSpectator, error}` (`isSpectator` false) (see Creating and joining under [HTTP API](../backend/http-api.md#http-api)) |
 | `listBots(roomId, playerToken)` | GET `/api/rooms/{id}/bots` | `X-Player-Token` | `{success, bots: [{botId, playerName}]}`; returns `bots` |
 | `addBot(roomId, playerToken, bot)` | POST `/api/rooms/{id}/bots` | `X-Player-Token`, `{botType, modelId?, playerName}` | `{success, botId}` |
 | `removeBot(roomId, playerToken, botId)` | DELETE `/api/rooms/{id}/bots/{botId}` | `X-Player-Token` | `{success}` |
@@ -70,7 +70,7 @@ takes the connection to the pod that holds the room (see
 
 | Type | Purpose |
 |------|---------|
-| `RejoinGameResponse` | Auth confirmation, room and player info, and the theme (payload in [WebSocket protocol](../backend/websocket.md#websocket-protocol)) (see [Blocks and backdrop](rendering.md#blocks-and-backdrop-blocklayerjs)) |
+| `RejoinGameResponse` | Auth confirmation, room and player info, and the theme (see [Blocks and backdrop](rendering.md#blocks-and-backdrop-blocklayerjs)); payload in [WebSocket protocol](../backend/websocket.md#websocket-protocol) |
 | `GameState` | Object states + events + training info or match + room effects, numbered by `seq` (see [Order of updates](#order-of-updates)). A full update also carries `mapTheme` (see [Blocks and backdrop](rendering.md#blocks-and-backdrop-blocklayerjs)). Also carries `simTimeMs`, which each object named in it keeps in its `clientState`, for the time left of an item, and which times the room effects and the item vote (see [Items](objects.md#items)), the countdown of a round (see [Match score](effects.md#match-score-matchscorejs)) and the lava (see [Lava](effects.md#lava-lavajs)) |
 | `Spectators` | `{spectators}`, the names of the room's spectators ([WebSocket protocol](../backend/websocket.md#websocket-protocol)) |
 | `ExitGameResponse` | Exit confirmation |

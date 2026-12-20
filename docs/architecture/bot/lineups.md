@@ -52,13 +52,13 @@ snapshots as self-play does. The learner, snapshots, generations and the opponen
   `sudden_death` and `disabled_features`, while `item_kinds`, `item_drop_interval_sec` and
   `lava_delay_sec` apply to every scenario with items or sudden death; `scenario_episodes` without
   `scenarios` is refused), decision steps (default 1; the learner decides every `decision_steps`
-  server steps of the rooms' 4 ticks, at most 12, and every step count of the spec counts
-  decisions), planned steps, stop step, seed, `max_episode_steps` (default 750, the server steps before a draw,
+  server steps of the rooms' 4 ticks, at most 12, and every step count of the spec but
+  `max_episode_steps` counts decisions), planned steps, stop step, seed, `max_episode_steps` (default 750, the server steps before a draw,
   in workers and evaluations), learning-rate and entropy schedules, PPO settings, 1v1 and
   free-for-all rewards, snapshot interval (default 1,000,000), checkpoint interval (default
   2,000,000), `opponent_sampling` (the latest, earlier and rule-based shares of a `pool` seat's draws,
   default 0.5, 0.3 and 0.2, which must sum to 1), evaluation episodes (default 200), extra
-  evaluations (an opponent and 1 to 3 opponents), a `gate` (the champion gate, see Gate below) and
+  evaluations (each an `opponent` and `num_opponents`, 1 to 3), a `gate` (the champion gate, see Gate below) and
   notes. It is read with
   `yaml.safe_load` and validated by Pydantic, which refuses unknown keys, an empty lineup or seat, a
   seat with both rule-based stages, a `decision_steps` below 1 or above 12, room settings that break
@@ -84,9 +84,10 @@ snapshots as self-play does. The learner, snapshots, generations and the opponen
   URL), `--registry`, `--out` (the checkpoint directory), `--resume` (a checkpoint of the run to
   continue) and `--device` (the learner's torch device, default `auto`) are its own;
   `--init-model-id` and `--stop-after <steps>` (counted from the starting model's steps) override
-  the spec, for short runs (`--stop-after` must be at least 1). It exits 2 on an invalid spec
-  (`LineupSpecError`) or the shipped registry (`CommittedRegistryError`), and 0 otherwise, also
-  after a STOP file or Ctrl+C. It gives torch 2 threads, as the worker processes are the
+  the spec, for short runs (`--stop-after` must be at least 1). It exits 2 on bad arguments, an
+  invalid spec (`LineupSpecError`) or the shipped registry (`CommittedRegistryError`), and 0 once
+  the run ends: at its stop step, a snapshot that passes its gate, a STOP file or Ctrl+C; any other
+  error ends it with a traceback. It gives torch 2 threads, as the worker processes are the
   parallelism, and quiets `httpx`'s log to warnings.
 
 **Schedules.** The learning rate falls linearly from `learning_rate.start` to 0 at the planned steps

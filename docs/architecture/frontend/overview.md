@@ -224,7 +224,7 @@ They connect via a global singleton:
 | Player pose rule | [PlayerPose.js](../../../frontend/public/PlayerPose.js) | `nextPose()` |
 | Backdrop and blocks | [BlockLayer.js](../../../frontend/public/BlockLayer.js) | `BlockLayer` |
 | Drawn position: snap to the server's, then extrapolate | [GameObject.js](../../../frontend/public/game_objects/GameObject.js) | `interpPosition()` |
-| Drawn direction: the server's | [GameObject.js](../../../frontend/public/game_objects/GameObject.js) | `interpDirection()` |
+| Drawn direction: the own aim for the current player, else the server's | [GameObject.js](../../../frontend/public/game_objects/GameObject.js) | `interpDirection()` |
 | Aim send decision | [Aim.js](../../../frontend/public/Aim.js) | `shouldSendAim()` |
 | React-game bridge | [GameWrapper.js](../../../frontend/src/components/GameWrapper.js) | `GameWrapper`, the `useEffect` that calls `initGame()` |
 | Create game form | [LandingPage.js](../../../frontend/src/pages/LandingPage.js) | `handleCreateGame()` |

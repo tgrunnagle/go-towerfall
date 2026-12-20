@@ -66,7 +66,8 @@ or `lava`, so such a state is never over and has no low gravity or lava.
 **BaseBot methods:** `update_state()`, `decide_actions()` (abstract), `get_own_player()`,
 `get_enemies()`
 
-**Teams:** in a room with [teams](../backend/matches.md#matches) `get_enemies()` leaves out the
+**Teams:** in a room with teams (a [match](../backend/matches.md#matches) with teams, or a [stepped
+room](../backend/training-step.md#stepped-rooms) created with `teams`) `get_enemies()` leaves out the
 bot's teammates, the living players whose `team` is its own, since nobody can harm a teammate. So a
 rule-based bot closes in on, aims at and shoots only players of the other team, also when a teammate
 is nearer, and it dodges only [enemy

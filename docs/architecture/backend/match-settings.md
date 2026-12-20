@@ -159,8 +159,9 @@ settings, pause and resume a match room at the end of a match, and move players 
 Pause under [Matches](matches.md#matches), and Changing the settings and Teams above). Implemented
 in [game_master.go](../../../backend/pkg/server/game_master.go). The endpoints of the game master
 in [settings_handlers.go](../../../backend/pkg/server/settings_handlers.go) share one check of the
-request (`gameMasterRequest()`, `gameMasterRequestFor()`): the token, the room, whether the player
-is the game master, and a training room, in the order of the bot endpoints (see the statuses under
+request (`gameMasterRequestFor()`): the token, the room and whether the player is the game master,
+in the order of the bot endpoints. For the settings, the pause and the resume,
+`gameMasterRequest()` then refuses a training room (see the statuses under
 [HTTP API](http-api.md#http-api) and [Bot players](bot-api.md#bot-players)).
 
 - **Game master**: the player of a room who may manage its bots, change its

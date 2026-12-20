@@ -72,7 +72,7 @@ stay. `initGame()` starts loading the sprite sheets (`sprites.load()`).
   mouse the aim device (`aimWithMouse()`)
 - `handleCanvasMouseDown/Up` - `Click` WebSocket message with position and button, through
   `startDraw()`, `releaseDraw()` and `catchOrCancel()`, which the pad calls too; a right-button
-  release goes straight to `sendClick()`. Any press on the page sends one, also on its buttons and
+  release goes straight to `sendClick()`. Any left or right press on the page sends one, also on its buttons and
   panels, except a click in a window over the page (a `dialog`, such as the window of settings,
   whose OK may lie over the room), so pressing OK during a round fires no arrow
 - `updatePad`, `sendPadChanges`, `losePad` - Controller input (see Controller below)
@@ -148,8 +148,9 @@ Manages game object instances, processes server updates, and renders to canvas.
 - `killCalls` - KillCalls instance, the calls of the kill feed (see [Kill feed](effects.md#kill-feed-killfeedjs))
 - `isGameMaster` - Whether the current player is the game master, set by `Game.setGameMaster()`,
   for the pause hint and the O key
-- `fullUpdateSeq`, `objectSeqs`, `trainingInfoSeq`, `matchSeq` - The order of updates, set by
-  `startUpdateOrder()` and checked by `isOutdated()` (see [Order of
+- `fullUpdateSeq`, `objectSeqs`, `trainingInfoSeq`, `matchSeq` - The order of updates, reset by
+  `startUpdateOrder()`: the first two are advanced by `recordUpdateOrder()` and read by
+  `isOutdated()`, the last two are checked in `handleGameStateUpdate()` (see [Order of
   updates](protocol.md#order-of-updates))
 
 **Key methods:**

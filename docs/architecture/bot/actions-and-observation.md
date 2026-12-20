@@ -145,10 +145,11 @@ plain dicts (`RoomSettings.create_fields`), not from these models.
 
 ### WebSocket Models (`models/websocket.py`)
 
-The messages of the [WebSocket protocol](../backend/websocket.md#websocket-protocol) that the game
-client speaks: `KeyStatusRequest` (`Key`), `PlayerClickRequest` (`Click`), `ClientStateRequest`
-(`ClientState`), `RejoinGameRequest/Response`, `ExitGameRequest/Response`, and the server's
-`ErrorMessage`.
+Models of the messages of the [WebSocket protocol](../backend/websocket.md#websocket-protocol) that
+the game client speaks: `KeyStatusRequest` (`Key`), `PlayerClickRequest` (`Click`),
+`ClientStateRequest` (`ClientState`), `RejoinGameRequest/Response`, `ExitGameRequest/Response`, and
+the server's `ErrorMessage`. `GameClient` builds and reads these messages as plain dicts, and
+ignores an `ErrorMessage`.
 
 ---
 

@@ -76,7 +76,7 @@ training options it took (`trainingMode`, `tickMultiplier`, `maxGameDurationSec`
 playerToken, roomId, roomCode, isSpectator, canvasSizeX, canvasSizeY}`, and for a training room
 also `trainingMode`, `tickMultiplier`, `maxGameDurationSec` and `maxKills`. The canvas is the
 map's (800x600 for every shipped map, see [Maps](maps.md#maps)). A refusal of either is
-`{success: false, error}`.
+`{success: false, error}`, and a refused join also carries `isSpectator: false`.
 
 **Reset:** `POST /api/rooms/{id}/reset` takes the token of any player or spectator of the room, with
 no game master check and no rate limit, from `X-Player-Token` or `Authorization: Bearer` only. Its

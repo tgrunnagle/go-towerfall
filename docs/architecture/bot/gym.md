@@ -173,14 +173,14 @@ Training through the CLI has one opponent.
 more request resets only the ended rooms; the returned observation is the new episode's first;
 `infos[i]["terminal_observation"]` holds the ended episode's last; `infos[i]["TimeLimit.truncated"]`
 is true when the time limit cut it off rather than a termination rule; and `infos[i]["episode"]`
-holds its return (`r`, the sum of its rewards), length in server steps (`l`), kills, deaths, outcome
+holds its return (`r`, the sum of its rewards), length in server steps (`l`), the
+wall seconds since the env was created (`t`, as SB3's `Monitor` reports), kills, deaths, outcome
 (`win`, `loss` or `draw`) and its `cause` (`arrow`, `stomp`, `other`, or `None` for a draw or a
 free-for-all won without a kill), whether it was a `trade` (see
 [Termination](#termination-gymterminationpy)), the agent's `catches`, `shots` and `dashes`, and its
 `scenario`: the map (`map`) and the five switches (`item_drops`, `sudden_death`, `jump_pads`,
 `spikes`, `crumbling_platforms`, each true or false) it was played with, those of the run's room
-settings when the rooms draw no scenarios, and `t`, the wall seconds since the env was created, as
-SB3's `Monitor` reports. `infos[i]["termination_reason"]` names the rule that ended it (see
+settings when the rooms draw no scenarios. `infos[i]["termination_reason"]` names the rule that ended it (see
 [Termination](#termination-gymterminationpy)). The opponent is reset for the ended envs.
 
 **Errors stop the run.** A step is not idempotent (replaying one advances the room twice), so it is
