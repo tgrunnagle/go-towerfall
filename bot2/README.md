@@ -250,7 +250,8 @@ uv run python scripts/train_lineups.py <spec>.yaml \
 
 Each lineup is a list of seats, and
 each seat a list of what may play it, drawn per episode: a model ID from the registry,
-`rule_based`, `rule_based_varied`, `latest` (the run's newest snapshot) or `pool` (drawn
+`rule_based`, `rule_based_varied`, `stationary` (a player that stands still and sends
+nothing), `latest` (the run's newest snapshot) or `pool` (drawn
 from the registry's models and the rule-based bot as self-play draws). A lineup of one
 seat is a 1v1 room; more seats make a free-for-all. `decision_steps` (default 1, at most
 12) sets how many of the rooms' 4-tick steps each decision of the learner spans; its
@@ -260,6 +261,32 @@ names a model the registry does not hold, one whose network does not fit the sta
 model, or one whose interval is not a multiple of 4 ticks, is refused with the field
 named. `--init-model-id` starts from another registry model, such as a
 snapshot of an earlier run, and `--stop-after` stops a number of steps after it.
+
+A spec can start from a new network instead of a registry model: leave out
+`init_model_id` and give the network. The run then starts at step 0, with the PPO
+defaults of `PPOConfig` for the settings the spec leaves out, and its registry can be
+empty. `latest` cannot be named without a starting model, since there is no model to
+play before the first snapshot:
+
+```yaml
+network:
+  hidden_sizes: [64, 64]
+  activation: tanh      # tanh, relu or elu
+```
+
+A spec's `gate` runs the champion gate (see below) at each snapshot, in place of its
+evaluations. The snapshot is registered once its gate has finished, with the gate's
+cells as its evaluations, the report goes to `<out>/gates/<model id>.json`, and the
+first snapshot that passes stops the run. A STOP during a gate registers nothing, and
+`--resume` gates that snapshot again:
+
+```yaml
+gate:
+  config:              # a gate config, as `model gate --config` reads it
+    episodes:
+      rule_based_main: 512
+  previous: [ppo_gen_007, ppo_gen_004]   # the previous champions, newest first
+```
 
 Instead of fixed room settings, a spec can have its rooms draw **scenarios** from a
 deck, so one run trains on every map and every combination of items, sudden death and
@@ -375,6 +402,57 @@ A full gate of champion 3 or later is about 4,700 episodes. Lower the episode co
 quick look: the hazard switch cells, which count only the main cell's episodes on maps
 with that hazard, are already the tightest. Each map's share of a cell shrinks as maps are
 added, so raise the counts with them. See `docs/architecture/bot.md`, Evaluation, for every rule.
+A lineup spec's `gate` runs it at each snapshot, and the champion pipeline below promotes
+the snapshots that pass.
+
+### The champion pipeline
+
+The **champion pipeline** trains champion after champion for each difficulty in turn
+(easy, medium, then hard in [config/pipeline.yaml](config/pipeline.yaml)). Each
+**challenger run** is a lineup trainer run that stops at the first snapshot passing the
+champion gate; that snapshot is promoted into `<out>/champions/`, tagged with its
+difficulty and number, and the next run starts from it. Champion 0 of each difficulty
+starts from a new network, against a stationary player and the rule-based bots, and
+each later champion trains against its own snapshots, its lineage's newest three
+champions and its pool, so a **lineage** (the champions of one difficulty) plays only
+its own champions. A lineage ends `complete` after `champions_per_lineage` champions
+(5), `plateau` when a run spends `budget_decisions` (30,000,000) without a pass, or
+`failed` when champion 0's run does; the pipeline then goes on to the next difficulty.
+Run it against a server with `TRAINING_STEP_API_ENABLED=true`, such as `task compose`:
+
+```bash
+uv run python scripts/train_pipeline.py config/pipeline.yaml \
+    --url http://localhost:<backend port> --out checkpoints/pipeline
+```
+
+The config's fields are documented in [config/pipeline.yaml](config/pipeline.yaml):
+the difficulties with their decision steps and optional gate overrides, the champions
+per lineage, the budget, the scenarios every run and gate draws, the gate's defaults,
+and `challenger`, the lineup spec every run starts from without the fields the pipeline
+sets (its starting model, lineups, seed, gate, decision steps, planned and stop steps,
+and scenarios). Unknown keys and invalid values are refused, naming the field, before
+any room is created. The output directory holds:
+
+- `champions/`: the champions registry, every difficulty's, and each champion's gate
+  report as `<difficulty>-<k>.json`. List them with
+  `uv run python -m bot.cli model list --registry <out>/champions`; the `Champion`
+  column shows each one's difficulty and number.
+- `<difficulty>/challenger-<k>/`: each run's checkpoints, `gates/` reports, `spec.yaml`
+  and scratch `registry/`.
+- `pipeline.json`: each lineage's champions and end, and the current run.
+
+To stop, `touch <out>/STOP`: the current run stops at its next step, or cuts its gate
+short, and saves a checkpoint, and the pipeline exits 3. Remove the file and continue
+with `--resume`, which continues that run from its newest checkpoint and loses no
+champion: one registered just before a stop is adopted, not promoted again. A second
+pipeline on the same `--out` is refused while one runs, and so is a finished or stopped
+one without `--resume`. The pipeline exits 0 when every lineage has its champion 0 and 1
+when one does not.
+
+A full lineage is up to 5 runs of up to 30,000,000 decisions, plus a gate of up to about
+4,700 episodes at each snapshot. For a quick look, lower `champions_per_lineage`,
+`budget_decisions`, the template's `snapshot_interval` and the gate's episodes and
+thresholds in a copy of the config.
 
 ### Shipping a model
 

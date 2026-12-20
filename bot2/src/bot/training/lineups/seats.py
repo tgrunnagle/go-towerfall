@@ -10,6 +10,7 @@ seat may name:
   before the first
 - `pool`: a draw from the opponent pool, as `OpponentPool.draw` makes it, whose
   rule-based share plays `rule_based_varied`
+- `stationary`: a player that sends no events and stands where it spawns
 
 This module imports no torch: worker processes use it.
 """
@@ -25,8 +26,17 @@ RULE_BASED = "rule_based"
 RULE_BASED_VARIED = "rule_based_varied"
 LATEST = "latest"
 POOL = "pool"
+STATIONARY = "stationary"
+"""The seat entry that sends no events; `ModelOpponent` plays it as the stage of
+that name (`bot.gym.opponents.STATIONARY`), which this module cannot import."""
 
-SEAT_KEYWORDS: tuple[str, ...] = (RULE_BASED, RULE_BASED_VARIED, LATEST, POOL)
+SEAT_KEYWORDS: tuple[str, ...] = (
+    RULE_BASED,
+    RULE_BASED_VARIED,
+    LATEST,
+    POOL,
+    STATIONARY,
+)
 """The seat entries that are not registry model IDs."""
 
 
@@ -106,7 +116,8 @@ class SeatChooser:
         self._sampling = sampling or PoolSampling()
 
     def __call__(self, env_index: int, episode: int) -> str | None:
-        """The player of an env's episode: a model ID, or None for the rule-based bot."""
+        """The player of an env's episode: a model ID, `stationary`, or None for the
+        rule-based bot."""
         rng = np.random.default_rng(
             [self._seed, self._worker, self._seat, env_index, episode]
         )

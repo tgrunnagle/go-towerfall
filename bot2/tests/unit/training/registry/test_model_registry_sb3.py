@@ -536,3 +536,58 @@ class TestModelRegistrySb3:
 
         listed = ModelRegistry(registry_path).list_models()
         assert [m.generation for m in listed] == list(range(CONCURRENT_REGISTRATIONS))
+
+
+class TestRegisterCopy:
+    """A champion's promotion: a copy registered as the next generation (#427)."""
+
+    def test_copy_is_the_next_generation(self, tmp_path: Path) -> None:
+        from tests.unit.registry_models import add_sb3_model
+
+        source = ModelRegistry(tmp_path / "scratch")
+        add_sb3_model(source)
+        snapshot = add_sb3_model(source, total_timesteps=500, decision_ticks=12)
+        target = ModelRegistry(tmp_path / "champions")
+        add_sb3_model(target)
+
+        copy_id = target.register_copy(
+            source, snapshot, notes="promoted", difficulty="medium", champion=0
+        )
+        assert copy_id == "ppo_gen_001"
+        original = source.get_metadata(snapshot)
+        copy = target.get_metadata(copy_id)
+        assert (copy.generation, copy.difficulty, copy.champion, copy.notes) == (
+            1,
+            "medium",
+            0,
+            "promoted",
+        )
+        assert copy.checkpoint_path == "models/ppo_gen_001/model.zip"
+        assert copy.decision_ticks == 12
+        assert copy.training_metrics == original.training_metrics
+        assert copy.created_at >= original.created_at
+        assert (target.registry_path / copy.checkpoint_path).read_bytes() == (
+            source.registry_path / original.checkpoint_path
+        ).read_bytes()
+        target.get_sb3_model(copy_id, device="cpu")
+        # The source keeps its model as it was.
+        assert source.get_metadata(snapshot) == original
+
+    def test_bad_copy_frees_the_generation(self, tmp_path: Path) -> None:
+        from tests.unit.registry_models import add_sb3_model
+
+        source = ModelRegistry(tmp_path / "scratch")
+        snapshot = add_sb3_model(source)
+        target = ModelRegistry(tmp_path / "champions")
+        with pytest.raises(ValueError, match="difficulty"):
+            target.register_copy(
+                source,
+                snapshot,
+                notes=None,
+                difficulty=cast(Any, "brutal"),
+                champion=0,
+            )
+        with pytest.raises(ModelNotFoundError):
+            target.register_copy(source, "ppo_gen_009", notes=None)
+        assert target.list_models() == []
+        assert target.get_next_generation() == 0

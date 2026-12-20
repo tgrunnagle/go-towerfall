@@ -32,13 +32,14 @@ import numpy as np
 from bot.bots.base_bot import BotAction
 from bot.bots.neural_net_bot import ControlsModel
 from bot.controls import Controls, controls_in_effect, map_controls
-from bot.gym.opponents import RuleBasedOpponent
+from bot.gym.opponents import STATIONARY, RuleBasedOpponent
 from bot.models import TICK_MS, GameState
 from bot.observation.egocentric import EgocentricObservationBuilder
 
 ModelChooser = Callable[[int, int], str | None]
 """The model for an env's episode, from the env index and the episode number:
-a model ID, or None for the rule-based bot."""
+a model ID, `stationary` (`STATIONARY`) for a player that sends no events, or None
+for the rule-based bot."""
 
 DecisionTicks = Callable[[str], int]
 """A model's decision interval in 20 ms ticks, from its ID."""
@@ -108,6 +109,8 @@ class ModelOpponent:
                 events[i] = self._rule_based.decide(
                     i, state, player_ids[i], sim_times_ms[i]
                 )
+            elif model_id == STATIONARY:
+                continue
             elif self._decides(model_id, sim_times_ms[i] - episode.start_ms):
                 envs_by_model.setdefault(model_id, []).append(i)
 
@@ -171,5 +174,6 @@ class ModelOpponent:
             self._episodes[i] = _Episode(number, self._choose_model(i, number))
 
     def model_id(self, env_index: int) -> str | None:
-        """The model playing an env's current episode (None: the rule-based bot)."""
+        """The model playing an env's current episode (None: the rule-based bot;
+        `stationary`: nobody)."""
         return self._episodes[env_index].model_id
