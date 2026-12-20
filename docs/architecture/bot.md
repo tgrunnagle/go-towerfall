@@ -23,20 +23,26 @@ bot2/src/bot/
 ├── geometry.py             # Displacement in a room whose edges wrap (bots and observation)
 ├── bots/                   # Bot implementations (rule-based, trained)
 ├── cli/                    # Typer CLI commands
+│   └── utils/              # Output and progress helpers of the commands
 ├── client/                 # Game server communication (HTTP/WebSocket)
 ├── config/                 # Configuration models (Pydantic/YAML)
 ├── dashboard/              # Training metrics visualization
 ├── gym/                    # Stepped vector environment, opponents, reward, termination
 ├── models/                 # Pydantic data models for game state
+│   ├── base.py             # Point and BaseObjectState, the base of the object models
+│   └── room_settings.py    # RoomSettings: the maps and settings a run's rooms are created with
 ├── observation/            # State-to-observation conversion
 ├── service/                # The Bot Service: live bots, over an HTTP API
 └── training/               # Orchestration, metrics, model registry
+    ├── server_manager.py   # GameServerManager and TrainingGameConfig: the training games' settings
+    ├── exceptions.py       # GameServerError and its subclasses, the errors of GameServerManager
     ├── lineups/            # The lineup trainer: lineup specs, worker processes, snapshots
     ├── metrics/            # Logging infrastructure
     └── registry/           # Model persistence and versioning
 
 bot2/models/                # The shipped models: a registry with none until one is trained on the current observation
 bot2/scripts/
+├── coverage_table.py       # Per-package Markdown table from a coverage.py JSON report (task bot2:test:unit:cover)
 ├── train_lineups.py        # Runs a lineup spec (bot.training.lineups); parses arguments only
 ├── train_pipeline.py       # Runs the champion pipeline (bot.training.champion_pipeline); parses arguments only
 └── train_free_for_all.py   # How ppo_gen_002 was made; takes the registry of its starting models
@@ -63,12 +69,12 @@ The **control mapping** is the function from the previous controls, the wanted c
 
 | Reference | Description |
 |-----------|-------------|
-| [controls.py:65-78](../../bot2/src/bot/controls.py#L65-L78) | `Move`, `Shoot` - Horizontal movement and shoot controls |
-| [controls.py:87](../../bot2/src/bot/controls.py#L87) | `CONTROL_DIMS = (3, 2, 2, 2, 3, 16)` |
-| [controls.py:110-176](../../bot2/src/bot/controls.py#L110-L176) | `Controls` - Held controls, `from_action()` / `to_action()` |
-| [controls.py:192-223](../../bot2/src/bot/controls.py#L192-L223) | `click_target()` - Click point along the aim, inside the room |
-| [controls.py:235-249](../../bot2/src/bot/controls.py#L235-L249) | `controls_in_effect()` - Previous controls for the next step |
-| [controls.py:273-339](../../bot2/src/bot/controls.py#L273-L339) | `map_controls()` - The control mapping |
+| [controls.py](../../bot2/src/bot/controls.py) | `Move`, `Shoot` - Horizontal movement and shoot controls |
+| [controls.py](../../bot2/src/bot/controls.py) | `CONTROL_DIMS = (3, 2, 2, 2, 3, 16)` |
+| [controls.py](../../bot2/src/bot/controls.py) | `Controls` - Held controls, `from_action()` / `to_action()` |
+| [controls.py](../../bot2/src/bot/controls.py) | `click_target()` - Click point along the aim, inside the room |
+| [controls.py](../../bot2/src/bot/controls.py) | `controls_in_effect()` - Previous controls for the next step |
+| [controls.py](../../bot2/src/bot/controls.py) | `map_controls()` - The control mapping |
 
 ---
 
@@ -80,7 +86,7 @@ Training uses Stable-Baselines3's `PPO` with `MlpPolicy`: separate policy and va
 
 ### Data Models (`models/`)
 
-Pydantic v2 models for type-safe game state serialization. All models use `model_config = ConfigDict(populate_by_name=True)` with field aliases for snake_case/camelCase mapping.
+Pydantic v2 models for type-safe game state serialization. The models of the server's messages and states, from `Point` and `BaseObjectState` in [base.py](../../bot2/src/bot/models/base.py) on, use `model_config = ConfigDict(populate_by_name=True)` with field aliases for snake_case/camelCase mapping. Not all do: `GameConstants` is a plain `BaseModel`, and `RoomSettings`, `ScenarioSpec` and `ScenarioSettings` are frozen and refuse unknown keys (`ConfigDict(frozen=True, extra="forbid")`).
 
 `ModelMetadata`, the registry's record of a trained model (with its `decision_ticks` and, for a champion, its `difficulty` and `champion` number), is under [Model Registry](#model-registry-trainingregistry).
 
@@ -134,17 +140,17 @@ Async communication with the Go backend.
 
 | Reference | Description |
 |-----------|-------------|
-| [game_client.py:40-44](../../bot2/src/bot/client/game_client.py#L40-L44) | `ClientMode` enum - WEBSOCKET or REST mode |
-| [game_client.py:60-727](../../bot2/src/bot/client/game_client.py#L60-L727) | `GameClient` - Unified HTTP/WebSocket client |
+| [game_client.py](../../bot2/src/bot/client/game_client.py) | `ClientMode` enum - WEBSOCKET or REST mode |
+| [game_client.py](../../bot2/src/bot/client/game_client.py) | `GameClient` - Unified HTTP/WebSocket client |
 | [http_client.py](../../bot2/src/bot/client/http_client.py) | `GameHTTPClient` - Low-level REST wrapper |
 
 **WebSocket URL:** in WebSocket mode the client opens one connection per game, to `ws_url` with `roomId=<room ID>` added to its query. A query that `ws_url` has already is kept. A dropped connection is not opened again.
 
 **Order of full updates:** updates can arrive in another order than the server read their states in (see [backend.md](backend.md#websocket-protocol)). The client drops a full update whose `seq` is lower than that of the last full one it applied to its cached state, so a late one cannot bring back the blocks of a map the room has left in a [match with map rotation](backend.md#matches). It still passes the message to its handlers, which read the cached state. Other updates apply whatever their `seq`: they carry no blocks, only the [crumbling platforms](#game-state-modelsgame_statepy) that changed. A new connection starts the order again.
 
-**Key methods:** `create_game()`, `join_game()`, `get_game_state()`, `step()`, `send_keyboard_input()`, `send_direction()`
+**Key methods:** `connect()`, `create_game()`, `join_game()`, `get_game_state()`, `wait_for_game_state()`, `send_keyboard_input()`, `send_mouse_input()`, `send_direction()`, `register_message_handler()` / `unregister_message_handler()`, `reset_game()`, `get_stats()`, `exit_game()`, `wait_closed()`, `close()`. It has no step method: the stepped environment steps rooms itself (below).
 
-**Key endpoints:** `/api/createGame`, `/api/joinGame`, `/api/rooms/{id}/state`, `/api/rooms/{id}/players/{pid}/actions`. The stepped environment calls `/api/createGame`, `/api/joinGame` and `/api/training/step` itself, with one synchronous `httpx.Client`.
+**Key endpoints:** `/api/createGame`, `/api/joinGame`, `/api/rooms/{id}/state`, `/api/rooms/{id}/players/{pid}/action`. The stepped environment calls `/api/createGame`, `/api/joinGame` and `/api/training/step` itself, with one synchronous `httpx.Client`.
 
 ---
 
@@ -156,12 +162,12 @@ One environment, built on the server's stepped rooms. The server must run with `
 
 | Reference | Description |
 |-----------|-------------|
-| [stepped_env.py:320](../../bot2/src/bot/gym/stepped_env.py#L320) | `SteppedVecEnv` - SB3 `VecEnv` over stepped rooms |
-| [stepped_env.py:480](../../bot2/src/bot/gym/stepped_env.py#L480) | `reset()` - Create rooms on first use, then one reset step |
-| [stepped_env.py:500](../../bot2/src/bot/gym/stepped_env.py#L500) | `step_wait()` - One step request per server step of a decision, then one reset request for ended envs |
+| [stepped_env.py](../../bot2/src/bot/gym/stepped_env.py) | `SteppedVecEnv` - SB3 `VecEnv` over stepped rooms |
+| [stepped_env.py](../../bot2/src/bot/gym/stepped_env.py) | `reset()` - Create rooms on first use, then one reset step |
+| [stepped_env.py](../../bot2/src/bot/gym/stepped_env.py) | `step_wait()` - One step request per server step of a decision, then one reset request for ended envs |
 | [opponents.py](../../bot2/src/bot/gym/opponents.py) | `Opponent` Protocol, `StationaryOpponent`, `RuleBasedOpponent`, `VariedRuleBasedOpponent`, `make_opponent()`, `evaluation_stage()` |
-| [stepped_env.py:124](../../bot2/src/bot/gym/stepped_env.py#L124) | `SteppedEnvError` and its subclasses `TrainingStepAPIDisabledError`, `RoomStepError`, `SimTimeMismatchError` |
-| [stepped_env.py:241](../../bot2/src/bot/gym/stepped_env.py#L241) | `CoalescingTransport` - Sends each request in one write |
+| [stepped_env.py](../../bot2/src/bot/gym/stepped_env.py) | `SteppedEnvError` and its subclasses `TrainingStepAPIDisabledError`, `RoomStepError`, `SimTimeMismatchError` |
+| [stepped_env.py](../../bot2/src/bot/gym/stepped_env.py) | `CoalescingTransport` - Sends each request in one write |
 | [scenarios.py](../../bot2/src/bot/models/scenarios.py) | `ScenarioSpec`, `ScenarioSettings`, `Scenario`, `build_scenarios()`, `ScenarioDeck` - The scenarios a run's rooms draw, and the deck that deals them |
 
 **Spaces:** `action_space = MultiDiscrete(CONTROL_DIMS)` = `MultiDiscrete([3, 2, 2, 2, 3, 16])`; `observation_space = Box([-1, 1], shape=(EgocentricObservationConfig().total_size,))`, 573 with the defaults.
@@ -196,9 +202,9 @@ Instead of a deck, `room_scenarios` gives each room a list of scenarios up front
 
 | Reference | Description |
 |-----------|-------------|
-| [reward.py:35-53](../../bot2/src/bot/gym/reward.py#L35-L53) | `RewardConfig` - Reward parameters |
-| [reward.py:56-80](../../bot2/src/bot/gym/reward.py#L56-L80) | `RewardFunction` Protocol |
-| [reward.py:83-198](../../bot2/src/bot/gym/reward.py#L83-L198) | `StandardRewardFunction` - Default implementation |
+| [reward.py](../../bot2/src/bot/gym/reward.py) | `RewardConfig` - Reward parameters |
+| [reward.py](../../bot2/src/bot/gym/reward.py) | `RewardFunction` Protocol |
+| [reward.py](../../bot2/src/bot/gym/reward.py) | `StandardRewardFunction` - Default implementation |
 
 **Defaults:** kill_reward=1.0, death_penalty=-1.0, timestep_penalty=-0.001, stomp_kill_reward=None (a stomp earns `kill_reward`). A training config's `stomp_kill_reward` sets the last one; a value below 1.0 trains a bot that wins more by arrow and less by landing on the opponent. `win_reward` (0.0), which the environment adds when the agent wins the episode, is for free-for-alls, where a kill is not yet a win.
 
@@ -206,9 +212,9 @@ Instead of a deck, `room_scenarios` gives each room a list of scenarios up front
 
 | Reference | Description |
 |-----------|-------------|
-| [termination.py:66](../../bot2/src/bot/gym/termination.py#L66) | `TerminationConfig` - Episode end conditions; `one_life()` preset |
-| [termination.py:161](../../bot2/src/bot/gym/termination.py#L161) | `TerminationTracker` - Track and check conditions |
-| [termination.py:49](../../bot2/src/bot/gym/termination.py#L49) | `episode_outcome()` - Win, loss or draw from an episode's kills and deaths |
+| [termination.py](../../bot2/src/bot/gym/termination.py) | `TerminationConfig` - Episode end conditions; `one_life()` preset |
+| [termination.py](../../bot2/src/bot/gym/termination.py) | `TerminationTracker` - Track and check conditions |
+| [termination.py](../../bot2/src/bot/gym/termination.py) | `episode_outcome()` - Win, loss or draw from an episode's kills and deaths |
 
 **Defaults:** max_timesteps=10000, max_deaths=5, use_game_over_signal=True. A termination condition met on the step that also reaches `max_timesteps` terminates the episode rather than truncating it.
 
@@ -228,12 +234,12 @@ The reward is unchanged (+1 per kill, -1 per death, -0.001 per step), so a win a
 
 | Reference | Description |
 |-----------|-------------|
-| [opponents.py:85](../../bot2/src/bot/gym/opponents.py#L85) | `Opponent` Protocol; `unknown_opponent_message()` |
-| [opponents.py:108](../../bot2/src/bot/gym/opponents.py#L108) | `StationaryOpponent`, `stationary_opponent` |
-| [opponents.py:127](../../bot2/src/bot/gym/opponents.py#L127) | `RuleBasedOpponent` - One `RuleBasedBot` per env |
-| [opponents.py:174](../../bot2/src/bot/gym/opponents.py#L174) | `VariedRuleBasedOpponent` - The same, with settings drawn per episode |
-| [opponents.py:210](../../bot2/src/bot/gym/opponents.py#L210) | `make_opponent(stage, seed)` |
-| [opponents.py:67](../../bot2/src/bot/gym/opponents.py#L67) | `evaluation_stage(opponent)` - The stage a training run is evaluated against |
+| [opponents.py](../../bot2/src/bot/gym/opponents.py) | `Opponent` Protocol; `unknown_opponent_message()` |
+| [opponents.py](../../bot2/src/bot/gym/opponents.py) | `StationaryOpponent`, `stationary_opponent` |
+| [opponents.py](../../bot2/src/bot/gym/opponents.py) | `RuleBasedOpponent` - One `RuleBasedBot` per env |
+| [opponents.py](../../bot2/src/bot/gym/opponents.py) | `VariedRuleBasedOpponent` - The same, with settings drawn per episode |
+| [opponents.py](../../bot2/src/bot/gym/opponents.py) | `make_opponent(stage, seed)` |
+| [opponents.py](../../bot2/src/bot/gym/opponents.py) | `evaluation_stage(opponent)` - The stage a training run is evaluated against |
 | [model_opponent.py](../../bot2/src/bot/gym/model_opponent.py) | `ModelOpponent` - Registry models as the opponent, one per episode |
 
 The opponent is passed to `SteppedVecEnv`. It is a callable from the batch of game states, each room's opponent player ID and each room's sim time (ms) to one list of events per room, and it has `reset(env_indices)`, which the environment calls for the envs whose episode ended (and for every env on `reset()`). Its events go in the same step request as the agent's, so the environment still makes one request per server step. It is called on every server step, also between the agent's decisions.
@@ -331,11 +337,11 @@ High-level training coordination and self-play.
 
 | Reference | Description |
 |-----------|-------------|
-| [orchestrator.py:183](../../bot2/src/bot/training/orchestrator.py#L183) | `TrainingOrchestrator` - Builds and trains the SB3 model |
-| [orchestrator.py:143](../../bot2/src/bot/training/orchestrator.py#L143) | `_TrainingCallback` - SB3 callback feeding the orchestrator |
-| [orchestrator.py:62](../../bot2/src/bot/training/orchestrator.py#L62) | `EnvSpec`, `EnvFactory`, `stepped_env_factory` - How the environments are built |
-| [orchestrator.py:355](../../bot2/src/bot/training/orchestrator.py#L355) | `load_checkpoint()` - Resume from an SB3 archive |
-| [policy_rollout.py:195](../../bot2/src/bot/training/policy_rollout.py#L195) | `run_policy_episodes()` - Play whole episodes with a policy; `wilson_interval()` |
+| [orchestrator.py](../../bot2/src/bot/training/orchestrator.py) | `TrainingOrchestrator` - Builds and trains the SB3 model |
+| [orchestrator.py](../../bot2/src/bot/training/orchestrator.py) | `_TrainingCallback` - SB3 callback feeding the orchestrator |
+| [orchestrator.py](../../bot2/src/bot/training/orchestrator.py) | `EnvSpec`, `EnvFactory`, `stepped_env_factory` - How the environments are built |
+| [orchestrator.py](../../bot2/src/bot/training/orchestrator.py) | `load_checkpoint()` - Resume from an SB3 archive |
+| [policy_rollout.py](../../bot2/src/bot/training/policy_rollout.py) | `run_policy_episodes()` - Play whole episodes with a policy; `wilson_interval()` |
 
 **Key methods:** `setup()`, `train()`, `load_checkpoint()`, `register_callback()`, `register_step_callback()`, `stop()`, `cleanup()`
 
@@ -355,8 +361,8 @@ High-level training coordination and self-play.
 
 | Reference | Description |
 |-----------|-------------|
-| [orchestrator_config.py:67](../../bot2/src/bot/training/orchestrator_config.py#L67) | `MetricsLoggerConfig` |
-| [orchestrator_config.py:104](../../bot2/src/bot/training/orchestrator_config.py#L104) | `OrchestratorConfig` - Full training config |
+| [orchestrator_config.py](../../bot2/src/bot/training/orchestrator_config.py) | `MetricsLoggerConfig` |
+| [orchestrator_config.py](../../bot2/src/bot/training/orchestrator_config.py) | `OrchestratorConfig` - Full training config |
 
 `ticks_per_step` (default 4) sets the environment's server step length. `decision_steps` (default 1) is how many server steps each decision of the learner spans (see [Decision steps](#stepped-vector-environment-gymstepped_envpy)); a value below 1, or a `ticks_per_step × decision_steps` above 50 (1 s), is refused naming `decision_steps`. Training and every evaluation the run records step at it, and the run's models record `ticks_per_step × decision_steps` (`OrchestratorConfig.decision_ticks`) as `decision_ticks`. Every step count of a run counts decisions: `total_timesteps`, `ppo_config.core.n_steps`, and the checkpoint, evaluation, log and snapshot intervals. So at `decision_steps: 3` the same settings cover three times the sim time and send three times the requests, and `gamma` discounts per decision; no default changes with it. The episode's time limit is `game_config.max_game_duration_sec` of sim time (`max_episode_steps`, 750 server steps with the defaults, at any `decision_steps`); the stepped environment also reads `game_config`'s room settings (see [Room settings](#stepped-vector-environment-gymstepped_envpy): `map_type` or `map_types`, `item_drops`, `item_kinds`, `item_drop_interval_sec`, `sudden_death`, `lava_delay_sec`, `disabled_features`; refused naming the field when they break a rule), for training and every evaluation, and `disable_respawn_timer`. `to_dict` leaves the room settings at their defaults out. A config that sets `tick_multiplier` or `max_kills` (fields `GameServerManager` still uses) is rejected. `opponent` is the stage trained against (`stationary`, `rule_based` or `rule_based_varied`) or `self_play`; see Opponents for the stage each is evaluated against. `opponent_model_id` names one registry model to train against instead, and cannot be combined with `self_play`. `checkpoint_dir` is unset by default: the CLI then keeps checkpoints in the run directory, and an orchestrator built without the CLI uses `./checkpoints` (`resolved_checkpoint_dir`). `init_model_id` names the registry model whose weights a new run starts from, with any opponent (unset: a new network; see [Main Orchestrator](#main-orchestrator-trainingorchestratorpy)). `snapshot_interval` (default 500,000) and `opponent_sampling` (`latest` 0.5, `earlier` 0.3, `rule_based` 0.2, which must sum to 1) apply to self-play.
 
@@ -400,11 +406,11 @@ The CLI trains against one opponent in one process. The lineup trainer trains on
 - **Lineup**: the seats of one worker's rooms. One seat is a 1v1 room, with one-life episodes; more than one is a free-for-all, which the last one standing wins (`TerminationConfig.last_one_standing`).
 - **Lineup spec**: a YAML file naming a run's starting model (`init_model_id`, a registry ID in the run's registry) or a new network (`network`, the hidden sizes and activation as `PPOConfig.network` takes them), lineups, rooms per worker, room settings (the fields of [Room settings](#stepped-vector-environment-gymstepped_envpy), flat, which every worker's rooms and every evaluation are created with) or `scenarios` (a [`ScenarioSpec`](#stepped-vector-environment-gymstepped_envpy) block, which every worker's rooms and every evaluation draw from a deck, a room taking a new card every `scenario_episodes`, default 20, of its episodes; refused together with `map_type`, `map_types`, `item_drops`, `sudden_death` and `disabled_features`, while `item_kinds`, `item_drop_interval_sec` and `lava_delay_sec` apply to every scenario with items or sudden death; `scenario_episodes` without `scenarios` is refused), decision steps (default 1; the learner decides every `decision_steps` server steps of the rooms' 4 ticks, at most 12, and every step count of the spec counts decisions), planned steps, stop step, seed, learning-rate and entropy schedules, PPO settings, 1v1 and free-for-all rewards, snapshot interval (default 1,000,000), checkpoint interval, evaluation episodes (default 200), extra evaluations, a `gate` (see Gate below) and notes. It is read with `yaml.safe_load` and validated by Pydantic, which refuses unknown keys, an empty lineup or seat, a seat with both rule-based stages, a `decision_steps` below 1 or above 12, room settings that break a rule, a stop step past the planned steps, `network` together with `init_model_id`, neither of them, `latest` in a seat or an extra evaluation without `init_model_id` (a new learner has no model before its first snapshot), a gate whose `ticks_per_step` does not divide the learner's `4 × decision_steps`, and a gate's `previous` that names more than 3 champions, an empty name or one twice. `check_spec` then refuses, naming the field, a model the run's registry does not hold, a model whose observation size, action dims or activation differ from the learner's (the starting model's; for a new network the current observation's and controls' and the network's activation), a model whose `decision_ticks` is not a multiple of the rooms' 4 ticks per step (naming the model and both values), a previous champion whose `decision_ticks` is not a multiple of the gate's `ticks_per_step`, `network` with `--init-model-id`, and a stop step not above the starting model's steps (0 for a new network). The PPO settings it leaves out are the starting model's, or for a new network `PPOConfig`'s defaults.
 - **Scenario**, **switch** and **scenario deck**: a map plus room settings (item drops, sudden death, and each of the three hazards on or off), one of those five on/off settings, and the scenarios a run allows dealt in a shuffled order that gives each map an equal share; see Scenarios under [Stepped vector environment](#stepped-vector-environment-gymstepped_envpy).
-- **Lineup trainer**: `LineupTrainer`, the multi-process trainer that runs a spec. `train_lineups.py` parses the arguments and calls it; `--init-model-id` and `--stop-after <steps>` (counted from the starting model's steps) override the spec, for short runs.
+- **Lineup trainer**: `LineupTrainer`, the multi-process trainer that runs a spec. `train_lineups.py` parses the arguments and calls it: the spec, `--url` (the game server's base URL), `--registry`, `--out` (the checkpoint directory), `--resume` (a checkpoint of the run to continue) and `--device` (the learner's torch device, default `auto`) are its own; `--init-model-id` and `--stop-after <steps>` (counted from the starting model's steps) override the spec, for short runs.
 
 **Schedules.** The learning rate falls linearly from `learning_rate.start` to 0 at the planned steps and never below `floor` times its start; the entropy coefficient moves linearly from `entropy.start` to `entropy.end`. Both are measured from the starting model's steps, not from 0 and not from a checkpoint's, so a resumed run continues on them.
 
-**Workers.** One worker process per lineup steps its rooms (`rooms_per_worker`, seeded with the spec's seed plus the worker's index) on the parent's commands, through `LineupVecEnv`, whose envs are every worker's rooms in the order of the lineups. A worker's frozen policies run in numpy (`NumpyPolicy`, a copy of an SB3 actor of any `hidden_sizes` and activation in `ACTIVATIONS`), and its entry module imports neither torch nor Stable-Baselines3: `run_worker` replaces both with stubs before it imports the environment, which needs only SB3's `VecEnv` base class. A worker's error reaches the parent as `WorkerError`, with the worker's traceback, and so does a worker that sends no reply to a step or reset within 600 seconds (`REPLY_TIMEOUT_SEC`), such as one stuck on a game-server request. Every 50 rollouts the run logs its step rate and each lineup's win rate and episode length over its last 3,000 episodes, and with `scenarios`, how many scenarios its episodes have played, on how many maps, and its episodes by map (also when it stops). `LineupRunResult.scenarios` counts the training episodes of each scenario. An evaluation's rooms draw from a deck of their own, seeded with the evaluation seed, so every evaluation of a run deals its rooms the same cards.
+**Workers.** One worker process per lineup steps its rooms (`rooms_per_worker`, seeded with the spec's seed plus the worker's index) on the parent's commands, through `LineupVecEnv`, whose envs are every worker's rooms in the order of the lineups. A worker's frozen policies run in numpy (`NumpyPolicy`, a copy of an SB3 actor of any `hidden_sizes` and activation in `ACTIVATION_FUNCTIONS`), and its entry module imports neither torch nor Stable-Baselines3: `run_worker` replaces both with stubs before it imports the environment, which needs only SB3's `VecEnv` base class. A worker's error reaches the parent as `WorkerError`, with the worker's traceback, and so does a worker that sends no reply to a step or reset within 600 seconds (`REPLY_TIMEOUT_SEC`), such as one stuck on a game-server request. Every 50 rollouts the run logs its step rate and each lineup's win rate and episode length over its last 3,000 episodes, and with `scenarios`, how many scenarios its episodes have played, on how many maps, and its episodes by map (also when it stops). `LineupRunResult.scenarios` counts the training episodes of each scenario. An evaluation's rooms draw from a deck of their own, seeded with the evaluation seed, so every evaluation of a run deals its rooms the same cards.
 
 **Draws by step count.** The parent owns the pool, and workers never read the registry or a weights file during a run: the parent sends each worker the weights and `decision_ticks` of every model its seats may draw when it starts (`WorkerConfig`), and at each snapshot the new snapshot's weights and `decision_ticks` and the pool's membership (`SnapshotUpdate`), before the next rollout starts. Each model a seat draws plays at its own interval, and the worker's rooms step the learner at the spec's `decision_steps`. Each draw depends only on the seed, the worker, the seat, the env index, the episode number and the snapshots registered, so two seats of one room draw independently and two runs with the same seed draw and train alike. (`train_free_for_all.py` reloads its self-play weights by file time, so its runs do not repeat.)
 
@@ -476,14 +482,14 @@ A gate for a model with previous champions *P* (newest first, up to 3; none for 
 | older | 1v1, each of *P*[1] and *P*[2] that exist | 224 each | decisive | 0.55 |
 | crowd | free-for-all, two of *P*[0]; two `rule_based` for champion 0 | 224 | win rate | 0.40 |
 | mixed crowd | free-for-all, *P*[0] and *P*[1], when *P*[1] exists | 224 | win rate | 0.40 |
-| per map | the main cell's episodes on each map | as dealt (512 per map on seven maps) | decisive | 0.50 |
+| per map | the main cell's episodes on each map | as dealt (448 per map on eight maps) | decisive | 0.50 |
 | per switch | the main cell's episodes with each switch on, and with it off | as dealt | decisive | 0.50 |
 
-The **main cell** is the previous cell, or the rule-based cell for champion 0. 1v1 cells use the decisive win rate (0.5 is even), and free-for-all cells the win rate (1/3 is even). A hazard switch counts only the main cell's episodes on maps whose layout has that hazard; items and sudden death count all of them. The issue's defaults were worked out for seven maps, the Foundry the only one with hazards: there the hazard switches count the Foundry's 512 episodes, 256 per side, and items and sudden death 1,792 per side. A gate with three previous champions has 6 opponent cells, a per-map cell for each map of the deck and 10 per-switch cells, about 4,700 episodes; the cheap rule-based cell comes first. A map added to the game joins the deck, so each map's share of a cell shrinks unless its episode counts are raised.
+The **main cell** is the previous cell, or the rule-based cell for champion 0. 1v1 cells use the decisive win rate (0.5 is even), and free-for-all cells the win rate (1/3 is even). A hazard switch counts only the main cell's episodes on maps whose layout has that hazard; items and sudden death count all of them. With the eight maps of `MAP_TYPES`, of which the Foundry has jump pads, spikes and crumbling platforms and Cloud Castle crumbling platforms only, the previous cell's 3,584 episodes are 448 per map: the jump pad and spikes switches count the Foundry's 448 episodes, 224 per side, the crumbling platforms switch the 896 of the Foundry and Cloud Castle, 448 per side, and items and sudden death all 3,584, 1,792 per side. A gate with three previous champions has 6 opponent cells, a per-map cell for each map of the deck and 10 per-switch cells, about 4,700 episodes; the cheap rule-based cell comes first. A map added to the game joins the deck, so each map's share of a cell shrinks unless its episode counts are raised.
 
 Each cell compares the 95% Wilson lower bound of its rate with its threshold, as a curriculum's [gate](#opponents) does, and passes at or above it. A cell with no decisive episode fails. A per-switch side with no episodes, because the switch is fixed (`spikes: on`) or no map has the hazard, is reported as `skipped` and does not fail.
 
-Each cell's episodes are split evenly between the scenario deck's maps (`build_scenarios`' order, which is sorted), any remainder going to the first maps (`split_episodes`). Each map is played in turn, in an eval env of that map's scenarios (`SteppedVecEnv` with `room_scenarios`): its cards are dealt up front from a deck of that map alone and split round-robin across the env's rooms, at most `num_envs` (`deal_rooms`), and each room plays its cards, one episode each, grouped by scenario so a room is created again only when its scenario changes. A map's share is so spread evenly over its scenarios: on the seven maps, the previous cell's 3,584 episodes are 512 per map, the Foundry's 16 per scenario and each other map's 128. Each map's env, and its deck, is seeded from the config's seed, the cell and the map (`derive_seed`).
+Each cell's episodes are split evenly between the scenario deck's maps (`build_scenarios`' order, which is sorted), any remainder going to the first maps (`split_episodes`). Each map is played in turn, in an eval env of that map's scenarios (`SteppedVecEnv` with `room_scenarios`): its cards are dealt up front from a deck of that map alone and split round-robin across the env's rooms, at most `num_envs` (`deal_rooms`), and each room plays its cards, one episode each, grouped by scenario so a room is created again only when its scenario changes. A map's share is so spread evenly over its scenarios: on the eight maps, the previous cell's 3,584 episodes are 448 per map, the Foundry's 14 per scenario (of 32), Cloud Castle's 56 (of 8) and each other map's 112 (of 4). Each map's env, and its deck, is seeded from the config's seed, the cell and the map (`derive_seed`).
 
 The gated model plays at its own `decision_ticks`, and so does each previous champion, in rooms of the config's `ticks_per_step` (default 4): a 12-tick model plays every 3 server steps. A model whose interval the step does not divide is refused before any room is created, naming the model and both values (`DecisionIntervalError` from `load_gate_player`), as `bot model evaluate` refuses one. Episodes are one-life 1v1 or last-one-standing free-for-alls, actions sampled from the policies.
 
@@ -499,10 +505,12 @@ A registered model's metadata names the stage its final evaluation played, which
 
 | Reference | Description |
 |-----------|-------------|
-| [model_registry.py](../../bot2/src/bot/training/registry/model_registry.py) | `ModelRegistry` - Versioned model storage; `check_checkpoint_spaces()`; `LegacyModelError`, `ModelSpaceMismatchError` |
+| [model_registry.py](../../bot2/src/bot/training/registry/model_registry.py) | `ModelRegistry` - Versioned model storage; `check_model_spaces()`, `check_checkpoint_spaces()`; `ModelNotFoundError`, `ModelFileMissingError`, `ModelAlreadyExistsError`, `LegacyModelError`, `ModelSpaceMismatchError` |
 | [model_metadata.py](../../bot2/src/bot/training/registry/model_metadata.py) | `ModelMetadata`, `ModelFormat`, `Difficulty`, `NetworkArchitecture`, `TrainingMetrics`, `OpponentEvaluation`, `PlayCounts` |
 | [code_version.py](../../bot2/src/bot/training/registry/code_version.py) | `checkout_commit()` - The commit of the checkout the process runs from |
 | [storage_backend.py](../../bot2/src/bot/training/registry/storage_backend.py) | `StorageBackend` - File-based persistence |
+
+**Errors:** `ModelNotFoundError` for an ID the registry does not hold, `ModelFileMissingError` (a `FileNotFoundError`) for an entry whose model file is not on disk, `ModelAlreadyExistsError` for an ID that is taken, `LegacyModelError` for loading a native entry, and `ModelSpaceMismatchError` (see Space checks on load below).
 
 **Key methods:** `register_sb3_model()`, `get_sb3_model()`, `get_metadata()`, `get_best_metadata()`, `get_latest_metadata()`, `list_models()`, `get_next_generation()`, `check_model_files()`, `copy_model()`, `register_copy()`, `delete_model()`
 
@@ -519,7 +527,7 @@ A registered model's metadata names the stage its final evaluation played, which
 - **SB3 model** (`format: sb3`): the archive written by Stable-Baselines3's `PPO.save`, stored as `models/<id>/model.zip`. It is the only format that can be registered or loaded: `register_sb3_model(model: PPO, ...)` and `get_sb3_model(model_id, env=None)`, which returns `(PPO, ModelMetadata)`. Pass a vector env (or a gymnasium env) to `get_sb3_model` to continue training the loaded model.
 - **Native model** (`format: native`): a checkpoint of the in-repo network this project used before SB3, stored as `models/<id>/model.pt`. Every entry written before the `format` field existed parses as native. Native entries still parse and list (`bot model list`, `show`, `compare`); loading one raises `LegacyModelError`, naming the model ID and saying it predates the SB3 format.
 
-**Space checks on load.** A model plays only with the observation and controls it was trained with, so loading one compares its observation size and action dims with the current `EgocentricObservationConfig().total_size` and `CONTROL_DIMS`. A model that differs, such as one trained with an earlier layout, is refused with a `ModelSpaceMismatchError` that names the model and gives the expected and found shapes; there is no conversion, so train a new one. `get_sb3_model()` checks the entry's metadata before it reads any weights, and the spaces of the model itself after, which covers the live bot and `bot model evaluate <id>`. `check_checkpoint_spaces(path)` reads the spaces stored in an SB3 archive, for `bot train resume` and for `bot model evaluate` on a checkpoint file. Every path checks before any game is created or joined. Such models can still be registered, listed and compared.
+**Space checks on load.** A model plays only with the observation and controls it was trained with, so loading one compares its observation size and action dims with the current `EgocentricObservationConfig().total_size` and `CONTROL_DIMS`. A model that differs, such as one trained with an earlier layout, is refused with a `ModelSpaceMismatchError` that names the model and gives the expected and found shapes; there is no conversion, so train a new one. `get_sb3_model()` checks the entry's metadata before it reads any weights, and the spaces of the model itself after, which covers the live bot and `bot model evaluate <id>`. `check_checkpoint_spaces(path)` reads the spaces stored in an SB3 archive, for `bot train resume` and for `bot model evaluate` on a checkpoint file. All of these compare through `check_model_spaces(name, observation_size, action_dims)`, which raises the error. Every path checks before any game is created or joined. Such models can still be registered, listed and compared.
 
 `get_latest_metadata()` and `get_best_metadata()` read only the index and the metadata files, no weights (optionally filtered to one `model_format`), and `bot model list --latest/--best` uses them. Both formats share generation numbering, model IDs and `ModelAlreadyExistsError`.
 
@@ -537,10 +545,10 @@ A registered model's metadata names the stage its final evaluation played, which
 
 | Reference | Description |
 |-----------|-------------|
-| [logger.py:23-313](../../bot2/src/bot/training/metrics/logger.py#L23-L313) | `MetricsLogger` - Main logging class |
+| [logger.py](../../bot2/src/bot/training/metrics/logger.py) | `MetricsLogger` - Main logging class |
 | [models.py](../../bot2/src/bot/training/metrics/models.py) | `EpisodeMetrics`, `TrainingStepMetrics`, `AggregateMetrics` |
 | [aggregators.py](../../bot2/src/bot/training/metrics/aggregators.py) | `RollingAggregator` - Rolling statistics |
-| [writers/base.py](../../bot2/src/bot/training/metrics/writers/base.py) | `MetricsWriter` Protocol |
+| [writers/base.py](../../bot2/src/bot/training/metrics/writers/base.py) | `MetricsWriter` abstract base class (ABC) |
 | [writers/file_writer.py](../../bot2/src/bot/training/metrics/writers/file_writer.py) | `FileWriter` - JSON/CSV output |
 | [writers/tensorboard_writer.py](../../bot2/src/bot/training/metrics/writers/tensorboard_writer.py) | `TensorBoardWriter` |
 
@@ -550,7 +558,7 @@ A registered model's metadata names the stage its final evaluation played, which
 
 | Reference | Description |
 |-----------|-------------|
-| [base_bot.py:25-94](../../bot2/src/bot/bots/base_bot.py#L25-L94) | `BaseBot` ABC - Abstract base class |
+| [base_bot.py](../../bot2/src/bot/bots/base_bot.py) | `BaseBot` ABC - Abstract base class |
 | [rule_based_bot.py](../../bot2/src/bot/bots/rule_based_bot.py) | `RuleBasedBot`, `RuleBasedBotConfig`, `LIVE_RULE_BASED_CONFIG`, `RuleBasedBotRunner` - Heuristic opponent for training and live rooms |
 | [neural_net_bot.py](../../bot2/src/bot/bots/neural_net_bot.py) | `NeuralNetBot`, `NeuralNetBotRunner` - Plays an SB3 model trained on controls |
 | [shooting_utils.py](../../bot2/src/bot/bots/shooting_utils.py) | `solve_aim()`, `arc_is_clear()` - Aiming over the server's arrow flight |
@@ -664,11 +672,11 @@ Any other exception is only logged, as its text can hold internal addresses.
 
 | Reference | Description |
 |-----------|-------------|
-| [ppo_config.py:26](../../bot2/src/bot/config/ppo_config.py#L26) | `PPOCoreConfig` - Algorithm parameters |
-| [ppo_config.py:95](../../bot2/src/bot/config/ppo_config.py#L95) | `NetworkConfig` - `MlpPolicy` hidden sizes, activation, orthogonal init |
-| [ppo_config.py:120](../../bot2/src/bot/config/ppo_config.py#L120) | `TrainingConfig` - Device, advantage normalization, target KL |
-| [ppo_config.py:145](../../bot2/src/bot/config/ppo_config.py#L145) | `PPOConfig` - Complete config with YAML support |
-| [ppo_config.py:194](../../bot2/src/bot/config/ppo_config.py#L194) | `to_sb3_kwargs()` - SB3 `PPO` arguments, one per field |
+| [ppo_config.py](../../bot2/src/bot/config/ppo_config.py) | `PPOCoreConfig` - Algorithm parameters |
+| [ppo_config.py](../../bot2/src/bot/config/ppo_config.py) | `NetworkConfig` - `MlpPolicy` hidden sizes, activation, orthogonal init |
+| [ppo_config.py](../../bot2/src/bot/config/ppo_config.py) | `TrainingConfig` - Device, advantage normalization, target KL |
+| [ppo_config.py](../../bot2/src/bot/config/ppo_config.py) | `PPOConfig` - Complete config with YAML support |
+| [ppo_config.py](../../bot2/src/bot/config/ppo_config.py) | `to_sb3_kwargs()` - SB3 `PPO` arguments, one per field |
 
 Every `PPOConfig` field maps to an argument of SB3's `PPO`; unknown keys are rejected, so a config in an older shape fails instead of being ignored. Total timesteps, the seed, logging and checkpoint intervals live on `OrchestratorConfig`. A lineup spec's `network` is a `NetworkConfig`, for a run that starts from a new network, and its learner takes `PPOConfig`'s defaults for the PPO settings the spec leaves out.
 
@@ -691,18 +699,22 @@ OrchestratorConfig
 
 | Reference | Description |
 |-----------|-------------|
-| [main.py:15-43](../../bot2/src/bot/cli/main.py#L15-L43) | Main Typer application entry point |
-| [commands/train.py](../../bot2/src/bot/cli/commands/train.py) | Training commands (start, resume, status, stop) |
+| [main.py](../../bot2/src/bot/cli/main.py) | Main Typer application entry point |
+| [commands/train.py](../../bot2/src/bot/cli/commands/train.py) | Training commands (start, resume, status, stop, running, list) |
 | [commands/curriculum.py](../../bot2/src/bot/cli/commands/curriculum.py) | `train curriculum` commands (start, resume, status) |
 | [commands/model.py](../../bot2/src/bot/cli/commands/model.py) | Model registry commands (list, show, compare, evaluate, gate, copy, export, delete) |
-| [commands/config.py](../../bot2/src/bot/cli/commands/config.py) | Config commands (validate, generate, show) |
+| [commands/config.py](../../bot2/src/bot/cli/commands/config.py) | Config commands (validate, generate, show, diff) |
+| [dashboard/cli.py](../../bot2/src/bot/dashboard/cli.py) | `dashboard` commands (generate, summary, compare), see [Dashboard](#dashboard-dashboard) |
+| [utils/](../../bot2/src/bot/cli/utils/) | `output.py` and `progress.py`, the commands' tables, messages and progress display |
 | [run_session.py](../../bot2/src/bot/cli/run_session.py) | `RunSession` - Trains one run from start to final state; spawns background trainers |
 | [run_tracker.py](../../bot2/src/bot/cli/run_tracker.py) | Training run records, the trainer lock and stop requests |
 | [curriculum_session.py](../../bot2/src/bot/cli/curriculum_session.py) | `CurriculumSession` - Trains a curriculum's steps in order, checks gates, resumes |
 | [curriculum_tracker.py](../../bot2/src/bot/cli/curriculum_tracker.py) | Curriculum records and their lock |
 | [curriculum_config.py](../../bot2/src/bot/training/curriculum_config.py) | `CurriculumFile`, `CurriculumStep` - The curriculum file and its checks |
 
-**Entry point:** `python -m bot.cli`
+**Entry point:** `python -m bot.cli` (`uv run python -m bot.cli` from `bot2/`). The package installs no `bot` script: in this document `bot ...`, such as `bot train start`, is shorthand for `python -m bot.cli ...`.
+
+`train running` lists the runs that have a trainer, with process ID, progress and elapsed time; `train list` lists recent runs and their state (`--limit`, `--status`). `config diff` compares two configuration files.
 
 **Runs.** A **run** is one training with its resumes, named by a run ID. `train start` and `train resume --checkpoint` each make one, and a [curriculum](#opponents) one per step. Its **run directory**, `.training_runs/<run-id>/` under the directory the CLI is run from, holds its record (`run.json`), its log (`train.log`), its trainer's lock (`trainer.lock`), a stop request if one was made (`stop.request`) and, by default, its checkpoints (`checkpoints/`) and metrics (`checkpoints/metrics/`), so runs going on side by side share no file. A save writes a temporary file and renames it over the record; Windows refuses to replace a file another process has open, so saves and reads retry for a few seconds on `PermissionError` ([atomic_file.py](../../bot2/src/bot/atomic_file.py)). `train start` and `train resume --checkpoint` take `checkpoint_dir` and `registry_path` from the command-line option, else the config file, else the default (the run directory's `checkpoints`, and `./model_registry`). Runs may share a registry, apart from self-play runs, which need one of their own; the runs of one curriculum share one by design, self-play included. Deleting a run directory discards the run.
 
@@ -731,7 +743,7 @@ A run that fails or a gate that is not passed ends the curriculum as `failed`, w
 | [cli.py](../../bot2/src/bot/dashboard/cli.py) | Dashboard CLI commands |
 | [data_aggregator.py](../../bot2/src/bot/dashboard/data_aggregator.py) | Metrics aggregation from files |
 | [models.py](../../bot2/src/bot/dashboard/models.py) | Dashboard data structures |
-| [visualizer.py](../../bot2/src/bot/dashboard/visualizer.py) | Chart generation (Plotly-based) |
+| [visualizer.py](../../bot2/src/bot/dashboard/visualizer.py) | Chart generation (matplotlib, `Agg` backend) |
 
 ---
 
@@ -837,20 +849,20 @@ for each difficulty, in order, until its lineage ends:
 
 | Parameter | Value | Location |
 |-----------|-------|----------|
-| Tick rate | 50 Hz | [constants.py:20](../../bot2/src/bot/models/constants.py#L20) |
+| Tick rate | 50 Hz | [constants.py](../../bot2/src/bot/models/constants.py) |
 | Observation size | 573 dims, derived from `EgocentricObservationConfig` | [egocentric.py](../../bot2/src/bot/observation/egocentric.py) |
-| Action space | `MultiDiscrete([3, 2, 2, 2, 3, 16])` | [controls.py:87](../../bot2/src/bot/controls.py#L87) |
+| Action space | `MultiDiscrete([3, 2, 2, 2, 3, 16])` | [controls.py](../../bot2/src/bot/controls.py) |
 | Room size | 800×800 px | [constants.py](../../bot2/src/bot/models/constants.py) |
 | Ticks per step | 4 (80 ms of sim time) | [constants.py](../../bot2/src/bot/models/constants.py) |
 | Decision steps | 1 (the learner decides every server step); `ticks_per_step × decision_steps` at most 50 (1 s) | [orchestrator_config.py](../../bot2/src/bot/training/orchestrator_config.py), [spec.py](../../bot2/src/bot/training/lineups/spec.py) |
 | Live decision interval | The model's `20 × decision_ticks` ms of wall time, one decision of its training (`ticks_per_step × decision_steps` ticks); 80 ms for models whose metadata predates `decision_ticks` | [bot_manager.py](../../bot2/src/bot/service/bot_manager.py), [model_metadata.py](../../bot2/src/bot/training/registry/model_metadata.py) |
-| Episode limit | `max_game_duration_sec` 60 s of sim time: 750 server steps, at any `decision_steps` | [orchestrator_config.py:256](../../bot2/src/bot/training/orchestrator_config.py#L256) |
-| PPO steps/rollout (per env) | 2048 | [ppo_config.py:26](../../bot2/src/bot/config/ppo_config.py#L26) |
-| PPO epochs | 10 | [ppo_config.py:26](../../bot2/src/bot/config/ppo_config.py#L26) |
-| Learning rate | 3e-4 | [ppo_config.py:26](../../bot2/src/bot/config/ppo_config.py#L26) |
-| Discount (γ) | 0.99 | [ppo_config.py:26](../../bot2/src/bot/config/ppo_config.py#L26) |
-| GAE lambda | 0.95 | [ppo_config.py:26](../../bot2/src/bot/config/ppo_config.py#L26) |
-| Clip range (ε) | 0.2 | [ppo_config.py:26](../../bot2/src/bot/config/ppo_config.py#L26) |
+| Episode limit | `max_game_duration_sec` 60 s of sim time, a field of `TrainingGameConfig` (`OrchestratorConfig.game_config`): 750 server steps, at any `decision_steps` | [server_manager.py](../../bot2/src/bot/training/server_manager.py) |
+| PPO steps/rollout (per env) | 2048 | [ppo_config.py](../../bot2/src/bot/config/ppo_config.py) |
+| PPO epochs | 10 | [ppo_config.py](../../bot2/src/bot/config/ppo_config.py) |
+| Learning rate | 3e-4 | [ppo_config.py](../../bot2/src/bot/config/ppo_config.py) |
+| Discount (γ) | 0.99 | [ppo_config.py](../../bot2/src/bot/config/ppo_config.py) |
+| GAE lambda | 0.95 | [ppo_config.py](../../bot2/src/bot/config/ppo_config.py) |
+| Clip range (ε) | 0.2 | [ppo_config.py](../../bot2/src/bot/config/ppo_config.py) |
 | Num environments | 4 | [orchestrator_config.py](../../bot2/src/bot/training/orchestrator_config.py) |
 | Episode termination (training and evaluation) | One life: first death on either side | [termination.py](../../bot2/src/bot/gym/termination.py) |
 | Room settings | The `default` map, no item drops, no sudden death, every hazard on; room i plays `map_types[i % len(map_types)]` | [room_settings.py](../../bot2/src/bot/models/room_settings.py) |
@@ -871,7 +883,7 @@ for each difficulty, in order, until its lineage ends:
 
 1. **Pydantic v2**: `model_config = ConfigDict(...)`, `Field(alias="...")`, `model_validate()`
 2. **Async/await**: Game client and bot service I/O is async, with `async with` context managers; the stepped environment is synchronous
-3. **Protocols**: `Opponent`, `RewardFunction`, `MetricsWriter`, `Policy` for duck typing
+3. **Protocols and ABCs**: `Opponent`, `RewardFunction` and `Policy` are Protocols, for duck typing; `MetricsWriter` is an abstract base class that writers subclass
 4. **Frozen dataclasses**: Immutable configuration objects
 5. **Factory functions**: `stepped_env_factory()` (the orchestrator's `EnvFactory`), config `from_yaml()` methods
 
@@ -883,6 +895,7 @@ The project's own dependencies are what the Bot Service needs:
 
 - **torch**: Neural networks
 - **gymnasium**: RL environment interface
+- **numpy**: Observations and actions, and the numpy policies of the lineup trainer's workers
 - **stable-baselines3**: The PPO learner (installed without the Atari/OpenCV extras)
 - **fastapi/uvicorn**: The Bot Service's HTTP API
 - **httpx**: HTTP client (async for the game client, sync for the stepped environment)
@@ -909,8 +922,8 @@ The **`training` dependency group** has what only training and the command line 
 | To add... | Implement/Modify |
 |-----------|------------------|
 | New reward function | Implement `RewardFunction` Protocol in [gym/reward.py](../../bot2/src/bot/gym/reward.py) |
-| New opponent type | Implement the `Opponent` Protocol in [gym/stepped_env.py](../../bot2/src/bot/gym/stepped_env.py) and pass it to `SteppedVecEnv` |
+| New opponent type | Implement the `Opponent` Protocol in [gym/opponents.py](../../bot2/src/bot/gym/opponents.py) and pass it to `SteppedVecEnv` |
 | New observation features | Add a name to a feature list and its value in `EgocentricObservationBuilder` in [observation/egocentric.py](../../bot2/src/bot/observation/egocentric.py) |
 | New termination condition | Modify `TerminationTracker` in [gym/termination.py](../../bot2/src/bot/gym/termination.py) |
-| New metrics writer | Implement `MetricsWriter` Protocol in [training/metrics/writers/](../../bot2/src/bot/training/metrics/writers/) |
+| New metrics writer | Subclass the `MetricsWriter` ABC in [training/metrics/writers/](../../bot2/src/bot/training/metrics/writers/) |
 | New CLI command | Add to appropriate module in [cli/commands/](../../bot2/src/bot/cli/commands/) |
