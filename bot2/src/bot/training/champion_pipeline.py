@@ -1,22 +1,25 @@
-"""The champion pipeline: champion after champion, for each difficulty in turn.
+"""The champion pipeline: champion after champion, for one difficulty.
 
 A **lineage** is the champions of one difficulty, in order from champion 0. A
 **challenger run** is one lineup trainer run that tries to produce the next
 champion of a lineage: it stops at the first snapshot that passes the champion
-gate. The **champion pipeline** trains the lineages, one difficulty after another,
-and promotes each passing snapshot into a champions registry that every difficulty
-shares, tagged with its difficulty and number.
+gate. The **champion pipeline** trains one difficulty's lineage, and promotes each
+passing snapshot into a champions registry that every difficulty shares, tagged
+with its difficulty and number. Pipelines of different difficulties may share an
+output directory and run at once.
 
 A pipeline config (`PipelineConfig`, read by `load_pipeline_config`) names the
-difficulties in order, each with its decision steps and optional gate overrides,
-the champions per lineage, the decisions a challenger run may spend, a challenger
-template (a lineup spec without its starting model, lineups, seed or gate), the
-gate's defaults and the scenarios. `ChampionPipeline` runs it in an output
-directory:
+difficulties a run may train, each with its decision steps and optional gate
+overrides, the champions per lineage, the decisions a challenger run may spend, a
+challenger template (a lineup spec without its starting model, lineups, seed or
+gate), the gate's defaults and the scenarios. `ChampionPipeline` runs one of its
+difficulties in an output directory:
 
-    <out>/pipeline.json                      the lineages and the current run
     <out>/champions/                         the champions registry
     <out>/champions/<difficulty>-<k>.json    each champion's gate report
+    <out>/<difficulty>/lineage.json          the lineage's champions and end
+    <out>/<difficulty>/pipeline.lock         held while its pipeline runs
+    <out>/<difficulty>/STOP                  stops its pipeline
     <out>/<difficulty>/challenger-<k>/       a challenger run's checkpoints and gates
     <out>/<difficulty>/challenger-<k>/registry/   its scratch registry
     <out>/<difficulty>/challenger-<k>/spec.yaml   its lineup spec
@@ -76,13 +79,17 @@ from bot.training.registry import (
 logger = logging.getLogger(__name__)
 
 DIFFICULTIES: tuple[str, ...] = get_args(Difficulty)
-"""The difficulties a pipeline may train."""
+"""The difficulties a pipeline may train, in the order run seeds count them."""
 
-PIPELINE_FILE = "pipeline.json"
-"""The pipeline's state in its output directory, replaced whole on each change."""
+LINEAGE_FILE = "lineage.json"
+"""A lineage's state in `<out>/<difficulty>/`, replaced whole on each change."""
 
 LOCK_FILE = "pipeline.lock"
-"""Held by the pipeline running in an output directory."""
+"""Held in `<out>/<difficulty>/` by the pipeline of that difficulty."""
+
+SEQUENTIAL_PIPELINE_FILE = "pipeline.json"
+"""The state an earlier, sequential version of the pipeline kept in `<out>`; an
+output directory holding it is refused."""
 
 CHAMPIONS_DIR = "champions"
 """The champions registry, in the output directory."""
@@ -110,7 +117,7 @@ class PipelineConfigError(ValueError):
 
 
 class PipelineLockedError(RuntimeError):
-    """Another pipeline is running on the output directory."""
+    """Another pipeline of the same difficulty is running on the output directory."""
 
 
 class PipelineStateError(RuntimeError):
@@ -122,11 +129,11 @@ class PromotionError(RuntimeError):
 
 
 class PipelineExit(IntEnum):
-    """The exit codes of `scripts/train_pipeline.py`.
+    """The exit codes of `scripts/train_pipeline.py`, for its one lineage.
 
     Attributes:
-        COMPLETE: Every lineage has its champion 0
-        FAILED_LINEAGE: A lineage ended without a champion 0
+        COMPLETE: The lineage has its champion 0 (it ended complete or plateau)
+        FAILED_LINEAGE: The lineage ended failed, without a champion 0
         ERROR: The config, the arguments or the output directory refused the run
         STOPPED: A STOP file or Ctrl+C stopped it; continue with --resume
     """
@@ -174,7 +181,7 @@ class PipelineConfig(BaseModel):
     """A champion pipeline, as its YAML file gives it.
 
     Attributes:
-        difficulties: The difficulties, trained in this order
+        difficulties: The difficulties a run may train, one per run
         champions_per_lineage: Champions after which a lineage is complete
         budget_decisions: Decisions a challenger run may train past its starting
             model before its lineage ends; also where its schedules end
@@ -358,7 +365,9 @@ def load_pipeline_config(path: str | Path) -> PipelineConfig:
 
 
 class LineageState(BaseModel):
-    """A lineage, as `pipeline.json` records it.
+    """A lineage, as `<out>/<difficulty>/lineage.json` records it.
+
+    While `end` is unset, the current run is challenger `len(champions)`.
 
     Attributes:
         champions: Its champions' IDs in the champions registry, from champion 0
@@ -369,24 +378,6 @@ class LineageState(BaseModel):
 
     champions: list[str] = Field(default_factory=list)
     end: LineageEnd | None = None
-
-
-class CurrentRun(BaseModel):
-    """The challenger run the pipeline is on."""
-
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-    difficulty: Difficulty
-    champion: int = Field(ge=0)
-
-
-class PipelineState(BaseModel):
-    """`pipeline.json`: each lineage's champions and end, and the current run."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    lineages: dict[str, LineageState] = Field(default_factory=dict)
-    current: CurrentRun | None = None
 
 
 @dataclass(frozen=True)
@@ -400,7 +391,8 @@ class ChallengerRun:
         registry_path: Its scratch registry
         spec_file: Its lineup spec, named `<difficulty>-champion-<k>`
         resume: The checkpoint it continues from, or None for a new run
-        stop_file: The pipeline's STOP file, which stops the run too
+        stop_file: The pipeline's STOP file, `<out>/<difficulty>/STOP`, which
+            stops the run too
     """
 
     difficulty: str
@@ -469,15 +461,17 @@ def spec_name(difficulty: str, champion: int) -> str:
 
 
 class ChampionPipeline:
-    """Runs a pipeline config in an output directory: the lineages, promotion and
-    resume.
+    """Runs one difficulty of a pipeline config in an output directory: its
+    lineage, promotion and resume.
 
-    A second pipeline on the same directory is refused while one runs. A STOP
-    file in the directory stops the current run, which saves a checkpoint, and
-    then the pipeline. With `resume`, the pipeline continues the current run from
-    its newest checkpoint; a champion found in the champions registry and not in
-    `pipeline.json`, left by a stop between the two, is adopted, not promoted
-    again.
+    Pipelines of different difficulties may run at once on the same directory:
+    they share its champions registry, and each keeps its state, lock and STOP
+    file in `<out>/<difficulty>/`. A second pipeline of the same difficulty is
+    refused while one runs. A STOP file there stops the current run, which saves
+    a checkpoint, and then the pipeline. With `resume`, the pipeline continues
+    the current run from its newest checkpoint; a champion of its difficulty
+    found in the champions registry and not in `lineage.json`, left by a stop
+    between the two, is adopted, not promoted again.
     """
 
     def __init__(
@@ -486,43 +480,79 @@ class ChampionPipeline:
         out_dir: str | Path,
         trainer_factory: TrainerFactory,
         *,
+        difficulty: str,
         resume: bool = False,
     ) -> None:
+        """
+        Raises:
+            PipelineConfigError: If the config does not list the difficulty;
+                nothing is written
+        """
+        try:
+            self.difficulty = config.difficulty(difficulty)
+        except KeyError:
+            listed = ", ".join(d.name for d in config.difficulties)
+            raise PipelineConfigError(
+                f"difficulties: {difficulty} is not listed (it lists {listed})"
+            ) from None
         self.config = config
         self.out_dir = Path(out_dir)
         self._trainer_factory = trainer_factory
         self._resume = resume
-        self.state = PipelineState()
+        self.lineage = LineageState()
+
+    @property
+    def name(self) -> Difficulty:
+        """The difficulty the pipeline trains."""
+        return self.difficulty.name
+
+    @property
+    def lineage_dir(self) -> Path:
+        """`<out>/<difficulty>/`: the lineage's state, lock, STOP file and runs."""
+        return self.out_dir / self.name
+
+    @property
+    def lineage_file(self) -> Path:
+        return self.lineage_dir / LINEAGE_FILE
 
     @property
     def stop_file(self) -> Path:
-        return self.out_dir / STOP_FILE
+        return self.lineage_dir / STOP_FILE
 
     @property
     def champions_path(self) -> Path:
         return self.out_dir / CHAMPIONS_DIR
 
-    def run_dir(self, difficulty: str, champion: int) -> Path:
+    def run_dir(self, champion: int) -> Path:
         """A challenger run's output directory."""
-        return self.out_dir / difficulty / f"challenger-{champion}"
+        return self.lineage_dir / f"challenger-{champion}"
 
     def run(self) -> PipelineExit:
-        """Train every lineage, or stop on a STOP file or Ctrl+C.
+        """Train the lineage, or stop on a STOP file or Ctrl+C.
 
         Raises:
-            PipelineLockedError: If another pipeline runs on the directory
-            PipelineStateError: If the directory has a pipeline and resume is not
-                set, or holds a STOP file
+            PipelineLockedError: If another pipeline of the difficulty runs on the
+                directory
+            PipelineStateError: If the directory was made by the sequential
+                pipeline, holds a STOP file, or holds the lineage and resume is
+                not set
             PromotionError: If a champion would be promoted twice
             Whatever a run raises, after it saved its checkpoint
         """
-        self.out_dir.mkdir(parents=True, exist_ok=True)
-        lock = filelock.FileLock(str(self.out_dir / LOCK_FILE), timeout=0)
+        sequential = self.out_dir / SEQUENTIAL_PIPELINE_FILE
+        if sequential.exists():
+            raise PipelineStateError(
+                f"{sequential} is there: an earlier version of the pipeline, which "
+                "trained every difficulty in turn, made this directory; choose "
+                "another --out"
+            )
+        self.lineage_dir.mkdir(parents=True, exist_ok=True)
+        lock = filelock.FileLock(str(self.lineage_dir / LOCK_FILE), timeout=0)
         try:
             lock.acquire()
         except filelock.Timeout:
             raise PipelineLockedError(
-                f"Another pipeline is running on {self.out_dir}"
+                f"Another {self.name} pipeline is running on {self.out_dir}"
             ) from None
         try:
             return self._run_locked()
@@ -534,120 +564,113 @@ class ChampionPipeline:
     # ------------------------------------------------------------------
 
     def _load_state(self) -> None:
-        path = self.out_dir / PIPELINE_FILE
+        path = self.lineage_file
         if not path.exists():
-            self.state = PipelineState()
+            self.lineage = LineageState()
             return
         if not self._resume:
             raise PipelineStateError(
-                f"{self.out_dir} already holds a pipeline; continue it with --resume "
-                "or choose another --out"
+                f"{path} is there: {self.out_dir} already holds the {self.name} "
+                "lineage; continue it with --resume or choose another --out"
             )
         try:
-            self.state = PipelineState.model_validate_json(read_text(path))
+            self.lineage = LineageState.model_validate_json(read_text(path))
         except ValidationError as e:
             raise PipelineStateError(f"{path} cannot be read: {e}") from None
 
     def _save_state(self) -> None:
         replace_text(
-            self.out_dir / PIPELINE_FILE,
-            json.dumps(self.state.model_dump(mode="json"), indent=2) + "\n",
+            self.lineage_file,
+            json.dumps(self.lineage.model_dump(mode="json"), indent=2) + "\n",
         )
 
-    def _lineage(self, difficulty: str) -> LineageState:
-        return self.state.lineages.setdefault(difficulty, LineageState())
-
     def _adopt_champions(self, champions: ModelRegistry) -> None:
-        """Add the champions the registry holds and `pipeline.json` does not."""
-        by_number: dict[tuple[str | None, int | None], str] = {
-            (m.difficulty, m.champion): m.model_id for m in champions.list_models()
+        """Add the lineage's champions the registry holds and `lineage.json` does
+        not. Other difficulties' champions are left alone."""
+        by_number: dict[int | None, str] = {
+            m.champion: m.model_id
+            for m in champions.list_models()
+            if m.difficulty == self.name
         }
-        for difficulty in self.config.difficulties:
-            lineage = self._lineage(difficulty.name)
-            while (difficulty.name, len(lineage.champions)) in by_number:
-                model_id = by_number[(difficulty.name, len(lineage.champions))]
-                logger.info(
-                    "Adopting %s champion %d, %s, from the champions registry",
-                    difficulty.name,
-                    len(lineage.champions),
-                    model_id,
-                )
-                lineage.champions.append(model_id)
+        while len(self.lineage.champions) in by_number:
+            model_id = by_number[len(self.lineage.champions)]
+            logger.info(
+                "Adopting %s champion %d, %s, from the champions registry",
+                self.name,
+                len(self.lineage.champions),
+                model_id,
+            )
+            self.lineage.champions.append(model_id)
         self._save_state()
 
     # ------------------------------------------------------------------
-    # The lineages
+    # The lineage
     # ------------------------------------------------------------------
 
-    def _run_locked(self) -> PipelineExit:
+    def _check_stop_files(self) -> None:
+        old = self.out_dir / STOP_FILE
+        if old.exists():
+            raise PipelineStateError(
+                f"{old} is there, which no pipeline reads any more: a pipeline is "
+                f"stopped by {self.stop_file}; remove it first"
+            )
         if self.stop_file.exists():
             raise PipelineStateError(
                 f"{self.stop_file} is there, which would stop the pipeline at once; "
                 "remove it first"
             )
+
+    def _run_locked(self) -> PipelineExit:
+        self._check_stop_files()
         self._load_state()
         champions = ModelRegistry(self.champions_path)
         self._adopt_champions(champions)
-        resuming = self.state.current if self._resume else None
+        name, lineage = self.name, self.lineage
+        # The first run is the one a stop left, continued; every later one is new.
+        resume_run = self._resume
 
-        for difficulty in self.config.difficulties:
-            name = difficulty.name
-            lineage = self._lineage(name)
-            while lineage.end is None:
-                k = len(lineage.champions)
-                if k >= self.config.champions_per_lineage:
-                    lineage.end = "complete"
-                    logger.info("The %s lineage is complete: %d champions", name, k)
-                    self._save_state()
-                    break
-                current = CurrentRun(difficulty=name, champion=k)
-                resume_run = current == resuming
-                self.state.current = current
+        while lineage.end is None:
+            k = len(lineage.champions)
+            if k >= self.config.champions_per_lineage:
+                lineage.end = "complete"
+                logger.info("The %s lineage is complete: %d champions", name, k)
                 self._save_state()
-                result = self._run_challenger(champions, name, k, resume_run)
-                resuming = None
-                if result.passed is not None:
-                    model_id = self._promote(champions, name, k, result.passed)
-                    lineage.champions.append(model_id)
-                    self._save_state()
-                elif result.stopped or result.interrupted:
-                    logger.info(
-                        "Stopped in %s; continue with --resume",
-                        self.run_dir(name, k),
-                    )
-                    return PipelineExit.STOPPED
-                else:
-                    lineage.end = "failed" if k == 0 else "plateau"
-                    logger.info(
-                        "The %s lineage ends %s: champion %d's run spent its "
-                        "budget of %s decisions without a pass",
-                        name,
-                        lineage.end,
-                        k,
-                        f"{self.config.budget_decisions:,}",
-                    )
-                    self._save_state()
+                break
+            result = self._run_challenger(champions, k, resume_run)
+            resume_run = False
+            if result.passed is not None:
+                model_id = self._promote(champions, k, result.passed)
+                lineage.champions.append(model_id)
+                self._save_state()
+            elif result.stopped or result.interrupted:
+                logger.info("Stopped in %s; continue with --resume", self.run_dir(k))
+                return PipelineExit.STOPPED
+            else:
+                lineage.end = "failed" if k == 0 else "plateau"
+                logger.info(
+                    "The %s lineage ends %s: champion %d's run spent its budget of "
+                    "%s decisions without a pass",
+                    name,
+                    lineage.end,
+                    k,
+                    f"{self.config.budget_decisions:,}",
+                )
+                self._save_state()
 
-        self.state.current = None
-        self._save_state()
-        missing = [
-            d.name
-            for d in self.config.difficulties
-            if not self._lineage(d.name).champions
-        ]
-        if missing:
-            logger.info("No champion 0 for: %s", ", ".join(missing))
+        if not lineage.champions:
+            logger.info("No %s champion 0", name)
             return PipelineExit.FAILED_LINEAGE
         return PipelineExit.COMPLETE
 
     def _run_challenger(
-        self, champions: ModelRegistry, name: Difficulty, k: int, resume: bool
+        self, champions: ModelRegistry, k: int, resume: bool
     ) -> LineupRunResult:
-        """Run (or continue) the challenger run for a lineage's champion k."""
-        directory = self.run_dir(name, k)
-        lineage = self._lineage(name).champions
+        """Run (or continue) the challenger run for the lineage's champion k."""
+        name = self.name
+        directory = self.run_dir(k)
+        lineage = self.lineage.champions
         if resume:
-            passed = self._passed_snapshot(directory, name, k)
+            passed = self._passed_snapshot(directory, k)
             if passed is not None:
                 logger.info(
                     "%s already passed its gate at %s", directory, passed.model_id
@@ -705,16 +728,14 @@ class ChampionPipeline:
         )
         return trainer.run()
 
-    def _passed_snapshot(
-        self, directory: Path, name: Difficulty, k: int
-    ) -> ModelMetadata | None:
+    def _passed_snapshot(self, directory: Path, k: int) -> ModelMetadata | None:
         """The snapshot of a run that passed its gate and was registered, if any."""
         registry_path = directory / "registry"
         if not StorageBackend.holds_registry(registry_path):
             return None
         for metadata in reversed(ModelRegistry(registry_path).list_models()):
             if metadata.hyperparameters.get("lineup_spec", {}).get("name") != spec_name(
-                name, k
+                self.name, k
             ):
                 continue
             report = directory / GATES_DIR / f"{metadata.model_id}.json"
@@ -729,13 +750,9 @@ class ChampionPipeline:
     # ------------------------------------------------------------------
 
     def _promote(
-        self,
-        champions: ModelRegistry,
-        name: Difficulty,
-        k: int,
-        snapshot: ModelMetadata,
+        self, champions: ModelRegistry, k: int, snapshot: ModelMetadata
     ) -> str:
-        """Register a passing snapshot as a lineage's champion k.
+        """Register a passing snapshot as the lineage's champion k.
 
         The gate report is copied first, so a champion in the registry always
         has its report beside it.
@@ -743,13 +760,14 @@ class ChampionPipeline:
         Raises:
             PromotionError: If the registry already holds that champion
         """
+        name = self.name
         for metadata in champions.list_models():
             if metadata.difficulty == name and metadata.champion == k:
                 raise PromotionError(
                     f"{name} champion {k} is already {metadata.model_id} in "
                     f"{champions.registry_path}"
                 )
-        directory = self.run_dir(name, k)
+        directory = self.run_dir(k)
         report = directory / GATES_DIR / f"{snapshot.model_id}.json"
         target = self.champions_path / f"{name}-{k}.json"
         partial = target.with_name(f".{target.name}.tmp")

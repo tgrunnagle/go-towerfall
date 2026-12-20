@@ -1,16 +1,20 @@
-"""Unit tests for the champion pipeline (issue #427, scenario 2).
+"""Unit tests for the champion pipeline (issues #427 and #474).
 
-Challenger runs are fakes: each registers scripted snapshots in its scratch
-registry, writes their gate reports and checkpoints, and passes, spends its
-budget, stops or is killed as a test says. The champions registry is a temporary
-directory.
+Challenger runs are fakes (`pipeline_fakes`): each registers scripted snapshots
+in its scratch registry, writes their gate reports and checkpoints, and passes,
+spends its budget, stops or is killed as a test says. The champions registry is a
+temporary directory. Pipelines of different difficulties that run at once do so
+in processes of their own, so the file locks work as in production, and meet at
+files rather than sleeps.
 
 Tests cover:
-- The pipeline config and what it refuses
+- The pipeline config, what it refuses, and the run seeds
 - Each run's spec: its lineups, starting model, decision steps and gate
-- Promotion, chaining from champion to champion, and how a lineage ends
+- A pipeline of one difficulty: promotion, chaining from champion to champion,
+  and how its lineage ends
+- Pipelines of different difficulties in one output directory, at once
 - Resume: a champion registered and not recorded, a run killed mid-way, STOP,
-  and the lock that refuses a second pipeline
+  the lock that refuses a second pipeline of a difficulty, and the state refused
 """
 
 import functools
@@ -19,19 +23,18 @@ import os
 import subprocess
 import sys
 from collections.abc import Callable
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import filelock
 import pytest
 import yaml
-from stable_baselines3 import PPO
 
 from bot.training.champion_pipeline import (
     CHAMPIONS_DIR,
+    LINEAGE_FILE,
     LOCK_FILE,
-    PIPELINE_FILE,
+    SEQUENTIAL_PIPELINE_FILE,
     ChallengerRun,
     ChampionPipeline,
     PipelineConfig,
@@ -44,14 +47,8 @@ from bot.training.champion_pipeline import (
     lineup_trainer_factory,
     load_pipeline_config,
 )
-from bot.training.lineups.trainer import (
-    GATES_DIR,
-    STOP_FILE,
-    LineupRunResult,
-    LineupTrainer,
-)
-from bot.training.registry import ModelMetadata, ModelRegistry, TrainingMetrics
-from tests.unit.fixed_spaces_env import FixedSpacesEnv
+from bot.training.lineups.trainer import GATES_DIR, STOP_FILE, LineupTrainer
+from bot.training.registry import ModelMetadata, ModelRegistry
 from tests.unit.training.gate_fakes import (
     ScriptedGates,
     gate_layouts,
@@ -60,11 +57,17 @@ from tests.unit.training.gate_fakes import (
 )
 from tests.unit.training.lineup_fakes import fake_worker_env
 from tests.unit.training.lineup_specs import fresh_spec_values
+from tests.unit.training.pipeline_fakes import (
+    SNAPSHOT_STEPS,
+    WAIT_SECONDS,
+    FakeTrainers,
+    Killed,
+    Plan,
+    start_pipeline_process,
+    wait_for_file,
+)
 
 _BOT2 = Path(__file__).resolve().parents[3]
-
-SNAPSHOT_STEPS = 100
-"""The steps between a fake run's snapshots."""
 
 
 def template() -> dict[str, Any]:
@@ -96,145 +99,28 @@ def make_config(**options: Any) -> PipelineConfig:
     return PipelineConfig.model_validate(config_values(**options))
 
 
-_MODEL: PPO | None = None
-
-
-def _model() -> PPO:
-    """One small PPO model, which every fake snapshot saves."""
-    global _MODEL
-    if _MODEL is None:
-        _MODEL = PPO(
-            "MlpPolicy",
-            FixedSpacesEnv(),
-            device="cpu",
-            n_steps=8,
-            batch_size=8,
-            policy_kwargs={"net_arch": [16]},
-        )
-    return _MODEL
-
-
-@dataclass
-class Plan:
-    """What a fake run does: a snapshot for each entry of `snapshots`, passing
-    where it is True, then `end` if none passed: "budget" (returns having spent
-    it), "stop" (a STOP file), "interrupt" (Ctrl+C) or "kill" (raises after a
-    checkpoint)."""
-
-    snapshots: list[bool] = field(default_factory=lambda: [False, True])
-    end: str = "budget"
-
-
-class Killed(BaseException):
-    """A kill of the pipeline's process, at a chosen point."""
-
-
-class FakeTrainers:
-    """A trainer factory of fake runs, following a plan per (difficulty, champion).
-
-    Attributes:
-        runs: Every run it was asked for, in order
-    """
-
-    def __init__(self, plans: dict[tuple[str, int], Plan] | None = None) -> None:
-        self.plans = plans or {}
-        self.runs: list[ChallengerRun] = []
-        self.registered_at_start: list[list[str]] = []
-
-    def __call__(self, run: ChallengerRun) -> "FakeTrainer":
-        self.runs.append(run)
-        self.registered_at_start.append(
-            [m.model_id for m in ModelRegistry(run.registry_path).list_models()]
-        )
-        return FakeTrainer(run, self.plans.get((run.difficulty, run.champion), Plan()))
-
-
-class FakeTrainer:
-    def __init__(self, run: ChallengerRun, plan: Plan) -> None:
-        self.run_ = run
-        self.plan = plan
-
-    def run(self) -> LineupRunResult:
-        run, spec = self.run_, self.run_.spec_file.spec
-        registry = ModelRegistry(run.registry_path)
-        start = (
-            0
-            if spec.init_model_id is None
-            else registry.get_metadata(
-                spec.init_model_id
-            ).training_metrics.total_timesteps
-        )
-        result = LineupRunResult()
-        steps = start
-        if run.resume is not None:
-            steps = int(run.resume.stem.removeprefix("checkpoint_"))
-        for passes in self.plan.snapshots:
-            steps += SNAPSHOT_STEPS
-            metadata = self._snapshot(registry, steps, passes)
-            result.snapshots.append(metadata)
-            if passes:
-                result.passed = metadata
-                result.checkpoint = self._checkpoint(steps)
-                return result
-        steps += SNAPSHOT_STEPS
-        result.checkpoint = self._checkpoint(steps)
-        if self.plan.end == "stop":
-            result.stopped = True
-        elif self.plan.end == "interrupt":
-            result.interrupted = True
-        elif self.plan.end == "kill":
-            raise Killed
-        return result
-
-    def _snapshot(
-        self, registry: ModelRegistry, steps: int, passes: bool
-    ) -> ModelMetadata:
-        run, spec = self.run_, self.run_.spec_file.spec
-        model_id = registry.register_sb3_model(
-            model=_model(),
-            opponent_model_id=spec.init_model_id,
-            training_metrics=TrainingMetrics(
-                total_episodes=1,
-                total_timesteps=steps,
-                average_reward=0.0,
-                average_episode_length=1.0,
-                win_rate=1.0 if passes else 0.0,
-                average_kills=0.0,
-                average_deaths=0.0,
-                kills_deaths_ratio=0.0,
-            ),
-            hyperparameters={"lineup_spec": {"name": run.spec_file.name}},
-            training_duration_seconds=1.0,
-            notes=spec.notes,
-            decision_ticks=spec.decision_ticks,
-        )
-        report = run.directory / GATES_DIR / f"{model_id}.json"
-        report.parent.mkdir(parents=True, exist_ok=True)
-        report.write_text(
-            json.dumps(
-                {
-                    "model_id": model_id,
-                    "previous": spec.gate.previous if spec.gate else [],
-                    "result": "pass" if passes else "fail",
-                }
-            ),
-            encoding="utf-8",
-        )
-        return registry.get_metadata(model_id)
-
-    def _checkpoint(self, steps: int) -> Path:
-        path = self.run_.directory / f"checkpoint_{steps}.zip"
-        path.write_bytes(b"checkpoint")
-        return path
+ALL = ("easy", "medium", "hard")
+"""Every difficulty, as a config lists them."""
 
 
 def run_pipeline(
     out: Path,
     trainers: TrainerFactory,
+    difficulty: str = "easy",
     resume: bool = False,
     **options: Any,
 ) -> tuple[PipelineExit, ChampionPipeline]:
-    pipeline = ChampionPipeline(make_config(**options), out, trainers, resume=resume)
+    """Run one difficulty's pipeline in this process, on a config listing
+    `difficulties` (every one by default when the difficulty is not easy)."""
+    if difficulty != "easy":
+        options.setdefault("difficulties", ALL)
+    pipeline = ChampionPipeline(
+        make_config(**options),
+        out,
+        trainers,
+        difficulty=difficulty,
+        resume=resume,
+    )
     return pipeline.run(), pipeline
 
 
@@ -242,8 +128,32 @@ def champions(out: Path) -> list[ModelMetadata]:
     return ModelRegistry(out / CHAMPIONS_DIR).list_models()
 
 
-def state(out: Path) -> dict[str, Any]:
-    return json.loads((out / PIPELINE_FILE).read_text(encoding="utf-8"))
+def lineage(out: Path, difficulty: str = "easy") -> dict[str, Any]:
+    return json.loads((out / difficulty / LINEAGE_FILE).read_text(encoding="utf-8"))
+
+
+def run_script(*args: str, timeout: float = 300) -> subprocess.CompletedProcess[str]:
+    """`scripts/train_pipeline.py` with these arguments, against no server."""
+    return subprocess.run(  # noqa: S603  argv is the interpreter, the script and test paths
+        [sys.executable, str(_BOT2 / "scripts" / "train_pipeline.py"), *args],
+        cwd=_BOT2,
+        env={**os.environ, "PYTHONPATH": "src"},
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+
+
+def join(*processes: Any) -> list[int | None]:
+    """Wait for pipeline processes, killing any still running after the wait."""
+    codes = []
+    for process in processes:
+        process.join(WAIT_SECONDS)
+        if process.is_alive():
+            process.kill()
+            process.join()
+        codes.append(process.exitcode)
+    return codes
 
 
 class TestPipelineConfig:
@@ -382,9 +292,8 @@ class TestPipelineConfig:
 
 class TestChampionPipeline:
     def test_lineups(self) -> None:
-        """AC2.2: champion 0's spec has the four lineups and no init_model_id;
-        champion 3's has the five, with champions 2, 1 and 0 in its champion
-        seat."""
+        """Champion 0's spec has the four lineups and no init_model_id; champion
+        3's has the five, with champions 2, 1 and 0 in its champion seat."""
         config = make_config()
         zero = config.challenger_spec("easy", 0, [], 0)
         assert zero.init_model_id is None
@@ -419,9 +328,8 @@ class TestChampionPipeline:
         assert five.lineups[1] == [["ppo_gen_004", "ppo_gen_003", "ppo_gen_002"]]
 
     def test_promotes_and_chains(self, tmp_path: Path) -> None:
-        """AC2.1: a run whose second snapshot passes is promoted as champion 1;
-        the next run starts from it, with champions 0 and 1 in its scratch
-        registry."""
+        """A run whose second snapshot passes is promoted as champion 1; the next
+        run starts from it, with champions 0 and 1 in its scratch registry."""
         trainers = FakeTrainers({("easy", 0): Plan([True])})
         code, _ = run_pipeline(tmp_path, trainers)
         assert code == PipelineExit.COMPLETE
@@ -448,28 +356,58 @@ class TestChampionPipeline:
         assert third.spec_file.name == "easy-champion-2"
         assert third.directory == tmp_path / "easy" / "challenger-2"
         assert third.registry_path == tmp_path / "easy" / "challenger-2" / "registry"
+        assert third.stop_file == tmp_path / "easy" / STOP_FILE
         written = yaml.safe_load((third.directory / "spec.yaml").read_text())
         assert written["init_model_id"] == one.model_id
-        recorded = state(tmp_path)
-        assert recorded["lineages"]["easy"] == {
+        assert lineage(tmp_path) == {
             "champions": [m.model_id for m in promoted],
             "end": "complete",
         }
-        assert recorded["current"] is None
 
-    def test_lineups_stay_in_difficulty(self, tmp_path: Path) -> None:
-        """AC2.3: a medium run's lineups name only medium champions, its spec has
-        decision_steps 3, and its champion has decision_ticks 12."""
+    def test_trains_one_difficulty(self, tmp_path: Path) -> None:
+        """AC1.1: a medium pipeline on a config listing easy, medium and hard runs
+        only medium challenger runs, and creates no easy/ or hard/ directory. A
+        difficulty the config does not list is refused, writing nothing."""
         trainers = FakeTrainers()
         code, pipeline = run_pipeline(
-            tmp_path, trainers, difficulties=("easy", "medium"), champions_per_lineage=2
+            tmp_path, trainers, "medium", difficulties=ALL, champions_per_lineage=2
         )
         assert code == PipelineExit.COMPLETE
-        lineages = pipeline.state.lineages
-        easy, medium = set(lineages["easy"].champions), lineages["medium"].champions
-        [run] = [
-            r for r in trainers.runs if (r.difficulty, r.champion) == ("medium", 1)
+        assert [(r.difficulty, r.champion) for r in trainers.runs] == [
+            ("medium", 0),
+            ("medium", 1),
         ]
+        assert sorted(p.name for p in tmp_path.iterdir()) == [CHAMPIONS_DIR, "medium"]
+        assert not (tmp_path / "easy").exists()
+        assert not (tmp_path / "hard").exists()
+        assert {m.difficulty for m in champions(tmp_path)} == {"medium"}
+        assert pipeline.lineage.champions == lineage(tmp_path, "medium")["champions"]
+
+        out = tmp_path / "out"
+        with pytest.raises(PipelineConfigError, match="hard is not listed"):
+            ChampionPipeline(
+                make_config(difficulties=("easy", "medium")),
+                out,
+                FakeTrainers(),
+                difficulty="hard",
+            )
+        assert not out.exists()
+
+    def test_lineups_stay_in_difficulty(self, tmp_path: Path) -> None:
+        """AC1.2: with an easy lineage already in the same --out, a medium run's
+        lineups and scratch registry name only medium champions, its spec has
+        decision_steps 3, and its champion has decision_ticks 12."""
+        code, _ = run_pipeline(
+            tmp_path, FakeTrainers(), "easy", difficulties=ALL, champions_per_lineage=2
+        )
+        assert code == PipelineExit.COMPLETE
+        trainers = FakeTrainers()
+        code, _ = run_pipeline(tmp_path, trainers, "medium", champions_per_lineage=2)
+        assert code == PipelineExit.COMPLETE
+        easy = set(lineage(tmp_path, "easy")["champions"])
+        medium = lineage(tmp_path, "medium")["champions"]
+        assert len(easy) == len(medium) == 2
+        [run] = [r for r in trainers.runs if r.champion == 1]
         spec = run.spec_file.spec
         assert spec.decision_steps == 3
         named = {name for lineup in spec.lineups for seat in lineup for name in seat}
@@ -485,58 +423,52 @@ class TestChampionPipeline:
         assert {by_id[m].difficulty for m in medium} == {"medium"}
 
     def test_lineage_ends(self, tmp_path: Path) -> None:
-        """AC2.4: a run that spends its budget with no pass ends its lineage
-        plateau, or failed for champion 0; the next difficulty starts, and a
-        pipeline with a failed lineage exits 1."""
-        trainers = FakeTrainers(
-            {
-                ("easy", 1): Plan([False, False]),
-                ("medium", 0): Plan([False]),
-            }
-        )
-        code, pipeline = run_pipeline(
-            tmp_path,
-            trainers,
-            difficulties=("easy", "medium", "hard"),
-            champions_per_lineage=2,
-        )
-        assert code == PipelineExit.FAILED_LINEAGE
-        assert [(r.difficulty, r.champion) for r in trainers.runs] == [
-            ("easy", 0),
-            ("easy", 1),
-            ("medium", 0),
-            ("hard", 0),
-            ("hard", 1),
-        ]
-        lineages = state(tmp_path)["lineages"]
-        assert lineages["easy"]["end"] == "plateau"
-        assert len(lineages["easy"]["champions"]) == 1
-        assert lineages["medium"] == {"champions": [], "end": "failed"}
-        assert lineages["hard"]["end"] == "complete"
-        assert len(lineages["hard"]["champions"]) == 2
+        """AC1.3: a lineage that ends failed exits 1; one that ends plateau after
+        champion 0, or complete, exits 0; a stopped one exits 3. Each is one
+        pipeline, of its own difficulty, in one --out."""
+        plans = {("easy", 1): Plan([False, False]), ("medium", 0): Plan([False])}
+        results = {}
+        for difficulty in ALL:
+            trainers = FakeTrainers(plans)
+            code, _ = run_pipeline(
+                tmp_path,
+                trainers,
+                difficulty,
+                difficulties=ALL,
+                champions_per_lineage=2,
+            )
+            results[difficulty] = (code, [r.champion for r in trainers.runs])
+        assert results == {
+            "easy": (PipelineExit.COMPLETE, [0, 1]),
+            "medium": (PipelineExit.FAILED_LINEAGE, [0]),
+            "hard": (PipelineExit.COMPLETE, [0, 1]),
+        }
+        assert PipelineExit.FAILED_LINEAGE == 1
+        assert lineage(tmp_path, "easy")["end"] == "plateau"
+        assert len(lineage(tmp_path, "easy")["champions"]) == 1
+        assert lineage(tmp_path, "medium") == {"champions": [], "end": "failed"}
+        assert lineage(tmp_path, "hard")["end"] == "complete"
+        assert len(lineage(tmp_path, "hard")["champions"]) == 2
 
-        # Every lineage with its champion 0 exits 0, even after a plateau.
         other = tmp_path / "other"
         code, _ = run_pipeline(
-            other,
-            FakeTrainers({("easy", 1): Plan([False])}),
-            champions_per_lineage=2,
+            other, FakeTrainers({("easy", 0): Plan([False], end="stop")})
         )
-        assert code == PipelineExit.COMPLETE
-        assert state(other)["lineages"]["easy"]["end"] == "plateau"
+        assert code == PipelineExit.STOPPED == 3
+        assert lineage(other) == {"champions": [], "end": None}
 
     def test_promotion(self, tmp_path: Path) -> None:
-        """AC2.5: the champions registry holds medium champion 2 with its tags,
-        and its gate report; easy and medium champions have different IDs; a
-        second promotion of one difficulty and number is refused."""
-        code, pipeline = run_pipeline(
-            tmp_path, FakeTrainers(), difficulties=("easy", "medium")
-        )
+        """The champions registry holds medium champion 2 with its tags, and its
+        gate report; easy and medium champions, from pipelines of their own in
+        one --out, have different IDs; a second promotion of one difficulty and
+        number is refused."""
+        run_pipeline(tmp_path, FakeTrainers(), "easy", difficulties=ALL)
+        code, pipeline = run_pipeline(tmp_path, FakeTrainers(), "medium")
         assert code == PipelineExit.COMPLETE
         promoted = champions(tmp_path)
         assert len({m.model_id for m in promoted}) == len(promoted) == 6
         [two] = [m for m in promoted if (m.difficulty, m.champion) == ("medium", 2)]
-        assert two.model_id == pipeline.state.lineages["medium"].champions[2]
+        assert two.model_id == pipeline.lineage.champions[2]
         assert two.decision_ticks == 12
         assert two.notes is not None
         assert "promoted from snapshot" in two.notes
@@ -555,96 +487,184 @@ class TestChampionPipeline:
         ]
         assert two.training_metrics == snapshot.training_metrics
         assert two.evaluations == snapshot.evaluations
-        easy = set(pipeline.state.lineages["easy"].champions)
-        assert not easy & set(pipeline.state.lineages["medium"].champions)
+        easy = set(lineage(tmp_path, "easy")["champions"])
+        assert not easy & set(pipeline.lineage.champions)
 
         with pytest.raises(PromotionError, match="medium champion 2 is already"):
-            pipeline._promote(
-                ModelRegistry(tmp_path / CHAMPIONS_DIR), "medium", 2, snapshot
-            )
+            pipeline._promote(ModelRegistry(tmp_path / CHAMPIONS_DIR), 2, snapshot)
         assert len(champions(tmp_path)) == 6
 
+    def test_difficulties_run_in_parallel(self, tmp_path: Path) -> None:
+        """AC2.1: easy and medium pipelines in separate processes on one --out,
+        whose runs wait for each other before each promotion so the two
+        register_copy calls overlap, both exit 0; the champions registry holds
+        every champion of both, with distinct IDs and the right tags, and each
+        lineage.json lists exactly its own."""
+        meet = tmp_path / "meet"
+        meet.mkdir()
+        out = tmp_path / "out"
+        values = config_values(ALL, champions_per_lineage=3)
+        pair = {"easy": "medium", "medium": "easy"}
+        processes = [
+            start_pipeline_process(
+                values,
+                out,
+                difficulty,
+                {
+                    (difficulty, k): Plan(
+                        signal=meet / f"{difficulty}-{k}",
+                        wait_for=(meet / f"{pair[difficulty]}-{k}",),
+                    )
+                    for k in range(3)
+                },
+            )
+            for difficulty in pair
+        ]
+        assert join(*processes) == [0, 0]
+        promoted = champions(out)
+        assert len({m.model_id for m in promoted}) == len(promoted) == 6
+        assert sorted((m.difficulty, m.champion) for m in promoted) == [
+            (d, k) for d in ("easy", "medium") for k in range(3)
+        ]
+        for difficulty in pair:
+            own = sorted(
+                (m for m in promoted if m.difficulty == difficulty),
+                key=lambda m: m.champion or 0,
+            )
+            assert lineage(out, difficulty) == {
+                "champions": [m.model_id for m in own],
+                "end": "complete",
+            }
+            for k in range(3):
+                assert (out / CHAMPIONS_DIR / f"{difficulty}-{k}.json").is_file()
+        assert not (out / "hard").exists()
+
     def test_resume(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-        """AC2.6: a pipeline killed after registering a champion and before
-        writing pipeline.json adopts it on --resume and does not register it
-        twice; one killed during a run resumes it from its newest checkpoint."""
+        """AC2.4: a medium pipeline killed after registering champion 1 and before
+        writing medium/lineage.json adopts it on --resume and does not register
+        it twice, with easy champions registered after the kill; one killed
+        during a run resumes it from its newest checkpoint."""
         register_copy = ModelRegistry.register_copy
-        calls: list[int | None] = []
+        calls: list[tuple[str | None, int | None]] = []
 
         def killed_after(self: ModelRegistry, *args: Any, **kwargs: Any) -> str:
             model_id = register_copy(self, *args, **kwargs)
-            calls.append(kwargs.get("champion"))
-            if kwargs.get("champion") == 1:
+            number = (kwargs.get("difficulty"), kwargs.get("champion"))
+            calls.append(number)
+            if number == ("medium", 1):
                 raise Killed
             return model_id
 
         monkeypatch.setattr(ModelRegistry, "register_copy", killed_after)
         with pytest.raises(Killed):
-            run_pipeline(tmp_path, FakeTrainers())
+            run_pipeline(tmp_path, FakeTrainers(), "medium")
         # Registered, and not recorded.
         assert [(m.difficulty, m.champion) for m in champions(tmp_path)] == [
-            ("easy", 0),
-            ("easy", 1),
+            ("medium", 0),
+            ("medium", 1),
         ]
-        assert len(state(tmp_path)["lineages"]["easy"]["champions"]) == 1
-        assert state(tmp_path)["current"] == {"difficulty": "easy", "champion": 1}
+        assert len(lineage(tmp_path, "medium")["champions"]) == 1
 
-        # Without --resume, the directory is refused.
+        # An easy pipeline on the same --out registers its champions after the kill.
+        code, _ = run_pipeline(tmp_path, FakeTrainers(), "easy", difficulties=ALL)
+        assert code == PipelineExit.COMPLETE
+
+        # Without --resume, medium is refused.
         with pytest.raises(PipelineStateError, match="--resume"):
-            run_pipeline(tmp_path, FakeTrainers())
+            run_pipeline(tmp_path, FakeTrainers(), "medium")
 
         # Champion 2's run is killed after its first checkpoints.
-        trainers = FakeTrainers({("easy", 2): Plan([False, False], end="kill")})
+        trainers = FakeTrainers({("medium", 2): Plan([False, False], end="kill")})
         with pytest.raises(Killed):
-            run_pipeline(tmp_path, trainers, resume=True)
+            run_pipeline(tmp_path, trainers, "medium", resume=True)
         assert [r.champion for r in trainers.runs] == [2]
-        assert calls == [0, 1]
-        lineage = state(tmp_path)["lineages"]["easy"]["champions"]
-        assert lineage == [m.model_id for m in champions(tmp_path)]
-        run_dir = tmp_path / "easy" / "challenger-2"
+        medium = [m for m in champions(tmp_path) if m.difficulty == "medium"]
+        assert lineage(tmp_path, "medium")["champions"] == [m.model_id for m in medium]
+        run_dir = tmp_path / "medium" / "challenger-2"
         # Champion 1 at 400 steps; snapshots at 500 and 600, a checkpoint at 700.
         newest = run_dir / f"checkpoint_{7 * SNAPSHOT_STEPS}.zip"
         assert newest.is_file()
 
-        trainers = FakeTrainers({("easy", 2): Plan([True])})
-        code, _ = run_pipeline(tmp_path, trainers, resume=True)
+        trainers = FakeTrainers({("medium", 2): Plan([True])})
+        code, _ = run_pipeline(tmp_path, trainers, "medium", resume=True)
         assert code == PipelineExit.COMPLETE
         [resumed] = trainers.runs
         assert resumed.resume == newest
         # Its snapshots from before the kill are still in its registry.
         assert len(trainers.registered_at_start[0]) == 2 + 2
-        assert [(m.difficulty, m.champion) for m in champions(tmp_path)] == [
-            ("easy", 0),
-            ("easy", 1),
-            ("easy", 2),
+        assert sorted(
+            (m.difficulty, m.champion) for m in champions(tmp_path)
+        ) == sorted((d, k) for d in ("easy", "medium") for k in range(3))
+        assert [c for c in calls if c[0] == "medium"] == [
+            ("medium", 0),
+            ("medium", 1),
+            ("medium", 2),
         ]
-        assert calls == [0, 1, 2]
+        medium = [m for m in champions(tmp_path) if m.difficulty == "medium"]
+        assert lineage(tmp_path, "medium")["champions"] == [m.model_id for m in medium]
+        assert lineage(tmp_path, "easy")["champions"] == [
+            m.model_id for m in champions(tmp_path) if m.difficulty == "easy"
+        ]
 
     def test_stop_and_resume(self, tmp_path: Path) -> None:
-        """A run stopped by STOP stops the pipeline, which exits 3 with the run
-        as its current one; a STOP left in place is refused; --resume continues
-        the run from its newest checkpoint and loses no champion."""
-        trainers = FakeTrainers({("easy", 1): Plan([False], end="stop")})
-        code, _ = run_pipeline(tmp_path, trainers)
-        assert code == PipelineExit.STOPPED
-        assert trainers.runs[-1].stop_file == tmp_path / STOP_FILE
-        assert state(tmp_path)["current"] == {"difficulty": "easy", "champion": 1}
-        assert len(champions(tmp_path)) == 1
+        """AC2.3: with easy and medium running at once, <out>/medium/STOP stops
+        the medium run, which saves a checkpoint and exits 3, and the easy run
+        goes on to exit 0; once the file is removed, --resume continues medium
+        from that checkpoint and loses no champion. A STOP left in place, or a
+        <out>/STOP, is refused."""
+        meet = tmp_path / "meet"
+        meet.mkdir()
+        out = tmp_path / "out"
+        stop = out / "medium" / STOP_FILE
+        values = config_values(ALL, champions_per_lineage=2)
+        easy = start_pipeline_process(
+            values,
+            out,
+            "easy",
+            # Its last run ends only once the medium STOP is there.
+            {("easy", 1): Plan(signal=meet / "easy", wait_for=(stop,))},
+        )
+        medium = start_pipeline_process(
+            values,
+            out,
+            "medium",
+            {("medium", 1): Plan([False], end="stop_file", signal=meet / "medium")},
+        )
+        try:
+            wait_for_file(meet / "easy")
+            wait_for_file(meet / "medium")
+            stop.write_text("", encoding="utf-8")
+        finally:
+            codes = join(easy, medium)
+        assert codes == [PipelineExit.COMPLETE, PipelineExit.STOPPED]
+        assert lineage(out, "easy")["end"] == "complete"
+        assert len(lineage(out, "easy")["champions"]) == 2
+        assert len(lineage(out, "medium")["champions"]) == 1
+        assert lineage(out, "medium")["end"] is None
+        # Champion 0 at 200 steps; a failing snapshot at 300, a checkpoint at 400.
+        checkpoint = out / "medium" / "challenger-1" / "checkpoint_400.zip"
+        assert checkpoint.is_file()
 
-        (tmp_path / STOP_FILE).write_text("")
         with pytest.raises(PipelineStateError, match="remove it first"):
-            run_pipeline(tmp_path, FakeTrainers(), resume=True)
-        (tmp_path / STOP_FILE).unlink()
+            run_pipeline(out, FakeTrainers(), "medium", resume=True)
+        stop.unlink()
+        (out / STOP_FILE).write_text("", encoding="utf-8")
+        with pytest.raises(PipelineStateError) as error:
+            run_pipeline(out, FakeTrainers(), "medium", resume=True)
+        assert str(out / STOP_FILE) in str(error.value)
+        assert str(stop) in str(error.value)
+        (out / STOP_FILE).unlink()
 
         trainers = FakeTrainers()
-        code, _ = run_pipeline(tmp_path, trainers, resume=True)
+        code, _ = run_pipeline(
+            out, trainers, "medium", resume=True, champions_per_lineage=2
+        )
         assert code == PipelineExit.COMPLETE
-        assert trainers.runs[0].champion == 1
-        assert trainers.runs[0].resume is not None
-        assert trainers.runs[0].resume.name.startswith("checkpoint_")
-        # Champion 2's run is new.
-        assert trainers.runs[1].resume is None
-        assert len(champions(tmp_path)) == 3
+        [resumed] = trainers.runs
+        assert (resumed.champion, resumed.resume) == (1, checkpoint)
+        assert resumed.stop_file == stop
+        assert len(lineage(out, "medium")["champions"]) == 2
+        assert len(champions(out)) == 4
 
     def test_passed_run_is_promoted_on_resume(self, tmp_path: Path) -> None:
         """A run that passed, killed before its promotion, is promoted on resume
@@ -653,7 +673,9 @@ class TestChampionPipeline:
         def kill_promotion(*args: Any, **kwargs: Any) -> str:
             raise Killed
 
-        pipeline = ChampionPipeline(make_config(), tmp_path, FakeTrainers())
+        pipeline = ChampionPipeline(
+            make_config(), tmp_path, FakeTrainers(), difficulty="easy"
+        )
         pipeline._promote = kill_promotion  # type: ignore[method-assign]
         with pytest.raises(Killed):
             pipeline.run()
@@ -670,8 +692,7 @@ class TestChampionPipeline:
         trainers = FakeTrainers({("easy", 0): Plan([False], end="interrupt")})
         code, _ = run_pipeline(tmp_path, trainers)
         assert code == PipelineExit.STOPPED == 3
-        assert state(tmp_path)["current"] == {"difficulty": "easy", "champion": 0}
-        assert state(tmp_path)["lineages"]["easy"] == {"champions": [], "end": None}
+        assert lineage(tmp_path) == {"champions": [], "end": None}
 
     def test_run_without_checkpoint_starts_again(self, tmp_path: Path) -> None:
         """On --resume, a current run that saved no checkpoint starts again in a
@@ -709,37 +730,60 @@ class TestChampionPipeline:
         code, _ = run_pipeline(tmp_path, trainers, resume=True)
         assert code == PipelineExit.COMPLETE
         assert trainers.runs == []
-        assert state(tmp_path)["lineages"]["easy"]["end"] == "plateau"
+        assert lineage(tmp_path)["end"] == "plateau"
 
     def test_unreadable_state_is_refused(self, tmp_path: Path) -> None:
-        """A pipeline.json that does not parse is refused, naming the file, and
-        the script exits 2."""
-        tmp_path.mkdir(exist_ok=True)
-        (tmp_path / PIPELINE_FILE).write_text('{"lineages": 3}', encoding="utf-8")
-        with pytest.raises(PipelineStateError, match="pipeline.json cannot be read"):
-            run_pipeline(tmp_path, FakeTrainers(), resume=True)
+        """AC2.5: a pipeline whose <difficulty>/lineage.json exists is refused
+        without --resume, and another difficulty's is not in its way; a
+        lineage.json that does not parse is refused, naming the file; an --out
+        holding a sequential pipeline.json is refused, naming the file, with no
+        run started, and the script exits 2."""
+        done = tmp_path / "done"
+        run_pipeline(done, FakeTrainers(), "easy", difficulties=ALL)
+        with pytest.raises(PipelineStateError) as error:
+            run_pipeline(done, FakeTrainers(), "easy", difficulties=ALL)
+        assert str(done / "easy" / LINEAGE_FILE) in str(error.value)
+        assert "--resume" in str(error.value)
+        code, _ = run_pipeline(done, FakeTrainers(), "medium")
+        assert code == PipelineExit.COMPLETE
+
+        unreadable = tmp_path / "unreadable"
+        (unreadable / "easy").mkdir(parents=True)
+        path = unreadable / "easy" / LINEAGE_FILE
+        path.write_text('{"champions": 3}', encoding="utf-8")
+        with pytest.raises(PipelineStateError, match="cannot be read") as error:
+            run_pipeline(unreadable, FakeTrainers(), resume=True)
+        assert str(path) in str(error.value)
+
+        sequential = tmp_path / "sequential"
+        sequential.mkdir()
+        (sequential / SEQUENTIAL_PIPELINE_FILE).write_text(
+            '{"lineages": {}, "current": null}', encoding="utf-8"
+        )
+        for resume in (False, True):
+            trainers = FakeTrainers()
+            with pytest.raises(PipelineStateError, match="earlier version") as error:
+                run_pipeline(sequential, trainers, resume=resume)
+            assert str(sequential / SEQUENTIAL_PIPELINE_FILE) in str(error.value)
+            assert trainers.runs == []
+        assert sorted(p.name for p in sequential.iterdir()) == [
+            SEQUENTIAL_PIPELINE_FILE
+        ]
 
         config = tmp_path / "pipeline.yaml"
         config.write_text(yaml.safe_dump(config_values()), encoding="utf-8")
-        result = subprocess.run(  # noqa: S603  argv is fixed, no shell
-            [
-                sys.executable,
-                str(_BOT2 / "scripts" / "train_pipeline.py"),
-                str(config),
-                "--url",
-                "http://127.0.0.1:9",
-                "--out",
-                str(tmp_path),
-                "--resume",
-            ],
-            cwd=_BOT2,
-            env={**os.environ, "PYTHONPATH": "src"},
-            capture_output=True,
-            text=True,
-            timeout=300,
+        result = run_script(
+            str(config),
+            "--difficulty",
+            "easy",
+            "--url",
+            "http://127.0.0.1:9",
+            "--out",
+            str(sequential),
         )
-        assert result.returncode == 2
-        assert "cannot be read" in result.stderr
+        assert result.returncode == PipelineExit.ERROR
+        assert "earlier version" in result.stderr
+        assert SEQUENTIAL_PIPELINE_FILE in result.stderr
 
     def test_with_the_lineup_trainer(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -748,7 +792,7 @@ class TestChampionPipeline:
         registry, spec, checkpoint and STOP file: a real champion 0 run passes its
         gate, registers in its scratch registry under its spec's name and is
         promoted; a stop before promotion promotes on --resume without
-        training again; and the pipeline's STOP stops a real run."""
+        training again; and the difficulty's STOP stops a real run."""
         fakes: dict[str, Any] = {
             "worker_env_factory": functools.partial(fake_worker_env),
             "gate_layouts": gate_layouts,
@@ -772,6 +816,7 @@ class TestChampionPipeline:
             make_config(champions_per_lineage=1, budget_decisions=3000),
             tmp_path,
             recording,
+            difficulty="easy",
         )
         monkeypatch.setattr(pipeline, "_promote", kill_promotion)
         with pytest.raises(Killed):
@@ -799,11 +844,10 @@ class TestChampionPipeline:
         [champion] = champions(tmp_path)
         assert (champion.difficulty, champion.champion) == ("easy", 0)
 
-        # A STOP in the pipeline's directory stops the real run of the next
+        # A STOP in the difficulty's directory stops the real run of the next
         # champion, which is outside the run's own directory.
         other = tmp_path / "other"
-        other.mkdir()
-        gates = ScriptedGates([False], on_play=write_stop(other))
+        gates = ScriptedGates([False], on_play=write_stop(other / "easy"))
         factory = lineup_trainer_factory(
             "http://fake", "cpu", gate_player_factory=gates, **fakes
         )
@@ -812,41 +856,68 @@ class TestChampionPipeline:
         )
         assert code == PipelineExit.STOPPED
         run_dir = other / "easy" / "challenger-0"
+        assert (other / "easy" / STOP_FILE).is_file()
         assert not (run_dir / STOP_FILE).exists()
         assert ModelRegistry(run_dir / "registry").list_models() == []
         assert (run_dir / "checkpoint_1600.zip").is_file()
 
     def test_second_pipeline_is_refused(self, tmp_path: Path) -> None:
-        """A second pipeline on the same directory is refused while one runs."""
-        tmp_path.mkdir(exist_ok=True)
-        lock = filelock.FileLock(str(tmp_path / LOCK_FILE))
+        """AC2.2: while a medium pipeline holds its lock, a second medium pipeline
+        on the same --out is refused, naming medium, and an easy one runs."""
+        (tmp_path / "medium").mkdir()
+        lock = filelock.FileLock(str(tmp_path / "medium" / LOCK_FILE))
         trainers = FakeTrainers()
-        with lock, pytest.raises(PipelineLockedError, match="Another pipeline"):
-            run_pipeline(tmp_path, trainers)
-        assert trainers.runs == []
+        with lock:
+            with pytest.raises(PipelineLockedError, match="Another medium pipeline"):
+                run_pipeline(tmp_path, trainers, "medium")
+            assert trainers.runs == []
+            code, _ = run_pipeline(tmp_path, FakeTrainers(), "easy", difficulties=ALL)
+            assert code == PipelineExit.COMPLETE
+        assert not (tmp_path / "medium" / LINEAGE_FILE).exists()
 
     def test_script_refuses_a_bad_config(self, tmp_path: Path) -> None:
-        """AC2.7: the script exits 2 on a bad config, before any room."""
+        """The script exits 2 on a bad config, before any room."""
         values = config_values()
         values["difficulties"][0]["decision_steps"] = 13
         config = tmp_path / "pipeline.yaml"
         config.write_text(yaml.safe_dump(values), encoding="utf-8")
-        result = subprocess.run(  # noqa: S603  argv is fixed, no shell
-            [
-                sys.executable,
-                str(_BOT2 / "scripts" / "train_pipeline.py"),
-                str(config),
-                "--url",
-                "http://127.0.0.1:9",
-                "--out",
-                str(tmp_path / "out"),
-            ],
-            cwd=_BOT2,
-            env={**os.environ, "PYTHONPATH": "src"},
-            capture_output=True,
-            text=True,
-            timeout=300,
+        result = run_script(
+            str(config),
+            "--difficulty",
+            "easy",
+            "--url",
+            "http://127.0.0.1:9",
+            "--out",
+            str(tmp_path / "out"),
         )
         assert result.returncode == PipelineExit.ERROR
         assert "difficulties[0].decision_steps" in result.stderr
         assert not (tmp_path / "out").exists()
+
+    def test_script_refuses_an_unlisted_difficulty(self, tmp_path: Path) -> None:
+        """AC1.4: --difficulty hard on a config listing only easy and medium exits
+        2, naming hard and the config file, and writes nothing to --out; a run of
+        a listed difficulty then starts there without --resume. Without
+        --difficulty the script exits 2 with argparse's usage message."""
+        values = config_values(("easy", "medium"))
+        config = tmp_path / "pipeline.yaml"
+        config.write_text(yaml.safe_dump(values), encoding="utf-8")
+        out = tmp_path / "out"
+        server = ("--url", "http://127.0.0.1:9", "--out", str(out))
+        result = run_script(str(config), "--difficulty", "hard", *server)
+        assert result.returncode == PipelineExit.ERROR
+        assert "hard" in result.stderr
+        assert str(config) in result.stderr
+        assert not out.exists()
+
+        result = run_script(str(config), *server)
+        assert result.returncode == 2
+        assert result.stderr.startswith("usage:")
+        assert "--difficulty" in result.stderr
+        assert not out.exists()
+
+        code, _ = run_pipeline(
+            out, FakeTrainers(), "medium", difficulties=("easy", "medium")
+        )
+        assert code == PipelineExit.COMPLETE
+        assert not (out / "hard").exists()
