@@ -6,6 +6,9 @@
 #   - every topic file (docs/architecture/<component>/*.md) is at most MAX_BYTES, starts with
 #     "# <title>" and a header blockquote with **Covers**, **Code** and **Related**, and is
 #     linked from docs/architecture/README.md
+# Links are inline links, [text](target) or [text](target "title"), outside fenced code blocks
+# (``` or ~~~) and inline code spans. Not supported: reference-style links, a target with
+# parentheses or spaces, and percent-encoded targets (%20); no markdown file here uses them.
 # Runs on the bash 3.2 macOS ships and uses only tools and flags macOS, Linux and Git Bash share.
 set -eu
 
@@ -18,20 +21,33 @@ fail() {
   errors=$((errors + 1))
 }
 
-files=$(git ls-files --cached --others --exclude-standard -- '*.md')
+# sort -u: during a merge, an unmerged file is listed once per stage
+files=$(git ls-files --cached --others --exclude-standard -- '*.md' | sort -u)
 [ -n "$files" ] || { echo "no markdown files found" >&2; exit 1; }
 
-# One "<file>:<line>:<target>" per inline link outside fenced code blocks.
+# One "<file>:<line>:<target>" per inline link outside fenced code blocks and code spans.
+# A fence closes only on the character it opened with, at least as many times, and nothing
+# after it.
 links=$(
   for f in $files; do
     awk -v f="$f" '
-      { sub(/\r$/, "") }
-      /^[ \t]*```/ { fence = !fence; next }
-      fence { next }
       {
+        sub(/\r$/, "")
+        if (match($0, /^[ \t]*(```+|~~~+)/)) {
+          run = substr($0, RSTART, RLENGTH)
+          sub(/^[ \t]*/, "", run)
+          if (!fence) { fence = 1; fch = substr(run, 1, 1); flen = length(run); next }
+          if (substr(run, 1, 1) == fch && length(run) >= flen &&
+              substr($0, RSTART + RLENGTH) ~ /^[ \t]*$/) fence = 0
+          next
+        }
+        if (fence) next
         line = $0
-        while (match(line, /\]\([^) \t]+\)/)) {
-          print f ":" FNR ":" substr(line, RSTART + 2, RLENGTH - 3)
+        gsub(/`[^`]*`/, "", line)
+        while (match(line, /\]\([^) \t]+([ \t]+"[^"]*")?\)/)) {
+          target = substr(line, RSTART + 2, RLENGTH - 3)
+          sub(/[ \t].*/, "", target)
+          print f ":" FNR ":" target
           line = substr(line, RSTART + RLENGTH)
         }
       }' "$f"
@@ -94,7 +110,8 @@ for f in $files; do
   ' "$f" | tr '\n' ' ' | sed 's/ $//')
   [ -z "$missing" ] || fail "$f: header blockquote after the title lacks: $missing"
   rel=${f#docs/architecture/}
-  grep -q "]($rel)" "$INDEX" || fail "$f: not linked from $INDEX as ]($rel)"
+  grep -qF -e "]($rel)" -e "](./$rel)" -e "]($rel#" "$INDEX" ||
+    fail "$f: not linked from $INDEX as ]($rel)"
 done
 
 if [ "$errors" -gt 0 ]; then
