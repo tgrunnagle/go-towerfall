@@ -310,7 +310,7 @@ Flags and presence are 0 or 1, and an empty slot is all zeros. Every value lies 
 
 **Size:** derived from the config, never written as a constant: `EgocentricObservationConfig().total_size` (581 with the defaults: 42 + 3 × 27 + 8 × 22 + 2 × 20 + 2 × 121). A change of the layout makes every trained model unusable (see [Bot Service](#bot-service-service)).
 
-**Teams and training:** training creates no stepped rooms with teams yet, so it never sets `teammate` nor shows a teammate's arrow (`enemy` 0 on another player's arrow), and a live team room gives the policy an input it never learned. Team training will resolve it.
+**Teams and training:** training creates no stepped rooms with teams yet, so it never sets `teammate`, and `enemy` is 1 on every arrow but the player's own: a model never sees `enemy` 0 on another player's arrow. A live team room gives the policy an input it never learned. Team training will resolve it.
 
 **Supplied time:** the builder never reads a clock. The caller passes the current time in milliseconds on the same time base as the `shts` (shooting start time), `shcd` (shot cooldown end), `ccd` (catch cooldown end), `dcd` (dash cooldown end), `fx` (effect ends), `roomEffects` and `lava` times the server reports. The time left of each effect and of low gravity, and the lava's surface, use it as below. Five own-state features use it, each clamped to [0, 1]. Every one but `overcharge` is in the other-player slots too, computed by the same code:
 
