@@ -44,7 +44,11 @@ def real_torch_loaded() -> bool:
 
 
 class _RecordingEnv:
-    """Delegates to a stepped environment, recording draws and failing on demand."""
+    """Delegates to a stepped environment, recording draws and failing on demand.
+
+    The draws are recorded by seat: the opponent seats', then a team lineup's
+    teammate seat.
+    """
 
     def __init__(
         self,
@@ -162,6 +166,7 @@ def fake_worker_env(
         decision_steps=spec.decision_steps,
         opponent=spec.opponents[0],
         extra_opponents=spec.opponents[1:],
+        teammate=spec.teammate,
         termination_config=spec.termination_config,
         reward_config=spec.reward_config,
         room_settings=spec.room_settings,
@@ -171,7 +176,7 @@ def fake_worker_env(
     return _RecordingEnv(
         env,
         spec.index,
-        list(spec.opponents),
+        [*spec.opponents, *([] if spec.teammate is None else [spec.teammate])],
         None if record_dir is None else Path(record_dir),
         fail_at_step if spec.index == fail_worker else None,
         stall_at_step if spec.index == stall_worker else None,

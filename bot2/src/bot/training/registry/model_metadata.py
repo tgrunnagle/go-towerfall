@@ -141,10 +141,15 @@ class OpponentEvaluation(BaseModel):
             takes it, when the seats had different opponents
         num_opponents: Players of that opponent in each room (as many as the
             list names, for a list). With more than one the episodes were
-            free-for-alls, which the last one standing wins
+            free-for-alls, which the last one standing wins, or with a teammate
+            the other team of a 2v2 room
+        teammate: Who played the model's teammate in a 2v2 room with teams, as
+            the evaluation named it (`latest` for the run's latest model), or
+            None without one
         episodes: Episodes completed
         wins: Episodes the agent killed the opponent in, with an arrow or a
-            stomp; in a free-for-all, episodes it outlived every opponent in
+            stomp; in a free-for-all, episodes it outlived every opponent in,
+            and in a 2v2 room, episodes it outlived the other team in
         losses: Episodes the agent died in
         draws: Episodes that reached the step limit, or, against one opponent,
             ended in a death of it that the agent did not cause
@@ -159,6 +164,9 @@ class OpponentEvaluation(BaseModel):
 
     opponent: str = Field(description="Opponent evaluated against")
     num_opponents: int = Field(default=1, ge=1, description="Opponents in each room")
+    teammate: str | None = Field(
+        default=None, description="Who played the teammate in a 2v2 room, if any"
+    )
     episodes: int = Field(ge=0, description="Episodes completed")
     wins: int = Field(ge=0, description="Episodes won")
     losses: int = Field(ge=0, description="Episodes lost")
@@ -172,10 +180,20 @@ class OpponentEvaluation(BaseModel):
 
     @property
     def opponent_label(self) -> str:
-        """The opponent for display, with how many there were if several."""
+        """The opponent for display, with how many there were if several, and the
+        teammate after "with" if there was one."""
         if "," in self.opponent:
-            return seats_label(self.opponent.split(","))
-        return seats_label([self.opponent] * self.num_opponents)
+            seats = self.opponent.split(",")
+        else:
+            seats = [self.opponent] * self.num_opponents
+        return evaluation_label(seats, self.teammate)
+
+
+def evaluation_label(seats: Sequence[str], teammate: str | None = None) -> str:
+    """An evaluation for display: who played the opponent seats (`seats_label`),
+    and the teammate after "with", such as "rule_based x2 with latest"."""
+    label = seats_label(seats)
+    return label if teammate is None else f"{label} with {teammate}"
 
 
 def seats_label(seats: Sequence[str]) -> str:

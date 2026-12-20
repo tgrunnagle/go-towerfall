@@ -25,8 +25,13 @@ from bot.training.lineups.spec import (
     EntropySchedule,
     LearningRateSchedule,
     LineupSpecError,
+    Rewards,
+    TeamLineup,
     check_spec,
+    lineup_label,
     load_spec,
+    opponent_seats,
+    teammate_seats,
 )
 from bot.training.opponent_pool import FrozenPolicies
 from bot.training.registry import ModelRegistry
@@ -590,6 +595,165 @@ class TestLineupSpec:
                 assert entry.get("actions", {}).get(env.opponent_id(room), []) == []
         env.close()
 
+    TEAM_LINEUP = {"teammates": [["latest"]], "opponents": [["pool"], ["rule_based"]]}
+
+    def test_team_lineup_loads(self, tmp_path: Path, registry: ModelRegistry) -> None:
+        """AC3.1: a team lineup loads beside lists of seats; its teammate seat
+        counts for latest, the pool and the models the spec names, and its
+        reward is team_reward."""
+        spec = load_spec(
+            self._write(
+                tmp_path,
+                spec_values(
+                    lineups=[
+                        [["rule_based"]],
+                        {
+                            "teammates": [["ppo_gen_000", "rule_based_varied"]],
+                            "opponents": [["pool"], ["rule_based"]],
+                        },
+                    ],
+                    extra_evaluations=[],
+                ),
+            )
+        ).spec
+        team = spec.lineups[1]
+        assert isinstance(team, TeamLineup)
+        assert team.teammates == [["ppo_gen_000", "rule_based_varied"]]
+        assert team.opponents == [["pool"], ["rule_based"]]
+        assert opponent_seats(team) == [["pool"], ["rule_based"]]
+        assert teammate_seats(team) == [["ppo_gen_000", "rule_based_varied"]]
+        assert teammate_seats(spec.lineups[0]) == []
+        assert spec.named_models() == [
+            ("init_model_id", "ppo_gen_000"),
+            ("lineups[1].teammates[0]", "ppo_gen_000"),
+        ]
+        assert spec.uses_pool()
+        assert not spec.uses_latest()
+        assert lineup_label(team) == (
+            "2v2: pool + rule_based with ppo_gen_000/rule_based_varied"
+        )
+        assert lineup_label(spec.lineups[0]) == "rule_based"
+        assert spec.team_reward.teammate_kill_reward == 0.25
+        assert (
+            spec.team_reward.model_copy(update={"teammate_kill_reward": 0.0})
+            == spec.one_v_one_reward
+        )
+        check_spec(spec, registry, FrozenPolicies(registry, "cpu"))
+
+        only_team_latest = load_spec(
+            self._write(
+                tmp_path,
+                spec_values(lineups=[[["rule_based"]], self.TEAM_LINEUP]),
+            )
+        ).spec
+        assert only_team_latest.uses_latest()
+
+    def test_existing_specs_load_unchanged(self, tmp_path: Path) -> None:
+        """AC3.1: lists of seats load as they did, to the same lists."""
+        for values in (spec_values(), fresh_spec_values()):
+            spec = load_spec(self._write(tmp_path, values)).spec
+            assert spec.lineups == values["lineups"]
+            assert all(isinstance(lineup, list) for lineup in spec.lineups)
+            assert spec.team_reward == Rewards(teammate_kill_reward=0.25)
+
+    @pytest.mark.parametrize(
+        ("lineup", "message"),
+        [
+            (
+                {"opponents": [["pool"], ["rule_based"]]},
+                "lineups[1]: a team lineup is 2v2: it needs 1 teammate seat and 2 "
+                "opponent seats, got 0 and 2",
+            ),
+            (
+                {
+                    "teammates": [["latest"], ["pool"]],
+                    "opponents": [["pool"], ["rule_based"]],
+                },
+                "got 2 and 2",
+            ),
+            (
+                {"teammates": [["latest"]], "opponents": [["pool"]]},
+                "got 1 and 1",
+            ),
+            (
+                {"teammates": [["latest"]], "opponents": [["pool"], []]},
+                "lineups[1].opponents[1]: a seat needs at least one opponent",
+            ),
+            (
+                {
+                    "teammates": [["rule_based", "pool"]],
+                    "opponents": [["pool"], ["rule_based"]],
+                },
+                "lineups[1].teammates[0]: a seat can hold only one of",
+            ),
+            (
+                {
+                    "teamates": [["latest"]],
+                    "opponents": [["pool"], ["rule_based"]],
+                },
+                "lineups.1.team.teamates",
+            ),
+            ({"teammates": [["latest"]]}, "lineups.1.team.opponents"),
+        ],
+    )
+    def test_team_lineup_refusals(
+        self, tmp_path: Path, lineup: dict[str, Any], message: str
+    ) -> None:
+        """AC3.2: a team lineup that is not 2v2, or has a misspelt key, is refused
+        naming the lineup."""
+        with pytest.raises(LineupSpecError) as error:
+            load_spec(
+                self._write(tmp_path, spec_values(lineups=[[["latest"]], lineup]))
+            )
+        assert message in str(error.value)
+
+    def test_team_latest_needs_init_model_id(self, tmp_path: Path) -> None:
+        with pytest.raises(LineupSpecError, match=r"lineups\[1\]\.teammates\[0\]"):
+            load_spec(
+                self._write(
+                    tmp_path,
+                    fresh_spec_values(lineups=[[["rule_based"]], self.TEAM_LINEUP]),
+                )
+            )
+
+    def test_team_evaluation(self, tmp_path: Path, registry: ModelRegistry) -> None:
+        """AC4.1: an extra evaluation with a teammate loads with num_opponents 2,
+        and is refused with 1, naming the evaluation; its teammate model is
+        checked as an opponent's is."""
+        extra = {"opponent": "rule_based", "num_opponents": 2, "teammate": "latest"}
+        spec = load_spec(
+            self._write(tmp_path, spec_values(extra_evaluations=[extra]))
+        ).spec
+        assert spec.extra_evaluations[0].teammate == "latest"
+        # A keyword teammate names no model.
+        assert all("teammate" not in f for f, _ in spec.named_models())
+
+        with pytest.raises(LineupSpecError) as error:
+            load_spec(
+                self._write(
+                    tmp_path,
+                    spec_values(extra_evaluations=[{**extra, "num_opponents": 1}]),
+                )
+            )
+        assert "extra_evaluations[0]: teammate makes its rooms 2v2" in str(error.value)
+        assert "num_opponents 2, got 1" in str(error.value)
+
+        with pytest.raises(LineupSpecError, match=r"extra_evaluations\[0\]\.teammate"):
+            load_spec(
+                self._write(tmp_path, fresh_spec_values(extra_evaluations=[extra]))
+            )
+
+        relu = load_spec(
+            self._write(
+                tmp_path,
+                spec_values(extra_evaluations=[{**extra, "teammate": "ppo_gen_001"}]),
+            )
+        ).spec
+        with pytest.raises(LineupSpecError) as error:
+            check_spec(relu, registry, FrozenPolicies(registry, "cpu"))
+        assert str(error.value).startswith("extra_evaluations[0].teammate")
+        assert "activation ReLU" in str(error.value)
+
 
 class TestSeat:
     def test_draw_proportions_and_determinism(self) -> None:
@@ -648,3 +812,24 @@ class TestSeat:
     def test_empty_pool_plays_the_rule_based_bot(self) -> None:
         seat = SeatChooser(["pool"], seed=0, worker=0, seat=0, pool=PoolState())
         assert {seat(0, episode) for episode in range(20)} == {None}
+
+
+class TestSeatChooser:
+    def test_teammate_seat_draws_independently(self) -> None:
+        """AC3.4: the teammate seat, drawn as the seat after the two opponent
+        seats, draws apart from an opponent seat listing the same entries, and
+        the same seed draws the same."""
+        names = ["ppo_gen_000", "ppo_gen_001", "rule_based"]
+        pool = PoolState(["ppo_gen_000", "ppo_gen_001"], "ppo_gen_001")
+
+        def chooser(seat: int, seed: int = 5) -> SeatChooser:
+            return SeatChooser(names, seed=seed, worker=1, seat=seat, pool=pool)
+
+        starts = [(env, episode) for env in range(8) for episode in range(300)]
+        opponent = [chooser(0)(*start) for start in starts]
+        teammate = [chooser(2)(*start) for start in starts]
+        assert [chooser(2)(*start) for start in starts] == teammate
+        assert teammate != [chooser(2, seed=6)(*start) for start in starts]
+        agree = np.mean([a == b for a, b in zip(opponent, teammate, strict=True)])
+        assert agree == pytest.approx(1 / 3, abs=0.05)
+        assert Counter(teammate)[None] / len(starts) == pytest.approx(1 / 3, abs=0.05)
