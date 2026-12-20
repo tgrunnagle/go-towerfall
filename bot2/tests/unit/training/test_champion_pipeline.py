@@ -342,6 +342,28 @@ class TestPipelineConfig:
         spec = config.challenger_spec("easy", 0, [], 0)
         assert spec.stop_step == spec.planned_steps == 30_000_000
 
+    @pytest.mark.parametrize(
+        "listed",
+        [("easy", "medium", "hard"), ("medium",), ("hard", "medium")],
+    )
+    def test_run_seed(self, listed: tuple[str, ...]) -> None:
+        """AC1.5: medium champion 2's run has seed + 1002 whatever difficulties
+        the config lists, and in what order."""
+        config = make_config(difficulties=listed, seed=7)
+        assert config.run_seed("medium", 2) == 7 + 1002
+        assert config.challenger_spec("medium", 2, ["a", "b"], 0).seed == 7 + 1002
+
+    def test_committed_config_seeds(self) -> None:
+        """AC1.5: with the committed config every seed is what the order of its
+        list gave before: 1000 per difficulty before it, plus the champion."""
+        config = load_pipeline_config(_BOT2 / "config" / "pipeline.yaml")
+        for index, difficulty in enumerate(config.difficulties):
+            for champion in range(config.champions_per_lineage):
+                assert (
+                    config.run_seed(difficulty.name, champion)
+                    == config.seed + 1000 * index + champion
+                )
+
     def test_gate_overrides(self) -> None:
         """A difficulty's gate overrides lay over the pipeline's gate, for it
         only, and every gate draws the pipeline's scenarios."""

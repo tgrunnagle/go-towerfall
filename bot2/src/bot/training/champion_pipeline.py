@@ -178,8 +178,8 @@ class PipelineConfig(BaseModel):
         champions_per_lineage: Champions after which a lineage is complete
         budget_decisions: Decisions a challenger run may train past its starting
             model before its lineage ends; also where its schedules end
-        seed: The first run's seed; each run adds 1000 per difficulty before
-            it, and its champion number
+        seed: The first run's seed; each run adds 1000 times its difficulty's
+            place in easy, medium and hard, and its champion number
         scenarios: The scenarios every challenger run's rooms and every gate draw
         gate: The champion gate's config, apart from its scenarios
         challenger: The lineup spec every challenger run starts from, without the
@@ -261,9 +261,13 @@ class PipelineConfig(BaseModel):
         return GateConfig.model_validate(values)
 
     def run_seed(self, name: Difficulty, champion: int) -> int:
-        """The seed of a difficulty's challenger run for a champion."""
-        index = [d.name for d in self.difficulties].index(name)
-        return self.seed + 1000 * index + champion
+        """The seed of a difficulty's challenger run for a champion.
+
+        It counts the difficulty's place in easy, medium and hard
+        (`DIFFICULTIES`), not in the config's list, so a run's seed does not
+        depend on which difficulties the config lists or in what order.
+        """
+        return self.seed + 1000 * DIFFICULTIES.index(name) + champion
 
     def challenger_values(
         self, name: Difficulty, champion: int, champions: list[str], start_steps: int
