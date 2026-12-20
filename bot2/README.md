@@ -2,7 +2,7 @@
 
 A PPO-based reinforcement learning agent for the go-towerfall game. This module provides the training infrastructure for training ML bots to play TowerFall through the game server API: a stepped vector environment and Stable-Baselines3's PPO as the learner.
 
-For detailed architecture information, see [docs/architecture/bot.md](../docs/architecture/bot.md).
+For detailed architecture information, see the bot2 topic files in [docs/architecture/](../docs/architecture/README.md#bot2).
 
 ## Quick Start
 
@@ -401,7 +401,7 @@ seed: 0
 A full gate of champion 3 or later is about 4,700 episodes. Lower the episode counts for a
 quick look: the hazard switch cells, which count only the main cell's episodes on maps
 with that hazard, are already the tightest. Each map's share of a cell shrinks as maps are
-added, so raise the counts with them. See `docs/architecture/bot.md`, Evaluation, for every rule.
+added, so raise the counts with them. See `docs/architecture/bot/evaluation-and-champions.md`, Evaluation, for every rule.
 A lineup spec's `gate` runs it at each snapshot, and the champion pipeline below promotes
 the snapshots that pass.
 

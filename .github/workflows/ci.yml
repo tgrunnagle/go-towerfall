@@ -73,7 +73,7 @@ jobs:
           component frontend-e2e frontend/ backend/ bot2/ test/e2e/ docker-compose.yaml
           component integration backend/ bot2/ docker-compose.yaml
           component k8s k8s/
-          component workflows .github/workflows/
+          component workflows .github/workflows/ docs/ '*.md'
 
   backend:
     needs: changes
