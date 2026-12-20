@@ -1,4 +1,5 @@
-"""Unit tests for the rule-based bot's dodging. AC numbers refer to issue #225."""
+"""Unit tests for the rule-based bot's dodging. AC numbers refer to issue #225,
+unless they name #459."""
 
 from typing import Any
 
@@ -37,12 +38,17 @@ def scene(
     bot: dict[str, Any] | None = None,
     blocks: tuple[tuple[float, float], ...] = (),
     enemy: dict[str, Any] | None = None,
+    more_players: tuple[dict[str, Any], ...] = (),
 ) -> GameState:
-    """The bot on the floor; the enemy near enough that it stands and shoots."""
+    """The bot on the floor; the enemy near enough that it stands and shoots.
+
+    `more_players` are further players, "enemy-0" and on, of any team.
+    """
     return bot_state(
         bot={"x": BOT_X, "y": BOT_Y} | (bot or {}),
         enemy=enemy or {"x": BOT_X + 200.0},
         blocks=FLOOR + blocks,
+        more_enemies=more_players,
         arrows=arrows,
     )
 
@@ -395,6 +401,49 @@ class TestDodging:
         assert (
             keys(RuleBasedBot("bot"), scene(arrow, bot=bot, blocks=blocks)) == without
         )
+
+    def test_does_not_dodge_a_teammates_arrow(self) -> None:
+        """#459 AC2.1: a teammate's arrow cannot hit the bot, so it keeps walking
+        towards its enemy."""
+        bot = {"team": 1}
+        enemy = {"x": BOT_X + 350.0, "team": 2}
+        mate = ({"x": BOT_X - 300.0, "team": 1},)
+        arrow = LEVEL | {"own": "enemy-0"}
+        without = keys(RuleBasedBot("bot"), scene(bot=bot, enemy=enemy))
+        assert without == [("d", True)]
+        sent = keys(
+            RuleBasedBot("bot"),
+            scene(arrow, bot=bot, enemy=enemy, more_players=mate),
+        )
+        assert sent == without
+        # The same arrow from a player of the other team is dodged.
+        theirs = ({"x": BOT_X - 300.0, "team": 2},)
+        sent = keys(
+            RuleBasedBot("bot"),
+            scene(arrow, bot=bot, enemy=enemy, more_players=theirs),
+        )
+        assert sent == [("w", True)]
+
+    @pytest.mark.parametrize(
+        ("owner", "bot", "shooter"),
+        [
+            pytest.param("enemy-0", {"team": 1}, {"team": 2}, id="the other team"),
+            pytest.param("enemy-0", {}, {}, id="no teams"),
+            pytest.param("enemy-0", {"team": 1}, {}, id="a shooter of no team"),
+            pytest.param("gone", {"team": 1}, {"team": 1}, id="an owner who left"),
+            pytest.param("gone", {}, {}, id="an owner who left, no teams"),
+            pytest.param(None, {"team": 1}, {"team": 1}, id="no owner"),
+        ],
+    )
+    def test_dodges_enemy_arrows_with_teams(
+        self, owner: str | None, bot: dict[str, Any], shooter: dict[str, Any]
+    ) -> None:
+        """#459 AC2.2: an arrow an enemy shot is dodged as before teams."""
+        enemy = {"x": BOT_X + 200.0, "team": 2}
+        players = ({"x": BOT_X - 300.0} | shooter,)
+        arrow = LEVEL | {"own": owner}
+        state = scene(arrow, bot=bot, enemy=enemy, more_players=players)
+        assert keys(RuleBasedBot("bot"), state) == [("w", True)]
 
     def test_does_not_dash_during_the_cooldown(self) -> None:
         """AC2.2: the server would drop the press."""

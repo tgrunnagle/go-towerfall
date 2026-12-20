@@ -178,10 +178,12 @@ ones after them:
   whose place is that of its last shimmer: the builder reads `clk` and does not guess the true
   place), `has_item` (it holds an arrow item), `shield`, and the time left of `boots`, `magnet`,
   `giant` and `hotpotato`, scaled as in the own state
-- Arrows (`max_tracked_arrows` slots of `ARROW_FEATURES`, 21 each, nearest first): presence,
+- Arrows (`max_tracked_arrows` slots of `ARROW_FEATURES`, 22 each, nearest first): presence,
   relative position, velocity, direction as sine and cosine, grounded, own, distance. Then a one-hot
   of its `kind` over the 9 arrow item kinds (all 0 for an ordinary arrow), `armed` (an armed mine),
-  and `reach` (an open black hole's reach over 200 px)
+  `reach` (an open black hole's reach over 200 px), and last `enemy` (1 for an enemy arrow, 0 for
+  the player's own and its teammates'). `own` stays, so a model can still tell its own arrow, which
+  can hit it after a bounce
 - Items (`max_tracked_items` slots of `ITEM_FEATURES`, default 2, 20 each, nearest first): presence,
   relative position, distance, and a one-hot of its kind over the 16 kinds of `GET /api/items`
   (`ITEM_KINDS`)
@@ -199,15 +201,25 @@ Positions relative to the player, distances and the nearest-first order use `wra
 ([geometry.py](../../../bot2/src/bot/geometry.py)), as the rule-based bot does: on each axis the
 shorter of the way across the room and the way around its edge. The map patches do not wrap.
 
+**Enemy arrow:** an arrow whose owner (`ArrowState.owner_id`) is neither the player whose view it is
+nor a teammate of it (another player of the same team: both have a `team` and it is the same). An
+arrow whose owner is not in the state, such as one who left the room, counts as an enemy's, and in a
+room without teams so does every other player's arrow. In a match with teams no arrow hurts its
+shooter's teammates, bounced or not (`CanHarm` on the server). `is_enemy_arrow()`
+([teams.py](../../../bot2/src/bot/teams.py)) decides it for the observation and the rule-based bot's
+dodge alike.
+
 Flags and presence are 0 or 1, and an empty slot is all zeros. Every value lies in [-1, 1].
 
 **Size:** derived from the config, never written as a constant:
-`EgocentricObservationConfig().total_size` (573 with the defaults: 42 + 3 × 27 + 8 × 21 + 2 × 20 + 2
+`EgocentricObservationConfig().total_size` (581 with the defaults: 42 + 3 × 27 + 8 × 22 + 2 × 20 + 2
 × 121). A change of the layout makes every trained model unusable (see [Bot
 Service](bots-and-service.md#bot-service-service)).
 
-**Teams and training:** the stepped training rooms have no teams, so training never sets `teammate`,
-and a live team room gives the policy an input it never learned. Team training will resolve it.
+**Teams and training:** training creates no stepped rooms with teams yet, so it never sets
+`teammate`, and `enemy` is 1 on every arrow but the player's own: a model never sees `enemy` 0 on
+another player's arrow. A live team room gives the policy an input it never learned. Team training
+will resolve it.
 
 **Supplied time:** the builder never reads a clock. The caller passes the current time in
 milliseconds on the same time base as the `shts` (shooting start time), `shcd` (shot cooldown end),

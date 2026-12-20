@@ -56,6 +56,7 @@ rooms itself (below).
 | [neural_net_bot.py](../../../bot2/src/bot/bots/neural_net_bot.py) | `NeuralNetBot`, `NeuralNetBotRunner` - Plays an SB3 model trained on controls |
 | [shooting_utils.py](../../../bot2/src/bot/bots/shooting_utils.py) | `solve_aim()`, `arc_is_clear()` - Aiming over the server's arrow flight |
 | [geometry.py](../../../bot2/src/bot/geometry.py) | `wrapped_displacement()` - The shorter way to a point, across the room or around its edge |
+| [teams.py](../../../bot2/src/bot/teams.py) | `are_teammates()`, `is_enemy_arrow()` - Who is a teammate, and whose arrow can hit a player |
 | [dodging.py](../../../bot2/src/bot/bots/dodging.py) | `choose_dodge()` - Which move makes an arrow miss |
 
 **BaseBot methods:** `update_state()`, `decide_actions()` (abstract), `get_own_player()`,
@@ -64,7 +65,10 @@ rooms itself (below).
 **Teams:** in a match with [teams](../backend/matches.md#matches) `get_enemies()` leaves out the
 bot's teammates, the living players whose `team` is its own, since nobody can harm a teammate. So a
 rule-based bot closes in on, aims at and shoots only players of the other team, also when a teammate
-is nearer. Neural network bots do not know teams: they were trained one against one.
+is nearer, and it dodges only [enemy
+arrows](actions-and-observation.md#egocentric-observation-observationegocentricpy), never a
+teammate's. Neural network bots see teams in their observation (`teammate` in each player slot,
+`enemy` in each arrow slot), but no shipped training has taught a model to use them.
 
 **RuleBasedBot** closes in on the nearest living enemy, keeps shooting and dodges arrows.
 `decide(now_sec)` returns events, not intents: exactly what to send, in order, so its callers (the
@@ -128,8 +132,10 @@ drawn from the generator passed to the bot (`rng`), which nothing else uses.
   plan wall jumps, but a press beside a wall in the air can make one (see
   [backend/game-objects.md](../backend/game-objects.md#player)).
 
-- **Dodging** (`dodging.py`): it dodges an enemy arrow in flight that will come within 30 px of it
-  in the next 0.3 s, if it has an air move left. An arrow touches a player at 20 px.
+- **Dodging** (`dodging.py`): it dodges an [enemy
+  arrow](actions-and-observation.md#egocentric-observation-observationegocentricpy) in flight (one
+  whose owner is not the bot or a teammate of it, as `is_enemy_arrow()` decides; an arrow whose
+  owner is not in the state is dodged) that will come within 30 px of it in the next 0.3 s, if it has an air move left. An arrow touches a player at 20 px.
   - `choose_dodge()` steps the arrow and the bot as the server does, blocks, room wrap and the end
     of a dash included, for three moves: dash left, dash right and jump. A dash is open only when
     the dash cooldown (`dcd`) is over at the supplied time and no block level with the bot is within

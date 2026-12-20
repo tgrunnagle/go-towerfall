@@ -25,7 +25,8 @@ Layout, in order (sizes derive from `EgocentricObservationConfig`):
 - `patch_cells` x `patch_cells` hazard patch over the same cells
 
 Each section keeps the features it had before items, hazards, lava, teams and
-cloaks were added first, in their old order, and the new ones after them.
+cloaks were added first, in their old order, and the new ones after them; the
+arrow slot's `enemy` came last of all.
 
 Every value lies in [-1, 1]. Flags and presence are 0 or 1; an empty slot is
 all zeros. Occupancy cells are 1 for solid, -1 for empty and 0 outside the room.
@@ -58,6 +59,7 @@ from bot.models.constants import (
 from bot.models.game_objects import ItemState, TileState
 from bot.observation.map_encoder import MapEncoder, MapEncodingConfig
 from bot.observation.normalizer import NORMALIZATION_CONSTANTS, NormalizationConstants
+from bot.teams import are_teammates, is_enemy_arrow
 
 if TYPE_CHECKING:
     from gymnasium import spaces
@@ -169,12 +171,14 @@ ARROW_FEATURES: tuple[str, ...] = (
     *(f"kind_{kind}" for kind in ARROW_ITEM_KINDS),
     "armed",
     "reach",
+    "enemy",
 )
 """One arrow, scaled like `PLAYER_FEATURES`; velocities by the maximum
 arrow velocity. dir is the arrow's reported direction, else its velocity's.
 kind_<kind> is a one-hot of the arrow item whose power it has (all 0 for an
 ordinary arrow); armed is 1 for an armed mine; reach is the reach of the black
-hole it is over the full reach."""
+hole it is over the full reach; enemy is 1 for an arrow an enemy shot, 0 for the
+player's own and its teammates' (see `is_enemy_arrow`)."""
 
 ITEM_FEATURES: tuple[str, ...] = (
     "present",
@@ -384,7 +388,9 @@ class EgocentricObservationBuilder:
             [a for a in game_state.arrows.values() if not a.destroyed],
             self.config.max_tracked_arrows,
             self.config.per_arrow_size,
-            lambda a: self._arrow(a, own, player_id, width, height, diagonal),
+            lambda a: self._arrow(
+                a, own, player_id, game_state.players, width, height, diagonal
+            ),
         )
         nearest_slots(
             [i for i in game_state.items.values() if not i.destroyed],
@@ -524,11 +530,7 @@ class EgocentricObservationBuilder:
             "committed": float(player.committed),
             **self._shared_features(player, now_ms),
             "distance": _fraction(math.hypot(rel_x, rel_y), diagonal),
-            "teammate": float(
-                own.team is not None
-                and player.team is not None
-                and own.team == player.team
-            ),
+            "teammate": float(are_teammates(own, player)),
             "cloaked": float(player.cloaked),
             "has_item": float(player.item != ""),
         }
@@ -539,6 +541,7 @@ class EgocentricObservationBuilder:
         arrow: ArrowState,
         own: PlayerState,
         own_id: str,
+        players: dict[str, PlayerState],
         width: float,
         height: float,
         diagonal: float,
@@ -566,6 +569,7 @@ class EgocentricObservationBuilder:
             **{f"kind_{kind}": float(arrow.kind == kind) for kind in ARROW_ITEM_KINDS},
             "armed": float(arrow.armed),
             "reach": _fraction(arrow.reach, GAME_CONSTANTS.BLACK_HOLE_REACH_PX),
+            "enemy": float(is_enemy_arrow(arrow, own_id, players)),
         }
         return [features[name] for name in ARROW_FEATURES]
 

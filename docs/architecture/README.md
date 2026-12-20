@@ -127,6 +127,9 @@ Each term links to the section that defines it.
 - **Team**: one of the two sides of a match room with teams (created with them or switched to them
   by the game master) or of a stepped room created with teams
   ([matches](backend/matches.md#matches), [match settings](backend/match-settings.md)).
+- **Enemy arrow**: an arrow shot by neither the player whose view it is nor a teammate of it; the
+  bots' observation marks it and the rule-based bot dodges only it
+  ([egocentric observation](bot/actions-and-observation.md#egocentric-observation-observationegocentricpy)).
 - **Settings** and **optional features**: a room's choices, which the game master can change,
   and the features they can turn off ([matches](backend/matches.md#matches),
   [match settings](backend/match-settings.md)).

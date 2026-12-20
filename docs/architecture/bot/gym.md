@@ -32,7 +32,7 @@ One environment, built on the server's stepped rooms. The server must run with
 | [scenarios.py](../../../bot2/src/bot/models/scenarios.py) | `ScenarioSpec`, `ScenarioSettings`, `Scenario`, `build_scenarios()`, `ScenarioDeck` - The scenarios a run's rooms draw, and the deck that deals them |
 
 **Spaces:** `action_space = MultiDiscrete(CONTROL_DIMS)` = `MultiDiscrete([3, 2, 2, 2, 3, 16])`;
-`observation_space = Box([-1, 1], shape=(EgocentricObservationConfig().total_size,))`, 573 with the
+`observation_space = Box([-1, 1], shape=(EgocentricObservationConfig().total_size,))`, 581 with the
 defaults.
 
 **Rooms.** Each env is one stepped room created through `POST /api/createGame` with `trainingMode`,

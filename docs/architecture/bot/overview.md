@@ -34,6 +34,7 @@ bot2/src/bot/
 ├── atomic_file.py          # Whole-file replace and read, for files processes share
 ├── controls.py             # Controls and the control mapping (training and live bots)
 ├── geometry.py             # Displacement in a room whose edges wrap (bots and observation)
+├── teams.py                # Teammates and enemy arrows (bots and observation)
 ├── bots/                   # Bot implementations (rule-based, trained)
 ├── cli/                    # Typer CLI commands
 │   └── utils/              # Output and progress helpers of the commands
@@ -175,7 +176,7 @@ for each difficulty, in order, until its lineage ends:
 | Parameter | Value | Location |
 |-----------|-------|----------|
 | Tick rate | 50 Hz | [constants.py](../../../bot2/src/bot/models/constants.py) |
-| Observation size | 573 dims, derived from `EgocentricObservationConfig` | [egocentric.py](../../../bot2/src/bot/observation/egocentric.py) |
+| Observation size | 581 dims, derived from `EgocentricObservationConfig` | [egocentric.py](../../../bot2/src/bot/observation/egocentric.py) |
 | Action space | `MultiDiscrete([3, 2, 2, 2, 3, 16])` | [controls.py](../../../bot2/src/bot/controls.py) |
 | Room size | 800×800 px | [constants.py](../../../bot2/src/bot/models/constants.py) |
 | Ticks per step | 4 (80 ms of sim time) | [constants.py](../../../bot2/src/bot/models/constants.py) |

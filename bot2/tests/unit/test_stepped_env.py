@@ -34,9 +34,11 @@ from bot.models.scenarios import (
     build_scenarios,
 )
 from bot.observation.egocentric import (
+    ARROW_FEATURES,
     OWN_FEATURES,
     PLAYER_FEATURES,
     EgocentricObservationBuilder,
+    EgocentricObservationConfig,
 )
 from bot.training.lineups.spec import LineupSpec
 from bot.training.orchestrator_config import OrchestratorConfig
@@ -544,11 +546,18 @@ def scripted_run_digest(env_class: type, **kwargs: Any) -> str:
 
 
 ONE_DECISION_STEP_DIGEST = (
-    "e4c033bea487e65b41338bbb5c41e12612c8caecb5ba3696b33a6b52da301d49"
+    "8e0dcb18b04643838dae3d383b4e2549f20e54dfffb139f995f70cdea92f5024"
 )
 """`scripted_run_digest` of `SteppedVecEnv` with one decision step. It was taken
-before decision steps (commit 0c381da) and again when the observation grew to 573
-values; ZERO_OBSERVATION_DIGEST shows that only the observations changed then."""
+before decision steps (commit 0c381da), again when the observation grew to 573
+values, and again when arrows gained `enemy` (581 values, #459);
+ZERO_OBSERVATION_DIGEST shows that only the observations changed then."""
+
+WITHOUT_ENEMY_DIGEST = (
+    "e4c033bea487e65b41338bbb5c41e12612c8caecb5ba3696b33a6b52da301d49"
+)
+"""`scripted_run_digest` of the 573-value observation, before arrows gained `enemy`
+(#459). The 581-value observation with every `enemy` value left out gives it."""
 
 ZERO_OBSERVATION_DIGEST = (
     "54cd0fc5587d643f2c7a09bc6e2e0129b2bbcc903f547c4aed952fda7e7979b9"
@@ -784,6 +793,28 @@ class TestSteppedVecEnvDecisionSteps:
             lambda self, *args, **kwargs: np.zeros(282, dtype=np.float32),
         )
         assert scripted_run_digest(SteppedVecEnv) == ZERO_OBSERVATION_DIGEST
+
+    def test_observation_without_enemy_is_unchanged(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """#459 AC1.4: on every state of the run, each value but the arrows'
+        `enemy` is the value it was before, at its new position."""
+        config = EgocentricObservationConfig()
+        start = config.own_size + config.max_other_players * config.per_player_size
+        offset = ARROW_FEATURES.index("enemy")
+        enemy = [
+            start + slot * config.per_arrow_size + offset
+            for slot in range(config.max_tracked_arrows)
+        ]
+        build = EgocentricObservationBuilder.build
+
+        def without_enemy(
+            self: EgocentricObservationBuilder, *args: Any, **kwargs: Any
+        ) -> np.ndarray:
+            return np.delete(build(self, *args, **kwargs), enemy)
+
+        monkeypatch.setattr(EgocentricObservationBuilder, "build", without_enemy)
+        assert scripted_run_digest(SteppedVecEnv) == WITHOUT_ENEMY_DIGEST
 
     def test_one_decision_step_is_unchanged(self) -> None:
         """AC1.6: with one decision step, the requests, rewards and infos are those
