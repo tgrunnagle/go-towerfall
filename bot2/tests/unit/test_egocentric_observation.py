@@ -229,6 +229,16 @@ def old_positions(layout: Layout) -> list[int]:
     return positions
 
 
+def enemy_positions(layout: Layout) -> list[int]:
+    """Where the `enemy` value of each arrow slot is (#459)."""
+    config = layout.config
+    offset = ARROW_FEATURES.index("enemy")
+    return [
+        layout.arrows + slot * config.per_arrow_size + offset
+        for slot in range(config.max_tracked_arrows)
+    ]
+
+
 def old_view_state() -> GameState:
     """A state with none of the new mechanics, whose views OLD_VIEWS records."""
     a = make_player(
@@ -886,7 +896,8 @@ class TestEgocentricObservationConfig:
     def test_section_sizes(self) -> None:
         assert len(OWN_FEATURES) == OLD_OWN_SIZE + len(ARROW_ITEM_KINDS) + 9
         assert len(PLAYER_FEATURES) == OLD_PLAYER_SIZE + 8
-        assert len(ARROW_FEATURES) == OLD_ARROW_SIZE + len(ARROW_ITEM_KINDS) + 2
+        assert len(ARROW_FEATURES) == OLD_ARROW_SIZE + len(ARROW_ITEM_KINDS) + 3
+        assert ARROW_FEATURES[-1] == "enemy"
         assert len(ITEM_FEATURES) == 4 + len(ITEM_KINDS)
         assert (len(ARROW_ITEM_KINDS), len(ITEM_KINDS)) == (9, 16)
         for features in (OWN_FEATURES, PLAYER_FEATURES, ARROW_FEATURES, ITEM_FEATURES):
@@ -1244,11 +1255,11 @@ class TestEgocentricObservation:
         )
 
     def test_size_and_bounds(self, builder: EgocentricObservationBuilder) -> None:
-        """AC1.1: 573 values in [-1, 1] for 1,000 random valid states with items,
-        effects, hazards, lava, teams and cloaks, and zeros in every slot that
-        nothing fills."""
+        """AC1.1 (#459): 581 values in [-1, 1] for 1,000 random valid states with
+        items, effects, hazards, lava, teams and cloaks, and zeros in every slot
+        that nothing fills."""
         config = EgocentricObservationConfig()
-        assert config.total_size == 573
+        assert config.total_size == 581
         layout = Layout(config)
         rng = random.Random(123)  # noqa: S311  seeded test data, not security-sensitive
 
@@ -1389,7 +1400,7 @@ class TestEgocentricObservation:
             )
             viewer = rng.choice(players).id
             obs = builder.build(state, viewer, now_ms, previous)
-            assert obs.shape == (573,)
+            assert obs.shape == (581,)
             assert np.isfinite(obs).all()
             assert obs.min() >= -1.0
             assert obs.max() <= 1.0
@@ -1408,7 +1419,8 @@ class TestEgocentricObservation:
         self, builder: EgocentricObservationBuilder, layout: Layout, viewer: str
     ) -> None:
         """AC1.2: without items, effects, hazards, lava, teams or cloaks, the old
-        values are where the old features are now, and every new value is 0."""
+        values are where the old features are now, and every new value is 0 but
+        `enemy` (#459 AC1.4), which marks every arrow but the viewer's own."""
         obs = builder.build(
             old_view_state(), viewer, OLD_VIEW_NOW_MS, OLD_VIEW_CONTROLS
         )
@@ -1417,9 +1429,18 @@ class TestEgocentricObservation:
         np.testing.assert_allclose(
             obs[positions], OLD_VIEWS[viewer], rtol=1e-5, atol=1e-6
         )
+        enemy = enemy_positions(layout)
         new = np.ones(obs.shape, dtype=bool)
         new[positions] = False
+        new[enemy] = False
         assert not obs[new].any()
+        # Without teams every arrow but the viewer's own is an enemy's.
+        for slot in range(builder.config.max_tracked_arrows):
+            present = layout.arrow(obs, slot, "present")
+            own = layout.arrow(obs, slot, "own")
+            assert layout.arrow(obs, slot, "enemy") == present - own, slot
+        # The other player's arrow and the ownerless one.
+        assert sum(obs[enemy]) == 2
 
     def test_new_features(
         self, builder: EgocentricObservationBuilder, layout: Layout
@@ -1706,6 +1727,86 @@ class TestEgocentricObservation:
         assert layout.arrow(obs, 1, "own") == 0.0
         assert layout.arrow(obs, 1, "dir_cos") == pytest.approx(-1.0)
         assert layout.arrow(obs, 2, "present") == 0.0
+
+    def test_enemy_arrows(
+        self, builder: EgocentricObservationBuilder, layout: Layout
+    ) -> None:
+        """#459 AC1.2: with teams, an opponent's arrow is an enemy's, and neither a
+        teammate's nor the player's own is."""
+        players = [
+            make_player("me", 400, 400, team=1),
+            make_player("mate", 400, 100, team=1),
+            make_player("op", 400, 700, team=2),
+        ]
+        arrows = [
+            make_arrow("mine", 410, 400, 500.0, 0.0, "me"),
+            make_arrow("mates", 430, 400, 500.0, 0.0, "mate"),
+            make_arrow("ops", 450, 400, 500.0, 0.0, "op"),
+        ]
+        obs = builder.build(make_state(players, arrows), "me", 0.0)
+        # Nearest first: the own arrow, the teammate's, the opponent's.
+        assert layout.arrow(obs, 0, "own") == 1.0
+        assert layout.arrow(obs, 0, "enemy") == 0.0
+        assert layout.arrow(obs, 1, "own") == 0.0
+        assert layout.arrow(obs, 1, "enemy") == 0.0
+        assert layout.arrow(obs, 2, "own") == 0.0
+        assert layout.arrow(obs, 2, "enemy") == 1.0
+        assert layout.arrow(obs, 3, "enemy") == 0.0
+
+        # From the opponent's view, in the same order, the other team's two
+        # arrows are enemies' and its own is not.
+        seen = builder.build(make_state(players, arrows), "op", 0.0)
+        assert [layout.arrow(seen, slot, "rel_x") for slot in range(3)] == [
+            pytest.approx(10 / ROOM),
+            pytest.approx(30 / ROOM),
+            pytest.approx(50 / ROOM),
+        ]
+        assert [layout.arrow(seen, slot, "enemy") for slot in range(3)] == [
+            1.0,
+            1.0,
+            0.0,
+        ]
+        assert layout.arrow(seen, 2, "own") == 1.0
+
+    @pytest.mark.parametrize(
+        ("own_team", "other_team"), [(None, None), (1, None), (None, 1)]
+    )
+    def test_enemy_arrow_without_teams(
+        self,
+        builder: EgocentricObservationBuilder,
+        layout: Layout,
+        own_team: int | None,
+        other_team: int | None,
+    ) -> None:
+        """#459 AC1.3: without a shared team every other player's arrow is an
+        enemy's, and so is an arrow whose owner is not in the state."""
+        players = [
+            make_player("me", 400, 400, team=own_team),
+            make_player("op", 400, 700, team=other_team),
+        ]
+        arrows = [
+            make_arrow("ops", 410, 400, 500.0, 0.0, "op"),
+            make_arrow("gone", 430, 400, 500.0, 0.0, "left-the-room"),
+            make_arrow("nobody", 450, 400, 500.0, 0.0, None),
+            make_arrow("mine", 470, 400, 500.0, 0.0, "me"),
+        ]
+        obs = builder.build(make_state(players, arrows), "me", 0.0)
+        assert [layout.arrow(obs, slot, "enemy") for slot in range(5)] == [
+            1.0,
+            1.0,
+            1.0,
+            0.0,
+            0.0,
+        ]
+
+    def test_arrow_of_an_owner_who_left_is_an_enemys_in_a_team_room(
+        self, builder: EgocentricObservationBuilder, layout: Layout
+    ) -> None:
+        """#459 AC1.3: the owner's team is unknown once it has left."""
+        players = [make_player("me", 400, 400, team=1)]
+        arrows = [make_arrow("gone", 410, 400, 500.0, 0.0, "left-the-room")]
+        obs = builder.build(make_state(players, arrows), "me", 0.0)
+        assert layout.arrow(obs, 0, "enemy") == 1.0
 
     def test_unknown_player_raises(self, builder: EgocentricObservationBuilder) -> None:
         with pytest.raises(ValueError, match="not found"):

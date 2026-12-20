@@ -26,6 +26,7 @@ from bot.bots.shooting_utils import (
 )
 from bot.geometry import wrapped_displacement
 from bot.models import GAME_CONSTANTS, ArrowState, GameState, PlayerState
+from bot.teams import is_enemy_arrow
 
 # An arrow that comes closer than this is dodged. It touches a player at 20 px.
 SAFE_DISTANCE_PX = 30.0
@@ -190,7 +191,9 @@ def choose_dodge(
     """The move that dodges an arrow, if one threatens the player and a move helps.
 
     An enemy arrow in flight is a threat if it comes within `SAFE_DISTANCE_PX`
-    of the player in the next `THREAT_SEC`. The move is the one that keeps it
+    of the player in the next `THREAT_SEC`. An arrow is an enemy's as
+    `is_enemy_arrow` says: a teammate's cannot hit the player, and one whose
+    owner is not in the state can. The move is the one that keeps it
     furthest away over the next `MOVE_SEC`, if that is at least
     `SAFE_DISTANCE_PX`.
 
@@ -212,7 +215,7 @@ def choose_dodge(
         for arrow in state.arrows.values()
         if not arrow.grounded
         and not arrow.destroyed
-        and arrow.owner_id != own.id
+        and is_enemy_arrow(arrow, own.id, state.players)
         and arrow.id not in dodged
     ]
     if not arrows:
