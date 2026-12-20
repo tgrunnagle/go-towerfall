@@ -103,7 +103,6 @@ backend/
     │   │   ├── recall.go             # Recall arrows: the flight back, and the hand-over to the shooter after a tick
     │   │   ├── black_hole.go         # Black holes: the pull on players and arrows after a tick
     │   │   ├── room_effects.go       # Effects of room items on everyone: the low gravity
-    │   │   ├── bullet_game_object.go # Fast bullet projectile
     │   │   ├── block_game_object.go  # Static collision geometry
     │   │   ├── game_event.go         # Event type definitions
     │   │   └── util.go               # Physics extrapolation utilities

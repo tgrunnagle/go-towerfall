@@ -15,9 +15,8 @@ from stable_baselines3.common.save_util import load_from_zip_file
 
 from bot.cli.run_tracker import RunTracker, TrainingRun
 from bot.config import PPOConfig, PPOCoreConfig
-from bot.training.orchestrator_config import OrchestratorConfig
+from bot.training.orchestrator_config import OrchestratorConfig, TrainingGameConfig
 from bot.training.registry import ModelRegistry
-from bot.training.server_manager import TrainingGameConfig
 from tests.conftest import requires_server
 
 NUM_ENVS = 2

@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from bot.models import ITEM_KINDS, RoomSettings
 from bot.models.room_settings import ROOM_SETTING_FIELDS, STEPPED_ROOM_FEATURES
 from bot.training.lineups.spec import LineupSpec
-from bot.training.server_manager import TrainingGameConfig
+from bot.training.orchestrator_config import TrainingGameConfig
 
 
 class TestRoomSettingsMaps:

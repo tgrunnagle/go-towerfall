@@ -32,7 +32,7 @@ time or a stepped room that advances only when the trainer steps it.
   feather boots, magnet, cloak, giant, hot potato
 - [Items: arrow kinds and low gravity](backend/items-arrows.md): swap, bouncy, mine, split,
   ghost, blink, black hole, recall, low gravity
-- [Blocks, jump pads, spikes, crumbling platforms and bullets](backend/blocks-and-hazards.md)
+- [Blocks, jump pads, spikes and crumbling platforms](backend/blocks-and-hazards.md)
 - [HTTP API](backend/http-api.md): every REST endpoint, bot players, the bot action API
 - [WebSocket protocol](backend/websocket.md): client and server messages, updates
 - [Concurrency model and several pods](backend/concurrency.md): locks, goroutines, passing

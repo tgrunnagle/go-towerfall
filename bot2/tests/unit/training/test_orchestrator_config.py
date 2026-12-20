@@ -9,6 +9,7 @@ Tests cover:
 - MetricsLoggerConfig
 """
 
+from dataclasses import fields
 from pathlib import Path
 from typing import Any
 
@@ -19,8 +20,8 @@ from bot.training.orchestrator_config import (
     MetricsLoggerConfig,
     OpponentSampling,
     OrchestratorConfig,
+    TrainingGameConfig,
 )
-from bot.training.server_manager import TrainingGameConfig
 
 
 class TestOrchestratorConfig:
@@ -262,6 +263,44 @@ class TestOrchestratorConfigDefaults:
         assert config.metrics_config.enable_file is True
         assert config.metrics_config.file_format == "json"
         assert config.metrics_config.window_size == 100
+
+
+class TestTrainingGameConfig:
+    """Tests for the TrainingGameConfig dataclass."""
+
+    def test_default_values(self) -> None:
+        config = TrainingGameConfig(room_name="Test Room")
+        assert config.room_name == "Test Room"
+        # No map named means the default map
+        assert config.map_type is None
+        assert config.room_settings.maps == ("default",)
+        assert config.max_game_duration_sec == 60
+        assert config.disable_respawn_timer is True
+
+    def test_custom_values(self) -> None:
+        config = TrainingGameConfig(
+            room_name="Custom Room",
+            map_type="arena1",
+            max_game_duration_sec=120,
+            disable_respawn_timer=False,
+        )
+        assert config.room_name == "Custom Room"
+        assert config.map_type == "arena1"
+        assert config.max_game_duration_sec == 120
+        assert config.disable_respawn_timer is False
+
+    def test_equality(self) -> None:
+        assert TrainingGameConfig(room_name="Room A") == TrainingGameConfig(
+            room_name="Room A"
+        )
+        assert TrainingGameConfig(room_name="Room A") != TrainingGameConfig(
+            room_name="Room B"
+        )
+
+    @pytest.mark.parametrize("key", ["tick_multiplier", "max_kills"])
+    def test_has_no_unused_fields(self, key: str) -> None:
+        """The keys from_dict rejects are not fields to set from code either."""
+        assert key not in {f.name for f in fields(TrainingGameConfig)}
 
 
 class TestMetricsLoggerConfig:

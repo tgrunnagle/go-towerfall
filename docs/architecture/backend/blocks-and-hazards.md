@@ -1,12 +1,11 @@
-# Blocks, jump pads, spikes, crumbling platforms and bullets
+# Blocks, jump pads, spikes and crumbling platforms
 
-> **Covers**: Blocks and edge blocks, jump pads and spikes, crumbling platforms, and the bullet.
+> **Covers**: Blocks and edge blocks, jump pads and spikes, and crumbling platforms.
 >
 > **Code**:
 > [`backend/pkg/server/game_objects/block_game_object.go`](../../../backend/pkg/server/game_objects/block_game_object.go),
 > [`backend/pkg/server/game_objects/tiles.go`](../../../backend/pkg/server/game_objects/tiles.go),
 > [`backend/pkg/server/game_objects/crumble.go`](../../../backend/pkg/server/game_objects/crumble.go),
-> [`backend/pkg/server/game_objects/bullet_game_object.go`](../../../backend/pkg/server/game_objects/bullet_game_object.go),
 > [`backend/pkg/server/constants/constants.go`](../../../backend/pkg/server/constants/constants.go)
 >
 > **Related**: [Maps](maps.md), [Physics](physics.md), [Matches: rounds, phases and
@@ -105,12 +104,3 @@ players and arrows alike, and a wall to wall jump off.
   the start of a round, which a test checks (`TestCreateMapFromFile_CrumblingPlatforms`).
 - Its times are on the room's sim clock, so two rooms with the same seed and inputs change the same
   platforms at the same sim times.
-
-## Bullet
-
-| Item | Location |
-|------|----------|
-| `BulletGameObject` | [bullet_game_object.go](../../../backend/pkg/server/game_objects/bullet_game_object.go) |
-| Bullet constants | [constants.go](../../../backend/pkg/server/constants/constants.go) |
-
-Fast projectile with short lifetime (0.1s, 1024px range).

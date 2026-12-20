@@ -23,7 +23,6 @@ const (
 // Object types
 const (
 	ObjectTypePlayer = "player"
-	ObjectTypeBullet = "bullet"
 	ObjectTypeBlock  = "block"
 	ObjectTypeArrow  = "arrow"
 	ObjectTypeItem   = "item"
@@ -129,12 +128,6 @@ const (
 	PlayerStartingArrows           = 4 // also after each respawn
 	PlayerMaxArrows                = 4
 	SpawnOccupiedDistancePx        = 100.0 // a living player this close to a spawn location occupies it
-)
-
-// Bullet constants
-const (
-	BulletDistance    = 1024.0 // Distance in pixels
-	BulletLifetimeSec = 0.1
 )
 
 // Arrow constants

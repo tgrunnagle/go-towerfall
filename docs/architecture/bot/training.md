@@ -95,6 +95,7 @@ wins, losses, draws, win rate, interval and play counts).
 |-----------|-------------|
 | [orchestrator_config.py](../../../bot2/src/bot/training/orchestrator_config.py) | `MetricsLoggerConfig` |
 | [orchestrator_config.py](../../../bot2/src/bot/training/orchestrator_config.py) | `OrchestratorConfig` - Full training config |
+| [orchestrator_config.py](../../../bot2/src/bot/training/orchestrator_config.py) | `TrainingGameConfig` - The training rooms' settings (`game_config`) |
 
 `ticks_per_step` (default 4) sets the environment's server step length. `decision_steps` (default 1)
 is how many server steps each decision of the learner spans (see [Decision
@@ -112,7 +113,7 @@ defaults, at any `decision_steps`); the stepped environment also reads `game_con
 `item_drops`, `item_kinds`, `item_drop_interval_sec`, `sudden_death`, `lava_delay_sec`,
 `disabled_features`; refused naming the field when they break a rule), for training and every
 evaluation, and `disable_respawn_timer`. `to_dict` leaves the room settings at their defaults out. A
-config that sets `tick_multiplier` or `max_kills` (fields `GameServerManager` still uses) is
+config that sets `tick_multiplier` or `max_kills` (not fields of `TrainingGameConfig`) is
 rejected. `opponent` is the stage trained against (`stationary`, `rule_based` or
 `rule_based_varied`) or `self_play`; see Opponents for the stage each is evaluated against.
 `opponent_model_id` names one registry model to train against instead, and cannot be combined with

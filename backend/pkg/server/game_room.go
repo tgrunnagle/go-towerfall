@@ -1377,7 +1377,7 @@ func (r *GameRoom) clearPlayerStats() {
 // item again, and puts each player, alive and in its initial state, at a spawn location. The
 // caller must hold simLock.
 func (r *GameRoom) restartPlayers() {
-	// Clear all non-player objects (arrows, bullets, etc.) and drop their subscriptions
+	// Clear all non-player objects (arrows, items, etc.) and drop their subscriptions
 	for _, id := range r.ObjectManager.ClearNonPlayerObjects() {
 		r.EventManager.UnsubscribeAll(id)
 	}

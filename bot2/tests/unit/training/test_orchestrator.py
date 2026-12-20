@@ -48,7 +48,11 @@ from bot.training.orchestrator import (
     is_sb3_checkpoint,
     stepped_env_factory,
 )
-from bot.training.orchestrator_config import MetricsLoggerConfig, OrchestratorConfig
+from bot.training.orchestrator_config import (
+    MetricsLoggerConfig,
+    OrchestratorConfig,
+    TrainingGameConfig,
+)
 from bot.training.policy_rollout import wilson_interval
 from bot.training.registry import (
     ModelFormat,
@@ -60,7 +64,6 @@ from bot.training.registry import (
     checkout_commit,
     code_version,
 )
-from bot.training.server_manager import TrainingGameConfig
 from tests.unit.capturing_metrics_logger import CapturingMetricsLogger
 from tests.unit.fake_game_env import EPISODE_LENGTH, FakeGameEnv
 from tests.unit.fixed_spaces_env import OLD_SPACES, FixedSpacesEnv

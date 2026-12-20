@@ -10,8 +10,8 @@
 > [`backend/pkg/server/game_objects/clock.go`](../../../backend/pkg/server/game_objects/clock.go),
 > [`backend/pkg/server/simclock/simclock.go`](../../../backend/pkg/server/simclock/simclock.go)
 >
-> **Related**: [Game objects: player and arrow](game-objects.md), [Blocks, jump pads, spikes,
-> crumbling platforms and bullets](blocks-and-hazards.md), [Training step API and training
+> **Related**: [Game objects: player and arrow](game-objects.md), [Blocks, jump pads, spikes
+> and crumbling platforms](blocks-and-hazards.md), [Training step API and training
 > mode](training-step.md)
 
 ## Physics System
@@ -114,7 +114,7 @@ Position and velocity are extrapolated from the time since an object's last loca
   built; a player's shooting start time (`shts`), shot cooldown end (`shcd`), dash cooldown end
   (`dcd`) and catch cooldown end (`ccd`) are reported in that unit in a manually clocked room.
 
-`GetExtrapolatedPosition` extrapolates arrows and bullets, and splits the move where the room's
+`GetExtrapolatedPosition` extrapolates arrows, and splits the move where the room's
 gravity changes. A player's `GetState` uses the code that moves it on a tick (`moveTo` in
 [player_movement.go](../../../backend/pkg/server/game_objects/player_movement.go)) without the
 solids, so it splits the movement at the end of a dash, of the 0.2 s after a wall jump, of feather
