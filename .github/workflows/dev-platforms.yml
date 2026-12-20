@@ -80,6 +80,10 @@ jobs:
       - name: Run the game client's unit tests
         run: task fe:test:unit
 
-      # Runs k8s/install.sh, the one bash script, in the OS's bash
+      # Runs k8s/install.sh, a bash script, in the OS's bash
       - name: Render and validate the k8s manifests
         run: task k8s:validate
+
+      # Runs docs/check.sh in the OS's bash and with its awk
+      - name: Check the docs
+        run: task docs:check

@@ -1,0 +1,166 @@
+# Lineup trainer
+
+> **Covers**: Lineups, seats, lineup specs, workers, snapshots, the gate, and stopping and resuming
+> a lineup run.
+>
+> **Code**: [`bot2/src/bot/training/lineups/`](../../../bot2/src/bot/training/lineups/),
+> [`bot2/scripts/`](../../../bot2/scripts/)
+>
+> **Related**: [Training orchestration, self-play and opponents](training.md), [Evaluation, champion
+> gate and champion pipeline](evaluation-and-champions.md), [Model registry and
+> metrics](registry.md)
+
+## Lineup Trainer (`training/lineups/`)
+
+| Reference | Description |
+|-----------|-------------|
+| [spec.py](../../../bot2/src/bot/training/lineups/spec.py) | `LineupSpec`, `load_spec()`, `check_spec()` - The lineup spec and its checks |
+| [seats.py](../../../bot2/src/bot/training/lineups/seats.py) | `SeatChooser` - Who plays a seat in each episode |
+| [numpy_policy.py](../../../bot2/src/bot/training/lineups/numpy_policy.py) | `NumpyPolicy`, `export_weights()` - Frozen policies in numpy |
+| [worker.py](../../../bot2/src/bot/training/lineups/worker.py) | `run_worker()` - A worker process, stepping one lineup's rooms |
+| [vec_env.py](../../../bot2/src/bot/training/lineups/vec_env.py) | `LineupVecEnv` - The parent's `VecEnv` over the workers |
+| [trainer.py](../../../bot2/src/bot/training/lineups/trainer.py) | `LineupTrainer` - Learner, snapshots, checkpoints and resume |
+| [train_lineups.py](../../../bot2/scripts/train_lineups.py) | The script that runs a spec |
+
+The CLI trains against one opponent in one process. The lineup trainer trains one learner on 1v1 and
+free-for-all rooms at once, against frozen models, the rule-based bots and its own snapshots, with
+each kind of room in a worker process of its own. It is the design of
+`scripts/train_free_for_all.py`, which made `ppo_gen_002`, driven by a spec file and registering
+snapshots as self-play does. The learner, snapshots, generations and the opponent pool are those of
+[Self-Play](training.md#self-play-trainingself_playpy).
+
+- **Seat**: one opponent player in a room. A seat lists the opponents that may play it; each episode
+  draws one, uniformly, so a name listed twice is drawn twice as often. An entry is a registry model
+  ID, `rule_based`, `rule_based_varied`, `stationary` (a player that sends no events and stands
+  where it spawns), `latest` (the run's newest snapshot when the episode starts, or the starting
+  model before the first) or `pool` (a draw from the opponent pool with `opponent_sampling`, as
+  `OpponentPool.draw` makes it, whose rule-based share plays `rule_based_varied`). A seat holds at
+  most one of the two rule-based stages, `pool` counting as `rule_based_varied`. An episode keeps
+  the model it drew until it ends.
+- **Lineup**: the seats of one worker's rooms. One seat is a 1v1 room, with one-life episodes; more
+  than one is a free-for-all, which the last one standing wins
+  (`TerminationConfig.last_one_standing`).
+- **Lineup spec**: a YAML file naming a run's starting model (`init_model_id`, a registry ID in the
+  run's registry) or a new network (`network`, the hidden sizes and activation as
+  `PPOConfig.network` takes them), lineups, rooms per worker, room settings (the fields of [Room
+  settings](gym.md#stepped-vector-environment-gymstepped_envpy), flat, which every worker's rooms
+  and every evaluation are created with) or `scenarios` (a
+  [`ScenarioSpec`](gym.md#stepped-vector-environment-gymstepped_envpy) block, which every worker's
+  rooms and every evaluation draw from a deck, a room taking a new card every `scenario_episodes`,
+  default 20, of its episodes; refused together with `map_type`, `map_types`, `item_drops`,
+  `sudden_death` and `disabled_features`, while `item_kinds`, `item_drop_interval_sec` and
+  `lava_delay_sec` apply to every scenario with items or sudden death; `scenario_episodes` without
+  `scenarios` is refused), decision steps (default 1; the learner decides every `decision_steps`
+  server steps of the rooms' 4 ticks, at most 12, and every step count of the spec counts
+  decisions), planned steps, stop step, seed, learning-rate and entropy schedules, PPO settings, 1v1
+  and free-for-all rewards, snapshot interval (default 1,000,000), checkpoint interval, evaluation
+  episodes (default 200), extra evaluations, a `gate` (see Gate below) and notes. It is read with
+  `yaml.safe_load` and validated by Pydantic, which refuses unknown keys, an empty lineup or seat, a
+  seat with both rule-based stages, a `decision_steps` below 1 or above 12, room settings that break
+  a rule, a stop step past the planned steps, `network` together with `init_model_id`, neither of
+  them, `latest` in a seat or an extra evaluation without `init_model_id` (a new learner has no
+  model before its first snapshot), a gate whose `ticks_per_step` does not divide the learner's
+  `4 × decision_steps`, and a gate's `previous` that names more than 3 champions, an empty name or
+  one twice. `check_spec` then refuses, naming the field, a model the run's registry does not hold,
+  a model whose observation size, action dims or activation differ from the learner's (the starting
+  model's; for a new network the current observation's and controls' and the network's activation),
+  a model whose `decision_ticks` is not a multiple of the rooms' 4 ticks per step (naming the model
+  and both values), a previous champion whose `decision_ticks` is not a multiple of the gate's
+  `ticks_per_step`, `network` with `--init-model-id`, and a stop step not above the starting model's
+  steps (0 for a new network). The PPO settings it leaves out are the starting model's, or for a new
+  network `PPOConfig`'s defaults.
+- **Scenario**, **switch** and **scenario deck**: a map plus room settings (item drops, sudden
+  death, and each of the three hazards on or off), one of those five on/off settings, and the
+  scenarios a run allows dealt in a shuffled order that gives each map an equal share; see Scenarios
+  under [Stepped vector environment](gym.md#stepped-vector-environment-gymstepped_envpy).
+- **Lineup trainer**: `LineupTrainer`, the multi-process trainer that runs a spec.
+  `train_lineups.py` parses the arguments and calls it: the spec, `--url` (the game server's base
+  URL), `--registry`, `--out` (the checkpoint directory), `--resume` (a checkpoint of the run to
+  continue) and `--device` (the learner's torch device, default `auto`) are its own;
+  `--init-model-id` and `--stop-after <steps>` (counted from the starting model's steps) override
+  the spec, for short runs.
+
+**Schedules.** The learning rate falls linearly from `learning_rate.start` to 0 at the planned steps
+and never below `floor` times its start; the entropy coefficient moves linearly from `entropy.start`
+to `entropy.end`. Both are measured from the starting model's steps, not from 0 and not from a
+checkpoint's, so a resumed run continues on them.
+
+**Workers.** One worker process per lineup steps its rooms (`rooms_per_worker`, seeded with the
+spec's seed plus the worker's index) on the parent's commands, through `LineupVecEnv`, whose envs
+are every worker's rooms in the order of the lineups. A worker's frozen policies run in numpy
+(`NumpyPolicy`, a copy of an SB3 actor of any `hidden_sizes` and activation in
+`ACTIVATION_FUNCTIONS`), and its entry module imports neither torch nor Stable-Baselines3:
+`run_worker` replaces both with stubs before it imports the environment, which needs only SB3's
+`VecEnv` base class. A worker's error reaches the parent as `WorkerError`, with the worker's
+traceback, and so does a worker that sends no reply to a step or reset within 600 seconds
+(`REPLY_TIMEOUT_SEC`), such as one stuck on a game-server request. Every 50 rollouts the run logs
+its step rate and each lineup's win rate and episode length over its last 3,000 episodes, and with
+`scenarios`, how many scenarios its episodes have played, on how many maps, and its episodes by map
+(also when it stops). `LineupRunResult.scenarios` counts the training episodes of each scenario. An
+evaluation's rooms draw from a deck of their own, seeded with the evaluation seed, so every
+evaluation of a run deals its rooms the same cards.
+
+**Draws by step count.** The parent owns the pool, and workers never read the registry or a weights
+file during a run: the parent sends each worker the weights and `decision_ticks` of every model its
+seats may draw when it starts (`WorkerConfig`), and at each snapshot the new snapshot's weights and
+`decision_ticks` and the pool's membership (`SnapshotUpdate`), before the next rollout starts. Each
+model a seat draws plays at its own interval, and the worker's rooms step the learner at the spec's
+`decision_steps`. Each draw depends only on the seed, the worker, the seat, the env index, the
+episode number and the snapshots registered, so two seats of one room draw independently and two
+runs with the same seed draw and train alike. (`train_free_for_all.py` reloads its self-play weights
+by file time, so its runs do not repeat.)
+
+**A new network.** Without `init_model_id` the learner is a new `MlpPolicy` of the spec's `network`,
+at step 0, built with `PPOConfig`'s defaults for every PPO setting the spec leaves out, the
+schedules' start values and the spec's seed. Its step base is 0: the schedules run from 0 to the
+planned steps, and `--stop-after` counts from 0. On resume, the run's snapshots are every model in
+its registry whose metadata names its spec.
+
+**Snapshots.** As in self-play, at the first update boundary at or after each multiple of
+`snapshot_interval` the learner is evaluated and registered as the registry's next generation,
+whatever its strength; its ID is whatever generation the registry gives it. It plays `eval_episodes`
+episodes against `rule_based`, against the model that was `latest` (also its `opponent_model_id`)
+and against each of the spec's extra evaluations (an opponent, which may be `latest`, and a number
+of opponents), all recorded in `evaluations` with their `num_opponents`. `TrainingMetrics` comes
+from the `rule_based` evaluation. A new network's first snapshot has no model before it, so it is
+evaluated against `rule_based` and the extra evaluations only, and its `opponent_model_id` is None.
+Every evaluation plays the learner at the spec's `decision_steps`, and the snapshot records
+`4 × decision_steps` as its `decision_ticks`. The metadata's `hyperparameters` hold the PPO
+settings, the schedules, the rewards and `lineup_spec` (the spec's name and SHA-256), `notes` are
+the spec's notes, and `total_episodes` and `training_duration_seconds` count the training episodes
+and wall-clock seconds of the process that took it. The snapshot joins the pool and becomes
+`latest`.
+
+**Gate.** A spec's `gate` (`LineupGate`) holds a gate config (`config`, a `GateConfig`) and the
+previous champions' IDs (`previous`, newest first, at most 3; none for champion 0). With it, at each
+snapshot the [champion gate](evaluation-and-champions.md#evaluation-trainingpolicy_rolloutpy)
+replaces the snapshot evaluations: the learner is gated as the registry's next generation, at the
+spec's decision interval in rooms of the gate's `ticks_per_step`, each previous champion at its own,
+the rooms reading the maps' layouts from the server once when the run starts (`server_layouts`). The
+snapshot is registered only once the gate has finished, whether it passed or failed. Its
+`evaluations` are the gate's opponent cells that ran, in order (one per cell, `num_opponents` its
+seats), and its `TrainingMetrics` comes from the rule-based cell. The full report
+(`GateResult.to_dict`, as `bot model gate --report` writes it) goes to
+`<out>/gates/<model_id>.json`. A snapshot that passes stops the run, which saves a checkpoint, and
+`LineupRunResult.passed` names it; one that fails joins the pool and becomes `latest` as any
+snapshot does. A STOP file seen before a map of a cell or after a cell cuts the gate short, as
+Ctrl+C does: nothing is registered and no report written, the run stops and saves a checkpoint, and
+`--resume` takes that snapshot again and gates it before the next rollout.
+
+**The run's registry.** `--registry` is any registry that holds the run's starting model and the
+models its lineups name, such as one that `bot train start` or a curriculum trained into. No trained
+model is committed, so a run starts from one trained that way. The trainer refuses `bot2/models/`,
+the shipped models, compared as resolved paths, before any worker starts, telling the user to train
+into a registry of their own. As in self-play, the pool is the registry, so a run uses a registry of
+its own.
+
+**Stopping and resuming.** A run stops at its stop step, once a file named `STOP` is in its output
+directory (`LineupRunResult.stopped`; another file can stand in for it, `stop_file`, as the champion
+pipeline's does), on Ctrl+C, at a snapshot that passes its gate, and on an error (a worker's, or a
+failed evaluation, which registers nothing). Each time it saves `checkpoint_<steps>.zip` in `--out`,
+and closes every worker within 15 seconds, killing any still running. It also saves one every
+`checkpoint_interval` steps. `--resume <checkpoint>` restores the learner, its optimiser and its
+step count; `latest` is the newest snapshot registered after the starting model by a run of the same
+spec (by the spec name its metadata records; a registry can hold later generations that are not this
+run's), and a snapshot due by the checkpoint's step and not registered is taken at the first update
+boundary, before the next rollout.

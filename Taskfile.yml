@@ -564,6 +564,17 @@ tasks:
       - go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 
   #
+  # docs tasks
+  #
+  docs:check:
+    desc: >-
+      Check the markdown docs: every relative link resolves, no #L<n> line anchor, and each
+      architecture topic file (docs/architecture/<component>/*.md) is at most 25 KB, has its header
+      and is listed in docs/architecture/README.md
+    cmds:
+      - '"{{.BASH}}" docs/check.sh'
+
+  #
   # release tasks
   #
   release:verify:
