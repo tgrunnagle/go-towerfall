@@ -1,7 +1,7 @@
 import {
   advancedOptions, applyAdvancedOptions, createGame, expect, expectInGame, expectOnGround, expectPlayerMoves, expectPlayers,
-  expectPlaying, expectShown, fillCreateForm, fillJoinForm, heldRoom, OPEN_MAP_TYPE, openCreateForm, shoot, shownTexts,
-  startedRequest, startOneRoundMatch, startTwoPlayerGame, submitJoinForm, test,
+  expectPlaying, expectShown, fillCreateForm, fillJoinForm, heldRoom, OPEN_MAP_TYPE, openCreateForm, openRoomSettings, shoot,
+  shownTexts, startedRequest, startOneRoundMatch, startTwoPlayerGame, submitJoinForm, test,
 } from './game.js';
 
 // The ground of the open map, where a standing player has its centre
@@ -213,4 +213,73 @@ test('a match room without teams has no Teams section', async ({ newPlayerPage }
   await expectPlayers(alice, ['Alice', 'Bob']);
   await expect.poll(async () => (await heldRoom(alice)).phase).not.toBeNull();
   for (const page of [alice, bob]) await expect(teamsSection(page)).toHaveCount(0);
+});
+
+test('the game master switches teams on and off, and every browser shows the Teams section and the team colours only with teams', async ({ newPlayerPage }) => {
+  // A round, so that the change that turns teams off comes in at the next one
+  test.setTimeout(90_000);
+  const alice = await newPlayerPage();
+  // Free play without items, so that nobody gets a shield
+  const room = await createGame(alice, 'Alice', { mapType: OPEN_MAP_TYPE, firstTo: 'Free play (no rounds)', items: 'No items' });
+  const pages = { Alice: alice };
+  for (const name of ['Bob', 'Carol', 'Dave']) {
+    const page = await newPlayerPage();
+    await fillJoinForm(page, name, room);
+    await submitJoinForm(page);
+    await expectInGame(page, name);
+    pages[name] = page;
+  }
+  const all = Object.values(pages);
+  for (const page of all) {
+    await expect.poll(async () => Object.keys(await heldTeamPlayers(page)).length).toBe(4);
+    await expect(teamsSection(page)).toHaveCount(0);
+  }
+  const ownColors = Object.fromEntries(Object.entries(await heldTeamPlayers(alice)).map(([name, { color }]) => [name, color]));
+
+  // Teams is disabled while the draft is free play, and comes with the rounds. One OK makes the
+  // room a match of two against two at once
+  await openRoomSettings(alice);
+  const teams = advancedOptions(alice).getByLabel('Teams');
+  await expect(teams).toHaveValue('solo');
+  await expect(teams).toBeDisabled();
+  await advancedOptions(alice).getByLabel('First to').selectOption('3 rounds');
+  await expect(teams).toBeEnabled();
+  await teams.selectOption('Two teams');
+  await applyAdvancedOptions(alice);
+
+  for (const page of all) {
+    await expect.poll(async () => Object.values(await heldTeamPlayers(page)).map(({ team }) => team).sort())
+      .toEqual([1, 1, 2, 2]);
+    await expect(teamsSection(page)).toBeVisible();
+    await expect(listedOn(page, 'Orange')).toHaveCount(2);
+    await expect(listedOn(page, 'Blue')).toHaveCount(2);
+    const held = Object.values(await heldTeamPlayers(page));
+    for (const team of [1, 2]) {
+      expect(new Set(held.filter(player => player.team === team).map(({ color }) => color)).size).toBe(1);
+    }
+    expect(held.find(({ team }) => team === 1).color).not.toBe(held.find(({ team }) => team === 2).color);
+  }
+
+  // Teams off during the round wait for the next round: the round is still played two against two
+  await openRoomSettings(alice);
+  await expect(advancedOptions(alice).getByLabel('Teams')).toHaveValue('teams');
+  await advancedOptions(alice).getByLabel('Teams').selectOption('Everyone for themselves');
+  await applyAdvancedOptions(alice);
+  await expect.poll(async () => {
+    const { pendingSettings } = await heldRoom(alice);
+    return pendingSettings ? Boolean(pendingSettings.teams) : null;
+  }).toBe(false);
+  expect(Object.values(await heldTeamPlayers(alice)).map(({ team }) => team).sort()).toEqual([1, 1, 2, 2]);
+  await expectPlaying(alice);
+  await killTeam2(pages);
+  await expectShown(all, 'Orange wins the round');
+
+  // The next round is round 1 of a match without teams: no Teams section, and every player in its own colour
+  for (const page of all) {
+    await expect(teamsSection(page)).toHaveCount(0, { timeout: 10_000 });
+    await expect.poll(async () => Object.entries(await heldTeamPlayers(page))
+      .map(([name, { team, color }]) => [name, team || 0, color]).sort())
+      .toEqual(Object.entries(ownColors).map(([name, color]) => [name, 0, color]).sort());
+    await expect.poll(async () => (await heldRoom(page)).settings?.teams ?? false).toBe(false);
+  }
 });

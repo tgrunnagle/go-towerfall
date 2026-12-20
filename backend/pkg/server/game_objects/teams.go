@@ -2,8 +2,8 @@ package game_objects
 
 import "go-ws-server/pkg/server/constants"
 
-// The teams of a match room or a stepped room created with teams. A player of a room without
-// teams has NoTeam.
+// The teams of a match room with teams, or of a stepped room created with teams. A player of a
+// room without teams has NoTeam.
 const (
 	NoTeam = 0
 	Team1  = 1 // orange
