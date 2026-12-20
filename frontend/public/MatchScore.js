@@ -18,7 +18,12 @@ function statusTexts({ phase, winnerName, winnerTeam }) {
         case 'waiting': return ['Waiting for a second player'];
         case 'round_over': return [winner ? `${winner} wins the round` : 'Draw'];
         case 'match_over': return [`${winner} wins the match`];
-        case 'paused': return [`${winner} wins the match`, Constants.PAUSED_STATUS];
+        case 'paused':
+            // A pause has no winner once the game master has changed the teams, as the scores
+            // start again
+            return winner
+                ? [`${winner} wins the match`, Constants.PAUSED_STATUS]
+                : [Constants.PAUSED_STATUS];
         default: return [];
     }
 }

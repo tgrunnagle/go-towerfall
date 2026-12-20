@@ -42,7 +42,8 @@ type match struct {
 	roundsToWin int
 	// suddenDeath makes lava rise in every round
 	suddenDeath bool
-	// teams makes two teams play, where the side that wins a round is a team, not a player
+	// teams makes two teams play, where the side that wins a round is a team, not a player. It
+	// follows the settings in effect too, and a change of it starts a new match (see changeTeams)
 	teams bool
 	// lavaRose says that the lava has begun to rise in the current or last round
 	lavaRose bool
@@ -56,10 +57,12 @@ type match struct {
 	wins     map[string]int
 	teamWins map[int]int
 	// winnerID and winnerName name the player who won the round or match that is over, and
-	// winnerTeam the team, in a room with teams. They are empty in a draw and in the other phases.
+	// winnerTeam the team, in a room with teams. They are empty in a draw and in the other phases,
+	// and in paused once the game master has changed the teams (see changeTeams).
 	winnerID, winnerName string
 	winnerTeam           int
-	// awards are those of the match that is over, and nil in the other phases
+	// awards are those of the match that is over, and nil in the other phases and in paused once the
+	// game master has changed the teams
 	awards []types.MatchAward
 	// unsent says that no update has carried the phase yet
 	unsent bool
@@ -266,9 +269,14 @@ func (r *GameRoom) advanceMatch() {
 		}
 	case types.MatchPhaseRoundOver:
 		if elapsed >= roundOverTime {
-			r.applyPendingSettings()
-			// A switch to free play ends the match here
-			if r.match != nil {
+			teamsChanged := r.applyPendingSettings()
+			switch {
+			case r.match == nil:
+				// A switch to free play ends the match here
+			case teamsChanged:
+				// Player wins and team wins do not convert, so a change of teams starts a new match
+				r.startNextMatch(now)
+			default:
 				r.startRound(now)
 			}
 		}
@@ -291,6 +299,12 @@ func (r *GameRoom) endMatchOver(now time.Time) {
 	if r.match == nil {
 		return
 	}
+	r.startNextMatch(now)
+}
+
+// startNextMatch starts round 1 of a new match, or waits for a second player when the room has
+// fewer than two. The caller must hold simLock.
+func (r *GameRoom) startNextMatch(now time.Time) {
 	if len(r.playerObjects()) >= matchMinPlayers {
 		r.startMatch(now)
 	} else {
@@ -552,6 +566,27 @@ func (r *GameRoom) smallerTeam() int {
 		return game_objects.Team2
 	}
 	return game_objects.Team1
+}
+
+// splitTeams puts the room's players on the two teams at random, with the room's random source, so
+// that the sizes of the teams differ by at most one: in a shuffled order the players go to team 1
+// and team 2 in turn, and team 1 has the one more of an odd count. A spectator has no team. The
+// caller must hold simLock.
+func (r *GameRoom) splitTeams() {
+	players := r.playerObjects()
+	r.spawnRand.Shuffle(len(players), func(i, j int) { players[i], players[j] = players[j], players[i] })
+	for i, player := range players {
+		player.SetTeam(game_objects.Team1 + i%2)
+	}
+}
+
+// clearTeams takes every player of the room off its team. The caller must hold simLock.
+func (r *GameRoom) clearTeams() {
+	for _, player := range r.playerObjects() {
+		if player.Team() != game_objects.NoTeam {
+			player.SetTeam(game_objects.NoTeam)
+		}
+	}
 }
 
 // fillEmptyTeam moves the player that joined last over to the other team when that team has

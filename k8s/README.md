@@ -30,8 +30,8 @@ This directory contains Kubernetes manifests for deploying the go-towerfall appl
 | `K8S_CONTEXT` | kubectl context to apply to (default: current; set by the tasks) | `kind-towerfall-my-worktree` |
 | `K8S_TUNNEL` | `true` to deploy the Cloudflare tunnel (default `true`; set by the tasks) | `false` |
 | `K8S_BOT2` | `true` (default) or `false`; any other value is an error. With `false`, bot2 is not rendered and `--apply` deletes any existing bot2 Deployment and Service. Adding a bot to a game then gets 503 | `false` |
-| `BACKEND_REPLICAS` | Number of backend pods (default `1`); anything but a whole number of at least 1 is an error. With more than one, a game can be joined and played through any pod (see [Several Pods](../docs/architecture/backend.md#several-pods)). Each game still lives in the memory of one pod and ends with it. Lowering the number ends the games of the removed pods | `2` |
-| `SIEM_OTLP_ENDPOINT` | Base URL of an OTLP/HTTP receiver in the cluster that the backend sends its [SIEM events](../docs/architecture/backend.md#siem-events) to: `http://` or `https://`, a lowercase host, and an optional port and path, with no user name or password. It becomes `OTEL_EXPORTER_OTLP_ENDPOINT` on the backend. Unset (default), the backend sends none. Changing it restarts the backend, which ends the games in progress. Only the scripts in this directory read it: production is deployed from a private infrastructure repository, which would have to set `OTEL_EXPORTER_OTLP_ENDPOINT` on the backend itself. Before setting it on a public backend, turn on its [client limits](#client-limits), since anyone can cause events. In tunnel mode they are on | `http://collector.example.svc:4318` |
+| `BACKEND_REPLICAS` | Number of backend pods (default `1`); anything but a whole number of at least 1 is an error. With more than one, a game can be joined and played through any pod (see [Several Pods](../docs/architecture/backend/concurrency.md#several-pods)). Each game still lives in the memory of one pod and ends with it. Lowering the number ends the games of the removed pods | `2` |
+| `SIEM_OTLP_ENDPOINT` | Base URL of an OTLP/HTTP receiver in the cluster that the backend sends its [SIEM events](../docs/architecture/backend/siem-and-limits.md#siem-events) to: `http://` or `https://`, a lowercase host, and an optional port and path, with no user name or password. It becomes `OTEL_EXPORTER_OTLP_ENDPOINT` on the backend. Unset (default), the backend sends none. Changing it restarts the backend, which ends the games in progress. Only the scripts in this directory read it: production is deployed from a private infrastructure repository, which would have to set `OTEL_EXPORTER_OTLP_ENDPOINT` on the backend itself. Before setting it on a public backend, turn on its [client limits](#client-limits), since anyone can cause events. In tunnel mode they are on | `http://collector.example.svc:4318` |
 
 ## Quick Start Using Task Commands
 
@@ -352,7 +352,7 @@ A digest names exactly what `task release:verify` checked; a tag such as `:X.Y.Z
 - **`GAME_SERVER_HTTP_URL` and `GAME_SERVER_WS_URL` on bot2**, the backend's Service inside the cluster (`http://backend-service:4000` and `ws://backend-service:4000/ws` here). Bots join games through it like any player.
 - **The same security context as here**: user 10001, a read-only root filesystem with an `emptyDir` at `/tmp`, and the resources above ([Architecture](#architecture), [Container Security](#container-security)).
 
-**Limits on bots.** The Bot Service allows at most 4 bots in a room and 50 in all (see [Bot Service](../docs/architecture/bot.md#bot-service-service)). They are not settings.
+**Limits on bots.** The Bot Service allows at most 4 bots in a room and 50 in all (see [Bot Service](../docs/architecture/bot/bots-and-service.md#bot-service-service)). They are not settings.
 
 **A new model needs a new release.** The shipped models are in the image (`bot2/models/`), so the digest and its signature cover them. A model reaches a cluster only with the next release's `bot2` image; the deployment mounts no models of its own.
 
@@ -480,9 +480,9 @@ docker exec -it towerfall-control-plane kubectl get nodes
     +-------------------------------------------+
 ```
 
-The `backend` Deployment has one replica unless `BACKEND_REPLICAS` says otherwise. `backend-peers` is a headless Service: its name resolves to the address of every backend pod, ready or not. A backend pod that gets a request for a room it does not hold asks the pods at these addresses for it and passes the request on to the one that does (`BACKEND_PEERS_HOST`, see [Several Pods](../docs/architecture/backend.md#several-pods)).
+The `backend` Deployment has one replica unless `BACKEND_REPLICAS` says otherwise. `backend-peers` is a headless Service: its name resolves to the address of every backend pod, ready or not. A backend pod that gets a request for a room it does not hold asks the pods at these addresses for it and passes the request on to the one that does (`BACKEND_PEERS_HOST`, see [Several Pods](../docs/architecture/backend/concurrency.md#several-pods)).
 
-`bot2` runs the [Bot Service](../docs/architecture/bot.md#bot-service-service). To add a bot to a game, the backend asks it through `bot2-service` (`BOT_SERVICE_URL`), and the bot then joins the game through `backend-service` like any player. The service has no authentication, since the backend checks the player's token, so the tunnel routes nothing to it. It always has one replica: each pod knows only its own bots, and the limits on bots are per pod. An update stops the old pod before it starts the new one (`Recreate`), which ends the bots in all games; players can add new ones once the new pod is ready.
+`bot2` runs the [Bot Service](../docs/architecture/bot/bots-and-service.md#bot-service-service). To add a bot to a game, the backend asks it through `bot2-service` (`BOT_SERVICE_URL`), and the bot then joins the game through `backend-service` like any player. The service has no authentication, since the backend checks the player's token, so the tunnel routes nothing to it. It always has one replica: each pod knows only its own bots, and the limits on bots are per pod. An update stops the old pod before it starts the new one (`Recreate`), which ends the bots in all games; players can add new ones once the new pod is ready.
 
 It requests 100m CPU and 512Mi of memory, and is limited to 1 CPU, all that one Python process can use, and 1Gi.
 
@@ -522,7 +522,7 @@ Leave `TRAINING_STEP_API_ENABLED` unset on the backend Deployment. It enables st
 
 ## Client Limits
 
-The install scripts set `RATE_LIMIT_PROXY_HOPS` on the backend Deployment, which turns on the [limits per client](../docs/architecture/backend.md#client-limits). It follows from the mode, so it is not a setting, and a value in the environment or `.env` has no effect:
+The install scripts set `RATE_LIMIT_PROXY_HOPS` on the backend Deployment, which turns on the [limits per client](../docs/architecture/backend/siem-and-limits.md#client-limits). It follows from the mode, so it is not a setting, and a value in the environment or `.env` has no effect:
 
 | Mode | Value | Why |
 |------|-------|-----|

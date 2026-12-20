@@ -55,6 +55,16 @@ test('the score shows each player in its colour, and how the round ended', () =>
     }
 });
 
+test('a pause names the winner of the match, and without one only that the game master is at work', () => {
+    for (const { winnerName, status } of [
+        { winnerName: 'Ann', status: ['Ann wins the match', Constants.PAUSED_STATUS] },
+        { winnerName: '', status: [Constants.PAUSED_STATUS] },
+    ]) {
+        const texts = centredTexts(managerWith(matchState('paused', { winnerName }))).map(({ text }) => text);
+        assert.deepEqual(texts.slice(2), status, `winner ${JSON.stringify(winnerName)}`);
+    }
+});
+
 test('with teams the score shows each team in its colour, and which won', () => {
     // Ann and Cy play Bob, of a long name, and Dee, at 2 to 0
     const players = statesById(

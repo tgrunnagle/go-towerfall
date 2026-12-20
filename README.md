@@ -170,7 +170,7 @@ The task installs the test package and the browser. A failed test leaves a trace
 ### Bot2
 
 See [bot2/README.md](bot2/README.md) to install it and train bots, and
-[docs/architecture/bot.md](docs/architecture/bot.md) for how it works.
+[docs/architecture/](docs/architecture/README.md#bot2) for how it works.
 
 ## Releases
 

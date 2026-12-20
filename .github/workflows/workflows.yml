@@ -26,3 +26,18 @@ jobs:
 
       - name: Lint workflows
         run: task workflows:lint
+
+  # Relative links in the markdown resolve, no #L<n> line anchors, and the architecture topic
+  # files keep their size cap, header and index entry
+  docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: arduino/setup-task@c0bc642852239c2689f73f4ea6459c29405f3c52 # v3.0.0
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check docs
+        run: task docs:check
