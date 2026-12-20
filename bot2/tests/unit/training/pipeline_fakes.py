@@ -3,14 +3,18 @@
 Each fake run registers scripted snapshots in its scratch registry, writes their
 gate reports and checkpoints, and passes, spends its budget, stops or is killed as
 its plan says. Runs in different processes meet at files: a run can write a file
-when it is ready to end and wait for others before it does, so pipelines of
-different difficulties overlap at a known point without sleeps.
+when it is ready to end and wait for others before it does, and a child process
+can hold each promotion's `register_copy` until the other difficulty's is ready
+too, so pipelines of different difficulties overlap at a known point without
+sleeps. Each child is a fresh interpreter that imports torch and SB3, a few
+seconds each.
 """
 
 import json
 import multiprocessing
 import sys
 import time
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from multiprocessing.context import SpawnProcess
 from pathlib import Path
@@ -197,14 +201,38 @@ class FakeTrainer:
         return path
 
 
+def _meet_at_register_copy(meet: Path, difficulty: str, peer: str) -> None:
+    """Hold each `register_copy` of this process until the peer difficulty's
+    call for the same champion number has started too.
+
+    Each call writes `<meet>/<difficulty>-promote-<k>`, then waits for
+    `<meet>/<peer>-promote-<k>` before registering, so the two processes'
+    calls run at the same time and contend for the registry's lock.
+    """
+    original = ModelRegistry.register_copy
+
+    def register_copy(self: ModelRegistry, *args: Any, **kwargs: Any) -> str:
+        champion = kwargs.get("champion")
+        (meet / f"{difficulty}-promote-{champion}").write_text("", encoding="utf-8")
+        wait_for_file(meet / f"{peer}-promote-{champion}")
+        return original(self, *args, **kwargs)
+
+    # A process of its own, so there is nothing to restore.
+    ModelRegistry.register_copy = register_copy
+
+
 def _run_in_child(
     config_values: dict[str, Any],
     out: str,
     difficulty: str,
     plans: dict[tuple[str, int], Plan],
     resume: bool,
+    promote_with: tuple[str, str] | None,
 ) -> None:
     """Run a pipeline of fake runs, and exit with its exit code."""
+    if promote_with is not None:
+        meet, peer = promote_with
+        _meet_at_register_copy(Path(meet), difficulty, peer)
     pipeline = ChampionPipeline(
         PipelineConfig.model_validate(config_values),
         out,
@@ -221,13 +249,46 @@ def start_pipeline_process(
     difficulty: str,
     plans: dict[tuple[str, int], Plan] | None = None,
     resume: bool = False,
+    promote_with: tuple[Path, str] | None = None,
 ) -> SpawnProcess:
     """A pipeline of fake runs in a process of its own, started; its exit code is
-    the pipeline's."""
+    the pipeline's.
+
+    Args:
+        promote_with: A directory and a peer difficulty: each promotion's
+            `register_copy` waits there for the peer's (`_meet_at_register_copy`)
+    """
     context = multiprocessing.get_context("spawn")
+    meet = None if promote_with is None else (str(promote_with[0]), promote_with[1])
     process = context.Process(
         target=_run_in_child,
-        args=(config_values, str(out), difficulty, plans or {}, resume),
+        args=(config_values, str(out), difficulty, plans or {}, resume, meet),
     )
     process.start()
     return process
+
+
+def join_processes(
+    *processes: SpawnProcess,
+    expected: Collection[int] = (0,),
+    timeout: float = WAIT_SECONDS,
+) -> list[int | None]:
+    """Wait for pipeline processes and return their exit codes.
+
+    When one exits with a code outside `expected`, or the timeout passes, the
+    others are killed rather than left waiting for a file the failed one will
+    never write.
+    """
+    deadline = time.monotonic() + timeout
+    while any(p.is_alive() for p in processes):
+        failed = any(
+            p.exitcode is not None and p.exitcode not in expected for p in processes
+        )
+        if failed or time.monotonic() > deadline:
+            break
+        time.sleep(0.05)
+    for process in processes:
+        if process.is_alive():
+            process.kill()
+        process.join()
+    return [p.exitcode for p in processes]

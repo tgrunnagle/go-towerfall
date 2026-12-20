@@ -18,7 +18,9 @@ Tests cover:
 """
 
 import functools
+import importlib.util
 import json
+import logging
 import os
 import subprocess
 import sys
@@ -59,10 +61,10 @@ from tests.unit.training.lineup_fakes import fake_worker_env
 from tests.unit.training.lineup_specs import fresh_spec_values
 from tests.unit.training.pipeline_fakes import (
     SNAPSHOT_STEPS,
-    WAIT_SECONDS,
     FakeTrainers,
     Killed,
     Plan,
+    join_processes,
     start_pipeline_process,
     wait_for_file,
 )
@@ -142,18 +144,6 @@ def run_script(*args: str, timeout: float = 300) -> subprocess.CompletedProcess[
         text=True,
         timeout=timeout,
     )
-
-
-def join(*processes: Any) -> list[int | None]:
-    """Wait for pipeline processes, killing any still running after the wait."""
-    codes = []
-    for process in processes:
-        process.join(WAIT_SECONDS)
-        if process.is_alive():
-            process.kill()
-            process.join()
-        codes.append(process.exitcode)
-    return codes
 
 
 class TestPipelineConfig:
@@ -496,10 +486,10 @@ class TestChampionPipeline:
 
     def test_difficulties_run_in_parallel(self, tmp_path: Path) -> None:
         """AC2.1: easy and medium pipelines in separate processes on one --out,
-        whose runs wait for each other before each promotion so the two
-        register_copy calls overlap, both exit 0; the champions registry holds
-        every champion of both, with distinct IDs and the right tags, and each
-        lineage.json lists exactly its own."""
+        each of whose register_copy calls waits until the other difficulty's
+        call for the same champion has started, so the two overlap; both exit
+        0, the champions registry holds every champion of both, with distinct
+        IDs and the right tags, and each lineage.json lists exactly its own."""
         meet = tmp_path / "meet"
         meet.mkdir()
         out = tmp_path / "out"
@@ -507,20 +497,15 @@ class TestChampionPipeline:
         pair = {"easy": "medium", "medium": "easy"}
         processes = [
             start_pipeline_process(
-                values,
-                out,
-                difficulty,
-                {
-                    (difficulty, k): Plan(
-                        signal=meet / f"{difficulty}-{k}",
-                        wait_for=(meet / f"{pair[difficulty]}-{k}",),
-                    )
-                    for k in range(3)
-                },
+                values, out, difficulty, promote_with=(meet, pair[difficulty])
             )
             for difficulty in pair
         ]
-        assert join(*processes) == [0, 0]
+        assert join_processes(*processes) == [0, 0]
+        # Every promotion of both met its peer's at the call.
+        assert sorted(p.name for p in meet.iterdir()) == sorted(
+            f"{d}-promote-{k}" for d in pair for k in range(3)
+        )
         promoted = champions(out)
         assert len({m.model_id for m in promoted}) == len(promoted) == 6
         assert sorted((m.difficulty, m.champion) for m in promoted) == [
@@ -606,6 +591,48 @@ class TestChampionPipeline:
             m.model_id for m in champions(tmp_path) if m.difficulty == "easy"
         ]
 
+    def test_resume_without_a_current_run(self, tmp_path: Path) -> None:
+        """--resume on an --out without the difficulty's lineage starts champion
+        0 fresh; on a lineage that has ended it runs nothing and exits with the
+        lineage's code: 0 for complete and plateau, 1 for failed."""
+        trainers = FakeTrainers()
+        code, _ = run_pipeline(tmp_path / "empty", trainers, resume=True)
+        assert code == PipelineExit.COMPLETE
+        assert [(r.champion, r.resume) for r in trainers.runs] == [
+            (0, None),
+            (1, None),
+            (2, None),
+        ]
+
+        out = tmp_path / "ended"
+        plans = {("easy", 1): Plan([False]), ("medium", 0): Plan([False])}
+        for difficulty in ALL:
+            run_pipeline(
+                out,
+                FakeTrainers(plans),
+                difficulty,
+                difficulties=ALL,
+                champions_per_lineage=2,
+            )
+        ends = {}
+        for difficulty in ALL:
+            trainers = FakeTrainers()
+            code, _ = run_pipeline(
+                out,
+                trainers,
+                difficulty,
+                resume=True,
+                difficulties=ALL,
+                champions_per_lineage=2,
+            )
+            assert trainers.runs == []
+            ends[difficulty] = (lineage(out, difficulty)["end"], code)
+        assert ends == {
+            "easy": ("plateau", PipelineExit.COMPLETE),
+            "medium": ("failed", PipelineExit.FAILED_LINEAGE),
+            "hard": ("complete", PipelineExit.COMPLETE),
+        }
+
     def test_stop_and_resume(self, tmp_path: Path) -> None:
         """AC2.3: with easy and medium running at once, <out>/medium/STOP stops
         the medium run, which saves a checkpoint and exits 3, and the easy run
@@ -635,7 +662,7 @@ class TestChampionPipeline:
             wait_for_file(meet / "medium")
             stop.write_text("", encoding="utf-8")
         finally:
-            codes = join(easy, medium)
+            codes = join_processes(easy, medium, expected=(0, 3))
         assert codes == [PipelineExit.COMPLETE, PipelineExit.STOPPED]
         assert lineage(out, "easy")["end"] == "complete"
         assert len(lineage(out, "easy")["champions"]) == 2
@@ -893,6 +920,85 @@ class TestChampionPipeline:
         assert result.returncode == PipelineExit.ERROR
         assert "difficulties[0].decision_steps" in result.stderr
         assert not (tmp_path / "out").exists()
+
+    @pytest.mark.parametrize(
+        ("plans", "code", "end"),
+        [
+            ({}, PipelineExit.COMPLETE, "complete"),
+            ({("easy", 0): Plan([False])}, PipelineExit.FAILED_LINEAGE, "failed"),
+        ],
+    )
+    def test_script_reports_its_lineage(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+        plans: dict[tuple[str, int], Plan],
+        code: PipelineExit,
+        end: str,
+    ) -> None:
+        """The script, run in this process on fake runs, prints its one lineage's
+        champions and end and exits with the lineage's code."""
+        import torch
+
+        import bot.training.champion_pipeline as champion_pipeline
+
+        config = tmp_path / "pipeline.yaml"
+        values = config_values(ALL, champions_per_lineage=2)
+        config.write_text(yaml.safe_dump(values), encoding="utf-8")
+        out = tmp_path / "out"
+        monkeypatch.setattr(
+            champion_pipeline,
+            "lineup_trainer_factory",
+            lambda url, device: FakeTrainers(plans),
+        )
+        # The script tunes the process; keep this one as it is.
+        monkeypatch.setattr(torch, "set_num_threads", lambda n: None)
+        monkeypatch.setattr(logging, "basicConfig", lambda **kwargs: None)
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "train_pipeline.py",
+                str(config),
+                "--difficulty",
+                "easy",
+                "--url",
+                "http://fake",
+                "--out",
+                str(out),
+            ],
+        )
+        spec = importlib.util.spec_from_file_location(
+            "train_pipeline", _BOT2 / "scripts" / "train_pipeline.py"
+        )
+        assert spec is not None and spec.loader is not None
+        script = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(script)
+
+        assert script.main() == code
+        champion_ids = lineage(out)["champions"]
+        printed = capsys.readouterr().out.strip().splitlines()[-1]
+        assert printed == (
+            f"easy: champions {', '.join(champion_ids) or 'none'}; {end}"
+        )
+
+    def test_script_refuses_an_invalid_difficulty(self, tmp_path: Path) -> None:
+        """--difficulty outside easy, medium and hard exits 2 with argparse's
+        message, before the config is read."""
+        out = tmp_path / "out"
+        result = run_script(
+            str(tmp_path / "missing.yaml"),
+            "--difficulty",
+            "nightmare",
+            "--url",
+            "http://127.0.0.1:9",
+            "--out",
+            str(out),
+        )
+        assert result.returncode == 2
+        assert "invalid choice: 'nightmare'" in result.stderr
+        assert not out.exists()
 
     def test_script_refuses_an_unlisted_difficulty(self, tmp_path: Path) -> None:
         """AC1.4: --difficulty hard on a config listing only easy and medium exits
