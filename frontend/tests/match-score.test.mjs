@@ -55,7 +55,7 @@ test('the score shows each player in its colour, and how the round ended', () =>
     }
 });
 
-test('a pause names the winner of the match, and only the game master at work once the teams changed', () => {
+test('a pause names the winner of the match, and without one only that the game master is at work', () => {
     for (const { winnerName, status } of [
         { winnerName: 'Ann', status: ['Ann wins the match', Constants.PAUSED_STATUS] },
         { winnerName: '', status: [Constants.PAUSED_STATUS] },

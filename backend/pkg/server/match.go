@@ -57,10 +57,12 @@ type match struct {
 	wins     map[string]int
 	teamWins map[int]int
 	// winnerID and winnerName name the player who won the round or match that is over, and
-	// winnerTeam the team, in a room with teams. They are empty in a draw and in the other phases.
+	// winnerTeam the team, in a room with teams. They are empty in a draw and in the other phases,
+	// and in paused once the game master has changed the teams (see changeTeams).
 	winnerID, winnerName string
 	winnerTeam           int
-	// awards are those of the match that is over, and nil in the other phases
+	// awards are those of the match that is over, and nil in the other phases and in paused once the
+	// game master has changed the teams
 	awards []types.MatchAward
 	// unsent says that no update has carried the phase yet
 	unsent bool
