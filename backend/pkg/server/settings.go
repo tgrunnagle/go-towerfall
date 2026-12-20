@@ -392,6 +392,7 @@ func (r *GameRoom) startMatchMode(settings *types.RoomSettings) {
 func (r *GameRoom) endMatchMode() {
 	r.match = nil
 	r.matchRoom.Store(false)
+	r.teams = false
 	r.nextRoundMap = nil
 	for _, player := range r.playerObjects() {
 		if player.Team() != game_objects.NoTeam {

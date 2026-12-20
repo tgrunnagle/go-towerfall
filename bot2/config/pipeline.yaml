@@ -1,0 +1,90 @@
+# The champion pipeline (scripts/train_pipeline.py, bot.training.champion_pipeline).
+#
+# For each difficulty in turn, challenger runs train champion after champion. Each
+# run is a lineup trainer run that stops at the first snapshot passing the champion
+# gate; that snapshot is promoted into <out>/champions/ with its difficulty and
+# number. Champion 0 of each difficulty starts from a new network; champion k starts
+# from champion k-1 and plays only its own lineage's champions.
+#
+#   uv run python scripts/train_pipeline.py config/pipeline.yaml \
+#       --url http://localhost:<backend port> --out checkpoints/pipeline
+#
+# touch <out>/STOP stops the current run (it saves a checkpoint) and the pipeline;
+# remove it and run again with --resume. Unknown keys are refused.
+
+# The difficulties, trained in this order. decision_steps counts the rooms' 4-tick
+# steps per decision: 4 x decision_steps ticks, at most 50 (1 s). gate: values
+# laid over the gate below for that difficulty only.
+difficulties:
+  - name: easy
+    decision_steps: 6   # 24 ticks, 480 ms
+    # gate:
+    #   thresholds:
+    #     rule_based: 0.70
+  - name: medium
+    decision_steps: 3   # 12 ticks, 240 ms
+  - name: hard
+    decision_steps: 1   # 4 ticks, 80 ms
+
+champions_per_lineage: 5     # a lineage is complete after this many champions
+budget_decisions: 30000000   # a run that trains this far past its start without a
+                             # pass ends its lineage (plateau; failed for champion 0)
+seed: 0                      # a run's seed: this + 1000 x difficulty index + champion
+
+# The scenarios every run's rooms and every gate draw (a lineup spec's scenarios).
+scenarios:
+  item_drops: either
+  sudden_death: either
+  jump_pads: either
+  spikes: either
+  crumbling_platforms: either
+
+# The champion gate's config without its scenarios (see bot2/README.md, The champion
+# gate); every field optional, these are the defaults.
+gate:
+  thresholds:
+    rule_based: 0.80
+    previous: 0.55
+    older: 0.55
+    crowd: 0.40
+    mixed_crowd: 0.40
+    per_map: 0.50
+    per_switch: 0.50
+  episodes:
+    rule_based: 224
+    rule_based_main: 3584
+    previous: 3584
+    older: 224
+    crowd: 224
+    mixed_crowd: 224
+  num_envs: 16
+  max_episode_steps: 750
+  ticks_per_step: 4
+  seed: 0
+
+# Every challenger run's lineup spec, without what the pipeline sets: its starting
+# model, lineups, seed, gate, decision steps, planned and stop steps (its start plus
+# budget_decisions) and scenarios. network is champion 0's new network; later
+# champions keep their starting champion's.
+challenger:
+  network:
+    hidden_sizes: [256, 256]
+    activation: tanh
+  rooms_per_worker: 32         # 5 lineups x 32 rooms, plus the gate's 16
+  learning_rate:
+    start: 3.0e-4
+    floor: 0.1
+  entropy:
+    start: 0.01
+    end: 0.003
+  ppo:
+    n_steps: 256
+    batch_size: 4096
+    n_epochs: 4
+  free_for_all_reward:
+    kill_reward: 0.3
+    win_reward: 1.0
+  max_episode_steps: 750
+  snapshot_interval: 1000000   # each snapshot is gated
+  checkpoint_interval: 2000000
+  scenario_episodes: 20

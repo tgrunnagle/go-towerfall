@@ -81,7 +81,7 @@ class _RecordingEnv:
                 model_id = opponent.model_id(i)
                 digest = (
                     None
-                    if model_id is None
+                    if model_id in (None, "stationary")
                     else layers_digest(opponent._load_policy(model_id)._layers)
                 )
                 self._write(

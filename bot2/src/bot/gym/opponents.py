@@ -40,6 +40,10 @@ OpponentStage = Literal["stationary", "rule_based", "rule_based_varied"]
 
 OPPONENT_STAGES: tuple[str, ...] = get_args(OpponentStage)
 
+STATIONARY: OpponentStage = "stationary"
+"""The stage that sends nothing; also what a `ModelOpponent` chooser names for an
+episode its player sits out."""
+
 TrainingOpponent = OpponentStage | Literal["self_play"]
 """What a run's `opponent` setting may name: a stage, or self-play."""
 

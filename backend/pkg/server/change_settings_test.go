@@ -1877,13 +1877,16 @@ func TestChangeSettings_Mode(t *testing.T) {
 		m.assertTeams(map[string]int{"killer": game_objects.Team1, "victim": game_objects.Team2})
 		mustChange(t, m.room, "killer", roundsTo(0))
 		assertFreePlay(t, m.room)
-		m.assertTeams(map[string]int{"killer": game_objects.NoTeam, "victim": game_objects.NoTeam})
+		// A player who joins after the switch gets no team either
+		m.join("third")
+		m.assertTeams(map[string]int{"killer": game_objects.NoTeam, "victim": game_objects.NoTeam, "third": game_objects.NoTeam})
 		mustChange(t, m.room, "killer", roundsTo(2))
 		m.assertPhase(types.MatchPhaseCountdown, 1)
 		if m.room.match.teams || roomSettings(m.room).Teams {
 			t.Error("the room has teams again after a switch back to matches")
 		}
-		m.assertTeams(map[string]int{"killer": game_objects.NoTeam, "victim": game_objects.NoTeam})
+		m.join("fourth")
+		m.assertTeams(map[string]int{"killer": game_objects.NoTeam, "victim": game_objects.NoTeam, "third": game_objects.NoTeam, "fourth": game_objects.NoTeam})
 	})
 
 	t.Run("switching there and back twice leaves one consistent state, and players who joined in either mode behave alike", func(t *testing.T) {
