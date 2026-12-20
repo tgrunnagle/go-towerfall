@@ -1030,6 +1030,7 @@ func TestHandleChangeSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	invalid := []byte(`{"disabledFeatures": ["dash"]}`)
+	teamsInFreePlay := []byte(`{"roundsToWin": 0, "teams": true, "mapRotation": false, "suddenDeath": false, "itemDrops": false}`)
 	noJSON := []byte(`spikes off`)
 	tooLarge := []byte(`{"itemKinds": ["` + strings.Repeat("a", maxSettingsBodyBytes) + `"]}`)
 	path := func(roomID string) string { return "/api/rooms/" + roomID + "/settings" }
@@ -1054,6 +1055,7 @@ func TestHandleChangeSettings(t *testing.T) {
 		{"a body over 1 MiB", room.ID, created.PlayerToken, tooLarge, 400, "Invalid request format", nil},
 		{"no JSON", room.ID, created.PlayerToken, noJSON, 400, "Invalid request format", nil},
 		{"invalid settings", room.ID, created.PlayerToken, invalid, 400, `disabledFeatures has an unknown feature "dash"`, nil},
+		{"teams in free play", room.ID, created.PlayerToken, teamsInFreePlay, 400, "teams requires roundsToWin", nil},
 		{"an unknown room", "no-such-room", created.PlayerToken, valid, 404, "Room not found", nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -2224,20 +2226,34 @@ func TestChangeSettings_TeamSplit(t *testing.T) {
 		for i := 3; i <= players; i++ {
 			addPlayer(t, room, fmt.Sprintf("player-%d", i))
 		}
+		// A spectator is in the room too, and is no player of the split
+		if err := room.AddPlayer("spectator", &ConnectedPlayer{ID: "spectator", Name: "spectator", Token: "spectator-token", IsSpectator: true}); err != nil {
+			t.Fatalf("adding the spectator: %v", err)
+		}
 		mustChange(t, room, "killer", turnOn)
 		return room
 	}
 
 	for _, way := range ways {
 		for players := 1; players <= 9; players++ {
-			t.Run(fmt.Sprintf("%s with %d players is balanced", way.name, players), func(t *testing.T) {
+			t.Run(fmt.Sprintf("%s with %d players and a spectator is balanced, with the one more on team 1", way.name, players), func(t *testing.T) {
 				t.Parallel()
 				for seed := range int64(5) {
 					room := splitRoom(t, way.opts, way.turnOn, players, seed)
-					if got := len(teamsOf(room)); got != players {
-						t.Fatalf("the room has %d players, want %d", got, players)
+					teams := teamsOf(room)
+					if _, ok := teams["spectator"]; ok || len(teams) != players {
+						t.Fatalf("the split has %v, want the %d players and no spectator", teams, players)
 					}
 					assertSplit(t, room)
+					team1 := 0
+					for _, team := range teams {
+						if team == game_objects.Team1 {
+							team1++
+						}
+					}
+					if want := (players + 1) / 2; team1 != want {
+						t.Errorf("seed %d: team 1 has %d of %d players, want %d", seed, team1, players, want)
+					}
 				}
 			})
 		}
@@ -2423,6 +2439,59 @@ func TestChangeSettings_Teams(t *testing.T) {
 		}
 		assertSplit(t, m.room)
 	})
+
+	t.Run("a teams change at the end of match_over with one player left waits for a second, who starts round 1 with teams", func(t *testing.T) {
+		t.Parallel()
+		m := matchInPhase(t, types.MatchPhaseMatchOver)
+		mustChange(t, m.room, "killer", teamsTo(true))
+		m.room.RemovePlayer("victim")
+		m.endRoundWait()
+		m.assertPhase(types.MatchPhaseWaiting, 0)
+		m.assertWins(map[string]int{})
+		m.assertTeamWins(map[int]int{})
+		m.assertTeams(map[string]int{"killer": team1})
+		if !m.room.match.teams || pendingOf(m.room) != nil {
+			t.Fatalf("waiting has teams = %v with %+v waiting, want teams and nothing waiting", m.room.match.teams, pendingOf(m.room))
+		}
+		m.join("late")
+		m.tick(0)
+		m.assertPhase(types.MatchPhaseCountdown, 1)
+		m.assertTeams(map[string]int{"killer": team1, "late": team2})
+	})
+
+	for _, phase := range []types.MatchPhase{types.MatchPhasePlaying, types.MatchPhaseRoundOver} {
+		t.Run(fmt.Sprintf("teams changed with a map and roundsToWin in %s: round 1 of the new match is on the map and counts to the new number", phase), func(t *testing.T) {
+			t.Parallel()
+			const chosenType = "keep"
+			m := matchInPhase(t, phase)
+			chosen := m.room.mapOfType(chosenType)
+			first := m.room.currentMap()
+			if chosen == first {
+				t.Fatalf("the room is on %q already", chosen.GetName())
+			}
+			mustChange(t, m.room, "killer", func(settings *types.RoomSettings) {
+				settings.Teams = true
+				settings.RoundsToWin = 2
+				settings.MapType = chosenType
+			})
+			if got := m.room.currentMap(); got != first {
+				t.Fatalf("the round of the change is on %q, want %q", got.GetName(), first.GetName())
+			}
+			if phase == types.MatchPhasePlaying {
+				m.kill("killer", "victim")
+			}
+			m.endRoundWait()
+			m.assertPhase(types.MatchPhaseCountdown, 1)
+			if got := m.room.currentMap(); got != chosen {
+				t.Errorf("round 1 of the new match is on %q, want %q", got.GetName(), chosen.GetName())
+			}
+			if got := m.room.match.roundsToWin; got != 2 {
+				t.Errorf("the new match counts to %d, want 2", got)
+			}
+			assertSplit(t, m.room)
+			m.assertTeamWins(map[int]int{})
+		})
+	}
 
 	t.Run("a change back before the next round cancels the change of teams", func(t *testing.T) {
 		t.Parallel()
