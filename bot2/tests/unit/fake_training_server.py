@@ -20,7 +20,10 @@ it observes. Its position never changes.
 Deaths scripted with `kill_agent` and `kill_opponent` change only the stats:
 the training rooms respawn a killed player within the tick, so a step never
 reports a dead player there. `kill` is for free-for-all rooms, which do not
-respawn: its victim is reported dead until the room's reset. What the respawn
+respawn: its victim is reported dead until the room's reset (`kill_by_hazard` for
+a death nobody is credited with). A room created with `teams` puts its creator on
+team 1 and each joining player on the team its join names, and reports each
+player's team, as a stepped room with teams does. What the respawn
 does to the agent's state (position, velocity, aim) is covered by the
 integration tests against the real server.
 """
@@ -66,6 +69,8 @@ class _FakeRoom:
     # Players in the room that no request from the env joined.
     ghost_ids: list[str] = field(default_factory=list)
     dead: set[str] = field(default_factory=set)
+    # Each player's team in a room created with teams; empty in any other room
+    teams: dict[str, int] = field(default_factory=dict)
     sim_time_ms: int = START_SIM_TIME_MS
     closed: bool = False
     kills: dict[str, int] = field(default_factory=dict)
@@ -232,6 +237,10 @@ class FakeTrainingServer:
         maps_status: Answer every `GET /api/maps` with this HTTP status and an
             error, if set
         maps_body: Answer every `GET /api/maps` with this JSON body, if set
+        refuse_teams: Answer every createGame with teams as a server from before
+            stepped teams does: HTTP 400 "teams requires roundsToWin"
+        reported_teams: Player ID -> the team every result reports for it, in
+            place of the team it joined
     """
 
     def __init__(self, seed: int = 0) -> None:
@@ -263,6 +272,8 @@ class FakeTrainingServer:
         self.fail_maps_transport = 0
         self.maps_status: int | None = None
         self.maps_body: dict[str, Any] | None = None
+        self.refuse_teams = False
+        self.reported_teams: dict[str, int] = {}
         self._pending_agent_deaths: Counter[int] = Counter()
         self._pending_opponent_deaths: Counter[int] = Counter()
         self._pending_agent_hazard_deaths: Counter[int] = Counter()
@@ -308,11 +319,22 @@ class FakeTrainingServer:
         player is credited with."""
         self._pending_opponent_hazard_deaths[room_index] += 1
 
-    def kill(self, room_index: int, killer_id: str, victim_id: str) -> None:
+    def kill(
+        self, room_index: int, killer_id: str, victim_id: str, *, stomp: bool = False
+    ) -> None:
         """Count a kill between two players of a free-for-all room at once. The next
         step reports it, and the victim dead until the room's reset."""
         room = self.rooms[room_index]
         room.kills[killer_id] += 1
+        if stomp:
+            room.stomp_kills[killer_id] += 1
+        room.deaths[victim_id] += 1
+        room.dead.add(victim_id)
+
+    def kill_by_hazard(self, room_index: int, victim_id: str) -> None:
+        """Count a death nobody is credited with (spikes, lava) in a free-for-all
+        room at once, reported as `kill` reports one."""
+        room = self.rooms[room_index]
         room.deaths[victim_id] += 1
         room.dead.add(victim_id)
 
@@ -400,6 +422,10 @@ class FakeTrainingServer:
                     "error": f'json: unknown field "{self.refuse_setting}"',
                 },
             )
+        if body.get("teams") and self.refuse_teams:
+            return httpx.Response(
+                400, json={"success": False, "error": "teams requires roundsToWin"}
+            )
         if body.get("stepped") and self.stepped_disabled:
             return httpx.Response(
                 400,
@@ -418,6 +444,8 @@ class FakeTrainingServer:
         )
         room.kills[room.agent_id] = 0
         room.deaths[room.agent_id] = 0
+        if body.get("teams"):
+            room.teams[room.agent_id] = 1
         if self.ghost_at_creation:
             self.ghost_at_creation = False
             ghost_id = self._player_id(f"ghost-{index}")
@@ -452,6 +480,15 @@ class FakeTrainingServer:
 
     def _join_game(self, body: dict[str, Any]) -> httpx.Response:
         room = next(r for r in self.rooms if r.room_code == body["roomCode"])
+        team = body.get("team")
+        if team is not None and not room.teams:
+            return httpx.Response(
+                400,
+                json={
+                    "success": False,
+                    "error": "team requires a stepped room with teams",
+                },
+            )
         player_id = f"opponent-{self.room_index(room.room_id)}"
         if room.opponent_id:
             player_id = self._player_id(
@@ -464,6 +501,11 @@ class FakeTrainingServer:
             room.opponent_token = f"opponent-token-{room.room_id}"
         room.kills[player_id] = 0
         room.deaths[player_id] = 0
+        if room.teams:
+            if team is None:
+                sizes = Counter(room.teams.values())
+                team = 2 if sizes[2] < sizes[1] else 1
+            room.teams[player_id] = team
         return httpx.Response(
             200,
             json={
@@ -663,6 +705,8 @@ class FakeTrainingServer:
                 states[player_id] = player_state(player_id, x=400.0)
             for player_id in room.dead:
                 states[player_id]["dead"] = True
+            for player_id, team in room.teams.items():
+                states[player_id]["team"] = self.reported_teams.get(player_id, team)
         if include_blocks:
             for i in range(20):
                 states[f"block-{i}"] = block_state(f"block-{i}", i * 40.0, 560.0, 40.0)

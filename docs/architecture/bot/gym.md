@@ -168,6 +168,21 @@ seed, the env and the episode. `bot model evaluate --num-opponents 2` plays one,
 comma-separated `--opponent ppo_gen_001,ppo_gen_002` names a different opponent for each seat.
 Training through the CLI has one opponent.
 
+**Teams.** With `teammate`, an opponent that plays a player on the agent's team, and exactly two
+opponents (`opponent` and one `extra_opponents` entry; any other count is refused), the rooms are 2v2
+with teams: created with `teams` and `disableRespawn`, the creator on team 1 and the three joins on
+teams 2, 1 and 2 (`JOIN_TEAMS`), so the join positions alternate teams as spawns are handed out. Each
+episode draws the agent uniformly among the four join positions, seeded as above; its teammate is the
+other player of its team and its opponents those of the other team, so neither team nor any seat has
+an easier spawn. `opponent_ids` hold only the other team, and the teammate gets its own view and
+events as an opponent does, so its frozen policy sees `teammate` 1 for the agent. A team room uses
+`TerminationConfig.last_one_standing(2)` (see [Termination](#termination-gymterminationpy)). A server
+that predates stepped teams answers the create with 400 `teams requires roundsToWin`; the env stops
+with the `SteppedEnvError` of a refused room setting, quoting it and adding that the server may
+predate stepped teams. A reset result that does not give every player the team the env joined it to
+stops the run with a `SteppedEnvError` naming the room. Without a teammate nothing about teams is
+sent.
+
 **Auto-reset.** An env whose episode ended is reset within the same step, in SB3's convention: one
 more request resets only the ended rooms; the returned observation is the new episode's first;
 `infos[i]["terminal_observation"]` holds the ended episode's last; `infos[i]["TimeLimit.truncated"]`
@@ -205,8 +220,10 @@ writes and sends them together.
 **Defaults:** kill_reward=1.0, death_penalty=-1.0, timestep_penalty=-0.001, stomp_kill_reward=None
 (a stomp earns `kill_reward`). A training config's `stomp_kill_reward` sets the last one; a value
 below 1.0 trains a bot that wins more by arrow and less by landing on the opponent. `win_reward`
-(0.0), which the environment adds when the agent wins the episode, is for free-for-alls, where a
-kill is not yet a win.
+(0.0), which the environment adds when the agent wins the episode, is for free-for-alls and team
+rooms, where a kill is not yet a win. `teammate_kill_reward` (0.0), which the environment adds for
+each kill of the agent's teammate in a team room, by arrow or stomp, is not the agent's kill: it
+earns no `kill_reward` and is not in the episode's `kills`.
 
 ### Termination (`gym/termination.py`)
 
@@ -234,7 +251,11 @@ one kill.
 **Last one standing.** `TerminationConfig.last_one_standing(opponents, max_timesteps)` is for
 free-for-alls: the episode terminates when the agent or every opponent is dead. It is a loss if the
 agent died, also together with the last opponent, a win if every opponent died, whoever killed them,
-and a draw at the step limit. A win without a kill has no cause.
+and a draw at the step limit. A win without a kill has no cause. A team room is last one standing over
+the other team: its opponents are the two players of the other team, so the teammate's death ends
+nothing and is no opponent death, and the agent's death is a loss also while its teammate lives. The
+teammate's kills count towards the win, and never set a cause: only the other team's kills and stomps
+decide what killed the agent, so its death on spikes in the step its teammate kills is `other`.
 
 **Cause and trades.** The server counts stomp kills apart from kills, so `TerminationTracker` knows
 what decided an episode: in a win the agent's last kill, in a loss its last death, each an `arrow`,
