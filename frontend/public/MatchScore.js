@@ -11,14 +11,15 @@ export function isRoundStart(previous, next) {
 }
 
 // The lines below the scores: what the game waits for, or how the round or match ended, and
-// during a pause that the game master changes the settings. A team that won is named by its colour
+// during a pause that the game master changes the settings. A team that won is named by its colour.
+// A pause has no winner once the game master has changed the teams, as the scores start again
 function statusTexts({ phase, winnerName, winnerTeam }) {
     const winner = Constants.TEAM_NAMES[winnerTeam] ?? shortenName(winnerName);
     switch (phase) {
         case 'waiting': return ['Waiting for a second player'];
         case 'round_over': return [winner ? `${winner} wins the round` : 'Draw'];
         case 'match_over': return [`${winner} wins the match`];
-        case 'paused': return [`${winner} wins the match`, Constants.PAUSED_STATUS];
+        case 'paused': return winner ? [`${winner} wins the match`, Constants.PAUSED_STATUS] : [Constants.PAUSED_STATUS];
         default: return [];
     }
 }

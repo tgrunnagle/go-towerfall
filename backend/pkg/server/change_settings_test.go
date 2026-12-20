@@ -2337,9 +2337,20 @@ func TestChangeSettings_Teams(t *testing.T) {
 					opts = append(opts, WithTeams())
 				}
 				m := matchInPhase(t, phase, opts...)
+				if phase == types.MatchPhasePaused {
+					if info := m.room.matchInfo(); info.WinnerID == "" && info.WinnerTeam == game_objects.NoTeam {
+						t.Fatalf("the pause has no winner before the change: %+v", info)
+					}
+				}
 				mustChange(t, m.room, "killer", teamsTo(on))
 				if pending := pendingOf(m.room); pending != nil {
 					t.Errorf("the settings %+v wait, want none", pending)
+				}
+				// The scores start again, so the pause names no winner and no awards of the match that ended
+				if info := m.room.matchInfo(); phase == types.MatchPhasePaused &&
+					(info.WinnerID != "" || info.WinnerName != "" || info.WinnerTeam != game_objects.NoTeam || info.Awards != nil) {
+					t.Errorf("the pause after the change has winner %q named %q, team %d and awards %v, want none",
+						info.WinnerID, info.WinnerName, info.WinnerTeam, info.Awards)
 				}
 				if m.room.match.teams != on {
 					t.Errorf("the match has teams = %v after the change, want %v", m.room.match.teams, on)

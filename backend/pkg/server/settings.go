@@ -357,12 +357,19 @@ func (r *GameRoom) applySettings(settings *types.RoomSettings) bool {
 
 // changeTeams turns the teams of a match room on or off: on splits the players at random into two
 // teams (see splitTeams), and off takes every player off its team. The wins of players and those of
-// teams do not convert, so they start at 0. A room in waiting starts its match once two players are
-// in it, a pause starts a new match at its end, and the end of round_over must start one (see
+// teams do not convert, so they start at 0, and a pause drops the winner and the awards of the match
+// that ended, which the scores no longer show. A room in waiting starts its match once two players
+// are in it, a pause starts a new match at its end, and the end of round_over must start one (see
 // advanceMatch). The caller must hold simLock.
 func (r *GameRoom) changeTeams(on bool) {
-	r.match.teams = on
-	r.match.clearWins()
+	m := r.match
+	m.teams = on
+	m.clearWins()
+	if m.phase == types.MatchPhasePaused {
+		m.winnerID, m.winnerName = "", ""
+		m.winnerTeam = game_objects.NoTeam
+		m.awards = nil
+	}
 	if on {
 		r.splitTeams()
 	} else {
