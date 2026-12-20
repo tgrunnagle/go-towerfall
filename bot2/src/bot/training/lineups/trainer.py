@@ -1,7 +1,8 @@
 """The lineup trainer: one learner trained on many lineups' rooms at once.
 
 `LineupTrainer` runs a lineup spec. Each lineup's rooms are stepped in a worker
-process of its own (`LineupVecEnv`), and one SB3 `PPO` learns from all of them.
+process of its own (`LineupVecEnv`), and one SB3 `PPO` learns from all of them: the
+spec's starting model, or a new network of the spec's `network`.
 The parent owns the learner and the opponent pool. As in self-play
 (`SelfPlayTrainer`), at the first update boundary at or after each multiple of the
 spec's snapshot interval the learner is evaluated and registered as the registry's
@@ -12,6 +13,11 @@ which weights play depends on the step count, not on the wall clock. Every model
 plays at its own decision interval, and the learner decides every `decision_steps`
 server steps of the default ticks per step.
 
+With a `gate` in the spec, the champion gate replaces a snapshot's evaluations: the
+snapshot is registered once its gate has finished, its report goes to
+`<out>/gates/<model_id>.json`, and a snapshot that passes stops the run. A gate cut
+short by a stop registers nothing, so a resumed run takes that snapshot again.
+
 The run's registry is any registry of matching models that holds its starting
 model; `bot2/models/`, the shipped models, is refused. A run stops at the stop step, once a
 file named STOP is in its output directory, on Ctrl+C and on an error, and saves a
@@ -20,6 +26,8 @@ checkpoint each time; `resume` continues from one.
 
 from __future__ import annotations
 
+import dataclasses
+import json
 import logging
 import os
 import sys
@@ -35,9 +43,14 @@ from stable_baselines3 import PPO
 from stable_baselines3.common.callbacks import BaseCallback
 from stable_baselines3.common.vec_env import VecEnv
 
-from bot.atomic_file import move_into_place
-from bot.config.ppo_config import model_hyperparameters
-from bot.gym.opponents import Opponent, RuleBasedOpponent, VariedRuleBasedOpponent
+from bot.atomic_file import move_into_place, replace_text
+from bot.config.ppo_config import PPOConfig, model_hyperparameters
+from bot.gym.opponents import (
+    Opponent,
+    RuleBasedOpponent,
+    VariedRuleBasedOpponent,
+    make_opponent,
+)
 from bot.gym.stepped_env import SteppedVecEnv
 from bot.gym.termination import TerminationConfig
 from bot.models import DEFAULT_TICKS_PER_STEP, RoomSettings
@@ -45,6 +58,15 @@ from bot.models.scenarios import (
     DEFAULT_SCENARIO_EPISODES,
     Scenario,
     ScenarioSettings,
+)
+from bot.training.champion_gate import (
+    CellPlayer,
+    CellResult,
+    ChampionGate,
+    EnvCellPlayer,
+    GateConfig,
+    GateResult,
+    server_layouts,
 )
 from bot.training.lineups.numpy_policy import PolicyWeights, export_weights
 from bot.training.lineups.seats import (
@@ -68,7 +90,7 @@ from bot.training.opponent_pool import (
     fixed_model_opponent,
 )
 from bot.training.orchestrator import is_sb3_checkpoint
-from bot.training.policy_rollout import run_policy_episodes
+from bot.training.policy_rollout import Policy, PolicyEvaluation, run_policy_episodes
 from bot.training.registry import (
     ModelMetadata,
     ModelRegistry,
@@ -91,6 +113,9 @@ RECENT_EPISODES = 3000
 
 STOP_FILE = "STOP"
 """A file of this name in the output directory stops the run at the next step."""
+
+GATES_DIR = "gates"
+"""Where a gated run writes each snapshot's gate report, in its output directory."""
 
 
 class CommittedRegistryError(ValueError):
@@ -160,6 +185,32 @@ def stepped_eval_env_factory(url: str) -> EvalEnvFactory:
     return make
 
 
+GatePlayerFactory = Callable[[Policy, int, GateConfig, FrozenPolicies], CellPlayer]
+"""Builds the cell player of a snapshot's gate, from the learner, its decision steps
+in the gate's rooms, the gate config and the run's frozen policies (a scripted one
+in tests)."""
+
+
+def env_gate_player_factory(url: str) -> GatePlayerFactory:
+    """The default gate player: the gate's rooms on the game server, each previous
+    champion at its own decision interval."""
+
+    def make(
+        policy: Policy,
+        decision_steps: int,
+        config: GateConfig,
+        policies: FrozenPolicies,
+    ) -> CellPlayer:
+        def opponent(name: str, seed: int) -> Opponent:
+            if name == RULE_BASED:
+                return make_opponent(RULE_BASED, seed)
+            return fixed_model_opponent(policies, name, config.ticks_per_step)
+
+        return EnvCellPlayer(policy, decision_steps, opponent, config, url)
+
+    return make
+
+
 def is_committed_registry(path: str | Path) -> bool:
     """Whether a path names `bot2/models/`, however it is written."""
 
@@ -177,6 +228,8 @@ class LineupRunResult:
         snapshots: The snapshots it registered, in order
         checkpoint: The checkpoint it saved last
         interrupted: Whether it ended on Ctrl+C
+        stopped: Whether a STOP file ended it
+        passed: The snapshot that passed the spec's gate and stopped the run
         episodes: Training episodes finished in each lineup's rooms
         scenarios: Training episodes finished in each scenario, from the
             episodes' infos
@@ -185,6 +238,8 @@ class LineupRunResult:
     snapshots: list[ModelMetadata] = field(default_factory=list)
     checkpoint: Path | None = None
     interrupted: bool = False
+    stopped: bool = False
+    passed: ModelMetadata | None = None
     episodes: list[int] = field(default_factory=list)
     scenarios: Counter[Scenario] = field(default_factory=Counter)
 
@@ -214,9 +269,18 @@ class _Run:
     registry: ModelRegistry
     policies: FrozenPolicies
     pool: OpponentPool
-    start: ModelMetadata
+    start: ModelMetadata | None
     env: LineupVecEnv
     learner: PPO
+
+
+class _EndRun(Exception):  # noqa: N818  a signal, not an error
+    """Ends `learn` from a callback: a gate cut short or a passing snapshot."""
+
+
+def _extend(evaluation: PolicyEvaluation, more: PolicyEvaluation) -> None:
+    for f in dataclasses.fields(PolicyEvaluation):
+        getattr(evaluation, f.name).extend(getattr(more, f.name))
 
 
 class _Callback(BaseCallback):
@@ -244,7 +308,9 @@ class LineupTrainer:
     Attributes:
         spec_file: The spec and what identifies its file
         latest: The run's newest snapshot, or the starting model before the first
-        start_steps: The starting model's steps, where the schedules start
+            (None for a new network)
+        start_steps: The starting model's steps, where the schedules start (0 for
+            a new network)
         stop_step: The step the run stops at
     """
 
@@ -262,6 +328,9 @@ class LineupTrainer:
         worker_env_factory: Callable[[WorkerEnvSpec], Any] = stepped_env,
         eval_env_factory: EvalEnvFactory | None = None,
         context: Any | None = None,
+        stop_file: str | Path | None = None,
+        gate_player_factory: GatePlayerFactory | None = None,
+        gate_layouts: Callable[[], dict[str, list[str]]] | None = None,
     ) -> None:
         """Set up a run; nothing starts until `run`.
 
@@ -281,6 +350,12 @@ class LineupTrainer:
             eval_env_factory: Builds each evaluation's environment (stepped rooms
                 on `server_url` if None)
             context: The multiprocessing context of the workers (spawn if None)
+            stop_file: A file whose presence stops the run (STOP in out_dir if
+                None)
+            gate_player_factory: Builds each snapshot gate's cell player (the
+                gate's rooms on `server_url` if None)
+            gate_layouts: Each map's layout, for the gate (read from
+                `server_url` if None)
 
         Raises:
             CommittedRegistryError: If the registry is `bot2/models/`
@@ -305,8 +380,16 @@ class LineupTrainer:
             server_url
         )
         self._context = context
+        self._stop_file = (
+            self._out_dir / STOP_FILE if stop_file is None else Path(stop_file)
+        )
+        self._gate_player_factory = gate_player_factory or env_gate_player_factory(
+            server_url
+        )
+        self._gate_layouts = gate_layouts or (lambda: server_layouts(server_url))
+        self._layouts: dict[str, list[str]] = {}
 
-        self.latest = self._init_model_id
+        self.latest: str | None = self._init_model_id
         self.start_steps = 0
         self.stop_step = 0
         self._run: _Run | None = None
@@ -353,6 +436,8 @@ class LineupTrainer:
 
         Raises:
             LineupSpecError: If the spec does not fit the registry
+            SteppedEnvError: If the spec has a gate and the server's maps cannot
+                be read
             WorkerError: If a worker failed, with its traceback
             ValueError: If the checkpoint to resume is not an SB3 archive or is
                 already at the stop step
@@ -376,7 +461,9 @@ class LineupTrainer:
             init_model_id=self._init_model_id,
             stop_after=self._stop_after,
         )
-        self.start_steps = start.training_metrics.total_timesteps
+        self.start_steps = (
+            0 if start is None else start.training_metrics.total_timesteps
+        )
         self.stop_step = (
             self.spec.stop_step
             if self._stop_after is None
@@ -389,7 +476,14 @@ class LineupTrainer:
             check_checkpoint_spaces(self._resume)
             snapshots = self._snapshots_of_this_run(registry, start)
         pool = OpponentPool(registry, seed=self.spec.seed)
-        self.latest = snapshots[-1].model_id if snapshots else start.model_id
+        if snapshots:
+            self.latest = snapshots[-1].model_id
+        else:
+            self.latest = None if start is None else start.model_id
+        if self.spec.gate is not None:
+            # Before any worker starts, so a server that cannot be read costs
+            # nothing.
+            self._layouts = self._gate_layouts()
         self._out_dir.mkdir(parents=True, exist_ok=True)
 
         env = LineupVecEnv(self._worker_configs(policies, pool), self._context)
@@ -404,18 +498,19 @@ class LineupTrainer:
         self._init_progress()
 
     def _snapshots_of_this_run(
-        self, registry: ModelRegistry, start: ModelMetadata
+        self, registry: ModelRegistry, start: ModelMetadata | None
     ) -> list[ModelMetadata]:
         """The snapshots this run registered before it was resumed, in order.
 
         They are the models registered after the starting model by a run of this
-        spec. Other models the registry holds, or another spec's run registered,
-        can be later generations too.
+        spec; for a new network, every model a run of this spec registered.
+        Other models the registry holds, or another spec's run registered, can be
+        later generations too.
         """
         return [
             m
             for m in registry.list_models()
-            if m.generation > start.generation
+            if (start is None or m.generation > start.generation)
             and m.hyperparameters.get("lineup_spec", {}).get("name")
             == self.spec_file.name
         ]
@@ -429,7 +524,7 @@ class LineupTrainer:
             for name in seat
             if name not in SEAT_KEYWORDS
         }
-        if self.spec.uses_latest():
+        if self.spec.uses_latest() and self.latest is not None:
             needed.add(self.latest)
         if self.spec.uses_pool():
             needed.update(pool.model_ids)
@@ -463,7 +558,9 @@ class LineupTrainer:
                 sampling=spec.opponent_sampling.to_sampling(),
                 policies=weights,
                 decision_ticks=decision_ticks,
-                pool=PoolState(list(pool.model_ids), self.latest),
+                # A new network has no latest model before its first snapshot;
+                # no seat reads it then, as `latest` needs init_model_id.
+                pool=PoolState(list(pool.model_ids), self.latest or ""),
                 room_settings=spec.room_settings,
                 scenarios=spec.scenario_settings,
                 scenario_episodes=spec.scenario_episodes,
@@ -476,13 +573,19 @@ class LineupTrainer:
         return self.spec.entropy.value(steps, self.start_steps, self.spec.planned_steps)
 
     def _load_learner(
-        self, registry: ModelRegistry, start: ModelMetadata, env: LineupVecEnv
+        self, registry: ModelRegistry, start: ModelMetadata | None, env: LineupVecEnv
     ) -> PPO:
-        """The learner: the checkpoint to resume, or the starting model."""
-        path = self._resume or registry.registry_path / start.checkpoint_path
+        """The learner: the checkpoint to resume, the starting model, or a new
+        network."""
         learning_rate = LearningRate(
             self.spec.learning_rate, self.start_steps, self.spec.planned_steps
         )
+        if self._resume is not None:
+            path = self._resume
+        elif start is not None:
+            path = registry.registry_path / start.checkpoint_path
+        else:
+            return self._new_learner(env, learning_rate)
         learner = PPO.load(
             path,
             env=env,
@@ -503,6 +606,26 @@ class LineupTrainer:
             )
         logger.info(
             "Learner loaded from %s at %s steps", path, f"{learner.num_timesteps:,}"
+        )
+        return learner
+
+    def _new_learner(self, env: LineupVecEnv, learning_rate: LearningRate) -> PPO:
+        """A new network of the spec's `network`, at step 0, with `PPOConfig`'s
+        defaults for the PPO settings the spec leaves out."""
+        network = self.spec.network
+        config = PPOConfig() if network is None else PPOConfig(network=network)
+        kwargs: dict[str, Any] = {
+            **config.to_sb3_kwargs(),
+            **self.spec.ppo.overrides(),
+            "learning_rate": learning_rate,
+            "ent_coef": self.spec.entropy.start,
+            "device": self._device,
+        }
+        learner = PPO("MlpPolicy", env, seed=self.spec.seed, **kwargs)
+        logger.info(
+            "New learner: hidden sizes %s, %s",
+            list(config.network.hidden_sizes),
+            config.network.activation,
         )
         return learner
 
@@ -553,6 +676,8 @@ class LineupTrainer:
             except KeyboardInterrupt:
                 logger.warning("Interrupted")
                 self._result.interrupted = True
+            except _EndRun:
+                pass
             finally:
                 # Also after an error: the weights are still good.
                 self._result.checkpoint = self._save_checkpoint()
@@ -591,7 +716,11 @@ class LineupTrainer:
             scenario = episode.get("scenario")
             if scenario:
                 self._result.scenarios[Scenario.from_info(scenario)] += 1
-        return self.steps < self.stop_step and not (self._out_dir / STOP_FILE).exists()
+        if self._stop_file.exists():
+            logger.info("Stopping: %s is there", self._stop_file)
+            self._result.stopped = True
+            return False
+        return self.steps < self.stop_step
 
     def _log_progress(self) -> None:
         seconds = max(time.monotonic() - self._started, 1e-6)
@@ -643,26 +772,34 @@ class LineupTrainer:
     # ------------------------------------------------------------------
 
     def _take_snapshot(self) -> None:
-        """Evaluate the learner, register it, and send it to every worker.
+        """Evaluate or gate the learner, register it, and send it to every worker.
 
-        A failed evaluation registers nothing; its error stops the run.
+        A failed evaluation registers nothing; its error stops the run. With a
+        gate, a gate cut short by a stop registers nothing and stops the run, and
+        a snapshot that passes stops it once registered.
         """
-        state = self._state
         previous = self.latest
         logger.info("Taking a snapshot at %s steps", f"{self.steps:,}")
-        evaluations = [
-            self._evaluate(RULE_BASED, 1),
-            self._evaluate(previous, 1),
-            *(
-                self._evaluate(
-                    previous if extra.opponent == LATEST else extra.opponent,
-                    extra.num_opponents,
-                )
-                for extra in self.spec.extra_evaluations
-            ),
-        ]
+        if self.spec.gate is not None:
+            self._take_gated_snapshot(previous)
+            return
+        evaluations = [self._evaluate(RULE_BASED, 1)]
+        if previous is not None:
+            evaluations.append(self._evaluate(previous, 1))
+        evaluations.extend(
+            self._evaluate(
+                previous if extra.opponent == LATEST and previous else extra.opponent,
+                extra.num_opponents,
+            )
+            for extra in self.spec.extra_evaluations
+        )
         metadata = self._register(evaluations, previous)
         self._result.snapshots.append(metadata)
+        self._publish(metadata)
+
+    def _publish(self, metadata: ModelMetadata) -> None:
+        """Make a registered snapshot the run's latest and send it to every worker."""
+        state = self._state
         state.pool.refresh()
         self.latest = metadata.model_id
         state.env.send_snapshot(
@@ -675,6 +812,110 @@ class LineupTrainer:
             )
         )
         logger.info("Registered snapshot %s", metadata.model_id)
+
+    def _take_gated_snapshot(self, previous: str | None) -> None:
+        """Gate the learner as the registry's next generation, then register it.
+
+        Raises:
+            _EndRun: If a stop cut the gate short, or the snapshot passed
+        """
+        state = self._state
+        generation = state.registry.get_next_generation()
+        model_id = ModelRegistry.MODEL_ID_FORMAT.format(generation=generation)
+        result, played = self._run_gate(model_id)
+        report = self._out_dir / GATES_DIR / f"{model_id}.json"
+        report.parent.mkdir(parents=True, exist_ok=True)
+        replace_text(report, json.dumps(result.to_dict(), indent=2) + "\n")
+        evaluations = [
+            (
+                _cell_evaluation(cell, played[cell.cell.opponents]),
+                played[cell.cell.opponents],
+            )
+            for cell in result.cells
+            if cell.cell.episodes is not None
+        ]
+        metadata = self._register(
+            [(evaluation, games.summary()) for evaluation, games in evaluations],
+            previous,
+            generation=generation,
+        )
+        self._result.snapshots.append(metadata)
+        if result.passed:
+            logger.info("Snapshot %s passed the gate; stopping", metadata.model_id)
+            self._result.passed = metadata
+            raise _EndRun
+        failed = result.cells[-1]
+        logger.info(
+            "Snapshot %s failed the gate at the %s cell",
+            metadata.model_id,
+            failed.cell.name,
+        )
+        self._publish(metadata)
+
+    def _run_gate(
+        self, model_id: str
+    ) -> tuple[GateResult, dict[tuple[str, ...], PolicyEvaluation]]:
+        """Run the spec's gate on the learner, and the episodes each opponent
+        cell played, by its opponents.
+
+        Raises:
+            _EndRun: If the stop file appears before a map of a cell, or after a
+                cell, which registers nothing
+        """
+        gate_spec = self.spec.gate
+        if gate_spec is None:
+            raise RuntimeError("The spec has no gate")
+        state = self._state
+        config = gate_spec.config
+        player = self._gate_player_factory(
+            state.learner,
+            self.spec.decision_ticks // config.ticks_per_step,
+            config,
+            state.policies,
+        )
+        played: dict[tuple[str, ...], PolicyEvaluation] = {}
+
+        def play(
+            opponents: tuple[str, ...], rooms: list[list[Any]], seed: int
+        ) -> PolicyEvaluation:
+            self._check_gate_stop(model_id)
+            evaluation = player(opponents, rooms, seed)
+            _extend(played.setdefault(opponents, PolicyEvaluation()), evaluation)
+            return evaluation
+
+        def on_cell(result: CellResult) -> None:
+            logger.info(
+                "Gate of %s, %s: %s (lower bound %.3f, threshold %.2f, %d episodes)",
+                model_id,
+                result.cell.name,
+                result.outcome,
+                result.lower_bound,
+                result.cell.threshold,
+                result.episodes,
+            )
+            self._check_gate_stop(model_id)
+
+        gate = ChampionGate(config, self._layouts, play)
+        result = gate.run(model_id, gate_spec.previous, on_cell=on_cell)
+        return result, played
+
+    def _check_gate_stop(self, model_id: str) -> None:
+        """Cut a gate short if the stop file is there.
+
+        Raises:
+            _EndRun: If it is; `_train` saves a checkpoint, and nothing is
+                registered
+        """
+        if not self._stop_file.exists():
+            return
+        logger.info(
+            "Stopping: %s is there; the gate of %s is cut short and nothing is "
+            "registered",
+            self._stop_file,
+            model_id,
+        )
+        self._result.stopped = True
+        raise _EndRun
 
     def _eval_opponent(self, opponent: str, seat: int) -> Opponent:
         if opponent == RULE_BASED:
@@ -738,9 +979,13 @@ class LineupTrainer:
     def _register(
         self,
         evaluations: list[tuple[OpponentEvaluation, dict[str, float]]],
-        previous: str,
+        previous: str | None,
+        generation: int | None = None,
     ) -> ModelMetadata:
-        """Register the learner as the registry's next generation.
+        """Register the learner as the registry's next generation, or as the
+        generation given.
+
+        `TrainingMetrics` comes from the first evaluation, the rule-based one.
 
         Its `total_episodes` and `training_duration_seconds` count this process's
         training only: a resumed run starts both at 0, as `SelfPlayTrainer` does,
@@ -765,6 +1010,7 @@ class LineupTrainer:
         }
         model_id = state.registry.register_sb3_model(
             model=state.learner,
+            generation=generation,
             opponent_model_id=previous,
             training_metrics=TrainingMetrics(
                 total_episodes=self._completed_episodes,
@@ -783,3 +1029,23 @@ class LineupTrainer:
             decision_ticks=spec.decision_ticks,
         )
         return state.registry.get_metadata(model_id)
+
+
+def _cell_evaluation(
+    result: CellResult, played: PolicyEvaluation
+) -> OpponentEvaluation:
+    """A gate's opponent cell as a snapshot evaluation."""
+    opponents = result.cell.opponents
+    low, high = played.win_rate_interval()
+    return OpponentEvaluation(
+        opponent=opponents[0] if len(set(opponents)) == 1 else ",".join(opponents),
+        num_opponents=len(opponents),
+        episodes=played.episodes,
+        wins=played.wins,
+        losses=played.losses,
+        draws=played.draws,
+        win_rate=played.win_rate,
+        win_rate_low=low,
+        win_rate_high=high,
+        play=played.play_counts(),
+    )

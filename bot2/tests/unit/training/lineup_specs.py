@@ -51,8 +51,26 @@ def spec_values(**overrides: Any) -> dict[str, Any]:
     return values
 
 
+def fresh_spec_values(**overrides: Any) -> dict[str, Any]:
+    """The test spec's values for a new network of 64 x 64 tanh units: a stationary
+    seat, and a free-for-all of the rule-based bot and the pool."""
+    values = spec_values(
+        network={"hidden_sizes": [64, 64], "activation": "tanh"},
+        extra_evaluations=[],
+        lineups=[[["stationary"]], [["rule_based"], ["pool"]]],
+    )
+    del values["init_model_id"]
+    values.update(overrides)
+    return values
+
+
 def write_spec(path: Path, **overrides: Any) -> Path:
     path.write_text(yaml.safe_dump(spec_values(**overrides)), encoding="utf-8")
+    return path
+
+
+def write_fresh_spec(path: Path, **overrides: Any) -> Path:
+    path.write_text(yaml.safe_dump(fresh_spec_values(**overrides)), encoding="utf-8")
     return path
 
 

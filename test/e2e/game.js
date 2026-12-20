@@ -216,9 +216,12 @@ export async function expectPlayerMoves(page, name, watcher = page) {
 export const expectPlaying = (page) =>
   expect.poll(() => page.evaluate(() => window.gameInstance.gameStateManager.match?.phase)).toBe('playing');
 
-// The players of the open map spawn in the air
+// The players of the open map spawn in the air, and both stand alive on the ground. Alive too: in
+// free play a player who joins can spawn above one standing under the same spawn location and
+// land on its head, and a dead player lies on the ground but cannot shoot. It respawns 5 s later.
 export async function expectOnGround(page) {
-  await expect.poll(async () => (await heldPlayers(page)).map(({ y }) => Math.round(y))).toEqual([540, 540]);
+  await expect.poll(async () => (await heldPlayers(page)).map(({ y, dead }) => ({ y: Math.round(y), dead })))
+    .toEqual([{ y: 540, dead: false }, { y: 540, dead: false }]);
 }
 
 // Where shooter stands, and the angle at which its arrow at full charge hits target:

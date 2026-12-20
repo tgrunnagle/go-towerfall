@@ -364,6 +364,7 @@ func (r *GameRoom) applySettings(settings *types.RoomSettings) bool {
 func (r *GameRoom) changeTeams(on bool) {
 	m := r.match
 	m.teams = on
+	r.teams = on
 	m.clearWins()
 	if m.phase == types.MatchPhasePaused {
 		m.winnerID, m.winnerName = "", ""
@@ -384,6 +385,7 @@ func (r *GameRoom) changeTeams(on bool) {
 func (r *GameRoom) startMatchMode(settings *types.RoomSettings) {
 	now := r.clock.Now()
 	r.match = newMatch(settings.RoundsToWin, settings.SuddenDeath, settings.Teams)
+	r.teams = settings.Teams
 	if settings.Teams {
 		r.splitTeams()
 	}
@@ -405,6 +407,7 @@ func (r *GameRoom) startMatchMode(settings *types.RoomSettings) {
 func (r *GameRoom) endMatchMode() {
 	r.match = nil
 	r.matchRoom.Store(false)
+	r.teams = false
 	r.nextRoundMap = nil
 	r.clearTeams()
 	r.restartPlayers()

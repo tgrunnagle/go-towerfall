@@ -366,6 +366,72 @@ class ModelRegistry:
                 backend.delete_model(model_id)
                 raise
 
+    def register_copy(
+        self,
+        source: "ModelRegistry",
+        model_id: str,
+        *,
+        notes: str | None,
+        difficulty: Difficulty | None = None,
+        champion: int | None = None,
+    ) -> str:
+        """Register a copy of another registry's SB3 model as this registry's next
+        generation, as a champion is promoted.
+
+        The copy keeps the model's file and metadata, except its ID, generation,
+        file path, registration time, notes, difficulty and champion number. The
+        registry's file lock is held from choosing the generation until the entry
+        is in the index, as `register_sb3_model` holds it.
+
+        Args:
+            source: The registry holding the model
+            model_id: The model's ID there
+            notes: The copy's notes
+            difficulty: The copy's difficulty, for a champion
+            champion: The copy's champion number, for a champion
+
+        Returns:
+            The copy's model ID
+
+        Raises:
+            ModelNotFoundError: If the source has no such model
+            LegacyModelError: If the model is a native model
+            ModelFileMissingError: If the model's file is not on disk
+            ValueError: If difficulty or champion is not valid
+        """
+        metadata = source._load_metadata_as(model_id, ModelFormat.SB3)
+        source_path = source._backend.get_sb3_checkpoint_path(model_id)
+        if not source_path.is_file():
+            raise ModelFileMissingError(model_id, source_path)
+
+        with self._backend.lock:
+            generation = self._backend.get_next_generation()
+            copy_id = self._generate_model_id(generation)
+            copy = ModelMetadata.model_validate(
+                {
+                    **metadata.model_dump(),
+                    "model_id": copy_id,
+                    "generation": generation,
+                    "created_at": datetime.now(timezone.utc),
+                    "checkpoint_path": (
+                        f"{StorageBackend.MODELS_DIR}/{copy_id}/"
+                        f"{StorageBackend.SB3_MODEL_FILENAME}"
+                    ),
+                    "notes": notes,
+                    "difficulty": difficulty,
+                    "champion": champion,
+                }
+            )
+            target_path = self._backend.get_sb3_checkpoint_path(copy_id)
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                shutil.copyfile(source_path, target_path)
+                self._backend.save_metadata(copy)
+            except BaseException:
+                self._backend.delete_model(copy_id)
+                raise
+        return copy_id
+
     def get_sb3_model(
         self,
         model_id: str,

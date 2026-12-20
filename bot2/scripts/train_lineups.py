@@ -6,17 +6,24 @@ boundary at or after each multiple of the spec's snapshot interval, the learner 
 evaluated and registered in the run's registry as its next generation. The code is
 `bot.training.lineups`; this script only parses the arguments.
 
+A spec without init_model_id starts from a new network of its `network` instead,
+and its registry may be empty. A spec with a `gate` runs the champion gate at each
+snapshot in place of the evaluations, writes its report to <out>/gates/, and stops
+at the first snapshot that passes.
+
 Usage, from bot2/, against a server with TRAINING_STEP_API_ENABLED=true, with a
-registry that holds the spec's starting model and the models its lineups name, such
-as one that `bot train start` trained into (the run registers its snapshots there):
+registry that holds the spec's starting model, if it has one, and the models its
+lineups name, such as one that `bot train start` trained into (the run registers
+its snapshots there):
 
     uv run python scripts/train_lineups.py <spec>.yaml \\
         --url http://localhost:<port> --registry ./lineup_registry \\
         --out checkpoints/run1
 
 It saves a checkpoint in --out when it stops: at the spec's stop step (or
---stop-after), once a file named STOP is there, on Ctrl+C and on an error. Continue
-with --resume <checkpoint>.
+--stop-after), once a file named STOP is there, at a snapshot that passes its gate,
+on Ctrl+C and on an error. It prints how it ended. Continue with --resume
+<checkpoint>.
 """
 
 from __future__ import annotations
@@ -84,6 +91,15 @@ def main() -> int:
         return 2
     snapshots = ", ".join(m.model_id for m in result.snapshots) or "none"
     print(f"Snapshots registered: {snapshots}", flush=True)
+    if result.passed is not None:
+        ended = f"{result.passed.model_id} passed its gate"
+    elif result.stopped:
+        ended = "a STOP file"
+    elif result.interrupted:
+        ended = "Ctrl+C"
+    else:
+        ended = "the stop step"
+    print(f"Stopped at: {ended}", flush=True)
     print(f"Saved {result.checkpoint}", flush=True)
     return 0
 

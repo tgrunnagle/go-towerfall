@@ -190,8 +190,9 @@ type CreateGameHTTPRequest struct {
 	// death begins to rise, 0 to 60. Without it the lava waits 40 s, as in a round. It requires
 	// suddenDeath and stepped.
 	LavaDelaySec *int `json:"lavaDelaySec,omitempty"`
-	// Teams makes two teams play, where the last team standing wins a round and nobody can harm
-	// a teammate. It requires roundsToWin.
+	// Teams makes two teams play, where nobody can harm a teammate: in a match room the last team
+	// standing wins a round, and in a stepped room each join may name its team. It requires
+	// roundsToWin or stepped.
 	Teams bool `json:"teams,omitempty"`
 	// DisabledFeatures are the optional features that are off, each named once; without it every
 	// one is on. comeback_shields, item_vote and awards require roundsToWin, and a non-empty list
@@ -230,6 +231,9 @@ type JoinGameHTTPRequest struct {
 	// IsBot joins as a bot player, see ConnectedPlayer.IsBot. It cannot be combined with
 	// isSpectator
 	IsBot bool `json:"isBot,omitempty"`
+	// Team is the team the player joins, 1 or 2, in a stepped room with teams; without it the
+	// player joins the smaller team. Any other room refuses it, and so does a spectator
+	Team *int `json:"team,omitempty"`
 }
 
 // JoinGameResponse represents the response to a join game request
@@ -350,8 +354,8 @@ func validateRounds(req *CreateGameHTTPRequest) error {
 			return errors.New("lavaDelaySec requires suddenDeath and stepped")
 		}
 	}
-	if req.Teams && req.RoundsToWin == 0 {
-		return errors.New("teams requires roundsToWin")
+	if req.Teams && req.RoundsToWin == 0 && !req.Stepped {
+		return errors.New("teams requires roundsToWin or stepped")
 	}
 	return nil
 }
@@ -750,6 +754,26 @@ func (s *Server) HandleJoinGame(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	team := game_objects.NoTeam
+	if req.Team != nil {
+		team = *req.Team
+		if team != game_objects.Team1 && team != game_objects.Team2 {
+			w.WriteHeader(http.StatusBadRequest)
+			writeJSON(w, JoinGameHTTPResponse{
+				Success: false,
+				Error:   "team must be 1 or 2",
+			})
+			return
+		}
+		if req.IsSpectator {
+			w.WriteHeader(http.StatusBadRequest)
+			writeJSON(w, JoinGameHTTPResponse{
+				Success: false,
+				Error:   "team cannot be combined with isSpectator",
+			})
+			return
+		}
+	}
 
 	// Every join counts, also one with a wrong code or password, so that nobody can try them
 	// without end
@@ -779,16 +803,19 @@ func (s *Server) HandleJoinGame(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Add player to room
+	// Add player to room. A room that is not a stepped room with teams refuses a team, and adds
+	// nobody; it checks that after the password, so a wrong one tells nothing of the room
 	isSpectator := req.IsSpectator
-	var player *ConnectedPlayer
-	var err error
-	if req.IsBot {
-		player, err = AddBotToGame(room, req.PlayerName, req.RoomPassword)
-	} else {
-		player, err = AddPlayerToGame(room, req.PlayerName, req.RoomPassword, isSpectator)
-	}
+	player, err := joinWithPassword(room, req.RoomPassword, &ConnectedPlayer{Name: req.PlayerName, IsSpectator: isSpectator, IsBot: req.IsBot}, team)
 	if err != nil {
+		if errors.Is(err, errTeamNeedsSteppedTeams) {
+			w.WriteHeader(http.StatusBadRequest)
+			writeJSON(w, JoinGameHTTPResponse{
+				Success: false,
+				Error:   errTeamNeedsSteppedTeams.Error(),
+			})
+			return
+		}
 		if errors.Is(err, errRoomFull) {
 			w.WriteHeader(http.StatusConflict)
 			writeJSON(w, JoinGameHTTPResponse{

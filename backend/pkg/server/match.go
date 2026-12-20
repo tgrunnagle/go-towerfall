@@ -560,7 +560,7 @@ func (r *GameRoom) teamMembers(team int) []*game_objects.PlayerGameObject {
 }
 
 // smallerTeam returns the team with fewer players, or Team1 if both have as many: the team of a
-// player who joins. The caller must hold simLock.
+// player who joins without naming one. The caller must hold simLock.
 func (r *GameRoom) smallerTeam() int {
 	if len(r.teamMembers(game_objects.Team2)) < len(r.teamMembers(game_objects.Team1)) {
 		return game_objects.Team2
@@ -622,6 +622,9 @@ const (
 	errSpectatorNoTeam teamTargetError = "A spectator has no team"
 	// errNoTeams is the error of a move in a room without teams
 	errNoTeams roomConflict = "This room has no teams"
+	// errTeamsFixedInTraining is the error of a move in a stepped room, whose players keep the
+	// teams they joined, with or without teams
+	errTeamsFixedInTraining roomConflict = "Teams are fixed in a training room"
 	// errTeamsDuringRound is the error of a move while a round is played
 	errTeamsDuringRound roomConflict = "Teams change only between rounds"
 	// errTeamLeftEmpty is the error of a move of the last player of a team once a match is on
@@ -631,7 +634,8 @@ const (
 // setTeamLocked puts a player of a match room with teams on the team that target gives for the
 // team it is on, by the rules that a player's own switch and a move of the game master share,
 // and reports whether its team changed. It
-// refuses, in this order, a player that is not in the room, a spectator, a room without teams,
+// refuses, in this order, a player that is not in the room, a spectator, a stepped room, whose
+// teams are fixed, a room without teams,
 // a change while a round is played, and one of the last player of its team in any phase but
 // waiting, which would leave a match with one team. A player that is on its target already stays,
 // with no error, also when it is the last of it. Otherwise the team is free to choose, also
@@ -648,6 +652,9 @@ func (r *GameRoom) setTeamLocked(playerID string, target func(from int) int) (bo
 	player, ok := obj.(*game_objects.PlayerGameObject)
 	if connected.IsSpectator || !ok {
 		return false, errSpectatorNoTeam
+	}
+	if r.IsStepped() {
+		return false, errTeamsFixedInTraining
 	}
 	m := r.match
 	if m == nil || !m.teams {

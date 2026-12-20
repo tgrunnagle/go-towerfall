@@ -1,12 +1,14 @@
 """The lineup spec: a YAML file naming everything a lineup trainer run trains with.
 
-A spec names the run's starting model (a registry ID in the run's registry), its
-lineups (one worker process each, a list of seats; see `seats`), the rooms per
-worker, the room settings (maps, items, hazards and lava; see `RoomSettings`) or
-the scenarios its rooms draw (see `bot.models.scenarios`), the learner's decision
-steps, the planned and stop steps, the seed, the learning-rate and entropy
-schedules, PPO settings, the 1v1 and free-for-all rewards, the snapshot and
-checkpoint intervals, the evaluation episodes, extra evaluations and notes.
+A spec names the run's starting model (a registry ID in the run's registry), or
+the network of a new one, its lineups (one worker process each, a list of seats;
+see `seats`), the rooms per worker, the room settings (maps, items, hazards and
+lava; see `RoomSettings`) or the scenarios its rooms draw (see
+`bot.models.scenarios`), the learner's decision steps, the planned and stop
+steps, the seed, the learning-rate and entropy schedules, PPO settings, the 1v1
+and free-for-all rewards, the snapshot and checkpoint intervals, the evaluation
+episodes, extra evaluations, the champion gate its snapshots must pass, and
+notes.
 
 `load_spec` reads and validates what the file alone settles. `check_spec` checks
 the rest against the run's registry: the models it names, their networks, and the
@@ -25,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from bot.config.ppo_config import ACTIVATIONS, NetworkConfig
 from bot.models import DEFAULT_TICKS_PER_STEP, MAX_TICKS_PER_STEP, RoomSettings
 from bot.models.room_settings import ROOM_SETTING_FIELDS
 from bot.models.scenarios import (
@@ -32,6 +35,7 @@ from bot.models.scenarios import (
     ScenarioSettings,
     ScenarioSpec,
 )
+from bot.training.champion_gate import GateConfig, check_previous
 from bot.training.lineups.seats import (
     LATEST,
     POOL,
@@ -111,7 +115,8 @@ def _fraction_remaining(steps: float, start_steps: int, planned_steps: int) -> f
 
 
 class PPOSettings(BaseModel):
-    """PPO settings the learner trains with; each one left out keeps the starting model's."""
+    """PPO settings the learner trains with; each one left out keeps the starting
+    model's, or for a new network takes `PPOConfig`'s default."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -177,6 +182,24 @@ class OpponentSamplingSpec(BaseModel):
         return PoolSampling(self.latest, self.earlier, self.rule_based)
 
 
+class LineupGate(BaseModel):
+    """The champion gate every snapshot of a run must pass.
+
+    With it, the gate replaces the snapshot evaluations, and a passing snapshot
+    stops the run.
+
+    Attributes:
+        config: The gate's thresholds, episodes, scenarios and rooms
+        previous: The previous champions' registry IDs, newest first, at most 3;
+            none for champion 0
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    config: GateConfig = Field(default_factory=GateConfig)
+    previous: list[str] = Field(default_factory=list)
+
+
 Seat = list[str]
 Lineup = list[Seat]
 
@@ -195,8 +218,16 @@ class LineupSpec(RoomSettings):
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    init_model_id: str = Field(
-        min_length=1, description="Registry ID of the model the learner starts from"
+    init_model_id: str | None = Field(
+        None,
+        min_length=1,
+        description="Registry ID of the model the learner starts from; None for a "
+        "new network",
+    )
+    network: NetworkConfig | None = Field(
+        None,
+        description="The new network's hidden sizes and activation, without "
+        "init_model_id",
     )
     lineups: list[Lineup] = Field(
         min_length=1, description="One worker process each: its rooms' seats"
@@ -236,6 +267,9 @@ class LineupSpec(RoomSettings):
         DEFAULT_SCENARIO_EPISODES,
         ge=1,
         description="Episodes a room plays in a scenario before it takes a new card",
+    )
+    gate: LineupGate | None = Field(
+        None, description="The champion gate each snapshot must pass, if any"
     )
 
     @model_validator(mode="after")
@@ -288,6 +322,52 @@ class LineupSpec(RoomSettings):
             )
         return self
 
+    @model_validator(mode="after")
+    def _check_start(self) -> LineupSpec:
+        """A starting model or a new network, and no `latest` before a snapshot."""
+        if self.init_model_id is not None:
+            if self.network is not None:
+                raise ValueError(
+                    "network: refused together with init_model_id, whose network "
+                    "the learner keeps"
+                )
+            return self
+        if self.network is None:
+            raise ValueError(
+                "network: required without init_model_id, to build a new learner"
+            )
+        for i, lineup in enumerate(self.lineups):
+            for j, seat in enumerate(lineup):
+                if LATEST in seat:
+                    raise ValueError(
+                        f"lineups[{i}][{j}]: {LATEST} needs init_model_id, as a "
+                        "new learner has no model to play before its first snapshot"
+                    )
+        for k, extra in enumerate(self.extra_evaluations):
+            if extra.opponent == LATEST:
+                raise ValueError(
+                    f"extra_evaluations[{k}].opponent: {LATEST} needs "
+                    "init_model_id, as a new learner has no model before its first "
+                    "snapshot"
+                )
+        return self
+
+    @model_validator(mode="after")
+    def _check_gate(self) -> LineupSpec:
+        if self.gate is None:
+            return self
+        ticks_per_step = self.gate.config.ticks_per_step
+        if self.decision_ticks % ticks_per_step:
+            raise ValueError(
+                f"gate.config.ticks_per_step: {ticks_per_step} does not divide the "
+                f"learner's {self.decision_ticks} ticks per decision"
+            )
+        try:
+            check_previous(None, self.gate.previous)
+        except ValueError as e:
+            raise ValueError(f"gate.previous: {e}") from None
+        return self
+
     @property
     def room_settings(self) -> RoomSettings:
         """The run's room settings, apart from the rest of the spec; the default
@@ -319,8 +399,13 @@ class LineupSpec(RoomSettings):
         return DEFAULT_TICKS_PER_STEP * self.decision_steps
 
     def named_models(self) -> list[tuple[str, str]]:
-        """Every registry model the spec names, with the field naming it."""
-        named = [("init_model_id", self.init_model_id)]
+        """Every registry model the spec names, with the field naming it, the
+        starting model first if it has one."""
+        named = (
+            []
+            if self.init_model_id is None
+            else [("init_model_id", self.init_model_id)]
+        )
         for i, lineup in enumerate(self.lineups):
             for j, seat in enumerate(lineup):
                 named.extend(
@@ -333,6 +418,11 @@ class LineupSpec(RoomSettings):
             for k, extra in enumerate(self.extra_evaluations)
             if extra.opponent not in EVALUATION_KEYWORDS
         )
+        if self.gate is not None:
+            named.extend(
+                (f"gate.previous[{k}]", model_id)
+                for k, model_id in enumerate(self.gate.previous)
+            )
         return named
 
     def uses_pool(self) -> bool:
@@ -361,8 +451,13 @@ class SpecFile:
     spec: LineupSpec
 
 
-def load_spec(path: str | Path) -> SpecFile:
+def load_spec(path: str | Path, name: str | None = None) -> SpecFile:
     """Read and validate a spec file, with `yaml.safe_load`.
+
+    Args:
+        path: The file
+        name: The name its run's snapshots record (the file's name without its
+            extension if None)
 
     Raises:
         LineupSpecError: If the file is not valid YAML or not a valid spec; the
@@ -379,7 +474,7 @@ def load_spec(path: str | Path) -> SpecFile:
         spec = LineupSpec.model_validate(values or {})
     except ValidationError as e:
         raise LineupSpecError(f"{path}: {e}") from e
-    return SpecFile(path, path.stem, hashlib.sha256(data).hexdigest(), spec)
+    return SpecFile(path, name or path.stem, hashlib.sha256(data).hexdigest(), spec)
 
 
 def check_spec(
@@ -389,14 +484,18 @@ def check_spec(
     *,
     init_model_id: str | None = None,
     stop_after: int | None = None,
-) -> ModelMetadata:
-    """Check a spec against the run's registry, and return the starting model's metadata.
+) -> ModelMetadata | None:
+    """Check a spec against the run's registry, and return the starting model's
+    metadata, or None for a new network.
 
     Every model the spec names must be in the registry, an SB3 model with the
-    starting model's observation size, action dims and activation, whose
-    decision interval is a whole number of the rooms' steps (the default ticks
-    per step), since it may play a seat or an evaluation. The stop step
-    must be above the starting model's steps and at most the planned steps.
+    learner's observation size, action dims and activation, whose decision
+    interval is a whole number of the rooms' steps (the default ticks per step),
+    since it may play a seat or an evaluation, and of the gate's steps for a
+    previous champion. The learner's are the starting model's, or for a new
+    network the current observation's and controls' and the network's
+    activation. The stop step must be above the starting model's steps (0 for a
+    new network) and at most the planned steps.
 
     Args:
         spec: The spec
@@ -412,33 +511,42 @@ def check_spec(
     from bot.training.opponent_pool import DecisionIntervalError, fits_step
     from bot.training.registry import ModelFormat, ModelNotFoundError
 
+    if init_model_id is not None and spec.network is not None:
+        raise LineupSpecError(
+            "network: refused together with --init-model-id, whose network the "
+            "learner keeps"
+        )
     init_model_id = init_model_id or spec.init_model_id
-    named = [("init_model_id", init_model_id)] + spec.named_models()[1:]
+    others = [(f, m) for f, m in spec.named_models() if f != "init_model_id"]
+    named = (
+        others if init_model_id is None else [("init_model_id", init_model_id)] + others
+    )
 
     metadata: dict[str, ModelMetadata] = {}
     for field, model_id in named:
-        if model_id in metadata:
-            continue
-        try:
-            metadata[model_id] = registry.get_metadata(model_id)
-        except ModelNotFoundError:
-            raise LineupSpecError(
-                f"{field}: model {model_id!r} is not in the registry "
-                f"{registry.registry_path}"
-            ) from None
-        if metadata[model_id].format != ModelFormat.SB3:
-            raise LineupSpecError(f"{field}: model {model_id!r} is not an SB3 model")
+        if model_id not in metadata:
+            try:
+                metadata[model_id] = registry.get_metadata(model_id)
+            except ModelNotFoundError:
+                raise LineupSpecError(
+                    f"{field}: model {model_id!r} is not in the registry "
+                    f"{registry.registry_path}"
+                ) from None
+            if metadata[model_id].format != ModelFormat.SB3:
+                raise LineupSpecError(
+                    f"{field}: model {model_id!r} is not an SB3 model"
+                )
         decision_ticks = metadata[model_id].decision_ticks
-        if not fits_step(decision_ticks, DEFAULT_TICKS_PER_STEP):
-            error = DecisionIntervalError(
-                model_id, decision_ticks, DEFAULT_TICKS_PER_STEP
-            )
-            raise LineupSpecError(f"{field}: {error}")
+        steps = [DEFAULT_TICKS_PER_STEP]
+        if field.startswith("gate.") and spec.gate is not None:
+            steps.append(spec.gate.config.ticks_per_step)
+        for ticks_per_step in steps:
+            if not fits_step(decision_ticks, ticks_per_step):
+                error = DecisionIntervalError(model_id, decision_ticks, ticks_per_step)
+                raise LineupSpecError(f"{field}: {error}")
 
-    start = metadata[init_model_id]
-    learner = start.architecture
-    learner_activation = _activation(load_policy(init_model_id))
-    for field, model_id in named[1:]:
+    learner = _learner(spec, init_model_id, metadata, load_policy)
+    for field, model_id in others:
         architecture = metadata[model_id].architecture
         if architecture.observation_size != learner.observation_size:
             raise LineupSpecError(
@@ -452,20 +560,67 @@ def check_spec(
                 f"{architecture.action_dims}, the learner {learner.action_dims}"
             )
         activation = _activation(load_policy(model_id))
-        if activation != learner_activation:
+        if activation != learner.activation:
             raise LineupSpecError(
                 f"{field}: model {model_id!r} has activation {activation}, the "
-                f"learner {learner_activation}"
+                f"learner {learner.activation}"
             )
 
-    start_steps = start.training_metrics.total_timesteps
-    stop_step = spec.stop_step if stop_after is None else start_steps + stop_after
-    if not start_steps < stop_step <= spec.planned_steps:
+    steps = learner.start_steps
+    stop_step = spec.stop_step if stop_after is None else steps + stop_after
+    if not steps < stop_step <= spec.planned_steps:
         raise LineupSpecError(
-            f"stop_step: {stop_step:,} must be above the {start_steps:,} steps of "
-            f"{init_model_id} and at most planned_steps {spec.planned_steps:,}"
+            f"stop_step: {stop_step:,} must be above the {steps:,} steps of "
+            f"{learner.name} and at most planned_steps {spec.planned_steps:,}"
         )
-    return start
+    return learner.start
+
+
+@dataclass(frozen=True)
+class _Learner:
+    """What `check_spec` holds every model to: the learner's spaces, activation
+    and start."""
+
+    start: ModelMetadata | None
+    observation_size: int
+    action_dims: list[int] | None
+    activation: str
+    start_steps: int
+    name: str
+
+
+def _learner(
+    spec: LineupSpec,
+    init_model_id: str | None,
+    metadata: dict[str, ModelMetadata],
+    load_policy: Callable[[str], Any],
+) -> _Learner:
+    """The learner of a run: its starting model's, or a new network's of the
+    current observation and controls."""
+    if init_model_id is not None:
+        start = metadata[init_model_id]
+        return _Learner(
+            start=start,
+            observation_size=start.architecture.observation_size,
+            action_dims=start.architecture.action_dims,
+            activation=_activation(load_policy(init_model_id)),
+            start_steps=start.training_metrics.total_timesteps,
+            name=init_model_id,
+        )
+    from bot.controls import CONTROL_DIMS
+    from bot.observation.egocentric import EgocentricObservationConfig
+
+    # LineupSpec's own check already requires it; this narrows the type.
+    if spec.network is None:
+        raise LineupSpecError("network: required without init_model_id")
+    return _Learner(
+        start=None,
+        observation_size=EgocentricObservationConfig().total_size,
+        action_dims=list(CONTROL_DIMS),
+        activation=ACTIVATIONS[spec.network.activation].__name__,
+        start_steps=0,
+        name="a new network",
+    )
 
 
 def _activation(policy: Any) -> str:
