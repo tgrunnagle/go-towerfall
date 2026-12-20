@@ -27,6 +27,7 @@ from bot.training.lineups.spec import (
     LineupSpecError,
     Rewards,
     TeamLineup,
+    TeamRewards,
     check_spec,
     lineup_label,
     load_spec,
@@ -634,10 +635,10 @@ class TestLineupSpec:
         )
         assert lineup_label(spec.lineups[0]) == "rule_based"
         assert spec.team_reward.teammate_kill_reward == 0.25
-        assert (
-            spec.team_reward.model_copy(update={"teammate_kill_reward": 0.0})
-            == spec.one_v_one_reward
-        )
+        assert {
+            **spec.team_reward.model_dump(),
+            "teammate_kill_reward": 0.0,
+        } == spec.one_v_one_reward.model_dump()
         check_spec(spec, registry, FrozenPolicies(registry, "cpu"))
 
         only_team_latest = load_spec(
@@ -654,7 +655,31 @@ class TestLineupSpec:
             spec = load_spec(self._write(tmp_path, values)).spec
             assert spec.lineups == values["lineups"]
             assert all(isinstance(lineup, list) for lineup in spec.lineups)
-            assert spec.team_reward == Rewards(teammate_kill_reward=0.25)
+            assert spec.team_reward == TeamRewards()
+            assert spec.team_reward.model_dump() == {
+                **Rewards().model_dump(),
+                "teammate_kill_reward": 0.25,
+            }
+
+    def test_partial_team_reward_keeps_the_teammate_kill_default(
+        self, tmp_path: Path
+    ) -> None:
+        """A team_reward that sets other fields keeps teammate_kill_reward 0.25;
+        one that sets it keeps the value given."""
+        spec = load_spec(
+            self._write(tmp_path, spec_values(team_reward={"kill_reward": 2.0}))
+        ).spec
+        assert (
+            spec.team_reward.kill_reward,
+            spec.team_reward.teammate_kill_reward,
+        ) == (
+            2.0,
+            0.25,
+        )
+        spec = load_spec(
+            self._write(tmp_path, spec_values(team_reward={"teammate_kill_reward": 0}))
+        ).spec
+        assert spec.team_reward.teammate_kill_reward == 0.0
 
     @pytest.mark.parametrize(
         ("lineup", "message"),

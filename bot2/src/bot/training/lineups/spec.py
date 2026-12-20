@@ -44,6 +44,7 @@ from bot.models.scenarios import (
     ScenarioSettings,
     ScenarioSpec,
 )
+from bot.teams import TEAM_SIZE
 from bot.training.champion_gate import GateConfig, check_previous
 from bot.training.lineups.seats import (
     LATEST,
@@ -156,9 +157,12 @@ class Rewards(BaseModel):
     teammate_kill_reward: float = 0.0
 
 
-TEAM_REWARD = Rewards(teammate_kill_reward=0.25)
-"""The default reward of team lineups: a teammate's kill earns the learner a quarter
-of the default kill reward."""
+class TeamRewards(Rewards):
+    """The reward of team lineups: as `Rewards`, but a teammate's kill earns the
+    learner a quarter of the default kill reward unless the spec says otherwise,
+    also when it sets other fields."""
+
+    teammate_kill_reward: float = 0.25
 
 
 class ExtraEvaluation(BaseModel):
@@ -220,10 +224,6 @@ class LineupGate(BaseModel):
 
 
 Seat = list[str]
-
-TEAM_SIZE = 2
-"""Players per team of a team lineup's rooms: one teammate seat beside the learner,
-and two opponent seats."""
 
 
 class TeamLineup(BaseModel):
@@ -330,8 +330,8 @@ class LineupSpec(RoomSettings):
     ppo: PPOSettings = Field(default_factory=PPOSettings)
     one_v_one_reward: Rewards = Field(default_factory=Rewards)
     free_for_all_reward: Rewards = Field(default_factory=Rewards)
-    team_reward: Rewards = Field(
-        default_factory=lambda: TEAM_REWARD, description="The team lineups' reward"
+    team_reward: TeamRewards = Field(
+        default_factory=TeamRewards, description="The team lineups' reward"
     )
     max_episode_steps: int = Field(750, ge=1, description="Steps before a draw")
     snapshot_interval: int = Field(1_000_000, ge=1)

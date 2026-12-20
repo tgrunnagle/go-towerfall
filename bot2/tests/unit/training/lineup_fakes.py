@@ -4,13 +4,15 @@ Nothing here imports torch at the top: a worker unpickles `fake_worker_env` befo
 it replaces torch with a stub, and a test checks that the stub is what it gets.
 
 `fake_worker_env` builds a worker's environment on `FakeTrainingServer`, so the
-opponents the worker builds really play. It can record each episode's draw and
-whether the real torch is loaded to files in a directory, and fail or stall on a
+opponents the worker builds really play. It can record each episode's draw, the
+reward config its rooms score with and whether the real torch is loaded to files
+in a directory, and fail or stall on a
 chosen step.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import sys
@@ -58,8 +60,10 @@ class _RecordingEnv:
         record_dir: Path | None,
         fail_at_step: int | None,
         stall_at_step: int | None = None,
+        reward_config: Any = None,
     ) -> None:
         self._env = env
+        self._reward_config = reward_config
         self._index = index
         self._record_dir = record_dir
         self._fail_at_step = fail_at_step
@@ -113,6 +117,8 @@ class _RecordingEnv:
         if self._steps == 1:
             self._write("torch", {"real_torch": real_torch_loaded()})
             self._write("settings", self._env.room_settings.model_dump())
+            if self._reward_config is not None:
+                self._write("reward", dataclasses.asdict(self._reward_config))
             scenarios = self._env.scenarios
             self._write(
                 "scenarios",
@@ -180,6 +186,7 @@ def fake_worker_env(
         None if record_dir is None else Path(record_dir),
         fail_at_step if spec.index == fail_worker else None,
         stall_at_step if spec.index == stall_worker else None,
+        spec.reward_config,
     )
 
 

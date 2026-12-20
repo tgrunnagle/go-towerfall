@@ -135,6 +135,7 @@ from bot.observation.egocentric import (
     EgocentricObservationBuilder,
     EgocentricObservationConfig,
 )
+from bot.teams import TEAM_SIZE
 
 logger = logging.getLogger(__name__)
 
@@ -175,9 +176,6 @@ CLOSE_TIMEOUT_SEC: float = 5.0
 
 _SEAT_STREAM: int = 2
 """Keeps the draws of the agent's seat apart from the room's own."""
-
-TEAM_SIZE: int = 2
-"""Players per team in a room with teams: two against two."""
 
 JOIN_TEAMS: tuple[int, ...] = (2, 1, 2)
 """The team each player joins a room with teams on, in join order; its creator is
@@ -1576,13 +1574,17 @@ class SteppedVecEnv(VecEnv):
     ) -> tuple[float, bool, bool, str | None]:
         """Reward and termination for one room's step, from its player stats.
 
-        The opponents are every other player but the teammate, in a room with
-        teams the other team: only their deaths end the episode, and only their
-        kills and stomps decide what killed the agent, so a teammate's kill in
-        the step the agent dies on spikes leaves that death cause other. Each
-        kill of the teammate, by arrow or stomp, earns `teammate_kill_reward`;
-        it is not the agent's kill. The dead stay dead in such a room, so no
-        step can count more kills than there are opponents.
+        In a room with teams:
+
+        - The opponents are the other team; the teammate is not one of them.
+        - Only the opponents' deaths end the episode.
+        - Only the opponents' kills and stomps decide what killed the agent. A
+          teammate's kill in the step the agent dies on spikes leaves that death
+          cause other.
+        - Each kill of the teammate, by arrow or stomp, earns
+          `teammate_kill_reward`. It is not the agent's kill.
+        - The dead stay dead, so no step counts more kills than there are
+          opponents, and the teammate's kills need no cap.
         """
         reward_fn = self._reward_fns[env_index]
         previous = reward_fn.get_episode_stats()

@@ -232,6 +232,15 @@ class TestLineupTrainer:
         assert {d["seat"] for d in draws[1]} == {0, 1, 2}
         assert runs[1][1] == draws
 
+        # The team worker's rooms score with team_reward, the 1v1 worker's with
+        # one_v_one_reward.
+        rewards = read_records(tmp_path / "first" / "records", "reward")
+        assert [r["teammate_kill_reward"] for [r] in (rewards[0], rewards[1])] == [
+            0.0,
+            0.25,
+        ]
+        assert rewards[1][0]["kill_reward"] == 1.0
+
         [snapshot] = result.snapshots
         assert snapshot.hyperparameters["team_reward"] == {
             "kill_reward": 1.0,

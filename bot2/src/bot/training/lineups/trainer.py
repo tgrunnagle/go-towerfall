@@ -79,6 +79,8 @@ from bot.training.lineups.seats import (
 )
 from bot.training.lineups.spec import (
     LearningRateSchedule,
+    Lineup,
+    Rewards,
     SpecFile,
     TeamLineup,
     check_spec,
@@ -568,13 +570,7 @@ class LineupTrainer:
                 teammates=tuple(tuple(seat) for seat in teammate_seats(lineup)),
                 max_episode_steps=spec.max_episode_steps,
                 decision_steps=spec.decision_steps,
-                reward=(
-                    spec.team_reward
-                    if isinstance(lineup, TeamLineup)
-                    else spec.free_for_all_reward
-                    if len(lineup) > 1
-                    else spec.one_v_one_reward
-                ).model_dump(),
+                reward=self._lineup_reward(lineup).model_dump(),
                 sampling=spec.opponent_sampling.to_sampling(),
                 policies=weights,
                 decision_ticks=decision_ticks,
@@ -588,6 +584,14 @@ class LineupTrainer:
             )
             for index, lineup in enumerate(spec.lineups)
         ]
+
+    def _lineup_reward(self, lineup: Lineup) -> Rewards:
+        """The reward of a lineup's rooms: the team, free-for-all or 1v1 reward."""
+        if isinstance(lineup, TeamLineup):
+            return self.spec.team_reward
+        if len(lineup) > 1:
+            return self.spec.free_for_all_reward
+        return self.spec.one_v_one_reward
 
     def _entropy(self, steps: int) -> float:
         return self.spec.entropy.value(steps, self.start_steps, self.spec.planned_steps)
@@ -808,14 +812,9 @@ class LineupTrainer:
             evaluations.append(self._evaluate(previous, 1))
         evaluations.extend(
             self._evaluate(
-                previous if extra.opponent == LATEST and previous else extra.opponent,
+                self._resolve_latest(extra.opponent),
                 extra.num_opponents,
                 teammate=extra.teammate,
-                teammate_model=(
-                    previous
-                    if extra.teammate == LATEST and previous
-                    else extra.teammate
-                ),
             )
             for extra in self.spec.extra_evaluations
         )
@@ -952,19 +951,24 @@ class LineupTrainer:
             self._state.policies, opponent, DEFAULT_TICKS_PER_STEP
         )
 
+    def _resolve_latest(self, name: str) -> str:
+        """The model an evaluation's `latest` plays: the run's latest model (the
+        snapshot's previous one, as the snapshot is not yet published), or the
+        name itself for anything else."""
+        return self.latest if name == LATEST and self.latest else name
+
     def _evaluate(
         self,
         opponent: str,
         num_opponents: int,
         *,
         teammate: str | None = None,
-        teammate_model: str | None = None,
     ) -> tuple[OpponentEvaluation, dict[str, float]]:
         """Play the spec's evaluation episodes against an opponent.
 
-        With a teammate (as the spec names it; `teammate_model` is who plays it,
-        `latest` resolved) the rooms are 2v2 with teams, and the evaluation is
-        recorded under the teammate's name, such as `rule_based x2 with latest`.
+        With a teammate, as the spec names it, the rooms are 2v2 with teams. Its
+        `latest` plays the run's latest model, and the evaluation is recorded
+        under the teammate's name, such as `rule_based x2 with latest`.
         """
         episodes = self.spec.eval_episodes
         env = self._eval_env_factory(
@@ -984,8 +988,10 @@ class LineupTrainer:
                 teammate=teammate,
                 teammate_player=(
                     None
-                    if teammate_model is None
-                    else self._eval_opponent(teammate_model, num_opponents)
+                    if teammate is None
+                    else self._eval_opponent(
+                        self._resolve_latest(teammate), num_opponents
+                    )
                 ),
             )
         )
