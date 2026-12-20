@@ -181,7 +181,8 @@ type GameRoom struct {
 	// clock is the room's sim clock. Every game object the room creates reads
 	// simulation time from it. It is set once during construction.
 	clock game_objects.Clock
-	// spawnRand chooses spawn locations and the kinds of items. It is seeded during construction and
+	// spawnRand chooses spawn locations, the kinds of items, the maps of a rotation and the teams of
+	// a split (see splitTeams). It is seeded during construction and
 	// may be reseeded by a seeded reset.
 	spawnRand *lockedRand
 	// seeded says that the room was created with a seed, which item drops cannot be combined
@@ -209,9 +210,10 @@ type GameRoom struct {
 	// matchRoom says whether match is set, for readers that do not hold simLock, such as the SIEM
 	// events. Only a holder of simLock sets it, together with match
 	matchRoom atomic.Bool
-	// teams says that two teams play: the rounds of a match room created with teams, or the
-	// episodes of a stepped room created with teams. Every player that joins is put on a team. A
-	// switch to free play ends it, and nothing turns it on again. It is guarded by simLock
+	// teams says that two teams play: the rounds of a match room with teams, or the
+	// episodes of a stepped room created with teams. Every player that joins is put on a team. The
+	// game master turns it on and off in a match room with match.teams (see changeTeams and
+	// startMatchMode), and a switch to free play ends it. It is guarded by simLock
 	teams bool
 
 	// settings are the room's settings, and nil in a training room that is not stepped, which has
@@ -264,6 +266,13 @@ func (l *lockedRand) Intn(n int) int {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.rand.Intn(n)
+}
+
+// Shuffle puts n elements in a random order, with swap swapping two of them.
+func (l *lockedRand) Shuffle(n int, swap func(i, j int)) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.rand.Shuffle(n, swap)
 }
 
 // Seed reseeds the random source.

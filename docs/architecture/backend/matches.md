@@ -45,9 +45,10 @@ not a spectator.
   ends in a fight for the high ground.
 - **Lava**: what rises through the room in the last part of a round and kills who is below its
   surface.
-- **Team**: one of the two sides, 1 (orange) and 2 (blue), of a match room or a [stepped
-  room](training-step.md#stepped-rooms) created with teams (`teams` on `POST /api/createGame`,
-  `WithTeams()`). Players of other rooms have none.
+- **Team**: one of the two sides, 1 (orange) and 2 (blue), of a match room with teams, created with
+  them (`teams` on `POST /api/createGame`, `WithTeams()`) or switched to them by the game master
+  (see Changing teams under Teams in [match-settings.md](match-settings.md)), or of a [stepped
+  room](training-step.md#stepped-rooms) created with teams. Players of other rooms have none.
 - **Teammate**: another player of the same team. Nobody can harm a teammate (see Harm under
   [Player](game-objects.md#player)).
 - **Surface**: the height of the lava, as a `y` in px. `y` grows downwards.
@@ -69,11 +70,11 @@ not a spectator.
   except a [stepped room](training-step.md#stepped-rooms), which keeps the `itemDrops`, `itemKinds`,
   `itemDropIntervalSec`, `suddenDeath`, `teams` and `disabledFeatures` it was created with; its
   updates carry no settings either, and nobody can change them. The [game
-  master](match-settings.md#game-master) can change them while the room runs (see Changing the
-  settings in [match-settings.md](match-settings.md)), all but `teams`, which a switch to free play
-  ends and nothing turns on (see Switching modes in [match-settings.md](match-settings.md)). The map
-  is no setting: the game master chooses a new one with `mapType` in a change, a one-off choice that
-  `settings` never carries, so an unrelated change never undoes a rotation.
+  master](match-settings.md#game-master) can change every one of them while the room runs (see
+  Changing the settings in [match-settings.md](match-settings.md)), `teams` included (see Changing
+  teams under Teams in [match-settings.md](match-settings.md)). The map is no setting: the game
+  master chooses a new one with `mapType` in a change, a one-off choice that `settings` never
+  carries, so an unrelated change never undoes a rotation.
 - **Between rounds**: a match room in `waiting`, `round_over`, `match_over` or `paused`.
 - **Next round**: the moment the wait of `round_over` or `match_over` ends, also when a resume or
   the loss of the pause's holder ends it early.
@@ -100,7 +101,8 @@ off changes what it does, not the layout.
 | Item | Location |
 |------|----------|
 | `match` struct, `advanceMatch()`, times | [match.go](../../../backend/pkg/server/match.go) |
-| `smallerTeam()` (the team of a join), `setTeamLocked()` (the rules of a change of team), `switchTeam()` (a player switches), `movePlayerTeam()` (the game master moves a player), `fillEmptyTeam()` (the start of a match), `winTeamRound()`, `winTeamMatch()` | [match.go](../../../backend/pkg/server/match.go) |
+| `smallerTeam()` (the team of a join), `setTeamLocked()` (the rules of a change of team), `switchTeam()` (a player switches), `movePlayerTeam()` (the game master moves a player), `fillEmptyTeam()` (the start of a match), `splitTeams()` (the random split when teams are turned on), `clearTeams()`, `winTeamRound()`, `winTeamMatch()` | [match.go](../../../backend/pkg/server/match.go) |
+| `changeTeams()` (a change of `teams` in a match room), `applySettings()`, `applyPendingSettings()` | [settings.go](../../../backend/pkg/server/settings.go) |
 | `lavaRoseAt()` (when the lava of a round or of a stepped room's episode begins to rise), `lavaInfo()` (when and where it rises), `resolveLava()` (where it is now) | [match.go](../../../backend/pkg/server/match.go) |
 | `ResolveLava()` (whom it kills) | [lava.go](../../../backend/pkg/server/game_objects/lava.go) |
 | `restartPlayers()` (clears the arrows and the item, places the players) | [game_room.go](../../../backend/pkg/server/game_room.go) |
@@ -210,8 +212,10 @@ happened. It works out the phase from the players and the sim clock:
   after the game master that paused it no longer holds the pause (`pauseHolderGone()`): the role has
   passed, it has left the room, or it has had no connection for 30 s (`GameMasterTimeout`), also
   when there is no candidate to take the role. During `paused` the room acts as in `match_over`:
-  `match` keeps the winner and the awards, and a player that joins is dead until the next round. The
-  pause keeps [pending settings](#matches) made in `match_over`, and its end puts them in effect. No
-  item drops while it lasts, since it has no end time. Only the end of a match pauses. Teams may
-  change during the pause, by a player's own switch and by a move of the game master (see Teams in
-  [match-settings.md](match-settings.md)). Pausing and resuming send a full update at once.
+  `match` keeps the winner and the awards, unless the game master changes the teams (see Changing
+  teams under Teams in [match-settings.md](match-settings.md)), and a player that joins is dead
+  until the next round. The pause keeps [pending settings](#matches) made in `match_over`, and its
+  end puts them in effect. No item drops while it lasts, since it has no end time. Only the end of a
+  match pauses. Teams may change during the pause, by a player's own switch and by a move of the
+  game master (see Teams in [match-settings.md](match-settings.md)). Pausing and resuming send a
+  full update at once.

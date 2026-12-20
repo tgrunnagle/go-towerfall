@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -966,28 +967,18 @@ func TestChangeSettings_RoundsToWin(t *testing.T) {
 		t.Parallel()
 		matchRoom, _ := newManualClockRoom(t, nil, WithRounds(3))
 		matchRoom.setGameMaster("killer")
-		teamsRoom, _ := newManualClockRoom(t, nil, WithRounds(3), WithTeams())
-		teamsRoom.setGameMaster("killer")
-		settings := roomSettings(matchRoom)
-		settings.RoundsToWin = MaxRoundsToWin + 1
-		if err := matchRoom.validateSettings(settings); err == nil || err.Error() != "roundsToWin must be between 0 and 10" {
-			t.Errorf("above the most: error %v, want %q", err, "roundsToWin must be between 0 and 10")
-		}
 		for _, tc := range []struct {
 			name string
-			room *GameRoom
 			edit func(*types.RoomSettings)
+			want string
 		}{
-			{"teams turned on", matchRoom, func(s *types.RoomSettings) { s.Teams = true }},
-			{"teams turned off in a match", teamsRoom, func(s *types.RoomSettings) { s.Teams = false }},
+			{"above the most", func(s *types.RoomSettings) { s.RoundsToWin = MaxRoundsToWin + 1 }, "roundsToWin must be between 0 and 10"},
+			{"teams in free play", func(s *types.RoomSettings) { roundsTo(0)(s); s.Teams = true }, "teams requires roundsToWin or stepped"},
 		} {
-			before := roomSettings(tc.room)
-			changed, err := changeAs(t, tc.room, "killer", tc.edit)
-			if changed || !errors.Is(err, errTeamsChanged) {
-				t.Errorf("%s: changed = %v, error %v, want %v", tc.name, changed, err, errTeamsChanged)
-			}
-			if got := roomSettings(tc.room); !reflect.DeepEqual(got, before) {
-				t.Errorf("%s: the refused change left the settings %+v, want %+v", tc.name, got, before)
+			settings := roomSettings(matchRoom)
+			tc.edit(settings)
+			if err := matchRoom.validateSettings(settings); err == nil || err.Error() != tc.want {
+				t.Errorf("%s: error %v, want %q", tc.name, err, tc.want)
 			}
 		}
 	})
@@ -1039,6 +1030,7 @@ func TestHandleChangeSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	invalid := []byte(`{"disabledFeatures": ["dash"]}`)
+	teamsInFreePlay := []byte(`{"roundsToWin": 0, "teams": true, "mapRotation": false, "suddenDeath": false, "itemDrops": false}`)
 	noJSON := []byte(`spikes off`)
 	tooLarge := []byte(`{"itemKinds": ["` + strings.Repeat("a", maxSettingsBodyBytes) + `"]}`)
 	path := func(roomID string) string { return "/api/rooms/" + roomID + "/settings" }
@@ -1063,6 +1055,7 @@ func TestHandleChangeSettings(t *testing.T) {
 		{"a body over 1 MiB", room.ID, created.PlayerToken, tooLarge, 400, "Invalid request format", nil},
 		{"no JSON", room.ID, created.PlayerToken, noJSON, 400, "Invalid request format", nil},
 		{"invalid settings", room.ID, created.PlayerToken, invalid, 400, `disabledFeatures has an unknown feature "dash"`, nil},
+		{"teams in free play", room.ID, created.PlayerToken, teamsInFreePlay, 400, "teams requires roundsToWin or stepped", nil},
 		{"an unknown room", "no-such-room", created.PlayerToken, valid, 404, "Room not found", nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -1288,6 +1281,89 @@ func TestChangeSettings_Concurrent(t *testing.T) {
 			room.simLock.Unlock()
 			if inMatch != (roundsToWin > 0) || room.IsMatchRoom() != inMatch {
 				t.Fatalf("the room has a match = %v and is a match room = %v with roundsToWin %d", inMatch, room.IsMatchRoom(), roundsToWin)
+			}
+		}
+	})
+	t.Run("teams", func(t *testing.T) {
+		t.Parallel()
+		movers := []string{"victim", "third", "fourth"}
+		for range 10 {
+			room, clock := newManualClockRoom(t, nil, WithRounds(2), withWallClock(newWallClock().Now))
+			addPlayer(t, room, "third")
+			addPlayer(t, room, "fourth")
+			room.setGameMaster("killer")
+			room.setConnectedPlayers(map[string]bool{"killer": true, "victim": true, "third": true, "fourth": true})
+			solo := roomSettings(room)
+			options := []*types.RoomSettings{
+				solo,
+				edited(solo, teamsTo(true)),
+				edited(solo, roundsTo(0)),
+				edited(solo, func(settings *types.RoomSettings) { roundsTo(3)(settings); settings.Teams = true }),
+			}
+
+			runConcurrently(7, func(i int) {
+				switch i {
+				case 0:
+					// Each tick moves on half a second, so rounds end and new ones start
+					for range 400 {
+						clock.Advance(500 * time.Millisecond)
+						applyEvent(room, roomTick(room))
+					}
+				case 1:
+					for j := range 30 {
+						id := fmt.Sprintf("joined-%d", j)
+						if err := room.AddPlayer(id, &ConnectedPlayer{ID: id, Name: id, Token: id + "-token"}); err != nil {
+							t.Errorf("join: %v", err)
+						}
+						runtime.Gosched()
+						room.RemovePlayer(id)
+					}
+				case 2:
+					// A player's own switch, refused without an answer when the room forbids it
+					for j := range 200 {
+						room.switchTeam(movers[j%len(movers)])
+					}
+				case 3:
+					// A move of the game master, refused when the room's state forbids it
+					for j := range 200 {
+						_, err := room.movePlayerTeam(room.GameMasterID(), movers[j%len(movers)], game_objects.Team1+j%2)
+						var conflict roomConflict
+						if err != nil && !errors.As(err, &conflict) {
+							t.Errorf("move: unexpected error %v", err)
+						}
+					}
+				case 4:
+					for range 200 {
+						update := fullUpdate(room)
+						if (update.Match != nil) != (update.Settings.RoundsToWin > 0) {
+							t.Errorf("a full update has match %+v with the settings %+v", update.Match, update.Settings)
+						}
+					}
+				default:
+					for j := range 200 {
+						if _, err := room.changeSettings(room.GameMasterID(), cloneSettings(options[(i+j)%len(options)])); err != nil {
+							t.Errorf("change: unexpected error %v", err)
+						}
+					}
+				}
+			})
+
+			room.simLock.Lock()
+			hasTeams := room.match != nil && room.match.teams
+			consistent := (room.match != nil) == (room.settings.RoundsToWin > 0) && hasTeams == room.settings.Teams
+			settings := cloneSettings(room.settings)
+			room.simLock.Unlock()
+			if !consistent {
+				t.Fatalf("the room has teams = %v with the settings %+v", hasTeams, settings)
+			}
+			if hasTeams {
+				for id, team := range teamsOf(room) {
+					if team != game_objects.Team1 && team != game_objects.Team2 {
+						t.Errorf("%s is on team %d in a room with teams", id, team)
+					}
+				}
+			} else {
+				assertNoTeams(t, room)
 			}
 		}
 	})
@@ -2077,5 +2153,358 @@ func TestChangeSettings_MapAndMode(t *testing.T) {
 		if got := m.room.currentMap(); got != chosen {
 			t.Errorf("free play is on %q, want %q", got.GetName(), chosen.GetName())
 		}
+	})
+}
+
+// teamsTo returns an edit of settings that turns teams on or off.
+func teamsTo(on bool) func(*types.RoomSettings) {
+	return func(settings *types.RoomSettings) { settings.Teams = on }
+}
+
+// assertSplit checks that every player of the room is on team 1 or team 2, and that the sizes of
+// the teams differ by at most one.
+func assertSplit(t *testing.T, room *GameRoom) {
+	t.Helper()
+	sizes := make(map[int]int)
+	for id, team := range teamsOf(room) {
+		if team != game_objects.Team1 && team != game_objects.Team2 {
+			t.Errorf("%s is on team %d, want team 1 or 2", id, team)
+		}
+		sizes[team]++
+	}
+	if diff := sizes[game_objects.Team1] - sizes[game_objects.Team2]; diff < -1 || diff > 1 {
+		t.Errorf("the teams have %d and %d players, want sizes that differ by at most one", sizes[game_objects.Team1], sizes[game_objects.Team2])
+	}
+}
+
+// assertNoTeams checks that no player of the room is on a team.
+func assertNoTeams(t *testing.T, room *GameRoom) {
+	t.Helper()
+	for id, team := range teamsOf(room) {
+		if team != game_objects.NoTeam {
+			t.Errorf("%s is on team %d, want none", id, team)
+		}
+	}
+}
+
+// partitionOf returns who plays with whom: for each player of the room in the order they joined,
+// whether it is on the team of the first, so that two splits that only swap the teams' numbers
+// are the same.
+func partitionOf(room *GameRoom) string {
+	room.simLock.Lock()
+	defer room.simLock.Unlock()
+	var partition strings.Builder
+	players := room.playerObjects()
+	for _, player := range players {
+		if player.Team() == players[0].Team() {
+			partition.WriteByte('=')
+		} else {
+			partition.WriteByte('x')
+		}
+	}
+	return partition.String()
+}
+
+// Turning teams on splits the players at random, with the room's random source, into two teams
+// whose sizes differ by at most one, whether the change starts a match or comes in a match room.
+func TestChangeSettings_TeamSplit(t *testing.T) {
+	t.Parallel()
+	ways := []struct {
+		name string
+		// opts make the room, and turnOn turns its teams on
+		opts   []RoomOption
+		turnOn func(*types.RoomSettings)
+	}{
+		{"free play to a match with teams", nil, func(settings *types.RoomSettings) { roundsTo(3)(settings); settings.Teams = true }},
+		{"a match room in waiting", []RoomOption{WithRounds(3)}, teamsTo(true)},
+	}
+	// splitRoom returns a room with players, seeded with seed, whose teams have just been turned on
+	splitRoom := func(t *testing.T, opts []RoomOption, turnOn func(*types.RoomSettings), players int, seed int64) *GameRoom {
+		t.Helper()
+		room, _ := newManualClockRoom(t, nil, append([]RoomOption{WithSeed(seed)}, opts...)...)
+		room.setGameMaster("killer")
+		if players == 1 {
+			room.RemovePlayer("victim")
+		}
+		for i := 3; i <= players; i++ {
+			addPlayer(t, room, fmt.Sprintf("player-%d", i))
+		}
+		// A spectator is in the room too, and is no player of the split
+		if err := room.AddPlayer("spectator", &ConnectedPlayer{ID: "spectator", Name: "spectator", Token: "spectator-token", IsSpectator: true}); err != nil {
+			t.Fatalf("adding the spectator: %v", err)
+		}
+		mustChange(t, room, "killer", turnOn)
+		return room
+	}
+
+	for _, way := range ways {
+		for players := 1; players <= 9; players++ {
+			t.Run(fmt.Sprintf("%s with %d players and a spectator is balanced, with the one more on team 1", way.name, players), func(t *testing.T) {
+				t.Parallel()
+				for seed := range int64(5) {
+					room := splitRoom(t, way.opts, way.turnOn, players, seed)
+					teams := teamsOf(room)
+					if _, ok := teams["spectator"]; ok || len(teams) != players {
+						t.Fatalf("the split has %v, want the %d players and no spectator", teams, players)
+					}
+					assertSplit(t, room)
+					team1 := 0
+					for _, team := range teams {
+						if team == game_objects.Team1 {
+							team1++
+						}
+					}
+					if want := (players + 1) / 2; team1 != want {
+						t.Errorf("seed %d: team 1 has %d of %d players, want %d", seed, team1, players, want)
+					}
+				}
+			})
+		}
+	}
+
+	for _, way := range ways {
+		t.Run(way.name+": different seeds split the same players differently, and one seed always alike", func(t *testing.T) {
+			t.Parallel()
+			const players = 6
+			partitions := make(map[string]bool)
+			for seed := range int64(20) {
+				partition := partitionOf(splitRoom(t, way.opts, way.turnOn, players, seed))
+				if again := partitionOf(splitRoom(t, way.opts, way.turnOn, players, seed)); again != partition {
+					t.Errorf("seed %d split the players as %s and then as %s, want the same split", seed, partition, again)
+				}
+				partitions[partition] = true
+			}
+			if len(partitions) < 2 {
+				t.Errorf("20 seeds split %d players in %d ways, want at least 2", players, len(partitions))
+			}
+		})
+	}
+}
+
+// A change of teams follows the pending rule: at once in free play, waiting and paused, and else at
+// the next round, which is round 1 of a new match with all scores 0, as the wins of players and
+// those of teams do not convert.
+func TestChangeSettings_Teams(t *testing.T) {
+	t.Parallel()
+
+	for _, on := range []bool{true, false} {
+		for _, phase := range []types.MatchPhase{types.MatchPhaseCountdown, types.MatchPhasePlaying, types.MatchPhaseRoundOver, types.MatchPhaseMatchOver} {
+			t.Run(fmt.Sprintf("teams turned on = %v in %s leave the round as it is, and the next is round 1 with all scores 0", on, phase), func(t *testing.T) {
+				t.Parallel()
+				var opts []RoomOption
+				if !on {
+					opts = append(opts, WithTeams())
+				}
+				m := matchInPhase(t, phase, opts...)
+				before := teamsOf(m.room)
+				mustChange(t, m.room, "killer", teamsTo(on))
+				if pending := pendingOf(m.room); pending == nil || pending.Teams != on {
+					t.Fatalf("the settings that wait are %+v, want teams %v", pending, on)
+				}
+				if m.room.match.teams == on || roomSettings(m.room).Teams == on {
+					t.Fatalf("the round of the change has teams = %v, want it unchanged", on)
+				}
+				if got := teamsOf(m.room); !maps.Equal(got, before) {
+					t.Fatalf("the round of the change has the teams %v, want %v", got, before)
+				}
+
+				// The round ends as it would have without the change: the killer wins it, or its team
+				switch phase {
+				case types.MatchPhaseCountdown:
+					m.playRound(1)
+					m.kill("killer", "victim")
+				case types.MatchPhasePlaying:
+					m.kill("killer", "victim")
+				}
+				if phase != types.MatchPhaseMatchOver {
+					m.assertPhase(types.MatchPhaseRoundOver, 1)
+					if on {
+						m.assertWins(map[string]int{"killer": 1})
+					} else {
+						m.assertTeamWins(map[int]int{team1: 1})
+					}
+				}
+
+				m.endRoundWait()
+				m.assertPhase(types.MatchPhaseCountdown, 1)
+				m.assertWins(map[string]int{})
+				m.assertTeamWins(map[int]int{})
+				if on {
+					assertSplit(t, m.room)
+				} else {
+					assertNoTeams(t, m.room)
+				}
+				if m.room.match.teams != on || roomSettings(m.room).Teams != on || pendingOf(m.room) != nil {
+					t.Errorf("the next round has teams = %v with settings %+v and %+v waiting, want teams %v and none waiting",
+						m.room.match.teams, roomSettings(m.room), pendingOf(m.room), on)
+				}
+				for _, score := range m.room.matchInfo().Scores {
+					if score.Wins != 0 {
+						t.Errorf("%s has %d wins in round 1 of the new match, want 0", score.PlayerID, score.Wins)
+					}
+				}
+			})
+		}
+	}
+
+	for _, on := range []bool{true, false} {
+		for _, phase := range []types.MatchPhase{types.MatchPhaseWaiting, types.MatchPhasePaused} {
+			t.Run(fmt.Sprintf("teams turned on = %v in %s are at once, and the match that follows keeps them", on, phase), func(t *testing.T) {
+				t.Parallel()
+				var opts []RoomOption
+				if !on {
+					opts = append(opts, WithTeams())
+				}
+				m := matchInPhase(t, phase, opts...)
+				if phase == types.MatchPhasePaused {
+					if info := m.room.matchInfo(); info.WinnerID == "" && info.WinnerTeam == game_objects.NoTeam {
+						t.Fatalf("the pause has no winner before the change: %+v", info)
+					}
+				}
+				mustChange(t, m.room, "killer", teamsTo(on))
+				if pending := pendingOf(m.room); pending != nil {
+					t.Errorf("the settings %+v wait, want none", pending)
+				}
+				// The scores start again, so the pause names no winner and no awards of the match that ended
+				if info := m.room.matchInfo(); phase == types.MatchPhasePaused &&
+					(info.WinnerID != "" || info.WinnerName != "" || info.WinnerTeam != game_objects.NoTeam || info.Awards != nil) {
+					t.Errorf("the pause after the change has winner %q named %q, team %d and awards %v, want none",
+						info.WinnerID, info.WinnerName, info.WinnerTeam, info.Awards)
+				}
+				if m.room.match.teams != on {
+					t.Errorf("the match has teams = %v after the change, want %v", m.room.match.teams, on)
+				}
+				m.assertWins(map[string]int{})
+				m.assertTeamWins(map[int]int{})
+				split := teamsOf(m.room)
+				if on {
+					assertSplit(t, m.room)
+				} else {
+					assertNoTeams(t, m.room)
+				}
+
+				if phase == types.MatchPhaseWaiting {
+					m.tick(0)
+				} else if err := m.room.resumeMatch("killer"); err != nil {
+					t.Fatalf("resume: %v", err)
+				}
+				m.assertPhase(types.MatchPhaseCountdown, 1)
+				if got := teamsOf(m.room); !maps.Equal(got, split) {
+					t.Errorf("round 1 has the teams %v, want those of the change, %v", got, split)
+				}
+			})
+		}
+	}
+
+	t.Run("one change takes free play to a match of two against two", func(t *testing.T) {
+		t.Parallel()
+		room, clock := newManualClockRoom(t, nil)
+		room.setGameMaster("killer")
+		addPlayer(t, room, "third")
+		addPlayer(t, room, "fourth")
+		mustChange(t, room, "killer", func(settings *types.RoomSettings) {
+			roundsTo(3)(settings)
+			settings.Teams = true
+		})
+		m := &matchTest{t: t, room: room, clock: clock}
+		m.assertPhase(types.MatchPhaseCountdown, 1)
+		assertSplit(t, room)
+		if !room.match.teams {
+			t.Error("the match has no teams")
+		}
+		update := fullUpdate(room)
+		if !update.Settings.Teams || update.Match == nil {
+			t.Fatalf("a full update after the change has the settings %+v and match %+v, want teams and a match", update.Settings, update.Match)
+		}
+		for _, score := range update.Match.Scores {
+			if score.Team != game_objects.Team1 && score.Team != game_objects.Team2 {
+				t.Errorf("the score of %s has team %d, want team 1 or 2", score.PlayerID, score.Team)
+			}
+		}
+	})
+
+	t.Run("a player that joins after the split goes to the smaller team", func(t *testing.T) {
+		t.Parallel()
+		m := matchInPhase(t, types.MatchPhaseWaiting)
+		m.join("third")
+		mustChange(t, m.room, "killer", teamsTo(true))
+		sizes := make(map[int]int)
+		for _, team := range teamsOf(m.room) {
+			sizes[team]++
+		}
+		smaller := game_objects.Team2
+		if sizes[game_objects.Team1] < sizes[game_objects.Team2] {
+			smaller = game_objects.Team1
+		}
+		m.join("fourth")
+		if got := teamsOf(m.room)["fourth"]; got != smaller {
+			t.Errorf("the player that joined is on team %d, want the smaller team %d of %v", got, smaller, sizes)
+		}
+		assertSplit(t, m.room)
+	})
+
+	t.Run("a teams change at the end of match_over with one player left waits for a second, who starts round 1 with teams", func(t *testing.T) {
+		t.Parallel()
+		m := matchInPhase(t, types.MatchPhaseMatchOver)
+		mustChange(t, m.room, "killer", teamsTo(true))
+		m.room.RemovePlayer("victim")
+		m.endRoundWait()
+		m.assertPhase(types.MatchPhaseWaiting, 0)
+		m.assertWins(map[string]int{})
+		m.assertTeamWins(map[int]int{})
+		m.assertTeams(map[string]int{"killer": team1})
+		if !m.room.match.teams || pendingOf(m.room) != nil {
+			t.Fatalf("waiting has teams = %v with %+v waiting, want teams and nothing waiting", m.room.match.teams, pendingOf(m.room))
+		}
+		m.join("late")
+		m.tick(0)
+		m.assertPhase(types.MatchPhaseCountdown, 1)
+		m.assertTeams(map[string]int{"killer": team1, "late": team2})
+	})
+
+	for _, phase := range []types.MatchPhase{types.MatchPhasePlaying, types.MatchPhaseRoundOver} {
+		t.Run(fmt.Sprintf("teams changed with a map and roundsToWin in %s: round 1 of the new match is on the map and counts to the new number", phase), func(t *testing.T) {
+			t.Parallel()
+			const chosenType = "keep"
+			m := matchInPhase(t, phase)
+			chosen := m.room.mapOfType(chosenType)
+			first := m.room.currentMap()
+			if chosen == first {
+				t.Fatalf("the room is on %q already", chosen.GetName())
+			}
+			mustChange(t, m.room, "killer", func(settings *types.RoomSettings) {
+				settings.Teams = true
+				settings.RoundsToWin = 2
+				settings.MapType = chosenType
+			})
+			if got := m.room.currentMap(); got != first {
+				t.Fatalf("the round of the change is on %q, want %q", got.GetName(), first.GetName())
+			}
+			if phase == types.MatchPhasePlaying {
+				m.kill("killer", "victim")
+			}
+			m.endRoundWait()
+			m.assertPhase(types.MatchPhaseCountdown, 1)
+			if got := m.room.currentMap(); got != chosen {
+				t.Errorf("round 1 of the new match is on %q, want %q", got.GetName(), chosen.GetName())
+			}
+			if got := m.room.match.roundsToWin; got != 2 {
+				t.Errorf("the new match counts to %d, want 2", got)
+			}
+			assertSplit(t, m.room)
+			m.assertTeamWins(map[int]int{})
+		})
+	}
+
+	t.Run("a change back before the next round cancels the change of teams", func(t *testing.T) {
+		t.Parallel()
+		m := matchInPhase(t, types.MatchPhasePlaying)
+		mustChange(t, m.room, "killer", teamsTo(true))
+		mustChange(t, m.room, "killer", teamsTo(false))
+		m.kill("killer", "victim")
+		m.endRoundWait()
+		m.assertPhase(types.MatchPhaseCountdown, 2)
+		m.assertWins(map[string]int{"killer": 1})
+		assertNoTeams(t, m.room)
 	})
 }

@@ -64,8 +64,8 @@ which is sent as `roundsToWin: 0`. The name fields, Room Name included, take at 
 the server's limit.
 
 **Teams** says who plays against whom in a match: "Everyone for themselves" (preselected) or "Two
-teams", sent as `teams` (see Teams under [backend/matches.md](../backend/matches.md#matches)). Free
-play has no rounds, so there it shows "Everyone for themselves", is disabled, and is sent as
+teams", sent as `teams` (see Teams under [backend/match-settings.md](../backend/match-settings.md)).
+Free play has no rounds, so there it shows "Everyone for themselves", is disabled, and is sent as
 `false`; the choice comes back with the rounds. It stays on the form, outside the window of advanced
 options, and the line under that window's button does not count it.
 
@@ -155,29 +155,34 @@ as it is.
 which opens the "Advanced options" window of the create form
 ([AdvancedOptionsDialog](#landingpage-pageslandingpagejs)) through `RoomSettingsDialog`
 ([components/RoomSettingsDialog.js](../../../frontend/src/components/RoomSettingsDialog.js)), with
-the room's settings and above them a "Room Name" field, a "Map" choice and "First to" ("Free play
-(no rounds)", or 1 to 10 rounds), which switches the room between free play and matches. Which
-fields are enabled follows the mode of the draft, not the room's, so choosing free play disables and
-leaves out the settings of a match, and choosing rounds enables them; free play also ends the room's
-teams. "Map" lists the server's maps, which the page loads when the window first opens, after "Keep
-current map", which it shows until a map is picked or while none waits: a new map is a one-off
-choice, not a setting, so the window sends `mapType` only when one is picked. `GameModule` passes
-the room's `settings`, its `pendingSettings` and the phase of its match to the page through
-`onRoomStateChange`, as it passes the game master. The window opens on the pending settings while
-some wait, and else on the settings in effect, and follows them until the game master changes a
-choice, which starts a draft. **OK** sends the whole settings with `changeSettings()`, `roomName`
-included, and closes the window once the server accepts them; with nothing changed from what the
-window opened on it sends no request and closes, while sending the settings in effect back while
-others wait cancels those. A refusal keeps the window open with the server's error and the draft.
-**Cancel** and Escape close it and drop the draft. The game master can change every setting at any
-time: during the rounds of a match (`countdown` to `match_over`) the window says "A change applies
-next round; the room name changes at once", and while settings wait it says "These settings wait for
-the next round". While settings wait, every player's page says "Settings change next round" under
-the Settings button, until the full update of the next round. The name it can change at any time, a
-round included; it takes at most 64 characters, and with it empty or only spaces OK is disabled and
-a hint says "The room needs a name". The keys typed into the field are not the game's (see
-`handleKeyDown`). Everyone else sees the window read only, with "Only the game master can change the
-settings" and one **Close** button. The page loads the kinds of items once, for the window of items.
+the room's settings and above them a "Room Name" field, a "Map" choice, "First to" ("Free play (no
+rounds)", or 1 to 10 rounds), which switches the room between free play and matches, and "Teams"
+("Everyone for themselves" or "Two teams", as on the create form), sent as `teams`. Which fields are
+enabled follows the mode of the draft, not the room's, so choosing free play disables and leaves out
+the settings of a match, and choosing rounds enables them; free play also ends the room's teams, and
+there "Teams" shows "Everyone for themselves" and is disabled, while the choice comes back with the
+rounds. A change of "Teams" starts a new match, with the players split at random into two teams or
+without teams (see Changing teams under [backend/match-settings.md](../backend/match-settings.md)),
+so one OK can take a room in free play to a match of two teams. "Map" lists the server's maps, which
+the page loads when the window first opens, after "Keep current map", which it shows until a map is
+picked or while none waits: a new map is a one-off choice, not a setting, so the window sends
+`mapType` only when one is picked. `GameModule` passes the room's `settings`, its `pendingSettings`
+and the phase of its match to the page through `onRoomStateChange`, as it passes the game master.
+The window opens on the pending settings while some wait, and else on the settings in effect, and
+follows them until the game master changes a choice, which starts a draft. **OK** sends the whole
+settings with `changeSettings()`, `roomName` included, and closes the window once the server accepts
+them; with nothing changed from what the window opened on it sends no request and closes, while
+sending the settings in effect back while others wait cancels those. A refusal keeps the window open
+with the server's error and the draft. **Cancel** and Escape close it and drop the draft. The game
+master can change every setting at any time: during the rounds of a match (`countdown` to
+`match_over`) the window says "A change applies next round; the room name changes at once", and
+while settings wait it says "These settings wait for the next round". While settings wait, every
+player's page says "Settings change next round" under the Settings button, until the full update of
+the next round. The name it can change at any time, a round included; it takes at most 64
+characters, and with it empty or only spaces OK is disabled and a hint says "The room needs a name".
+The keys typed into the field are not the game's (see `handleKeyDown`). Everyone else sees the
+window read only, with "Only the game master can change the settings" and one **Close** button. The
+page loads the kinds of items once, for the window of items.
 
 **Pause.** During `match_over` the game master sees "Press O to change the settings" at the bottom
 of the canvas (`PAUSE_HINT`). O, in either case and without a modifier or a repeat, calls

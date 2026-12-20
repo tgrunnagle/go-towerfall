@@ -27,7 +27,7 @@ leaves `roomId` out stays on the pod it reached, which works only if that pod ho
 | `Key` | `handleKeyStatus` | Movement input: `W`, `A`, `S`, `D` or `SPACE`, in any case |
 | `ClientState` | `handleClientState` | Aim direction (radians) |
 | `Click` | `handlePlayerClick` | Mouse input for shooting and catching |
-| `SwitchTeam` | `handleSwitchTeam` | Move the sender to the other team of a match room with teams, with an empty payload, outside the rounds, the pause included (see Teams under [Matches](matches.md#matches)) |
+| `SwitchTeam` | `handleSwitchTeam` | Move the sender to the other team of a match room with teams, with an empty payload, outside the rounds, the pause included (see Teams in [match-settings.md](match-settings.md)) |
 | `ItemVote` | `handleItemVote` | A dead player's vote on the kind of the next item, as `{"kind": "bomb"}` (see [GameRoom](rooms.md#gameroom), Item vote) |
 | `ExitGame` | `handleExitGame` | Leave room |
 
@@ -83,11 +83,11 @@ update of a training room, leave `settings` out. The update holds a copy, so a c
 settings does not change an update already read.
 
 **Pending settings:** while the game master's change waits for the next round (see Changing the
-settings under [Matches](matches.md#matches)), every full update also carries `pendingSettings`,
-written as `settings` with the room's name, which the change already gave the room, and with
-`mapType` when a map waits. It is left out while nothing waits, and other updates always leave it
-out. The full update of the tick that puts them in effect carries the new `settings` and no
-`pendingSettings`.
+settings in [match-settings.md](match-settings.md)), every full update also carries
+`pendingSettings`, written as `settings` with the room's name, which the change already gave the
+room, and with `mapType` when a map waits. It is left out while nothing waits, and other updates
+always leave it out. The full update of the tick that puts them in effect carries the new `settings`
+and no `pendingSettings`.
 
 **Game master:** every full update carries `gameMasterId`, the ID of the room's [game
 master](match-settings.md#game-master), and leaves it out while the room has none. Other updates
@@ -100,9 +100,9 @@ time in milliseconds, in the unit of `simTimeMs`, at which it ends, as `{"lowgra
 left out when none acts, so a message without it says that none does.
 
 **Match state:** every `GameState` message of a match room carries `match`, and no other room's
-does. After a switch to free play (see Switching modes under [Matches](matches.md#matches)) the full
-update of the tick that ends the match, and every update after it, leave `match` out, so a client
-clears the score and everything else of the match on a full update without it:
+does. After a switch to free play (see Switching modes in [match-settings.md](match-settings.md))
+the full update of the tick that ends the match, and every update after it, leave `match` out, so a
+client clears the score and everything else of the match on a full update without it:
 
 ```json
 {
@@ -117,17 +117,18 @@ clears the score and everything else of the match on a full update without it:
 
 `round` counts from 1, and is 0 while `waiting`. `phase` is one of the phases under
 [Matches](matches.md#matches), `paused` included. `winnerId` and `winnerName` name the winner of the
-round or match that is over, also after it left, also while `paused`; they are empty in a draw and
-in the other phases. During `countdown`, and in no other phase, `match` also carries
-`countdownEndMs`, the sim time in milliseconds, in the unit of `simTimeMs`, at which the countdown
-ends. During `match_over` and `paused`, and in no other phase, `match` carries `awards`, the
-[awards](matches.md#matches) of the match in the order of their table, each with its `kind`, the
-`playerId` and `name` of the player that got it, and its `count`, as in
-`"awards": [ { "kind": "shots", "playerId": "<playerId>", "name": "Ann", "count": 12 } ]`. It is
-left out when there are none, and is the same until the phase ends. A client ignores a `kind` it
-does not know, so new kinds can be added. `scores` lists the players in the room in join order. A
-change of the phase always sends an update, also in a tick that changed no object, as when everybody
-is dead. It is a full one, and carries the events of its tick.
+round or match that is over, also after it left, also while `paused`, unless the game master changed
+the teams during the pause; they are empty in a draw and in the other phases. During `countdown`,
+and in no other phase, `match` also carries `countdownEndMs`, the sim time in milliseconds, in the
+unit of `simTimeMs`, at which the countdown ends. During `match_over` and `paused`, and in no other
+phase, `match` carries `awards`, the [awards](matches.md#matches) of the match in the order of their
+table, each with its `kind`, the `playerId` and `name` of the player that got it, and its `count`,
+as in `"awards": [ { "kind": "shots", "playerId": "<playerId>", "name": "Ann", "count": 12 } ]`. It
+is left out when there are none, and is the same until the phase ends, unless the game master
+changes the teams during `paused`, which drops it. A client ignores a `kind` it does not know, so
+new kinds can be added. `scores` lists the players in the room in join order. A change of the phase
+always sends an update, also in a tick that changed no object, as when everybody is dead. It is a
+full one, and carries the events of its tick.
 
 **Teams:** in a match room with teams each entry of `scores` also has `team`, 1 or 2, and its `wins`
 are those of the team. When a team wins a round or the match, `match` has `winnerTeam`, the team,

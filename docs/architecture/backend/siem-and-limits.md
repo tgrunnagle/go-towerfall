@@ -18,8 +18,8 @@ its metrics from the events. It is off unless `OTEL_EXPORTER_OTLP_ENDPOINT` is s
   `http://collector.example.svc:4318`. The server posts to `<base>/v1/logs`.
 - **Room mode**: `training` for a training room, else `match` for a [match
   room](matches.md#matches), else `free_play`, as the room is when the event is sent: the game
-  master can switch a room between free play and matches (see Switching modes under
-  [Matches](matches.md#matches)), so events of the same room may name either.
+  master can switch a room between free play and matches (see Switching modes in
+  [match-settings.md](match-settings.md)), so events of the same room may name either.
 - **Denied access**: a request refused for a wrong room code, room password, player or player token,
   or for a player that is not the [game master](match-settings.md#game-master).
 

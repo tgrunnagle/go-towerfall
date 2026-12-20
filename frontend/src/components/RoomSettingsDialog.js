@@ -12,6 +12,10 @@ const ROUNDS_TO_WIN_OPTIONS = [
   ...Array.from({ length: MAX_ROUNDS_TO_WIN }, (_, i) => ({ value: i + 1, label: i === 0 ? '1 round' : `${i + 1} rounds` })),
 ];
 
+// The choices of "Teams", as on the create form
+const EVERYONE_FOR_THEMSELVES = 'solo';
+const TWO_TEAMS = 'teams';
+
 // The phases of a match room in which a change of settings is in effect at once; in the others it
 // waits for the next round (changeSettings in backend/pkg/server/settings.go)
 const AT_ONCE = ['waiting', 'paused'];
@@ -25,6 +29,7 @@ export function settingsOptions(settings, items) {
     roomName: settings.roomName ?? '',
     mapType: settings.mapType ?? '',
     roundsToWin: settings.roundsToWin ?? 0,
+    teams: Boolean(settings.teams),
     mapRotation: Boolean(settings.mapRotation),
     suddenDeath: Boolean(settings.suddenDeath),
     itemChoice: !settings.itemDrops ? NO_ITEMS : itemKinds ? SELECTED_ITEMS : ALL_ITEMS,
@@ -37,14 +42,14 @@ export function settingsOptions(settings, items) {
 // The settings to send for the choices, for a room with the settings given: the whole settings,
 // so that unchanged choices send the room's own back. Without a name the room keeps its own. The
 // choices say whether the room plays matches: free play sends none of the settings of a match, and
-// ends the room's teams, which a match room keeps
+// so ends the room's teams; only a match has teams
 export function optionsSettings(options, settings, items) {
   const isMatch = options.roundsToWin > 0;
   const body = {
     ...(options.roomName && { roomName: options.roomName }),
     ...(options.mapType && { mapType: options.mapType }),
     ...(isMatch && { roundsToWin: options.roundsToWin }),
-    ...(isMatch && settings.teams && { teams: true }),
+    ...(isMatch && options.teams && { teams: true }),
     ...requestSettings(options, isMatch, items),
   };
   if (body.itemDrops && settings.itemDrops && !settings.itemDropIntervalSec
@@ -80,9 +85,8 @@ const RoomSettingsDialog = ({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   // The settings the window opens on, and to which OK compares the draft: sending the settings in
-  // effect while others wait is a change, as it cancels them. The room keeps its teams while it
-  // plays matches, also when a switch to free play waits
-  const shown = pendingSettings ? { ...pendingSettings, teams: settings.teams } : settings;
+  // effect while others wait is a change, as it cancels them
+  const shown = pendingSettings ?? settings;
   const options = draft ?? settingsOptions(shown, items);
   // Which fields are enabled follows the mode of the draft, not the room's
   const isMatch = options.roundsToWin > 0;
@@ -169,6 +173,24 @@ const RoomSettingsDialog = ({
     </div>
   );
 
+  // Two teams or everyone for themselves, as on the create form. Free play has no teams, so there it
+  // shows everyone for themselves and is disabled, and the choice comes back with the rounds. A
+  // change starts a new match: at once in waiting and paused, else at the next round
+  const teamsField = (
+    <div className="form-group">
+      <label htmlFor="room-teams-select">Teams</label>
+      <select
+        id="room-teams-select"
+        value={isMatch && options.teams ? TWO_TEAMS : EVERYONE_FOR_THEMSELVES}
+        onChange={(e) => change({ teams: e.target.value === TWO_TEAMS })}
+        disabled={!canEdit || !isMatch}
+      >
+        <option value={EVERYONE_FOR_THEMSELVES}>Everyone for themselves</option>
+        <option value={TWO_TEAMS}>Two teams</option>
+      </select>
+    </div>
+  );
+
   return (
     <AdvancedOptionsDialog
       options={options}
@@ -181,7 +203,7 @@ const RoomSettingsDialog = ({
       okDisabled={saving || nameMissing || noItemTicked(options, items)}
       okLabel={saving ? 'Saving...' : 'OK'}
       onCancel={onClose}
-      before={<>{nameField}{mapField}{firstTo}</>}
+      before={<>{nameField}{mapField}{firstTo}{teamsField}</>}
       actions={isGameMaster && phase === 'paused' && (
         <button type="button" className="btn" onClick={onResume}>
           Resume

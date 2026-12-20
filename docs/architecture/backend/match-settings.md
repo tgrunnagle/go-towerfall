@@ -67,8 +67,10 @@ and `endMatchMode()`, called by `applySettings()`). The `match` pointer on `Game
 the mode, so `simLock` guards it too; `IsMatchRoom()` reads `matchRoom`, an atomic copy, for the
 SIEM events, and whoever acts on the mode checks `match` again under `simLock`.
 - **Free play to a match** is at once, as every change in free play: a new match starts, with the
-  scores and the stats at 0. With two players the countdown of round 1 starts in the same hold, so
-  the full update of the change shows it; with fewer the room waits for a second player.
+  scores and the stats at 0. With `teams` the players are first split at random into two teams (see
+  Changing teams under Teams below), so one change takes free play to a match of two teams. With two
+  players the countdown of round 1 starts in the same hold, so the full update of the change shows
+  it; with fewer the room waits for a second player.
 - **A match to free play** takes effect at the next round, or at once in `waiting` or `paused`. The
   round on finishes as a round, with its `round_over`, and then, in place of the next round, the
   match ends with its scores and its teams: every player is placed, alive, at a spawn location, as
@@ -79,16 +81,17 @@ SIEM events, and whoever acts on the mode checks `match` again under `simLock`.
 - **The rule of respawn** of every player follows the mode at each death (`respawns()`, set at the
   join of each player), so players who joined before a switch, and bots, behave as those who joined
   after it. A player who joins during a match waits for the next round, as before.
-- **Teams**: a room switched to free play has no teams, and a room switched to a match has none
-  either; `teams` that turn teams on, or off without the switch to free play, get 400 "teams cannot
-  be changed", checked under `simLock` against the settings in effect.
+- **Teams**: a room switched to free play has no teams, so a change to free play must leave `teams`
+  out; `teams` with `roundsToWin` 0 gets 400 "teams requires roundsToWin or stepped", as on
+  `POST /api/createGame`. A room switched to a match has teams when the change asks for them (see
+  Changing teams under Teams below).
 - `/api/rooms/{id}/reset` follows the mode (see Reset in [matches.md](matches.md)).
 
-**Teams:** a match room created with `teams` plays two teams against each other. A player who joins
-is put on a team, and may then switch teams outside the rounds, and the [game master](#game-master)
-may move any player, by the same rules. A [stepped room](training-step.md#stepped-rooms) created
-with `teams` has teams too, with no rounds: a join may name its team, and nobody switches (see Teams
-in a stepped room there).
+**Teams:** a match room with teams (created with `teams`, or switched to them by the game master)
+plays two teams against each other. A player who joins is put on a team, and may then switch teams
+outside the rounds, and the [game master](#game-master) may move any player, by the same rules. A
+[stepped room](training-step.md#stepped-rooms) created with `teams` has teams too, with no rounds: a
+join may name its team, and nobody switches (see Teams in a stepped room there).
 - **Joining**: a player who joins goes to the smaller team, and to team 1 if both have as many
   players, also during a match, in which it waits for the next round as anybody does
   (`smallerTeam()`, in `addPlayer`). A spectator has no team.
@@ -112,6 +115,26 @@ in a stepped room there).
   with `LockObject` taken inside it for the role and the player, so a role lost or a player gone
   meanwhile moves nobody. A move is no lock: a person may switch back with `SwitchTeam`. Rule-based
   bots read their team from each state, so they follow a move.
+- **Changing teams**: the game master turns teams on or off in a match room with `teams` in a change
+  of settings (see Changing the settings above), also in the same change as a switch from free play.
+  The change follows the rule of the pending settings: in `waiting` and `paused` it is in effect at
+  once, and in `countdown`, `playing`, `round_over` and `match_over` it waits for the next round, so
+  the round on is played and scored as before. The wins of players and those of teams do not
+  convert, so a change of teams clears the wins and starts a new match (`changeTeams()`, from
+  `applySettings()`). At the end of `round_over` the next round is round 1 of a new match
+  (`startNextMatch()`, in `advanceMatch()`, when `applyPendingSettings()` reports it), with all
+  scores 0, the stats cleared and the [awards](matches.md#matches) counted afresh; at the end of
+  `match_over` or of the pause the new match starts as always; in `waiting` the match starts once
+  two players are in the room. A change in `paused` also drops the winner and the awards of the
+  match that ended, which the scores no longer show. Turning teams on splits the room's players at
+  random into two teams whose sizes differ by at most one (`splitTeams()`): it shuffles them with
+  the room's random source (`spawnRand`, the one of the spawn locations and the map rotation, so
+  rooms with different seeds can split the same players differently), and gives them team 1 and team
+  2 in turn, so team 1 has the one more of an odd count. Turning it off takes every player off its
+  team (`clearTeams()`), so the players' states carry `team` 0 and the scores none. Whoever joins
+  after the split goes to the smaller team, as always. A spectator has no team. The change, the
+  split and every other step are in one hold of `simLock`, as joins, leaves, switches, moves and the
+  start of a round are, so none of them races it.
 - **Teams stay as chosen**: a new match keeps the teams as they are, also when one is bigger. Only a
   team that has nobody gets the player of the other team that joined last (`fillEmptyTeam()`), so
   that a match always has both teams. So after both players of a team have left a match of two
@@ -130,8 +153,8 @@ in a stepped room there).
 
 Each room has a game master, and only it may add and remove the room's bots, change the room's
 settings, pause and resume a match room at the end of a match, and move players between teams (see
-Pause, Changing the settings and Teams under [Matches](matches.md#matches)). Implemented in
-[game_master.go](../../../backend/pkg/server/game_master.go).
+Pause under [Matches](matches.md#matches), and Changing the settings and Teams above). Implemented
+in [game_master.go](../../../backend/pkg/server/game_master.go).
 
 - **Game master**: the player of a room who may manage its bots, change its
   [settings](matches.md#matches), pause a match at its end and move players between

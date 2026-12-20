@@ -171,11 +171,11 @@ that the game master has switched to matches, and one whose switch to free play 
 round. `mapRotation` (bool, default false) gives every round but the first a new map, and `mapType`
 is then the map of the first round (see Map rotation under [Matches](matches.md#matches)).
 `suddenDeath` (bool, default false) gives a match room sudden death. `teams` (bool, default false)
-makes two teams play (see Teams under [Matches](matches.md#matches)). Without `roundsToWin` any of
-the three gets 400, except `suddenDeath` and `teams` in a stepped room (see Settings of a stepped
-room above); `teams` without either gets 400 "teams requires roundsToWin or stepped", also with
-`trainingMode`. A change of settings still refuses `teams` without `roundsToWin`, as a stepped room
-has no settings to change.
+makes two teams play (see Teams in [match-settings.md](match-settings.md)). Without `roundsToWin`
+any of the three gets 400, except `suddenDeath` and `teams` in a stepped room (see Settings of a
+stepped room above); `teams` without either gets 400 "teams requires roundsToWin or stepped", also
+with `trainingMode`. A change of settings still refuses `teams` without `roundsToWin`, as a stepped
+room has no settings to change.
 
 **Joining a team:** `POST /api/joinGame` accepts `team` (optional, 1 or 2). In a stepped room with
 teams the player joins that team; without `team` it joins the smaller team, and team 1 when both
@@ -199,7 +199,7 @@ an empty one too, while a bot without a name is called "Bot".
 (`MaxRoomNameLength`), as player names. `/api/createGame` returns 400 for an empty, blank or longer
 `roomName` and creates no room, and so does `PUT /api/rooms/{id}/settings`, which then changes
 nothing. The game master renames a running room with `roomName` in its settings (see Changing the
-settings under [Matches](matches.md#matches)).
+settings in [match-settings.md](match-settings.md)).
 
 **Item drops:** `POST /api/createGame` accepts `itemDrops` (bool, default false), which makes items
 appear during play (see [GameRoom](rooms.md#gameroom), Item drops). Together with `trainingMode` or
@@ -219,12 +219,15 @@ as `settings` in a full update writes them (see [WebSocket
 Protocol](websocket.md#websocket-protocol)), so sending back those of the last full update unchanged
 is a valid request that changes nothing. `roomName` may be left out, which keeps the room's name.
 `roomName` renames the room at once in any phase, a round included. `mapType` (optional) chooses a
-new map, a one-off choice that is not one of the settings (see A new map under
-[Matches](matches.md#matches)). During the rounds of a match the rest of the change waits for the
-next round (see Changing the settings under [Matches](matches.md#matches)), so a change is never
-refused for the phase. `POST /api/rooms/{id}/pause` and `POST /api/rooms/{id}/resume` take no body.
-Each answers `{success: true}` or `{success: false, error}`, and checks in the order of
-`POST /api/rooms/{id}/bots`, before it reads the body:
+new map, a one-off choice that is not one of the settings (see A new map in
+[match-settings.md](match-settings.md)). During the rounds of a match the rest of the change waits
+for the next round (see Changing the settings in [match-settings.md](match-settings.md)), so a
+change is never refused for the phase. `teams` may change in a match room, which starts a new match
+with the players split at random into two teams, or without teams (see Changing teams in
+[match-settings.md](match-settings.md)). `POST /api/rooms/{id}/pause` and
+`POST /api/rooms/{id}/resume` take no body. Each answers `{success: true}` or
+`{success: false, error}`, and checks in the order of `POST /api/rooms/{id}/bots`, before it reads
+the body:
 
 | Case | Status |
 |------|--------|
@@ -235,7 +238,7 @@ Each answers `{success: true}` or `{success: false, error}`, and checks in the o
 | A token of a player or spectator that is not the game master, also when the role passed while the request was handled | 403 "Only the game master can do that", a denied access |
 | A training room | 409 "A training room has no settings", or for a pause or resume "A training room has no match to pause" |
 | Settings: a body over 1 MiB or no JSON | 400 "Invalid request format" |
-| Settings: values that `POST /api/createGame` refuses, an empty or blank `roomName` or one over 64 characters, an unknown `mapType` ("unknown mapType ..."), a seeded room with `itemDrops`, or `teams` that turn teams on, or off without a switch to free play ("teams cannot be changed") | 400 |
+| Settings: values that `POST /api/createGame` refuses, an empty or blank `roomName` or one over 64 characters, an unknown `mapType` ("unknown mapType ..."), or a seeded room with `itemDrops` | 400 |
 | Pause outside `match_over`, resume outside `paused`, either in free play | 409 |
 
 The denied accesses have the operation `change_settings`, `pause` or `resume`. There is no rate
@@ -245,10 +248,11 @@ room does not know yet, and gets 400 until the deploy ends. A pod that predates 
 it and answers 200 without renaming the room.
 
 **Moving a player to a team:** `PUT /api/rooms/{id}/players/{pid}/team` takes `{"team": 1}` or
-`{"team": 2}` and answers `{success: true}` or `{success: false, error}` (see Teams under
-[Matches](matches.md#matches)). It is HTTP rather than a WebSocket message, so a move gets the
-checks, statuses and denied accesses of the other endpoints of the game master. It checks the method
-(405; a CORS preflight answers 200 with `PUT, OPTIONS`), the path (400), and then in this order:
+`{"team": 2}` and answers `{success: true}` or `{success: false, error}` (see Teams in
+[match-settings.md](match-settings.md)). It is HTTP rather than a WebSocket message, so a move gets
+the checks, statuses and denied accesses of the other endpoints of the game master. It checks the
+method (405; a CORS preflight answers 200 with `PUT, OPTIONS`), the path (400), and then in this
+order:
 
 | Case | Status |
 |------|--------|

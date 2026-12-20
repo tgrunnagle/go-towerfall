@@ -191,7 +191,9 @@ button for the player's own switch; the game master's moves are buttons of the T
 and View.
 
 **Pause.** During `paused` the score keeps the winner and the awards, and says "The game master is
-changing the settings" below the winner (`PAUSED_STATUS`). The game master sees "Press O to change
+changing the settings" below the winner (`PAUSED_STATUS`). Once the game master has changed the
+teams during the pause the match has no winner and no awards, as the scores start again, and the
+score says only "The game master is changing the settings". The game master sees "Press O to change
 the settings" at the bottom during `match_over`, above the hint to switch teams when both show (see
 Pause under [GamePage](react-app.md#gamepage-pagesgamepagejs)).
 
