@@ -1,20 +1,21 @@
 # The champion pipeline (scripts/train_pipeline.py, bot.training.champion_pipeline).
 #
-# For each difficulty in turn, challenger runs train champion after champion. Each
-# run is a lineup trainer run that stops at the first snapshot passing the champion
+# A run trains one difficulty: its challenger runs train champion after champion.
+# Each is a lineup trainer run that stops at the first snapshot passing the champion
 # gate; that snapshot is promoted into <out>/champions/ with its difficulty and
-# number. Champion 0 of each difficulty starts from a new network; champion k starts
-# from champion k-1 and plays only its own lineage's champions.
+# number. Champion 0 starts from a new network; champion k starts from champion k-1
+# and plays only its own lineage's champions.
 #
-#   uv run python scripts/train_pipeline.py config/pipeline.yaml \
+#   uv run python scripts/train_pipeline.py config/pipeline.yaml --difficulty easy \
 #       --url http://localhost:<backend port> --out checkpoints/pipeline
 #
-# touch <out>/STOP stops the current run (it saves a checkpoint) and the pipeline;
-# remove it and run again with --resume. Unknown keys are refused.
+# Runs of different difficulties may share --out at once, each against its own
+# server. touch <out>/<difficulty>/STOP stops that run (it saves a checkpoint) and
+# its pipeline; remove it and run again with --resume. Unknown keys are refused.
 
-# The difficulties, trained in this order. decision_steps counts the rooms' 4-tick
-# steps per decision: 4 x decision_steps ticks, at most 50 (1 s). gate: values
-# laid over the gate below for that difficulty only.
+# The difficulties a run may train (--difficulty names one). decision_steps counts
+# the rooms' 4-tick steps per decision: 4 x decision_steps ticks, at most 50 (1 s).
+# gate: values laid over the gate below for that difficulty only.
 difficulties:
   - name: easy
     decision_steps: 6   # 24 ticks, 480 ms
@@ -29,7 +30,8 @@ difficulties:
 champions_per_lineage: 5     # a lineage is complete after this many champions
 budget_decisions: 30000000   # a run that trains this far past its start without a
                              # pass ends its lineage (plateau; failed for champion 0)
-seed: 0                      # a run's seed: this + 1000 x difficulty index + champion
+seed: 0                      # a run's seed: this + 1000 x i + champion, where i is
+                             # 0 for easy, 1 for medium, 2 for hard
 
 # The scenarios every run's rooms and every gate draw (a lineup spec's scenarios).
 scenarios:
