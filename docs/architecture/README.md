@@ -124,8 +124,9 @@ Each term links to the section that defines it.
 - **Free play**: a room with no rounds, where dead players respawn
   ([matches](backend/matches.md#matches)).
 - **Round**: a fight in which a dead player stays dead ([matches](backend/matches.md#matches)).
-- **Team**: one of the two sides of a match room or a stepped room created with teams
-  ([matches](backend/matches.md#matches)).
+- **Team**: one of the two sides of a match room with teams (created with them or switched to them
+  by the game master) or of a stepped room created with teams
+  ([matches](backend/matches.md#matches), [match settings](backend/match-settings.md)).
 - **Settings** and **optional features**: a room's choices, which the game master can change,
   and the features they can turn off ([matches](backend/matches.md#matches),
   [match settings](backend/match-settings.md)).
