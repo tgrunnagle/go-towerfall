@@ -8,7 +8,7 @@
 >
 > **Related**: [Gym environment, reward and termination](gym.md), [Lineup trainer](lineups.md),
 > [Model registry and metrics](registry.md), [Evaluation, champion gate and champion
-> pipeline](evaluation-and-champions.md)
+> pipeline](evaluation-and-champions.md), [CLI and configuration](cli-and-config.md)
 
 ## Training Orchestration (`training/`)
 
@@ -66,8 +66,8 @@ if the registry does not hold it or if its network differs from `ppo_config.netw
 keeps its checkpoint's weights and never loads that model again, so it may have been deleted since.
 
 `bot train resume` loads a checkpoint with `PPO.load` and continues to `total_timesteps` with the
-step count preserved. `--config`, `--opponent`, `--timesteps`, `--server`, `--registry` and
-`--checkpoint-dir` (the last two only with `--checkpoint`) change what it continues with, such as
+step count preserved. `--opponent`, `--timesteps` and `--server`, and with `--checkpoint` only,
+`--config`, `--registry` and `--checkpoint-dir`, change what it continues with, such as
 moving a stationary-stage model on to `rule_based`. `--run-id` continues the run in its own recorded
 checkpoint directory and registry; `--checkpoint` starts a new [run](cli-and-config.md#cli-cli),
 with a run directory of its own. The seed is the configuration's (random if unset), not the
@@ -84,7 +84,7 @@ reaches its total steps registers its model at the end**: one stopped earlier (`
 checkpoint and registers nothing, and can be resumed to its total, and a `KeyboardInterrupt` ends
 training at once with neither. At its total the model is evaluated and registered as an SB3 model,
 whose generation the run's record then names, except in self-play, which registers only snapshots
-(see [Self-Play](#self-play-trainingself_playpy)): its `TrainingMetrics.win_rate` is the final
+(see [Self-Play](#self-play-trainingself_playpy)). The registered model's `TrainingMetrics.win_rate` is the final
 evaluation's, `total_episodes` counts the training episodes completed, and
 `ModelMetadata.evaluations` holds the final evaluation (the opponent evaluated against, episodes,
 wins, losses, draws, win rate, interval and play counts).

@@ -74,7 +74,8 @@ pads, spikes and crumbling platforms each on or off. Each of those five on/off s
 (default: every map of `GET /api/maps`; a name not in `MAP_TYPES`, the shipped maps, or one listed
 twice is refused) and, for each switch, `on`, `off` or `either` (default `either`; YAML's bare `on`
 and `off`, which it reads as booleans, are taken as `on` and `off`). `ScenarioSettings` adds
-`item_kinds`, `item_drop_interval_sec` and `lava_delay_sec`, with #423's meaning, for every scenario
+`item_kinds`, `item_drop_interval_sec` and `lava_delay_sec`, with the meaning and limits they have in
+Room settings above, for every scenario
 that has items or sudden death; each is refused if its switch is `off`. `SteppedVecEnv` takes
 `scenarios` (a `ScenarioSettings`, refused together with `map_type` or room settings other than the
 default ones) and `scenario_episodes` (default 20). On its first `reset()` it reads `GET /api/maps`
@@ -130,7 +131,7 @@ learner's observation while its own policy sees its true state. The control mapp
 inspection method `game_state()` use the true state.
 
 **Steps.** `ticks_per_step` (default 4, 80 ms of sim time) sets how far each server step advances
-every room. Each server step is one `POST /api/training/step` covering every room, and a vector step
+every room. Each server step is one `POST /api/training/step` covering every room of the env, and a vector step
 is one decision of `decision_steps` server steps (see Decision steps below): on its first server
 step the agent's controls go through the control mapping, and on every server step the opponent (see
 [Opponents](training.md#opponents)) adds its events. The response's object states (see State below)
@@ -187,13 +188,15 @@ sent.
 more request resets only the ended rooms; the returned observation is the new episode's first;
 `infos[i]["terminal_observation"]` holds the ended episode's last; `infos[i]["TimeLimit.truncated"]`
 is true when the time limit cut it off rather than a termination rule; and `infos[i]["episode"]`
-holds its return (`r`, the sum of its rewards), length in server steps (`l`), kills, deaths, outcome
+holds its return (`r`, the sum of its rewards), length in server steps (`l`), the
+wall seconds since the env was created (`t`, as SB3's `Monitor` reports), kills, deaths, outcome
 (`win`, `loss` or `draw`) and its `cause` (`arrow`, `stomp`, `other`, or `None` for a draw or a
 free-for-all won without a kill), whether it was a `trade` (see
 [Termination](#termination-gymterminationpy)), the agent's `catches`, `shots` and `dashes`, and its
 `scenario`: the map (`map`) and the five switches (`item_drops`, `sudden_death`, `jump_pads`,
 `spikes`, `crumbling_platforms`, each true or false) it was played with, those of the run's room
-settings when the rooms draw no scenarios. The opponent is reset for the ended envs.
+settings when the rooms draw no scenarios. `infos[i]["termination_reason"]` names the rule that ended it (see
+[Termination](#termination-gymterminationpy)). The opponent is reset for the ended envs.
 
 **Errors stop the run.** A step is not idempotent (replaying one advances the room twice), so it is
 sent exactly once. A transport failure, a non-200 response, a room entry with an `errorCode`, or a
@@ -233,8 +236,13 @@ earns no `kill_reward` and is not in the episode's `kills`.
 | [termination.py](../../../bot2/src/bot/gym/termination.py) | `TerminationTracker` - Track and check conditions |
 | [termination.py](../../../bot2/src/bot/gym/termination.py) | `episode_outcome()` - Win, loss or draw from an episode's kills and deaths |
 
-**Defaults:** max_timesteps=10000, max_deaths=5, use_game_over_signal=True. A termination condition
-met on the step that also reaches `max_timesteps` terminates the episode rather than truncating it.
+**Defaults:** max_timesteps=10000, max_deaths=5, use_game_over_signal=True; `max_opponent_deaths`,
+`target_kills` and `target_score_diff` (|kills - deaths|) are off. A termination condition met on the
+step that also reaches `max_timesteps` terminates the episode rather than truncating it. The
+termination reason is `max_deaths`, `opponent_deaths`, `target_kills`, `score_diff`, `game_over` or
+`max_timesteps`. Without a `termination_config`, a 1v1 `SteppedVecEnv` ends an episode at 5 agent
+deaths or `max_episode_steps`; every training and evaluation caller passes `one_life` instead. The
+stepped env never reports a game-over signal, so `use_game_over_signal` has no effect there.
 
 **One-life episodes.** Training and evaluation use `TerminationConfig.one_life(max_timesteps)`: the
 episode terminates at the first agent death or the first opponent death, and is truncated at the
@@ -273,11 +281,13 @@ a loss, by whatever killed the agent.
 - **Outcome**: how an episode ended for the agent. `win`: the agent killed the opponent, with an
   arrow or a stomp, or in a free-for-all outlived every opponent. `loss`: the agent died; a step in
   which both players die is a loss, so trading lives is not rewarded. `draw`: the step limit was
-  reached (or, rarely, the opponent died to its own arrow). With several lives, the agent won when
+  reached (or, in 1v1, an opponent death the agent did not cause, such as its own arrow, spikes or
+  lava). With several lives, the agent won when
   it killed more often than it died.
 - **Win rate**: wins divided by completed episodes, draws counted as not won.
 - **Decisive win rate**: wins divided by wins plus losses, draws left out. Used to compare two
   policies; `bot model evaluate` prints it with its 95% Wilson interval.
 
-The reward is unchanged (+1 per kill, -1 per death, -0.001 per step), so a win after `n` steps
-returns `1 - 0.001 n`, a loss `-1 - 0.001 n` and a draw `-0.001 n`.
+With the default reward (+1 per kill, -1 per death, -0.001 per server step, no `win_reward`), a win
+after `n` server steps returns `1 - 0.001 n`, a loss `-1 - 0.001 n`, and a trade (a loss) and a draw
+`-0.001 n`.

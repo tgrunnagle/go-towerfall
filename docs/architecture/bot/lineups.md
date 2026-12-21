@@ -1,7 +1,7 @@
 # Lineup trainer
 
-> **Covers**: Lineups, seats, lineup specs, workers, snapshots, the gate, and stopping and resuming
-> a lineup run.
+> **Covers**: Lineups, seats, lineup specs, workers, snapshots, a spec's champion gate, and stopping
+> and resuming a lineup run.
 >
 > **Code**: [`bot2/src/bot/training/lineups/`](../../../bot2/src/bot/training/lineups/),
 > [`bot2/scripts/`](../../../bot2/scripts/)
@@ -25,7 +25,8 @@
 The CLI trains against one opponent in one process. The lineup trainer trains one learner on 1v1,
 free-for-all and 2v2 team rooms at once, against frozen models, the rule-based bots and its own snapshots, with
 each kind of room in a worker process of its own. It is the design of
-`scripts/train_free_for_all.py`, which made `ppo_gen_002`, driven by a spec file and registering
+`scripts/train_free_for_all.py`, which made the former pretrained `ppo_gen_002` and `ppo_gen_003`
+(removed in #422), driven by a spec file and registering
 snapshots as self-play does. The learner, snapshots, generations and the opponent pool are those of
 [Self-Play](training.md#self-play-trainingself_playpy).
 
@@ -52,7 +53,8 @@ snapshots as self-play does. The learner, snapshots, generations and the opponen
   seat's `latest` or `pool` sends those weights to its worker. Its rooms reward with `team_reward`.
 - **Lineup spec**: a YAML file naming a run's starting model (`init_model_id`, a registry ID in the
   run's registry) or a new network (`network`, the hidden sizes and activation as
-  `PPOConfig.network` takes them), lineups (lists of seats or team lineups), rooms per worker, room settings (the fields of [Room
+  `PPOConfig.network` takes them), lineups (lists of seats or team lineups), rooms per worker
+  (default 16), room settings (the fields of [Room
   settings](gym.md#stepped-vector-environment-gymstepped_envpy), flat, which every worker's rooms
   and every evaluation are created with) or `scenarios` (a
   [`ScenarioSpec`](gym.md#stepped-vector-environment-gymstepped_envpy) block, which every worker's
@@ -61,18 +63,24 @@ snapshots as self-play does. The learner, snapshots, generations and the opponen
   `sudden_death` and `disabled_features`, while `item_kinds`, `item_drop_interval_sec` and
   `lava_delay_sec` apply to every scenario with items or sudden death; `scenario_episodes` without
   `scenarios` is refused), decision steps (default 1; the learner decides every `decision_steps`
-  server steps of the rooms' 4 ticks, at most 12, and every step count of the spec counts
-  decisions), planned steps, stop step, seed, learning-rate and entropy schedules, PPO settings, 1v1,
+  server steps of the rooms' 4 ticks, at most 12, and every step count of the spec but
+  `max_episode_steps` counts decisions), planned steps, stop step, seed, `max_episode_steps` (default 750, the server steps before a draw,
+  in workers and evaluations), learning-rate and entropy schedules, PPO settings, 1v1,
   free-for-all and team rewards (`team_reward`, whose `teammate_kill_reward` is 0.25 unless the spec
-  sets it, also when it sets other fields, and the rest as the others'), snapshot interval (default 1,000,000), checkpoint interval, evaluation
-  episodes (default 200), extra evaluations, a `gate` (see Gate below) and notes. It is read with
+  sets it, also when it sets other fields, and the rest as the others'), snapshot interval (default
+  1,000,000), checkpoint interval (default 2,000,000), `opponent_sampling` (the latest, earlier and
+  rule-based shares of a `pool` seat's draws, default 0.5, 0.3 and 0.2, which must sum to 1),
+  evaluation episodes (default 200), extra evaluations (each an `opponent` and `num_opponents`, 1 to
+  3, and an optional `teammate`, see Snapshots below), a `gate` (the champion gate, see Gate below)
+  and notes. It is read with
   `yaml.safe_load` and validated by Pydantic, which refuses unknown keys, an empty lineup or seat, a
   seat with both rule-based stages, a `decision_steps` below 1 or above 12, room settings that break
   a rule, a stop step past the planned steps, `network` together with `init_model_id`, neither of
   them, `latest` in a seat or an extra evaluation without `init_model_id` (a new learner has no
   model before its first snapshot), a gate whose `ticks_per_step` does not divide the learner's
   `4 × decision_steps`, and a gate's `previous` that names more than 3 champions, an empty name or
-  one twice. `check_spec` then refuses, naming the field, a model the run's registry does not hold,
+  one twice. `check_spec` then refuses, naming the field, a model the run's registry does not hold or
+  that is not an SB3 model,
   a model whose observation size, action dims or activation differ from the learner's (the starting
   model's; for a new network the current observation's and controls' and the network's activation),
   a model whose `decision_ticks` is not a multiple of the rooms' 4 ticks per step (naming the model
@@ -89,7 +97,11 @@ snapshots as self-play does. The learner, snapshots, generations and the opponen
   URL), `--registry`, `--out` (the checkpoint directory), `--resume` (a checkpoint of the run to
   continue) and `--device` (the learner's torch device, default `auto`) are its own;
   `--init-model-id` and `--stop-after <steps>` (counted from the starting model's steps) override
-  the spec, for short runs.
+  the spec, for short runs (`--stop-after` must be at least 1). It exits 2 on bad arguments, an
+  invalid spec (`LineupSpecError`) or the shipped registry (`CommittedRegistryError`), and 0 once
+  the run ends: at its stop step, a snapshot that passes its gate, a STOP file or Ctrl+C; any other
+  error ends it with a traceback. It gives torch 2 threads, as the worker processes are the
+  parallelism, and quiets `httpx`'s log to warnings.
 
 **Schedules.** The learning rate falls linearly from `learning_rate.start` to 0 at the planned steps
 and never below `floor` times its start; the entropy coefficient moves linearly from `entropy.start`
@@ -148,10 +160,13 @@ the spec's notes, and `total_episodes` and `training_duration_seconds` count the
 and wall-clock seconds of the process that took it. The snapshot joins the pool and becomes
 `latest`.
 
-**Gate.** A spec's `gate` (`LineupGate`) holds a gate config (`config`, a `GateConfig`) and the
+**Gate.** A spec's `gate` (`LineupGate`) is a champion gate, not the curriculum gate of
+[Opponents](training.md#opponents). It holds a gate config (`config`, a `GateConfig`) and the
 previous champions' IDs (`previous`, newest first, at most 3; none for champion 0). With it, at each
 snapshot the [champion gate](evaluation-and-champions.md#evaluation-trainingpolicy_rolloutpy)
-replaces the snapshot evaluations: the learner is gated as the registry's next generation, at the
+replaces the snapshot evaluations: the learner is gated as the registry's next generation (the
+number is chosen when the gate starts, so nothing else may register in the run's registry
+meanwhile), at the
 spec's decision interval in rooms of the gate's `ticks_per_step`, each previous champion at its own,
 the rooms reading the maps' layouts from the server once when the run starts (`server_layouts`). The
 snapshot is registered only once the gate has finished, whether it passed or failed. Its
@@ -166,7 +181,8 @@ Ctrl+C does: nothing is registered and no report written, the run stops and save
 
 **The run's registry.** `--registry` is any registry that holds the run's starting model and the
 models its lineups name, such as one that `bot train start` or a curriculum trained into. No trained
-model is committed, so a run starts from one trained that way. The trainer refuses `bot2/models/`,
+model is committed, so a run starts from a model trained that way, or from a new network
+(`network`), with a registry that may be empty. The trainer refuses `bot2/models/`,
 the shipped models, compared as resolved paths, before any worker starts, telling the user to train
 into a registry of their own. As in self-play, the pool is the registry, so a run uses a registry of
 its own.

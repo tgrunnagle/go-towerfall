@@ -7,8 +7,8 @@
 > [`bot2/src/bot/cli/commands/`](../../../bot2/src/bot/cli/commands/),
 > [`bot2/src/bot/dashboard/`](../../../bot2/src/bot/dashboard/),
 > [`bot2/src/bot/cli/utils/`](../../../bot2/src/bot/cli/utils/),
-> [`bot2/src/bot/training/`](../../../bot2/src/bot/training/),
-> [`bot2/src/bot/`](../../../bot2/src/bot/)
+> [`bot2/src/bot/training/curriculum_config.py`](../../../bot2/src/bot/training/curriculum_config.py),
+> [`bot2/src/bot/atomic_file.py`](../../../bot2/src/bot/atomic_file.py)
 >
 > **Related**: [Training orchestration, self-play and opponents](training.md), [Model registry and
 > metrics](registry.md), [bot2 overview, directory tree and data flow](overview.md)
@@ -75,9 +75,15 @@ OrchestratorConfig
 no `bot` script: in this document `bot ...`, such as `bot train start`, is shorthand for
 `python -m bot.cli ...`.
 
-`train running` lists the runs that have a trainer, with process ID, progress and elapsed time;
-`train list` lists recent runs and their state (`--limit`, `--status`). `config diff` compares two
-configuration files.
+`train start` takes `--config/-c`, `--num-envs/-n`, `--timesteps/-t`, `--server/-s`,
+`--opponent/-o`, `--init-model-id`, `--checkpoint-dir`, `--registry`, `--seed` and
+`--background/-b`. An `--opponent`, on `train start` or `train resume`, clears the config's
+`opponent_model_id`; on `train resume`, an `--opponent` other than `self_play` also clears
+`init_model_id`. `train running` lists the runs that have a trainer, with process ID, progress and
+elapsed time; `train list` lists recent runs and their state (`--limit`, `--status`).
+`config generate --preset default|quick|full` writes a config file, and `config diff` compares two.
+`model list --generation/-g` filters by generation, `model delete --force` skips the confirmation,
+and `model export --output` names the file.
 
 **Runs.** A **run** is one training with its resumes, named by a run ID. `train start` and
 `train resume --checkpoint` each make one, and a [curriculum](training.md#opponents) one per step.
@@ -136,7 +142,7 @@ run is still starting and name the log.
 **Curricula.** `train curriculum start FILE` trains a [curriculum](training.md#opponents) in one
 process, each step through a `RunSession` of its own. The YAML file names the base training config
 (`config`, relative to the file) and lists the `steps`, each with `opponent`, `timesteps` and
-optionally `min_win_rate`, its gate. A step's run takes the base config with its own opponent and
+optionally `min_win_rate`, its curriculum gate. A step's run takes the base config with its own opponent and
 total steps, and has a run directory like any other. The first step starts from the base config's
 `init_model_id`, if it is set, and each later one from the model the one before it registered last;
 in self-play that is the last snapshot. `--server`, `--seed` and `--background` work as on

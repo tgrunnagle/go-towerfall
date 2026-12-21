@@ -2,8 +2,11 @@
 
 > **Covers**: The game object classes, each object, the dash and commitment, and items.
 >
-> **Code**: [`frontend/public/game_objects/`](../../../frontend/public/game_objects/),
-> [`frontend/public/`](../../../frontend/public/)
+> **Code**: in `frontend/public/`: [`game_objects/`](../../../frontend/public/game_objects/),
+> [`ItemKinds.js`](../../../frontend/public/ItemKinds.js),
+> [`ItemIcon.js`](../../../frontend/public/ItemIcon.js),
+> [`ItemVote.js`](../../../frontend/public/ItemVote.js),
+> [`RoomEffects.js`](../../../frontend/public/RoomEffects.js)
 >
 > **Related**: [Game engine and state](engine.md), [Effects, replay, kill feed, match score and
 > sounds](effects.md), [Items: kinds, explosions and player items](../backend/items.md)
@@ -19,9 +22,8 @@ GameObject                        # Server/client state separation
 │   ├── JumpPadGameObject         # Jump pad, which opens when it throws somebody
 │   └── SpikesGameObject          # Spikes
 ├── CrumbleGameObject             # Crumbling platform, drawn by GameStateManager over the blocks
-└── GameObjectWithPosition        # Position + direction interpolation
+└── GameObjectWithPosition        # Drawn position and direction
     ├── PlayerGameObject          # Archer + name + arrow icons + shot indicator
-    ├── BulletGameObject          # Fast projectile with trajectory
     ├── ArrowGameObject           # Grounded/flying arrow
     └── BlockGameObject           # Static polygon, drawn by BlockLayer
 ```
@@ -30,20 +32,20 @@ GameObject                        # Server/client state separation
 - `serverState` - Authoritative state from server
 - `clientState` - Local predictions and UI state (initialized via `defaultClientState()`)
 - `getStatePreferClient()` - Returns client state if set, else server state
-- `setServerState()` - Updates server state, resets interpolation counters
+- `setServerState()` - Updates server state, and the time it arrived
 - `setClientState()` - Updates client state
 - `changeSounds()`, `soundPlayerId()` - The sounds of a change of server state, and the player who
   causes them (see [Sounds](effects.md#sounds-soundsjs))
 
-**Position interpolation** ([GameObject.js](../../../frontend/public/game_objects/GameObject.js)):
-- Lerps toward server position with configurable speed
-- Applies velocity prediction for smooth motion between updates
+**Drawn position** (`interpPosition()` in [GameObject.js](../../../frontend/public/game_objects/GameObject.js)):
+- Each server update snaps the drawn position to the server's
+- Until the next update, the position is extrapolated by `dx`,`dy` from when the update arrived
 - Returns `{predictedX, predictedY}` for rendering
 
-**Direction interpolation** ([GameObject.js](../../../frontend/public/game_objects/GameObject.js)):
+**Drawn direction** (`interpDirection()` in [GameObject.js](../../../frontend/public/game_objects/GameObject.js)):
 - Current player uses client-side direction (immediate mouse and controller response)
-- Other players turn toward the server direction the short way round: `wrapAngle()` (Aim.js) wraps
-  the difference into [-π, π] in constant time, since the server accepts any finite direction
+- Other players take the server's `dir` at once, which `wrapAngle()` (Aim.js) wraps into [-π, π]
+  in constant time, since the server accepts any finite direction
 - An update without a `dir` keeps the last direction
 - Arrow sprites do not use it: they point along the exact `dir` last received
 
@@ -52,8 +54,7 @@ GameObject                        # Server/client state separation
 | Class | File | Purpose |
 |-------|------|---------|
 | **PlayerGameObject** | [PlayerGameObject.js](../../../frontend/public/game_objects/PlayerGameObject.js) | Renders as an archer (`drawArcher()`, see [Player sprite](rendering.md#player-sprite-playerposejs)) tinted by `getPlayerColor()`, which turns the player ID into a hue at a fixed saturation and lightness, or in a match with teams gives every player of a team the hue of its team (`sideColor()`, `TEAM_HUES`: orange for team 1, blue for team 2), or with most of that colour gone while it is committed (see Dash and commitment below). Around and above it: the shot and catch cues (see [Shot cues](effects.md#shot-cues-playergameobjectjs) and [Catch cues and flash](effects.md#catch-cues-and-flash-playergameobjectjs)), the name, and an icon per arrow. Only the current player gets a marker above its name and a short dotted line from the bow at the exact aim. The leader of a match wears a crown above that (see [Match score](effects.md#match-score-matchscorejs)). Death animation with blinking where the player died, for 3 s or until the player lives again: `setServerState()` ignores the velocity of a dead player, which a full update reports as falling. |
-| **BulletGameObject** | [BulletGameObject.js](../../../frontend/public/game_objects/BulletGameObject.js) | Create animation shows predicted trajectory. Destroy animation shows expanding red circle. The server makes no bullets, so the game client never creates one |
-| **ArrowGameObject** | [ArrowGameObject.js](../../../frontend/public/game_objects/ArrowGameObject.js) | Renders as a sprite with its tail at the position and its tip 20 px ahead, like the server's hitbox, turned to the last `dir` the server sent. A landed arrow's state has no `dir`, except that of a bouncy arrow, so it keeps that angle, and one first seen landed points straight down (`flightDir`, set in the constructor and kept by `setServerState()`). One seen landing **quivers**: `quiverAngle()` turns it by up to `ARROW_QUIVER_MAX_RAD` (8 degrees) around its tip, settling within `ARROW_QUIVER_TIME_SEC` (0.25 s). Destroy animation shows an expanding 'X' for `ARROW_DESTROY_ANIMATION_TIME`. |
+| **ArrowGameObject** | [ArrowGameObject.js](../../../frontend/public/game_objects/ArrowGameObject.js) | Renders as a sprite with its tail at the position and its tip 20 px ahead, like the server's hitbox, turned to the last `dir` the server sent. A landed arrow's state has no `dir`, except that of a bouncy arrow, so it keeps that angle, and one first seen landed points straight down (`flightDir`, set in the constructor and kept by `setServerState()`). One seen landing **quivers**: `quiverAngle()` turns it by up to `ARROW_QUIVER_MAX_RAD` (8 degrees) around its tip, settling within `ARROW_QUIVER_TIME_SEC` (0.25 s). A state with `d` (destroyed) true is not drawn. Destroy animation shows an expanding 'X' for `ARROW_DESTROY_ANIMATION_TIME`. |
 | **ItemGameObject** | [ItemGameObject.js](../../../frontend/public/game_objects/ItemGameObject.js) | An item that lies in the arena, drawn by its kind (see Items below). No animations. |
 | **JumpPadGameObject**, **SpikesGameObject** | [TileGameObject.js](../../../frontend/public/game_objects/TileGameObject.js) | A jump pad and spikes, cells of a map (see [Blocks and backdrop](rendering.md#blocks-and-backdrop-blocklayerjs)). Keep the base class's empty `render()`: `drawTile()` draws them. |
 | **CrumbleGameObject** | [CrumbleGameObject.js](../../../frontend/public/game_objects/CrumbleGameObject.js) | A crumbling platform (see [Blocks and backdrop](rendering.md#blocks-and-backdrop-blocklayerjs)). Keeps the base class's empty `render()`: `GameStateManager.drawWorld()` calls `drawCrumble()`, which draws its cells with cracks (unless its theme leaves them out), shaking until `goesMs`, or only its outline while it is gone. `changeSounds()` plays `crumble` as it goes. |
@@ -180,7 +181,8 @@ light disc with a rim.
   at that place, which starts when the `llut` of the state changes and fades in
   `CLOAK_SHIMMER_FADE_MS` (800 ms). So it shows once a second, also when the player stands still,
   the same with and without sprites. There is no name, arrow icon, effect, dash trail, shot or catch
-  cue, and no sound (see [Sounds](effects.md#sounds-soundsjs)). The client needs no rule about who
+  cue, and no sound except the ticks of a hot potato's fuse and the shot that ends the cloak (see
+  [Sounds](effects.md#sounds-soundsjs)). The client needs no rule about who
   sees what: the player itself and spectators get the true state, with `clk` false, and draw its
   body and effects half transparent (the kind's `wearerAlpha`, `CLOAK_WEARER_ALPHA`) while its `fx`
   has `cloak`. When the player shows again in the middle of a draw, it shows no shot cue until its
@@ -196,7 +198,7 @@ light disc with a rim.
 - **Hot potato.** The item is drawn as a wrapped present (the `present` frame), so a new player
   finds out what it is by taking it. While a player's `fx` has `hotpotato`, `drawHotPotato()` in
   [ItemKinds.js](../../../frontend/public/ItemKinds.js) draws it in the player's hands for every
-  viewer: three red sticks of dynamite with a watch on them (the `dynamite` frame), or a red box
+  viewer, except while a cloak hides the holder: three red sticks of dynamite with a watch on them (the `dynamite` frame), or a red box
   with a watch until the sprites are loaded. The picture does not move. A bar shows the holder the
   time left, and a red glow around the holder (`HOT_POTATO_GLOW_OFFSET_PX`, 12 px outside its body)
   grows stronger until the end. The glow does not flash. A [giant](#items) has a bomb twice as big,

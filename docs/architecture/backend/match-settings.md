@@ -4,9 +4,12 @@
 > game master role.
 >
 > **Code**: [`backend/pkg/server/settings.go`](../../../backend/pkg/server/settings.go),
-> [`backend/pkg/server/game_master.go`](../../../backend/pkg/server/game_master.go)
+> [`backend/pkg/server/game_master.go`](../../../backend/pkg/server/game_master.go),
+> [`backend/pkg/server/match.go`](../../../backend/pkg/server/match.go),
+> [`backend/pkg/server/settings_handlers.go`](../../../backend/pkg/server/settings_handlers.go)
 >
-> **Related**: [Matches: rounds, phases and lava](matches.md), [HTTP API](http-api.md), [WebSocket
+> **Related**: [Matches: rounds, phases and lava](matches.md), [Server, rooms and events](rooms.md),
+> [HTTP API](http-api.md), [Bot players and the Bot Action API](bot-api.md), [WebSocket
 > protocol](websocket.md)
 
 **Changing the settings:** `PUT /api/rooms/{id}/settings` (see [HTTP API](http-api.md#http-api)) may
@@ -73,7 +76,7 @@ SIEM events, and whoever acts on the mode checks `match` again under `simLock`.
   it; with fewer the room waits for a second player.
 - **A match to free play** takes effect at the next round, or at once in `waiting` or `paused`. The
   round on finishes as a round, with its `round_over`, and then, in place of the next round, the
-  match ends with its scores and its teams: every player is placed, alive, at a spawn location, as
+  match ends, and with it its scores and its teams (every player's `team` becomes 0): every player is placed, alive, at a spawn location, as
   at the start of a round, and respawns after 5 s from then on. The next update is a full one
   without `match`. The choices of a match turn off with it: a change to free play must leave out
   `mapRotation`, `suddenDeath`, `teams` and the match-only features, as `POST /api/createGame`
@@ -154,7 +157,12 @@ join may name its team, and nobody switches (see Teams in a stepped room there).
 Each room has a game master, and only it may add and remove the room's bots, change the room's
 settings, pause and resume a match room at the end of a match, and move players between teams (see
 Pause under [Matches](matches.md#matches), and Changing the settings and Teams above). Implemented
-in [game_master.go](../../../backend/pkg/server/game_master.go).
+in [game_master.go](../../../backend/pkg/server/game_master.go). The endpoints of the game master
+in [settings_handlers.go](../../../backend/pkg/server/settings_handlers.go) share one check of the
+request (`gameMasterRequestFor()`): the token, the room and whether the player is the game master,
+in the order of the bot endpoints. For the settings, the pause and the resume,
+`gameMasterRequest()` then refuses a training room (see the statuses under
+[HTTP API](http-api.md#http-api) and [Bot players](bot-api.md#bot-players)).
 
 - **Game master**: the player of a room who may manage its bots, change its
   [settings](matches.md#matches), pause a match at its end and move players between
@@ -162,7 +170,7 @@ in [game_master.go](../../../backend/pkg/server/game_master.go).
   Pods](concurrency.md#several-pods)), nor its creator, the client that the limit of open rooms
   counts (see [Client Limits](siem-and-limits.md#client-limits)).
 - **Candidate**: a player with an open connection that is no spectator and no [bot
-  player](http-api.md#http-api).
+  player](bot-api.md#bot-players).
 
 The server keeps no other role for players. A closed browser tab sends no exit, so its player stays
 in the room without a connection, and the role also passes on after a time without one:

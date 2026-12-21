@@ -22,7 +22,7 @@
 | [pipeline.yaml](../../../bot2/config/pipeline.yaml) | The pipeline config, with the defaults |
 
 The lineup trainer registers every snapshot, whatever its strength. The champion pipeline trains a
-line of models that each beat the last, one difficulty after another. Difficulty, champion and
+line of models that each beat the last, for one difficulty per run. Difficulty, champion and
 champion gate are as [Evaluation](#evaluation-trainingpolicy_rolloutpy) defines them; run, snapshot,
 seat, lineup and lineup spec as the [Lineup Trainer](lineups.md#lineup-trainer-traininglineups)
 does. Its own terms:
@@ -30,16 +30,19 @@ does. Its own terms:
 - **Lineage**: the champions of one difficulty, in order from champion 0.
 - **Challenger run**: one lineup trainer run that tries to produce the next champion of a lineage.
   It stops at the first snapshot that passes the champion gate.
-- **Champion pipeline**: the process that trains the lineages, one difficulty after another
-  (`ChampionPipeline`, run by
-  `scripts/train_pipeline.py <config> --url <server> --out <dir> [--resume] [--device <d>]`).
+- **Champion pipeline**: the process that trains one difficulty's lineage. Pipelines of different
+  difficulties may share an output directory and run at once (`ChampionPipeline`, run by
+  `scripts/train_pipeline.py <config> --difficulty <d> --url <server> --out <dir> [--resume]
+  [--device <d>]`, which gives torch 2 threads, as the worker processes are the parallelism, and
+  quiets `httpx`'s log to warnings).
 
 **The pipeline config** (`PipelineConfig`, read with `yaml.safe_load` and validated by Pydantic with
-`extra="forbid"`, `load_pipeline_config`) holds `difficulties` (in training order, each a `name`,
-`easy`, `medium` or `hard`, its `decision_steps`, and optional `gate` values laid over the
-pipeline's gate for it only), `champions_per_lineage` (default 5), `budget_decisions` (default
-30,000,000), `seed` (default 0; a run's seed is it plus 1,000 per difficulty before its own, plus
-its champion number), `scenarios` (a
+`extra="forbid"`, `load_pipeline_config`) holds `difficulties` (the difficulties a run may train,
+each a `name`, `easy`, `medium` or `hard`, its `decision_steps`, and optional `gate` values laid
+over the pipeline's gate for it only), `champions_per_lineage` (default 5), `budget_decisions`
+(default 30,000,000), `seed` (default 0; a run's seed is `seed + 1000 × i + champion`, where `i` is
+its difficulty's place in `easy`, `medium`, `hard`, whatever the config lists, so for a config
+listing all three in that order it is 1,000 per difficulty before its own), `scenarios` (a
 [`ScenarioSpec`](gym.md#stepped-vector-environment-gymstepped_envpy) that every run's rooms and
 every gate draw), `gate` (the `GateConfig` defaults, without `scenarios`) and `challenger`, the
 template of every run's lineup spec: a lineup spec without the fields the pipeline sets
@@ -48,11 +51,14 @@ template of every run's lineup spec: a lineup spec without the fields the pipeli
 An unknown key, a difficulty outside the three, a difficulty listed twice, a `4 × decision_steps`
 above 50, a gate override that does not make a gate config, a template field the pipeline sets, or a
 template that does not make a valid spec for champion 0 or a later champion is refused with
-`PipelineConfigError`, naming the file and the field, before any room is created.
+`PipelineConfigError`, naming the file and the field, before any room is created. The config is
+validated whole, so one file serves the runs of every difficulty it lists. `--difficulty` (required:
+`easy`, `medium` or `hard`) names the run's difficulty; one the config does not list is refused
+before `--out` is touched, naming it and the config file, and the script exits 2.
 [bot2/config/pipeline.yaml](../../../bot2/config/pipeline.yaml) is the maintainer's pipeline: easy
 at 6 decision steps (480 ms), medium at 3 (240 ms) and hard at 1 (80 ms).
 
-**The runs.** For each difficulty in turn, the pipeline runs challenger runs until its lineage ends.
+**The runs.** The pipeline runs challenger runs of its difficulty until its lineage ends.
 Run *k* of a difficulty, for its champion *k*, lives in `<out>/<difficulty>/challenger-<k>/`: its
 checkpoints, its gate reports in `gates/`, its spec in `spec.yaml` (named
 `<difficulty>-champion-<k>` in its snapshots' metadata), and its scratch registry in `registry/`,
@@ -77,26 +83,50 @@ gate report is first copied to `<out>/champions/<difficulty>-<k>.json`. A second
 same difficulty and number is refused with `PromotionError`.
 
 **How a lineage ends.** `complete` after `champions_per_lineage` champions, `plateau` when a run
-after champion 0 spends its budget without a pass, or `failed` when champion 0's run does. The
-pipeline always goes on to the next difficulty. It exits 0 when every lineage has its champion 0, 1
-otherwise, 2 when the config, the arguments or the output directory refuse the run, and 3 when it
-was stopped.
+after champion 0 spends its budget without a pass, or `failed` when champion 0's run does. The exit
+code is the lineage's (`PipelineExit`): 0 when it has its champion 0 (`complete` or `plateau`), 1
+when it ended `failed`, 2 when the config, the arguments or the output directory refuse the run, and
+3 when it was stopped. The script prints the lineage's champions and end.
 
-**State.** `<out>/pipeline.json`, replaced whole on each change, records each lineage's champions
-(their IDs in the champions registry) and end, and the current run (`difficulty` and `champion`). A
-pipeline holds `<out>/pipeline.lock` (a `filelock` lock) while it runs, so a second one on the same
-`--out` is refused. An `--out` that holds a `pipeline.json` is refused without `--resume`.
+**State.** Each difficulty keeps its state, lock and stop file in `<out>/<difficulty>/`, beside its
+challenger runs. `lineage.json`, replaced whole on each change, records the lineage's champions
+(their IDs in the champions registry) and end; while `end` is unset, the current run is challenger
+`len(champions)`. A pipeline holds `<out>/<difficulty>/pipeline.lock` (a `filelock` lock) while it
+runs, so a second pipeline of the same difficulty on the same `--out` is refused with
+`PipelineLockedError`, naming the difficulty; one of another difficulty starts. A difficulty whose
+`lineage.json` exists is refused without `--resume`, naming the file; other difficulties' state does
+not count. An `--out` holding a `pipeline.json`, the state of the earlier pipeline that trained
+every difficulty in turn, is refused, naming the file: nothing is migrated.
 
-**Stopping and resuming.** A `STOP` file in `<out>` is passed on to the current run (its
-`stop_file`), which stops at the next step, or cuts its gate short, and saves a checkpoint; the
-pipeline then exits 3. A `STOP` file there when a pipeline starts is refused, so remove it first.
-`--resume` first adopts any champion in the champions registry that `pipeline.json` does not list
-(left by a stop between registering a champion and recording it), so it is not promoted again. It
-then continues the current run from its newest checkpoint, or promotes its passing snapshot if one
-was registered before the stop; a run whose newest checkpoint is at its stop step (stopped in its
-last rollout) has spent its budget, and ends its lineage without training; a run with no checkpoint
-is started again in a fresh directory. Every later run starts fresh. A `pipeline.json` that does not
-parse, a second promotion and a file that cannot be written exit 2, with the error.
+**Parallel runs.** Pipelines of different difficulties may run at once in one `--out`. They share
+the champions registry, where `register_copy` chooses the next generation under the registry's file
+lock, so champions promoted at once get distinct IDs, and each lineage plays only its own champions,
+from a fresh champion 0, so no lineage depends on another. Give each run its own game server, such as
+a `task compose DEPLOY_NAME=<difficulty>` deployment for its `--url`: a run on the committed template
+uses 4 × 32 + 16 = 144 stepped rooms for champion 0 and 5 × 32 + 16 = 176 after, and one server
+holds at most 256 ([HTTP API](../backend/http-api.md)).
+
+> **Warning.** Upgrade every checkout that uses an `--out` before using it with this layout. An
+> older checkout's pipeline locks only `<out>/pipeline.lock` and finds no `pipeline.json`, so it
+> takes no per-difficulty lock, starts fresh, and deletes the challenger directories of runs that
+> are live (as [Model Registry](registry.md#model-registry-trainingregistry) warns for its index
+> change).
+
+**Stopping and resuming.** A `STOP` file in `<out>/<difficulty>/` is passed on to that difficulty's
+current run (its `stop_file`), which stops at the next step, or cuts its gate short, and saves a
+checkpoint; the pipeline then exits 3. Other difficulties' runs go on: stopping all three is three
+files. A `STOP` file there when a pipeline starts is refused, so remove it first, and so is a
+leftover `<out>/STOP`, which no pipeline reads, naming the per-difficulty path. Every start, not
+only `--resume`, first adopts any champion of its difficulty in the champions registry that `lineage.json` does not list
+(left by a stop between registering a champion and recording it), so it is not promoted again;
+another difficulty's champions are neither adopted nor an error. So a fresh lineage in an `--out`
+whose champions registry already holds champions of its difficulty continues from them. `--resume`
+then continues the current run
+from its newest checkpoint, or promotes its passing snapshot if one was registered before the stop;
+a run whose newest checkpoint is at its stop step (stopped in its last rollout) has spent its
+budget, and ends its lineage without training; a run with no checkpoint is started again in a fresh
+directory. Every later run starts fresh. A `lineage.json` that does not parse (`PipelineStateError`,
+naming the file), a second promotion and a file that cannot be written exit 2, with the error.
 
 ## Evaluation (`training/policy_rollout.py`)
 
@@ -118,7 +148,12 @@ interval nothing records, every `--decision-steps` server steps (default 1; refu
 model). It prints the interval it played at, and an `--opponent` model plays at its own interval,
 refused as above if `--ticks-per-step` does not divide it. It plays `--episodes` (default 100)
 one-life episodes on `--num-envs` (default 4) stepped rooms against `--opponent`, a stage (default
-`stationary`) or a registry model's ID, sampling actions from the policy, and prints the wins,
+`stationary`) or a registry model's ID, sampling actions from the policy. A comma-separated
+`--opponent` names one opponent per seat of a free-for-all, and `--num-opponents` (1 to 3) repeats a
+single one; with more than one seat the rooms play last one standing and the table adds wins without
+a kill. `--seed` seeds the rooms, the opponents (each seat's with `seed + seat`) and the sampled
+actions; `--max-steps` (default 750) is the step limit, whatever `--config` sets; `--registry` and
+`--server` name the registry and the game server. It prints the wins,
 losses, draws, the win rate and the decisive win rate with their 95% Wilson intervals, then the play
 counts, the share of the episodes each cause decided (`Cause Shares`: arrow, stomp and other; draws
 and wins without a kill have none), kills, deaths, K/D ratio and rewards.
@@ -166,8 +201,8 @@ opponent cells, a per-map cell for each map of the deck and 10 per-switch cells,
 episodes; the cheap rule-based cell comes first. A map added to the game joins the deck, so each
 map's share of a cell shrinks unless its episode counts are raised.
 
-Each cell compares the 95% Wilson lower bound of its rate with its threshold, as a curriculum's
-[gate](training.md#opponents) does, and passes at or above it. A cell with no decisive episode
+Each cell compares the 95% Wilson lower bound of its rate with its threshold, as the curriculum
+gate of [Opponents](training.md#opponents) does, and passes at or above it. A cell with no decisive episode
 fails. A per-switch side with no episodes, because the switch is fixed (`spikes: on`) or no map has
 the hazard, is reported as `skipped` and does not fail.
 
@@ -219,5 +254,5 @@ wins by shooting from one that wins by falling on its opponent.
 
 A registered model's metadata names the stage its final evaluation played, which for a model trained
 on `rule_based_varied` is `rule_based`, so its win rate can be compared with other runs'. A
-self-play snapshot has two evaluations, against `rule_based` and against the model before it (see
-Self-Play).
+self-play snapshot has two evaluations, against `rule_based` and, when the pool has one, against
+the model before it (see [Self-Play](training.md#self-play-trainingself_playpy)).

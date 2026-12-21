@@ -16,7 +16,10 @@
 ## GameModule ([GameModule.js](../../../frontend/public/GameModule.js))
 
 Singleton `Game` class exposed as `window.gameInstance`. Manages the WebSocket connection of the
-open game, input handling, and animation loop. Loading the module connects to nothing.
+open game, input handling, and animation loop. Loading the module connects to nothing. It also puts
+`drawItemIcon` and `drawMapPreview` on `window` for the React lobby, which cannot import from
+`public/`, and adds `mousedown` and `keydown` listeners that unlock sound (`unlockSounds()`), which
+stay. `initGame()` starts loading the sprite sheets (`sprites.load()`).
 
 **Key properties**:
 - `canvas`, `ctx` - Canvas element and 2D context
@@ -52,9 +55,10 @@ open game, input handling, and animation loop. Loading the module connects to no
   field of the page, such as the room's name in the window of settings, where they are typed (a
   space too) and not sent. Before that, a few keys act on their own, without a modifier or a repeat
   and unless they go to a text field: M mutes or unmutes (see [Sounds](effects.md#sounds-soundsjs)),
-  T switches teams when the current player may (`switchTeam()`, see Switching teams under Match
-  score), O pauses and resumes for the game master (`pressPauseKey()`, see Pause under Match score),
-  and 1 to 3 vote for a candidate of the item vote (`voteForItem()`, see Items)
+  T switches teams when the current player may (`switchTeam()`, see Switching teams under
+  [Match score](effects.md#match-score-matchscorejs)), O pauses and resumes for the game master (`pressPauseKey()`, see Pause under
+  [Match score](effects.md#match-score-matchscorejs)), and 1 to 3 vote for a candidate of the item vote (`voteForItem()`, see
+  [Items](objects.md#items))
 - `pressKey/releaseKey` - Press or release a key for one device. The server holds one state per key,
   so a key is sent as pressed by the first device that holds it, and as released once none does
 - `handleBlur` - When the window loses focus, releases every key of the keyboard and loses the pad
@@ -62,12 +66,15 @@ open game, input handling, and animation loop. Loading the module connects to no
   believes are held
 - `resendMoveKeys` - When the countdown of a round starts, and after each rejoin, sends a key-down
   for A and D if any device holds them (see [Match score](effects.md#match-score-matchscorejs))
+- The mouse handlers listen on the whole `document`, not only the canvas, and unlike the key
+  handlers do not check that the canvas is on the page.
 - `handleCanvasMouseMove` - Stores the mouse position in the window (`mousePosition`) and makes the
   mouse the aim device (`aimWithMouse()`)
 - `handleCanvasMouseDown/Up` - `Click` WebSocket message with position and button, through
-  `startDraw()`, `releaseDraw()` and `catchOrCancel()`, which the pad calls too. A click in a window
-  over the page (a `dialog`, such as the window of settings, whose OK may lie over the room) sends
-  nothing, so pressing OK during a round fires no arrow
+  `startDraw()`, `releaseDraw()` and `catchOrCancel()`, which the pad calls too; a right-button
+  release goes straight to `sendClick()`. Any left or right press on the page sends one, also on its buttons and
+  panels, except a click in a window over the page (a `dialog`, such as the window of settings,
+  whose OK may lie over the room), so pressing OK during a round fires no arrow
 - `updatePad`, `sendPadChanges`, `losePad` - Controller input (see Controller below)
 - `sendDirection` - Current player's aim -> `ClientState` WebSocket message, called each frame and
   before each Space press (see Aim below)
@@ -86,7 +93,7 @@ messages for a controller as for the keyboard and the mouse, so the server does 
 3. `sendPadChanges()` sends the rest of what changed: key releases, then A, D and S, W, Space, and
    clicks last. A dash therefore follows the direction pushed in the same frame. The left stick
    pushed up is `W`, so a dash with it jumps first, as on the keyboard. A press of View switches
-   teams, as T does (see Switching teams under Match score).
+   teams, as T does (see Switching teams under [Match score](effects.md#match-score-matchscorejs)).
 
 A control that is held when the reading starts counts only after it has been released. That covers
 the window getting focus back, a reload, and the press that first makes the browser report the
@@ -105,7 +112,7 @@ Browsers report a controller only after a button on it has been pressed, and som
 Manages game object instances, processes server updates, and renders to canvas.
 
 **Key properties**:
-- `gameObjects` - Map of objectId -> GameObject instance
+- `gameObjects` - Plain object of objectId -> GameObject instance
 - `spectators` - List of spectator names
 - `trainingInfo` - Training mode overlay data
 - `match` - How the match stands, null in free play (see [Match
@@ -137,6 +144,14 @@ Manages game object instances, processes server updates, and renders to canvas.
 - `roomEffects` - RoomEffects instance, the effects of room items (see [Items](objects.md#items))
 - `lava` - Lava instance, the lava of a match with sudden death (see [Lava](effects.md#lava-lavajs))
 - `sounds` - SoundPlayer instance (see [Sounds](effects.md#sounds-soundsjs))
+- `itemVote` - ItemVote instance, the item vote of a match (see [Items](objects.md#items))
+- `killCalls` - KillCalls instance, the calls of the kill feed (see [Kill feed](effects.md#kill-feed-killfeedjs))
+- `isGameMaster` - Whether the current player is the game master, set by `Game.setGameMaster()`,
+  for the pause hint and the O key
+- `fullUpdateSeq`, `objectSeqs`, `trainingInfoSeq`, `matchSeq` - The order of updates, reset by
+  `startUpdateOrder()`: the first two are advanced by `recordUpdateOrder()` and read by
+  `isOutdated()`, the last two are checked in `handleGameStateUpdate()` (see [Order of
+  updates](protocol.md#order-of-updates))
 
 **Key methods:**
 
@@ -167,9 +182,14 @@ of updates](protocol.md#order-of-updates)).
 1. For `fullUpdate`: Remove objects not in payload, except those that an `object_destroyed` event of
    the same message names, which step 6 removes
 2. Create new `GameObject` instances by `objectType`
-3. Update existing objects with `setServerState()`, and play the sounds of the change
+3. Update existing objects with `setServerState()`, and play the sounds of the change. Each object
+   in the payload records the message's `simTimeMs` (read by `effectLeftMs()` and
+   `CrumbleGameObject.goesInMs()`), and the current player's `isCurrentPlayer`. An update without
+   `objectStates` instead clears all running animations (`AnimationsManager.reset()`), and when it
+   is full removes every object
 4. For `fullUpdate`, unless it is older than the last full update applied: set the block layer's
-   theme from `mapTheme` (`BlockLayer.setTheme()`, see Blocks and backdrop), and take `settings` and
+   theme from `mapTheme` (`BlockLayer.setTheme()`, see [Blocks and
+   backdrop](rendering.md#blocks-and-backdrop-blocklayerjs)), and take `settings` and
    `pendingSettings`, each null when the update leaves it out
 5. Record the message's `seq` (`recordUpdateOrder()`)
 6. Process events: object_created, object_destroyed, player_died, arrow_caught, explosion,
@@ -242,16 +262,15 @@ hit-pause, which change how the whole world is drawn, and the sounds.
 | `createExplosionRing()` | Returns the ring of an explosion, see [Items](objects.md#items). A function of the module |
 | `registerAnimation()` | Add animation function to active set |
 | `createCollisionAnimation()` | Creates collision effect at position, only used with `DEV_MODE` on |
-| `createBlinkAnimation()` | Creates blinking effect for object |
+| `reset()` | Drops every running animation, called by `GameStateManager.reset()` and by an update without `objectStates` |
 | `render()` | Renders active animations, removes completed ones |
 
 ## Constants ([Constants.js](../../../frontend/public/Constants.js))
 
 Game timing and rendering constants:
-- `BULLET_SPEED_PX_SEC = 1024.0`
-- `BULLET_LIFETIME_SEC = 0.05`
 - `ARROW_DESTROY_ANIMATION_TIME = 0.2`
-- `PLAYER_DIED_ANIMATION_TIME_SEC = 3.0`
+- `PLAYER_DIED_ANIMATION_TIME_SEC = 3.0`, and the death blink rate
+  (`PLAYER_DIED_ANIMATION_BLINK_RATE_SEC`)
 - `COLLISION_ANIMATION_TIME_SEC = 0.5`
 - Kill effect settings (`KILL_PARTICLE_*`, `SHAKE_*`, `HIT_PAUSE_MS`): particles, shake, hit-pause
 - Sound settings (`SOUND_*`): volume, volume of other players' sounds, repeat time, and
@@ -299,6 +318,10 @@ Game timing and rendering constants:
   `roundCountdown`, time of "Go!", font, colours, outline
 - Room effect banner settings (`ROOM_EFFECT_*`): font, colours, padding, height, gaps
 - Lava settings (`LAVA_*`): colours, waves, the notice and how long it shows
-- Kill feed settings (`KILL_FEED_*`)
+- Kill feed settings (`KILL_FEED_*`, `DOUBLE_KILL_MS`)
+- Team and hint text (`TEAM_*`, `HINT_FONT`, `PAUSE_HINT`, `PAUSED_STATUS`), the crown (`CROWN_*`)
+  and the item vote (`ITEM_VOTE_*`)
+- Jump pads and spikes (`JUMP_PAD_*`, `SPIKES_*`): how long a pad stays open, plain colours
+- Crumbling platforms (`CRUMBLE_*`): colours, crack, shake
 - Plain reticle settings (`RETICLE_*`): size, line and outline widths, colours
 - Replay settings (`REPLAY_*`): times, speed, pictures per second, the label

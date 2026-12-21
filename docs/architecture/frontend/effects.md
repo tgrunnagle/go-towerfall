@@ -3,8 +3,18 @@
 > **Covers**: Shot and catch cues, kill effects, the replay, the kill feed, the match score, lava
 > and sounds.
 >
-> **Code**: [`frontend/public/game_objects/`](../../../frontend/public/game_objects/),
-> [`frontend/public/`](../../../frontend/public/)
+> **Code**: in `frontend/public/`:
+> [`PlayerGameObject.js`](../../../frontend/public/game_objects/PlayerGameObject.js),
+> [`KillEffects.js`](../../../frontend/public/KillEffects.js),
+> [`Replay.js`](../../../frontend/public/Replay.js),
+> [`KillFeed.js`](../../../frontend/public/KillFeed.js),
+> [`KillCalls.js`](../../../frontend/public/KillCalls.js),
+> [`MatchScore.js`](../../../frontend/public/MatchScore.js),
+> [`Crown.js`](../../../frontend/public/Crown.js),
+> [`Countdown.js`](../../../frontend/public/Countdown.js),
+> [`TeamSwitch.js`](../../../frontend/public/TeamSwitch.js),
+> [`Hint.js`](../../../frontend/public/Hint.js), [`Lava.js`](../../../frontend/public/Lava.js),
+> [`Sounds.js`](../../../frontend/public/Sounds.js)
 >
 > **Related**: [Game objects and items](objects.md), [Rendering: sprites, blocks and render
 > order](rendering.md), [Matches: rounds, phases and lava](../backend/matches.md)
@@ -16,7 +26,7 @@ its shot changes: frames of `cues.png` (`SHOT_CUES` in Sprites.js), each shown f
 (0.08 s), centred `SHOT_CUE_OFFSET_PX` (6 px) past the edge of its body along the snapped aim, and
 for a [giant](objects.md#items) as many times bigger as it is. The server is authoritative: it
 breaks a shot held `ArrowOverchargeBreakSec` past full charge and starts a shot cooldown (`sht`,
-`shts` and `shcd` in the player's state; see [backend.md](../backend.md)). The cues only show it.
+`shts` and `shcd` in the player's state; see [backend/game-objects.md](../backend/game-objects.md#player)). The cues only show it.
 Only the player's own cues are heard (see Sounds below).
 
 | When | Cue | Sound |
@@ -95,7 +105,8 @@ A `player_died` event makes a kill felt, on top of the blink of the body:
 
 **Reduced motion.** While the system asks for less motion (`prefers-reduced-motion`, read by
 `isReducedMotion()`), a kill causes neither a shake nor a hit-pause, and there is no
-[replay](#replay-replayjs). The particles and the quiver stay.
+[replay](#replay-replayjs), and a crumbling platform does not shake. The particles stay, and so
+does the quiver of a landing arrow.
 
 ## Replay ([Replay.js](../../../frontend/public/Replay.js))
 
@@ -127,7 +138,8 @@ shows a cloaked player only as this client saw it then, and includes the shake a
 - **Meanwhile** it stands in for the world only. The overlays and the reticle are drawn over it, and
   messages, keys, the aim and the sounds of the game go on. No sound plays again, and no pictures
   are taken. It ends at once when the phase changes, as at the start of the next round's
-  [countdown](#match-score-matchscorejs), or when the game is left.
+  [countdown](#match-score-matchscorejs), when the room switches to free play, or when the game is
+  left.
 - **Soon after a countdown** the pictures from before the kill show the players as they waited for
   it to end. The numbers are an overlay, so they are not in them.
 
@@ -160,7 +172,8 @@ this client has seen, so who joined late sees fewer calls, and the server sends 
 
 `KillCalls` forgets the last kills when a round's countdown starts, and everything when a new match
 starts (the countdown of round 1, see `isRoundStart()` below), when the client joins another room,
-and on `reset()`. Free play has the same calls, and only forgets on a join or a reset.
+and on `reset()`, and everything when the room switches to free play. Free play has the same
+calls, and then only forgets on a join or a reset.
 
 ## Match score ([MatchScore.js](../../../frontend/public/MatchScore.js))
 
@@ -169,7 +182,8 @@ In a match room every `GameState` message carries `match` (see
 and returns where it ends, for players and spectators: a line per player with its name, cut to
 `OVERLAY_NAME_LENGTH` (16) characters, and its wins, in the player's colour. Below them it says that
 the game waits for a second player, who won the round or the match, or "Draw". In free play there is
-no `match` and nothing is drawn.
+no `match` and nothing is drawn: when the room switches to free play, the score, the crowns, the
+lava and the countdown go at once.
 
 **Teams.** In a match with [teams](../backend/matches.md#matches) each entry of `match.scores` has
 `team` and the wins of the team. The score then has one line per team instead, team 1 first, with
@@ -179,7 +193,8 @@ on in the lines below, without the wins. When a team has won, `match.winnerTeam`
 line below says "Orange wins the round" or "Blue wins the match" (`TEAM_NAMES`). An award is in the
 colour of its player's team.
 
-**Switching teams.** While the current player may switch teams, a hint at the bottom centre says
+**Switching teams.** While the current player may switch teams, a hint at the bottom centre
+([Hint.js](../../../frontend/public/Hint.js)) says
 "Press T or View to switch teams" (`TEAM_SWITCH_HINT`), and T, in either case and without a modifier
 or a repeat, or the View button of an Xbox controller (standard mapping index 8, `Gamepad.js`),
 sends `SwitchTeam`. `canSwitchTeam()` in [TeamSwitch.js](../../../frontend/public/TeamSwitch.js)

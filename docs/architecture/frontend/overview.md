@@ -64,8 +64,7 @@ frontend/
 │   │   └── backdrop-<theme>.png    # Backdrop of each room theme (generated)
 │   └── game_objects/
 │       ├── GameObject.js           # Base class with state management
-│       ├── PlayerGameObject.js     # Player rendering + interpolation
-│       ├── BulletGameObject.js     # Bullet projectiles
+│       ├── PlayerGameObject.js     # Player rendering, cues, dash trail
 │       ├── ArrowGameObject.js      # Collectable arrows
 │       ├── ItemGameObject.js       # Items that lie in the arena
 │       ├── TileGameObject.js       # Jump pads and spikes, cells of a map
@@ -154,8 +153,8 @@ frontend/
 └── package.json                    # Dependencies and scripts
 ```
 
-The browser tests, which play a two-player game against a deployed frontend and game server, are in
-`test/e2e/` at the repository root (`task fe:test:e2e`).
+The browser tests, which drive the lobby and games (bots, teams, items, matches, tiles, the gamepad)
+against a `task compose` deployment, are in `test/e2e/` at the repository root (`task fe:test:e2e`).
 
 ## Core Architecture
 
@@ -182,12 +181,13 @@ They connect via a global singleton:
 │  ┌─────────────────────────────────────────────v───────────────┐│
 │  │                     GameModule.js                           ││
 │  │  - WebSocket connection to backend /ws                      ││
-│  │  - Keyboard (WASD, Space, M), mouse + Xbox controller input ││
+│  │  - Keyboard (WASD, Space, M, T, O, 1-3), mouse, Xbox pad    ││
 │  │  - requestAnimationFrame render loop                        ││
 │  └─────────────────────────────────────────────┬───────────────┘│
 │  ┌─────────────────────────────────────────────v───────────────┐│
 │  │                  GameStateManager.js                        ││
-│  │  - Manages gameObjects map (players, bullets, arrows)       ││
+│  │  - Manages gameObjects (players, arrows, items, blocks,     ││
+│  │    jump pads, spikes, crumbling platforms)                  ││
 │  │  - Processes server state updates (full + partial)          ││
 │  │  - Renders all objects to canvas each frame                 ││
 │  └─────────────────────────────────────────────────────────────┘│
@@ -195,8 +195,8 @@ They connect via a global singleton:
          │                              │
          v                              v
     HTTP REST API                 WebSocket /ws
-    (createGame, joinGame)        (GameState, Key, Click,
-                                   ClientState)
+    (createGame, joinGame)        (e.g. GameState, Key, Click,
+                                   ClientState; see protocol.md)
 ```
 
 ## Quick Reference
@@ -215,7 +215,7 @@ They connect via a global singleton:
 | Kill feed calls | [KillCalls.js](../../../frontend/public/KillCalls.js) | `REVENGE`, `DOUBLE_KILL`, `KillCalls` |
 | Replay | [Replay.js](../../../frontend/public/Replay.js) | `isWinningKill`, `Replay` |
 | Match score | [MatchScore.js](../../../frontend/public/MatchScore.js) | `isRoundStart`, `AWARD_TITLES`, `drawMatchScore` |
-| Crown of the leader | [Crown.js](../../../frontend/public/Crown.js) | `matchLeader`, `drawCrown` |
+| Crown of the leader | [Crown.js](../../../frontend/public/Crown.js) | `matchLeader`, `crownedIds`, `drawCrown` |
 | Countdown | [Countdown.js](../../../frontend/public/Countdown.js) | `GO_STEP`, `Countdown` |
 | Lava | [Lava.js](../../../frontend/public/Lava.js) | `Lava`: surface, waves and notice |
 | Room effects | [RoomEffects.js](../../../frontend/public/RoomEffects.js) | `RoomEffects`: banners and tint |
@@ -223,8 +223,8 @@ They connect via a global singleton:
 | Sprite frames and drawing | [Sprites.js](../../../frontend/public/Sprites.js) | `SHOT_CUES`, `CATCH_CUES`, `FRAMES`, `sprites` |
 | Player pose rule | [PlayerPose.js](../../../frontend/public/PlayerPose.js) | `nextPose()` |
 | Backdrop and blocks | [BlockLayer.js](../../../frontend/public/BlockLayer.js) | `BlockLayer` |
-| Position interp | [GameObject.js](../../../frontend/public/game_objects/GameObject.js) | `interpPosition()` |
-| Direction interp | [GameObject.js](../../../frontend/public/game_objects/GameObject.js) | `interpDirection()` |
+| Drawn position: snap to the server's, then extrapolate | [GameObject.js](../../../frontend/public/game_objects/GameObject.js) | `interpPosition()` |
+| Drawn direction: the own aim for the current player, else the server's | [GameObject.js](../../../frontend/public/game_objects/GameObject.js) | `interpDirection()` |
 | Aim send decision | [Aim.js](../../../frontend/public/Aim.js) | `shouldSendAim()` |
 | React-game bridge | [GameWrapper.js](../../../frontend/src/components/GameWrapper.js) | `GameWrapper`, the `useEffect` that calls `initGame()` |
 | Create game form | [LandingPage.js](../../../frontend/src/pages/LandingPage.js) | `handleCreateGame()` |

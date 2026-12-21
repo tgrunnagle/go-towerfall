@@ -1,12 +1,22 @@
-# Game objects: player and arrow
+# Game objects: the player
 
 > **Covers**: The `GameObject` interface, the player (moves, dash, wall jump, stomp, shooting,
-> catching, harm) and the arrow.
+> catching, harm) and its state keys. The arrow is in [its own file](arrows.md).
 >
-> **Code**: [`backend/pkg/server/game_objects/`](../../../backend/pkg/server/game_objects/),
-> [`backend/pkg/server/constants/`](../../../backend/pkg/server/constants/)
+> **Code**:
+> [`base_game_object.go`](../../../backend/pkg/server/game_objects/base_game_object.go),
+> [`player_game_object.go`](../../../backend/pkg/server/game_objects/player_game_object.go),
+> [`player_movement.go`](../../../backend/pkg/server/game_objects/player_movement.go),
+> [`player_keys.go`](../../../backend/pkg/server/game_objects/player_keys.go),
+> [`player_jump.go`](../../../backend/pkg/server/game_objects/player_jump.go),
+> [`player_dash.go`](../../../backend/pkg/server/game_objects/player_dash.go),
+> [`player_stomp.go`](../../../backend/pkg/server/game_objects/player_stomp.go),
+> [`player_catch.go`](../../../backend/pkg/server/game_objects/player_catch.go),
+> [`teams.go`](../../../backend/pkg/server/game_objects/teams.go) (all in
+> `backend/pkg/server/game_objects/`),
+> [`backend/pkg/server/constants/constants.go`](../../../backend/pkg/server/constants/constants.go)
 >
-> **Related**: [Items: kinds, explosions and player items](items.md), [Blocks, jump pads, spikes
+> **Related**: [Arrows](arrows.md), [Items: kinds, explosions and player items](items.md), [Blocks, jump pads, spikes
 > and crumbling platforms](blocks-and-hazards.md), [Physics](physics.md)
 
 ## Game Objects
@@ -20,6 +30,10 @@ All game entities implement this interface.
 | `GameObject` interface | [base_game_object.go](../../../backend/pkg/server/game_objects/base_game_object.go) |
 | `BaseGameObject` struct | [base_game_object.go](../../../backend/pkg/server/game_objects/base_game_object.go) |
 | `GameObjectHandleEventResult` | [base_game_object.go](../../../backend/pkg/server/game_objects/base_game_object.go) |
+
+Every object's state also has `id` and `objectType` (`player`, `arrow`, `item`, `block`,
+`jump_pad`, `spikes` or `crumble`), which `BaseGameObject.GetState()` adds. Clients create the
+object that an `objectType` names.
 
 ### Player
 
@@ -71,7 +85,9 @@ keys.
 - **Air move**: a jump (W) or a dash (SPACE). A player has `PlayerMaxJumps` (2) of them until it
   next touches ground, or `FeatherBootsAirMoves` (3) while it wears [feather boots](items.md#item).
   `jc` counts them. Touching ground resets it to 0 at once, also during a dash, so a dash along the
-  ground followed by a jump leaves one. A stomp resets it too. A wall jump sets it to 1 (see below).
+  ground followed by a jump leaves one. A stomp, the throw of a [jump
+  pad](blocks-and-hazards.md#jump-pad-and-spikes), which can catch a player in the air, and the
+  shake of a [giant](items.md#item) reset it too. A wall jump sets it to 1 (see below).
 - **Dash**: a short burst at a fixed velocity with no gravity: 30 m/s for 0.15 s
   (`PlayerDashDurationSec`), so 90 px. SPACE starts one if the player has an air move left and no
   dash cooldown is active; otherwise the press is dropped. Its release does nothing.
@@ -165,8 +181,12 @@ players can close 24 px in a tick.
   D, or is 0. A dash ends by its end rule. In every other case `dx` stays.
 
 **Shooting:** a left-click press starts a charge (`sht` true, `shts` the press time) if the player
-has an arrow and no shot cooldown is active; the release fires an arrow whose launch speed grows
-with the charge time (see [Arrow](#arrow)). All times are on the room's sim clock, in milliseconds.
+holds no charge already, has an arrow and no shot cooldown is active, and the click's `x`, `y` lie
+within 0 to 800 px on each axis (`RoomSizePixelsX`, `RoomSizePixelsY`; that bound is not the map's
+canvas, see [Physics](physics.md#constants)). Otherwise the press is dropped. The release fires an
+arrow from the player's centre towards the release's `x`, `y`, not along `dir`, and its position is
+not checked. The arrow's launch speed grows with the charge time (see [Arrow](arrows.md#arrow)).
+All times are on the room's sim clock, in milliseconds.
 - **Full charge**: a shot held for at least `ArrowMaxPowerTimeSec` (0.8 s). Holding longer adds no
   speed.
 - **Over-charge**: the time a shot is held past full charge.
@@ -208,11 +228,14 @@ anything. Times are on the room's sim clock.
   cooldown.
 - A death and `Reset()` end the window and the cooldown, so neither outlives a respawn.
 
-**State keys:** `x`, `y`, `dx`, `dy`, `dir`, `rad` (radius in px: 20, or 40 for a
-[giant](items.md#item)), `h` (health), `dead`, `sht` (shooting), `shts` (shooting start time, sim
+**State keys:** `id`, `objectType` (`player`), `name` (the player's name), `x`, `y`, `dx`, `dy`,
+`llut` (the time of its last position update; in the hidden state of a [cloak](items.md#item), the
+time of its last shimmer), `dir`, `rad` (radius in px: 20, or 40 for a
+[giant](items.md#item)), `h` (health, always 100: a hit kills, and there is no damage), `dead`, `sht` (shooting), `shts` (shooting start time, sim
 ms), `shcd` (end of the current or last shot cooldown, sim ms, same unit as `shts`), `ac` (arrow
 count), `itm` (kind of the [arrow item](items.md#item) the player holds, or empty), `jc` (jump
-count: the air moves used; touching ground or a stomp resets it to 0 and a wall jump sets it to 1),
+count: the air moves used; touching ground, a stomp, a jump pad's throw or a giant's shake resets it
+to 0 and a wall jump sets it to 1),
 `dsh` (dashing, worked out at the time of the read), `dcd` (dash cooldown end, sim ms, same unit as
 `shcd`), `cth` (catch window open, worked out at the time of the read), `ccd` (catch cooldown end,
 sim ms, same unit as `shcd`), `fx` (the active [player items](items.md#item): an object of kind to
@@ -220,61 +243,3 @@ the sim ms at which it ends, same unit as `shcd`, or 0 without an end), `clk` (t
 other players get of a player that a [cloak](items.md#item) hides, and false in the true state, also
 of a cloaked player), `team` (the player's [team](matches.md#matches), 1 or 2, only in a match room
 or a stepped room with teams, also in what the others get of it while it is cloaked)
-
-### Arrow
-
-| Item | Location |
-|------|----------|
-| `ArrowGameObject` | [arrow_game_object.go](../../../backend/pkg/server/game_objects/arrow_game_object.go) |
-| Arrow constants | [constants.go](../../../backend/pkg/server/constants/constants.go) |
-
-**States:**
-- Flying: Line-segment collision, affected by arrow gravity (20 m/s²). Each tick's move is checked
-  against the blocks in steps of at most the arrow's length, so a long tick cannot carry it through
-  a wall, and the arrow lands at the first step that touches one. A [ghost arrow](items.md#item)
-  passes through them for a while, and a [recall arrow](items.md#item) on its way back does too. One
-  that a [magnet](items.md#item) dropped falls like any other but hits nobody, and a player with
-  room that it touches picks it up. A tick that moves the arrow further than its length also hits
-  another player anywhere along that move, even if the arrow has landed by the end of it, so a late
-  tick cannot carry it past one
-- Grounded (`ag=true`): Circle collision (10px radius), can be picked up unless it is a
-  [mine](items.md#item), a black hole arrow or a recall arrow that is about to fly back. It lies
-  still, unless a black hole or a [magnet](items.md#item) pulls it
-- Destroyed (`d=true`): used up, too far outside the room, or lay too long (see Lifetime below).
-  Removed from the game on its own next tick at the latest
-
-**One use:** a player that picks up an arrow, catches it or is hit by it, also if a shield saves it,
-marks it destroyed at once, and a destroyed arrow touches nobody. So one arrow gives one pickup, one
-catch or one hit, also while it is still in the room.
-
-**Launch speed:** the speed an arrow has when it is fired. It grows evenly with the charge time,
-from 15 m/s (300 px/s, `ArrowMinLaunchSpeedMetersPerSec`) for a shot released at the press time to
-40 m/s (800 px/s, `ArrowMaxLaunchSpeedMetersPerSec`) at full charge, 0.8 s after the press. An
-arrow's velocity cap equals the fastest launch, so it never turns a shot off its aim; it only limits
-how fast an arrow falls. A shot aimed at the shooter's own position has no direction, so its arrow
-starts at rest. For the over-charge and the break, see [Player](#player).
-
-**Lifetime:** a landed arrow that nobody takes vanishes 15 s of sim time after it landed
-(`ArrowLandedLifetimeSec`), with an `object_destroyed` event. An extra arrow of a [split
-shot](items.md#item) has 10 s. A [mine](items.md#item) has its own time, and 15 s more once it has
-become an ordinary arrow. The time goes on while a magnet or a black hole moves the arrow.
-
-**Dropped arrow:** a player killed with arrows left drops one where it died. It is grounded and at
-rest from the start. So is the one that replaces an arrow that a [shield](items.md#item) absorbed,
-or a swap arrow that hit. One that stands in for an extra arrow of a [split shot](items.md#item)
-vanishes as that one would. One that stands in for a black hole arrow is a black hole arrow, which
-opens the hole there, and lies there also when the player that it hit had no arrows.
-
-**Special arrow:** an arrow fired by a player that held an [arrow item](items.md#item) has that
-item's kind as its `kind`. With `bomb` it is a **bomb arrow**, which explodes once, with `swap` a
-**swap arrow**, which trades places once, and with `bouncy` a **bouncy arrow**, which bounces before
-it lands. With `split` it is the middle arrow of a **split shot**, whose other two arrows have none.
-With `ghost` it is a **ghost arrow**, which passes through blocks. With `mine` it becomes a **mine**
-when it lands, and its `arm` is true while that mine is armed (see [Item](items.md#item)). With
-`blink` it is a **blink arrow**, which teleports its shooter once. With `blackhole` it is a **black
-hole arrow**, which opens a **black hole** where it lands, and its `rch` is the hole's reach in px
-while that is open, and 0 otherwise and for every other arrow. With `recall` it is a **recall
-arrow**, which flies back to its shooter after it landed. The `kind` of every other arrow, of a bomb
-arrow or a mine that has exploded, of a blink arrow that has hit or landed, of a mine whose time is
-up, of a black hole that has closed, of a swap, bouncy or split arrow that has landed, of a ghost
-arrow that has turned solid and of a recall arrow that has turned ordinary is empty.

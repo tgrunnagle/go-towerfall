@@ -3,19 +3,24 @@
 > **Covers**: The locks and goroutines of the server, and how several backend pods pass requests for
 > a room to the pod that holds it.
 >
-> **Code**: [`backend/pkg/server/`](../../../backend/pkg/server/),
-> [`backend/pkg/server/game_objects/`](../../../backend/pkg/server/game_objects/),
+> **Code**: [`backend/pkg/server/server.go`](../../../backend/pkg/server/server.go),
+> [`backend/pkg/server/game_room.go`](../../../backend/pkg/server/game_room.go),
+> [`backend/pkg/server/room_manager.go`](../../../backend/pkg/server/room_manager.go),
+> [`backend/pkg/server/peers.go`](../../../backend/pkg/server/peers.go),
+> [`backend/pkg/server/message_handlers.go`](../../../backend/pkg/server/message_handlers.go),
+> [`backend/pkg/server/object_manager.go`](../../../backend/pkg/server/object_manager.go),
+> [`backend/pkg/server/game_objects/player_game_object.go`](../../../backend/pkg/server/game_objects/player_game_object.go),
 > [`k8s/`](../../../k8s/)
 >
 > **Related**: [Server, rooms and events](rooms.md), [WebSocket protocol](websocket.md), [HTTP
-> API](http-api.md)
+> API](http-api.md), [SIEM events and client limits](siem-and-limits.md)
 
 ## Concurrency Model
 
 | Scope | Lock | Location | Protects |
 |-------|------|----------|----------|
 | Server | `serverLock` | [server.go](../../../backend/pkg/server/server.go) | Connection maps, activity tracking |
-| Room | `simLock` | [game_room.go](../../../backend/pkg/server/game_room.go) | The room's simulation: one event, reset, join, leave or state read at a time. Also its match, the pointer included, as the mode can change, its settings, its pending settings and its name |
+| Room | `simLock` | [game_room.go](../../../backend/pkg/server/game_room.go) | The room's simulation: one event, reset, join, leave or state read at a time. Also its match, the pointer included, as the mode can change, its settings, its pending settings, its name and every other field of `GameRoom` whose comment says `simLock` guards it, such as `teams`, `itemDrops`, `nextRoundMap` and `updateSeq` |
 | Room | `LockObject` | [game_room.go](../../../backend/pkg/server/game_room.go) | Player list and the connections of its players, stats, kill count, episode and training start time, and the [game master](match-settings.md#game-master) |
 | Stepped room | `stepLock` | [game_room.go](../../../backend/pkg/server/game_room.go) | One step at a time per stepped room |
 | Room spawn random | `lockedRand.mu` | [game_room.go](../../../backend/pkg/server/game_room.go) | Per-room random source (`*rand.Rand` is not concurrency-safe) |
@@ -35,11 +40,17 @@ goroutines, and these hold the lock from start to end:
   on the same arrow. In a match room the change of phase that follows a tick belongs to it, so a
   round ends once and no arrow outlives it.
 - A reset (`reset`), a join (`AddPlayer`) and a leave (`RemovePlayer`), with the win it may give in
-  a match. An item vote (`castItemVote`) too. An event is applied before a reset or after it, never
+  a match. An item vote (`castItemVote`) too, and the game master's actions with their checks: a
+  change of settings (`changeSettings`), a pause (`pauseMatch`), a resume (`resumeMatch`), a team
+  switch (`switchTeam`), a move (`movePlayerTeam`), and a reset in free play (`resetFreePlay`). An
+  event is applied before a reset or after it, never
   across it, so no arrow from before a reset survives it.
 - Reading the states that go into an update and taking its `seq`: `eventUpdate` applies an event and
   reads the states it changed in one hold, `fullUpdate` reads all of them. `/state` and
-  `/api/training/step` read theirs under it too.
+  `/api/training/step` read theirs under it too (`getTimedObjectStatesFor`, `getSteppedState`), and
+  `RoomName` reads the name under it.
+- Advancing a stepped room's manual clock by a tick (`stepTick` in
+  [http_handlers.go](../../../backend/pkg/server/http_handlers.go)).
 
 When ticks fall behind, the waiting ones run one after another. Each moves the room to the sim
 clock's time by then, so a late one does little.
@@ -53,7 +64,10 @@ reading holds up only itself. A connection's `WriteMutex` comes before `serverLo
 write to a connection, or wait for its `WriteMutex`, while holding `serverLock`. `serverLock` comes
 before a room's `LockObject`: the cleanup asks a room whether it has people, and the server tells a
 room who has a connection, while holding it. So a holder of `LockObject` or `simLock` never waits
-for `serverLock`.
+for `serverLock`. `serverLock` also comes before the RoomManager's `roomLock`: the cleanup looks up
+and removes rooms while holding it (`removeInactiveRooms`), and `RemoveGameRoom` stops the room's
+tick loop and waits for it with both held. The holder of `roomLock` takes no other lock but the
+SIEM queue's (`onAdd` of `AddGameRoomBelowLimit`).
 
 **One event at a time per player:** `Handle`, `GetState` and `Reset` of a player, and each step of
 the stomp check on it, hold its `eventMutex` from start to end, so a read that does not take the
