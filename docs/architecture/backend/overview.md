@@ -6,7 +6,8 @@
 > **Code**: [`backend/`](../../../backend/)
 >
 > **Related**: [Server, rooms and events](rooms.md), [HTTP API](http-api.md), [WebSocket
-> protocol](websocket.md), [Architecture index](../README.md)
+> protocol](websocket.md), [Bot players and the Bot Action API](bot-api.md), [Arrows](arrows.md),
+> [Architecture index](../README.md)
 
 Go-based authoritative game server for a Towerfall-inspired arena combat game. Handles real-time
 physics simulation, WebSocket communication, and HTTP APIs for game management and ML bot
@@ -16,7 +17,9 @@ integration.
 
 The backend is a multiplayer game server that:
 - Manages game rooms with independent tick loops (default 50 Hz)
-- Processes player inputs via WebSocket and HTTP (for bots)
+- Takes the inputs of players and of the Bot Service's bots over WebSocket, and of training over
+  HTTP: one [training step](training-step.md#training-step-api) request carries the inputs for many
+  rooms
 - Runs physics simulation with gravity, collision detection, and screen wrapping
 - Runs matches of rounds, where the last one standing scores, in rooms created with them
 - Supports training mode with higher tick frequencies (up to 20x) for ML bot training
@@ -131,12 +134,12 @@ backend/
 | To add... | Modify |
 |-----------|--------|
 | New game object type | Implement `GameObject` interface, add to `game_objects/`. One that a map places goes in `CreateMapFromFile()`, with a character of the layout, as the jump pads and spikes do, and in `ViewLayout()` if the map preview should show it |
-| New kind of item | Add its kind to `constants.go` and its effect (for an arrow item, what an arrow with that `kind` does; for the others, what `takeItem()` starts), then list it in `item_kinds.go`, which makes it drop |
+| New kind of item | Add its kind to `constants.go` and its effect (for an arrow item, what an arrow with that `kind` does; for the others, what `takeItem()` starts), then list it in `item_kinds.go`, which makes it drop. Add it to `ITEM_KINDS` (and, for an arrow item, `ARROW_ITEM_KINDS`) in bot2's [`models/constants.py`](../../../bot2/src/bot/models/constants.py), in the same order: `TestItemKinds_MatchBotObservation` in `item_kinds_test.go` and bot2's `TestItemKinds.test_match_backend` fail otherwise. Describe how to draw it in `ITEM_KINDS` of [`frontend/public/ItemKinds.js`](../../../frontend/public/ItemKinds.js), or the game client draws it as a plain marker, as a kind it does not know |
 | New state key of a player | Add it to `constants.go`, and to `CloakedState()` in `cloak.go` if it tells where the player is or what it does |
 | New HTTP endpoint | Add handler in `http_handlers.go`, register it in `RegisterRoutes()` in `routes.go`, or for a path under `/api/rooms/{id}/` in `routeRoomRequest()` there. If it makes something without a login, count it towards a [client limit](siem-and-limits.md#client-limits) after its validation, as `HandleCreateGame` does |
 | New WebSocket message | Add type to `types/api_types.go`, handler in `message_handlers.go`, and a `case` for it in the `switch msg.Type` of `handleConnection()` in `server.go` |
 | New check of a token, password or player | Report a refusal with `reportDenied()`, as the handlers do, and list a new `operation` or `reason` in [SIEM Events](siem-and-limits.md#siem-events) |
 | New SIEM event | Add a method to `siemEvents` in `siem_events.go`, with no text from a request, and a row in [SIEM Events](siem-and-limits.md#siem-events). If a client can cause it without a login, a [client limit](siem-and-limits.md#client-limits) has to bound it |
 | New event type | Add to `game_event.go`, subscribe in relevant objects, and add it to `isExternalEvent()` if clients need it. Then list any position of a player in it in `PlayerPositions()` in `cloak.go`. If all it tells is what a player does, add it to `tellsActionOf()` in `types/api_types.go` too, which finds the player by that entry |
-| New map | Add JSON + layout file to `game_maps/meta/`, with a `theme` from `ROOM_THEMES` and the canvas size of the other maps. Rooms with map rotation play it too |
+| New map | Add JSON + layout file to `game_maps/meta/` (see [Maps](maps.md#maps)), with a `theme` from `ROOM_THEMES` and the canvas size of the other maps. Rooms with map rotation play it too. Every room that is not a training room reads every map when it is created (`loadRotation()` in `game_room.go`), so a map that does not load, or has another canvas size, stops all those rooms from being created. The shipped-map tests `TestShippedLayouts_OppositeEdgesMatch`, `TestCreateMapFromFile_ShippedMaps_FallFromSpawnMissesPadsAndSpikes` and `TestGetAllMapsMetadata_ShippedMaps_OneCanvasSize` check it. Add it to `MAP_TYPES` in bot2's [`models/scenarios.py`](../../../bot2/src/bot/models/scenarios.py): bot2's `TestMapTypes.test_match_backend` fails otherwise |
 | New physics constant | Add to `constants/constants.go` |

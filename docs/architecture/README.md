@@ -14,8 +14,9 @@ files went.
 ## Backend
 
 The Go game server in `backend/` is authoritative: it holds every room in memory, runs each room's
-physics in a tick loop (50 Hz by default), and sends state to clients over WebSocket. Players send
-inputs over WebSocket, and bots over HTTP. A room plays free play or matches of rounds, has a game
+physics in a tick loop (50 Hz by default), and sends state to clients over WebSocket. Players and
+the Bot Service's bots send inputs over WebSocket; training sends the inputs of every room of an
+environment over HTTP, in one training step request. A room plays free play or matches of rounds, has a game
 master who manages its settings and bots, and can be a training room that runs faster than real
 time or a stepped room that advances only when the trainer steps it.
 
@@ -26,14 +27,18 @@ time or a stepped room that advances only when the trainer steps it.
 - [Matches: rounds, phases and lava](backend/matches.md): match terms, optional features, phases,
   scoring, map rotation, sudden death, awards, pausing
 - [Match settings, mode switches, teams and the game master](backend/match-settings.md)
-- [Game objects: player and arrow](backend/game-objects.md): moves, dash, wall jump, stomp,
-  shooting, catching, harm, arrows
+- [Game objects: the player](backend/game-objects.md): moves, dash, wall jump, stomp,
+  shooting, catching, harm, state keys
+- [Arrows](backend/arrows.md): flight, landing, pickup, lifetime, states, state keys
 - [Items: kinds, explosions and player items](backend/items.md): item types, bomb, shield,
   feather boots, magnet, cloak, giant, hot potato
 - [Items: arrow kinds and low gravity](backend/items-arrows.md): swap, bouncy, mine, split,
   ghost, blink, black hole, recall, low gravity
 - [Blocks, jump pads, spikes and crumbling platforms](backend/blocks-and-hazards.md)
-- [HTTP API](backend/http-api.md): every REST endpoint, bot players, the bot action API
+- [HTTP API](backend/http-api.md): every REST endpoint, room codes and passwords, creating,
+  joining and resetting rooms, request and response types
+- [Bot players and the Bot Action API](backend/bot-api.md): bot players, adding bots through the
+  Bot Service, the bot action API with its responses and status codes
 - [WebSocket protocol](backend/websocket.md): client and server messages, updates
 - [Concurrency model and several pods](backend/concurrency.md): locks, goroutines, passing
   requests to the pod that owns a room
@@ -46,7 +51,7 @@ time or a stepped room that advances only when the trainer steps it.
 ## bot2
 
 The Python framework in `bot2/` trains bots with Stable-Baselines3's PPO on a stepped vector
-environment: one HTTP request steps every training room on the server. A learner trains against
+environment: one HTTP request steps every room of the environment. A learner trains against
 the rule-based bot, against snapshots of itself (self-play), or on many lineups at once in worker
 processes (the lineup trainer). The champion pipeline runs lineup training until a snapshot passes
 the champion gate. Models live in a versioned registry, and the Bot Service plays them, or the
@@ -90,27 +95,32 @@ module's `initGame()`.
 | Task | Topic file | Code entry point |
 |---|---|---|
 | Add or change an HTTP endpoint | [backend/http-api.md](backend/http-api.md) | `backend/pkg/server/routes.go`, `http_handlers.go` |
+| Change bot players, adding bots or the Bot Action API | [backend/bot-api.md](backend/bot-api.md) | `backend/pkg/server/http_handlers.go`, `bot_lists.go` |
 | Add or change a WebSocket message | [backend/websocket.md](backend/websocket.md), [frontend/protocol.md](frontend/protocol.md) | `backend/pkg/server/message_handlers.go`, `frontend/public/GameModule.js` |
 | Change how a room ticks, spawns or drops items | [backend/rooms.md](backend/rooms.md) | `backend/pkg/server/game_room.go`, `item_drops.go` |
 | Change rounds, phases, scoring or lava | [backend/matches.md](backend/matches.md) | `backend/pkg/server/match.go` |
 | Change room settings, teams or the game master | [backend/match-settings.md](backend/match-settings.md) | `backend/pkg/server/settings.go`, `settings_handlers.go`, `game_master.go` |
-| Change player movement, shooting or catching | [backend/game-objects.md](backend/game-objects.md), [backend/physics.md](backend/physics.md) | `backend/pkg/server/game_objects/player_game_object.go` |
-| Add or change an item | [backend/items.md](backend/items.md), [backend/items-arrows.md](backend/items-arrows.md), [frontend/objects.md](frontend/objects.md) | `backend/pkg/server/game_objects/item_kinds.go` |
+| Change player movement, shooting or catching | [backend/game-objects.md](backend/game-objects.md), [backend/arrows.md](backend/arrows.md), [backend/physics.md](backend/physics.md) | `backend/pkg/server/game_objects/player_game_object.go` |
+| Add or change an item | [backend/items.md](backend/items.md), [backend/items-arrows.md](backend/items-arrows.md), [frontend/objects.md](frontend/objects.md), [bot/actions-and-observation.md](bot/actions-and-observation.md) | `backend/pkg/server/game_objects/item_kinds.go`, `bot2/src/bot/models/constants.py`, `frontend/public/ItemKinds.js` |
 | Add or change a hazard or a block | [backend/blocks-and-hazards.md](backend/blocks-and-hazards.md) | `backend/pkg/server/game_objects/` |
-| Add or change a map | [backend/maps.md](backend/maps.md) | `backend/pkg/server/game_maps/` |
+| Add or change a map | [backend/maps.md](backend/maps.md) | `backend/pkg/server/game_maps/`, `bot2/src/bot/models/scenarios.py` |
 | Change locking or multi-pod routing | [backend/concurrency.md](backend/concurrency.md) | `backend/pkg/server/server.go`, `peers.go` |
+| Change a deployment (compose or kind) | [backend/concurrency.md](backend/concurrency.md#several-pods), [bot/bots-and-service.md](bot/bots-and-service.md#bot-service-service) | `docker-compose.yaml`, `k8s/README.md`, `Taskfile.yml` |
 | Change the training step API or stepped rooms | [backend/training-step.md](backend/training-step.md), [bot/gym.md](bot/gym.md) | `backend/pkg/server/http_handlers.go`, `bot2/src/bot/gym/stepped_env.py` |
 | Add or change a SIEM event or a client limit | [backend/siem-and-limits.md](backend/siem-and-limits.md) | `backend/pkg/server/siem_events.go`, `client_limits.go` |
 | Change the observation or the controls | [bot/actions-and-observation.md](bot/actions-and-observation.md) | `bot2/src/bot/observation/egocentric.py`, `bot2/src/bot/controls.py` |
 | Change the reward or episode end | [bot/gym.md](bot/gym.md) | `bot2/src/bot/gym/reward.py`, `termination.py` |
 | Change training, self-play or opponents | [bot/training.md](bot/training.md) | `bot2/src/bot/training/orchestrator.py`, `self_play.py` |
 | Change the lineup trainer | [bot/lineups.md](bot/lineups.md) | `bot2/src/bot/training/lineups/` |
-| Change evaluation, the champion gate or the pipeline | [bot/evaluation-and-champions.md](bot/evaluation-and-champions.md) | `bot2/src/bot/training/policy_rollout.py`, `champion_pipeline.py` |
+| Change evaluation, the champion gate or the pipeline | [bot/evaluation-and-champions.md](bot/evaluation-and-champions.md) | `bot2/src/bot/training/policy_rollout.py`, `champion_gate.py`, `champion_pipeline.py` |
 | Change the model registry | [bot/registry.md](bot/registry.md) | `bot2/src/bot/training/registry/` |
-| Change the rule-based bot or the Bot Service | [bot/bots-and-service.md](bot/bots-and-service.md) | `bot2/src/bot/bots/`, `bot2/src/bot/service/` |
+| Change training metrics or the dashboard | [bot/registry.md](bot/registry.md#metrics-logging-trainingmetrics), [bot/cli-and-config.md](bot/cli-and-config.md#dashboard-dashboard) | `bot2/src/bot/training/metrics/`, `bot2/src/bot/dashboard/` |
+| Change the rule-based bot, bot2's game client or the Bot Service | [bot/bots-and-service.md](bot/bots-and-service.md) | `bot2/src/bot/bots/`, `bot2/src/bot/client/`, `bot2/src/bot/service/` |
 | Add or change a CLI command | [bot/cli-and-config.md](bot/cli-and-config.md) | `bot2/src/bot/cli/` |
 | Change how the client applies updates | [frontend/engine.md](frontend/engine.md) | `frontend/public/GameStateManager.js` |
-| Change drawing, sprites or render order | [frontend/rendering.md](frontend/rendering.md) | `frontend/public/Sprites.js`, `BlockLayer.js` |
+| Change the client's input, gamepad or aiming | [frontend/engine.md](frontend/engine.md) | `frontend/public/GameModule.js`, `Gamepad.js`, `Aim.js` |
+| Change the client's HTTP calls | [frontend/protocol.md](frontend/protocol.md) | `frontend/src/Api.js` |
+| Change drawing, sprites, room themes or render order | [frontend/rendering.md](frontend/rendering.md) | `frontend/public/Sprites.js`, `BlockLayer.js`, `RoomThemes.js` |
 | Change effects, the replay, the kill feed or sounds | [frontend/effects.md](frontend/effects.md) | `frontend/public/KillEffects.js`, `Replay.js`, `Sounds.js` |
 | Change the lobby or the game page | [frontend/react-app.md](frontend/react-app.md) | `frontend/src/pages/` |
 | Change the frontend build or its config | [frontend/build.md](frontend/build.md) | `frontend/package.json`, `frontend/craco.config.js` |
@@ -134,10 +144,10 @@ Each term links to the section that defines it.
   and the features they can turn off ([matches](backend/matches.md#matches),
   [match settings](backend/match-settings.md)).
 - **Game master**: the player of a room who may manage its bots, change its settings, pause a
-  match and move players between teams ([match settings](backend/match-settings.md#game-master)).
+  match at its end and move players between teams ([match settings](backend/match-settings.md#game-master)).
 - **Item** and **kind**: an object a player takes by touching it, and what it does
   ([items](backend/items.md#item)).
-- **Bot player**: a player that joined with `isBot: true` ([HTTP API](backend/http-api.md#http-api)).
+- **Bot player**: a player that joined with `isBot: true` ([bot players](backend/bot-api.md#bot-players)).
 - **Training room**: a room created with training options, which may run faster than real time
   ([training mode](backend/training-step.md#training-mode)).
 - **Stepped room**: a training room with a manual clock that advances only through the training
@@ -153,8 +163,9 @@ Each term links to the section that defines it.
   frozen copy of it in the registry, the registry's number for a model, and the models an
   episode's opponent is drawn from
   ([self-play](bot/training.md#self-play-trainingself_playpy)).
-- **Curriculum** and **gate**: ordered training steps against opponents, and the win rate a
-  step's model must reach before the next ([opponents](bot/training.md#opponents)).
+- **Curriculum** and **curriculum gate**: ordered training steps against opponents, and the win
+  rate a step's model must reach before the next ([opponents](bot/training.md#opponents)). Not the
+  champion gate, which a lineup spec's `gate` names.
 - **Scenario** and **switch**: a map plus room settings that a training room draws, and one of its
   on/off settings ([stepped vector environment](bot/gym.md#stepped-vector-environment-gymstepped_envpy)).
 - **Outcome** and **win rate**: how an episode ended for the agent, and wins over completed
@@ -162,11 +173,11 @@ Each term links to the section that defines it.
 - **Seat**, **lineup** and **lineup spec**: one opponent player in a room, the seats of one
   worker's rooms, and the YAML file a lineup trainer run reads
   ([lineup trainer](bot/lineups.md#lineup-trainer-traininglineups)).
-- **Champion**, **lineage** and **challenger run**: a model the champion pipeline promoted, the
-  champions of one difficulty, and one lineup run that tries to produce the next champion
-  ([champion pipeline](bot/evaluation-and-champions.md#champion-pipeline-trainingchampion_pipelinepy)).
-- **Champion gate**, **cell** and **difficulty**: the cells a model must all pass to become the
-  next champion, one measured rate in it, and the name of a decision interval
+- **Lineage** and **challenger run**: the champions of one difficulty, and one lineup run that
+  tries to produce the next champion ([champion pipeline](bot/evaluation-and-champions.md#champion-pipeline-trainingchampion_pipelinepy)).
+- **Champion**, **champion gate**, **cell** and **difficulty**: a model the champion pipeline
+  promoted, the cells a model must all pass to become the next champion, one measured rate in it,
+  and the name of a decision interval
   ([evaluation](bot/evaluation-and-champions.md#evaluation-trainingpolicy_rolloutpy)).
 - **Winning kill** and **replay**: the death that ends a round with a winner, and the last moments
   around it shown again ([replay](frontend/effects.md#replay-replayjs)).

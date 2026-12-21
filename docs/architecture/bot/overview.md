@@ -20,7 +20,7 @@ versioning.
 
 **Key capabilities:**
 - PPO training with Stable-Baselines3, configured from `PPOConfig`
-- A stepped vector environment: one HTTP request steps every room
+- A stepped vector environment: one HTTP request steps every room of the environment
 - Self-play: one learner trained against a pool of its own snapshots
 - The lineup trainer: one learner trained on many lineups of 1v1 and free-for-all rooms at once, in
   worker processes, from a spec file
@@ -36,19 +36,31 @@ bot2/src/bot/
 ├── geometry.py             # Displacement in a room whose edges wrap (bots and observation)
 ├── teams.py                # Teammates and enemy arrows (bots and observation)
 ├── bots/                   # Bot implementations (rule-based, trained)
-├── cli/                    # Typer CLI commands
+├── cli/                    # Typer CLI
+│   ├── commands/           # The commands: train, curriculum, model, config
 │   └── utils/              # Output and progress helpers of the commands
 ├── client/                 # Game server communication (HTTP/WebSocket)
 ├── config/                 # Configuration models (Pydantic/YAML)
 ├── dashboard/              # Training metrics visualization
 ├── gym/                    # Stepped vector environment, opponents, reward, termination
+│   └── model_opponent.py   # ModelOpponent: a registry model as the opponent
 ├── models/                 # Pydantic data models for game state
 │   ├── base.py             # Point and BaseObjectState, the base of the object models
-│   └── room_settings.py    # RoomSettings: the maps and settings a run's rooms are created with
+│   ├── room_settings.py    # RoomSettings: the maps and settings a run's rooms are created with
+│   └── scenarios.py        # MAP_TYPES, ScenarioSpec, ScenarioDeck: the scenarios rooms switch between
 ├── observation/            # State-to-observation conversion
+│   ├── egocentric.py       # EgocentricObservationBuilder: the observation
+│   ├── map_encoder.py      # MapEncoder: blocks to an occupancy grid
+│   └── normalizer.py       # NormalizationConstants: the observation's scales
 ├── service/                # The Bot Service: live bots, over an HTTP API
 └── training/               # Orchestration, metrics, model registry
+    ├── orchestrator.py     # TrainingOrchestrator: one learner against one opponent
     ├── orchestrator_config.py # OrchestratorConfig and TrainingGameConfig: a run's settings and its rooms' settings
+    ├── self_play.py        # SelfPlayTrainer: training against the learner's own snapshots
+    ├── opponent_pool.py    # OpponentPool: the snapshots self-play draws from
+    ├── policy_rollout.py   # run_policy_episodes: evaluation episodes, win rates
+    ├── champion_gate.py    # ChampionGate: the gate a champion must pass
+    ├── champion_pipeline.py # ChampionPipeline: lineages of champions
     ├── lineups/            # The lineup trainer: lineup specs, worker processes, snapshots
     ├── metrics/            # Logging infrastructure
     └── registry/           # Model persistence and versioning
@@ -58,7 +70,7 @@ bot2/scripts/
 ├── coverage_table.py       # Per-package Markdown table from a coverage.py JSON report (task bot2:test:unit:cover)
 ├── train_lineups.py        # Runs a lineup spec (bot.training.lineups); parses arguments only
 ├── train_pipeline.py       # Runs the champion pipeline (bot.training.champion_pipeline); parses arguments only
-└── train_free_for_all.py   # How ppo_gen_002 was made; takes the registry of its starting models
+└── train_free_for_all.py   # How ppo_gen_002 and 003 were made (models that predate the current observation)
 ```
 
 ## Learner (Stable-Baselines3)
@@ -66,7 +78,7 @@ bot2/scripts/
 Training uses Stable-Baselines3's `PPO` with `MlpPolicy`: separate policy and value MLPs over the
 egocentric observation, a `MultiDiscrete` action distribution over the controls, GAE with time-limit
 bootstrapping (from `infos[i]["TimeLimit.truncated"]` and `terminal_observation`), and clipped
-policy updates. `PPOConfig` (see Configuration) supplies every hyperparameter. Two slow-marked tests
+policy updates. `PPOConfig` (see [Configuration](cli-and-config.md#configuration-config)) supplies every hyperparameter. Two slow-marked tests
 in [test_sb3_learning.py](../../../bot2/tests/unit/test_sb3_learning.py) fail unless it learns
 (`task bot2:test:unit:slow`). There is no in-repo network or trainer.
 
@@ -181,7 +193,7 @@ hold <dir>/<d>/pipeline.lock; until the lineage ends:
 | Tick rate | 50 Hz | [constants.py](../../../bot2/src/bot/models/constants.py) |
 | Observation size | 581 dims, derived from `EgocentricObservationConfig` | [egocentric.py](../../../bot2/src/bot/observation/egocentric.py) |
 | Action space | `MultiDiscrete([3, 2, 2, 2, 3, 16])` | [controls.py](../../../bot2/src/bot/controls.py) |
-| Room size | 800×800 px | [constants.py](../../../bot2/src/bot/models/constants.py) |
+| Room size | 800×600 px on every shipped map (40×30 cells of 20 px), read from the game state's canvas size; the 800×800 of `ROOM_SIZE_PIXELS_X/Y` only mirrors the server's click and arrow bound | [Maps](../backend/maps.md), [constants.py](../../../bot2/src/bot/models/constants.py) |
 | Ticks per step | 4 (80 ms of sim time) | [constants.py](../../../bot2/src/bot/models/constants.py) |
 | Decision steps | 1 (the learner decides every server step); `ticks_per_step × decision_steps` at most 50 (1 s) | [orchestrator_config.py](../../../bot2/src/bot/training/orchestrator_config.py), [spec.py](../../../bot2/src/bot/training/lineups/spec.py) |
 | Live decision interval | The model's `20 × decision_ticks` ms of wall time, one decision of its training (`ticks_per_step × decision_steps` ticks); 80 ms for models whose metadata predates `decision_ticks` | [bot_manager.py](../../../bot2/src/bot/service/bot_manager.py), [model_metadata.py](../../../bot2/src/bot/training/registry/model_metadata.py) |
@@ -193,7 +205,7 @@ hold <dir>/<d>/pipeline.lock; until the lineage ends:
 | GAE lambda | 0.95 | [ppo_config.py](../../../bot2/src/bot/config/ppo_config.py) |
 | Clip range (ε) | 0.2 | [ppo_config.py](../../../bot2/src/bot/config/ppo_config.py) |
 | Num environments | 4 | [orchestrator_config.py](../../../bot2/src/bot/training/orchestrator_config.py) |
-| Episode termination (training and evaluation) | One life: first death on either side | [termination.py](../../../bot2/src/bot/gym/termination.py) |
+| Episode termination (training and evaluation) | One life in 1v1 (first death on either side); last one standing in free-for-alls | [termination.py](../../../bot2/src/bot/gym/termination.py) |
 | Room settings | The `default` map, no item drops, no sudden death, every hazard on; room i plays `map_types[i % len(map_types)]` | [room_settings.py](../../../bot2/src/bot/models/room_settings.py) |
 | Scenarios | Every map, every switch `either`; a room takes a new card every `scenario_episodes` 20 of its episodes | [scenarios.py](../../../bot2/src/bot/models/scenarios.py) |
 | Self-play snapshot interval | 500,000 env steps | [orchestrator_config.py](../../../bot2/src/bot/training/orchestrator_config.py) |
@@ -215,7 +227,8 @@ hold <dir>/<d>/pipeline.lock; until the lineage ends:
    the stepped environment is synchronous
 3. **Protocols and ABCs**: `Opponent`, `RewardFunction` and `Policy` are Protocols, for duck typing;
    `MetricsWriter` is an abstract base class that writers subclass
-4. **Frozen dataclasses**: Immutable configuration objects
+4. **Immutable value objects**: frozen dataclasses (`Controls`, `EgocentricObservationConfig`,
+   `RuleBasedBotConfig`) and frozen Pydantic models (`RoomSettings`, `ScenarioSpec`, `PPOConfig`)
 5. **Factory functions**: `stepped_env_factory()` (the orchestrator's `EnvFactory`), config
    `from_yaml()` methods
 

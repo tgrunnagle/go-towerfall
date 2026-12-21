@@ -12,7 +12,8 @@
 >
 > **Related**: [Matches: rounds, phases and lava](matches.md), [Match settings, mode switches, teams
 > and the game master](match-settings.md), [Concurrency model and several pods](concurrency.md),
-> [Training step API and training mode](training-step.md)
+> [Training step API and training mode](training-step.md), [Items: kinds, explosions and player
+> items](items.md)
 
 ## Server
 
@@ -34,7 +35,7 @@ Central coordinator managing WebSocket connections and game state broadcasting.
 - `runCleanupInactiveRooms()` - Once a minute, removes the rooms that were inactive for 10 minutes,
   have no people in them, or have had no person connected for a minute (a person who closed the page
   stays a player so they can rejoin, which kept an abandoned room, and the bots playing in it, open
-  until it was inactive), and then the [bot players](http-api.md#http-api) that never connected.
+  until it was inactive), and then the [bot players](bot-api.md#bot-players) that never connected.
   Training and stepped rooms are never removed for want of a connected person
 - `runGameMasterChecks()` - Once a second, passes on the role of each [game
   master](match-settings.md#game-master) that has had no connection for 30 s
@@ -69,8 +70,9 @@ tick loop and advances only when stepped (see [Stepped Rooms](training-step.md#s
 **Construction options:** `NewGameRoom`, `NewGameRoomWithTickConfig` and
 `NewGameRoomWithTrainingConfig` build wall-clock rooms. `WithClock(clock)` runs the room on a
 different sim clock (see [Extrapolation](physics.md#extrapolation)). `WithSeed(seed)` seeds the
-room's random source, which picks spawn locations and the kinds of items; without it the room seeds
-itself from real entropy. `AsStepped()` makes a stepped room on a new manual clock. `WithRounds(n)`
+room's random source, which picks spawn locations, the kinds of items, the candidates of an item
+vote and the winner of a tie, the maps of a rotation and the teams of a split (see the `spawnRand`
+field of `GameRoom`); without it the room seeds itself from real entropy. `AsStepped()` makes a stepped room on a new manual clock. `WithRounds(n)`
 makes a match room, `WithMapRotation()` gives it map rotation, `WithSuddenDeath()` sudden death and
 `WithTeams()` two teams, in a match room or a stepped room (see [Matches](matches.md#matches) and
 [Stepped Rooms](training-step.md#stepped-rooms)). `WithLavaDelay(d)` sets when the lava of a stepped
@@ -78,8 +80,9 @@ room with sudden death begins to rise after each reset (see Sudden death under
 [Matches](matches.md#matches)); it has no effect in any other room. `WithDisabledFeatures(names...)`
 turns [optional features](matches.md#matches) off; a training room that is not stepped ignores it.
 `WithItemDrops(kinds...)` turns on item drops (see below), of every kind if none is given; a
-training room that is not stepped refuses it. Within a tick, objects are visited in insertion order,
-so two rooms with the same seed, map and manual clock, fed the same inputs at the same ticks, play
+training room that is not stepped refuses it. Objects handle an event in the order they subscribed
+(the map's objects first when the room is created; a new map's objects after everything else), so
+two rooms with the same seed, map and manual clock, fed the same inputs at the same ticks, play
 out the same game.
 
 **Spawn locations:** a join, a respawn, a reset and the start of a round each draw a spawn location
@@ -94,7 +97,7 @@ when every one is occupied.
   where players stood before it.
 
 **Item drops:** in a room with item drops an [item](items.md#item) appears some time after the room
-was created, and then the same time after the last one was taken, on the sim clock. That time is 10
+was created, or after the game master turned items on, and then the same time after the last one was taken, on the sim clock. That time is 10
 s (`ItemDropIntervalSec`) unless the room sets its own (`WithItemDropInterval()`,
 `itemDropIntervalSec` on `POST /api/createGame`). At most one lies in the room, and it stays until a
 player takes it. At the end of each game tick, after every death of that tick, `nextItemDrop()` puts
@@ -107,7 +110,8 @@ wait again, in a round from the end of its [countdown](matches.md#matches). Once
 [lava](matches.md#matches) has begun to rise in a round, none appears until the next one, and in a
 [stepped room](training-step.md#stepped-rooms) until its next reset. Rooms have no item drops unless
 they are created with them (`itemDrops`, and `itemKinds` for some kinds only, on
-`POST /api/createGame`), and training rooms never do, except a stepped room created with them, so in
+`POST /api/createGame`), or the game master turns them on (see [Changing the
+settings](match-settings.md)), and training rooms never do, except a stepped room created with them, so in
 any other training room only spawns draw from the random source. A stepped room created with a seed
 and the same actions drops the same items at the same places and sim times.
 
@@ -118,14 +122,14 @@ gives them something to do.
 - **Candidates**: the kinds the vote is about. When the wait for the next item begins, in a round's
   countdown or while `playing` (`restartItemDrops()`), the room draws up to three different kinds
   with its random source, never the kind of the item before it (`openVote()`). With fewer than two,
-  as in a room with one or two kinds, there is no vote and the kind is drawn as above. Nor is there
+  as in a room with one kind, or with two kinds once the first item has dropped, there is no vote and the kind is drawn as above. Nor is there
   one on an item that would be due after the round's 60 s, or with [sudden
   death](matches.md#matches) once the lava has begun to rise, 40 s into `playing`, since it never
   drops.
 - **Voting**: a dead player sends `ItemVote` with one of the candidates (see [WebSocket
   Protocol](websocket.md#websocket-protocol)), and another one replaces it (`castItemVote()`, under
   `simLock`). It is dropped without an answer if the sender is alive, a spectator or a bot player,
-  the phase is not `playing`, or the kind is no candidate. The vote of a player that leaves is gone
+  the phase is not `playing`, the room's items are off, or the kind is no candidate. The vote of a player that leaves is gone
   with it (`RemovePlayer`).
 - **The drop**: the item drops when it would without a vote. Its kind is the candidate with the most
   votes, drawn with the room's random source among those that lead in a tie, and among all
@@ -209,8 +213,8 @@ lava, so that a player who dies in one of those gives its killer the kill. It ki
 players that touch [spikes](blocks-and-hazards.md#jump-pad-and-spikes), in the order they joined,
 except those that a [shield](items.md#item) saves, with the same events as a stomp, before the lava.
 
-**Lava after a tick:** in a match with [sudden death](matches.md#matches), once the lava has begun
-to rise, `ResolveLava` runs after the stomps, blasts and hot potatoes, so that a player who dies in
+**Lava after a tick:** in a match with [sudden death](matches.md#matches), or a stepped room with
+sudden death, once the lava has begun to rise, `ResolveLava` runs after the stomps, blasts and hot potatoes, so that a player who dies in
 one of those gives its killer the kill. It kills the players that the lava has reached, in the order
 they joined, except those that a [shield](items.md#item) saves, with the same events as a stomp. The
 player notes when it wraps across the lower edge (`fellOutAt`), and `ResolveLava` uses that up.
@@ -260,3 +264,13 @@ empty `killerID`, so it is no self-kill.
 | `GameObjectManager` struct | [object_manager.go](../../../backend/pkg/server/object_manager.go) |
 | `HandleEvent()` (create/destroy) | [object_manager.go](../../../backend/pkg/server/object_manager.go) |
 | `ClearNonPlayerObjects()` | [object_manager.go](../../../backend/pkg/server/object_manager.go) |
+
+- `RemoveObject` leaves a nil entry in `Objects`, so `GetObject(id)` returns `(nil, true)` for a
+  removed object. `RemovePlayer` relies on this: only nil tells that the player is already gone.
+  `ClearNonPlayerObjects` is the only call that deletes those entries.
+- `GetAllObjects` returns the map's objects first, in the order the map was built in, then the other
+  objects in the order they were added.
+- The manager holds the room's current map (`CurrentMap()`, `setMap()`), guarded by its `Mutex`.
+  `GameRoom.setMap()` moves the event subscriptions from the old map's objects to the new one's.
+- `statesOf` and `GetAllStates` must not be called with the manager's `Mutex` held: a player's
+  `GetState` waits for the event the player is handling.

@@ -2,8 +2,13 @@
 
 > **Covers**: The SIEM events the server sends over OTLP, and the limits per client.
 >
-> **Code**: [`backend/pkg/server/`](../../../backend/pkg/server/),
-> [`backend/pkg/siemexport/`](../../../backend/pkg/siemexport/)
+> **Code**: [`backend/pkg/server/siem_events.go`](../../../backend/pkg/server/siem_events.go),
+> [`backend/pkg/server/client_limits.go`](../../../backend/pkg/server/client_limits.go),
+> [`backend/pkg/server/client_address.go`](../../../backend/pkg/server/client_address.go),
+> [`backend/pkg/server/server.go`](../../../backend/pkg/server/server.go),
+> [`backend/pkg/server/http_handlers.go`](../../../backend/pkg/server/http_handlers.go),
+> [`backend/pkg/server/room_manager.go`](../../../backend/pkg/server/room_manager.go),
+> [`backend/pkg/siemexport/export.go`](../../../backend/pkg/siemexport/export.go)
 >
 > **Related**: [HTTP API](http-api.md), [Concurrency model and several pods](concurrency.md)
 
@@ -38,7 +43,7 @@ safe. Renaming or removing one is not.
 | `towerfall.room.created` | `room.id`, `room.mode`, `room.map` | A room is created. `room.map` is the map it was created on: no other event carries a map, and none is sent when map rotation or the game master changes the map, or the game master switches the mode |
 | `towerfall.room.removed` | `room.id`, `room.mode`, `reason` (`inactive`, `empty`, `unattended`, `closed`) | The cleanup removes a room, with everyone in it, or a client closes its stepped room (`closed`) |
 | `towerfall.player.joined` | `room.id`, `room.mode`, `player.id`, `role` (`player`, `spectator`) | A create or a join succeeds. Bots are players. A rejoin sends nothing |
-| `towerfall.player.left` | `room.id`, `room.mode`, `player.id` | A player exits, its connection moves to another player, or a [bot player](http-api.md#http-api) has no connection left. A person that loses its connection sends nothing |
+| `towerfall.player.left` | `room.id`, `room.mode`, `player.id` | A player exits, its connection moves to another player, or a [bot player](bot-api.md#bot-players) has no connection left. A person that loses its connection sends nothing |
 | `towerfall.player.died` | `room.id`, `room.mode`, `player.id`, `cause` (`opponent`, `other`), `killer.id` | A death outside training rooms, whose deaths at 20x speed would drown the rest. `opponent` is one that gives another player a kill, and only it has `killer.id`. A room sends at most 120 within any minute, also across resets, and further deaths only count in the stats |
 | `towerfall.match.won` | `room.id`, `player.id`, `rounds`, `team` with teams | A match is won, also because the others left. `rounds` is how many were played. In a room with [teams](matches.md#matches) it is sent once, with `team`, the team that won, and `player.id` is the member of it that joined first |
 | `towerfall.access.denied` | `operation`, `reason`, `room.id` if the room exists | Access is denied, and the client is not over its `access` [limit](#client-limits) |
@@ -52,8 +57,9 @@ denied access. `reason` is one of:
   nothing: clients make them after a room expires.
 - `wrong_password`: on a join or a reset.
 - `player_not_found`: an unknown player on a rejoin or a bot action.
-- `missing_token`: no token, or an empty one. The token is checked before the room, so the room may
-  not exist.
+- `missing_token`: no token, or an empty one. The HTTP endpoints check the token before the room,
+  so the room may not exist. A rejoin checks it after the room and the player, so it always names
+  the room.
 - `invalid_token`: a token that is not the player's, or no player's of the room.
 - `not_game_master`: on `add_bot`, `remove_bot`, `change_settings`, `pause`, `resume` or `set_team`,
   a token of a player or spectator of the room that is not its [game
@@ -152,8 +158,8 @@ the pods. A join that is passed on counts on both pods. The pod that passes a re
 header and takes the address of the pod that passed the request on, so all its clients share their
 limits there. Do not combine 0 hops with several pods.
 
-**Memory:** at most 10,000 clients are remembered. Once a minute the server forgets those whose
-limits are full again, unless they were reported to the SIEM within the last minute. Beyond 10,000
+**Memory:** at most 10,000 clients are remembered. At most once a minute, on the next counted request,
+the server forgets those whose limits are full again, unless they were reported to the SIEM within the last minute. Beyond 10,000
 it forgets the one unseen for longest. Addresses are kept only in memory: none goes into the log of
 the limits or into an event.
 

@@ -6,10 +6,11 @@
 > **Code**: [`frontend/src/`](../../../frontend/src/),
 > [`frontend/src/pages/`](../../../frontend/src/pages/),
 > [`frontend/src/components/`](../../../frontend/src/components/),
-> [`frontend/public/`](../../../frontend/public/)
+> [`frontend/public/ItemIcon.js`](../../../frontend/public/ItemIcon.js),
+> [`frontend/public/Pause.js`](../../../frontend/public/Pause.js)
 >
 > **Related**: [API client and WebSocket communication](protocol.md), [Game engine and
-> state](engine.md), [HTTP API](../backend/http-api.md)
+> state](engine.md), [HTTP API](../backend/http-api.md), [Build configuration](build.md)
 
 ## React Application
 
@@ -72,8 +73,8 @@ options, and the line under that window's button does not count it.
 **Advanced options** opens
 [AdvancedOptionsDialog](../../../frontend/src/components/AdvancedOptionsDialog.js), a `<dialog>`
 with the settings of a game other than its map, rounds and teams: New map every round, Sudden death,
-Items, Item Drop Rate, and a checkbox per [optional feature](../backend/matches.md#matches), all
-ticked at first. The window works on a draft: it opens with the choices in effect, **OK** puts its
+Items, Item Drop Rate, and a checkbox per [optional feature](../backend/matches.md#matches) (all
+features ticked at first). The window works on a draft: it opens with the choices in effect, **OK** puts its
 draft in effect and closes it, and **Cancel** or Escape closes it and drops the draft, so the line
 below the button and the request stay as they were. It is one component with its draft passed in
 (`options`, `onChange`) and its buttons' handlers (`onOk`, `onCancel`), so that the game page can
@@ -127,6 +128,13 @@ A card's picture is drawn by `drawItemIcon()` of
 [ItemIcon.js](../../../frontend/public/ItemIcon.js), which `GameModule.js` puts on `window`: the
 item's sprite, or its plain shape until the sheet loads and for a kind without a frame.
 
+**Map preview.** While the create form is open, a "Map Preview" card under the join card shows the
+selected map ([MapPreview](../../../frontend/src/components/MapPreview.js)), drawn from its `theme`
+and `layout` by `window.drawMapPreview`, which `GameModule.js` also puts on `window` (see
+[Blocks and backdrop](rendering.md#blocks-and-backdrop-blocklayerjs)). The column of options lines
+up with it (`options-aligned`). `tower_1` is preselected (`PRESELECTED_MAP_TYPE`), or else the first
+map.
+
 ### GamePage ([pages/GamePage.js](../../../frontend/src/pages/GamePage.js))
 
 Container component that extracts URL parameters and renders GameWrapper.
@@ -141,7 +149,8 @@ Redirects to `/` with `navigate('/')` if required parameters missing.
 
 The heading names the room ("Game Room: <name>"): the `roomName` of the room's settings from the
 newest full update, so that it follows a rename, and in a training room, which has no settings, the
-name of the rejoin.
+name of the rejoin. Below it the page shows "Player Name", "Room Code" and "Password" when they are
+set, from `onGameInfoChange`, so from the `RejoinGameResponse`.
 
 Above the game the page shows "Game master: <name>" for the room's [game
 master](../backend/match-settings.md#game-master), the player who may manage its bots, and "Game
@@ -180,17 +189,18 @@ while settings wait it says "These settings wait for the next round". While sett
 player's page says "Settings change next round" under the Settings button, until the full update of
 the next round. The name it can change at any time, a round included; it takes at most 64
 characters, and with it empty or only spaces OK is disabled and a hint says "The room needs a name".
-The keys typed into the field are not the game's (see `handleKeyDown`). Everyone else sees the
+The keys typed into the field are not the game's (see `handleKeyDown()` in GameModule.js). Everyone else sees the
 window read only, with "Only the game master can change the settings" and one **Close** button. The
 page loads the kinds of items once, for the window of items.
 
 **Pause.** During `match_over` the game master sees "Press O to change the settings" at the bottom
 of the canvas (`PAUSE_HINT`). O, in either case and without a modifier or a repeat, calls
 `onPauseKey` with `pause` (`pauseKeyAction()` in [Pause.js](../../../frontend/public/Pause.js)), and
-the page calls `pauseMatch()` and opens the window, which then has a "Resume" button beside OK and
+the page calls `pauseMatch()` and opens the window once the server accepts (if it refuses, nothing
+opens and only the console says why), which then has a "Resume" button beside OK and
 Cancel, also when the game master opens it again with "Settings". During `paused` O again, or that
-button, drops the window's draft, calls `resumeMatch()` and closes it. O does nothing for anyone
-else, in other phases, or typed into a text field; a checkbox of the window does not take it. The
+button, drops the window's draft, calls `resumeMatch()` and closes it once the server accepts.
+O does nothing for anyone else, in other phases, or typed into a text field; a checkbox of the window does not take it. The
 controls on the game page list O.
 
 Below that row the page renders [BotsPanel](#botspanel-componentsbotspaneljs), the "Bots" section,
@@ -199,6 +209,11 @@ room with teams [TeamsPanel](#teamspanel-componentsteamspaneljs), the "Teams" se
 passes the teams to the page through `onTeamsChange`, as it passes the game master: from the
 `scores` of the newest full update, and null in a room without teams, where the page has no Teams
 section.
+
+Below the game a player sees how to connect an Xbox controller, since the browser reports none
+before a button on it is pressed, and the controls of all devices in a `<details>` that starts
+collapsed. A spectator sees neither, but "You are spectating", how to mute with M, and in a training
+room "Training Mode - Nx Speed", "Max Duration" and "Max Kills" from the training URL parameters.
 
 ### BotsPanel ([components/BotsPanel.js](../../../frontend/src/components/BotsPanel.js))
 
@@ -225,10 +240,6 @@ Design](overview.md#hybrid-design)).
   most bots it can have", and clears with the next click.
 - **Focus:** a clicked button gives up the focus, so that Space dashes and does not press it again.
   So does the choice of a model once it changes.
-
-Below the game a player sees how to connect an Xbox controller, since the browser reports none
-before a button on it is pressed, and the controls of all devices in a `<details>` that starts
-collapsed. A spectator sees neither.
 
 ### TeamsPanel ([components/TeamsPanel.js](../../../frontend/src/components/TeamsPanel.js))
 
@@ -272,4 +283,5 @@ setRoomCode, setRoomPassword, setGameMaster, setTeams, setRoomState, onPauseKey,
   change
 - `onPauseKey` - Tells the parent that the game master pressed O, with `pause` or `resume`
 - `onMutedChange` - Updates the label of the mute button
-- `onError` - Sets the error the page shows. Each successful rejoin clears it with null
+- `onError` - Sets the error the page shows, such as a refused rejoin, the server's `ErrorMessage`
+  ("Room not found") or "Connection error". Each successful rejoin clears it with null

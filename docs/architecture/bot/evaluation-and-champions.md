@@ -33,7 +33,8 @@ does. Its own terms:
 - **Champion pipeline**: the process that trains one difficulty's lineage. Pipelines of different
   difficulties may share an output directory and run at once (`ChampionPipeline`, run by
   `scripts/train_pipeline.py <config> --difficulty <d> --url <server> --out <dir> [--resume]
-  [--device <d>]`).
+  [--device <d>]`, which gives torch 2 threads, as the worker processes are the parallelism, and
+  quiets `httpx`'s log to warnings).
 
 **The pipeline config** (`PipelineConfig`, read with `yaml.safe_load` and validated by Pydantic with
 `extra="forbid"`, `load_pipeline_config`) holds `difficulties` (the difficulties a run may train,
@@ -115,10 +116,12 @@ holds at most 256 ([HTTP API](../backend/http-api.md)).
 current run (its `stop_file`), which stops at the next step, or cuts its gate short, and saves a
 checkpoint; the pipeline then exits 3. Other difficulties' runs go on: stopping all three is three
 files. A `STOP` file there when a pipeline starts is refused, so remove it first, and so is a
-leftover `<out>/STOP`, which no pipeline reads, naming the per-difficulty path. `--resume` first
-adopts any champion of its difficulty in the champions registry that `lineage.json` does not list
+leftover `<out>/STOP`, which no pipeline reads, naming the per-difficulty path. Every start, not
+only `--resume`, first adopts any champion of its difficulty in the champions registry that `lineage.json` does not list
 (left by a stop between registering a champion and recording it), so it is not promoted again;
-another difficulty's champions are neither adopted nor an error. It then continues the current run
+another difficulty's champions are neither adopted nor an error. So a fresh lineage in an `--out`
+whose champions registry already holds champions of its difficulty continues from them. `--resume`
+then continues the current run
 from its newest checkpoint, or promotes its passing snapshot if one was registered before the stop;
 a run whose newest checkpoint is at its stop step (stopped in its last rollout) has spent its
 budget, and ends its lineage without training; a run with no checkpoint is started again in a fresh
@@ -145,7 +148,12 @@ interval nothing records, every `--decision-steps` server steps (default 1; refu
 model). It prints the interval it played at, and an `--opponent` model plays at its own interval,
 refused as above if `--ticks-per-step` does not divide it. It plays `--episodes` (default 100)
 one-life episodes on `--num-envs` (default 4) stepped rooms against `--opponent`, a stage (default
-`stationary`) or a registry model's ID, sampling actions from the policy, and prints the wins,
+`stationary`) or a registry model's ID, sampling actions from the policy. A comma-separated
+`--opponent` names one opponent per seat of a free-for-all, and `--num-opponents` (1 to 3) repeats a
+single one; with more than one seat the rooms play last one standing and the table adds wins without
+a kill. `--seed` seeds the rooms, the opponents (each seat's with `seed + seat`) and the sampled
+actions; `--max-steps` (default 750) is the step limit, whatever `--config` sets; `--registry` and
+`--server` name the registry and the game server. It prints the wins,
 losses, draws, the win rate and the decisive win rate with their 95% Wilson intervals, then the play
 counts, the share of the episodes each cause decided (`Cause Shares`: arrow, stomp and other; draws
 and wins without a kill have none), kills, deaths, K/D ratio and rewards.
@@ -193,8 +201,8 @@ opponent cells, a per-map cell for each map of the deck and 10 per-switch cells,
 episodes; the cheap rule-based cell comes first. A map added to the game joins the deck, so each
 map's share of a cell shrinks unless its episode counts are raised.
 
-Each cell compares the 95% Wilson lower bound of its rate with its threshold, as a curriculum's
-[gate](training.md#opponents) does, and passes at or above it. A cell with no decisive episode
+Each cell compares the 95% Wilson lower bound of its rate with its threshold, as the curriculum
+gate of [Opponents](training.md#opponents) does, and passes at or above it. A cell with no decisive episode
 fails. A per-switch side with no episodes, because the switch is fixed (`spikes: on`) or no map has
 the hazard, is reported as `skipped` and does not fail.
 
@@ -246,5 +254,5 @@ wins by shooting from one that wins by falling on its opponent.
 
 A registered model's metadata names the stage its final evaluation played, which for a model trained
 on `rule_based_varied` is `rule_based`, so its win rate can be compared with other runs'. A
-self-play snapshot has two evaluations, against `rule_based` and against the model before it (see
-Self-Play).
+self-play snapshot has two evaluations, against `rule_based` and, when the pool has one, against
+the model before it (see [Self-Play](training.md#self-play-trainingself_playpy)).

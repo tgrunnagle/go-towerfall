@@ -17,7 +17,7 @@
 | [model_registry.py](../../../bot2/src/bot/training/registry/model_registry.py) | `ModelRegistry` - Versioned model storage; `check_model_spaces()`, `check_checkpoint_spaces()`; `ModelNotFoundError`, `ModelFileMissingError`, `ModelAlreadyExistsError`, `LegacyModelError`, `ModelSpaceMismatchError` |
 | [model_metadata.py](../../../bot2/src/bot/training/registry/model_metadata.py) | `ModelMetadata`, `ModelFormat`, `Difficulty`, `NetworkArchitecture`, `TrainingMetrics`, `OpponentEvaluation`, `PlayCounts` |
 | [code_version.py](../../../bot2/src/bot/training/registry/code_version.py) | `checkout_commit()` - The commit of the checkout the process runs from |
-| [storage_backend.py](../../../bot2/src/bot/training/registry/storage_backend.py) | `StorageBackend` - File-based persistence |
+| [storage_backend.py](../../../bot2/src/bot/training/registry/storage_backend.py) | `StorageBackend`, `RegistryIndex` - File-based persistence and the index |
 
 **Errors:** `ModelNotFoundError` for an ID the registry does not hold, `ModelFileMissingError` (a
 `FileNotFoundError`) for an entry whose model file is not on disk, `ModelAlreadyExistsError` for an
@@ -26,7 +26,8 @@ Space checks on load below).
 
 **Key methods:** `register_sb3_model()`, `get_sb3_model()`, `get_metadata()`, `get_best_metadata()`,
 `get_latest_metadata()`, `list_models()`, `get_next_generation()`, `check_model_files()`,
-`copy_model()`, `register_copy()`, `delete_model()`
+`copy_model()`, `register_copy()`, `delete_model()`, `is_better_than()` (a higher K/D ratio of its
+training metrics)
 
 **Copying:** `copy_model()` (`bot model copy`) copies a model's file and metadata to another
 registry under the same ID. A target that has that ID refuses it with `ModelAlreadyExistsError`.
@@ -41,8 +42,9 @@ registration time, notes, difficulty and champion number.
 (`model.zip`, or `model.pt` for a native model) and its `metadata.json`. `index.yaml` lists only the
 IDs of the registry's models, in order of registration; each model's metadata is only in its own
 `metadata.json`. A model directory the index does not name is not part of the registry. Listing
-reads the index and then each listed model's metadata file; a listed model whose file is missing is
-logged and left out. A model's metadata file is written before its ID enters the index, and its ID
+reads the index and then each listed model's metadata file; a listed model whose metadata file is
+missing or unreadable is logged and left out (a missing model file is found only by
+`check_model_files()` or loading). A model's metadata file is written before its ID enters the index, and its ID
 leaves the index before its directory is removed, so the index on disk never names a model without
 its metadata. A listing takes no lock, so one that overlaps a delete can still find a listed model
 gone; it logs that model and leaves it out, as it does one whose metadata file cannot be read. An
@@ -90,6 +92,8 @@ registered, listed and compared.
 
 `get_latest_metadata()` and `get_best_metadata()` read only the index and the metadata files, no
 weights (optionally filtered to one `model_format`), and `bot model list --latest/--best` uses them.
+Latest is the most recently registered; best is the highest `training_metrics.kills_deaths_ratio`,
+which for a lineup or self-play snapshot comes from its rule-based evaluation.
 Both formats share generation numbering, model IDs and `ModelAlreadyExistsError`.
 
 `ModelMetadata.evaluations` is a list of `OpponentEvaluation` (opponent, how many of it played in
@@ -124,7 +128,9 @@ pipeline](evaluation-and-champions.md#champion-pipeline-trainingchampion_pipelin
 gate](evaluation-and-champions.md#evaluation-trainingpolicy_rolloutpy) has passed them.
 
 `ModelMetadata.git_commit` is the commit of the checkout that trained the model, read once per
-process when training is set up. It is `None` when git or the repository is not there, as in the
+process: at setup for the CLI orchestrator, and at the first registration for the lineup trainer and
+the champion pipeline, which may be hours after the run started. `register_copy()` keeps the source's
+commit, so a champion has its snapshot's. It is `None` when git or the repository is not there, as in the
 bot's container image, and in metadata written before it existed. It does not say whether the
 checkout had uncommitted changes.
 
