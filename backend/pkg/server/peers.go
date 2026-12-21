@@ -28,6 +28,9 @@ const (
 
 	// findOwnerTimeout bounds resolving and asking the peers together.
 	findOwnerTimeout = 2 * time.Second
+	// knownOwnerTimeout bounds asking the owner that the room directory names, before all peers
+	// are asked.
+	knownOwnerTimeout = time.Second
 	// peerConnectTimeout bounds connecting to a peer.
 	peerConnectTimeout = time.Second
 	// ownerAnswerTimeout bounds the wait for the owner to start its answer. Adding a bot may
@@ -131,6 +134,27 @@ func (p *peers) resolvePeers(ctx context.Context) ([]string, error) {
 	return addresses, nil
 }
 
+// findKnownOwner asks the peer that the room directory names as the owner of the room, if it
+// names one, whether it still holds the room. It returns the peer's address if it does, and ""
+// if all peers have to be asked.
+func (p *peers) findKnownOwner(ctx context.Context, key roomKey, value string) string {
+	address, roomID, found := p.directory.find(key, value)
+	if !found {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, knownOwnerTimeout)
+	defer cancel()
+	holds, err := p.holdsRoom(ctx, address, key, value)
+	if err != nil {
+		return ""
+	}
+	if !holds {
+		p.directory.forget(address, roomID)
+		return ""
+	}
+	return address
+}
+
 // findOwner asks all peers at once for the room that key names as value. It returns the
 // address of the first that holds it, or "" if every peer answered that it does not. It
 // returns an error if none holds it and one could not be asked.
@@ -210,7 +234,8 @@ func (s *Server) handlePeerRooms(w http.ResponseWriter, r *http.Request) {
 }
 
 // passOn handles a request for a room that this server does not hold, which key names as
-// value. It passes the request on to the room's owner and returns the owner's answer, or
+// value. It asks the owner that the room directory names first, and all peers if that does not
+// find the room. It passes the request on to the room's owner and returns the owner's answer, or
 // answers 503 if the owner cannot be found or reached. It reports whether it answered: it
 // does not if no peer holds the room, if a peer passed the request on already, or if the
 // server has no peers. The caller then answers that there is no such room.
@@ -220,10 +245,13 @@ func (s *Server) passOn(w http.ResponseWriter, r *http.Request, readBody []byte,
 	if s.peers == nil || len(r.Header.Values(forwardedHeader)) > 0 {
 		return false
 	}
-	owner, err := s.peers.findOwner(r.Context(), key, value)
-	if err != nil {
-		refusePassOn(w, r, http.StatusServiceUnavailable, gameServerUnavailableMessage, err)
-		return true
+	owner := s.peers.findKnownOwner(r.Context(), key, value)
+	if owner == "" {
+		var err error
+		if owner, err = s.peers.findOwner(r.Context(), key, value); err != nil {
+			refusePassOn(w, r, http.StatusServiceUnavailable, gameServerUnavailableMessage, err)
+			return true
+		}
 	}
 	if owner == "" {
 		return false

@@ -528,7 +528,7 @@ func TestPeers_SlowPeer_DoesNotDelayJoin(t *testing.T) {
 
 func TestPeers_ForwardedRequest_StaysLocal(t *testing.T) {
 	t.Parallel()
-	for name, knowsOwner := range map[string]bool{"unknown room": false} {
+	for name, knowsOwner := range map[string]bool{"unknown room": false, "room in the directory": true} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			pods := startPeers(t, 2)
