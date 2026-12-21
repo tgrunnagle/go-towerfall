@@ -54,7 +54,8 @@ func (p *PlayerGameObject) heldItem() string {
 // player that has a shield or a hot potato leaves another one where it is too. One that has
 // feather boots, a magnet, a cloak or the giant item takes a new one, and its time starts again at
 // now, the sim time of the tick that takes the item. A room item starts its effect at now too.
-// A taken item is marked destroyed at once, so that nobody else takes it in the same tick.
+// A taken item is marked destroyed at once, so that nobody else takes it in the same tick, and
+// counts as an item pickup unless it is a hot potato.
 func (p *PlayerGameObject) takeItem(roomID string, item *ItemGameObject, now time.Time) *GameEvent {
 	switch {
 	case item.itemType == ItemTypeArrow:
@@ -83,6 +84,10 @@ func (p *PlayerGameObject) takeItem(roomID string, item *ItemGameObject, now tim
 		p.startHotPotato(now)
 	case item.Kind() == constants.ItemKindLowGravity:
 		p.roomEffects.startLowGravity(now)
+	}
+	// A hot potato hurts whoever holds it, so taking one is not counted
+	if item.Kind() != constants.ItemKindHotPotato {
+		p.actionCounts.ItemPickups++
 	}
 	item.SetState(constants.StateDestroyed, true)
 	x, _ := item.GetStateValue(constants.StateX)

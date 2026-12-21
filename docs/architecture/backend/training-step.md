@@ -56,7 +56,7 @@ Response:
       "lava": { "startMs": 41000, "endMs": 61000, "fromY": 640, "toY": -40 },
       "cloaked": { "<playerId>": { "clk": true } },
       "playerStats": {
-        "<playerId>": { "kills": 0, "deaths": 0, "stompKills": 0, "catches": 0, "arrowsShot": 0, "dashes": 0 }
+        "<playerId>": { "kills": 0, "deaths": 0, "stompKills": 0, "catches": 0, "arrowsShot": 0, "dashes": 0, "arrowPickups": 0, "itemPickups": 0 }
       }
     },
     { "roomId": "…", "errorCode": "not_found", "error": "room not found" }
@@ -92,8 +92,12 @@ counts as a death and as nobody's kill. The player's game object counts the rest
 the server applies the action: `stompKills` (the kills that were stomps; a kill by a
 [blast](items.md#item) is not one), `catches` (arrows caught, also when the player had no room for
 them), `arrowsShot` (arrows fired, [special arrows](arrows.md#arrow) included; a cancelled or
-broken shot fires none, and a dropped arrow is not shot) and `dashes` (dashes started; a refused one
-is not). `/api/rooms/{id}/stats` reports only `kills` and `deaths`.
+broken shot fires none, and a dropped arrow is not shot), `dashes` (dashes started; a refused one
+is not), `arrowPickups` and `itemPickups`. An **arrow pickup** is the player taking a loose arrow
+lying in the room, or one a magnet dropped, into its quiver, which it does only while it holds fewer
+than 4 arrows; a catch is not one, and neither is a recall arrow that comes back. An **item pickup**
+is the player taking an [item](items.md#item) other than a hot potato from the room; an item that it
+leaves where it is, such as a second shield, does not count. `/api/rooms/{id}/stats` reports only `kills` and `deaths`.
 
 **Response entries:** `simTimeMs` is the room's manual clock in milliseconds. It only increases, and
 a reset does not rewind it, so it shares a time base with the `shts`, `shcd`, `dcd`, `ccd` and `fx`

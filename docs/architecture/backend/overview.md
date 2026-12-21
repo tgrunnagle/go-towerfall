@@ -76,7 +76,7 @@ backend/
     │   │   ├── teams.go              # A player's team, and CanHarm(): who can harm whom
     │   │   ├── player_game_object.go # Player entity with input/combat
     │   │   ├── player_movement.go    # Player movement, wall push-out, room wrap
-    │   │   ├── action_counts.go      # Stomp kills, catches, shots and dashes per player
+    │   │   ├── action_counts.go      # Stomp kills, catches, shots, dashes and pickups per player
     │   │   ├── player_dash.go        # Dash: start, direction, end rule
     │   │   ├── player_jump.go        # Jump and wall jump
     │   │   ├── player_catch.go       # Arrow catch: window, cooldown

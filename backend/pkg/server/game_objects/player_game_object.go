@@ -541,6 +541,7 @@ func (p *PlayerGameObject) handleGameTick(event *GameEvent, roomObjects []GameOb
 				// Pick up arrow if we have room
 				if arrowCount, exists := p.GetStateValue(constants.StateArrowCount); exists && arrowCount.(int) < constants.PlayerMaxArrows {
 					p.SetState(constants.StateArrowCount, arrowCount.(int)+1)
+					p.actionCounts.ArrowPickups++
 					// Mark arrow as destroyed
 					obj.SetState(constants.StateDestroyedAtX, collisionPoints[0].X)
 					obj.SetState(constants.StateDestroyedAtY, collisionPoints[0].Y)
