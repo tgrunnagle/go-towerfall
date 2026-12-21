@@ -102,7 +102,10 @@ counts as `play`); metadata written before it existed loads with an empty list, 
 written before `play` existed loads with `None` there. One without `num_opponents` had one opponent.
 When the seats had different opponents, `opponent` lists them comma-separated, one per seat, as
 `bot model evaluate --opponent` takes them (`ppo_gen_001,ppo_gen_002`), and `num_opponents` is the
-length of the list; `opponent_label` shows it as `ppo_gen_001 + ppo_gen_002`.
+length of the list; `opponent_label` shows it as `ppo_gen_001 + ppo_gen_002`. `teammate` names who
+played the model's teammate in a 2v2 room with teams (a lineup run's evaluation with a teammate), or
+is `None` (also in metadata written before it existed); `opponent_label` adds it after `with`, as
+`rule_based x2 with latest`.
 
 `ModelMetadata.decision_ticks` (**decision ticks**) is the model's decision interval in 20 ms ticks:
 a live bot of it decides at most every `20 × decision_ticks` ms (`decision_interval_ms`; see

@@ -7,7 +7,8 @@ The parent owns the learner and the opponent pool. As in self-play
 (`SelfPlayTrainer`), at the first update boundary at or after each multiple of the
 spec's snapshot interval the learner is evaluated and registered as the registry's
 next generation, a snapshot: against `rule_based`, against the run's latest model
-and against each of the spec's extra evaluations. The snapshot joins the pool and
+and against each of the spec's extra evaluations, those with a teammate in 2v2
+rooms with teams. The snapshot joins the pool and
 becomes `latest`, and its weights reach every worker before the next rollout, so
 which weights play depends on the step count, not on the wall clock. Every model
 plays at its own decision interval, and the learner decides every `decision_steps`
@@ -76,7 +77,17 @@ from bot.training.lineups.seats import (
     SEAT_KEYWORDS,
     PoolState,
 )
-from bot.training.lineups.spec import LearningRateSchedule, SpecFile, check_spec
+from bot.training.lineups.spec import (
+    LearningRateSchedule,
+    Lineup,
+    Rewards,
+    SpecFile,
+    TeamLineup,
+    check_spec,
+    lineup_label,
+    opponent_seats,
+    teammate_seats,
+)
 from bot.training.lineups.vec_env import LineupVecEnv
 from bot.training.lineups.worker import (
     SnapshotUpdate,
@@ -98,6 +109,7 @@ from bot.training.registry import (
     TrainingMetrics,
     check_checkpoint_spaces,
 )
+from bot.training.registry.model_metadata import evaluation_label
 
 logger = logging.getLogger(__name__)
 
@@ -138,6 +150,9 @@ class EvalEnvSpec:
         scenarios: The scenarios the rooms draw, in place of room_settings: the
             run's
         scenario_episodes: Episodes a room plays in a scenario, with scenarios
+        teammate: Who plays the learner's teammate, as the evaluation names it,
+            in 2v2 rooms with teams; None without one
+        teammate_player: The teammate's opponent object, with teammate
     """
 
     opponent: str
@@ -150,6 +165,8 @@ class EvalEnvSpec:
     room_settings: RoomSettings = field(default_factory=RoomSettings)
     scenarios: ScenarioSettings | None = None
     scenario_episodes: int = DEFAULT_SCENARIO_EPISODES
+    teammate: str | None = None
+    teammate_player: Opponent | None = None
 
 
 EvalEnvFactory = Callable[[EvalEnvSpec], VecEnv]
@@ -157,7 +174,9 @@ EvalEnvFactory = Callable[[EvalEnvSpec], VecEnv]
 
 
 def stepped_eval_env_factory(url: str) -> EvalEnvFactory:
-    """The default evaluation environment: stepped rooms on the game server."""
+    """The default evaluation environment: stepped rooms on the game server, 2v2
+    rooms with teams when the evaluation has a teammate, whose episodes the last
+    one standing of the other team ends."""
 
     def make(spec: EvalEnvSpec) -> VecEnv:
         return SteppedVecEnv(
@@ -168,6 +187,7 @@ def stepped_eval_env_factory(url: str) -> EvalEnvFactory:
             decision_steps=spec.decision_steps,
             opponent=spec.opponents[0],
             extra_opponents=spec.opponents[1:],
+            teammate=spec.teammate_player,
             termination_config=(
                 TerminationConfig.one_life(spec.max_episode_steps)
                 if spec.num_opponents == 1
@@ -519,8 +539,7 @@ class LineupTrainer:
         """Every model a seat may draw: those named, the latest, and the pool's."""
         needed = {
             name
-            for lineup in self.spec.lineups
-            for seat in lineup
+            for seat in self.spec.seats()
             for name in seat
             if name not in SEAT_KEYWORDS
         }
@@ -547,14 +566,11 @@ class LineupTrainer:
                 url=self._server_url,
                 num_envs=spec.rooms_per_worker,
                 seed=spec.seed,
-                lineup=tuple(tuple(seat) for seat in lineup),
+                lineup=tuple(tuple(seat) for seat in opponent_seats(lineup)),
+                teammates=tuple(tuple(seat) for seat in teammate_seats(lineup)),
                 max_episode_steps=spec.max_episode_steps,
                 decision_steps=spec.decision_steps,
-                reward=(
-                    spec.free_for_all_reward
-                    if len(lineup) > 1
-                    else spec.one_v_one_reward
-                ).model_dump(),
+                reward=self._lineup_reward(lineup).model_dump(),
                 sampling=spec.opponent_sampling.to_sampling(),
                 policies=weights,
                 decision_ticks=decision_ticks,
@@ -568,6 +584,14 @@ class LineupTrainer:
             )
             for index, lineup in enumerate(spec.lineups)
         ]
+
+    def _lineup_reward(self, lineup: Lineup) -> Rewards:
+        """The reward of a lineup's rooms: the team, free-for-all or 1v1 reward."""
+        if isinstance(lineup, TeamLineup):
+            return self.spec.team_reward
+        if len(lineup) > 1:
+            return self.spec.free_for_all_reward
+        return self.spec.one_v_one_reward
 
     def _entropy(self, steps: int) -> float:
         return self.spec.entropy.value(steps, self.start_steps, self.spec.planned_steps)
@@ -734,7 +758,7 @@ class LineupTrainer:
                     "  %6.1f%% won, %4.0f steps: %s",
                     100 * wins / len(episodes),
                     length,
-                    " + ".join("/".join(seat) for seat in lineup),
+                    lineup_label(lineup),
                 )
         self._log_scenarios()
 
@@ -788,8 +812,9 @@ class LineupTrainer:
             evaluations.append(self._evaluate(previous, 1))
         evaluations.extend(
             self._evaluate(
-                previous if extra.opponent == LATEST and previous else extra.opponent,
+                self._resolve_latest(extra.opponent),
                 extra.num_opponents,
+                teammate=extra.teammate,
             )
             for extra in self.spec.extra_evaluations
         )
@@ -926,10 +951,25 @@ class LineupTrainer:
             self._state.policies, opponent, DEFAULT_TICKS_PER_STEP
         )
 
+    def _resolve_latest(self, name: str) -> str:
+        """The model an evaluation's `latest` plays: the run's latest model (the
+        snapshot's previous one, as the snapshot is not yet published), or the
+        name itself for anything else."""
+        return self.latest if name == LATEST and self.latest else name
+
     def _evaluate(
-        self, opponent: str, num_opponents: int
+        self,
+        opponent: str,
+        num_opponents: int,
+        *,
+        teammate: str | None = None,
     ) -> tuple[OpponentEvaluation, dict[str, float]]:
-        """Play the spec's evaluation episodes against an opponent."""
+        """Play the spec's evaluation episodes against an opponent.
+
+        With a teammate, as the spec names it, the rooms are 2v2 with teams. Its
+        `latest` plays the run's latest model, and the evaluation is recorded
+        under the teammate's name, such as `rule_based x2 with latest`.
+        """
         episodes = self.spec.eval_episodes
         env = self._eval_env_factory(
             EvalEnvSpec(
@@ -945,6 +985,14 @@ class LineupTrainer:
                 room_settings=self.spec.room_settings,
                 scenarios=self.spec.scenario_settings,
                 scenario_episodes=self.spec.scenario_episodes,
+                teammate=teammate,
+                teammate_player=(
+                    None
+                    if teammate is None
+                    else self._eval_opponent(
+                        self._resolve_latest(teammate), num_opponents
+                    )
+                ),
             )
         )
         try:
@@ -954,9 +1002,8 @@ class LineupTrainer:
         summary = result.summary()
         low, high = result.win_rate_interval()
         logger.info(
-            "Evaluation vs %s%s: %d episodes, win rate %.3f (95%% CI %.3f to %.3f)",
-            opponent,
-            f" x{num_opponents}" if num_opponents > 1 else "",
+            "Evaluation vs %s: %d episodes, win rate %.3f (95%% CI %.3f to %.3f)",
+            evaluation_label([opponent] * num_opponents, teammate),
             result.episodes,
             result.win_rate,
             low,
@@ -965,6 +1012,7 @@ class LineupTrainer:
         evaluation = OpponentEvaluation(
             opponent=opponent,
             num_opponents=num_opponents,
+            teammate=teammate,
             episodes=result.episodes,
             wins=result.wins,
             losses=result.losses,
@@ -1007,6 +1055,7 @@ class LineupTrainer:
             "num_envs": state.env.num_envs,
             "one_v_one_reward": spec.one_v_one_reward.model_dump(),
             "free_for_all_reward": spec.free_for_all_reward.model_dump(),
+            "team_reward": spec.team_reward.model_dump(),
         }
         model_id = state.registry.register_sb3_model(
             model=state.learner,

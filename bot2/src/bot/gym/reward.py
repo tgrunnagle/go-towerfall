@@ -44,6 +44,9 @@ class RewardConfig:
             of kill_reward. Default: None, the same as kill_reward
         win_reward: Reward for winning the episode, on top of its kills. The
             environment adds it. Default: 0.0
+        teammate_kill_reward: Reward for each kill of the agent's teammate, by
+            arrow or stomp, in a room with teams. It is not the agent's kill.
+            The environment adds it. Default: 0.0
     """
 
     kill_reward: float = 1.0
@@ -51,6 +54,7 @@ class RewardConfig:
     timestep_penalty: float = -0.001
     stomp_kill_reward: float | None = None
     win_reward: float = 0.0
+    teammate_kill_reward: float = 0.0
 
 
 class RewardFunction(Protocol):

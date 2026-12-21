@@ -22,8 +22,8 @@ versioning.
 - PPO training with Stable-Baselines3, configured from `PPOConfig`
 - A stepped vector environment: one HTTP request steps every room of the environment
 - Self-play: one learner trained against a pool of its own snapshots
-- The lineup trainer: one learner trained on many lineups of 1v1 and free-for-all rooms at once, in
-  worker processes, from a spec file
+- The lineup trainer: one learner trained on many lineups of 1v1, free-for-all and 2v2 team rooms at
+  once, in worker processes, from a spec file
 - Model registry with versioning and metadata tracking
 - TensorBoard integration and dashboard visualization
 

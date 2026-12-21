@@ -1,8 +1,9 @@
 """A lineup worker: the process that steps one lineup's rooms on the parent's commands.
 
 Each worker holds one lineup's rooms, a `SteppedVecEnv` with one opponent player
-per seat, and plays its frozen models in numpy (`NumpyPolicy`). It never reads the
-registry or a weights file: the parent sends the weights and decision interval of
+per seat (and in a team lineup, one teammate player of its teammate seat, the
+rooms 2v2 with teams), and plays its frozen models in numpy (`NumpyPolicy`). It
+never reads the registry or a weights file: the parent sends the weights and decision interval of
 every model its seats may draw when it starts, and the new snapshot's weights and
 decision interval and the pool with it at each snapshot, before the next rollout.
 Each model plays at its own interval (`ModelOpponent`).
@@ -56,6 +57,7 @@ class WorkerEnvSpec:
         max_episode_steps: Server steps before an episode is a draw
         decision_steps: Server steps each decision of the learner spans
         opponents: One opponent per seat, in order
+        teammate: Who plays the learner's teammate in a team lineup, else None
         termination_config: When an episode ends (`TerminationConfig`)
         reward_config: The reward function's settings (`RewardConfig`)
         room_settings: What the rooms are created with
@@ -75,6 +77,7 @@ class WorkerEnvSpec:
     room_settings: RoomSettings = field(default_factory=RoomSettings)
     scenarios: ScenarioSettings | None = None
     scenario_episodes: int = DEFAULT_SCENARIO_EPISODES
+    teammate: Any | None = None
 
 
 def stepped_env(spec: WorkerEnvSpec) -> Any:
@@ -89,6 +92,7 @@ def stepped_env(spec: WorkerEnvSpec) -> Any:
         decision_steps=spec.decision_steps,
         opponent=spec.opponents[0],
         extra_opponents=spec.opponents[1:],
+        teammate=spec.teammate,
         termination_config=spec.termination_config,
         reward_config=spec.reward_config,
         room_settings=spec.room_settings,
@@ -108,7 +112,7 @@ class WorkerConfig:
         url: The game server's base URL
         num_envs: Rooms to step
         seed: The spec's seed; the rooms' seed adds the index to it
-        lineup: The seats, each a tuple of names
+        lineup: The opponent seats, each a tuple of names
         max_episode_steps: Server steps before an episode is a draw
         decision_steps: Server steps each decision of the learner spans
         reward: `RewardConfig`'s fields for this lineup's rooms
@@ -122,6 +126,8 @@ class WorkerConfig:
         scenario_episodes: Episodes a room plays in a scenario, with scenarios
         env_factory: Builds the worker's environment; a module-level function, so
             that it pickles
+        teammates: The teammate seat of a team lineup, a tuple of names, else
+            none; it draws as the seat after the opponent seats
     """
 
     index: int
@@ -140,6 +146,13 @@ class WorkerConfig:
     scenarios: ScenarioSettings | None = None
     scenario_episodes: int = DEFAULT_SCENARIO_EPISODES
     env_factory: Callable[[WorkerEnvSpec], Any] = field(default=stepped_env)
+    teammates: tuple[tuple[str, ...], ...] = ()
+
+    @property
+    def seats(self) -> tuple[tuple[str, ...], ...]:
+        """Every seat, the opponent seats first and then the teammate seat, each
+        drawn as the seat of its index."""
+        return self.lineup + self.teammates
 
 
 @dataclass(frozen=True)
@@ -220,7 +233,7 @@ def _make_seat(
     from bot.gym.model_opponent import ModelOpponent
     from bot.gym.opponents import RuleBasedOpponent, VariedRuleBasedOpponent
 
-    names = config.lineup[seat]
+    names = config.seats[seat]
     loaded: dict[str, NumpyPolicy] = {}
 
     def load_policy(model_id: str) -> NumpyPolicy:
@@ -261,9 +274,11 @@ def run_worker(connection: Connection, config: WorkerConfig) -> None:
     decision_ticks = dict(config.decision_ticks)
     env = None
     try:
-        opponents = [
-            _make_seat(config, seat, policies, decision_ticks) for seat in range(seats)
+        players = [
+            _make_seat(config, seat, policies, decision_ticks)
+            for seat in range(len(config.seats))
         ]
+        opponents = players[:seats]
         env = config.env_factory(
             WorkerEnvSpec(
                 index=config.index,
@@ -273,6 +288,7 @@ def run_worker(connection: Connection, config: WorkerConfig) -> None:
                 max_episode_steps=config.max_episode_steps,
                 decision_steps=config.decision_steps,
                 opponents=opponents,
+                teammate=players[seats] if config.teammates else None,
                 termination_config=(
                     TerminationConfig.last_one_standing(seats, config.max_episode_steps)
                     if seats > 1

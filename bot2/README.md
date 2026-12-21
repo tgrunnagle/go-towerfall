@@ -225,11 +225,16 @@ of those first.
 
 ### The lineup trainer
 
-The lineup trainer trains one model on many kinds of room at once, 1v1 and free-for-all,
-against frozen models, the rule-based bots and its own snapshots. Each **lineup**, the
-seats of one kind of room, is stepped in a worker process of its own, and a **lineup
-spec** (a YAML file) names the run's starting model, lineups, schedules, rewards,
-intervals and seed. Like self-play, it registers a snapshot, evaluated against
+The lineup trainer trains one model on many kinds of room at once, 1v1, free-for-all and
+2v2 with teams, against frozen models, the rule-based bots and its own snapshots. Each
+**lineup**, the seats of one kind of room, is stepped in a worker process of its own, and
+a **lineup spec** (a YAML file) names the run's starting model, lineups, schedules,
+rewards, intervals and seed. A lineup is a list of seats (one is 1v1, more a
+free-for-all) or a team lineup, `{teammates: [seat], opponents: [seat, seat]}`: the
+learner and its teammate against two opponents. Team lineups reward with `team_reward`,
+whose `teammate_kill_reward` (0.25 unless set) pays the learner for each of its
+teammate's kills, and an extra evaluation's `teammate` (with `num_opponents: 2`) plays
+its rooms 2v2, recorded as, for example, `rule_based x2 with latest`. Like self-play, it registers a snapshot, evaluated against
 `rule_based`, its latest model and the spec's extra evaluations, at each multiple of the
 snapshot interval, and draws `latest` and `pool` seats from them. The game server needs
 `TRAINING_STEP_API_ENABLED=true`, which `task compose` sets; its port is the backend's.

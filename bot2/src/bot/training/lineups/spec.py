@@ -1,13 +1,14 @@
 """The lineup spec: a YAML file naming everything a lineup trainer run trains with.
 
 A spec names the run's starting model (a registry ID in the run's registry), or
-the network of a new one, its lineups (one worker process each, a list of seats;
-see `seats`), the rooms per worker, the room settings (maps, items, hazards and
-lava; see `RoomSettings`) or the scenarios its rooms draw (see
-`bot.models.scenarios`), the learner's decision steps, the planned and stop
-steps, the seed, the learning-rate and entropy schedules, PPO settings, the 1v1
-and free-for-all rewards, the snapshot and checkpoint intervals, the evaluation
-episodes, extra evaluations, the champion gate its snapshots must pass, and
+the network of a new one, its lineups (one worker process each, a list of seats,
+or a team lineup of one teammate seat and two opponent seats; see `seats`), the
+rooms per worker, the room settings (maps, items, hazards and lava; see
+`RoomSettings`) or the scenarios its rooms draw (see `bot.models.scenarios`), the
+learner's decision steps, the planned and stop steps, the seed, the learning-rate
+and entropy schedules, PPO settings, the 1v1, free-for-all and team rewards, the
+snapshot and checkpoint intervals, the evaluation episodes, extra evaluations
+(with a teammate, in 2v2 rooms), the champion gate its snapshots must pass, and
 notes.
 
 `load_spec` reads and validates what the file alone settles. `check_spec` checks
@@ -22,10 +23,18 @@ import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Discriminator,
+    Field,
+    Tag,
+    ValidationError,
+    model_validator,
+)
 
 from bot.config.ppo_config import ACTIVATIONS, NetworkConfig
 from bot.models import DEFAULT_TICKS_PER_STEP, MAX_TICKS_PER_STEP, RoomSettings
@@ -35,6 +44,7 @@ from bot.models.scenarios import (
     ScenarioSettings,
     ScenarioSpec,
 )
+from bot.teams import TEAM_SIZE
 from bot.training.champion_gate import GateConfig, check_previous
 from bot.training.lineups.seats import (
     LATEST,
@@ -144,6 +154,15 @@ class Rewards(BaseModel):
     timestep_penalty: float = -0.001
     stomp_kill_reward: float | None = None
     win_reward: float = 0.0
+    teammate_kill_reward: float = 0.0
+
+
+class TeamRewards(Rewards):
+    """The reward of team lineups: as `Rewards`, but a teammate's kill earns the
+    learner a quarter of the default kill reward unless the spec says otherwise,
+    also when it sets other fields."""
+
+    teammate_kill_reward: float = 0.25
 
 
 class ExtraEvaluation(BaseModel):
@@ -152,13 +171,17 @@ class ExtraEvaluation(BaseModel):
     Attributes:
         opponent: A registry model's ID, `rule_based`, `rule_based_varied` or
             `latest` (the run's latest model when the snapshot is taken)
-        num_opponents: Opponents in each room; with more than one, a free-for-all
+        num_opponents: Opponents in each room; with more than one, a free-for-all,
+            or with a teammate, the other team
+        teammate: Who plays the learner's teammate, as `opponent` names it; its
+            rooms are then 2v2, with teams, and need num_opponents 2
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     opponent: str = Field(min_length=1)
     num_opponents: int = Field(1, ge=1, le=3)
+    teammate: str | None = Field(None, min_length=1)
 
 
 class OpponentSamplingSpec(BaseModel):
@@ -201,7 +224,63 @@ class LineupGate(BaseModel):
 
 
 Seat = list[str]
-Lineup = list[Seat]
+
+
+class TeamLineup(BaseModel):
+    """A lineup whose rooms have teams, two against two: the learner and the player
+    of its teammate seat against the players of its two opponent seats.
+
+    Attributes:
+        teammates: The teammate seat, the only one
+        opponents: The two opponent seats
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    teammates: list[Seat] = Field(default_factory=list)
+    opponents: list[Seat]
+
+
+def _lineup_kind(value: Any) -> str:
+    """Which form a lineup takes: a mapping is a team lineup, else seats."""
+    return "team" if isinstance(value, dict | TeamLineup) else "seats"
+
+
+Lineup = Annotated[
+    Annotated[list[Seat], Tag("seats")] | Annotated[TeamLineup, Tag("team")],
+    Discriminator(_lineup_kind),
+]
+"""A lineup: a list of seats (one is 1v1, more a free-for-all), or a team lineup."""
+
+
+def opponent_seats(lineup: Lineup) -> list[Seat]:
+    """A lineup's opponent seats, in order."""
+    return lineup.opponents if isinstance(lineup, TeamLineup) else lineup
+
+
+def teammate_seats(lineup: Lineup) -> list[Seat]:
+    """A lineup's teammate seats: the one of a team lineup, else none."""
+    return lineup.teammates if isinstance(lineup, TeamLineup) else []
+
+
+def lineup_seats(lineup: Lineup) -> list[tuple[str, Seat]]:
+    """Every seat of a lineup with where it is in the lineup (`[j]`, or
+    `.opponents[j]` and `.teammates[j]`), the opponent seats first."""
+    if not isinstance(lineup, TeamLineup):
+        return [(f"[{j}]", seat) for j, seat in enumerate(lineup)]
+    return [(f".opponents[{j}]", seat) for j, seat in enumerate(lineup.opponents)] + [
+        (f".teammates[{j}]", seat) for j, seat in enumerate(lineup.teammates)
+    ]
+
+
+def lineup_label(lineup: Lineup) -> str:
+    """A lineup for display: its seats joined by `+`, each seat's entries by `/`;
+    a team lineup labelled `2v2`, its teammate seat after `with`."""
+    seats = " + ".join("/".join(seat) for seat in opponent_seats(lineup))
+    if not isinstance(lineup, TeamLineup):
+        return seats
+    mates = " + ".join("/".join(seat) for seat in lineup.teammates)
+    return f"2v2: {seats} with {mates}"
 
 
 class LineupSpec(RoomSettings):
@@ -251,6 +330,9 @@ class LineupSpec(RoomSettings):
     ppo: PPOSettings = Field(default_factory=PPOSettings)
     one_v_one_reward: Rewards = Field(default_factory=Rewards)
     free_for_all_reward: Rewards = Field(default_factory=Rewards)
+    team_reward: TeamRewards = Field(
+        default_factory=TeamRewards, description="The team lineups' reward"
+    )
     max_episode_steps: int = Field(750, ge=1, description="Steps before a draw")
     snapshot_interval: int = Field(1_000_000, ge=1)
     checkpoint_interval: int = Field(2_000_000, ge=1)
@@ -297,17 +379,31 @@ class LineupSpec(RoomSettings):
     @model_validator(mode="after")
     def _check_lineups_and_steps(self) -> LineupSpec:
         for i, lineup in enumerate(self.lineups):
-            if not lineup:
+            if isinstance(lineup, TeamLineup):
+                shape = (len(lineup.teammates), len(lineup.opponents))
+                if shape != (TEAM_SIZE - 1, TEAM_SIZE):
+                    raise ValueError(
+                        f"lineups[{i}]: a team lineup is 2v2: it needs "
+                        f"{TEAM_SIZE - 1} teammate seat and {TEAM_SIZE} opponent "
+                        f"seats, got {shape[0]} and {shape[1]}"
+                    )
+            elif not lineup:
                 raise ValueError(f"lineups[{i}]: a lineup needs at least one seat")
-            for j, seat in enumerate(lineup):
+            for where, seat in lineup_seats(lineup):
                 if not seat:
                     raise ValueError(
-                        f"lineups[{i}][{j}]: a seat needs at least one opponent"
+                        f"lineups[{i}]{where}: a seat needs at least one opponent"
                     )
                 try:
                     seat_rule_based(seat)
                 except ValueError as e:
-                    raise ValueError(f"lineups[{i}][{j}]: {e}") from e
+                    raise ValueError(f"lineups[{i}]{where}: {e}") from e
+        for k, extra in enumerate(self.extra_evaluations):
+            if extra.teammate is not None and extra.num_opponents != TEAM_SIZE:
+                raise ValueError(
+                    f"extra_evaluations[{k}]: teammate makes its rooms 2v2, which "
+                    f"need num_opponents {TEAM_SIZE}, got {extra.num_opponents}"
+                )
         if DEFAULT_TICKS_PER_STEP * self.decision_steps > MAX_TICKS_PER_STEP:
             raise ValueError(
                 f"decision_steps: {self.decision_steps} server steps of "
@@ -337,19 +433,23 @@ class LineupSpec(RoomSettings):
                 "network: required without init_model_id, to build a new learner"
             )
         for i, lineup in enumerate(self.lineups):
-            for j, seat in enumerate(lineup):
+            for where, seat in lineup_seats(lineup):
                 if LATEST in seat:
                     raise ValueError(
-                        f"lineups[{i}][{j}]: {LATEST} needs init_model_id, as a "
+                        f"lineups[{i}]{where}: {LATEST} needs init_model_id, as a "
                         "new learner has no model to play before its first snapshot"
                     )
         for k, extra in enumerate(self.extra_evaluations):
-            if extra.opponent == LATEST:
-                raise ValueError(
-                    f"extra_evaluations[{k}].opponent: {LATEST} needs "
-                    "init_model_id, as a new learner has no model before its first "
-                    "snapshot"
-                )
+            for name, entry in (
+                ("opponent", extra.opponent),
+                ("teammate", extra.teammate),
+            ):
+                if entry == LATEST:
+                    raise ValueError(
+                        f"extra_evaluations[{k}].{name}: {LATEST} needs "
+                        "init_model_id, as a new learner has no model before its "
+                        "first snapshot"
+                    )
         return self
 
     @model_validator(mode="after")
@@ -407,17 +507,21 @@ class LineupSpec(RoomSettings):
             else [("init_model_id", self.init_model_id)]
         )
         for i, lineup in enumerate(self.lineups):
-            for j, seat in enumerate(lineup):
+            for where, seat in lineup_seats(lineup):
                 named.extend(
-                    (f"lineups[{i}][{j}]", name)
+                    (f"lineups[{i}]{where}", name)
                     for name in seat
                     if name not in SEAT_KEYWORDS
                 )
-        named.extend(
-            (f"extra_evaluations[{k}].opponent", extra.opponent)
-            for k, extra in enumerate(self.extra_evaluations)
-            if extra.opponent not in EVALUATION_KEYWORDS
-        )
+        for k, extra in enumerate(self.extra_evaluations):
+            named.extend(
+                (f"extra_evaluations[{k}].{name}", entry)
+                for name, entry in (
+                    ("opponent", extra.opponent),
+                    ("teammate", extra.teammate),
+                )
+                if entry is not None and entry not in EVALUATION_KEYWORDS
+            )
         if self.gate is not None:
             named.extend(
                 (f"gate.previous[{k}]", model_id)
@@ -425,13 +529,18 @@ class LineupSpec(RoomSettings):
             )
         return named
 
+    def seats(self) -> list[Seat]:
+        """Every seat of every lineup, teammate seats included."""
+        return [seat for lineup in self.lineups for _, seat in lineup_seats(lineup)]
+
     def uses_pool(self) -> bool:
-        """Whether a seat draws from the pool."""
-        return any(POOL in seat for lineup in self.lineups for seat in lineup)
+        """Whether a seat, an opponent's or a teammate's, draws from the pool."""
+        return any(POOL in seat for seat in self.seats())
 
     def uses_latest(self) -> bool:
-        """Whether a seat plays the run's latest snapshot."""
-        return any(LATEST in seat for lineup in self.lineups for seat in lineup)
+        """Whether a seat, an opponent's or a teammate's, plays the run's latest
+        snapshot."""
+        return any(LATEST in seat for seat in self.seats())
 
 
 @dataclass(frozen=True)

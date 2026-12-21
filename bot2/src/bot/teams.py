@@ -7,6 +7,9 @@ from collections.abc import Mapping
 
 from bot.models import ArrowState, PlayerState
 
+TEAM_SIZE: int = 2
+"""Players per team in the rooms with teams training plays: two against two."""
+
 
 def are_teammates(a: PlayerState, b: PlayerState) -> bool:
     """Whether two players are of the same team: both have one and it is the same."""

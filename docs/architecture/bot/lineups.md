@@ -22,8 +22,8 @@
 | [trainer.py](../../../bot2/src/bot/training/lineups/trainer.py) | `LineupTrainer` - Learner, snapshots, checkpoints and resume |
 | [train_lineups.py](../../../bot2/scripts/train_lineups.py) | The script that runs a spec |
 
-The CLI trains against one opponent in one process. The lineup trainer trains one learner on 1v1 and
-free-for-all rooms at once, against frozen models, the rule-based bots and its own snapshots, with
+The CLI trains against one opponent in one process. The lineup trainer trains one learner on 1v1,
+free-for-all and 2v2 team rooms at once, against frozen models, the rule-based bots and its own snapshots, with
 each kind of room in a worker process of its own. It is the design of
 `scripts/train_free_for_all.py`, which made the former pretrained `ppo_gen_002` and `ppo_gen_003`
 (removed in #422), driven by a spec file and registering
@@ -41,9 +41,20 @@ snapshots as self-play does. The learner, snapshots, generations and the opponen
 - **Lineup**: the seats of one worker's rooms. One seat is a 1v1 room, with one-life episodes; more
   than one is a free-for-all, which the last one standing wins
   (`TerminationConfig.last_one_standing`).
+- **Teammate seat**: a seat whose player is on the learner's team. It takes every seat entry and
+  draws as a seat does, with the seat index after the two opponent seats (2), so the three seats of a
+  room draw independently.
+- **Team lineup** (`TeamLineup`): a lineup whose rooms have teams, two against two (see Teams under
+  [Stepped vector environment](gym.md#stepped-vector-environment-gymstepped_envpy)), written as a
+  mapping `{teammates: [seat], opponents: [seat, seat]}` in place of a list of seats. `opponents` is
+  required and `teammates` defaults to none; it needs exactly one teammate seat and two opponent seats,
+  and refuses unknown keys, each naming the lineup. Every walk over a lineup's seats (`named_models`,
+  `uses_pool`, `uses_latest`, the models sent to workers) takes the teammate seat too, so a teammate
+  seat's `latest` or `pool` sends those weights to its worker. Its rooms reward with `team_reward`.
 - **Lineup spec**: a YAML file naming a run's starting model (`init_model_id`, a registry ID in the
   run's registry) or a new network (`network`, the hidden sizes and activation as
-  `PPOConfig.network` takes them), lineups, rooms per worker (default 16), room settings (the fields of [Room
+  `PPOConfig.network` takes them), lineups (lists of seats or team lineups), rooms per worker
+  (default 16), room settings (the fields of [Room
   settings](gym.md#stepped-vector-environment-gymstepped_envpy), flat, which every worker's rooms
   and every evaluation are created with) or `scenarios` (a
   [`ScenarioSpec`](gym.md#stepped-vector-environment-gymstepped_envpy) block, which every worker's
@@ -54,12 +65,14 @@ snapshots as self-play does. The learner, snapshots, generations and the opponen
   `scenarios` is refused), decision steps (default 1; the learner decides every `decision_steps`
   server steps of the rooms' 4 ticks, at most 12, and every step count of the spec but
   `max_episode_steps` counts decisions), planned steps, stop step, seed, `max_episode_steps` (default 750, the server steps before a draw,
-  in workers and evaluations), learning-rate and entropy schedules, PPO settings, 1v1 and
-  free-for-all rewards, snapshot interval (default 1,000,000), checkpoint interval (default
-  2,000,000), `opponent_sampling` (the latest, earlier and rule-based shares of a `pool` seat's draws,
-  default 0.5, 0.3 and 0.2, which must sum to 1), evaluation episodes (default 200), extra
-  evaluations (each an `opponent` and `num_opponents`, 1 to 3), a `gate` (the champion gate, see Gate below) and
-  notes. It is read with
+  in workers and evaluations), learning-rate and entropy schedules, PPO settings, 1v1,
+  free-for-all and team rewards (`team_reward`, whose `teammate_kill_reward` is 0.25 unless the spec
+  sets it, also when it sets other fields, and the rest as the others'), snapshot interval (default
+  1,000,000), checkpoint interval (default 2,000,000), `opponent_sampling` (the latest, earlier and
+  rule-based shares of a `pool` seat's draws, default 0.5, 0.3 and 0.2, which must sum to 1),
+  evaluation episodes (default 200), extra evaluations (each an `opponent` and `num_opponents`, 1 to
+  3, and an optional `teammate`, see Snapshots below), a `gate` (the champion gate, see Gate below)
+  and notes. It is read with
   `yaml.safe_load` and validated by Pydantic, which refuses unknown keys, an empty lineup or seat, a
   seat with both rule-based stages, a `decision_steps` below 1 or above 12, room settings that break
   a rule, a stop step past the planned steps, `network` together with `init_model_id`, neither of
@@ -104,7 +117,8 @@ are every worker's rooms in the order of the lineups. A worker's frozen policies
 `VecEnv` base class. A worker's error reaches the parent as `WorkerError`, with the worker's
 traceback, and so does a worker that sends no reply to a step or reset within 600 seconds
 (`REPLY_TIMEOUT_SEC`), such as one stuck on a game-server request. Every 50 rollouts the run logs
-its step rate and each lineup's win rate and episode length over its last 3,000 episodes, and with
+its step rate and each lineup's win rate and episode length over its last 3,000 episodes (a team
+lineup labelled `2v2: <opponent seats> with <teammate seat>`), and with
 `scenarios`, how many scenarios its episodes have played, on how many maps, and its episodes by map
 (also when it stops). `LineupRunResult.scenarios` counts the training episodes of each scenario. An
 evaluation's rooms draw from a deck of their own, seeded with the evaluation seed, so every
@@ -131,12 +145,17 @@ its registry whose metadata names its spec.
 whatever its strength; its ID is whatever generation the registry gives it. It plays `eval_episodes`
 episodes against `rule_based`, against the model that was `latest` (also its `opponent_model_id`)
 and against each of the spec's extra evaluations (an opponent, which may be `latest`, and a number
-of opponents), all recorded in `evaluations` with their `num_opponents`. `TrainingMetrics` comes
+of opponents), all recorded in `evaluations` with their `num_opponents`. An extra evaluation's
+`teammate`, a seat entry as `opponent` is (a model ID, `rule_based`, `rule_based_varied` or
+`latest`), makes its rooms 2v2 with teams, `opponent` playing both opponents; it needs
+`num_opponents` 2, else the spec is refused naming the evaluation, and `check_spec` checks its
+model as an opponent's. Such an evaluation is recorded and logged with its `teammate`, as
+`rule_based x2 with latest`. `TrainingMetrics` comes
 from the `rule_based` evaluation. A new network's first snapshot has no model before it, so it is
 evaluated against `rule_based` and the extra evaluations only, and its `opponent_model_id` is None.
 Every evaluation plays the learner at the spec's `decision_steps`, and the snapshot records
 `4 × decision_steps` as its `decision_ticks`. The metadata's `hyperparameters` hold the PPO
-settings, the schedules, the rewards and `lineup_spec` (the spec's name and SHA-256), `notes` are
+settings, the schedules, the rewards (`team_reward` among them) and `lineup_spec` (the spec's name and SHA-256), `notes` are
 the spec's notes, and `total_episodes` and `training_duration_seconds` count the training episodes
 and wall-clock seconds of the process that took it. The snapshot joins the pool and becomes
 `latest`.

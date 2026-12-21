@@ -73,7 +73,8 @@ rule-based bot closes in on, aims at and shoots only players of the other team, 
 is nearer, and it dodges only [enemy
 arrows](actions-and-observation.md#egocentric-observation-observationegocentricpy), never a
 teammate's. Neural network bots see teams in their observation (`teammate` in each player slot,
-`enemy` in each arrow slot), but no shipped training has taught a model to use them.
+`enemy` in each arrow slot); a lineup run's team lineups train on them, but no shipped model has been
+trained so.
 
 **RuleBasedBot** closes in on the nearest living enemy, keeps shooting and dodges arrows.
 `decide(now_sec)` returns events, not intents: exactly what to send, in order, so its callers (the

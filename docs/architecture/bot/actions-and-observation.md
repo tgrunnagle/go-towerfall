@@ -230,10 +230,11 @@ Flags and presence are 0 or 1, and an empty slot is all zeros. Every value lies 
 × 121). A change of the layout makes every trained model unusable (see [Bot
 Service](bots-and-service.md#bot-service-service)).
 
-**Teams and training:** training creates no stepped rooms with teams yet, so it never sets
-`teammate`, and `enemy` is 1 on every arrow but the player's own: a model never sees `enemy` 0 on
-another player's arrow. A live team room gives the policy an input it never learned. Team training
-will resolve it.
+**Teams and training:** a lineup run's team lineups and 2v2 evaluations (see Teams under [Stepped
+vector environment](gym.md#stepped-vector-environment-gymstepped_envpy)) play stepped rooms with
+teams, so a model trained on them sees `teammate` 1 for its teammate and `enemy` 0 on its teammate's
+arrows. Its other rooms, and every other training, have no teams: there `teammate` is 0 and `enemy`
+is 1 on every arrow but the player's own.
 
 **Supplied time:** the builder never reads a clock. The caller passes the current time in
 milliseconds on the same time base as the `shts` (shooting start time), `shcd` (shot cooldown end),

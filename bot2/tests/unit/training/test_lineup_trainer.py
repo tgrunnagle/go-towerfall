@@ -22,8 +22,9 @@ from typing import Any
 
 import pytest
 
-from bot.gym import SteppedVecEnv
+from bot.gym import SteppedVecEnv, stepped_env
 from bot.models import RoomSettings
+from bot.training.lineups.numpy_policy import export_weights
 from bot.training.lineups.spec import load_spec
 from bot.training.lineups.trainer import (
     COMMITTED_REGISTRY_DIR,
@@ -33,6 +34,7 @@ from bot.training.lineups.trainer import (
     stepped_eval_env_factory,
 )
 from bot.training.registry import ModelMetadata, ModelRegistry
+from tests.unit.fake_training_server import FakeTrainingServer
 from tests.unit.registry_models import add_sb3_model
 from tests.unit.training.gate_fakes import (
     GATE_EPISODES,
@@ -41,7 +43,7 @@ from tests.unit.training.gate_fakes import (
     small_gate,
     write_stop,
 )
-from tests.unit.training.lineup_fakes import read_records
+from tests.unit.training.lineup_fakes import layers_digest, read_records
 from tests.unit.training.lineup_helpers import (
     ScriptedEvaluations,
     make_trainer,
@@ -186,6 +188,111 @@ class TestLineupTrainer:
         assert all(s.spikes for s in result.scenarios if s.map_type == "default")
         assert not any(s.spikes for s in result.scenarios if s.map_type == "foundry")
         assert sum(result.scenarios.values()) == sum(result.episodes)
+
+    def test_team_lineup(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """AC3.5, AC3.4, AC4.2: a team lineup whose only latest is its teammate
+        seat plays the latest weights there, its rooms are 2v2 with team_reward,
+        its snapshots record team_reward and the 2v2 evaluation under the name
+        `rule_based x2 with latest`, and two runs with one seed draw alike."""
+        team = {
+            "teammates": [["latest"]],
+            "opponents": [["rule_based"], ["rule_based_varied"]],
+        }
+        extra = {"opponent": "rule_based", "num_opponents": 2, "teammate": "latest"}
+        runs = []
+        for name in ("first", "second"):
+            directory = tmp_path / name
+            records = directory / "records"
+            records.mkdir(parents=True)
+            evaluations = ScriptedEvaluations()
+            result = make_trainer(
+                directory,
+                spec=write_spec(
+                    directory / "spec.yaml",
+                    lineups=[[["rule_based"]], team],
+                    extra_evaluations=[extra],
+                ),
+                evaluations=evaluations,
+                record_dir=records,
+                stop_after=1600,
+            ).run()
+            runs.append((result, read_records(records, "draws"), evaluations))
+
+        result, draws, evaluations = runs[0]
+        assert all(episodes > 0 for episodes in result.episodes)
+        # The teammate seat is seat 2, after the two opponent seats, and played
+        # the latest model, the starting one and then the snapshot, with its
+        # registered weights.
+        teammate_draws = [d for d in draws[1] if d["seat"] == 2]
+        assert {d["model"] for d in teammate_draws} == {"ppo_gen_000", "ppo_gen_001"}
+        registry = ModelRegistry(tmp_path / "first" / "registry")
+        for draw in teammate_draws:
+            policy = registry.get_sb3_model(draw["model"], device="cpu")[0].policy
+            assert draw["digest"] == layers_digest(export_weights(policy).layers)
+        assert {d["seat"] for d in draws[1]} == {0, 1, 2}
+        assert runs[1][1] == draws
+
+        # The team worker's rooms score with team_reward, the 1v1 worker's with
+        # one_v_one_reward.
+        rewards = read_records(tmp_path / "first" / "records", "reward")
+        assert [r["teammate_kill_reward"] for [r] in (rewards[0], rewards[1])] == [
+            0.0,
+            0.25,
+        ]
+        assert rewards[1][0]["kill_reward"] == 1.0
+
+        [snapshot] = result.snapshots
+        assert snapshot.hyperparameters["team_reward"] == {
+            "kill_reward": 1.0,
+            "death_penalty": -1.0,
+            "timestep_penalty": -0.001,
+            "stomp_kill_reward": None,
+            "win_reward": 0.0,
+            "teammate_kill_reward": 0.25,
+        }
+        assert snapshot.hyperparameters["one_v_one_reward"]["teammate_kill_reward"] == 0
+        by_label = {e.opponent_label: e for e in snapshot.evaluations}
+        assert list(by_label) == [
+            "rule_based",
+            "ppo_gen_000",
+            "rule_based x2 with latest",
+        ]
+        team_eval = by_label["rule_based x2 with latest"]
+        assert (team_eval.opponent, team_eval.num_opponents, team_eval.teammate) == (
+            "rule_based",
+            2,
+            "latest",
+        )
+        assert team_eval.episodes == EVAL_EPISODES
+        assert team_eval.wins + team_eval.losses + team_eval.draws == EVAL_EPISODES
+        stored = ModelRegistry(tmp_path / "first" / "registry").get_metadata(
+            snapshot.model_id
+        )
+        assert stored.evaluations[2].opponent_label == "rule_based x2 with latest"
+
+        # The evaluation asked for 2v2 rooms with the latest model as teammate,
+        # and the default factory builds them: the learner and the teammate on
+        # one team, the two rule-based opponents on the other.
+        spec = evaluations.specs[2]
+        assert (spec.teammate, len(spec.opponents)) == ("latest", 2)
+        assert spec.teammate_player is not None
+        assert all(s.teammate is None for s in evaluations.specs[:2])
+        server = FakeTrainingServer()
+        monkeypatch.setattr(
+            stepped_env, "CoalescingTransport", lambda: server.transport
+        )
+        env = stepped_eval_env_factory("http://fake")(spec)
+        assert isinstance(env, SteppedVecEnv)
+        assert env.teammate is spec.teammate_player
+        env.reset()
+        for i in range(env.num_envs):
+            players = env.game_state(i).players
+            mate = env.teammate_id(i)
+            assert mate is not None
+            team_of = players[env.agent_id(i)].team
+            assert players[mate].team == team_of
+            assert all(players[p].team != team_of for p in env.opponent_ids(i))
+        env.close()
 
     def test_new_network(self, tmp_path: Path) -> None:
         """AC1.1: a spec without init_model_id trains a new 64 x 64 tanh network
