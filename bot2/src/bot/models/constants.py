@@ -50,10 +50,6 @@ class GameConstants(BaseModel):
     PLAYER_STARTING_ARROWS: int = 4
     PLAYER_MAX_ARROWS: int = 4
 
-    # Bullet constants
-    BULLET_DISTANCE_PX: float = 1024.0
-    BULLET_LIFETIME_SEC: float = 0.1
-
     # Arrow constants
     ARROW_MIN_LAUNCH_SPEED_METERS_PER_SEC: float = 15.0  # Released at the press time
     ARROW_MAX_LAUNCH_SPEED_METERS_PER_SEC: float = 40.0  # At full charge
@@ -90,50 +86,6 @@ class GameConstants(BaseModel):
 
 # Module-level instance for convenient access
 GAME_CONSTANTS = GameConstants()
-
-
-# Object type constants
-class ObjectTypes:
-    """Object type string constants matching Go server."""
-
-    PLAYER = "player"
-    BULLET = "bullet"
-    BLOCK = "block"
-    ARROW = "arrow"
-
-
-# State key constants (short names sent by server)
-class StateKeys:
-    """State key constants matching Go server short names."""
-
-    ID = "id"
-    NAME = "name"
-    X = "x"
-    Y = "y"
-    WIDTH = "w"
-    HEIGHT = "h"
-    DX = "dx"
-    DY = "dy"
-    LAST_LOC_UPDATE_TIME = "llut"
-    DIRECTION = "dir"
-    RADIUS = "rad"
-    POINTS = "pts"
-    HEALTH = "h"
-    DESTROYED = "d"
-    DESTROYED_AT_X = "dAtX"
-    DESTROYED_AT_Y = "dAtY"
-    DEAD = "dead"
-    ARROW_GROUNDED = "ag"
-    SHOOTING = "sht"
-    SHOOTING_START_TIME = "shts"
-    SHOT_COOLDOWN_UNTIL = "shcd"
-    DASHING = "dsh"
-    DASH_COOLDOWN_UNTIL = "dcd"
-    CATCHING = "cth"
-    CATCH_COOLDOWN_UNTIL = "ccd"
-    JUMP_COUNT = "jc"
-    ARROW_COUNT = "ac"
-
 
 ITEM_KINDS: tuple[str, ...] = (
     "bomb",

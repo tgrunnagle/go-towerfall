@@ -18,10 +18,6 @@ from bot.observation.map_encoder import (
 )
 from bot.observation.normalizer import (
     NormalizationConstants,
-    normalize_angle,
-    normalize_boolean,
-    normalize_position,
-    normalize_velocity,
 )
 
 __all__ = [
@@ -34,8 +30,4 @@ __all__ = [
     "MapEncoder",
     "MapEncodingConfig",
     "NormalizationConstants",
-    "normalize_angle",
-    "normalize_boolean",
-    "normalize_position",
-    "normalize_velocity",
 ]

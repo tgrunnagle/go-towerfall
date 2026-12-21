@@ -10,7 +10,6 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from bot.models.game_objects import (
     ArrowState,
     BlockState,
-    BulletState,
     CrumbleState,
     ItemState,
     PlayerState,
@@ -141,7 +140,6 @@ class GameState(BaseModel):
     players: dict[str, PlayerState] = Field(default_factory=dict)
     arrows: dict[str, ArrowState] = Field(default_factory=dict)
     blocks: dict[str, BlockState] = Field(default_factory=dict)
-    bullets: dict[str, BulletState] = Field(default_factory=dict)
     items: dict[str, ItemState] = Field(default_factory=dict)
     jump_pads: dict[str, TileState] = Field(default_factory=dict)
     spikes: dict[str, TileState] = Field(default_factory=dict)
@@ -158,7 +156,6 @@ class GameState(BaseModel):
     OBJECT_TYPE_PLAYER: ClassVar[str] = "player"
     OBJECT_TYPE_ARROW: ClassVar[str] = "arrow"
     OBJECT_TYPE_BLOCK: ClassVar[str] = "block"
-    OBJECT_TYPE_BULLET: ClassVar[str] = "bullet"
     OBJECT_TYPE_ITEM: ClassVar[str] = "item"
     OBJECT_TYPE_JUMP_PAD: ClassVar[str] = "jump_pad"
     OBJECT_TYPE_SPIKES: ClassVar[str] = "spikes"
@@ -193,7 +190,6 @@ class GameState(BaseModel):
             players = dict(existing_state.players)
             arrows = dict(existing_state.arrows)
             blocks = dict(existing_state.blocks)
-            bullets = dict(existing_state.bullets)
             items = dict(existing_state.items)
             jump_pads = dict(existing_state.jump_pads)
             spikes = dict(existing_state.spikes)
@@ -204,7 +200,6 @@ class GameState(BaseModel):
             players = {}
             arrows = {}
             blocks = {}
-            bullets = {}
             items = {}
             jump_pads = {}
             spikes = {}
@@ -213,7 +208,6 @@ class GameState(BaseModel):
             players,
             arrows,
             blocks,
-            bullets,
             items,
             jump_pads,
             spikes,
@@ -241,8 +235,6 @@ class GameState(BaseModel):
                     blocks.pop(object_id, None)
                 else:
                     blocks[object_id] = BlockState.model_validate(state)
-            elif object_type == cls.OBJECT_TYPE_BULLET:
-                bullets[object_id] = BulletState.model_validate(state)
             elif object_type == cls.OBJECT_TYPE_ITEM:
                 # A taken item is marked destroyed, and is no longer in the room
                 if state.get("d"):
@@ -265,7 +257,6 @@ class GameState(BaseModel):
             players=players,
             arrows=arrows,
             blocks=blocks,
-            bullets=bullets,
             items=items,
             jump_pads=jump_pads,
             spikes=spikes,

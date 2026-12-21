@@ -46,17 +46,6 @@ class TestErrorHandling:
 
     @requires_server
     @pytest.mark.asyncio
-    async def test_reset_game_before_create(self, server_url: str) -> None:
-        """Verify error when resetting before creating a game."""
-        client = GameClient(http_url=server_url, mode=ClientMode.REST)
-
-        async with client:
-            # Resetting before creating a game should raise error
-            with pytest.raises(GameClientError, match="Not connected"):
-                await client.reset_game()
-
-    @requires_server
-    @pytest.mark.asyncio
     async def test_send_action_before_create_game(self, server_url: str) -> None:
         """Verify error when sending action before creating a game."""
         client = GameClient(http_url=server_url, mode=ClientMode.REST)

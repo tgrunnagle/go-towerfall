@@ -28,8 +28,6 @@ from bot.models import (
     JoinGameResponse,
     MapInfo,
     PlayerStatsDTO,
-    ResetGameRequest,
-    ResetGameResponse,
 )
 
 logger = logging.getLogger(__name__)
@@ -317,33 +315,6 @@ class GameHTTPClient:
             f"/api/rooms/{room_id}/players/{player_id}/action",
             request,
             BotActionResponse,
-        )
-
-    async def reset_game(
-        self,
-        room_id: str,
-        map_type: str | None = None,
-    ) -> ResetGameResponse:
-        """Reset game for new training episode.
-
-        Args:
-            room_id: The room ID to reset.
-            map_type: Optional new map type to use after reset.
-
-        Returns:
-            ResetGameResponse with reset results.
-
-        Raises:
-            GameAPIError: If the server returns an error.
-            GameConnectionError: If connection fails.
-        """
-        request_data: dict[str, str] = {}
-        if map_type is not None:
-            request_data["mapType"] = map_type
-
-        request = ResetGameRequest.model_validate(request_data)
-        return await self._post(
-            f"/api/rooms/{room_id}/reset", request, ResetGameResponse
         )
 
     async def get_game_stats(self, room_id: str) -> dict[str, PlayerStatsDTO]:

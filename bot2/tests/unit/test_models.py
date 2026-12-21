@@ -22,14 +22,11 @@ from bot.models import (
     JoinGameRequest,
     KeyStatusRequest,
     LavaInfo,
-    MessageTypes,
-    ObjectTypes,
     PlayerClickRequest,
     PlayerState,
     Point,
     RejoinGameRequest,
     RejoinGameResponse,
-    StateKeys,
     WebSocketMessage,
 )
 from tests.unit.fake_training_server import player_state
@@ -149,7 +146,7 @@ class TestPlayerState:
         player = PlayerState.model_validate(data)
         assert player.catching
         assert player.catch_cooldown_until == 750.0
-        del data[StateKeys.CATCHING], data[StateKeys.CATCH_COOLDOWN_UNTIL]
+        del data["cth"], data["ccd"]
         player = PlayerState.model_validate(data)
         assert not player.catching
         assert player.catch_cooldown_until is None
@@ -173,9 +170,7 @@ class TestPlayerState:
             "ac": 4,
         }
         assert PlayerState.model_validate(data).shot_cooldown_until is None
-        player = PlayerState.model_validate(
-            {**data, StateKeys.SHOT_COOLDOWN_UNTIL: 5000.0}
-        )
+        player = PlayerState.model_validate({**data, "shcd": 5000.0})
         assert player.shot_cooldown_until == 5000.0
 
     def test_parses_dash_state(self) -> None:
@@ -184,7 +179,7 @@ class TestPlayerState:
         player = PlayerState.model_validate(data)
         assert player.dashing
         assert player.dash_cooldown_until == 650.0
-        del data[StateKeys.DASHING], data[StateKeys.DASH_COOLDOWN_UNTIL]
+        del data["dsh"], data["dcd"]
         player = PlayerState.model_validate(data)
         assert not player.dashing
         assert player.dash_cooldown_until is None
@@ -439,7 +434,6 @@ class TestGameStateModel:
         assert len(state.players) == 2
         assert len(state.arrows) == 1
         assert len(state.blocks) == 1
-        assert len(state.bullets) == 0
 
         # Verify typed access
         player1 = state.players["player-1"]
@@ -1046,13 +1040,6 @@ class TestWebSocketModels:
         assert data["type"] == "Key"
         assert data["payload"]["key"] == "W"
 
-    def test_message_types_constants(self) -> None:
-        """Test MessageTypes constants."""
-        assert MessageTypes.KEY == "Key"
-        assert MessageTypes.CLICK == "Click"
-        assert MessageTypes.GAME_UPDATE == "GameUpdate"
-        assert MessageTypes.REJOIN_GAME == "RejoinGame"
-
 
 class TestConstants:
     """Tests for game constants."""
@@ -1079,21 +1066,6 @@ class TestConstants:
         assert GAME_CONSTANTS.MAX_VELOCITY_METERS_PER_SEC == 30.0
         assert GAME_CONSTANTS.ARROW_OVERCHARGE_BREAK_SEC == 1.0
         assert GAME_CONSTANTS.ARROW_BREAK_COOLDOWN_SEC == 1.0
-
-    def test_object_types_constants(self) -> None:
-        """Test ObjectTypes constants."""
-        assert ObjectTypes.PLAYER == "player"
-        assert ObjectTypes.ARROW == "arrow"
-        assert ObjectTypes.BLOCK == "block"
-        assert ObjectTypes.BULLET == "bullet"
-
-    def test_state_keys_constants(self) -> None:
-        """Test StateKeys constants."""
-        assert StateKeys.ID == "id"
-        assert StateKeys.DIRECTION == "dir"
-        assert StateKeys.HEALTH == "h"
-        assert StateKeys.DEAD == "dead"
-        assert StateKeys.ARROW_GROUNDED == "ag"
 
     def test_game_constants_instantiation(self) -> None:
         """Test GameConstants can be instantiated with custom values."""

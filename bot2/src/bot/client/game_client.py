@@ -580,7 +580,6 @@ class GameClient:
                     "simTimeMs": response.sim_time_ms,
                     "objectStates": response.object_states,
                     "events": [],
-                    "trainingComplete": response.training_complete,
                 }
             )
             self._game_state = GameState.from_update(
@@ -601,8 +600,8 @@ class GameClient:
         In WEBSOCKET mode: Waits for the first game state broadcast from server.
         In REST mode: Polls the server until game state is available.
 
-        This is useful after creating or resetting a game, where the first
-        game state may not be immediately available due to server initialization.
+        This is useful after creating a game, where the first game state
+        may not be immediately available due to server initialization.
 
         Args:
             timeout: Maximum time to wait in seconds.
@@ -635,7 +634,6 @@ class GameClient:
                             "simTimeMs": response.sim_time_ms,
                             "objectStates": response.object_states,
                             "events": [],
-                            "trainingComplete": response.training_complete,
                         }
                     )
                     self._game_state = GameState.from_update(
@@ -667,28 +665,6 @@ class GameClient:
             f"No game state received within {timeout} seconds. "
             "Ensure the game has started and WebSocket is connected."
         )
-
-    async def reset_game(self, map_type: str | None = None) -> None:
-        """Reset game for new training episode (REST mode only).
-
-        Args:
-            map_type: Optional new map type to use after reset.
-
-        Raises:
-            GameClientError: If not in REST mode or not connected.
-        """
-        if self.mode != ClientMode.REST:
-            raise GameClientError("reset_game() only available in REST mode")
-        if self.room_id is None:
-            raise GameClientError("Not connected to a game")
-
-        response = await self._http_client.reset_game(self.room_id, map_type)
-        if response.canvas_size_x is not None:
-            self.canvas_size_x = response.canvas_size_x
-        if response.canvas_size_y is not None:
-            self.canvas_size_y = response.canvas_size_y
-        # Clear cached state after reset
-        self._game_state = None
 
     async def get_stats(self) -> dict[str, PlayerStatsDTO]:
         """Get kill/death statistics for reward calculation.
