@@ -97,7 +97,8 @@ is not), `arrowPickups` and `itemPickups`. An **arrow pickup** is the player tak
 lying in the room, or one a magnet dropped, into its quiver, which it does only while it holds fewer
 than 4 arrows; a catch is not one, and neither is a recall arrow that comes back. An **item pickup**
 is the player taking an [item](items.md#item) other than a hot potato from the room; an item that it
-leaves where it is, such as a second shield, does not count. `/api/rooms/{id}/stats` reports only `kills` and `deaths`.
+leaves where it is, such as a second shield, does not count. `/api/rooms/{id}/stats` reports only
+`kills` and `deaths`.
 
 **Response entries:** `simTimeMs` is the room's manual clock in milliseconds. It only increases, and
 a reset does not rewind it, so it shares a time base with the `shts`, `shcd`, `dcd`, `ccd` and `fx`

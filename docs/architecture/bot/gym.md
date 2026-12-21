@@ -194,18 +194,19 @@ wall seconds since the env was created (`t`, as SB3's `Monitor` reports), kills,
 free-for-all won without a kill), whether it was a `trade` (see
 [Termination](#termination-gymterminationpy)), the agent's `catches`, `shots`, `dashes`,
 `arrow_pickups` and `item_pickups`, and its `scenario`: the map (`map`) and the five switches
-(`item_drops`, `sudden_death`, `jump_pads`,
-`spikes`, `crumbling_platforms`, each true or false) it was played with, those of the run's room
-settings when the rooms draw no scenarios. `infos[i]["termination_reason"]` names the rule that ended it (see
+(`item_drops`, `sudden_death`, `jump_pads`, `spikes`, `crumbling_platforms`, each true or false) it
+was played with, those of the run's room settings when the rooms draw no scenarios.
+`infos[i]["termination_reason"]` names the rule that ended it (see
 [Termination](#termination-gymterminationpy)). The opponent is reset for the ended envs.
 
 **Errors stop the run.** A step is not idempotent (replaying one advances the room twice), so it is
 sent exactly once. A transport failure, a non-200 response, a room entry with an `errorCode`, or a
 `simTimeMs` that did not rise by exactly 20 ms × `ticks_per_step` raises a `SteppedEnvError` naming
 the room and the values; no observation is returned. So do player stats without `stompKills`,
-`catches`, `arrowsShot`, `dashes`, `arrowPickups` or `itemPickups`: the server predates them,
-and reading them as 0 would record its stomps as arrow kills and the agent's actions as none. A server without the step API fails at
-reset with `TrainingStepAPIDisabledError`, whose message names `TRAINING_STEP_API_ENABLED`.
+`catches`, `arrowsShot`, `dashes`, `arrowPickups` or `itemPickups`: the server predates them, and
+reading them as 0 would record its stomps as arrow kills and the agent's actions as none. A server
+without the step API fails at reset with `TrainingStepAPIDisabledError`, whose message names
+`TRAINING_STEP_API_ENABLED`.
 
 **Throughput.** Against a local server, 8 envs with random actions run at well over the 1,000
 env-steps per second floor (`tests/integration/test_stepped_env.py::TestThroughput`, slow). httpx

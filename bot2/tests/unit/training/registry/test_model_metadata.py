@@ -83,6 +83,15 @@ class TestPlayCounts:
         assert new.describe().endswith(
             "0.50 dashes, 1.50 arrow pickups, 0.00 item pickups"
         )
+        items_only = PlayCounts.model_validate({**PLAY, "avg_item_pickups": 0.25})
+        assert items_only.describe().endswith(
+            "0.50 dashes, 0.00 arrow pickups, 0.25 item pickups"
+        )
+
+    @pytest.mark.parametrize("field", ["avg_arrow_pickups", "avg_item_pickups"])
+    def test_negative_pickups_are_refused(self, field: str) -> None:
+        with pytest.raises(ValidationError, match=field):
+            PlayCounts.model_validate({**PLAY, field: -0.1})
 
     def test_metadata_before_losses_by_other_reads_zero(self) -> None:
         assert PlayCounts.model_validate(PLAY).losses_by_other == 0

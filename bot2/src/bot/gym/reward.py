@@ -109,7 +109,8 @@ class RewardFunction(Protocol):
 
         Args:
             current_stats: Current player statistics, or None if unavailable.
-            sim_time_ms: The room's sim time at the end of the step.
+            sim_time_ms: The room's sim time at the end of the step. Needed only
+                when the step's arrow pickups are rewarded; it may be None otherwise.
 
         Returns:
             Reward value for this step.

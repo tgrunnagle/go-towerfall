@@ -35,9 +35,9 @@ that loop. Logging, checkpoints and evaluation run as an SB3 callback:
 
 - **Episodes**: each completed episode's `infos[i]["episode"]` (return, length, kills, deaths,
   outcome, cause, trade, catches, shots, dashes, arrow and item pickups) is logged once to
-  `MetricsLogger` as `EpisodeMetrics`, with `win` true for a `win` outcome and one of `win_by_arrow`, `win_by_stomp`,
-  `loss_by_arrow`, `loss_by_stomp` and `loss_by_other` true unless it was a draw or a free-for-all
-  won without a kill. Nothing is written per env step.
+  `MetricsLogger` as `EpisodeMetrics`, with `win` true for a `win` outcome and one of
+  `win_by_arrow`, `win_by_stomp`, `loss_by_arrow`, `loss_by_stomp` and `loss_by_other` true unless
+  it was a draw or a free-for-all won without a kill. Nothing is written per env step.
 - **Updates**: PPO's update metrics (policy loss, value loss, entropy, approximate KL, clip
   fraction, learning rate) are read from SB3's logger once per update and logged as
   `TrainingStepMetrics`.

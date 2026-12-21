@@ -1654,6 +1654,11 @@ class SteppedVecEnv(VecEnv):
         killed again. Kills past max_opponent_deaths (or target_kills) and
         deaths past max_deaths happen after the episode ended; they earn no
         reward and are not counted.
+
+        The agent's other counts, its pickups among them, are left as reported:
+        the stats do not say whether one came before or after the death in the
+        same step, so a cap would also drop pickups the episode does hold.
+        At most the last step's pickups are credited that way.
         """
         if current is None:
             return None
