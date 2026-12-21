@@ -298,7 +298,7 @@ tasks:
 
   bot2:test:integration:
     dir: bot2
-    desc: Run bot2 integration tests (excluding slow tests, requires running server)
+    desc: Run all bot2 integration tests (including slow tests, requires running server)
     cmds:
       - uv run pytest tests/integration/ -v
     deps:
@@ -349,7 +349,7 @@ tasks:
 
   bot2:check:
     dir: bot2
-    desc: Run all bot2 checks (lint, format, typecheck, tests)
+    desc: Run bot2 lint, format and typecheck (not the tests)
     deps:
       - bot2:lint
       - bot2:format

@@ -94,7 +94,7 @@ updates:
     ignore:
       - dependency-name: python
         update-types: [version-update:semver-major, version-update:semver-minor]
-      # The uv binary copied in with COPY --from is bumped by hand (see CLAUDE.md)
+      # The uv binary copied in with COPY --from is bumped by hand (see docs/agents/ci.md)
       - dependency-name: "*astral-sh/uv"
     groups:
       minor-and-patch:
