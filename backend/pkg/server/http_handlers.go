@@ -826,6 +826,12 @@ func (s *Server) HandleJoinGame(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(err, errWrongRoomPassword) {
 			s.reportDenied(client, deniedJoin, deniedWrongPassword, room)
+			w.WriteHeader(http.StatusForbidden)
+			writeJSON(w, JoinGameHTTPResponse{
+				Success: false,
+				Error:   errWrongRoomPassword.Error(),
+			})
+			return
 		}
 		w.WriteHeader(http.StatusInternalServerError)
 		writeJSON(w, JoinGameHTTPResponse{
@@ -1120,7 +1126,7 @@ func (s *Server) HandleResetGame(w http.ResponseWriter, r *http.Request) {
 		// Validate room password if provided
 		if req.RoomPassword != "" && room.Password != strings.ToUpper(req.RoomPassword) {
 			s.reportDenied(s.limits.clientOf(r), deniedReset, deniedWrongPassword, room)
-			w.WriteHeader(http.StatusUnauthorized)
+			w.WriteHeader(http.StatusForbidden)
 			writeJSON(w, ResetGameHTTPResponse{
 				Success: false,
 				Error:   "Invalid room password",

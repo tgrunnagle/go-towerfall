@@ -201,7 +201,7 @@ func TestHandleJoinGame_Team(t *testing.T) {
 		{name: "team -1 in a room in free play", room: "free play", team: new(-1), status: http.StatusBadRequest, wantError: oneOrTwo},
 		{name: "a spectator with a team", room: "stepped teams", team: new(1), kind: joinAsSpectator, status: http.StatusBadRequest, wantError: "team cannot be combined with isSpectator"},
 		{name: "a bot with team 1 in a match room with teams", room: "match", team: new(1), kind: joinAsBot, status: http.StatusBadRequest, wantError: needsSteppedTeams},
-		{name: "a wrong password with a team", room: "match", team: new(1), password: "WRONG", status: http.StatusInternalServerError, wantError: "invalid room password"},
+		{name: "a wrong password with a team", room: "match", team: new(1), password: "WRONG", status: http.StatusForbidden, wantError: "invalid room password"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

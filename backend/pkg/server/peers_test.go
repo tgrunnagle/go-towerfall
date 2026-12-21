@@ -203,7 +203,7 @@ func TestPeers_JoinGame_ReachesOwner(t *testing.T) {
 			r.body = strings.Repeat(" ", 500_000) + r.body + strings.Repeat(" ", 100_000)
 			return r
 		}, http.StatusOK},
-		{"wrong password", func(room *GameRoom) peerRequest { return joinRequest(room.RoomCode, "wrong") }, http.StatusInternalServerError},
+		{"wrong password", func(room *GameRoom) peerRequest { return joinRequest(room.RoomCode, "wrong") }, http.StatusForbidden},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -691,12 +691,12 @@ func TestPeers_ClientLimits_ReachOwner(t *testing.T) {
 	}
 
 	for i := range clientRates[limitJoin].burst {
-		if got := join(first, pods[1]); got.status != http.StatusInternalServerError {
-			t.Fatalf("join %d of the first client got %d %v, want 500 for the wrong password", i+1, got.status, got.body)
+		if got := join(first, pods[1]); got.status != http.StatusForbidden {
+			t.Fatalf("join %d of the first client got %d %v, want 403 for the wrong password", i+1, got.status, got.body)
 		}
 	}
-	if got := join(second, pods[1]); got.status != http.StatusInternalServerError {
-		t.Errorf("a join of the second client got %d %v, want 500 for the wrong password", got.status, got.body)
+	if got := join(second, pods[1]); got.status != http.StatusForbidden {
+		t.Errorf("a join of the second client got %d %v, want 403 for the wrong password", got.status, got.body)
 	}
 	// This pod has not seen the first client, but the owner has
 	got := join(first, pods[2])
