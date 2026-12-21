@@ -15,38 +15,6 @@ type Message struct {
 }
 
 // Request/Response structs
-type CreateGameRequest struct {
-	RoomName   string `json:"roomName"`
-	PlayerName string `json:"playerName"`
-}
-
-type CreateGameResponse struct {
-	Success      bool   `json:"success"`
-	Error        string `json:"error"`
-	RoomID       string `json:"roomId"`
-	RoomName     string `json:"roomName"`
-	RoomCode     string `json:"roomCode"`
-	RoomPassword string `json:"roomPassword"`
-	PlayerID     string `json:"playerId"`
-	PlayerToken  string `json:"playerToken"`
-}
-
-type JoinGameRequest struct {
-	RoomCode     string `json:"roomCode"`
-	RoomPassword string `json:"roomPassword"`
-	PlayerName   string `json:"playerName"`
-}
-
-type JoinGameResponse struct {
-	Success     bool   `json:"success"`
-	Error       string `json:"error"`
-	RoomID      string `json:"roomId"`
-	RoomName    string `json:"roomName"`
-	RoomCode    string `json:"roomCode"`
-	PlayerID    string `json:"playerId"`
-	PlayerToken string `json:"playerToken"`
-}
-
 type RejoinGameRequest struct {
 	RoomID      string `json:"roomId"`
 	PlayerID    string `json:"playerId"`
