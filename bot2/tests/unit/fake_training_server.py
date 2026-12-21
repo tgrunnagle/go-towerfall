@@ -57,6 +57,10 @@ LAYOUTS: dict[str, list[str]] = {
 jump pads, spikes and a crumbling platform."""
 
 
+AGENT_ACTIONS = ("catches", "arrowsShot", "dashes", "arrowPickups", "itemPickups")
+"""The player stats that count what the agent did, as `count_agent_action` names them."""
+
+
 @dataclass
 class _FakeRoom:
     room_id: str
@@ -339,8 +343,7 @@ class FakeTrainingServer:
         room.dead.add(victim_id)
 
     def count_agent_action(self, room_index: int, name: str) -> None:
-        """Count one more "catches", "arrowsShot" or "dashes" for the room's
-        agent on its next step."""
+        """Count one more of `AGENT_ACTIONS` for the room's agent on its next step."""
         self._pending_agent_actions[room_index][name] += 1
 
     def step_requests(self) -> list[dict[str, Any]]:
@@ -675,14 +678,15 @@ class FakeTrainingServer:
                 "kills": 0,
                 "deaths": 1,
                 "stompKills": 0,
-                "catches": 0,
-                "arrowsShot": 0,
-                "dashes": 0,
+                **dict.fromkeys(AGENT_ACTIONS, 0),
             }
         elif malform == "old_player_stats":
             for stats in results[0]["playerStats"].values():
-                for name in ("stompKills", "catches", "arrowsShot", "dashes"):
+                for name in ("stompKills", *AGENT_ACTIONS):
                     del stats[name]
+        elif malform == "no_pickup_stats":
+            for stats in results[0]["playerStats"].values():
+                del stats["arrowPickups"], stats["itemPickups"]
         return httpx.Response(200, json={"success": True, "rooms": results})
 
     def _result(
@@ -728,7 +732,7 @@ class FakeTrainingServer:
                         name: room.agent_actions[name]
                         if player_id == room.agent_id
                         else 0
-                        for name in ("catches", "arrowsShot", "dashes")
+                        for name in AGENT_ACTIONS
                     },
                 }
                 for player_id in room.kills

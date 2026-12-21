@@ -249,7 +249,8 @@ the step, a server that cannot be read, or a run that fails).
 **Play counts** (`PlayCounts`) say how the episodes were decided and what the agent did in them:
 wins by arrow, by stomp and, in free-for-alls, without a kill (which sum to the wins), losses by
 arrow, by stomp and by other (which sum to the losses; `losses_by_other` is 0 in metadata written
-before it), trades, and the agent's catches, shots and dashes per episode. They tell a policy that
+before it), trades, and the agent's catches, shots, dashes, and arrow and item pickups per episode
+(the pickups are 0 in metadata written before them). They tell a policy that
 wins by shooting from one that wins by falling on its opponent.
 
 A registered model's metadata names the stage its final evaluation played, which for a model trained

@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 import os
 import zipfile
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -35,6 +35,7 @@ from bot.gym import (
     TerminationConfig,
     VariedRuleBasedOpponent,
 )
+from bot.gym.reward import RewardConfig
 from bot.gym.stepped_env import SteppedEnvError
 from bot.training.metrics import (
     MetricsLogger,
@@ -233,6 +234,36 @@ class TestSteppedEnvFactory:
         ] * 2
         env.close()
 
+    async def test_pickup_rewards_reach_the_rooms_and_the_model(
+        self, tmp_path: Path
+    ) -> None:
+        """AC2.4 of #461: through the config file, to the rooms' reward functions
+        and the registered hyperparameters."""
+        settings = {
+            "arrow_pickup_reward": 0.05,
+            "item_pickup_reward": 0.1,
+            "arrow_pickup_reward_limit": 2,
+            "arrow_pickup_reward_window_sec": 5.0,
+        }
+        config = make_config(tmp_path, **settings)
+        config = OrchestratorConfig.from_dict(config.to_dict())
+        spec = EnvSpec(
+            role="train",
+            num_envs=2,
+            seed=3,
+            max_episode_steps=750,
+            opponent="stationary",
+        )
+        env = stepped_env_factory(config, spec)
+        assert isinstance(env, SteppedVecEnv)
+        assert [fn.config for fn in env._reward_fns] == [RewardConfig(**settings)] * 2
+        env.close()
+
+        async with TrainingOrchestrator(config, fake_env_factory()) as orchestrator:
+            metadata = await orchestrator.train()
+        assert metadata is not None
+        assert settings.items() <= metadata.hyperparameters["reward"].items()
+
     @pytest.mark.parametrize("role", ["train", "eval"])
     def test_room_settings_reach_the_rooms(self, tmp_path: Path, role: EnvRole) -> None:
         """#423: training and evaluation rooms get game_config's room settings."""
@@ -290,7 +321,10 @@ class TestOrchestrator:
         # Every training episode completed, not the evaluation's.
         assert metadata.training_metrics.total_episodes == 2 * ROLLOUT // EPISODE_LENGTH
         assert metadata.training_metrics.average_kills == 2.0
-        assert metadata.hyperparameters == config.ppo_config.model_dump()
+        assert metadata.hyperparameters == {
+            **config.ppo_config.model_dump(),
+            "reward": asdict(config.reward_config),
+        }
 
     async def test_env_error_checkpoints_and_raises(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture
@@ -665,7 +699,9 @@ class TestOrchestrator:
             ScriptedEpisode(3, "win"),
             ScriptedEpisode(2, "loss"),
             ScriptedEpisode(4, "draw"),
-            ScriptedEpisode(5, "win", "stomp", catches=1, shots=2, dashes=4),
+            ScriptedEpisode(
+                5, "win", "stomp", catches=1, shots=2, dashes=4, item_pickups=2
+            ),
         ]
         train = fake_env_factory()
         evaluated: list[dict[str, Any]] = []
@@ -714,6 +750,7 @@ class TestOrchestrator:
             avg_catches=0.25,
             avg_shots=0.5,
             avg_dashes=1.0,
+            avg_item_pickups=0.5,
         )
         # The registry round-trips the evaluation.
         stored = ModelRegistry(config.registry_path).get_metadata(metadata.model_id)
@@ -724,7 +761,7 @@ class TestOrchestrator:
     ) -> None:
         """The evaluation's metrics record holds how its episodes were decided."""
         eval_script = [
-            ScriptedEpisode(2, "win", catches=7, shots=21, dashes=35),
+            ScriptedEpisode(2, "win", catches=7, shots=21, dashes=35, arrow_pickups=14),
             *[ScriptedEpisode(2, "win")] * 3,
             *[ScriptedEpisode(2, "win", "stomp")] * 3,
             *[ScriptedEpisode(2, "loss")] * 2,
@@ -749,6 +786,8 @@ class TestOrchestrator:
             "eval/avg_catches": 0.5,
             "eval/avg_shots": 1.5,
             "eval/avg_dashes": 2.5,
+            "eval/avg_arrow_pickups": 1.0,
+            "eval/avg_item_pickups": 0.0,
         }
         assert {tag: logged.get(tag) for tag in expected} == expected
 
@@ -1095,7 +1134,9 @@ class TestOrchestratorMetrics:
         script = [
             ScriptedEpisode(100, "win", "stomp", dashes=2),  # 1 - 0.1 = 0.9
             ScriptedEpisode(50, "loss", trade=True, catches=1),  # -1 - 0.05 = -1.05
-            ScriptedEpisode(500, "draw", shots=3),  # -0.5
+            ScriptedEpisode(
+                500, "draw", shots=3, arrow_pickups=2, item_pickups=1
+            ),  # -0.5
         ]
         config = scripted_config(tmp_path, num_envs=1, n_steps=650, total_timesteps=650)
         capture = CapturingMetricsLogger()
@@ -1122,6 +1163,8 @@ class TestOrchestratorMetrics:
         assert [e.catches for e in capture.episodes] == [0, 1, 0]
         assert [e.shots for e in capture.episodes] == [0, 0, 3]
         assert [e.dashes for e in capture.episodes] == [2, 0, 0]
+        assert [e.arrow_pickups for e in capture.episodes] == [0, 0, 2]
+        assert [e.item_pickups for e in capture.episodes] == [0, 0, 1]
         progress = [e["metrics"] for e in events if e["type"] == "progress"]
         assert progress[-1]["win_rate"] == pytest.approx(1 / 3)
         assert progress[-1]["draw_rate"] == pytest.approx(1 / 3)

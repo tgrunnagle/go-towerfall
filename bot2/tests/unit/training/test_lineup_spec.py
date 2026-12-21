@@ -18,6 +18,7 @@ import yaml
 from bot.controls import CONTROL_DIMS
 from bot.gym import SteppedVecEnv, opponents
 from bot.gym.model_opponent import ModelOpponent
+from bot.gym.reward import RewardConfig
 from bot.models import RoomSettings, ScenarioSpec
 from bot.training.lineups import seats
 from bot.training.lineups.seats import PoolState, SeatChooser
@@ -130,6 +131,16 @@ class TestLineupSpec:
             ({"lineups": []}, "lineups", "at least 1 item"),
             ({"stop_step": 20_000}, "stop_step", "exceeds planned_steps"),
             ({"unknown": 1}, "unknown", "Extra inputs are not permitted"),
+            (
+                {"one_v_one_reward": {"arrow_pickup_reward_limit": 0}},
+                "one_v_one_reward.arrow_pickup_reward_limit",
+                "greater than or equal to 1",
+            ),
+            (
+                {"team_reward": {"arrow_pickup_reward_window_sec": 0}},
+                "team_reward.arrow_pickup_reward_window_sec",
+                "greater than 0",
+            ),
         ],
     )
     def test_invalid_files_are_refused(
@@ -660,6 +671,28 @@ class TestLineupSpec:
                 **Rewards().model_dump(),
                 "teammate_kill_reward": 0.25,
             }
+
+    def test_pickup_rewards_reach_the_rooms_reward(self, tmp_path: Path) -> None:
+        """#461: a spec's pickup settings are `RewardConfig`'s, in any room kind."""
+        settings = {
+            "arrow_pickup_reward": 0.05,
+            "item_pickup_reward": 0.1,
+            "arrow_pickup_reward_limit": 2,
+            "arrow_pickup_reward_window_sec": 5.0,
+        }
+        spec = load_spec(
+            self._write(
+                tmp_path,
+                spec_values(free_for_all_reward=settings, team_reward=settings),
+            )
+        ).spec
+        assert RewardConfig(**spec.one_v_one_reward.model_dump()) == RewardConfig()
+        assert RewardConfig(**spec.free_for_all_reward.model_dump()) == RewardConfig(
+            **settings
+        )
+        assert RewardConfig(**spec.team_reward.model_dump()) == RewardConfig(
+            **settings, teammate_kill_reward=0.25
+        )
 
     def test_partial_team_reward_keeps_the_teammate_kill_default(
         self, tmp_path: Path

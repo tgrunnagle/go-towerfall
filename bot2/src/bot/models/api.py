@@ -138,6 +138,8 @@ class PlayerStatsDTO(BaseModel):
     catches: int = 0
     arrows_shot: int = Field(default=0, alias="arrowsShot")
     dashes: int = 0
+    arrow_pickups: int = Field(default=0, alias="arrowPickups")
+    item_pickups: int = Field(default=0, alias="itemPickups")
 
 
 class GetRoomStatsResponse(BaseModel):

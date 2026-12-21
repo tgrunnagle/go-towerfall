@@ -27,6 +27,7 @@ from bot.controls import (
     map_controls,
 )
 from bot.geometry import wrapped_displacement
+from bot.gym.reward import RewardConfig
 from bot.gym.stepped_env import SteppedVecEnv, bot_action_to_json
 from bot.gym.termination import TerminationConfig
 from bot.models import (
@@ -579,6 +580,42 @@ class TestKillCause:
         assert episode["cause"] == "stomp"
         assert episode["trade"] is False
         assert (episode["catches"], episode["shots"], episode["dashes"]) == (0, 0, 1)
+
+
+@pytest.mark.integration
+class TestPickups:
+    """What an episode says about the arrows the agent picked up."""
+
+    @requires_server
+    def test_picked_up_arrow_is_counted_and_rewarded(self, server_url: str) -> None:
+        """AC2.5 of #461: the agent shoots the floor at its feet, once, and picks
+        the arrow up."""
+        steps = 60
+        env = SteppedVecEnv(
+            num_envs=1,
+            http_url=server_url,
+            seed=0,
+            reward_config=RewardConfig(timestep_penalty=0.0, arrow_pickup_reward=0.05),
+            termination_config=TerminationConfig.one_life(max_timesteps=steps),
+        )
+        down = round(math.pi / 2 / RADIANS_PER_AIM_BUCKET)
+        try:
+            env.reset()
+            infos: list[dict[str, Any]] = []
+            for step in range(steps):
+                # The agent lands from its spawn first
+                shoot = Shoot.HOLD if 20 <= step < 25 else Shoot.RELEASE
+                wanted = Controls(shoot=shoot, aim=down)
+                action = np.array([wanted.to_action()], dtype=np.int64)
+                _, _, _, infos = env.step(action)
+        finally:
+            env.close()
+
+        episode = infos[0]["episode"]
+        assert episode["outcome"] == "draw", episode
+        assert (episode["shots"], episode["arrow_pickups"]) == (1, 1)
+        assert episode["item_pickups"] == 0
+        assert episode["r"] == pytest.approx(0.05)
 
 
 @pytest.mark.integration

@@ -14,7 +14,7 @@ import time
 import zipfile
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -33,7 +33,6 @@ from bot.gym.opponents import (
     evaluation_stage,
     make_opponent,
 )
-from bot.gym.reward import RewardConfig
 from bot.gym.stepped_env import SteppedVecEnv
 from bot.gym.termination import TerminationConfig
 from bot.training.metrics import EpisodeMetrics, MetricsLogger, TrainingStepMetrics
@@ -103,7 +102,7 @@ def stepped_env_factory(config: OrchestratorConfig, spec: EnvSpec) -> VecEnv:
         room_settings=config.game_config.room_settings,
         max_episode_steps=spec.max_episode_steps,
         disable_respawn_timer=config.game_config.disable_respawn_timer,
-        reward_config=RewardConfig(stomp_kill_reward=config.stomp_kill_reward),
+        reward_config=config.reward_config,
         termination_config=TerminationConfig.one_life(spec.max_episode_steps),
         opponent=spec.model_opponent or make_opponent(spec.opponent, spec.seed),
         room_name_prefix=prefix,
@@ -577,6 +576,8 @@ class TrainingOrchestrator:
                     catches=int(episode.get("catches", 0)),
                     shots=int(episode.get("shots", 0)),
                     dashes=int(episode.get("dashes", 0)),
+                    arrow_pickups=int(episode.get("arrow_pickups", 0)),
+                    item_pickups=int(episode.get("item_pickups", 0)),
                 )
             )
 
@@ -862,7 +863,10 @@ class TrainingOrchestrator:
             model=self.model,
             opponent_model_id=opponent_model_id,
             training_metrics=training_metrics,
-            hyperparameters=self._hyperparameters(),
+            hyperparameters={
+                **self._hyperparameters(),
+                "reward": asdict(self.config.reward_config),
+            },
             training_duration_seconds=training_duration,
             evaluations=[
                 OpponentEvaluation(

@@ -47,6 +47,15 @@ class RewardConfig:
         teammate_kill_reward: Reward for each kill of the agent's teammate, by
             arrow or stomp, in a room with teams. It is not the agent's kill.
             The environment adds it. Default: 0.0
+        arrow_pickup_reward: Reward for each arrow the agent picks up, at most
+            arrow_pickup_reward_limit times per window. Default: 0.0
+        item_pickup_reward: Reward for each item the agent takes, a hot potato
+            excepted. Default: 0.0
+        arrow_pickup_reward_limit: Most arrow pickups that earn the reward in any
+            arrow_pickup_reward_window_sec, so that shooting at its own feet and
+            picking the arrow up does not pay. At least 1. Default: 1
+        arrow_pickup_reward_window_sec: Length of that sliding window, in seconds
+            of sim time. Above 0. Default: 3.0
     """
 
     kill_reward: float = 1.0
@@ -55,6 +64,27 @@ class RewardConfig:
     stomp_kill_reward: float | None = None
     win_reward: float = 0.0
     teammate_kill_reward: float = 0.0
+    arrow_pickup_reward: float = 0.0
+    item_pickup_reward: float = 0.0
+    arrow_pickup_reward_limit: int = 1
+    arrow_pickup_reward_window_sec: float = 3.0
+
+    def __post_init__(self) -> None:
+        check_arrow_pickup_window(
+            self.arrow_pickup_reward_limit, self.arrow_pickup_reward_window_sec
+        )
+
+
+def check_arrow_pickup_window(limit: int, window_sec: float) -> None:
+    """Raise if an arrow pickup window could never pay, or never closes.
+
+    Raises:
+        ValueError: Naming the setting that is out of range
+    """
+    if limit < 1:
+        raise ValueError("arrow_pickup_reward_limit must be at least 1")
+    if not window_sec > 0:
+        raise ValueError("arrow_pickup_reward_window_sec must be greater than 0")
 
 
 class RewardFunction(Protocol):
@@ -72,11 +102,14 @@ class RewardFunction(Protocol):
         """
         ...
 
-    def calculate(self, current_stats: PlayerStatsDTO | None) -> float:
+    def calculate(
+        self, current_stats: PlayerStatsDTO | None, sim_time_ms: int | None = None
+    ) -> float:
         """Calculate reward based on current statistics.
 
         Args:
             current_stats: Current player statistics, or None if unavailable.
+            sim_time_ms: The room's sim time at the end of the step.
 
         Returns:
             Reward value for this step.
@@ -91,10 +124,13 @@ class StandardRewardFunction:
     - Kill deltas: +kill_reward for each new kill, or +stomp_kill_reward for a
       stomp when it is set
     - Death deltas: +death_penalty (negative) for each new death
+    - Item pickup deltas: +item_pickup_reward for each new one
+    - Arrow pickup deltas: +arrow_pickup_reward for each new one, at most
+      arrow_pickup_reward_limit times in any arrow_pickup_reward_window_sec
     - Timestep penalty: Small negative reward each step
 
-    The function tracks previous kill/death counts to calculate deltas,
-    ensuring rewards reflect changes rather than absolute values.
+    The function tracks previous counts to calculate deltas, ensuring rewards
+    reflect changes rather than absolute values.
 
     Example:
         >>> config = RewardConfig(kill_reward=1.0, death_penalty=-1.0)
@@ -115,6 +151,10 @@ class StandardRewardFunction:
         self._prev_kills: int = 0
         self._prev_deaths: int = 0
         self._prev_stomp_kills: int = 0
+        self._prev_arrow_pickups: int = 0
+        self._prev_item_pickups: int = 0
+        # The sim times of the arrow pickups rewarded within the last window
+        self._rewarded_arrow_pickups_ms: list[int] = []
 
     def reset(self, initial_stats: PlayerStatsDTO | None) -> None:
         """Reset tracking for new episode.
@@ -123,30 +163,44 @@ class StandardRewardFunction:
             initial_stats: Initial player statistics, or None if unavailable.
                           If None, previous counts are reset to 0.
         """
+        self._rewarded_arrow_pickups_ms = []
         if initial_stats is not None:
             self._prev_kills = initial_stats.kills
             self._prev_deaths = initial_stats.deaths
             self._prev_stomp_kills = initial_stats.stomp_kills
+            self._prev_arrow_pickups = initial_stats.arrow_pickups
+            self._prev_item_pickups = initial_stats.item_pickups
         else:
             self._prev_kills = 0
             self._prev_deaths = 0
             self._prev_stomp_kills = 0
+            self._prev_arrow_pickups = 0
+            self._prev_item_pickups = 0
 
-    def calculate(self, current_stats: PlayerStatsDTO | None) -> float:
+    def calculate(
+        self, current_stats: PlayerStatsDTO | None, sim_time_ms: int | None = None
+    ) -> float:
         """Calculate reward based on current statistics.
 
         The reward is computed as:
             reward = (arrow_kill_delta * kill_reward) +
                      (stomp_kill_delta * stomp_kill_reward) +
                      (death_delta * death_penalty) +
+                     (item_pickup_delta * item_pickup_reward) +
+                     (rewarded_arrow_pickups * arrow_pickup_reward) +
                      timestep_penalty
 
         Args:
             current_stats: Current player statistics, or None if unavailable.
+            sim_time_ms: The room's sim time at the end of the step, which dates
+                its arrow pickups. Needed only when they are rewarded.
 
         Returns:
             Reward value for this step. If stats are unavailable,
             returns only the timestep penalty.
+
+        Raises:
+            ValueError: If an arrow pickup is to be rewarded without a sim time
         """
         reward = 0.0
 
@@ -170,15 +224,43 @@ class StandardRewardFunction:
             death_diff = current_deaths - self._prev_deaths
             reward += death_diff * self.config.death_penalty
 
+            # Rewards for pickups (delta-based)
+            item_diff = current_stats.item_pickups - self._prev_item_pickups
+            reward += item_diff * self.config.item_pickup_reward
+            arrow_diff = current_stats.arrow_pickups - self._prev_arrow_pickups
+            if arrow_diff > 0 and self.config.arrow_pickup_reward:
+                rewarded = self._rewarded_arrow_pickups(arrow_diff, sim_time_ms)
+                reward += rewarded * self.config.arrow_pickup_reward
+
             # Update tracking for next step
             self._prev_kills = current_kills
             self._prev_deaths = current_deaths
             self._prev_stomp_kills = current_stats.stomp_kills
+            self._prev_arrow_pickups = current_stats.arrow_pickups
+            self._prev_item_pickups = current_stats.item_pickups
 
         # Always apply timestep penalty
         reward += self.config.timestep_penalty
 
         return reward
+
+    def _rewarded_arrow_pickups(self, pickups: int, sim_time_ms: int | None) -> int:
+        """How many of a step's new arrow pickups earn the reward, noting them in
+        the window.
+
+        A rewarded pickup leaves the window exactly its length later.
+        """
+        if sim_time_ms is None:
+            raise ValueError("arrow_pickup_reward needs the sim time of each step")
+        window_sec = self.config.arrow_pickup_reward_window_sec
+        in_window = [
+            rewarded_ms
+            for rewarded_ms in self._rewarded_arrow_pickups_ms
+            if (sim_time_ms - rewarded_ms) / 1000 < window_sec
+        ]
+        rewarded = min(pickups, self.config.arrow_pickup_reward_limit - len(in_window))
+        self._rewarded_arrow_pickups_ms = in_window + [sim_time_ms] * rewarded
+        return rewarded
 
     def get_config(self) -> RewardConfig:
         """Get the current reward configuration.

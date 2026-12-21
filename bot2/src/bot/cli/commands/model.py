@@ -454,8 +454,8 @@ def evaluate_model(
     out) with their 95% Wilson intervals, the wins and losses by arrow and by
     stomp, the losses to a death nobody was credited with (other), a
     free-for-all's wins without a kill, the share of the episodes each cause
-    decided, the trades, the agent's shots, catches and dashes per episode, and
-    kills, deaths and rewards.
+    decided, the trades, the agent's shots, catches, dashes, and arrow and item
+    pickups per episode, and kills, deaths and rewards.
 
     --config takes the room settings of a training configuration, so a model
     is evaluated on the maps, items and hazards it trained on.
@@ -593,6 +593,8 @@ def evaluate_model(
     table.add_row("Avg Shots", f"{play.avg_shots:.2f}")
     table.add_row("Avg Catches", f"{play.avg_catches:.2f}")
     table.add_row("Avg Dashes", f"{play.avg_dashes:.2f}")
+    table.add_row("Avg Arrow Pickups", f"{play.avg_arrow_pickups:.2f}")
+    table.add_row("Avg Item Pickups", f"{play.avg_item_pickups:.2f}")
     table.add_row("Kills", str(metrics["total_kills"]))
     table.add_row("Deaths", str(metrics["total_deaths"]))
     table.add_row("Avg Kills", f"{metrics['avg_kills']:.2f}")

@@ -71,7 +71,18 @@ PLAY = {
 
 
 class TestPlayCounts:
-    """Losses to a death nobody was credited with (#423)."""
+    """Losses to a death nobody was credited with (#423), and pickups (#461)."""
+
+    def test_pickups_default_to_zero_and_are_described_when_there_are_some(
+        self,
+    ) -> None:
+        old = PlayCounts.model_validate(PLAY)
+        assert (old.avg_arrow_pickups, old.avg_item_pickups) == (0, 0)
+        assert old.describe().endswith("0.50 dashes")
+        new = PlayCounts.model_validate({**PLAY, "avg_arrow_pickups": 1.5})
+        assert new.describe().endswith(
+            "0.50 dashes, 1.50 arrow pickups, 0.00 item pickups"
+        )
 
     def test_metadata_before_losses_by_other_reads_zero(self) -> None:
         assert PlayCounts.model_validate(PLAY).losses_by_other == 0

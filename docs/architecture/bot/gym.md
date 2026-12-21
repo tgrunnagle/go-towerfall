@@ -192,8 +192,9 @@ holds its return (`r`, the sum of its rewards), length in server steps (`l`), th
 wall seconds since the env was created (`t`, as SB3's `Monitor` reports), kills, deaths, outcome
 (`win`, `loss` or `draw`) and its `cause` (`arrow`, `stomp`, `other`, or `None` for a draw or a
 free-for-all won without a kill), whether it was a `trade` (see
-[Termination](#termination-gymterminationpy)), the agent's `catches`, `shots` and `dashes`, and its
-`scenario`: the map (`map`) and the five switches (`item_drops`, `sudden_death`, `jump_pads`,
+[Termination](#termination-gymterminationpy)), the agent's `catches`, `shots`, `dashes`,
+`arrow_pickups` and `item_pickups`, and its `scenario`: the map (`map`) and the five switches
+(`item_drops`, `sudden_death`, `jump_pads`,
 `spikes`, `crumbling_platforms`, each true or false) it was played with, those of the run's room
 settings when the rooms draw no scenarios. `infos[i]["termination_reason"]` names the rule that ended it (see
 [Termination](#termination-gymterminationpy)). The opponent is reset for the ended envs.
@@ -202,8 +203,8 @@ settings when the rooms draw no scenarios. `infos[i]["termination_reason"]` name
 sent exactly once. A transport failure, a non-200 response, a room entry with an `errorCode`, or a
 `simTimeMs` that did not rise by exactly 20 ms × `ticks_per_step` raises a `SteppedEnvError` naming
 the room and the values; no observation is returned. So do player stats without `stompKills`,
-`catches`, `arrowsShot` or `dashes`: the server predates them, and reading them as 0 would record
-its stomps as arrow kills and the agent's actions as none. A server without the step API fails at
+`catches`, `arrowsShot`, `dashes`, `arrowPickups` or `itemPickups`: the server predates them,
+and reading them as 0 would record its stomps as arrow kills and the agent's actions as none. A server without the step API fails at
 reset with `TrainingStepAPIDisabledError`, whose message names `TRAINING_STEP_API_ENABLED`.
 
 **Throughput.** Against a local server, 8 envs with random actions run at well over the 1,000
@@ -227,6 +228,14 @@ below 1.0 trains a bot that wins more by arrow and less by landing on the oppone
 rooms, where a kill is not yet a win. `teammate_kill_reward` (0.0), which the environment adds for
 each kill of the agent's teammate in a team room, by arrow or stomp, is not the agent's kill: it
 earns no `kill_reward` and is not in the episode's `kills`.
+
+**Pickups:** `item_pickup_reward` (0.0) is earned by each
+[item pickup](../backend/training-step.md#training-step-api) of the agent, and `arrow_pickup_reward`
+(0.0) by an arrow pickup. At most `arrow_pickup_reward_limit` (1) arrow pickups earn it in any
+`arrow_pickup_reward_window_sec` (3.0) of sim time, so shooting at its own feet and picking the
+arrow up does not pay. The window slides over the rewarded pickups and starts empty with each
+episode; a pickup past the limit is still counted in the episode's info. A limit below 1 or a window
+not above 0 is refused. A training config, and each reward of a lineup spec, sets the four.
 
 ### Termination (`gym/termination.py`)
 

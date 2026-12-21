@@ -85,6 +85,10 @@ class PlayCounts(BaseModel):
         avg_catches: Arrows the agent caught per episode
         avg_shots: Arrows the agent shot per episode
         avg_dashes: Dashes the agent started per episode
+        avg_arrow_pickups: Arrows the agent picked up per episode; 0 in metadata
+            written before it existed
+        avg_item_pickups: Items other than hot potatoes the agent took per episode;
+            0 in metadata written before it existed
     """
 
     model_config = ConfigDict(frozen=True)
@@ -105,6 +109,12 @@ class PlayCounts(BaseModel):
     avg_catches: float = Field(ge=0, description="Arrows caught per episode")
     avg_shots: float = Field(ge=0, description="Arrows shot per episode")
     avg_dashes: float = Field(ge=0, description="Dashes started per episode")
+    avg_arrow_pickups: float = Field(
+        default=0.0, ge=0, description="Arrows picked up per episode"
+    )
+    avg_item_pickups: float = Field(
+        default=0.0, ge=0, description="Items taken per episode"
+    )
 
     def describe(self) -> str:
         """The counts in one line."""
@@ -120,10 +130,16 @@ class PlayCounts(BaseModel):
             else f"losses {self.losses_by_arrow} by arrow and "
             f"{self.losses_by_stomp} by stomp"
         )
+        pickups = (
+            f", {self.avg_arrow_pickups:.2f} arrow pickups, "
+            f"{self.avg_item_pickups:.2f} item pickups"
+            if self.avg_arrow_pickups or self.avg_item_pickups
+            else ""
+        )
         return (
             f"wins {self.wins_by_arrow} by arrow and {self.wins_by_stomp} by stomp"
             f"{without_kill}, {losses}, {self.trades} trades; per episode {self.avg_shots:.2f} shots, "
-            f"{self.avg_catches:.2f} catches, {self.avg_dashes:.2f} dashes"
+            f"{self.avg_catches:.2f} catches, {self.avg_dashes:.2f} dashes{pickups}"
         )
 
 
@@ -254,7 +270,8 @@ class ModelMetadata(BaseModel):
             self-play snapshot, the pool's latest model when it was taken. None
             when there was no model opponent
         training_metrics: Performance metrics from training
-        hyperparameters: PPO hyperparameters used during training
+        hyperparameters: PPO hyperparameters used during training, and the reward's
+            settings
         architecture: Neural network architecture parameters
         checkpoint_path: Relative path to the serialized model file
         format: How the weights at checkpoint_path are stored; entries

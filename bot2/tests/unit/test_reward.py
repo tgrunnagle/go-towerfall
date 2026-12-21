@@ -341,6 +341,93 @@ class TestStandardRewardFunctionCustomConfig:
 
         assert reward == pytest.approx(0.199)
 
+    def test_pickups_earn_their_rewards(self) -> None:
+        """AC2.1 of #461: each new pickup pays once, on top of the penalty."""
+        reward_fn = StandardRewardFunction(
+            RewardConfig(arrow_pickup_reward=0.05, item_pickup_reward=0.1)
+        )
+        reward_fn.reset(make_player_stats(arrowPickups=2, itemPickups=1))
+        picked_up = make_player_stats(arrowPickups=3, itemPickups=2)
+
+        assert reward_fn.calculate(picked_up, 80) == pytest.approx(0.15 - 0.001)
+        assert reward_fn.calculate(picked_up, 10_000) == pytest.approx(-0.001)
+        three_items = make_player_stats(arrowPickups=3, itemPickups=5)
+        assert reward_fn.calculate(three_items, 10_080) == pytest.approx(0.3 - 0.001)
+
+    def test_pickups_earn_nothing_by_default(self) -> None:
+        reward_fn = StandardRewardFunction()
+        reward_fn.reset(make_player_stats())
+
+        reward = reward_fn.calculate(make_player_stats(arrowPickups=1, itemPickups=1))
+
+        assert reward == -0.001
+
+    @pytest.mark.parametrize(
+        ("limit", "window_sec", "pickups", "rewarded"),
+        [
+            # AC2.6 of #461
+            (1, 3.0, {0: 1, 1000: 1, 2900: 1, 3100: 1}, {0: 1, 3100: 1}),
+            (1, 3.0, {0: 2}, {0: 1}),
+            # A rewarded pickup leaves the window exactly its length later
+            (1, 3.0, {0: 1, 2980: 1, 3000: 1}, {0: 1, 3000: 1}),
+            (1, 0.28, {0: 1, 280: 1}, {0: 1, 280: 1}),
+            # The window slides over each rewarded pickup by itself
+            (2, 3.0, {0: 1, 2000: 1, 2500: 1, 3000: 2}, {0: 1, 2000: 1, 3000: 1}),
+            (2, 3.0, {0: 3, 3000: 1}, {0: 2, 3000: 1}),
+        ],
+    )
+    def test_arrow_pickup_window(
+        self,
+        limit: int,
+        window_sec: float,
+        pickups: dict[int, int],
+        rewarded: dict[int, int],
+    ) -> None:
+        """Pickups past the limit in a sliding window of sim time earn nothing, and
+        each episode starts with an empty window."""
+        reward_fn = StandardRewardFunction(
+            RewardConfig(
+                timestep_penalty=0.0,
+                arrow_pickup_reward=1.0,
+                arrow_pickup_reward_limit=limit,
+                arrow_pickup_reward_window_sec=window_sec,
+            )
+        )
+        # The rooms' clock goes on over a reset
+        for episode_start_ms in (1000, 1000 + max(pickups)):
+            reward_fn.reset(make_player_stats())
+            total = 0
+            earned = {}
+            for at_ms, count in pickups.items():
+                total += count
+                reward = reward_fn.calculate(
+                    make_player_stats(arrowPickups=total), episode_start_ms + at_ms
+                )
+                if reward:
+                    earned[at_ms] = reward
+            assert earned == rewarded
+
+    def test_rewarded_arrow_pickup_needs_the_sim_time(self) -> None:
+        reward_fn = StandardRewardFunction(RewardConfig(arrow_pickup_reward=1.0))
+        reward_fn.reset(make_player_stats())
+
+        with pytest.raises(ValueError, match="sim time"):
+            reward_fn.calculate(make_player_stats(arrowPickups=1))
+
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("arrow_pickup_reward_limit", 0),
+            ("arrow_pickup_reward_window_sec", 0.0),
+            ("arrow_pickup_reward_window_sec", float("nan")),
+        ],
+    )
+    def test_invalid_arrow_pickup_window_is_refused(
+        self, field: str, value: Any
+    ) -> None:
+        with pytest.raises(ValueError, match=field):
+            RewardConfig(**{field: value})
+
 
 class TestImports:
     """Tests for module imports."""
