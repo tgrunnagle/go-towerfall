@@ -1,6 +1,14 @@
 package server
 
 import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -9,8 +17,26 @@ import (
 	"github.com/google/uuid"
 )
 
-// maxRoomListAge is how long after its owner made it a room list is used and passed on.
-const maxRoomListAge = 30 * time.Second
+// RoomDirectoryPort is the port on which a server that has peers serves its room directory.
+// The directory has every room code, so it is not on the port that the internet can reach.
+const RoomDirectoryPort = "4002"
+
+const (
+	// roomDirectoryPath is where a peer answers with its room directory.
+	roomDirectoryPath = "/internal/roomDirectory"
+
+	// directoryRoundInterval is the time from the end of a round to the start of the next.
+	directoryRoundInterval = 2 * time.Second
+	// directoryRoundTimeout bounds a round, resolving the peers included.
+	directoryRoundTimeout = 2 * time.Second
+	// maxRoomDirectoryBytes caps the answer of a peer.
+	maxRoomDirectoryBytes = 1 << 20
+	// failedRoundsLogged is how many rounds in a row fail before the log says so.
+	failedRoundsLogged = 5
+
+	// maxRoomListAge is how long after its owner made it a room list is used and passed on.
+	maxRoomListAge = 30 * time.Second
+)
 
 // roomEntry is one room of a room list.
 type roomEntry struct {
@@ -195,4 +221,110 @@ func (d *roomDirectory) dropExpiredLocked() {
 			delete(d.lists, address)
 		}
 	}
+}
+
+// HasPeers reports whether the server has peers, and so a room directory to serve on
+// RoomDirectoryPort.
+func (s *Server) HasPeers() bool { return s.peers != nil }
+
+// StartDirectoryRounds starts the rounds that keep the room directory up to date, until ctx
+// ends. Without peers it does nothing. Call it at most once.
+func (s *Server) StartDirectoryRounds(ctx context.Context) {
+	if s.peers == nil {
+		return
+	}
+	go func() {
+		for ctx.Err() == nil {
+			s.peers.runDirectoryRound(ctx)
+			select {
+			case <-ctx.Done():
+			case <-time.After(directoryRoundInterval):
+			}
+		}
+	}()
+}
+
+// handleRoomDirectory handles GET /internal/roomDirectory, with which a peer copies what this
+// server knows about which peer owns which rooms.
+func (s *Server) handleRoomDirectory(w http.ResponseWriter, _ *http.Request) {
+	version, rooms := s.roomManager.listRooms()
+	w.Header().Set("Content-Type", "application/json")
+	writeJSON(w, roomDirectoryAnswer{
+		Own:     roomList{Server: s.peers.directory.server, Version: version, Rooms: rooms},
+		Learned: s.peers.directory.learned(),
+	})
+}
+
+// runDirectoryRound runs one round and logs when the rounds stop working and when they work
+// again. Only one may run at a time.
+func (p *peers) runDirectoryRound(ctx context.Context) {
+	err := p.directoryRound(ctx)
+	if err == nil {
+		if p.failedRounds >= failedRoundsLogged {
+			log.Printf("The room directory is updated again, after %d failed rounds", p.failedRounds)
+		}
+		p.failedRounds = 0
+		return
+	}
+	p.failedRounds++
+	if p.failedRounds == failedRoundsLogged {
+		log.Printf("The room directory could not be updated in %d rounds in a row: %v", p.failedRounds, err)
+	}
+}
+
+// directoryRound copies the room directory of one peer, chosen at random. Having no other
+// peer is not an error.
+func (p *peers) directoryRound(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, directoryRoundTimeout)
+	defer cancel()
+
+	addresses, err := p.resolvePeers(ctx)
+	if err != nil {
+		return err
+	}
+	others := p.directory.others(addresses)
+	p.shuffle(others)
+	for _, address := range others {
+		askedAt := p.directory.now()
+		answer, err := p.askDirectory(ctx, address)
+		if err != nil {
+			return fmt.Errorf("ask peer %s for its room directory: %w", address, err)
+		}
+		if isSelf := p.directory.merge(address, answer, askedAt, addresses); !isSelf {
+			return nil
+		}
+	}
+	return nil
+}
+
+// askDirectory asks one peer for its room directory.
+func (p *peers) askDirectory(ctx context.Context, address string) (roomDirectoryAnswer, error) {
+	var answer roomDirectoryAnswer
+	target := url.URL{Scheme: "http", Host: p.directoryAddress(address), Path: roomDirectoryPath}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
+	if err != nil {
+		return answer, err
+	}
+	resp, err := p.transport.RoundTrip(req)
+	if err != nil {
+		return answer, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return answer, fmt.Errorf("unexpected status %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxRoomDirectoryBytes+1))
+	if err != nil {
+		return answer, fmt.Errorf("read the answer: %w", err)
+	}
+	if len(body) > maxRoomDirectoryBytes {
+		return answer, fmt.Errorf("the answer has more than %d bytes", maxRoomDirectoryBytes)
+	}
+	if err := json.Unmarshal(body, &answer); err != nil {
+		return answer, fmt.Errorf("decode the answer: %w", err)
+	}
+	if answer.Own.Server == "" {
+		return answer, errors.New("the answer names no server")
+	}
+	return answer, nil
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"net/http"
@@ -20,13 +21,29 @@ func main() {
 		log.Fatal("The server does not start: ", err)
 	}
 
+	failed := make(chan error)
+	for _, httpServer := range newHTTPServers(srv) {
+		log.Printf("Starting server on %s", httpServer.Addr)
+		go func() {
+			failed <- fmt.Errorf("listen and serve on %s: %w", httpServer.Addr, httpServer.ListenAndServe())
+		}()
+	}
+	srv.StartDirectoryRounds(context.Background())
+	log.Fatal("The server stops: ", <-failed)
+}
+
+// newHTTPServers returns the HTTP servers that serve srv: the one that clients use, and with
+// peers one more that only the peers use.
+func newHTTPServers(srv *server.Server) []*http.Server {
 	mux := http.NewServeMux()
 	srv.RegisterRoutes(mux)
-
-	log.Printf("Starting server on :%s", port)
-	if err := newHTTPServer(":"+port, mux).ListenAndServe(); err != nil {
-		log.Fatal("ListenAndServe: ", err)
+	servers := []*http.Server{newHTTPServer(":"+port, mux)}
+	if srv.HasPeers() {
+		internalMux := http.NewServeMux()
+		srv.RegisterInternalRoutes(internalMux)
+		servers = append(servers, newHTTPServer(":"+server.RoomDirectoryPort, internalMux))
 	}
+	return servers
 }
 
 // newServer returns the game server that the environment variables read by getenv ask for.

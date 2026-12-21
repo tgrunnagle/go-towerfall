@@ -29,19 +29,25 @@ import (
 type peerPod struct {
 	*Server
 	url string
+	// address is the host:port of url, which the peers know the server by
+	address string
 	// lookups counts the requests it got that ask for a room
 	lookups atomic.Int32
+	// directoryRequests counts the requests it got for its room directory
+	directoryRequests atomic.Int32
 	// openRequests counts the requests it is handling, passed-on connections included
 	openRequests atomic.Int32
 }
 
 // startPeers starts n servers that are each other's peers. Every one of them also counts the
-// addresses in others as peers.
+// addresses in others as peers. None runs a round by itself.
 func startPeers(t *testing.T, n int, others ...string) []*peerPod {
 	t.Helper()
 	addresses := others
 	pods := make([]*peerPod, n)
 	servers := make([]*httptest.Server, n)
+	// Where the servers serve their room directories. The others do so at their only address
+	directoryAddresses := make(map[string]string)
 	for i := range pods {
 		pod := &peerPod{Server: NewServer(WithPeers("peers.invalid", "4000"))}
 		mux := http.NewServeMux()
@@ -55,10 +61,26 @@ func startPeers(t *testing.T, n int, others ...string) []*peerPod {
 			mux.ServeHTTP(w, r)
 		}))
 		pods[i] = pod
-		addresses = append(addresses, servers[i].Listener.Addr().String())
+		pod.address = servers[i].Listener.Addr().String()
+		addresses = append(addresses, pod.address)
+
+		internalMux := http.NewServeMux()
+		pod.RegisterInternalRoutes(internalMux)
+		internal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			pod.directoryRequests.Add(1)
+			internalMux.ServeHTTP(w, r)
+		}))
+		t.Cleanup(internal.Close)
+		directoryAddresses[pod.address] = internal.Listener.Addr().String()
 	}
 	for i, pod := range pods {
 		pod.peers.resolve = resolvesTo(addresses...)
+		pod.peers.directoryAddress = func(address string) string {
+			if directoryAddress, exists := directoryAddresses[address]; exists {
+				return directoryAddress
+			}
+			return address
+		}
 		servers[i].Start()
 		t.Cleanup(servers[i].Close)
 		pod.url = servers[i].URL
@@ -506,14 +528,22 @@ func TestPeers_SlowPeer_DoesNotDelayJoin(t *testing.T) {
 
 func TestPeers_ForwardedRequest_StaysLocal(t *testing.T) {
 	t.Parallel()
-	pods := startPeers(t, 2)
-	room, _ := pods[0].addRoom(t)
-	for _, request := range []peerRequest{joinRequest(room.RoomCode, room.Password), stateRequest(room.ID)} {
-		request.header = map[string]string{"X-Towerfall-Forwarded": "1", "X-Player-Token": "token"}
-		request.do(t, pods[1].url).checkError(t, http.StatusNotFound, "Room not found")
-	}
-	if n := pods[0].lookups.Load() + pods[1].lookups.Load(); n != 0 {
-		t.Errorf("the peers were asked %d times, want 0", n)
+	for name, knowsOwner := range map[string]bool{"unknown room": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			pods := startPeers(t, 2)
+			room, _ := pods[0].addRoom(t)
+			if knowsOwner {
+				pods[1].roundWith(t, pods[0])
+			}
+			for _, request := range []peerRequest{joinRequest(room.RoomCode, room.Password), stateRequest(room.ID)} {
+				request.header = map[string]string{"X-Towerfall-Forwarded": "1", "X-Player-Token": "token"}
+				request.do(t, pods[1].url).checkError(t, http.StatusNotFound, "Room not found")
+			}
+			if n := pods[0].lookups.Load() + pods[1].lookups.Load(); n != 0 {
+				t.Errorf("the peers were asked %d times, want 0", n)
+			}
+		})
 	}
 }
 
@@ -546,6 +576,17 @@ func TestWithPeers_ResolvesHost(t *testing.T) {
 	t.Cleanup(server.Close)
 	if got := joinRequest(room.RoomCode, room.Password).do(t, server.URL); got.status != http.StatusOK {
 		t.Errorf("got %d %v, want 200", got.status, got.body)
+	}
+}
+
+// A peer serves its room directory at the address it resolved to, on a port of its own.
+func TestWithPeers_DirectoryAddress(t *testing.T) {
+	t.Parallel()
+	peers := NewServer(WithPeers("peers.invalid", "4000")).peers
+	for address, want := range map[string]string{"192.0.2.1:4000": "192.0.2.1:4002", "[2001:db8::1]:4000": "[2001:db8::1]:4002"} {
+		if got := peers.directoryAddress(address); got != want {
+			t.Errorf("the directory of %s is at %q, want %q", address, got, want)
+		}
 	}
 }
 
@@ -624,9 +665,10 @@ func TestPeers_Disabled(t *testing.T) {
 	for name, s := range map[string]*Server{"no option": NewServer(), "empty host": NewServer(WithPeers("", "4000"))} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			if s.peers != nil {
+			if s.peers != nil || s.HasPeers() {
 				t.Error("the server has peers to look up")
 			}
+			s.StartDirectoryRounds(t.Context())
 			mux := http.NewServeMux()
 			s.RegisterRoutes(mux)
 			room, _ := (&peerPod{Server: s}).addRoom(t)

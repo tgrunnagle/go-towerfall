@@ -35,6 +35,12 @@ func (s *Server) RegisterRoutes(mux *http.ServeMux) {
 	}
 }
 
+// RegisterInternalRoutes registers the endpoint for the room directory on mux, whose server
+// must listen where only the peers can reach it. The server must have peers.
+func (s *Server) RegisterInternalRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET "+roomDirectoryPath, s.handleRoomDirectory)
+}
+
 // routeRoomRequest dispatches a request under /api/rooms/ by its path.
 func (s *Server) routeRoomRequest(w http.ResponseWriter, r *http.Request) {
 	// Check if this is a bot action endpoint: /api/rooms/{roomId}/players/{playerId}/action
