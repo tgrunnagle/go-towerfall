@@ -12,10 +12,10 @@ dependencies = [
     "gymnasium>=1.4.0",
     "numpy>=2.4.6",
     "websockets>=17.4",
-    "fastapi>=0.167.0",
+    "fastapi>=0.168.0",
     "uvicorn>=0.56.0",
     "stable-baselines3>=2.9.2",
-    "filelock>=4.5.0",
+    "filelock>=4.5.3",
     # The model registry's index.yaml, which the Bot Service reads too
     "pyyaml>=6.0.4",
 ]
