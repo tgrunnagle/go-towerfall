@@ -129,7 +129,8 @@ func TestPeers_KnownOwnerDown_Unavailable(t *testing.T) {
 				address := refusingAddress
 				if tt.lookup != nil {
 					address, _ = fakePeer(t, func(w http.ResponseWriter, r *http.Request) {
-						if r.URL.Path != peerRoomsPath {
+						// Not any other path: a program that looks at each new port of the machine may ask too
+						if len(r.Header.Values(forwardedHeader)) > 0 {
 							t.Errorf("%s %s was passed on", r.Method, r.URL.Path)
 						}
 						tt.lookup(w, r)

@@ -67,7 +67,9 @@ func startPeers(t *testing.T, n int, others ...string) []*peerPod {
 		internalMux := http.NewServeMux()
 		pod.RegisterInternalRoutes(internalMux)
 		internal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			pod.directoryRequests.Add(1)
+			if r.URL.Path == roomDirectoryPath {
+				pod.directoryRequests.Add(1)
+			}
 			internalMux.ServeHTTP(w, r)
 		}))
 		t.Cleanup(internal.Close)
