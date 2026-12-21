@@ -1,5 +1,4 @@
 import { PlayerGameObject } from './game_objects/PlayerGameObject.js';
-import { BulletGameObject } from './game_objects/BulletGameObject.js';
 import { BlockGameObject } from './game_objects/BlockGameObject.js';
 import { ArrowGameObject } from './game_objects/ArrowGameObject.js';
 import { ItemGameObject } from './game_objects/ItemGameObject.js';
@@ -182,13 +181,6 @@ export class GameStateManager {
                     switch (payload.objectStates[objectId].objectType) {
                         case 'player':
                             this.gameObjects[objectId] = new PlayerGameObject(
-                                {
-                                    ...payload.objectStates[objectId],
-                                },
-                            );
-                            break;
-                        case 'bullet':
-                            this.gameObjects[objectId] = new BulletGameObject(
                                 {
                                     ...payload.objectStates[objectId],
                                 },
