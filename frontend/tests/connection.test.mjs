@@ -47,13 +47,17 @@ const loadGameInRoom = async (t) => {
     FakeSocket.opened = [];
 
     const shown = { connected: null, error: null, roomName: null };
+    const errors = [];
     const enter = (roomId, playerId = PLAYER_ID) => game.initGame(canvas, roomId, playerId, 'token', 800, 600, {
         onConnectionChange: (isConnected) => { shown.connected = isConnected; },
         onGameInfoChange: ({ roomName }) => { shown.roomName = roomName; },
-        onError: (message) => { shown.error = message; },
+        onError: (message) => {
+            shown.error = message;
+            errors.push(message);
+        },
     });
     enter(ROOM_ID);
-    return { game, enter, press, release, shown, sockets: FakeSocket.opened };
+    return { game, enter, press, release, shown, errors, sockets: FakeSocket.opened };
 };
 
 test('a game opens one connection, which names its room, also when it is initialized twice', async (t) => {
@@ -100,13 +104,36 @@ test('a game in another room exits the open one, whose late events change nothin
     Object.assign(shown, { connected: true, error: null, roomName: null });
     first.receive('RejoinGameResponse', rejoined);
     first.receive('GameState', playerUpdate());
-    first.receive('Error', { message: 'late' });
+    first.receive('ErrorMessage', { message: 'late' });
     first.onerror({});
     first.end(1006);
     assert.deepEqual(shown, { connected: true, error: null, roomName: null });
     assert.deepEqual(game.gameStateManager.gameObjects, {});
     assert.equal(game.socket, second);
     assert.equal(game.reconnectTimeout, null);
+});
+
+test('a server error message is shown on the page', async (t) => {
+    const { errors, sockets: [socket] } = await loadGameInRoom(t);
+    socket.open();
+    socket.receive('RejoinGameResponse', rejoined);
+    errors.length = 0;
+
+    socket.receive('ErrorMessage', { message: 'Room not found' });
+    assert.deepEqual(errors, ['Room not found']);
+});
+
+test('repeated server errors show one error', async (t) => {
+    const { errors, shown, sockets: [socket] } = await loadGameInRoom(t);
+    socket.open();
+    socket.receive('RejoinGameResponse', rejoined);
+    errors.length = 0;
+
+    for (let i = 0; i < 3; i++) {
+        socket.receive('ErrorMessage', { message: 'Room not found' });
+        assert.equal(shown.error, 'Room not found');
+    }
+    assert.deepEqual(errors, Array(3).fill('Room not found'), 'the same text each time');
 });
 
 test('a game as another player in the same room exits the open one', async (t) => {
