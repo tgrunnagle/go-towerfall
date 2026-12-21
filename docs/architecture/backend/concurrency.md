@@ -126,6 +126,11 @@ passed-on request is never sent again: a join whose answer was lost may have add
 request that could not be passed on leaves one line in the log, without its query, which can hold a
 player token.
 
+**Room codes:** a create draws a code and checks its own pod under `roomLock`, then asks the peers
+with `findOwner` outside the lock, and draws again if either has the code, up to 100 times; all 100
+taken gets 503 "The server is full, try again later". If the peers cannot be asked, the room is
+still created, with a code checked only on its own pod, and the server logs that once.
+
 **WebSockets:** `/ws` does the same before the upgrade, for the room in `roomId`. The pod then
 copies the bytes of the connection both ways and reads no message. It logs one line when it passes a
 connection on and one when that ends. When either end closes, the other end closes too. If the owner
