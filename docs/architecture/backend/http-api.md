@@ -53,6 +53,7 @@ pause, the resume and the moves between teams
 | `/api/training/sessions` | GET | `HandleGetTrainingSessions` | List the training rooms of the pod, stepped ones included: `{sessions: [{roomId, roomCode, tickMultiplier, playerCount, spectatorCount, duration}]}`. It needs no token, so anyone can read their room codes, though not their passwords |
 | `/api/training/step` | POST | `HandleTrainingStep` | Step many stepped rooms in one request (only with `TRAINING_STEP_API_ENABLED=true`; see [Training Step API](training-step.md#training-step-api)) |
 | `/internal/rooms` | GET | `handlePeerRooms` | Tell a peer whether this pod holds a room: 204 or 404 (only with `BACKEND_PEERS_HOST`; see [Several Pods](concurrency.md#several-pods)) |
+| `/internal/roomDirectory` | GET | `handleRoomDirectory` | Give a peer the pod's rooms and what it learned of the rooms of others (on port 4002 only, and only with `BACKEND_PEERS_HOST`; see [Room directory](concurrency.md#room-directory)) |
 
 **Authentication:** Player token via `X-Player-Token` header or `Authorization: Bearer <token>`.
 Only `/api/rooms/{id}/state` and `/api/rooms/{id}/stats` also accept the query param `playerToken`,
