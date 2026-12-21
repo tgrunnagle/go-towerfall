@@ -619,12 +619,7 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 	if s.beforeAddRoom != nil {
 		s.beforeAddRoom()
 	}
-	if room.IsStepped() {
-		// A stepped room has no tick loop; it advances only when stepped
-		err = s.roomManager.AddGameRoomBelowLimit(room, MaxSteppedRooms, reportCreated)
-	} else {
-		err = s.AddGameRoomAndStartTick(room, reportCreated)
-	}
+	err = s.addRoomWithFreeCode(r.Context(), room, reportCreated)
 	switch {
 	case err == nil:
 	case errors.Is(err, errTooManyOpenRooms):
@@ -637,7 +632,7 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 			Error:   fmt.Sprintf("at most %d stepped rooms may exist at once", MaxSteppedRooms),
 		})
 		return
-	case errors.Is(err, errTooManyRooms):
+	case errors.Is(err, errTooManyRooms), errors.Is(err, errNoFreeRoomCode):
 		w.WriteHeader(http.StatusServiceUnavailable)
 		writeJSON(w, CreateGameHTTPResponse{
 			Success: false,

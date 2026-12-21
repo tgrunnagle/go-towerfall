@@ -1,7 +1,9 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"math"
 	"net/http"
@@ -110,6 +112,9 @@ type Server struct {
 	// botModels caches the Bot Service's models for GET /api/botModels
 	botModels botModelsCache
 
+	// newRoomCode draws a code for a new room. Tests replace it, to choose the codes
+	newRoomCode func() string
+
 	// beforeAddRoom, unless it is nil, is called before a created room is added. Tests set it
 	// to change the rooms after HandleCreateGame has first checked them
 	beforeAddRoom func()
@@ -125,6 +130,12 @@ const MaxSteppedRooms = 256
 // MaxRooms is the most rooms, not counting stepped ones, that may exist at once while the
 // training step API is disabled.
 const MaxRooms = 50
+
+// maxRoomCodeDraws is the most codes a new room draws to find one that no other room has.
+const maxRoomCodeDraws = 100
+
+// errNoFreeRoomCode is the refusal of a room because every code it drew was taken.
+var errNoFreeRoomCode = errors.New("no free room code")
 
 // ServerOption customizes a Server at construction.
 type ServerOption func(*Server)
@@ -156,6 +167,7 @@ func NewServer(opts ...ServerOption) *Server {
 		lastActivity:         make(map[string]time.Time),
 		lastPersonConnected:  make(map[string]time.Time),
 		roomManager:          NewRoomManager(),
+		newRoomCode:          util.GenerateRoomCode,
 	}
 	for _, opt := range opts {
 		opt(server)
@@ -678,6 +690,40 @@ func (s *Server) removeUnconnectedBots() {
 			}
 		}
 	}
+}
+
+// addRoomWithFreeCode adds a new room under a code that no other room has, on this server or, as
+// far as the peers can be asked, on theirs. It starts the room's tick loop, unless it is a
+// stepped one. It returns errNoFreeRoomCode if every code it drew was taken, and otherwise the
+// errors of AddGameRoomBelowLimit, whose onAdd this is.
+func (s *Server) addRoomWithFreeCode(ctx context.Context, room *GameRoom, onAdd func()) error {
+	askPeers := s.peers != nil
+	for range maxRoomCodeDraws {
+		// Nobody else has the room yet, so its code can still change
+		room.RoomCode = s.newRoomCode()
+		if askPeers {
+			owner, err := s.peers.findOwner(ctx, roomKeyCode, room.RoomCode)
+			if err != nil {
+				// A room whose code may be taken is better than none while a pod restarts
+				log.Printf("Could not ask the peers for the code of new room %s, so only this server's are checked: %v", room.ID, err)
+				askPeers = false
+			} else if owner != "" {
+				continue
+			}
+		}
+
+		var err error
+		if room.IsStepped() {
+			// A stepped room has no tick loop; it advances only when stepped
+			err = s.roomManager.AddGameRoomBelowLimit(room, MaxSteppedRooms, onAdd)
+		} else {
+			err = s.AddGameRoomAndStartTick(room, onAdd)
+		}
+		if !errors.Is(err, errRoomCodeTaken) {
+			return err
+		}
+	}
+	return errNoFreeRoomCode
 }
 
 // AddGameRoomAndStartTick adds a room to the room manager and starts its tick loop, unless
