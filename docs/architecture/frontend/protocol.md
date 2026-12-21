@@ -74,7 +74,7 @@ takes the connection to the pod that holds the room (see
 | `GameState` | Object states + events + training info or match + room effects, numbered by `seq` (see [Order of updates](#order-of-updates)). A full update also carries `mapTheme` (see [Blocks and backdrop](rendering.md#blocks-and-backdrop-blocklayerjs)). Also carries `simTimeMs`, which each object named in it keeps in its `clientState`, for the time left of an item, and which times the room effects and the item vote (see [Items](objects.md#items)), the countdown of a round (see [Match score](effects.md#match-score-matchscorejs)) and the lava (see [Lava](effects.md#lava-lavajs)) |
 | `Spectators` | `{spectators}`, the names of the room's spectators ([WebSocket protocol](../backend/websocket.md#websocket-protocol)) |
 | `ExitGameResponse` | Exit confirmation |
-| `ErrorMessage` | `{message}`, such as "Room not found", which the page shows (`handleErrorMessage()`; see [WebSocket protocol](../backend/websocket.md#websocket-protocol)) |
+| `ErrorMessage` | `{message}`, such as "Room not found", which the page shows through `onError` until a successful rejoin clears it (`handleErrorMessage()`; see [WebSocket protocol](../backend/websocket.md#websocket-protocol)) |
 
 ### Order of updates
 

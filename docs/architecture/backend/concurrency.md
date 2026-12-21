@@ -119,6 +119,16 @@ resolves the peers, asks all of them at once with `GET /internal/rooms?code=<cod
 | None holds it and one could not be asked, or the name does not resolve | 503, "Game server unavailable" |
 | The owner cannot be reached, or closes the connection before it answers | 503, "Game server unavailable" |
 
+**A new room's code:** a create asks the peers in the same way whether one holds the code the room
+drew, and draws again if so (`Server.addRoomWithFreeCode()` in
+[server.go](../../../backend/pkg/server/server.go)). It asks before it takes `roomLock`, under which
+`AddGameRoomBelowLimit` then checks the code against the pod's own rooms, so no lock is held during
+a network call. If the peers cannot be asked, the create logs that once, asks no more and checks
+only its own rooms, so a pod that is down delays a create by at most 2 s and never stops it.
+While a peer cannot be asked, two rooms on different pods can get the same code. Two creates that
+draw the same code on different pods at the same moment can too, even when every peer answers,
+because neither has added its room when the other asks.
+
 **Passing on:** the body goes along whole, up to 1 MiB; a longer one gets 400. The request carries
 `X-Towerfall-Forwarded: 1`, and a pod that receives the header answers by itself, so a request is
 passed on at most once. Anyone can send the header, so it proves nothing about the sender. A

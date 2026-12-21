@@ -156,7 +156,7 @@ func TestRateLimit_CreateAndJoin(t *testing.T) {
 			case 0:
 				assertStatus(t, lt.join(firstClient, created, created.RoomPassword), http.StatusOK)
 			case 1:
-				assertRefused(t, lt.join(firstClient, created, "wrong"), http.StatusInternalServerError, "invalid room password")
+				assertRefused(t, lt.join(firstClient, created, "wrong"), http.StatusForbidden, "invalid room password")
 			case 2:
 				assertRefused(t, lt.join(firstClient, unknown, "x"), http.StatusNotFound, "Room not found")
 			}
@@ -196,7 +196,7 @@ func TestRateLimit_CreateAndJoin(t *testing.T) {
 			created = lt.mustCreate(firstClient)
 		}
 		for range 20 {
-			assertRefused(t, lt.join(firstClient, created, "wrong"), http.StatusInternalServerError, "invalid room password")
+			assertRefused(t, lt.join(firstClient, created, "wrong"), http.StatusForbidden, "invalid room password")
 		}
 	})
 }
@@ -568,7 +568,7 @@ func TestRateLimit_AccessDenied(t *testing.T) {
 	lt.assertEvents(t, siemEvent{"towerfall.access.denied", map[string]any{"operation": "rejoin", "reason": "player_not_found", "room.id": room.ID}})
 
 	// The limits of joins and of denied access are apart
-	assertRefused(t, lt.join(firstClient, created, "wrong"), http.StatusInternalServerError, "invalid room password")
+	assertRefused(t, lt.join(firstClient, created, "wrong"), http.StatusForbidden, "invalid room password")
 	lt.assertEvents(t)
 }
 

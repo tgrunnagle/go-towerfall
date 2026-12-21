@@ -367,7 +367,7 @@ class Game {
         case 'ExitGameResponse':
           this.handleExitGameResponse(message.payload);
           break;
-        case 'Error':
+        case 'ErrorMessage':
           this.handleErrorMessage(message.payload);
           break;
         default:

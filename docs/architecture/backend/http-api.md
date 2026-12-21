@@ -61,12 +61,14 @@ which they read first. `/api/training/step` takes a player token per room in its
 **Room codes and passwords:** a room's code and its password are each 4 characters from A-Z and 0-9
 (`GenerateRoomCode()` and `GeneratePassword()` in
 [util.go](../../../backend/pkg/util/util.go)). Both are compared without regard to case:
-`RoomManager.GetGameRoomByCode()` and `joinWithPassword()` upper-case what the client sends. When a
-new room draws a code that another room on the same pod already has, it draws again, up to a
-limit. Codes are not checked across pods. An unknown code on `/api/joinGame` gets 404 "Room not
-found" (after asking the other pods, see Rooms on other pods below). A wrong password is refused
-with a client error, "invalid room password", and reported as a denied access (`join`,
-`wrong_password`).
+`RoomManager.GetGameRoomByCode()` and `joinWithPassword()` upper-case what the client sends. A new
+room's code is one that no room on any pod has when it is created: when the drawn code is taken, the
+room draws again, up to 100 times (`Server.addRoomWithFreeCode()`). Peers that cannot be
+asked are skipped rather than fail the create, and then only the pod's own codes are checked (see
+[Several Pods](concurrency.md#several-pods)). When no free code is found, `POST /api/createGame`
+answers 503 "The server is full, try again later". An unknown code on `/api/joinGame` gets 404 "Room
+not found" (after asking the other pods, see Rooms on other pods below). A wrong password gets 403
+"invalid room password", and is reported as a denied access (`join`, `wrong_password`).
 
 **Creating and joining:** `POST /api/createGame` answers `{success, playerId, playerToken, roomId,
 roomCode, roomName, roomPassword, canvasSizeX, canvasSizeY}`, and in a training room also the
@@ -92,7 +94,7 @@ answers `{success: true}` or `{success: false, error}`:
 | A stepped room | 409 |
 | A match room (see Rounds below) | 409 "a room with rounds cannot be reset" |
 | A body that is no JSON | 400 "Invalid request format" |
-| A wrong `roomPassword` | 401 "Invalid room password", a denied access (`reset`, `wrong_password`) |
+| A wrong `roomPassword` | 403 "Invalid room password", a denied access (`reset`, `wrong_password`) |
 
 **Stepped rooms:** `POST /api/createGame` accepts `stepped` (bool) and `seed` (optional int64).
 `seed` seeds the room's random source (spawn locations, and the places and kinds of items); without

@@ -180,6 +180,11 @@ func joinRequest(code, password string) peerRequest {
 	return peerRequest{method: http.MethodPost, path: "/api/joinGame", body: string(body)}
 }
 
+func createRequest() peerRequest {
+	body, _ := json.Marshal(freePlayRequest)
+	return peerRequest{method: http.MethodPost, path: "/api/createGame", body: string(body)}
+}
+
 func stateRequest(roomID string) peerRequest {
 	return peerRequest{method: http.MethodGet, path: "/api/rooms/" + roomID + "/state", header: map[string]string{"X-Player-Token": "token"}}
 }
@@ -203,7 +208,7 @@ func TestPeers_JoinGame_ReachesOwner(t *testing.T) {
 			r.body = strings.Repeat(" ", 500_000) + r.body + strings.Repeat(" ", 100_000)
 			return r
 		}, http.StatusOK},
-		{"wrong password", func(room *GameRoom) peerRequest { return joinRequest(room.RoomCode, "wrong") }, http.StatusInternalServerError},
+		{"wrong password", func(room *GameRoom) peerRequest { return joinRequest(room.RoomCode, "wrong") }, http.StatusForbidden},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -619,6 +624,80 @@ func TestPeers_FailureLog_HasNoToken(t *testing.T) {
 	}
 }
 
+func TestHandleCreateGame_CodeHeldByPeer_DrawsNewCode(t *testing.T) {
+	t.Parallel()
+	address, asked := fakePeer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == peerRoomsPath && r.URL.Query().Get("code") == "AAAA" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	})
+	pod := startPeers(t, 1, address)[0]
+	removeRooms(t, pod.Server)
+	drawCodes(pod.Server, "AAAA", "BBBB")
+
+	created := createRequest().do(t, pod.url)
+	if created.status != http.StatusOK || created.body["roomCode"] != "BBBB" {
+		t.Fatalf("got %d %v, want 200 and the room code BBBB", created.status, created.body)
+	}
+	if room, exists := pod.roomManager.GetGameRoomByCode("BBBB"); !exists || room.ID != created.body["roomId"] {
+		t.Error("the created room is not found by its code")
+	}
+	if got := len(pod.roomManager.GetGameRoomIDs()); got != 1 {
+		t.Errorf("%d rooms, want 1", got)
+	}
+	if got := asked.Load(); got != 2 {
+		t.Errorf("the peer was asked %d times, want once for each code", got)
+	}
+}
+
+// Not parallel: it reads the log output.
+func TestHandleCreateGame_PeerUnreachable_CreatesRoom(t *testing.T) {
+	failing, _ := fakePeer(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) })
+	tests := []struct {
+		name    string
+		resolve func(context.Context) ([]string, error)
+	}{
+		{"refuses", resolvesTo(refusingAddress)},
+		{"answers with an error", resolvesTo(failing)},
+		{"does not resolve", func(context.Context) ([]string, error) { return nil, errors.New("no such host") }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			pod := startPeers(t, 1)[0]
+			removeRooms(t, pod.Server)
+			held, _ := pod.addRoom(t)
+			held.RoomCode = "AAAA"
+			drawCodes(pod.Server, "AAAA", "AAAA", "BBBB")
+			var lookups atomic.Int32
+			pod.peers.resolve = func(ctx context.Context) ([]string, error) {
+				lookups.Add(1)
+				return tt.resolve(ctx)
+			}
+
+			var mu sync.Mutex
+			var output bytes.Buffer
+			previous := log.Writer()
+			log.SetOutput(&lockedWriter{mu: &mu, w: &output})
+			defer log.SetOutput(previous)
+
+			created := createRequest().do(t, pod.url)
+			if created.status != http.StatusOK || created.body["roomCode"] != "BBBB" {
+				t.Errorf("got %d %v, want 200 and the room code BBBB, which this pod does not hold", created.status, created.body)
+			}
+			if got := lookups.Load(); got != 1 {
+				t.Errorf("the peers were asked %d times, want once for the whole create", got)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if got := output.String(); strings.Count(got, "Could not ask the peers") != 1 {
+				t.Errorf("the log is %q, want one line about the peers", got)
+			}
+		})
+	}
+}
+
 func TestPeers_Disabled(t *testing.T) {
 	t.Parallel()
 	for name, s := range map[string]*Server{"no option": NewServer(), "empty host": NewServer(WithPeers("", "4000"))} {
@@ -691,12 +770,12 @@ func TestPeers_ClientLimits_ReachOwner(t *testing.T) {
 	}
 
 	for i := range clientRates[limitJoin].burst {
-		if got := join(first, pods[1]); got.status != http.StatusInternalServerError {
-			t.Fatalf("join %d of the first client got %d %v, want 500 for the wrong password", i+1, got.status, got.body)
+		if got := join(first, pods[1]); got.status != http.StatusForbidden {
+			t.Fatalf("join %d of the first client got %d %v, want 403 for the wrong password", i+1, got.status, got.body)
 		}
 	}
-	if got := join(second, pods[1]); got.status != http.StatusInternalServerError {
-		t.Errorf("a join of the second client got %d %v, want 500 for the wrong password", got.status, got.body)
+	if got := join(second, pods[1]); got.status != http.StatusForbidden {
+		t.Errorf("a join of the second client got %d %v, want 403 for the wrong password", got.status, got.body)
 	}
 	// This pod has not seen the first client, but the owner has
 	got := join(first, pods[2])

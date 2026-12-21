@@ -12,6 +12,8 @@ var (
 	errTooManyRooms = errors.New("too many rooms")
 	// errTooManyOpenRooms is the refusal of a room because its creator has too many
 	errTooManyOpenRooms = errors.New("too many open rooms of one client")
+	// errRoomCodeTaken is the refusal of a room because another room has its code
+	errRoomCodeTaken = errors.New("room code taken")
 )
 
 type RoomManager struct {
@@ -29,8 +31,9 @@ func NewRoomManager() *RoomManager {
 
 // AddGameRoomBelowLimit adds a room. It returns errTooManyRooms if maxRooms rooms of its
 // kind, stepped or not, already exist, and errTooManyOpenRooms if the client that created it
-// has MaxOpenRoomsPerClient. If the room is added, onAdd runs before anyone can find it. onAdd must
-// not use the RoomManager.
+// has MaxOpenRoomsPerClient. Below the limits it returns errRoomCodeTaken if a room with the
+// same code exists. If the room is added, onAdd runs before anyone can find it. onAdd must not
+// use the RoomManager.
 func (s *RoomManager) AddGameRoomBelowLimit(room *GameRoom, maxRooms int, onAdd func()) error {
 	s.roomLock.Lock()
 	defer s.roomLock.Unlock()
@@ -43,6 +46,9 @@ func (s *RoomManager) AddGameRoomBelowLimit(room *GameRoom, maxRooms int, onAdd 
 	}
 	if existing >= maxRooms {
 		return errTooManyRooms
+	}
+	if _, taken := s.roomByCodeLocked(room.RoomCode); taken {
+		return errRoomCodeTaken
 	}
 	onAdd()
 	s.addLocked(room)
@@ -108,7 +114,11 @@ func (s *RoomManager) GetGameRoom(roomID string) (*GameRoom, bool) {
 func (s *RoomManager) GetGameRoomByCode(roomCode string) (*GameRoom, bool) {
 	s.roomLock.Lock()
 	defer s.roomLock.Unlock()
+	return s.roomByCodeLocked(roomCode)
+}
 
+// roomByCodeLocked is GetGameRoomByCode for a caller that holds roomLock.
+func (s *RoomManager) roomByCodeLocked(roomCode string) (*GameRoom, bool) {
 	roomCode = strings.ToUpper(roomCode)
 	for _, room := range s.gameRooms {
 		if room.RoomCode == roomCode {

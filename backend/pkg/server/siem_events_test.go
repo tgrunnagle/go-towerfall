@@ -551,7 +551,7 @@ func TestSIEMEvents_AccessDenied(t *testing.T) {
 		want   []siemEvent
 	}{
 		{"join unknown room", siemRequest{"POST", "/api/joinGame", nil, join("no-such-code", "x")}, 404, "Room not found", []siemEvent{denied("join", "room_not_found")}},
-		{"join with wrong password", siemRequest{"POST", "/api/joinGame", nil, join(room.RoomCode, "wrong")}, 500, "invalid room password", []siemEvent{denied("join", "wrong_password", room.ID)}},
+		{"join with wrong password", siemRequest{"POST", "/api/joinGame", nil, join(room.RoomCode, "wrong")}, 403, "invalid room password", []siemEvent{denied("join", "wrong_password", room.ID)}},
 		{"state without token", siemRequest{"GET", inRoom + "/state", nil, nil}, 401, missingWithQuery, []siemEvent{denied("state", "missing_token", room.ID)}},
 		{"state with empty token", siemRequest{"GET", inRoom + "/state?playerToken=", map[string]string{"Authorization": "Bearer "}, nil}, 401, missingWithQuery, []siemEvent{denied("state", "missing_token", room.ID)}},
 		{"state with wrong token", siemRequest{"GET", inRoom + "/state", wrongToken, nil}, 403, notAuthorized, []siemEvent{denied("state", "invalid_token", room.ID)}},
@@ -559,7 +559,7 @@ func TestSIEMEvents_AccessDenied(t *testing.T) {
 		{"stats with wrong token", siemRequest{"GET", inRoom + "/stats?playerToken=wrong", nil, nil}, 403, notAuthorized, []siemEvent{denied("stats", "invalid_token", room.ID)}},
 		{"reset without token", siemRequest{"POST", inRoom + "/reset", nil, nil}, 401, missing, []siemEvent{denied("reset", "missing_token", room.ID)}},
 		{"reset with wrong token", siemRequest{"POST", inRoom + "/reset", wrongToken, nil}, 403, notAuthorized, []siemEvent{denied("reset", "invalid_token", room.ID)}},
-		{"reset with wrong password", siemRequest{"POST", inRoom + "/reset", token, ResetGameHTTPRequest{RoomPassword: "wrong"}}, 401, "Invalid room password", []siemEvent{denied("reset", "wrong_password", room.ID)}},
+		{"reset with wrong password", siemRequest{"POST", inRoom + "/reset", token, ResetGameHTTPRequest{RoomPassword: "wrong"}}, 403, "Invalid room password", []siemEvent{denied("reset", "wrong_password", room.ID)}},
 		{"action without token", siemRequest{"POST", inRoom + action, nil, nil}, 401, missing, []siemEvent{denied("action", "missing_token", room.ID)}},
 		{"action of unknown player", siemRequest{"POST", inRoom + "/players/nobody/action", token, nil}, 404, "Player not found", []siemEvent{denied("action", "player_not_found", room.ID)}},
 		{"action with wrong token", siemRequest{"POST", inRoom + action, wrongToken, nil}, 401, "Invalid player token", []siemEvent{denied("action", "invalid_token", room.ID)}},

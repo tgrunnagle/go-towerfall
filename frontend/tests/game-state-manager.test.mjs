@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import { GameStateManager } from '../public/GameStateManager.js';
+import { FakeCanvas } from './fake-browser.mjs';
 
 const player = (id, state) => ({ id, objectType: 'player', x: 100, y: 100, dx: 0, dy: 0, dead: false, dir: 0, ...state });
 const arrow = (id, state) => ({ id, objectType: 'arrow', x: 50, y: 50, dx: 0, dy: 0, dir: 0, ...state });
@@ -30,6 +31,20 @@ test('a full update removes the objects missing from it', () => {
     assert.deepEqual(heldIds(manager), ['a2', 'p1']);
     assert.equal(manager.gameObjects.p1, kept, 'an object in both is updated, not replaced');
     assert.equal(kept.serverState.x, 150);
+});
+
+test('an empty spectator list clears the names shown', () => {
+    const manager = new GameStateManager();
+    const texts = () => {
+        const { ctx } = new FakeCanvas();
+        manager.drawSpectators(ctx);
+        return ctx.drawn.map(({ args }) => args[0]);
+    };
+    manager.handleSpectatorsUpdate({ spectators: ['Ann', 'Bob'] });
+    assert.deepEqual(texts(), ['Spectators:', 'Ann', 'Bob']);
+
+    manager.handleSpectatorsUpdate({ spectators: [] });
+    assert.deepEqual(texts(), []);
 });
 
 test('a full update with no objects removes them all', () => {
