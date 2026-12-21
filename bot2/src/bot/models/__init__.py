@@ -6,7 +6,7 @@ between the Python bot and the Go game server.
 Usage:
     from bot.models import GameState, PlayerState, GameUpdate
     from bot.models import CreateGameRequest, JoinGameResponse
-    from bot.models import GAME_CONSTANTS, ObjectTypes
+    from bot.models import GAME_CONSTANTS, GameConstants
 """
 
 # Base models
@@ -24,8 +24,6 @@ from bot.models.api import (
     JoinGameResponse,
     MapInfo,
     PlayerStatsDTO,
-    ResetGameRequest,
-    ResetGameResponse,
 )
 from bot.models.base import BaseObjectState, Point
 
@@ -38,15 +36,12 @@ from bot.models.constants import (
     MAX_TICKS_PER_STEP,
     TICK_MS,
     GameConstants,
-    ObjectTypes,
-    StateKeys,
 )
 
 # Game object models
 from bot.models.game_objects import (
     ArrowState,
     BlockState,
-    BulletState,
     CrumbleState,
     ItemState,
     PlayerState,
@@ -77,19 +72,13 @@ from bot.models.scenarios import (
 # WebSocket models
 from bot.models.websocket import (
     ClientStateRequest,
-    CreateGameWSRequest,
-    CreateGameWSResponse,
     ErrorMessage,
     ExitGameRequest,
     ExitGameResponse,
-    JoinGameWSRequest,
-    JoinGameWSResponse,
     KeyStatusRequest,
-    MessageTypes,
     PlayerClickRequest,
     RejoinGameRequest,
     RejoinGameResponse,
-    SpectatorUpdate,
     WebSocketMessage,
 )
 
@@ -101,7 +90,6 @@ __all__ = [
     "PlayerState",
     "ArrowState",
     "BlockState",
-    "BulletState",
     "ItemState",
     "TileState",
     "CrumbleState",
@@ -127,8 +115,6 @@ __all__ = [
     "PlayerStatsDTO",
     "GetRoomStatsResponse",
     "GetGameStateResponse",
-    "ResetGameRequest",
-    "ResetGameResponse",
     "BotAction",
     "BotActionRequest",
     "BotActionResponse",
@@ -141,13 +127,7 @@ __all__ = [
     "RejoinGameResponse",
     "ExitGameRequest",
     "ExitGameResponse",
-    "CreateGameWSRequest",
-    "CreateGameWSResponse",
-    "JoinGameWSRequest",
-    "JoinGameWSResponse",
     "ErrorMessage",
-    "SpectatorUpdate",
-    "MessageTypes",
     # Constants
     "GameConstants",
     "GAME_CONSTANTS",
@@ -156,6 +136,4 @@ __all__ = [
     "MAX_TICKS_PER_STEP",
     "ITEM_KINDS",
     "ARROW_ITEM_KINDS",
-    "ObjectTypes",
-    "StateKeys",
 ]

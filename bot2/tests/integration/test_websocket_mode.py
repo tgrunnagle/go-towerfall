@@ -172,7 +172,6 @@ class TestWebSocketMode:
                     "fullUpdate": True,
                     "objectStates": rest_response.object_states,
                     "events": [],
-                    "trainingComplete": rest_response.training_complete,
                 }
             )
             rest_state = GameState.from_update(

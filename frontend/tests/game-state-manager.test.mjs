@@ -5,7 +5,7 @@ import { GameStateManager } from '../public/GameStateManager.js';
 
 const player = (id, state) => ({ id, objectType: 'player', x: 100, y: 100, dx: 0, dy: 0, dead: false, dir: 0, ...state });
 const arrow = (id, state) => ({ id, objectType: 'arrow', x: 50, y: 50, dx: 0, dy: 0, dir: 0, ...state });
-const bullet = (id, state) => ({ id, objectType: 'bullet', x: 50, y: 50, dx: 1, dy: 0, ...state });
+const item = (id, state) => ({ id, objectType: 'item', x: 50, y: 50, rad: 12, kind: 'bomb', ...state });
 
 const managerWith = (...states) => {
     const manager = new GameStateManager();
@@ -54,18 +54,20 @@ test('a partial update keeps the objects missing from it', () => {
 });
 
 test('a known object is animated on its events, and removed when destroyed', () => {
-    const manager = managerWith(player('p1'), bullet('b1'), arrow('a1'));
+    const manager = managerWith(player('p1'), item('i1'), arrow('a1'));
+    // No object has an animation of its own when it is created
+    manager.gameObjects.i1.onCreateAnimation = () => () => true;
     const { animations } = manager.animationManager;
     const animationsAfter = (type, data) => {
         manager.handleGameStateUpdate({ objectStates: {}, events: [{ type, data }] });
         return animations.size;
     };
 
-    assert.equal(animationsAfter('object_created', { objectID: 'b1' }), 1);
+    assert.equal(animationsAfter('object_created', { objectID: 'i1' }), 1);
     assert.equal(animationsAfter('player_died', { objectID: 'p1' }), 3, 'a kill adds the blink and the particles');
-    assert.deepEqual(heldIds(manager), ['a1', 'b1', 'p1']);
+    assert.deepEqual(heldIds(manager), ['a1', 'i1', 'p1']);
     assert.equal(animationsAfter('object_destroyed', { objectID: 'a1', x: 50, y: 50 }), 4);
-    assert.deepEqual(heldIds(manager), ['b1', 'p1']);
+    assert.deepEqual(heldIds(manager), ['i1', 'p1']);
 });
 
 for (const type of ['object_created', 'object_destroyed', 'player_died']) {

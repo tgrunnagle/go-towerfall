@@ -375,32 +375,3 @@ class TestToSb3Kwargs:
         model = PPO("MlpPolicy", gym.make("CartPole-v1"), **kwargs)
         assert model.n_steps == 64
         assert model.batch_size == 32
-
-
-class TestDefaultYAMLFiles:
-    """Tests for the bundled default YAML configuration files."""
-
-    @pytest.fixture
-    def defaults_dir(self) -> Path:
-        """Get the path to the defaults directory."""
-        return (
-            Path(__file__).parent.parent.parent / "src" / "bot" / "config" / "defaults"
-        )
-
-    def test_ppo_default_yaml_loads(self, defaults_dir: Path) -> None:
-        """Test that ppo_default.yaml loads successfully."""
-        config_path = defaults_dir / "ppo_default.yaml"
-        if config_path.exists():
-            config = PPOConfig.from_yaml(str(config_path))
-            assert config.core.learning_rate == 3e-4
-            assert config.core.clip_range == 0.2
-            assert config.training.device == "cpu"
-
-    def test_ppo_fast_yaml_loads(self, defaults_dir: Path) -> None:
-        """Test that ppo_fast.yaml loads successfully."""
-        config_path = defaults_dir / "ppo_fast.yaml"
-        if config_path.exists():
-            config = PPOConfig.from_yaml(str(config_path))
-            assert config.training.device == "cpu"
-            # Fast config should have smaller values for quick experimentation
-            assert config.core.n_steps < 2048

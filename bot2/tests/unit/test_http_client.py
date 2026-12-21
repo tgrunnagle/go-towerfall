@@ -332,7 +332,6 @@ class TestTrainingModeEndpoints:
             "success": True,
             "roomId": "room-123",
             "objectStates": {},
-            "trainingComplete": False,
         }
 
         client = GameHTTPClient()
@@ -390,35 +389,6 @@ class TestTrainingModeEndpoints:
             call_args = mock_request.call_args
             # Note: endpoint is /action (singular), not /actions
             assert "/api/rooms/room-123/players/player-456/action" in call_args[0][1]
-
-        await client.close()
-
-    @pytest.mark.asyncio
-    async def test_reset_game_success(self) -> None:
-        """Test successful game reset."""
-        mock_response_data = {
-            "success": True,
-            "roomId": "room-123",
-            "mapType": "arena2",
-            "canvasSizeX": 1024,
-            "canvasSizeY": 768,
-        }
-
-        client = GameHTTPClient()
-        await client.connect()
-
-        with patch.object(
-            client._client, "request", new_callable=AsyncMock
-        ) as mock_request:
-            mock_response = MagicMock(spec=Response)
-            mock_response.status_code = 200
-            mock_response.json.return_value = mock_response_data
-            mock_request.return_value = mock_response
-
-            result = await client.reset_game("room-123", map_type="arena2")
-
-            assert result.success is True
-            assert result.map_type == "arena2"
 
         await client.close()
 

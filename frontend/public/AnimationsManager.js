@@ -130,39 +130,6 @@ export class AnimationsManager {
     }
 
     /**
-     * Creates a blinking animation for a game object.
-     * @param {Object} gameObject - The game object to blink
-     * @param {number} duration - Duration in milliseconds
-     * @param {number} blinkRate - Rate of blinking in milliseconds
-     */
-    createBlinkAnimation(gameObject, duration, blinkRate = 100) {
-        const startTime = performance.now();
-        let visible = true;
-        let lastToggle = startTime;
-
-        const blinkAnimation = (canvasCtx, timestamp) => {
-            if (timestamp - startTime >= duration) {
-                return false; // Animation complete
-            }
-
-            // Toggle visibility based on blink rate
-            if (timestamp - lastToggle >= blinkRate) {
-                visible = !visible;
-                lastToggle = timestamp;
-            }
-
-            if (visible) {
-                // TODO player object does not render if it is dead
-                gameObject.render(canvasCtx);
-            }
-
-            return true; // Animation still active
-        };
-
-        this.registerAnimation(blinkAnimation);
-    }
-
-    /**
      * Render game objects and all active animations.
      * @param {number} timestamp - Current animation frame timestamp
      */

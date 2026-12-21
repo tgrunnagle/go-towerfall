@@ -13,18 +13,14 @@ import { drawMapPreview } from './MapPreview.js';
 const defaultOptions = () => {
   return {
     serverUrl: (window.APP_CONFIG?.BACKEND_WS_URL || 'ws://localhost:4000') + '/ws',
-    interpolationSpeed: 0.2,
     onConnectionChange: null,
     onGameInfoChange: null,
-    onPlayerInfoChange: null,
-    onRoomInfoChange: null,
     onGameMasterChange: null,
     onTeamsChange: null,
     onRoomStateChange: null,
     onPauseKey: null,
     onMutedChange: null,
     onError: null,
-    clientStateUpdateInterval: 5000,
   };
 }
 
@@ -107,9 +103,6 @@ class Game {
     this.wsConnected = false;
     this.socket = null;
     this.reconnectTimeout = null;
-
-    // Client state update interval
-    this.clientStateUpdateInterval = null;
 
     // Bind methods
     this.initGame = this.initGame.bind(this);
@@ -259,12 +252,6 @@ class Game {
 
     // Options
     this.options = defaultOptions();
-
-    // Intervals
-    if (this.clientStateUpdateInterval) {
-      clearInterval(this.clientStateUpdateInterval);
-    }
-    this.clientStateUpdateInterval = null;
 
     return this; // For chaining
   }

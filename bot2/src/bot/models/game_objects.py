@@ -4,7 +4,6 @@ This module contains Pydantic models for individual game objects:
 - PlayerState: Player character state
 - ArrowState: Arrow projectile state
 - BlockState: Static block/platform state
-- BulletState: Bullet projectile state
 - ItemState: An item that lies in the room
 - TileState: A jump pad or spikes
 - CrumbleState: A crumbling platform
@@ -146,24 +145,6 @@ class BlockState(BaseObjectState):
         xs = [p.x for p in self.points]
         ys = [p.y for p in self.points]
         return (min(xs), min(ys), max(xs), max(ys))
-
-
-class BulletState(BaseObjectState):
-    """Represents bullet projectile state.
-
-    The game server makes no bullets, so no update carries one. The class stays
-    because `GameState.bullets` holds it and `GameState.from_update` still files
-    objects of type "bullet" there: both are part of the public `GameState`
-    model.
-    """
-
-    model_config = ConfigDict(populate_by_name=True)
-
-    x: float = Field(alias="x")
-    y: float = Field(alias="y")
-    dx: float = Field(alias="dx")  # Normalized X direction
-    dy: float = Field(alias="dy")  # Normalized Y direction
-    destroyed: bool = Field(default=False, alias="d")
 
 
 class ItemState(BaseObjectState):

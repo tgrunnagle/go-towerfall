@@ -27,7 +27,6 @@ from bot.models import (
     GetGameStateResponse,
     JoinGameResponse,
     PlayerStatsDTO,
-    ResetGameResponse,
 )
 
 
@@ -64,26 +63,12 @@ def make_join_game_response(**overrides: Any) -> JoinGameResponse:
     return JoinGameResponse.model_validate(data)
 
 
-def make_reset_game_response(**overrides: Any) -> ResetGameResponse:
-    """Create a ResetGameResponse for testing."""
-    data: dict[str, Any] = {
-        "success": True,
-        "roomId": "room-123",
-        "mapType": "arena1",
-        "canvasSizeX": 800,
-        "canvasSizeY": 600,
-    }
-    data.update(overrides)
-    return ResetGameResponse.model_validate(data)
-
-
 def make_get_game_state_response(**overrides: Any) -> GetGameStateResponse:
     """Create a GetGameStateResponse for testing."""
     data: dict[str, Any] = {
         "success": True,
         "roomId": "room-123",
         "objectStates": {},
-        "trainingComplete": False,
     }
     data.update(overrides)
     return GetGameStateResponse.model_validate(data)
@@ -604,54 +589,6 @@ class TestGameClientWaitForGameState:
                         assert isinstance(state, GameState)
                         assert state.sim_time_ms == 1500
                         mock_get_state.assert_called_once_with("room-123")
-
-
-class TestGameClientResetGame:
-    """Tests for reset_game() method."""
-
-    @pytest.mark.asyncio
-    async def test_reset_game_rest_mode(self) -> None:
-        """Test reset_game in REST mode."""
-        client = GameClient(mode=ClientMode.REST)
-        client.room_id = "room-123"
-
-        mock_response = make_reset_game_response(
-            mapType="arena2",
-            canvasSizeX=1024,
-            canvasSizeY=768,
-        )
-
-        with patch.object(client._http_client, "connect", new_callable=AsyncMock):
-            with patch.object(client._http_client, "close", new_callable=AsyncMock):
-                with patch.object(
-                    client._http_client, "reset_game", new_callable=AsyncMock
-                ) as mock_reset:
-                    mock_reset.return_value = mock_response
-
-                    async with client:
-                        await client.reset_game(map_type="arena2")
-
-                        mock_reset.assert_called_once_with("room-123", "arena2")
-                        assert client.canvas_size_x == 1024
-                        assert client.canvas_size_y == 768
-                        assert client._game_state is None  # State cleared
-
-    @pytest.mark.asyncio
-    async def test_reset_game_websocket_mode_raises(self) -> None:
-        """Test reset_game raises in WebSocket mode."""
-        client = GameClient(mode=ClientMode.WEBSOCKET)
-
-        with pytest.raises(GameClientError, match="only available in REST mode"):
-            await client.reset_game()
-
-    @pytest.mark.asyncio
-    async def test_reset_game_not_connected_raises(self) -> None:
-        """Test reset_game raises if not connected."""
-        client = GameClient(mode=ClientMode.REST)
-        client.room_id = None
-
-        with pytest.raises(GameClientError, match="Not connected to a game"):
-            await client.reset_game()
 
 
 class TestGameClientGetStats:
