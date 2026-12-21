@@ -565,10 +565,8 @@ func (s *Server) sendSpectatorUpdate(update SpectatorUpdateQueueItem) error {
 		return nil
 	}
 
+	// Sent also when it is empty, or the clients would keep showing the last spectator that left
 	spectators := room.GetSpectators()
-	if len(spectators) == 0 {
-		return nil
-	}
 	payload := types.SpectatorUpdate{
 		Spectators: spectators,
 	}

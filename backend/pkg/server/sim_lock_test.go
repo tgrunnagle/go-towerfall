@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -220,7 +221,7 @@ func TestSendSpectatorUpdate_StalledConnection_ReachesOthers(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := connectPlayer(t, url, room, neighbour)
-	// Only a room with a spectator sends the list
+	// Its name tells the lists below from those of the rejoins
 	if _, err := AddPlayerToGame(room, "spectator", room.Password, true); err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +240,7 @@ func TestSendSpectatorUpdate_StalledConnection_ReachesOthers(t *testing.T) {
 		if err := client.ws.ReadJSON(&msg); err != nil {
 			t.Fatalf("%d of %d spectator lists received: %v", received, lists, err)
 		}
-		if msg.Type == "Spectators" {
+		if msg.Type == "Spectators" && strings.Contains(string(msg.Payload), "spectator\"") {
 			received++
 		}
 	}
