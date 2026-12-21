@@ -128,8 +128,8 @@ func TestHandleCreateGame_NoFreeCode_ServiceUnavailable(t *testing.T) {
 
 	rr := doJSON(t, st.server.HandleCreateGame, http.MethodPost, "/api/createGame", freePlayRequest, nil)
 	assertRefused(t, rr, http.StatusServiceUnavailable, serverFullError)
-	if *drawn != 100 {
-		t.Errorf("%d codes drawn, want 100", *drawn)
+	if *drawn != maxRoomCodeDraws {
+		t.Errorf("%d codes drawn, want %d", *drawn, maxRoomCodeDraws)
 	}
 	if ids := st.server.roomManager.GetGameRoomIDs(); !slices.Equal(ids, []string{room.ID}) {
 		t.Errorf("rooms %v, want only the first, %s", ids, room.ID)
