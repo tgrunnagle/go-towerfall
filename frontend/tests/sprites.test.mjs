@@ -290,6 +290,20 @@ test('an arrow keeps its plain shape while its sheet is missing', () => {
     assert.equal(callsTo(ctx, 'drawImage').length, 0);
 });
 
+test('a destroyed arrow is not drawn', () => {
+    for (const sheets of [[], ['items']]) {
+        loadSheets(...sheets);
+        const ctx = recordingContext();
+        new ArrowGameObject({ id: 'a', x: 100, y: 100, dx: 100, dy: 0, dir: 0, ag: false, d: true }).render(ctx, performance.now());
+        assert.deepEqual(ctx.calls, []);
+    }
+});
+
+test('an arrow the server says is not destroyed is drawn', () => {
+    loadSheets('items');
+    assert.equal(arrowAngle(new ArrowGameObject({ id: 'a', x: 100, y: 100, dx: 100, dy: 0, dir: 0, ag: false, d: false })), 0);
+});
+
 test('an arrow points along its flight and keeps that angle once landed', () => {
     loadSheets('items');
     const arrow = new ArrowGameObject({ id: 'a', x: 100, y: 100, dx: 100, dy: 0, dir: 0, ag: false });
