@@ -597,7 +597,7 @@ task bot2:test:all
 ### Running Checks
 
 ```bash
-# Run all checks (lint, format, typecheck, unit tests)
+# Run lint, format and typecheck (not the tests)
 task bot2:check
 
 # Individual checks

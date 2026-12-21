@@ -15,7 +15,7 @@ GitHub Actions runs these workflows from `.github/workflows/`. Except for `ci.ym
 - `gate` passes when `changes` succeeded, every picked workflow succeeded, and every other one was skipped. A picked workflow may be skipped only on a draft, and only if `SKIPPED_ON_DRAFTS` in `ci.yml` lists it (`frontend-e2e` and `integration`, whose only jobs skip on drafts). `gate` does not cover `pr-title.yml` or CodeQL, and it is informational: it is not a required check and blocks no merge.
 - A new component workflow joins the gate in two steps. Give it `on: workflow_call` and no `concurrency` block (in a called workflow `github.workflow` names the caller, so the groups would collide). Then add it to `ci.yml` under its file name without `.yml`, in four places: the outputs of `changes`, a `component` line with its paths in the script of `changes`, a job that calls it when its output is `true`, and the `needs` of `gate`. If all its jobs skip on drafts, add it to `SKIPPED_ON_DRAFTS` too.
 - A new push to a PR cancels its in-progress `ci.yml` run, called workflows included.
-- PR titles must be Conventional Commits (`feat`, `fix`, `perf`, `docs`, `chore`, `ci`, `test`, `refactor`, `build`, `revert`, with `!` for a breaking change). `pr-title.yml` checks every PR's title, on drafts too, and reruns when the title is edited, with no new push. Squash merges take the PR title as the commit subject, and the generated release notes list those titles.
+- `pr-title.yml` checks that PR titles are Conventional Commits: see "Pull requests" in [CLAUDE.md](../../CLAUDE.md).
 
 ## Draft and ready PRs
 

@@ -76,7 +76,7 @@ While you work on one test:
 (cd backend && go test ./pkg/server -run 'TestName' -v)
 (cd bot2 && uv run pytest tests/unit/test_file.py -k name)
 (cd frontend && node --test tests/mine.test.mjs)
-(cd test/e2e && TOWERFALL_FRONTEND_URL="http://localhost:$DEPLOY_FRONTEND_PORT" npx playwright test match.spec.js -g 'part of the title')
+(. ./.compose-deployment.env && cd test/e2e && TOWERFALL_FRONTEND_URL="http://localhost:$DEPLOY_FRONTEND_PORT" npx playwright test match.spec.js -g 'part of the title')
 ```
 
 The last one needs `task fe:test:e2e` to have run once, which installs the package and the browser. A failed browser test leaves a trace in `test/e2e/test-results/`; open it with `npx playwright show-trace <trace.zip>`.
