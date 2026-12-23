@@ -83,6 +83,10 @@ opponent: stationary                  # Stage trained against, or self_play
 opponent_model_id: null               # Registry model to train against instead of the stage (not with self_play)
 
 # stomp_kill_reward: 0.2              # Reward for a kill by landing on the opponent (default: 1.0, as for an arrow)
+# arrow_pickup_reward: 0.05           # Reward for picking up an arrow (default: 0)
+# item_pickup_reward: 0.1             # Reward for taking an item, a hot potato excepted (default: 0)
+# arrow_pickup_reward_limit: 1        # Most arrow pickups rewarded per window, so shooting at its feet does not pay
+# arrow_pickup_reward_window_sec: 3.0 # That window, in seconds of sim time
 # init_model_id: ppo_gen_000          # Registry model whose weights a new run starts from (default: a new network)
 
 # Self-play settings (used only with opponent: self_play)

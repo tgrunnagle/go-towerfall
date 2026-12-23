@@ -129,6 +129,8 @@ def _append(evaluation: PolicyEvaluation, outcome: str, scenario: Scenario) -> N
     evaluation.catches.append(0)
     evaluation.shots.append(0)
     evaluation.dashes.append(0)
+    evaluation.arrow_pickups.append(0)
+    evaluation.item_pickups.append(0)
     evaluation.scenarios.append(scenario.as_info())
 
 

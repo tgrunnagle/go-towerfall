@@ -199,8 +199,13 @@ func TestMagnet_OtherPlayerTakesArrow(t *testing.T) {
 				if got := r.arrows(t, tt.wantTaker); inRoom(r.GameRoom, arrow) || got != before+1 {
 					t.Errorf("%s has %d arrows and the arrow is at %v, want it picked up", tt.wantTaker, got, arrowXY(arrow))
 				}
+				// The holder's item is its magnet
+				want := map[string]PlayerStats{"holder": {ActionCounts: game_objects.ActionCounts{ItemPickups: 1}}}
+				taker := want[tt.wantTaker]
+				taker.ArrowPickups = 1
+				want[tt.wantTaker] = taker
 				for _, id := range []string{"holder", "other", "killer"} {
-					assertStats(t, r.GameRoom, id, PlayerStats{})
+					assertStats(t, r.GameRoom, id, want[id])
 				}
 			})
 		}
@@ -258,7 +263,7 @@ func TestMagnet_Ends_ArrowsClearOfBlocks(t *testing.T) {
 			placePlayer(r.GameRoom, roomPlayer(t, r.GameRoom, "holder"), at[0], at[1])
 			placeArrow(r.GameRoom, "deadly", roomPlayer(t, r.GameRoom, "victim"), at[0]-35, at[1], false)
 			r.tick(t, testTickInterval)
-			assertStats(t, r.GameRoom, "holder", PlayerStats{Deaths: 1})
+			assertStats(t, r.GameRoom, "holder", PlayerStats{Deaths: 1, ActionCounts: game_objects.ActionCounts{ItemPickups: 1}})
 		}},
 		{name: "holder leaves", remaining: 3 * time.Second, end: func(t *testing.T, r *magnetRoom) {
 			delete(r.at, "holder")

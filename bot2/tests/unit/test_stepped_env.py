@@ -491,7 +491,8 @@ def scripted_run_digest(env_class: type, **kwargs: Any) -> str:
     Two rooms on random states play seeded random actions and the agent's held
     controls; deaths and kills end some one-life episodes and the time limit the
     rest. The episodes' wall time (`t`) is left out, and so is their `scenario`,
-    newer than the digests, which is checked to be the default room settings'.
+    newer than the digests, which is checked to be the default room settings', and the
+    newer pickup counts, which are 0.
     """
     server = FakeTrainingServer(seed=3)
     server.random_states = True
@@ -521,6 +522,8 @@ def scripted_run_digest(env_class: type, **kwargs: Any) -> str:
         for info in infos:
             if "episode" in info:
                 info["episode"].pop("t")
+                assert info["episode"].pop("arrow_pickups") == 0
+                assert info["episode"].pop("item_pickups") == 0
                 assert info["episode"].pop("scenario") == {
                     "map": "default",
                     "item_drops": False,
@@ -1032,6 +1035,19 @@ class TestServerWithOldPlayerStats:
             env.step(idle_actions(2))
         env.close()
 
+    def test_stats_without_pickups_raise(self) -> None:
+        """AC2.3 of #461: a server that counts the other actions but no pickups."""
+        server = FakeTrainingServer()
+        env = make_env(server, num_envs=2)
+        env.reset()
+        server.malform_next_step = "no_pickup_stats"
+        with pytest.raises(
+            SteppedEnvError,
+            match="room-0.*without arrowPickups, itemPickups: .* predates them",
+        ):
+            env.step(idle_actions(2))
+        env.close()
+
 
 class TestSteppedVecEnvRewards:
     """Rewards and episode counts come from the step's player stats."""
@@ -1284,6 +1300,40 @@ class TestOneLifeEpisode:
         episode = infos[0]["episode"]
         assert (episode["catches"], episode["shots"], episode["dashes"]) == (0, 0, 0)
         env.close()
+
+    def test_pickups_are_counted_and_rewarded(self) -> None:
+        """#461: an episode with one arrow pickup and one item pickup returns their
+        rewards more than the same episode without them; a second arrow pickup
+        inside the window is counted and earns nothing, by the rooms' sim time."""
+        config = RewardConfig(arrow_pickup_reward=0.05, item_pickup_reward=0.1)
+        returns = []
+        # An env step is 80 ms, so step 38 is the first one 3 s after step 0.
+        pickups = {
+            0: ("arrowPickups", "itemPickups"),
+            20: ("arrowPickups",),
+            38: ("arrowPickups",),
+        }
+        for scripted in ({}, pickups):
+            server = FakeTrainingServer()
+            env = make_env(
+                server,
+                num_envs=1,
+                reward_config=config,
+                termination_config=TerminationConfig.one_life(max_timesteps=40),
+            )
+            env.reset()
+            infos: list[dict[str, Any]] = []
+            for step in range(40):
+                for name in scripted.get(step, ()):
+                    server.count_agent_action(0, name)
+                _, _, _, infos = env.step(idle_actions(1))
+            env.close()
+            episode = infos[0]["episode"]
+            returns.append(episode["r"])
+            assert (episode["arrow_pickups"], episode["item_pickups"]) == (
+                (3, 1) if scripted else (0, 0)
+            )
+        assert returns[1] - returns[0] == pytest.approx(2 * 0.05 + 0.1)
 
     def test_kills_after_the_first_in_its_last_step_earn_nothing(self) -> None:
         """A multi-tick step can kill the respawned opponent again; one kill counts.

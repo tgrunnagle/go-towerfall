@@ -21,6 +21,7 @@ from bot.gym.opponents import (
     TrainingOpponent,
     unknown_opponent_message,
 )
+from bot.gym.reward import RewardConfig, check_arrow_pickup_window
 from bot.models import (
     DEFAULT_TICKS_PER_STEP,
     MAX_TICKS_PER_STEP,
@@ -220,6 +221,14 @@ class OrchestratorConfig:
         stomp_kill_reward: Reward for killing the opponent by landing on it, in
             training and evaluation (None for the 1.0 an arrow kill earns).
             Lower it to train a bot that shoots more
+        arrow_pickup_reward: Reward for each arrow the agent picks up, in
+            training and evaluation, at most arrow_pickup_reward_limit times in
+            any arrow_pickup_reward_window_sec of sim time
+        item_pickup_reward: Reward for each item the agent takes, a hot potato
+            excepted, in training and evaluation
+        arrow_pickup_reward_limit: Most arrow pickups rewarded per window
+        arrow_pickup_reward_window_sec: Length of the sliding window, in seconds
+            of sim time
         init_model_id: Registry model whose weights a new run's learner starts
             from, with any opponent (None for a new network). A resumed run
             keeps its checkpoint's weights
@@ -270,6 +279,10 @@ class OrchestratorConfig:
 
     # Reward
     stomp_kill_reward: float | None = None
+    arrow_pickup_reward: float = 0.0
+    item_pickup_reward: float = 0.0
+    arrow_pickup_reward_limit: int = 1
+    arrow_pickup_reward_window_sec: float = 3.0
 
     # The learner's starting weights
     init_model_id: str | None = None
@@ -304,6 +317,9 @@ class OrchestratorConfig:
                 "not use; remove one of them (init_model_id sets the model the "
                 "learner starts from)"
             )
+        check_arrow_pickup_window(
+            self.arrow_pickup_reward_limit, self.arrow_pickup_reward_window_sec
+        )
         if self.snapshot_interval < 1:
             raise ValueError("snapshot_interval must be at least 1")
         if self.num_envs < 1:
@@ -340,6 +356,17 @@ class OrchestratorConfig:
     def resolved_checkpoint_dir(self) -> Path:
         """The directory checkpoints, and relative metrics, are written to."""
         return Path(self.checkpoint_dir or DEFAULT_CHECKPOINT_DIR)
+
+    @property
+    def reward_config(self) -> RewardConfig:
+        """What the rooms' episodes are scored with, in training and evaluation."""
+        return RewardConfig(
+            stomp_kill_reward=self.stomp_kill_reward,
+            arrow_pickup_reward=self.arrow_pickup_reward,
+            item_pickup_reward=self.item_pickup_reward,
+            arrow_pickup_reward_limit=self.arrow_pickup_reward_limit,
+            arrow_pickup_reward_window_sec=self.arrow_pickup_reward_window_sec,
+        )
 
     @property
     def decision_ticks(self) -> int:
@@ -394,6 +421,10 @@ class OrchestratorConfig:
             "opponent": self.opponent,
             "opponent_model_id": self.opponent_model_id,
             "stomp_kill_reward": self.stomp_kill_reward,
+            "arrow_pickup_reward": self.arrow_pickup_reward,
+            "item_pickup_reward": self.item_pickup_reward,
+            "arrow_pickup_reward_limit": self.arrow_pickup_reward_limit,
+            "arrow_pickup_reward_window_sec": self.arrow_pickup_reward_window_sec,
             "init_model_id": self.init_model_id,
             "snapshot_interval": self.snapshot_interval,
             "opponent_sampling": asdict(self.opponent_sampling),

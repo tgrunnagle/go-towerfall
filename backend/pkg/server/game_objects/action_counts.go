@@ -11,6 +11,11 @@ type ActionCounts struct {
 	ArrowsShot int `json:"arrowsShot"`
 	// Dashes is how many dashes the player started
 	Dashes int `json:"dashes"`
+	// ArrowPickups is how many loose arrows, or arrows a magnet dropped, the player took into
+	// its quiver. A catch is none
+	ArrowPickups int `json:"arrowPickups"`
+	// ItemPickups is how many items other than hot potatoes the player took from the room
+	ItemPickups int `json:"itemPickups"`
 }
 
 // ActionCounts returns the player's counts.

@@ -320,7 +320,10 @@ func TestHotPotato_Explodes_CreditsPasser(t *testing.T) {
 		if pops := popsIn(update); len(pops) != 1 || pops[0]["objectID"] != "holder" {
 			t.Errorf("shield pops %v, want one, of the holder", pops)
 		}
-		r.assertKills(t, map[string]PlayerStats{"holder": {Kills: 1}, "victim": {Deaths: 1}})
+		r.assertKills(t, map[string]PlayerStats{
+			"holder": {Kills: 1, ActionCounts: game_objects.ActionCounts{ItemPickups: 1}}, // the shield
+			"victim": {Deaths: 1},
+		})
 		r.assertHolders(t)
 		// It explodes only once
 		for range 50 {

@@ -249,6 +249,10 @@ class TestLineupTrainer:
             "stomp_kill_reward": None,
             "win_reward": 0.0,
             "teammate_kill_reward": 0.25,
+            "arrow_pickup_reward": 0.0,
+            "item_pickup_reward": 0.0,
+            "arrow_pickup_reward_limit": 1,
+            "arrow_pickup_reward_window_sec": 3.0,
         }
         assert snapshot.hyperparameters["one_v_one_reward"]["teammate_kill_reward"] == 0
         by_label = {e.opponent_label: e for e in snapshot.evaluations}

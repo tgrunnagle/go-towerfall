@@ -155,6 +155,10 @@ class Rewards(BaseModel):
     stomp_kill_reward: float | None = None
     win_reward: float = 0.0
     teammate_kill_reward: float = 0.0
+    arrow_pickup_reward: float = 0.0
+    item_pickup_reward: float = 0.0
+    arrow_pickup_reward_limit: int = Field(1, ge=1)
+    arrow_pickup_reward_window_sec: float = Field(3.0, gt=0)
 
 
 class TeamRewards(Rewards):

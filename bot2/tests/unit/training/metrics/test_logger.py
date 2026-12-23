@@ -111,6 +111,8 @@ class TestMetricsLogger:
             catches=2,
             shots=4,
             dashes=5,
+            arrow_pickups=6,
+            item_pickups=1,
         )
         logger.log_episode(episode)
 
@@ -133,6 +135,8 @@ class TestMetricsLogger:
         assert metrics["catches"] == 2.0
         assert metrics["shots"] == 4.0
         assert metrics["dashes"] == 5.0
+        assert metrics["arrow_pickups"] == 6.0
+        assert metrics["item_pickups"] == 1.0
 
         logger.close()
 

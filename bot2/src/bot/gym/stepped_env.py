@@ -28,7 +28,8 @@ server step the episode ended on. `infos[i]["episode"]` holds the ended episode'
 return (`r`), length in server steps (`l`), kills, deaths, outcome (`win`, `loss` or
 `draw`, see `TerminationTracker.outcome`) and its cause (`arrow`, `stomp`, `other`
 for a death no opponent is credited with, or None for a draw or a free-for-all won
-without a kill), whether it was a trade, and the agent's catches, shots and dashes.
+without a kill), whether it was a trade, and the agent's catches, shots, dashes, arrow
+pickups and item pickups.
 
 The rooms are created with the run's room settings (`RoomSettings`): room i plays
 the i-th of its maps, round-robin, for the whole run, with its item drops, sudden
@@ -159,6 +160,8 @@ REQUIRED_PLAYER_STATS: tuple[str, ...] = (
     "catches",
     "arrowsShot",
     "dashes",
+    "arrowPickups",
+    "itemPickups",
 )
 """Player stats every training step must report: the stomp kills behind an episode's
 cause, and the agent's action counts."""
@@ -861,6 +864,8 @@ class SteppedVecEnv(VecEnv):
                 "catches": stats.catches if stats else 0,
                 "shots": stats.arrows_shot if stats else 0,
                 "dashes": stats.dashes if stats else 0,
+                "arrow_pickups": stats.arrow_pickups if stats else 0,
+                "item_pickups": stats.item_pickups if stats else 0,
                 "scenario": room.scenario.as_info() if room.scenario else None,
             },
         }
@@ -1590,7 +1595,7 @@ class SteppedVecEnv(VecEnv):
         previous = reward_fn.get_episode_stats()
         reported = self._agent_stats(room, stats)
         current = self._credited_stats(env_index, reported, previous)
-        reward = reward_fn.calculate(current)
+        reward = reward_fn.calculate(current, room.sim_time_ms)
 
         tracker = self._trackers[env_index]
         tracker.increment_timestep()
@@ -1649,6 +1654,11 @@ class SteppedVecEnv(VecEnv):
         killed again. Kills past max_opponent_deaths (or target_kills) and
         deaths past max_deaths happen after the episode ended; they earn no
         reward and are not counted.
+
+        The agent's other counts, its pickups among them, are left as reported:
+        the stats do not say whether one came before or after the death in the
+        same step, so a cap would also drop pickups the episode does hold.
+        At most the last step's pickups are credited that way.
         """
         if current is None:
             return None

@@ -3,8 +3,8 @@
 Used by the orchestrator's periodic evaluation and by `bot model evaluate`.
 Episode results come from the `infos[i]["episode"]` entry the stepped
 environment writes when an episode ends (return, length, kills, deaths,
-outcome and its cause, trade, catches, shots, dashes and scenario). The win rate is
-reported with a 95% Wilson score interval.
+outcome and its cause, trade, catches, shots, dashes, arrow and item pickups, and scenario).
+The win rate is reported with a 95% Wilson score interval.
 """
 
 from __future__ import annotations
@@ -81,6 +81,8 @@ class PolicyEvaluation:
         catches: Arrows the agent caught in each episode
         shots: Arrows the agent shot in each episode
         dashes: Dashes the agent started in each episode
+        arrow_pickups: Arrows the agent picked up in each episode
+        item_pickups: Items the agent took in each episode, hot potatoes excepted
         scenarios: The map and switches each episode was played with, as
             `Scenario.as_info` writes them (None when the env did not report one)
     """
@@ -95,6 +97,8 @@ class PolicyEvaluation:
     catches: list[int] = field(default_factory=list)
     shots: list[int] = field(default_factory=list)
     dashes: list[int] = field(default_factory=list)
+    arrow_pickups: list[int] = field(default_factory=list)
+    item_pickups: list[int] = field(default_factory=list)
     scenarios: list[dict[str, Any] | None] = field(default_factory=list)
 
     @property
@@ -148,6 +152,8 @@ class PolicyEvaluation:
             avg_catches=sum(self.catches) / episodes,
             avg_shots=sum(self.shots) / episodes,
             avg_dashes=sum(self.dashes) / episodes,
+            avg_arrow_pickups=sum(self.arrow_pickups) / episodes,
+            avg_item_pickups=sum(self.item_pickups) / episodes,
         )
 
     def summary(self) -> dict[str, float]:
@@ -246,5 +252,7 @@ def run_policy_episodes(
             result.catches.append(int(episode.get("catches", 0)))
             result.shots.append(int(episode.get("shots", 0)))
             result.dashes.append(int(episode.get("dashes", 0)))
+            result.arrow_pickups.append(int(episode.get("arrow_pickups", 0)))
+            result.item_pickups.append(int(episode.get("item_pickups", 0)))
             result.scenarios.append(episode.get("scenario"))
     return result
