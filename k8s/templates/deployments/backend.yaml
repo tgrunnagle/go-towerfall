@@ -26,6 +26,12 @@ spec:
           ports:
             - containerPort: 4000
               protocol: TCP
+            # Where the pods copy each other's room directories, at the pod's address. Never
+            # add it to a Service: it has every room code, and the tunnel routes to
+            # backend-service
+            - name: internal
+              containerPort: 4002
+              protocol: TCP
           env:
             # Empty sends no SIEM events
             - name: OTEL_EXPORTER_OTLP_ENDPOINT

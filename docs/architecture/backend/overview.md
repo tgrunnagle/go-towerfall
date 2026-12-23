@@ -39,7 +39,8 @@ The backend is a multiplayer game server that:
 ```
 backend/
 ├── main.go                           # Entry point: reads the environment variables (TRAINING_STEP_API_ENABLED, RATE_LIMIT_PROXY_HOPS,
-│                                     #   BACKEND_PEERS_HOST, OTEL_EXPORTER_OTLP_ENDPOINT), builds the server, serves the routes
+│                                     #   BACKEND_PEERS_HOST, OTEL_EXPORTER_OTLP_ENDPOINT), builds the server, serves the routes,
+│                                     #   with peers also the room directory on port 4002
 ├── go.mod / go.sum                   # Go module (go-ws-server)
 ├── Dockerfile                        # Container configuration
 └── pkg/
@@ -58,6 +59,7 @@ backend/
     │   ├── message_handlers.go       # WebSocket message routing & event processing
     │   ├── room_manager.go           # Room registry and lookup
     │   ├── peers.go                  # Finds the pod that holds a room, and passes requests on to it
+    │   ├── room_directory.go         # What the pod knows about which peer owns which rooms, and the rounds that copy it from the peers
     │   ├── object_manager.go         # Game object lifecycle management
     │   ├── event_manager.go          # Event subscription and dispatch
     │   ├── siem_events.go            # The SIEM events: names, attributes, how one is emitted, the limit of deaths

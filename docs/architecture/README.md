@@ -104,7 +104,7 @@ module's `initGame()`.
 | Add or change an item | [backend/items.md](backend/items.md), [backend/items-arrows.md](backend/items-arrows.md), [frontend/objects.md](frontend/objects.md), [bot/actions-and-observation.md](bot/actions-and-observation.md) | `backend/pkg/server/game_objects/item_kinds.go`, `bot2/src/bot/models/constants.py`, `frontend/public/ItemKinds.js` |
 | Add or change a hazard or a block | [backend/blocks-and-hazards.md](backend/blocks-and-hazards.md) | `backend/pkg/server/game_objects/` |
 | Add or change a map | [backend/maps.md](backend/maps.md) | `backend/pkg/server/game_maps/`, `bot2/src/bot/models/scenarios.py` |
-| Change locking or multi-pod routing | [backend/concurrency.md](backend/concurrency.md) | `backend/pkg/server/server.go`, `peers.go` |
+| Change locking or multi-pod routing | [backend/concurrency.md](backend/concurrency.md) | `backend/pkg/server/server.go`, `peers.go`, `room_directory.go` |
 | Change a deployment (compose or kind) | [backend/concurrency.md](backend/concurrency.md#several-pods), [bot/bots-and-service.md](bot/bots-and-service.md#bot-service-service) | `docker-compose.yaml`, `k8s/README.md`, `Taskfile.yml` |
 | Change the training step API or stepped rooms | [backend/training-step.md](backend/training-step.md), [bot/gym.md](bot/gym.md) | `backend/pkg/server/http_handlers.go`, `bot2/src/bot/gym/stepped_env.py` |
 | Add or change a SIEM event or a client limit | [backend/siem-and-limits.md](backend/siem-and-limits.md) | `backend/pkg/server/siem_events.go`, `client_limits.go` |
@@ -157,6 +157,8 @@ Each term links to the section that defines it.
   ([physics](backend/physics.md#extrapolation)).
 - **Owner** and **peer**: the backend pod that holds a room, and any pod of the same deployment
   ([several pods](backend/concurrency.md#several-pods)).
+- **Room directory**: what a backend pod knows about which peer owns which rooms
+  ([room directory](backend/concurrency.md#room-directory)). Not a map, which is a level.
 - **SIEM event** and **client limit**: an OTLP log record about the game, and how often one
   client may do one thing ([SIEM events and client limits](backend/siem-and-limits.md)).
 - **Learner**, **snapshot**, **generation** and **opponent pool**: the network being trained, a

@@ -2,14 +2,17 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -194,6 +197,78 @@ func TestRateLimit_Setting(t *testing.T) {
 			srv, err := newTestServer(hops, true)
 			if srv != nil || err == nil || !strings.Contains(err.Error(), "RATE_LIMIT_PROXY_HOPS") {
 				t.Errorf("server %v, error %v, want no server and an error that names RATE_LIMIT_PROXY_HOPS", srv, err)
+			}
+		})
+	}
+}
+
+// resolved counts the attempts of this package's tests to reach a DNS server.
+var resolved atomic.Int32
+
+func init() {
+	// Replaced for the whole process and not restored: a directory round started by a test
+	// may still be resolving after the test ends
+	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(context.Context, string, string) (net.Conn, error) {
+		resolved.Add(1)
+		return nil, errors.New("no DNS in the tests")
+	}}
+}
+
+// The room directory is on only with peers. Not parallel: it counts what the process resolves.
+func TestNewHTTPServers_Peers(t *testing.T) {
+	const directoryPath = "/internal/roomDirectory"
+	tests := []struct {
+		name  string
+		peers string
+		addrs []string
+	}{
+		{"without peers", "", []string{":4000"}},
+		{"with peers", "peers.invalid.", []string{":4000", ":4002"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv, err := newServer(func(name string) string {
+				if name == server.PeersHostEnvVar {
+					return tt.peers
+				}
+				return ""
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var addrs []string
+			for _, httpServer := range newHTTPServers(srv) {
+				addrs = append(addrs, httpServer.Addr)
+				if httpServer.ReadHeaderTimeout != readHeaderTimeout {
+					t.Errorf("the server on %s has the header timeout %v, want %v", httpServer.Addr, httpServer.ReadHeaderTimeout, readHeaderTimeout)
+				}
+				// Clients reach port 4000, and only the peers port 4002
+				for path, wantOn := range map[string]string{"/health": ":4000", directoryPath: ":4002"} {
+					recorder := httptest.NewRecorder()
+					httpServer.Handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
+					if served := recorder.Code == http.StatusOK; served != (httpServer.Addr == wantOn) {
+						t.Errorf("%s on %s got %d", path, httpServer.Addr, recorder.Code)
+					}
+				}
+			}
+			if !slices.Equal(addrs, tt.addrs) {
+				t.Errorf("the servers listen on %q, want %q", addrs, tt.addrs)
+			}
+
+			before := resolved.Load()
+			srv.StartDirectoryRounds(t.Context())
+			if tt.peers == "" {
+				time.Sleep(200 * time.Millisecond) // a first round would start at once
+				if n := resolved.Load() - before; n != 0 {
+					t.Errorf("the server resolved %d times, want never", n)
+				}
+				return
+			}
+			for deadline := time.Now().Add(5 * time.Second); resolved.Load() == before; time.Sleep(time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatal("no round resolved the peers")
+				}
 			}
 		})
 	}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math/rand"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -27,6 +28,9 @@ const (
 
 	// findOwnerTimeout bounds resolving and asking the peers together.
 	findOwnerTimeout = 2 * time.Second
+	// knownOwnerTimeout bounds asking the owner that the room directory names, before all peers
+	// are asked.
+	knownOwnerTimeout = time.Second
 	// peerConnectTimeout bounds connecting to a peer.
 	peerConnectTimeout = time.Second
 	// ownerAnswerTimeout bounds the wait for the owner to start its answer. Adding a bot may
@@ -54,13 +58,26 @@ const (
 type peers struct {
 	// resolve returns the host:port of every peer, this server included
 	resolve func(ctx context.Context) ([]string, error)
-	// transport carries the lookups and the passed-on requests
+	// directoryAddress returns where the peer that resolve returned as address serves its room
+	// directory
+	directoryAddress func(address string) string
+	// shuffle puts the peers into the order in which a round tries them
+	shuffle func(addresses []string)
+	// transport carries the lookups, the rounds and the passed-on requests
 	transport http.RoundTripper
+	// roundInterval is the time from the end of a round to the start of the next
+	roundInterval time.Duration
+
+	// directory is what this server knows about which peer owns which rooms
+	directory *roomDirectory
+	// failedRounds counts the rounds that failed in a row. Only runDirectoryRound uses it
+	failedRounds int
 }
 
 // WithPeers makes the server pass on requests for rooms it does not hold to the peer that
-// does. The peers are the addresses that host resolves to, each serving on port. With an
-// empty host, as without this option, the server never looks beyond itself.
+// does. The peers are the addresses that host resolves to, each serving on port, and its room
+// directory on RoomDirectoryPort. With an empty host, as without this option, the server
+// never looks beyond itself.
 func WithPeers(host, port string) ServerOption {
 	return func(s *Server) {
 		if host == "" {
@@ -68,8 +85,19 @@ func WithPeers(host, port string) ServerOption {
 		}
 		s.peers = &peers{
 			resolve: func(ctx context.Context) ([]string, error) {
-				return resolvePeers(ctx, host, port)
+				return resolveHost(ctx, host, port)
 			},
+			directoryAddress: func(address string) string {
+				ip, _, _ := net.SplitHostPort(address) // address comes from net.JoinHostPort
+				return net.JoinHostPort(ip, RoomDirectoryPort)
+			},
+			shuffle: func(addresses []string) {
+				rand.Shuffle(len(addresses), func(i, j int) { //nolint:gosec // G404: choosing a peer is no security decision
+					addresses[i], addresses[j] = addresses[j], addresses[i]
+				})
+			},
+			directory:     newRoomDirectory(),
+			roundInterval: directoryRoundInterval,
 			transport: &http.Transport{
 				DialContext:           (&net.Dialer{Timeout: peerConnectTimeout}).DialContext,
 				ResponseHeaderTimeout: ownerAnswerTimeout,
@@ -85,7 +113,7 @@ func WithPeers(host, port string) ServerOption {
 	}
 }
 
-func resolvePeers(ctx context.Context, host, port string) ([]string, error) {
+func resolveHost(ctx context.Context, host, port string) ([]string, error) {
 	ips, err := net.DefaultResolver.LookupHost(ctx, host)
 	if err != nil {
 		return nil, err
@@ -97,6 +125,40 @@ func resolvePeers(ctx context.Context, host, port string) ([]string, error) {
 	return addresses, nil
 }
 
+// resolvePeers returns the addresses of all peers, and drops the others from the directory.
+func (p *peers) resolvePeers(ctx context.Context) ([]string, error) {
+	addresses, err := p.resolve(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("resolve the peers: %w", err)
+	}
+	if len(addresses) == 0 {
+		return nil, errors.New("resolve the peers: no address")
+	}
+	p.directory.keepOnly(addresses)
+	return addresses, nil
+}
+
+// findKnownOwner asks the peer that the room directory names as the owner of the room, if it
+// names one, whether it still holds the room. It returns the peer's address if it does, and ""
+// if all peers have to be asked.
+func (p *peers) findKnownOwner(ctx context.Context, key roomKey, value string) string {
+	address, roomID, found := p.directory.find(key, value)
+	if !found {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, knownOwnerTimeout)
+	defer cancel()
+	holds, err := p.holdsRoom(ctx, address, key, value)
+	if err != nil {
+		return ""
+	}
+	if !holds {
+		p.directory.forget(address, roomID)
+		return ""
+	}
+	return address
+}
+
 // findOwner asks all peers at once for the room that key names as value. It returns the
 // address of the first that holds it, or "" if every peer answered that it does not. It
 // returns an error if none holds it and one could not be asked.
@@ -104,12 +166,9 @@ func (p *peers) findOwner(ctx context.Context, key roomKey, value string) (strin
 	ctx, cancel := context.WithTimeout(ctx, findOwnerTimeout)
 	defer cancel()
 
-	addresses, err := p.resolve(ctx)
+	addresses, err := p.resolvePeers(ctx)
 	if err != nil {
-		return "", fmt.Errorf("resolve the peers: %w", err)
-	}
-	if len(addresses) == 0 {
-		return "", errors.New("resolve the peers: no address")
+		return "", err
 	}
 
 	type answer struct {
@@ -179,7 +238,8 @@ func (s *Server) handlePeerRooms(w http.ResponseWriter, r *http.Request) {
 }
 
 // passOn handles a request for a room that this server does not hold, which key names as
-// value. It passes the request on to the room's owner and returns the owner's answer, or
+// value. It asks the owner that the room directory names first, and all peers if that does not
+// find the room. It passes the request on to the room's owner and returns the owner's answer, or
 // answers 503 if the owner cannot be found or reached. It reports whether it answered: it
 // does not if no peer holds the room, if a peer passed the request on already, or if the
 // server has no peers. The caller then answers that there is no such room.
@@ -189,10 +249,13 @@ func (s *Server) passOn(w http.ResponseWriter, r *http.Request, readBody []byte,
 	if s.peers == nil || len(r.Header.Values(forwardedHeader)) > 0 {
 		return false
 	}
-	owner, err := s.peers.findOwner(r.Context(), key, value)
-	if err != nil {
-		refusePassOn(w, r, http.StatusServiceUnavailable, gameServerUnavailableMessage, err)
-		return true
+	owner := s.peers.findKnownOwner(r.Context(), key, value)
+	if owner == "" {
+		var err error
+		if owner, err = s.peers.findOwner(r.Context(), key, value); err != nil {
+			refusePassOn(w, r, http.StatusServiceUnavailable, gameServerUnavailableMessage, err)
+			return true
+		}
 	}
 	if owner == "" {
 		return false

@@ -482,6 +482,8 @@ docker exec -it towerfall-control-plane kubectl get nodes
 
 The `backend` Deployment has one replica unless `BACKEND_REPLICAS` says otherwise. `backend-peers` is a headless Service: its name resolves to the address of every backend pod, ready or not. A backend pod that gets a request for a room it does not hold asks the pods at these addresses for it and passes the request on to the one that does (`BACKEND_PEERS_HOST`, see [Several Pods](../docs/architecture/backend/concurrency.md#several-pods)).
 
+The pods also copy from each other which pod owns which rooms, so that most requests are asked of the owner alone (see [Room directory](../docs/architecture/backend/concurrency.md#room-directory)). They do so on port 4002 of each pod's address, every 2 s. No Service has that port. Network policies, which these manifests do not have, must allow it between backend pods; without it, the pods still find rooms by asking all.
+
 `bot2` runs the [Bot Service](../docs/architecture/bot/bots-and-service.md#bot-service-service). To add a bot to a game, the backend asks it through `bot2-service` (`BOT_SERVICE_URL`), and the bot then joins the game through `backend-service` like any player. The service has no authentication, since the backend checks the player's token, so the tunnel routes nothing to it. It always has one replica: each pod knows only its own bots, and the limits on bots are per pod. An update stops the old pod before it starts the new one (`Recreate`), which ends the bots in all games; players can add new ones once the new pod is ready.
 
 It requests 100m CPU and 512Mi of memory, and is limited to 1 CPU, all that one Python process can use, and 1Gi.
@@ -540,6 +542,7 @@ This comes from Cloudflare's documentation and the source of `cloudflared`, not 
 | `backend` is a Deployment, not a StatefulSet | A StatefulSet, with the pod's number in the room code, would stop the old pod before the new one is ready on every deploy |
 | Backend pods find each other through DNS | The Kubernetes API would need a service account token, and no pod mounts one |
 | `backend-peers` publishes pods that are not ready | The games of a pod that misses its readiness probe go on, and a new pod can be found before it takes traffic |
+| Port 4002 of the backend is in no Service | It lists every room code, and with passwords of 4 characters that would help guessing. The tunnel sends every path of the API hostname to `backend-service`, so whatever is on port 4000 is public. The pods dial each other's addresses, so `backend-peers` does not need the port either |
 | Runtime config.js injection | Avoids rebuilding frontend image for URL changes |
 | Separate hostnames (api/game) | Clean routing; WebSocket support on api hostname |
 | bot2 serves bots on the CPU | Its image has the CPU build of PyTorch, which makes it several gigabytes smaller than one with CUDA. The models are small enough for one CPU to run every bot. Training, which can use a GPU, runs from a checkout |
