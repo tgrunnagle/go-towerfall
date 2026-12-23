@@ -5,6 +5,7 @@ from pathlib import Path
 import yaml
 
 from bot.service.bot_manager import BotManager
+from bot.service.difficulties import BUILT_IN_DIFFICULTY_MAP
 from bot.training.registry import ModelRegistry
 from tests.unit.fixed_spaces_env import GAME_OBSERVATION_SIZE, FixedSpacesEnv
 from tests.unit.registry_models import add_sb3_model
@@ -68,4 +69,27 @@ class TestShippedModels:
             unusable,
             "not_in_the_index",
             "no_directory",
+        }
+
+
+class TestShippedDifficultyMap:
+    """AC1.5 of #489: the difficulty map next to the models, and the built-in one."""
+
+    def test_shipped_map_is_valid_for_the_shipped_models(self) -> None:
+        path = SHIPPED_MODELS / "difficulties.yaml"
+        # Without the file the manager would use the built-in map
+        assert path.is_file()
+        BotManager(
+            registry=ModelRegistry(SHIPPED_MODELS),
+            http_url="",
+            ws_url="",
+            difficulty_map_path=path,
+        )
+
+    def test_built_in_map_is_rule_based(self) -> None:
+        entries = BUILT_IN_DIFFICULTY_MAP.entries()
+        assert {name: entry.bot_type for name, entry in entries.items()} == {
+            "easy": "rule_based",
+            "medium": "rule_based",
+            "hard": "rule_based",
         }

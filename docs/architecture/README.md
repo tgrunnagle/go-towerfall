@@ -177,9 +177,14 @@ Each term links to the section that defines it.
   ([lineup trainer](bot/lineups.md#lineup-trainer-traininglineups)).
 - **Lineage** and **challenger run**: the champions of one difficulty, and one lineup run that
   tries to produce the next champion ([champion pipeline](bot/evaluation-and-champions.md#champion-pipeline-trainingchampion_pipelinepy)).
-- **Champion**, **champion gate**, **cell** and **difficulty**: a model the champion pipeline
-  promoted, the cells a model must all pass to become the next champion, one measured rate in it,
-  and the name of a decision interval
+- **Champion**, **champion gate** and **cell**: a model the champion pipeline promoted, the cells
+  a model must all pass to become the next champion, and one measured rate in it
   ([evaluation](bot/evaluation-and-champions.md#evaluation-trainingpolicy_rolloutpy)).
+- **Difficulty**: `easy`, `medium` or `hard`. In the champion pipeline, the name of a decision
+  interval ([evaluation](bot/evaluation-and-champions.md#evaluation-trainingpolicy_rolloutpy)); for
+  a live bot, the level a game master picks ([Bot Service](bot/bots-and-service.md#bot-service-service)).
+- **Difficulty map** and **difficulty mark**: which bot the Bot Service plays for each difficulty,
+  and the end of such a bot's name, such as " (H)"
+  ([Bot Service](bot/bots-and-service.md#bot-service-service)).
 - **Winning kill** and **replay**: the death that ends a round with a winner, and the last moments
   around it shown again ([replay](frontend/effects.md#replay-replayjs)).

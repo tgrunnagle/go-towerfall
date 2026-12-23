@@ -10,18 +10,29 @@ import asyncio
 import logging
 import uuid
 from collections.abc import Coroutine
+from dataclasses import dataclass
 from functools import partial
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from httpx import Response
 from pydantic import BaseModel, Field, model_validator
 
 from bot.bots.neural_net_bot import NeuralNetBotConfig, NeuralNetBotRunner
-from bot.bots.rule_based_bot import LIVE_RULE_BASED_CONFIG, RuleBasedBotRunner
+from bot.bots.rule_based_bot import (
+    LIVE_RULE_BASED_CONFIG,
+    RuleBasedBotConfig,
+    RuleBasedBotRunner,
+)
 from bot.client import GameAPIError, GameConnectionError
 from bot.observation.egocentric import EgocentricObservationConfig
+from bot.service.difficulties import (
+    DIFFICULTY_MARKS,
+    RuleBasedEntry,
+    load_difficulty_map,
+)
 from bot.service.websocket_bot import WebSocketBotClient, WebSocketBotClientConfig
-from bot.training.registry import ModelMetadata, ModelRegistry
+from bot.training.registry import Difficulty, ModelMetadata, ModelRegistry
 
 if TYPE_CHECKING:
     from stable_baselines3 import PPO
@@ -40,16 +51,24 @@ NO_ANSWER_MESSAGE = "The game server did not answer"
 
 
 class BotConfig(BaseModel):
-    """Configuration for spawning a bot.
+    """Configuration for spawning a bot, by difficulty or by type.
 
     Attributes:
-        bot_type: Type of bot to spawn ("rule_based" or "neural_network")
+        difficulty: Difficulty whose bot of the difficulty map to spawn. Its mark is
+            appended to player_name
+        bot_type: Type of bot to spawn ("rule_based" or "neural_network"), as
+            alternative to difficulty
         model_id: Model ID for neural network bots (e.g., "ppo_gen_005")
         generation: Generation number as alternative to model_id
         player_name: Display name for the bot in the game
     """
 
-    bot_type: Literal["rule_based", "neural_network"]
+    difficulty: Difficulty | None = Field(
+        default=None, description="Difficulty to play (alternative to bot_type)"
+    )
+    bot_type: Literal["rule_based", "neural_network"] | None = Field(
+        default=None, description="Type of bot (alternative to difficulty)"
+    )
     model_id: str | None = Field(
         default=None, description="Model ID for neural_network type"
     )
@@ -60,8 +79,15 @@ class BotConfig(BaseModel):
 
     @model_validator(mode="after")
     def validate_bot_config(self) -> "BotConfig":
-        """Validate that bot configuration is consistent with bot type."""
-        if self.bot_type == "rule_based":
+        """Validate that the configuration fits its difficulty or bot type."""
+        if (self.difficulty is None) == (self.bot_type is None):
+            raise ValueError("Exactly one of difficulty and bot_type is required")
+        if self.difficulty is not None:
+            if self.model_id is not None or self.generation is not None:
+                raise ValueError(
+                    "A difficulty cannot be combined with model_id or generation"
+                )
+        elif self.bot_type == "rule_based":
             if self.model_id is not None or self.generation is not None:
                 raise ValueError(
                     "Rule-based bots cannot specify model_id or generation"
@@ -113,7 +139,8 @@ class BotInfo(BaseModel):
         bot_id: Unique identifier for the bot
         bot_type: Type of bot ("rule_based" or "neural_network")
         model_id: Model ID if neural network bot
-        player_name: Display name of the bot
+        difficulty: Difficulty the bot was spawned with, None if by type
+        player_name: Display name of the bot, with the mark of its difficulty
         room_code: Room the bot is in
         is_connected: Whether the bot is currently connected
     """
@@ -121,6 +148,7 @@ class BotInfo(BaseModel):
     bot_id: str
     bot_type: str
     model_id: str | None = None
+    difficulty: Difficulty | None = None
     player_name: str
     room_code: str
     is_connected: bool
@@ -130,12 +158,24 @@ class _ModelRefusedError(ValueError):
     """A neural network bot cannot get its model, for a reason the caller may see."""
 
 
+@dataclass(frozen=True)
+class _BotSpec:
+    """What a bot is, whether it was asked for by difficulty or by type."""
+
+    bot_type: str
+    player_name: str
+    model_id: str | None = None
+    generation: int | None = None
+    difficulty: Difficulty | None = None
+    rule_based_config: RuleBasedBotConfig = LIVE_RULE_BASED_CONFIG
+
+
 class _BotEntry:
     """Internal tracking entry for a bot that is starting or has joined."""
 
-    def __init__(self, bot_id: str, bot_config: BotConfig, room_code: str) -> None:
+    def __init__(self, bot_id: str, spec: _BotSpec, room_code: str) -> None:
         self.bot_id = bot_id
-        self.bot_config = bot_config
+        self.spec = spec
         self.room_code = room_code
         # The start of the bot, done or not. None only until spawn_bot() begins it
         self.start: asyncio.Task[None] | None = None
@@ -184,6 +224,7 @@ class BotManager:
         http_url: str,
         ws_url: str,
         default_device: str = "cpu",
+        difficulty_map_path: Path | None = None,
         max_bots_per_room: int = MAX_BOTS_PER_ROOM,
         max_bots: int = MAX_BOTS,
     ) -> None:
@@ -194,8 +235,14 @@ class BotManager:
             http_url: Base URL for game server REST API
             ws_url: WebSocket URL for game server
             default_device: Device for neural network inference ("cpu" or "cuda")
+            difficulty_map_path: File of the difficulty map. The built-in map is used
+                if it is None or there is no such file
             max_bots_per_room: The most bots in one room
             max_bots: The most bots in all rooms together
+
+        Raises:
+            DifficultyMapError: If the file of the difficulty map is not valid, or
+                names a model that did not load
         """
         self._http_url = http_url
         self._ws_url = ws_url
@@ -210,6 +257,9 @@ class BotManager:
         self._models = (
             {} if registry is None else self._load_models(registry, default_device)
         )
+        self._difficulties = load_difficulty_map(
+            difficulty_map_path, self._models
+        ).entries()
 
     async def spawn_bot(
         self, request: SpawnBotRequest, forwarded_for: str | None = None
@@ -228,7 +278,9 @@ class BotManager:
             SpawnBotResponse with the bot_id, or with the error and its HTTP status
         """
         entry = _BotEntry(
-            self._generate_bot_id(), request.bot_config, request.room_code
+            self._generate_bot_id(),
+            self._resolve(request.bot_config),
+            request.room_code,
         )
         # No await from the check of the limits to the taking of the place, so spawns at
         # the same moment cannot pass them
@@ -262,7 +314,7 @@ class BotManager:
     ) -> None:
         """Create a bot's client and join the room with it."""
         entry.client, entry.model_id = self._create_bot_client(
-            entry.bot_id, request.bot_config, forwarded_for
+            entry.bot_id, entry.spec, forwarded_for
         )
         await entry.client.start(request.room_code, request.room_password)
 
@@ -285,7 +337,7 @@ class BotManager:
                 self._logger.info(
                     "Bot spawned: %s (%s) in room %s",
                     entry.bot_id,
-                    entry.bot_config.bot_type,
+                    entry.spec.bot_type,
                     entry.room_code,
                 )
                 return SpawnBotResponse(success=True, bot_id=entry.bot_id)
@@ -395,9 +447,10 @@ class BotManager:
 
         return BotInfo(
             bot_id=entry.bot_id,
-            bot_type=entry.bot_config.bot_type,
+            bot_type=entry.spec.bot_type,
             model_id=entry.model_id,
-            player_name=entry.bot_config.player_name,
+            difficulty=entry.spec.difficulty,
+            player_name=entry.spec.player_name,
             room_code=entry.room_code,
             is_connected=entry.client.is_connected,
         )
@@ -462,14 +515,41 @@ class BotManager:
         """Generate a unique bot ID."""
         return f"bot_{uuid.uuid4().hex[:12]}"
 
+    def _resolve(self, config: BotConfig) -> _BotSpec:
+        """Return the bot that a configuration asks for, from the difficulty map if by
+        difficulty."""
+        if config.difficulty is None:
+            assert config.bot_type is not None  # noqa: S101  BotConfig validates it
+            return _BotSpec(
+                bot_type=config.bot_type,
+                player_name=config.player_name,
+                model_id=config.model_id,
+                generation=config.generation,
+            )
+        entry = self._difficulties[config.difficulty]
+        player_name = config.player_name + DIFFICULTY_MARKS[config.difficulty]
+        if isinstance(entry, RuleBasedEntry):
+            return _BotSpec(
+                bot_type=entry.bot_type,
+                player_name=player_name,
+                difficulty=config.difficulty,
+                rule_based_config=entry.rule_based.to_config(),
+            )
+        return _BotSpec(
+            bot_type=entry.bot_type,
+            player_name=player_name,
+            model_id=entry.model_id,
+            difficulty=config.difficulty,
+        )
+
     def _create_bot_client(
-        self, bot_id: str, config: BotConfig, forwarded_for: str | None
+        self, bot_id: str, spec: _BotSpec, forwarded_for: str | None
     ) -> tuple[WebSocketBotClient, str | None]:
         """Create a WebSocket bot client with appropriate runner.
 
         Args:
             bot_id: Unique bot identifier
-            config: Bot configuration
+            spec: The bot to create
             forwarded_for: X-Forwarded-For header for the bot's join
 
         Returns:
@@ -482,20 +562,20 @@ class BotManager:
         ws_config = WebSocketBotClientConfig(
             http_url=self._http_url,
             ws_url=self._ws_url,
-            player_name=config.player_name,
+            player_name=spec.player_name,
             forwarded_for=forwarded_for,
         )
 
         model_id = None
 
-        if config.bot_type == "rule_based":
+        if spec.bot_type == "rule_based":
             # Create rule-based bot runner
             runner = RuleBasedBotRunner(
                 client=None,
-                config=LIVE_RULE_BASED_CONFIG,
+                config=spec.rule_based_config,
             )
         else:  # neural_network
-            model, metadata = self._find_model(config)
+            model, metadata = self._find_model(spec)
             model_id = metadata.model_id
 
             # It decides at the cadence its model was trained at
@@ -537,21 +617,21 @@ class BotManager:
         self._logger.info("Models loaded: %s", ", ".join(models) or "none")
         return models
 
-    def _find_model(self, config: BotConfig) -> tuple["PPO", ModelMetadata]:
-        """Return the model that a neural network bot's configuration names.
+    def _find_model(self, spec: _BotSpec) -> tuple["PPO", ModelMetadata]:
+        """Return the model that a neural network bot names.
 
         Raises:
             _ModelRefusedError: If it is not among the loaded ones
         """
-        if config.model_id:
-            if config.model_id in self._models:
-                return self._models[config.model_id]
-            raise _ModelRefusedError(f"Model '{config.model_id}' is not available")
+        if spec.model_id:
+            if spec.model_id in self._models:
+                return self._models[spec.model_id]
+            raise _ModelRefusedError(f"Model '{spec.model_id}' is not available")
         for model, metadata in self._models.values():
-            if metadata.generation == config.generation:
+            if metadata.generation == spec.generation:
                 return model, metadata
         raise _ModelRefusedError(
-            f"No model of generation {config.generation} is available"
+            f"No model of generation {spec.generation} is available"
         )
 
 

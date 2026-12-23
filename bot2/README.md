@@ -497,7 +497,20 @@ Git LFS, so `git add` stores it there with no extra step, and the image build ne
 objects: it fails, naming the file, when a `model.zip` is an LFS pointer.
 `tests/unit/service/test_shipped_models.py` fails if a model in `models/` does not load or
 does not fit the live game, so replace or remove it after a change to the observation or
-the controls; it also checks today that none ships, which a PR that ships one changes. Two
+the controls; it also checks today that none ships, which a PR that ships one changes.
+
+To ship a model as a difficulty, name its ID in
+[models/difficulties.yaml](models/difficulties.yaml) in the same PR, as the entry of `easy`,
+`medium` or `hard`:
+
+```yaml
+hard:
+  bot_type: neural_network
+  model_id: <model id>
+```
+
+The Bot Service plays that model for every bot added with the difficulty. It does not start when
+the file names a model that does not load, so change the entry before you remove its model. Two
 things to know before adding one:
 
 - Loading a model can run code from its file. Add only models trained by this project.

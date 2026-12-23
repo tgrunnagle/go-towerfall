@@ -356,6 +356,8 @@ A digest names exactly what `task release:verify` checked; a tag such as `:X.Y.Z
 
 **A new model needs a new release.** The shipped models are in the image (`bot2/models/`), so the digest and its signature cover them. A model reaches a cluster only with the next release's `bot2` image; the deployment mounts no models of its own.
 
+**The bots of the difficulties.** `difficulties.yaml` in the registry (`bot2/models/difficulties.yaml` in the image) says which bot plays `easy`, `medium` and `hard`. A cluster that mounts a registry of its own, with `MODEL_REGISTRY_PATH` set to it, puts its `difficulties.yaml` there; without one, the Bot Service uses its built-in map of rule-based bots. With an invalid one, such as one that names a model that is not in the registry, it does not start, and its log says why (see [Bot Service](../docs/architecture/bot/bots-and-service.md#bot-service-service)).
+
 ## Troubleshooting
 
 These commands assume the fixed `towerfall` cluster. For this checkout's cluster, add `--context kind-<cluster>` to `kubectl`, and use `--name <cluster>` and the `:<cluster>` image tag with `kind`. `task k8s:status` and `task k8s:logs` already do this.

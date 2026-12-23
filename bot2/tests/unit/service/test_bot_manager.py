@@ -17,12 +17,14 @@ Tests cover:
 - Refusals of the game server, and errors that only the log learns of
 - Bots that lost their game
 - The limits on bots
+- The difficulty map: refused files, and what a valid one plays
 - Pydantic model validation
 """
 
 import asyncio
 import json
 from collections.abc import AsyncGenerator, Generator
+from dataclasses import asdict, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Literal
@@ -51,6 +53,11 @@ from bot.service.bot_manager import (
     SpawnBotResponse,
 )
 from bot.service.bot_service import app, get_bot_manager
+from bot.service.difficulties import (
+    DifficultyMapError,
+    RuleBasedSettings,
+    load_difficulty_map,
+)
 from bot.service.websocket_bot import (
     GAME_STATE_TIMEOUT_SEC,
     WebSocketBotClient,
@@ -1673,3 +1680,208 @@ class TestBotManagerModels:
         manager = _manager(registry)
 
         self._assert_left_out(manager, caplog, model_id, why)
+
+
+class TestDifficultyMap:
+    """The file of the difficulty map, which the manager reads after the models."""
+
+    VALID = """
+easy: {bot_type: rule_based, rule_based: {aim_error_deg: 12}}
+medium: {bot_type: rule_based}
+hard: {bot_type: neural_network, model_id: MODEL}
+"""
+
+    @pytest.fixture
+    def registry(self) -> MockModelRegistry:
+        registry = MockModelRegistry()
+        registry.setup_model("MODEL")
+        return registry
+
+    @staticmethod
+    def _manager(registry: MockModelRegistry, path: Path, text: str) -> BotManager:
+        path.write_text(text, encoding="utf-8")
+        return BotManager(
+            registry=registry,  # ty: ignore[invalid-argument-type]
+            http_url="http://localhost:4000",
+            ws_url="ws://localhost:4000/ws",
+            difficulty_map_path=path,
+        )
+
+    @pytest.mark.parametrize(
+        ("old", "new", "key", "why"),
+        [
+            pytest.param(VALID, "easy: {", None, "cannot be read", id="no YAML"),
+            pytest.param(VALID, "", "the map", "valid dictionary", id="empty file"),
+            pytest.param(VALID, "- easy", "the map", "valid dictionary", id="a list"),
+            pytest.param(
+                "easy:", "brutal: {}\neasy:", "brutal", "not permitted", id="top key"
+            ),
+            pytest.param(
+                "aim_error_deg: 12",
+                "aim_eror_deg: 12",
+                "easy.rule_based.aim_eror_deg",
+                "not permitted",
+                id="key in rule_based",
+            ),
+            pytest.param(
+                "MODEL}",
+                "MODEL, generation: 0}",
+                "hard.generation",
+                "not permitted",
+                id="key in an entry",
+            ),
+            pytest.param(
+                "medium: {bot_type: rule_based}\n",
+                "",
+                "medium",
+                "required",
+                id="missing difficulty",
+            ),
+            pytest.param(
+                "aim_error_deg: 12",
+                "aim_error_deg: -1",
+                "easy.rule_based.aim_error_deg",
+                "greater than or equal to 0",
+                id="negative aim error",
+            ),
+            pytest.param(
+                "aim_error_deg: 12",
+                "aim_error_deg: .nan",
+                "easy.rule_based.aim_error_deg",
+                "finite",
+                id="nan",
+            ),
+            pytest.param(
+                "aim_error_deg: 12",
+                "standoff_px: .inf",
+                "easy.rule_based.standoff_px",
+                "finite",
+                id="inf",
+            ),
+            pytest.param(
+                "aim_error_deg: 12",
+                "min_charge_sec: 0",
+                "easy.rule_based.min_charge_sec",
+                "greater than 0",
+                id="no charge",
+            ),
+            pytest.param(
+                "aim_error_deg: 12",
+                "standoff_px: 0",
+                "easy.rule_based.standoff_px",
+                "greater than 0",
+                id="no standoff",
+            ),
+            pytest.param(
+                "aim_error_deg: 12",
+                'aim_error_deg: "12"',
+                "easy.rule_based.aim_error_deg",
+                "valid number",
+                id="number as text",
+            ),
+            pytest.param(
+                "aim_error_deg: 12",
+                'dodges: "no"',
+                "easy.rule_based.dodges",
+                "valid boolean",
+                id="dodges as text",
+            ),
+            pytest.param(
+                "MODEL}",
+                "MODEL, rule_based: {aim_error_deg: 1}}",
+                "hard.rule_based",
+                "not permitted",
+                id="settings of a model",
+            ),
+            pytest.param(
+                "medium: {bot_type: rule_based}",
+                "medium: {bot_type: rule_based, model_id: MODEL}",
+                "medium.model_id",
+                "not permitted",
+                id="model of a rule-based bot",
+            ),
+            pytest.param(
+                ", model_id: MODEL",
+                "",
+                "hard.model_id",
+                "required",
+                id="no model",
+            ),
+            pytest.param(
+                "model_id: MODEL",
+                "model_id: OTHER",
+                "hard.model_id",
+                "Model 'OTHER' is not loaded",
+                id="model not loaded",
+            ),
+            pytest.param(
+                "medium: {bot_type: rule_based}",
+                "medium: {bot_type: human}",
+                "medium",
+                "'neural_network'",
+                id="other bot type",
+            ),
+        ],
+    )
+    def test_refused(
+        self,
+        registry: MockModelRegistry,
+        tmp_path: Path,
+        old: str,
+        new: str,
+        key: str | None,
+        why: str,
+    ) -> None:
+        """AC1.3: the manager, and so the service, does not start, and the error
+        names the file and the difficulty."""
+        assert self.VALID.count(old) == 1
+        path = tmp_path / "difficulties.yaml"
+        with pytest.raises(DifficultyMapError) as error:
+            self._manager(registry, path, self.VALID.replace(old, new))
+        prefix = f"{path}: " if key is None else f"{path}: {key}: "
+        assert str(error.value).startswith(prefix)
+        assert why in str(error.value)
+
+    def test_unreadable_file_is_refused(self, tmp_path: Path) -> None:
+        """AC1.3: also a file that cannot be read; the built-in map is only for a
+        registry without one."""
+        with pytest.raises(DifficultyMapError, match="cannot be read"):
+            load_difficulty_map(tmp_path, [])
+
+        not_text = tmp_path / "difficulties.yaml"
+        not_text.write_bytes(b"easy: \xff")
+        with pytest.raises(DifficultyMapError, match="cannot be read"):
+            load_difficulty_map(not_text, [])
+
+    @patch("bot.service.bot_manager.WebSocketBotClient")
+    async def test_valid_map_is_played(
+        self, client_class: MagicMock, registry: MockModelRegistry, tmp_path: Path
+    ) -> None:
+        """The map the refused ones are made from is valid. The names in it lay over
+        the live config."""
+        client_class.side_effect = lambda **_: AsyncMock()
+        manager = self._manager(registry, tmp_path / "difficulties.yaml", self.VALID)
+        for difficulty in ("easy", "medium", "hard"):
+            response = await manager.spawn_bot(
+                SpawnBotRequest(
+                    room_code="ABCD", bot_config=BotConfig(difficulty=difficulty)
+                )
+            )
+            assert response.success, response.error
+
+        easy, medium, hard = [c.kwargs["runner"] for c in client_class.call_args_list]
+        assert easy.config == replace(LIVE_RULE_BASED_CONFIG, aim_error_deg=12.0)
+        assert medium.config == LIVE_RULE_BASED_CONFIG
+        assert hard.model is manager._models["MODEL"][0]
+        # The name each bot joins with is the one the service lists
+        names = ["Bot (E)", "Bot (M)", "Bot (H)"]
+        assert [
+            c.kwargs["config"].player_name for c in client_class.call_args_list
+        ] == names
+        assert [bot.player_name for bot in manager.list_bots()] == names
+        await manager.shutdown()
+
+    def test_settings_are_the_fields_of_the_config(self) -> None:
+        """An entry can name any field of RuleBasedBotConfig, and those it leaves out
+        are the live config's."""
+        assert RuleBasedSettings().model_dump() == asdict(LIVE_RULE_BASED_CONFIG)
