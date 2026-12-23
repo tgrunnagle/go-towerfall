@@ -238,7 +238,7 @@ func (s *Server) StartDirectoryRounds(ctx context.Context) {
 			s.peers.runDirectoryRound(ctx)
 			select {
 			case <-ctx.Done():
-			case <-time.After(directoryRoundInterval):
+			case <-time.After(s.peers.roundInterval):
 			}
 		}
 	}()

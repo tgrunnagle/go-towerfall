@@ -65,6 +65,8 @@ type peers struct {
 	shuffle func(addresses []string)
 	// transport carries the lookups, the rounds and the passed-on requests
 	transport http.RoundTripper
+	// roundInterval is the time from the end of a round to the start of the next
+	roundInterval time.Duration
 
 	// directory is what this server knows about which peer owns which rooms
 	directory *roomDirectory
@@ -74,7 +76,8 @@ type peers struct {
 
 // WithPeers makes the server pass on requests for rooms it does not hold to the peer that
 // does. The peers are the addresses that host resolves to, each serving on port, and its room
-// directory on RoomDirectoryPort. With an empty host, as without this option, the server never looks beyond itself.
+// directory on RoomDirectoryPort. With an empty host, as without this option, the server
+// never looks beyond itself.
 func WithPeers(host, port string) ServerOption {
 	return func(s *Server) {
 		if host == "" {
@@ -93,7 +96,8 @@ func WithPeers(host, port string) ServerOption {
 					addresses[i], addresses[j] = addresses[j], addresses[i]
 				})
 			},
-			directory: newRoomDirectory(),
+			directory:     newRoomDirectory(),
+			roundInterval: directoryRoundInterval,
 			transport: &http.Transport{
 				DialContext:           (&net.Dialer{Timeout: peerConnectTimeout}).DialContext,
 				ResponseHeaderTimeout: ownerAnswerTimeout,

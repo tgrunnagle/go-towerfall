@@ -383,6 +383,7 @@ func TestServer_StartDirectoryRounds(t *testing.T) {
 	t.Parallel()
 	pods := startPeers(t, 2)
 	room, _ := pods[0].addRoom(t)
+	pods[1].peers.roundInterval = 10 * time.Millisecond
 	pods[1].StartDirectoryRounds(t.Context())
 	waitUntil(t, "the pod knows the other's room", func() bool {
 		return pods[1].peers.directory.owners()[entry(room)] == pods[0].address

@@ -206,7 +206,8 @@ func TestRateLimit_Setting(t *testing.T) {
 var resolved atomic.Int32
 
 func init() {
-	// For good: a round that a test started may still be resolving when the test ends
+	// Replaced for the whole process and not restored: a directory round started by a test
+	// may still be resolving after the test ends
 	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: func(context.Context, string, string) (net.Conn, error) {
 		resolved.Add(1)
 		return nil, errors.New("no DNS in the tests")
