@@ -2318,6 +2318,11 @@ func TestHandleAddBot_Difficulty(t *testing.T) {
 			map[string]any{"difficulty": "medium", "player_name": longest},
 		},
 		{
+			"a name is sent as it is",
+			map[string]any{"botType": "rule_based", "playerName": "X (H) 2 "},
+			map[string]any{"bot_type": "rule_based", "player_name": "X (H) 2 "},
+		},
+		{
 			"a botType request has no difficulty",
 			map[string]any{"botType": "rule_based", "playerName": "Bot (X)"},
 			map[string]any{"bot_type": "rule_based", "player_name": "Bot (X)"},
@@ -2358,6 +2363,12 @@ func TestHandleAddBot_Difficulty(t *testing.T) {
 			`PlayerName cannot end in " (E)"`},
 		{"medium mark", map[string]any{"botType": "rule_based", "playerName": "X (M)"},
 			`PlayerName cannot end in " (M)"`},
+		{"mark and a space", map[string]any{"botType": "rule_based", "playerName": "X (H) "},
+			`PlayerName cannot end in " (H)"`},
+		{"mark and a zero-width space", map[string]any{"botType": "rule_based", "playerName": "X (H)\u200b"},
+			`PlayerName cannot end in " (H)"`},
+		{"mark after a no-break space", map[string]any{"botType": "rule_based", "playerName": "X\u00a0(H)"},
+			`PlayerName cannot end in " (H)"`},
 	} {
 		t.Run("AC2.2: "+tt.name, func(t *testing.T) {
 			assertRefused(t, addBot(created.PlayerToken, tt.request), http.StatusBadRequest, tt.want)

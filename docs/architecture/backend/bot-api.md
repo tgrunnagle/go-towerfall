@@ -40,9 +40,10 @@ or `botType`:
   neural network bot.
 
 `playerName` is optional. A name has at most 64 characters, its mark included, so 60 with a
-`difficulty`. One that already ends in a mark is refused, so only the Bot Service gives a bot a
-mark. `validateAddBotRequest` answers 400 to these, and to another `difficulty` or `botType`, both or
-neither of them, and a `modelId` or `generation` with a `difficulty`.
+`difficulty`. One that already ends in a mark is refused, also with spaces or invisible characters
+around the mark (`nameAsShown`), so only the Bot Service gives a bot a mark. `validateAddBotRequest`
+answers 400 to these, and to another `difficulty` or `botType`, both or neither of them, and a
+`modelId` or `generation` with a `difficulty`.
 
 It asks the Bot Service (see
 [bot/bots-and-service.md](../bot/bots-and-service.md#bot-service-service)) for a bot and answers

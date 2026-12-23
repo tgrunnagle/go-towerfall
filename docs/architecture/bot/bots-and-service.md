@@ -204,8 +204,8 @@ The Bot Service runs live bots: it joins games with them and plays until they le
 it only through the backend, whose `GET` and `POST /api/rooms/{id}/bots`,
 `DELETE /api/rooms/{id}/bots/{botId}` and `GET /api/botModels` ask it (see
 [backend/bot-api.md](../backend/bot-api.md#bot-players)). It has no authentication, so it must not be
-public. `task bot2:service` starts it, and `task bot2:service:dev` with auto-reload, both with
-`bot2/models/` as the registry.
+public. `task bot2:service` starts it, and `task bot2:service:dev` with auto-reload on
+`127.0.0.1` only, both with `bot2/models/` as the registry unless `MODEL_REGISTRY_PATH` is set.
 
 | Reference | Description |
 |-----------|-------------|

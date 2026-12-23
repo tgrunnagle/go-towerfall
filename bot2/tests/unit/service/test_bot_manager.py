@@ -55,6 +55,7 @@ from bot.service.bot_manager import (
 from bot.service.bot_service import app, get_bot_manager
 from bot.service.difficulties import (
     DifficultyMapError,
+    RuleBasedEntry,
     RuleBasedSettings,
     load_difficulty_map,
 )
@@ -1880,6 +1881,17 @@ hard: {bot_type: neural_network, model_id: MODEL}
         ] == names
         assert [bot.player_name for bot in manager.list_bots()] == names
         await manager.shutdown()
+
+    def test_perfect_aim_is_valid(self, tmp_path: Path) -> None:
+        """An aim error of 0 is in range, unlike a charge or a standoff of 0."""
+        path = tmp_path / "difficulties.yaml"
+        path.write_text(
+            self.VALID.replace("aim_error_deg: 12", "aim_error_deg: 0"),
+            encoding="utf-8",
+        )
+        easy = load_difficulty_map(path, ["MODEL"]).easy
+        assert isinstance(easy, RuleBasedEntry)
+        assert easy.rule_based.aim_error_deg == 0
 
     def test_settings_are_the_fields_of_the_config(self) -> None:
         """An entry can name any field of RuleBasedBotConfig, and those it leaves out

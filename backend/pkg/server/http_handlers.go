@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -342,6 +343,21 @@ var botDifficultyMarks = map[string]string{
 	"hard":   " (H)",
 }
 
+// nameAsShown returns a name with every space as " ", and without the invisible format
+// characters and the spaces at its end, none of which a player can tell from a name without them.
+func nameAsShown(name string) string {
+	shown := strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsSpace(r):
+			return ' '
+		case unicode.Is(unicode.Cf, r):
+			return -1
+		}
+		return r
+	}, name)
+	return strings.TrimRight(shown, " ")
+}
+
 // validateAddBotRequest checks what a request to add a bot asks for.
 func validateAddBotRequest(req *AddBotRequest) error {
 	mark := ""
@@ -363,8 +379,9 @@ func validateAddBotRequest(req *AddBotRequest) error {
 	}
 
 	// Only the Bot Service gives a bot a mark, so that a mark is always true
+	shownName := nameAsShown(req.PlayerName)
 	for _, taken := range botDifficultyMarks {
-		if strings.HasSuffix(req.PlayerName, taken) {
+		if strings.HasSuffix(shownName, taken) {
 			return fmt.Errorf("PlayerName cannot end in %q", taken)
 		}
 	}

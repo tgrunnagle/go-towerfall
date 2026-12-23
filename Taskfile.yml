@@ -367,11 +367,11 @@ tasks:
 
   bot2:service:dev:
     dir: bot2
-    desc: Run the Bot Service with auto-reload for development, with the same models and difficulty map
+    desc: Run the Bot Service with auto-reload for development, on 127.0.0.1 only, with the same models and difficulty map
     env:
       MODEL_REGISTRY_PATH: models
     cmds:
-      - uv run uvicorn --factory bot.service.__main__:create_app --reload --no-proxy-headers --host 0.0.0.0 --port 8080
+      - uv run uvicorn --factory bot.service.__main__:create_app --reload --no-proxy-headers --host 127.0.0.1 --port 8080
     deps:
       - bot2:install
 
