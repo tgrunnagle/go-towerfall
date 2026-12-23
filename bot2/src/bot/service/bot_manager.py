@@ -167,7 +167,8 @@ class _BotSpec:
     model_id: str | None = None
     generation: int | None = None
     difficulty: Difficulty | None = None
-    rule_based_config: RuleBasedBotConfig = LIVE_RULE_BASED_CONFIG
+    # Set for every rule-based bot
+    rule_based_config: RuleBasedBotConfig | None = None
 
 
 class _BotEntry:
@@ -525,6 +526,7 @@ class BotManager:
                 player_name=config.player_name,
                 model_id=config.model_id,
                 generation=config.generation,
+                rule_based_config=LIVE_RULE_BASED_CONFIG,
             )
         entry = self._difficulties[config.difficulty]
         player_name = config.player_name + DIFFICULTY_MARKS[config.difficulty]
