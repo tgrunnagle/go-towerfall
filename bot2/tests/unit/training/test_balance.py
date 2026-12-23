@@ -13,6 +13,7 @@ from bot.gym.model_opponent import ModelOpponent
 from bot.gym.stepped_env import derive_seed
 from bot.models.scenarios import Scenario
 from bot.training.balance import (
+    PAIRINGS,
     BalanceConfig,
     BalanceConfigError,
     BalanceError,
@@ -21,8 +22,11 @@ from bot.training.balance import (
     Pairing,
     PairingResult,
     SideCounts,
+    judge_pairings,
     load_balance_config,
     load_balance_player,
+    pairing_error,
+    pairing_verdict,
     select_models,
 )
 from bot.training.champion_gate import deal_rooms, split_episodes
@@ -301,7 +305,7 @@ class TestBalance:
             }
         )
         real = load_balance_player(registry, models, small, "http://fake", env_factory)
-        results = BalanceEvaluation(small, LAYOUTS, models, real).run()
+        result = BalanceEvaluation(small, LAYOUTS, models, real).run()
         assert [(e.ticks_per_step, e.decision_steps) for e in envs] == [(4, 1), (4, 3)]
         assert [len(e.opponents) for e in envs] == [1, 1]
         # The opponent model of each side decides at its own interval.
@@ -312,7 +316,7 @@ class TestBalance:
             assert opponent._decision_ticks(opponent_id) == ticks
         assert all(e.closed for e in envs)
         assert [e.kwargs["room_name_prefix"] for e in envs] == ["Balance"] * 2
-        assert results[0].episodes == 4
+        assert result.pairings[0].episodes == 4
 
     def test_pools_both_sides(self) -> None:
         """AC1.3: the harder bot's wins are its wins as the agent plus the easier
@@ -324,8 +328,9 @@ class TestBalance:
                 "easy-1": ["win"] * 410 + ["loss"] * 1_330 + ["draw"] * 52,
             }
         )
-        (pairing,) = BalanceEvaluation(config, LAYOUTS, MODELS, player).run()
+        result = BalanceEvaluation(config, LAYOUTS, MODELS, player).run()
 
+        (pairing,) = result.pairings
         assert pairing.as_harder == SideCounts(1_300, 450, 42)
         assert pairing.as_easier == SideCounts(410, 1_330, 52)
         assert pairing.wins == 2_630
@@ -335,7 +340,7 @@ class TestBalance:
         assert pairing.episodes == 3_584
         assert pairing.rate == pytest.approx(2_630 / 3_490)
         assert round(pairing.rate, 3) == 0.754
-        report = pairing.to_dict()
+        report = result.to_dict()["pairings"][0]
         assert (report["wins"], report["losses"], report["draws"]) == (2_630, 860, 94)
 
     def test_unknown_map_is_refused(self) -> None:
@@ -414,10 +419,10 @@ class TestBalanceScoring:
         player = load_balance_player(
             registry, models, config, "http://fake", env_factory
         )
-        (result,) = BalanceEvaluation(config, server.layouts, models, player).run()
+        result = BalanceEvaluation(config, server.layouts, models, player).run()
         assert len(envs) == 2
         assert all(env._created_rooms == [] for env in envs)
-        return result
+        return result.pairings[0]
 
     def test_survivor_wins(self, tmp_path: Path) -> None:
         """AC1.4: the easier bot dying on spikes is a win for the harder one, on
@@ -453,3 +458,182 @@ class TestBalanceScoring:
             ],
         )
         assert (harder_dies.wins, harder_dies.losses) == (0, 2)
+
+
+class TestBalanceVerdict:
+    def test_verdicts(self) -> None:
+        """AC2.1: intervals inside, above, below and across the edge of a band give
+        on_target, too_high, too_low and inconclusive; only draws is
+        inconclusive."""
+        band = (0.70, 0.80)
+        # 2,700 of 3,600: 0.75 +- 0.014, inside.
+        verdict, (low, high) = pairing_verdict(2_700, 3_600, band)
+        assert verdict == "on_target" and 0.70 <= low and high <= 0.80
+        # 3,060 of 3,600: 0.85 +- 0.012, above.
+        verdict, (low, _) = pairing_verdict(3_060, 3_600, band)
+        assert verdict == "too_high" and low > 0.80
+        # 2,340 of 3,600: 0.65 +- 0.016, below.
+        verdict, (_, high) = pairing_verdict(2_340, 3_600, band)
+        assert verdict == "too_low" and high < 0.70
+        # 2,880 of 3,600: 0.80, across the upper edge.
+        verdict, (low, high) = pairing_verdict(2_880, 3_600, band)
+        assert verdict == "inconclusive" and low < 0.80 < high
+        # 168 of 224: 0.75 +- 0.057, wider than the band.
+        verdict, (low, high) = pairing_verdict(168, 224, band)
+        assert verdict == "inconclusive" and low < 0.70 and high > 0.80
+        # Only draws.
+        assert pairing_verdict(0, 0, band)[0] == "inconclusive"
+        only_draws = _result(PAIRING["medium_easy"], 0, 0, 50)
+        assert only_draws.verdict == "inconclusive"
+        assert only_draws.rate == 0.0
+
+
+def _rate_counts(rate: float) -> tuple[int, int]:
+    """Wins and losses, about 3,584 of them, whose smoothed rate, (wins + 0.5) /
+    (decisive + 1), is the rate, exactly where some count near 3,584 gives it, so
+    a rate at its target has an error of exactly 0."""
+    for decisive in range(3_584, 3_604):
+        wins = round(rate * (decisive + 1) - 0.5)
+        if (wins + 0.5) / (decisive + 1) == rate:
+            return wins, decisive - wins
+    wins = round(rate * 3_585 - 0.5)
+    return wins, 3_584 - wins
+
+
+ROWS = [
+    # Rates of medium-easy, hard-medium, hard-easy; errors; signals of easy,
+    # medium, hard; the actions named, first the recommendation.
+    ((0.832, 0.750, 0.937), (0.5, 0, 0.5), (-1.0, 0.5, 0.5), [("easy", "train")]),
+    (
+        (0.832, 0.645, 0.900),
+        (0.5, -0.5, 0),
+        (-0.5, 1.0, -0.5),
+        [("medium", "downgrade")],
+    ),
+    (
+        (0.832, 0.750, 0.900),
+        (0.5, 0, 0),
+        (-0.5, 0.5, 0),
+        [("easy", "train"), ("medium", "downgrade")],
+    ),
+    ((0.832, 0.832, 0.845), (0.5, 0.5, -0.5), (0, 0, 0), []),
+]
+"""The issue's table of rates, errors, signals and recommendations."""
+
+
+class TestBalanceRecommendations:
+    @pytest.mark.parametrize(("rates", "errors", "signals", "actions"), ROWS)
+    def test_signals(
+        self,
+        rates: tuple[float, float, float],
+        errors: tuple[float, float, float],
+        signals: tuple[float, float, float],
+        actions: list[tuple[str, str]],
+    ) -> None:
+        """AC2.2: the four rows of the issue's table give those signals and
+        recommendations."""
+        results = [
+            _result(PAIRING[spec.key], *_rate_counts(rate))
+            for spec, rate in zip(PAIRINGS, rates, strict=True)
+        ]
+        result = judge_pairings(results, MODELS)
+
+        assert [r.error for r in results] == pytest.approx(errors, abs=0.01)
+        assert list(result.signals.values()) == pytest.approx(signals, abs=0.02)
+        assert list(result.signals) == ["easy", "medium", "hard"]
+        recommendation = result.recommendation
+        assert [(a.difficulty, a.kind) for a in recommendation.actions] == actions
+        assert [a.alternative for a in recommendation.actions] == [
+            i > 0 for i in range(len(actions))
+        ]
+        assert recommendation.contradictory == (not actions)
+        assert recommendation.made
+        report = result.to_dict()["recommendations"]
+        assert report["contradictory"] == (not actions)
+        assert [(a["difficulty"], a["action"]) for a in report["actions"]] == actions
+
+    def test_hard_easy_can_be_on_target_while_easy_is_too_weak(self) -> None:
+        """The first row's hard-easy reads on_target, yet its error still names
+        easy over medium, as a count of verdicts would not."""
+        rates = ROWS[0][0]
+        results = [
+            _result(PAIRING[spec.key], *_rate_counts(rate))
+            for spec, rate in zip(PAIRINGS, rates, strict=True)
+        ]
+        assert [r.verdict for r in results] == ["too_high", "on_target", "on_target"]
+
+    def test_no_recommendation_without_an_off_target_pairing(self) -> None:
+        """AC2.2: no recommendation when no pairing is too_high or too_low,
+        whatever the signals."""
+        # Few episodes: every interval is wider than its band, but the rates
+        # are far from the targets.
+        results = [
+            _result(PAIRING["medium_easy"], 10, 0),
+            _result(PAIRING["hard_medium"], 9, 1),
+            _result(PAIRING["hard_easy"], 9, 1),
+        ]
+        result = judge_pairings(results, MODELS)
+        assert {r.verdict for r in results} == {"inconclusive"}
+        assert any(abs(s) > 0.5 for s in result.signals.values())
+        assert not result.recommendation.made
+        assert result.recommendation.actions == ()
+        assert not result.balanced
+        assert "Raise episodes" in result.next_step()
+
+    def test_extreme_and_drawn_pairings(self) -> None:
+        """AC2.2: a pairing the harder bot wins every time gives finite signals;
+        one of only draws adds nothing to them."""
+        wins_all = _result(PAIRING["medium_easy"], 3_584, 0)
+        assert (
+            wins_all.error == pytest.approx(pairing_error(3_584, 3_584, 0.75))
+            and wins_all.error < 10
+        )
+        loses_all = _result(PAIRING["hard_medium"], 0, 3_584)
+        drawn = _result(PAIRING["hard_easy"], 0, 0, 3_584)
+        assert drawn.error == 0.0
+
+        with_drawn = judge_pairings([wins_all, loses_all, drawn], MODELS).signals
+        without = judge_pairings([wins_all, loses_all], MODELS).signals
+        assert all(abs(s) < 20 for s in with_drawn.values())
+        assert with_drawn == without
+
+    def test_downgrade_names_the_earlier_champion(self, tmp_path: Path) -> None:
+        """AC2.3: with medium champion 2 played and too strong, the report names
+        medium champion 1's ID; with medium champion 0 it says there is no
+        earlier champion."""
+        registry = ModelRegistry(tmp_path / "champions")
+        easy = add_sb3_model(registry, difficulty="easy", champion=0)
+        medium = [
+            add_sb3_model(registry, difficulty="medium", champion=k) for k in range(3)
+        ]
+        config = BalanceConfig.model_validate({"targets": {"medium_easy": 0.75}})
+        (pairing,) = config.pairings()
+        too_strong = PairingResult(
+            pairing, "", "", SideCounts(*_rate_counts(0.95), 0), SideCounts(0, 0, 0)
+        )
+        assert too_strong.verdict == "too_high"
+
+        for named, earlier in [(None, medium[1]), (medium[0], None)]:
+            models = select_models(
+                registry, config.pairings(), {"easy": None, "medium": named}
+            )
+            result = judge_pairings([too_strong], models)
+            # Easy and medium tie; medium's downgrade is named as the alternative.
+            actions = {a.difficulty: a for a in result.recommendation.actions}
+            action = actions["medium"]
+            assert action.kind == "downgrade"
+            assert action.model.earlier == earlier
+            report = next(
+                a
+                for a in result.to_dict()["recommendations"]["actions"]
+                if a["difficulty"] == "medium"
+            )
+            assert report["earlier_champion"] == earlier
+            if earlier is not None:
+                assert action.model.model_id == medium[2]
+                assert f"play {medium[1]} (medium champion 1)" in report["text"]
+            else:
+                assert action.model.model_id == medium[0]
+                assert "there is no earlier champion" in report["text"]
+            assert actions["easy"].kind == "train"
+            assert actions["easy"].model.model_id == easy

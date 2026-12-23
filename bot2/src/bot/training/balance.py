@@ -16,15 +16,25 @@ An episode is scored as a live round: it goes to the bot alive when the other
 died, whatever killed it. Both dying in one server step, and the step limit, are
 draws.
 
+The **verdict** compares the 95% Wilson interval of the harder bot's decisive win
+rate with the band: `on_target` when the whole interval is inside it, `too_high`
+or `too_low` when it is wholly above or below, and `inconclusive` otherwise. A
+pairing's **error** is the log-odds of its rate minus that of its target; a
+difficulty's **signal** sums the errors of the pairings where it is the harder and
+subtracts those where it is the easier, positive when it is too strong. The
+**recommendation** names the difficulty to change: `downgrade` (play an earlier
+champion of the same lineage) when too strong, `train` when too weak.
+
 The evaluation records nothing in the registry and starts no training.
 """
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 import yaml
 from pydantic import (
@@ -53,12 +63,26 @@ from bot.training.opponent_pool import (
     fits_step,
     fixed_model_opponent,
 )
-from bot.training.policy_rollout import Policy, PolicyEvaluation
+from bot.training.policy_rollout import Policy, PolicyEvaluation, wilson_interval
 from bot.training.registry import ModelNotFoundError, ModelRegistry
 from bot.training.registry.model_metadata import Difficulty, ModelMetadata
 
 DIFFICULTIES: tuple[Difficulty, ...] = ("easy", "medium", "hard")
 """The difficulties, easiest first."""
+
+Verdict = Literal["on_target", "too_high", "too_low", "inconclusive"]
+"""How a pairing's interval lies against its band."""
+
+ActionKind = Literal["train", "downgrade"]
+"""What to do with a difficulty: train it further, or play an earlier champion."""
+
+ALTERNATIVE_SHARE = 0.8
+"""A candidate whose signal is at least this share of the largest one's size is
+named too, as an alternative."""
+
+CONTRADICTION_SHARE = 0.5
+"""Below this share of the largest error's size, the largest signal names no
+difficulty: the pairings contradict each other."""
 
 _BAND_SLACK = 1e-9
 """Float slack on the band's ends, so 0.95 + 0.05 is not refused."""
@@ -394,6 +418,44 @@ def survivor_counts(evaluation: PolicyEvaluation) -> SideCounts:
     return SideCounts(wins, losses, draws)
 
 
+def pairing_verdict(
+    wins: int, decisive: int, band: tuple[float, float]
+) -> tuple[Verdict, tuple[float, float]]:
+    """A pairing's verdict, and the 95% Wilson interval of its rate.
+
+    Args:
+        wins: The harder bot's wins
+        decisive: Wins plus losses
+        band: The pairing's band
+    """
+    low, high = wilson_interval(wins, decisive)
+    if decisive == 0:
+        return "inconclusive", (low, high)
+    band_low, band_high = band
+    if low >= band_low and high <= band_high:
+        return "on_target", (low, high)
+    if low > band_high:
+        return "too_high", (low, high)
+    if high < band_low:
+        return "too_low", (low, high)
+    return "inconclusive", (low, high)
+
+
+def _log_odds(p: float) -> float:
+    return math.log(p / (1 - p))
+
+
+def pairing_error(wins: int, decisive: int, target: float) -> float:
+    """The log-odds of the harder bot's rate minus those of its target.
+
+    The rate is (wins + 0.5) / (decisive + 1), so a pairing won or lost every
+    time stays finite; one with no decisive episode has error 0.
+    """
+    if decisive == 0:
+        return 0.0
+    return _log_odds((wins + 0.5) / (decisive + 1)) - _log_odds(target)
+
+
 @dataclass(frozen=True)
 class PairingResult:
     """A pairing's two sides, pooled from the harder bot's view.
@@ -438,6 +500,19 @@ class PairingResult:
         """The harder bot's decisive win rate (0 with no decisive episode)."""
         return self.wins / self.decisive if self.decisive else 0.0
 
+    @property
+    def interval(self) -> tuple[float, float]:
+        """The 95% Wilson interval of the rate."""
+        return pairing_verdict(self.wins, self.decisive, self.pairing.band)[1]
+
+    @property
+    def verdict(self) -> Verdict:
+        return pairing_verdict(self.wins, self.decisive, self.pairing.band)[0]
+
+    @property
+    def error(self) -> float:
+        return pairing_error(self.wins, self.decisive, self.pairing.target)
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "pairing": self.pairing.name,
@@ -450,11 +525,215 @@ class PairingResult:
             "losses": self.losses,
             "draws": self.draws,
             "rate": self.rate,
+            "interval": list(self.interval),
             "target": self.pairing.target,
             "band": list(self.pairing.band),
+            "verdict": self.verdict,
+            "error": self.error,
             "as_harder": self.as_harder.to_dict(),
             "as_easier": self.as_easier.to_dict(),
         }
+
+
+def difficulty_signals(
+    results: Sequence[PairingResult],
+) -> dict[Difficulty, float]:
+    """Each played difficulty's signal: the errors of its pairings as the harder,
+    minus those as the easier. Positive is too strong, negative too weak."""
+    signals: dict[Difficulty, float] = {
+        d: 0.0 for d in played_difficulties([r.pairing for r in results])
+    }
+    for result in results:
+        signals[result.pairing.harder] += result.error
+        signals[result.pairing.easier] -= result.error
+    return signals
+
+
+@dataclass(frozen=True)
+class Action:
+    """One difficulty to change.
+
+    Attributes:
+        difficulty: The difficulty
+        kind: `downgrade` when too strong, `train` when too weak
+        model: The champion it played
+        signal: Its signal
+        alternative: Whether it is named as an alternative to the first action
+    """
+
+    difficulty: Difficulty
+    kind: ActionKind
+    model: BalanceModel
+    signal: float
+    alternative: bool
+
+    def describe(self) -> str:
+        """The action in a sentence, naming the champion a downgrade plays."""
+        played = (
+            f"{self.model.model_id} ({self.difficulty} champion {self.model.champion})"
+        )
+        if self.kind == "train":
+            return f"train {self.difficulty}: {played} is too weak"
+        if self.model.earlier is not None:
+            return (
+                f"downgrade {self.difficulty}: play {self.model.earlier} "
+                f"({self.difficulty} champion {self.model.champion - 1}) in place of "
+                f"{played}"
+            )
+        if self.model.champion == 0:
+            return (
+                f"downgrade {self.difficulty}: {played} is too strong, and there is "
+                "no earlier champion"
+            )
+        return (
+            f"downgrade {self.difficulty}: {played} is too strong, and "
+            f"{self.difficulty} champion {self.model.champion - 1} is not in the "
+            "registry"
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "difficulty": self.difficulty,
+            "action": self.kind,
+            "model_id": self.model.model_id,
+            "earlier_champion": self.model.earlier
+            if self.kind == "downgrade"
+            else None,
+            "signal": self.signal,
+            "alternative": self.alternative,
+            "text": self.describe(),
+        }
+
+
+@dataclass(frozen=True)
+class Recommendation:
+    """What to change, made only when a pairing is `too_high` or `too_low`.
+
+    Attributes:
+        actions: The difficulty to change, then any alternatives; empty when no
+            recommendation is made or the pairings contradict each other
+        contradictory: Whether the pairings contradict each other, so no
+            difficulty is named
+    """
+
+    actions: tuple[Action, ...] = ()
+    contradictory: bool = False
+
+    @property
+    def made(self) -> bool:
+        return bool(self.actions) or self.contradictory
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "contradictory": self.contradictory,
+            "actions": [a.to_dict() for a in self.actions],
+        }
+
+
+def recommend(
+    results: Sequence[PairingResult],
+    signals: Mapping[Difficulty, float],
+    models: Mapping[Difficulty, BalanceModel],
+) -> Recommendation:
+    """The difficulty to change, from the off-target pairings and the signals.
+
+    The candidates are the difficulties of the pairings that are `too_high` or
+    `too_low`; with none, no recommendation is made. The candidate whose signal
+    is largest in size is named, `downgrade` if positive and `train` if negative,
+    and any other within 20% of its size as an alternative. When that size is
+    below half the largest error's, the pairings contradict each other and no
+    difficulty is named.
+    """
+    off = [r for r in results if r.verdict in ("too_high", "too_low")]
+    if not off:
+        return Recommendation()
+    candidates = [
+        d
+        for d in DIFFICULTIES
+        if any(d in (r.pairing.harder, r.pairing.easier) for r in off)
+    ]
+    ranked = sorted(candidates, key=lambda d: (-abs(signals[d]), DIFFICULTIES.index(d)))
+    top = abs(signals[ranked[0]])
+    largest_error = max(abs(r.error) for r in results)
+    if top == 0 or top < CONTRADICTION_SHARE * largest_error:
+        return Recommendation(contradictory=True)
+    named = [ranked[0]] + [
+        d for d in ranked[1:] if abs(signals[d]) >= ALTERNATIVE_SHARE * top
+    ]
+    return Recommendation(
+        actions=tuple(
+            Action(
+                difficulty=d,
+                kind="downgrade" if signals[d] > 0 else "train",
+                model=models[d],
+                signal=signals[d],
+                alternative=i > 0,
+            )
+            for i, d in enumerate(named)
+        )
+    )
+
+
+@dataclass(frozen=True)
+class BalanceResult:
+    """A balance evaluation's run.
+
+    Attributes:
+        models: The champion each played difficulty played
+        pairings: Each pairing's result, in the order they ran
+        signals: Each played difficulty's signal
+        recommendation: What to change
+    """
+
+    models: Mapping[Difficulty, BalanceModel]
+    pairings: list[PairingResult]
+    signals: dict[Difficulty, float]
+    recommendation: Recommendation
+
+    @property
+    def balanced(self) -> bool:
+        """Whether every pairing played is `on_target`."""
+        return all(r.verdict == "on_target" for r in self.pairings)
+
+    @property
+    def inconclusive(self) -> bool:
+        """Whether a pairing is `inconclusive`."""
+        return any(r.verdict == "inconclusive" for r in self.pairings)
+
+    def next_step(self) -> str:
+        """What to do next, in a sentence."""
+        if self.balanced:
+            return "Balanced: every pairing is on target, so nothing needs to change."
+        if self.recommendation.actions:
+            return (
+                "Change one difficulty as recommended, then run this evaluation again."
+            )
+        if self.inconclusive:
+            return (
+                "Raise episodes in the balance config and run again: an "
+                "inconclusive pairing's interval is too wide to judge."
+            )
+        return (
+            "No single change: the pairings contradict each other, so compare "
+            "their rates and choose a change by hand."
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "models": {d: m.to_dict() for d, m in self.models.items()},
+            "pairings": [r.to_dict() for r in self.pairings],
+            "signals": dict(self.signals),
+            "recommendations": self.recommendation.to_dict(),
+            "balanced": self.balanced,
+        }
+
+
+def judge_pairings(
+    results: list[PairingResult], models: Mapping[Difficulty, BalanceModel]
+) -> BalanceResult:
+    """The signals and the recommendation of every pairing's result."""
+    signals = difficulty_signals(results)
+    return BalanceResult(models, results, signals, recommend(results, signals, models))
 
 
 class BalanceEvaluation:
@@ -491,8 +770,8 @@ class BalanceEvaluation:
 
     def run(
         self, on_pairing: Callable[[PairingResult], None] | None = None
-    ) -> list[PairingResult]:
-        """Play every configured pairing, in order.
+    ) -> BalanceResult:
+        """Play every configured pairing, then judge them together.
 
         Args:
             on_pairing: Called with each pairing's result as it ends
@@ -506,7 +785,7 @@ class BalanceEvaluation:
             results.append(result)
             if on_pairing is not None:
                 on_pairing(result)
-        return results
+        return judge_pairings(results, self.models)
 
     def play_pairing(self, pairing: Pairing) -> PairingResult:
         """Play a pairing from both sides, half its episodes each, on the same
