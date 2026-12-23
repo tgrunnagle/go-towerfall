@@ -278,7 +278,8 @@ type ResetGameHTTPResponse struct {
 
 // AddBotRequest represents the request to add a bot to a game room
 type AddBotRequest struct {
-	BotType    string `json:"botType"`              // "rule_based" or "neural_network"
+	Difficulty string `json:"difficulty,omitempty"` // "easy", "medium" or "hard"; instead of botType
+	BotType    string `json:"botType,omitempty"`    // "rule_based" or "neural_network"; instead of difficulty
 	ModelID    string `json:"modelId,omitempty"`    // For neural_network bots
 	Generation *int   `json:"generation,omitempty"` // Alternative to modelId
 	PlayerName string `json:"playerName,omitempty"` // Bot's display name (default: "Bot")
@@ -305,7 +306,8 @@ type botServiceSpawnRequest struct {
 }
 
 type botServiceBotConfig struct {
-	BotType    string `json:"bot_type"`
+	Difficulty string `json:"difficulty,omitempty"`
+	BotType    string `json:"bot_type,omitempty"`
 	ModelID    string `json:"model_id,omitempty"`
 	Generation *int   `json:"generation,omitempty"`
 	PlayerName string `json:"player_name"`
@@ -328,6 +330,48 @@ type botServiceRemoveResponse struct {
 func validatePlayerName(name string) error {
 	if utf8.RuneCountInString(name) > MaxPlayerNameLength {
 		return fmt.Errorf("PlayerName must have at most %d characters", MaxPlayerNameLength)
+	}
+	return nil
+}
+
+// botDifficultyMarks are the ends that the Bot Service gives the name of a bot, by its difficulty
+// (DIFFICULTY_MARKS in bot2/src/bot/service/difficulties.py).
+var botDifficultyMarks = map[string]string{
+	"easy":   " (E)",
+	"medium": " (M)",
+	"hard":   " (H)",
+}
+
+// validateAddBotRequest checks what a request to add a bot asks for.
+func validateAddBotRequest(req *AddBotRequest) error {
+	mark := ""
+	switch {
+	case req.Difficulty != "" && req.BotType != "":
+		return errors.New("difficulty cannot be combined with botType")
+	case req.Difficulty != "":
+		var ok bool
+		if mark, ok = botDifficultyMarks[req.Difficulty]; !ok {
+			return errors.New("difficulty must be 'easy', 'medium' or 'hard'")
+		}
+		if req.ModelID != "" || req.Generation != nil {
+			return errors.New("difficulty cannot be combined with modelId or generation")
+		}
+	case req.BotType == "":
+		return errors.New("difficulty or botType is required")
+	case req.BotType != "rule_based" && req.BotType != "neural_network":
+		return errors.New("Invalid botType. Must be 'rule_based' or 'neural_network'") //nolint:staticcheck // ST1005: the text is the API's error message
+	}
+
+	// Only the Bot Service gives a bot a mark, so that a mark is always true
+	for _, taken := range botDifficultyMarks {
+		if strings.HasSuffix(req.PlayerName, taken) {
+			return fmt.Errorf("PlayerName cannot end in %q", taken)
+		}
+	}
+	// The bot's own join checks its whole name too. Checking here first saves the Bot Service
+	// the work
+	if validatePlayerName(req.PlayerName+mark) != nil {
+		return fmt.Errorf("PlayerName must have at most %d characters", MaxPlayerNameLength-len(mark))
 	}
 	return nil
 }
@@ -1928,19 +1972,7 @@ func (s *Server) HandleAddBot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Validate bot type
-	if req.BotType != "rule_based" && req.BotType != "neural_network" {
-		w.WriteHeader(http.StatusBadRequest)
-		writeJSON(w, AddBotResponse{
-			Success: false,
-			Error:   "Invalid botType. Must be 'rule_based' or 'neural_network'",
-		})
-		return
-	}
-
-	// The bot's own join checks its name and the room too. Checking here first saves the Bot
-	// Service the work
-	if err := validatePlayerName(req.PlayerName); err != nil {
+	if err := validateAddBotRequest(&req); err != nil {
 		w.WriteHeader(http.StatusBadRequest)
 		writeJSON(w, AddBotResponse{
 			Success: false,
@@ -1949,6 +1981,7 @@ func (s *Server) HandleAddBot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The bot's own join checks this too, as it does the name
 	if room.isFull() {
 		w.WriteHeader(http.StatusConflict)
 		writeJSON(w, AddBotResponse{
@@ -1969,6 +2002,7 @@ func (s *Server) HandleAddBot(w http.ResponseWriter, r *http.Request) {
 		RoomCode:     room.RoomCode,
 		RoomPassword: room.Password,
 		BotConfig: botServiceBotConfig{
+			Difficulty: req.Difficulty,
 			BotType:    req.BotType,
 			ModelID:    req.ModelID,
 			Generation: req.Generation,
