@@ -533,15 +533,17 @@ Service contains. Live bots can play only these in a deployment. **No model ship
 one is trained on the current observation: [models/](models/) is a registry with no
 models, so the Bot Service lists none, and the game offers the rule-based bot only. To add a
 model, copy it from the registry it was trained in, and commit the result in a PR of its
-own:
+own.
+
+Before shipping champions, run the balance evaluation above on the ones about to ship
+(name each with `--easy`, `--medium` and `--hard`), so the difficulties a player can choose
+are in step. Then copy each one:
 
 ```bash
 uv run python -m bot.cli model copy <model id> --registry <training registry> --to ./models
 ```
 
-Before shipping champions, run the balance evaluation above on the ones about to ship
-(name each with `--easy`, `--medium` and `--hard`), so the difficulties a player can choose
-are in step. The copy keeps its ID and metadata. `.gitattributes` puts each `model.zip` in `models/` in
+The copy keeps its ID and metadata. `.gitattributes` puts each `model.zip` in `models/` in
 Git LFS, so `git add` stores it there with no extra step, and the image build needs the LFS
 objects: it fails, naming the file, when a `model.zip` is an LFS pointer.
 `tests/unit/service/test_shipped_models.py` fails if a model in `models/` does not load or

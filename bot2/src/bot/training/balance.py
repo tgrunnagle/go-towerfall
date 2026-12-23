@@ -118,13 +118,16 @@ class BalanceError(ValueError):
 
 
 class BalanceTargets(BaseModel):
-    """The target of each pairing to play; a pairing left out is not played."""
+    """The target of each pairing to play; a pairing left out is not played.
+
+    Each is strictly between 0 and 1, where its log-odds are finite.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    medium_easy: float | None = Field(None, ge=0, le=1)
-    hard_medium: float | None = Field(None, ge=0, le=1)
-    hard_easy: float | None = Field(None, ge=0, le=1)
+    medium_easy: float | None = Field(None, gt=0, lt=1)
+    hard_medium: float | None = Field(None, gt=0, lt=1)
+    hard_easy: float | None = Field(None, gt=0, lt=1)
 
 
 class BalanceConfig(BaseModel):
@@ -815,7 +818,9 @@ class BalanceEvaluation:
 
 
 @dataclass(frozen=True)
-class _Agent:
+class SideAgent:
+    """A champion as the agent: its policy and its server steps per decision."""
+
     policy: Policy
     decision_steps: int
 
@@ -825,7 +830,7 @@ class EnvSidePlayer:
 
     def __init__(
         self,
-        agents: Mapping[str, _Agent],
+        agents: Mapping[str, SideAgent],
         opponent: Callable[[str], Opponent],
         config: BalanceConfig,
         server_url: str,
@@ -836,10 +841,6 @@ class EnvSidePlayer:
         self._config = config
         self._server_url = server_url
         self._env_factory = env_factory
-
-    def decision_steps(self, model_id: str) -> int:
-        """Server steps per decision of a model as the agent."""
-        return self._agents[model_id].decision_steps
 
     def __call__(
         self,
@@ -889,15 +890,16 @@ def load_balance_player(
             raise DecisionIntervalError(
                 model.model_id, model.decision_ticks, ticks_per_step
             )
-    agents: dict[str, _Agent] = {}
+    agents: dict[str, SideAgent] = {}
     policies = FrozenPolicies(registry, "cpu")
     for model in models.values():
         policy, metadata = registry.get_sb3_model(
             model.model_id, device="cpu", seed=config.seed
         )
-        agents[model.model_id] = _Agent(
+        agents[model.model_id] = SideAgent(
             policy, metadata.decision_ticks // ticks_per_step
         )
+        # Loads the model as an opponent now, so a bad one fails before any room.
         fixed_model_opponent(policies, model.model_id, ticks_per_step)
 
     def opponent(model_id: str) -> Opponent:

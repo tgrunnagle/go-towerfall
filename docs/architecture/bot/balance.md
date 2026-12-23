@@ -89,8 +89,9 @@ candidates are the difficulties of those pairings. The one whose signal is large
 named, `downgrade` if positive and `train` if negative, and another candidate within 20% of its
 size is named too, as an alternative (ties go to the easier difficulty first). If that size is less
 than half the largest error's, the pairings contradict each other and no difficulty is named. A
-`downgrade` names the ID of the champion one number lower; for champion 0 the report says there is
-no earlier one.
+`downgrade` names the ID of the champion one number lower. For champion 0 the report says there is
+no earlier one, and when the champion one number lower is not in the registry it says so; either
+way its `earlier_champion` is null.
 
 | Rates: medium-easy, hard-medium, hard-easy | Errors | Signals: easy, medium, hard | Report |
 |---|---|---|---|
@@ -101,12 +102,12 @@ no earlier one.
 
 **The balance config** (`BalanceConfig`, a YAML file read with `yaml.safe_load` and validated by
 Pydantic with `extra="forbid"`, `load_balance_config`) holds `targets` (`medium_easy`,
-`hard_medium`, `hard_easy`, each in [0, 1]; a config that gives `targets` plays only the pairings it
+`hard_medium`, `hard_easy`, each strictly between 0 and 1; a config that gives `targets` plays only the pairings it
 names, at least one, and without it all three play at their default targets), `tolerance` (default
 0.05), `episodes` per pairing (default 3,584, even, at least 2), and `scenarios`, `num_envs`,
 `max_episode_steps`, `ticks_per_step` and `seed` with the gate config's meanings and defaults (see
 [Evaluation](evaluation-and-champions.md#evaluation-trainingpolicy_rolloutpy)). An unknown key, an
-odd `episodes`, a `targets` naming no pairing (empty or null), or a band that leaves [0, 1] is
+odd `episodes`, a target of 0 or 1 (whose log-odds are infinite), a `targets` naming no pairing (empty or null), or a band that leaves [0, 1] is
 refused with `BalanceConfigError`, naming the file and the field. An empty file is the defaults.
 [bot2/config/balance.yaml](../../../bot2/config/balance.yaml) is the maintainer's config, at the
 defaults. One run at the defaults is 10,752 episodes, over twice a full gate, and cannot be resumed;

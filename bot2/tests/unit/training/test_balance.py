@@ -147,6 +147,8 @@ class TestBalanceConfig:
             ({"targets": {"hard_easy": 0.98}}, "leaves [0, 1]"),
             ({"targets": {"medium_easy": 0.02}}, "leaves [0, 1]"),
             ({"tolerance": 0.3}, "leaves [0, 1]"),
+            ({"targets": {"hard_easy": 1.0}, "tolerance": 0}, "less than 1"),
+            ({"targets": {"medium_easy": 0.0}, "tolerance": 0}, "greater than 0"),
             ({"bogus": 1}, "bogus"),
             ({"targets": {"easy_hard": 0.5}}, "easy_hard"),
         ],
