@@ -479,6 +479,53 @@ A full lineage is up to 5 runs of up to 30,000,000 decisions, plus a gate of up 
 `budget_decisions`, the template's `snapshot_interval` and the gate's episodes and
 thresholds in a copy of the config.
 
+### Balancing the difficulties
+
+Each lineage's champions are judged only against their own lineage and the rule-based bot,
+so nothing there says whether medium beats easy, or by how much. The **balance evaluation**
+does: `model balance` plays the easy, medium and hard champions against each other, 1v1, and
+compares the harder bot's decisive win rate in each **pairing** with a target: 0.75 for
+medium against easy, 0.75 for hard against medium and 0.90 for hard against easy, each
+± 0.05. Run it on the champions registry the pipelines made, against a server with
+`TRAINING_STEP_API_ENABLED=true`:
+
+```bash
+uv run python -m bot.cli model balance --config config/balance.yaml \
+    --registry checkpoints/pipeline/champions \
+    --server http://localhost:<backend port> --report balance.json
+```
+
+Each difficulty plays its newest champion, or the one `--easy`, `--medium` or `--hard`
+names. Each pairing is played from both sides, the harder bot as the agent in half its
+episodes, and an episode goes to the bot left alive, whatever killed the other; both dying
+in one step, and the step limit, are draws. Each pairing gets a verdict from the 95% Wilson
+interval of its rate: `on_target` (inside the band), `too_high`, `too_low`, or
+`inconclusive` (across an edge, or no decisive episode). The command prints a line per
+pairing, a table, each difficulty's signal (positive is too strong, negative too weak) and a
+recommendation: `train <difficulty>` or `downgrade <difficulty>`, naming the earlier
+champion to play, sometimes with an alternative, or that the pairings contradict each other.
+It exits 0 when every pairing is on target, 1 otherwise and 2 on an error.
+[config/balance.yaml](config/balance.yaml) documents the targets, tolerance, episodes and
+rooms. A run at the defaults is 10,752 episodes and cannot be resumed; a config naming one
+pairing in `targets` remeasures only that one. An `inconclusive` pairing needs more
+`episodes`.
+
+Acting on the report changes one difficulty at a time, then runs the evaluation again:
+
+- **Downgrade**: ship the earlier champion the report names in place of the one played (see
+  Shipping a model below), and pass it to `--<difficulty>` on the next run. The evaluation
+  replaces no champion itself.
+- **Train a `complete` lineage further**: raise `champions_per_lineage` in a copy of the
+  pipeline config, remove `<out>/<difficulty>/lineage.json` and run the pipeline again
+  without `--resume`. It adopts the champions already registered and trains the next one.
+- **Train a `plateau` lineage further**: the same, with a larger `budget_decisions` too.
+  This restarts its last run from its newest champion and deletes that run's directory,
+  `<out>/<difficulty>/challenger-<k>/`, so copy it somewhere first if you want to keep it.
+- When a champion is too strong and the one before it too weak, no champion of that lineage
+  fits: keep the one closer to its band, or train the other difficulties instead.
+
+See `docs/architecture/bot/balance.md` for every rule.
+
 ### Shipping a model
 
 A **shipped model** is a trained model in [models/](models/), which the image of the Bot
@@ -486,7 +533,11 @@ Service contains. Live bots can play only these in a deployment. **No model ship
 one is trained on the current observation: [models/](models/) is a registry with no
 models, so the Bot Service lists none, and the game offers the rule-based bot only. To add a
 model, copy it from the registry it was trained in, and commit the result in a PR of its
-own:
+own.
+
+Before shipping champions, run the balance evaluation above on the ones about to ship
+(name each with `--easy`, `--medium` and `--hard`), so the difficulties a player can choose
+are in step. Then copy each one:
 
 ```bash
 uv run python -m bot.cli model copy <model id> --registry <training registry> --to ./models
@@ -642,6 +693,7 @@ uv run python -m bot.cli model evaluate <id> --opponent <other-id> --num-opponen
 uv run python -m bot.cli model evaluate <id> --opponent <id-a>,<id-b>  # free-for-all against two different opponents
 uv run python -m bot.cli model gate <id> --previous <id-a>,<id-b> --config gate.yaml  # The champion gate: every cell, pass or fail (exit 0 or 1)
 uv run python -m bot.cli model gate <id> --config gate.yaml --report gate.json  # Champion 0's gate, its cells also written as JSON
+uv run python -m bot.cli model balance --config config/balance.yaml --registry <champions>  # Easy, medium and hard champions against each other: verdicts and what to change (exit 0 when balanced)
 uv run python -m bot.cli model export <id> --output model.zip  # Export model
 uv run python -m bot.cli model copy <id> --registry <from> --to <registry>  # Copy a model to another registry
 ```

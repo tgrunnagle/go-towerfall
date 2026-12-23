@@ -31,6 +31,9 @@ scenarios.
 `ChampionGate` runs the cells over a `CellPlayer`, which plays one map's rooms
 against some opponents; `EnvCellPlayer` plays them on the stepped environment. The
 gate records nothing in the registry.
+
+`play_over_maps` (the dealing) and `play_rooms` (one eval env of rooms) are shared
+with the balance evaluation (`bot.training.balance`).
 """
 
 from __future__ import annotations
@@ -340,6 +343,46 @@ def deal_rooms(
     return [sorted(cards[i::rooms], key=order.__getitem__) for i in range(rooms)]
 
 
+RoomsPlayer = Callable[[list[list[Scenario]], int], PolicyEvaluation]
+"""Plays one map's rooms, each its scenarios one episode each, from a seed."""
+
+
+def play_over_maps(
+    play: RoomsPlayer,
+    scenarios: Mapping[str, Sequence[Scenario]],
+    episodes: int,
+    num_envs: int,
+    seed: int,
+    index: int,
+) -> PolicyEvaluation:
+    """Play episodes split evenly between the maps, each map in turn.
+
+    Each map's share (`split_episodes`) is dealt into rooms (`deal_rooms`) from a
+    seed derived from the seed, the index and the map's place, and played with
+    that seed. The same arguments deal the same rooms and seeds.
+
+    Args:
+        play: Plays one map's rooms
+        scenarios: Each map's scenarios, in the deck's map order
+        episodes: Episodes in all
+        num_envs: The most rooms a map is played in at once
+        seed: The run's seed
+        index: Which set of episodes of the run this is, such as a gate's cell
+
+    Returns:
+        Every map's episodes, in map order
+    """
+    evaluation = PolicyEvaluation()
+    shares = split_episodes(episodes, list(scenarios))
+    for map_index, (map_type, share) in enumerate(shares.items()):
+        if share == 0:
+            continue
+        map_seed = derive_seed(seed, index, map_index)
+        rooms = deal_rooms(map_type, scenarios[map_type], share, num_envs, map_seed)
+        _extend(evaluation, play(rooms, map_seed))
+    return evaluation
+
+
 def _extend(evaluation: PolicyEvaluation, more: PolicyEvaluation) -> None:
     for f in dataclasses.fields(PolicyEvaluation):
         getattr(evaluation, f.name).extend(getattr(more, f.name))
@@ -526,21 +569,14 @@ class ChampionGate:
         self, index: int, opponents: tuple[str, ...], episodes: int
     ) -> PolicyEvaluation:
         """Play an opponent cell's episodes, each map in turn."""
-        evaluation = PolicyEvaluation()
-        shares = split_episodes(episodes, self.maps)
-        for map_index, (map_type, share) in enumerate(shares.items()):
-            if share == 0:
-                continue
-            seed = derive_seed(self.config.seed, index, map_index)
-            rooms = deal_rooms(
-                map_type,
-                self.scenarios[map_type],
-                share,
-                self.config.num_envs,
-                seed,
-            )
-            _extend(evaluation, self._play(opponents, rooms, seed))
-        return evaluation
+        return play_over_maps(
+            lambda rooms, seed: self._play(opponents, rooms, seed),
+            self.scenarios,
+            episodes,
+            self.config.num_envs,
+            self.config.seed,
+            index,
+        )
 
     def _main_share(self, main: PolicyEvaluation, cell: GateCell) -> PolicyEvaluation:
         """The main cell's episodes a per-map or per-switch cell counts."""
@@ -563,6 +599,68 @@ class ChampionGate:
 
 EnvFactory = Callable[..., VecEnv]
 """Makes an eval env, with `SteppedVecEnv`'s keyword arguments."""
+
+
+@dataclass(frozen=True)
+class RoomOptions:
+    """How `play_rooms` makes its eval env.
+
+    Attributes:
+        server_url: The game server's HTTP URL
+        ticks_per_step: 20 ms ticks per server step of the rooms
+        max_episode_steps: Server steps before an episode is a draw
+        termination_config: How an episode ends and is judged
+        room_name_prefix: Prefix of the room names
+        player_name: Name prefix of the agent players
+        env_factory: Makes the eval env
+    """
+
+    server_url: str
+    ticks_per_step: int
+    max_episode_steps: int
+    termination_config: TerminationConfig
+    room_name_prefix: str
+    player_name: str
+    env_factory: EnvFactory = SteppedVecEnv
+
+
+def play_rooms(
+    policy: Policy,
+    decision_steps: int,
+    opponents: Sequence[Opponent],
+    rooms: list[list[Scenario]],
+    seed: int,
+    options: RoomOptions,
+) -> PolicyEvaluation:
+    """Play rooms of scenarios, one episode per scenario, in one eval env, closed
+    after.
+
+    Args:
+        policy: The agent
+        decision_steps: Server steps per decision of the agent
+        opponents: Who plays each opponent seat
+        rooms: Each room's scenarios
+        seed: Seed of the env
+        options: The env's server, steps, episode end and names
+    """
+    env = options.env_factory(
+        num_envs=len(rooms),
+        http_url=options.server_url,
+        seed=seed,
+        ticks_per_step=options.ticks_per_step,
+        decision_steps=decision_steps,
+        max_episode_steps=options.max_episode_steps,
+        termination_config=options.termination_config,
+        opponent=opponents[0],
+        extra_opponents=list(opponents[1:]),
+        room_scenarios=rooms,
+        room_name_prefix=options.room_name_prefix,
+        player_name=options.player_name,
+    )
+    try:
+        return run_policy_episodes(policy, env, sum(len(r) for r in rooms))
+    finally:
+        env.close()
 
 
 class EnvCellPlayer:
@@ -602,28 +700,26 @@ class EnvCellPlayer:
     ) -> PolicyEvaluation:
         players = [self._opponent(name, seed + i) for i, name in enumerate(opponents)]
         max_steps = self._config.max_episode_steps
-        env = self._env_factory(
-            num_envs=len(rooms),
-            http_url=self._server_url,
-            seed=seed,
-            ticks_per_step=self._config.ticks_per_step,
-            decision_steps=self.decision_steps,
-            max_episode_steps=max_steps,
-            termination_config=(
-                TerminationConfig.one_life(max_steps)
-                if len(players) == 1
-                else TerminationConfig.last_one_standing(len(players), max_steps)
+        return play_rooms(
+            self.policy,
+            self.decision_steps,
+            players,
+            rooms,
+            seed,
+            RoomOptions(
+                server_url=self._server_url,
+                ticks_per_step=self._config.ticks_per_step,
+                max_episode_steps=max_steps,
+                termination_config=(
+                    TerminationConfig.one_life(max_steps)
+                    if len(players) == 1
+                    else TerminationConfig.last_one_standing(len(players), max_steps)
+                ),
+                room_name_prefix="Gate",
+                player_name="GateBot",
+                env_factory=self._env_factory,
             ),
-            opponent=players[0],
-            extra_opponents=players[1:],
-            room_scenarios=rooms,
-            room_name_prefix="Gate",
-            player_name="GateBot",
         )
-        try:
-            return run_policy_episodes(self.policy, env, sum(len(r) for r in rooms))
-        finally:
-            env.close()
 
 
 def load_gate_player(

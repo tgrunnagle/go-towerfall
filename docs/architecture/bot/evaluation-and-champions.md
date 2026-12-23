@@ -11,7 +11,7 @@
 > [`bot2/src/bot/training/champion_gate.py`](../../../bot2/src/bot/training/champion_gate.py)
 >
 > **Related**: [Lineup trainer](lineups.md), [Model registry and metrics](registry.md), [Training
-> orchestration, self-play and opponents](training.md)
+> orchestration, self-play and opponents](training.md), [Balance evaluation](balance.md)
 
 ## Champion Pipeline (`training/champion_pipeline.py`)
 
@@ -133,7 +133,7 @@ naming the file), a second promotion and a file that cannot be written exit 2, w
 | Reference | Description |
 |-----------|-------------|
 | [policy_rollout.py](../../../bot2/src/bot/training/policy_rollout.py) | `run_policy_episodes()`, `PolicyEvaluation` - Play and summarise episodes: outcomes, win rate, decisive win rate, Wilson intervals, play counts, and each episode's scenario |
-| [champion_gate.py](../../../bot2/src/bot/training/champion_gate.py) | `GateConfig`, `load_gate_config()`, `ChampionGate`, `GateCell`, `CellResult`, `GateResult`, `EnvCellPlayer`, `load_gate_player()`, `server_layouts()` - The champion gate |
+| [champion_gate.py](../../../bot2/src/bot/training/champion_gate.py) | `GateConfig`, `load_gate_config()`, `ChampionGate`, `GateCell`, `CellResult`, `GateResult`, `EnvCellPlayer`, `load_gate_player()`, `server_layouts()` - The champion gate; `play_over_maps()` and `play_rooms()`, its dealing and rooms, which the [balance evaluation](balance.md) shares |
 
 **No pretrained models.** `bot2/pretrained/`, the committed registry of five models trained outside
 the repository's registries, and the lineup specs and config that trained on from them, were removed
@@ -171,7 +171,8 @@ terms:
 - **Difficulty**: `easy`, `medium` or `hard`, a name for a decision interval
   (`ModelMetadata.difficulty`).
 - **Champion**: a model the pipeline promoted. Champion *k* is the *k*-th of its difficulty, from 0
-  (`ModelMetadata.champion`). Each difficulty is judged against its own champions.
+  (`ModelMetadata.champion`). Each difficulty is judged against its own champions; the [balance
+  evaluation](balance.md) plays the difficulties' champions against each other.
 - **Champion gate**: the cells a model must all pass to become the next champion.
 - **Cell**: one measured rate, its episodes, its threshold and its result.
 
@@ -214,7 +215,8 @@ dealt up front from a deck of that map alone and split round-robin across the en
 room is created again only when its scenario changes. A map's share is so spread evenly over its
 scenarios: on the eight maps, the previous cell's 3,584 episodes are 448 per map, the Foundry's 14
 per scenario (of 32), Cloud Castle's 56 (of 8) and each other map's 112 (of 4). Each map's env, and
-its deck, is seeded from the config's seed, the cell and the map (`derive_seed`).
+its deck, is seeded from the config's seed, the cell and the map (`derive_seed`). The dealing is
+`play_over_maps` and each map's env `play_rooms`.
 
 The gated model plays at its own `decision_ticks`, and so does each previous champion, in rooms of
 the config's `ticks_per_step` (default 4): a 12-tick model plays every 3 server steps. A model whose
