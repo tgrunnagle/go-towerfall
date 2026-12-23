@@ -167,6 +167,14 @@ class TestBalanceConfig:
         config = BalanceConfig.model_validate({"targets": {"hard_easy": 0.95}})
         assert config.pairings()[0].band[1] == pytest.approx(1.0)
 
+    def test_committed_config_is_the_defaults(self) -> None:
+        path = Path(__file__).parents[3] / "config" / "balance.yaml"
+        config = load_balance_config(path)
+        assert config.pairings() == BalanceConfig().pairings()
+        assert config.model_dump(exclude={"targets"}) == BalanceConfig().model_dump(
+            exclude={"targets"}
+        )
+
 
 class TestBalanceModels:
     def test_newest_champions_or_named(self, tmp_path: Path) -> None:

@@ -30,8 +30,10 @@ that starts from a new network, and its learner takes `PPOConfig`'s defaults for
 the spec leaves out.
 
 `bot2/config/` also holds the YAML files the scripts and the CLI read: `training.yaml` and
-`curriculum.yaml`, and `pipeline.yaml`, the [champion
-pipeline](evaluation-and-champions.md#champion-pipeline-trainingchampion_pipelinepy)'s config.
+`curriculum.yaml`, `pipeline.yaml`, the [champion
+pipeline](evaluation-and-champions.md#champion-pipeline-trainingchampion_pipelinepy)'s config, and
+`balance.yaml`, the [balance evaluation](balance.md)'s config, which `bot model balance --config`
+reads.
 
 **Device.** `TrainingConfig.device` defaults to `cpu`; `cuda` and `auto` (CUDA when present) stay
 valid, a run resumed with `--run-id` keeps the value it recorded, and `--checkpoint` takes the
@@ -61,7 +63,7 @@ OrchestratorConfig
 | [main.py](../../../bot2/src/bot/cli/main.py) | Main Typer application entry point |
 | [commands/train.py](../../../bot2/src/bot/cli/commands/train.py) | Training commands (start, resume, status, stop, running, list) |
 | [commands/curriculum.py](../../../bot2/src/bot/cli/commands/curriculum.py) | `train curriculum` commands (start, resume, status) |
-| [commands/model.py](../../../bot2/src/bot/cli/commands/model.py) | Model registry commands (list, show, compare, evaluate, gate, copy, export, delete) |
+| [commands/model.py](../../../bot2/src/bot/cli/commands/model.py) | Model registry commands (list, show, compare, evaluate, gate, balance, copy, export, delete); `balance` runs the [balance evaluation](balance.md) (`bot.training.balance`) |
 | [commands/config.py](../../../bot2/src/bot/cli/commands/config.py) | Config commands (validate, generate, show, diff) |
 | [dashboard/cli.py](../../../bot2/src/bot/dashboard/cli.py) | `dashboard` commands (generate, summary, compare), see [Dashboard](#dashboard-dashboard) |
 | [utils/](../../../bot2/src/bot/cli/utils/) | `output.py` and `progress.py`, the commands' tables, messages and progress display |

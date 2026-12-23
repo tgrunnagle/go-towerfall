@@ -179,7 +179,7 @@ class BalanceConfig(BaseModel):
             low, high = pairing.band
             if low < -_BAND_SLACK or high > 1 + _BAND_SLACK:
                 raise ValueError(
-                    f"targets.{pairing.key}: the band {pairing.target:g} ± "
+                    f"targets.{pairing.key}: the band {pairing.target:g} +/- "
                     f"{self.tolerance:g} leaves [0, 1]"
                 )
         return self
