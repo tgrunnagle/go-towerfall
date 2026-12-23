@@ -54,7 +54,8 @@ The Python framework in `bot2/` trains bots with Stable-Baselines3's PPO on a st
 environment: one HTTP request steps every room of the environment. A learner trains against
 the rule-based bot, against snapshots of itself (self-play), or on many lineups at once in worker
 processes (the lineup trainer). The champion pipeline runs lineup training until a snapshot passes
-the champion gate. Models live in a versioned registry, and the Bot Service plays them, or the
+the champion gate, and the balance evaluation plays the difficulties' champions against each other.
+Models live in a versioned registry, and the Bot Service plays them, or the
 rule-based bot, in live rooms.
 
 - [bot2 overview, directory tree and data flow](bot/overview.md): summary, source tree, the
@@ -67,6 +68,8 @@ rule-based bot, in live rooms.
   self-play and the opponent pool, opponents and curricula
 - [Lineup trainer](bot/lineups.md): seats, lineups, specs, workers, snapshots, the gate
 - [Evaluation, champion gate and champion pipeline](bot/evaluation-and-champions.md)
+- [Balance evaluation](bot/balance.md): the champions of different difficulties playing each other,
+  verdicts and recommendations
 - [Model registry and metrics](bot/registry.md)
 - [Game client, bots and Bot Service](bot/bots-and-service.md): the async game client, the
   rule-based and neural network bots, the Bot Service
@@ -113,6 +116,7 @@ module's `initGame()`.
 | Change training, self-play or opponents | [bot/training.md](bot/training.md) | `bot2/src/bot/training/orchestrator.py`, `self_play.py` |
 | Change the lineup trainer | [bot/lineups.md](bot/lineups.md) | `bot2/src/bot/training/lineups/` |
 | Change evaluation, the champion gate or the pipeline | [bot/evaluation-and-champions.md](bot/evaluation-and-champions.md) | `bot2/src/bot/training/policy_rollout.py`, `champion_gate.py`, `champion_pipeline.py` |
+| Change the balance evaluation | [bot/balance.md](bot/balance.md) | `bot2/src/bot/training/balance.py`, `bot2/config/balance.yaml` |
 | Change the model registry | [bot/registry.md](bot/registry.md) | `bot2/src/bot/training/registry/` |
 | Change training metrics or the dashboard | [bot/registry.md](bot/registry.md#metrics-logging-trainingmetrics), [bot/cli-and-config.md](bot/cli-and-config.md#dashboard-dashboard) | `bot2/src/bot/training/metrics/`, `bot2/src/bot/dashboard/` |
 | Change the rule-based bot, bot2's game client or the Bot Service | [bot/bots-and-service.md](bot/bots-and-service.md) | `bot2/src/bot/bots/`, `bot2/src/bot/client/`, `bot2/src/bot/service/` |
@@ -186,5 +190,8 @@ Each term links to the section that defines it.
 - **Difficulty map** and **difficulty mark**: which bot the Bot Service plays for each difficulty,
   and the end of such a bot's name, such as " (H)"
   ([Bot Service](bot/bots-and-service.md#bot-service-service)).
+- **Pairing** and **balance evaluation**: two difficulties, the harder and the easier, whose
+  champions play each other 1v1, and one run over the configured pairings with a verdict for each
+  ([balance evaluation](bot/balance.md#balance-evaluation-trainingbalancepy)).
 - **Winning kill** and **replay**: the death that ends a round with a winner, and the last moments
   around it shown again ([replay](frontend/effects.md#replay-replayjs)).

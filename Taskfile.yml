@@ -342,6 +342,11 @@ tasks:
         # Accepted advisories, one `--ignore-vuln <ID>` per line, each with a comment
         # giving the reason it is accepted.
         ignores=(
+          # pillow (GHSA-rr9w-vmjp-9cg9): ImageMath integer divide or modulo of
+          # INT32_MIN by -1 crashes the process. No release fixes it yet. bot2 never
+          # imports PIL: it comes in through matplotlib and tensorboard, which do not
+          # run ImageMath on untrusted images. Drop this once a fixed pillow ships.
+          --ignore-vuln CVE-2026-137940
         )
         # torch resolves from the pytorch-cuda index with a +cu128 local version, which
         # pip-audit cannot look up on PyPI: it is reported as skipped, not audited.

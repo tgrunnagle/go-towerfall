@@ -23,6 +23,19 @@ from bot.gym.opponents import OPPONENT_STAGES, Opponent, make_opponent
 from bot.gym.stepped_env import SteppedVecEnv
 from bot.gym.termination import TerminationConfig
 from bot.models import DEFAULT_TICKS_PER_STEP, MAX_TICKS_PER_STEP, TICK_MS, RoomSettings
+from bot.training.balance import (
+    BalanceConfig,
+    BalanceConfigError,
+    BalanceError,
+    BalanceEvaluation,
+    BalanceModel,
+    BalanceResult,
+    PairingResult,
+    load_balance_config,
+    load_balance_player,
+    played_difficulties,
+    select_models,
+)
 from bot.training.champion_gate import (
     CellResult,
     ChampionGate,
@@ -50,7 +63,7 @@ from bot.training.registry import (
     ModelRegistry,
     check_checkpoint_spaces,
 )
-from bot.training.registry.model_metadata import seats_label
+from bot.training.registry.model_metadata import Difficulty, seats_label
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -820,6 +833,241 @@ def _write_gate_report(report_path: Path, result: GateResult) -> None:
         report_path.write_text(json.dumps(result.to_dict(), indent=2) + "\n")
     except OSError as e:
         raise _gate_error(f"Cannot write the report: {e}") from None
+
+
+BALANCE_EXIT_BALANCED = 0
+BALANCE_EXIT_UNBALANCED = 1
+BALANCE_EXIT_ERROR = 2
+
+_VERDICT_STYLES = {
+    "on_target": "green",
+    "too_high": "red",
+    "too_low": "red",
+    "inconclusive": "yellow",
+}
+
+
+@app.command("balance")
+def balance_command(
+    config_path: Annotated[
+        Path,
+        typer.Option(
+            "--config",
+            "-c",
+            help="Balance config (YAML): targets, tolerance, episodes, scenarios, "
+            "rooms",
+        ),
+    ],
+    registry_path: Annotated[
+        str,
+        typer.Option("--registry", "-r", help="Path to the champions registry"),
+    ] = DEFAULT_REGISTRY_PATH,
+    easy: Annotated[
+        str | None,
+        typer.Option("--easy", help="The easy champion to play (default: the newest)"),
+    ] = None,
+    medium: Annotated[
+        str | None,
+        typer.Option(
+            "--medium", help="The medium champion to play (default: the newest)"
+        ),
+    ] = None,
+    hard: Annotated[
+        str | None,
+        typer.Option("--hard", help="The hard champion to play (default: the newest)"),
+    ] = None,
+    server_url: Annotated[
+        str,
+        typer.Option(
+            "--server",
+            "-s",
+            help="Game server URL (the server needs TRAINING_STEP_API_ENABLED=true)",
+        ),
+    ] = DEFAULT_HTTP_URL,
+    report_path: Annotated[
+        Path | None,
+        typer.Option(
+            "--report",
+            help="Write the pairings, signals and recommendations as JSON here",
+        ),
+    ] = None,
+) -> None:
+    """Play the easy, medium and hard champions against each other and say which
+    difficulties to change.
+
+    Plays the configured pairings 1v1 (medium-easy, hard-medium, hard-easy),
+    each from both sides, and compares the 95% Wilson interval of the harder
+    bot's decisive win rate with the pairing's band: on_target, too_high,
+    too_low or inconclusive. An episode goes to the bot alive when the other
+    died; both dying in one step, and the step limit, are draws. Prints each
+    pairing as it ends, then a table, each difficulty's signal and what to do
+    next: train or downgrade a difficulty, raise episodes, or nothing. Starts no
+    training and records nothing in the registry.
+
+    Each difficulty plays its newest champion in the registry, or the one its
+    option names.
+
+    Exits 0 when every pairing is on target, 1 otherwise and 2 on an error.
+
+    Examples:
+        uv run python -m bot.cli model balance --config config/balance.yaml --registry runs/champions
+        uv run python -m bot.cli model balance --config config/balance.yaml --registry runs/champions --medium ppo_gen_004 --report balance.json
+    """
+    config = _balance_config(config_path)
+    registry = get_registry(registry_path)
+    try:
+        models = select_models(
+            registry,
+            config.pairings(),
+            {"easy": easy, "medium": medium, "hard": hard},
+        )
+    except BalanceError as e:
+        raise _balance_error(str(e)) from None
+    evaluation = _set_up_balance(registry, models, config, server_url)
+    _print_balance_header(models, config, evaluation)
+    try:
+        result = evaluation.run(on_pairing=_print_pairing_progress)
+    except Exception as e:
+        raise _balance_error(f"The balance evaluation failed: {e}") from None
+
+    console.print()
+    console.print(_balance_table(result.pairings))
+    _print_balance_judgement(result)
+    if report_path is not None:
+        _write_balance_report(report_path, result)
+    raise typer.Exit(
+        BALANCE_EXIT_BALANCED if result.balanced else BALANCE_EXIT_UNBALANCED
+    )
+
+
+def _balance_error(message: str) -> typer.Exit:
+    """Print a balance evaluation error, and the exit for it."""
+    print_plain_error(message)
+    return typer.Exit(BALANCE_EXIT_ERROR)
+
+
+def _balance_config(config_path: Path) -> BalanceConfig:
+    """The balance config, or exit 2."""
+    try:
+        return load_balance_config(config_path)
+    except (BalanceConfigError, OSError) as e:
+        raise _balance_error(f"Cannot read the balance config: {e}") from None
+
+
+def _set_up_balance(
+    registry: ModelRegistry,
+    models: dict[Difficulty, BalanceModel],
+    config: BalanceConfig,
+    server_url: str,
+) -> BalanceEvaluation:
+    """Load the champions and read the server's maps, before any room is
+    created, or exit 2."""
+    try:
+        player = load_balance_player(
+            registry, models, config, server_url, SteppedVecEnv
+        )
+    except Exception as e:
+        raise _balance_error(f"Cannot load the champions: {e}") from None
+    try:
+        layouts = server_layouts(server_url, SteppedVecEnv)
+        return BalanceEvaluation(config, layouts, models, player)
+    except Exception as e:
+        raise _balance_error(f"Cannot set up the balance evaluation: {e}") from None
+
+
+def _print_balance_header(
+    models: dict[Difficulty, BalanceModel],
+    config: BalanceConfig,
+    evaluation: BalanceEvaluation,
+) -> None:
+    """What the evaluation plays: the champions, the pairings and the scenarios."""
+    for difficulty in played_difficulties(config.pairings()):
+        model = models[difficulty]
+        console.print(
+            f"[bold]{difficulty.capitalize()}:[/bold] {model.model_id} (champion "
+            f"{model.champion}, a decision every {TICK_MS * model.decision_ticks} ms)"
+        )
+    console.print(
+        f"[bold]Pairings:[/bold] "
+        f"{', '.join(f'{p.name} {p.target:.2f}' for p in config.pairings())}, "
+        f"+/- {config.tolerance:.2f}"
+    )
+    console.print(
+        f"[bold]Episodes:[/bold] {config.episodes} per pairing, "
+        f"{config.episodes // 2} from each side"
+    )
+    console.print(
+        f"[bold]Scenarios:[/bold] "
+        f"{sum(len(s) for s in evaluation.scenarios.values())} on "
+        f"{len(evaluation.maps)} maps ({', '.join(evaluation.maps)})"
+    )
+    console.print()
+
+
+def _print_pairing_progress(result: PairingResult) -> None:
+    """One line for a pairing as it ends."""
+    low, high = result.interval
+    console.print(
+        f"  {result.pairing.name}: {result.verdict} (rate {result.rate:.3f}, "
+        f"interval {low:.3f} to {high:.3f}, target {result.pairing.target:.2f}, "
+        f"{result.wins} wins, {result.losses} losses, {result.draws} draws)"
+    )
+
+
+def _balance_table(results: list[PairingResult]) -> Table:
+    """Every pairing's counts, rate, interval, target and verdict."""
+    table = Table(title="Balance Evaluation")
+    table.add_column("Pairing", style="bold", no_wrap=True)
+    table.add_column("Models")
+    for name in ("Episodes", "Wins", "Losses", "Draws", "Rate"):
+        table.add_column(name, justify="right")
+    table.add_column("Interval", justify="right")
+    table.add_column("Target", justify="right")
+    table.add_column("Verdict")
+    for result in results:
+        low, high = result.interval
+        style = _VERDICT_STYLES[result.verdict]
+        table.add_row(
+            result.pairing.name,
+            f"{result.harder_model} vs {result.easier_model}",
+            str(result.episodes),
+            str(result.wins),
+            str(result.losses),
+            str(result.draws),
+            f"{result.rate:.3f}",
+            f"{low:.3f} to {high:.3f}",
+            f"{result.pairing.target:.2f} +/- {result.pairing.tolerance:.2f}",
+            f"[{style}]{result.verdict}[/{style}]",
+        )
+    return table
+
+
+def _print_balance_judgement(result: BalanceResult) -> None:
+    """The signals, the recommendation and the next step."""
+    console.print(
+        "[bold]Signals:[/bold] "
+        + ", ".join(f"{d} {s:+.2f}" for d, s in result.signals.items())
+        + " (positive: too strong, negative: too weak)"
+    )
+    recommendation = result.recommendation
+    if recommendation.contradictory:
+        console.print(
+            "[bold]Recommendation:[/bold] no single change: the pairings "
+            "contradict each other"
+        )
+    for action in recommendation.actions:
+        label = "Alternative" if action.alternative else "Recommendation"
+        console.print(f"[bold]{label}:[/bold] {action.describe()}")
+    console.print(f"[bold]Next:[/bold] {result.next_step()}")
+
+
+def _write_balance_report(report_path: Path, result: BalanceResult) -> None:
+    """Write the evaluation's result as JSON, or exit 2."""
+    try:
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(json.dumps(result.to_dict(), indent=2) + "\n")
+    except OSError as e:
+        raise _balance_error(f"Cannot write the report: {e}") from None
 
 
 @app.command("delete")
