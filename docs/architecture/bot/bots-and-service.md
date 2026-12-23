@@ -241,20 +241,19 @@ can be on a read-only filesystem. The process uses one torch thread, as one proc
 
 **Difficulty map:** `difficulties.yaml` in the registry's directory says which bot plays each
 difficulty, `easy`, `medium` and `hard`. An entry is the rule-based bot, with any fields of
-`RuleBasedBotConfig` under `rule_based`, which lay over `LIVE_RULE_BASED_CONFIG`, or a loaded model:
+`RuleBasedBotConfig` under `rule_based`, which lay over `LIVE_RULE_BASED_CONFIG`, or a loaded model, as `{bot_type: neural_network, model_id: <id>}`. The shipped map,
+[`bot2/models/difficulties.yaml`](../../../bot2/models/difficulties.yaml), changes only through a
+reviewed PR, like the models. Without a registry, or with one that has no such file, the service
+uses `BUILT_IN_DIFFICULTY_MAP`, whose entries are all rule-based, and logs that. Both maps have the
+rule-based bot at every difficulty, with these settings:
 
-```yaml
-easy:
-  bot_type: rule_based
-  rule_based: {min_charge_sec: 0.9, aim_error_deg: 12, dodges: false}
-hard:
-  bot_type: neural_network
-  model_id: <id>
-```
+| Difficulty | `min_charge_sec` | `aim_error_deg` | `standoff_px` | `dodges` |
+|---|---|---|---|---|
+| `easy` | 0.9 | 12 | 250 | off |
+| `medium` (`LIVE_RULE_BASED_CONFIG`) | 0.6 | 6 | 250 | on |
+| `hard` | 0.35 | 2 | 250 | on |
 
-The shipped map, [`bot2/models/difficulties.yaml`](../../../bot2/models/difficulties.yaml), changes
-only through a reviewed PR, like the models. Without a registry, or with one that has no such file,
-the service uses `BUILT_IN_DIFFICULTY_MAP`, whose entries are all rule-based, and logs that. The map
+The map
 is read once, at the start, after the models. The service does not start with a file that is not a
 valid map, with an error that names the file and the difficulty (`DifficultyMapError`): a missing
 difficulty, an unknown key, a value of another type or out of range (`aim_error_deg` is at least 0,
