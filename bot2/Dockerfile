@@ -32,9 +32,11 @@ RUN uv sync --frozen --no-install-project --no-default-groups --group cpu --no-c
 COPY src/ ./src/
 RUN uv sync --frozen --no-default-groups --group cpu --no-cache
 
-# The shipped models, a registry that may list none: then the service offers rule-based bots
-# only. They are stored in Git LFS, and a checkout without the LFS objects has small text
-# pointers in their place, which the service would leave out with one warning. The build fails
+# The shipped models, a registry that may list none: then, with no difficulty map or one of
+# rule-based bots only, the service offers rule-based bots only. A difficulty map that names a
+# model which does not load stops the service from starting. They are stored in Git LFS, and a
+# checkout without the LFS objects has small text pointers in their place, which the service
+# would leave out with one warning. The build fails
 # instead, and also when the registry has no index or its index lists a model without a
 # model.zip (a layout change or a rename), with the image's own Python and its standard
 # library only. The index lists one model ID per "- <id>" line.

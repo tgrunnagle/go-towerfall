@@ -1,11 +1,19 @@
 """The models that the Bot Service's image contains."""
 
+import sys
 from pathlib import Path
 
+import pytest
 import yaml
 
 from bot.service.bot_manager import BotManager
-from bot.service.difficulties import BUILT_IN_DIFFICULTY_MAP
+from bot.service.difficulties import (
+    BUILT_IN_DIFFICULTY_MAP,
+    DIFFICULTY_MAP_FILE,
+    NeuralNetworkEntry,
+    load_difficulty_map,
+)
+from bot.training.policy_rollout import wilson_interval
 from bot.training.registry import ModelRegistry
 from tests.unit.fixed_spaces_env import GAME_OBSERVATION_SIZE, FixedSpacesEnv
 from tests.unit.registry_models import add_sb3_model
@@ -37,12 +45,61 @@ class TestShippedModels:
         assert (SHIPPED_MODELS / "index.yaml").is_file()
         assert _unusable_models(SHIPPED_MODELS) == set()
 
-    def test_no_model_is_shipped(self) -> None:
-        """AC2.1 of #422: no model ships, so the Bot Service lists none and offers
-        rule-based bots only."""
+    def test_shipped_models_load_without_the_training_code(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The Bot Service's image has no training dependencies, such as
+        tensorboard, so a model whose checkpoint pickled the lineup trainer's
+        learning-rate schedule must still load there."""
+        for module in ("bot.training.lineups.trainer", "bot.training.lineups.spec"):
+            monkeypatch.setitem(sys.modules, module, None)
         registry = ModelRegistry(SHIPPED_MODELS)
         manager = BotManager(registry=registry, http_url="", ws_url="")
-        assert manager.list_models() == []
+        assert len(manager.list_models()) == 3
+
+    def test_each_difficulty_plays_its_shipped_model(self) -> None:
+        """AC2: the shipped difficulty map has easy, medium and hard each play a
+        shipped model that the Bot Service loads, tagged with that difficulty."""
+        registry = ModelRegistry(SHIPPED_MODELS)
+        manager = BotManager(registry=registry, http_url="", ws_url="")
+        loaded = {model.model_id: model for model in manager.list_models()}
+        difficulty_map = load_difficulty_map(
+            SHIPPED_MODELS / DIFFICULTY_MAP_FILE, loaded
+        )
+
+        played = {}
+        for difficulty, entry in difficulty_map.entries().items():
+            assert isinstance(entry, NeuralNetworkEntry), difficulty
+            assert loaded[entry.model_id].difficulty == difficulty
+            played[difficulty] = entry.model_id
+        assert sorted(played.values()) == sorted(loaded)
+
+    def test_harder_models_beat_the_rule_based_bot_more(self) -> None:
+        """AC1: each difficulty's model beats the rule-based bot, and a harder one
+        wins more: the 95% Wilson interval of its decisive win rate in its
+        recorded evaluation is above 0.5, and lies above the easier one's."""
+        registry = ModelRegistry(SHIPPED_MODELS)
+        manager = BotManager(registry=registry, http_url="", ws_url="")
+        loaded = {model.model_id: model for model in manager.list_models()}
+        difficulty_map = load_difficulty_map(
+            SHIPPED_MODELS / DIFFICULTY_MAP_FILE, loaded
+        )
+
+        intervals = []
+        for difficulty, entry in difficulty_map.entries().items():
+            assert isinstance(entry, NeuralNetworkEntry), difficulty
+            evaluation = next(
+                e
+                for e in loaded[entry.model_id].evaluations
+                if e.opponent == "rule_based" and e.num_opponents == 1
+            )
+            assert evaluation.episodes >= 1000, difficulty
+            decisive = evaluation.wins + evaluation.losses
+            intervals.append(wilson_interval(evaluation.wins, decisive))
+        easy, medium, hard = intervals
+        assert easy[0] > 0.5
+        assert easy[1] < medium[0]
+        assert medium[1] < hard[0]
 
     def test_model_of_the_old_observation_is_unusable(self, tmp_path: Path) -> None:
         """AC2.1 of #422: a model built for an observation of 282 values is left

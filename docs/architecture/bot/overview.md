@@ -66,7 +66,7 @@ bot2/src/bot/
     ├── metrics/            # Logging infrastructure
     └── registry/           # Model persistence and versioning
 
-bot2/models/                # The shipped models: a registry with none until one is trained on the current observation
+bot2/models/                # The shipped models (one per difficulty) and the difficulty map
 bot2/scripts/
 ├── coverage_table.py       # Per-package Markdown table from a coverage.py JSON report (task bot2:test:unit:cover)
 ├── train_lineups.py        # Runs a lineup spec (bot.training.lineups); parses arguments only

@@ -32,6 +32,19 @@ if TYPE_CHECKING:
     from stable_baselines3.common.type_aliases import GymEnv
 
 
+def _no_learning(_progress_remaining: float) -> float:
+    """The learning-rate schedule of a model loaded for inference only."""
+    return 0.0
+
+
+_INFERENCE_SCHEDULES: dict[str, object] = {
+    "learning_rate": 0.0,
+    "lr_schedule": _no_learning,
+}
+"""What `get_sb3_model` puts in place of a checkpoint's learning-rate schedules when
+the model is loaded without an env, instead of unpickling them."""
+
+
 class ModelNotFoundError(Exception):
     """Raised when a requested model is not found in the registry."""
 
@@ -447,7 +460,10 @@ class ModelRegistry:
         Args:
             model_id: Unique model identifier
             env: Optional environment (a VecEnv or a gymnasium env) to attach,
-                so the loaded model can continue training with `learn()`
+                so the loaded model can continue training with `learn()`.
+                Without one the model is for inference: its learning-rate
+                schedules are not unpickled, so a checkpoint whose schedule is an
+                object of training code loads where that code cannot be imported
             device: Device to load the model onto ("auto" picks CUDA if present)
             seed: Seeds the global random generators and the env, as a new
                 model's seed does. None leaves them alone: the seed the model
@@ -477,7 +493,17 @@ class ModelRegistry:
         checkpoint_path = self._backend.get_sb3_checkpoint_path(model_id)
         if not checkpoint_path.is_file():
             raise ModelFileMissingError(model_id, checkpoint_path)
-        model = PPO.load(checkpoint_path, env=env, device=device, seed=seed)
+        # A model loaded without an env cannot learn, so its learning-rate schedules
+        # are not unpickled: the lineup trainer's schedule is an object of training
+        # code, which the Bot Service's image cannot import.
+        custom_objects = None if env is not None else _INFERENCE_SCHEDULES
+        model = PPO.load(
+            checkpoint_path,
+            env=env,
+            device=device,
+            seed=seed,
+            custom_objects=custom_objects,
+        )
         check_model_spaces(
             f"Model '{model_id}'",
             _sb3_observation_size(model.observation_space),

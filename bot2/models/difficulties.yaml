@@ -7,11 +7,16 @@
 #   hard:
 #     bot_type: neural_network
 #     model_id: <id>
+#
+# The three models are generations of one PPO run that decides every 240 ms, each winning
+# more of its decided games against the rule-based bot than the one before (their
+# metadata's evaluations): 0.56 for easy, 0.67 for medium and 0.76 for hard.
 easy:
-  bot_type: rule_based
-  rule_based: {min_charge_sec: 0.9, aim_error_deg: 12, dodges: false}
+  bot_type: neural_network
+  model_id: ppo_gen_000
 medium:
-  bot_type: rule_based
+  bot_type: neural_network
+  model_id: ppo_gen_001
 hard:
-  bot_type: rule_based
-  rule_based: {min_charge_sec: 0.35, aim_error_deg: 2}
+  bot_type: neural_network
+  model_id: ppo_gen_002

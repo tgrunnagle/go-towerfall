@@ -72,7 +72,10 @@ the index replaces the file whole.
   `models/<id>/model.zip`. It is the only format that can be registered or loaded:
   `register_sb3_model(model: PPO, ...)` and `get_sb3_model(model_id, env=None)`, which returns
   `(PPO, ModelMetadata)`. Pass a vector env (or a gymnasium env) to `get_sb3_model` to continue
-  training the loaded model.
+  training the loaded model. Without one the model is for inference, and its learning-rate schedules
+  are replaced (`_INFERENCE_SCHEDULES`) instead of unpickled: the lineup trainer saves its
+  `LearningRate` schedule in its checkpoints, and the Bot Service's image, which has no training
+  dependencies, cannot import it.
 - **Native model** (`format: native`): a checkpoint of the in-repo network this project used before
   SB3, stored as `models/<id>/model.pt`. Every entry written before the `format` field existed
   parses as native. Native entries still parse and list (`bot model list`, `show`, `compare`);
@@ -128,7 +131,10 @@ and `bot model list` adds a `Champion` column (such as `medium 2`, blank for oth
 registry holds a champion. The [champion
 pipeline](evaluation-and-champions.md#champion-pipeline-trainingchampion_pipelinepy) promotes them
 (`register_copy()`), once the [champion
-gate](evaluation-and-champions.md#evaluation-trainingpolicy_rolloutpy) has passed them.
+gate](evaluation-and-champions.md#evaluation-trainingpolicy_rolloutpy) has passed them. The
+[shipped models](bots-and-service.md#bot-service-service) are the exception: three snapshots of one
+run that the pipeline did not promote, each copied with its difficulty and champion 0 as tags, so
+that [balance](balance.md) and `bot model list` treat it as its difficulty's champion.
 
 `ModelMetadata.git_commit` is the commit of the checkout that trained the model, read once per
 process: at setup for the CLI orchestrator, and at the first registration for the lineup trainer and

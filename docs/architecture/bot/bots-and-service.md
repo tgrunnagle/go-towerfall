@@ -227,7 +227,7 @@ public. `task bot2:service` starts it, and `task bot2:service:dev` with auto-rel
 |----------|---------|---------|
 | `BOT_SERVICE_HOST`, `BOT_SERVICE_PORT` | `0.0.0.0`, `8080` | Where the service listens |
 | `GAME_SERVER_HTTP_URL`, `GAME_SERVER_WS_URL` | `http://localhost:4000`, `ws://localhost:4000/ws` | The game server |
-| `MODEL_REGISTRY_PATH` | none | The [model registry](registry.md#model-registry-trainingregistry). Without it, or with a registry of no usable model, there are only rule-based bots. The image sets it to its [shipped models](#bot-service-service). The [difficulty map](#bot-service-service) is read from it too |
+| `MODEL_REGISTRY_PATH` | none | The [model registry](registry.md#model-registry-trainingregistry). Without it, or with a registry of no usable model, there are only rule-based bots, so the service starts only with no difficulty map or one of rule-based bots only (a map that names a model that did not load stops it). The image sets it to its [shipped models](#bot-service-service). The [difficulty map](#bot-service-service) is read from it too |
 | `DEFAULT_DEVICE` | `cpu` | Where neural network bots run. The image has no CUDA |
 
 **Models** are loaded once, when the service starts, and all bots of a model share it. A model that
@@ -244,7 +244,8 @@ difficulty, `easy`, `medium` and `hard`. An entry is the rule-based bot, with an
 `RuleBasedBotConfig` under `rule_based`, which lay over `LIVE_RULE_BASED_CONFIG`, or a loaded model, as `{bot_type: neural_network, model_id: <id>}`. The shipped map,
 [`bot2/models/difficulties.yaml`](../../../bot2/models/difficulties.yaml), changes only through a
 reviewed PR, like the models. Without a registry, or with one that has no such file, the service
-uses `BUILT_IN_DIFFICULTY_MAP`, whose entries are all rule-based, and logs that. Both maps have the
+uses `BUILT_IN_DIFFICULTY_MAP`, whose entries are all rule-based, and logs that. The shipped map has
+each difficulty play its shipped model (see Shipped model below). The built-in map has the
 rule-based bot at every difficulty, with these settings:
 
 | Difficulty | `min_charge_sec` | `aim_error_deg` | `standoff_px` | `dodges` |
@@ -261,16 +262,20 @@ difficulty, an unknown key, a value of another type or out of range (`aim_error_
 model that did not load. So a bot's mark never names a difficulty that it does not play.
 
 **Shipped model:** a trained model in `bot2/models/`, a model registry in the repository that the
-service's image contains. **None ships**: the models trained before the observation changed (#422)
-were removed, and `bot2/models/` is a registry with no models until one is trained on the current
-observation. Until then the service lists no models (`/bots/models` is empty), the rule-based bot
-plays every difficulty, and adding a `neural_network` bot answers 400, "Model '<id>' is not
-available". Loading a model can run code from its file, so models come only through a reviewed PR,
-which copies one there from the registry it was trained in (see the
+service's image contains. Three ship, `ppo_gen_000`, `ppo_gen_001` and `ppo_gen_002`: the generations 5,
+9 and 12 of one PPO run that decides every 240 ms (`decision_ticks` 12), tagged `easy`, `medium` and
+`hard`, each as champion 0, in their metadata, which the shipped difficulty map plays at those difficulties. Each beats the
+rule-based bot (`LIVE_RULE_BASED_CONFIG`), and a harder one by more: the decisive win rates of their
+recorded evaluations against it, 1,792 episodes each on every map and scenario, are 0.56, 0.67 and
+0.76. `/bots/models` lists the three, and adding a `neural_network` bot of any other model answers
+400, "Model '<id>' is not available". Loading a model can run code from its file, so models come
+only through a reviewed PR, which copies one there from the registry it was trained in (see the
 [bot2 README](../../../bot2/README.md#shipping-a-model)). `TestShippedModels` fails if one does not
-load or fit, and checks today that none ships. The model files are stored in Git LFS, and the image
-build fails when one is an LFS pointer rather than the model; it builds with no models, and fails
-without `bot2/models/index.yaml`.
+load or fit, if the shipped map does not have each difficulty play a shipped model of that
+difficulty, or if the 95% Wilson intervals of those win rates are not above 0.5 and each above the
+easier difficulty's. The model files are stored in Git LFS, and the image build fails when one is an
+LFS pointer rather than the model; it builds with no models, and fails without
+`bot2/models/index.yaml`.
 
 **Deployment:** `task compose` and the [kind deployment](../../../k8s/README.md) run the image built
 from `bot2/Dockerfile` and set `BOT_SERVICE_URL` on the backend. It is never published to a host
