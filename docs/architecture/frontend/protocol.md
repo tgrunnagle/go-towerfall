@@ -22,9 +22,8 @@ Axios instance with 5s timeout. Base URL from `window.APP_CONFIG.BACKEND_API_URL
 | `createGame()` | POST `/api/createGame` | `{playerName, roomName, mapType, roundsToWin, mapRotation, suddenDeath, teams, itemDrops, itemKinds?, itemDropIntervalSec?, disabledFeatures?}`; `disabledFeatures` only when an optional feature is off | `{success, roomId, playerId, playerToken, roomCode, roomName, roomPassword, canvasSizeX, canvasSizeY}`, or `{success, error}` (see Creating and joining under [HTTP API](../backend/http-api.md#http-api)) |
 | `joinGame()` | POST `/api/joinGame` | `{playerName, roomCode, roomPassword, isSpectator}` | `{success, roomId, playerId, playerToken, roomCode, isSpectator, canvasSizeX, canvasSizeY, trainingMode?, tickMultiplier?, maxGameDurationSec?, maxKills?}`, or `{success, isSpectator, error}` (`isSpectator` false) (see Creating and joining under [HTTP API](../backend/http-api.md#http-api)) |
 | `listBots(roomId, playerToken)` | GET `/api/rooms/{id}/bots` | `X-Player-Token` | `{success, bots: [{botId, playerName}]}`; returns `bots` |
-| `addBot(roomId, playerToken, bot)` | POST `/api/rooms/{id}/bots` | `X-Player-Token`, `{botType, modelId?, playerName}` | `{success, botId}` |
+| `addBot(roomId, playerToken, bot)` | POST `/api/rooms/{id}/bots` | `X-Player-Token`, `{difficulty, playerName}`, with `easy`, `medium` or `hard` | `{success, botId}` |
 | `removeBot(roomId, playerToken, botId)` | DELETE `/api/rooms/{id}/bots/{botId}` | `X-Player-Token` | `{success}` |
-| `getBotModels()` | GET `/api/botModels` | - | `{models: [{modelId, generation}]}`; returns `models` |
 | `changeSettings(roomId, playerToken, settings)` | PUT `/api/rooms/{id}/settings` | `X-Player-Token`, the whole settings as a full update carries them, and `mapType?` to choose a new map | `{success}` |
 | `pauseMatch(roomId, playerToken)` | POST `/api/rooms/{id}/pause` | `X-Player-Token` | `{success}` |
 | `resumeMatch(roomId, playerToken)` | POST `/api/rooms/{id}/resume` | `X-Player-Token` | `{success}` |

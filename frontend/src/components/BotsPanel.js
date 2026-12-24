@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { addBot, getBotModels, listBots, removeBot } from '@/Api';
+import { addBot, listBots, removeBot } from '@/Api';
 import { nextBotName } from '@/botNames';
 
 // How often the list is asked for, so that the page shows what others did
@@ -8,8 +8,12 @@ const LIST_INTERVAL_MS = 10000;
 // The key of the add request among those that run
 const ADD = 'add';
 
-// The value of the choice of a rule-based bot. The other values are model IDs
-const RULE_BASED = 'rule_based';
+// The difficulties a bot can have, as the server and the page name them
+const DIFFICULTIES = [
+  { value: 'easy', label: 'Easy' },
+  { value: 'medium', label: 'Medium' },
+  { value: 'hard', label: 'Hard' },
+];
 
 // The error to show for a refused request: the server's own, if it gave one
 const errorOf = (err) => err.response?.data?.error || 'The request failed';
@@ -23,10 +27,8 @@ const BotsPanel = ({ roomId, playerToken, isGameMaster }) => {
   // The keys of the requests that run: ADD and the IDs of bots being removed
   const [running, setRunning] = useState(() => new Set());
   const [error, setError] = useState(null);
-  // The models that neural network bots can play, [{ modelId, generation }]
-  const [models, setModels] = useState([]);
-  // What "Add bot" adds: RULE_BASED or a model's ID
-  const [choice, setChoice] = useState(RULE_BASED);
+  // The difficulty of the bot that "Add bot" adds
+  const [difficulty, setDifficulty] = useState('medium');
 
   // Counts the requests for the list, so that only the newest one's answer is shown
   const latestList = useRef(0);
@@ -53,17 +55,6 @@ const BotsPanel = ({ roomId, playerToken, isGameMaster }) => {
     };
   }, [refresh]);
 
-  // The models are asked for once, when the page opens. Without them bots are rule-based
-  useEffect(() => {
-    let current = true;
-    getBotModels()
-      .then(list => current && Array.isArray(list) && setModels(list))
-      .catch(() => {});
-    return () => {
-      current = false;
-    };
-  }, []);
-
   // Runs one request of a button, with its button disabled until the list after it is there, so
   // that the name of the next bot counts the bot just added
   const run = async (key, request) => {
@@ -86,8 +77,7 @@ const BotsPanel = ({ roomId, playerToken, isGameMaster }) => {
   const handleAdd = (event) => {
     event.currentTarget.blur();
     const playerName = nextBotName(bots ?? []);
-    const bot = choice === RULE_BASED ? { botType: 'rule_based' } : { botType: 'neural_network', modelId: choice };
-    run(ADD, () => addBot(roomId, playerToken, { ...bot, playerName }));
+    run(ADD, () => addBot(roomId, playerToken, { difficulty, playerName }));
   };
 
   const handleRemove = (event, botId) => {
@@ -121,22 +111,19 @@ const BotsPanel = ({ roomId, playerToken, isGameMaster }) => {
           </li>
         ))}
       </ul>
-      {isGameMaster && models.length > 0 && (
+      {isGameMaster && (
         <select
           className="bots-choice"
-          aria-label="Kind of bot"
-          value={choice}
+          aria-label="Difficulty"
+          value={difficulty}
           // As a clicked button, so that the keys of the game do not change it
           onChange={(event) => {
-            setChoice(event.target.value);
+            setDifficulty(event.target.value);
             event.target.blur();
           }}
         >
-          <option value={RULE_BASED}>Rule-based</option>
-          {models.map(model => (
-            <option key={model.modelId} value={model.modelId}>
-              Neural network, generation {model.generation}
-            </option>
+          {DIFFICULTIES.map(({ value, label }) => (
+            <option key={value} value={value}>{label}</option>
           ))}
         </select>
       )}

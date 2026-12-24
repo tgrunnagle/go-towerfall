@@ -263,8 +263,8 @@ model that did not load. So a bot's mark never names a difficulty that it does n
 **Shipped model:** a trained model in `bot2/models/`, a model registry in the repository that the
 service's image contains. **None ships**: the models trained before the observation changed (#422)
 were removed, and `bot2/models/` is a registry with no models until one is trained on the current
-observation. Until then the service lists no models (`/bots/models` is empty), the game offers the
-rule-based bot only, and adding a `neural_network` bot answers 400, "Model '<id>' is not available".
+observation. Until then the service lists no models (`/bots/models` is empty), the
+rule-based bot plays every difficulty, and adding a `neural_network` bot answers 400, "Model '<id>' is not available".
 Loading a model can run code from its file, so models come only through a reviewed PR, which copies
 one there from the registry it was trained in (see the [bot2
 README](../../../bot2/README.md#shipping-a-model)). `TestShippedModels` fails if one does not load

@@ -223,14 +223,17 @@ the game master. React draws it, not the game engine, as everything around the c
 Design](overview.md#hybrid-design)).
 
 - **Everybody in the game** sees the name of each bot, in the order they were added. Only the game
-  master sees a "Remove" button at each and "Add bot". The buttons come and go with the role, as
-  `onGameMasterChange` reports it.
-- **Add bot** adds a rule-based bot named "Bot 1", or "Bot N" with the lowest N that no bot in the
-  list has (`nextBotName()` in [botNames.js](../../../frontend/src/botNames.js)).
-- **Models:** if the Bot Service has models, the game master chooses next to "Add bot" between
-  "Rule-based", the default, and "Neural network, generation N" for each, and the add names the
-  chosen one as `neural_network` with its `modelId`. Without models there is no choice, and bots are
-  rule-based. The page asks for the models with `getBotModels()` once, when it opens.
+  master sees a "Remove" button at each, the "Difficulty" choice and "Add bot". They come and go
+  with the role, as `onGameMasterChange` reports it.
+- **Difficulty:** the game master chooses next to "Add bot" between Easy, Medium, the default, and
+  Hard. The choice is there whenever the section is, with the same options whichever models the Bot
+  Service has: the page does not ask for models, and the Bot Service picks the bot that plays a
+  difficulty (see [Bot players](../backend/bot-api.md#bot-players)).
+- **Add bot** sends the chosen `difficulty` and the name "Bot 1", or "Bot N" with the lowest N that
+  no bot in the list has (`nextBotName()` in [botNames.js](../../../frontend/src/botNames.js)). The
+  Bot Service appends the difficulty's mark, so the bot joins as "Bot 1 (H)", and the list, the
+  canvas, the kill feed and the match score show that name. "Bot 3 (H)" takes the number 3 as "Bot
+  3" does.
 - **The list** is asked for with `listBots()` when the page opens, after each click, and every 10 s,
   so that the page shows what others did. Only the answer to the newest request is shown. The
   section is hidden while the list cannot be had, so a deployment without the Bot Service shows
@@ -239,7 +242,7 @@ Design](overview.md#hybrid-design)).
   name counts the bot just added. A refusal shows the server's error, such as "This game has the
   most bots it can have", and clears with the next click.
 - **Focus:** a clicked button gives up the focus, so that Space dashes and does not press it again.
-  So does the choice of a model once it changes.
+  So does the choice of the difficulty once it changes.
 
 ### TeamsPanel ([components/TeamsPanel.js](../../../frontend/src/components/TeamsPanel.js))
 

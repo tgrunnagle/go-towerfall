@@ -189,9 +189,9 @@ test('at the end of a match the game master pauses, adds a bot and moves it to t
 
   // The bot joins the smaller team, or team 1 of two as big
   await alice.getByRole('button', { name: 'Add bot' }).click();
-  await expectTeams(pages, ['Alice', 'Bot 1'], ['Bob']);
-  await switchButton(alice, 'Bot 1').click();
-  await expectTeams(pages, ['Alice'], ['Bob', 'Bot 1']);
+  await expectTeams(pages, ['Alice', 'Bot 1 (M)'], ['Bob']);
+  await switchButton(alice, 'Bot 1 (M)').click();
+  await expectTeams(pages, ['Alice'], ['Bob', 'Bot 1 (M)']);
   expect((await heldRoom(alice)).phase).toBe('paused');
   await expect(bob.getByRole('button', { name: /^Switch team/ })).toHaveCount(0);
 });

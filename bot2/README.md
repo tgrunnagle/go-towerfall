@@ -531,7 +531,7 @@ See `docs/architecture/bot/balance.md` for every rule.
 A **shipped model** is a trained model in [models/](models/), which the image of the Bot
 Service contains. Live bots can play only these in a deployment. **No model ships** until
 one is trained on the current observation: [models/](models/) is a registry with no
-models, so the Bot Service lists none, and the game offers the rule-based bot only. To add a
+models, so the Bot Service lists none, and the rule-based bot plays every difficulty. To add a
 model, copy it from the registry it was trained in, and commit the result in a PR of its
 own.
 
