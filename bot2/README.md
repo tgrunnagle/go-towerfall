@@ -555,6 +555,19 @@ things to know before adding one:
 - Each model is in the image and fetched by every job that builds it. A model of two layers
   of 256 is about 4 MB.
 
+To ship a model as a difficulty, name its ID in
+[models/difficulties.yaml](models/difficulties.yaml) in the same PR, as the entry of `easy`,
+`medium` or `hard`:
+
+```yaml
+hard:
+  bot_type: neural_network
+  model_id: <model id>
+```
+
+The Bot Service plays that model for every bot added with the difficulty. It does not start when
+the file names a model that does not load, so change the entry before you remove its model.
+
 ### Stopping and resuming
 
 `train stop --run-id <run-id>` asks a run to stop, on every platform. It stops after

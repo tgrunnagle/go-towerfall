@@ -2207,6 +2207,19 @@ func TestHandleAddBot(t *testing.T) {
 			wantError:      "PlayerName must have at most 64 characters",
 		},
 		{
+			name:          "Player name that ends in a difficulty mark",
+			url:           "/api/rooms/" + roomID + "/bots",
+			token:         playerToken,
+			tokenLocation: "header",
+			request: AddBotRequest{
+				BotType:    "rule_based",
+				PlayerName: "X (H)",
+			},
+			wantStatusCode: http.StatusBadRequest,
+			wantSuccess:    false,
+			wantError:      `PlayerName cannot end in " (H)"`,
+		},
+		{
 			name:           "Invalid URL format",
 			url:            "/api/rooms/" + roomID,
 			token:          playerToken,
@@ -2256,6 +2269,122 @@ func TestHandleAddBot(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Not parallel: it sets BOT_SERVICE_URL.
+func TestHandleAddBot_Difficulty(t *testing.T) {
+	var sent []map[string]any // The bot_config of every request to the Bot Service
+	botService := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			BotConfig map[string]any `json:"bot_config"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("request to the Bot Service: %v", err)
+		}
+		sent = append(sent, body.BotConfig)
+		writeJSON(w, botServiceSpawnResponse{Success: true, BotID: "bot"})
+	}))
+	t.Cleanup(botService.Close)
+	t.Setenv("BOT_SERVICE_URL", botService.URL)
+
+	st := newSIEMTest(t)
+	created, room := st.create(freePlayRequest)
+	second := joinRoom(t, st.server, created, "second", false)
+	addBot := func(token string, request map[string]any) *httptest.ResponseRecorder {
+		sent = nil
+		return doJSON(t, st.server.HandleAddBot, http.MethodPost, "/api/rooms/"+room.ID+"/bots",
+			request, map[string]string{"X-Player-Token": token})
+	}
+
+	longest := strings.Repeat("é", 60)
+	for _, tt := range []struct {
+		name    string
+		request map[string]any
+		want    map[string]any
+	}{
+		{
+			"AC2.1: the service gets the difficulty, and no bot_type",
+			map[string]any{"difficulty": "hard", "playerName": "Bot 1"},
+			map[string]any{"difficulty": "hard", "player_name": "Bot 1"},
+		},
+		{
+			"without a name",
+			map[string]any{"difficulty": "easy"},
+			map[string]any{"difficulty": "easy", "player_name": "Bot"},
+		},
+		{
+			"longest name",
+			map[string]any{"difficulty": "medium", "playerName": longest},
+			map[string]any{"difficulty": "medium", "player_name": longest},
+		},
+		{
+			"a name is sent as it is",
+			map[string]any{"botType": "rule_based", "playerName": "X (H) 2 "},
+			map[string]any{"bot_type": "rule_based", "player_name": "X (H) 2 "},
+		},
+		{
+			"a botType request has no difficulty",
+			map[string]any{"botType": "rule_based", "playerName": "Bot (X)"},
+			map[string]any{"bot_type": "rule_based", "player_name": "Bot (X)"},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			assertStatus(t, addBot(created.PlayerToken, tt.request), http.StatusOK)
+			if want := []map[string]any{tt.want}; !reflect.DeepEqual(sent, want) {
+				t.Errorf("bot_config sent = %v, want %v", sent, want)
+			}
+		})
+	}
+
+	const (
+		wantDifficulty = "difficulty must be 'easy', 'medium' or 'hard'"
+		wantNoModel    = "difficulty cannot be combined with modelId or generation"
+	)
+	for _, tt := range []struct {
+		name    string
+		request map[string]any
+		want    string
+	}{
+		{"unknown difficulty", map[string]any{"difficulty": "brutal"}, wantDifficulty},
+		{"difficulty in another case", map[string]any{"difficulty": "Hard"}, wantDifficulty},
+		{"difficulty and botType", map[string]any{"difficulty": "hard", "botType": "rule_based"},
+			"difficulty cannot be combined with botType"},
+		{"difficulty and modelId", map[string]any{"difficulty": "hard", "modelId": "model"}, wantNoModel},
+		{"difficulty and generation", map[string]any{"difficulty": "hard", "generation": 0}, wantNoModel},
+		{"neither difficulty nor botType", map[string]any{"playerName": "Bot 1"},
+			"difficulty or botType is required"},
+		{"name too long with its mark", map[string]any{"difficulty": "hard", "playerName": longest + "é"},
+			"PlayerName must have at most 60 characters"},
+		{"mark in the name, difficulty", map[string]any{"difficulty": "hard", "playerName": "X (H)"},
+			`PlayerName cannot end in " (H)"`},
+		{"mark in the name, botType", map[string]any{"botType": "rule_based", "playerName": "X (H)"},
+			`PlayerName cannot end in " (H)"`},
+		{"mark of another difficulty", map[string]any{"difficulty": "hard", "playerName": "X (E)"},
+			`PlayerName cannot end in " (E)"`},
+		{"medium mark", map[string]any{"botType": "rule_based", "playerName": "X (M)"},
+			`PlayerName cannot end in " (M)"`},
+		{"mark and a space", map[string]any{"botType": "rule_based", "playerName": "X (H) "},
+			`PlayerName cannot end in " (H)"`},
+		{"mark and a zero-width space", map[string]any{"botType": "rule_based", "playerName": "X (H)\u200b"},
+			`PlayerName cannot end in " (H)"`},
+		{"mark after a no-break space", map[string]any{"botType": "rule_based", "playerName": "X\u00a0(H)"},
+			`PlayerName cannot end in " (H)"`},
+	} {
+		t.Run("AC2.2: "+tt.name, func(t *testing.T) {
+			assertRefused(t, addBot(created.PlayerToken, tt.request), http.StatusBadRequest, tt.want)
+			if len(sent) != 0 {
+				t.Errorf("the Bot Service got %v, want no request", sent)
+			}
+		})
+	}
+
+	t.Run("AC2.3: not the game master", func(t *testing.T) {
+		rr := addBot(second.PlayerToken, map[string]any{"difficulty": "hard"})
+		assertRefused(t, rr, http.StatusForbidden, "Only the game master can do that")
+		if len(sent) != 0 {
+			t.Errorf("the Bot Service got %v, want no request", sent)
+		}
+	})
 }
 
 func TestHandleAddBot_MethodNotAllowed(t *testing.T) {

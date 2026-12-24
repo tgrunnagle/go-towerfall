@@ -34,6 +34,27 @@ test('a player adds a bot, sees it in the game, and it moves', async ({ newPlaye
   await alice.keyboard.up('d');
 });
 
+test('bots added by difficulty join with its mark in their names, and move', async ({ newPlayerPage }) => {
+  // AC2.4 of #489
+  const alice = await newPlayerPage();
+  await createGame(alice, 'Alice', { mapType: OPEN_MAP_TYPE });
+
+  const hard = await addBot(alice, { difficulty: 'hard', playerName: 'Robot' });
+  expect(hard.status()).toBe(200);
+  expect(await hard.json()).toMatchObject({ success: true });
+  await expectPlayers(alice, ['Alice', 'Robot (H)']);
+
+  // It follows Alice when she walks away
+  const startX = await xOf(alice, 'Robot (H)');
+  await alice.keyboard.down('d');
+  await expect.poll(async () => Math.abs(await xOf(alice, 'Robot (H)') - startX)).toBeGreaterThan(40);
+  await alice.keyboard.up('d');
+
+  const easy = await addBot(alice, { difficulty: 'easy' });
+  expect(await easy.json()).toMatchObject({ success: true });
+  await expectPlayers(alice, ['Alice', 'Bot (E)', 'Robot (H)']);
+});
+
 test('without a shipped model the picker offers only the rule-based bot, and a neural network bot is refused', async ({ newPlayerPage }) => {
   // No model is trained on the observation of #422 yet, so the Bot Service ships none
   const alice = await newPlayerPage();

@@ -30,10 +30,22 @@ caller's own word, but it only takes rights away, so a lie gains nothing:
 [http_handlers.go](../../../backend/pkg/server/http_handlers.go)), for adding, listing and removing
 bots and for the list of models.
 
-**Adding a bot:** `POST /api/rooms/{id}/bots` takes `{botType, modelId, generation, playerName}`
-(`AddBotRequest`): `botType` is `rule_based` or `neural_network`, and any other gets 400;
-`modelId` or `generation` picks the model of a neural network bot, and both, like `playerName`, are
-optional. It asks the Bot Service (see
+**Adding a bot:** `POST /api/rooms/{id}/bots` takes
+`{difficulty, botType, modelId, generation, playerName}` (`AddBotRequest`), with either `difficulty`
+or `botType`:
+- `difficulty` is `easy`, `medium` or `hard`. The Bot Service picks the bot that plays it and appends
+  the difficulty's mark, ` (E)`, ` (M)` or ` (H)`, to the bot's name (see [Bot
+  Service](../bot/bots-and-service.md#bot-service-service)).
+- `botType` is `rule_based` or `neural_network`, and `modelId` or `generation` picks the model of a
+  neural network bot.
+
+`playerName` is optional. A name has at most 64 characters, its mark included, so 60 with a
+`difficulty`. One that already ends in a mark is refused, also with spaces or invisible characters
+around the mark (`nameAsShown`), so only the Bot Service gives a bot a mark. `validateAddBotRequest`
+answers 400 to these, and to another `difficulty` or `botType`, both or neither of them, and a
+`modelId` or `generation` with a `difficulty`.
+
+It asks the Bot Service (see
 [bot/bots-and-service.md](../bot/bots-and-service.md#bot-service-service)) for a bot and answers
 once the bot has joined or was refused, with `{success, botId}` or `{success: false, error}`:
 
