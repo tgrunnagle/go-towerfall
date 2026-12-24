@@ -263,14 +263,14 @@ model that did not load. So a bot's mark never names a difficulty that it does n
 **Shipped model:** a trained model in `bot2/models/`, a model registry in the repository that the
 service's image contains. **None ships**: the models trained before the observation changed (#422)
 were removed, and `bot2/models/` is a registry with no models until one is trained on the current
-observation. Until then the service lists no models (`/bots/models` is empty), the game offers the
-rule-based bot only, and adding a `neural_network` bot answers 400, "Model '<id>' is not available".
-Loading a model can run code from its file, so models come only through a reviewed PR, which copies
-one there from the registry it was trained in (see the [bot2
-README](../../../bot2/README.md#shipping-a-model)). `TestShippedModels` fails if one does not load
-or fit, and checks today that none ships. The model files are stored in Git LFS, and the image build
-fails when one is an LFS pointer rather than the model; it builds with no models, and fails without
-`bot2/models/index.yaml`.
+observation. Until then the service lists no models (`/bots/models` is empty), the rule-based bot
+plays every difficulty, and adding a `neural_network` bot answers 400, "Model '<id>' is not
+available". Loading a model can run code from its file, so models come only through a reviewed PR,
+which copies one there from the registry it was trained in (see the
+[bot2 README](../../../bot2/README.md#shipping-a-model)). `TestShippedModels` fails if one does not
+load or fit, and checks today that none ships. The model files are stored in Git LFS, and the image
+build fails when one is an LFS pointer rather than the model; it builds with no models, and fails
+without `bot2/models/index.yaml`.
 
 **Deployment:** `task compose` and the [kind deployment](../../../k8s/README.md) run the image built
 from `bot2/Dockerfile` and set `BOT_SERVICE_URL` on the backend. It is never published to a host
