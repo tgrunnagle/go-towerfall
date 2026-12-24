@@ -1,7 +1,7 @@
 import {
   advancedOptions, applyAdvancedOptions, cancelAdvancedOptions, closeAdvancedOptions, createGame, expect, expectInGame,
-  expectOnGround, expectPlaying, expectShown, fillJoinForm, heldArrowsAndItems, heldMap, heldPlayers, heldRoom, OPEN_MAP_TYPE,
-  openRoomSettings, shoot, startOneRoundMatch, startTwoPlayerGame, submitJoinForm, test,
+  expectOnGround, expectPlayerMoves, expectPlaying, expectShown, fillJoinForm, heldArrowsAndItems, heldMap, heldPlayers, heldRoom,
+  OPEN_MAP_TYPE, openRoomSettings, shoot, startOneRoundMatch, startTwoPlayerGame, submitJoinForm, test,
 } from './game.js';
 
 // Records the changes of settings that page sends from now on
@@ -197,6 +197,9 @@ test('in free play the game master changes the map, and both see it at once, wit
   const { alice, bob } = await startTwoPlayerGame(newPlayerPage, { mapType: OPEN_MAP_TYPE, firstTo: 'Free play (no rounds)', items: 'No items' });
   const pages = [alice, bob];
   const first = await heldMap(alice);
+  // Bob can spawn above Alice and kill her by landing on her. He walks out from under the spawn
+  // point, or she could respawn above him and kill him in the same way, and so on
+  await expectPlayerMoves(bob, 'Bob');
   await expectOnGround(alice);
   await shoot(alice, 'Alice', 'Bob');
   // Bob respawns 5 s after his death in free play
