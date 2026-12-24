@@ -529,8 +529,7 @@ func (s *Server) sendGameUpdate(update GameUpdateQueueItem) error {
 	payloads := make(map[*types.GameUpdate]json.RawMessage)
 	othersView := updateMessage.For("")
 	for _, to := range recipients {
-		player, isInRoom := room.GetPlayer(to.playerID)
-		isSpectator := isInRoom && player.IsSpectator
+		isSpectator := room.isSpectator(to.playerID)
 		// For training games, skip this update for spectators due to throttling, to
 		// maintain a viewable frame rate
 		if shouldThrottle && isSpectator {

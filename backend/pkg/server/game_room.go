@@ -26,9 +26,11 @@ import (
 
 // ConnectedPlayer represents a connected player in the game
 type ConnectedPlayer struct {
-	ID          string
-	Name        string
-	Token       string
+	ID    string
+	Name  string
+	Token string
+	// IsSpectator is whether the person has no player object. Once the player is in a room it is
+	// written with both the room's simLock and its LockObject held, and read with either
 	IsSpectator bool
 	// IsBot marks a bot player: one that joined with isBot. It is the client's own word, so it
 	// only takes rights away. A bot player does not keep its room alive, and leaves it with
@@ -715,42 +717,42 @@ func (r *GameRoom) addPlayer(playerID string, player *ConnectedPlayer, team int)
 	player.lostConnectionAt = r.now()
 	r.Players[playerID] = player
 
-	// Initialize player stats (only for non-spectators)
-	if !player.IsSpectator {
-		r.PlayerStats[playerID] = &PlayerStats{Kills: 0, Deaths: 0}
-	}
-
-	if !player.IsSpectator {
-		// Use room's configured respawn time (which may be 0 for training mode instant respawn)
-		respawnTime := r.GetRespawnTimeSec()
-		getRespawnLocation := func() (float64, float64) {
-			return r.spawnLocation(append(r.livingPlayerPositions(player.ID), r.minePositions()...))
-		}
-		gameObject := game_objects.NewPlayerGameObjectWithRespawnTime(player.ID, player.Name, player.Token, getRespawnLocation, r.wrapPosition, respawnTime, r.clock)
-		gameObject.SetRoomEffects(r.effects)
-		if r.teams {
-			// Who joins goes to the team it asked for, or else to the smaller team, also during a
-			// match
-			if team == game_objects.NoTeam {
-				team = r.smallerTeam()
-			}
-			gameObject.SetTeam(team)
-		}
-		// The rule follows the room's mode at each death, also after a switch
-		gameObject.SetRespawnCondition(r.respawns)
-		if r.match != nil && !r.match.waiting() {
-			// A player who joins during a match waits for the next round
-			gameObject.StartDead()
-		}
-
-		// Add player's GameObject to the object manager if it exists
-		r.addObject(gameObject)
-		log.Printf("Added player %s to room %s", player.ID, r.ID)
-	} else {
+	if player.IsSpectator {
 		log.Printf("Added spectator %s to room %s", player.ID, r.ID)
+		return nil
 	}
-
+	r.PlayerStats[playerID] = &PlayerStats{}
+	r.addObject(r.newPlayerObject(player, team))
+	log.Printf("Added player %s to room %s", player.ID, r.ID)
 	return nil
+}
+
+// newPlayerObject returns the player object that a join gives player, which the caller adds to the
+// room: on team, or with NoTeam on the smaller team of a room with teams, and in a match dead until
+// the next round. The caller must hold simLock and LockObject.
+func (r *GameRoom) newPlayerObject(player *ConnectedPlayer, team int) *game_objects.PlayerGameObject {
+	// Use room's configured respawn time (which may be 0 for training mode instant respawn)
+	respawnTime := r.GetRespawnTimeSec()
+	getRespawnLocation := func() (float64, float64) {
+		return r.spawnLocation(append(r.livingPlayerPositions(player.ID), r.minePositions()...))
+	}
+	gameObject := game_objects.NewPlayerGameObjectWithRespawnTime(player.ID, player.Name, player.Token, getRespawnLocation, r.wrapPosition, respawnTime, r.clock)
+	gameObject.SetRoomEffects(r.effects)
+	if r.teams {
+		// Who joins goes to the team it asked for, or else to the smaller team, also during a
+		// match
+		if team == game_objects.NoTeam {
+			team = r.smallerTeam()
+		}
+		gameObject.SetTeam(team)
+	}
+	// The rule follows the room's mode at each death, also after a switch
+	gameObject.SetRespawnCondition(r.respawns)
+	if r.match != nil && !r.match.waiting() {
+		// A player who joins during a match waits for the next round
+		gameObject.StartDead()
+	}
+	return gameObject
 }
 
 // respawns reports whether a player that dies now respawns: in a match room only while it waits for
@@ -763,6 +765,15 @@ func (r *GameRoom) respawns() bool {
 		return r.match.waiting()
 	}
 	return r.TrainingOptions == nil || !r.TrainingOptions.Enabled || !r.TrainingOptions.DisableRespawn
+}
+
+// isSpectator reports whether playerID is a spectator of the room.
+func (r *GameRoom) isSpectator(playerID string) bool {
+	r.LockObject.Lock()
+	defer r.LockObject.Unlock()
+
+	player, exists := r.Players[playerID]
+	return exists && player.IsSpectator
 }
 
 // isFull reports whether AddPlayer would refuse a new player now. Only AddPlayer decides, as
