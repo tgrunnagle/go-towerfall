@@ -649,7 +649,8 @@ registered. Self-play runs are the exception: each needs a registry of its own.
 
 Training uses the CPU by default, with one PyTorch thread per run, which is faster
 than the GPU for this network. Set `ppo_config.training.device` to `cuda` or `auto`
-to use a GPU.
+to use a GPU. The CUDA build of torch (CUDA 13.2) needs NVIDIA driver 580 or later:
+with an older driver torch finds no GPU, and `auto` trains on the CPU.
 
 ### Running Tests
 

@@ -348,8 +348,9 @@ tasks:
           # run ImageMath on untrusted images. Drop this once a fixed pillow ships.
           --ignore-vuln CVE-2026-137940
         )
-        # torch resolves from the pytorch-cuda index with a +cu128 local version, which
-        # pip-audit cannot look up on PyPI: it is reported as skipped, not audited.
+        # On Linux and Windows torch resolves from the pytorch-cuda index with a +cu132
+        # local version, which pip-audit cannot look up on PyPI: it is reported as
+        # skipped, not audited. On macOS it is PyPI's build, which is audited.
         uvx pip-audit@2.10.1 --disable-pip --no-deps -r "$req" "${ignores[@]}"
 
   bot2:check:
@@ -475,8 +476,12 @@ tasks:
   be:vuln:
     dir: backend
     desc: Check backend modules and the Go standard library for known vulnerabilities in code the backend calls (govulncheck)
+    # `go run pkg@version` ignores go.mod, so with an installed Go older than go.mod's toolchain
+    # it builds govulncheck with the oldest Go govulncheck accepts, which cannot load this
+    # module's packages ("package requires newer Go version"). Build it with this module's
+    # toolchain, as be:lint does.
     cmds:
-      - go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+      - GOTOOLCHAIN="$(go env GOVERSION)" go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
   be:check:
     dir: backend
