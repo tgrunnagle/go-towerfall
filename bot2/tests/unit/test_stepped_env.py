@@ -544,26 +544,44 @@ def scripted_run_digest(env_class: type, **kwargs: Any) -> str:
             ]
         )
     env.close()
-    record.append(server.step_requests())
+    record.append(round_floats(server.step_requests()))
     return hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
 
 
+def round_floats(value: Any) -> Any:
+    """`value` with every float rounded to 6 places, as the observations are.
+
+    A click's coordinates come from `math.sin` and `math.cos`, whose last bit
+    differs between C libraries (macOS and glibc), so unrounded they would make the
+    digest platform-specific.
+    """
+    if isinstance(value, float):
+        return round(value, 6)
+    if isinstance(value, dict):
+        return {key: round_floats(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [round_floats(item) for item in value]
+    return value
+
+
 ONE_DECISION_STEP_DIGEST = (
-    "8e0dcb18b04643838dae3d383b4e2549f20e54dfffb139f995f70cdea92f5024"
+    "a7d680d0a10bf4b9f1eb2eca40f988813b7d4842bf9c6f6fcc642a8ab8fd68e0"
 )
 """`scripted_run_digest` of `SteppedVecEnv` with one decision step. It was taken
 before decision steps (commit 0c381da), again when the observation grew to 573
 values, and again when arrows gained `enemy` (581 values, #459);
-ZERO_OBSERVATION_DIGEST shows that only the observations changed then."""
+ZERO_OBSERVATION_DIGEST shows that only the observations changed then. All three
+digests were re-taken, from code that still gave the earlier ones on Linux, when the
+step requests' floats were first rounded (`round_floats`)."""
 
 WITHOUT_ENEMY_DIGEST = (
-    "e4c033bea487e65b41338bbb5c41e12612c8caecb5ba3696b33a6b52da301d49"
+    "573e800f6464a36b3590f5804e44c8a0084cd4afcbc6c5259e11b1a8ee4f5a9e"
 )
 """`scripted_run_digest` of the 573-value observation, before arrows gained `enemy`
 (#459). The 581-value observation with every `enemy` value left out gives it."""
 
 ZERO_OBSERVATION_DIGEST = (
-    "54cd0fc5587d643f2c7a09bc6e2e0129b2bbcc903f547c4aed952fda7e7979b9"
+    "6ee0ea18920898b91c08ea2f99ddc1cbbffc1137a96262b1c854c193291647bf"
 )
 """`scripted_run_digest` with every observation replaced by 282 zeros. The builder of
 282 values (commit da791cc) gives the same hash, so the requests, rewards, dones and
