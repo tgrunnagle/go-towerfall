@@ -142,7 +142,7 @@ Container component that extracts URL parameters and renders GameWrapper.
 **URL query parameters** (read with `useLocation()` in `GamePage`):
 - `roomId`, `playerId`, `playerToken` - Session identifiers (required)
 - `canvasSizeX`, `canvasSizeY` - Canvas dimensions (required)
-- `roomCode`, `isSpectator` - Optional
+- `roomCode`, `isSpectator` - Optional. `isSpectator` is the role shown until the first full update
 - Training mode: `trainingMode`, `tickMultiplier`, `maxGameDurationSec`, `maxKills`
 
 Redirects to `/` with `navigate('/')` if required parameters missing.
@@ -210,9 +210,14 @@ passes the teams to the page through `onTeamsChange`, as it passes the game mast
 `scores` of the newest full update, and null in a room without teams, where the page has no Teams
 section.
 
+**Role.** The page takes whether this person plays or spectates from `onSpectatorChange`, and from
+the URL until the first full update. The rest of the page below follows it at once when the person
+[switches](../backend/rooms.md#role-switch).
+
 Below the game a player sees how to connect an Xbox controller, since the browser reports none
 before a button on it is pressed, and the controls of all devices in a `<details>` that starts
-collapsed. A spectator sees neither, but "You are spectating", how to mute with M, and in a training
+collapsed. A spectator sees neither, but "You are spectating", that Play makes it a player (not in a
+training room), how to mute with M, and in a training
 room "Training Mode - Nx Speed", "Max Duration" and "Max Kills" from the training URL parameters.
 
 ### BotsPanel ([components/BotsPanel.js](../../../frontend/src/components/BotsPanel.js))
@@ -264,8 +269,14 @@ and whether the player is the game master.
 
 Bridge between React and game engine.
 
-**Props**: roomId, playerId, playerToken, canvasSizeX, canvasSizeY, setPlayerName, setRoomName,
-setRoomCode, setRoomPassword, setGameMaster, setTeams, setRoomState, onPauseKey, onExitGame
+**Props**: roomId, playerId, playerToken, isSpectator, canSwitchRole, canvasSizeX, canvasSizeY,
+setPlayerName, setRoomName, setRoomCode, setRoomPassword, setGameMaster, setIsSpectator, setTeams,
+setRoomState, onPauseKey, onExitGame
+
+**Buttons** below the canvas: Mute, "Spectate" for a player or "Play" for a spectator, and Exit
+Game. The second calls `switchRole()` of the game and gives up the focus, so that Space dashes and
+does not press it again. It is there only with `canSwitchRole`: once the room's settings are known,
+so never in a training room, which has none.
 
 **Initialization** (the `useEffect` that calls `initGame()`):
 - Creates canvas ref
@@ -279,6 +290,8 @@ setRoomCode, setRoomPassword, setGameMaster, setTeams, setRoomState, onPauseKey,
   server..."
 - `onGameInfoChange` - Propagates room/player info to parent
 - `onGameMasterChange` - Propagates the game master, as `{id, name, isYou}` or null, to parent
+- `onSpectatorChange` - Propagates whether this person spectates, or null before the first full
+  update, to parent through `setIsSpectator`, once for each change
 - `onTeamsChange` - Propagates the teams, as `[{playerId, name, team}]` or null, to parent through
   `setTeams`, once for each change
 - `onRoomStateChange` - Propagates the room's settings, the settings that wait for the next round

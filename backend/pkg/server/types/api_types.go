@@ -46,6 +46,13 @@ type ItemVoteRequest struct {
 	Kind string `json:"kind"` // One of the candidates of the vote
 }
 
+// SetSpectatorRequest asks for the role of its sender
+type SetSpectatorRequest struct {
+	// IsSpectator is true to spectate and false to play. Without it, nil, the request asks for
+	// nothing and is dropped
+	IsSpectator *bool `json:"isSpectator"`
+}
+
 type PlayerClickRequest struct {
 	X      float64 `json:"x"`      // Click position X
 	Y      float64 `json:"y"`      // Click position Y
@@ -285,7 +292,11 @@ type TrainingStateInfo struct {
 	TickMultiplier float64 `json:"tickMultiplier"` // Current tick speed multiplier
 }
 
+// SpectatorUpdate names the spectators of a room
 type SpectatorUpdate struct {
+	// Seq grows with each list of the room, from 1. Lists can arrive in another order than they
+	// were read in, and of two the one with the higher Seq is newer
+	Seq        int64    `json:"seq"`
 	Spectators []string `json:"spectators"`
 }
 

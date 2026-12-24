@@ -21,7 +21,8 @@ A room created with `roundsToWin` plays rounds. The last one standing scores, an
 `roundsToWin` wins the match. The next match starts by itself. In a room with teams the side that
 counts is the team: the last team standing scores, and the first team to `roundsToWin` wins the
 match (see Teams in [match-settings.md](match-settings.md)). In this section a player is one that is
-not a spectator.
+not a spectator. One that becomes a spectator during a match counts as one that left, and a spectator
+that becomes a player as one that joined (see [Role switch](rooms.md#role-switch)).
 
 - **Free play**: a room with no rounds. Dead players respawn after 5 s, and nothing below applies.
 - **Mode**: free play (`roundsToWin` 0) or matches (`roundsToWin` 1 to 10). The game master can

@@ -52,6 +52,7 @@ backend/
     │   ├── settings.go               # A room's settings and its optional features
     │   ├── settings_handlers.go      # The game master's endpoints: settings, pause, resume and teams
     │   ├── game_master.go            # Who the room's game master is, and when the role passes on
+    │   ├── role_switch.go            # A person switches between playing and spectating
     │   ├── bot_lists.go              # Lists of a room's bots and of the bot models, from the Bot Service
     │   ├── http_handlers.go          # REST API endpoint implementations
     │   ├── http_types.go             # HTTP request/response DTOs

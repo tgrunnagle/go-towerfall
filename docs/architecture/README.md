@@ -101,6 +101,7 @@ module's `initGame()`.
 | Change bot players, adding bots or the Bot Action API | [backend/bot-api.md](backend/bot-api.md) | `backend/pkg/server/http_handlers.go`, `bot_lists.go` |
 | Add or change a WebSocket message | [backend/websocket.md](backend/websocket.md), [frontend/protocol.md](frontend/protocol.md) | `backend/pkg/server/message_handlers.go`, `frontend/public/GameModule.js` |
 | Change how a room ticks, spawns or drops items | [backend/rooms.md](backend/rooms.md) | `backend/pkg/server/game_room.go`, `item_drops.go` |
+| Change how people switch between playing and spectating | [backend/rooms.md](backend/rooms.md#role-switch), [frontend/react-app.md](frontend/react-app.md) | `backend/pkg/server/role_switch.go`, `frontend/public/GameModule.js` |
 | Change rounds, phases, scoring or lava | [backend/matches.md](backend/matches.md) | `backend/pkg/server/match.go` |
 | Change room settings, teams or the game master | [backend/match-settings.md](backend/match-settings.md) | `backend/pkg/server/settings.go`, `settings_handlers.go`, `game_master.go` |
 | Change player movement, shooting or catching | [backend/game-objects.md](backend/game-objects.md), [backend/arrows.md](backend/arrows.md), [backend/physics.md](backend/physics.md) | `backend/pkg/server/game_objects/player_game_object.go` |
@@ -149,6 +150,10 @@ Each term links to the section that defines it.
   [match settings](backend/match-settings.md)).
 - **Game master**: the player or spectator of a room who may manage its bots, change its settings,
   pause a match at its end and move players between teams ([match settings](backend/match-settings.md#game-master)).
+- **Spectator**: a person in a room without a player object, who watches; it joined as one or
+  switched to it ([role switch](backend/rooms.md#role-switch)).
+- **Role switch**: a person in a room changes between playing and spectating, on the same connection
+  ([role switch](backend/rooms.md#role-switch)).
 - **Item** and **kind**: an object a player takes by touching it, and what it does
   ([items](backend/items.md#item)).
 - **Bot player**: a player that joined with `isBot: true` ([bot players](backend/bot-api.md#bot-players)).

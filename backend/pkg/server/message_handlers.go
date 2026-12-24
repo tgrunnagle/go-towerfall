@@ -273,6 +273,22 @@ func (s *Server) handleSwitchTeam(conn *Connection) {
 	}
 }
 
+// handleSetSpectator makes the sender a spectator or a player, if it may switch (see
+// setSpectator), and then sends the room a full update and the list of its spectators. A message
+// that changes nothing is dropped without an answer, as is one that does not name the role.
+func (s *Server) handleSetSpectator(conn *Connection, req types.SetSpectatorRequest) {
+	room, _, exists := s.findRoomAndPlayer(conn, conn.RoomID, conn.PlayerID)
+	if !exists {
+		log.Printf("handleSetSpectator: Failed for find room %s or player %s", conn.RoomID, conn.PlayerID)
+		return
+	}
+	s.updateConnectionActivity(conn)
+	if req.IsSpectator != nil && room.setSpectator(conn.PlayerID, *req.IsSpectator) {
+		s.queueFullUpdate(room.ID)
+		s.spectatorUpdateQueue <- SpectatorUpdateQueueItem{RoomID: room.ID}
+	}
+}
+
 // processEvent applies an event to a room and queues the resulting update for the
 // room's WebSocket connections.
 func (s *Server) processEvent(room *GameRoom, event *game_objects.GameEvent) {

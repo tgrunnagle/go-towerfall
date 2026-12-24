@@ -97,7 +97,9 @@ outside the rounds, and the [game master](#game-master) may move any player, by 
 join may name its team, and nobody switches (see Teams in a stepped room there).
 - **Joining**: a player who joins goes to the smaller team, and to team 1 if both have as many
   players, also during a match, in which it waits for the next round as anybody does
-  (`smallerTeam()`, in `addPlayer`). A spectator has no team.
+  (`smallerTeam()`, in `newPlayerObject`). A spectator has no team: a player who becomes one leaves
+  its team, and a spectator who becomes a player goes to the smaller one (see [Role
+  switch](rooms.md#role-switch)).
 - **Switching**: a player sends `SwitchTeam` (see [WebSocket
   Protocol](websocket.md#websocket-protocol)) to move to the other team (`switchTeam()`). It may do
   so only outside the rounds: while `waiting`, in a `countdown`, in `round_over`, in `match_over`
@@ -187,6 +189,8 @@ in the room without a connection, and the role also passes on after a time witho
   connection, the next candidate to connect gets it, which may be the same player.
 - If the game master exits and there is no candidate, as when only bot players and people without a
   connection are left, the room has none. The next candidate to connect gets the role.
+- A game master that switches between playing and spectating keeps the role, its rights and a pause
+  that it holds (see [Role switch](rooms.md#role-switch)).
 - A spectator that has the role keeps it when a player joins or connects. The role passes from it
   only as from a player.
 - A player that lost the role and comes back is an ordinary player. A player that rejoins within 30

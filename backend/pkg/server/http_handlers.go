@@ -675,7 +675,7 @@ func (s *Server) HandleCreateGame(w http.ResponseWriter, r *http.Request) {
 	reportCreated := func() {
 		// The map type was checked above, so it is the name of one of the server's maps
 		s.siem.roomCreated(room, req.MapType)
-		s.siem.playerJoined(room, player)
+		s.siem.playerJoined(room, player.ID, false)
 	}
 	if s.beforeAddRoom != nil {
 		s.beforeAddRoom()
@@ -896,7 +896,7 @@ func (s *Server) HandleJoinGame(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	s.siem.playerJoined(room, player)
+	s.siem.playerJoined(room, player.ID, isSpectator)
 
 	// Get canvas size
 	canvasSizeX, canvasSizeY := room.currentMap().GetCanvasSize()

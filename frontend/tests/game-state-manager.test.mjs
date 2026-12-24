@@ -47,6 +47,24 @@ test('an empty spectator list clears the names shown', () => {
     assert.deepEqual(texts(), []);
 });
 
+test('a spectator list older than the one shown changes nothing', () => {
+    const manager = new GameStateManager();
+    const namesAfter = (payload) => {
+        manager.handleSpectatorsUpdate(payload);
+        return manager.spectators;
+    };
+    assert.deepEqual(namesAfter({ spectators: ['Ann'], seq: 2 }), ['Ann']);
+    assert.deepEqual(namesAfter({ spectators: ['Bob'], seq: 1 }), ['Ann']);
+    assert.deepEqual(namesAfter({ spectators: [], seq: 3 }), []);
+    assert.deepEqual(namesAfter({ spectators: ['Ann'], seq: 2 }), []);
+
+    // The order is not that of the updates, and a new connection starts it over
+    manager.handleGameStateUpdate({ seq: 50, fullUpdate: true, objectStates: {} });
+    assert.deepEqual(namesAfter({ spectators: ['Ann'], seq: 4 }), ['Ann']);
+    manager.startUpdateOrder();
+    assert.deepEqual(namesAfter({ spectators: ['Bob'], seq: 1 }), ['Bob']);
+});
+
 test('a full update with no objects removes them all', () => {
     const manager = managerWith(player('p1'), arrow('a1'));
     manager.handleGameStateUpdate({ fullUpdate: true });

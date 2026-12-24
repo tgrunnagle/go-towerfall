@@ -102,6 +102,8 @@ export class GameStateManager {
         this.objectSeqs = new Map();
         // seq of the update that trainingInfo came from
         this.trainingInfoSeq = 0;
+        // seq of the list that spectators came from. These lists have an order of their own
+        this.spectatorsSeq = 0;
         // How the match stands, null in free play. The next room may be in free play
         this.match = null;
         // The room's settings from the newest full update, null without any, as in a training
@@ -411,9 +413,10 @@ export class GameStateManager {
     }
 
     handleSpectatorsUpdate(payload) {
-        if (payload.spectators) {
-            this.spectators = payload.spectators;
-        }
+        // One older than the list shown may be out of date
+        if (!payload.spectators || payload.seq < this.spectatorsSeq) return;
+        this.spectators = payload.spectators;
+        this.spectatorsSeq = payload.seq ?? this.spectatorsSeq;
     }
 
     render(canvasCtx, timestamp) {

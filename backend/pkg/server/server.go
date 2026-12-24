@@ -311,6 +311,14 @@ func (s *Server) handleConnection(conn *Connection) {
 		case "SwitchTeam":
 			s.handleSwitchTeam(conn)
 
+		case "SetSpectator":
+			var req types.SetSpectatorRequest
+			if err := json.Unmarshal(msg.Payload, &req); err != nil {
+				log.Printf("Error unmarshalling SetSpectator payload: %v", err)
+				continue
+			}
+			s.handleSetSpectator(conn, req)
+
 		case "ItemVote":
 			var req types.ItemVoteRequest
 			if err := json.Unmarshal(msg.Payload, &req); err != nil {
@@ -529,8 +537,7 @@ func (s *Server) sendGameUpdate(update GameUpdateQueueItem) error {
 	payloads := make(map[*types.GameUpdate]json.RawMessage)
 	othersView := updateMessage.For("")
 	for _, to := range recipients {
-		player, isInRoom := room.GetPlayer(to.playerID)
-		isSpectator := isInRoom && player.IsSpectator
+		isSpectator := room.isSpectator(to.playerID)
 		// For training games, skip this update for spectators due to throttling, to
 		// maintain a viewable frame rate
 		if shouldThrottle && isSpectator {
@@ -611,8 +618,9 @@ func (s *Server) sendSpectatorUpdate(update SpectatorUpdateQueueItem) error {
 	}
 
 	// Sent also when it is empty, or the clients would keep showing the last spectator that left
-	spectators := room.GetSpectators()
+	spectators, seq := room.nextSpectatorList()
 	payload := types.SpectatorUpdate{
+		Seq:        seq,
 		Spectators: spectators,
 	}
 

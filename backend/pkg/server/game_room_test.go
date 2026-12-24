@@ -764,7 +764,7 @@ func TestGameRoomResetWithSpectator(t *testing.T) {
 	}
 
 	// Verify spectators list still has the spectator
-	spectators := room.GetSpectators()
+	spectators, _ := room.nextSpectatorList()
 	found := false
 	for _, name := range spectators {
 		if name == "spectator" {
