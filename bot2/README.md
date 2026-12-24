@@ -509,8 +509,8 @@ thresholds in a copy of the config.
 #### The recipe version
 
 The config's **recipe** is the settings that decide how its models are trained: the network,
-PPO settings, schedules, rewards, scenarios, item and lava settings, decision steps and
-episode limit. `recipe_version` numbers it, and every model a pipeline trains records that
+PPO settings, schedules, rewards, opponent sampling, scenarios and their episodes, item and
+lava settings, decision steps and episode limit. `recipe_version` numbers it, and every model a pipeline trains records that
 number and a fingerprint of the settings, which `model show` prints:
 
 ```yaml
@@ -522,8 +522,9 @@ code 2 and before any run starts, when a setting changed and the version did not
 names each one with its old and new value), when the version is lower than the lineage's
 newest, and when it is higher while a run is unfinished: finish that run on the old config,
 or delete its `challenger-<k>/` to train that champion again. The next champion then records
-the new recipe. The gate, seed, budget, rooms per worker and snapshot and checkpoint
-intervals are not part of the recipe, so they can change under the same version.
+the new recipe. The gate, seed, budget, rooms per worker, snapshot and checkpoint intervals,
+evaluation settings and notes are not part of the recipe, so they can change under the same
+version.
 
 A lineage keeps its network whatever the version, so train another one in a new `--out`. A
 lineage from before recipe versions goes on: its champions, and the one of the run it was
