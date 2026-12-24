@@ -3,8 +3,9 @@
 # A run trains one difficulty: its challenger runs train champion after champion.
 # Each is a lineup trainer run that stops at the first snapshot passing the champion
 # gate; that snapshot is promoted into <out>/champions/ with its difficulty and
-# number. Champion 0 starts from a new network; champion k starts from champion k-1
-# and plays only its own lineage's champions.
+# number. Champion 0 starts from a new network, unless the difficulty has
+# start_models; champion k starts from champion k-1 and plays only its own lineage's
+# champions.
 #
 #   uv run python scripts/train_pipeline.py config/pipeline.yaml --difficulty easy \
 #       --url http://localhost:<backend port> --out checkpoints/pipeline
@@ -16,6 +17,9 @@
 # The difficulties a run may train (--difficulty names one). decision_steps counts
 # the rooms' 4-tick steps per decision: 4 x decision_steps ticks, at most 50 (1 s).
 # gate: values laid over the gate below for that difficulty only.
+# start_models: shipped models (IDs in bot2/models/), oldest first, that are the
+# lineage's first champions. They must decide at the difficulty's interval, and the
+# list cannot change once the lineage has begun.
 difficulties:
   - name: easy
     decision_steps: 6   # 24 ticks, 480 ms
@@ -24,6 +28,7 @@ difficulties:
     #     rule_based: 0.70
   - name: medium
     decision_steps: 3   # 12 ticks, 240 ms
+    # start_models: [ppo_gen_000, ppo_gen_001]
   - name: hard
     decision_steps: 1   # 4 ticks, 80 ms
 
@@ -42,7 +47,7 @@ scenarios:
   crumbling_platforms: either
 
 # The champion gate's config without its scenarios (see bot2/README.md, The champion
-# gate); every field optional, these are the defaults.
+# gate); every field optional, these are the defaults. combinations is off by default.
 gate:
   thresholds:
     rule_based: 0.80
@@ -59,6 +64,16 @@ gate:
     older: 224
     crowd: 224
     mixed_crowd: 224
+  # From champion 1 on, replaces every cell but the rule-based one with each combination
+  # of 1 to n opponents from the last `generations` champions.
+  # combinations:
+  #   generations: 2                 # at most 3
+  #   targets:                       # a row per number of opponents, at most 3, and a
+  #     - [0.55, 0.56]               # column per generation back
+  #     - [0.38, 0.39]
+  #     - [0.28, 0.29]
+  #   team_targets: [0.55, 0.56]     # optional: 2v2 with a copy of itself
+  #   episodes: 448                  # per combination
   num_envs: 16
   max_episode_steps: 750
   ticks_per_step: 4

@@ -176,8 +176,8 @@ teams 2, 1 and 2 (`JOIN_TEAMS`), so the join positions alternate teams as spawns
 episode draws the agent uniformly among the four join positions, seeded as above; its teammate is the
 other player of its team and its opponents those of the other team, so neither team nor any seat has
 an easier spawn. `opponent_ids` hold only the other team, and the teammate gets its own view and
-events as an opponent does, so its frozen policy sees `teammate` 1 for the agent. A team room uses
-`TerminationConfig.last_one_standing(2)` (see [Termination](#termination-gymterminationpy)). A server
+events as an opponent does, so its frozen policy sees `teammate` 1 for the agent. By default a team
+room uses `TerminationConfig.last_one_standing(2)` (see [Termination](#termination-gymterminationpy)). A server
 that predates stepped teams answers the create with 400 `teams requires roundsToWin`; the env stops
 with the `SteppedEnvError` of a refused room setting, quoting it and adding that the server may
 predate stepped teams. A reset result that does not give every player the team the env joined it to
@@ -269,10 +269,14 @@ one kill.
 **Last one standing.** `TerminationConfig.last_one_standing(opponents, max_timesteps)` is for
 free-for-alls: the episode terminates when the agent or every opponent is dead. It is a loss if the
 agent died, also together with the last opponent, a win if every opponent died, whoever killed them,
-and a draw at the step limit (`last_team_standing` judges a 2v2 team instead: [Combinations](evaluation-and-champions.md#evaluation-trainingpolicy_rolloutpy)). A win without a kill has no cause. A team room is last one standing over
-the other team: its opponents are the two players of the other team, so the teammate's death ends
-nothing and is no opponent death, and the agent's death is a loss also while its teammate lives. The
-teammate's kills count towards the win, and never set a cause: only the other team's kills and stomps
+and a draw at the step limit. A win without a kill has no cause. A team room is by default last one
+standing over the other team: its opponents are the two players of the other team, so the teammate's
+death ends nothing and is no opponent death, and the agent's death is a loss also while its teammate
+lives. `last_team_standing(2, max_timesteps)`, which the champion gate's 2v2 cells use, sets
+`whole_team`: the episode plays on until both of a team are dead, a loss if they are the agent's, a
+win if the other's, a draw if both teams go out in one step. `whole_team` needs `last_standing`, and
+`SteppedVecEnv` refuses it without a teammate. The teammate's kills count towards the win, and never
+set a cause: only the other team's kills and stomps
 decide what killed the agent, so its death on spikes in the step its teammate kills is `other`.
 
 **Cause and trades.** The server counts stomp kills apart from kills, so `TerminationTracker` knows

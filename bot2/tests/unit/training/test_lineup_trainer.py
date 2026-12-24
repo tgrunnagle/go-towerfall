@@ -402,6 +402,39 @@ class TestLineupTrainer:
         assert reports["ppo_gen_001"]["model_id"] == "ppo_gen_001"
         assert reports["ppo_gen_001"]["not_run"] == []
 
+    def test_team_gate_evaluations(self, tmp_path: Path) -> None:
+        """A gate with 2v2 cells records the free-for-all and the 2v2 against the
+        same pair apart, each with its own episodes, and `itself` as the teammate
+        of the 2v2 only."""
+        combinations = {
+            "generations": 1,
+            "targets": [[0.5], [0.3]],
+            "team_targets": [0.5],
+            "episodes": GATE_EPISODES,
+        }
+        gate = {
+            "config": small_gate(combinations=combinations),
+            "previous": ["ppo_gen_000"],
+        }
+        gates = ScriptedGates([True])
+        result = make_trainer(
+            tmp_path,
+            spec=write_spec(tmp_path / "spec.yaml", gate=gate),
+            gate_player_factory=gates,
+            gate_layouts=gate_layouts,
+        ).run()
+
+        assert result.passed is not None
+        assert [
+            (e.opponent, e.num_opponents, e.teammate, e.episodes)
+            for e in result.passed.evaluations
+        ] == [
+            ("rule_based", 1, None, GATE_EPISODES),
+            ("ppo_gen_000", 1, None, GATE_EPISODES),
+            ("ppo_gen_000", 2, None, GATE_EPISODES),
+            ("ppo_gen_000", 2, "itself", GATE_EPISODES),
+        ]
+
     def test_gate_cut_short_is_retaken(self, tmp_path: Path) -> None:
         """AC1.4: a run stopped during a snapshot's gate registers nothing; on
         resume it takes that snapshot and gates it before the next rollout."""

@@ -316,7 +316,7 @@ class TerminationTracker:
         if (
             config.max_deaths is not None
             and self._episode_deaths >= config.max_deaths
-            and (self._out or not config.whole_team)
+            and self._out
         ):
             return "max_deaths"
         if (

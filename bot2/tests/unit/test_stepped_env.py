@@ -1586,6 +1586,14 @@ class TestFreeForAll:
                 termination_config=TerminationConfig.last_one_standing(1, 100),
             )
 
+    def test_whole_team_needs_a_teammate(self) -> None:
+        with pytest.raises(ValueError, match="whole_team needs a teammate"):
+            make_env(
+                FakeTrainingServer(),
+                extra_opponents=[RecordingOpponent()],
+                termination_config=TerminationConfig.last_team_standing(2, 100),
+            )
+
 
 class TestHelpers:
     """Seed derivation, event JSON and the coalescing stream."""

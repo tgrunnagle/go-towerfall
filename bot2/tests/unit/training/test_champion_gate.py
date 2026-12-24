@@ -19,6 +19,7 @@ from stable_baselines3.common.vec_env.base_vec_env import (
 
 from bot.controls import CONTROL_DIMS
 from bot.gym.opponents import Opponent, stationary_opponent
+from bot.gym.termination import TerminationConfig
 from bot.models.scenarios import Scenario, ScenarioSpec
 from bot.observation.egocentric import EgocentricObservationBuilder
 from bot.training.champion_gate import (
@@ -37,7 +38,9 @@ from bot.training.champion_gate import (
 from bot.training.opponent_pool import DecisionIntervalError
 from bot.training.policy_rollout import PolicyEvaluation, wilson_interval
 from bot.training.registry import ModelRegistry
+from tests.unit.fake_training_server import FakeTrainingServer
 from tests.unit.registry_models import add_sb3_model
+from tests.unit.test_stepped_env import make_env
 
 MAPS: tuple[str, ...] = (
     "default",
@@ -535,6 +538,16 @@ class ZeroPolicy:
         return np.zeros((len(observation), len(CONTROL_DIMS)), dtype=np.int64), None
 
 
+class CountingPolicy(ZeroPolicy):
+    """A `ZeroPolicy` that counts its forward passes."""
+
+    calls = 0
+
+    def predict(self, *args: Any, **kwargs: Any) -> tuple[np.ndarray, Any]:
+        self.calls += 1
+        return super().predict(*args, **kwargs)
+
+
 def _stationary(name: str, seed: int) -> Opponent:
     return stationary_opponent
 
@@ -727,6 +740,43 @@ class TestCombinationGate:
             "2v2: g-1 g-2",
             "2v2: g-2 g-2",
         ]
+
+    def test_team_rooms_judge_the_whole_team(self) -> None:
+        """A 2v2 cell's rooms judge the whole team, and its teammate plays the gated
+        policy at the gated model's interval; a free-for-all's do neither."""
+        envs: list[FakeScenarioEnv] = []
+
+        def env_factory(**kwargs: Any) -> FakeScenarioEnv:
+            envs.append(FakeScenarioEnv(**kwargs))
+            return envs[-1]
+
+        policy = CountingPolicy()
+        config = GateConfig(ticks_per_step=4)
+        player = EnvCellPlayer(
+            policy, 3, _stationary, config, "http://fake", env_factory
+        )
+        rooms = deal_rooms("default", [Scenario("default", False, False)], 2, 1, 0)
+        player((P[0], P[1]), rooms, 0, team=True)
+        player((P[0], P[1]), rooms, 0)
+
+        team, free_for_all = (env.kwargs for env in envs)
+        assert team["termination_config"] == TerminationConfig.last_team_standing(
+            2, config.max_episode_steps
+        )
+        assert team["termination_config"].whole_team
+        assert not free_for_all["termination_config"].whole_team
+        assert "teammate" not in free_for_all
+
+        # 3 steps of 4 ticks of 20 ms: a decision every 240 ms of an episode.
+        game = make_env(FakeTrainingServer(), 1)
+        game.reset()
+        decided = []
+        for sim_time_ms in range(0, 560, 80):
+            policy.calls = 0
+            team["teammate"]([game.game_state(0)], [game.agent_id(0)], [sim_time_ms])
+            if policy.calls:
+                decided.append(sim_time_ms)
+        assert decided == [0, 240, 480]
 
     def test_fewer_generations(self) -> None:
         """Only the newest m champions are combined, and those that exist."""

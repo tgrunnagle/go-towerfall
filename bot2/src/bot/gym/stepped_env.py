@@ -1584,8 +1584,8 @@ class SteppedVecEnv(VecEnv):
         In a room with teams:
 
         - The opponents are the other team; the teammate is not one of them.
-        - The teammate's death ends nothing, but with the agent's when the
-          termination config judges the whole team.
+        - The teammate's death ends nothing by itself. With `whole_team`, the
+          episode ends once both the agent and its teammate are dead.
         - Only the opponents' kills and stomps decide what killed the agent. A
           teammate's kill in the step the agent dies on spikes leaves that death
           cause other.

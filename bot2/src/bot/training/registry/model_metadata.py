@@ -167,10 +167,14 @@ class OpponentEvaluation(BaseModel):
         episodes: Episodes completed
         wins: Episodes the agent killed the opponent in, with an arrow or a
             stomp; in a free-for-all, episodes it outlived every opponent in,
-            and in a 2v2 room, episodes it outlived the other team in
-        losses: Episodes the agent died in
+            and in a 2v2 room, episodes it outlived the other team in. With
+            teammate `itself`, episodes in which the other team died and the
+            agent or its teammate lived
+        losses: Episodes the agent died in, or with teammate `itself`, episodes in
+            which both it and its teammate died and an opponent lived
         draws: Episodes that reached the step limit, or, against one opponent,
-            ended in a death of it that the agent did not cause
+            ended in a death of it that the agent did not cause, or, with
+            teammate `itself`, in which both teams went out in one step
         win_rate: wins / episodes
         win_rate_low: Lower bound of the 95% Wilson interval
         win_rate_high: Upper bound of the 95% Wilson interval

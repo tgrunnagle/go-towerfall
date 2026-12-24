@@ -247,7 +247,8 @@ The gated model plays at its own `decision_ticks`, and so does each previous cha
 the config's `ticks_per_step` (default 4): a 12-tick model plays every 3 server steps. A model whose
 interval the step does not divide is refused before any room is created, naming the model and both
 values (`DecisionIntervalError` from `load_gate_player`), as `bot model evaluate` refuses one.
-Episodes are one-life 1v1 or last-one-standing free-for-alls, actions sampled from the policies.
+Episodes are one-life 1v1, last-one-standing free-for-alls or, in team cells, last-team-standing
+2v2, actions sampled from the policies.
 
 A **gate config** (`GateConfig`, a YAML file read with `yaml.safe_load` and validated by Pydantic
 with `extra="forbid"`, `load_gate_config`) holds `thresholds` (`rule_based`, `previous`, `older`,
