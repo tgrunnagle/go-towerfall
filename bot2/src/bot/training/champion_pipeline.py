@@ -845,7 +845,8 @@ class ChampionPipeline:
         if newest is None:
             if unfinished:
                 if champion is None and (directory / SPEC_FILE).is_file():
-                    # Champion 0's run, whose recipe would have shown the change
+                    # Champion 0's run from before recipes, with no champion yet:
+                    # only its spec holds the network.
                     spec = load_spec(directory / SPEC_FILE).spec
                     network = spec.network and spec.network.model_dump(mode="json")
                     self._check_network(network, f"the unfinished run in {directory}")

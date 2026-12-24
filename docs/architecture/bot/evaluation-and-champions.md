@@ -93,9 +93,9 @@ current run's if `--resume` continues one, else the newest champion's, before an
 | No recipe recorded (an older lineage) | Goes on, and records the recipe of each run it starts; a run it resumes stays unversioned |
 
 An unfinished run is one with a checkpoint and no snapshot that passed: without a checkpoint it is
-started again, and one that passed is promoted under its own recipe. Start models count as champions
-here, before they are copied. A champion's settings come from its run's `spec.yaml`; without it, the
-refusal says that they were not recorded.
+started again, and one that passed is promoted under its own recipe. Its passing snapshot, and start
+models still to be copied, count as champions here. A champion's settings come from its run's
+`spec.yaml`; without it, the refusal says that they were not recorded.
 
 **The runs.** The pipeline runs challenger runs of its difficulty until its lineage ends.
 Run *k* of a difficulty, for its champion *k*, lives in `<out>/<difficulty>/challenger-<k>/`: its

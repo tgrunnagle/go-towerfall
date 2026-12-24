@@ -1745,6 +1745,20 @@ class TestChampionPipeline:
         assert [m.recipe and m.recipe.version for m in champions(tmp_path)] == [1, 2, 2]
         assert lineage(tmp_path)["recipes"][0] == expected_recipes(1)[0]
 
+    def test_ended_lineage_has_no_unfinished_run(self, tmp_path: Path) -> None:
+        """A lineage that ended at a spent budget keeps its last run's checkpoint, and
+        still completes under a higher version, with no run."""
+        run_pipeline(tmp_path, FakeTrainers({("easy", 1): Plan([False])}))
+        before = lineage(tmp_path)
+        assert before["end"] == "plateau"
+        assert list(tmp_path.glob("easy/challenger-1/checkpoint_*.zip"))
+
+        trainers = FakeTrainers()
+        code, _ = run_pipeline(tmp_path, trainers, resume=True, recipe_version=2)
+        assert code == PipelineExit.COMPLETE
+        assert trainers.runs == []
+        assert lineage(tmp_path) == before
+
     def test_run_without_checkpoint_is_not_unfinished(self, tmp_path: Path) -> None:
         """A run that saved no checkpoint, which starts again on --resume, does not
         stand in the way of a higher version, nor of a changed setting that no

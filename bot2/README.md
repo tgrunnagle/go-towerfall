@@ -510,8 +510,9 @@ thresholds in a copy of the config.
 
 The config's **recipe** is the settings that decide how its models are trained: the network,
 PPO settings, schedules, rewards, opponent sampling, scenarios and their episodes, item and
-lava settings, decision steps and episode limit. `recipe_version` numbers it, and every model a pipeline trains records that
-number and a fingerprint of the settings, which `model show` prints:
+lava settings, decision steps and episode limit. `recipe_version` numbers it, and every
+model a pipeline trains records that number and a fingerprint of the settings, which
+`model show` prints:
 
 ```yaml
 recipe_version: 1   # required, an integer from 1

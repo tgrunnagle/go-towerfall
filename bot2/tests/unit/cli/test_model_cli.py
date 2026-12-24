@@ -227,7 +227,8 @@ class TestModelListCommand:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tags: dict[str, Any]
     ) -> None:
         """In 80 columns the row still shows its generation, recipe, K/D ratio and
-        date in full, with the champion column or without."""
+        date in full, and something of every other cell, with the champion column or
+        without."""
         monkeypatch.setattr(console, "_width", 80)
         registry = ModelRegistry(tmp_path / "registry")
         model_id = add_sb3_model(registry, **tags)
@@ -237,9 +238,11 @@ class TestModelListCommand:
         row = _row(result.stdout, model_id)
         # The table's right border is there, so nothing was cut off.
         assert len(row) <= 80 and row.rstrip()[-1] in "│┃", result.stdout
-        cells = _cells(row)
+        cells = _cells(row)[1:-1]
+        assert all(cells), result.stdout
+        champion = ["medium 2"] if tags else []
         created = f"{registry.get_metadata(model_id).created_at:%Y-%m-%d}"
-        for cell in ("0", "sb3", "unversioned", "0.00", created):
+        for cell in ("0", "sb3", "unversioned", "0.00", created, *champion):
             assert cell in cells, result.stdout
 
     def test_show_names_a_champion_only(self, tmp_path: Path) -> None:
