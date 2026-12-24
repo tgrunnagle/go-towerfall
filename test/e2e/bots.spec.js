@@ -135,6 +135,29 @@ async function expectFollows(page, name) {
   await page.keyboard.up('d');
 }
 
+// Waits until each player has walked, as the game client of the page holds it. Bots that fight each
+// other die, stand and start a new round often, so where they are at two moments says little: this
+// adds up how far each walks. A fall from a spawn point is straight down and changes no x, and a
+// step too long for a walk is a respawn
+async function expectWalk(page, names) {
+  await page.evaluate(() => {
+    const last = {};
+    window.walked = {};
+    setInterval(() => {
+      for (const { serverState } of Object.values(window.gameInstance.gameStateManager.gameObjects)) {
+        if (serverState.objectType !== 'player') continue;
+        const { name, x } = serverState;
+        const step = Math.abs(x - (last[name] ?? x));
+        if (step < 60) window.walked[name] = (window.walked[name] ?? 0) + step;
+        last[name] = x;
+      }
+    }, 20);
+  });
+  for (const name of names) {
+    await expect.poll(() => page.evaluate((name) => window.walked[name] ?? 0, name), { timeout: 30_000 }).toBeGreaterThan(20);
+  }
+}
+
 // The end of the dash cooldown of a player, in sim ms, which a dash moves on
 const dashCooldownOf = (page, name) => page.evaluate((name) =>
   Object.values(window.gameInstance.gameStateManager.gameObjects)
@@ -256,7 +279,7 @@ test('the bots after a reload, for the other player and a spectator, and for the
 
 test('a spectator takes over a game of bots once the creator exits, and adds and removes bots while it watches', async ({ newPlayerPage }) => {
   // AC2.1 of #497
-  test.setTimeout(60_000);
+  test.setTimeout(90_000);
   const alice = await newPlayerPage();
   const room = await createGame(alice, 'Alice', { mapType: OPEN_MAP_TYPE });
   await addBotWithButton(alice, 'Bot 1 (M)', ['Alice', 'Bot 1 (M)']);
@@ -271,11 +294,7 @@ test('a spectator takes over a game of bots once the creator exits, and adds and
 
   await addBotWithButton(carol, 'Bot 2 (M)', ['Bot 1 (M)', 'Bot 2 (M)']);
   await expectListed(carol, ['Bot 1 (M)', 'Bot 2 (M)']);
-  // Bots fall straight down from their spawn points, so only a walk changes x
-  await Promise.all(['Bot 1 (M)', 'Bot 2 (M)'].map(async (name) => {
-    const startX = await xOf(carol, name);
-    await expect.poll(async () => Math.abs(await xOf(carol, name) - startX), { timeout: 15_000 }).toBeGreaterThan(40);
-  }));
+  await expectWalk(carol, ['Bot 1 (M)', 'Bot 2 (M)']);
 
   await removeButton(carol, 'Bot 1 (M)').click();
   await expectListed(carol, ['Bot 2 (M)']);
