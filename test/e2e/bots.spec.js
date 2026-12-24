@@ -44,7 +44,7 @@ test('bots added by difficulty join with its mark in their names, and move', asy
   expect(await hard.json()).toMatchObject({ success: true });
   await expectPlayers(alice, ['Alice', 'Robot (H)']);
 
-  await expectFollows(alice, 'Robot (H)');
+  await expectMoves(alice, 'Robot (H)');
 
   const easy = await addBot(alice, { difficulty: 'easy' });
   expect(await easy.json()).toMatchObject({ success: true });
@@ -120,8 +120,10 @@ async function addBotWithButton(page, name, players) {
 // The x of a player, as the game client of the page holds it
 const xOf = async (page, name) => (await heldPlayers(page)).find(player => player.name === name)?.x;
 
-// The player of the page walks to the right, and the bot follows it
-async function expectFollows(page, name) {
+// The bot walks more than 40 px while the player of the page walks to the right. A bot of a
+// difficulty plays a trained model, which may walk toward the player or away, so only the
+// distance it covers is checked, not its direction.
+async function expectMoves(page, name) {
   const startX = await xOf(page, name);
   await page.keyboard.down('d');
   await expect.poll(async () => Math.abs(await xOf(page, name) - startX)).toBeGreaterThan(40);
@@ -143,7 +145,7 @@ test('the game master adds a bot with a button, and it moves, and removes it', a
   await addBotWithButton(alice, 'Bot 1 (M)', ['Alice', 'Bot 1 (M)']);
   await expectListed(alice, ['Bot 1 (M)']);
 
-  await expectFollows(alice, 'Bot 1 (M)');
+  await expectMoves(alice, 'Bot 1 (M)');
 
   await removeButton(alice, 'Bot 1 (M)').click();
   await expectListed(alice, []);
@@ -163,7 +165,7 @@ test('the game master picks the difficulty of each bot, whose name has its mark'
   await addBotWithButton(alice, 'Bot 1 (H)', ['Alice', 'Bot 1 (H)']);
   await expectListed(alice, ['Bot 1 (H)']);
 
-  await expectFollows(alice, 'Bot 1 (H)');
+  await expectMoves(alice, 'Bot 1 (H)');
 
   // The choice keeps its value after an add, and the next number counts the marked name
   await expect(difficultyChoice(alice)).toHaveValue('hard');

@@ -1313,11 +1313,11 @@ class TestShippedDifficultyBots:
 
     @requires_server
     async def test_each_difficulty_plays_its_shipped_model(
-        self, server_url: str
+        self, server_url: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """AC2: with the shipped registry and difficulty map, a bot added as easy,
         medium or hard joins a live room with its mark and plays that difficulty's
-        shipped model."""
+        shipped model, which it asks for actions."""
         shipped = Path(__file__).parents[2] / "models"
         manager = BotManager(
             ModelRegistry(shipped),
@@ -1327,6 +1327,10 @@ class TestShippedDifficultyBots:
         )
         expected = {model.model_id: model.difficulty for model in manager.list_models()}
         assert set(expected.values()) == {"easy", "medium", "hard"}
+        predictions = {
+            model_id: _count_predictions(manager, model_id, monkeypatch)
+            for model_id in expected
+        }
 
         async with (
             httpx.AsyncClient(base_url=server_url) as http,
@@ -1364,6 +1368,10 @@ class TestShippedDifficultyBots:
                 ["medium", "neural_network", "medium"],
                 ["hard", "neural_network", "hard"],
             ]
+
+            async with asyncio.timeout(10):
+                while not all(p.times for p in predictions.values()):
+                    await asyncio.sleep(0.05)
 
 
 @pytest.mark.integration
