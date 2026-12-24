@@ -124,9 +124,9 @@ is.
 | `access` | 20 | 20 a minute | Each denied access event |
 
 Besides, at most 10 rooms that one client created exist at once (`open_rooms`), training and stepped
-rooms included. A rate alone would not do: one message every 10 minutes keeps a room alive, so a
-client could collect every room the server has. A room password has 36^4 values, so trying half of
-them for one room takes a client about 27 days.
+rooms included. A rate alone would not do: an open connection and one message every 4 hours keep a
+room alive, so a client could collect every room the server has. A room password has 36^4 values, so
+trying half of them for one room takes a client about 27 days.
 
 **Finding the client:** `RATE_LIMIT_PROXY_HOPS` is a whole number from 0 to 5, and any other value
 stops the server at the start. With 0 the client is the address of the connection. With `n` it is

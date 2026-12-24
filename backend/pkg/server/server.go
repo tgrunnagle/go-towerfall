@@ -27,6 +27,9 @@ const (
 	// Time to keep inactive rooms before cleanup
 	ROOM_CLEANUP_INTERVAL = 1 * time.Minute
 	ROOM_INACTIVE_TIMEOUT = 10 * time.Minute
+	// The same while a person is connected, who may only watch and so send nothing. It ends, so
+	// that a forgotten tab does not hold a room forever. Training and stepped rooms do not have it
+	ROOM_CONNECTED_INACTIVE_TIMEOUT = 4 * time.Hour
 	// Time a room may go without a connection or activity of a person, whether bots play on
 	// in it or nobody does. It leaves a person time to reload the page or get their connection
 	// back. Training and stepped rooms have only ROOM_INACTIVE_TIMEOUT
@@ -434,6 +437,28 @@ func (s *Server) forgetRoomLocked(roomID string) {
 	delete(s.lastPersonConnected, roomID)
 }
 
+// hasConnectedPersonLocked reports whether a person, player or spectator, has a connection to a
+// room. The caller must hold serverLock.
+func (s *Server) hasConnectedPersonLocked(roomID string) bool {
+	for _, conn := range s.connectionsByRoom[roomID] {
+		if !conn.isBot {
+			return true
+		}
+	}
+	return false
+}
+
+// isInactiveLocked reports whether a room has been without activity for too long: for
+// ROOM_CONNECTED_INACTIVE_TIMEOUT while a person is connected, and otherwise, as always in a
+// training or stepped room, for ROOM_INACTIVE_TIMEOUT. The caller must hold serverLock.
+func (s *Server) isInactiveLocked(room *GameRoom, now time.Time) bool {
+	timeout := ROOM_INACTIVE_TIMEOUT
+	if !room.IsTrainingMode() && !room.IsStepped() && s.hasConnectedPersonLocked(room.ID) {
+		timeout = ROOM_CONNECTED_INACTIVE_TIMEOUT
+	}
+	return now.Sub(s.lastActivity[room.ID]) > timeout
+}
+
 // isUnattendedLocked reports whether a room has had no connection of a person for
 // ROOM_UNATTENDED_TIMEOUT, and records the time if it has one now. A training room or a stepped
 // room is never unattended: its client may drive it over HTTP alone. The caller must hold
@@ -442,11 +467,9 @@ func (s *Server) isUnattendedLocked(room *GameRoom, now time.Time) bool {
 	if room.IsTrainingMode() || room.IsStepped() {
 		return false
 	}
-	for _, conn := range s.connectionsByRoom[room.ID] {
-		if !conn.isBot {
-			s.lastPersonConnected[room.ID] = now
-			return false
-		}
+	if s.hasConnectedPersonLocked(room.ID) {
+		s.lastPersonConnected[room.ID] = now
+		return false
 	}
 	last, seen := s.lastPersonConnected[room.ID]
 	if !seen {
@@ -668,7 +691,7 @@ func (s *Server) removeInactiveRooms() {
 		}
 		var reason string
 		switch {
-		case now.Sub(s.lastActivity[roomID]) > ROOM_INACTIVE_TIMEOUT:
+		case s.isInactiveLocked(room, now):
 			reason = removedInactive
 		case !room.hasPeople():
 			reason = removedEmpty

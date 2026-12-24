@@ -32,11 +32,17 @@ Central coordinator managing WebSocket connections and game state broadcasting.
   what a [cloak](items.md#item) hides from it
 - `runProcessSpectatorUpdateQueue()` - Broadcasts spectator list updates
 - `runPeriodicUpdates()` - Sends full state snapshot every 10 seconds
-- `runCleanupInactiveRooms()` - Once a minute, removes the rooms that were inactive for 10 minutes,
-  have no people in them, or have had no person connected for a minute (a person who closed the page
-  stays a player so they can rejoin, which kept an abandoned room, and the bots playing in it, open
-  until it was inactive), and then the [bot players](bot-api.md#bot-players) that never connected.
-  Training and stepped rooms are never removed for want of a connected person
+- `runCleanupInactiveRooms()` - Once a minute, removes the rooms that are inactive, have no people in
+  them, or have had no person connected for a minute (a person who closed the page stays in the room
+  so they can rejoin), and then the [bot players](bot-api.md#bot-players) that never connected.
+  - A room is inactive after 10 minutes without activity (`ROOM_INACTIVE_TIMEOUT`), and while a
+    person, player or spectator, is connected only after 4 hours (`ROOM_CONNECTED_INACTIVE_TIMEOUT`,
+    `isInactiveLocked()`): who only watches sends nothing, and a forgotten tab must not hold a room
+    forever.
+  - Activity is a message, a join, a connection or a disconnection of a person, or a request of the
+    game master. So a click or a movement key starts the time over, also for a spectator.
+  - Training and stepped rooms are inactive after 10 minutes, with a person connected or not, and are
+    never removed for want of a connected person
 - `runGameMasterChecks()` - Once a second, passes on the role of each [game
   master](match-settings.md#game-master) that has had no connection for 30 s
 
