@@ -59,10 +59,14 @@ before `--out` is touched, naming it and the config file, and the script exits 2
 at 6 decision steps (480 ms), medium at 3 (240 ms) and hard at 1 (80 ms).
 
 **Start models.** A difficulty's `start_models` are shipped models (IDs in `bot2/models/`), oldest
-first, that begin its lineage: each start copies those the champions registry does not hold into it
-as champions 0, 1 and so on, and the first run trains the champion after them. One that is not
-shipped, or whose `decision_ticks` is not the difficulty's, is refused (`PipelineStateError`); one
-listed twice, or more of them than `champions_per_lineage`, is a config error.
+first, that begin its lineage: they are copied into the champions registry as champions 0, 1 and so
+on, and the first run trains the champion after them. A number the registry already holds a champion
+of is skipped, so a later start copies nothing again, and one cut short is finished. `lineage.json`
+records the list. Before anything is copied, `PipelineStateError` refuses a model that is not
+shipped or whose `decision_ticks` is not the difficulty's, a list other than the recorded one, a
+held champion whose file is not a copy of the model at its number, and, for a `lineage.json` without
+the record (an older one), a list with a model not yet held. One listed twice, or more of them than
+`champions_per_lineage`, is a config error.
 
 **The runs.** The pipeline runs challenger runs of its difficulty until its lineage ends.
 Run *k* of a difficulty, for its champion *k*, lives in `<out>/<difficulty>/challenger-<k>/`: its
@@ -96,7 +100,7 @@ when it ended `failed`, 2 when the config, the arguments or the output directory
 
 **State.** Each difficulty keeps its state, lock and stop file in `<out>/<difficulty>/`, beside its
 challenger runs. `lineage.json`, replaced whole on each change, records the lineage's champions
-(their IDs in the champions registry) and end; while `end` is unset, the current run is challenger
+(their IDs in the champions registry), end and start models; while `end` is unset, the current run is challenger
 `len(champions)`. A pipeline holds `<out>/<difficulty>/pipeline.lock` (a `filelock` lock) while it
 runs, so a second pipeline of the same difficulty on the same `--out` is refused with
 `PipelineLockedError`, naming the difficulty; one of another difficulty starts. A difficulty whose

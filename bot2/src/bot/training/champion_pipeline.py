@@ -24,8 +24,8 @@ difficulties in an output directory:
     <out>/<difficulty>/challenger-<k>/registry/   its scratch registry
     <out>/<difficulty>/challenger-<k>/spec.yaml   its lineup spec
 
-Champion 0 of a difficulty starts from a new network, against a stationary seat,
-the rule-based bots and a crowd of two varied rule-based bots. Champion k starts
+Without `start_models`, champion 0 of a difficulty starts from a new network, against
+a stationary seat, the rule-based bots and a crowd of two varied rule-based bots. Champion k starts
 from champion k-1, against its own latest snapshot, the lineage's newest three
 champions, the pool and the varied rule-based bot. A difficulty's `start_models`,
 shipped models, are its lineage's first champions, so its first run trains the
@@ -35,6 +35,7 @@ lineage's champions, so the lineage plays only its own champions.
 
 from __future__ import annotations
 
+import filecmp
 import json
 import logging
 import shutil
@@ -386,12 +387,15 @@ class LineageState(BaseModel):
     Attributes:
         champions: Its champions' IDs in the champions registry, from champion 0
         end: How it ended, or None while it goes on
+        start_models: The difficulty's `start_models` when it began, or None in a
+            file written before they were recorded
     """
 
     model_config = ConfigDict(extra="forbid")
 
     champions: list[str] = Field(default_factory=list)
     end: LineageEnd | None = None
+    start_models: list[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -605,17 +609,24 @@ class ChampionPipeline:
         )
 
     def _register_start_models(self, champions: ModelRegistry) -> None:
-        """Copy the difficulty's start models into the champions registry as its
-        first champions, those it does not hold yet.
+        """Record the difficulty's start models as the lineage's, and copy them into
+        the champions registry as its first champions, except at numbers it holds.
 
         Raises:
             PipelineStateError: If a start model is not a shipped model, or decides
-                at another interval than the difficulty; nothing is copied
+                at another interval than the difficulty, or the lineage did not
+                begin with these start models; nothing is copied or recorded
         """
-        if not self.difficulty.start_models:
-            return
+        start_models = self.difficulty.start_models
+        recorded = self.lineage.start_models
+        if recorded is not None and recorded != start_models:
+            raise PipelineStateError(
+                f"start_models: the {self.name} lineage in {self.out_dir} began with "
+                f"{recorded}, not {start_models}; restore the list or choose another "
+                "--out"
+            )
         shipped = ModelRegistry(self._shipped_models)
-        for model_id in self.difficulty.start_models:
+        for model_id in start_models:
             try:
                 ticks = shipped.get_metadata(model_id).decision_ticks
             except ModelNotFoundError:
@@ -628,17 +639,40 @@ class ChampionPipeline:
                     f"{self.name} every {self.difficulty.decision_ticks}"
                 )
         held = {
-            m.champion for m in champions.list_models() if m.difficulty == self.name
+            m.champion: m for m in champions.list_models() if m.difficulty == self.name
         }
-        for number, model_id in enumerate(self.difficulty.start_models):
-            if number not in held:
-                champions.register_copy(
-                    shipped,
-                    model_id,
-                    notes=f"{self.name} champion {number}, the shipped {model_id}",
-                    difficulty=self.name,
-                    champion=number,
+        missing: list[tuple[int, str]] = []
+        for number, model_id in enumerate(start_models):
+            champion = held.get(number)
+            if champion is None:
+                missing.append((number, model_id))
+            elif not filecmp.cmp(
+                shipped.registry_path / shipped.get_metadata(model_id).checkpoint_path,
+                champions.registry_path / champion.checkpoint_path,
+                shallow=False,
+            ):
+                raise PipelineStateError(
+                    f"start_models: {self.name} champion {number} in "
+                    f"{champions.registry_path}, {champion.model_id}, is not a copy "
+                    f"of {model_id}; restore the list or choose another --out"
                 )
+        if missing and recorded is None and self.lineage_file.exists():
+            raise PipelineStateError(
+                f"start_models: the {self.name} lineage in {self.out_dir} began "
+                f"without {missing[0][1]}; remove the list or choose another --out"
+            )
+        # Recorded before the first copy, so a start cut short here is finished by
+        # the next one.
+        self.lineage.start_models = list(start_models)
+        self._save_state()
+        for number, model_id in missing:
+            champions.register_copy(
+                shipped,
+                model_id,
+                notes=f"{self.name} champion {number}, the shipped {model_id}",
+                difficulty=self.name,
+                champion=number,
+            )
 
     def _adopt_champions(self, champions: ModelRegistry) -> None:
         """Add the lineage's champions the registry holds and `lineage.json` does

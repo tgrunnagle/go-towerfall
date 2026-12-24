@@ -135,6 +135,46 @@ def lineage(out: Path, difficulty: str = "easy") -> dict[str, Any]:
     return json.loads((out / difficulty / LINEAGE_FILE).read_text(encoding="utf-8"))
 
 
+def ship_models(directory: Path) -> tuple[ModelRegistry, list[str]]:
+    """A registry of three different shipped models at easy's interval, and their
+    IDs."""
+    shipped = ModelRegistry(directory / "shipped")
+    ids = [
+        add_sb3_model(
+            shipped, generation=generation, seed=generation, decision_ticks=24
+        )
+        for generation in range(3)
+    ]
+    return shipped, ids
+
+
+def start_models_pipeline(
+    out: Path,
+    trainers: TrainerFactory,
+    shipped: ModelRegistry,
+    start_models: list[str],
+    resume: bool = False,
+) -> ChampionPipeline:
+    """An easy pipeline of 4 champions that begins with these shipped models."""
+    values = config_values(champions_per_lineage=4)
+    values["difficulties"][0]["start_models"] = start_models
+    return ChampionPipeline(
+        PipelineConfig.model_validate(values),
+        out,
+        trainers,
+        difficulty="easy",
+        resume=resume,
+        shipped_models=shipped.registry_path,
+    )
+
+
+def forget_start_models(out: Path) -> None:
+    """Make easy's lineage.json one written before start models were recorded."""
+    state = lineage(out)
+    del state["start_models"]
+    (out / "easy" / LINEAGE_FILE).write_text(json.dumps(state), encoding="utf-8")
+
+
 def run_script(*args: str, timeout: float = 300) -> subprocess.CompletedProcess[str]:
     """`scripts/train_pipeline.py` with these arguments, against no server."""
     return subprocess.run(  # noqa: S603  argv is the interpreter, the script and test paths
@@ -374,15 +414,19 @@ class TestChampionPipeline:
         [
             (["ppo_gen_007"], "ppo_gen_007 is not in"),
             (["ppo_gen_000"], "every 4 ticks"),
+            (["ppo_gen_001", "ppo_gen_007"], "ppo_gen_007 is not in"),
+            (["ppo_gen_001", "ppo_gen_000"], "every 4 ticks"),
         ],
     )
     def test_start_models_are_checked(
         self, tmp_path: Path, models: list[str], message: str
     ) -> None:
         """A start model that is not shipped, or decides at another interval than
-        the difficulty, is refused before anything is copied or trained."""
+        the difficulty, is refused before anything is copied or trained, also when
+        a valid one is listed before it."""
         shipped = ModelRegistry(tmp_path / "shipped")
         add_sb3_model(shipped, generation=0, decision_ticks=4)
+        add_sb3_model(shipped, generation=1, decision_ticks=24)
         values = config_values()
         values["difficulties"][0]["start_models"] = models
         trainers = FakeTrainers()
@@ -397,6 +441,129 @@ class TestChampionPipeline:
             pipeline.run()
         assert trainers.runs == []
         assert champions(tmp_path / "out") == []
+        assert not (tmp_path / "out" / "easy" / LINEAGE_FILE).exists()
+
+    def test_start_models_are_copied_once(self, tmp_path: Path) -> None:
+        """A second pipeline on the same output directory copies nothing again,
+        with --resume and with lineage.json removed to train further."""
+        shipped, ids = ship_models(tmp_path)
+        out = tmp_path / "out"
+        trainers = FakeTrainers({("easy", 3): Plan([False], end="stop")})
+        first = start_models_pipeline(out, trainers, shipped, ids)
+        assert first.run() == PipelineExit.STOPPED
+        held = champions(out)
+        assert [m.champion for m in held] == [0, 1, 2]
+        assert lineage(out)["start_models"] == ids
+
+        for resume in (True, False):
+            if not resume:
+                (out / "easy" / LINEAGE_FILE).unlink()
+            trainers = FakeTrainers({("easy", 3): Plan([False], end="stop")})
+            again = start_models_pipeline(out, trainers, shipped, ids, resume=resume)
+            assert again.run() == PipelineExit.STOPPED
+            assert [run.champion for run in trainers.runs] == [3]
+            assert champions(out) == held
+
+    def test_cut_short_start_is_finished(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A pipeline killed after copying one start model of three copies the
+        other two on --resume."""
+        shipped, ids = ship_models(tmp_path)
+        out = tmp_path / "out"
+        register_copy = ModelRegistry.register_copy
+
+        def killed_at_the_second(self: ModelRegistry, *args: Any, **kwargs: Any) -> str:
+            if kwargs["champion"] == 1:
+                raise Killed
+            return register_copy(self, *args, **kwargs)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(ModelRegistry, "register_copy", killed_at_the_second)
+            with pytest.raises(Killed):
+                start_models_pipeline(out, FakeTrainers(), shipped, ids).run()
+        assert [m.champion for m in champions(out)] == [0]
+
+        trainers = FakeTrainers()
+        resumed = start_models_pipeline(out, trainers, shipped, ids, resume=True)
+        assert resumed.run() == PipelineExit.COMPLETE
+        assert [m.champion for m in champions(out)] == [0, 1, 2, 3]
+        assert [run.champion for run in trainers.runs] == [3]
+
+    @pytest.mark.parametrize("recorded", [True, False])
+    @pytest.mark.parametrize("passes", [[], [True]])
+    def test_start_models_added_on_resume_are_refused(
+        self, tmp_path: Path, passes: list[bool], recorded: bool
+    ) -> None:
+        """Start models added to a lineage that began without them are refused,
+        copying nothing, whether it has a champion 0 or is still training it, and
+        also if its lineage.json was written before start models were recorded."""
+        shipped, ids = ship_models(tmp_path)
+        out = tmp_path / "out"
+        plans = {("easy", len(passes)): Plan([False], end="stop")}
+        first = start_models_pipeline(out, FakeTrainers(plans), shipped, [])
+        assert first.run() == PipelineExit.STOPPED
+        held = champions(out)
+        assert len(held) == len(passes)
+        if not recorded:
+            forget_start_models(out)
+        before = lineage(out)
+
+        trainers = FakeTrainers()
+        with pytest.raises(PipelineStateError, match="start_models"):
+            start_models_pipeline(out, trainers, shipped, ids, resume=True).run()
+        assert trainers.runs == []
+        assert champions(out) == held
+        assert lineage(out) == before
+
+    @pytest.mark.parametrize("change", [[0, 1], [0, 2, 1], []])
+    def test_changed_start_models_are_refused(
+        self, tmp_path: Path, change: list[int]
+    ) -> None:
+        """A list shortened, reordered or removed on --resume is refused, naming the
+        one the lineage began with."""
+        shipped, ids = ship_models(tmp_path)
+        out = tmp_path / "out"
+        plans = {("easy", 3): Plan([False], end="stop")}
+        start_models_pipeline(out, FakeTrainers(plans), shipped, ids).run()
+        held = champions(out)
+
+        with pytest.raises(PipelineStateError, match="began with") as error:
+            start_models_pipeline(
+                out, FakeTrainers(), shipped, [ids[i] for i in change], resume=True
+            ).run()
+        assert str(ids) in str(error.value)
+        assert champions(out) == held
+
+    def test_other_champions_are_not_start_models(self, tmp_path: Path) -> None:
+        """Without a lineage.json, a champion the registry holds that is not a copy
+        of the start model at its number is refused, copying nothing."""
+        shipped, ids = ship_models(tmp_path)
+        out = tmp_path / "out"
+        plans = {("easy", 1): Plan([False], end="stop")}
+        start_models_pipeline(out, FakeTrainers(plans), shipped, []).run()
+        held = champions(out)
+        assert [m.champion for m in held] == [0]
+        (out / "easy" / LINEAGE_FILE).unlink()
+
+        with pytest.raises(PipelineStateError, match="is not a copy of ppo_gen_000"):
+            start_models_pipeline(out, FakeTrainers(), shipped, ids).run()
+        assert champions(out) == held
+
+    def test_unrecorded_start_models_are_accepted(self, tmp_path: Path) -> None:
+        """A lineage.json written before start models were recorded goes on when
+        its first champions are copies of the listed models, and records them."""
+        shipped, ids = ship_models(tmp_path)
+        out = tmp_path / "out"
+        plans = {("easy", 3): Plan([False], end="stop")}
+        start_models_pipeline(out, FakeTrainers(plans), shipped, ids).run()
+        forget_start_models(out)
+
+        trainers = FakeTrainers()
+        resumed = start_models_pipeline(out, trainers, shipped, ids, resume=True)
+        assert resumed.run() == PipelineExit.COMPLETE
+        assert [run.champion for run in trainers.runs] == [3]
+        assert lineage(out)["start_models"] == ids
 
     def test_promotes_and_chains(self, tmp_path: Path) -> None:
         """A run whose second snapshot passes is promoted as champion 1; the next
@@ -433,6 +600,7 @@ class TestChampionPipeline:
         assert lineage(tmp_path) == {
             "champions": [m.model_id for m in promoted],
             "end": "complete",
+            "start_models": [],
         }
 
     def test_trains_one_difficulty(self, tmp_path: Path) -> None:
@@ -517,7 +685,11 @@ class TestChampionPipeline:
         assert PipelineExit.FAILED_LINEAGE == 1
         assert lineage(tmp_path, "easy")["end"] == "plateau"
         assert len(lineage(tmp_path, "easy")["champions"]) == 1
-        assert lineage(tmp_path, "medium") == {"champions": [], "end": "failed"}
+        assert lineage(tmp_path, "medium") == {
+            "champions": [],
+            "end": "failed",
+            "start_models": [],
+        }
         assert lineage(tmp_path, "hard")["end"] == "complete"
         assert len(lineage(tmp_path, "hard")["champions"]) == 2
 
@@ -526,7 +698,11 @@ class TestChampionPipeline:
             other, FakeTrainers({("easy", 0): Plan([False], end="stop")})
         )
         assert code == PipelineExit.STOPPED == 3
-        assert lineage(other) == {"champions": [], "end": None}
+        assert lineage(other) == {
+            "champions": [],
+            "end": None,
+            "start_models": [],
+        }
 
     def test_promotion(self, tmp_path: Path) -> None:
         """The champions registry holds medium champion 2 with its tags, and its
@@ -600,6 +776,7 @@ class TestChampionPipeline:
             assert lineage(out, difficulty) == {
                 "champions": [m.model_id for m in own],
                 "end": "complete",
+                "start_models": [],
             }
             for k in range(3):
                 assert (out / CHAMPIONS_DIR / f"{difficulty}-{k}.json").is_file()
@@ -800,7 +977,11 @@ class TestChampionPipeline:
         trainers = FakeTrainers({("easy", 0): Plan([False], end="interrupt")})
         code, _ = run_pipeline(tmp_path, trainers)
         assert code == PipelineExit.STOPPED == 3
-        assert lineage(tmp_path) == {"champions": [], "end": None}
+        assert lineage(tmp_path) == {
+            "champions": [],
+            "end": None,
+            "start_models": [],
+        }
 
     def test_run_without_checkpoint_starts_again(self, tmp_path: Path) -> None:
         """On --resume, a current run that saved no checkpoint starts again in a

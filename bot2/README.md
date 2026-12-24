@@ -478,7 +478,7 @@ any room is created. The output directory holds:
   report as `<difficulty>-<k>.json`. List them with
   `uv run python -m bot.cli model list --registry <out>/champions`; the `Champion`
   column shows each one's difficulty and number.
-- `<difficulty>/lineage.json`: the lineage's champions and end. Its current run is the
+- `<difficulty>/lineage.json`: the lineage's champions, end and start models. Its current run is the
   challenger after its last champion.
 - `<difficulty>/pipeline.lock`: held while that difficulty's pipeline runs.
 - `<difficulty>/challenger-<k>/`: each run's checkpoints, `gates/` reports, `spec.yaml`
@@ -506,7 +506,9 @@ thresholds in a copy of the config.
 
 A difficulty's `start_models` list shipped models, oldest first, that begin its lineage as
 its first champions, so its first run trains the champion after them. They count towards
-`champions_per_lineage` and must decide at the difficulty's interval:
+`champions_per_lineage` and must decide at the difficulty's interval. Set the list when the
+lineage begins: a champion number the lineage already holds is not copied again, and a run
+whose list differs from the one its lineage began with is refused:
 
 ```yaml
 difficulties:
