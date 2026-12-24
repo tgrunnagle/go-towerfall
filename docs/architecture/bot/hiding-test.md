@@ -58,10 +58,11 @@ runs it. `--group` repeats and defaults to every group; `--episodes` defaults to
 `--num-envs` to 48, `--seed` to 0 and `--item-drop-interval-sec` (1 to 60) to the server's 10;
 `--registry` and `--server` are as for `bot model gate`. An unknown group, a model that is not in the
 registry or does not fit the step, or a number out of range is refused before any room is created. It
-prints each group's outcomes as they end, then the table. It exits 0 when it has played every group, 1
+prints each group's outcomes as they end, then the two tables. It exits 0 when it has played every group, 1
 on an error, `--episodes` below 1 included, and 2 on another option out of range.
 
-**The table** has a row per group, `nothing` first. `--report` writes the same as JSON: `model_id`,
+**The tables**, one of win rates and one of how much the mechanics came up, have a row per group,
+`nothing` first, and fit in 80 columns. `--report` writes the same as JSON: `model_id`,
 `seed`, `settings` (`episodes`, `num_envs`, `item_drop_interval_sec`, null for the server's,
 `ticks_per_step`, `max_episode_steps` and `maps`) and `groups`, each with the fields below, its `wins`,
 `losses` and `draws`:
@@ -69,7 +70,7 @@ on an error, `--episodes` below 1 included, and 2 on another option out of range
 | Column | Field | Meaning |
 |---|---|---|
 | Matches | `matches` | Matches played |
-| Win Rate, Interval | `decisive_win_rate`, `interval` | The model's decisive win rate and its 95% Wilson interval |
+| Win Rate, Interval | `decisive_win_rate`, `interval` | The model's decisive win rate and its 95% Wilson interval, in % in the table |
 | Difference, Difference Interval | `difference`, `difference_interval` | The rate minus that of `nothing`, in points in the table, with Newcombe's 95% interval, made from the two Wilson intervals; empty (null) for `nothing` |
 | Median Match | `median_match_sec` | Median match length, in seconds of sim time |
 | At Step Limit | `step_limit_share` | Share of matches that reached the step limit |
@@ -87,7 +88,7 @@ interval is wide.
   does not win exactly half of its matches against itself.
 - A difference interval wholly below 0 says that the model uses the group.
 - No difference does not prove no use. At 1,792 matches a difference under about 3.3 points is
-  invisible, and a mechanic that hardly came up, which the last columns show, cannot cost matches.
+  invisible, and a mechanic that hardly came up, which the second table shows, cannot cost matches.
 - With seven groups, about one table in three shows a difference by chance at 95%. Repeat a surprising
   row with another seed.
 - Zero is not neutral for `terrain`: an occupancy of 0 means outside the room, which the model never

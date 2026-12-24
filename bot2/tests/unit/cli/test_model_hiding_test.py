@@ -11,6 +11,8 @@ from bot.cli.commands import model as model_cli
 from bot.cli.main import app
 from bot.cli.utils.output import console
 from bot.gym import SteppedVecEnv
+from bot.observation.input_groups import INPUT_GROUPS
+from bot.training.hiding_test import GroupResult, GroupRow
 from bot.training.registry import ModelRegistry
 from tests.unit.fake_training_server import FakeTrainingServer
 from tests.unit.registry_models import add_sb3_model
@@ -34,7 +36,7 @@ def server(monkeypatch: pytest.MonkeyPatch) -> FakeTrainingServer:
         return SteppedVecEnv(*args, transport=server.transport, **kwargs)
 
     monkeypatch.setattr(model_cli, "SteppedVecEnv", env_on_fake_server)
-    monkeypatch.setattr(console, "_width", 250)
+    monkeypatch.setattr(console, "_width", 80)
     monkeypatch.setattr(console, "_height", 50)
     return server
 
@@ -143,3 +145,34 @@ class TestHidingTestCommand:
         assert result.exit_code == 1
         assert "The hiding test failed" in result.output
         assert not report.exists()
+
+    def test_the_widest_rows_fit_80_columns(
+        self, server: FakeTrainingServer, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """At the 80 columns of redirected output, no group's numbers are cut short
+        or wrapped, even the widest that 1,792 matches give."""
+        rows = [
+            GroupRow(
+                GroupResult(
+                    group, 1_792, 0, 0, (0.9979, 1.0), 60.0, 1.0, 12.34, 1.0, 1.0
+                ),
+                -0.5011,
+                (-0.5243, -0.4777),
+            )
+            for group in INPUT_GROUPS
+        ]
+
+        console.print(model_cli._hiding_test_table(rows))
+        console.print(model_cli._mechanics_table(rows))
+
+        output = capsys.readouterr().out
+        assert "…" not in output
+        for group in INPUT_GROUPS:
+            assert [
+                [cell.strip() for cell in line.split("│")[1:-1]]
+                for line in output.splitlines()
+                if line.strip("│ ").startswith(f"{group} ")
+            ] == [
+                [group, "1792", "100.0", "99.8 to 100.0", "-50.1", "-52.4 to -47.8"],
+                [group, "60.0 s", "100.0%", "12.34", "100.0%", "100.0%"],
+            ]

@@ -46,9 +46,13 @@ def _hiding_test(
     return result.output, json.loads(report.read_text())
 
 
-def _table_row(output: str, group: str) -> list[str]:
-    line = next(line for line in output.splitlines() if f"│ {group} " in line)
-    return [cell.strip() for cell in line.split("│")[1:-1]]
+def _table_rows(output: str, group: str) -> list[list[str]]:
+    """A group's row in each of the two tables."""
+    return [
+        [cell.strip() for cell in line.split("│")[1:-1]]
+        for line in output.splitlines()
+        if line.strip("│ ").startswith(f"{group} ")
+    ]
 
 
 @pytest.mark.integration
@@ -58,9 +62,10 @@ class TestHidingTestIntegration:
         self, server_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """AC1.1: the table and the report hold a `nothing` and an `items` row of 16
-        matches each, with the same numbers. AC1.4: a second run with the same seed,
+        matches each, with the same numbers, at the 80 columns of redirected output.
+        AC1.4: a second run with the same seed,
         model and settings reports the same numbers. The registry is unchanged."""
-        monkeypatch.setattr(console, "_width", 250)
+        monkeypatch.setattr(console, "_width", 80)
         monkeypatch.setattr(console, "_height", 50)
         registry = ModelRegistry(tmp_path / "registry")
         model_id = add_sb3_model(registry, decision_ticks=12)
@@ -82,18 +87,23 @@ class TestHidingTestIntegration:
                 bounds = " to ".join(
                     f"{100 * b:+.1f}" for b in g["difference_interval"]
                 )
-            assert _table_row(output, g["group"]) == [
-                g["group"],
-                "16",
-                f"{g['decisive_win_rate']:.1%}",
-                f"{low:.1%} to {high:.1%}",
-                difference,
-                bounds,
-                f"{g['median_match_sec']:.1f} s",
-                f"{g['step_limit_share']:.1%}",
-                f"{g['item_pickups_per_min']:.2f}",
-                f"{g['item_in_room_share']:.1%}",
-                f"{g['item_held_share']:.1%}",
+            assert _table_rows(output, g["group"]) == [
+                [
+                    g["group"],
+                    "16",
+                    f"{100 * g['decisive_win_rate']:.1f}",
+                    f"{100 * low:.1f} to {100 * high:.1f}",
+                    difference,
+                    bounds,
+                ],
+                [
+                    g["group"],
+                    f"{g['median_match_sec']:.1f} s",
+                    f"{g['step_limit_share']:.1%}",
+                    f"{g['item_pickups_per_min']:.2f}",
+                    f"{g['item_in_room_share']:.1%}",
+                    f"{g['item_held_share']:.1%}",
+                ],
             ]
             # Real matches, half of whose scenarios drop items
             assert g["median_match_sec"] > 0

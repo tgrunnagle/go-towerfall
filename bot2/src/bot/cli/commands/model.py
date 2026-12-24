@@ -1177,6 +1177,7 @@ def hiding_test_command(
 
     console.print()
     console.print(_hiding_test_table(rows))
+    console.print(_mechanics_table(rows))
     if report_path is not None:
         _write_hiding_test_report(report_path, test, rows)
 
@@ -1240,25 +1241,21 @@ def _print_group_progress(row: GroupRow) -> None:
 
 
 def _hiding_test_table(rows: list[GroupRow]) -> Table:
-    """Every group's win rate, its difference from `nothing`, and how much the
-    mechanics came up."""
+    """Every group's win rate and its difference from `nothing`. It fits in 80
+    columns, the width of redirected output, so that no number is cut short."""
     table = Table(
         title="Hiding Test",
-        caption="Decisive win rate against an unmodified copy, and its difference "
-        "from hiding nothing in points, with 95% intervals",
+        caption="Decisive win rate against an unmodified copy in %, and its "
+        "difference from hiding nothing in points, with 95% intervals",
+        pad_edge=False,
     )
     table.add_column("Hidden", style="bold", no_wrap=True)
     for name in (
         "Matches",
-        "Win Rate",
+        "Win\nRate",
         "Interval",
         "Difference",
-        "Difference Interval",
-        "Median Match",
-        "At Step Limit",
-        "Pickups/min",
-        "Item in Room",
-        "Item Held",
+        "Difference\nInterval",
     ):
         table.add_column(name, justify="right")
     for row in rows:
@@ -1273,10 +1270,33 @@ def _hiding_test_table(rows: list[GroupRow]) -> Table:
         table.add_row(
             result.group,
             str(result.matches),
-            f"{result.rate:.1%}",
-            f"{low:.1%} to {high:.1%}",
+            f"{100 * result.rate:.1f}",
+            f"{100 * low:.1f} to {100 * high:.1f}",
             difference,
             difference_interval,
+        )
+    return table
+
+
+def _mechanics_table(rows: list[GroupRow]) -> Table:
+    """How long every group's matches were and how much the mechanics came up."""
+    table = Table(
+        title="How Much the Mechanics Came Up",
+        caption="Item in Room and Item Held are shares of the model's decisions",
+    )
+    table.add_column("Hidden", style="bold", no_wrap=True)
+    for name in (
+        "Median\nMatch",
+        "At Step\nLimit",
+        "Pickups\n/min",
+        "Item in\nRoom",
+        "Item\nHeld",
+    ):
+        table.add_column(name, justify="right")
+    for row in rows:
+        result = row.result
+        table.add_row(
+            result.group,
             f"{result.median_match_sec:.1f} s",
             f"{result.step_limit_share:.1%}",
             f"{result.item_pickups_per_min:.2f}",

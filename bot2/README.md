@@ -587,7 +587,7 @@ uv run python -m bot.cli model hiding-test ppo_gen_002 --registry models \
 played. The groups are `items`, `powers`, `hazards`, `room_effects`, `mechanics` (those four
 together), `arrows` and `terrain`. The default is 1,792 matches per group on every map and
 scenario, which shows a difference of about 3.3 points or more; a smaller one, and one in a
-mechanic that hardly came up (the last columns), stays invisible. With seven groups about
+mechanic that hardly came up (the second table), stays invisible. With seven groups about
 one table in three shows a difference by chance, so repeat a surprising row with another
 `--seed`. It is a diagnostic: it records nothing, and no gate reads it. See
 `docs/architecture/bot/hiding-test.md` for the groups and every column.
