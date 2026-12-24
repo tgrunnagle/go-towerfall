@@ -7,6 +7,7 @@ import (
 	"runtime/pprof"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -71,26 +72,19 @@ func TestWriteDeadline_StalledClient_Disconnected(t *testing.T) {
 		return connected
 	}
 
-	// The reader gets updates all the time, and its longest wait for one is recorded
-	longestWait := make(chan time.Duration, 1)
-	stop := make(chan struct{})
+	// The reader gets updates all the time, and its longest wait for one is recorded. It reads until
+	// the test closes its connection: if it stopped, the writes to it would block too
+	var received, longestWait atomic.Int64
 	go func() {
-		var longest time.Duration
 		last := time.Now()
 		for {
 			var msg types.Message
 			if err := reader.ws.ReadJSON(&msg); err != nil {
-				longestWait <- time.Hour
 				return
 			}
-			longest = max(longest, time.Since(last))
+			longestWait.Store(max(longestWait.Load(), int64(time.Since(last))))
 			last = time.Now()
-			select {
-			case <-stop:
-				longestWait <- longest
-				return
-			default:
-			}
+			received.Add(1)
 		}
 	}()
 
@@ -100,7 +94,7 @@ func TestWriteDeadline_StalledClient_Disconnected(t *testing.T) {
 	padding := strings.Repeat("x", 64<<10)
 	lastFree := time.Now()
 	waiting := 0
-	for start := time.Now(); isConnected(); time.Sleep(5 * time.Millisecond) {
+	for start := time.Now(); isConnected(); time.Sleep(20 * time.Millisecond) {
 		if time.Since(start) > time.Minute {
 			t.Fatal("the client that does not read is still connected after a minute")
 		}
@@ -121,9 +115,11 @@ func TestWriteDeadline_StalledClient_Disconnected(t *testing.T) {
 		t.Errorf("%d goroutines wrote or waited to write while a write blocked, want several", waiting)
 	}
 
-	close(stop)
+	// The wait for one more update counts too
+	before := received.Load()
 	st.server.queueFullUpdate(room.ID)
-	if longest := <-longestWait; longest > 2*time.Second {
+	waitUntil(t, "the other client gets another update", func() bool { return received.Load() > before })
+	if longest := time.Duration(longestWait.Load()); longest > 2*time.Second {
 		t.Errorf("the other client waited up to %v for an update, want it to get them all the time", longest)
 	}
 	waitUntil(t, "no goroutine writes or waits to write", func() bool { return writersWaiting(t, t.Name()) == 0 })
