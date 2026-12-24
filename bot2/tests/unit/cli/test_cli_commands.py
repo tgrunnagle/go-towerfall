@@ -451,7 +451,8 @@ class TestTrainStartupErrors:
         result = runner.invoke(app, ["train", "resume", "--checkpoint", str(missing)])
 
         assert result.exit_code == 2  # typer: the file does not exist
-        output = " ".join(strip_ansi(result.output).split())
+        # A long temp path (as on macOS) wraps the message inside rich's error box.
+        output = " ".join(strip_ansi(result.output).replace("│", " ").split())
         assert "does not exist" in output
         assert "predates" not in output
 
