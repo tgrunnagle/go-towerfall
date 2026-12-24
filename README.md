@@ -102,8 +102,9 @@ frontend at `http://localhost:24001`. A plain `docker compose up --build -d` use
 
 The Bot Service has no host port: players reach it through the backend. The game master of a
 game, at first its creator, picks a difficulty and adds and removes bots with the buttons in
-the "Bots" section of the game page. A script can add one through the API, with the game master's token. The room
-ID and the player's token are in the address of the game page (`roomId` and `playerToken`):
+the "Bots" section of the game page. A script can add one through the API, with the game
+master's token. The room ID and the player's token are in the address of the game page
+(`roomId` and `playerToken`):
 
 ```bash
 curl -X POST http://localhost:<backend port>/api/rooms/<roomId>/bots \

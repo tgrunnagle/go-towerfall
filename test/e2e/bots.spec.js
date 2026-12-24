@@ -44,11 +44,7 @@ test('bots added by difficulty join with its mark in their names, and move', asy
   expect(await hard.json()).toMatchObject({ success: true });
   await expectPlayers(alice, ['Alice', 'Robot (H)']);
 
-  // It follows Alice when she walks away
-  const startX = await xOf(alice, 'Robot (H)');
-  await alice.keyboard.down('d');
-  await expect.poll(async () => Math.abs(await xOf(alice, 'Robot (H)') - startX)).toBeGreaterThan(40);
-  await alice.keyboard.up('d');
+  await expectFollows(alice, 'Robot (H)');
 
   const easy = await addBot(alice, { difficulty: 'easy' });
   expect(await easy.json()).toMatchObject({ success: true });
@@ -121,6 +117,14 @@ async function addBotWithButton(page, name, players) {
 // The x of a player, as the game client of the page holds it
 const xOf = async (page, name) => (await heldPlayers(page)).find(player => player.name === name)?.x;
 
+// The player of the page walks to the right, and the bot follows it
+async function expectFollows(page, name) {
+  const startX = await xOf(page, name);
+  await page.keyboard.down('d');
+  await expect.poll(async () => Math.abs(await xOf(page, name) - startX)).toBeGreaterThan(40);
+  await page.keyboard.up('d');
+}
+
 // The end of the dash cooldown of a player, in sim ms, which a dash moves on
 const dashCooldownOf = (page, name) => page.evaluate((name) =>
   Object.values(window.gameInstance.gameStateManager.gameObjects)
@@ -136,11 +140,7 @@ test('the game master adds a bot with a button, and it moves, and removes it', a
   await addBotWithButton(alice, 'Bot 1 (M)', ['Alice', 'Bot 1 (M)']);
   await expectListed(alice, ['Bot 1 (M)']);
 
-  // It follows Alice when she walks away
-  const startX = await xOf(alice, 'Bot 1 (M)');
-  await alice.keyboard.down('d');
-  await expect.poll(async () => Math.abs(await xOf(alice, 'Bot 1 (M)') - startX)).toBeGreaterThan(40);
-  await alice.keyboard.up('d');
+  await expectFollows(alice, 'Bot 1 (M)');
 
   await removeButton(alice, 'Bot 1 (M)').click();
   await expectListed(alice, []);
@@ -152,16 +152,15 @@ test('the game master picks the difficulty of each bot, whose name has its mark'
   const alice = await newPlayerPage();
   await createGame(alice, 'Alice', { mapType: OPEN_MAP_TYPE });
 
+  // selectOption gives no focus by itself, as a click or a key of a player does
+  await difficultyChoice(alice).focus();
+  await expect(difficultyChoice(alice)).toBeFocused();
   await difficultyChoice(alice).selectOption('Hard');
   await expect(difficultyChoice(alice)).not.toBeFocused();
   await addBotWithButton(alice, 'Bot 1 (H)', ['Alice', 'Bot 1 (H)']);
   await expectListed(alice, ['Bot 1 (H)']);
 
-  // It follows Alice when she walks away
-  const startX = await xOf(alice, 'Bot 1 (H)');
-  await alice.keyboard.down('d');
-  await expect.poll(async () => Math.abs(await xOf(alice, 'Bot 1 (H)') - startX)).toBeGreaterThan(40);
-  await alice.keyboard.up('d');
+  await expectFollows(alice, 'Bot 1 (H)');
 
   // The choice keeps its value after an add, and the next number counts the marked name
   await expect(difficultyChoice(alice)).toHaveValue('hard');
