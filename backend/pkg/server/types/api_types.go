@@ -86,9 +86,12 @@ type GameUpdate struct {
 	// its ID. The rest of the update is the truth, for spectators only: send a player what For
 	// returns
 	Cloaked map[string]map[string]interface{} `json:"-"`
-	// GameMasterID is the ID of the player who may manage the room's bots. Every full update has
-	// it, and leaves it out while the room has none; other updates always leave it out
+	// GameMasterID is the ID of the player or spectator who may manage the room's bots. Every full
+	// update has it, and leaves it out while the room has none; other updates always leave it out
 	GameMasterID string `json:"gameMasterId,omitempty"`
+	// GameMasterName is the name that the game master joined with, in every update that has
+	// GameMasterID and in no other. A spectator has no state in ObjectStates that would tell it
+	GameMasterName string `json:"gameMasterName,omitempty"`
 	// Settings are the room's settings. Every full update of a room that is not a training room
 	// has them; other updates, and every update of a training room, leave them out
 	Settings *RoomSettings `json:"settings,omitempty"`

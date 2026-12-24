@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"math"
+	"net"
 	"net/http"
 	"net/netip"
 	"sync"
@@ -26,12 +27,17 @@ const (
 	// Time to keep inactive rooms before cleanup
 	ROOM_CLEANUP_INTERVAL = 1 * time.Minute
 	ROOM_INACTIVE_TIMEOUT = 10 * time.Minute
+	// The same while a person is connected, who may only watch and so send nothing. It ends, so
+	// that a forgotten tab does not hold a room forever. Training and stepped rooms do not have it
+	ROOM_CONNECTED_INACTIVE_TIMEOUT = 4 * time.Hour
 	// Time a room may go without a connection or activity of a person, whether bots play on
 	// in it or nobody does. It leaves a person time to reload the page or get their connection
 	// back. Training and stepped rooms have only ROOM_INACTIVE_TIMEOUT
 	ROOM_UNATTENDED_TIMEOUT = 1 * time.Minute
 	// Time a bot player may be in a room without a connection
 	BOT_CONNECT_TIMEOUT = 30 * time.Second
+	// Time a write to a WebSocket connection may take before the connection is closed
+	WEBSOCKET_WRITE_TIMEOUT = 10 * time.Second
 )
 
 var upgrader = websocket.Upgrader{
@@ -67,6 +73,25 @@ type Connection struct {
 	// client is the client of the request that opened the connection, and the zero value
 	// while the client limits are off
 	client netip.Prefix
+}
+
+// writeLocked writes a message to the connection. A client that stopped reading blocks the write
+// once the buffers are full, so one that takes longer than WEBSOCKET_WRITE_TIMEOUT closes the
+// connection: its read goroutine then handles the disconnect, and the writes that wait for
+// WriteMutex fail at once. The caller must hold WriteMutex.
+func (c *Connection) writeLocked(message types.Message) error {
+	if err := c.connection.SetWriteDeadline(time.Now().Add(WEBSOCKET_WRITE_TIMEOUT)); err != nil {
+		return err
+	}
+	err := c.connection.WriteJSON(message)
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		// The writes after it get the same error, and find the connection closed
+		if c.connection.Close() == nil {
+			log.Printf("Closed connection %s: a write took longer than %v", c.ID, WEBSOCKET_WRITE_TIMEOUT)
+		}
+	}
+	return err
 }
 
 // Server handles WebSocket connections and game state
@@ -412,6 +437,28 @@ func (s *Server) forgetRoomLocked(roomID string) {
 	delete(s.lastPersonConnected, roomID)
 }
 
+// hasConnectedPersonLocked reports whether a person, player or spectator, has a connection to a
+// room. The caller must hold serverLock.
+func (s *Server) hasConnectedPersonLocked(roomID string) bool {
+	for _, conn := range s.connectionsByRoom[roomID] {
+		if !conn.isBot {
+			return true
+		}
+	}
+	return false
+}
+
+// isInactiveLocked reports whether a room has been without activity for too long: for
+// ROOM_CONNECTED_INACTIVE_TIMEOUT while a person is connected, and otherwise, as always in a
+// training or stepped room, for ROOM_INACTIVE_TIMEOUT. The caller must hold serverLock.
+func (s *Server) isInactiveLocked(room *GameRoom, now time.Time) bool {
+	timeout := ROOM_INACTIVE_TIMEOUT
+	if !room.IsTrainingMode() && !room.IsStepped() && s.hasConnectedPersonLocked(room.ID) {
+		timeout = ROOM_CONNECTED_INACTIVE_TIMEOUT
+	}
+	return now.Sub(s.lastActivity[room.ID]) > timeout
+}
+
 // isUnattendedLocked reports whether a room has had no connection of a person for
 // ROOM_UNATTENDED_TIMEOUT, and records the time if it has one now. A training room or a stepped
 // room is never unattended: its client may drive it over HTTP alone. The caller must hold
@@ -420,11 +467,9 @@ func (s *Server) isUnattendedLocked(room *GameRoom, now time.Time) bool {
 	if room.IsTrainingMode() || room.IsStepped() {
 		return false
 	}
-	for _, conn := range s.connectionsByRoom[room.ID] {
-		if !conn.isBot {
-			s.lastPersonConnected[room.ID] = now
-			return false
-		}
+	if s.hasConnectedPersonLocked(room.ID) {
+		s.lastPersonConnected[room.ID] = now
+		return false
 	}
 	last, seen := s.lastPersonConnected[room.ID]
 	if !seen {
@@ -528,9 +573,9 @@ func viewOf(update, othersView *types.GameUpdate, playerID string, isSpectator b
 
 // writeToRoomConnection writes a message about a room to one of its connections. Callers
 // run it on a goroutine per connection, so that a connection that stopped reading holds
-// up nobody but itself. It drops the message if the connection has left the room since:
-// a client that went on to another room must not see updates of the old one after the
-// RejoinGameResponse, which waits for WriteMutex too.
+// up nobody but itself, until writeLocked closes it. It drops the message if the
+// connection has left the room since: a client that went on to another room must not see
+// updates of the old one after the RejoinGameResponse, which waits for WriteMutex too.
 func (s *Server) writeToRoomConnection(roomID string, conn *Connection, message types.Message) error {
 	// Lock the connection before writing to prevent concurrent writes
 	conn.WriteMutex.Lock()
@@ -542,7 +587,7 @@ func (s *Server) writeToRoomConnection(roomID string, conn *Connection, message 
 	if !inRoom {
 		return nil
 	}
-	return conn.connection.WriteJSON(message)
+	return conn.writeLocked(message)
 }
 
 func (s *Server) runProcessSpectatorUpdateQueue() {
@@ -646,7 +691,7 @@ func (s *Server) removeInactiveRooms() {
 		}
 		var reason string
 		switch {
-		case now.Sub(s.lastActivity[roomID]) > ROOM_INACTIVE_TIMEOUT:
+		case s.isInactiveLocked(room, now):
 			reason = removedInactive
 		case !room.hasPeople():
 			reason = removedEmpty

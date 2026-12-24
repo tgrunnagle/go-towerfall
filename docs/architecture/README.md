@@ -147,8 +147,8 @@ Each term links to the section that defines it.
 - **Settings** and **optional features**: a room's choices, which the game master can change,
   and the features they can turn off ([matches](backend/matches.md#matches),
   [match settings](backend/match-settings.md)).
-- **Game master**: the player of a room who may manage its bots, change its settings, pause a
-  match at its end and move players between teams ([match settings](backend/match-settings.md#game-master)).
+- **Game master**: the player or spectator of a room who may manage its bots, change its settings,
+  pause a match at its end and move players between teams ([match settings](backend/match-settings.md#game-master)).
 - **Item** and **kind**: an object a player takes by touching it, and what it does
   ([items](backend/items.md#item)).
 - **Bot player**: a player that joined with `isBot: true` ([bot players](backend/bot-api.md#bot-players)).
