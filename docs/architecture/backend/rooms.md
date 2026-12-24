@@ -39,8 +39,9 @@ Central coordinator managing WebSocket connections and game state broadcasting.
     person, player or spectator, is connected only after 4 hours (`ROOM_CONNECTED_INACTIVE_TIMEOUT`,
     `isInactiveLocked()`): who only watches sends nothing, and a forgotten tab must not hold a room
     forever.
-  - Activity is a message, a join, a connection or a disconnection of a person, or a request of the
-    game master. So a click or a movement key starts the time over, also for a spectator.
+  - Activity is a message, a join, a connection, a disconnection or an action over HTTP of a person,
+    a request of the game master, a reset of the room, or a training step. So a click or a movement
+    key starts the time over, also for a spectator.
   - Training and stepped rooms are inactive after 10 minutes, with a person connected or not, and are
     never removed for want of a connected person
 - `runGameMasterChecks()` - Once a second, passes on the role of each [game

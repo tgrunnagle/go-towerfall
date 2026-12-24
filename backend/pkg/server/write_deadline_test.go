@@ -95,7 +95,8 @@ func TestWriteDeadline_StalledClient_Disconnected(t *testing.T) {
 	}()
 
 	// Updates fill the buffers to the client that does not read, until a write blocks and keeps
-	// WriteMutex. lastFree is the last time that nothing was being written
+	// WriteMutex. lastFree is the last time that nothing was being written, up to that block: the
+	// mutex is free again once the connection is closed, a moment before the server forgets it
 	padding := strings.Repeat("x", 64<<10)
 	lastFree := time.Now()
 	waiting := 0
@@ -103,7 +104,7 @@ func TestWriteDeadline_StalledClient_Disconnected(t *testing.T) {
 		if time.Since(start) > time.Minute {
 			t.Fatal("the client that does not read is still connected after a minute")
 		}
-		if stalledConn.WriteMutex.TryLock() {
+		if waiting == 0 && stalledConn.WriteMutex.TryLock() {
 			stalledConn.WriteMutex.Unlock()
 			lastFree = time.Now()
 		}

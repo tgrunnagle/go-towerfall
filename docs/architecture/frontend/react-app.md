@@ -156,9 +156,9 @@ Above the game the page shows "Game master: <name>" for the room's [game
 master](../backend/match-settings.md#game-master), the player or spectator who may manage its bots,
 and "Game master: you" to the game master itself. With none it shows nothing. `GameModule` takes it
 from the newest full update (`gameMasterId` and `gameMasterName`: a spectator has no player state to
-take the name from) and passes each change to the page through `onGameMasterChange`, as it passes the
-room's name through `onGameInfoChange`. An update that is not full, or a full one older than the last applied, leaves it
-as it is.
+take the name from) and passes each change to the page through `onGameMasterChange`, as it passes
+the room's name through `onGameInfoChange`. An update that is not full, or a full one older than the
+last applied, leaves it as it is.
 
 **Settings.** In a room with settings (not a training room) the page shows a "Settings" button,
 which opens the "Advanced options" window of the create form

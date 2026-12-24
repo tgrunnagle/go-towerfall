@@ -122,8 +122,8 @@ type GameRoom struct {
 	updateSeq int64
 	// LockObject guards the room's players, stats, training state and game master
 	LockObject sync.Mutex
-	// gameMasterID is the ID of the player or spectator who may manage the room's bots, or "" if there is
-	// none (see game_master.go). It is guarded by LockObject
+	// gameMasterID is the ID of the player or spectator who may manage the room's bots, or ""
+	// if there is none (see game_master.go). It is guarded by LockObject
 	gameMasterID string
 	// now reads the wall clock, for the connections of the players. It is set once during
 	// construction

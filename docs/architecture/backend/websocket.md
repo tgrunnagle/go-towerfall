@@ -120,8 +120,8 @@ master](match-settings.md#game-master), and `gameMasterName`, the name it joined
 both out while the room has none. The two are read in one hold of `LockObject`, so they always
 belong together. The name is there because a game master who spectates has no state in
 `objectStates`. Other updates always leave both out. A change of the role sends a full update at
-once. They name a player, which every update does anyway, so they tell nothing about where a cloaked
-one is.
+once. They say who the game master is and nothing about a position, so they do not tell where a
+cloaked player is.
 
 **Room effects:** every `GameState` message carries `roomEffects` while a [room item](items.md#item)
 acts, full updates included, so a player who joins sees it at once. It maps each kind to the sim

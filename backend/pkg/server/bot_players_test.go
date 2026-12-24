@@ -24,7 +24,7 @@ func joinBot(t *testing.T, s *Server, created CreateGameHTTPResponse) JoinGameHT
 	return joined
 }
 
-// makeInactive sets the last activity of a room to longer ago than the cleanup allows.
+// makeInactive sets the last activity of a room to longer ago than ROOM_INACTIVE_TIMEOUT.
 func makeInactive(s *Server, room *GameRoom) time.Time {
 	return ageLastActivity(s, room, ROOM_INACTIVE_TIMEOUT+time.Minute)
 }
