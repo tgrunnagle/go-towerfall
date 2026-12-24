@@ -186,6 +186,11 @@ Each term links to the section that defines it.
   ([lineup trainer](bot/lineups.md#lineup-trainer-traininglineups)).
 - **Lineage** and **challenger run**: the champions of one difficulty, and one lineup run that
   tries to produce the next champion ([champion pipeline](bot/evaluation-and-champions.md#champion-pipeline-trainingchampion_pipelinepy)).
+- **Recipe** and **recipe version**: the settings that decide how a lineage's models are trained
+  (network, PPO settings, schedules, rewards, scenarios, item and lava settings, decision steps
+  and episode limit, but not the gate, seed, budget, room count, or snapshot and
+  checkpoint intervals), and the number the pipeline config gives them
+  ([champion pipeline](bot/evaluation-and-champions.md#champion-pipeline-trainingchampion_pipelinepy)).
 - **Champion**, **champion gate** and **cell**: a model the champion pipeline promoted, the cells
   a model must all pass to become the next champion, and one measured rate in it
   ([evaluation](bot/evaluation-and-champions.md#evaluation-trainingpolicy_rolloutpy)).

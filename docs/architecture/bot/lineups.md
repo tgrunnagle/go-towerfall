@@ -72,7 +72,7 @@ snapshots as self-play does. The learner, snapshots, generations and the opponen
   rule-based shares of a `pool` seat's draws, default 0.5, 0.3 and 0.2, which must sum to 1),
   evaluation episodes (default 200), extra evaluations (each an `opponent` and `num_opponents`, 1 to
   3, and an optional `teammate`, see Snapshots below), a `gate` (the champion gate, see Gate below)
-  and notes. It is read with
+  notes, and the `recipe` its snapshots record (see Snapshots below). It is read with
   `yaml.safe_load` and validated by Pydantic, which refuses unknown keys, an empty lineup or seat, a
   seat with both rule-based stages, a `decision_steps` below 1 or above 12, room settings that break
   a rule, a stop step past the planned steps, `network` together with `init_model_id`, neither of
@@ -155,8 +155,10 @@ from the `rule_based` evaluation. A new network's first snapshot has no model be
 evaluated against `rule_based` and the extra evaluations only, and its `opponent_model_id` is None.
 Every evaluation plays the learner at the spec's `decision_steps`, and the snapshot records
 `4 × decision_steps` as its `decision_ticks`. The metadata's `hyperparameters` hold the PPO
-settings, the schedules, the rewards (`team_reward` among them) and `lineup_spec` (the spec's name and SHA-256), `notes` are
-the spec's notes, and `total_episodes` and `training_duration_seconds` count the training episodes
+settings, the schedules, the rewards (`team_reward` among them) and `lineup_spec` (the spec's name and SHA-256), `recipe` is the
+spec's (a version and fingerprint, which the
+[champion pipeline](evaluation-and-champions.md#champion-pipeline-trainingchampion_pipelinepy) sets;
+a spec run by hand may leave it out), `notes` are the spec's notes, and `total_episodes` and `training_duration_seconds` count the training episodes
 and wall-clock seconds of the process that took it. The snapshot joins the pool and becomes
 `latest`.
 

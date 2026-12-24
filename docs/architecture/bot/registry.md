@@ -15,7 +15,7 @@
 | Reference | Description |
 |-----------|-------------|
 | [model_registry.py](../../../bot2/src/bot/training/registry/model_registry.py) | `ModelRegistry` - Versioned model storage; `check_model_spaces()`, `check_checkpoint_spaces()`; `ModelNotFoundError`, `ModelFileMissingError`, `ModelAlreadyExistsError`, `LegacyModelError`, `ModelSpaceMismatchError` |
-| [model_metadata.py](../../../bot2/src/bot/training/registry/model_metadata.py) | `ModelMetadata`, `ModelFormat`, `Difficulty`, `NetworkArchitecture`, `TrainingMetrics`, `OpponentEvaluation`, `PlayCounts` |
+| [model_metadata.py](../../../bot2/src/bot/training/registry/model_metadata.py) | `ModelMetadata`, `ModelFormat`, `Difficulty`, `RecipeVersion`, `NetworkArchitecture`, `TrainingMetrics`, `OpponentEvaluation`, `PlayCounts` |
 | [code_version.py](../../../bot2/src/bot/training/registry/code_version.py) | `checkout_commit()` - The commit of the checkout the process runs from |
 | [storage_backend.py](../../../bot2/src/bot/training/registry/storage_backend.py) | `StorageBackend`, `RegistryIndex` - File-based persistence and the index |
 
@@ -137,6 +137,17 @@ gate](evaluation-and-champions.md#evaluation-trainingpolicy_rolloutpy) has passe
 run that the pipeline did not promote, each copied with its difficulty and champion 0 as tags, so
 that [balance](balance.md) and `bot model list` treat it as its difficulty's champion.
 
+`ModelMetadata.recipe` (`RecipeVersion`) is the
+[recipe](evaluation-and-champions.md#champion-pipeline-trainingchampion_pipelinepy) that trained the
+model: `version`, the pipeline config's `recipe_version`, and `fingerprint`, the SHA-256 of its
+settings. The lineup trainer copies it from its spec (`register_sb3_model(recipe=)`), so every
+snapshot of a pipeline run has it, and `register_copy()` keeps it, so a champion has its snapshot's.
+It is `None` for a model trained without one, such as by `bot train start` or a lineup spec that
+leaves it out, and in metadata written before it existed, the shipped models' included; it is not
+part of the model's ID. `bot model list` prints the version in its `Recipe` column and
+`bot model show` the version and fingerprint as `Recipe Version`; both print `unversioned` for
+`None`.
+
 `ModelMetadata.git_commit` is the commit of the checkout that trained the model, read once per
 process: at setup for the CLI orchestrator, and at the first registration for the lineup trainer and
 the champion pipeline, which may be hours after the run started. `register_copy()` keeps the source's
@@ -147,8 +158,10 @@ checkout had uncommitted changes.
 `NetworkArchitecture.action_dims` (SB3 entries) lists the choices per action component, read from
 the model's `MultiDiscrete` (or `Discrete`) action space. `action_size` is the total number of
 logits, the sum of `action_dims`. For an SB3 model `observation_size` is read from its observation
-space, and `hidden_size`, `actor_hidden` and `critic_hidden` keep their defaults and do not describe
-its network.
+space, and `hidden_size`, `actor_hidden` and `critic_hidden` keep their defaults (256, 128 and 128)
+and do not describe its network. Its layers are in its `hyperparameters` (`network.hidden_sizes`),
+from which `bot model show` prints `Hidden Sizes` (`unknown` if they are not recorded); for a native
+model it prints the three fields.
 
 ## Metrics Logging (`training/metrics/`)
 

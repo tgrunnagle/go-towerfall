@@ -169,11 +169,12 @@ train_pipeline.py pipeline.yaml --difficulty <d> --url <its own server> --out <d
     (one process per difficulty; several may share <dir> at once)
     ↓
 load_pipeline_config() → every difficulty's specs built and validated
-<d> not listed, <dir>/pipeline.json or <dir>/STOP there → exit 2
+<d> not listed, <dir>/pipeline.json or <dir>/STOP there, or the recipe changed without a higher
+    recipe_version → exit 2
     ↓
 hold <dir>/<d>/pipeline.lock; until the lineage ends:
     <dir>/<d>/challenger-<k>/: registry/ ← copy_model(the lineage's champions)
-                               spec.yaml ← the template, lineups, gate
+                               spec.yaml ← the template, lineups, gate, recipe
     LineupTrainer.run() (new network for k = 0, else from champion k-1)
         passed → register_copy() into <dir>/champions/ (shared, under its lock)
                  with difficulty and champion k
