@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 from rich.table import Table
@@ -46,7 +47,6 @@ from bot.training.champion_gate import (
     GateCell,
     GateConfig,
     GateConfigError,
-    GateResult,
     check_previous,
     load_gate_config,
     load_gate_player,
@@ -636,6 +636,17 @@ def evaluate_model(
     console.print(table)
 
 
+def _write_report(
+    report_path: Path, report: dict[str, Any], error: Callable[[str], typer.Exit]
+) -> None:
+    """Write a command's report as JSON, or exit as its error function says."""
+    try:
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text(json.dumps(report, indent=2) + "\n")
+    except OSError as e:
+        raise error(f"Cannot write the report: {e}") from None
+
+
 GATE_EXIT_PASS = 0
 GATE_EXIT_FAIL = 1
 GATE_EXIT_ERROR = 2
@@ -755,7 +766,7 @@ def gate_model(
     console.print()
     console.print(_gate_table(result.cells, result.not_run))
     if report_path is not None:
-        _write_gate_report(report_path, result)
+        _write_report(report_path, result.to_dict(), _gate_error)
     if result.passed:
         console.print(f"[bold green]Gate passed:[/bold green] {model_id}")
         raise typer.Exit(GATE_EXIT_PASS)
@@ -840,15 +851,6 @@ def _print_cell_progress(result: CellResult) -> None:
         f"{result.lower_bound:.3f}, threshold {result.cell.threshold:.2f}, "
         f"{result.episodes} episodes)"
     )
-
-
-def _write_gate_report(report_path: Path, result: GateResult) -> None:
-    """Write the gate's result as JSON, or exit 2."""
-    try:
-        report_path.parent.mkdir(parents=True, exist_ok=True)
-        report_path.write_text(json.dumps(result.to_dict(), indent=2) + "\n")
-    except OSError as e:
-        raise _gate_error(f"Cannot write the report: {e}") from None
 
 
 BALANCE_EXIT_BALANCED = 0
@@ -950,7 +952,7 @@ def balance_command(
     console.print(_balance_table(result.pairings))
     _print_balance_judgement(result)
     if report_path is not None:
-        _write_balance_report(report_path, result)
+        _write_report(report_path, result.to_dict(), _balance_error)
     raise typer.Exit(
         BALANCE_EXIT_BALANCED if result.balanced else BALANCE_EXIT_UNBALANCED
     )
@@ -1077,15 +1079,6 @@ def _print_balance_judgement(result: BalanceResult) -> None:
     console.print(f"[bold]Next:[/bold] {result.next_step()}")
 
 
-def _write_balance_report(report_path: Path, result: BalanceResult) -> None:
-    """Write the evaluation's result as JSON, or exit 2."""
-    try:
-        report_path.parent.mkdir(parents=True, exist_ok=True)
-        report_path.write_text(json.dumps(result.to_dict(), indent=2) + "\n")
-    except OSError as e:
-        raise _balance_error(f"Cannot write the report: {e}") from None
-
-
 @app.command("hiding-test")
 def hiding_test_command(
     model_id: Annotated[str, typer.Argument(help="Registry ID of the model to test")],
@@ -1179,7 +1172,7 @@ def hiding_test_command(
     console.print(_hiding_test_table(rows))
     console.print(_mechanics_table(rows))
     if report_path is not None:
-        _write_hiding_test_report(report_path, test, rows)
+        _write_report(report_path, test.report(rows), _hiding_test_error)
 
 
 def _hiding_test_error(message: str) -> typer.Exit:
@@ -1304,17 +1297,6 @@ def _mechanics_table(rows: list[GroupRow]) -> Table:
             f"{result.item_held_share:.1%}",
         )
     return table
-
-
-def _write_hiding_test_report(
-    report_path: Path, test: HidingTest, rows: list[GroupRow]
-) -> None:
-    """Write the run as JSON, or exit."""
-    try:
-        report_path.parent.mkdir(parents=True, exist_ok=True)
-        report_path.write_text(json.dumps(test.report(rows), indent=2) + "\n")
-    except OSError as e:
-        raise _hiding_test_error(f"Cannot write the report: {e}") from None
 
 
 @app.command("delete")
