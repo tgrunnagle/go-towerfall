@@ -453,31 +453,41 @@ func TestGameMaster_FullUpdate(t *testing.T) {
 	alice := st.connect(room, created.PlayerID, created.PlayerToken)
 	bobClient := st.connect(room, bob.PlayerID, bob.PlayerToken)
 
-	bobClient.fullUpdateWhere(5*time.Second, func(update types.GameUpdate) bool {
+	assertNamesGameMaster(t, bobClient.fullUpdateWhere(5*time.Second, func(update types.GameUpdate) bool {
 		return update.GameMasterID == created.PlayerID
-	})
+	}), "first")
 	// Moving makes updates that are not full
 	alice.key("D", true)
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(bobClient.updateNotFull(), &fields); err != nil {
 		t.Fatal(err)
 	}
-	if raw, has := fields["gameMasterId"]; has {
-		t.Errorf("an update that is not full has gameMasterId %s", raw)
+	for _, field := range []string{"gameMasterId", "gameMasterName"} {
+		if raw, has := fields[field]; has {
+			t.Errorf("an update that is not full has %s %s", field, raw)
+		}
 	}
 
 	alice.exit()
-	bobClient.fullUpdateWhere(2*time.Second, func(update types.GameUpdate) bool {
+	assertNamesGameMaster(t, bobClient.fullUpdateWhere(2*time.Second, func(update types.GameUpdate) bool {
 		return update.GameMasterID == bob.PlayerID
-	})
+	}), "bob")
 
 	// Without a game master the field is left out
 	bobClient.exit()
 	spectator := joinRoom(t, st.server, created, "spectator", true)
 	spectatorClient := st.connect(room, spectator.PlayerID, spectator.PlayerToken)
 	update := spectatorClient.fullUpdateWhere(5*time.Second, func(types.GameUpdate) bool { return true })
-	if update.GameMasterID != "" {
-		t.Errorf("game master of a room without one = %q, want none", update.GameMasterID)
+	if update.GameMasterID != "" || update.GameMasterName != "" {
+		t.Errorf("game master of a room without one = %q, %q, want none", update.GameMasterID, update.GameMasterName)
+	}
+}
+
+// assertNamesGameMaster checks the name of the game master in a full update.
+func assertNamesGameMaster(t *testing.T, update types.GameUpdate, want string) {
+	t.Helper()
+	if update.GameMasterName != want {
+		t.Errorf("name of the game master = %q, want %q", update.GameMasterName, want)
 	}
 }
 

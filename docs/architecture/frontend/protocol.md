@@ -89,8 +89,8 @@ read the states. `GameStateManager` never goes back to an older state:
   remove an object a newer message added.
 - The theme follows the newest full update that carried `mapTheme`, so a late full update of a map
   the room has left changes neither the blocks nor the theme.
-- The game master follows the newest full update, which carries `gameMasterId` unless the room has
-  none (see [GamePage](react-app.md#gamepage-pagesgamepagejs)). So do the teams of the Teams section, from its `scores`.
+- The game master follows the newest full update, which carries `gameMasterId` and `gameMasterName`
+  unless the room has none (see [GamePage](react-app.md#gamepage-pagesgamepagejs)). So do the teams of the Teams section, from its `scores`.
 - `trainingInfo` and `match` each follow the newest message that carried them. A full update
   without `match`, not older than the match shown, means the room switched to free play: the client
   drops `match` and what hangs on it (the lava, the countdown, the item vote, the replay and the kill

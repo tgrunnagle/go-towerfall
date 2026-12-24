@@ -432,7 +432,7 @@ class Game {
     this.gameStateManager.handleGameStateUpdate(payload);
     if (namesGameMaster) {
       const id = payload.gameMasterId;
-      this.setGameMaster(id ? { id, name: payload.objectStates?.[id]?.name ?? '', isYou: id === this.playerInfo?.playerId } : null);
+      this.setGameMaster(id ? { id, name: payload.gameMasterName ?? '', isYou: id === this.playerInfo?.playerId } : null);
       this.setTeams(teamsOf(payload.match));
     }
     if (isRoundStart(previousMatch, this.gameStateManager.match)) this.resendMoveKeys();

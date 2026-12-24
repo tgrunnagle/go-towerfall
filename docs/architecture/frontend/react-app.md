@@ -153,11 +153,11 @@ name of the rejoin. Below it the page shows "Player Name", "Room Code" and "Pass
 set, from `onGameInfoChange`, so from the `RejoinGameResponse`.
 
 Above the game the page shows "Game master: <name>" for the room's [game
-master](../backend/match-settings.md#game-master), the player who may manage its bots, and "Game
-master: you" to the game master itself. With none it shows nothing. `GameModule` takes it from the
-newest full update (`gameMasterId`, with the name from that player's state in the same update) and
-passes each change to the page through `onGameMasterChange`, as it passes the room's name through
-`onGameInfoChange`. An update that is not full, or a full one older than the last applied, leaves it
+master](../backend/match-settings.md#game-master), the player or spectator who may manage its bots,
+and "Game master: you" to the game master itself. With none it shows nothing. `GameModule` takes it
+from the newest full update (`gameMasterId` and `gameMasterName`: a spectator has no player state to
+take the name from) and passes each change to the page through `onGameMasterChange`, as it passes the
+room's name through `onGameInfoChange`. An update that is not full, or a full one older than the last applied, leaves it
 as it is.
 
 **Settings.** In a room with settings (not a training room) the page shows a "Settings" button,

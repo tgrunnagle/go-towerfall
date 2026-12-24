@@ -110,9 +110,12 @@ always leave it out. The full update of the tick that puts them in effect carrie
 and no `pendingSettings`.
 
 **Game master:** every full update carries `gameMasterId`, the ID of the room's [game
-master](match-settings.md#game-master), and leaves it out while the room has none. Other updates
-always leave it out. A change of the role sends a full update at once. It names a player, which
-every update does anyway, so it tells nothing about where a cloaked one is.
+master](match-settings.md#game-master), and `gameMasterName`, the name it joined with, and leaves
+both out while the room has none. The two are read in one hold of `LockObject`, so they always
+belong together. The name is there because a game master who spectates has no state in
+`objectStates`. Other updates always leave both out. A change of the role sends a full update at
+once. They name a player, which every update does anyway, so they tell nothing about where a cloaked
+one is.
 
 **Room effects:** every `GameState` message carries `roomEffects` while a [room item](items.md#item)
 acts, full updates included, so a player who joins sees it at once. It maps each kind to the sim

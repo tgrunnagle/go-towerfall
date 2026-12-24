@@ -192,7 +192,7 @@ in the room without a connection, and the role also passes on after a time witho
 - The role ends with the room. A reset of the room and a new match do not change it.
 - A role that passes, or a game master that has had no connection for 30 s, ends a
   [pause](matches.md#matches) that it holds, and the next match starts.
-- Every full update names the game master (`gameMasterId`, see [WebSocket
+- Every full update names the game master (`gameMasterId` and `gameMasterName`, see [WebSocket
   Protocol](websocket.md#websocket-protocol)), and a change of the role sends one at once.
 - The room learns who has a connection from the server: after each change to `connectionsByRoom`,
   and under `serverLock`, the server hands it the set of players with a connection

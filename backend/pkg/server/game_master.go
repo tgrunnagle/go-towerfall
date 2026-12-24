@@ -29,6 +29,17 @@ func (r *GameRoom) GameMasterID() string {
 	return r.gameMasterID
 }
 
+// gameMaster returns the ID of the room's game master and the name it joined with, read in one
+// hold, or two empty strings if the room has none.
+func (r *GameRoom) gameMaster() (id, name string) {
+	r.LockObject.Lock()
+	defer r.LockObject.Unlock()
+	if master, inRoom := r.Players[r.gameMasterID]; inRoom {
+		return master.ID, master.Name
+	}
+	return "", ""
+}
+
 // gameMasterByToken returns the player or spectator of this room that a token belongs to, or
 // nil if there is none, and whether it is the game master.
 func (r *GameRoom) gameMasterByToken(token string) (*ConnectedPlayer, bool) {

@@ -358,6 +358,7 @@ func fullUpdateLocked(room *GameRoom) *types.GameUpdate {
 			pending.RoomName = room.name
 		}
 	}
+	gameMasterID, gameMasterName := room.gameMaster()
 	return &types.GameUpdate{
 		Seq:             room.nextUpdateSeq(),
 		SimTimeMs:       room.SimTimeMs(),
@@ -368,7 +369,8 @@ func fullUpdateLocked(room *GameRoom) *types.GameUpdate {
 		MapTheme:        room.currentMap().GetTheme(),
 		RoomEffects:     room.effects.Active(room.clock.Now()),
 		Cloaked:         room.cloakedStates(),
-		GameMasterID:    room.GameMasterID(),
+		GameMasterID:    gameMasterID,
+		GameMasterName:  gameMasterName,
 		Settings:        settings,
 		PendingSettings: pending,
 	}
