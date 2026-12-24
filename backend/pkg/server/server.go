@@ -311,6 +311,14 @@ func (s *Server) handleConnection(conn *Connection) {
 		case "SwitchTeam":
 			s.handleSwitchTeam(conn)
 
+		case "SetSpectator":
+			var req types.SetSpectatorRequest
+			if err := json.Unmarshal(msg.Payload, &req); err != nil {
+				log.Printf("Error unmarshalling SetSpectator payload: %v", err)
+				continue
+			}
+			s.handleSetSpectator(conn, req)
+
 		case "ItemVote":
 			var req types.ItemVoteRequest
 			if err := json.Unmarshal(msg.Payload, &req); err != nil {
@@ -610,8 +618,9 @@ func (s *Server) sendSpectatorUpdate(update SpectatorUpdateQueueItem) error {
 	}
 
 	// Sent also when it is empty, or the clients would keep showing the last spectator that left
-	spectators := room.GetSpectators()
+	spectators, seq := room.nextSpectatorList()
 	payload := types.SpectatorUpdate{
+		Seq:        seq,
 		Spectators: spectators,
 	}
 

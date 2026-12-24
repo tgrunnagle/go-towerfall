@@ -127,6 +127,8 @@ type GameRoom struct {
 	// gameMasterID is the ID of the player or spectator who may manage the room's bots, or ""
 	// if there is none (see game_master.go). It is guarded by LockObject
 	gameMasterID string
+	// spectatorsSeq is the number of the room's last list of spectators. It is guarded by LockObject
+	spectatorsSeq int64
 	// now reads the wall clock, for the connections of the players. It is set once during
 	// construction
 	now func() time.Time
@@ -796,17 +798,7 @@ func (r *GameRoom) RemovePlayer(playerID string) {
 	r.simLock.Lock()
 	defer r.simLock.Unlock()
 
-	// Remove player's GameObject from the object manager. The manager keeps a nil entry for a
-	// removed object and reports it as existing, so only nil tells that it is already gone
-	playerObject, _ := r.ObjectManager.GetObject(playerID)
-	if playerObject != nil {
-		r.removeObject(playerObject)
-		r.playerLeftMatch(playerID)
-	}
-	// The vote of a player that left does not count
-	if r.itemDrops != nil {
-		r.itemDrops.forget(playerID)
-	}
+	r.removePlayerObject(playerID)
 
 	r.LockObject.Lock()
 	defer r.LockObject.Unlock()
@@ -815,6 +807,23 @@ func (r *GameRoom) RemovePlayer(playerID string) {
 		delete(r.Players, playerID)
 		r.siem.playerLeft(r, playerID)
 		r.updateGameMasterLocked(r.now())
+	}
+}
+
+// removePlayerObject takes the player object of playerID, if it has one, out of the game, as a
+// leave does: with its team, its wins and its item vote, and the match ends if one side is left.
+// The caller must hold simLock, and not LockObject.
+func (r *GameRoom) removePlayerObject(playerID string) {
+	// The manager keeps a nil entry for a removed object and reports it as existing, so only nil
+	// tells that it is already gone
+	playerObject, _ := r.ObjectManager.GetObject(playerID)
+	if playerObject != nil {
+		r.removeObject(playerObject)
+		r.playerLeftMatch(playerID)
+	}
+	// The vote of a player that left does not count
+	if r.itemDrops != nil {
+		r.itemDrops.forget(playerID)
 	}
 }
 
@@ -1101,17 +1110,21 @@ func joinWithPassword(room *GameRoom, roomPassword string, player *ConnectedPlay
 	return player, nil
 }
 
-func (r *GameRoom) GetSpectators() []string {
+// nextSpectatorList returns the names of the room's spectators and the number of this list, which
+// grows with each one of the room, from 1. Both are taken in one hold, so of two lists the one
+// with the higher number is newer.
+func (r *GameRoom) nextSpectatorList() ([]string, int64) {
 	r.LockObject.Lock()
 	defer r.LockObject.Unlock()
 
+	r.spectatorsSeq++
 	spectators := make([]string, 0)
 	for _, player := range r.Players {
 		if player.IsSpectator {
 			spectators = append(spectators, player.Name)
 		}
 	}
-	return spectators
+	return spectators, r.spectatorsSeq
 }
 
 // StartTickLoop starts the per-room tick goroutine.
