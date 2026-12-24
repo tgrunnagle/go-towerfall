@@ -161,8 +161,9 @@ class TestInputGroups:
         assert named("item.present", items=items) == [1.0, 0.0]
         assert named("item.kind_bomb", items=items) == [1.0, 0.0]
 
-        occupancy = named("occupancy", blocks=block, spikes=spikes)
+        occupancy = named("occupancy", blocks=block)
         assert [i for i, v in enumerate(occupancy) if v == 1.0] == [middle]
+        assert named("occupancy", spikes=spikes) == named("occupancy")
         assert named("hazard", blocks=block) == [0.0] * builder.config.map_size
         hazard = named("hazard", spikes=spikes)
         assert [i for i, v in enumerate(hazard) if v != 0.0] == [middle]

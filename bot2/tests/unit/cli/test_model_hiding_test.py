@@ -148,6 +148,27 @@ class TestHidingTestCommand:
         assert "The hiding test failed" in result.output
         assert not report.exists()
 
+    def test_a_report_that_cannot_be_written_exits_1_after_the_tables(
+        self, registry: ModelRegistry, server: FakeTrainingServer, tmp_path: Path
+    ) -> None:
+        file = tmp_path / "file"
+        file.write_text("not a directory")
+        for room in range(2):
+            server.kill_opponent(room)
+
+        result = _run(
+            registry,
+            "ppo_gen_000",
+            *("--group", "items", "--episodes", "1"),
+            *("--report", str(file / "hiding.json")),
+        )
+
+        assert result.exit_code == 1
+        output = result.output
+        assert "Cannot write the report" in output
+        assert 0 <= output.find("Hiding Test") < output.index("Cannot write the report")
+        assert 0 <= output.find("How Much the Mechanics Came Up")
+
     def test_the_widest_rows_fit_80_columns(
         self, server: FakeTrainingServer, capsys: pytest.CaptureFixture[str]
     ) -> None:
