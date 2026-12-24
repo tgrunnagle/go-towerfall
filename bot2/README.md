@@ -220,7 +220,10 @@ alongside. Train a new model from scratch with `bot train start`, a
 [curriculum](#curriculum), [self-play](#self-play) or the
 [champion pipeline](#the-champion-pipeline), or start from one of the
 [shipped models](#shipping-a-model). The lineup trainer and `scripts/train_free_for_all.py`
-start from a model in a registry, so register one with one of those first.
+start from a model in a registry, so register one with one of those first. The lineup
+trainer refuses `models/` as its registry, so copy a shipped model into a registry of your
+own before starting from it:
+`uv run python -m bot.cli model copy <model id> --registry ./models --to <your registry>`.
 
 ### The lineup trainer
 
@@ -529,14 +532,17 @@ See `docs/architecture/bot/balance.md` for every rule.
 
 A **shipped model** is a trained model in [models/](models/), which the image of the Bot
 Service contains. Live bots can play only these in a deployment. Three ship, one per
-difficulty: generations 0, 1 and 2 of one PPO run that decides every 240 ms (12 ticks), and
+difficulty: three snapshots of one PPO run that decides every 240 ms (12 ticks), its
+generations 5, 9 and 12, registered here as `ppo_gen_000`, `ppo_gen_001` and `ppo_gen_002`.
 [models/difficulties.yaml](models/difficulties.yaml) has easy play `ppo_gen_000`, medium
 `ppo_gen_001` and hard `ppo_gen_002`. Each beats the rule-based bot, and a harder one by
 more: their decisive win rates against it, which each model's metadata records over 1,792
-episodes on every map and scenario, are 0.56, 0.67 and 0.76. They are not champions of the
-pipeline: one run trained them, and a difficulty is a generation of it rather than a
-decision interval. To add a model, copy it from the registry it was trained in, and commit
-the result in a PR of its own.
+episodes on every map and scenario, are 0.56, 0.67 and 0.76. The champion pipeline did not
+promote them: one run trained them, and a difficulty is a generation of it rather than a
+decision interval. Each was copied with its difficulty and champion 0 as tags, as a champion
+is, so that `bot model balance` and `bot model list` treat it as its difficulty's champion.
+To add a model, copy it from the registry it was trained in, and commit the result in a PR
+of its own.
 
 Before shipping champions, run the balance evaluation above on the ones about to ship
 (name each with `--easy`, `--medium` and `--hard`), so the difficulties a player can choose
@@ -558,7 +564,7 @@ things to know before adding one:
 
 - Loading a model can run code from its file. Add only models trained by this project.
 - Each model is in the image and fetched by every job that builds it. A model of two layers
-  of 256 is about 4 MB.
+  of 256 is about 6 MB.
 
 To ship a model as a difficulty, name its ID in
 [models/difficulties.yaml](models/difficulties.yaml) in the same PR, as the entry of `easy`,

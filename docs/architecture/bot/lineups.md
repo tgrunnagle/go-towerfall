@@ -180,9 +180,9 @@ Ctrl+C does: nothing is registered and no report written, the run stops and save
 `--resume` takes that snapshot again and gates it before the next rollout.
 
 **The run's registry.** `--registry` is any registry that holds the run's starting model and the
-models its lineups name, such as one that `bot train start` or a curriculum trained into. No trained
-model is committed, so a run starts from a model trained that way, or from a new network
-(`network`), with a registry that may be empty. The trainer refuses `bot2/models/`,
+models its lineups name, such as one that `bot train start` or a curriculum trained into. A run starts
+from a model in its own registry, trained there or copied from `bot2/models/` with `bot model copy`,
+or from a new network (`network`), with a registry that may be empty. The trainer refuses `bot2/models/`,
 the shipped models, compared as resolved paths, before any worker starts, telling the user to train
 into a registry of their own. As in self-play, the pool is the registry, so a run uses a registry of
 its own.

@@ -227,7 +227,7 @@ public. `task bot2:service` starts it, and `task bot2:service:dev` with auto-rel
 |----------|---------|---------|
 | `BOT_SERVICE_HOST`, `BOT_SERVICE_PORT` | `0.0.0.0`, `8080` | Where the service listens |
 | `GAME_SERVER_HTTP_URL`, `GAME_SERVER_WS_URL` | `http://localhost:4000`, `ws://localhost:4000/ws` | The game server |
-| `MODEL_REGISTRY_PATH` | none | The [model registry](registry.md#model-registry-trainingregistry). Without it, or with a registry of no usable model, there are only rule-based bots. The image sets it to its [shipped models](#bot-service-service). The [difficulty map](#bot-service-service) is read from it too |
+| `MODEL_REGISTRY_PATH` | none | The [model registry](registry.md#model-registry-trainingregistry). Without it, or with a registry of no usable model, there are only rule-based bots, so the service starts only with no difficulty map or one of rule-based bots only (a map that names a model that did not load stops it). The image sets it to its [shipped models](#bot-service-service). The [difficulty map](#bot-service-service) is read from it too |
 | `DEFAULT_DEVICE` | `cpu` | Where neural network bots run. The image has no CUDA |
 
 **Models** are loaded once, when the service starts, and all bots of a model share it. A model that
@@ -262,9 +262,9 @@ difficulty, an unknown key, a value of another type or out of range (`aim_error_
 model that did not load. So a bot's mark never names a difficulty that it does not play.
 
 **Shipped model:** a trained model in `bot2/models/`, a model registry in the repository that the
-service's image contains. Three ship, `ppo_gen_000`, `ppo_gen_001` and `ppo_gen_002`: generations of
-one PPO run that decides every 240 ms (`decision_ticks` 12), tagged `easy`, `medium` and `hard` in
-their metadata, which the shipped difficulty map plays at those difficulties. Each beats the
+service's image contains. Three ship, `ppo_gen_000`, `ppo_gen_001` and `ppo_gen_002`: the generations 5,
+9 and 12 of one PPO run that decides every 240 ms (`decision_ticks` 12), tagged `easy`, `medium` and
+`hard`, each as champion 0, in their metadata, which the shipped difficulty map plays at those difficulties. Each beats the
 rule-based bot (`LIVE_RULE_BASED_CONFIG`), and a harder one by more: the decisive win rates of their
 recorded evaluations against it, 1,792 episodes each on every map and scenario, are 0.56, 0.67 and
 0.76. `/bots/models` lists the three, and adding a `neural_network` bot of any other model answers
