@@ -324,8 +324,8 @@ func roleRequest(isSpectator bool) types.SetSpectatorRequest {
 	return types.SetSpectatorRequest{IsSpectator: &isSpectator}
 }
 
-// No message that changes nothing sends anything. The server runs no workers, so what it would send
-// stays in its queues.
+// A message that changes nothing queues no update and no list of spectators. One that switches, the
+// control, queues one of each. The server runs no workers, so what it would send stays in its queues.
 func TestSetSpectator_Dropped(t *testing.T) {
 	t.Parallel()
 	training := &TrainingOptions{Enabled: true}
