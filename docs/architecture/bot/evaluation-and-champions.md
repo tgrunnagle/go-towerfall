@@ -11,7 +11,8 @@
 > [`bot2/src/bot/training/champion_gate.py`](../../../bot2/src/bot/training/champion_gate.py)
 >
 > **Related**: [Lineup trainer](lineups.md), [Model registry and metrics](registry.md), [Training
-> orchestration, self-play and opponents](training.md), [Balance evaluation](balance.md)
+> orchestration, self-play and opponents](training.md), [Balance evaluation](balance.md),
+> [Hiding test](hiding-test.md)
 
 ## Champion Pipeline (`training/champion_pipeline.py`)
 
@@ -143,7 +144,7 @@ naming the file), a second promotion and a file that cannot be written exit 2, w
 | Reference | Description |
 |-----------|-------------|
 | [policy_rollout.py](../../../bot2/src/bot/training/policy_rollout.py) | `run_policy_episodes()`, `PolicyEvaluation` - Play and summarise episodes: outcomes, win rate, decisive win rate, Wilson intervals, play counts, and each episode's scenario |
-| [champion_gate.py](../../../bot2/src/bot/training/champion_gate.py) | `GateConfig`, `load_gate_config()`, `ChampionGate`, `GateCell`, `CellResult`, `GateResult`, `EnvCellPlayer`, `load_gate_player()`, `server_layouts()` - The champion gate; `play_over_maps()` and `play_rooms()`, its dealing and rooms, which the [balance evaluation](balance.md) shares |
+| [champion_gate.py](../../../bot2/src/bot/training/champion_gate.py) | `GateConfig`, `load_gate_config()`, `ChampionGate`, `GateCell`, `CellResult`, `GateResult`, `EnvCellPlayer`, `load_gate_player()`, `server_layouts()` - The champion gate; `play_over_maps()` and `play_rooms()`, its dealing and rooms, which the [balance evaluation](balance.md) and the [hiding test](hiding-test.md) share |
 
 **No pretrained models.** `bot2/pretrained/`, the committed registry of five models trained outside
 the repository's registries, and the lineup specs and config that trained on from them, were removed
@@ -170,6 +171,9 @@ and wins without a kill have none), kills, deaths, K/D ratio and rewards.
 `--config <training config>` creates the rooms with that config's room settings, so a model is
 evaluated on the maps, items and hazards it trained on; without it the rooms play the default map
 with none. It records nothing in the registry, whatever the opponent.
+
+`bot model hiding-test <id>` says which parts of its observation a model uses, by playing it against
+itself with one input group hidden at a time: see [Hiding test](hiding-test.md).
 
 **Champion gate.** Nothing decides on its own whether a lineup snapshot is better than the champions
 before it; the champion gate does, and `bot model gate` runs it on any registry model. It records

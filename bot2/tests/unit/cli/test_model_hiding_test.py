@@ -1,0 +1,145 @@
+"""Tests for `bot model hiding-test` on a fake training server (#503)."""
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from typer.testing import CliRunner, Result
+
+from bot.cli.commands import model as model_cli
+from bot.cli.main import app
+from bot.cli.utils.output import console
+from bot.gym import SteppedVecEnv
+from bot.training.registry import ModelRegistry
+from tests.unit.fake_training_server import FakeTrainingServer
+from tests.unit.registry_models import add_sb3_model
+
+
+@pytest.fixture
+def registry(tmp_path: Path) -> ModelRegistry:
+    """A registry of one untrained model, ppo_gen_000."""
+    registry = ModelRegistry(tmp_path / "registry")
+    add_sb3_model(registry)
+    return registry
+
+
+@pytest.fixture
+def server(monkeypatch: pytest.MonkeyPatch) -> FakeTrainingServer:
+    """The fake server every env of the command talks to."""
+    server = FakeTrainingServer()
+    server.layouts = {"default": server.layouts["default"]}
+
+    def env_on_fake_server(*args: Any, **kwargs: Any) -> SteppedVecEnv:
+        return SteppedVecEnv(*args, transport=server.transport, **kwargs)
+
+    monkeypatch.setattr(model_cli, "SteppedVecEnv", env_on_fake_server)
+    monkeypatch.setattr(console, "_width", 250)
+    monkeypatch.setattr(console, "_height", 50)
+    return server
+
+
+def _run(registry: ModelRegistry, model_id: str, *options: str) -> Result:
+    return CliRunner().invoke(
+        app,
+        [
+            "model",
+            "hiding-test",
+            model_id,
+            "--registry",
+            str(registry.registry_path),
+            "--server",
+            "http://fake",
+            *options,
+        ],
+    )
+
+
+class TestHidingTestCommand:
+    @pytest.mark.parametrize(
+        ("model_id", "options", "named"),
+        [
+            ("ppo_gen_000", ["--group", "items", "--group", "walls"], "walls"),
+            ("ppo_gen_007", [], "ppo_gen_007"),
+            ("ppo_gen_000", ["--episodes", "0"], "at least 1, got 0"),
+            ("ppo_gen_000", ["--episodes", "-3"], "at least 1, got -3"),
+        ],
+    )
+    def test_refusals(
+        self,
+        registry: ModelRegistry,
+        server: FakeTrainingServer,
+        model_id: str,
+        options: list[str],
+        named: str,
+    ) -> None:
+        """AC1.5: an unknown group, an unknown model ID or --episodes below 1 exits
+        non-zero naming the value, before anything is sent to the server."""
+        result = _run(registry, model_id, *options)
+
+        assert result.exit_code != 0
+        assert named in " ".join(result.output.split())
+        assert server.requests == []
+
+    def test_a_model_that_does_not_fit_the_step_is_refused(
+        self, tmp_path: Path, server: FakeTrainingServer
+    ) -> None:
+        registry = ModelRegistry(tmp_path / "other")
+        model_id = add_sb3_model(registry, decision_ticks=6)
+
+        result = _run(registry, model_id)
+
+        assert result.exit_code == 1
+        assert "every 6 ticks" in " ".join(result.output.split())
+        assert server.requests == []
+
+    def test_settings_reach_the_rooms_and_the_report(
+        self, registry: ModelRegistry, server: FakeTrainingServer, tmp_path: Path
+    ) -> None:
+        """The item drop interval is set in every room with items, --num-envs bounds
+        the rooms played at once, and the report holds the settings."""
+        report = tmp_path / "reports" / "hiding.json"
+        # Every match ends on its first step, a win.
+        for room in range(100):
+            server.kill_opponent(room)
+
+        result = _run(
+            registry,
+            "ppo_gen_000",
+            *("--group", "hazards", "--episodes", "4", "--num-envs", "4"),
+            *("--seed", "7", "--item-drop-interval-sec", "3"),
+            *("--report", str(report)),
+        )
+
+        assert result.exit_code == 0, result.output
+        created = [b for path, b in server.requests if path == "/api/createGame"]
+        # Four matches of the default map's four scenarios, for each of two groups
+        assert len(created) == 8
+        assert [b.get("itemDropIntervalSec") for b in created].count(3) == 4
+        written = json.loads(report.read_text())
+        assert written["model_id"] == "ppo_gen_000"
+        assert written["seed"] == 7
+        assert written["settings"] == {
+            "episodes": 4,
+            "num_envs": 4,
+            "item_drop_interval_sec": 3,
+            "ticks_per_step": 4,
+            "max_episode_steps": 750,
+            "maps": ["default"],
+        }
+        assert [(g["group"], g["wins"]) for g in written["groups"]] == [
+            ("nothing", 4),
+            ("hazards", 4),
+        ]
+
+    def test_a_run_that_fails_exits_1(
+        self, registry: ModelRegistry, server: FakeTrainingServer, tmp_path: Path
+    ) -> None:
+        server.step_status = 500
+        report = tmp_path / "hiding.json"
+
+        result = _run(registry, "ppo_gen_000", "--report", str(report))
+
+        assert result.exit_code == 1
+        assert "The hiding test failed" in result.output
+        assert not report.exists()

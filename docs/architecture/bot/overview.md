@@ -50,6 +50,7 @@ bot2/src/bot/
 │   └── scenarios.py        # MAP_TYPES, ScenarioSpec, ScenarioDeck: the scenarios rooms switch between
 ├── observation/            # State-to-observation conversion
 │   ├── egocentric.py       # EgocentricObservationBuilder: the observation
+│   ├── input_groups.py     # The groups of inputs the hiding test hides
 │   ├── map_encoder.py      # MapEncoder: blocks to an occupancy grid
 │   └── normalizer.py       # NormalizationConstants: the observation's scales
 ├── service/                # The Bot Service: live bots, over an HTTP API
@@ -61,6 +62,7 @@ bot2/src/bot/
     ├── policy_rollout.py   # run_policy_episodes: evaluation episodes, win rates
     ├── champion_gate.py    # ChampionGate: the gate a champion must pass
     ├── champion_pipeline.py # ChampionPipeline: lineages of champions
+    ├── hiding_test.py      # HidingTest: which inputs a model uses
     ├── balance.py          # BalanceEvaluation: the difficulties' champions against each other
     ├── lineups/            # The lineup trainer: lineup specs, worker processes, snapshots
     ├── metrics/            # Logging infrastructure
@@ -280,7 +282,7 @@ raised.
 |-----------|------------------|
 | New reward function | Implement `RewardFunction` Protocol in [gym/reward.py](../../../bot2/src/bot/gym/reward.py) |
 | New opponent type | Implement the `Opponent` Protocol in [gym/opponents.py](../../../bot2/src/bot/gym/opponents.py) and pass it to `SteppedVecEnv` |
-| New observation features | Add a name to a feature list and its value in `EgocentricObservationBuilder` in [observation/egocentric.py](../../../bot2/src/bot/observation/egocentric.py) |
+| New observation features | Add a name to a feature list and its value in `EgocentricObservationBuilder` in [observation/egocentric.py](../../../bot2/src/bot/observation/egocentric.py), and place it in an [input group](hiding-test.md) or `ALWAYS_VISIBLE` in [observation/input_groups.py](../../../bot2/src/bot/observation/input_groups.py) |
 | New termination condition | Modify `TerminationTracker` in [gym/termination.py](../../../bot2/src/bot/gym/termination.py) |
 | New metrics writer | Subclass the `MetricsWriter` ABC in [training/metrics/writers/](../../../bot2/src/bot/training/metrics/writers/) |
 | New CLI command | Add to appropriate module in [cli/commands/](../../../bot2/src/bot/cli/commands/) |
