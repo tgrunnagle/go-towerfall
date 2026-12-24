@@ -92,7 +92,10 @@ class ScriptedGates:
         win = self.passes[number] if number < len(self.passes) else True
 
         def play(
-            opponents: tuple[str, ...], rooms: list[list[Scenario]], seed: int
+            opponents: tuple[str, ...],
+            rooms: list[list[Scenario]],
+            seed: int,
+            team: bool = False,
         ) -> PolicyEvaluation:
             if self.on_play is not None:
                 self.on_play(number)

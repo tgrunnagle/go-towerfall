@@ -171,7 +171,7 @@ spec's decision interval in rooms of the gate's `ticks_per_step`, each previous 
 the rooms reading the maps' layouts from the server once when the run starts (`server_layouts`). The
 snapshot is registered only once the gate has finished, whether it passed or failed. Its
 `evaluations` are the gate's opponent cells that ran, in order (one per cell, `num_opponents` its
-seats), and its `TrainingMetrics` comes from the rule-based cell. The full report
+seats; a 2v2 cell's has `teammate` `itself` and counts the whole team's results), and its `TrainingMetrics` comes from the rule-based cell. The full report
 (`GateResult.to_dict`, as `bot model gate --report` writes it) goes to
 `<out>/gates/<model_id>.json`. A snapshot that passes stops the run, which saves a checkpoint, and
 `LineupRunResult.passed` names it; one that fails joins the pool and becomes `latest` as any

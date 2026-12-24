@@ -409,6 +409,31 @@ A full gate of champion 3 or later is about 4,700 episodes. Lower the episode co
 quick look: the hazard switch cells, which count only the main cell's episodes on maps
 with that hazard, are already the tightest. Each map's share of a cell shrinks as maps are
 added, so raise the counts with them. See `docs/architecture/bot/evaluation-and-champions.md`, Evaluation, for every rule.
+
+With a `combinations` block, a model with previous champions is gated on every
+**combination** of 1 to n opponents (repeats included) from the last m of them, in place
+of every cell above but the rule-based one. Each cell needs the 95% Wilson lower bound of
+its win rate to reach the target for its number of opponents and for how many generations
+back its newest opponent is. Left out (the default), the cells above are played:
+
+```yaml
+combinations:
+  generations: 2             # m, at most 3
+  targets:                   # a row for each number of opponents, 1 to n (at most 3)
+    # g-1   g-2                and a column for each generation back
+    - [0.55, 0.56]           # 1v1, decisive win rate: 0.50 is even
+    - [0.38, 0.39]           # 2 opponents, a free-for-all: 0.33 is even
+    - [0.28, 0.29]           # 3 opponents, a free-for-all: 0.25 is even
+  team_targets: [0.55, 0.56] # optional, 2v2: decisive win rate, 0.50 is even
+  episodes: 448              # per combination
+```
+
+`team_targets` adds 2v2 cells: the gated model and a copy of itself against every pair from
+those generations. The team wins when both opponents are dead and one of its own lives.
+Such a gate has no per-map or hazard switch cell. The block above is 5,600 episodes (224,
+then 448 for each of 12 combinations); three opponents from three generations with 2v2 is
+about 11,400.
+
 A lineup spec's `gate` runs it at each snapshot, and the champion pipeline below promotes
 the snapshots that pass.
 
@@ -419,8 +444,8 @@ The **champion pipeline** trains champion after champion for one difficulty per 
 **challenger run** is a lineup trainer run that stops at the first snapshot passing the
 champion gate; that snapshot is promoted into `<out>/champions/`, tagged with its
 difficulty and number, and the next run starts from it. Champion 0 of each difficulty
-starts from a new network, against a stationary player and the rule-based bots, and
-each later champion trains against its own snapshots, its lineage's newest three
+starts from a new network (unless `start_models` are set, see below), against a
+stationary player and the rule-based bots, and each later champion trains against its own snapshots, its lineage's newest three
 champions and its pool, so a **lineage** (the champions of one difficulty) plays only
 its own champions. A lineage ends `complete` after `champions_per_lineage` champions
 (5), `plateau` when a run spends `budget_decisions` (30,000,000) without a pass, or
@@ -446,8 +471,8 @@ uv run python scripts/train_pipeline.py config/pipeline.yaml --difficulty easy \
 ```
 
 The config's fields are documented in [config/pipeline.yaml](config/pipeline.yaml):
-the difficulties with their decision steps and optional gate overrides, the champions
-per lineage, the budget, the scenarios every run and gate draws, the gate's defaults,
+the difficulties with their decision steps, optional gate overrides and start models, the
+champions per lineage, the budget, the scenarios every run and gate draws, the gate's defaults,
 and `challenger`, the lineup spec every run starts from without the fields the pipeline
 sets (its starting model, lineups, seed, gate, decision steps, planned and stop steps,
 and scenarios). Unknown keys and invalid values are refused, naming the field, before
@@ -457,7 +482,7 @@ any room is created. The output directory holds:
   report as `<difficulty>-<k>.json`. List them with
   `uv run python -m bot.cli model list --registry <out>/champions`; the `Champion`
   column shows each one's difficulty and number.
-- `<difficulty>/lineage.json`: the lineage's champions and end. Its current run is the
+- `<difficulty>/lineage.json`: the lineage's champions, end and start models. Its current run is the
   challenger after its last champion.
 - `<difficulty>/pipeline.lock`: held while that difficulty's pipeline runs.
 - `<difficulty>/challenger-<k>/`: each run's checkpoints, `gates/` reports, `spec.yaml`
@@ -477,9 +502,28 @@ has its champion 0 (`complete` or `plateau`), 1 when it ended `failed`, 2 on an 
 the config, the arguments or `--out`, and 3 when stopped.
 
 A full lineage is up to 5 runs of up to 30,000,000 decisions, plus a gate of up to about
-4,700 episodes at each snapshot. For a quick look, lower `champions_per_lineage`,
-`budget_decisions`, the template's `snapshot_interval` and the gate's episodes and
+4,700 episodes (more with `combinations`) at each snapshot. For a quick look, lower
+`champions_per_lineage`, `budget_decisions`, the template's `snapshot_interval` and the gate's episodes and
 thresholds in a copy of the config.
+
+#### Continuing from shipped models
+
+A difficulty's `start_models` list shipped models, oldest first, that begin its lineage as
+its first champions, so its first run trains the champion after them. They count towards
+`champions_per_lineage` and must decide at the difficulty's interval. Set the list when the
+lineage begins: a champion number the lineage already holds is not copied again, and a run
+whose list differs from the one its lineage began with is refused:
+
+```yaml
+difficulties:
+  - name: hard
+    decision_steps: 3
+    start_models: [ppo_gen_000, ppo_gen_001, ppo_gen_002]
+```
+
+A snapshot is gated each `snapshot_interval` on the same seeded games until one passes, so
+a pass favours a lucky snapshot. Measure a promoted champion again with `model gate` and
+another `seed` before relying on it.
 
 ### Balancing the difficulties
 

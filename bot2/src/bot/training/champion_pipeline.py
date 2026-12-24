@@ -24,15 +24,18 @@ difficulties in an output directory:
     <out>/<difficulty>/challenger-<k>/registry/   its scratch registry
     <out>/<difficulty>/challenger-<k>/spec.yaml   its lineup spec
 
-Champion 0 of a difficulty starts from a new network, against a stationary seat,
-the rule-based bots and a crowd of two varied rule-based bots. Champion k starts
+Without `start_models`, champion 0 of a difficulty starts from a new network, against
+a stationary seat, the rule-based bots and a crowd of two varied rule-based bots. Champion k starts
 from champion k-1, against its own latest snapshot, the lineage's newest three
-champions, the pool and the varied rule-based bot. Its scratch registry starts as a
-copy of its lineage's champions, so the lineage plays only its own champions.
+champions, the pool and the varied rule-based bot. A difficulty's `start_models`,
+shipped models, are its lineage's first champions, so its first run trains the
+champion after them. A challenger run's scratch registry starts as a copy of its
+lineage's champions, so the lineage plays only its own champions.
 """
 
 from __future__ import annotations
 
+import filecmp
 import json
 import logging
 import shutil
@@ -64,6 +67,7 @@ from bot.training.lineups.spec import (
     load_spec,
 )
 from bot.training.lineups.trainer import (
+    COMMITTED_REGISTRY_DIR,
     GATES_DIR,
     STOP_FILE,
     LineupRunResult,
@@ -72,6 +76,7 @@ from bot.training.lineups.trainer import (
 from bot.training.registry import (
     Difficulty,
     ModelMetadata,
+    ModelNotFoundError,
     ModelRegistry,
     StorageBackend,
 )
@@ -163,6 +168,8 @@ class DifficultyConfig(BaseModel):
         decision_steps: Server steps of 4 ticks each decision of its learner spans
         gate: Gate config values laid over the pipeline's gate for this
             difficulty only, such as `{thresholds: {rule_based: 0.7}}`
+        start_models: Shipped models (IDs in `bot2/models/`) that are the lineage's
+            first champions, oldest first; none starts it from a new network
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
@@ -170,6 +177,7 @@ class DifficultyConfig(BaseModel):
     name: Difficulty
     decision_steps: int = Field(ge=1)
     gate: dict[str, Any] = Field(default_factory=dict)
+    start_models: list[str] = Field(default_factory=list)
 
     @property
     def decision_ticks(self) -> int:
@@ -219,6 +227,13 @@ class PipelineConfig(BaseModel):
                     f"{DEFAULT_TICKS_PER_STEP} ticks is a decision every "
                     f"{difficulty.decision_ticks} ticks, above the "
                     f"{MAX_TICKS_PER_STEP} (1 s) a model can record"
+                )
+            if len(set(difficulty.start_models)) != len(difficulty.start_models):
+                raise ValueError(f"{field}.start_models: a model is listed twice")
+            if len(difficulty.start_models) > self.champions_per_lineage:
+                raise ValueError(
+                    f"{field}.start_models: {len(difficulty.start_models)} models, "
+                    f"above champions_per_lineage {self.champions_per_lineage}"
                 )
             if "scenarios" in difficulty.gate:
                 raise ValueError(
@@ -372,12 +387,15 @@ class LineageState(BaseModel):
     Attributes:
         champions: Its champions' IDs in the champions registry, from champion 0
         end: How it ended, or None while it goes on
+        start_models: The difficulty's `start_models` when it began, or None in a
+            file written before they were recorded
     """
 
     model_config = ConfigDict(extra="forbid")
 
     champions: list[str] = Field(default_factory=list)
     end: LineageEnd | None = None
+    start_models: list[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -482,8 +500,13 @@ class ChampionPipeline:
         *,
         difficulty: str,
         resume: bool = False,
+        shipped_models: str | Path = COMMITTED_REGISTRY_DIR,
     ) -> None:
         """
+        Args:
+            shipped_models: The registry of the difficulty's `start_models`, which
+                is only read
+
         Raises:
             PipelineConfigError: If the config does not list the difficulty;
                 nothing is written
@@ -499,6 +522,7 @@ class ChampionPipeline:
         self.out_dir = Path(out_dir)
         self._trainer_factory = trainer_factory
         self._resume = resume
+        self._shipped_models = Path(shipped_models)
         self.lineage = LineageState()
 
     @property
@@ -584,6 +608,72 @@ class ChampionPipeline:
             json.dumps(self.lineage.model_dump(mode="json"), indent=2) + "\n",
         )
 
+    def _register_start_models(self, champions: ModelRegistry) -> None:
+        """Record the difficulty's start models as the lineage's, and copy them into
+        the champions registry as its first champions, except at numbers it holds.
+
+        Raises:
+            PipelineStateError: If a start model is not a shipped model, or decides
+                at another interval than the difficulty, or the lineage did not
+                begin with these start models; nothing is copied or recorded
+        """
+        start_models = self.difficulty.start_models
+        recorded = self.lineage.start_models
+        if recorded is not None and recorded != start_models:
+            raise PipelineStateError(
+                f"start_models: the {self.name} lineage in {self.out_dir} began with "
+                f"{recorded}, not {start_models}; restore the list or choose another "
+                "--out"
+            )
+        shipped = ModelRegistry(self._shipped_models)
+        for model_id in start_models:
+            try:
+                ticks = shipped.get_metadata(model_id).decision_ticks
+            except ModelNotFoundError:
+                raise PipelineStateError(
+                    f"start_models: {model_id} is not in {self._shipped_models}"
+                ) from None
+            if ticks != self.difficulty.decision_ticks:
+                raise PipelineStateError(
+                    f"start_models: {model_id} decides every {ticks} ticks, "
+                    f"{self.name} every {self.difficulty.decision_ticks}"
+                )
+        held = {
+            m.champion: m for m in champions.list_models() if m.difficulty == self.name
+        }
+        missing: list[tuple[int, str]] = []
+        for number, model_id in enumerate(start_models):
+            champion = held.get(number)
+            if champion is None:
+                missing.append((number, model_id))
+            elif not filecmp.cmp(
+                shipped.registry_path / shipped.get_metadata(model_id).checkpoint_path,
+                champions.registry_path / champion.checkpoint_path,
+                shallow=False,
+            ):
+                raise PipelineStateError(
+                    f"start_models: {self.name} champion {number} in "
+                    f"{champions.registry_path}, {champion.model_id}, is not a copy "
+                    f"of {model_id}; restore the list or choose another --out"
+                )
+        if missing and recorded is None and self.lineage_file.exists():
+            raise PipelineStateError(
+                f"start_models: the {self.name} lineage in {self.out_dir} began "
+                f"without {missing[0][1]}; remove the list or choose another --out"
+            )
+        # Recorded before the first copy, so a start cut short here is finished by
+        # the next one.
+        self.lineage.start_models = list(start_models)
+        self._save_state()
+        for number, model_id in missing:
+            champions.register_copy(
+                shipped,
+                model_id,
+                notes=f"{self.name} champion {number}, the shipped {model_id}",
+                difficulty=self.name,
+                champion=number,
+            )
+
     def _adopt_champions(self, champions: ModelRegistry) -> None:
         """Add the lineage's champions the registry holds and `lineage.json` does
         not. Other difficulties' champions are left alone."""
@@ -624,6 +714,7 @@ class ChampionPipeline:
         self._check_stop_files()
         self._load_state()
         champions = ModelRegistry(self.champions_path)
+        self._register_start_models(champions)
         self._adopt_champions(champions)
         name, lineage = self.name, self.lineage
         # The first run is the one a stop left, continued; every later one is new.

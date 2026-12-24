@@ -1229,6 +1229,37 @@ class TestModelGate:
         assert written["cells"][0]["draws"] == 2
         assert [c["name"] for c in written["not_run"]][:2] == ["crowd", "map default"]
 
+    def test_team_cells_name_the_teammate(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The 2v2 rows, played and not run, show the gated model's teammate as
+        itself; a free-for-all against the same pair shows none."""
+        registry = ModelRegistry(tmp_path / "registry")
+        old, new, gated = (add_sb3_model(registry) for _ in range(3))
+        config = tmp_path / "gate.yaml"
+        # No lower bound reaches 1, so the first 2v2 cell fails.
+        config.write_text(
+            self.GATE + "thresholds: {rule_based: 0}\n"
+            "combinations: {generations: 2, targets: [[0, 0], [0, 0]], "
+            "team_targets: [1, 1], episodes: 2}\n"
+        )
+        self._fake_server(monkeypatch, killing=True)
+
+        result = self._gate(
+            registry, gated, "--previous", f"{new},{old}", "--config", str(config)
+        )
+
+        assert result.exit_code == 1, result.stdout
+        played = _row(result.stdout, "│ 2v2: g-1 g-1 ")
+        assert f"{new} x2 with itself" in played
+        assert "fail" in played
+        not_run = _row(result.stdout, "│ 2v2: g-1 g-2 ")
+        assert f"{new} + {old} with itself" in not_run
+        assert "not run" in not_run
+        free_for_all = _row(result.stdout, "│ vs 2: g-1 g-1 ")
+        assert f"{new} x2" in free_for_all
+        assert "with itself" not in free_for_all
+
     def test_errors_exit_2(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

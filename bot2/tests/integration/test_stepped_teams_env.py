@@ -8,6 +8,7 @@ teammate's arrows from the opponent's.
 
 from collections import Counter
 from collections.abc import Sequence
+from typing import Any
 
 import numpy as np
 import pytest
@@ -15,8 +16,9 @@ import pytest
 from bot.bots.base_bot import BotAction
 from bot.controls import CONTROL_DIMS
 from bot.geometry import wrapped_displacement
-from bot.gym.opponents import stationary_opponent
+from bot.gym.opponents import RuleBasedOpponent, stationary_opponent
 from bot.gym.stepped_env import SteppedVecEnv
+from bot.gym.termination import TerminationConfig
 from bot.models import GameState
 from bot.observation.egocentric import (
     ARROW_FEATURES,
@@ -161,3 +163,34 @@ class TestSteppedTeamsEnv:
             env.close()
         assert seen["teammate"] > 0
         assert seen["enemy"] > 0
+
+    @requires_server
+    def test_a_team_plays_on_after_the_agent_dies(self, server_url: str) -> None:
+        """A gate's 2v2 cell is won or lost by the team: an idle agent's teammate
+        still wins episodes the agent died in."""
+        env = SteppedVecEnv(
+            num_envs=16,
+            http_url=server_url,
+            seed=461,
+            max_episode_steps=750,
+            termination_config=TerminationConfig.last_team_standing(2, 750),
+            opponent=RuleBasedOpponent(),
+            extra_opponents=[RuleBasedOpponent()],
+            teammate=RuleBasedOpponent(),
+        )
+        episodes: list[dict[str, Any]] = []
+        idle = np.zeros((16, len(CONTROL_DIMS)), dtype=np.int64)
+        try:
+            env.reset()
+            for _ in range(6_000):
+                _, _, dones, infos = env.step(idle)
+                episodes += [infos[i]["episode"] for i in np.flatnonzero(dones)]
+                if len(episodes) >= 100:
+                    break
+        finally:
+            env.close()
+        assert len(episodes) >= 100
+        # The agent stands idle, so its teammate alone wins some of them.
+        assert any(e["outcome"] == "win" and e["deaths"] == 1 for e in episodes)
+        assert any(e["outcome"] == "loss" for e in episodes)
+        assert all(e["deaths"] == 1 for e in episodes if e["outcome"] == "loss")

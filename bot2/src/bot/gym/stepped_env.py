@@ -590,6 +590,8 @@ class SteppedVecEnv(VecEnv):
                 f"last_standing needs max_opponent_deaths {len(self.opponents)}, the "
                 f"number of opponents, got {termination_config.max_opponent_deaths}"
             )
+        if termination_config.whole_team and teammate is None:
+            raise ValueError("whole_team needs a teammate")
         self._termination_config = termination_config
         self._win_reward = reward_config.win_reward if reward_config else 0.0
         self._teammate_kill_reward = (
@@ -1582,7 +1584,8 @@ class SteppedVecEnv(VecEnv):
         In a room with teams:
 
         - The opponents are the other team; the teammate is not one of them.
-        - Only the opponents' deaths end the episode.
+        - The teammate's death ends nothing by itself. With `whole_team`, the
+          episode ends once both the agent and its teammate are dead.
         - Only the opponents' kills and stomps decide what killed the agent. A
           teammate's kill in the step the agent dies on spikes leaves that death
           cause other.
@@ -1604,6 +1607,9 @@ class SteppedVecEnv(VecEnv):
             new_teammate_kills = teammate_kills - room.teammate_kills
             reward += new_teammate_kills * self._teammate_kill_reward
             room.teammate_kills = teammate_kills
+            tracker.update_teammate(
+                int(stats.get(room.teammate_id, {}).get("deaths", 0)) > 0
+            )
         opponents = [
             s
             for player_id, s in stats.items()

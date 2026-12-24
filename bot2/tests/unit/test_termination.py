@@ -755,3 +755,50 @@ class TestImports:
 
         assert TerminationConfig is not None
         assert TerminationTracker is not None
+
+
+class TestLastTeamStanding:
+    """2v2 judged by the team: who dies first in it does not matter."""
+
+    @staticmethod
+    def _tracker(
+        agent_dead: bool, teammate_dead: bool, opponent_deaths: int
+    ) -> TerminationTracker:
+        tracker = TerminationTracker(TerminationConfig.last_team_standing(2, 100))
+        tracker.increment_timestep()
+        tracker.update_from_stats(0, int(agent_dead), 0, 0, opponent_deaths, 0)
+        tracker.update_teammate(teammate_dead)
+        return tracker
+
+    @pytest.mark.parametrize(
+        ("agent_dead", "teammate_dead", "opponent_deaths", "ended", "outcome"),
+        [
+            (True, False, 0, False, "draw"),
+            (False, True, 1, False, "draw"),
+            (True, False, 2, True, "win"),
+            (False, True, 2, True, "win"),
+            (True, True, 1, True, "loss"),
+            (True, True, 2, True, "draw"),
+        ],
+    )
+    def test_outcome(
+        self,
+        agent_dead: bool,
+        teammate_dead: bool,
+        opponent_deaths: int,
+        ended: bool,
+        outcome: str,
+    ) -> None:
+        tracker = self._tracker(agent_dead, teammate_dead, opponent_deaths)
+        assert tracker.check_termination() == (ended, False)
+        assert tracker.outcome == outcome
+
+    def test_reset_forgets_the_teammate(self) -> None:
+        tracker = self._tracker(False, True, 0)
+        tracker.reset()
+        tracker.update_from_stats(0, 1, 0, 0)
+        assert tracker.check_termination() == (False, False)
+
+    def test_needs_last_standing(self) -> None:
+        with pytest.raises(ValueError, match="whole_team needs last_standing"):
+            TerminationConfig(whole_team=True)

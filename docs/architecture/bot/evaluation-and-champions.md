@@ -38,8 +38,8 @@ does. Its own terms:
 
 **The pipeline config** (`PipelineConfig`, read with `yaml.safe_load` and validated by Pydantic with
 `extra="forbid"`, `load_pipeline_config`) holds `difficulties` (the difficulties a run may train,
-each a `name`, `easy`, `medium` or `hard`, its `decision_steps`, and optional `gate` values laid
-over the pipeline's gate for it only), `champions_per_lineage` (default 5), `budget_decisions`
+each a `name`, `easy`, `medium` or `hard`, its `decision_steps`, optional `gate` values laid
+over the pipeline's gate for it only, and optional `start_models`), `champions_per_lineage` (default 5), `budget_decisions`
 (default 30,000,000), `seed` (default 0; a run's seed is `seed + 1000 × i + champion`, where `i` is
 its difficulty's place in `easy`, `medium`, `hard`, whatever the config lists, so for a config
 listing all three in that order it is 1,000 per difficulty before its own), `scenarios` (a
@@ -57,6 +57,16 @@ validated whole, so one file serves the runs of every difficulty it lists. `--di
 before `--out` is touched, naming it and the config file, and the script exits 2.
 [bot2/config/pipeline.yaml](../../../bot2/config/pipeline.yaml) is the maintainer's pipeline: easy
 at 6 decision steps (480 ms), medium at 3 (240 ms) and hard at 1 (80 ms).
+
+**Start models.** A difficulty's `start_models` are shipped models (IDs in `bot2/models/`), oldest
+first, that begin its lineage: they are copied into the champions registry as champions 0, 1 and so
+on, and the first run trains the champion after them. A number the registry already holds a champion
+of is skipped, so a later start copies nothing again, and one cut short is finished. `lineage.json`
+records the list. Before anything is copied, `PipelineStateError` refuses a model that is not
+shipped or whose `decision_ticks` is not the difficulty's, a list other than the recorded one, a
+held champion whose file is not a copy of the model at its number, and, for a `lineage.json` without
+the record (an older one), a list with a model not yet held. One listed twice, or more of them than
+`champions_per_lineage`, is a config error.
 
 **The runs.** The pipeline runs challenger runs of its difficulty until its lineage ends.
 Run *k* of a difficulty, for its champion *k*, lives in `<out>/<difficulty>/challenger-<k>/`: its
@@ -90,7 +100,7 @@ when it ended `failed`, 2 when the config, the arguments or the output directory
 
 **State.** Each difficulty keeps its state, lock and stop file in `<out>/<difficulty>/`, beside its
 challenger runs. `lineage.json`, replaced whole on each change, records the lineage's champions
-(their IDs in the champions registry) and end; while `end` is unset, the current run is challenger
+(their IDs in the champions registry), end and start models; while `end` is unset, the current run is challenger
 `len(champions)`. A pipeline holds `<out>/<difficulty>/pipeline.lock` (a `filelock` lock) while it
 runs, so a second pipeline of the same difficulty on the same `--out` is refused with
 `PipelineLockedError`, naming the difficulty; one of another difficulty starts. A difficulty whose
@@ -202,6 +212,21 @@ opponent cells, a per-map cell for each map of the deck and 10 per-switch cells,
 episodes; the cheap rule-based cell comes first. A map added to the game joins the deck, so each
 map's share of a cell shrinks unless its episode counts are raised.
 
+**Combinations.** With `combinations` in its config (`GateCombinations`), a gate for a model with
+previous champions is the rule-based cell, then a cell for every combination, repeats included, of 1
+to n opponents from the newest m of *P*, by number of opponents and newest first: 2 + 3 + 4 = 9 for
+n = 3, m = 2. None of the table's other cells, per map and per switch included, is played. `targets` has
+a row for each number of opponents (n rows, at most 3) and a column for each generation back (m =
+`generations`, at most 3); a combination's threshold is the row of its size at the column of its
+newest opponent. One opponent is a 1v1 cell (decisive), more a free-for-all (win rate, even at
+1/(opponents + 1)). `episodes` (default 448) is each combination's. Champion 0 keeps the table's cells.
+`team_targets`, one per generation back, adds a **team cell** (`GateCell.team`, `"team": true` in the
+report) for every pair of the newest m: 2v2, the gated model and a copy of itself (`itself` as the
+evaluation's `teammate`) against the pair. It counts the team's result
+(`TerminationConfig.last_team_standing`): the episode plays on after the agent dies while its teammate
+lives, and is won when both opponents are dead, lost when both of the team are, and drawn when both
+teams go out in one step or at the step limit, so the decisive win rate is even at 0.5.
+
 Each cell compares the 95% Wilson lower bound of its rate with its threshold, as the curriculum
 gate of [Opponents](training.md#opponents) does, and passes at or above it. A cell with no decisive episode
 fails. A per-switch side with no episodes, because the switch is fixed (`spikes: on`) or no map has
@@ -222,12 +247,14 @@ The gated model plays at its own `decision_ticks`, and so does each previous cha
 the config's `ticks_per_step` (default 4): a 12-tick model plays every 3 server steps. A model whose
 interval the step does not divide is refused before any room is created, naming the model and both
 values (`DecisionIntervalError` from `load_gate_player`), as `bot model evaluate` refuses one.
-Episodes are one-life 1v1 or last-one-standing free-for-alls, actions sampled from the policies.
+Episodes are one-life 1v1, last-one-standing free-for-alls or, in team cells, last-team-standing
+2v2, actions sampled from the policies.
 
 A **gate config** (`GateConfig`, a YAML file read with `yaml.safe_load` and validated by Pydantic
 with `extra="forbid"`, `load_gate_config`) holds `thresholds` (`rule_based`, `previous`, `older`,
 `crowd`, `mixed_crowd`, `per_map`, `per_switch`, each in [0, 1]), `episodes` (`rule_based`,
-`rule_based_main`, `previous`, `older`, `crowd`, `mixed_crowd`, each at least 1), `scenarios` (a
+`rule_based_main`, `previous`, `older`, `crowd`, `mixed_crowd`, each at least 1), `combinations`
+(default none), `scenarios` (a
 [`ScenarioSpec`](gym.md#stepped-vector-environment-gymstepped_envpy), default every map with every
 switch `either`), `num_envs` (default 16, at least 1), `max_episode_steps` (default 750, at least
 1), `ticks_per_step` (default 4, 1 to 50) and `seed` (default 0, at least 0), with the defaults in
