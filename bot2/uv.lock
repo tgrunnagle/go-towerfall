@@ -1,10 +1,10 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version >= '3.12' and sys_platform == 'linux' and extra != 'group-3-bot-cpu' and extra == 'group-3-bot-training'",
     "python_full_version >= '3.12' and platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-3-bot-cpu' and extra == 'group-3-bot-training'",
-    "(python_full_version >= '3.12' and platform_machine != 'AMD64' and sys_platform == 'win32' and extra != 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (python_full_version >= '3.12' and sys_platform != 'darwin' and sys_platform != 'linux' and sys_platform != 'win32' and extra != 'group-3-bot-cpu' and extra == 'group-3-bot-training')",
+    "python_full_version >= '3.12' and ((platform_machine != 'AMD64' and sys_platform == 'win32' and extra != 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform != 'darwin' and sys_platform != 'linux' and sys_platform != 'win32' and extra != 'group-3-bot-cpu' and extra == 'group-3-bot-training'))",
     "python_full_version >= '3.12' and sys_platform != 'darwin' and extra == 'group-3-bot-cpu' and extra != 'group-3-bot-training'",
     "python_full_version >= '3.12' and sys_platform != 'darwin' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training'",
     "python_full_version >= '3.12' and sys_platform == 'darwin' and extra != 'group-3-bot-cpu' and extra == 'group-3-bot-training'",
@@ -12,7 +12,7 @@ resolution-markers = [
     "python_full_version >= '3.12' and sys_platform == 'darwin' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training'",
     "python_full_version < '3.12' and sys_platform == 'linux' and extra != 'group-3-bot-cpu' and extra == 'group-3-bot-training'",
     "python_full_version < '3.12' and platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-3-bot-cpu' and extra == 'group-3-bot-training'",
-    "(python_full_version < '3.12' and platform_machine != 'AMD64' and sys_platform == 'win32' and extra != 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (python_full_version < '3.12' and sys_platform != 'darwin' and sys_platform != 'linux' and sys_platform != 'win32' and extra != 'group-3-bot-cpu' and extra == 'group-3-bot-training')",
+    "python_full_version < '3.12' and ((platform_machine != 'AMD64' and sys_platform == 'win32' and extra != 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform != 'darwin' and sys_platform != 'linux' and sys_platform != 'win32' and extra != 'group-3-bot-cpu' and extra == 'group-3-bot-training'))",
     "python_full_version < '3.12' and sys_platform != 'darwin' and extra == 'group-3-bot-cpu' and extra != 'group-3-bot-training'",
     "python_full_version < '3.12' and sys_platform != 'darwin' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training'",
     "python_full_version < '3.12' and sys_platform == 'darwin' and extra != 'group-3-bot-cpu' and extra == 'group-3-bot-training'",
@@ -57,7 +57,7 @@ version = "4.16.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "idna" },
-    { name = "typing-extensions", marker = "python_full_version < '3.15' or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "typing-extensions", marker = "python_full_version < '3.15'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/a1/98/7e457a3b014976887a050561955c0b76e1e7e2d6e27b78ecef2ef80518f2/anyio-4.16.0.tar.gz", hash = "sha256:59bb03251907983d1603d27c3087ddb1e93299ea2163adcdba37899a4fb12ffb", size = 310971, upload-time = "2026-11-01T11:20:07.282Z" }
 wheels = [
@@ -68,6 +68,7 @@ wheels = [
 name = "bot"
 version = "0.1.0"
 source = { editable = "." }
+default-groups = ["dev", "training"]
 dependencies = [
     { name = "fastapi" },
     { name = "filelock" },
@@ -78,9 +79,9 @@ dependencies = [
     { name = "pyyaml" },
     { name = "stable-baselines3" },
     { name = "torch", version = "2.16.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(sys_platform == 'darwin' and extra == 'group-3-bot-cpu') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "torch", version = "2.16.0", source = { registry = "https://pypi.org/simple" }, marker = "(sys_platform == 'darwin' and extra != 'group-3-bot-cpu') or (extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "torch", version = "2.16.0", source = { registry = "https://pypi.org/simple" }, marker = "(sys_platform == 'darwin' or extra == 'group-3-bot-cpu') and extra == 'group-3-bot-training' or extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training'" },
     { name = "torch", version = "2.16.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(sys_platform != 'darwin' and extra == 'group-3-bot-cpu') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "torch", version = "2.16.0+cu132", source = { registry = "https://download.pytorch.org/whl/cu132" }, marker = "(sys_platform != 'darwin' and extra == 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "torch", version = "2.16.0+cu132", source = { registry = "https://download.pytorch.org/whl/cu132" }, marker = "(sys_platform != 'darwin' or extra == 'group-3-bot-cpu') and extra == 'group-3-bot-training'" },
     { name = "uvicorn" },
     { name = "websockets" },
 ]
@@ -103,8 +104,8 @@ training = [
     { name = "matplotlib" },
     { name = "rich" },
     { name = "tensorboard" },
-    { name = "torch", version = "2.16.0", source = { registry = "https://pypi.org/simple" }, marker = "(sys_platform == 'darwin' and extra == 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "torch", version = "2.16.0+cu132", source = { registry = "https://download.pytorch.org/whl/cu132" }, marker = "(sys_platform != 'darwin' and extra == 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "torch", version = "2.16.0", source = { registry = "https://pypi.org/simple" }, marker = "(sys_platform == 'darwin' or extra == 'group-3-bot-cpu') and extra == 'group-3-bot-training'" },
+    { name = "torch", version = "2.16.0+cu132", source = { registry = "https://download.pytorch.org/whl/cu132" }, marker = "(sys_platform != 'darwin' or extra == 'group-3-bot-cpu') and extra == 'group-3-bot-training'" },
     { name = "typer" },
 ]
 
@@ -157,7 +158,7 @@ name = "click"
 version = "8.3.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "colorama", marker = "sys_platform == 'win32' or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "colorama", marker = "sys_platform == 'win32'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/3d/fa/656b739db8587d7b5dfa22e22ed02566950fbfbcdc20311993483657a5c0/click-8.3.1.tar.gz", hash = "sha256:12ff4785d337a1bb490bb7e9c2b1ee5da3112e94a8622f26a6c77f5d2fc6842a", size = 295065, upload-time = "2025-11-15T20:45:42.706Z" }
 wheels = [
@@ -395,7 +396,7 @@ name = "cuda-bindings"
 version = "13.5.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "cuda-pathfinder", marker = "(sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (sys_platform != 'darwin' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "cuda-pathfinder", marker = "(sys_platform != 'darwin' and sys_platform != 'linux' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/dd/4c/55740a55de40c489b337dd52001786738b9466dbc9a2c914c6ca22b00545/cuda_bindings-13.5.1-cp311-cp311-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:4b9d751665e4b9ab5e3a37b6499b8e0114d238456b0d111f71074b84541f468d", size = 7428321, upload-time = "2026-12-08T01:03:19.105Z" },
@@ -446,43 +447,43 @@ wheels = [
 
 [package.optional-dependencies]
 cublas = [
-    { name = "nvidia-cublas", version = "13.4.1.3", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-3-bot-training') or (platform_machine != 'AMD64' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform != 'win32' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "nvidia-cuda-nvrtc", marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-3-bot-training') or (platform_machine != 'AMD64' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform != 'win32' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "nvidia-cublas", version = "13.4.1.3", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "nvidia-cuda-nvrtc", marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
 ]
 cudart = [
-    { name = "nvidia-cuda-runtime", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-3-bot-cpu') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform == 'linux' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform == 'win32' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "nvidia-cuda-runtime", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux' and extra != 'group-3-bot-cpu' or platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-3-bot-cpu' or extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training'" },
 ]
 cufft = [
-    { name = "nvidia-cufft", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-3-bot-cpu') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform == 'linux' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform == 'win32' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "nvidia-nvjitlink", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-3-bot-cpu') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform == 'linux' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform == 'win32' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "nvidia-cufft", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux' and extra != 'group-3-bot-cpu' or platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-3-bot-cpu' or extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training'" },
+    { name = "nvidia-nvjitlink", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux' and extra != 'group-3-bot-cpu' or platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-3-bot-cpu' or extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training'" },
 ]
 cufile = [
-    { name = "nvidia-cufile", marker = "(platform_machine != 'aarch64' and platform_machine != 'x86_64' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (platform_machine == 'aarch64' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (platform_machine == 'x86_64' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform != 'linux' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "nvidia-cufile", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux' and extra != 'group-3-bot-cpu' or extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training'" },
 ]
 cupti = [
-    { name = "nvidia-cuda-cupti", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-3-bot-cpu') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform == 'linux' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform == 'win32' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "nvidia-cuda-cupti", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux' and extra != 'group-3-bot-cpu' or platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-3-bot-cpu' or extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training'" },
 ]
 curand = [
-    { name = "nvidia-curand", marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-3-bot-training') or (platform_machine != 'AMD64' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform != 'win32' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "nvidia-curand", marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
 ]
 cusolver = [
-    { name = "nvidia-cublas", version = "13.4.1.3", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-3-bot-training') or (platform_machine != 'AMD64' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform != 'win32' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "nvidia-cusolver", marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-3-bot-training') or (platform_machine != 'AMD64' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform != 'win32' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "nvidia-cusparse", marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-3-bot-training') or (platform_machine != 'AMD64' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform != 'win32' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "nvidia-nvjitlink", marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-3-bot-training') or (platform_machine != 'AMD64' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform != 'win32' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "nvidia-cublas", version = "13.4.1.3", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "nvidia-cusolver", marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "nvidia-cusparse", marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "nvidia-nvjitlink", marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
 ]
 cusparse = [
-    { name = "nvidia-cusparse", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-3-bot-cpu') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform == 'linux' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform == 'win32' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "nvidia-nvjitlink", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-3-bot-cpu') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform == 'linux' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform == 'win32' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "nvidia-cusparse", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux' and extra != 'group-3-bot-cpu' or platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-3-bot-cpu' or extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training'" },
+    { name = "nvidia-nvjitlink", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux' and extra != 'group-3-bot-cpu' or platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-3-bot-cpu' or extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training'" },
 ]
 nvjitlink = [
-    { name = "nvidia-nvjitlink", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-3-bot-cpu') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform == 'linux' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform == 'win32' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "nvidia-nvjitlink", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux' and extra != 'group-3-bot-cpu' or platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-3-bot-cpu' or extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training'" },
 ]
 nvrtc = [
-    { name = "nvidia-cuda-nvrtc", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-3-bot-cpu') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform == 'linux' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform == 'win32' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "nvidia-cuda-nvrtc", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux' and extra != 'group-3-bot-cpu' or platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-3-bot-cpu' or extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training'" },
 ]
 nvtx = [
-    { name = "nvidia-nvtx", marker = "(platform_machine == 'aarch64' and sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (platform_machine == 'x86_64' and sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-3-bot-cpu') or (sys_platform != 'linux' and sys_platform != 'win32' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform == 'linux' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform == 'win32' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "nvidia-nvtx", marker = "(platform_machine == 'aarch64' or platform_machine == 'x86_64') and sys_platform == 'linux' and extra != 'group-3-bot-cpu' or platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-3-bot-cpu' or extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training'" },
 ]
 
 [[package]]
@@ -1108,7 +1109,7 @@ resolution-markers = [
     "python_full_version < '3.12' and platform_machine == 'AMD64' and sys_platform == 'win32'",
 ]
 dependencies = [
-    { name = "nvidia-cuda-nvrtc", marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-3-bot-training') or (platform_machine != 'AMD64' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform != 'win32' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "nvidia-cuda-nvrtc", marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/d0/a0/5cd9d4b08a8320f7ca150ee0d66c97e98092922e338336cb4b62da7500c3/nvidia_cublas-13.4.1.3-py3-none-manylinux_2_27_aarch64.whl", hash = "sha256:4eb1472bf92b741e7cf24da7978dde251b58ddec2092d9f6a04f3623eb4e9a15", size = 513048232, upload-time = "2026-07-16T09:45:07.751Z" },
@@ -1127,7 +1128,7 @@ resolution-markers = [
     "python_full_version < '3.12' and sys_platform != 'darwin' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training'",
 ]
 dependencies = [
-    { name = "nvidia-cuda-nvrtc", marker = "(sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (sys_platform != 'darwin' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "nvidia-cuda-nvrtc", marker = "(sys_platform != 'darwin' and sys_platform != 'linux' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/87/a1/539b16c54e3f0d15e4739ac4e2855fe022b370d963dd1e3264992353e5d9/nvidia_cublas-13.4.3.11-py3-none-manylinux_2_27_aarch64.whl", hash = "sha256:6dcd22a3f6e7feaef1a22bfa98faa101c85673b4986926064f1c220437ea038e", size = 513053856, upload-time = "2026-10-28T16:04:38.534Z" },
@@ -1180,8 +1181,8 @@ name = "nvidia-cudnn-cu13"
 version = "9.28.1.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "nvidia-cublas", version = "13.4.1.3", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-3-bot-training') or (platform_machine != 'AMD64' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform != 'win32' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "nvidia-cublas", version = "13.4.3.11", source = { registry = "https://pypi.org/simple" }, marker = "(sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (sys_platform != 'darwin' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "nvidia-cublas", version = "13.4.1.3", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "nvidia-cublas", version = "13.4.3.11", source = { registry = "https://pypi.org/simple" }, marker = "(sys_platform != 'darwin' and sys_platform != 'linux' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/08/b2/e50ec98e7d746d194aafab84dfb5a49b29ba1934441ddc613833ea0bdac7/nvidia_cudnn_cu13-9.28.1.4-py3-none-manylinux_2_27_aarch64.whl", hash = "sha256:759b6a4919951ed8ec603dec97b96f6a6396c8269b95b3d345526e2471fb433d", size = 597008823, upload-time = "2026-11-06T21:49:26.555Z" },
@@ -1195,7 +1196,7 @@ name = "nvidia-cufft"
 version = "12.2.0.57"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "nvidia-nvjitlink", marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-3-bot-cpu') or (sys_platform != 'darwin' and sys_platform != 'win32' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (sys_platform == 'linux' and extra == 'group-3-bot-training') or (sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (sys_platform == 'win32' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "nvidia-nvjitlink", marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-3-bot-training') or (sys_platform != 'darwin' and sys_platform != 'linux' and sys_platform != 'win32' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (sys_platform == 'win32' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/07/8d/f650e6d527f9d22b5ded906c000eaebb037721c06d4ecd906df62f300979/nvidia_cufft-12.2.0.57-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:1ed438568ae1088ba2c25789d10205d4104b8b140b7bd942e39a787947a0fb74", size = 218244742, upload-time = "2026-07-16T09:47:08.76Z" },
@@ -1227,10 +1228,10 @@ name = "nvidia-cusolver"
 version = "12.2.0.11"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "nvidia-cublas", version = "13.4.1.3", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-3-bot-training') or (platform_machine != 'AMD64' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform != 'win32' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "nvidia-cublas", version = "13.4.3.11", source = { registry = "https://pypi.org/simple" }, marker = "(sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (sys_platform != 'darwin' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "nvidia-cusparse", marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-3-bot-cpu') or (sys_platform != 'darwin' and sys_platform != 'win32' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (sys_platform == 'linux' and extra == 'group-3-bot-training') or (sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (sys_platform == 'win32' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "nvidia-nvjitlink", marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-3-bot-cpu') or (sys_platform != 'darwin' and sys_platform != 'win32' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (sys_platform == 'linux' and extra == 'group-3-bot-training') or (sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (sys_platform == 'win32' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "nvidia-cublas", version = "13.4.1.3", source = { registry = "https://pypi.org/simple" }, marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "nvidia-cublas", version = "13.4.3.11", source = { registry = "https://pypi.org/simple" }, marker = "(sys_platform != 'darwin' and sys_platform != 'linux' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "nvidia-cusparse", marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-3-bot-training') or (sys_platform != 'darwin' and sys_platform != 'linux' and sys_platform != 'win32' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (sys_platform == 'win32' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "nvidia-nvjitlink", marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-3-bot-training') or (sys_platform != 'darwin' and sys_platform != 'linux' and sys_platform != 'win32' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (sys_platform == 'win32' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/60/df/9e6b603f1d64040ce3e076e9bce1b78e2d588d0aabc9783f351cecd861ab/nvidia_cusolver-12.2.0.11-py3-none-manylinux_2_27_aarch64.whl", hash = "sha256:8be097fca28de6be0990ab216ee9b804dd51077e1d1d83acf6c9850650bdc64d", size = 250383075, upload-time = "2026-07-16T09:50:16.355Z" },
@@ -1243,7 +1244,7 @@ name = "nvidia-cusparse"
 version = "12.7.10.12"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "nvidia-nvjitlink", marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra != 'group-3-bot-cpu') or (sys_platform != 'darwin' and sys_platform != 'win32' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (sys_platform == 'linux' and extra == 'group-3-bot-training') or (sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (sys_platform == 'win32' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "nvidia-nvjitlink", marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-3-bot-training') or (sys_platform != 'darwin' and sys_platform != 'linux' and sys_platform != 'win32' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (sys_platform == 'win32' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/60/35/abbd278fb6d039fcfb5175efa10a21007a11878bec59920d84854b47d766/nvidia_cusparse-12.7.10.12-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:597eff2cd83e3ab1d1e3a0dce9c9c879d77cf64ec2659bfdb5af6a5d02e7aaa9", size = 169043093, upload-time = "2026-07-16T09:51:37.058Z" },
@@ -1286,7 +1287,7 @@ name = "nvidia-nvshmem-cu13"
 version = "3.8.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "nvidia-cuda-cccl", marker = "(sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (sys_platform != 'darwin' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "nvidia-cuda-cccl", marker = "(sys_platform != 'darwin' and sys_platform != 'linux' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (sys_platform == 'linux' and extra != 'group-3-bot-cpu') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/49/a3/a17ee2e50d4cdf0a18716d8ded8be8248430f768c87f6807d431681645c2/nvidia_nvshmem_cu13-3.8.0-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:8120175024f52a64323cfc5d645e95ac7345f1ee243a998d140ce19163285294", size = 181881399, upload-time = "2026-09-22T19:28:14.298Z" },
@@ -1621,7 +1622,7 @@ name = "pytest"
 version = "9.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "colorama", marker = "sys_platform == 'win32' or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "colorama", marker = "sys_platform == 'win32'" },
     { name = "iniconfig" },
     { name = "packaging" },
     { name = "pluggy" },
@@ -1638,7 +1639,7 @@ version = "1.5.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pytest" },
-    { name = "typing-extensions", marker = "python_full_version < '3.13' or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "typing-extensions", marker = "python_full_version < '3.13'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/2c/de/80724f9b5b9eca1a654179cae6edc51aaa0a355a9834a736e2a188b91780/pytest_asyncio-1.5.0.tar.gz", hash = "sha256:92c8fa83ca419fd0d4bd6a34df6520dae435841d3733c319343249492adf37f7", size = 146227, upload-time = "2026-11-12T16:35:49.845Z" }
 wheels = [
@@ -1818,9 +1819,9 @@ dependencies = [
     { name = "gymnasium" },
     { name = "numpy" },
     { name = "torch", version = "2.16.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(sys_platform == 'darwin' and extra == 'group-3-bot-cpu') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "torch", version = "2.16.0", source = { registry = "https://pypi.org/simple" }, marker = "(sys_platform == 'darwin' and extra != 'group-3-bot-cpu') or (extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "torch", version = "2.16.0", source = { registry = "https://pypi.org/simple" }, marker = "(sys_platform == 'darwin' or extra == 'group-3-bot-cpu') and extra == 'group-3-bot-training' or extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training'" },
     { name = "torch", version = "2.16.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "(sys_platform != 'darwin' and extra == 'group-3-bot-cpu') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "torch", version = "2.16.0+cu132", source = { registry = "https://download.pytorch.org/whl/cu132" }, marker = "(sys_platform != 'darwin' and extra == 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "torch", version = "2.16.0+cu132", source = { registry = "https://download.pytorch.org/whl/cu132" }, marker = "(sys_platform != 'darwin' or extra == 'group-3-bot-cpu') and extra == 'group-3-bot-training'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/ab/86/fb86bf20bc2321d14a5a40221119043186efaebe2490e1038d17e4a4783e/stable_baselines3-2.9.2.tar.gz", hash = "sha256:8af267e9513343f481b3f0680b7740ad79a746873db24f18a9fb2edcbd9a2df7", size = 223761, upload-time = "2026-10-26T09:35:30.876Z" }
 wheels = [
@@ -1833,7 +1834,7 @@ version = "1.10.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
-    { name = "typing-extensions", marker = "python_full_version < '3.13' or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "typing-extensions", marker = "python_full_version < '3.13'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/48/bb/3d8757f21e9a53d9035c9eb039a777047139a16bfdbedfc7a58241c3d914/starlette-1.10.0.tar.gz", hash = "sha256:b8399098d4c1e3522734f7235dc79b1fc967f96cf139c81e0fa30479e0685f9b", size = 2734356, upload-time = "2026-10-24T15:04:12.342Z" }
 wheels = [
@@ -1931,20 +1932,20 @@ resolution-markers = [
 dependencies = [
     { name = "cuda-bindings", marker = "(python_full_version < '3.15' and sys_platform == 'linux' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
     { name = "cuda-toolkit", extra = ["cudart", "cufft", "cufile", "cupti", "cusparse", "nvjitlink", "nvrtc", "nvtx"], marker = "(sys_platform == 'linux' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "filelock", marker = "(sys_platform == 'darwin' and extra != 'group-3-bot-cpu') or (extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "fsspec", marker = "(sys_platform == 'darwin' and extra != 'group-3-bot-cpu') or (extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "jinja2", marker = "(sys_platform == 'darwin' and extra != 'group-3-bot-cpu') or (extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "networkx", marker = "(sys_platform == 'darwin' and extra != 'group-3-bot-cpu') or (extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "filelock", marker = "(sys_platform == 'darwin' or extra == 'group-3-bot-cpu') and extra == 'group-3-bot-training' or extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training'" },
+    { name = "fsspec", marker = "(sys_platform == 'darwin' or extra == 'group-3-bot-cpu') and extra == 'group-3-bot-training' or extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training'" },
+    { name = "jinja2", marker = "(sys_platform == 'darwin' or extra == 'group-3-bot-cpu') and extra == 'group-3-bot-training' or extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training'" },
+    { name = "networkx", marker = "(sys_platform == 'darwin' or extra == 'group-3-bot-cpu') and extra == 'group-3-bot-training' or extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training'" },
     { name = "nvidia-cublas", version = "13.4.3.11", source = { registry = "https://pypi.org/simple" }, marker = "(sys_platform == 'linux' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
     { name = "nvidia-cudnn-cu13", marker = "(sys_platform == 'linux' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
     { name = "nvidia-cusolver", marker = "(sys_platform == 'linux' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
     { name = "nvidia-cusparselt-cu13", marker = "(sys_platform == 'linux' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
     { name = "nvidia-nccl-cu13", marker = "(sys_platform == 'linux' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
     { name = "nvidia-nvshmem-cu13", marker = "(sys_platform == 'linux' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "setuptools", marker = "(sys_platform == 'darwin' and extra != 'group-3-bot-cpu') or (extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "sympy", marker = "(sys_platform == 'darwin' and extra != 'group-3-bot-cpu') or (extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "setuptools", marker = "(sys_platform == 'darwin' or extra == 'group-3-bot-cpu') and extra == 'group-3-bot-training' or extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training'" },
+    { name = "sympy", marker = "(sys_platform == 'darwin' or extra == 'group-3-bot-cpu') and extra == 'group-3-bot-training' or extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training'" },
     { name = "triton", marker = "(python_full_version < '3.16' and sys_platform == 'linux' and extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "typing-extensions", marker = "(sys_platform == 'darwin' and extra != 'group-3-bot-cpu') or (extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "typing-extensions", marker = "(sys_platform == 'darwin' or extra == 'group-3-bot-cpu') and extra == 'group-3-bot-training' or extra != 'group-3-bot-cpu' and extra != 'group-3-bot-training'" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/3a/6c/7d60b87c9cf5cfe786945f9b235f8bc3e5b4156fe8634202392edb4558b7/torch-2.16.0-cp311-cp311-macosx_14_0_arm64.whl", hash = "sha256:2682f1f53a707df9cbe12c9e0be89c91a005cb64a5a28148cc27413b3f45ad7a", size = 124981416, upload-time = "2026-12-17T15:29:08.554Z" },
@@ -2033,30 +2034,30 @@ source = { registry = "https://download.pytorch.org/whl/cu132" }
 resolution-markers = [
     "python_full_version >= '3.12' and sys_platform == 'linux'",
     "python_full_version >= '3.12' and platform_machine == 'AMD64' and sys_platform == 'win32'",
-    "(python_full_version >= '3.12' and platform_machine != 'AMD64' and sys_platform == 'win32') or (python_full_version >= '3.12' and sys_platform != 'darwin' and sys_platform != 'linux' and sys_platform != 'win32')",
+    "python_full_version >= '3.12' and ((platform_machine != 'AMD64' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'linux' and sys_platform != 'win32'))",
     "python_full_version < '3.12' and sys_platform == 'linux'",
     "python_full_version < '3.12' and platform_machine == 'AMD64' and sys_platform == 'win32'",
-    "(python_full_version < '3.12' and platform_machine != 'AMD64' and sys_platform == 'win32') or (python_full_version < '3.12' and sys_platform != 'darwin' and sys_platform != 'linux' and sys_platform != 'win32')",
+    "python_full_version < '3.12' and ((platform_machine != 'AMD64' and sys_platform == 'win32') or (sys_platform != 'darwin' and sys_platform != 'linux' and sys_platform != 'win32'))",
 ]
 dependencies = [
-    { name = "cuda-bindings", marker = "(python_full_version < '3.15' and sys_platform == 'linux' and extra == 'group-3-bot-training') or (python_full_version >= '3.15' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform != 'linux' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "cuda-pathfinder", marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-3-bot-training') or (platform_machine != 'AMD64' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform != 'win32' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "cuda-toolkit", extra = ["cublas", "curand", "cusolver"], marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-3-bot-training') or (platform_machine != 'AMD64' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform != 'win32' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "cuda-toolkit", extra = ["cudart", "cufft", "cufile", "cupti", "cusparse", "nvjitlink", "nvrtc", "nvtx"], marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-3-bot-training') or (platform_machine != 'AMD64' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform == 'linux' and extra == 'group-3-bot-training') or (sys_platform != 'win32' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "filelock", marker = "(sys_platform != 'darwin' and extra == 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "fsspec", marker = "(sys_platform != 'darwin' and extra == 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "jinja2", marker = "(sys_platform != 'darwin' and extra == 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "networkx", marker = "(sys_platform != 'darwin' and extra == 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "nvidia-cublas", version = "13.4.3.11", source = { registry = "https://pypi.org/simple" }, marker = "(sys_platform == 'linux' and extra == 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "nvidia-cudnn-cu13", marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-3-bot-training') or (platform_machine != 'AMD64' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform == 'linux' and extra == 'group-3-bot-training') or (sys_platform != 'win32' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "nvidia-cusolver", marker = "(sys_platform == 'linux' and extra == 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "nvidia-cusparselt-cu13", marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-3-bot-training') or (platform_machine != 'AMD64' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform == 'linux' and extra == 'group-3-bot-training') or (sys_platform != 'win32' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "nvidia-nccl-cu13", marker = "(sys_platform == 'linux' and extra == 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "nvidia-nvshmem-cu13", marker = "(sys_platform == 'linux' and extra == 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "setuptools", marker = "(sys_platform != 'darwin' and extra == 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "sympy", marker = "(sys_platform != 'darwin' and extra == 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "triton", marker = "(python_full_version < '3.16' and sys_platform == 'linux' and extra == 'group-3-bot-training') or (python_full_version >= '3.16' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training') or (sys_platform != 'linux' and extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
-    { name = "typing-extensions", marker = "(sys_platform != 'darwin' and extra == 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "cuda-bindings", marker = "(python_full_version < '3.15' and sys_platform == 'linux' and extra == 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "cuda-pathfinder", marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "cuda-toolkit", extra = ["cublas", "curand", "cusolver"], marker = "(platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "cuda-toolkit", extra = ["cudart", "cufft", "cufile", "cupti", "cusparse", "nvjitlink", "nvrtc", "nvtx"], marker = "platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-3-bot-training' or (sys_platform == 'linux' or extra == 'group-3-bot-cpu') and extra == 'group-3-bot-training'" },
+    { name = "filelock", marker = "(sys_platform != 'darwin' or extra == 'group-3-bot-cpu') and extra == 'group-3-bot-training'" },
+    { name = "fsspec", marker = "(sys_platform != 'darwin' or extra == 'group-3-bot-cpu') and extra == 'group-3-bot-training'" },
+    { name = "jinja2", marker = "(sys_platform != 'darwin' or extra == 'group-3-bot-cpu') and extra == 'group-3-bot-training'" },
+    { name = "networkx", marker = "(sys_platform != 'darwin' or extra == 'group-3-bot-cpu') and extra == 'group-3-bot-training'" },
+    { name = "nvidia-cublas", version = "13.4.3.11", source = { registry = "https://pypi.org/simple" }, marker = "(sys_platform == 'linux' or extra == 'group-3-bot-cpu') and extra == 'group-3-bot-training'" },
+    { name = "nvidia-cudnn-cu13", marker = "platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-3-bot-training' or (sys_platform == 'linux' or extra == 'group-3-bot-cpu') and extra == 'group-3-bot-training'" },
+    { name = "nvidia-cusolver", marker = "(sys_platform == 'linux' or extra == 'group-3-bot-cpu') and extra == 'group-3-bot-training'" },
+    { name = "nvidia-cusparselt-cu13", marker = "platform_machine == 'AMD64' and sys_platform == 'win32' and extra == 'group-3-bot-training' or (sys_platform == 'linux' or extra == 'group-3-bot-cpu') and extra == 'group-3-bot-training'" },
+    { name = "nvidia-nccl-cu13", marker = "(sys_platform == 'linux' or extra == 'group-3-bot-cpu') and extra == 'group-3-bot-training'" },
+    { name = "nvidia-nvshmem-cu13", marker = "(sys_platform == 'linux' or extra == 'group-3-bot-cpu') and extra == 'group-3-bot-training'" },
+    { name = "setuptools", marker = "(sys_platform != 'darwin' or extra == 'group-3-bot-cpu') and extra == 'group-3-bot-training'" },
+    { name = "sympy", marker = "(sys_platform != 'darwin' or extra == 'group-3-bot-cpu') and extra == 'group-3-bot-training'" },
+    { name = "triton", marker = "(python_full_version < '3.16' and sys_platform == 'linux' and extra == 'group-3-bot-training') or (extra == 'group-3-bot-cpu' and extra == 'group-3-bot-training')" },
+    { name = "typing-extensions", marker = "(sys_platform != 'darwin' or extra == 'group-3-bot-cpu') and extra == 'group-3-bot-training'" },
 ]
 wheels = [
     { url = "https://download-r2.pytorch.org/whl/cu132/torch-2.16.0%2Bcu132-cp311-cp311-manylinux_2_28_aarch64.whl", hash = "sha256:9378a1a7c5610822443b99b2c7c2dd8a87f27c858a484ac2835431414ef16b02", upload-time = "2026-12-16T14:45:14Z" },
