@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"testing"
 	"time"
@@ -323,69 +324,90 @@ func roleRequest(isSpectator bool) types.SetSpectatorRequest {
 	return types.SetSpectatorRequest{IsSpectator: &isSpectator}
 }
 
+// No message that changes nothing sends anything. The server runs no workers, so what it would send
+// stays in its queues.
 func TestSetSpectator_Dropped(t *testing.T) {
 	t.Parallel()
-	training := CreateGameHTTPRequest{PlayerName: "first", RoomName: "room", MapType: "default", TrainingMode: true}
-	stepped := training
-	stepped.Stepped = true
+	training := &TrainingOptions{Enabled: true}
+	stepped := []RoomOption{AsStepped()}
 	tests := []struct {
-		name string
-		req  CreateGameHTTPRequest
+		name     string
+		training *TrainingOptions
+		opts     []RoomOption
 		// spectates makes the sender a spectator who joined as one, isBot a bot player
 		spectates, isBot bool
 		payload          any
+		// switches is whether the message changes the role, which queues one of each update
+		switches bool
 	}{
-		{name: "without a role", req: freePlayRequest, payload: map[string]any{}},
-		{name: "null as the role", req: freePlayRequest, payload: map[string]any{"isSpectator": nil}},
-		{name: "no boolean as the role", req: freePlayRequest, payload: map[string]any{"isSpectator": "true"}},
-		{name: "a bot player", req: freePlayRequest, isBot: true, payload: roleRequest(true)},
-		{name: "a player who plays", req: freePlayRequest, payload: roleRequest(false)},
-		{name: "a spectator who spectates", req: freePlayRequest, spectates: true, payload: roleRequest(true)},
-		{name: "a player of a training room", req: training, payload: roleRequest(true)},
-		{name: "a spectator of a training room", req: training, spectates: true, payload: roleRequest(false)},
-		{name: "a player of a stepped room", req: stepped, payload: roleRequest(true)},
-		{name: "a spectator of a stepped room", req: stepped, spectates: true, payload: roleRequest(false)},
+		{name: "a player without a role", payload: map[string]any{}},
+		{name: "a spectator without a role", spectates: true, payload: map[string]any{}},
+		{name: "a player with null as the role", payload: map[string]any{"isSpectator": nil}},
+		{name: "a spectator with null as the role", spectates: true, payload: map[string]any{"isSpectator": nil}},
+		{name: "no boolean as the role", payload: map[string]any{"isSpectator": "true"}},
+		{name: "a bot player", isBot: true, payload: roleRequest(true)},
+		{name: "a player who plays", payload: roleRequest(false)},
+		{name: "a spectator who spectates", spectates: true, payload: roleRequest(true)},
+		{name: "a player of a training room", training: training, payload: roleRequest(true)},
+		{name: "a spectator of a training room", training: training, spectates: true, payload: roleRequest(false)},
+		{name: "a player of a stepped room", training: training, opts: stepped, payload: roleRequest(true)},
+		{name: "a spectator of a stepped room", training: training, opts: stepped, spectates: true, payload: roleRequest(false)},
+		{name: "a player who switches", payload: roleRequest(true), switches: true},
+		{name: "a spectator who switches", spectates: true, payload: roleRequest(false), switches: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			st := newSIEMTest(t)
-			created, room := st.create(tt.req)
+			room, err := NewGameRoomWithTrainingConfig("room-id", "room", "PASSWORD", "ABCD", "meta/default.json", nil, tt.training, tt.opts...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			addPlayer(t, room, "other")
 			sender := &ConnectedPlayer{ID: "sender", Name: "sender", Token: "sender-token", IsSpectator: tt.spectates, IsBot: tt.isBot}
 			if err := room.AddPlayer(sender.ID, sender); err != nil {
 				t.Fatal(err)
 			}
-			client := connectPlayer(t, st.http.URL+"/ws", room, sender)
-			st.connect(room, created.PlayerID, created.PlayerToken)
-			before := listsSent(room)
-			waitUntil(t, "the updates of the connections are sent", func() bool {
-				last := before
-				time.Sleep(100 * time.Millisecond)
-				before = listsSent(room)
-				return before == last
-			})
+			s := newQuietServer()
+			s.roomManager.AddGameRoom(room)
+			httpServer := httptest.NewServer(http.HandlerFunc(s.HandleWebSocket))
+			t.Cleanup(httpServer.Close)
+
+			client := connectPlayer(t, httpServer.URL, room, sender)
+			// The server handles the messages of a connection in order, and a refused rejoin queues
+			// nothing, so once its answer comes the server is done with those before
+			waitForServer := func() {
+				t.Helper()
+				if client.rejoin(room, &ConnectedPlayer{ID: sender.ID, Token: "wrong"}).Success {
+					t.Fatal("a rejoin with a wrong token succeeded")
+				}
+			}
+			waitForServer()
+			drain(s.gameStateUpdateQueue)
+			drain(s.spectatorUpdateQueue)
 
 			client.send("SetSpectator", tt.payload)
-			// The server handles the messages of one connection in order, so the answer to this one
-			// comes after the switch would have been
-			client.rejoin(room, sender)
-			assertRole(t, room, sender.ID, tt.spectates)
-
-			// A rejoin sends the list to the room once. A switch would have sent one more
-			waitUntil(t, "the rejoin has sent the list", func() bool { return listsSent(room) > before })
-			time.Sleep(100 * time.Millisecond)
-			if got := listsSent(room) - before; got != 1 {
-				t.Errorf("%d lists of spectators sent, want only that of the rejoin", got)
+			waitForServer()
+			assertRole(t, room, sender.ID, tt.spectates != tt.switches)
+			want := 0
+			if tt.switches {
+				want = 1
+			}
+			if updates, lists := drain(s.gameStateUpdateQueue), drain(s.spectatorUpdateQueue); updates != want || lists != want {
+				t.Errorf("%d game updates and %d lists of spectators queued, want %d of each", updates, lists, want)
 			}
 		})
 	}
 }
 
-// listsSent returns how many lists of spectators the room has made to send.
-func listsSent(room *GameRoom) int64 {
-	room.LockObject.Lock()
-	defer room.LockObject.Unlock()
-	return room.spectatorsSeq
+// drain empties a queue and returns how many items it had.
+func drain[T any](queue chan T) int {
+	for n := 0; ; n++ {
+		select {
+		case <-queue:
+		default:
+			return n
+		}
+	}
 }
 
 // assertRole checks that a person is a spectator without a player object, or a player with one.
