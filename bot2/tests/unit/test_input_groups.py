@@ -1,14 +1,19 @@
 """Unit tests for the input groups the hiding test hides (#503)."""
 
+from typing import Any
+
 import numpy as np
 import pytest
 
-from bot.observation import EgocentricObservationConfig
+from bot.models import BlockState, ItemState, TileState
+from bot.observation import EgocentricObservationBuilder, EgocentricObservationConfig
 from bot.observation.input_groups import (
     ALWAYS_VISIBLE,
     INPUT_GROUPS,
     feature_mask,
 )
+from tests.unit.bot_states import bot_state
+from tests.unit.fake_training_server import block_state, item_state, tile_state
 
 ARROW_KINDS = [
     "bomb",
@@ -128,3 +133,36 @@ class TestInputGroups:
             first + slot * config.per_arrow_size
             for slot in range(config.max_tracked_arrows)
         ]
+
+    def test_names_are_in_the_order_the_builder_writes(self) -> None:
+        """Each section's names mark that section's values in a built observation: a
+        block shows only under `occupancy`, spikes only under `hazard`, and each kind
+        of object only in its own slots."""
+        builder = EgocentricObservationBuilder()
+
+        def named(name: str, **objects: Any) -> list[float]:
+            """The values of a name with an enemy and these objects in the room."""
+            state = bot_state(arrows=({"kind": "ghost"},)).model_copy(update=objects)
+            observation = builder.build(state, "bot", now_ms=0.0)
+            return observation[feature_mask(frozenset({name}))].tolist()
+
+        items = {"i": ItemState.model_validate(item_state("i", "bomb", 300.0, 300.0))}
+        # The cell the player, at (200, 300), stands in: the middle of the patch
+        block = {"b": BlockState.model_validate(block_state("b", 200.0, 280.0, 40.0))}
+        spikes = {
+            "s": TileState.model_validate(tile_state("s", "spikes", 200.0, 280.0))
+        }
+        middle = builder.config.map_size // 2
+
+        assert named("player.present") == [1.0, 0.0, 0.0]
+        assert named("arrow.present") == [1.0] + [0.0] * 7
+        assert named("arrow.kind_ghost") == [1.0] + [0.0] * 7
+        assert named("item.present") == [0.0, 0.0]
+        assert named("item.present", items=items) == [1.0, 0.0]
+        assert named("item.kind_bomb", items=items) == [1.0, 0.0]
+
+        occupancy = named("occupancy", blocks=block, spikes=spikes)
+        assert [i for i, v in enumerate(occupancy) if v == 1.0] == [middle]
+        assert named("hazard", blocks=block) == [0.0] * builder.config.map_size
+        hazard = named("hazard", spikes=spikes)
+        assert [i for i, v in enumerate(hazard) if v != 0.0] == [middle]

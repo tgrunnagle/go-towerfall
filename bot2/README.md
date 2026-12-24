@@ -585,7 +585,7 @@ uv run python -m bot.cli model hiding-test ppo_gen_002 --registry models \
 
 `--group items --group terrain` plays only those groups, beside `nothing`, which is always
 played. The groups are `items`, `powers`, `hazards`, `room_effects`, `mechanics` (those four
-together), `arrows` and `terrain`. The default is 1,792 matches per group on every map and
+together, and other players' `cloaked`), `arrows` and `terrain`. The default is 1,792 matches per group on every map and
 scenario, which shows a difference of about 3.3 points or more; a smaller one, and one in a
 mechanic that hardly came up (the second table), stays invisible. With seven groups about
 one table in three shows a difference by chance, so repeat a surprising row with another

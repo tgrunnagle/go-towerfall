@@ -64,8 +64,8 @@ on an error, `--episodes` below 1 included, and 2 on another option out of range
 **The tables**, one of win rates and one of how much the mechanics came up, have a row per group,
 `nothing` first, and fit in 80 columns. `--report` writes the same as JSON: `model_id`,
 `seed`, `settings` (`episodes`, `num_envs`, `item_drop_interval_sec`, null for the server's,
-`ticks_per_step`, `max_episode_steps` and `maps`) and `groups`, each with the fields below, its `wins`,
-`losses` and `draws`:
+`ticks_per_step`, `max_episode_steps` and `maps`) and `groups`, each with its `group`, `wins`,
+`losses` and `draws` and the fields below:
 
 | Column | Field | Meaning |
 |---|---|---|

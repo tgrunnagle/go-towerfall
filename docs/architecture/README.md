@@ -54,7 +54,8 @@ The Python framework in `bot2/` trains bots with Stable-Baselines3's PPO on a st
 environment: one HTTP request steps every room of the environment. A learner trains against
 the rule-based bot, against snapshots of itself (self-play), or on many lineups at once in worker
 processes (the lineup trainer). The champion pipeline runs lineup training until a snapshot passes
-the champion gate, and the balance evaluation plays the difficulties' champions against each other.
+the champion gate, the balance evaluation plays the difficulties' champions against each other, and
+the hiding test shows which parts of its observation a model uses.
 Models live in a versioned registry, and the Bot Service plays them, or the
 rule-based bot, in live rooms.
 

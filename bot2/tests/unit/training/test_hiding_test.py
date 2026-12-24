@@ -1,10 +1,13 @@
 """Unit tests for the hiding test (#503): what each side sees, the difference from
 the baseline and its interval, the item counts and the seeds."""
 
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
+import torch
+from stable_baselines3.common.policies import BasePolicy
 
 from bot.controls import CONTROL_DIMS
 from bot.gym import SteppedVecEnv
@@ -19,14 +22,18 @@ from bot.training.hiding_test import (
     HidingTest,
     HidingTestConfig,
     HidingTestModel,
+    load_hiding_test_model,
     select_groups,
 )
+from bot.training.registry import ModelRegistry
+from tests.unit.bot_states import bot_state
 from tests.unit.fake_training_server import (
     START_SIM_TIME_MS,
     FakeTrainingServer,
     item_state,
     tile_state,
 )
+from tests.unit.registry_models import add_sb3_model
 
 
 class IdlePolicy:
@@ -224,11 +231,13 @@ class TestHidingTest:
 
     def test_a_group_plays_the_same_rooms_whatever_else_is_played(self) -> None:
         """A group's rooms and seeds do not depend on the other groups played, and
-        differ from the other groups'."""
+        differ from the other groups' and from another run seed's."""
 
-        def seeds(groups: list[str]) -> list[list[int]]:
+        def seeds(groups: list[str], seed: int = 0) -> list[list[int]]:
             server = FakeTrainingServer()
-            config = HidingTestConfig(episodes=4, num_envs=2, max_episode_steps=2)
+            config = HidingTestConfig(
+                episodes=4, num_envs=2, seed=seed, max_episode_steps=2
+            )
             test = _test(server, _model(IdlePolicy()), config)
             by_group = []
             for group in groups:
@@ -248,6 +257,46 @@ class TestHidingTest:
         assert terrain and seeds(["nothing", "terrain"]) == [nothing, terrain]
         assert not set(nothing) & set(terrain)
         assert not set(items) & set(terrain)
+        assert not set(nothing) & set(seeds(["nothing"], seed=1)[0])
+
+    def test_loads_the_model_and_an_unblinded_copy(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The loaded model decides every `decision_ticks`, and its copy plays with
+        the same weights, at the same interval, from the full observation."""
+        registry = ModelRegistry(tmp_path / "registry")
+        add_sb3_model(registry, seed=1, decision_ticks=4)
+        model_id = add_sb3_model(registry, seed=2, decision_ticks=12)
+        weights = registry.get_sb3_model(model_id, device="cpu")[0].policy.state_dict()
+
+        model = load_hiding_test_model(registry, model_id, HidingTestConfig())
+
+        assert (model.model_id, model.decision_steps) == (model_id, 3)
+        calls: list[tuple[BasePolicy, np.ndarray]] = []
+        predict = BasePolicy.predict
+
+        def recording(policy: BasePolicy, observation: Any, *args: Any, **kw: Any):
+            calls.append((policy, np.array(observation)))
+            return predict(policy, observation, *args, **kw)
+
+        monkeypatch.setattr(BasePolicy, "predict", recording)
+        state = bot_state(arrows=({"kind": "ghost"},))
+        copy = model.copy()
+        # Four server steps of 80 ms: it decides on the first and the fourth
+        for step in range(4):
+            copy([state], ["bot"], [START_SIM_TIME_MS + 80 * step])
+
+        assert len(calls) == 2
+        policy, seen = calls[0]
+        for name, value in policy.state_dict().items():
+            assert torch.equal(value, weights[name]), name
+        full = EgocentricObservationBuilder().build(state, "bot", START_SIM_TIME_MS)
+        np.testing.assert_array_equal(seen, full[np.newaxis])
+
+        calls.clear()
+        model.policy.predict(full[np.newaxis])
+        for name, value in calls[0][0].state_dict().items():
+            assert torch.equal(value, weights[name]), name
 
     def test_select_groups(self) -> None:
         assert select_groups([]) == list(INPUT_GROUPS)

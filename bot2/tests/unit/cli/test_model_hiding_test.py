@@ -108,7 +108,7 @@ class TestHidingTestCommand:
         result = _run(
             registry,
             "ppo_gen_000",
-            *("--group", "hazards", "--episodes", "4", "--num-envs", "4"),
+            *("--group", "hazards", "--episodes", "4", "--num-envs", "2"),
             *("--seed", "7", "--item-drop-interval-sec", "3"),
             *("--report", str(report)),
         )
@@ -118,12 +118,14 @@ class TestHidingTestCommand:
         # Four matches of the default map's four scenarios, for each of two groups
         assert len(created) == 8
         assert [b.get("itemDropIntervalSec") for b in created].count(3) == 4
+        rooms_per_step = {len(body["rooms"]) for body in server.step_requests()}
+        assert max(rooms_per_step) == 2
         written = json.loads(report.read_text())
         assert written["model_id"] == "ppo_gen_000"
         assert written["seed"] == 7
         assert written["settings"] == {
             "episodes": 4,
-            "num_envs": 4,
+            "num_envs": 2,
             "item_drop_interval_sec": 3,
             "ticks_per_step": 4,
             "max_episode_steps": 750,
