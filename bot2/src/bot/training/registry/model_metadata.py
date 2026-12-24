@@ -161,8 +161,9 @@ class OpponentEvaluation(BaseModel):
             free-for-alls, which the last one standing wins, or with a teammate
             the other team of a 2v2 room
         teammate: Who played the model's teammate in a 2v2 room with teams, as
-            the evaluation named it (`latest` for the run's latest model), or
-            None without one
+            the evaluation named it (`latest` for the run's latest model, `itself`
+            for a copy of the evaluated model, whose team then wins or loses as a
+            whole), or None without one
         episodes: Episodes completed
         wins: Episodes the agent killed the opponent in, with an arrow or a
             stomp; in a free-for-all, episodes it outlived every opponent in,

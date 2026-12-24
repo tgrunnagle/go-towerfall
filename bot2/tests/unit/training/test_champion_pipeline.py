@@ -51,6 +51,7 @@ from bot.training.champion_pipeline import (
 )
 from bot.training.lineups.trainer import GATES_DIR, STOP_FILE, LineupTrainer
 from bot.training.registry import ModelMetadata, ModelRegistry
+from tests.unit.registry_models import add_sb3_model
 from tests.unit.training.gate_fakes import (
     ScriptedGates,
     gate_layouts,
@@ -185,6 +186,14 @@ class TestPipelineConfig:
                 "challenger.init_model_id",
             ),
             (
+                lambda v: v["difficulties"][0].update(start_models=["a", "a"]),
+                "difficulties[0].start_models: a model is listed twice",
+            ),
+            (
+                lambda v: v["difficulties"][0].update(start_models=list("abcd")),
+                "difficulties[0].start_models: 4 models",
+            ),
+            (
                 lambda v: v["challenger"].update(colour="red"),
                 "challenger: 1 validation",
             ),
@@ -316,6 +325,78 @@ class TestChampionPipeline:
             "easy", 5, [f"ppo_gen_00{i}" for i in range(5)], 0
         )
         assert five.lineups[1] == [["ppo_gen_004", "ppo_gen_003", "ppo_gen_002"]]
+
+    def test_start_models_begin_the_lineage(self, tmp_path: Path) -> None:
+        """A lineage with start models trains from the newest of them, gated on
+        combinations of the last generations, and each new champion joins the
+        opponents of the next."""
+        shipped = ModelRegistry(tmp_path / "shipped")
+        ids = [
+            add_sb3_model(shipped, generation=generation, decision_ticks=24)
+            for generation in range(3)
+        ]
+        values = config_values(champions_per_lineage=5)
+        values["difficulties"][0]["start_models"] = ids
+        values["gate"]["combinations"] = {
+            "generations": 3,
+            "targets": [[0.5] * 3, [0.3] * 3, [0.2] * 3],
+            "team_targets": [0.5] * 3,
+        }
+        trainers = FakeTrainers()
+        out = tmp_path / "out"
+        pipeline = ChampionPipeline(
+            PipelineConfig.model_validate(values),
+            out,
+            trainers,
+            difficulty="easy",
+            shipped_models=shipped.registry_path,
+        )
+        assert pipeline.run() == PipelineExit.COMPLETE
+
+        assert [run.champion for run in trainers.runs] == [3, 4]
+        assert [(m.difficulty, m.champion) for m in champions(out)] == [
+            ("easy", k) for k in range(5)
+        ]
+        three, four = (run.spec_file.spec for run in trainers.runs)
+        assert three.init_model_id == ids[2]
+        assert three.gate is not None and three.gate.previous == ids[::-1]
+        newest = ["ppo_gen_003", ids[2], ids[1]]
+        assert four.init_model_id == "ppo_gen_003"
+        assert four.gate is not None and four.gate.previous == newest
+        assert four.gate.config.combinations == three.gate.config.combinations
+        assert four.gate.config.combinations is not None
+        assert four.lineups[1] == [newest]
+        # The shipped registry is only read.
+        assert [m.champion for m in shipped.list_models()] == [None] * 3
+
+    @pytest.mark.parametrize(
+        ("models", "message"),
+        [
+            (["ppo_gen_007"], "ppo_gen_007 is not in"),
+            (["ppo_gen_000"], "every 4 ticks"),
+        ],
+    )
+    def test_start_models_are_checked(
+        self, tmp_path: Path, models: list[str], message: str
+    ) -> None:
+        """A start model that is not shipped, or decides at another interval than
+        the difficulty, is refused before anything is copied or trained."""
+        shipped = ModelRegistry(tmp_path / "shipped")
+        add_sb3_model(shipped, generation=0, decision_ticks=4)
+        values = config_values()
+        values["difficulties"][0]["start_models"] = models
+        trainers = FakeTrainers()
+        pipeline = ChampionPipeline(
+            PipelineConfig.model_validate(values),
+            tmp_path / "out",
+            trainers,
+            difficulty="easy",
+            shipped_models=shipped.registry_path,
+        )
+        with pytest.raises(PipelineStateError, match=message):
+            pipeline.run()
+        assert trainers.runs == []
+        assert champions(tmp_path / "out") == []
 
     def test_promotes_and_chains(self, tmp_path: Path) -> None:
         """A run whose second snapshot passes is promoted as champion 1; the next

@@ -36,7 +36,7 @@ wins over the truncation: the episode is terminated, not truncated.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 Outcome = Literal["win", "loss", "draw"]
@@ -89,6 +89,10 @@ class TerminationConfig:
             when every opponent is dead and it is not, whoever killed them.
             Needs max_deaths 1 and max_opponent_deaths set to the number of
             opponents, in rooms where the dead stay dead.
+        whole_team: With last_standing in 2v2 rooms, judge the team rather than the
+            agent: the episode plays on after the agent's death while its teammate
+            lives, is won when the other team is out, lost when the agent's team
+            is, and drawn when both go out in one step.
     """
 
     # Time-based termination
@@ -109,6 +113,7 @@ class TerminationConfig:
 
     # How the outcome is judged
     last_standing: bool = False  # Win by outliving every opponent, not by kills
+    whole_team: bool = False  # Lose when the teammate is dead too, not at own death
 
     @classmethod
     def one_life(cls, max_timesteps: int | None) -> TerminationConfig:
@@ -140,6 +145,18 @@ class TerminationConfig:
             last_standing=True,
         )
 
+    @classmethod
+    def last_team_standing(
+        cls, opponents: int, max_timesteps: int | None
+    ) -> TerminationConfig:
+        """The team preset: play until every player of one team is dead.
+
+        Args:
+            opponents: Number of players of the other team
+            max_timesteps: Steps before the episode is truncated (a draw)
+        """
+        return replace(cls.last_one_standing(opponents, max_timesteps), whole_team=True)
+
     def __post_init__(self) -> None:
         """Validate configuration values."""
         if self.max_timesteps is not None and self.max_timesteps <= 0:
@@ -158,6 +175,8 @@ class TerminationConfig:
             raise ValueError(
                 "last_standing needs max_deaths 1 and max_opponent_deaths set"
             )
+        if self.whole_team and not self.last_standing:
+            raise ValueError("whole_team needs last_standing")
 
 
 class TerminationTracker:
@@ -188,6 +207,7 @@ class TerminationTracker:
         self._episode_deaths: int = 0
         self._episode_kills: int = 0
         self._episode_opponent_deaths: int = 0
+        self._teammate_dead: bool = False
         self._last_kill_cause: KillCause | None = None
         self._last_death_cause: KillCause | None = None
         self._episode_trade: bool = False
@@ -198,9 +218,21 @@ class TerminationTracker:
         self._episode_deaths = 0
         self._episode_kills = 0
         self._episode_opponent_deaths = 0
+        self._teammate_dead = False
         self._last_kill_cause = None
         self._last_death_cause = None
         self._episode_trade = False
+
+    def update_teammate(self, dead: bool) -> None:
+        """Record whether the agent's teammate has died in the episode."""
+        self._teammate_dead = dead
+
+    @property
+    def _out(self) -> bool:
+        """Whether the agent has died, with whole_team its teammate too."""
+        return self._episode_deaths > 0 and (
+            self._teammate_dead or not self.config.whole_team
+        )
 
     def increment_timestep(self) -> None:
         """Increment the timestep counter."""
@@ -281,7 +313,11 @@ class TerminationTracker:
     def _termination_condition(self, is_game_over: bool) -> str | None:
         """The first termination condition met, in priority order, if any."""
         config = self.config
-        if config.max_deaths is not None and self._episode_deaths >= config.max_deaths:
+        if (
+            config.max_deaths is not None
+            and self._episode_deaths >= config.max_deaths
+            and (self._out or not config.whole_team)
+        ):
             return "max_deaths"
         if (
             config.max_opponent_deaths is not None
@@ -342,15 +378,16 @@ class TerminationTracker:
     @property
     def outcome(self) -> Outcome:
         """The episode's outcome: see `episode_outcome`, or with `last_standing`
-        a loss if the agent died, a win if every opponent did, else a draw."""
+        a loss if the agent died, a win if every opponent did, else a draw. With
+        `whole_team` the agent's team is judged so, and both teams going out in
+        one step is a draw."""
         if not self.config.last_standing:
             return episode_outcome(self._episode_kills, self._episode_deaths)
-        if self._episode_deaths > 0:
-            return "loss"
         needed = self.config.max_opponent_deaths
-        if needed is not None and self._episode_opponent_deaths >= needed:
-            return "win"
-        return "draw"
+        won = needed is not None and self._episode_opponent_deaths >= needed
+        if self._out:
+            return "draw" if won and self.config.whole_team else "loss"
+        return "win" if won else "draw"
 
     @property
     def episode_cause(self) -> KillCause | None:

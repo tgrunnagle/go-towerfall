@@ -269,7 +269,7 @@ one kill.
 **Last one standing.** `TerminationConfig.last_one_standing(opponents, max_timesteps)` is for
 free-for-alls: the episode terminates when the agent or every opponent is dead. It is a loss if the
 agent died, also together with the last opponent, a win if every opponent died, whoever killed them,
-and a draw at the step limit. A win without a kill has no cause. A team room is last one standing over
+and a draw at the step limit (`last_team_standing` judges a 2v2 team instead: [Combinations](evaluation-and-champions.md#evaluation-trainingpolicy_rolloutpy)). A win without a kill has no cause. A team room is last one standing over
 the other team: its opponents are the two players of the other team, so the teammate's death ends
 nothing and is no opponent death, and the agent's death is a loss also while its teammate lives. The
 teammate's kills count towards the win, and never set a cause: only the other team's kills and stomps

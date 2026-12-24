@@ -1,5 +1,6 @@
 """Unit tests for the champion gate, over scripted evaluations and a fake eval env."""
 
+import itertools
 import math
 from collections import Counter
 from collections.abc import Callable, Sequence
@@ -98,9 +99,15 @@ class ScriptedPlayer:
         return win
 
     def __call__(
-        self, opponents: tuple[str, ...], rooms: list[list[Scenario]], seed: int
+        self,
+        opponents: tuple[str, ...],
+        rooms: list[list[Scenario]],
+        seed: int,
+        team: bool = False,
     ) -> PolicyEvaluation:
         self.calls.append((opponents, rooms, seed))
+        if team:
+            opponents = ("2v2", *opponents)
         win, draw = self.rates[opponents]
         evaluation = PolicyEvaluation()
         for room in rooms:
@@ -330,9 +337,12 @@ class TestChampionGate:
         played: dict[tuple[str, ...], PolicyEvaluation] = {}
 
         def recording(
-            opponents: tuple[str, ...], rooms: list[list[Scenario]], seed: int
+            opponents: tuple[str, ...],
+            rooms: list[list[Scenario]],
+            seed: int,
+            team: bool = False,
         ) -> PolicyEvaluation:
-            evaluation = player(opponents, rooms, seed)
+            evaluation = player(opponents, rooms, seed, team=team)
             played.setdefault(opponents, PolicyEvaluation())
             for name in vars(evaluation):
                 getattr(played[opponents], name).extend(getattr(evaluation, name))
@@ -609,3 +619,148 @@ class FakeScenarioEnv(VecEnv):
         self, wrapper_class: type, indices: VecEnvIndices = None
     ) -> list[bool]:
         return [False] * self.num_envs
+
+
+COMBINATIONS: dict[str, Any] = {
+    "generations": 3,
+    "targets": [[0.55, 0.56, 0.58], [0.38, 0.39, 0.40], [0.28, 0.29, 0.30]],
+    "episodes": 224,
+}
+
+
+def _combined_rates(previous: Sequence[str]) -> dict[tuple[str, ...], Any]:
+    """Every combination of the previous champions, won 0.75 of the time."""
+    return {
+        ("rule_based",): (0.95, 0.0),
+        **{
+            combination: (0.75, 0.0)
+            for count in (1, 2, 3)
+            for combination in itertools.combinations_with_replacement(previous, count)
+        },
+    }
+
+
+class TestCombinationGate:
+    """A gate of every combination of 1 to n opponents of the last m generations."""
+
+    def test_plays_every_combination(self) -> None:
+        """1 to 3 opponents from 3 generations: 3 + 6 + 10 combinations after the
+        rule-based cell, each at the target of its size and newest opponent, and no
+        per-map or per-switch cell."""
+        player = ScriptedPlayer(_combined_rates(P))
+        result = _run(player, config=GateConfig(combinations=COMBINATIONS))
+
+        assert result.passed
+        cells = [r.cell for r in result.cells]
+        assert cells[0].opponents == ("rule_based",)
+        assert {c.opponents: (c.rate_kind, c.threshold) for c in cells[1:]} == {
+            (P[0],): ("decisive", 0.55),
+            (P[1],): ("decisive", 0.56),
+            (P[2],): ("decisive", 0.58),
+            (P[0], P[0]): ("win", 0.38),
+            (P[0], P[1]): ("win", 0.38),
+            (P[0], P[2]): ("win", 0.38),
+            (P[1], P[1]): ("win", 0.39),
+            (P[1], P[2]): ("win", 0.39),
+            (P[2], P[2]): ("win", 0.40),
+            (P[0], P[0], P[0]): ("win", 0.28),
+            (P[0], P[0], P[1]): ("win", 0.28),
+            (P[0], P[0], P[2]): ("win", 0.28),
+            (P[0], P[1], P[1]): ("win", 0.28),
+            (P[0], P[1], P[2]): ("win", 0.28),
+            (P[0], P[2], P[2]): ("win", 0.28),
+            (P[1], P[1], P[1]): ("win", 0.29),
+            (P[1], P[1], P[2]): ("win", 0.29),
+            (P[1], P[2], P[2]): ("win", 0.29),
+            (P[2], P[2], P[2]): ("win", 0.30),
+        }
+        assert len(cells) == 20
+        assert all(r.episodes == 224 for r in result.cells)
+        assert {who for who, _, _ in player.calls} == {c.opponents for c in cells}
+
+    def test_one_weak_combination_fails(self) -> None:
+        """A model that passes everything but three of the oldest generation fails,
+        by the lower bound: 0.33 is above the 0.30 target, its bound is not."""
+        rates = _combined_rates(P)
+        rates[(P[2],) * 3] = (0.33, 0.0)
+        result = _run(
+            ScriptedPlayer(rates),
+            config=GateConfig(combinations=COMBINATIONS),
+        )
+
+        assert not result.passed
+        failed = result.cells[-1]
+        assert failed.cell.opponents == (P[2],) * 3
+        assert failed.rate > failed.cell.threshold > failed.lower_bound
+
+    def test_team_cells(self) -> None:
+        """With team targets, every pair of the last generations is also played
+        2v2, judged apart from the free-for-all against the same pair."""
+        two = {
+            "generations": 2,
+            "targets": [[0.55, 0.56], [0.38, 0.39]],
+            "team_targets": [0.55, 0.57],
+        }
+        rates = _combined_rates(P[:2])
+        rates |= {
+            ("2v2", P[0], P[0]): (0.7, 0.0),
+            ("2v2", P[0], P[1]): (0.7, 0.0),
+            ("2v2", P[1], P[1]): (0.58, 0.0),
+        }
+        result = _run(
+            ScriptedPlayer(rates),
+            config=GateConfig(combinations=two),
+        )
+
+        teams = [r for r in result.cells if r.cell.team]
+        assert [
+            (r.cell.opponents, r.cell.rate_kind, r.cell.threshold, r.outcome)
+            for r in teams
+        ] == [
+            ((P[0], P[0]), "decisive", 0.55, "pass"),
+            ((P[0], P[1]), "decisive", 0.55, "pass"),
+            ((P[1], P[1]), "decisive", 0.57, "fail"),
+        ]
+        assert not result.passed
+        assert [c["name"] for c in result.to_dict()["cells"] if c.get("team")] == [
+            "2v2: g-1 g-1",
+            "2v2: g-1 g-2",
+            "2v2: g-2 g-2",
+        ]
+
+    def test_fewer_generations(self) -> None:
+        """Only the newest m champions are combined, and those that exist."""
+        two = {**COMBINATIONS, "generations": 2, "targets": [[0.5, 0.6], [0.3, 0.4]]}
+        gate = ChampionGate(
+            GateConfig(combinations=two),
+            LAYOUTS,
+            ScriptedPlayer({}),
+        )
+        assert [c.opponents for c in gate.plan(P)[1:]] == [
+            (P[0],),
+            (P[1],),
+            (P[0], P[0]),
+            (P[0], P[1]),
+            (P[1], P[1]),
+        ]
+        assert [c.opponents for c in gate.plan(P[:1])[1:]] == [(P[0],), (P[0], P[0])]
+        # Champion 0 has nothing to combine: the gate it has without combinations.
+        assert gate.plan([]) == ChampionGate(
+            GateConfig(), LAYOUTS, ScriptedPlayer({})
+        ).plan([])
+
+    @pytest.mark.parametrize(
+        ("change", "message"),
+        [
+            ({"targets": [[0.5, 0.5]]}, r"targets\[0\]: 1 opponent"),
+            ({"targets": []}, "targets"),
+            ({"targets": [[0.5] * 3] * 4}, "targets"),
+            ({"targets": [[0.5, 0.5, 1.5]]}, "targets"),
+            ({"generations": 4}, "generations"),
+            ({"team_targets": [0.5]}, "team_targets"),
+            ({"episodes": 0}, "episodes"),
+        ],
+    )
+    def test_validation(self, change: dict[str, Any], message: str) -> None:
+        with pytest.raises(ValueError, match=message):
+            GateConfig.model_validate({"combinations": {**COMBINATIONS, **change}})

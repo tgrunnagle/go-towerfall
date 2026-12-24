@@ -37,6 +37,7 @@ from bot.training.balance import (
     select_models,
 )
 from bot.training.champion_gate import (
+    ITSELF,
     CellResult,
     ChampionGate,
     EnvCellPlayer,
@@ -63,7 +64,11 @@ from bot.training.registry import (
     ModelRegistry,
     check_checkpoint_spaces,
 )
-from bot.training.registry.model_metadata import Difficulty, seats_label
+from bot.training.registry.model_metadata import (
+    Difficulty,
+    evaluation_label,
+    seats_label,
+)
 
 app = typer.Typer(no_args_is_help=True)
 
@@ -647,7 +652,7 @@ def _gate_table(results: list[CellResult], not_run: list[GateCell]) -> Table:
         cell = result.cell
         table.add_row(
             cell.name,
-            seats_label(cell.opponents),
+            evaluation_label(cell.opponents, ITSELF if cell.team else None),
             str(result.episodes),
             str(result.wins),
             str(result.losses),
@@ -660,7 +665,7 @@ def _gate_table(results: list[CellResult], not_run: list[GateCell]) -> Table:
     for cell in not_run:
         table.add_row(
             cell.name,
-            seats_label(cell.opponents),
+            evaluation_label(cell.opponents, ITSELF if cell.team else None),
             "" if cell.episodes is None else str(cell.episodes),
             "",
             "",

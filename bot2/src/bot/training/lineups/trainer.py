@@ -61,6 +61,7 @@ from bot.models.scenarios import (
     ScenarioSettings,
 )
 from bot.training.champion_gate import (
+    ITSELF,
     CellPlayer,
     CellResult,
     ChampionGate,
@@ -853,8 +854,8 @@ class LineupTrainer:
         replace_text(report, json.dumps(result.to_dict(), indent=2) + "\n")
         evaluations = [
             (
-                _cell_evaluation(cell, played[cell.cell.opponents]),
-                played[cell.cell.opponents],
+                _cell_evaluation(cell, played[cell.cell.opponents, cell.cell.team]),
+                played[cell.cell.opponents, cell.cell.team],
             )
             for cell in result.cells
             if cell.cell.episodes is not None
@@ -879,9 +880,9 @@ class LineupTrainer:
 
     def _run_gate(
         self, model_id: str
-    ) -> tuple[GateResult, dict[tuple[str, ...], PolicyEvaluation]]:
+    ) -> tuple[GateResult, dict[tuple[tuple[str, ...], bool], PolicyEvaluation]]:
         """Run the spec's gate on the learner, and the episodes each opponent
-        cell played, by its opponents.
+        cell played, by its opponents and whether it is 2v2.
 
         Raises:
             _EndRun: If the stop file appears before a map of a cell, or after a
@@ -898,14 +899,19 @@ class LineupTrainer:
             config,
             state.policies,
         )
-        played: dict[tuple[str, ...], PolicyEvaluation] = {}
+        played: dict[tuple[tuple[str, ...], bool], PolicyEvaluation] = {}
 
         def play(
-            opponents: tuple[str, ...], rooms: list[list[Any]], seed: int
+            opponents: tuple[str, ...],
+            rooms: list[list[Any]],
+            seed: int,
+            team: bool = False,
         ) -> PolicyEvaluation:
             self._check_gate_stop(model_id)
-            evaluation = player(opponents, rooms, seed)
-            _extend(played.setdefault(opponents, PolicyEvaluation()), evaluation)
+            evaluation = player(opponents, rooms, seed, team=team)
+            _extend(
+                played.setdefault((opponents, team), PolicyEvaluation()), evaluation
+            )
             return evaluation
 
         def on_cell(result: CellResult) -> None:
@@ -1089,6 +1095,7 @@ def _cell_evaluation(
     return OpponentEvaluation(
         opponent=opponents[0] if len(set(opponents)) == 1 else ",".join(opponents),
         num_opponents=len(opponents),
+        teammate=ITSELF if result.cell.team else None,
         episodes=played.episodes,
         wins=played.wins,
         losses=played.losses,

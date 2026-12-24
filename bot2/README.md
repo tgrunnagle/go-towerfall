@@ -405,6 +405,27 @@ ticks_per_step: 4
 seed: 0
 ```
 
+With a `combinations` block, a model with previous champions is gated on every
+**combination** of 1 to n opponents (repeats included) from the last m of them, in place
+of every cell above but the rule-based one. Each cell needs the 95% Wilson lower bound of
+its win rate to reach the target for its number of opponents and for how many generations
+back its newest opponent is. Left out (the default), the cells above are played:
+
+```yaml
+combinations:
+  generations: 2             # m, at most 3
+  targets:                   # a row for each number of opponents, 1 to n (at most 3)
+    # g-1   g-2                and a column for each generation back
+    - [0.55, 0.56]           # 1v1, decisive win rate: 0.50 is even
+    - [0.38, 0.39]           # 2 opponents, a free-for-all: 0.33 is even
+    - [0.28, 0.29]           # 3 opponents, a free-for-all: 0.25 is even
+  team_targets: [0.55, 0.56] # optional, 2v2: decisive win rate, 0.50 is even
+  episodes: 448              # per combination
+```
+
+`team_targets` adds 2v2 cells: the gated model and a copy of itself against every pair from
+those generations. The team wins when both opponents are dead and one of its own lives.
+
 A full gate of champion 3 or later is about 4,700 episodes. Lower the episode counts for a
 quick look: the hazard switch cells, which count only the main cell's episodes on maps
 with that hazard, are already the tightest. Each map's share of a cell shrinks as maps are
@@ -480,6 +501,23 @@ A full lineage is up to 5 runs of up to 30,000,000 decisions, plus a gate of up 
 4,700 episodes at each snapshot. For a quick look, lower `champions_per_lineage`,
 `budget_decisions`, the template's `snapshot_interval` and the gate's episodes and
 thresholds in a copy of the config.
+
+#### Continuing from shipped models
+
+A difficulty's `start_models` list shipped models, oldest first, that begin its lineage as
+its first champions, so its first run trains the champion after them. They count towards
+`champions_per_lineage` and must decide at the difficulty's interval:
+
+```yaml
+difficulties:
+  - name: hard
+    decision_steps: 3
+    start_models: [ppo_gen_000, ppo_gen_001, ppo_gen_002]
+```
+
+A snapshot is gated each `snapshot_interval` on the same seeded games until one passes, so
+a pass favours a lucky snapshot. Measure a promoted champion again with `model gate` and
+another `seed` before relying on it.
 
 ### Balancing the difficulties
 

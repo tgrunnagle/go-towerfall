@@ -14,6 +14,17 @@ has these cells, run in this order, and stops at the first cell that fails:
 - **per switch**: the main cell's episodes with each switch on, and with it off,
   decisive win rate
 
+With `combinations` in its config, a gate for a model with previous champions is
+instead the rule-based cell and one **combination cell** for every mix (with
+repeats) of 1 to n opponents drawn from the newest m previous champions: 1v1 for
+one opponent, decisive win rate, else a free-for-all, win rate. A combination's
+threshold is the target of its number of opponents and of how many generations back
+its newest opponent is. With `team_targets` there is also a **team cell** for every
+pair of them, a 2v2 of the model and a copy of itself against the pair: the decisive
+win rate of the team, whichever of its players lives. Such a gate has no per-map or
+per-switch cell. Champion 0,
+with nothing to combine, keeps the cells above.
+
 The **main cell** is the previous cell, or the rule-based cell for champion 0. A
 hazard switch counts only the main cell's episodes on maps that have that hazard.
 
@@ -41,13 +52,15 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import combinations_with_replacement
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import Annotated, Any, Literal, Protocol
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from stable_baselines3.common.vec_env import VecEnv
 
+from bot.gym.model_opponent import ModelOpponent
 from bot.gym.opponents import Opponent, make_opponent
 from bot.gym.stepped_env import SteppedVecEnv, derive_seed
 from bot.gym.termination import TerminationConfig
@@ -60,6 +73,7 @@ from bot.models.scenarios import (
     ScenarioSpec,
     build_scenarios,
 )
+from bot.teams import TEAM_SIZE
 from bot.training.lineups.seats import RULE_BASED
 from bot.training.opponent_pool import (
     DecisionIntervalError,
@@ -77,6 +91,12 @@ from bot.training.registry import ModelRegistry
 
 MAX_PREVIOUS = 3
 """The most previous champions a gate plays."""
+
+MAX_COMBINED = 3
+"""The most opponents a combination cell plays: a room of four players."""
+
+ITSELF = "itself"
+"""The teammate a 2v2 cell's evaluation records: a copy of the gated model."""
 
 RateKind = Literal["decisive", "win"]
 """What a cell measures: the decisive win rate (wins over wins plus losses, 0.5 is
@@ -127,12 +147,92 @@ class GateEpisodes(BaseModel):
     mixed_crowd: int = Field(224, ge=1)
 
 
+Target = Annotated[float, Field(ge=0, le=1)]
+
+
+class GateCombinations(BaseModel):
+    """The combination cells: 1 to n opponents from the last m generations.
+
+    Attributes:
+        generations: m, how many of the newest previous champions are combined
+        targets: The least 95% Wilson lower bound of each combination's rate. Row k
+            is for k opponents (n rows), and its column g for combinations whose
+            newest opponent is g generations back (m columns)
+        team_targets: The same for 2v2 rooms, the gated model and a copy of itself
+            against every pair from those generations: a target for each generation
+            back of the pair's newest; None plays no 2v2 cell
+        episodes: The episodes each combination plays, 1v1, free-for-all or 2v2
+    """
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    generations: int = Field(ge=1, le=MAX_PREVIOUS)
+    targets: list[list[Target]] = Field(min_length=1, max_length=MAX_COMBINED)
+    team_targets: list[Target] | None = None
+    episodes: int = Field(448, ge=1)
+
+    @model_validator(mode="after")
+    def _one_target_per_generation(self) -> GateCombinations:
+        for i, row in enumerate(self.targets):
+            if len(row) != self.generations:
+                raise ValueError(
+                    f"targets[{i}]: {i + 1} opponent(s) need one target for each of "
+                    f"the {self.generations} generations, got {len(row)}"
+                )
+        if self.team_targets is not None and len(self.team_targets) != self.generations:
+            raise ValueError(
+                f"team_targets: 2v2 needs one target for each of the "
+                f"{self.generations} generations, got {len(self.team_targets)}"
+            )
+        return self
+
+    @property
+    def max_opponents(self) -> int:
+        """n, the most opponents of a combination."""
+        return len(self.targets)
+
+    def cells(self, previous: Sequence[str]) -> list[GateCell]:
+        """A cell for every combination of the previous champions (newest first),
+        by number of opponents, those with the newest opponents first, then the
+        2v2 cells."""
+        combined = previous[: self.generations]
+        cells = [
+            GateCell(
+                f"vs {count}: " + " ".join(f"g-{i + 1}" for i in backs),
+                tuple(combined[i] for i in backs),
+                "decisive" if count == 1 else "win",
+                row[backs[0]],
+                self.episodes,
+            )
+            for count, row in enumerate(self.targets, start=1)
+            for backs in combinations_with_replacement(range(len(combined)), count)
+        ]
+        if self.team_targets is not None:
+            cells.extend(
+                GateCell(
+                    "2v2: " + " ".join(f"g-{i + 1}" for i in backs),
+                    tuple(combined[i] for i in backs),
+                    "decisive",
+                    self.team_targets[backs[0]],
+                    self.episodes,
+                    team=True,
+                )
+                for backs in combinations_with_replacement(
+                    range(len(combined)), TEAM_SIZE
+                )
+            )
+        return cells
+
+
 class GateConfig(BaseModel):
     """A champion gate's thresholds, episodes and rooms, as its YAML file gives them.
 
     Attributes:
         thresholds: The threshold of each kind of cell
         episodes: The episodes of each opponent cell
+        combinations: Play every combination of the last generations in place of the
+            cells against previous champions and the per-map and per-switch cells;
+            None for those cells
         scenarios: The maps and switches the cells play (`ScenarioSpec`)
         num_envs: Rooms each map's eval env plays at once (at most its episodes)
         max_episode_steps: Server steps before an episode is a draw
@@ -145,6 +245,7 @@ class GateConfig(BaseModel):
 
     thresholds: GateThresholds = Field(default_factory=GateThresholds)
     episodes: GateEpisodes = Field(default_factory=GateEpisodes)
+    combinations: GateCombinations | None = None
     scenarios: ScenarioSpec = Field(default_factory=ScenarioSpec)
     num_envs: int = Field(16, ge=1)
     max_episode_steps: int = Field(750, ge=1)
@@ -185,6 +286,8 @@ class GateCell:
         map_type: The map of a per-map cell
         switch: The switch of a per-switch cell
         side: Whether a per-switch cell counts the switch on or off
+        team: Whether it is 2v2, the gated model with a copy of itself against the
+            opponents
     """
 
     name: str
@@ -195,11 +298,13 @@ class GateCell:
     map_type: str | None = None
     switch: str | None = None
     side: bool | None = None
+    team: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "name": self.name,
             "opponents": list(self.opponents),
+            **({"team": True} if self.team else {}),
             "rate": self.rate_kind,
             "threshold": self.threshold,
             "episodes": self.episodes,
@@ -278,7 +383,8 @@ class CellPlayer(Protocol):
     """Plays one map's rooms of a cell against its opponents.
 
     Each room plays its scenarios, one episode each; the result holds those
-    episodes, with each one's scenario.
+    episodes, with each one's scenario. With team, the rooms are 2v2: the gated
+    model and a copy of itself against the two opponents.
     """
 
     def __call__(
@@ -286,6 +392,7 @@ class CellPlayer(Protocol):
         opponents: tuple[str, ...],
         rooms: list[list[Scenario]],
         seed: int,
+        team: bool = False,
     ) -> PolicyEvaluation: ...
 
 
@@ -474,6 +581,8 @@ class ChampionGate:
             episodes.rule_based if previous else episodes.rule_based_main,
         )
         cells = [rule_based]
+        if previous and self.config.combinations is not None:
+            return cells + self.config.combinations.cells(previous)
         if previous:
             main = GateCell(
                 "previous",
@@ -550,7 +659,7 @@ class ChampionGate:
         results: list[CellResult] = []
         for index, cell in enumerate(cells):
             if cell.episodes is not None:
-                evaluation = self._play_cell(index, cell.opponents, cell.episodes)
+                evaluation = self._play_cell(index, cell, cell.episodes)
                 if index == main_index:
                     main = evaluation
             else:
@@ -565,12 +674,10 @@ class ChampionGate:
                 )
         return GateResult(model_id, tuple(previous), results, [])
 
-    def _play_cell(
-        self, index: int, opponents: tuple[str, ...], episodes: int
-    ) -> PolicyEvaluation:
+    def _play_cell(self, index: int, cell: GateCell, episodes: int) -> PolicyEvaluation:
         """Play an opponent cell's episodes, each map in turn."""
         return play_over_maps(
-            lambda rooms, seed: self._play(opponents, rooms, seed),
+            lambda rooms, seed: self._play(cell.opponents, rooms, seed, team=cell.team),
             self.scenarios,
             episodes,
             self.config.num_envs,
@@ -631,6 +738,7 @@ def play_rooms(
     rooms: list[list[Scenario]],
     seed: int,
     options: RoomOptions,
+    teammate: Opponent | None = None,
 ) -> PolicyEvaluation:
     """Play rooms of scenarios, one episode per scenario, in one eval env, closed
     after.
@@ -642,6 +750,7 @@ def play_rooms(
         rooms: Each room's scenarios
         seed: Seed of the env
         options: The env's server, steps, episode end and names
+        teammate: Who plays the agent's teammate, in 2v2 rooms with two opponents
     """
     env = options.env_factory(
         num_envs=len(rooms),
@@ -656,6 +765,7 @@ def play_rooms(
         room_scenarios=rooms,
         room_name_prefix=options.room_name_prefix,
         player_name=options.player_name,
+        **({} if teammate is None else {"teammate": teammate}),
     )
     try:
         return run_policy_episodes(policy, env, sum(len(r) for r in rooms))
@@ -697,9 +807,16 @@ class EnvCellPlayer:
         opponents: tuple[str, ...],
         rooms: list[list[Scenario]],
         seed: int,
+        team: bool = False,
     ) -> PolicyEvaluation:
         players = [self._opponent(name, seed + i) for i, name in enumerate(opponents)]
         max_steps = self._config.max_episode_steps
+        if team:
+            termination = TerminationConfig.last_team_standing(len(players), max_steps)
+        elif len(players) == 1:
+            termination = TerminationConfig.one_life(max_steps)
+        else:
+            termination = TerminationConfig.last_one_standing(len(players), max_steps)
         return play_rooms(
             self.policy,
             self.decision_steps,
@@ -710,15 +827,21 @@ class EnvCellPlayer:
                 server_url=self._server_url,
                 ticks_per_step=self._config.ticks_per_step,
                 max_episode_steps=max_steps,
-                termination_config=(
-                    TerminationConfig.one_life(max_steps)
-                    if len(players) == 1
-                    else TerminationConfig.last_one_standing(len(players), max_steps)
-                ),
+                termination_config=termination,
                 room_name_prefix="Gate",
                 player_name="GateBot",
                 env_factory=self._env_factory,
             ),
+            teammate=self._itself() if team else None,
+        )
+
+    def _itself(self) -> Opponent:
+        """A copy of the gated model, to play its own teammate at its interval."""
+        ticks = self.decision_steps * self._config.ticks_per_step
+        return ModelOpponent(
+            lambda _model_id: self.policy,
+            lambda _env_index, _episode: ITSELF,
+            decision_ticks=lambda _model_id: ticks,
         )
 
 
