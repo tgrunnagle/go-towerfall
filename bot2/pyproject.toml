@@ -6,7 +6,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     # An exact version, so that the CUDA and the CPU build in uv.lock are of the same one
-    "torch==2.9.1",
+    "torch==2.16.0",
     "httpx>=0.29.0",
     "pydantic>=2.14.4",
     "gymnasium>=1.4.0",
@@ -42,7 +42,7 @@ torch = [
 
 [[tool.uv.index]]
 name = "pytorch-cuda"
-url = "https://download.pytorch.org/whl/cu128"
+url = "https://download.pytorch.org/whl/cu132"
 explicit = true
 
 [[tool.uv.index]]

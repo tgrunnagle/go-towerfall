@@ -348,8 +348,9 @@ tasks:
           # run ImageMath on untrusted images. Drop this once a fixed pillow ships.
           --ignore-vuln CVE-2026-137940
         )
-        # torch resolves from the pytorch-cuda index with a +cu128 local version, which
-        # pip-audit cannot look up on PyPI: it is reported as skipped, not audited.
+        # On Linux and Windows torch resolves from the pytorch-cuda index with a +cu132
+        # local version, which pip-audit cannot look up on PyPI: it is reported as
+        # skipped, not audited. On macOS it is PyPI's build, which is audited.
         uvx pip-audit@2.10.1 --disable-pip --no-deps -r "$req" "${ignores[@]}"
 
   bot2:check:
