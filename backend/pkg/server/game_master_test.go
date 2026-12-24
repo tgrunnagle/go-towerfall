@@ -577,6 +577,8 @@ func TestGameMaster_FullUpdate(t *testing.T) {
 	bot := joinBot(t, st.server, created)
 	botClient := st.connect(room, bot.PlayerID, bot.PlayerToken)
 	bobClient.exit()
+	// The number of the bot's update that names the spectator
+	var namedSeq int64
 	for _, client := range []*playerClient{spectatorClient, botClient} {
 		update := client.fullUpdateWhere(2*time.Second, func(update types.GameUpdate) bool {
 			return update.GameMasterID == spectator.PlayerID
@@ -585,14 +587,16 @@ func TestGameMaster_FullUpdate(t *testing.T) {
 		if state := update.ObjectStates[spectator.PlayerID]; state != nil {
 			t.Errorf("the update has the state %v for a spectator, want none", state)
 		}
+		namedSeq = update.Seq
 	}
 
-	// Without a game master the fields are left out. The bot, which cannot be one, still watches
+	// Without a game master the fields are left out. The bot, which cannot be one, still watches.
+	// Updates can arrive in the wrong order, and one from before the spectator had the role names bob
 	spectatorClient.exit()
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		update, raw := botClient.nextGameState(time.Until(deadline))
-		if !update.FullUpdate || update.GameMasterID == spectator.PlayerID {
+		if !update.FullUpdate || update.Seq <= namedSeq || update.GameMasterID == spectator.PlayerID {
 			continue
 		}
 		clear(fields)
