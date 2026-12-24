@@ -820,7 +820,8 @@ class ChampionPipeline:
         """Refuse a config whose recipe does not fit the lineage's: other settings
         under the same version, a lower version, a higher one while a run is
         unfinished, or another network than its newest champion's. A lineage that
-        records no recipe is only held to the network.
+        records no recipe is only held to the network, that of its champion 0's run
+        included while that is unfinished.
 
         A run is unfinished if --resume would train it on: it has a checkpoint and no
         snapshot that passed. One without a checkpoint is started again, and one that
@@ -834,32 +835,20 @@ class ChampionPipeline:
             PipelineStateError: Naming what changed; nothing was written
         """
         k = len(self.lineage.champions)
-        newest = self.lineage.newest_recipe
-        champion = next(
-            (
-                m
-                for m in champions.list_models()
-                if m.model_id in self.lineage.champions[-1:]
-            ),
-            None,
-        )
-        if missing:
-            champion = ModelRegistry(self._shipped_models).get_metadata(missing[-1][1])
-            newest = self._recorded_recipe(missing[-1][0], champion.recipe) or newest
-        if champion is not None:
-            self._check_network(champion)
-
         directory = self.run_dir(k)
-        unfinished = False
-        if self._resume and not missing and self.lineage.end is None:
-            passed = self._passed_snapshot(directory, k)
-            if passed is not None:
-                newest = self._recorded_recipe(k, passed.recipe) or newest
-            elif newest_checkpoint(directory) is not None:
-                unfinished = True
-                newest = self._run_recipe(k) or newest
+        champion, newest, unfinished = self._newest_recorded(champions, missing)
+        if champion is not None:
+            self._check_network(
+                champion.hyperparameters.get("network"),
+                f"its newest champion or passing snapshot, {champion.model_id}",
+            )
         if newest is None:
             if unfinished:
+                if champion is None and (directory / SPEC_FILE).is_file():
+                    # Champion 0's run, whose recipe would have shown the change
+                    spec = load_spec(directory / SPEC_FILE).spec
+                    network = spec.network and spec.network.model_dump(mode="json")
+                    self._check_network(network, f"the unfinished run in {directory}")
                 logger.info(
                     "%s began before recipe versions: it goes on with the settings of "
                     "its %s, and its champion will be unversioned",
@@ -891,6 +880,35 @@ class ChampionPipeline:
                 f"directory to train champion {k} again"
             )
 
+    def _newest_recorded(
+        self, champions: ModelRegistry, missing: list[tuple[int, str]]
+    ) -> tuple[ModelMetadata | None, LineageRecipe | None, bool]:
+        """What a config is compared with: the lineage's newest champion, the newest
+        recipe recorded, and whether the current run is unfinished (`_check_recipe`).
+
+        A start model still to be copied, and the current run's snapshot that passed,
+        count as champions. The recipe is the current run's if it is unfinished and
+        records one.
+        """
+        newest = self.lineage.newest_recipe
+        if missing:
+            number, model_id = missing[-1]
+            start = ModelRegistry(self._shipped_models).get_metadata(model_id)
+            return start, self._recorded_recipe(number, start.recipe) or newest, False
+
+        k = len(self.lineage.champions)
+        by_id = {m.model_id: m for m in champions.list_models()}
+        champion = by_id.get(self.lineage.champions[-1]) if k else None
+        if not self._resume or self.lineage.end is not None:
+            return champion, newest, False
+        directory = self.run_dir(k)
+        passed = self._passed_snapshot(directory, k)
+        if passed is not None:
+            return passed, self._recorded_recipe(k, passed.recipe) or newest, False
+        if newest_checkpoint(directory) is None:
+            return champion, newest, False
+        return champion, self._run_recipe(k) or newest, True
+
     def _describe_change(self, recorded: LineageRecipe) -> str:
         """The settings that differ from a recorded recipe's, with both values."""
         if recorded.settings is None:
@@ -904,14 +922,18 @@ class ChampionPipeline:
             )
         return "; ".join(changes)
 
-    def _check_network(self, champion: ModelMetadata) -> None:
-        """Refuse a config whose network is not a champion's, which every later
-        champion keeps. A champion whose metadata has no network is not checked.
+    def _check_network(self, recorded: Any, owner: str) -> None:
+        """Refuse a config whose network is not the one a lineage has, which every
+        later champion keeps.
+
+        Args:
+            recorded: The lineage's network, as a model's hyperparameters hold it;
+                anything but a mapping, as where none was recorded, is not checked
+            owner: What it is the network of, for the error
 
         Raises:
             PipelineStateError: Naming each value that differs
         """
-        recorded = champion.hyperparameters.get("network")
         network = self.config.recipe_spec(self.name).network
         if not isinstance(recorded, dict) or network is None:
             return
@@ -923,9 +945,8 @@ class ChampionPipeline:
         if changes:
             raise PipelineStateError(
                 f"network: {', '.join(changes)}: the {self.name} lineage in "
-                f"{self.out_dir} keeps the network of its champion "
-                f"{champion.model_id}, whatever the recipe_version; restore it, or "
-                "choose another --out for a new lineage"
+                f"{self.out_dir} keeps the network of {owner}, whatever the "
+                "recipe_version; restore it, or choose another --out for a new lineage"
             )
 
     # ------------------------------------------------------------------
@@ -954,6 +975,7 @@ class ChampionPipeline:
         self._adopt_champions(champions)
         self._check_recipe(champions, missing)
         self._copy_start_models(champions, missing)
+        # Adds the start models just copied.
         self._adopt_champions(champions)
         self._save_state()
         name, lineage = self.name, self.lineage

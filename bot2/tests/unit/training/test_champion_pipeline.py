@@ -1502,7 +1502,12 @@ class TestChampionPipeline:
 
         if message is not None:
             assert code == PipelineExit.ERROR == 2
-            assert message in capsys.readouterr().err
+            error = capsys.readouterr().err
+            assert message in error
+            # Raising the version would not help until the run is finished.
+            advised = f"or raise recipe_version once the run in {run_dir} is finished"
+            same_version = "recipe_version" not in change and "network" not in change
+            assert (advised in error) == (same_version and run == "unfinished")
             assert trainers.runs == []
             assert path.read_bytes() == before
             assert champions(out) == [champion]
@@ -1519,6 +1524,122 @@ class TestChampionPipeline:
             r and RecipeVersion(version=r["version"], fingerprint=r["fingerprint"])
             for r in lineage(out)["recipes"]
         ] == held
+
+    @pytest.mark.parametrize(
+        ("version", "episode_steps", "message"),
+        [
+            (2, 6, None),
+            (2, 7, "max_episode_steps: 6 -> 7"),
+            (1, 5, "1 is lower than 2"),
+            (3, 6, "run unfinished"),
+        ],
+    )
+    def test_unfinished_run_is_held_to_its_own_recipe(
+        self, tmp_path: Path, version: int, episode_steps: int, message: str | None
+    ) -> None:
+        """A run begun under a raised version is compared by its own recipe, not by
+        that of the champion before it."""
+        run_pipeline(tmp_path, FakeTrainers({("easy", 1): Plan([False], end="stop")}))
+        shutil.rmtree(tmp_path / "easy" / "challenger-1")
+        code, _ = run_pipeline(
+            tmp_path,
+            FakeTrainers({("easy", 1): Plan([False], end="stop")}),
+            resume=True,
+            recipe_version=2,
+            challenger={**template(), "max_episode_steps": 6},
+        )
+        assert code == PipelineExit.STOPPED
+
+        options: dict[str, Any] = {
+            "resume": True,
+            "recipe_version": version,
+            "challenger": {**template(), "max_episode_steps": episode_steps},
+        }
+        trainers = FakeTrainers()
+        if message is not None:
+            with pytest.raises(PipelineStateError, match=message):
+                run_pipeline(tmp_path, trainers, **options)
+            assert trainers.runs == []
+            return
+        code, _ = run_pipeline(tmp_path, trainers, **options)
+        assert code == PipelineExit.COMPLETE
+        assert trainers.runs[0].resume is not None
+        assert [m.recipe and m.recipe.version for m in champions(tmp_path)] == [1, 2, 2]
+
+    @pytest.mark.parametrize(
+        ("change", "version", "message"),
+        [
+            ({"max_episode_steps": 6}, 1, "max_episode_steps: 5 -> 6"),
+            ({"network": {"hidden_sizes": [32]}}, 1, "network.hidden_sizes: "),
+            ({"max_episode_steps": 6}, 2, "challenger-0"),
+        ],
+    )
+    def test_unfinished_champion_0_is_held_to_its_recipe(
+        self, tmp_path: Path, change: dict[str, Any], version: int, message: str
+    ) -> None:
+        """Champion 0's unfinished run, with no champion before it, refuses a changed
+        setting, its network too, and a higher version, naming its directory."""
+        plans = {("easy", 0): Plan([False], end="stop")}
+        run_pipeline(tmp_path, FakeTrainers(plans))
+        before = lineage(tmp_path)
+        trainers = FakeTrainers()
+        with pytest.raises(PipelineStateError, match=message):
+            run_pipeline(
+                tmp_path,
+                trainers,
+                resume=True,
+                recipe_version=version,
+                challenger={**template(), **change},
+            )
+        assert trainers.runs == []
+        assert lineage(tmp_path) == before
+
+    @pytest.mark.parametrize("passed", [False, True])
+    def test_unversioned_champion_0_run_keeps_its_network(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, passed: bool
+    ) -> None:
+        """A changed network is refused while champion 0's run from before recipes is
+        unfinished, or passed and not promoted, though it records no recipe and there
+        is no champion; else champion 1 would record a network it does not have. The
+        run goes on once the network is restored."""
+
+        def kill_promotion(*args: Any, **kwargs: Any) -> str:
+            raise Killed
+
+        if passed:
+            with monkeypatch.context() as patch:
+                patch.setattr(ChampionPipeline, "_promote", kill_promotion)
+                with pytest.raises(Killed):
+                    run_pipeline(tmp_path, FakeTrainers())
+        else:
+            plans = {("easy", 0): Plan([False], end="stop")}
+            run_pipeline(tmp_path, FakeTrainers(plans))
+        forget_recipes(tmp_path)
+        before = (tmp_path / "easy" / LINEAGE_FILE).read_bytes()
+
+        trainers = FakeTrainers()
+        challenger = {**template(), "network": {"hidden_sizes": [64, 128]}}
+        with pytest.raises(
+            PipelineStateError, match=r"hidden_sizes \[64, 64\] -> \[64, 128\]"
+        ):
+            run_pipeline(tmp_path, trainers, resume=True, challenger=challenger)
+        assert trainers.runs == []
+        assert (tmp_path / "easy" / LINEAGE_FILE).read_bytes() == before
+
+        code, _ = run_pipeline(tmp_path, trainers, resume=True)
+        assert code == PipelineExit.COMPLETE
+        assert [m.recipe is None for m in champions(tmp_path)] == [True, False, False]
+
+    def test_changed_default_is_refused(self, tmp_path: Path) -> None:
+        """A recorded fingerprint that differs though every setting has its recorded
+        value, as after a default changed in the code, is refused saying so."""
+        run_pipeline(tmp_path, FakeTrainers(), champions_per_lineage=1)
+        path = tmp_path / "easy" / LINEAGE_FILE
+        state = lineage(tmp_path)
+        state["recipes"][0]["fingerprint"] = "0" * 64
+        path.write_text(json.dumps(state), encoding="utf-8")
+        with pytest.raises(PipelineStateError, match="a default changed in the code"):
+            run_pipeline(tmp_path, FakeTrainers(), resume=True)
 
     def test_refusal_names_the_change(self, tmp_path: Path) -> None:
         """AC2.2 of #504: a learning rate changed from 1.5e-4 to 3.0e-4 under one
@@ -1584,15 +1705,15 @@ class TestChampionPipeline:
         monkeypatch.setattr(console, "_height", 50)
         registry = str(tmp_path / CHAMPIONS_DIR)
         listed = CliRunner().invoke(app, ["model", "list", "--registry", registry])
-        rows = {
-            m.model_id: next(
-                re.split("[│┃]", line)
-                for line in listed.stdout.splitlines()
-                if m.model_id in line
-            )
-            for m in held
-        }
-        versions = [[c.strip() for c in rows[m.model_id]][5] for m in held]
+        lines = listed.stdout.splitlines()
+
+        def cells(text: str) -> list[str]:
+            """The cells of the table's first line that has a text."""
+            line = next(line for line in lines if text in line)
+            return [cell.strip() for cell in re.split("[│┃]", line)]
+
+        column = cells("Model ID").index("Recipe")
+        versions = [cells(m.model_id)[column] for m in held]
         assert versions == ["unversioned", "unversioned", "1"]
 
     def test_passed_run_keeps_its_recipe(self, tmp_path: Path) -> None:

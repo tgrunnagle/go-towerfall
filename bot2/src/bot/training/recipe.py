@@ -86,9 +86,8 @@ def changed_settings(old: Mapping[str, Any], spec: LineupSpec) -> list[str]:
     changes = []
     for name in sorted(before.keys() | after.keys()):
         if name not in before:
-            if name in chosen and not (
-                "network" not in old and name.startswith("network.")
-            ):
+            unrecorded_network = "network" not in old and name.startswith("network.")
+            if name in chosen and not unrecorded_network:
                 changes.append(f"{name}: not recorded -> {json.dumps(after[name])}")
         elif name not in after:
             changes.append(f"{name}: {json.dumps(before[name])} -> no such setting")

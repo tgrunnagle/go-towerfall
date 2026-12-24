@@ -222,6 +222,26 @@ class TestModelListCommand:
         assert result.exit_code == 0, result.stdout
         assert "Champion" not in result.stdout
 
+    @pytest.mark.parametrize("tags", [{}, {"difficulty": "medium", "champion": 2}])
+    def test_list_fits_80_columns(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tags: dict[str, Any]
+    ) -> None:
+        """In 80 columns the row still shows its generation, recipe, K/D ratio and
+        date in full, with the champion column or without."""
+        monkeypatch.setattr(console, "_width", 80)
+        registry = ModelRegistry(tmp_path / "registry")
+        model_id = add_sb3_model(registry, **tags)
+        path = str(registry.registry_path)
+        result = runner.invoke(app, ["model", "list", "--registry", path])
+        assert result.exit_code == 0, result.stdout
+        row = _row(result.stdout, model_id)
+        # The table's right border is there, so nothing was cut off.
+        assert len(row) <= 80 and row.rstrip()[-1] in "│┃", result.stdout
+        cells = _cells(row)
+        created = f"{registry.get_metadata(model_id).created_at:%Y-%m-%d}"
+        for cell in ("0", "sb3", "unversioned", "0.00", created):
+            assert cell in cells, result.stdout
+
     def test_show_names_a_champion_only(self, tmp_path: Path) -> None:
         registry = ModelRegistry(tmp_path / "registry")
         champion = add_sb3_model(registry, difficulty="hard", champion=0)

@@ -65,18 +65,20 @@ def create_model_table(models: list[Any]) -> Table:
     Returns:
         Rich Table instance
     """
-    table = Table(title="Registered Models")
+    # Only the reward, timesteps and duration give way in a narrow terminal, so that
+    # the others are whole in 80 columns.
+    table = Table(title="Registered Models", collapse_padding=True, pad_edge=False)
     # Only a registry that holds champions shows the column, so others keep
     # their width.
     champions = any(m.difficulty is not None or m.champion is not None for m in models)
 
     table.add_column("Model ID", style="cyan", no_wrap=True)
-    table.add_column("Gen", justify="right", style="magenta")
+    table.add_column("Gen", justify="right", style="magenta", no_wrap=True)
     table.add_column("Format", no_wrap=True, min_width=6)
     if champions:
         table.add_column("Champion", no_wrap=True)
     table.add_column("Recipe", no_wrap=True)
-    table.add_column("K/D Ratio", justify="right", style="green")
+    table.add_column("K/D", justify="right", style="green", no_wrap=True)
     table.add_column("Avg Reward", justify="right")
     table.add_column("Timesteps", justify="right")
     table.add_column("Duration", justify="right")
@@ -94,7 +96,7 @@ def create_model_table(models: list[Any]) -> Table:
             f"{metrics.average_reward:.2f}",
             f"{metrics.total_timesteps:,}",
             format_duration(model.training_duration_seconds),
-            format_timestamp(model.created_at),
+            model.created_at.strftime("%Y-%m-%d"),
         )
 
     return table

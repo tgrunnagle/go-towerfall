@@ -75,7 +75,7 @@ the record (an older one), a list with a model not yet held. One listed twice, o
 evaluations, notes, lineups and starting model), so a field added to the spec is in it unless listed
 there. `recipe_version` numbers it. The **fingerprint** is the SHA-256 of the settings that differ
 from their default, as sorted JSON, so a setting added to the code later leaves it as it was, and a
-default changed in the code is not seen by it. Each difficulty has its own.
+default changed in the code is not seen by it.
 Both go into each run's `spec.yaml`, and from there into its snapshots' and champion's
 [metadata](registry.md#model-registry-trainingregistry). `lineage.json` records them for each
 champion, with the settings. Every start compares the config with the newest recipe recorded, the
@@ -89,7 +89,7 @@ current run's if `--resume` continues one, else the newest champion's, before an
 | Lower version | Refused |
 | Higher version, no unfinished run | Goes on; the next champion records the new recipe |
 | Higher version, a run unfinished | Refused, naming the run's directory: finish it on the old config, or delete it |
-| `network` differs from the newest champion's, at any version | Refused: a new network needs a new lineage |
+| `network` differs from the newest champion's (or an unversioned champion 0 run's), at any version | Refused: it needs a new lineage |
 | No recipe recorded (an older lineage) | Goes on, and records the recipe of each run it starts; a run it resumes stays unversioned |
 
 An unfinished run is one with a checkpoint and no snapshot that passed: without a checkpoint it is
