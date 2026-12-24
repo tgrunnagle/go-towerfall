@@ -20,6 +20,7 @@ A Go-based WebSocket server with a React frontend designed for multiplayer onlin
 ## Features
 
 - Online multiplayer: create a room and share its code and password, or join as a spectator
+- Switch between playing and spectating during a game, for example to watch the bots play
 - Archery combat: charge your shots, catch arrows in flight, and stomp on other players
 - Dashes, double jumps and wall jumps
 - Eight maps, each with its own pixel-art theme. One has jump pads, spikes and a crumbling platform, and Cloud Castle is nearly all clouds that crumble underfoot and drift back

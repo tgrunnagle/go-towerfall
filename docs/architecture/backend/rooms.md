@@ -64,6 +64,7 @@ tick loop and advances only when stepped (see [Stepped Rooms](training-step.md#s
 | `NewGameRoomWithTrainingConfig()` | [game_room.go](../../../backend/pkg/server/game_room.go) |
 | `WithClock()` / `AsStepped()` / `WithSeed()` / `WithItemDrops()` / `WithItemDropInterval()` / `WithRounds()` / `WithMapRotation()` / `WithSuddenDeath()` / `WithLavaDelay()` / `WithDisabledFeatures()` / `WithTeams()` room options | [game_room.go](../../../backend/pkg/server/game_room.go) |
 | Item drops | [item_drops.go](../../../backend/pkg/server/item_drops.go) |
+| `newPlayerObject()` (the player object of a join) / `removePlayerObject()` (what a leave takes out of the game) | [game_room.go](../../../backend/pkg/server/game_room.go) |
 | `StartTickLoop()` | [game_room.go](../../../backend/pkg/server/game_room.go) |
 | `Handle()` (event processing) | [game_room.go](../../../backend/pkg/server/game_room.go) |
 | `Reset()` (training episode reset) | [game_room.go](../../../backend/pkg/server/game_room.go) |
@@ -136,8 +137,8 @@ gives them something to do.
 - **Voting**: a dead player sends `ItemVote` with one of the candidates (see [WebSocket
   Protocol](websocket.md#websocket-protocol)), and another one replaces it (`castItemVote()`, under
   `simLock`). It is dropped without an answer if the sender is alive, a spectator or a bot player,
-  the phase is not `playing`, the room's items are off, or the kind is no candidate. The vote of a player that leaves is gone
-  with it (`RemovePlayer`).
+  the phase is not `playing`, the room's items are off, or the kind is no candidate. The vote of a player that leaves
+  or [spectates](#role-switch) is gone with its player object (`removePlayerObject()`).
 - **The drop**: the item drops when it would without a vote. Its kind is the candidate with the most
   votes, drawn with the room's random source among those that lead in a tie, and among all
   candidates without votes (`nextKind()`). Then the vote is over, and the next item starts without
@@ -145,6 +146,29 @@ gives them something to do.
 - With `item_vote` off (see Optional feature under [Matches](matches.md#matches))
   `restartItemDrops()` opens no vote, and the next item's kind is drawn as in free play.
 - Free play and training rooms have no vote.
+
+## Role switch
+
+A person in a room changes between playing and spectating with `SetSpectator` (see [WebSocket
+Protocol](websocket.md#websocket-protocol)), as often as it likes, without leaving: it keeps its ID,
+token, connection, place among the room's 16 and the role of [game
+master](match-settings.md#game-master). `setSpectator()` in
+[role_switch.go](../../../backend/pkg/server/role_switch.go) does it in one hold of `simLock`.
+
+- **Spectator**: a person in a room without a player object (`ConnectedPlayer.IsSpectator`). It
+  joined as one, or switched.
+- **To spectator**: its player object goes as with a leave (`removePlayerObject()`), with its team,
+  its wins and its item vote, and a match that has only one side left is won by that side. Its stats
+  go too.
+- **To player**: it gets a new player object as with a join (`newPlayerObject()`), with no kills,
+  deaths or wins, on the smaller team in a room with teams. In a match it waits for the next round,
+  except while the match is `waiting`, where it lives at once. In free play it is dead and respawns
+  after the usual 5 s (`StartRespawning()`), without a death counted, so that switching twice skips
+  no respawn. It is no join: a full room does not refuse it.
+- **Refused**, without an answer: a bot player, everybody in a training or stepped room, a person
+  that has the role already, and one that has left meanwhile.
+- A switch sends the room a full update and the list of its spectators. It sends no [SIEM
+  event](siem-and-limits.md#siem-events).
 
 ## Event System
 

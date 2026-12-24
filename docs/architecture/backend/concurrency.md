@@ -21,8 +21,8 @@
 | Scope | Lock | Location | Protects |
 |-------|------|----------|----------|
 | Server | `serverLock` | [server.go](../../../backend/pkg/server/server.go) | Connection maps, activity tracking |
-| Room | `simLock` | [game_room.go](../../../backend/pkg/server/game_room.go) | The room's simulation: one event, reset, join, leave or state read at a time. Also its match, the pointer included, as the mode can change, its settings, its pending settings, its name and every other field of `GameRoom` whose comment says `simLock` guards it, such as `teams`, `itemDrops`, `nextRoundMap` and `updateSeq` |
-| Room | `LockObject` | [game_room.go](../../../backend/pkg/server/game_room.go) | Player list and the connections of its players, stats, kill count, episode and training start time, and the [game master](match-settings.md#game-master) |
+| Room | `simLock` | [game_room.go](../../../backend/pkg/server/game_room.go) | The room's simulation: one event, reset, join, leave or state read at a time. Also its match, the pointer included, as the mode can change, its settings, its pending settings, its name and every other field of `GameRoom` whose comment says `simLock` guards it, such as `teams`, `itemDrops`, `nextRoundMap` and `updateSeq`. `IsSpectator` of a person in the room is written with both this lock and `LockObject` held, and read with either |
+| Room | `LockObject` | [game_room.go](../../../backend/pkg/server/game_room.go) | Player list and the connections of its players, the number of the last list of spectators, stats, kill count, episode and training start time, and the [game master](match-settings.md#game-master) |
 | Stepped room | `stepLock` | [game_room.go](../../../backend/pkg/server/game_room.go) | One step at a time per stepped room |
 | Room spawn random | `lockedRand.mu` | [game_room.go](../../../backend/pkg/server/game_room.go) | Per-room random source (`*rand.Rand` is not concurrency-safe) |
 | Spectator throttling | `SpectatorThrottler.mu` | [game_room.go](../../../backend/pkg/server/game_room.go) | The time of the last spectator update |
@@ -42,7 +42,7 @@ goroutines, and these hold the lock from start to end:
   on the same arrow. In a match room the change of phase that follows a tick belongs to it, so a
   round ends once and no arrow outlives it.
 - A reset (`reset`), a join (`AddPlayer`) and a leave (`RemovePlayer`), with the win it may give in
-  a match. An item vote (`castItemVote`) too, and the game master's actions with their checks: a
+  a match. A [role switch](rooms.md#role-switch) (`setSpectator`) and an item vote (`castItemVote`) too, and the game master's actions with their checks: a
   change of settings (`changeSettings`), a pause (`pauseMatch`), a resume (`resumeMatch`), a team
   switch (`switchTeam`), a move (`movePlayerTeam`), and a reset in free play (`resetFreePlay`). An
   event is applied before a reset or after it, never

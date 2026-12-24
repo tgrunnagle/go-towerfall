@@ -179,12 +179,14 @@
   margin-top: 0.9rem;
 }
 
-.mute-button {
+.mute-button,
+.role-button {
   border-image-source: url('./assets/button-stone.png');
   color: #17132a;
 }
 
-.mute-button:active {
+.mute-button:active,
+.role-button:active {
   border-image-source: url('./assets/button-stone-pressed.png');
 }
 

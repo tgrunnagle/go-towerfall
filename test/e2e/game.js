@@ -275,4 +275,64 @@ export const shownTexts = (page) => page.evaluate(() => new Promise((resolve) =>
 export const expectShown = (pages, ...texts) => Promise.all(pages.map(page =>
   expect.poll(() => shownTexts(page), { intervals: [100] }).toEqual(expect.arrayContaining(texts))));
 
+// Opens a page for a spectator of the room
+export async function joinAsSpectator(newPlayerPage, name, room) {
+  const page = await newPlayerPage();
+  await fillJoinForm(page, name, room);
+  await page.getByLabel('Join as spectator').check();
+  await submitJoinForm(page);
+  await expect(page.getByText('You are spectating')).toBeVisible();
+  return page;
+}
+
+// The "Bots" section of the game page
+export const botsSection = (page) => page.getByRole('region', { name: 'Bots' });
+export const addButton = (page) => page.getByRole('button', { name: 'Add bot' });
+export const difficultyChoice = (page) => page.getByRole('combobox', { name: 'Difficulty' });
+export const removeButton = (page, name) => page.getByRole('button', { name: `Remove ${name}` });
+
+// The names the "Bots" section lists
+export const listedBots = (page) => botsSection(page).getByRole('listitem').locator('strong');
+
+export async function expectListed(page, names, options) {
+  await expect(listedBots(page)).toHaveText(names, options);
+}
+
+// Clicks "Add bot" and waits until the bot is listed and in the game. name has the mark of the chosen
+// difficulty, which is (M) until another is picked
+export async function addBotWithButton(page, name, players) {
+  await addButton(page).click();
+  await expect(listedBots(page).filter({ hasText: name })).toHaveCount(1);
+  await expectPlayers(page, players);
+}
+
+// Waits until each player has walked, as the game client of the page holds it. Bots that fight each
+// other die, stand and start a new round often, so where they are at two moments says little: this
+// adds up how far each walks. A fall from a spawn point is straight down and changes no x, and a
+// step too long for a walk is a respawn
+export async function expectWalk(page, names) {
+  await page.evaluate(() => {
+    const last = {};
+    window.walked = {};
+    setInterval(() => {
+      for (const { serverState } of Object.values(window.gameInstance.gameStateManager.gameObjects)) {
+        if (serverState.objectType !== 'player') continue;
+        const { name, x } = serverState;
+        const step = Math.abs(x - (last[name] ?? x));
+        if (step < 60) window.walked[name] = (window.walked[name] ?? 0) + step;
+        last[name] = x;
+      }
+    }, 20);
+  });
+  for (const name of names) {
+    await expect.poll(() => page.evaluate((name) => window.walked[name] ?? 0, name), { timeout: 30_000 }).toBeGreaterThan(20);
+  }
+}
+
+// The end of the dash cooldown of a player, in sim ms, which a dash moves on
+export const dashCooldownOf = (page, name) => page.evaluate((name) =>
+  Object.values(window.gameInstance.gameStateManager.gameObjects)
+    .map(object => object.serverState)
+    .find(state => state.objectType === 'player' && state.name === name)?.dcd ?? 0, name);
+
 export { expect };

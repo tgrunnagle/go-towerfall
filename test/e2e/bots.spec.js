@@ -1,6 +1,7 @@
 import {
-  createGame, expect, expectInGame, expectPlayerMoves, expectPlayers, expectPlaying, fillJoinForm, heldPlayers, OPEN_MAP_TYPE,
-  startTwoPlayerGame, submitJoinForm, test,
+  addBotWithButton, addButton, botsSection, createGame, dashCooldownOf, difficultyChoice, expect, expectInGame, expectListed,
+  expectPlayerMoves, expectPlayers, expectPlaying, expectWalk, heldPlayers, joinAsSpectator, OPEN_MAP_TYPE, removeButton,
+  startTwoPlayerGame, test,
 } from './game.js';
 
 // The page asks for the list of bots every 10 s
@@ -96,37 +97,6 @@ test('only the game master adds bots, and the second player is one once the crea
   await expectPlayers(bob, ['Bob', 'Robot']);
 });
 
-// Opens a page for a spectator of the room
-async function joinAsSpectator(newPlayerPage, name, room) {
-  const page = await newPlayerPage();
-  await fillJoinForm(page, name, room);
-  await page.getByLabel('Join as spectator').check();
-  await submitJoinForm(page);
-  await expect(page.getByText('You are spectating')).toBeVisible();
-  return page;
-}
-
-// The "Bots" section of the game page
-const botsSection = (page) => page.getByRole('region', { name: 'Bots' });
-const addButton = (page) => page.getByRole('button', { name: 'Add bot' });
-const difficultyChoice = (page) => page.getByRole('combobox', { name: 'Difficulty' });
-const removeButton = (page, name) => page.getByRole('button', { name: `Remove ${name}` });
-
-// The names the "Bots" section lists
-const listedBots = (page) => botsSection(page).getByRole('listitem').locator('strong');
-
-async function expectListed(page, names, options) {
-  await expect(listedBots(page)).toHaveText(names, options);
-}
-
-// Clicks "Add bot" and waits until the bot is listed and in the game. name has the mark of the chosen
-// difficulty, which is (M) until another is picked
-async function addBotWithButton(page, name, players) {
-  await addButton(page).click();
-  await expect(listedBots(page).filter({ hasText: name })).toHaveCount(1);
-  await expectPlayers(page, players);
-}
-
 // The x of a player, as the game client of the page holds it
 const xOf = async (page, name) => (await heldPlayers(page)).find(player => player.name === name)?.x;
 
@@ -139,35 +109,6 @@ async function expectMoves(page, name) {
   await expect.poll(async () => Math.abs(await xOf(page, name) - startX)).toBeGreaterThan(40);
   await page.keyboard.up('d');
 }
-
-// Waits until each player has walked, as the game client of the page holds it. Bots that fight each
-// other die, stand and start a new round often, so where they are at two moments says little: this
-// adds up how far each walks. A fall from a spawn point is straight down and changes no x, and a
-// step too long for a walk is a respawn
-async function expectWalk(page, names) {
-  await page.evaluate(() => {
-    const last = {};
-    window.walked = {};
-    setInterval(() => {
-      for (const { serverState } of Object.values(window.gameInstance.gameStateManager.gameObjects)) {
-        if (serverState.objectType !== 'player') continue;
-        const { name, x } = serverState;
-        const step = Math.abs(x - (last[name] ?? x));
-        if (step < 60) window.walked[name] = (window.walked[name] ?? 0) + step;
-        last[name] = x;
-      }
-    }, 20);
-  });
-  for (const name of names) {
-    await expect.poll(() => page.evaluate((name) => window.walked[name] ?? 0, name), { timeout: 30_000 }).toBeGreaterThan(20);
-  }
-}
-
-// The end of the dash cooldown of a player, in sim ms, which a dash moves on
-const dashCooldownOf = (page, name) => page.evaluate((name) =>
-  Object.values(window.gameInstance.gameStateManager.gameObjects)
-    .map(object => object.serverState)
-    .find(state => state.objectType === 'player' && state.name === name)?.dcd ?? 0, name);
 
 test('the game master adds a bot with a button, and it moves, and removes it', async ({ newPlayerPage }) => {
   const alice = await newPlayerPage();
