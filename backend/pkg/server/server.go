@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"math"
+	"net"
 	"net/http"
 	"net/netip"
 	"sync"
@@ -32,6 +33,8 @@ const (
 	ROOM_UNATTENDED_TIMEOUT = 1 * time.Minute
 	// Time a bot player may be in a room without a connection
 	BOT_CONNECT_TIMEOUT = 30 * time.Second
+	// Time a write to a WebSocket connection may take before the connection is closed
+	WEBSOCKET_WRITE_TIMEOUT = 10 * time.Second
 )
 
 var upgrader = websocket.Upgrader{
@@ -67,6 +70,25 @@ type Connection struct {
 	// client is the client of the request that opened the connection, and the zero value
 	// while the client limits are off
 	client netip.Prefix
+}
+
+// writeLocked writes a message to the connection. A client that stopped reading blocks the write
+// once the buffers are full, so one that takes longer than WEBSOCKET_WRITE_TIMEOUT closes the
+// connection: its read goroutine then handles the disconnect, and the writes that wait for
+// WriteMutex fail at once. The caller must hold WriteMutex.
+func (c *Connection) writeLocked(message types.Message) error {
+	if err := c.connection.SetWriteDeadline(time.Now().Add(WEBSOCKET_WRITE_TIMEOUT)); err != nil {
+		return err
+	}
+	err := c.connection.WriteJSON(message)
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		// The writes after it get the same error, and find the connection closed
+		if c.connection.Close() == nil {
+			log.Printf("Closed connection %s: a write took longer than %v", c.ID, WEBSOCKET_WRITE_TIMEOUT)
+		}
+	}
+	return err
 }
 
 // Server handles WebSocket connections and game state
@@ -528,9 +550,9 @@ func viewOf(update, othersView *types.GameUpdate, playerID string, isSpectator b
 
 // writeToRoomConnection writes a message about a room to one of its connections. Callers
 // run it on a goroutine per connection, so that a connection that stopped reading holds
-// up nobody but itself. It drops the message if the connection has left the room since:
-// a client that went on to another room must not see updates of the old one after the
-// RejoinGameResponse, which waits for WriteMutex too.
+// up nobody but itself, until writeLocked closes it. It drops the message if the
+// connection has left the room since: a client that went on to another room must not see
+// updates of the old one after the RejoinGameResponse, which waits for WriteMutex too.
 func (s *Server) writeToRoomConnection(roomID string, conn *Connection, message types.Message) error {
 	// Lock the connection before writing to prevent concurrent writes
 	conn.WriteMutex.Lock()
@@ -542,7 +564,7 @@ func (s *Server) writeToRoomConnection(roomID string, conn *Connection, message 
 	if !inRoom {
 		return nil
 	}
-	return conn.connection.WriteJSON(message)
+	return conn.writeLocked(message)
 }
 
 func (s *Server) runProcessSpectatorUpdateQueue() {

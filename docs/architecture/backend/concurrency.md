@@ -61,7 +61,8 @@ clock's time by then, so a late one does little.
 the ObjectManager's `Mutex`. Nothing that holds one of the later ones waits for `simLock`. No
 connection is written to while it is held: an update is queued after its release, and each
 connection is written to on a goroutine of its own (`writeToRoomConnection`), so one that stopped
-reading holds up only itself. A connection's `WriteMutex` comes before `serverLock`:
+reading holds up only itself. Its goroutines wait for its `WriteMutex` for 10 s at most, as a write
+that takes longer closes the connection (`Connection.writeLocked()`, `WEBSOCKET_WRITE_TIMEOUT`). A connection's `WriteMutex` comes before `serverLock`:
 `writeToRoomConnection` checks, holding both, that the connection is still in the room. So never
 write to a connection, or wait for its `WriteMutex`, while holding `serverLock`. `serverLock` comes
 before a room's `LockObject`: the cleanup asks a room whether it has people, and the server tells a

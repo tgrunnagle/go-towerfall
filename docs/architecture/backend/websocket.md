@@ -31,6 +31,12 @@ limits](siem-and-limits.md#client-limits) for what bounds a client).
 only logs a message whose `type` it does not know or whose payload does not parse
 (`handleConnection()` in [server.go](../../../backend/pkg/server/server.go)), and answers nothing.
 
+**Deadline of a write:** a write to a connection that takes longer than 10 s
+(`WEBSOCKET_WRITE_TIMEOUT`) closes the connection, without a close frame, and it then counts as lost.
+So a client has to keep reading. One that stopped, or that vanished without closing, counts as
+connected until the buffers between it and the server are full and a write runs into the deadline.
+The server sends no pings.
+
 **Client -> Server:**
 | Type | Handler | Purpose |
 |------|---------|---------|

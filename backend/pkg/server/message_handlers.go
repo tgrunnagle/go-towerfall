@@ -36,7 +36,7 @@ func (s *Server) handleRejoinGame(conn *Connection, req types.RejoinGameRequest)
 	if !exists {
 		log.Printf("handleRejoinGame: Room %s does not exist", req.RoomID)
 		conn.WriteMutex.Lock()
-		err := conn.connection.WriteJSON(types.Message{
+		err := conn.writeLocked(types.Message{
 			Type:    "RejoinGameResponse",
 			Payload: util.Must(json.Marshal(types.RejoinGameResponse{Success: false, Error: "Room not found"})),
 		})
@@ -52,7 +52,7 @@ func (s *Server) handleRejoinGame(conn *Connection, req types.RejoinGameRequest)
 		log.Printf("handleRejoinGame: Player %s not found in room %s", req.PlayerID, req.RoomID)
 		s.reportDenied(conn.client, deniedRejoin, deniedPlayerNotFound, room)
 		conn.WriteMutex.Lock()
-		err := conn.connection.WriteJSON(types.Message{
+		err := conn.writeLocked(types.Message{
 			Type:    "RejoinGameResponse",
 			Payload: util.Must(json.Marshal(types.RejoinGameResponse{Success: false, Error: "Player not found in room"})),
 		})
@@ -71,7 +71,7 @@ func (s *Server) handleRejoinGame(conn *Connection, req types.RejoinGameRequest)
 		}
 		s.reportDenied(conn.client, deniedRejoin, reason, room)
 		conn.WriteMutex.Lock()
-		err := conn.connection.WriteJSON(types.Message{
+		err := conn.writeLocked(types.Message{
 			Type:    "RejoinGameResponse",
 			Payload: util.Must(json.Marshal(types.RejoinGameResponse{Success: false, Error: "Invalid player token"})),
 		})
@@ -100,7 +100,7 @@ func (s *Server) handleRejoinGame(conn *Connection, req types.RejoinGameRequest)
 	// a connection's WriteMutex
 	roomName := room.RoomName()
 	conn.WriteMutex.Lock()
-	err := conn.connection.WriteJSON(types.Message{
+	err := conn.writeLocked(types.Message{
 		Type: "RejoinGameResponse",
 		Payload: util.Must(
 			json.Marshal(
@@ -444,7 +444,7 @@ func (s *Server) handleExitGame(conn *Connection, _ types.ExitGameRequest) {
 
 	conn.WriteMutex.Lock()
 	conn.RoomID = ""
-	if err := conn.connection.WriteJSON(types.Message{
+	if err := conn.writeLocked(types.Message{
 		Type:    "ExitGameResponse",
 		Payload: util.Must(json.Marshal(types.ExitGameResponse{Success: true})),
 	}); err != nil {
@@ -495,7 +495,7 @@ func (s *Server) updateConnectionActivity(conn *Connection) {
 
 func (s *Server) sendErrorMessage(conn *Connection, message string) {
 	conn.WriteMutex.Lock()
-	if err := conn.connection.WriteJSON(types.Message{
+	if err := conn.writeLocked(types.Message{
 		Type:    "ErrorMessage",
 		Payload: util.Must(json.Marshal(types.ErrorMessage{Message: message})),
 	}); err != nil {
