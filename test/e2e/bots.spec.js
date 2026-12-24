@@ -93,6 +93,16 @@ test('only the game master adds bots, and the second player is one once the crea
   await expectPlayers(bob, ['Bob', 'Robot']);
 });
 
+// Opens a page for a spectator of the room
+async function joinAsSpectator(newPlayerPage, name, room) {
+  const page = await newPlayerPage();
+  await fillJoinForm(page, name, room);
+  await page.getByLabel('Join as spectator').check();
+  await submitJoinForm(page);
+  await expect(page.getByText('You are spectating')).toBeVisible();
+  return page;
+}
+
 // The "Bots" section of the game page
 const botsSection = (page) => page.getByRole('region', { name: 'Bots' });
 const addButton = (page) => page.getByRole('button', { name: 'Add bot' });
@@ -210,11 +220,7 @@ test('the bots after a reload, for the other player and a spectator, and for the
     code: await alice.locator('p', { hasText: 'Room Code:' }).locator('strong').innerText(),
     password: await alice.locator('p', { hasText: 'Password:' }).locator('strong').innerText(),
   };
-  const carol = await newPlayerPage();
-  await fillJoinForm(carol, 'Carol', room);
-  await carol.getByLabel('Join as spectator').check();
-  await submitJoinForm(carol);
-  await expect(carol.getByText('You are spectating')).toBeVisible();
+  const carol = await joinAsSpectator(newPlayerPage, 'Carol', room);
 
   // Others see no section while there is no bot
   await expect(botsSection(bob)).toBeHidden();
@@ -246,6 +252,59 @@ test('the bots after a reload, for the other player and a spectator, and for the
   await expect(removeButton(bob, 'Bot 2 (M)')).toBeVisible();
   await expectListed(bob, ['Bot 2 (M)']);
   await expect(botsSection(carol).getByRole('button')).toHaveCount(0);
+});
+
+test('a spectator takes over a game of bots once the creator exits, and adds and removes bots while it watches', async ({ newPlayerPage }) => {
+  // AC2.1 of #497
+  test.setTimeout(60_000);
+  const alice = await newPlayerPage();
+  const room = await createGame(alice, 'Alice', { mapType: OPEN_MAP_TYPE });
+  await addBotWithButton(alice, 'Bot 1 (M)', ['Alice', 'Bot 1 (M)']);
+  const carol = await joinAsSpectator(newPlayerPage, 'Carol', room);
+  await expect(carol.getByText('Game master: Alice')).toBeVisible();
+  await expectListed(carol, ['Bot 1 (M)']);
+  await expect(botsSection(carol).getByRole('button')).toHaveCount(0);
+
+  await alice.getByRole('button', { name: 'Exit Game' }).click();
+  await expect(carol.getByText('Game master: you')).toBeVisible();
+  await expect(carol.getByText('You are spectating')).toBeVisible();
+
+  await addBotWithButton(carol, 'Bot 2 (M)', ['Bot 1 (M)', 'Bot 2 (M)']);
+  await expectListed(carol, ['Bot 1 (M)', 'Bot 2 (M)']);
+  // Bots fall straight down from their spawn points, so only a walk changes x
+  await Promise.all(['Bot 1 (M)', 'Bot 2 (M)'].map(async (name) => {
+    const startX = await xOf(carol, name);
+    await expect.poll(async () => Math.abs(await xOf(carol, name) - startX), { timeout: 15_000 }).toBeGreaterThan(40);
+  }));
+
+  await removeButton(carol, 'Bot 1 (M)').click();
+  await expectListed(carol, ['Bot 2 (M)']);
+  await expectPlayers(carol, ['Bot 2 (M)']);
+  await expect(carol.getByText('Game master: you')).toBeVisible();
+  await expect(carol.getByText('You are spectating')).toBeVisible();
+});
+
+test('of two spectators one is the game master once the creator exits, and the other sees its name', async ({ newPlayerPage }) => {
+  // AC3.1 of #497
+  const alice = await newPlayerPage();
+  const room = await createGame(alice, 'Alice', { mapType: OPEN_MAP_TYPE });
+  await addBotWithButton(alice, 'Bot 1 (M)', ['Alice', 'Bot 1 (M)']);
+  const watchers = [];
+  for (const name of ['Carol', 'Dave']) {
+    const page = await joinAsSpectator(newPlayerPage, name, room);
+    await expect(page.getByText('Game master: Alice')).toBeVisible();
+    watchers.push({ name, page });
+  }
+
+  await alice.getByRole('button', { name: 'Exit Game' }).click();
+  // The role passes at random
+  const you = ({ page }) => page.getByText('Game master: you');
+  await expect(you(watchers[0]).or(watchers[0].page.getByText('Game master: Dave'))).toBeVisible();
+  const [master, other] = await you(watchers[0]).isVisible() ? watchers : [...watchers].reverse();
+  await expect(you(master)).toBeVisible();
+  await expect(other.page.getByText(`Game master: ${master.name}`)).toBeVisible();
+  await expect(addButton(master.page)).toBeVisible();
+  await expect(addButton(other.page)).toHaveCount(0);
 });
 
 test('without the list of bots there is no Bots section, and the game goes on', async ({ newPlayerPage }) => {

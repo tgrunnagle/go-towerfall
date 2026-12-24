@@ -164,15 +164,18 @@ in the order of the bot endpoints. For the settings, the pause and the resume,
 `gameMasterRequest()` then refuses a training room (see the statuses under
 [HTTP API](http-api.md#http-api) and [Bot players](bot-api.md#bot-players)).
 
-- **Game master**: the player of a room who may manage its bots, change its
+- **Game master**: the player or spectator of a room who may manage its bots, change its
   [settings](matches.md#matches), pause a match at its end and move players between
   [teams](matches.md#matches). Not the owner of a room, which is the pod that holds it (see [Several
   Pods](concurrency.md#several-pods)), nor its creator, the client that the limit of open rooms
   counts (see [Client Limits](siem-and-limits.md#client-limits)).
-- **Candidate**: a player with an open connection that is no spectator and no [bot
-  player](bot-api.md#bot-players).
+- **Candidate**: who the role can pass to (`gameMasterCandidatesLocked()`): a player with an open
+  connection that is no [bot player](bot-api.md#bot-players). Only while there is no such player, a
+  spectator with an open connection. A bot player never is one, and in a training or stepped room a
+  spectator never is: the room's client may drive it over HTTP without a connection, and whoever
+  watches would take the role over after 30 s.
 
-The server keeps no other role for players. A closed browser tab sends no exit, so its player stays
+The server keeps no other role. A closed browser tab sends no exit, so its player or spectator stays
 in the room without a connection, and the role also passes on after a time without one:
 
 - The player who created the room is its game master from the start.
@@ -182,8 +185,10 @@ in the room without a connection, and the role also passes on after a time witho
   to 31 s after the loss.
 - Without a candidate, a game master that is still in the room keeps the role. After 30 s without a
   connection, the next candidate to connect gets it, which may be the same player.
-- If the game master exits and there is no candidate, the room has none. The next candidate to
-  connect gets the role.
+- If the game master exits and there is no candidate, as when only bot players and people without a
+  connection are left, the room has none. The next candidate to connect gets the role.
+- A spectator that has the role keeps it when a player joins or connects. The role passes from it
+  only as from a player.
 - A player that lost the role and comes back is an ordinary player. A player that rejoins within 30
   s keeps it.
 - Choosing and setting the role is one step, under `LockObject`, in the same hold that removes a
