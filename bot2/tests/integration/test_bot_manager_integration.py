@@ -1308,6 +1308,65 @@ hard: {{bot_type: neural_network, model_id: {model_id}}}
 
 
 @pytest.mark.integration
+class TestShippedDifficultyBots:
+    """The shipped models play the difficulties a game master picks."""
+
+    @requires_server
+    async def test_each_difficulty_plays_its_shipped_model(
+        self, server_url: str
+    ) -> None:
+        """AC2: with the shipped registry and difficulty map, a bot added as easy,
+        medium or hard joins a live room with its mark and plays that difficulty's
+        shipped model."""
+        shipped = Path(__file__).parents[2] / "models"
+        manager = BotManager(
+            ModelRegistry(shipped),
+            http_url=server_url,
+            ws_url=_ws_url(server_url),
+            difficulty_map_path=shipped / "difficulties.yaml",
+        )
+        expected = {model.model_id: model.difficulty for model in manager.list_models()}
+        assert set(expected.values()) == {"easy", "medium", "hard"}
+
+        async with (
+            httpx.AsyncClient(base_url=server_url) as http,
+            _bot_service(server_url, manager) as service,
+        ):
+            room = await _create_free_play_room(http, "ShippedDifficulty")
+            for difficulty in ("easy", "medium", "hard"):
+                response = await service.post(
+                    "/bots/spawn",
+                    json={
+                        "room_code": room["roomCode"],
+                        "room_password": room["roomPassword"],
+                        "bot_config": {
+                            "difficulty": difficulty,
+                            "player_name": "Robot",
+                        },
+                    },
+                )
+                assert response.status_code == 200, response.text
+
+            state = await http.get(
+                f"/api/rooms/{room['roomId']}/state",
+                headers={"X-Player-Token": room["playerToken"]},
+            )
+            objects = state.json()["objectStates"].values()
+            names = {o["name"] for o in objects if o["objectType"] == "player"}
+            assert names == {"Host", "Robot (E)", "Robot (M)", "Robot (H)"}
+
+            listed = (await service.get("/bots")).json()
+            assert [
+                [bot["difficulty"], bot["bot_type"], expected[bot["model_id"]]]
+                for bot in listed
+            ] == [
+                ["easy", "neural_network", "easy"],
+                ["medium", "neural_network", "medium"],
+                ["hard", "neural_network", "hard"],
+            ]
+
+
+@pytest.mark.integration
 class TestBotManagerShutdown:
     """Integration tests for graceful shutdown."""
 

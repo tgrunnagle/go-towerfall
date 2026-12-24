@@ -26,10 +26,9 @@ uv sync --no-default-groups --group cpu
 
 That command changes `.venv` in a checkout too; `task bot2:install` changes it back.
 
-Shipped models (`models/models/*/model.zip`) are stored in Git LFS. None ships today
-(see [Shipping a model](#shipping-a-model)), but once one does, install
-[Git LFS](https://git-lfs.com) and run `git lfs install` once before cloning, or run
-`git lfs pull` in a clone made without it. Without them the model files are small text
+Shipped models (`models/models/*/model.zip`, see [Shipping a model](#shipping-a-model))
+are stored in Git LFS, so install [Git LFS](https://git-lfs.com) and run `git lfs install`
+once before cloning, or run `git lfs pull` in a clone made without it. Without them the model files are small text
 pointers: loading a model, the image build and `task compose` fail, and the unit and
 integration tests stop at the start, before running any test, with a message naming each
 `model.zip` that is not a zip archive and saying to run `git lfs pull`.
@@ -213,15 +212,15 @@ uv run python -m bot.cli train resume \
     --timesteps 10000000
 ```
 
-### No trained models
+### Starting models
 
-No trained model is committed. The observation changed in #422, to see items, hazards,
-lava, teammates and cloaks, and a change to the observation or the controls makes every
-trained model unusable, so the models trained before it were removed rather than kept
+A change to the observation or the controls makes every trained model unusable, so the
+models trained before the observation changed in #422 were removed rather than kept
 alongside. Train a new model from scratch with `bot train start`, a
-[curriculum](#curriculum) or [self-play](#self-play). The lineup trainer and
-`scripts/train_free_for_all.py` start from a model in a registry, so register one with one
-of those first.
+[curriculum](#curriculum), [self-play](#self-play) or the
+[champion pipeline](#the-champion-pipeline), or start from one of the
+[shipped models](#shipping-a-model). The lineup trainer and `scripts/train_free_for_all.py`
+start from a model in a registry, so register one with one of those first.
 
 ### The lineup trainer
 
@@ -529,11 +528,15 @@ See `docs/architecture/bot/balance.md` for every rule.
 ### Shipping a model
 
 A **shipped model** is a trained model in [models/](models/), which the image of the Bot
-Service contains. Live bots can play only these in a deployment. **No model ships** until
-one is trained on the current observation: [models/](models/) is a registry with no
-models, so the Bot Service lists none, and the rule-based bot plays every difficulty. To add a
-model, copy it from the registry it was trained in, and commit the result in a PR of its
-own.
+Service contains. Live bots can play only these in a deployment. Three ship, one per
+difficulty: generations 0, 1 and 2 of one PPO run that decides every 240 ms (12 ticks), and
+[models/difficulties.yaml](models/difficulties.yaml) has easy play `ppo_gen_000`, medium
+`ppo_gen_001` and hard `ppo_gen_002`. Each beats the rule-based bot, and a harder one by
+more: their decisive win rates against it, which each model's metadata records over 1,792
+episodes on every map and scenario, are 0.56, 0.67 and 0.76. They are not champions of the
+pipeline: one run trained them, and a difficulty is a generation of it rather than a
+decision interval. To add a model, copy it from the registry it was trained in, and commit
+the result in a PR of its own.
 
 Before shipping champions, run the balance evaluation above on the ones about to ship
 (name each with `--easy`, `--medium` and `--hard`), so the difficulties a player can choose
@@ -548,7 +551,9 @@ Git LFS, so `git add` stores it there with no extra step, and the image build ne
 objects: it fails, naming the file, when a `model.zip` is an LFS pointer.
 `tests/unit/service/test_shipped_models.py` fails if a model in `models/` does not load or
 does not fit the live game, so replace or remove it after a change to the observation or
-the controls; it also checks today that none ships, which a PR that ships one changes. Two
+the controls. It also checks that the difficulty map has each difficulty play a shipped
+model of that difficulty, and that the harder model's win rate against the rule-based bot
+is clearly higher, so a PR that changes a model or the map keeps the order. Two
 things to know before adding one:
 
 - Loading a model can run code from its file. Add only models trained by this project.

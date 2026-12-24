@@ -1,0 +1,145 @@
+{
+  "model_id": "ppo_gen_001",
+  "generation": 1,
+  "created_at": "2026-12-24T04:24:24.479559Z",
+  "training_duration_seconds": 15879.125000000004,
+  "opponent_model_id": "ppo_gen_008",
+  "training_metrics": {
+    "total_episodes": 121336,
+    "total_timesteps": 21001472,
+    "average_reward": 0.16398995535714286,
+    "average_episode_length": 140.13950892857142,
+    "win_rate": 0.5920758928571429,
+    "average_kills": 0.5943080357142857,
+    "average_deaths": 0.29017857142857145,
+    "kills_deaths_ratio": 2.048076923076923
+  },
+  "hyperparameters": {
+    "core": {
+      "learning_rate": 0.0003,
+      "n_steps": 256,
+      "batch_size": 4096,
+      "n_epochs": 4,
+      "gamma": 0.995,
+      "gae_lambda": 0.975,
+      "clip_range": 0.2,
+      "clip_range_vf": null,
+      "ent_coef": 0.006499754666666667,
+      "vf_coef": 0.5,
+      "max_grad_norm": 0.5
+    },
+    "network": {
+      "hidden_sizes": [
+        256,
+        256
+      ],
+      "activation": "tanh",
+      "ortho_init": true
+    },
+    "training": {
+      "device": "auto",
+      "normalize_advantage": true,
+      "target_kl": null
+    },
+    "lineup_spec": {
+      "name": "medium-champion-0",
+      "sha256": "0cf41865a0522414ab82ddf4666e72c34ea0d9dd11f2e085c54d926b3f6b01ea"
+    },
+    "learning_rate_schedule": {
+      "start": 0.0003,
+      "floor": 0.1
+    },
+    "entropy_schedule": {
+      "start": 0.01,
+      "end": 0.003
+    },
+    "planned_steps": 42000000,
+    "num_envs": 128,
+    "one_v_one_reward": {
+      "kill_reward": 1.0,
+      "death_penalty": -1.0,
+      "timestep_penalty": -0.001,
+      "stomp_kill_reward": null,
+      "win_reward": 0.0,
+      "teammate_kill_reward": 0.0,
+      "arrow_pickup_reward": 0.0,
+      "item_pickup_reward": 0.0,
+      "arrow_pickup_reward_limit": 1,
+      "arrow_pickup_reward_window_sec": 3.0
+    },
+    "free_for_all_reward": {
+      "kill_reward": 0.3,
+      "death_penalty": -1.0,
+      "timestep_penalty": -0.001,
+      "stomp_kill_reward": null,
+      "win_reward": 1.0,
+      "teammate_kill_reward": 0.0,
+      "arrow_pickup_reward": 0.0,
+      "item_pickup_reward": 0.0,
+      "arrow_pickup_reward_limit": 1,
+      "arrow_pickup_reward_window_sec": 3.0
+    },
+    "team_reward": {
+      "kill_reward": 1.0,
+      "death_penalty": -1.0,
+      "timestep_penalty": -0.001,
+      "stomp_kill_reward": null,
+      "win_reward": 0.0,
+      "teammate_kill_reward": 0.25,
+      "arrow_pickup_reward": 0.0,
+      "item_pickup_reward": 0.0,
+      "arrow_pickup_reward_limit": 1,
+      "arrow_pickup_reward_window_sec": 3.0
+    }
+  },
+  "architecture": {
+    "observation_size": 581,
+    "action_size": 28,
+    "action_dims": [
+      3,
+      2,
+      2,
+      2,
+      3,
+      16
+    ],
+    "hidden_size": 256,
+    "actor_hidden": 128,
+    "critic_hidden": 128
+  },
+  "checkpoint_path": "models/ppo_gen_001/model.zip",
+  "format": "sb3",
+  "notes": "medium: generation ppo_gen_009 of one 240 ms run (out/medium/challenger-0); decisive win rate 0.671 vs rule_based over 1,792 gate episodes",
+  "evaluations": [
+    {
+      "opponent": "rule_based",
+      "num_opponents": 1,
+      "teammate": null,
+      "episodes": 1792,
+      "wins": 1061,
+      "losses": 520,
+      "draws": 211,
+      "win_rate": 0.5920758928571429,
+      "win_rate_low": 0.5691484458977688,
+      "win_rate_high": 0.6146094233613065,
+      "play": {
+        "wins_by_arrow": 414,
+        "wins_by_stomp": 647,
+        "wins_without_kill": 0,
+        "losses_by_arrow": 384,
+        "losses_by_stomp": 71,
+        "losses_by_other": 65,
+        "trades": 7,
+        "avg_catches": 0.056361607142857144,
+        "avg_shots": 5.226004464285714,
+        "avg_dashes": 7.450334821428571,
+        "avg_arrow_pickups": 3.1199776785714284,
+        "avg_item_pickups": 0.020647321428571428
+      }
+    }
+  ],
+  "git_commit": "6b1d70765bc33c0bb9140ab3ef035c9468e8fab1",
+  "decision_ticks": 12,
+  "difficulty": "medium",
+  "champion": 0
+}
